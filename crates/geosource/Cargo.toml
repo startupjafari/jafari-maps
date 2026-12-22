@@ -1,0 +1,22 @@
+[package]
+name = "geosource"
+description = "Reading and downloading open geographic data"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+geocore.workspace = true
+thiserror.workspace = true
+flate2.workspace = true
+rayon.workspace = true
+memmap2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

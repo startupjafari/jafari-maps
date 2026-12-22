@@ -1,0 +1,30 @@
+[package]
+name = "geoformat"
+description = "Jafari GeoFormat: the binary container and codecs for map data"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["native"]
+# Writing, memory mapping and the fast zstd decoder. Browsers build without it.
+native = ["dep:zstd", "dep:memmap2", "dep:tempfile"]
+
+[dependencies]
+geocore.workspace = true
+bytemuck.workspace = true
+crc32fast.workspace = true
+thiserror.workspace = true
+ruzstd.workspace = true
+zstd = { workspace = true, optional = true }
+memmap2 = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
