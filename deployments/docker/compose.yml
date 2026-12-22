@@ -1,0 +1,25 @@
+# One server with read-only map data:
+#   MAPS_DATA=/srv/maps docker compose -f deployments/docker/compose.yml up -d
+# MAPS_DATA is a directory with `datasets/`, readable by uid 10001.
+name: jafari-maps
+services:
+  server:
+    image: jafari-maps:${MAPS_VERSION:-0.1.0}
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      # Behind a proxy with TLS set both, see docs/SECURITY.md.
+      JMAPS_PUBLIC_URL: ${MAPS_PUBLIC_URL:-http://127.0.0.1:${MAPS_PORT:-9200}}
+      JMAPS_TRUSTED_PROXIES: ${MAPS_TRUSTED_PROXIES:-}
+      JMAPS_METRICS_TOKEN: ${MAPS_METRICS_TOKEN:-}
+    ports: ["${MAPS_BIND:-127.0.0.1}:${MAPS_PORT:-9200}:9200"]
+    volumes:
+      - ${MAPS_DATA:?set MAPS_DATA to the directory with datasets/}:/var/lib/jafari-maps/data:ro
+      - state:/var/lib/jafari-maps/state
+volumes:
+  state:

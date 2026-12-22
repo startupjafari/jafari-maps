@@ -1,0 +1,11 @@
+.git
+.deploy
+target
+**/node_modules
+**/dist
+deploy.env
+*.log
+.env
+.claude
+*.osm.pbf
+*.jgf

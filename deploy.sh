@@ -63,7 +63,7 @@ url_of() {
   if [[ $host = 0.0.0.0 ]]; then host=127.0.0.1; fi
   echo "http://$host:$(port_of "$1")"
 }
-port_busy() { ss -ltnH "sport = :$1" 2>/dev/null | grep -q .; }
+port_busy() { [[ -n $(ss -ltnH "sport = :$1" 2>/dev/null) ]]; }
 
 # Файл хранит pid и время старта процесса: чужой процесс с тем же pid не тронем.
 started_at() { awk '{sub(/^.*\) /, ""); print $20}' "/proc/$1/stat" 2>/dev/null || true; }
