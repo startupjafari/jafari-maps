@@ -1,0 +1,284 @@
+// The SDK in a real browser. Needs a built SDK and tiles:
+//   JMAPS_TILES=…/tiles.jgf pnpm test:browser [webgl2|webgpu] [directory for screenshots]
+// Headless Chromium draws in software here: nothing about speed follows from this test.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync, globSync, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+
+const pkg = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const repo = resolve(pkg, '../..');
+const backend = process.argv[2] ?? 'webgl2';
+const shots = process.argv[3];
+const tiles = process.env.JMAPS_TILES ?? globSync(join(repo, '.deploy/data/datasets/kazakhstan/*/tiles.jgf'))[0];
+const serve = join(repo, 'target/release/examples/map_serve');
+if (!tiles || !existsSync(serve)) throw new Error('set JMAPS_TILES and run: cargo build --release -p mapengine --example map_serve');
+const port = 9246;
+const server = spawn(serve, [tiles, pkg, String(port)], { stdio: ['ignore', 'pipe', 'inherit'] });
+await new Promise((ok, fail) => (server.stdout.once('data', ok), server.once('exit', () => fail(new Error('the tile server stopped')))));
+
+const executablePath = globSync(join(homedir(), '.cache/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell'))[0];
+const args = backend === 'webgpu'
+  ? ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-webgpu-adapter=swiftshader', '--use-vulkan=swiftshader', '--use-angle=vulkan', '--ignore-gpu-blocklist']
+  : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+process.on('exit', () => server.kill());
+const browser = await chromium.launch({ executablePath, args });
+const errors = [];
+let failed = false;
+
+async function open(query, size = { width: 1000, height: 700 }, scale = 1) {
+  const page = await browser.newPage({ viewport: size, deviceScaleFactor: scale });
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await page.addInitScript(() => {
+    const make = globalThis.GPUAdapter?.prototype.requestDevice;
+    if (make) GPUAdapter.prototype.requestDevice = async function (...a) { return (window.device = await make.apply(this, a)); };
+  });
+  await page.goto(`http://127.0.0.1:${port}/test/page.html?backend=${backend}&${query}`);
+  await page.waitForFunction(() => window.map || window.failure, null, { timeout: 60_000 });
+  assert.equal(await page.evaluate(() => window.failure), undefined);
+  await idle(page);
+  return page;
+}
+const idle = (page) => page.waitForFunction(() => window.events.some((e) => e[0] === 'idle'), null, { timeout: 120_000 });
+const clear = (page) => page.evaluate(() => void (window.events = []));
+const camera = (page) => page.evaluate(() => window.map.camera());
+const events = (page, name) => page.evaluate((n) => window.events.filter((e) => e[0] === n).map((e) => e[1]), name);
+const shot = (page, name) => shots && page.screenshot({ path: join(shots, `${backend}-${name}.png`) });
+const near = (a, b, d, what) => assert.ok(Math.abs(a - b) <= d, `${what}: ${a} is not ${b}`);
+
+async function check(name, f) {
+  const t = performance.now();
+  try {
+    await f();
+    console.log(`ok   ${name} (${Math.round(performance.now() - t)} ms)`);
+  } catch (e) {
+    failed = true;
+    console.log(`FAIL ${name}\n${e.stack}`);
+  }
+}
+
+try {
+  if (shots) mkdirSync(shots, { recursive: true });
+  let page;
+  await check('the map loads and stands still', async () => {
+    page = await open('zoom=15.5');
+    const s = await page.evaluate(() => window.map.stats());
+    assert.equal(s.backend, backend);
+    assert.ok(s.tiles > 0 && s.gpuMemory > 1e6 && s.frameMs > 0, JSON.stringify(s));
+    await page.waitForTimeout(1200);
+    assert.equal(await page.evaluate(() => window.map.stats().fps), 0);
+    await shot(page, 'city');
+  });
+  await check('projection round trip', async () => {
+    const p = await page.evaluate(() => window.map.project(window.map.unproject([123, 456])));
+    near(p[0], 123, 0.01, 'x');
+    near(p[1], 456, 0.01, 'y');
+  });
+  await check('dragging keeps the ground under the pointer', async () => {
+    const before = await page.evaluate(() => window.map.unproject([600, 400]));
+    await page.mouse.move(600, 400);
+    await page.mouse.down();
+    await page.mouse.move(500, 380, { steps: 5 });
+    await page.waitForTimeout(200);
+    const after = await page.evaluate(() => window.map.unproject([500, 380]));
+    await page.mouse.up();
+    near(after[0], before[0], 1e-6, 'lng');
+    near(after[1], before[1], 1e-6, 'lat');
+  });
+  await check('the wheel zooms to the pointer', async () => {
+    const before = await page.evaluate(() => [window.map.unproject([300, 200]), window.map.camera().zoom]);
+    await clear(page);
+    await page.mouse.move(300, 200);
+    await page.mouse.wheel(0, -200);
+    await page.waitForFunction((z) => window.map.camera().zoom > z + 0.63, before[1]);
+    await idle(page);
+    const after = await page.evaluate(() => [window.map.unproject([300, 200]), window.map.camera().zoom]);
+    assert.ok(after[1] > before[1] + 0.4);
+    near(after[0][0], before[0][0], 1e-6, 'lng');
+    assert.ok((await events(page, 'moveend')).length > 0);
+  });
+  await check('right button turns and tilts, keyboard resets', async () => {
+    await page.mouse.move(500, 300);
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.move(600, 200, { steps: 4 });
+    await page.mouse.up({ button: 'right' });
+    let c = await camera(page);
+    near(c.bearing, 35, 1, 'bearing');
+    near(c.pitch, 35, 1, 'pitch');
+    await clear(page);
+    await page.locator('[role=region]').focus();
+    await page.keyboard.press('0');
+    await idle(page);
+    c = await camera(page);
+    near(c.bearing, 0, 1e-6, 'bearing');
+    near(c.pitch, 0, 1e-6, 'pitch');
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction((lng) => window.map.camera().center[0] > lng, c.center[0], { timeout: 10_000 });
+  });
+  await check('two fingers zoom and turn', async () => {
+    await page.evaluate(() => window.map.jumpTo({ zoom: 15, bearing: 0 }));
+    await page.evaluate(() => {
+      const el = document.querySelector('[role=region]');
+      el.setPointerCapture = () => {};
+      const fire = (type, id, x, y) => el.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'touch', clientX: x, clientY: y, bubbles: true }));
+      fire('pointerdown', 11, 400, 350);
+      fire('pointerdown', 12, 600, 350);
+      for (let i = 1; i <= 20; i++) {
+        const a = (i / 20) * 0.6;
+        const r = 100 + 5 * i;
+        fire('pointermove', 11, 500 - r * Math.cos(a), 350 - r * Math.sin(a));
+        fire('pointermove', 12, 500 + r * Math.cos(a), 350 + r * Math.sin(a));
+      }
+    });
+    const c = await camera(page);
+    near(c.zoom, 16, 0.12, 'zoom');
+    assert.ok(c.bearing < -20 && c.bearing > -35, `bearing ${c.bearing}`);
+    await page.evaluate(() => {
+      const el = document.querySelector('[role=region]');
+      for (const id of [11, 12]) el.dispatchEvent(new PointerEvent('pointercancel', { pointerId: id, pointerType: 'touch' }));
+      window.map.jumpTo({ bearing: 0 });
+    });
+  });
+  await check('click, double click and hover report features', async () => {
+    await clear(page);
+    await page.evaluate(() => window.map.jumpTo({ center: [76.945, 43.238], zoom: 16 }));
+    await idle(page);
+    const poi = await page.evaluate(() => {
+      for (let y = 40; y < 660; y += 6)
+        for (let x = 40; x < 960; x += 6) {
+          const f = window.map.queryFeatures([x, y], 0)[0];
+          if (f?.layer === 'poi' && f.name) return { x, y, f };
+        }
+    });
+    assert.ok(poi, 'an organisation is visible');
+    assert.match(poi.f.id, /^[nwro]\d+$/);
+    await clear(page);
+    await page.mouse.move(poi.x, poi.y, { steps: 2 });
+    await page.waitForTimeout(150);
+    assert.equal((await events(page, 'hover')).at(-1)?.id, poi.f.id);
+    await page.mouse.click(poi.x, poi.y);
+    const [click] = await events(page, 'click');
+    assert.equal(click.features[0].id, poi.f.id);
+    await page.mouse.click(500, 500, { button: 'right' });
+    assert.equal((await events(page, 'contextmenu')).length, 1);
+    const z = (await camera(page)).zoom;
+    await clear(page);
+    await page.mouse.dblclick(400, 300);
+    await idle(page);
+    assert.equal((await events(page, 'dblclick')).length, 1);
+    near((await camera(page)).zoom, z + 1, 0.01, 'zoom');
+  });
+  await check('overlays, markers, padding and fitBounds', async () => {
+    await clear(page);
+    const drag = await page.evaluate(() => {
+      const c = [76.945, 43.238];
+      const line = Array.from({ length: 60 }, (_, i) => [c[0] - 0.01 + i * 0.00035, c[1] + Math.sin(i / 6) * 0.002]);
+      map.setOverlay('route', { type: 'line', coordinates: line, color: '#6ca8ff', width: 7, outline: { color: '#ffffff', width: 2 }, order: 2 });
+      map.setOverlay('area', { type: 'fill', coordinates: [[[76.94, 43.236], [76.95, 43.236], [76.95, 43.24], [76.94, 43.24]], [[76.943, 43.237], [76.947, 43.237], [76.947, 43.239], [76.943, 43.239]]], color: '#35c99a', opacity: 0.3, outline: { color: '#35c99a', width: 2 } });
+      map.setOverlay('stops', { type: 'points', coordinates: [line[0], line[59]], color: '#ffffff', width: 12, outline: { color: '#6ca8ff', width: 3 }, order: 3 });
+      const el = document.createElement('div');
+      el.style.cssText = 'width:24px;height:24px;border-radius:50%;background:#f39a4a';
+      window.marker = map.addMarker({ position: c, element: el, draggable: true, onDragEnd: (p) => (window.dropped = p) });
+      map.setPadding({ left: 300 });
+      map.fitBounds([76.93, 43.23, 76.96, 43.246], { padding: 20 });
+      let threw = 0;
+      try { map.setOverlay('bad', { type: 'line', coordinates: [[1, NaN]], color: '#fff' }); } catch { threw++; }
+      try { map.setOverlay('bad', { type: 'line', coordinates: [[1, 2]], color: 'red;' }); } catch { threw++; }
+      try { map.jumpTo({ zoom: NaN }); } catch { threw++; }
+      return threw;
+    });
+    assert.equal(drag, 3);
+    await idle(page);
+    const [a, b, m] = await page.evaluate(() => [map.project([76.93, 43.246]), map.project([76.96, 43.23]), map.project([76.945, 43.238])]);
+    assert.ok(a[0] > 318 && a[1] > 18 && b[0] < 982 && b[1] < 682, JSON.stringify([a, b]));
+    await shot(page, 'overlays');
+    await page.mouse.move(m[0], m[1]);
+    await page.mouse.down();
+    await page.mouse.move(m[0] + 50, m[1] + 30, { steps: 3 });
+    await page.mouse.up();
+    const [dropped, want] = await page.evaluate(([x, y]) => [window.dropped, map.unproject([x, y])], [m[0] + 50, m[1] + 30]);
+    near(dropped[0], want[0], 1e-5, 'marker');
+    await page.evaluate(() => (map.setPadding({}), map.setOverlay('area', null)));
+  });
+  await check('theme, language, groups and size', async () => {
+    await clear(page);
+    await page.evaluate(() => (map.setTheme('light'), map.setLanguage('kk'), map.setGroupVisible('poi', false), map.setBuildings3d(true), map.jumpTo({ zoom: 16.4, pitch: 60, bearing: 20 })));
+    await page.setViewportSize({ width: 700, height: 900 });
+    await idle(page);
+    assert.equal(await page.evaluate(() => document.querySelector('canvas').width), 700);
+    await shot(page, 'light-tilted');
+  });
+  await check('a lost graphics device comes back with the same view', async () => {
+    const before = await camera(page);
+    await clear(page);
+    await page.evaluate((b) => {
+      if (b === 'webgpu') window.device.destroy();
+      else document.querySelector('canvas').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+    }, backend);
+    await page.waitForFunction(() => window.events.some((e) => e[0] === 'error' && e[1].code === 'gpu'));
+    await idle(page);
+    assert.ok((await page.evaluate(() => map.stats().tiles)) > 0);
+    const after = await camera(page);
+    near(after.center[0], before.center[0], 1e-9, 'lng');
+    near(after.zoom, before.zoom, 1e-9, 'zoom');
+    await shot(page, 'after-loss');
+  });
+  await check('calls during the recovery are kept', async () => {
+    await clear(page);
+    const moved = await page.evaluate(async (b) => {
+      if (b === 'webgpu') window.device.destroy();
+      else document.querySelector('canvas').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+      await new Promise((r) => map.on('error', r));
+      map.jumpTo({ center: [71.43, 51.128], zoom: 14, pitch: 0, bearing: 0 });
+      map.setTheme('dark');
+      map.queryFeatures([10, 10]);
+      map.project([71, 51]);
+      return map.camera().zoom;
+    }, backend);
+    assert.equal(moved, 14);
+    await idle(page);
+    const c = await camera(page);
+    near(c.center[0], 71.43, 1e-9, 'lng');
+    near(c.zoom, 14, 1e-9, 'zoom');
+    await shot(page, 'moved-while-lost');
+  });
+  await check('destroy leaves nothing behind', async () => {
+    await page.evaluate(() => map.destroy());
+    assert.equal(await page.evaluate(() => document.getElementById('map').childElementCount), 0);
+    await page.close();
+  });
+  await check('damaged and missing tiles do not break the map', async () => {
+    const page = await browser.newPage({ viewport: { width: 600, height: 400 } });
+    let n = 0;
+    await page.route('**/api/v1/tiles/**', (r) => {
+      n++;
+      if (n % 3 === 0) return r.fulfill({ status: 200, body: Buffer.from([9, 1, 2, 3, 4, 5]) });
+      if (n % 3 === 1) return r.fulfill({ status: 503, body: '' });
+      return r.continue();
+    });
+    await page.goto(`http://127.0.0.1:${port}/test/page.html?backend=${backend}&zoom=12`);
+    await page.waitForFunction(() => window.map || window.failure, null, { timeout: 60_000 });
+    await idle(page);
+    const codes = (await events(page, 'error')).map((e) => e.code);
+    assert.ok(codes.includes('tile') || codes.includes('network'), codes.join());
+    await page.close();
+  });
+  await check('globe and phone', async () => {
+    let p = await open('zoom=2.2&lng=68&lat=45&globe=1');
+    await shot(p, 'globe');
+    await p.close();
+    p = await open('zoom=15&lng=71.43&lat=51.128&pitch=55&bearing=-20', { width: 390, height: 780 }, 3);
+    await shot(p, 'phone');
+    await p.close();
+  });
+  const real = errors.filter((e) => !/GroupMarkerNotSet|status of 503/.test(e));
+  await check('no errors in the console', () => assert.deepEqual(real, []));
+} finally {
+  await browser.close();
+  server.kill();
+}
+process.exitCode = failed ? 1 : 0;

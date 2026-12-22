@@ -1,0 +1,389 @@
+//! Which tiles a view needs.
+
+use crate::camera::{FAR, View, World};
+use geocore::TileId;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Placement {
+    pub id: TileId,
+    /// Copy of the world: -1, 0 or 1.
+    pub wrap: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Coverage {
+    pub min: World,
+    pub max: World,
+    pub min_zoom: u8,
+    pub max_zoom: u8,
+}
+
+impl Coverage {
+    /// The zoom at which data for this place is stored, at most `id.z`.
+    pub fn source(&self, id: TileId) -> TileId {
+        if id.z <= WORLD_ZOOM || self.touches(id) {
+            return id;
+        }
+        let d = id.z - WORLD_ZOOM;
+        TileId {
+            z: WORLD_ZOOM,
+            x: id.x >> d,
+            y: id.y >> d,
+        }
+    }
+
+    pub fn touches(&self, id: TileId) -> bool {
+        let n = f64::from(1u32 << id.z);
+        let (x, y) = (f64::from(id.x) / n, f64::from(id.y) / n);
+        x <= self.max.x && x + 1.0 / n >= self.min.x && y <= self.max.y && y + 1.0 / n >= self.min.y
+    }
+}
+
+/// Datasets carry an overview of the whole planet up to this zoom; deeper
+/// tiles exist only inside their own bounds.
+pub const WORLD_ZOOM: u8 = 5;
+
+/// Corner and side of a tile in local pixels of the view.
+pub fn local_rect(view: &View, p: Placement) -> ([f64; 2], f64) {
+    let n = f64::from(1u32 << p.id.z);
+    let x = f64::from(p.id.x) / n + f64::from(p.wrap) - view.camera.center.x;
+    let y = f64::from(p.id.y) / n - view.camera.center.y;
+    (
+        [x * view.world_size, y * view.world_size],
+        view.world_size / n,
+    )
+}
+
+/// Visible ground as a convex quadrilateral in local pixels, cut at the haze.
+fn ground(view: &View) -> [[f64; 2]; 4] {
+    let (w, h) = (view.viewport.width, view.viewport.height);
+    let pitch = view.camera.pitch.to_radians();
+    let (sin, cos) = pitch.sin_cos();
+    let mut top = 0.0;
+    if sin > 1e-6 {
+        let f = (FAR - 1.0) * view.distance / sin;
+        top = f64::max(top, view.origin[1] - f * cos / FAR);
+    }
+    // Tall buildings below the lower edge reach into the picture.
+    let bottom = h + if sin > 0.05 { 120.0 } else { 0.0 };
+    [[0.0, top], [w, top], [w, bottom], [0.0, bottom]]
+        .map(|s| view.unproject_plane(s, 0.0).unwrap_or([0.0, 0.0]))
+}
+
+fn overlaps(quad: &[[f64; 2]; 4], o: [f64; 2], side: f64) -> bool {
+    let rect = [
+        [o[0], o[1]],
+        [o[0] + side, o[1]],
+        [o[0] + side, o[1] + side],
+        [o[0], o[1] + side],
+    ];
+    let axis = |n: [f64; 2]| {
+        let span = |p: &[[f64; 2]; 4]| {
+            p.iter()
+                .map(|v| v[0] * n[0] + v[1] * n[1])
+                .fold((f64::MAX, f64::MIN), |a, v| (a.0.min(v), a.1.max(v)))
+        };
+        let (a, b) = (span(quad), span(&rect));
+        a.0 < b.1 && b.0 < a.1
+    };
+    axis([1.0, 0.0])
+        && axis([0.0, 1.0])
+        && (0..4).all(|i| {
+            let (a, b) = (quad[i], quad[(i + 1) % 4]);
+            axis([b[1] - a[1], a[0] - b[0]])
+        })
+}
+
+fn on_globe(view: &View, o: [f64; 2], side: f64) -> bool {
+    let (mut lo, mut hi, mut seen) = ([f64::MAX; 2], [f64::MIN; 2], false);
+    for j in 0..=6 {
+        for i in 0..=6 {
+            let p = [
+                o[0] + side * f64::from(i) / 6.0,
+                o[1] + side * f64::from(j) / 6.0,
+            ];
+            if let Some(s) = view.project_local(p) {
+                seen = true;
+                for k in 0..2 {
+                    lo[k] = lo[k].min(s[k]);
+                    hi[k] = hi[k].max(s[k]);
+                }
+            }
+        }
+    }
+    let size = [view.viewport.width, view.viewport.height];
+    seen && (0..2).all(|k| {
+        let slack = (hi[k] - lo[k]) * 0.2 + 8.0;
+        hi[k] + slack > 0.0 && lo[k] - slack < size[k]
+    })
+}
+
+/// Tiles to draw, nearest to the centre first. Tiles far from the eye come
+/// from lower zooms, so a tilted view needs hardly more tiles than a flat one.
+pub fn cover(view: &View, data: &Coverage) -> Vec<Placement> {
+    let quad = ground(view);
+    let pitch = view.camera.pitch.to_radians().sin();
+    let (sb, cb) = view.camera.bearing.to_radians().sin_cos();
+    let mut out: Vec<(f64, Placement)> = Vec::new();
+    let mut stack: Vec<Placement> = [-1, 0, 1]
+        .map(|wrap| Placement {
+            id: TileId { z: 0, x: 0, y: 0 },
+            wrap,
+        })
+        .to_vec();
+    while let Some(p) = stack.pop() {
+        let (o, side) = local_rect(view, p);
+        let curved = view.globe > 0.0;
+        if curved {
+            if p.id.z > 1 && !on_globe(view, o, side) {
+                continue;
+            }
+        } else if !overlaps(&quad, o, side) {
+            continue;
+        }
+        // Depth of the nearest corner decides the detail.
+        let depth = [[0.0, 0.0], [side, 0.0], [0.0, side], [side, side]]
+            .iter()
+            .map(|c| 1.0 + ((o[0] + c[0]) * sb - (o[1] + c[1]) * cb) * pitch / view.distance)
+            .fold(f64::MAX, f64::min)
+            .max(1.0);
+        let want = (view.camera.zoom - depth.log2() * 1.15 + 1e-9).floor();
+        let max = if !data.touches(p.id) {
+            data.max_zoom.min(WORLD_ZOOM)
+        } else {
+            data.max_zoom
+        };
+        let want = want.clamp(f64::from(data.min_zoom.min(max)), f64::from(max)) as u8;
+        if p.id.z < want {
+            stack.extend(p.id.children().map(|id| Placement { id, wrap: p.wrap }));
+        } else {
+            let c = [o[0] + side / 2.0, o[1] + side / 2.0];
+            // The bent world has no copies: take the nearest one.
+            let half = view.world_size / 2.0;
+            if curved && !(-half..half).contains(&c[0]) {
+                continue;
+            }
+            out.push((c[0].hypot(c[1]), p));
+        }
+    }
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out.into_iter().map(|t| t.1).collect()
+}
+
+/// Part of a loaded tile to draw: `clip` is min x, min y, max x, max y in
+/// tile units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Piece {
+    pub place: Placement,
+    pub clip: [f32; 4],
+}
+
+/// The area of `child` inside its ancestor, in ancestor units.
+fn window(child: TileId, ancestor: TileId) -> [f32; 4] {
+    let d = child.z - ancestor.z;
+    let side = 4096.0 / (1u32 << d) as f32;
+    let m = (1u32 << d) - 1;
+    let (x, y) = ((child.x & m) as f32 * side, (child.y & m) as f32 * side);
+    [x, y, x + side, y + side]
+}
+
+/// Replaces missing tiles by loaded children or a clipped loaded ancestor.
+pub fn resolve(want: &[Placement], ready: impl Fn(TileId) -> bool) -> Vec<Piece> {
+    let mut out = Vec::new();
+    let mut gaps: Vec<Placement> = Vec::new();
+    for p in want {
+        if ready(p.id) {
+            out.push(Piece {
+                place: *p,
+                clip: [0.0, 0.0, 4096.0, 4096.0],
+            });
+            continue;
+        }
+        let kids = p.id.children();
+        if p.id.z < 24 && kids.iter().any(|c| ready(*c)) {
+            for id in kids {
+                let place = Placement { id, wrap: p.wrap };
+                if ready(id) {
+                    out.push(Piece {
+                        place,
+                        clip: [0.0, 0.0, 4096.0, 4096.0],
+                    });
+                } else {
+                    gaps.push(place);
+                }
+            }
+        } else {
+            gaps.push(*p);
+        }
+    }
+    // Four missing siblings are one gap one zoom lower: fewer pieces of the
+    // same ancestor to draw.
+    loop {
+        let mut merged = false;
+        let all: std::collections::HashSet<Placement> = gaps.iter().copied().collect();
+        let mut next = Vec::with_capacity(gaps.len());
+        for p in &gaps {
+            let parent = p.id.parent();
+            let full = parent.is_some_and(|q| {
+                q.children().iter().all(|c| {
+                    all.contains(&Placement {
+                        id: *c,
+                        wrap: p.wrap,
+                    })
+                })
+            });
+            match parent {
+                Some(q) if full => {
+                    merged = true;
+                    if q.children()[0] == p.id {
+                        next.push(Placement {
+                            id: q,
+                            wrap: p.wrap,
+                        });
+                    }
+                }
+                _ => next.push(*p),
+            }
+        }
+        gaps = next;
+        if !merged {
+            break;
+        }
+    }
+    for p in gaps {
+        let mut a = Some(p.id);
+        while let Some(id) = a {
+            if ready(id) {
+                out.push(Piece {
+                    place: Placement { id, wrap: p.wrap },
+                    clip: window(p.id, id),
+                });
+                break;
+            }
+            a = id.parent();
+        }
+    }
+    // Far (coarse) pieces first, so that nearer ones cover their strokes.
+    out.sort_by_key(|p| p.place.id.z);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::camera::{Camera, Padding, Projection, Viewport};
+
+    const WORLD: Coverage = Coverage {
+        min: World { x: 0.0, y: 0.0 },
+        max: World { x: 1.0, y: 1.0 },
+        min_zoom: 0,
+        max_zoom: 14,
+    };
+
+    fn view(zoom: f64, bearing: f64, pitch: f64, projection: Projection) -> View {
+        let vp = Viewport {
+            width: 1440.0,
+            height: 900.0,
+            ratio: 1.0,
+            padding: Padding::default(),
+        };
+        let center = World::from_lnglat(76.93, 43.25);
+        View::new(
+            Camera {
+                center,
+                zoom,
+                bearing,
+                pitch,
+            },
+            vp,
+            projection,
+        )
+    }
+
+    /// Every visible ground point near the eye belongs to exactly one tile.
+    #[test]
+    fn covers_the_screen_exactly_once() {
+        for projection in [Projection::Mercator, Projection::Globe] {
+            for (z, b, p) in [
+                (2.3, 0.0, 0.0),
+                (5.0, 20.0, 40.0),
+                (11.7, 0.0, 0.0),
+                (15.9, 33.0, 60.0),
+                (20.2, -120.0, 70.0),
+            ] {
+                let v = view(z, b, p, projection);
+                let tiles = cover(&v, &WORLD);
+                assert!(tiles.len() < 70, "{z} {p}: {}", tiles.len());
+                for j in 0..30 {
+                    for i in 0..30 {
+                        let s = [f64::from(i) * 48.0 + 7.0, f64::from(j) * 30.0 + 5.0];
+                        let Some(l) = v.unproject_local(s) else {
+                            continue;
+                        };
+                        let depth = v.project_local(l).map_or(0.0, |q| q[2]);
+                        let y = v.camera.center.y + l[1] / v.world_size;
+                        if depth > v.distance * FAR || !(0.0..1.0).contains(&y) {
+                            continue;
+                        }
+                        let hits = tiles
+                            .iter()
+                            .filter(|t| {
+                                let (o, side) = local_rect(&v, **t);
+                                // Longitudes repeat on the globe.
+                                let turns: &[f64] = if v.globe > 0.0 {
+                                    &[-1.0, 0.0, 1.0]
+                                } else {
+                                    &[0.0]
+                                };
+                                l[1] >= o[1]
+                                    && l[1] < o[1] + side
+                                    && turns.iter().any(|t| {
+                                        (0.0..side).contains(&(l[0] + t * v.world_size - o[0]))
+                                    })
+                            })
+                            .count();
+                        assert_eq!(hits, 1, "{projection:?} z{z} p{p} {s:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn data_limits_are_respected() {
+        let mut c = WORLD;
+        c.min = World::from_lnglat(76.0, 44.0);
+        c.max = World::from_lnglat(78.0, 43.0);
+        c.max_zoom = 10;
+        let t = cover(&view(16.0, 0.0, 0.0, Projection::Mercator), &c);
+        assert!(t.iter().all(|t| t.id.z == 10));
+        // Outside the bounds only the overview of the world is asked for.
+        c.max = World::from_lnglat(76.5, 43.9);
+        let t = cover(&view(16.0, 0.0, 0.0, Projection::Mercator), &c);
+        assert!(!t.is_empty() && t.iter().all(|t| c.source(t.id).z == WORLD_ZOOM));
+    }
+
+    #[test]
+    fn gaps_are_filled_without_overlap() {
+        let a = TileId { z: 3, x: 4, y: 2 };
+        let want: Vec<Placement> = a.children().map(|id| Placement { id, wrap: 0 }).to_vec();
+        // Nothing but a grandparent: one piece with one window.
+        let g = a.parent().unwrap();
+        let p = resolve(&want, |t| t == g);
+        assert_eq!(p.len(), 1);
+        assert_eq!((p[0].place.id, p[0].clip), (g, [0.0, 0.0, 2048.0, 2048.0]));
+        // One child is ready, the rest comes from the parent.
+        let p = resolve(&want, |t| t == a || t == want[1].id);
+        assert_eq!(p.len(), 4);
+        let area: f32 = p
+            .iter()
+            .filter(|p| p.place.id == a)
+            .map(|p| (p.clip[2] - p.clip[0]) * (p.clip[3] - p.clip[1]))
+            .sum();
+        assert_eq!(area, 4096.0 * 4096.0 * 0.75);
+        // Zooming out: children stand in for the missing tile.
+        let up = [Placement { id: a, wrap: 0 }];
+        assert_eq!(resolve(&up, |t| t.z == 4).len(), 4);
+        assert!(resolve(&up, |_| false).is_empty());
+    }
+}

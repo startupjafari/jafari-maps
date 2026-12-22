@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8" />
+<title>@jafari/maps</title>
+<style>html,body{margin:0;height:100%;background:#080b12}#map{position:fixed;inset:0}</style>
+<div id="map"></div>
+<script type="module">
+  import { createMap } from '../dist/index.js';
+  const q = new URLSearchParams(location.search);
+  const n = (k, d) => (q.has(k) ? Number(q.get(k)) : d);
+  window.events = [];
+  try {
+    const map = await createMap({
+      container: document.getElementById('map'),
+      baseUrl: '',
+      dataset: {
+        id: 'kazakhstan', version: 'dev', bbox: [46.4, 40.5, 87.4, 55.5], min_zoom: 0, max_zoom: 14,
+        attribution: [{ text: '© OpenStreetMap contributors', url: 'https://www.openstreetmap.org/copyright' }],
+      },
+      center: [n('lng', 76.945), n('lat', 43.238)], zoom: n('zoom', 14), pitch: n('pitch', 0), bearing: n('bearing', 0),
+      theme: q.get('theme') ?? 'dark', language: q.get('lang') ?? 'ru', backend: q.get('backend') ?? 'auto',
+    });
+    if (q.has('globe')) map.setProjection('globe');
+    for (const e of ['load', 'idle', 'moveend', 'click', 'dblclick', 'contextmenu', 'hover', 'error']) map.on(e, (v) => window.events.push([e, v && 'originalEvent' in v ? { ...v, originalEvent: 0 } : v]));
+    window.map = map;
+  } catch (e) {
+    window.failure = String(e);
+  }
+</script>
+</html>

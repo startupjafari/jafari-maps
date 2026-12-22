@@ -1,0 +1,56 @@
+[package]
+name = "mapengine"
+description = "Jafari Map Engine: GPU vector map renderer without platform dependencies"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["native"]
+# Desktop graphics APIs, the fast zstd decoder and shader compilation.
+native = ["render", "geoformat/native", "wgpu/vulkan", "wgpu/metal", "wgpu/dx12"]
+# The renderer itself. Without it only tile preparation is built (web worker).
+render = ["dep:wgpu", "wgpu/std", "wgpu/wgsl"]
+
+[dependencies]
+geocore.workspace = true
+geoformat = { path = "../geoformat", default-features = false }
+bytemuck.workspace = true
+thiserror.workspace = true
+ttf-parser = { version = "0.25.1", default-features = false, features = ["std"] }
+wgpu = { version = "31.0.1", default-features = false, optional = true }
+
+[dev-dependencies]
+geosource.workspace = true
+png = "0.18"
+pollster = "1"
+
+[lints]
+workspace = true
+
+[[example]]
+name = "map_snapshot"
+required-features = ["native"]
+
+[[example]]
+name = "map_inspect"
+required-features = ["native"]
+
+[[example]]
+name = "map_bench"
+required-features = ["native"]
+
+[[test]]
+name = "render"
+required-features = ["native"]
+
+[[test]]
+name = "real_tiles"
+required-features = ["native"]
+
+[[example]]
+name = "map_serve"
+required-features = ["native"]

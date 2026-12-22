@@ -1,0 +1,131 @@
+import type { MapOptions } from './types.js';
+
+/** The part of the wasm bindings that the SDK uses (crates/mapengine-wasm). */
+export interface Engine {
+  free(): void;
+  resize(width: number, height: number, ratio: number): void;
+  needs_frame(): boolean;
+  frame(now: number): boolean;
+  moving(): boolean;
+  idle(): boolean;
+  camera(): Float64Array;
+  target(): Float64Array;
+  jump(lng: number, lat: number, zoom: number, bearing: number, pitch: number): void;
+  ease(lng: number, lat: number, zoom: number, bearing: number, pitch: number, now: number, ms: number): void;
+  fly(lng: number, lat: number, zoom: number, bearing: number, pitch: number, now: number): void;
+  stop(): void;
+  drag(x0: number, y0: number, x1: number, y1: number): void;
+  adjust(x: number, y: number, zoom: number, bearing: number, pitch: number): void;
+  fling(vx: number, vy: number, zoom: number, bearing: number, x: number, y: number, now: number): void;
+  fit(w: number, s: number, e: number, n: number, top: number, right: number, bottom: number, left: number, maxZoom: number): Float64Array;
+  set_padding(top: number, right: number, bottom: number, left: number): void;
+  project(lng: number, lat: number): Float64Array;
+  unproject(x: number, y: number): Float64Array;
+  wanted(): Uint32Array;
+  tile_ready(z: number, x: number, y: number, prepared: Uint8Array, blob: Uint8Array): void;
+  tile_empty(z: number, x: number, y: number): void;
+  tile_broken(z: number, x: number, y: number): void;
+  set_budget(bytes: number): void;
+  set_theme(light: boolean): void;
+  set_language(l: string): void;
+  set_visible(group: string, on: boolean): void;
+  set_buildings_3d(on: boolean): void;
+  set_globe(on: boolean): void;
+  set_reduced_motion(on: boolean): void;
+  set_overlay(id: string, kind: number, coords: Float64Array, parts: Uint32Array, polygons: Uint32Array, color: Float32Array, width: number, outlineColor: Float32Array, outline: number, order: number): void;
+  remove_overlay(id: string): void;
+  query(x: number, y: number, radius: number): unknown[];
+  labels(): string[];
+  tile_count(): number;
+  gpu_bytes(): number;
+}
+
+interface Glue {
+  default(o: { module_or_path: URL }): Promise<unknown>;
+  Map: {
+    create(canvas: HTMLCanvasElement, width: number, height: number, ratio: number, bbox: Float64Array, minZoom: number, maxZoom: number, lost: (message: string) => void): Promise<Engine>;
+  };
+}
+
+export type Backend = 'webgpu' | 'webgl2';
+
+async function load(backend: Backend): Promise<Glue> {
+  // Literal paths, so that bundlers find and copy the files. The casts keep
+  // the types independent of the generated code.
+  if (backend === 'webgpu') {
+    const glue = (await import('./wasm/webgpu.js' as string)) as Glue;
+    await glue.default({ module_or_path: new URL('./wasm/webgpu_bg.wasm', import.meta.url) });
+    return glue;
+  }
+  const glue = (await import('./wasm/webgl.js' as string)) as Glue;
+  await glue.default({ module_or_path: new URL('./wasm/webgl_bg.wasm', import.meta.url) });
+  return glue;
+}
+
+async function hasWebGpu(): Promise<boolean> {
+  // The object may exist without any adapter behind it.
+  const gpu = (navigator as { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
+  try {
+    return !!(await gpu?.requestAdapter());
+  } catch {
+    return false;
+  }
+}
+
+const loaded = new Map<Backend, Promise<Glue>>();
+
+export async function choose(wish: MapOptions['backend']): Promise<Backend[]> {
+  if (wish === 'webgpu' || wish === 'webgl2') return [wish];
+  return (await hasWebGpu()) ? ['webgpu', 'webgl2'] : ['webgl2'];
+}
+
+export async function createEngine(
+  backend: Backend,
+  canvas: HTMLCanvasElement,
+  size: { width: number; height: number; ratio: number },
+  data: { bbox: readonly number[]; min_zoom: number; max_zoom: number },
+  lost: (message: string) => void,
+): Promise<Engine> {
+  let glue = loaded.get(backend);
+  if (!glue) {
+    glue = load(backend);
+    loaded.set(backend, glue);
+    // A failed download may be tried again later.
+    glue.catch(() => loaded.delete(backend));
+  }
+  const { Map: M } = await glue;
+  return M.create(canvas, size.width, size.height, size.ratio, Float64Array.from(data.bbox), data.min_zoom, data.max_zoom, lost);
+}
+
+/** Far outside any screen, like the engine's own answer for places out of sight. */
+const NOWHERE = -1e6;
+
+/**
+ * Takes the place of an engine whose GPU was lost. A failed wasm call can
+ * leave the engine locked, while the application may go on calling the map.
+ * Remembers where the camera should be when the new engine is ready.
+ */
+export function standIn(camera: number[]): Engine {
+  const at = () => Float64Array.from(camera);
+  const go = (...c: number[]) => void (camera = c.slice(0, 5));
+  const nothing = () => {};
+  const known: Partial<Engine> = {
+    camera: at,
+    target: at,
+    jump: go,
+    ease: go,
+    fly: go,
+    fit: at,
+    project: () => Float64Array.of(NOWHERE, NOWHERE),
+    unproject: () => Float64Array.from(camera.slice(0, 2)),
+    wanted: () => new Uint32Array(),
+    query: () => [],
+    labels: () => [],
+    needs_frame: () => false,
+    moving: () => false,
+    idle: () => false,
+    tile_count: () => 0,
+    gpu_bytes: () => 0,
+  };
+  return new Proxy(known as Engine, { get: (o, k) => (o as unknown as Record<PropertyKey, unknown>)[k] ?? nothing });
+}

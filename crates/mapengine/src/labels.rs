@@ -1,0 +1,1265 @@
+//! Labels: choosing, placing without collisions, fading, laying out.
+//!
+//! Placement runs a few times per second; between runs the chosen labels are
+//! only projected again, so they stick to the map while it moves.
+
+use crate::camera::{View, World};
+use crate::cover::{Piece, local_rect};
+use crate::icons::Icon;
+use crate::prepare::LabelSource;
+use crate::style::{self, Group, LabelStyle, SCENE, Theme, Visible, Weight};
+use crate::text::{ATLAS, Atlas, EM, Fonts, Shaped, Symbol, wrap};
+use bytemuck::{Pod, Zeroable};
+use geocore::{Class, Layer};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Language {
+    Kk = 1,
+    Ru = 2,
+    En = 3,
+}
+
+/// One screen-aligned quad: a glyph, an icon or a rounded box.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct Quad {
+    /// CSS pixels.
+    pub center: [f32; 2],
+    pub half: [f32; 2],
+    /// Cosine and sine of the rotation.
+    pub turn: [f32; 2],
+    /// Atlas pixels.
+    pub uv: [u16; 4],
+    pub color: [u8; 4],
+    pub edge: [u8; 4],
+    /// Glyph: field range in CSS pixels, halo width (0 = the glyph itself), 0.
+    /// Box: corner radius, edge width, 1.
+    pub shape: [f32; 3],
+}
+
+fn bytes(c: [f32; 4], alpha: f32) -> [u8; 4] {
+    let q = |v: f32| (v * 255.0).round() as u8;
+    [q(c[0]), q(c[1]), q(c[2]), q(c[3] * alpha)]
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    Center,
+    Right,
+    Left,
+    Below,
+    Above,
+}
+
+type Rect = [f32; 4];
+
+/// Screen index of taken rectangles.
+struct Grid {
+    cells: HashMap<(i32, i32), Vec<Rect>>,
+}
+
+impl Grid {
+    const CELL: f32 = 64.0;
+
+    fn each(r: &Rect, mut f: impl FnMut((i32, i32)) -> bool) -> bool {
+        let c = r.map(|v| (v / Self::CELL).floor() as i32);
+        (c[1]..=c[3]).any(|y| (c[0]..=c[2]).any(|x| f((x, y))))
+    }
+
+    fn free(&self, r: &Rect) -> bool {
+        !Self::each(r, |c| {
+            self.cells.get(&c).is_some_and(|v| {
+                v.iter()
+                    .any(|o| r[0] < o[2] && o[0] < r[2] && r[1] < o[3] && o[1] < r[3])
+            })
+        })
+    }
+
+    fn take(&mut self, r: Rect) {
+        Self::each(&r, |c| {
+            self.cells.entry(c).or_default().push(r);
+            false
+        });
+    }
+}
+
+enum Anchor {
+    Point(World),
+    /// Along a line: tile corner, world units per tile unit, distance from
+    /// the start in tile units.
+    Line {
+        source: Arc<LabelSource>,
+        corner: World,
+        unit: f64,
+        at: f32,
+    },
+}
+
+struct Label {
+    key: u64,
+    style: &'static LabelStyle,
+    class: Class,
+    id: u64,
+    name: String,
+    lines: Vec<Arc<Shaped>>,
+    anchor: Anchor,
+    side: Side,
+    /// Only the icon found room.
+    icon_only: bool,
+    kind: Kind,
+    /// (order, rank) and text identity for repeats.
+    order: (u16, i64),
+    text: u64,
+    opacity: f32,
+    shown: bool,
+    /// Rectangles on the screen in the last frame, for picking.
+    rects: Vec<Rect>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Text,
+    /// Text beside a dot (settlements at low zoom).
+    Dot,
+    Icon(Icon),
+    /// Icon without a plate.
+    Bare(Icon),
+    Shield,
+}
+
+pub struct Hit {
+    pub id: u64,
+    pub class: Class,
+    pub name: String,
+    pub world: World,
+}
+
+#[derive(Default)]
+pub struct Quads {
+    pub plates: Vec<Quad>,
+    pub halos: Vec<Quad>,
+    pub glyphs: Vec<Quad>,
+}
+
+/// What the placer needs to know about the map around it.
+pub struct Scene<'a> {
+    pub view: &'a View,
+    pub theme: Theme,
+    pub language: Language,
+    pub visible: Visible,
+}
+
+#[derive(Default)]
+pub struct Labels {
+    pub fonts: Fonts,
+    pub atlas: Atlas,
+    labels: Vec<Label>,
+}
+
+const LINE_HEIGHT: f32 = 1.16;
+/// Baseline below the visual middle of a line, em.
+const BASELINE: f32 = 0.36;
+const PLATE: f32 = 18.0;
+const FADE_MS: f32 = 200.0;
+/// Labels may start this far outside the screen, so they do not pop in.
+const MARGIN: f32 = 80.0;
+
+fn hash(parts: &[&[u8]]) -> u64 {
+    // FNV-1a: stable between runs, good enough for identity of labels.
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for b in parts.iter().flat_map(|p| p.iter().chain(&[0xff])) {
+        h = (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3);
+    }
+    h
+}
+
+fn half_height(size: f32, lines: usize) -> f32 {
+    size * (LINE_HEIGHT * lines as f32 - 0.12) / 2.0
+}
+
+impl Label {
+    fn gap(&self) -> f32 {
+        match self.kind {
+            Kind::Icon(_) => PLATE / 2.0 + 4.0,
+            Kind::Bare(_) => 9.0,
+            Kind::Dot => 7.0,
+            _ => 0.0,
+        }
+    }
+
+    fn size(&self, zoom: f32) -> f32 {
+        style::at(self.style.size, zoom)
+    }
+
+    /// Text rectangle relative to the anchor.
+    fn text_rect(&self, side: Side, size: f32) -> Rect {
+        let w = self.lines.iter().map(|l| l.width).fold(0.0, f32::max) * size;
+        let h = half_height(size, self.lines.len());
+        let g = self.gap();
+        match side {
+            Side::Center => [-w / 2.0, -h, w / 2.0, h],
+            Side::Right => [g, -h, g + w, h],
+            Side::Left => [-g - w, -h, -g, h],
+            Side::Below => [-w / 2.0, g, w / 2.0, g + 2.0 * h],
+            Side::Above => [-w / 2.0, -g - 2.0 * h, w / 2.0, -g],
+        }
+    }
+
+    fn icon_rect(&self) -> Option<Rect> {
+        let r = match self.kind {
+            Kind::Icon(_) => PLATE / 2.0 + 1.0,
+            Kind::Bare(_) => 7.0,
+            Kind::Dot => 4.0,
+            _ => return None,
+        };
+        Some([-r, -r, r, r])
+    }
+}
+
+/// Glyph centres and directions along a polyline on the screen.
+struct Along {
+    glyphs: Vec<([f32; 2], [f32; 2])>,
+    /// Sharpest turn between neighbouring glyphs, cosine.
+    bend: f32,
+}
+
+fn lay_along(
+    view: &View,
+    source: &LabelSource,
+    corner: World,
+    unit: f64,
+    at: f32,
+    text: &Shaped,
+    size: f32,
+) -> Option<Along> {
+    let base = {
+        // The corner already belongs to the right copy of the world.
+        let dx = corner.x - view.camera.center.x;
+        [
+            dx * view.world_size,
+            (corner.y - view.camera.center.y) * view.world_size,
+        ]
+    };
+    let scale = unit * view.world_size;
+    let screen = |p: [f32; 2]| {
+        let l = [0, 1].map(|i| base[i] + f64::from(p[i]) * scale);
+        view.project_local(l).map(|s| [s[0] as f32, s[1] as f32])
+    };
+    let pts: &[[i16; 2]] = &source.points;
+    let f = |i: usize| pts[i].map(f32::from);
+    // The segment that holds the anchor.
+    let (mut seg, mut before) = (0, 0.0);
+    let mut len = 0.0;
+    for i in 0..pts.len() - 1 {
+        let (a, b) = (f(i), f(i + 1));
+        len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        seg = i;
+        if before + len >= at {
+            break;
+        }
+        before += len;
+    }
+    let t = if len > 0.0 {
+        ((at - before) / len).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let (a, b) = (f(seg), f(seg + 1));
+    let middle = screen([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])?;
+    // Screen path long enough on both sides, with distances from the anchor.
+    let need = text.width * size / 2.0 + size * 2.0;
+    let walk = |ids: &mut dyn Iterator<Item = usize>| -> Option<Path> {
+        let mut out = vec![(middle, 0.0)];
+        let (mut last, mut d) = (middle, 0.0);
+        for i in ids {
+            let p = screen(f(i))?;
+            let step = (p[0] - last[0]).hypot(p[1] - last[1]);
+            if step < 0.01 {
+                continue;
+            }
+            d += step;
+            out.push((p, d));
+            last = p;
+            if d >= need {
+                return Some(out);
+            }
+        }
+        (d >= need - size * 1.9).then_some(out)
+    };
+    let forward = walk(&mut (seg + 1..pts.len()))?;
+    let back = walk(&mut (0..=seg).rev())?;
+    // Meanders smaller than a letter would throw the letters about.
+    let (middle, forward, back) = smooth(&forward, &back, size)?;
+    let point = |s: f32| -> [f32; 2] {
+        let (path, s) = if s >= 0.0 { (&forward, s) } else { (&back, -s) };
+        let i = path
+            .partition_point(|p| p.1 <= s)
+            .clamp(1, path.len().max(2) - 1);
+        let (Some(a), Some(b)) = (path.get(i - 1), path.get(i)) else {
+            return middle;
+        };
+        let t = (s - a.1) / (b.1 - a.1).max(1e-6);
+        [
+            a.0[0] + (b.0[0] - a.0[0]) * t,
+            a.0[1] + (b.0[1] - a.0[1]) * t,
+        ]
+    };
+    let half = text.width * size / 2.0;
+    let length = |p: &Path| p.last().map_or(0.0, |p| p.1);
+    if length(&forward) < half || length(&back) < half {
+        return None;
+    }
+    let (l, r) = (point(-half), point(half));
+    // Text always reads left to right, and bottom to top when vertical.
+    let flip = if (r[0] - l[0]).abs() > 2.0 {
+        r[0] < l[0]
+    } else {
+        r[1] > l[1]
+    };
+    let sign = if flip { -1.0 } else { 1.0 };
+    let mut out = Along {
+        glyphs: Vec::with_capacity(text.glyphs.len()),
+        bend: 1.0,
+    };
+    for (i, (_, x)) in text.glyphs.iter().enumerate() {
+        let end = text.glyphs.get(i + 1).map_or(text.width, |g| g.1);
+        let mid = ((x + end) / 2.0 * size - half) * sign;
+        // Directions are averaged over a letter, which rounds off corners.
+        let w = size * 0.55;
+        let (p, q) = (point(mid - w), point(mid + w));
+        let d = [(q[0] - p[0]) * sign, (q[1] - p[1]) * sign];
+        let n = d[0].hypot(d[1]).max(1e-6);
+        let d = [d[0] / n, d[1] / n];
+        if let Some((_, e)) = out.glyphs.last() {
+            let e: &[f32; 2] = e;
+            out.bend = out.bend.min(d[0] * e[0] + d[1] * e[1]);
+        }
+        let c = point(mid);
+        // Pull towards the averaged chord as well.
+        let c = [
+            (c[0] * 2.0 + p[0] + q[0]) / 4.0,
+            (c[1] * 2.0 + p[1] + q[1]) / 4.0,
+        ];
+        out.glyphs.push((c, d));
+    }
+    Some(out)
+}
+
+type Path = Vec<([f32; 2], f32)>;
+
+/// Averages a path over a window of a few letters and measures it again.
+/// The path is given as its two halves from the middle outwards.
+fn smooth(forward: &Path, back: &Path, size: f32) -> Option<([f32; 2], Path, Path)> {
+    let all: Path = back
+        .iter()
+        .skip(1)
+        .rev()
+        .map(|p| (p.0, -p.1))
+        .chain(forward.iter().copied())
+        .collect();
+    let (from, to) = (all.first()?.1, all.last()?.1);
+    let step = size * 0.6;
+    let at = |s: f32| -> [f32; 2] {
+        let i = all.partition_point(|p| p.1 <= s).clamp(1, all.len() - 1);
+        let (a, b) = (all[i - 1], all[i]);
+        let t = ((s - a.1) / (b.1 - a.1).max(1e-6)).clamp(0.0, 1.0);
+        [
+            a.0[0] + (b.0[0] - a.0[0]) * t,
+            a.0[1] + (b.0[1] - a.0[1]) * t,
+        ]
+    };
+    if all.len() < 2 {
+        return None;
+    }
+    let mean = |s: f32| {
+        // Near an end the window shrinks on both sides, so the end stays.
+        let r = (size * 1.8).min(s - from).min(to - s).max(0.0);
+        let mut m = [0.0; 2];
+        for k in -4..=4 {
+            let p = at(s + r * k as f32 / 4.0);
+            m = [m[0] + p[0] / 9.0, m[1] + p[1] / 9.0];
+        }
+        m
+    };
+    let middle = mean(0.0);
+    let half = |sign: f32, end: f32| {
+        let mut out = vec![(middle, 0.0)];
+        let (mut last, mut d, mut s) = (middle, 0.0, step);
+        while s < end + step {
+            let p = mean(sign * s.min(end));
+            d += (p[0] - last[0]).hypot(p[1] - last[1]);
+            out.push((p, d));
+            last = p;
+            s += step;
+        }
+        out
+    };
+    Some((middle, half(1.0, to), half(-1.0, -from)))
+}
+
+type MakeLabel<'a> = dyn Fn(u64, String, Vec<Arc<Shaped>>, Anchor, Kind, (u16, i64)) -> Label + 'a;
+
+impl Labels {
+    pub fn clear(&mut self) {
+        self.labels.clear();
+    }
+
+    pub fn count(&self) -> usize {
+        self.labels.iter().filter(|l| l.shown).count()
+    }
+
+    fn name<'a>(&self, s: &'a LabelSource, lang: Language) -> Option<&'a str> {
+        let order = [lang as usize, 0, 2, 3, 1];
+        order
+            .iter()
+            .map(|&i| s.names[i].trim())
+            .find(|n| !n.is_empty() && self.fonts.can_draw(n))
+    }
+
+    /// Chooses labels for the current view. Tiles come with their labels.
+    pub fn place(&mut self, scene: &Scene, tiles: &[(Piece, &[Arc<LabelSource>])]) {
+        let view = scene.view;
+        let zoom = view.camera.zoom as f32;
+        let mut old: HashMap<u64, (f32, Side)> = HashMap::new();
+        for l in &self.labels {
+            old.insert(l.key, (l.opacity, l.side));
+        }
+        let mut list: Vec<Label> = Vec::new();
+        for (piece, sources) in tiles {
+            for s in *sources {
+                self.candidates(scene, piece, s, &mut list);
+            }
+        }
+        list.sort_by(|a, b| {
+            let seen = |l: &Label| !old.contains_key(&l.key);
+            (a.order.0, -a.order.1, seen(a), a.key).cmp(&(b.order.0, -b.order.1, seen(b), b.key))
+        });
+        let mut grid = Grid {
+            cells: HashMap::new(),
+        };
+        let mut used: HashMap<u64, Vec<[f32; 2]>> = HashMap::new();
+        let mut keys = std::collections::HashSet::new();
+        let (w, h) = (view.viewport.width as f32, view.viewport.height as f32);
+        let mut chosen: Vec<Label> = Vec::new();
+        for mut l in list {
+            if chosen.len() >= 700 || keys.contains(&l.key) {
+                continue;
+            }
+            let size = l.size(zoom);
+            let accepted = match &l.anchor {
+                Anchor::Point(world) => {
+                    let Some(p) = view.project_local(view.local(*world)) else {
+                        continue;
+                    };
+                    let at = [p[0] as f32, p[1] as f32];
+                    if at[0] < -MARGIN
+                        || at[1] < -MARGIN
+                        || at[0] > w + MARGIN
+                        || at[1] > h + MARGIN
+                        || view.haze(p[2]) > 0.35
+                    {
+                        continue;
+                    }
+                    let apart = match l.kind {
+                        Kind::Shield => 240.0,
+                        _ if l.style.group == Group::Transit => 90.0,
+                        _ if l.class.layer() == Some(Layer::Poi) => 60.0,
+                        _ => 24.0,
+                    };
+                    let near = |q: &[f32; 2]| (q[0] - at[0]).hypot(q[1] - at[1]) < apart;
+                    if used.get(&l.text).is_some_and(|v| v.iter().any(near)) {
+                        continue;
+                    }
+                    let shift = |r: Rect, pad: f32| {
+                        [
+                            at[0] + r[0] - pad,
+                            at[1] + r[1] - pad,
+                            at[0] + r[2] + pad,
+                            at[1] + r[3] + pad,
+                        ]
+                    };
+                    let pad = match l.class.layer() {
+                        Some(Layer::Poi) => 4.0,
+                        Some(Layer::Place) => 6.0,
+                        _ => 2.5,
+                    };
+                    let icon = l.icon_rect().map(|r| shift(r, 2.0));
+                    if icon.is_some_and(|r| !grid.free(&r)) {
+                        continue;
+                    }
+                    let sides: &[Side] = match l.kind {
+                        Kind::Icon(_) => &[Side::Right, Side::Left, Side::Below],
+                        Kind::Bare(_) => &[Side::Below, Side::Right, Side::Left],
+                        Kind::Dot => &[Side::Right, Side::Left, Side::Above, Side::Below],
+                        _ => &[Side::Center],
+                    };
+                    // The side of the last time comes first: labels do not jump.
+                    let last = old.get(&l.key).map(|o| o.1).filter(|s| sides.contains(s));
+                    let fit = last.iter().chain(sides).find(|s| {
+                        !l.lines.is_empty() && grid.free(&shift(l.text_rect(**s, size), pad))
+                    });
+                    match fit {
+                        Some(s) => {
+                            l.side = *s;
+                            grid.take(shift(l.text_rect(*s, size), pad));
+                        }
+                        None if matches!(l.kind, Kind::Icon(_))
+                            && (l.lines.is_empty() || zoom > l.style.min_zoom + 0.7) =>
+                        {
+                            l.icon_only = true;
+                        }
+                        None => continue,
+                    }
+                    if let Some(r) = icon {
+                        grid.take(r);
+                    }
+                    used.entry(l.text).or_default().push(at);
+                    true
+                }
+                Anchor::Line {
+                    source,
+                    corner,
+                    unit,
+                    at,
+                } => {
+                    let text = &l.lines[0];
+                    let Some(a) = lay_along(view, source, *corner, *unit, *at, text, size) else {
+                        continue;
+                    };
+                    let Some(m) = a.glyphs.get(a.glyphs.len() / 2) else {
+                        continue;
+                    };
+                    if a.bend < 0.86
+                        || m.0[0] < -MARGIN
+                        || m.0[1] < -MARGIN
+                        || m.0[0] > w + MARGIN
+                        || m.0[1] > h + MARGIN
+                    {
+                        continue;
+                    }
+                    let near = |q: &[f32; 2]| (q[0] - m.0[0]).hypot(q[1] - m.0[1]) < 260.0;
+                    if used.get(&l.text).is_some_and(|v| v.iter().any(near)) {
+                        continue;
+                    }
+                    let r = size * 0.62 + 1.5;
+                    let rects: Vec<Rect> = a
+                        .glyphs
+                        .iter()
+                        .map(|g| [g.0[0] - r, g.0[1] - r, g.0[0] + r, g.0[1] + r])
+                        .collect();
+                    if !rects.iter().all(|r| grid.free(r)) {
+                        continue;
+                    }
+                    rects.into_iter().for_each(|r| grid.take(r));
+                    used.entry(l.text).or_default().push(m.0);
+                    true
+                }
+            };
+            if accepted {
+                keys.insert(l.key);
+                l.opacity = old.get(&l.key).map_or(0.0, |o| o.0);
+                l.shown = true;
+                chosen.push(l);
+            }
+        }
+        // The rejected ones fade out where they are.
+        for mut l in self.labels.drain(..) {
+            if !keys.contains(&l.key) && l.opacity > 0.0 {
+                l.shown = false;
+                chosen.push(l);
+            }
+        }
+        self.labels = chosen;
+    }
+
+    fn candidates(
+        &mut self,
+        scene: &Scene,
+        piece: &Piece,
+        s: &Arc<LabelSource>,
+        out: &mut Vec<Label>,
+    ) {
+        let view = scene.view;
+        let zoom = view.camera.zoom as f32;
+        let class = Class(s.class);
+        let Some(style) = style::label_style(class) else {
+            return;
+        };
+        let on = scene.visible.has(style.group)
+            && (scene.visible.has(Group::Labels) || style.icon.is_some())
+            && (class != Class::HOUSE_NUMBER || scene.visible.has(Group::Buildings));
+        if !on || s.points.is_empty() {
+            return;
+        }
+        let (origin, side) = local_rect(view, piece.place);
+        let scale = side / 4096.0;
+        let n = f64::from(1u32 << piece.place.id.z);
+        let corner = World {
+            x: f64::from(piece.place.id.x) / n + f64::from(piece.place.wrap),
+            y: f64::from(piece.place.id.y) / n,
+        };
+        let unit = 1.0 / n / 4096.0;
+        let inside = |p: [f32; 2]| {
+            p[0] >= piece.clip[0]
+                && p[1] >= piece.clip[1]
+                && p[0] < piece.clip[2]
+                && p[1] < piece.clip[3]
+        };
+        let world = |p: [f32; 2]| World {
+            x: corner.x + f64::from(p[0]) * unit,
+            y: corner.y + f64::from(p[1]) * unit,
+        };
+        let label = |key, name: String, lines, anchor, kind, order| Label {
+            key,
+            style,
+            class,
+            id: s.id,
+            text: hash(&[name.as_bytes(), &[style.group as u8]]),
+            name,
+            lines,
+            anchor,
+            side: Side::Center,
+            icon_only: false,
+            kind,
+            order,
+            opacity: 0.0,
+            shown: true,
+            rects: Vec::new(),
+        };
+
+        if s.line {
+            self.line_candidates(
+                scene,
+                s,
+                style,
+                &inside,
+                &world,
+                (origin, scale),
+                (corner, unit),
+                &label,
+                out,
+            );
+            return;
+        }
+        let bonus = match (class, s.capital) {
+            (Class::CITY, 1) => 8,
+            (Class::CITY, 2) => 4,
+            _ => 0,
+        };
+        // Capitals appear earlier than the zoom of their class.
+        if zoom < style.min_zoom - f32::from(bonus) * 0.25 || zoom >= style.max_zoom {
+            return;
+        }
+        let p = s.points[0].map(f32::from);
+        if !inside(p) {
+            return;
+        }
+        // Cheap rejection before any text work.
+        if view.globe == 0.0 && view.camera.pitch < 1.0 {
+            let l = [0, 1].map(|i| origin[i] + f64::from(p[i]) * scale);
+            let reach = view.viewport.width.hypot(view.viewport.height) + 200.0;
+            if l[0].abs() > reach || l[1].abs() > reach {
+                return;
+            }
+        }
+        let name = self.name(s, scene.language).unwrap_or("").to_owned();
+        if name.is_empty() && (style.icon.is_none() || class == Class::POI_OTHER) {
+            return;
+        }
+        let kind = match style.icon {
+            Some(i @ (Icon::Peak | Icon::Pass)) => Kind::Bare(i),
+            Some(i) => Kind::Icon(i),
+            None if matches!(class, Class::CITY | Class::TOWN | Class::VILLAGE) && zoom < 8.5 => {
+                Kind::Dot
+            }
+            None => Kind::Text,
+        };
+        let text = if style.upper {
+            name.to_uppercase()
+        } else {
+            name.clone()
+        };
+        let mut lines: Vec<Arc<Shaped>> = Vec::new();
+        if !text.is_empty() {
+            let max = match kind {
+                Kind::Dot => 14.0,
+                Kind::Icon(_) => 11.0,
+                _ => 9.5,
+            };
+            let fonts = &mut self.fonts;
+            let mut width = |t: &str| fonts.shape(t, style.weight, style.tracking).width;
+            let mut parts = wrap(&text, &mut width, max);
+            if let (Kind::Bare(_), Some(e)) = (kind, s.elevation) {
+                let m = if scene.language == Language::En {
+                    "m"
+                } else {
+                    "м"
+                };
+                parts.push(format!("{e} {m}"));
+            }
+            lines = parts
+                .iter()
+                .map(|t| fonts.shape(t, style.weight, style.tracking))
+                .collect();
+        }
+        if s.room > 0.0 {
+            // A name of an area must roughly fit into it.
+            let w = lines.iter().map(|l| l.width).fold(0.0, f32::max) * style::at(style.size, zoom);
+            if s.room * scale as f32 * 2.6 < w {
+                return;
+            }
+        }
+        let rank = if s.room > 0.0 {
+            (s.room * scale as f32) as i64
+        } else {
+            s.rank
+        };
+        let key = hash(&[&s.id.to_le_bytes(), &s.class.to_le_bytes(), name.as_bytes()]);
+        out.push(label(
+            key,
+            name,
+            lines,
+            Anchor::Point(world(p)),
+            kind,
+            (style.order - bonus, rank),
+        ));
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    fn line_candidates(
+        &mut self,
+        scene: &Scene,
+        s: &Arc<LabelSource>,
+        style: &'static LabelStyle,
+        inside: &dyn Fn([f32; 2]) -> bool,
+        world: &dyn Fn([f32; 2]) -> World,
+        (origin, scale): ([f64; 2], f64),
+        (corner, unit): (World, f64),
+        label: &MakeLabel,
+        out: &mut Vec<Label>,
+    ) {
+        let view = scene.view;
+        let zoom = view.camera.zoom as f32;
+        let class = Class(s.class);
+        let pts: Vec<[f32; 2]> = s.points.iter().map(|p| p.map(f32::from)).collect();
+        let total: f32 = pts
+            .windows(2)
+            .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+            .sum();
+        // Anchors depend on the whole zoom only, so they stay while zooming.
+        let step = 2f32.powf(zoom.floor() - zoom);
+        let steady = scale as f32 * step;
+        let at = |d: f32| {
+            let mut left = d;
+            for w in pts.windows(2) {
+                let l = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+                if left <= l && l > 0.0 {
+                    let t = left / l;
+                    return [
+                        w[0][0] + (w[1][0] - w[0][0]) * t,
+                        w[0][1] + (w[1][1] - w[0][1]) * t,
+                    ];
+                }
+                left -= l;
+            }
+            pts[pts.len() - 1]
+        };
+        let near = |p: [f32; 2]| {
+            let l = [0, 1].map(|i| origin[i] + f64::from(p[i]) * scale);
+            let reach = (view.viewport.width.hypot(view.viewport.height) + 200.0)
+                * if view.camera.pitch > 1.0 { 4.0 } else { 1.0 };
+            inside(p) && l[0].abs() < reach && l[1].abs() < reach
+        };
+        let spread = |spacing: f32, f: &mut dyn FnMut(f32, [f32; 2])| {
+            let n = ((total * steady / spacing).floor() as usize).clamp(1, 64);
+            for k in 0..n {
+                let d = (k as f32 + 0.5) / n as f32 * total;
+                let p = at(d);
+                if near(p) {
+                    f(d, p);
+                }
+            }
+        };
+
+        let plate_zoom = match class {
+            Class::MOTORWAY | Class::TRUNK => 6.5,
+            Class::PRIMARY => 8.5,
+            Class::SECONDARY => 10.5,
+            Class::TERTIARY => 12.5,
+            _ => 99.0,
+        };
+        let number = s.reference.split(';').next().unwrap_or("").trim();
+        if !number.is_empty()
+            && zoom >= plate_zoom
+            && number.chars().count() <= 9
+            && self.fonts.can_draw(number)
+            && total * scale as f32 > 40.0
+        {
+            let shaped = self.fonts.shape(number, Weight::SemiBold, 0.01);
+            spread(420.0, &mut |d, p| {
+                let key = hash(&[
+                    number.as_bytes(),
+                    b"#",
+                    &world(p).x.to_le_bytes(),
+                    &d.to_le_bytes(),
+                ]);
+                out.push(label(
+                    key,
+                    number.to_owned(),
+                    vec![shaped.clone()],
+                    Anchor::Point(world(p)),
+                    Kind::Shield,
+                    (style.order - 10, 0),
+                ));
+            });
+        }
+        if zoom < style.min_zoom || zoom >= style.max_zoom {
+            return;
+        }
+        let Some(name) = self.name(s, scene.language) else {
+            return;
+        };
+        if name == number {
+            return;
+        }
+        let shaped = self.fonts.shape(name, style.weight, 0.02);
+        let width = shaped.width * style::at(style.size, zoom);
+        if width > total * scale as f32 {
+            return;
+        }
+        spread(width + 320.0, &mut |d, p| {
+            let key = hash(&[
+                name.as_bytes(),
+                &world(p).x.to_le_bytes(),
+                &world(p).y.to_le_bytes(),
+            ]);
+            let anchor = Anchor::Line {
+                source: s.clone(),
+                corner,
+                unit,
+                at: d,
+            };
+            out.push(label(
+                key,
+                name.to_owned(),
+                vec![shaped.clone()],
+                anchor,
+                Kind::Text,
+                (style.order, s.rank),
+            ));
+        });
+    }
+
+    /// Advances fading; true while something still changes.
+    pub fn fade(&mut self, ms: f32, instant: bool) -> bool {
+        let step = if instant { 1.0 } else { ms / FADE_MS };
+        let mut busy = false;
+        for l in &mut self.labels {
+            let goal = if l.shown { 1.0 } else { 0.0 };
+            if l.opacity != goal {
+                l.opacity = if l.shown {
+                    (l.opacity + step).min(1.0)
+                } else {
+                    (l.opacity - step).max(0.0)
+                };
+                busy |= l.opacity != goal;
+            }
+        }
+        self.labels.retain(|l| l.shown || l.opacity > 0.0);
+        busy
+    }
+
+    /// Quads of the current frame. `crisp` aligns upright text to device
+    /// pixels, which must not be done while the map moves.
+    pub fn emit(&mut self, scene: &Scene, crisp: bool) -> Quads {
+        let mut out = Quads::default();
+        let view = scene.view;
+        let zoom = view.camera.zoom as f32;
+        let ratio = view.viewport.ratio as f32;
+        let halo = style::ink(scene.theme, SCENE.halo);
+        let Self {
+            fonts,
+            atlas,
+            labels,
+        } = self;
+        for l in labels.iter_mut() {
+            l.rects.clear();
+            if l.opacity <= 0.0 {
+                continue;
+            }
+            let size = l.size(zoom);
+            let ink = style::ink(scene.theme, l.style.ink);
+            let mut glyph = |s: Symbol,
+                             pen: [f32; 2],
+                             turn: [f32; 2],
+                             size: f32,
+                             color: [f32; 4],
+                             halo_px: f32,
+                             alpha: f32| {
+                let sp = atlas.sprite(fonts, s);
+                if sp.rect[2] == 0 {
+                    return;
+                }
+                let k = size / EM;
+                let half = [
+                    f32::from(sp.rect[2]) * k / 2.0,
+                    f32::from(sp.rect[3]) * k / 2.0,
+                ];
+                let c = [sp.offset[0] * size + half[0], sp.offset[1] * size + half[1]];
+                let center = [
+                    pen[0] + c[0] * turn[0] - c[1] * turn[1],
+                    pen[1] + c[0] * turn[1] + c[1] * turn[0],
+                ];
+                let q = Quad {
+                    center,
+                    half,
+                    turn,
+                    uv: sp.rect,
+                    color: bytes(color, alpha),
+                    edge: [0; 4],
+                    shape: [2.0 * crate::sdf::SPREAD * k, 0.0, 0.0],
+                };
+                if halo_px > 0.0 {
+                    out.halos.push(Quad {
+                        color: bytes(halo, alpha * 0.92),
+                        shape: [q.shape[0], halo_px, 0.0],
+                        ..q
+                    });
+                }
+                out.glyphs.push(q);
+            };
+            let halo_px = (size * 0.13).clamp(1.2, 2.2);
+            match &l.anchor {
+                Anchor::Line {
+                    source,
+                    corner,
+                    unit,
+                    at,
+                } => {
+                    let Some(a) = lay_along(view, source, *corner, *unit, *at, &l.lines[0], size)
+                    else {
+                        continue;
+                    };
+                    if a.bend < 0.5 {
+                        continue;
+                    }
+                    for ((s, x), (c, d)) in l.lines[0].glyphs.iter().zip(&a.glyphs) {
+                        let i = l.lines[0].glyphs.partition_point(|g| g.1 <= *x);
+                        let end = l.lines[0].glyphs.get(i).map_or(l.lines[0].width, |g| g.1);
+                        // From the middle of the letter back to its pen position.
+                        let (dx, dy) = (-(end - x) / 2.0 * size, BASELINE * size);
+                        let pen = [c[0] + dx * d[0] - dy * d[1], c[1] + dx * d[1] + dy * d[0]];
+                        glyph(*s, pen, *d, size, ink, halo_px, l.opacity);
+                        let r = size * 0.55;
+                        l.rects.push([c[0] - r, c[1] - r, c[0] + r, c[1] + r]);
+                    }
+                }
+                Anchor::Point(w) => {
+                    let Some(p) = view.project_local(view.local(*w)) else {
+                        continue;
+                    };
+                    let alpha = l.opacity * (1.0 - view.haze(p[2]) as f32);
+                    let snap = |v: f64| {
+                        let v = v as f32;
+                        if crisp {
+                            (v * ratio).round() / ratio
+                        } else {
+                            v
+                        }
+                    };
+                    let at = [snap(p[0]), snap(p[1])];
+                    if at[0] < -400.0
+                        || at[1] < -200.0
+                        || at[0] > view.viewport.width as f32 + 400.0
+                        || at[1] > view.viewport.height as f32 + 200.0
+                    {
+                        continue;
+                    }
+                    let upright = [1.0, 0.0];
+                    let plate = |half: [f32; 2], radius: f32, color, edge, width: f32| Quad {
+                        center: at,
+                        half,
+                        turn: upright,
+                        uv: [0; 4],
+                        color: bytes(color, alpha),
+                        edge: bytes(edge, alpha),
+                        shape: [radius, width, 1.0],
+                    };
+                    let (mut color, mut halo_px) = (ink, halo_px);
+                    match l.kind {
+                        Kind::Icon(i) => {
+                            let h = PLATE / 2.0;
+                            out.plates.push(plate([h + 1.0; 2], 6.5, ink, halo, 1.2));
+                            let s = 11.5;
+                            glyph(
+                                Symbol::Icon(i),
+                                [at[0] - s / 2.0, at[1] - s / 2.0],
+                                upright,
+                                s,
+                                halo,
+                                0.0,
+                                alpha,
+                            );
+                        }
+                        Kind::Bare(i) => {
+                            let s = 11.0;
+                            glyph(
+                                Symbol::Icon(i),
+                                [at[0] - s / 2.0, at[1] - s / 2.0],
+                                upright,
+                                s,
+                                ink,
+                                1.4,
+                                alpha,
+                            );
+                        }
+                        Kind::Dot => {
+                            out.plates.push(plate([3.6; 2], 3.6, ink, halo, 1.3));
+                        }
+                        Kind::Shield => {
+                            let [text, fill, edge] = style::shield(scene.theme, l.class);
+                            let half = [l.lines[0].width * 10.5 / 2.0 + 5.0, 8.0];
+                            out.plates.push(plate(half, 4.5, fill, edge, 1.0));
+                            (color, halo_px) = (text, 0.0);
+                            l.rects.push([
+                                at[0] - half[0],
+                                at[1] - half[1],
+                                at[0] + half[0],
+                                at[1] + half[1],
+                            ]);
+                        }
+                        Kind::Text => {}
+                    }
+                    if let Some(r) = l.icon_rect() {
+                        l.rects
+                            .push([at[0] + r[0], at[1] + r[1], at[0] + r[2], at[1] + r[3]]);
+                    }
+                    if l.icon_only {
+                        continue;
+                    }
+                    let size = if l.kind == Kind::Shield { 10.5 } else { size };
+                    let r = l.text_rect(l.side, size);
+                    if !l.lines.is_empty() {
+                        l.rects
+                            .push([at[0] + r[0], at[1] + r[1], at[0] + r[2], at[1] + r[3]]);
+                    }
+                    for (i, line) in l.lines.iter().enumerate() {
+                        let w = line.width * size;
+                        let x = match l.side {
+                            Side::Right => r[0],
+                            Side::Left => r[2] - w,
+                            _ => (r[0] + r[2] - w) / 2.0,
+                        };
+                        let n = l.lines.len() as f32;
+                        let mid =
+                            (r[1] + r[3]) / 2.0 + (i as f32 - (n - 1.0) / 2.0) * size * LINE_HEIGHT;
+                        let y = at[1] + mid + size * BASELINE;
+                        let y = if crisp {
+                            (y * ratio).round() / ratio
+                        } else {
+                            y
+                        };
+                        for (s, gx) in &line.glyphs {
+                            glyph(
+                                *s,
+                                [at[0] + x + gx * size, y],
+                                upright,
+                                size,
+                                color,
+                                halo_px,
+                                alpha,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Labels under a screen point, the most important first.
+    pub fn pick(&self, view: &View, at: [f32; 2], radius: f32) -> Vec<Hit> {
+        let mut hits: Vec<&Label> = self
+            .labels
+            .iter()
+            .filter(|l| {
+                l.shown
+                    && l.kind != Kind::Shield
+                    && l.rects.iter().any(|r| {
+                        at[0] >= r[0] - radius
+                            && at[0] <= r[2] + radius
+                            && at[1] >= r[1] - radius
+                            && at[1] <= r[3] + radius
+                    })
+            })
+            .collect();
+        hits.sort_by_key(|l| l.order);
+        hits.into_iter()
+            .map(|l| Hit {
+                id: l.id,
+                class: l.class,
+                name: l.name.clone(),
+                world: match &l.anchor {
+                    Anchor::Point(w) => *w,
+                    Anchor::Line { .. } => view.unproject_any(at.map(f64::from)),
+                },
+            })
+            .collect()
+    }
+
+    /// Texts on the screen and their rectangles, for tests and accessibility.
+    pub fn visible(&self) -> impl Iterator<Item = (&str, Class, &[[f32; 4]])> {
+        self.labels
+            .iter()
+            .filter(|l| l.shown)
+            .map(|l| (l.name.as_str(), l.class, l.rects.as_slice()))
+    }
+}
+
+const _: () = assert!(ATLAS[0] <= u16::MAX as u32 && ATLAS[1] <= u16::MAX as u32);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::camera::{Camera, Padding, Projection, Viewport};
+    use crate::cover::Placement;
+    use geocore::TileId;
+
+    fn view(zoom: f64, bearing: f64) -> View {
+        let vp = Viewport {
+            width: 800.0,
+            height: 600.0,
+            ratio: 1.0,
+            padding: Padding::default(),
+        };
+        // The middle of tile 0/0/0.
+        View::new(
+            Camera {
+                center: World { x: 0.5, y: 0.5 },
+                zoom,
+                bearing,
+                pitch: 0.0,
+            },
+            vp,
+            Projection::Mercator,
+        )
+    }
+
+    fn piece() -> Piece {
+        Piece {
+            place: Placement {
+                id: TileId { z: 0, x: 0, y: 0 },
+                wrap: 0,
+            },
+            clip: [0.0, 0.0, 4096.0, 4096.0],
+        }
+    }
+
+    fn source(id: u64, class: Class, name: &str, points: Vec<[i16; 2]>) -> Arc<LabelSource> {
+        Arc::new(LabelSource {
+            id,
+            class: class.0,
+            line: points.len() > 1,
+            points,
+            names: [name.into(), String::new(), String::new(), String::new()],
+            ..LabelSource::default()
+        })
+    }
+
+    fn place(l: &mut Labels, v: &View, s: &[Arc<LabelSource>], language: Language) -> Quads {
+        let scene = Scene {
+            view: v,
+            theme: Theme::Dark,
+            language,
+            visible: Visible([true; 5]),
+        };
+        l.place(&scene, &[(piece(), s)]);
+        l.fade(0.0, true);
+        l.emit(&scene, true)
+    }
+
+    #[test]
+    fn labels_never_overlap_and_rank_wins() {
+        let mut rows = Vec::new();
+        for i in 0..400u64 {
+            let mut s = LabelSource::clone(&source(
+                i,
+                Class::CITY,
+                &format!("Қала {i}"),
+                vec![[(2020 + (i % 20) * 3) as i16, (2020 + i / 20 * 3) as i16]],
+            ));
+            s.rank = i as i64;
+            rows.push(Arc::new(s));
+        }
+        let mut l = Labels::default();
+        place(&mut l, &view(6.0, 0.0), &rows, Language::Ru);
+        let shown: Vec<_> = l.visible().collect();
+        assert!(shown.len() > 5 && shown.iter().any(|s| s.0 == "Қала 399"));
+        for (i, a) in shown.iter().enumerate() {
+            for b in &shown[..i] {
+                for (r, q) in a.2.iter().flat_map(|r| b.2.iter().map(move |q| (r, q))) {
+                    assert!(
+                        r[0] >= q[2] || q[0] >= r[2] || r[1] >= q[3] || q[1] >= r[3],
+                        "{} {}",
+                        a.0,
+                        b.0
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn language_falls_back_and_unknown_scripts_are_skipped() {
+        let mut s = LabelSource::clone(&source(1, Class::CITY, "阿拉木图", vec![[2048, 2048]]));
+        s.names[2] = "Алматы".into();
+        let mut l = Labels::default();
+        place(&mut l, &view(6.0, 0.0), &[Arc::new(s)], Language::En);
+        assert_eq!(l.visible().next().unwrap().0, "Алматы");
+        let mut l = Labels::default();
+        let q = place(
+            &mut l,
+            &view(6.0, 0.0),
+            &[source(1, Class::CITY, "قالا", vec![[2048, 2048]])],
+            Language::Kk,
+        );
+        assert_eq!((l.count(), q.glyphs.len()), (0, 0));
+    }
+
+    #[test]
+    fn street_names_read_left_to_right_at_any_bearing() {
+        let road = source(
+            1,
+            Class::PRIMARY,
+            "проспект Абая",
+            vec![[2044, 2047], [2046, 2048], [2050, 2048], [2053, 2049]],
+        );
+        for bearing in [0.0, 60.0, 120.0, 180.0, 250.0, 330.0] {
+            let mut l = Labels::default();
+            let q = place(
+                &mut l,
+                &view(13.5, bearing),
+                std::slice::from_ref(&road),
+                Language::Ru,
+            );
+            assert!(l.count() > 0, "{bearing}");
+            assert!(
+                q.glyphs[0].center[0] < q.glyphs[11].center[0] + 1.0,
+                "{bearing}"
+            );
+            assert!(q.glyphs.iter().all(|g| g.turn[0] > -0.1));
+        }
+    }
+
+    #[test]
+    fn the_same_street_in_two_tiles_gets_one_name() {
+        let a = source(1, Class::MOTORWAY, "Абай", vec![[2046, 2048], [2048, 2048]]);
+        let b = source(2, Class::MOTORWAY, "Абай", vec![[2048, 2048], [2050, 2048]]);
+        let mut l = Labels::default();
+        place(&mut l, &view(10.0, 0.0), &[a, b], Language::Ru);
+        assert_eq!(l.count(), 1);
+    }
+}

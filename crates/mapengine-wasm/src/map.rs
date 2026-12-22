@@ -1,0 +1,491 @@
+use super::error;
+use geocore::schema::CLASSES;
+use geocore::{FeatureId, SourceKind, TileId};
+use mapengine::camera::{Camera, Padding, Projection, Viewport, World};
+use mapengine::cover::Coverage;
+use mapengine::engine::Engine;
+use mapengine::labels::Language;
+use mapengine::overlay::{Overlay, OverlayKind};
+use mapengine::prepare::Prepared;
+use mapengine::render::Renderer;
+use mapengine::style::{Group, Theme};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use wasm_bindgen::prelude::*;
+use web_sys::HtmlCanvasElement;
+use wgpu::{CurrentSurfaceTexture, SurfaceConfiguration};
+
+thread_local! {
+    // A device-lost callback must be `Send` and a JS function is not, so the
+    // callback carries a number and the functions stay here.
+    static LOST: RefCell<HashMap<u32, js_sys::Function>> = RefCell::default();
+}
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = console, js_name = error)]
+    fn log(text: &str);
+}
+
+#[wasm_bindgen(start)]
+fn start() {
+    // Without this a panic is only "unreachable executed".
+    std::panic::set_hook(Box::new(|info| log(&info.to_string())));
+}
+
+#[wasm_bindgen]
+pub struct Map {
+    engine: Engine,
+    surface: wgpu::Surface<'static>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    config: SurfaceConfiguration,
+    max_side: u32,
+    id: u32,
+}
+
+fn id_text(id: FeatureId) -> String {
+    let kind = match id.kind() {
+        SourceKind::Node => 'n',
+        SourceKind::Way => 'w',
+        SourceKind::Relation => 'r',
+        SourceKind::Other => 'o',
+    };
+    format!("{kind}{}", id.source_id())
+}
+
+#[wasm_bindgen]
+impl Map {
+    #[expect(clippy::too_many_arguments)]
+    /// `bbox` is west, south, east, north. Fails when the browser cannot give
+    /// a device of the kind this file was built for. `lost` is called once,
+    /// with a message, if the device goes away later.
+    pub async fn create(
+        canvas: HtmlCanvasElement,
+        width: f64,
+        height: f64,
+        ratio: f64,
+        bbox: Vec<f64>,
+        min_zoom: u8,
+        max_zoom: u8,
+        lost: js_sys::Function,
+    ) -> Result<Map, JsError> {
+        let backends = if cfg!(feature = "webgpu") {
+            wgpu::Backends::BROWSER_WEBGPU
+        } else {
+            wgpu::Backends::GL
+        };
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let surface = instance
+            .create_surface(wgpu::SurfaceTarget::Canvas(canvas))
+            .map_err(error)?;
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                compatible_surface: Some(&surface),
+                ..Default::default()
+            })
+            .await
+            .map_err(error)?;
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: Renderer::limits(&adapter),
+                ..Default::default()
+            })
+            .await
+            .map_err(error)?;
+        let id = LOST.with_borrow_mut(|all| {
+            let id = all.keys().max().map_or(0, |n| n + 1);
+            all.insert(id, lost);
+            id
+        });
+        device.set_device_lost_callback(move |_, message| {
+            if let Some(f) = LOST.with_borrow_mut(|all| all.remove(&id)) {
+                let _ = f.call1(&JsValue::NULL, &message.into());
+            }
+        });
+        let caps = surface.get_capabilities(&adapter);
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| !f.has_srgb_suffix() && f.components() == 4)
+            .ok_or_else(|| error("no usable canvas format"))?;
+        let mut config = surface
+            .get_default_config(&adapter, 1, 1)
+            .ok_or_else(|| error("the canvas is not supported"))?;
+        config.format = format;
+        config.view_formats.clear();
+        config.present_mode = wgpu::PresentMode::Fifo;
+        let [w, s, e, n] = bbox[..] else {
+            return Err(error("bbox needs four numbers"));
+        };
+        let data = Coverage {
+            min: World::from_lnglat(w, n),
+            max: World::from_lnglat(e, s),
+            min_zoom: min_zoom.min(max_zoom),
+            max_zoom: max_zoom.min(geocore::mercator::MAX_ZOOM),
+        };
+        let viewport = Viewport {
+            width: 1.0,
+            height: 1.0,
+            ratio: 1.0,
+            padding: Padding::default(),
+        };
+        let renderer = Renderer::new(device.clone(), queue.clone(), format, 4);
+        let mut map = Self {
+            engine: Engine::new(renderer, viewport, data),
+            surface,
+            max_side: device.limits().max_texture_dimension_2d,
+            device,
+            queue,
+            config,
+            id,
+        };
+        map.resize(width, height, ratio);
+        Ok(map)
+    }
+
+    pub fn resize(&mut self, width: f64, height: f64, ratio: f64) {
+        let side = |v: f64| ((v * ratio).round() as u32).clamp(1, self.max_side);
+        (self.config.width, self.config.height) = (side(width), side(height));
+        self.surface.configure(&self.device, &self.config);
+        self.engine.resize(width, height, ratio);
+    }
+
+    pub fn needs_frame(&self) -> bool {
+        self.engine.needs_frame()
+    }
+
+    /// Draws one frame; false when the canvas could not be drawn to.
+    pub fn frame(&mut self, now: f64) -> bool {
+        let texture = match self.surface.get_current_texture() {
+            CurrentSurfaceTexture::Success(t) | CurrentSurfaceTexture::Suboptimal(t) => t,
+            CurrentSurfaceTexture::Outdated | CurrentSurfaceTexture::Lost => {
+                self.surface.configure(&self.device, &self.config);
+                return false;
+            }
+            _ => return false,
+        };
+        let view = texture.texture.create_view(&Default::default());
+        self.engine
+            .frame(now, &view, [self.config.width, self.config.height]);
+        self.queue.present(texture);
+        true
+    }
+
+    pub fn moving(&self) -> bool {
+        self.engine.moving()
+    }
+
+    pub fn idle(&self) -> bool {
+        self.engine.idle()
+    }
+
+    // ------------------------------------------------------------ camera --
+
+    /// lng, lat, zoom, bearing, pitch.
+    pub fn camera(&self) -> Vec<f64> {
+        numbers(self.engine.camera())
+    }
+
+    /// The camera at the end of a running animation.
+    pub fn target(&self) -> Vec<f64> {
+        numbers(self.engine.target())
+    }
+
+    pub fn jump(&mut self, lng: f64, lat: f64, zoom: f64, bearing: f64, pitch: f64) {
+        self.engine.jump(camera(lng, lat, zoom, bearing, pitch));
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    pub fn ease(
+        &mut self,
+        lng: f64,
+        lat: f64,
+        zoom: f64,
+        bearing: f64,
+        pitch: f64,
+        now: f64,
+        ms: f64,
+    ) {
+        self.engine
+            .ease(camera(lng, lat, zoom, bearing, pitch), now, ms);
+    }
+
+    pub fn fly(&mut self, lng: f64, lat: f64, zoom: f64, bearing: f64, pitch: f64, now: f64) {
+        self.engine.fly(camera(lng, lat, zoom, bearing, pitch), now);
+    }
+
+    pub fn stop(&mut self) {
+        self.engine.stop();
+    }
+
+    pub fn drag(&mut self, x0: f64, y0: f64, x1: f64, y1: f64) {
+        self.engine.drag([x0, y0], [x1, y1]);
+    }
+
+    /// Adds to zoom, bearing and pitch around a screen point.
+    pub fn adjust(&mut self, x: f64, y: f64, zoom: f64, bearing: f64, pitch: f64) {
+        self.engine.adjust([x, y], zoom, bearing, pitch);
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    pub fn fling(&mut self, vx: f64, vy: f64, zoom: f64, bearing: f64, x: f64, y: f64, now: f64) {
+        self.engine.fling([vx, vy], zoom, bearing, [x, y], now);
+    }
+
+    /// Camera that shows west, south, east, north.
+    #[expect(clippy::too_many_arguments)]
+    pub fn fit(
+        &self,
+        w: f64,
+        s: f64,
+        e: f64,
+        n: f64,
+        top: f64,
+        right: f64,
+        bottom: f64,
+        left: f64,
+        max_zoom: f64,
+    ) -> Vec<f64> {
+        let extra = Padding {
+            top,
+            right,
+            bottom,
+            left,
+        };
+        numbers(self.engine.view().fit(
+            World::from_lnglat(w, n),
+            World::from_lnglat(e, s),
+            extra,
+            max_zoom,
+        ))
+    }
+
+    pub fn set_padding(&mut self, top: f64, right: f64, bottom: f64, left: f64) {
+        self.engine.set_padding(Padding {
+            top,
+            right,
+            bottom,
+            left,
+        });
+    }
+
+    /// Screen position; far outside the screen for places out of sight.
+    pub fn project(&self, lng: f64, lat: f64) -> Vec<f64> {
+        self.engine
+            .view()
+            .project_any(World::from_lnglat(lng, lat))
+            .to_vec()
+    }
+
+    pub fn unproject(&self, x: f64, y: f64) -> Vec<f64> {
+        let (lng, lat) = self.engine.world_at([x, y]).to_lnglat();
+        vec![(lng + 180.0).rem_euclid(360.0) - 180.0, lat]
+    }
+
+    // ------------------------------------------------------------- tiles --
+
+    /// z, x, y of the tiles to load, the most important first.
+    pub fn wanted(&self) -> Vec<u32> {
+        self.engine
+            .wanted()
+            .iter()
+            .flat_map(|t| [u32::from(t.z), t.x, t.y])
+            .collect()
+    }
+
+    pub fn tile_ready(
+        &mut self,
+        z: u8,
+        x: u32,
+        y: u32,
+        prepared: &[u8],
+        blob: Vec<u8>,
+    ) -> Result<(), JsError> {
+        let id = TileId::new(z, x, y).ok_or_else(|| error("no such tile"))?;
+        let p = Prepared::from_bytes(prepared).map_err(error)?;
+        self.engine.tile_ready(id, p, blob);
+        Ok(())
+    }
+
+    pub fn tile_empty(&mut self, z: u8, x: u32, y: u32) {
+        if let Some(id) = TileId::new(z, x, y) {
+            self.engine.tile_empty(id);
+        }
+    }
+
+    pub fn tile_broken(&mut self, z: u8, x: u32, y: u32) {
+        if let Some(id) = TileId::new(z, x, y) {
+            self.engine.tile_broken(id);
+        }
+    }
+
+    pub fn set_budget(&mut self, bytes: f64) {
+        self.engine.budget = bytes as usize;
+    }
+
+    // -------------------------------------------------------- appearance --
+
+    pub fn set_theme(&mut self, light: bool) {
+        self.engine
+            .set_theme(if light { Theme::Light } else { Theme::Dark });
+    }
+
+    pub fn set_language(&mut self, l: &str) {
+        self.engine.set_language(match l {
+            "kk" => Language::Kk,
+            "en" => Language::En,
+            _ => Language::Ru,
+        });
+    }
+
+    pub fn set_visible(&mut self, group: &str, on: bool) -> Result<(), JsError> {
+        let g = match group {
+            "poi" => Group::Poi,
+            "buildings" => Group::Buildings,
+            "labels" => Group::Labels,
+            "transit" => Group::Transit,
+            "landcover" => Group::Landcover,
+            _ => return Err(error("unknown layer group")),
+        };
+        self.engine.set_visible(g, on);
+        Ok(())
+    }
+
+    pub fn set_buildings_3d(&mut self, on: bool) {
+        self.engine.set_buildings_3d(on);
+    }
+
+    pub fn set_globe(&mut self, on: bool) {
+        self.engine.set_projection(if on {
+            Projection::Globe
+        } else {
+            Projection::Mercator
+        });
+    }
+
+    pub fn set_reduced_motion(&mut self, on: bool) {
+        self.engine.set_reduced_motion(on);
+    }
+
+    /// `kind`: 0 line, 1 fill, 2 points. `coords` is lng, lat, …; `parts` the
+    /// number of positions in every part; `polygons` the rings per polygon.
+    #[expect(clippy::too_many_arguments)]
+    pub fn set_overlay(
+        &mut self,
+        id: &str,
+        kind: u8,
+        coords: &[f64],
+        parts: &[u32],
+        polygons: &[u32],
+        color: &[f32],
+        width: f32,
+        outline_color: &[f32],
+        outline: f32,
+        order: i32,
+    ) -> Result<(), JsError> {
+        let rgba =
+            |c: &[f32]| <[f32; 4]>::try_from(c).map_err(|_| error("a colour needs four numbers"));
+        let mut rest = coords;
+        let mut list = Vec::with_capacity(parts.len());
+        for n in parts {
+            let n = *n as usize * 2;
+            if n > rest.len() {
+                return Err(error("not enough coordinates"));
+            }
+            let (head, tail) = rest.split_at(n);
+            rest = tail;
+            if head.iter().any(|v| !v.is_finite()) {
+                return Err(error("a coordinate is not a number"));
+            }
+            list.push(
+                head.as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| World::from_lnglat(c[0], c[1]))
+                    .collect(),
+            );
+        }
+        let overlay = Overlay {
+            kind: match kind {
+                0 => OverlayKind::Line,
+                1 => OverlayKind::Fill,
+                _ => OverlayKind::Points,
+            },
+            parts: list,
+            polygons: polygons.iter().map(|n| *n as usize).collect(),
+            color: rgba(color)?,
+            width: width.clamp(0.0, 512.0),
+            outline_color: rgba(outline_color)?,
+            outline: outline.clamp(0.0, 256.0),
+            order,
+        };
+        self.engine.set_overlay(id, Some(overlay));
+        Ok(())
+    }
+
+    pub fn remove_overlay(&mut self, id: &str) {
+        self.engine.set_overlay(id, None);
+    }
+
+    // ----------------------------------------------------------- queries --
+
+    /// id, class, name, layer, lng, lat for every feature, topmost first.
+    pub fn query(&mut self, x: f64, y: f64, radius: f64) -> js_sys::Array {
+        let out = js_sys::Array::new();
+        for p in self.engine.query([x, y], radius) {
+            let info = CLASSES.iter().find(|c| c.class == p.class);
+            let layer = info.map_or(String::new(), |i| format!("{:?}", i.layer).to_lowercase());
+            let (lng, lat) = p.world.to_lnglat();
+            out.push(&id_text(p.id).into());
+            out.push(&info.map_or("", |i| i.name).into());
+            out.push(&p.name.into());
+            out.push(&layer.into());
+            out.push(&lng.into());
+            out.push(&lat.into());
+        }
+        out
+    }
+
+    pub fn labels(&self) -> Vec<String> {
+        self.engine.visible_labels()
+    }
+
+    pub fn tile_count(&self) -> usize {
+        self.engine.tile_count()
+    }
+
+    pub fn gpu_bytes(&self) -> f64 {
+        self.engine.gpu_bytes() as f64
+    }
+}
+
+impl Drop for Map {
+    fn drop(&mut self) {
+        LOST.with_borrow_mut(|all| all.remove(&self.id));
+    }
+}
+
+fn camera(lng: f64, lat: f64, zoom: f64, bearing: f64, pitch: f64) -> Camera {
+    Camera {
+        center: World::from_lnglat(lng, lat),
+        zoom,
+        bearing,
+        pitch,
+    }
+}
+
+fn numbers(c: Camera) -> Vec<f64> {
+    let (lng, lat) = c.center.to_lnglat();
+    vec![
+        (lng + 180.0).rem_euclid(360.0) - 180.0,
+        lat,
+        c.zoom,
+        c.bearing,
+        c.pitch,
+    ]
+}

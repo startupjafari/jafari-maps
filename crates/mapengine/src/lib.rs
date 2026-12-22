@@ -1,0 +1,24 @@
+//! Jafari Map Engine: turns GeoFormat tiles into pictures with wgpu.
+//!
+//! No platform dependencies: the host owns the window or canvas, the network
+//! and the clock. See `docs/MAP_ENGINE.md`.
+
+pub mod anim;
+pub mod camera;
+pub mod cover;
+#[cfg(feature = "render")]
+pub mod engine;
+pub mod icons;
+pub mod labels;
+pub mod overlay;
+pub mod pick;
+pub mod prepare;
+#[cfg(feature = "render")]
+pub mod render;
+pub mod sdf;
+pub mod style;
+pub mod text;
+pub mod triangulate;
+
+#[cfg(feature = "render")]
+pub use wgpu;

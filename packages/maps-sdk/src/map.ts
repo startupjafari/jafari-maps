@@ -1,0 +1,676 @@
+import { type Backend, type Engine, choose, createEngine, standIn } from './engine.js';
+import { Gestures } from './gestures.js';
+import { TileLoader, WorkerPool } from './loader.js';
+import { type FlatOverlay, flatten } from './overlay.js';
+import type {
+  Bounds, Camera, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, Marker, MarkerOptions, Overlay, Padding,
+  PickedFeature, Projection, Theme,
+} from './types.js';
+
+const LABEL: Record<Language, string> = { kk: 'Карта', ru: 'Карта', en: 'Map' };
+const GROUPS: readonly LayerGroup[] = ['poi', 'buildings', 'labels', 'transit', 'landcover'];
+
+type Point = [number, number];
+type Handlers = { [E in keyof MapEvents]: Set<(v: MapEvents[E]) => void> };
+
+/** Everything needed to build the engine again after the GPU was lost. */
+interface Look {
+  theme: Theme;
+  language: Language;
+  hidden: Set<LayerGroup>;
+  buildings3d: boolean;
+  projection: Projection;
+  padding: Required<Padding>;
+  overlays: Map<string, FlatOverlay>;
+}
+
+export async function createMap(options: MapOptions): Promise<JafariMap> {
+  const map = new WebMap(options);
+  try {
+    await map.start();
+  } catch (e) {
+    map.destroy();
+    throw e;
+  }
+  return map;
+}
+
+function full(p: number | Padding | undefined): Required<Padding> {
+  if (typeof p === 'number') return { top: p, right: p, bottom: p, left: p };
+  return { top: p?.top ?? 0, right: p?.right ?? 0, bottom: p?.bottom ?? 0, left: p?.left ?? 0 };
+}
+
+function finite(...values: number[]): void {
+  if (!values.every(Number.isFinite)) throw new TypeError('A coordinate or camera value is not a finite number');
+}
+
+class WebMap implements JafariMap {
+  private readonly box: HTMLDivElement;
+  private canvas = document.createElement('canvas');
+  private creditLine: HTMLElement | null = null;
+  private readonly markers = new Set<DomMarker>();
+  private readonly markerLayer = document.createElement('div');
+  private readonly handlers: Handlers = {
+    load: new Set(), idle: new Set(), move: new Set(), moveend: new Set(), click: new Set(), dblclick: new Set(), contextmenu: new Set(),
+    hover: new Set(), error: new Set(),
+  };
+  private readonly look: Look;
+  private engine!: Engine;
+  private backend: Backend = 'webgl2';
+  private loader!: TileLoader;
+  private gestures: Gestures | null = null;
+  private readonly off = new AbortController();
+  private observer: ResizeObserver | null = null;
+  private size = { width: 1, height: 1, ratio: 1 };
+
+  private raf = 0;
+  private dead = false;
+  private broken = false;
+  private recovering = false;
+  private losses: number[] = [];
+  private last: Camera;
+  private moving = false;
+  private announced = false;
+  private wasIdle = false;
+  private readonly frames: number[] = [];
+  private readonly costs: number[] = [];
+
+  private hoverAt: Point | null = null;
+  private hoverTimer: ReturnType<typeof setTimeout> | undefined;
+  private hovered: PickedFeature | null = null;
+  private reduced: boolean;
+
+  constructor(private readonly o: MapOptions) {
+    const [w, s, e, n] = o.dataset.bbox;
+    finite(w, s, e, n);
+    this.last = {
+      center: o.center ?? [(w + e) / 2, (s + n) / 2],
+      zoom: o.zoom ?? 4,
+      bearing: o.bearing ?? 0,
+      pitch: o.pitch ?? 0,
+    };
+    finite(...this.last.center, this.last.zoom, this.last.bearing, this.last.pitch);
+    this.look = {
+      theme: o.theme ?? 'dark',
+      language: o.language ?? 'ru',
+      hidden: new Set(),
+      buildings3d: true,
+      projection: 'mercator',
+      padding: full(0),
+      overlays: new Map(),
+    };
+    const media = matchMedia('(prefers-reduced-motion: reduce)');
+    this.reduced = o.reducedMotion ?? media.matches;
+    if (o.reducedMotion === undefined) {
+      media.addEventListener('change', () => this.set((g) => g.set_reduced_motion((this.reduced = media.matches))), { signal: this.off.signal });
+    }
+
+    this.box = document.createElement('div');
+    this.box.style.cssText = 'position:absolute;inset:0;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;outline-offset:-2px;cursor:grab';
+    this.markerLayer.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden';
+    if (o.interactive !== false) this.box.tabIndex = 0;
+    else this.box.style.cssText += ';cursor:default;touch-action:auto';
+    this.box.setAttribute('role', 'region');
+    this.box.setAttribute('aria-label', LABEL[this.look.language]);
+    if (getComputedStyle(o.container).position === 'static') o.container.style.position = 'relative';
+    this.box.append(this.markerLayer);
+    if (o.attribution !== false && o.dataset.attribution?.length) {
+      this.creditLine = this.credits();
+      this.tint();
+      this.box.append(this.creditLine);
+    }
+    o.container.append(this.box);
+  }
+
+  // ------------------------------------------------------------ start --
+
+  async start(): Promise<void> {
+    this.measure();
+    let failure: unknown;
+    for (const backend of await choose(this.o.backend)) {
+      try {
+        this.engine = await this.build(backend);
+        this.backend = backend;
+        failure = undefined;
+        break;
+      } catch (e) {
+        failure = e;
+      }
+    }
+    if (failure !== undefined) {
+      throw new Error(`Jafari Maps needs WebGPU or WebGL 2: ${failure instanceof Error ? failure.message : String(failure)}`, { cause: failure });
+    }
+    if (this.dead) return this.engine.free();
+    this.last = this.camera();
+    const { baseUrl, dataset, apiKey } = this.o;
+    const root = `${baseUrl.replace(/\/+$/, '')}/api/v1/tiles/${encodeURIComponent(dataset.id)}/${encodeURIComponent(dataset.version)}`;
+    this.loader = new TileLoader(
+      (z, x, y) => `${root}/${z}/${x}/${y}`,
+      apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+      new WorkerPool(),
+      {
+        ready: (z, x, y, prepared, blob) => {
+          try {
+            this.engine.tile_ready(z, x, y, prepared, blob);
+          } catch (e) {
+            // The worker has checked the data, so this is the engine itself.
+            return this.lost(String(e));
+          }
+          this.wake();
+        },
+        empty: (z, x, y) => (this.engine.tile_empty(z, x, y), this.wake()),
+        broken: (z, x, y) => (this.engine.tile_broken(z, x, y), this.wake()),
+        error: (e) => this.emit('error', e),
+      },
+    );
+    addEventListener('online', () => this.loader.retryNow(), { signal: this.off.signal });
+    this.observer = new ResizeObserver(() => this.resize());
+    this.observer.observe(this.o.container);
+    this.watchRatio();
+    if (this.o.interactive !== false) {
+      this.gestures = new Gestures(this.box, {
+        engine: () => this.engine,
+        wake: () => this.wake(),
+        pivot: () => this.pivot(),
+        reducedMotion: () => this.reduced,
+        tap: (kind, at, e, touch) =>
+          this.emit(kind, { lngLat: this.unproject(at), point: at, features: this.queryFeatures(at, touch ? 12 : 4), originalEvent: e }),
+        hover: (at) => this.hoverMoved(at),
+        moveEnd: () => this.wake(),
+      });
+    }
+    this.wake();
+  }
+
+  /** A new canvas and engine with the current look. */
+  private async build(backend: Backend): Promise<Engine> {
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
+    canvas.setAttribute('aria-hidden', 'true');
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      if (canvas === this.canvas) this.lost('WebGL context lost');
+    });
+    this.canvas.remove();
+    this.canvas = canvas;
+    this.box.prepend(canvas);
+    const engine = await createEngine(backend, canvas, this.size, this.o.dataset, (message) => {
+      if (canvas === this.canvas) this.lost(message);
+    });
+    const memory = (navigator as { deviceMemory?: number }).deviceMemory ?? 4;
+    engine.set_budget((memory <= 2 ? 96 : memory <= 4 ? 192 : 320) * 2 ** 20);
+    const l = this.look;
+    engine.set_reduced_motion(this.reduced);
+    engine.set_theme(l.theme === 'light');
+    engine.set_language(l.language);
+    for (const g of l.hidden) engine.set_visible(g, false);
+    engine.set_buildings_3d(l.buildings3d);
+    engine.set_globe(l.projection === 'globe');
+    engine.set_padding(l.padding.top, l.padding.right, l.padding.bottom, l.padding.left);
+    if (this.recovering) {
+      const [lng, lat, zoom, bearing, pitch] = this.engine.camera() as unknown as [number, number, number, number, number];
+      engine.jump(lng, lat, zoom, bearing, pitch);
+    } else {
+      const c = this.last;
+      engine.jump(c.center[0], c.center[1], c.zoom, c.bearing, c.pitch);
+    }
+    for (const [id, o] of l.overlays) this.pushOverlay(engine, id, o);
+    return engine;
+  }
+
+  private lost(message: string): void {
+    // Without an engine the map is still starting and `start` reports failures.
+    if (this.dead || this.recovering || this.broken || !this.engine) return;
+    this.recovering = true;
+    const old = this.engine;
+    const c = this.last;
+    this.engine = standIn([...c.center, c.zoom, c.bearing, c.pitch]);
+    try {
+      old.free();
+    } catch {
+      // A failed engine cannot always be released.
+    }
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    void this.recover(message);
+  }
+
+  private async recover(message: string): Promise<void> {
+    const now = performance.now();
+    this.losses = [...this.losses.filter((t) => now - t < 60_000), now];
+    this.emit('error', { code: 'gpu', message: `The graphics device was lost: ${message}` });
+    // A device that dies again and again is not worth a loop.
+    if (this.losses.length > 4) return this.giveUp('The graphics device keeps failing');
+    await new Promise((r) => setTimeout(r, 100 * this.losses.length));
+    if (this.dead) return;
+    // Some systems offer WebGPU and then fail to show a picture with it.
+    if (this.losses.length > 1 && (this.o.backend ?? 'auto') === 'auto') this.backend = 'webgl2';
+    try {
+      const engine = await this.build(this.backend);
+      if (this.dead) return engine.free();
+      this.engine = engine;
+      // Tiles come back from the HTTP cache.
+      this.loader.update(new Uint32Array());
+      this.recovering = false;
+      this.wake();
+    } catch (e) {
+      this.giveUp(String(e));
+    }
+  }
+
+  private giveUp(message: string): void {
+    this.broken = true;
+    this.recovering = false;
+    this.emit('error', { code: 'unsupported', message });
+  }
+
+  // ----------------------------------------------------------- frames --
+
+  private wake(): void {
+    if (this.raf || this.dead || this.recovering || this.broken) return;
+    this.raf = requestAnimationFrame((t) => {
+      this.raf = 0;
+      this.draw(t);
+    });
+  }
+
+  private draw(now: number): void {
+    if (this.dead || this.recovering || this.broken) return;
+    // requestAnimationFrame may lag behind the clock used for gestures.
+    now = Math.max(now, performance.now() - 32);
+    try {
+      this.gestures?.step(now);
+      if (this.engine.needs_frame()) {
+        const start = performance.now();
+        const drawn = this.engine.frame(now);
+        this.push(this.costs, performance.now() - start, 60);
+        this.push(this.frames, now, 240);
+        if (!drawn) return this.wake();
+      }
+      this.loader.update(this.engine.wanted());
+    } catch (e) {
+      console.error('Jafari Map Engine failed', e);
+      return this.lost(String(e));
+    }
+    this.report();
+    if (this.engine.needs_frame() || this.gestures?.active) this.wake();
+  }
+
+  private push(list: number[], v: number, max: number): void {
+    list.push(v);
+    if (list.length > max) list.shift();
+  }
+
+  private report(): void {
+    for (const m of this.markers) m.update();
+    const c = this.camera();
+    const p = this.last;
+    const same = c.zoom === p.zoom && c.bearing === p.bearing && c.pitch === p.pitch && c.center[0] === p.center[0] && c.center[1] === p.center[1];
+    if (!same) {
+      this.last = c;
+      this.moving = true;
+      this.emit('move', c);
+    }
+    if (this.moving && !this.engine.moving() && !this.gestures?.active) {
+      this.moving = false;
+      this.emit('moveend', c);
+    }
+    const idle = this.engine.idle() && !this.gestures?.active;
+    if (idle && !this.wasIdle) {
+      if (!this.announced) {
+        this.announced = true;
+        this.emit('load', undefined);
+      }
+      this.emit('idle', undefined);
+      if (this.hoverAt) this.hoverMoved(this.hoverAt);
+    }
+    this.wasIdle = idle;
+  }
+
+  private measure(): void {
+    const r = this.o.container.getBoundingClientRect();
+    this.size = { width: Math.max(r.width, 1), height: Math.max(r.height, 1), ratio: Math.min(devicePixelRatio || 1, 3) };
+  }
+
+  private watchRatio(): void {
+    const media = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
+    media.addEventListener('change', () => (this.resize(), this.watchRatio()), { once: true, signal: this.off.signal });
+  }
+
+  private set(f: (e: Engine) => void): void {
+    if (this.dead) return;
+    f(this.engine);
+    this.wake();
+  }
+
+  private emit<E extends keyof MapEvents>(e: E, v: MapEvents[E]): void {
+    if (this.dead) return;
+    for (const f of [...this.handlers[e]]) {
+      try {
+        f(v);
+      } catch (err) {
+        // A listener must not stop the map.
+        console.error(err);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ hover --
+
+  private hoverMoved(at: Point | null): void {
+    this.hoverAt = at;
+    clearTimeout(this.hoverTimer);
+    if (!at) return this.setHover(null);
+    // Rests for a moment, so that crossing the map costs nothing.
+    this.hoverTimer = setTimeout(() => {
+      if (this.dead || this.recovering || this.moving || !this.hoverAt) return;
+      this.setHover(this.queryFeatures(this.hoverAt, 2)[0] ?? null);
+    }, 40);
+  }
+
+  private setHover(f: PickedFeature | null): void {
+    if (f?.id === this.hovered?.id && f?.class === this.hovered?.class) return;
+    this.hovered = f;
+    if (this.o.interactive !== false) this.box.style.cursor = f && (f.layer === 'poi' || f.layer === 'place') ? 'pointer' : 'grab';
+    this.emit('hover', f);
+  }
+
+  // ----------------------------------------------------------- camera --
+
+  camera(): Camera {
+    const c = this.engine.camera();
+    return { center: [c[0]!, c[1]!], zoom: c[2]!, bearing: c[3]!, pitch: c[4]! };
+  }
+
+  private merge(c: Partial<Camera>, from: Float64Array): [number, number, number, number, number] {
+    const v: [number, number, number, number, number] = [
+      c.center?.[0] ?? from[0]!, c.center?.[1] ?? from[1]!, c.zoom ?? from[2]!, c.bearing ?? from[3]!, c.pitch ?? from[4]!,
+    ];
+    finite(...v);
+    return v;
+  }
+
+  jumpTo(c: Partial<Camera>): void {
+    const v = this.merge(c, this.engine.camera());
+    this.set((e) => e.jump(...v));
+  }
+
+  easeTo(c: Partial<Camera>, ms = 500): void {
+    const v = this.merge(c, this.engine.target());
+    this.set((e) => e.ease(...v, performance.now(), ms));
+  }
+
+  flyTo(c: Partial<Camera>): void {
+    const v = this.merge(c, this.engine.target());
+    this.set((e) => e.fly(...v, performance.now()));
+  }
+
+  fitBounds(b: Bounds, o: { padding?: number | Padding; maxZoom?: number } = {}): void {
+    finite(...b);
+    const p = full(o.padding ?? 32);
+    const [lng, lat, zoom, bearing, pitch] = this.engine.fit(...b, p.top, p.right, p.bottom, p.left, o.maxZoom ?? 18);
+    this.flyTo({ center: [lng!, lat!], zoom: zoom!, bearing: bearing!, pitch: pitch! });
+  }
+
+  setPadding(p: Padding): void {
+    const v = full(p);
+    finite(v.top, v.right, v.bottom, v.left);
+    this.look.padding = v;
+    this.set((e) => e.set_padding(v.top, v.right, v.bottom, v.left));
+  }
+
+  project(p: LngLat): Point {
+    const v = this.engine.project(p[0], p[1]);
+    return [v[0]!, v[1]!];
+  }
+
+  unproject(p: Point): LngLat {
+    const v = this.engine.unproject(p[0], p[1]);
+    return [v[0]!, v[1]!];
+  }
+
+  private pivot(): Point {
+    const p = this.look.padding;
+    return [(this.size.width + p.left - p.right) / 2, (this.size.height + p.top - p.bottom) / 2];
+  }
+
+  queryFeatures(point: Point, radius = 4): PickedFeature[] {
+    const v = this.engine.query(point[0], point[1], radius);
+    const out: PickedFeature[] = [];
+    for (let i = 0; i + 5 < v.length; i += 6) {
+      out.push({
+        id: v[i] as string,
+        class: v[i + 1] as string,
+        name: v[i + 2] as string,
+        layer: v[i + 3] as string,
+        position: [v[i + 4] as number, v[i + 5] as number],
+      });
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------- appearance --
+
+  setTheme(t: Theme): void {
+    this.look.theme = t;
+    this.tint();
+    this.set((e) => e.set_theme(t === 'light'));
+  }
+
+  setLanguage(l: Language): void {
+    this.look.language = l;
+    this.box.setAttribute('aria-label', LABEL[l]);
+    this.set((e) => e.set_language(l));
+  }
+
+  setGroupVisible(group: LayerGroup, on: boolean): void {
+    if (!GROUPS.includes(group)) throw new TypeError(`Unknown layer group: ${group}`);
+    if (on) this.look.hidden.delete(group);
+    else this.look.hidden.add(group);
+    this.set((e) => e.set_visible(group, on));
+  }
+
+  setBuildings3d(on: boolean): void {
+    this.look.buildings3d = on;
+    this.set((e) => e.set_buildings_3d(on));
+  }
+
+  setProjection(p: Projection): void {
+    this.look.projection = p;
+    this.set((e) => e.set_globe(p === 'globe'));
+  }
+
+  setOverlay(id: string, o: Overlay | null): void {
+    if (!o) {
+      this.look.overlays.delete(id);
+      this.set((e) => e.remove_overlay(id));
+      return;
+    }
+    const flat = flatten(o);
+    this.look.overlays.set(id, flat);
+    this.set((e) => this.pushOverlay(e, id, flat));
+  }
+
+  private pushOverlay(e: Engine, id: string, o: FlatOverlay): void {
+    e.set_overlay(id, o.kind, o.coords, o.parts, o.polygons, o.color, o.width, o.outlineColor, o.outline, o.order);
+  }
+
+  addMarker(o: MarkerOptions): Marker {
+    const m = new DomMarker(o, this.markerLayer, {
+      project: (p) => this.project(p),
+      unproject: (p) => this.unproject(p),
+      still: () => !this.moving,
+      forget: () => this.markers.delete(m),
+    });
+    this.markers.add(m);
+    m.update();
+    return m;
+  }
+
+  private tint(): void {
+    if (!this.creditLine) return;
+    const light = this.look.theme === 'light';
+    this.creditLine.style.color = light ? '#4a5568' : '#a9b4c6';
+    this.creditLine.style.background = light ? '#ffffffd9' : '#0b1120d9';
+  }
+
+  private credits(): HTMLElement {
+    const el = document.createElement('div');
+    el.className = 'jafari-maps-attribution';
+    el.style.cssText = 'position:absolute;right:0;bottom:0;padding:2px 8px;border-radius:8px 0 0 0;font:11px/16px Inter,system-ui,sans-serif;pointer-events:auto;cursor:default';
+    for (const a of this.o.dataset.attribution ?? []) {
+      // Only web links: the text comes from a server.
+      const safe = /^https?:\/\//i.test(a.url);
+      const item = document.createElement(safe ? 'a' : 'span');
+      item.textContent = a.text;
+      item.style.cssText = `color:inherit;text-decoration:none${el.childElementCount ? ';margin-left:8px' : ''}`;
+      if (item instanceof HTMLAnchorElement) {
+        item.href = a.url;
+        item.target = '_blank';
+        item.rel = 'noopener noreferrer';
+      }
+      el.append(item);
+    }
+    for (const type of ['pointerdown', 'wheel', 'keydown']) el.addEventListener(type, (e) => e.stopPropagation());
+    return el;
+  }
+
+  // ------------------------------------------------------------- rest --
+
+  on<E extends keyof MapEvents>(e: E, f: (v: MapEvents[E]) => void): () => void {
+    this.handlers[e].add(f);
+    // The picture may be complete before anybody could listen.
+    if (e === 'load' && this.announced) queueMicrotask(() => this.handlers[e].has(f) && f(undefined as MapEvents[E]));
+    return () => void this.handlers[e].delete(f);
+  }
+
+  stats(): MapStats {
+    const now = performance.now();
+    return {
+      fps: this.frames.filter((t) => now - t <= 1000).length,
+      frameMs: this.costs.length ? this.costs.reduce((a, b) => a + b, 0) / this.costs.length : 0,
+      tiles: this.engine.tile_count(),
+      gpuMemory: this.engine.gpu_bytes(),
+      backend: this.backend,
+    };
+  }
+
+  resize(): void {
+    if (this.dead || !this.engine) return;
+    const old = this.size;
+    this.measure();
+    if (old.width === this.size.width && old.height === this.size.height && old.ratio === this.size.ratio) return;
+    if (this.recovering || this.broken) return;
+    this.engine.resize(this.size.width, this.size.height, this.size.ratio);
+    // Resizing clears the canvas: draw before the browser shows it.
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    this.draw(performance.now());
+  }
+
+  destroy(): void {
+    if (this.dead) return;
+    this.dead = true;
+    cancelAnimationFrame(this.raf);
+    clearTimeout(this.hoverTimer);
+    this.off.abort();
+    this.observer?.disconnect();
+    this.gestures?.close();
+    this.loader?.close();
+    for (const m of [...this.markers]) m.remove();
+    this.box.remove();
+    try {
+      this.engine?.free();
+    } catch {
+      // Same as in `lost`.
+    }
+  }
+}
+
+interface MarkerHost {
+  project(p: LngLat): Point;
+  unproject(p: Point): LngLat;
+  still(): boolean;
+  forget(): void;
+}
+
+class DomMarker implements Marker {
+  readonly element: HTMLElement;
+  private readonly wrap = document.createElement('div');
+  private at: LngLat;
+  private dragging = false;
+  private readonly off = new AbortController();
+
+  constructor(
+    private readonly o: MarkerOptions,
+    layer: HTMLElement,
+    private readonly host: MarkerHost,
+  ) {
+    finite(...o.position);
+    this.at = [...o.position];
+    this.element = o.element;
+    this.wrap.style.cssText = 'position:absolute;left:0;top:0;pointer-events:auto;will-change:transform';
+    this.wrap.append(o.element);
+    layer.append(this.wrap);
+    const signal = this.off.signal;
+    // The map must not pan or click through a marker; the wheel still zooms.
+    this.wrap.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      if (o.draggable && e.button === 0) this.drag(e);
+    }, { signal });
+    if (o.draggable) this.wrap.style.cursor = 'grab';
+  }
+
+  position(): LngLat {
+    return [...this.at];
+  }
+
+  setPosition(p: LngLat): void {
+    finite(...p);
+    this.at = [...p];
+    this.update();
+  }
+
+  update(): void {
+    let [x, y] = this.host.project(this.at);
+    const seen = x > -1e5;
+    this.wrap.style.visibility = seen ? '' : 'hidden';
+    if (!seen) return;
+    if (this.host.still()) [x, y] = [Math.round(x), Math.round(y)];
+    this.wrap.style.transform = `translate(${x}px,${y}px) translate(-50%,${this.o.anchor === 'bottom' ? '-100%' : '-50%'})`;
+  }
+
+  private drag(down: PointerEvent): void {
+    if (this.dragging) return;
+    this.dragging = true;
+    const [x, y] = this.host.project(this.at);
+    // The marker keeps its offset from the pointer.
+    const grip: Point = [down.clientX - x, down.clientY - y];
+    const stop = new AbortController();
+    const signal = AbortSignal.any([stop.signal, this.off.signal]);
+    this.wrap.setPointerCapture(down.pointerId);
+    this.wrap.style.cursor = 'grabbing';
+    let moved = false;
+    this.wrap.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== down.pointerId) return;
+      moved = true;
+      this.at = this.host.unproject([e.clientX - grip[0], e.clientY - grip[1]]);
+      this.update();
+    }, { signal });
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== down.pointerId) return;
+      stop.abort();
+      this.dragging = false;
+      this.wrap.style.cursor = 'grab';
+      if (moved) this.o.onDragEnd?.(this.position());
+    };
+    this.wrap.addEventListener('pointerup', end, { signal });
+    this.wrap.addEventListener('pointercancel', end, { signal });
+  }
+
+  remove(): void {
+    this.off.abort();
+    this.wrap.remove();
+    this.host.forget();
+  }
+}

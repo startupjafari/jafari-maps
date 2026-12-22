@@ -1,0 +1,36 @@
+{
+  "name": "@jafari/maps",
+  "version": "0.1.0",
+  "description": "Jafari Maps SDK: interactive vector maps drawn by Jafari Map Engine",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "NOTICE.md",
+    "Inter-OFL.txt"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:ts": "node scripts/build.mjs --ts-only",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-timeout=10000 test/unit.test.mjs",
+    "test:browser": "node test/browser.mjs"
+  },
+  "devDependencies": {
+    "binaryen": "132.0.0",
+    "playwright-core": "1.66.1",
+    "typescript": "7.1.2"
+  }
+}
