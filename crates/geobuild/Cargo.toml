@@ -1,0 +1,28 @@
+[package]
+name = "geobuild"
+description = "Jafari GeoCore build pipeline: OSM to feature and tile files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+geocore.workspace = true
+geoformat.workspace = true
+geosource.workspace = true
+anyhow.workspace = true
+rayon.workspace = true
+memmap2.workspace = true
+tempfile.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+blake3.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# Example `render`: PNG output.
+flate2.workspace = true

@@ -1,0 +1,266 @@
+//! From a PBF written here to feature and tile files.
+
+use geobuild::{TileOptions, build_features, build_tiles};
+use geocore::{Class, Feature, Geometry, SourceKind};
+use geoformat::features::FeatureFile;
+use std::path::Path;
+
+fn put(out: &mut Vec<u8>, mut v: u64) {
+    while v >= 0x80 {
+        out.push(v as u8 | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+fn int(out: &mut Vec<u8>, n: u64, v: u64) {
+    put(out, n << 3);
+    put(out, v);
+}
+fn bytes(out: &mut Vec<u8>, n: u64, v: &[u8]) {
+    put(out, n << 3 | 2);
+    put(out, v.len() as u64);
+    out.extend_from_slice(v);
+}
+fn plain(v: impl IntoIterator<Item = u64>) -> Vec<u8> {
+    let mut out = Vec::new();
+    v.into_iter().for_each(|v| put(&mut out, v));
+    out
+}
+/// Differences in zigzag form.
+fn deltas(v: impl IntoIterator<Item = i64>) -> Vec<u8> {
+    let mut last = 0;
+    plain(v.into_iter().map(|v| {
+        let d = v - last;
+        last = v;
+        ((d << 1) ^ (d >> 63)) as u64
+    }))
+}
+fn blob(kind: &str, raw: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    bytes(&mut body, 1, raw);
+    let mut head = Vec::new();
+    bytes(&mut head, 1, kind.as_bytes());
+    int(&mut head, 3, body.len() as u64);
+    [&(head.len() as u32).to_be_bytes()[..], &head, &body].concat()
+}
+
+type Tags<'a> = &'a [(&'a str, &'a str)];
+
+#[derive(Default)]
+struct Osm {
+    strings: Vec<String>,
+    nodes: Vec<(i64, f64, f64, Vec<u64>)>,
+    ways: Vec<u8>,
+    relations: Vec<u8>,
+}
+
+impl Osm {
+    fn text(&mut self, s: &str) -> u64 {
+        if self.strings.is_empty() {
+            self.strings.push(String::new());
+        }
+        let i = self.strings.iter().position(|x| x == s);
+        i.unwrap_or_else(|| {
+            self.strings.push(s.into());
+            self.strings.len() - 1
+        }) as u64
+    }
+    fn node(&mut self, id: i64, lon: f64, lat: f64, tags: Tags) {
+        let t = tags.iter().flat_map(|(k, v)| [*k, *v]).collect::<Vec<_>>();
+        let t = t.into_iter().map(|s| self.text(s)).collect();
+        self.nodes.push((id, lon, lat, t));
+    }
+    fn head(&mut self, id: i64, tags: Tags) -> Vec<u8> {
+        let mut out = Vec::new();
+        int(&mut out, 1, id as u64);
+        let keys: Vec<u64> = tags.iter().map(|t| self.text(t.0)).collect();
+        let values: Vec<u64> = tags.iter().map(|t| self.text(t.1)).collect();
+        bytes(&mut out, 2, &plain(keys));
+        bytes(&mut out, 3, &plain(values));
+        out
+    }
+    fn way(&mut self, id: i64, nodes: &[i64], tags: Tags) {
+        let mut w = self.head(id, tags);
+        bytes(&mut w, 8, &deltas(nodes.iter().copied()));
+        bytes(&mut self.ways, 3, &w);
+    }
+    fn relation(&mut self, id: i64, ways: &[i64], tags: Tags) {
+        let mut r = self.head(id, tags);
+        let role = self.text("outer");
+        bytes(&mut r, 8, &plain(ways.iter().map(|_| role)));
+        bytes(&mut r, 9, &deltas(ways.iter().copied()));
+        bytes(&mut r, 10, &plain(ways.iter().map(|_| 1)));
+        bytes(&mut self.relations, 4, &r);
+    }
+    fn write(mut self, path: &Path) {
+        self.text("");
+        let mut dense = Vec::new();
+        let e7 = |v: f64| (v * 1e7).round() as i64;
+        bytes(&mut dense, 1, &deltas(self.nodes.iter().map(|n| n.0)));
+        bytes(&mut dense, 8, &deltas(self.nodes.iter().map(|n| e7(n.2))));
+        bytes(&mut dense, 9, &deltas(self.nodes.iter().map(|n| e7(n.1))));
+        let tags = self
+            .nodes
+            .iter()
+            .flat_map(|n| n.3.iter().copied().chain([0]));
+        bytes(&mut dense, 10, &plain(tags));
+        let mut nodes = Vec::new();
+        bytes(&mut nodes, 2, &dense);
+        let mut table = Vec::new();
+        for s in &self.strings {
+            bytes(&mut table, 1, s.as_bytes());
+        }
+        let mut header = Vec::new();
+        bytes(&mut header, 4, b"OsmSchema-V0.6");
+        bytes(&mut header, 4, b"DenseNodes");
+        let mut file = blob("OSMHeader", &header);
+        for group in [&nodes, &self.ways, &self.relations] {
+            let mut block = Vec::new();
+            bytes(&mut block, 1, &table);
+            bytes(&mut block, 2, group);
+            file.extend(blob("OSMData", &block));
+        }
+        std::fs::write(path, file).unwrap();
+    }
+}
+
+fn sample() -> Osm {
+    let mut o = Osm::default();
+    o.node(
+        1,
+        76.90,
+        43.20,
+        &[
+            ("place", "town"),
+            ("name", "Қала"),
+            ("population", "12 000"),
+        ],
+    );
+    // The shore of a lake in two halves, with an island.
+    for (i, (x, y)) in [(0.0, 0.0), (0.1, 0.0), (0.1, 0.1), (0.0, 0.1)]
+        .into_iter()
+        .enumerate()
+    {
+        o.node(10 + i as i64, 77.0 + x, 43.0 + y, &[]);
+        o.node(20 + i as i64, 77.04 + x / 5.0, 43.04 + y / 5.0, &[]);
+        o.node(30 + i as i64, 76.9 + x / 200.0, 43.2 + y / 200.0, &[]);
+    }
+    o.nodes.sort_by_key(|n| n.0);
+    o.way(1, &[10, 11, 12], &[]);
+    o.way(2, &[10, 13, 12], &[]);
+    o.way(3, &[20, 21, 22, 23, 20], &[]);
+    let shop = [
+        ("building", "yes"),
+        ("shop", "supermarket"),
+        ("name", "Дүкен"),
+        ("building:levels", "3"),
+    ];
+    o.way(4, &[30, 31, 32, 33, 30], &shop);
+    o.way(5, &[30, 11], &[("highway", "primary"), ("name", "Жол")]);
+    o.relation(
+        1,
+        &[1, 2, 3],
+        &[
+            ("type", "multipolygon"),
+            ("natural", "water"),
+            ("name", "Көл"),
+        ],
+    );
+    // Its second half is outside of the extract.
+    o.relation(
+        2,
+        &[1, 99],
+        &[("type", "multipolygon"), ("natural", "wood")],
+    );
+    o
+}
+
+fn read(path: &Path) -> Vec<Feature> {
+    let f = FeatureFile::open(path).unwrap();
+    (0..f.block_count().unwrap())
+        .flat_map(|i| f.block(i).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_small_file_becomes_the_expected_features_twice_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |n: &str| dir.path().join(n);
+    sample().write(&path("in.pbf"));
+    let quiet = |_: &str, _: f32| {};
+    for n in ["a", "b"] {
+        let f = path(&format!("{n}.features"));
+        build_features(&path("in.pbf"), &f, "{}", &quiet).unwrap();
+        build_tiles(
+            &f,
+            &path(&format!("{n}.tiles")),
+            &TileOptions::default(),
+            &quiet,
+        )
+        .unwrap();
+    }
+    for kind in ["features", "tiles"] {
+        let [a, b] = ["a", "b"].map(|n| std::fs::read(path(&format!("{n}.{kind}"))).unwrap());
+        assert!(a == b, "{kind} differ between two builds");
+    }
+
+    let all = read(&path("a.features"));
+    let of = |c: Class| all.iter().filter(|f| f.class == c).collect::<Vec<_>>();
+    let water: Vec<_> = all
+        .iter()
+        .filter(|f| f.id.kind() == SourceKind::Relation)
+        .collect();
+    assert_eq!(water.len(), 1, "the broken forest must not appear");
+    assert_eq!(water[0].attrs.get("name"), Some("Көл"));
+    let Geometry::Polygons(p) = &water[0].geometry else {
+        panic!("a lake is an area");
+    };
+    assert_eq!((p.len(), p[0].holes.len()), (1, 1));
+    let shop = of(Class::SUPERMARKET);
+    assert_eq!(shop.len(), 1);
+    let Geometry::Points(at) = &shop[0].geometry else {
+        panic!("a shop is a point");
+    };
+    let house = of(Class::BUILDING);
+    let Geometry::Polygons(walls) = &house[0].geometry else {
+        panic!("a building is an area");
+    };
+    assert!(geobuild::rings::contains(&walls[0], at[0]));
+    assert_eq!(of(Class::PRIMARY).len(), 1);
+}
+
+#[test]
+fn damaged_input_is_an_error_and_leaves_the_old_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |n: &str| dir.path().join(n);
+    sample().write(&path("in.pbf"));
+    let good = std::fs::read(path("in.pbf")).unwrap();
+    let out = path("out.features");
+    let quiet = |_: &str, _: f32| {};
+    build_features(&path("in.pbf"), &out, "{}", &quiet).unwrap();
+    let before = std::fs::read(&out).unwrap();
+
+    std::fs::write(path("cut.pbf"), &good[..good.len() - 7]).unwrap();
+    assert!(build_features(&path("cut.pbf"), &out, "{}", &quiet).is_err());
+    assert!(std::fs::read(&out).unwrap() == before);
+
+    // Whatever byte is wrong, the answer is a file or an error, not a crash.
+    for i in (0..good.len()).step_by(11) {
+        let mut bad = good.clone();
+        bad[i] ^= 0x55;
+        std::fs::write(path("bad.pbf"), &bad).unwrap();
+        let _ = build_features(&path("bad.pbf"), &path("x.features"), "{}", &quiet);
+    }
+    let mut bad = before.clone();
+    let middle = bad.len() / 3;
+    bad[middle] ^= 0xff;
+    std::fs::write(path("bad.features"), &bad).unwrap();
+    let r = build_tiles(
+        &path("bad.features"),
+        &path("t"),
+        &TileOptions::default(),
+        &quiet,
+    );
+    assert!(r.is_err());
+    assert!(!path("t").exists());
+}
