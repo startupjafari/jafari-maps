@@ -325,7 +325,7 @@ pub async fn password(
     if !ok {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
-            "invalid_password",
+            "wrong_password",
             "the current password is wrong",
         ));
     }

@@ -101,6 +101,8 @@ enum Anchor {
 struct Label {
     key: u64,
     style: &'static LabelStyle,
+    /// Size relative to the style.
+    grow: f32,
     class: Class,
     id: u64,
     name: String,
@@ -180,6 +182,24 @@ fn half_height(size: f32, lines: usize) -> f32 {
     size * (LINE_HEIGHT * lines as f32 - 0.12) / 2.0
 }
 
+impl LabelSource {
+    /// How much larger, how many steps earlier and how many zooms later than
+    /// its class: "city" covers both a capital and a town of a thousand people.
+    fn importance(&self, class: Class) -> (f32, u16, f32) {
+        match (class, self.capital, self.rank) {
+            (Class::CITY, 1, _) => (1.3, 8, 0.0),
+            (Class::CITY, _, 1_000_000..) => (1.15, 6, 0.0),
+            (Class::CITY, 2, _) => (1.0, 4, 0.0),
+            (Class::CITY, _, 100_000..) => (1.0, 0, 0.0),
+            // Zero: the population is not known.
+            (Class::CITY, _, 0) => (1.0, 0, 0.0),
+            (Class::CITY, _, 30_000..) => (0.9, 0, 1.5),
+            (Class::CITY, _, _) => (0.85, 0, 2.5),
+            _ => (1.0, 0, 0.0),
+        }
+    }
+}
+
 impl Label {
     fn gap(&self) -> f32 {
         match self.kind {
@@ -191,7 +211,7 @@ impl Label {
     }
 
     fn size(&self, zoom: f32) -> f32 {
-        style::at(self.style.size, zoom)
+        style::at(self.style.size, zoom) * self.grow
     }
 
     /// Text rectangle relative to the anchor.
@@ -615,6 +635,7 @@ impl Labels {
         let label = |key, name: String, lines, anchor, kind, order| Label {
             key,
             style,
+            grow: s.importance(class).0,
             class,
             id: s.id,
             text: hash(&[name.as_bytes(), &[style.group as u8]]),
@@ -644,13 +665,9 @@ impl Labels {
             );
             return;
         }
-        let bonus = match (class, s.capital) {
-            (Class::CITY, 1) => 8,
-            (Class::CITY, 2) => 4,
-            _ => 0,
-        };
+        let (_, bonus, delay) = s.importance(class);
         // Capitals appear earlier than the zoom of their class.
-        if zoom < style.min_zoom - f32::from(bonus) * 0.25 || zoom >= style.max_zoom {
+        if zoom < style.min_zoom + delay - f32::from(bonus) * 0.25 || zoom >= style.max_zoom {
             return;
         }
         let p = s.points[0].map(f32::from);

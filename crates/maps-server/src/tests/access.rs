@@ -423,7 +423,7 @@ async fn role_rules_and_session_ends() {
             json!({"current": "nope nope nope", "new": "a new password!!"}),
         )
         .await;
-    assert_eq!(r.code(), "invalid_password");
+    assert_eq!(r.code(), "wrong_password");
     let r = admin
         .post(
             "/api/v1/auth/password",

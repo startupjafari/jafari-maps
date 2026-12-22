@@ -88,6 +88,15 @@ pub enum State {
     },
 }
 
+/// Compose files pass a variable that is not set as an empty one.
+fn given(values: Vec<String>) -> Vec<String> {
+    values
+        .into_iter()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+        .collect()
+}
+
 pub fn serve(data: PathBuf, s: Serve) -> Result<()> {
     let filter = tracing_subscriber::EnvFilter::try_from_env("JMAPS_LOG")
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
@@ -102,12 +111,11 @@ pub fn serve(data: PathBuf, s: Serve) -> Result<()> {
     }
     let mut c = maps_server::Config::new(data, s.state.state_dir);
     c.listen = s.listen;
-    c.web_dir = s.web;
+    c.web_dir = s.web.filter(|p| !p.as_os_str().is_empty());
     c.public_access = !s.private;
-    c.public_url = s.public_url;
-    c.trusted_origins = s.trusted_origin;
-    c.trusted_proxies = s
-        .trusted_proxy
+    c.public_url = s.public_url.filter(|u| !u.is_empty());
+    c.trusted_origins = given(s.trusted_origin);
+    c.trusted_proxies = given(s.trusted_proxy)
         .iter()
         .map(|p| p.parse().map_err(anyhow::Error::msg))
         .collect::<Result<_>>()?;
@@ -163,4 +171,14 @@ pub fn state(data: PathBuf, s: State) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn empty_values_are_not_given() {
+        let v = |s: &[&str]| super::given(s.iter().map(|s| s.to_string()).collect());
+        assert!(v(&[""]).is_empty());
+        assert_eq!(v(&["10.0.0.0/8", " ::1", ""]), ["10.0.0.0/8", "::1"]);
+    }
 }
