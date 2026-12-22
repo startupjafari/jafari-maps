@@ -1,0 +1,149 @@
+import type { Bounds, DatasetInfo, Language, LngLat } from '@jafari/maps';
+
+export interface Hit {
+  id: string;
+  class: string;
+  name: string;
+  address: string | null;
+  position: LngLat;
+  bbox: Bounds | null;
+  distance: number | null;
+  score: number;
+}
+export interface FeatureCard {
+  id: string;
+  class: string;
+  name: string | null;
+  names: Record<string, string>;
+  position: LngLat;
+  bbox: Bounds | null;
+  address: string | null;
+  attrs: Record<string, string>;
+}
+export type Profile = 'car' | 'foot' | 'bicycle';
+export type Avoid = 'motorway' | 'unpaved' | 'ferry';
+export interface Step {
+  maneuver: 'depart' | 'arrive' | 'turn' | 'continue' | 'roundabout' | 'merge' | 'ramp' | 'uturn';
+  modifier: string | null;
+  exit: number | null;
+  name: string;
+  ref: string | null;
+  distance: number;
+  duration: number;
+  position: LngLat;
+  geometry_index: number;
+  bearing_after: number;
+  instruction: string;
+}
+export interface Route {
+  distance: number;
+  duration: number;
+  geometry: LngLat[];
+  bbox: Bounds;
+  legs: { distance: number; duration: number; steps: Step[] }[];
+}
+export interface RouteResponse {
+  routes: Route[];
+  waypoints: { position: LngLat; distance: number; name: string | null }[];
+}
+export interface RouteRequest {
+  profile: Profile;
+  points: LngLat[];
+  alternatives: number;
+  lang: Language;
+  avoid: Avoid[];
+}
+
+export class ApiError extends Error {
+  constructor(
+    /** `offline` when the request never reached the server. */
+    readonly code: string,
+    readonly status: number,
+    message: string,
+    readonly retryAfter: number | null = null,
+  ) {
+    super(message);
+  }
+}
+
+export const isAbort = (e: unknown) => e instanceof DOMException && e.name === 'AbortError';
+
+interface Options {
+  method?: string;
+  body?: unknown;
+  signal?: AbortSignal;
+}
+
+let onUnauthorized: () => void = () => {};
+export const setUnauthorizedHandler = (f: () => void) => {
+  onUnauthorized = f;
+};
+
+export async function api<T>(path: string, { method = 'GET', body, signal }: Options = {}): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/v1${path}`, {
+      method,
+      signal,
+      credentials: 'same-origin',
+      headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (e) {
+    if (isAbort(e)) throw e;
+    throw new ApiError('offline', 0, 'network error');
+  }
+  const text = await res.text();
+  let json: unknown;
+  try {
+    json = text ? JSON.parse(text) : undefined;
+  } catch {
+    // A proxy or a dead upstream answers with HTML.
+    throw new ApiError(res.ok ? 'bad_response' : 'server', res.status, res.statusText);
+  }
+  if (!res.ok) {
+    const err = (json as { error?: { code?: string; message?: string } } | undefined)?.error;
+    if (res.status === 401 && !path.startsWith('/auth/')) onUnauthorized();
+    const wait = Number(res.headers.get('retry-after'));
+    throw new ApiError(err?.code ?? 'server', res.status, err?.message ?? res.statusText, wait > 0 ? wait : null);
+  }
+  return json as T;
+}
+
+const query = (o: Record<string, string | number | undefined>) =>
+  new URLSearchParams(Object.entries(o).flatMap(([k, v]) => (v === undefined ? [] : [[k, String(v)]]))).toString();
+
+export const getDatasets = (signal?: AbortSignal) => api<DatasetInfo[]>('/datasets', { signal });
+
+export interface SearchParams {
+  q: string;
+  lang: Language;
+  near?: LngLat;
+  bbox?: Bounds;
+  limit?: number;
+  dataset: string;
+}
+export const search = (p: SearchParams, signal?: AbortSignal) =>
+  api<{ hits: Hit[] }>(
+    `/search?${query({
+      q: p.q,
+      lang: p.lang,
+      lat: p.near?.[1].toFixed(5),
+      lon: p.near?.[0].toFixed(5),
+      limit: p.limit,
+      bbox: p.bbox?.map((v) => v.toFixed(5)).join(','),
+      dataset: p.dataset,
+    })}`,
+    { signal },
+  ).then((r) => r.hits);
+
+export const reverse = (p: LngLat, lang: Language, dataset: string, limit: number, signal?: AbortSignal) =>
+  api<{ hits: Hit[] }>(`/reverse?${query({ lat: p[1].toFixed(6), lon: p[0].toFixed(6), lang, limit, dataset })}`, { signal }).then(
+    (r) => r.hits,
+  );
+
+export const getFeature = (dataset: string, id: string, lang: Language, signal?: AbortSignal) =>
+  api<FeatureCard>(`/features/${encodeURIComponent(dataset)}/${encodeURIComponent(id)}?${query({ lang })}`, { signal });
+
+export const getRoute = (r: RouteRequest, dataset: string, signal?: AbortSignal) =>
+  api<RouteResponse>(`/route?${query({ dataset })}`, { method: 'POST', body: r, signal });

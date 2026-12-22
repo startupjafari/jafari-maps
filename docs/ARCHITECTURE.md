@@ -148,7 +148,7 @@ interface MapOptions { container: HTMLElement; baseUrl: string; dataset: Dataset
 type LngLat = [number, number];
 interface Camera { center: LngLat; zoom: number; bearing: number; pitch: number }
 interface JafariMap {
-  camera(): Camera; jumpTo(c: Partial<Camera>): void; easeTo(c: Partial<Camera>, ms?: number): void; flyTo(c: Partial<Camera>): void;
+  camera(): Camera; isMoving(): boolean; jumpTo(c: Partial<Camera>): void; easeTo(c: Partial<Camera>, ms?: number): void; flyTo(c: Partial<Camera>): void;
   fitBounds(b: [number,number,number,number], o?: { padding?: number | Padding; maxZoom?: number }): void;
   setPadding(p: Padding): void; project(p: LngLat): [number,number]; unproject(p: [number,number]): LngLat;
   queryFeatures(point: [number,number], radius?: number): PickedFeature[];        // {id, class, name, layer, position}

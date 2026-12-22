@@ -1,0 +1,112 @@
+/* Jafari tokens. The --jf-* values are copied from the ecosystem design-tokens
+ * package (dark is the default theme); --jm-* are Maps' own. */
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+  --jf-bg: #080b12;
+  --jf-bg-subtle: #0d121c;
+  --jf-surface: #131b29;
+  --jf-surface-elevated: #192436;
+  --jf-surface-hover: #1e2a3e;
+  --jf-text: #f4f7fc;
+  --jf-text-secondary: #8995a8;
+  --jf-text-tertiary: #7f8b9f;
+  --jf-border: #202b3a;
+  --jf-border-strong: #2c3a4e;
+  --jf-control-border: #66748a;
+  --jf-focus-ring: rgba(108, 168, 255, 0.35);
+  --jf-success: #35c99a;
+  --jf-warning: #f2b84b;
+  --jf-danger: #ff6b6b;
+  --jf-success-text: #35c99a;
+  --jf-warning-text: #f2b84b;
+  --jf-danger-text: #ff6b6b;
+  --jf-overlay: rgba(3, 5, 9, 0.72);
+  --jf-brand: #6ca8ff;
+  --jf-brand-hover: #8abbff;
+  --jf-brand-fg: #080b12;
+  --jf-brand-text: #6ca8ff;
+  --jf-brand-soft-text: #6ca8ff;
+  --jf-soft-mix: 14%;
+  --jf-shadow-md: 0 8px 24px -8px rgba(0, 0, 0, 0.6);
+  --jf-shadow-lg: 0 24px 64px -16px rgba(0, 0, 0, 0.7);
+
+  /* Colours painted on the map; must hold 3:1 against both land and water. */
+  --jm-route: #6ca8ff;
+  --jm-route-alt: #66748a;
+  --jm-measure: #f2b84b;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --jf-bg: #fafbfd;
+  --jf-bg-subtle: #f2f5f9;
+  --jf-surface: #ffffff;
+  --jf-surface-elevated: #ffffff;
+  --jf-surface-hover: #eef2f7;
+  --jf-text: #0b1220;
+  --jf-text-secondary: #4b5667;
+  --jf-text-tertiary: #5b6577;
+  --jf-border: #e2e7ef;
+  --jf-border-strong: #cdd5e1;
+  --jf-control-border: #7d879a;
+  --jf-focus-ring: rgba(37, 99, 235, 0.28);
+  --jf-success: #0b7a5a;
+  --jf-warning: #9a5b00;
+  --jf-danger: #c42b2b;
+  --jf-success-text: #096a4e;
+  --jf-warning-text: #8a5100;
+  --jf-danger-text: #b02424;
+  --jf-overlay: rgba(11, 18, 32, 0.36);
+  --jf-brand: #2563eb;
+  --jf-brand-hover: #1d4fc4;
+  --jf-brand-fg: #ffffff;
+  --jf-brand-text: #1a66d9;
+  --jf-brand-soft-text: #1d4fc4;
+  --jf-soft-mix: 10%;
+  --jf-shadow-md: 0 8px 24px -8px rgba(11, 18, 32, 0.12);
+  --jf-shadow-lg: 0 24px 64px -16px rgba(11, 18, 32, 0.18);
+
+  --jm-route: #2563eb;
+  --jm-route-alt: #7d879a;
+  --jm-measure: #9a5b00;
+}
+
+:root {
+  --jf-font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+
+  --jf-radius-sm: 6px;
+  --jf-radius-md: 8px;
+  --jf-radius-lg: 12px;
+  --jf-radius-xl: 16px;
+  --jf-radius-full: 9999px;
+
+  --jf-duration-fast: 150ms;
+  --jf-duration-base: 220ms;
+  --jf-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Type: five sizes, no more. */
+  --jm-text-title: 1.25rem;
+  --jm-text-heading: 1rem;
+  --jm-text-body: 0.875rem;
+  --jm-text-small: 0.8125rem;
+  --jm-text-caption: 0.75rem;
+
+  /* Hit target: 44 px everywhere, for a finger and a mouse alike. */
+  --jm-target: 44px;
+  --jm-gutter: 16px;
+}
+
+:root,
+[data-theme] {
+  --jf-accent-soft: color-mix(in srgb, var(--jf-brand) var(--jf-soft-mix), transparent);
+  --jf-warning-soft: color-mix(in srgb, var(--jf-warning) var(--jf-soft-mix), transparent);
+  --jf-danger-soft: color-mix(in srgb, var(--jf-danger) var(--jf-soft-mix), transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --jf-duration-fast: 0ms;
+    --jf-duration-base: 0ms;
+  }
+}

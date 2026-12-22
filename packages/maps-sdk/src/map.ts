@@ -107,7 +107,7 @@ class WebMap implements JafariMap {
 
     this.box = document.createElement('div');
     this.box.style.cssText = 'position:absolute;inset:0;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;outline-offset:-2px;cursor:grab';
-    this.markerLayer.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden';
+    this.markerLayer.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:clip';
     if (o.interactive !== false) this.box.tabIndex = 0;
     else this.box.style.cssText += ';cursor:default;touch-action:auto';
     this.box.setAttribute('role', 'region');
@@ -380,6 +380,11 @@ class WebMap implements JafariMap {
   camera(): Camera {
     const c = this.engine.camera();
     return { center: [c[0]!, c[1]!], zoom: c[2]!, bearing: c[3]!, pitch: c[4]! };
+  }
+
+  isMoving(): boolean {
+    // `moving` follows the frames; an animation just started has drawn none yet.
+    return this.moving || this.engine.moving();
   }
 
   private merge(c: Partial<Camera>, from: Float64Array): [number, number, number, number, number] {

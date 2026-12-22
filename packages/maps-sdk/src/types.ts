@@ -158,6 +158,8 @@ export interface MapStats {
 
 export interface JafariMap {
   camera(): Camera;
+  /** An animation or a gesture is moving the map: `camera()` is not where it will stop. */
+  isMoving(): boolean;
   jumpTo(c: Partial<Camera>): void;
   easeTo(c: Partial<Camera>, ms?: number): void;
   flyTo(c: Partial<Camera>): void;

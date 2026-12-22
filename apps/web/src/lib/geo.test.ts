@@ -1,0 +1,61 @@
+import type { LngLat } from '@jafari/maps';
+import { describe, expect, it } from 'vitest';
+import { densify, distance, formatCoords, parseCoords, ringArea, scaleBar, selfIntersects } from './geo';
+
+describe('geodesy', () => {
+  it('matches the published Vincenty example, like geocore', () => {
+    // Flinders Peak to Buninyong, Geoscience Australia.
+    const d = distance([144.424867889, -37.951033417], [143.926495528, -37.652821139]);
+    expect(Math.abs(d - 54972.271)).toBeLessThan(0.03);
+  });
+  it('survives antipodes and equal points', () => {
+    expect(distance([0, 0], [180, 0])).toBeGreaterThan(2e7);
+    expect(distance([76.9, 43.2], [76.9, 43.2])).toBe(0);
+  });
+  it('an octant is an eighth of the Earth, in either direction', () => {
+    const ring: LngLat[] = [[0, 0], [90, 0], [90, 90], [0, 90]];
+    const eighth = 510_065_621_724_089 / 8;
+    expect(ringArea(ring) / eighth).toBeCloseTo(1, 6);
+    expect(ringArea([...ring].reverse()) / eighth).toBeCloseTo(1, 6);
+    expect(ringArea(ring.slice(0, 2))).toBe(0);
+  });
+  it('measures across the antimeridian the short way', () => {
+    const a = ringArea([[179, 0], [-179, 0], [-179, 1], [179, 1]]);
+    expect(a / ringArea([[0, 0], [2, 0], [2, 1], [0, 1]])).toBeCloseTo(1, 6);
+  });
+  it('knows a bow tie from a square', () => {
+    expect(selfIntersects([[0, 0], [1, 1], [1, 0], [0, 1]])).toBe(true);
+    expect(selfIntersects([[0, 0], [1, 0], [1, 1], [0, 1]])).toBe(false);
+  });
+  it('keeps the ends of a densified line and adds points between', () => {
+    const l = densify([[50, 45], [80, 45]]);
+    expect(l[0]).toEqual([50, 45]);
+    expect(l.at(-1)).toEqual([80, 45]);
+    // The great circle bows towards the pole.
+    expect(Math.max(...l.map((p) => p[1]))).toBeGreaterThan(45.5);
+    expect(densify([[76.9, 43.2], [76.91, 43.2]])).toHaveLength(2);
+  });
+});
+
+describe('scale bar', () => {
+  it('is the longest 1-2-5 length that fits', () => {
+    for (const z of [2, 5.3, 9, 14.7, 20]) {
+      const s = scaleBar(43, z, 96);
+      expect(s.px).toBeLessThanOrEqual(96);
+      expect(s.px).toBeGreaterThan(96 / 2.6);
+      expect([1, 2, 5]).toContain(Number(s.metres.toExponential(0)[0]));
+    }
+  });
+});
+
+describe('coordinates typed into the search field', () => {
+  it.each([
+    ['43.238, 76.889', [76.889, 43.238]],
+    ['43,238 76,889', [76.889, 43.238]],
+    ['43.238N 76.889E', [76.889, 43.238]],
+    ['-33.8; 151.2', [151.2, -33.8]],
+    ['33.8 S, 70.6 W', [-70.6, -33.8]],
+  ])('%s', (text, p) => expect(parseCoords(text)).toEqual(p));
+  it.each(['Абая 10, 12', '10, 12', '95.5, 76.1', '43.2', '', 'кафе'])('leaves "%s" to the search', (text) => expect(parseCoords(text)).toBeNull());
+  it('round-trips with what we show', () => expect(parseCoords(formatCoords([76.88971, 43.23889]))).toEqual([76.88971, 43.23889]));
+});

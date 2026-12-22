@@ -39,7 +39,7 @@ POST /api/v1/auth/setup     { "token": "…из консоли сервера…
                               "login": "owner", "name": "Имя", "password": "не короче 12 знаков" } → 201 Me
 POST /api/v1/auth/login     { "login": "owner", "password": "…" } → Me
 GET  /api/v1/auth/me        → Me; без входа — 401
-POST /api/v1/auth/password  { "current": "…", "new": "…" } → 204; остальные сессии пользователя закрываются
+POST /api/v1/auth/password  { "current": "…", "new": "…" } → 204; остальные сессии закрываются; wrong_password — неверен текущий, invalid_password — слаб новый
 POST /api/v1/auth/logout    → 204
 // Me
 { "user": { "id": "…", "login": "owner", "name": "Имя", "role": "owner" }, "organization": { "id": "…", "name": "…" } }
