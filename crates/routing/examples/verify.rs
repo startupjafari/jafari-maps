@@ -1,0 +1,68 @@
+//! Compares the finished file with plain Dijkstra on the real network:
+//! `cargo run --release -p routing --example verify -- FILE.osm.pbf graph.jgf [SOURCES] [TARGETS]`
+//!
+//! Every source gives one full Dijkstra tree compared at random targets; the
+//! set of avoided roads changes from source to source.
+use rayon::prelude::*;
+use routing::{Profile, Router, check};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+fn random(state: &mut u64) -> u64 {
+    // SplitMix64.
+    *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let [pbf, graph, rest @ ..] = &args[..] else {
+        anyhow::bail!("usage: verify FILE.osm.pbf graph.jgf [SOURCES] [TARGETS]");
+    };
+    let number = |i: usize, d: usize| rest.get(i).and_then(|v| v.parse().ok()).unwrap_or(d);
+    let (sources, targets) = (number(0, 50), number(1, 40));
+    let router = Router::open(graph.as_ref())?;
+    router.verify()?;
+    let roads = check::Roads::read(pbf.as_ref())?;
+    let mut wrong_total = 0;
+    for p in Profile::ALL {
+        let reference = check::Reference::new(&roads, p);
+        let keys = reference.keys();
+        let [same, unreachable, wrong] = [0; 3].map(AtomicU64::new);
+        (0..sources).into_par_iter().try_for_each(|s| {
+            let mut seed = 0x4a41_4641 + s as u64 * 7919 + p as u64;
+            let mut key = || keys[(random(&mut seed) % keys.len() as u64) as usize];
+            // Half of the sources avoid nothing.
+            let avoid = [0, 1, 0, 2, 0, 4, 0, 7][s % 8];
+            let from = key();
+            let tree = reference.tree(from, avoid);
+            for _ in 0..targets {
+                let to = key();
+                let want = reference.cost(&tree, to);
+                let got = check::file_cost(&router, p, avoid, from, to)?;
+                if got != want {
+                    wrong.fetch_add(1, Relaxed);
+                    eprintln!("{p:?} {from} → {to} avoid {avoid}: {got:?}, expected {want:?}");
+                } else if want.is_none() {
+                    unreachable.fetch_add(1, Relaxed);
+                } else {
+                    same.fetch_add(1, Relaxed);
+                }
+            }
+            Ok::<_, routing::RouteError>(())
+        })?;
+        wrong_total += wrong.load(Relaxed);
+        println!(
+            "{:8} {} pairs: {} equal, {} unreachable in both, {} different",
+            p.name(),
+            sources * targets,
+            same.load(Relaxed),
+            unreachable.load(Relaxed),
+            wrong.load(Relaxed),
+        );
+    }
+    anyhow::ensure!(wrong_total == 0, "the hierarchy is wrong");
+    Ok(())
+}
