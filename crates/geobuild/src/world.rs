@@ -113,6 +113,15 @@ fn feature(
         (3, _) => {
             let num = |f: &str| get(f)?.parse::<f64>().ok();
             let at = Coord::from_degrees(num("label_x")?, num("label_y")?);
+            // Buffer zones, reefs and glaciers of unsettled status stand in
+            // the table of countries. Inhabited territories and Antarctica
+            // keep their names whatever their status is.
+            if get("type").as_deref() == Some("Indeterminate")
+                && num("pop_est").is_none_or(|p| p < 100_000.0)
+                && get("adm0_a3").as_deref() != Some("ATA")
+            {
+                return None;
+            }
             set("name", get("name_en").or_else(|| get("name")));
             set("name:ru", get("name_ru"));
             let people = num("pop_est").filter(|v| *v > 0.0);

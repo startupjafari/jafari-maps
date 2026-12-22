@@ -573,6 +573,8 @@ fn object_rank(o: &Object) -> f64 {
         | Class::GOVERNMENT
         | Class::LIBRARY
         | Class::EMBASSY
+        | Class::MONUMENT
+        | Class::VIEWPOINT
         | Class::SPORT => 0.2,
         Class::BUS_STOP | Class::ATM | Class::TOILETS | Class::PARKING | Class::DRINKING_WATER => {
             0.05
@@ -588,5 +590,15 @@ fn object_rank(o: &Object) -> f64 {
         _ => 0.15,
     };
     let known = if o.known { 0.15 } else { 0.0 };
-    unit(base + known + if o.names.is_empty() { -0.05 } else { 0.0 })
+    // Only sights: a translated name of a station or a shop says little.
+    let sight = matches!(
+        o.class,
+        Class::MONUMENT | Class::ATTRACTION | Class::MUSEUM | Class::THEATRE | Class::VIEWPOINT
+    );
+    let fame = if sight {
+        0.04 * o.translations.min(5) as f64
+    } else {
+        0.0
+    };
+    unit(base + known + fame + if o.names.is_empty() { -0.05 } else { 0.0 })
 }

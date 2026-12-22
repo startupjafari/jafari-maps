@@ -22,6 +22,8 @@ pub struct Object {
     pub population: f64,
     pub capital: bool,
     pub known: bool,
+    /// Languages beside our own that have a name for it: a sign of fame.
+    pub translations: usize,
     pub ele: f64,
     pub street: Option<String>,
     pub house: Option<String>,
@@ -409,6 +411,11 @@ fn object(f: &Feature) -> Option<Object> {
         population: number(a, "population"),
         capital: a.get("capital").is_some_and(|c| c == "yes" || c == "2"),
         known: a.get("wikidata").is_some(),
+        translations: a
+            .iter()
+            .filter_map(|(k, _)| k.strip_prefix("name:"))
+            .filter(|l| l.len() <= 3 && !matches!(*l, "kk" | "ru" | "en"))
+            .count(),
         ele: number(a, "ele"),
         street: text("addr:street").or_else(|| text("addr:place")),
         house: text("addr:housenumber").filter(|h| h.len() <= 40),
