@@ -1,0 +1,47 @@
+[package]
+name = "maps-server"
+description = "Jafari Maps Server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+geocore.workspace = true
+geoformat.workspace = true
+geosearch.workspace = true
+routing.workspace = true
+anyhow.workspace = true
+argon2.workspace = true
+axum.workspace = true
+base64.workspace = true
+blake3.workspace = true
+bytes.workspace = true
+chacha20poly1305.workspace = true
+chrono.workspace = true
+getrandom.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+rusqlite.workspace = true
+rustls.workspace = true
+self_cell.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+zstd.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client"] }
+rcgen.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

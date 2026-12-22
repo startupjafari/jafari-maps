@@ -1,0 +1,72 @@
+//! HTTP handlers. Access is checked before them by [`crate::auth::guard`].
+
+pub mod account;
+pub mod geo;
+pub mod manage;
+pub mod personal;
+pub mod system;
+
+use crate::error::{ApiError, ApiResult};
+use crate::store::StoreError;
+use axum::http::StatusCode;
+
+impl From<StoreError> for ApiError {
+    fn from(e: StoreError) -> Self {
+        let conflict = |code, message| Self::new(StatusCode::CONFLICT, code, message);
+        match e {
+            StoreError::NotFound => Self::not_found(),
+            StoreError::Forbidden => Self::forbidden(),
+            StoreError::LoginTaken => conflict("login_taken", "this login is in use"),
+            StoreError::LastOwner => {
+                conflict("last_owner", "an organization needs an active owner")
+            }
+            StoreError::Quota => {
+                conflict("quota_exceeded", "the limit of stored objects is reached")
+            }
+            StoreError::AlreadyConfigured => conflict(
+                "already_configured",
+                "the server already has an organization",
+            ),
+            StoreError::Other(e) => Self::internal(format!("{e:#}")),
+        }
+    }
+}
+
+/// RFC 3339 in UTC.
+pub fn time(t: i64) -> String {
+    chrono::DateTime::from_timestamp(t, 0)
+        .unwrap_or_default()
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+/// A trimmed one-line text of 1 to `max` characters.
+pub fn text(s: &str, what: &str, max: usize) -> ApiResult<String> {
+    let s = s.trim();
+    let n = s.chars().count();
+    if n == 0 || n > max || s.chars().any(char::is_control) {
+        return Err(ApiError::bad_request(format!(
+            "{what} must have 1 to {max} printable characters"
+        )));
+    }
+    Ok(s.to_owned())
+}
+
+/// Logins are compared in lower case.
+pub fn login(s: &str) -> Option<String> {
+    let s = s.trim().to_ascii_lowercase();
+    let ok = (2..=64).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._@+-".contains(&b));
+    ok.then_some(s)
+}
+
+pub fn bad_login() -> ApiError {
+    ApiError::bad_request("the login must have 2 to 64 characters: a-z 0-9 . _ @ + -")
+}
+
+/// Distinguishes a missing field from an explicit `null`.
+pub fn nullable<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
+    d: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    serde::Deserialize::deserialize(d).map(Some)
+}

@@ -1,0 +1,313 @@
+//! Jafari Maps Server: the HTTP API, access control and the web application
+//! in one process without external services.
+//!
+//! [`run`] serves until a signal; [`start`] returns a [`Handle`] for tests and
+//! for embedding. Maintenance is in [`backup`](mod@backup).
+
+mod api;
+mod auth;
+pub mod backup;
+mod config;
+mod crypto;
+mod data;
+mod error;
+mod features;
+mod geojson;
+mod metrics;
+mod net;
+mod pool;
+mod routes;
+mod serve;
+mod store;
+mod web;
+
+pub use config::{Config, KeySource, Limits, Tls};
+pub use net::IpNet;
+
+use anyhow::Context;
+use auth::AuthCache;
+use axum::extract::{MatchedPath, Request, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::{Next, from_fn_with_state};
+use axum::response::{IntoResponse, Response};
+use data::Catalog;
+use error::ApiError;
+use metrics::Metrics;
+use net::{GuessThrottle, Origins, RateLimiter};
+use pool::Pool;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Instant;
+use store::Store;
+use tokio::sync::{Semaphore, watch};
+
+/// Everything the handlers share.
+struct App {
+    config: Config,
+    store: Arc<dyn Store>,
+    catalog: Catalog,
+    cache: AuthCache,
+    origins: Origins,
+    limiter: RateLimiter,
+    guesses: GuessThrottle,
+    metrics: Arc<Metrics>,
+    search_pool: Pool,
+    route_pool: Pool,
+    hash_permits: Arc<Semaphore>,
+    layer_permits: Arc<Semaphore>,
+    connections: Arc<Semaphore>,
+    setup_token: Option<blake3::Hash>,
+}
+
+impl App {
+    /// Looks for new data and records what changed; blocking.
+    fn refresh_data(&self) {
+        for e in self.catalog.refresh() {
+            if let Err(e) = self.store.audit(e) {
+                tracing::error!(error = %e, "cannot write the audit log");
+            }
+        }
+    }
+}
+
+/// A running server.
+pub struct Handle {
+    addr: SocketAddr,
+    setup_token: Option<String>,
+    app: Arc<App>,
+    stop: watch::Sender<bool>,
+    server: tokio::task::JoinHandle<()>,
+    watcher: tokio::task::JoinHandle<()>,
+    _lock: backup::StateLock,
+}
+
+impl Handle {
+    /// The address in use; useful when port 0 was asked for.
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    /// The one-time token for the first organization, while there is none.
+    pub fn setup_token(&self) -> Option<&str> {
+        self.setup_token.as_deref()
+    }
+
+    /// Looks for new data now instead of at the next interval.
+    pub async fn reload(&self) {
+        let app = self.app.clone();
+        let _ = tokio::task::spawn_blocking(move || app.refresh_data()).await;
+    }
+
+    /// Stops accepting, lets running requests finish and closes everything.
+    pub async fn shutdown(self) {
+        let _ = self.stop.send(true);
+        let _ = self.server.await;
+        let _ = self.watcher.await;
+    }
+}
+
+/// Serves until Ctrl-C or SIGTERM. The setup token is printed to the
+/// console, not to the log: logs are collected and read by others.
+pub async fn run(config: Config) -> anyhow::Result<()> {
+    let handle = start(config).await?;
+    if let Some(t) = handle.setup_token() {
+        eprintln!(
+            "\nThis server has no organization yet. Open it in a browser and enter\n\
+             this one-time setup token (a new one is made at every start):\n\n    {t}\n"
+        );
+    }
+    signal().await?;
+    tracing::info!("shutting down");
+    handle.shutdown().await;
+    Ok(())
+}
+
+async fn signal() -> anyhow::Result<()> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut term = signal(SignalKind::terminate())?;
+        tokio::select! {
+            r = tokio::signal::ctrl_c() => r?,
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    tokio::signal::ctrl_c().await?;
+    Ok(())
+}
+
+/// Opens the state, binds the address and begins to serve. Datasets are
+/// opened in the background; `/readyz` tells when.
+pub async fn start(config: Config) -> anyhow::Result<Handle> {
+    let origins = Origins::new(config.public_url.as_deref(), &config.trusted_origins)?;
+    let certs = config
+        .tls
+        .as_ref()
+        .map(serve::CertStore::open)
+        .transpose()?;
+    let acceptor = certs.as_ref().map(|c| c.acceptor()).transpose()?;
+    let c = config.clone();
+    let (lock, store, configured) = tokio::task::spawn_blocking(move || {
+        let lock = backup::lock_state(&c.state_dir)?;
+        let store = backup::open_store(&c)?;
+        let configured = store.configured()?;
+        crypto::dummy_hash();
+        anyhow::Ok((lock, store, configured))
+    })
+    .await??;
+    let setup_token = (!configured).then(crypto::new_token);
+    let l = config.limits.clone();
+    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+    let app = Arc::new(App {
+        store: Arc::new(store),
+        catalog: Catalog::new(&config.data_dir, &config.state_dir, config.verify_data),
+        cache: AuthCache::default(),
+        origins,
+        limiter: RateLimiter::default(),
+        guesses: GuessThrottle::new(l.login_failures),
+        metrics: Arc::default(),
+        search_pool: Pool::new("search", l.search_threads, l.search_queue, l.search_timeout)?,
+        route_pool: Pool::new("route", l.route_threads, l.route_queue, l.route_timeout)?,
+        hash_permits: Arc::new(Semaphore::new(cores.clamp(1, 4))),
+        layer_permits: Arc::new(Semaphore::new(2)),
+        connections: Arc::new(Semaphore::new(l.max_connections)),
+        setup_token: setup_token.as_ref().map(|t| blake3::hash(t.as_bytes())),
+        config,
+    });
+    let listener = tokio::net::TcpListener::bind(app.config.listen)
+        .await
+        .with_context(|| format!("cannot listen on {}", app.config.listen))?;
+    let addr = listener.local_addr()?;
+    let (stop, stopped) = watch::channel(false);
+    let server = tokio::spawn(serve::run(
+        listener,
+        acceptor,
+        service(&app),
+        l,
+        app.connections.clone(),
+        app.metrics.clone(),
+        stopped.clone(),
+    ));
+    let watcher = tokio::spawn(watch_files(app.clone(), certs, stopped));
+    tracing::info!(%addr, tls = app.config.tls.is_some(), "listening");
+    if !app.config.https() && !addr.ip().is_loopback() {
+        tracing::warn!("passwords and positions travel unencrypted: configure TLS or public_url");
+    }
+    Ok(Handle {
+        addr,
+        setup_token,
+        app,
+        stop,
+        server,
+        watcher,
+        _lock: lock,
+    })
+}
+
+async fn watch_files(
+    app: Arc<App>,
+    certs: Option<Arc<serve::CertStore>>,
+    mut stop: watch::Receiver<bool>,
+) {
+    loop {
+        let (a, c) = (app.clone(), certs.clone());
+        let done = tokio::task::spawn_blocking(move || {
+            a.refresh_data();
+            if let Some(c) = c {
+                c.refresh();
+            }
+        });
+        if let Err(e) = done.await {
+            tracing::error!(error = %e, "refreshing the data failed");
+        }
+        tokio::select! {
+            () = tokio::time::sleep(app.config.reload_interval) => {}
+            () = serve::stopped(&mut stop) => return,
+        }
+    }
+}
+
+fn service(app: &Arc<App>) -> axum::Router {
+    routes::router(app)
+        .layer(from_fn_with_state(app.clone(), auth::cors))
+        .layer(from_fn_with_state(app.clone(), envelope))
+        .with_state(app.clone())
+}
+
+/// The outermost layer: request id, deadline, security headers, access log.
+///
+/// The log has the route template instead of the path and no query and no
+/// address, because tile paths and search queries tell where somebody is.
+async fn envelope(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
+    let start = Instant::now();
+    let method = req.method().clone();
+    let route = req
+        .extensions()
+        .get::<MatchedPath>()
+        .map_or("other".to_owned(), |m| m.as_str().to_owned());
+    let id = crypto::hex(&crypto::random::<8>());
+    let api = req.uri().path().starts_with("/api/");
+    let mut r = match tokio::time::timeout(app.config.limits.request_timeout, next.run(req)).await {
+        Ok(r) => r,
+        Err(_) => ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "timeout",
+            "the request took too long",
+        )
+        .retry(5)
+        .into_response(),
+    };
+    security_headers(&app.config, &mut r, api);
+    if let Ok(v) = HeaderValue::from_str(&id) {
+        r.headers_mut().insert("x-request-id", v);
+    }
+    let took = start.elapsed();
+    let status = r.status().as_u16();
+    app.metrics.record(&method, &route, status, took);
+    tracing::info!(
+        target: "maps_server::access",
+        id, %method, route, status, ms = took.as_secs_f64() * 1e3,
+    );
+    r
+}
+
+/// The map engine is WebAssembly and may use blob workers; nothing else is
+/// allowed beyond the server's own files.
+const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
+    style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; \
+    font-src 'self'; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; \
+    base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
+fn security_headers(config: &Config, r: &mut Response, api: bool) {
+    let h = r.headers_mut();
+    let mut set = |name: &'static str, value: &'static str| {
+        h.insert(name, HeaderValue::from_static(value));
+    };
+    set("x-content-type-options", "nosniff");
+    set("referrer-policy", "same-origin");
+    set("cross-origin-resource-policy", "same-origin");
+    set("cross-origin-opener-policy", "same-origin");
+    set("x-frame-options", "DENY");
+    set(
+        "permissions-policy",
+        "geolocation=(self), camera=(), microphone=(), payment=(), usb=()",
+    );
+    set(
+        "content-security-policy",
+        if api {
+            "default-src 'none'; frame-ancestors 'none'"
+        } else {
+            CSP
+        },
+    );
+    if config.https() {
+        set("strict-transport-security", "max-age=31536000");
+    }
+    // Whatever does not say otherwise must not be stored anywhere.
+    h.entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-store"));
+}
+
+#[cfg(test)]
+mod tests;

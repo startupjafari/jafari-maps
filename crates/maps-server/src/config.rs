@@ -1,0 +1,163 @@
+//! Server configuration. The command line fills it in.
+
+use crate::net::IpNet;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::time::Duration;
+
+#[derive(Clone, Debug)]
+pub struct Tls {
+    /// PEM certificate chain, leaf first.
+    pub cert: PathBuf,
+    /// PEM private key.
+    pub key: PathBuf,
+}
+
+/// Where the encryption keys come from.
+#[derive(Clone)]
+pub enum KeySource {
+    /// A file, created with mode 0600 on the first start.
+    File(PathBuf),
+    /// The same text as in the file: `<id>:<base64 of 32 bytes>`, separated by
+    /// commas or newlines; the last key encrypts, the others only decrypt.
+    Inline(zeroize::Zeroizing<String>),
+}
+
+impl std::fmt::Debug for KeySource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::File(p) => f.debug_tuple("File").field(p).finish(),
+            Self::Inline(_) => f.write_str("Inline(<secret>)"),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Limits {
+    /// Requests per minute from one address (IPv6: one /64).
+    pub ip_per_min: u32,
+    /// Search and routing requests per minute from one address.
+    pub ip_heavy_per_min: u32,
+    pub user_per_min: u32,
+    pub user_heavy_per_min: u32,
+    /// Failed sign-ins from one address before it has to wait.
+    pub login_failures: u32,
+    pub max_connections: usize,
+    /// Bodies of everything except layers.
+    pub body_bytes: usize,
+    pub layer_bytes: usize,
+    pub layer_features: usize,
+    pub layer_vertices: usize,
+    pub layers_per_org: u32,
+    pub places_per_user: u32,
+    /// From the end of the headers to the start of the response.
+    pub request_timeout: Duration,
+    pub header_timeout: Duration,
+    /// How long requests may finish after a shutdown signal.
+    pub shutdown_timeout: Duration,
+    pub search_threads: usize,
+    pub search_queue: usize,
+    pub search_timeout: Duration,
+    pub route_threads: usize,
+    pub route_queue: usize,
+    pub route_timeout: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        Self {
+            ip_per_min: 6000,
+            ip_heavy_per_min: 300,
+            user_per_min: 12_000,
+            user_heavy_per_min: 600,
+            login_failures: 10,
+            max_connections: 4096,
+            body_bytes: 64 << 10,
+            layer_bytes: 8 << 20,
+            layer_features: 50_000,
+            layer_vertices: 500_000,
+            layers_per_org: 200,
+            places_per_user: 5000,
+            request_timeout: Duration::from_secs(30),
+            header_timeout: Duration::from_secs(15),
+            shutdown_timeout: Duration::from_secs(10),
+            search_threads: cores.div_ceil(2),
+            search_queue: 64,
+            search_timeout: Duration::from_secs(5),
+            route_threads: cores.div_ceil(2),
+            route_queue: 32,
+            route_timeout: Duration::from_secs(15),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub listen: SocketAddr,
+    /// Contains `datasets/`; the server only reads it.
+    pub data_dir: PathBuf,
+    /// The server's own files: database, keys, indexes. Private.
+    pub state_dir: PathBuf,
+    /// Built Jafari Maps Web; without it the server is API only.
+    pub web_dir: Option<PathBuf>,
+    /// Whether map, search and routing work without signing in.
+    pub public_access: bool,
+    /// External address (`https://maps.example.kz`). Required for a correct
+    /// origin check and `Secure` cookies behind a TLS-terminating proxy.
+    pub public_url: Option<String>,
+    /// More origins that may use session cookies (a development server).
+    pub trusted_origins: Vec<String>,
+    /// Peers whose `X-Forwarded-For` is believed.
+    pub trusted_proxies: Vec<IpNet>,
+    pub tls: Option<Tls>,
+    /// `None`: `<state_dir>/master.key`.
+    pub keys: Option<KeySource>,
+    /// Without a token `/metrics` answers only direct loopback requests.
+    pub metrics_token: Option<String>,
+    /// Compare data files with the BLAKE3 sums in the manifest when a version
+    /// is opened. Without it only their sizes are compared.
+    pub verify_data: bool,
+    /// How often `current` and the manifests are checked for changes.
+    pub reload_interval: Duration,
+    pub limits: Limits,
+}
+
+impl Config {
+    pub fn new(data_dir: impl Into<PathBuf>, state_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            listen: SocketAddr::from(([127, 0, 0, 1], 9200)),
+            data_dir: data_dir.into(),
+            state_dir: state_dir.into(),
+            web_dir: None,
+            public_access: true,
+            public_url: None,
+            trusted_origins: Vec::new(),
+            trusted_proxies: Vec::new(),
+            tls: None,
+            keys: None,
+            metrics_token: None,
+            verify_data: true,
+            reload_interval: Duration::from_secs(5),
+            limits: Limits::default(),
+        }
+    }
+
+    pub fn key_source(&self) -> KeySource {
+        self.keys
+            .clone()
+            .unwrap_or_else(|| KeySource::File(self.state_dir.join("master.key")))
+    }
+
+    pub fn database(&self) -> PathBuf {
+        self.state_dir.join("maps.db")
+    }
+
+    /// Session cookies get `Secure` when browsers reach us over HTTPS.
+    pub(crate) fn https(&self) -> bool {
+        match &self.public_url {
+            Some(u) => u.starts_with("https://"),
+            None => self.tls.is_some(),
+        }
+    }
+}
