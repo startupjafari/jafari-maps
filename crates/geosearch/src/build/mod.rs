@@ -1,0 +1,592 @@
+//! Builds `search.jgf` from `features.jgf`.
+
+mod read;
+mod streets;
+mod write;
+
+use crate::area::AreaBuilder;
+use crate::format::*;
+use crate::lexicon;
+use crate::text::{self, Kind};
+use geocore::{BBox, Class, Coord, Layer};
+use geoformat::features::FeatureFile;
+use read::{Names, Object, Source};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::path::Path;
+
+/// What the index holds.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Stats {
+    pub features: u64,
+    pub documents: u64,
+    pub settlements: u64,
+    pub areas: u64,
+    pub streets: u64,
+    pub objects: u64,
+    pub houses: u64,
+    /// House numbers whose street is not drawn as a road.
+    pub houses_without_road: u64,
+    /// House numbers without a street or place: only the source is to blame.
+    pub houses_without_street: u64,
+    pub crossings: u64,
+    pub terms: u64,
+    pub postings: u64,
+    pub bytes: u64,
+}
+
+/// A document before numbering. References point into the draft list.
+struct Draft {
+    id: u64,
+    class: Class,
+    at: Coord,
+    bbox: Option<BBox>,
+    names: Names,
+    rank: f32,
+    parent: u32,
+    zone: u32,
+    house: Option<String>,
+    categories: Vec<u16>,
+    /// Role words of all names; filled by [`Builder::index_content`].
+    kinds: u32,
+}
+
+fn is_settlement(c: Class) -> bool {
+    matches!(
+        c,
+        Class::CITY | Class::TOWN | Class::VILLAGE | Class::HAMLET
+    )
+}
+
+/// Builds the index. `meta` is stored as is (source, version, license).
+pub fn build(
+    features: &Path,
+    out: &Path,
+    meta: &str,
+    progress: &(dyn Fn(&str, f32) + Sync),
+) -> anyhow::Result<Stats> {
+    let file = FeatureFile::open(features)?;
+    let mut src = read::read(&file, progress)?;
+    drop(file);
+    let mut b = Builder {
+        stats: Stats {
+            features: src.features,
+            houses_without_street: src.homeless,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    progress("places", 0.0);
+    b.add_places(&mut src);
+    progress("streets", 0.0);
+    let streets = b.add_streets(&mut src);
+    progress("addresses", 0.0);
+    let houses = b.match_houses(&src, &streets);
+    b.add_objects(&mut src, &houses);
+    b.stats.houses = houses.iter().filter(|h| **h != NONE).count() as u64;
+    progress("write", 0.0);
+    b.write(out, meta, &src, &streets, &houses)?;
+    progress("write", 1.0);
+    Ok(b.stats)
+}
+
+#[derive(Default)]
+struct Builder {
+    docs: Vec<Draft>,
+    areas: AreaBuilder,
+    /// Areas whose box touches a coarse cell.
+    area_cells: HashMap<(i32, i32), Vec<u32>>,
+    places: Vec<Place>,
+    /// Streets, places and suburbs by the own words of their names.
+    by_content: HashMap<String, Vec<u32>>,
+    stats: Stats,
+}
+
+/// Coarse cell of the area lookup, 0.1 degree.
+const AREA_CELL: i32 = 1_000_000;
+
+fn grid(c: Coord, step: i32) -> (i32, i32) {
+    (c.lon.div_euclid(step), c.lat.div_euclid(step))
+}
+
+fn unit(v: f64) -> f64 {
+    v.clamp(0.0, 1.0)
+}
+
+impl Builder {
+    fn doc(&self, i: u32) -> &Draft {
+        &self.docs[i as usize]
+    }
+
+    fn push(&mut self, d: Draft) -> u32 {
+        self.docs.push(d);
+        self.docs.len() as u32 - 1
+    }
+
+    /// Areas around a point, deepest first: `(level, doc)`.
+    fn around(&self, p: Coord) -> Vec<(u32, u32)> {
+        let v = self.areas.view();
+        let mut out: Vec<_> = self
+            .area_cells
+            .get(&grid(p, AREA_CELL))
+            .into_iter()
+            .flatten()
+            .map(|&i| &self.areas.heads[i as usize])
+            .filter(|h| v.contains(h, p))
+            .collect();
+        // Units of one level may be nested (a city inside its region).
+        out.sort_unstable_by_key(|h| {
+            let size = |i: usize| i64::from(h.max[i]) - i64::from(h.min[i]);
+            (
+                std::cmp::Reverse(h.level),
+                size(0).saturating_mul(size(1)),
+                h.doc,
+            )
+        });
+        out.into_iter().map(|h| (h.level, h.doc)).collect()
+    }
+
+    /// The settlement of a point: by its border when there is one, else by
+    /// the nearest settlement whose assumed radius reaches the point.
+    fn settlement(&self, p: Coord, around: &[(u32, u32)]) -> Option<u32> {
+        around
+            .iter()
+            .find(|a| is_settlement(self.doc(a.1).class))
+            .map(|a| a.1)
+            .or_else(|| nearest_place(&self.places, p))
+    }
+
+    /// Parent and zone of something that stands at `p`.
+    fn locate(&self, p: Coord) -> (u32, u32) {
+        let around = self.around(p);
+        let Some(town) = self.settlement(p, &around) else {
+            return (region_of(&around), NONE);
+        };
+        let zone = around
+            .iter()
+            .take_while(|a| a.1 != town)
+            .filter(|a| a.0 <= MAX_ZONE_LEVEL)
+            .find(|a| self.doc(a.1).class == Class::DISTRICT && self.doc(a.1).parent == town)
+            .map_or(NONE, |a| a.1);
+        (town, zone)
+    }
+
+    fn add_places(&mut self, src: &mut Source) {
+        // Drawn twice or tagged twice: one settlement.
+        let mut seen: HashMap<(String, i32, i32), u32> = HashMap::new();
+        let mut places = std::mem::take(&mut src.places);
+        places.retain(|p| !p.names.is_empty());
+        places.sort_by(|a, b| {
+            place_rank(b)
+                .total_cmp(&place_rank(a))
+                .then(a.id.cmp(&b.id))
+        });
+        let mut same: HashMap<String, Vec<u32>> = HashMap::new();
+        let mut population = Vec::new();
+        for p in places {
+            let first = text::analyze(&p.names[0].1);
+            // "1 микрорайон" and "1 квартал" are two places.
+            let numbered = first.words.iter().any(|w| w.number);
+            let key = if numbered {
+                text::normalize(&p.names[0].1)
+            } else {
+                first.content()
+            };
+            let g = grid(p.at, 200_000);
+            let twin = (-1..=1)
+                .flat_map(|x| (-1..=1).map(move |y| (x, y)))
+                .find_map(|(x, y)| seen.get(&(key.clone(), g.0 + x, g.1 + y)));
+            if let Some(&t) = twin
+                && p.class.layer() == Some(Layer::Place)
+                && !matches!(
+                    p.class,
+                    Class::REGION | Class::DISTRICT | Class::PEAK | Class::MOUNTAIN_PASS
+                )
+            {
+                let names = p.names;
+                merge_names(&mut self.docs[t as usize].names, names);
+                continue;
+            }
+            let rank = place_rank(&p);
+            population.push(p.population);
+            let mut p = p;
+            if is_settlement(p.class) {
+                let old = p
+                    .names
+                    .iter()
+                    .flat_map(|n| lexicon::former_names(&text::analyze(&n.1).content()))
+                    .map(|n| (NAME_ALT, (*n).to_owned()))
+                    .collect();
+                merge_names(&mut p.names, old);
+            }
+            let i = self.push(draft(p, rank));
+            seen.insert((key.clone(), g.0, g.1), i);
+            let names = self.doc(i).names.clone();
+            let mut keys: Vec<_> = names
+                .iter()
+                .map(|n| text::analyze(&n.1).content())
+                .collect();
+            keys.sort();
+            keys.dedup();
+            for k in keys {
+                same.entry(k).or_default().push(i);
+            }
+        }
+        let mut borders = std::mem::take(&mut src.borders);
+        borders.sort_by_key(|b| (b.level, b.id));
+        let mut own_level: HashMap<u32, u32> = HashMap::new();
+        for b in borders {
+            let mut probe = AreaBuilder::default();
+            probe.add(0, 0, &b.polygons);
+            let Some(head) = probe.heads.first() else {
+                continue;
+            };
+            let kinds = b.names.iter().fold(0, |k, n| k | text::analyze(&n.1).kinds);
+            let unit = kinds & (Kind::Region.bit() | Kind::District.bit()) != 0;
+            let mut twins: Vec<u32> = b
+                .names
+                .iter()
+                .filter_map(|n| same.get(&text::analyze(&n.1).content()))
+                .flatten()
+                .copied()
+                .filter(|&i| {
+                    let d = self.doc(i);
+                    let fits = match d.class {
+                        Class::REGION => matches!(b.level, 3..=4),
+                        Class::DISTRICT => b.level >= 5,
+                        Class::COUNTRY => b.level == 2,
+                        c => is_settlement(c) && !unit && b.level > 2,
+                    };
+                    let inside = probe.view().contains(head, d.at);
+                    d.id == b.id && !is_settlement(d.class) || fits && inside
+                })
+                .collect();
+            // «Алматы» is a region by its border and a city by its nature.
+            twins.sort_by(|&x, &y| {
+                let key = |i: u32| (is_settlement(self.doc(i).class), self.doc(i).rank);
+                key(y)
+                    .partial_cmp(&key(x))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            twins.dedup();
+            let doc = match twins.first() {
+                Some(&i) => {
+                    for &t in &twins[1..] {
+                        // The other label of the same unit.
+                        if matches!(self.doc(t).class, Class::REGION | Class::DISTRICT) {
+                            self.docs[t as usize].names.clear();
+                        }
+                    }
+                    i
+                }
+                None => {
+                    let (class, rank) = match b.level {
+                        2 => (Class::COUNTRY, 0.85),
+                        3 | 4 => (Class::REGION, 0.72),
+                        5 | 6 => (Class::DISTRICT, 0.5),
+                        _ => (Class::DISTRICT, 0.25),
+                    };
+                    population.push(0.0);
+                    self.push(Draft {
+                        id: b.id,
+                        class,
+                        at: b.bbox.center(),
+                        bbox: None,
+                        names: Vec::new(),
+                        rank,
+                        parent: NONE,
+                        zone: NONE,
+                        house: None,
+                        categories: Vec::new(),
+                        kinds: 0,
+                    })
+                }
+            };
+            let d = &mut self.docs[doc as usize];
+            let mut names = b.names;
+            if is_settlement(d.class) {
+                // «Павлодар Қ.Ә.» is the unit, not a name for the town.
+                names.iter_mut().for_each(|n| n.0 = NAME_ALT);
+            }
+            merge_names(&mut d.names, names);
+            d.bbox = Some(b.bbox);
+            // The first border of a unit is its widest one.
+            own_level.entry(doc).or_insert(u32::from(b.level));
+            self.areas.add(doc, u32::from(b.level), &b.polygons);
+        }
+        for (i, h) in self.areas.heads.iter().enumerate() {
+            let (a, b) = (
+                grid(Coord::new(h.min[0], h.min[1]), AREA_CELL),
+                grid(Coord::new(h.max[0], h.max[1]), AREA_CELL),
+            );
+            for x in a.0..=b.0 {
+                for y in a.1..=b.1 {
+                    self.area_cells.entry((x, y)).or_default().push(i as u32);
+                }
+            }
+        }
+        for (i, d) in self.docs.iter().enumerate() {
+            if is_settlement(d.class) && !d.names.is_empty() {
+                let pop = population[i];
+                let radius = match d.class {
+                    Class::CITY => 7_000.0 + 12.0 * pop.sqrt(),
+                    Class::TOWN => 4_000.0 + 12.0 * pop.sqrt(),
+                    Class::VILLAGE => 2_500.0 + 12.0 * pop.sqrt(),
+                    _ => 1_500.0,
+                };
+                self.places.push(Place {
+                    lat: d.at.lat,
+                    lon: d.at.lon,
+                    doc: i as u32,
+                    radius: f64::min(radius, MAX_RADIUS) as u32,
+                });
+                self.stats.settlements += 1;
+            }
+        }
+        self.places.sort_by_key(|p| (p.lat, p.lon));
+        self.stats.areas = self.areas.heads.len() as u64;
+        // Parents: areas first, since zones look at the parents of areas.
+        for i in 0..self.docs.len() as u32 {
+            let d = self.doc(i);
+            let around = self.around(d.at);
+            let parent = match (own_level.get(&i), d.class) {
+                (Some(&l), _) => around
+                    .iter()
+                    .find(|a| a.0 < l.min(7) && a.1 != i)
+                    .map(|a| a.1),
+                (None, Class::SUBURB | Class::NEIGHBOURHOOD) => self.settlement(d.at, &around),
+                (None, Class::REGION | Class::DISTRICT | Class::COUNTRY) => around
+                    .iter()
+                    .find(|a| a.1 != i && self.doc(a.1).class < d.class)
+                    .map(|a| a.1),
+                (None, _) => Some(region_of(&around)).filter(|p| *p != i),
+            };
+            self.docs[i as usize].parent = parent.unwrap_or(NONE);
+        }
+        for i in 0..self.docs.len() as u32 {
+            if matches!(self.doc(i).class, Class::SUBURB | Class::NEIGHBOURHOOD) {
+                self.docs[i as usize].zone = self.locate(self.doc(i).at).1;
+            }
+        }
+        for i in 0..self.docs.len() as u32 {
+            if !matches!(self.doc(i).class, Class::PEAK | Class::MOUNTAIN_PASS) {
+                self.index_content(i);
+            }
+        }
+    }
+
+    fn index_content(&mut self, i: u32) {
+        let names: Vec<_> = self
+            .doc(i)
+            .names
+            .iter()
+            .map(|n| text::analyze(&n.1))
+            .collect();
+        self.docs[i as usize].kinds = names.iter().fold(0, |k, n| k | n.kinds);
+        let mut keys: Vec<String> = names.iter().map(text::Name::content).collect();
+        keys.sort();
+        keys.dedup();
+        for k in keys {
+            self.by_content.entry(k).or_default().push(i);
+        }
+    }
+
+    /// Organisations, parks, lakes, named buildings.
+    fn add_objects(&mut self, src: &mut Source, houses: &[u32]) {
+        let mut objects = std::mem::take(&mut src.objects);
+        // One source object may come as several classes: the organisation
+        // says the most, then the land or water, then the building.
+        objects.sort_by_key(|o| {
+            let order = match o.class.layer() {
+                Some(Layer::Poi) => 0,
+                Some(Layer::Building) => 2,
+                _ => 1,
+            };
+            (o.id, order)
+        });
+        objects.dedup_by_key(|o| o.id);
+        let inside = self.buildings_around(src, &objects);
+        for (o, building) in objects.into_iter().zip(inside) {
+            let (town, zone) = self.locate(o.at);
+            // The built-up area of a village under the name of the village.
+            if o.class.layer() == Some(Layer::Land) && town != NONE {
+                let key = |n: &Names| n.first().map(|n| text::analyze(&n.1).content());
+                if key(&o.names) == key(&self.doc(town).names) {
+                    continue;
+                }
+            }
+            let mut parent = town;
+            let mut house = None;
+            if let Some(s) = &o.street {
+                if let Some(street) = self.find_street(s, o.at, town) {
+                    parent = street;
+                    house = o.house.clone();
+                }
+            } else if building != NONE {
+                let a = &src.addresses[building as usize];
+                parent = houses[building as usize];
+                house = Some(src.strings[a.number as usize].clone());
+            }
+            let town_rank = if town == NONE {
+                0.0
+            } else {
+                self.doc(town).rank
+            };
+            let rank = object_rank(&o) + 0.1 * f64::from(town_rank);
+            let mut d = draft(o, rank);
+            d.parent = parent;
+            d.zone = zone;
+            d.house = house;
+            self.push(d);
+            self.stats.objects += 1;
+        }
+    }
+
+    /// For each object without an own address, the addressed building it
+    /// stands in (an exact point-in-polygon test, not the nearest one).
+    fn buildings_around(&self, src: &Source, objects: &[Object]) -> Vec<u32> {
+        const STEP: i32 = 10_000; // about 100 m
+        let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+        for (i, o) in objects.iter().enumerate() {
+            if o.street.is_none() && o.class.layer() == Some(Layer::Poi) {
+                cells.entry(grid(o.at, STEP)).or_default().push(i as u32);
+            }
+        }
+        let mut out = vec![NONE; objects.len()];
+        for (i, a) in src.addresses.iter().enumerate() {
+            let ring = &src.rings[a.ring.0 as usize..][..usize::from(a.ring.1)];
+            if ring.len() < 3 {
+                continue;
+            }
+            let b = BBox::of(ring.iter().copied());
+            let (lo, hi) = (grid(b.min, STEP), grid(b.max, STEP));
+            for x in lo.0..=hi.0 {
+                for y in lo.1..=hi.1 {
+                    for &o in cells.get(&(x, y)).into_iter().flatten() {
+                        if b.contains(objects[o as usize].at)
+                            && in_ring(ring, objects[o as usize].at)
+                        {
+                            out[o as usize] = i as u32;
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+fn in_ring(ring: &[Coord], p: Coord) -> bool {
+    let mut inside = false;
+    for (i, a) in ring.iter().enumerate() {
+        let b = ring[(i + 1) % ring.len()];
+        if (a.lat > p.lat) != (b.lat > p.lat) {
+            let t = (f64::from(p.lat) - f64::from(a.lat)) / (f64::from(b.lat) - f64::from(a.lat));
+            if f64::from(p.lon) < f64::from(a.lon) + t * (f64::from(b.lon) - f64::from(a.lon)) {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+/// The smallest unit from country to district; rural okrugs are left out,
+/// nobody writes them in addresses.
+fn region_of(around: &[(u32, u32)]) -> u32 {
+    around.iter().find(|a| a.0 <= 6).map_or(NONE, |a| a.1)
+}
+
+fn draft(o: Object, rank: f64) -> Draft {
+    Draft {
+        id: o.id,
+        class: o.class,
+        at: o.at,
+        bbox: o.bbox,
+        names: o.names,
+        rank: rank as f32,
+        parent: NONE,
+        zone: NONE,
+        house: None,
+        categories: o.categories,
+        kinds: 0,
+    }
+}
+
+/// Adds names that are not there yet; a second name in the same language
+/// becomes an alternative.
+fn merge_names(into: &mut Names, from: Names) {
+    for (k, n) in from {
+        if into
+            .iter()
+            .any(|(ik, i)| *i == n && (*ik == k || k == NAME || k >= NAME_ALT))
+        {
+            continue;
+        }
+        let kind = if k < NAME_ALT && into.iter().any(|(ik, _)| *ik == k) {
+            NAME_ALT
+        } else {
+            k
+        };
+        if into.len() < 12 {
+            into.push((kind, n));
+        }
+    }
+}
+
+fn place_rank(p: &Object) -> f64 {
+    let base: f64 = match p.class {
+        Class::COUNTRY => 0.85,
+        Class::REGION => 0.72,
+        Class::CITY => 0.70,
+        Class::TOWN => 0.52,
+        Class::DISTRICT => 0.50,
+        Class::VILLAGE => 0.34,
+        Class::SUBURB => 0.34,
+        Class::NEIGHBOURHOOD => 0.28,
+        Class::HAMLET => 0.22,
+        Class::PEAK => 0.12 + unit(p.ele / 7000.0) * 0.2,
+        Class::MOUNTAIN_PASS => 0.15,
+        _ => 0.16,
+    };
+    // Each tenfold growth of the population adds the same amount.
+    let people = if p.population > 0.0 {
+        0.05 * (p.population / 1000.0).log10().clamp(-1.0, 4.0)
+    } else {
+        0.0
+    };
+    unit(base + people + f64::from(u8::from(p.capital)) * 0.1 + f64::from(u8::from(p.known)) * 0.02)
+}
+
+fn object_rank(o: &Object) -> f64 {
+    let base = match o.class {
+        Class::AIRPORT => 0.5,
+        Class::UNIVERSITY | Class::MALL => 0.32,
+        Class::TRAIN_STATION => 0.25,
+        Class::STADIUM
+        | Class::MUSEUM
+        | Class::THEATRE
+        | Class::HOSPITAL
+        | Class::SUBWAY_STATION => 0.28,
+        Class::ATTRACTION | Class::PARK_POI | Class::BUS_STATION | Class::CINEMA => 0.25,
+        Class::MARKET
+        | Class::HOTEL
+        | Class::GOVERNMENT
+        | Class::LIBRARY
+        | Class::EMBASSY
+        | Class::SPORT => 0.2,
+        Class::BUS_STOP | Class::ATM | Class::TOILETS | Class::PARKING | Class::DRINKING_WATER => {
+            0.05
+        }
+        Class::POI_OTHER | Class::OFFICE => 0.1,
+        Class::LAKE | Class::RESERVOIR | Class::OCEAN => {
+            0.1 + 0.05 * (o.size / 1e6).max(0.01).log10()
+        }
+        Class::NATURE_RESERVE => 0.3,
+        Class::PARK => 0.22,
+        Class::BUILDING => 0.1,
+        c if c.layer() == Some(Layer::Land) => 0.1,
+        _ => 0.15,
+    };
+    let known = if o.known { 0.15 } else { 0.0 };
+    unit(base + known + if o.names.is_empty() { -0.05 } else { 0.0 })
+}

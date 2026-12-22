@@ -34,8 +34,13 @@ ruzstd = "0.9"
 flate2 = "1"
 tempfile = "3"
 
+# geosource: downloads
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+md-5 = "0.11"
+sha2 = "0.11"
+
 # maps-server
-axum = { version = "0.8.9", default-features = false, features = ["http1", "http2", "tokio", "json", "query", "matched-path"] }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "http2", "tokio", "json", "query", "matched-path", "macros"] }
 tokio = { version = "1.54", features = ["rt-multi-thread", "net", "time", "sync", "macros", "signal", "fs", "io-util"] }
 bytes = "1.12"
 http-body-util = "0.1"
@@ -46,8 +51,7 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache"] }
 argon2 = { version = "0.6", features = ["zeroize"] }
 chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
-zeroize = "1.8"
-subtle = "2.6"
+zeroize = { version = "1.8", features = ["serde"] }
 base64 = "0.23"
 getrandom = "0.4"
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock", "serde"] }

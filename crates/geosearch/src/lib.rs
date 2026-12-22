@@ -1,0 +1,18 @@
+//! Jafari GeoSearch: places, addresses and organisations, forward and
+//! reverse. See `docs/SEARCH.md`.
+
+mod api;
+mod area;
+mod build;
+mod dict;
+mod format;
+mod index;
+mod lexicon;
+mod query;
+mod reverse;
+mod table;
+mod text;
+
+pub use api::{Hit, SearchQuery, SearchResponse};
+pub use build::{Stats, build};
+pub use index::SearchIndex;

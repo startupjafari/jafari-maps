@@ -1,0 +1,573 @@
+//! Behaviour on a small invented town, through the public interface only.
+
+use geocore::{Attrs, Class, Coord, Feature, FeatureId, Geometry, Polygon, SourceKind};
+use geoformat::features::{FeatureWriter, TAG_META, write_boxes};
+use geoformat::{ContainerWriter, FileKind};
+use geosearch::{Hit, SearchIndex, SearchQuery};
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+const LON: f64 = 76.9;
+const LAT: f64 = 43.2;
+
+/// Metres east and north of the middle of the town.
+fn at(x: f64, y: f64) -> Coord {
+    Coord::from_degrees(LON + x / 81_000.0, LAT + y / 111_000.0)
+}
+
+fn attrs(a: &[(&str, &str)]) -> Attrs {
+    a.iter().copied().collect()
+}
+
+fn square(x: f64, y: f64, half: f64) -> Geometry {
+    Geometry::Polygons(vec![Polygon {
+        outer: vec![
+            at(x - half, y - half),
+            at(x + half, y - half),
+            at(x + half, y + half),
+            at(x - half, y + half),
+        ],
+        holes: vec![],
+    }])
+}
+
+struct World {
+    list: Vec<Feature>,
+}
+
+impl World {
+    fn add(&mut self, kind: SourceKind, id: u64, class: Class, g: Geometry, a: &[(&str, &str)]) {
+        self.list.push(Feature {
+            id: FeatureId::new(kind, id),
+            class,
+            geometry: g,
+            attrs: attrs(a),
+        });
+    }
+    fn node(&mut self, id: u64, class: Class, x: f64, y: f64, a: &[(&str, &str)]) {
+        self.add(
+            SourceKind::Node,
+            id,
+            class,
+            Geometry::Points(vec![at(x, y)]),
+            a,
+        );
+    }
+    fn road(&mut self, id: u64, class: Class, line: &[(f64, f64)], a: &[(&str, &str)]) {
+        let l = line.iter().map(|p| at(p.0, p.1)).collect();
+        self.add(SourceKind::Way, id, class, Geometry::Lines(vec![l]), a);
+    }
+    fn house(&mut self, id: u64, x: f64, y: f64, street: &str, number: &str) {
+        let a = [("addr:street", street), ("addr:housenumber", number)];
+        self.add(SourceKind::Way, id, Class::BUILDING, square(x, y, 10.0), &a);
+    }
+}
+
+fn world() -> World {
+    use SourceKind::Relation;
+    let mut w = World { list: Vec::new() };
+    let border = |n: &'static str, kk: &'static str, en: &'static str, level: &'static str| {
+        [
+            ("name", kk),
+            ("name:kk", kk),
+            ("name:ru", n),
+            ("name:en", en),
+            ("admin_level", level),
+        ]
+    };
+    w.add(
+        Relation,
+        1,
+        Class::COUNTRY_BORDER,
+        square(0.0, 0.0, 400_000.0),
+        &border("Казахстан", "Қазақстан", "Kazakhstan", "2"),
+    );
+    w.add(
+        Relation,
+        2,
+        Class::REGION_BORDER,
+        square(0.0, 0.0, 200_000.0),
+        &border("Алматинская область", "Алматы облысы", "Almaty Region", "4"),
+    );
+    w.add(
+        Relation,
+        3,
+        Class::REGION_BORDER,
+        square(0.0, 0.0, 12_000.0),
+        &border("Алматы", "Алматы", "Almaty", "4"),
+    );
+    w.add(
+        Relation,
+        4,
+        Class::DISTRICT_BORDER,
+        square(-3000.0, 0.0, 3000.0),
+        &border("Западный район", "Батыс ауданы", "West District", "6"),
+    );
+    w.node(
+        10,
+        Class::CITY,
+        0.0,
+        0.0,
+        &[
+            ("name", "Алматы"),
+            ("name:kk", "Алматы"),
+            ("name:ru", "Алматы"),
+            ("name:en", "Almaty"),
+            ("old_name", "Алма-Ата"),
+            ("population", "2000000"),
+        ],
+    );
+    w.node(
+        11,
+        Class::VILLAGE,
+        60_000.0,
+        0.0,
+        &[
+            ("name", "Ақбұлақ"),
+            ("name:ru", "Акбулак"),
+            ("population", "900"),
+        ],
+    );
+
+    // One avenue out of pieces with different sets of names.
+    let abay = [
+        ("name", "Абай даңғылы"),
+        ("name:ru", "проспект Абая"),
+        ("name:en", "Abay Avenue"),
+    ];
+    w.road(100, Class::PRIMARY, &[(-1000.0, 0.0), (0.0, 0.0)], &abay);
+    w.road(
+        101,
+        Class::PRIMARY,
+        &[(0.0, 0.0), (900.0, 0.0)],
+        &[("name", "Абай даңғылы")],
+    );
+    w.road(
+        102,
+        Class::PRIMARY,
+        &[(1000.0, 0.0), (2000.0, 0.0)],
+        &[("name", "проспект Абая")],
+    );
+    // The same name, another street of the same town, far away.
+    w.road(
+        103,
+        Class::RESIDENTIAL_ROAD,
+        &[(-8000.0, 8000.0), (-7800.0, 8000.0)],
+        &[("name", "улица Абая")],
+    );
+    // ... and in the village.
+    w.road(
+        104,
+        Class::RESIDENTIAL_ROAD,
+        &[(59_800.0, 0.0), (60_200.0, 0.0)],
+        &[("name", "улица Абая")],
+    );
+    let bi = [
+        ("name", "Қазыбек би көшесі"),
+        ("name:kk", "Қазыбек би көшесі"),
+        ("name:ru", "улица Казыбек би"),
+    ];
+    w.road(
+        105,
+        Class::SECONDARY,
+        &[(0.0, 700.0), (0.0, 0.0), (0.0, -700.0)],
+        &bi,
+    );
+
+    for (i, n) in ["8", "10", "10/2", "10А", "12"].iter().enumerate() {
+        w.house(
+            200 + i as u64,
+            -300.0 + 60.0 * i as f64,
+            30.0,
+            "проспект Абая",
+            n,
+        );
+    }
+    w.house(210, 60_000.0, 40.0, "Абая улица", "10");
+    w.house(211, 30.0, 300.0, "улица Казыбек би", "50 к3");
+    w.house(212, 5000.0, 5000.0, "улица Незнакомая", "7");
+    // A block of houses that is a place, not a street.
+    w.node(
+        20,
+        Class::NEIGHBOURHOOD,
+        3000.0,
+        3000.0,
+        &[("name", "8 микрорайон")],
+    );
+    w.house(213, 3050.0, 3050.0, "8-й микрорайон", "10");
+
+    let pharmacy = [("name", "Садыхан"), ("kind", "amenity=pharmacy")];
+    w.node(300, Class::PHARMACY, -240.0, 30.0, &pharmacy); // inside house 10
+    w.node(
+        301,
+        Class::PHARMACY,
+        4000.0,
+        -4000.0,
+        &[("kind", "amenity=pharmacy")],
+    );
+    w.node(
+        302,
+        Class::CAFE,
+        500.0,
+        40.0,
+        &[
+            ("name", "Coffee Boom"),
+            ("kind", "amenity=cafe"),
+            ("addr:street", "Абай даңғылы"),
+            ("addr:housenumber", "44"),
+        ],
+    );
+    w.node(303, Class::BUS_STOP, 100.0, 5.0, &[("name", "Театр")]);
+    w.node(304, Class::BUS_STOP, 160.0, -5.0, &[("name", "Театр")]);
+    w.add(
+        SourceKind::Way,
+        310,
+        Class::LAKE,
+        square(30_000.0, 30_000.0, 2000.0),
+        &[("name", "Қайыңды көлі"), ("name:ru", "озеро Каинды")],
+    );
+    w
+}
+
+fn index_bytes() -> &'static [u8] {
+    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
+    BYTES.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let features: PathBuf = dir.path().join("features.jgf");
+        let mut file = ContainerWriter::create(&features, FileKind::Features).unwrap();
+        file.section(TAG_META, b"{}").unwrap();
+        let mut w = FeatureWriter::new(&mut file).unwrap();
+        for block in world().list.chunks(7) {
+            w.push(FeatureWriter::prepare(block).unwrap()).unwrap();
+        }
+        let boxes = w.finish().unwrap();
+        write_boxes(&mut file, &boxes).unwrap();
+        file.finish().unwrap();
+        let out = dir.path().join("search.jgf");
+        let stats = geosearch::build(&features, &out, r#"{"id":"test"}"#, &|_, _| {}).unwrap();
+        assert_eq!(stats.houses, 9);
+        assert_eq!(stats.houses_without_road, 1);
+        std::fs::read(out).unwrap()
+    })
+}
+
+fn index() -> SearchIndex {
+    SearchIndex::from_bytes(index_bytes()).unwrap()
+}
+
+fn ask(q: &str, lang: &str) -> Vec<Hit> {
+    index()
+        .search(&SearchQuery {
+            q: q.into(),
+            lang: lang.into(),
+            ..Default::default()
+        })
+        .unwrap()
+}
+
+fn first(q: &str) -> String {
+    ask(q, "ru").first().map_or(String::new(), |h| h.id.clone())
+}
+
+#[test]
+fn a_town_in_every_spelling() {
+    for q in [
+        "Алматы",
+        "алматы қаласы",
+        "г. Алматы",
+        "Almaty",
+        "алма",
+        "алмтаы",
+        "Алма-Ата",
+        "алмаата",
+        "fkvfns",
+        "фдьфен",
+        "Алматы ",
+    ] {
+        assert_eq!(first(q), "n10", "{q}");
+    }
+    assert_eq!(first("Алматинская область"), "r2");
+    assert_eq!(first("алматы облысы"), "r2");
+    let h = &ask("almaty", "en")[0];
+    assert_eq!(
+        (h.name.as_str(), h.address.as_str(), h.class.as_str()),
+        ("Almaty", "Kazakhstan", "city")
+    );
+    assert!(h.bbox.is_some());
+}
+
+#[test]
+fn pieces_of_a_street_are_one_hit() {
+    let hits = ask("абая", "ru");
+    let names: Vec<_> = hits
+        .iter()
+        .map(|h| (h.name.as_str(), h.address.as_str()))
+        .collect();
+    assert_eq!(
+        names
+            .iter()
+            .filter(|n| **n == ("проспект Абая", "Алматы"))
+            .count(),
+        1,
+        "{names:?}"
+    );
+    assert_eq!(hits.iter().filter(|h| h.name == "проспект Абая").count(), 1);
+    // Different streets stay different.
+    assert!(names.contains(&("улица Абая", "Алматы")), "{names:?}");
+    assert!(
+        names.contains(&("улица Абая", "Акбулак, Алматинская область")),
+        "{names:?}"
+    );
+    // In the other language, with the local name where there is none.
+    assert_eq!(ask("Abay avenue", "kk")[0].name, "Абай даңғылы");
+    for q in [
+        "Қазыбек би",
+        "Казыбек би",
+        "Kazybek bi",
+        "qazybek bi",
+        "казыбекби",
+        "казибек би",
+    ] {
+        assert_eq!(first(q), "w105", "{q}");
+    }
+}
+
+#[test]
+fn addresses_in_any_order_and_form() {
+    for q in [
+        "абая 10 алматы",
+        "Алматы, Абая 10",
+        "Абай даңғылы 10, Алматы",
+        "Almaty Abay avenue 10",
+        "алматы пр-т Абая, д. 10",
+    ] {
+        assert_eq!(first(q), "w201", "{q}");
+    }
+    for q in [
+        "абая 10/2 алматы",
+        "Абая 10к2 Алматы",
+        "абая 10 корпус 2 алматы",
+    ] {
+        assert_eq!(first(q), "w202", "{q}");
+    }
+    assert_eq!(first("абая 10а алматы"), "w203");
+    assert_eq!(first("Абая 10 Акбулак"), "w210");
+    assert_eq!(first("казыбек би 50к3"), "w211");
+    assert_eq!(first("незнакомая 7"), "w212");
+    assert_eq!(first("8 мкр 10"), "w213");
+    assert_eq!(first("алматы, 8-й мкр., 10"), "w213");
+    let h = &ask("абая 10 алматы", "ru")[0];
+    assert_eq!(h.name, "проспект Абая 10");
+    assert_eq!(h.address, "Западный район, Алматы");
+    // A number that is not mapped gives the street, never an invented house.
+    let h = &ask("абая 99 алматы", "ru")[0];
+    assert_eq!(
+        (h.name.as_str(), h.class.as_str()),
+        ("проспект Абая", "primary")
+    );
+}
+
+#[test]
+fn crossings_and_organisations() {
+    let h = &ask("угол Абая и Казыбек би", "ru")[0];
+    assert_eq!(h.position, [LON, LAT]);
+    assert!(h.name.contains(" / "), "{h:?}");
+
+    let near = |q: &str| {
+        let q = SearchQuery {
+            q: q.into(),
+            lang: "ru".into(),
+            lat: Some(LAT - 0.03),
+            lon: Some(LON + 0.045),
+            ..Default::default()
+        };
+        index().search(&q).unwrap()
+    };
+    for q in ["аптека рядом", "дәріхана", "pharmacy near me"] {
+        let hits = near(q);
+        assert_eq!(
+            (hits[0].id.as_str(), hits[1].id.as_str()),
+            ("n301", "n300"),
+            "{q}"
+        );
+        assert_eq!(hits[0].name, "Аптека"); // it has no name in the data
+        assert!(hits[0].distance.unwrap() < 1000.0);
+    }
+    // The address comes from the building around the point.
+    let h = &ask("садыхан", "ru")[0];
+    assert_eq!(
+        (h.id.as_str(), h.address.as_str()),
+        ("n300", "проспект Абая 10, Западный район, Алматы")
+    );
+    assert_eq!(first("coffee boom абая"), "n302");
+    assert_eq!(first("кофе бум"), "n302");
+    assert_eq!(first("озеро каинды"), "w310");
+    // Two platforms of one stop.
+    assert_eq!(
+        ask("театр", "ru")
+            .iter()
+            .filter(|h| h.name == "Театр")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn box_and_limit() {
+    let q = |bbox| SearchQuery {
+        q: "абая".into(),
+        lang: "ru".into(),
+        bbox: Some(bbox),
+        limit: Some(2),
+        ..Default::default()
+    };
+    let hits = index().search(&q([77.5, 43.0, 77.8, 43.4])).unwrap();
+    assert!(!hits.is_empty());
+    assert!(
+        hits.iter().all(|h| h.address.contains("Акбулак")),
+        "{hits:?}"
+    );
+    assert!(
+        index()
+            .search(&q([10.0, 10.0, 11.0, 11.0]))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn reverse_gives_house_street_and_town() {
+    let i = index();
+    let hits = i.reverse(at(-238.0, 32.0), "ru", 5).unwrap();
+    assert_eq!(hits[0].id, "w201");
+    assert_eq!(hits[0].distance, Some(0.0));
+    assert!(hits.iter().any(|h| h.id == "n300"));
+    assert!(hits.iter().any(|h| h.name == "проспект Абая"));
+    assert_eq!(hits.last().unwrap().id, "n10");
+    // Open country: only the region.
+    let hits = i.reverse(at(100_000.0, 100_000.0), "kk", 5).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].name, "Алматы облысы");
+    assert!(
+        i.reverse(Coord::from_degrees(-180.0, -90.0), "en", 5)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        i.reverse(Coord::from_degrees(180.0, 90.0), "en", 5)
+            .unwrap()
+            .is_empty()
+    );
+    let h = i
+        .search(&SearchQuery {
+            q: format!("{LAT}, {LON}"),
+            lang: "ru".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        (h[0].class.as_str(), h[0].position),
+        ("coordinate", [LON, LAT])
+    );
+    assert!(h.len() > 1);
+}
+
+#[test]
+fn nonsense_is_answered_quickly() {
+    let i = index();
+    for q in [
+        String::new(),
+        " ,.-/ ".into(),
+        "a".repeat(100_000),
+        "абая ".repeat(10_000),
+        "1/2/3/4/5/6/7/8/9".into(),
+        "10 к к к к 10 / / а".into(),
+        "\u{0}\u{306}\u{1F600} 名前 ١٢٣ ß İ".into(),
+        "99999999999999999999999 абая".into(),
+        "ул ул ул ул ул".into(),
+        "рядом".into(),
+        "№".into(),
+    ] {
+        let t = std::time::Instant::now();
+        for lang in ["ru", "", "xx", "é"] {
+            let q = SearchQuery {
+                q: q.clone(),
+                lang: lang.into(),
+                limit: Some(usize::MAX),
+                ..Default::default()
+            };
+            i.search(&q).unwrap();
+        }
+        assert!(t.elapsed().as_millis() < 2000, "{}", q.len());
+    }
+}
+
+#[test]
+fn works_from_many_threads() {
+    fn shared<T: Send + Sync>(_: &T) {}
+    let i = index();
+    shared(&i);
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                assert_eq!(
+                    i.search(&SearchQuery {
+                        q: "алматы".into(),
+                        ..Default::default()
+                    })
+                    .unwrap()[0]
+                        .id,
+                    "n10"
+                )
+            });
+        }
+    });
+}
+
+#[test]
+fn damaged_files_do_not_panic() {
+    let good = index_bytes();
+    SearchIndex::from_bytes(good).unwrap().verify().unwrap();
+    assert_eq!(index().meta().unwrap(), r#"{"id":"test"}"#);
+    let mut x = 1u64;
+    let mut caught = 0;
+    for round in 0..4000 {
+        let mut bad = good.to_vec();
+        for _ in 0..1 + round % 3 {
+            x = x
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let i = (x >> 20) as usize % bad.len();
+            bad[i] = if round % 2 == 0 {
+                bad[i] ^ 1 << (x >> 60 & 7)
+            } else {
+                (x >> 8) as u8
+            };
+        }
+        let Ok(i) = SearchIndex::from_bytes(&bad) else {
+            caught += 1;
+            continue;
+        };
+        for q in [
+            "абая 10 алматы",
+            "аптека",
+            "угол абая и казыбек би",
+            "ал",
+            "алмтаы 8 мкр",
+        ] {
+            let _ = i.search(&SearchQuery {
+                q: q.into(),
+                lang: "ru".into(),
+                lat: Some(LAT),
+                lon: Some(LON),
+                ..Default::default()
+            });
+        }
+        let _ = i.reverse(at(-238.0, 32.0), "ru", 5);
+        caught += u32::from(i.verify().is_err());
+    }
+    assert!(caught > 2000, "{caught}");
+    for n in (0..good.len()).step_by(97) {
+        assert!(SearchIndex::from_bytes(&good[..n]).is_err());
+    }
+}

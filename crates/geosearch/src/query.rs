@@ -1,0 +1,1057 @@
+//! Forward search: words to terms, terms to documents, two-stage ranking,
+//! then houses and crossings on the best streets.
+
+use crate::api::{self, Hit, SearchQuery, degrees, id_text};
+use crate::dict::Fuzzy;
+use crate::format::*;
+use crate::index::{SearchIndex, View, class_name, is_settlement, lang_index, metres, round};
+use crate::lexicon;
+use crate::text::{self, HouseNumber, Kind, Token};
+use geocore::varint::{Corrupt, Cursor};
+use geocore::{BBox, Class, Coord, Layer};
+use geoformat::Result;
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+use std::ops::Range;
+
+// Limits that keep any query cheap.
+const MAX_CHARS: usize = 160;
+const MAX_WORDS: usize = 12;
+/// Postings read for the whole query.
+const MAX_POSTINGS: usize = 200_000;
+/// Documents compared word by word.
+const REFINE: usize = 240;
+/// Automaton nodes per query.
+const FUZZY_NODES: u32 = 60_000;
+/// Crossing entries looked at.
+const MAX_CROSSINGS: usize = 20_000;
+
+/// Share of the importance in the score.
+const RANK: f32 = 0.2;
+
+/// Quality of the match per query word, 0..=255.
+type Words = [u8; MAX_WORDS];
+
+#[derive(Default, Clone, Copy)]
+struct Mix(u64);
+
+impl Hasher for Mix {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|b| self.write_u32(u32::from(*b)));
+    }
+    fn write_u32(&mut self, v: u32) {
+        let x = (self.0 ^ u64::from(v)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.0 = x ^ (x >> 32);
+    }
+}
+
+type Map<V> = HashMap<u32, V, BuildHasherDefault<Mix>>;
+
+struct Word {
+    t: Token,
+    /// Skeleton with its ending.
+    raw: String,
+    /// Still being typed.
+    open: bool,
+    /// Has to be found (not a role word or a link).
+    content: bool,
+}
+
+struct Query {
+    words: Vec<Word>,
+    near: bool,
+    lang: usize,
+    from: Option<Coord>,
+    area: Option<BBox>,
+    /// `(category, words, quality)`.
+    categories: Vec<(u16, u16, f32)>,
+}
+
+/// What stage one knows about a document.
+#[derive(Clone, Copy, Default)]
+struct Found {
+    doc: u32,
+    words: Words,
+    /// Words of the shortest matching name.
+    len: u8,
+    /// Query words covered by the category, and its quality.
+    category: (u16, f32),
+}
+
+struct Candidate {
+    score: f32,
+    hit: Hit,
+    /// One line per name and address is enough: streets, houses, crossings,
+    /// but not branches of one shop.
+    line: bool,
+}
+
+impl SearchIndex {
+    /// Finds places, addresses and organisations; the best come first.
+    pub fn search(&self, q: &SearchQuery) -> Result<Vec<Hit>> {
+        let v = self.view()?;
+        let limit = q.limit.unwrap_or(10).clamp(1, 50);
+        let from = match (q.lat, q.lon) {
+            (Some(lat), Some(lon)) if lat.abs() <= 90.0 && lon.abs() <= 180.0 => {
+                Some(Coord::from_degrees(lon, lat))
+            }
+            _ => None,
+        };
+        let lang = lang_index(&q.lang);
+        let text: String = q.q.chars().take(MAX_CHARS).collect();
+        if let Some(c) = api::parse_coordinates(&text) {
+            return self.at_coordinate(&v, c, lang, limit, from);
+        }
+        let area = q.bbox.map(|b| BBox {
+            min: Coord::from_degrees(b[0], b[1]),
+            max: Coord::from_degrees(b[2], b[3]),
+        });
+        let mut best = run(&v, &Query::new(&text, lang, from, area), limit)?;
+        // A poor result may mean the wrong keyboard layout.
+        if best.first().is_none_or(|h| h.score < 0.55)
+            && let Some(other) = text::other_layout(&text)
+        {
+            let second = run(&v, &Query::new(&other, lang, from, area), limit)?;
+            let top = |l: &[Hit]| l.first().map_or(0.0, |h| h.score);
+            if top(&second) > top(&best) + 0.1 {
+                best = second;
+            }
+        }
+        Ok(best)
+    }
+
+    fn at_coordinate(
+        &self,
+        v: &View,
+        c: Coord,
+        lang: usize,
+        limit: usize,
+        from: Option<Coord>,
+    ) -> Result<Vec<Hit>> {
+        let mut around = self.reverse_in(v, c, lang, limit)?;
+        let place = around
+            .iter()
+            .rfind(|h| h.distance.is_none_or(|d| d < 50_000.0))
+            .map(|h| match h.address.is_empty() {
+                true => h.name.clone(),
+                false => format!("{}, {}", h.name, h.address),
+            });
+        around.insert(
+            0,
+            Hit {
+                id: "o0".into(),
+                class: "coordinate".into(),
+                name: format!("{:.6}, {:.6}", c.lat_deg(), c.lon_deg()),
+                address: place.unwrap_or_default(),
+                position: degrees(c),
+                bbox: None,
+                distance: from.map(|f| metres(f, c)),
+                score: 1.0,
+            },
+        );
+        around.truncate(limit);
+        Ok(around)
+    }
+}
+
+impl Query {
+    fn new(text: &str, lang: usize, from: Option<Coord>, area: Option<BBox>) -> Self {
+        let mut tokens = text::tokenize(text);
+        tokens.retain(|t| !t.key.is_empty());
+        tokens.truncate(MAX_WORDS);
+        let ended = !text.ends_with(char::is_alphanumeric);
+        let n = tokens.len();
+        let content = |t: &Token| t.kind.is_none();
+        let any = tokens.iter().any(content);
+        // "улица пер…": the last word is the beginning of a name.
+        let last_is_name = !any && n > 1 && !ended;
+        let near = tokens.iter().any(|t| t.kind == Some(Kind::Near));
+        let mut words: Vec<Word> = Vec::with_capacity(n);
+        for (i, t) in tokens.into_iter().enumerate() {
+            let open = i + 1 == n && !ended;
+            words.push(Word {
+                raw: text::key(&t.norm),
+                open,
+                content: content(&t) || !any && (!last_is_name || open),
+                t,
+            });
+        }
+        let keys: Vec<&str> = words.iter().map(|w| w.t.key.as_str()).collect();
+        let mut categories = Vec::new();
+        for i in 0..n {
+            for (id, len, quality) in lexicon::find(&keys[i..], !ended) {
+                categories.push((id, ((1u16 << len) - 1) << i, quality));
+            }
+        }
+        for c in &categories {
+            // "сауда орталығы" may hold role words: now they matter.
+            for (i, w) in words.iter_mut().enumerate() {
+                w.content |= c.1 >> i & 1 == 1 && c.1.count_ones() > 1;
+            }
+        }
+        Self {
+            words,
+            near,
+            lang,
+            from,
+            area,
+            categories,
+        }
+    }
+
+    /// All words name a category: what counts is how close it is.
+    fn only_category(&self) -> bool {
+        let content = (0..self.words.len())
+            .filter(|&i| self.words[i].content)
+            .fold(0u16, |a, i| a | 1 << i);
+        self.categories
+            .iter()
+            .any(|c| c.2 >= 0.9 && content & !c.1 == 0)
+    }
+
+    fn weight(&self, i: usize) -> f32 {
+        let w = &self.words[i];
+        if w.content {
+            if w.t.number { 0.8 } else { 1.0 }
+        } else {
+            match w.t.kind {
+                Some(Kind::Stop | Kind::Near | Kind::House | Kind::Block) => 0.0,
+                // One letter is too little to insist on.
+                Some(_) if w.t.norm.chars().count() == 1 => 0.05,
+                // "8 мкр" is the name itself, "улица Абая" is not.
+                Some(Kind::Microdistrict)
+                    if [i.wrapping_sub(1), i + 1]
+                        .iter()
+                        .any(|j| self.words.get(*j).is_some_and(|w| w.t.number)) =>
+                {
+                    0.8
+                }
+                _ => 0.3,
+            }
+        }
+    }
+}
+
+/// Reads postings of terms into one table of documents.
+struct Collector<'v, 'a> {
+    v: &'v View<'a>,
+    left: usize,
+    found: Vec<Found>,
+    index: Map<u32>,
+}
+
+impl Collector<'_, '_> {
+    /// `words` get `quality` in every document of these terms.
+    fn add(&mut self, terms: Range<u64>, words: u16, quality: f32, share: usize) -> Result<()> {
+        let count = terms.end.saturating_sub(terms.start).clamp(1, 1 << 20) as usize;
+        // Documents are numbered by importance: the head of a long list
+        // holds the ones worth showing.
+        let per_list = (share / count).max(8);
+        let budget = share.max(8).min(self.left);
+        let mut used = 0;
+        for list in self.v.postings.from(terms.start)?.take(count) {
+            if used >= budget {
+                break;
+            }
+            let mut c = Cursor::new(list?);
+            let n = usize::try_from(c.varint()?).unwrap_or(usize::MAX);
+            let mut doc = 0u32;
+            for _ in 0..n.min(per_list).min(budget - used) {
+                doc = doc.wrapping_add(c.varint()? as u32);
+                let payload = c.u8()?;
+                used += 1;
+                self.put(doc, payload, words, quality);
+            }
+        }
+        self.left -= used.min(self.left);
+        Ok(())
+    }
+
+    fn put(&mut self, doc: u32, payload: u8, words: u16, quality: f32) {
+        let at = *self.index.entry(doc).or_insert_with(|| {
+            self.found.push(Found {
+                doc,
+                ..Default::default()
+            });
+            self.found.len() as u32 - 1
+        });
+        let f = &mut self.found[at as usize];
+        let field = payload & 0xf0;
+        if field == FIELD_CATEGORY {
+            if quality * words.count_ones() as f32 > f.category.1 * f.category.0.count_ones() as f32
+            {
+                f.category = (words, quality);
+            }
+            return;
+        }
+        let q = quality
+            * match field {
+                FIELD_NAME => 1.0,
+                FIELD_BRAND => 0.9,
+                _ => 0.95,
+            };
+        let q = (q * 255.0) as u8;
+        for (i, w) in f.words.iter_mut().enumerate() {
+            if words >> i & 1 == 1 {
+                *w = (*w).max(q);
+            }
+        }
+        let len = payload & 15;
+        if f.len == 0 || len < f.len {
+            f.len = len;
+        }
+    }
+}
+
+fn collect<'v, 'a>(v: &'v View<'a>, q: &Query) -> Result<Collector<'v, 'a>> {
+    let mut c = Collector {
+        v,
+        left: MAX_POSTINGS,
+        found: Vec::new(),
+        index: Map::default(),
+    };
+    let one = |r: u64| r..r.saturating_add(1);
+    let share = MAX_POSTINGS / (q.words.len() + 1).clamp(2, 6);
+    let mut nodes = FUZZY_NODES;
+    for (id, mask, quality) in &q.categories {
+        if let Some(t) = v.dict.get(lexicon::term(*id).as_bytes())? {
+            c.add(one(t), *mask, *quality, share)?;
+        }
+    }
+    let content: Vec<usize> = (0..q.words.len()).filter(|&i| q.words[i].content).collect();
+    for &i in &content {
+        let w = &q.words[i];
+        let bit = 1u16 << i;
+        let key = w.t.key.as_bytes();
+        let exact = v.dict.get(key)?;
+        if let Some(t) = exact {
+            c.add(one(t), bit, 1.0, share)?;
+        }
+        if w.t.number {
+            continue;
+        }
+        let mut known = exact.is_some();
+        if w.open
+            && let Some((r, _)) = v.dict.prefix(w.raw.as_bytes())?
+        {
+            known = true;
+            // Few letters fit everything; more letters say more.
+            let quality = 0.7 + 0.02 * w.raw.len().min(10) as f32;
+            c.add(r, bit, quality, share)?;
+        }
+        if key.len() < 4 {
+            continue;
+        }
+        for max in 1..=2u8 {
+            if max == 2 && (known || key.len() < 6) {
+                break;
+            }
+            let budget = nodes.min(FUZZY_NODES / 3);
+            let mut f = Fuzzy {
+                key,
+                max,
+                prefix: w.open && key.len() >= 5,
+                budget,
+            };
+            let mut hits: Vec<(Range<u64>, u8)> = Vec::new();
+            v.dict.fuzzy(&mut f, &mut |r, d| {
+                if d > 0 && hits.len() < 400 {
+                    hits.push((r, d));
+                }
+            })?;
+            nodes -= budget - f.budget;
+            hits.sort_by_key(|h| h.1);
+            let n = hits.len().max(1);
+            for (r, d) in hits {
+                let quality = if d == 1 { 0.7 } else { 0.5 };
+                c.add(r, bit, quality, (share / 4 / n).max(16))?;
+            }
+        }
+    }
+    // "толеби" for "Толе би" is a term of its own; here is the reverse.
+    for p in content.windows(2) {
+        let (a, b) = (&q.words[p[0]], &q.words[p[1]]);
+        if p[1] != p[0] + 1 || b.t.number {
+            continue;
+        }
+        let mask = 1u16 << p[0] | 1 << p[1];
+        let joined = text::joined(&a.t, &b.t);
+        if let Some(t) = v.dict.get(joined.as_bytes())? {
+            c.add(one(t), mask, 0.95, share / 4)?;
+        } else if b.open
+            && let Some((r, _)) = v
+                .dict
+                .prefix(text::key(&format!("{}{}", a.t.norm, b.t.norm)).as_bytes())?
+        {
+            c.add(r, mask, 0.8, share / 8)?;
+        }
+    }
+    Ok(c)
+}
+
+/// Matches of the words with the address above a document.
+struct Context<'c, 'v, 'a> {
+    c: &'c Collector<'v, 'a>,
+    known: Map<Words>,
+}
+
+impl Context<'_, '_, '_> {
+    fn of(&mut self, doc: u32, depth: u8) -> Words {
+        let Some(d) = self.c.v.docs.get(doc as usize) else {
+            return Words::default();
+        };
+        let mut out = self.up(d.parent, depth);
+        if d.zone != NONE && d.zone != doc {
+            merge(&mut out, &self.up(d.zone, depth.max(6)));
+        }
+        out
+    }
+
+    fn up(&mut self, doc: u32, depth: u8) -> Words {
+        if doc == NONE || depth > 8 {
+            return Words::default();
+        }
+        if let Some(w) = self.known.get(&doc) {
+            return *w;
+        }
+        let mut out = self.of(doc, depth + 1);
+        if let Some(&i) = self.c.index.get(&doc) {
+            let f = &self.c.found[i as usize];
+            let matched = f.words.iter().filter(|w| **w > 0).count() as f32;
+            // Half a name of a region is weak evidence.
+            let whole = (matched / f32::from(f.len.max(1))).min(1.0);
+            // «Алматы» after a street is the city before it is the region.
+            let wide = match self.c.v.class(doc) {
+                Class::REGION | Class::DISTRICT => 0.88,
+                _ => 1.0,
+            };
+            let part = wide * (0.6 + 0.4 * whole);
+            let own = f.words.map(|w| (f32::from(w) * part) as u8);
+            merge(&mut out, &own);
+        }
+        self.known.insert(doc, out);
+        out
+    }
+}
+
+fn merge(a: &mut Words, b: &Words) {
+    a.iter_mut().zip(b).for_each(|(a, b)| *a = (*a).max(*b));
+}
+
+/// 1 at the point, about 0.75 in 3 km, 0.5 in 30 km, 0 beyond 3000 km.
+fn nearness(from: Coord, to: Coord) -> f32 {
+    let km = geocore::geodesy::haversine(from, to) as f32 / 1000.0;
+    (1.0 - (1.0 + km / 0.3).ln() / 10_001f32.ln()).max(0.0)
+}
+
+fn run(v: &View, q: &Query, limit: usize) -> Result<Vec<Hit>> {
+    if !q.words.iter().any(|w| w.content) {
+        return Ok(Vec::new());
+    }
+    let c = collect(v, q)?;
+    let mut context = Context {
+        c: &c,
+        known: Map::default(),
+    };
+    let weights: Vec<f32> = (0..q.words.len()).map(|i| q.weight(i)).collect();
+    let content: Vec<usize> = (0..q.words.len()).filter(|&i| q.words[i].content).collect();
+    let total: f32 = content.iter().map(|&i| weights[i]).sum();
+
+    // Words that are names of big cities: beside other words they say where.
+    let mut towns = 0u16;
+    for f in &c.found {
+        let big = |d: &Doc| d.class == Class::CITY.0 && d.rank > 52_000;
+        if v.docs.get(f.doc as usize).is_some_and(big) {
+            let exact = |i: &usize| f.words[*i] >= 240;
+            let mask = content
+                .iter()
+                .filter(|i| exact(i))
+                .fold(0, |a, i| a | 1 << i);
+            if u32::from(f.len) <= u16::count_ones(mask) {
+                towns |= mask;
+            }
+        }
+    }
+    let close = q.near || q.only_category();
+
+    // Stage one: cheap score for every document found.
+    let mut scored: Vec<(f32, u32)> = Vec::with_capacity(c.found.len());
+    for (n, f) in c.found.iter().enumerate() {
+        let Some(d) = v.docs.get(f.doc as usize) else {
+            return Err(Corrupt("document number").into());
+        };
+        let layer = Class(d.class).layer();
+        let line = matches!(layer, Some(Layer::Road | Layer::Waterway));
+        if let Some(a) = &q.area
+            && !line
+            && !a.contains(d.coord())
+            && !matches!(layer, Some(Layer::Place))
+        {
+            continue;
+        }
+        let up = context.of(f.doc, 0);
+        let mut sum = 0.0;
+        let mut own = 0;
+        for &i in &content {
+            let mut m = f32::from(f.words[i].max((f32::from(up[i]) * 0.92) as u8)) / 255.0;
+            own += u32::from(f.words[i] > 0);
+            if f.category.0 >> i & 1 == 1 {
+                m = m.max(f.category.1 * 0.95);
+            }
+            if m == 0.0 && q.words[i].t.number && matches!(layer, Some(Layer::Road | Layer::Place))
+            {
+                m = 0.45; // perhaps a house
+            }
+            sum += weights[i] * m;
+        }
+        let cover = if f.category.0 != 0 {
+            0.85
+        } else {
+            (own as f32 / f32::from(f.len.max(1))).min(1.0)
+        };
+        let mut s = sum / total * (0.8 + 0.2 * cover) + 0.2 * f32::from(d.rank) / 65535.0;
+        if let Some(from) = q.from {
+            let weight = if close { 0.5 } else { 0.15 };
+            s += weight * nearness(from, d.coord());
+        }
+        scored.push((s, n as u32));
+    }
+    if scored.len() > REFINE {
+        scored.select_nth_unstable_by(REFINE, |a, b| b.0.total_cmp(&a.0));
+        scored.truncate(REFINE);
+    }
+    scored.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+
+    // Stage two: names word by word, then houses and crossings.
+    let mut out: Vec<Candidate> = Vec::new();
+    let mut crossings_left = MAX_CROSSINGS;
+    let numbers = house_numbers(q);
+    for (_, n) in scored {
+        let f = &c.found[n as usize];
+        let up = context.of(f.doc, 0);
+        refine(
+            v,
+            q,
+            &c,
+            f,
+            &up,
+            towns,
+            &weights,
+            &numbers,
+            &mut crossings_left,
+            &mut out,
+        )?;
+    }
+    finish(out, limit)
+}
+
+/// House numbers written in the query: words they take, longest first.
+fn house_numbers(q: &Query) -> Vec<(u16, HouseNumber)> {
+    let mut out = Vec::new();
+    for (i, w) in q.words.iter().enumerate() {
+        if !w.t.number {
+            continue;
+        }
+        // The number and what may continue it: "10 / 2", "10 к 2", "10 а".
+        let mut s = w.t.norm.clone();
+        let mut mask = 1u16 << i;
+        // "С1715" was split into a letter and a number.
+        if let Some(p) = i.checked_sub(1).map(|p| &q.words[p])
+            && w.t.glue == '\0'
+            && p.t.norm.chars().count() == 1
+            && let Some(n) = HouseNumber::parse(&format!("{}{s}", p.t.norm))
+        {
+            out.push((mask | 1 << (i - 1), n));
+        }
+        let mut forms = vec![(mask, s.clone())];
+        for (j, n) in q.words.iter().enumerate().skip(i + 1).take(4) {
+            let letter = n.t.norm.chars().count() == 1;
+            let block = n.t.kind == Some(Kind::Block);
+            let glued = matches!(n.t.glue, '/' | '-' | '\0' | '\\');
+            let after_block = q.words[j - 1].t.kind == Some(Kind::Block);
+            if !(letter || block || glued && n.t.number || after_block) {
+                break;
+            }
+            s.push(' ');
+            s.push_str(&n.t.norm);
+            mask |= 1 << j;
+            forms.push((mask, s.clone()));
+        }
+        out.extend(
+            forms
+                .into_iter()
+                .rev()
+                .filter_map(|(m, s)| Some((m, HouseNumber::parse(&s)?))),
+        );
+    }
+    out
+}
+
+struct Match {
+    words: [f32; MAX_WORDS],
+    /// Share of the name that the query covers.
+    cover: f32,
+    kinds: u32,
+}
+
+/// Quality of one query word against one word of a name.
+fn compare(w: &Word, n: &Token) -> f32 {
+    if w.t.norm == n.norm {
+        // A word still being typed may well go on: «алма» is not yet a
+        // reason to put the shop «Алма» above the city.
+        return match w.raw.len() {
+            _ if !w.open || w.t.number => 1.0,
+            0..=2 => 0.86,
+            _ => 0.94,
+        };
+    }
+    if w.t.number || n.number {
+        return if w.t.key == n.key { 0.98 } else { 0.0 };
+    }
+    let raw = text::key(&n.norm);
+    if w.raw == raw {
+        return if w.open { 0.93 } else { 0.98 };
+    }
+    if w.t.key == n.key {
+        return if w.open { 0.91 } else { 0.94 };
+    }
+    if w.open && raw.starts_with(&w.raw) {
+        return 0.8 + 0.12 * w.raw.len() as f32 / raw.len() as f32;
+    }
+    let (a, b) = (w.t.key.as_bytes(), n.key.as_bytes());
+    if a.len() < 4 {
+        return 0.0;
+    }
+    let max = if a.len() < 6 { 1 } else { 2 };
+    let mut d = text::distance(a, b, max);
+    if d.is_none() && w.open && a.len() >= 5 {
+        let cut = b.len().min(a.len());
+        d = text::distance(a, &b[..cut], max).map(|d| d.max(1));
+    }
+    match d {
+        // The same mistake costs less in a long word.
+        Some(d) => (0.88 - 0.9 * f32::from(d) / a.len() as f32).max(0.3),
+        None => 0.0,
+    }
+}
+
+fn match_name(q: &Query, name: &str) -> Match {
+    let n = text::analyze(name);
+    let mut m = Match {
+        words: [0.0; MAX_WORDS],
+        cover: 0.0,
+        kinds: n.kinds,
+    };
+    let mut used = [false; 32];
+    let words = &n.words[..n.words.len().min(32)];
+    let mut covered = 0.0;
+    let mut next = 0;
+    for (i, w) in q.words.iter().enumerate() {
+        if !w.content {
+            continue;
+        }
+        let mut best = (0.0f32, 0);
+        for (j, t) in words.iter().enumerate() {
+            if !used[j] {
+                // Prefer the natural order among equal words.
+                let s = compare(w, t) - if j == next { 0.0 } else { 0.001 };
+                if s > best.0 {
+                    best = (s, j);
+                }
+            }
+        }
+        if best.0 > 0.0 {
+            used[best.1] = true;
+            next = best.1 + 1;
+            m.words[i] = best.0;
+            covered += best.0;
+        }
+    }
+    // One word in the query, two in the name and the other way round.
+    for (i, w) in q.words.iter().enumerate() {
+        if !w.content || w.t.number || m.words[i] >= 0.9 {
+            continue;
+        }
+        for (j, p) in words.windows(2).enumerate() {
+            if !p[1].number && text::joined(&p[0], &p[1]) == w.t.key {
+                covered += 2.0 - m.words[i];
+                m.words[i] = 0.95;
+                (used[j], used[j + 1]) = (true, true);
+            }
+        }
+        if let Some(b) = q.words.get(i + 1).filter(|b| b.content && !b.t.number) {
+            let joined = text::joined(&w.t, &b.t);
+            if let Some(j) = words.iter().position(|t| t.key == joined) {
+                covered += 1.0 - m.words[i] - m.words[i + 1];
+                (m.words[i], m.words[i + 1]) = (0.95, 0.95);
+                used[j] = true;
+            }
+        }
+    }
+    m.cover = (covered / words.len().max(1) as f32).clamp(0.0, 1.0);
+    // «Алматы» means the city, not «Алматы облысы».
+    let asked = |k: Kind| q.words.iter().any(|w| w.t.kind == Some(k));
+    if [Kind::Region, Kind::District]
+        .iter()
+        .any(|k| n.kinds & k.bit() != 0 && !asked(*k))
+    {
+        m.cover *= 0.6;
+    }
+    m
+}
+
+/// Roles a document has by its class.
+fn class_kinds(c: Class) -> u32 {
+    match c {
+        Class::CITY | Class::TOWN => Kind::City.bit(),
+        Class::VILLAGE | Class::HAMLET => Kind::Village.bit(),
+        Class::REGION => Kind::Region.bit(),
+        Class::DISTRICT => Kind::District.bit(),
+        Class::SUBURB | Class::NEIGHBOURHOOD => Kind::Microdistrict.bit(),
+        Class::LAKE | Class::RESERVOIR | Class::OCEAN => Kind::Water.bit(),
+        Class::RIVER | Class::CANAL | Class::STREAM => Kind::River.bit(),
+        Class::PEAK => Kind::Peak.bit(),
+        _ => 0,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn refine(
+    v: &View,
+    q: &Query,
+    c: &Collector,
+    f: &Found,
+    up: &Words,
+    towns: u16,
+    weights: &[f32],
+    numbers: &[(u16, HouseNumber)],
+    crossings_left: &mut usize,
+    out: &mut Vec<Candidate>,
+) -> Result<()> {
+    let d = v.doc(f.doc)?;
+    let r = v.record(f.doc)?;
+    let class = Class(d.class);
+    let layer = class.layer();
+    let road = layer == Some(Layer::Road);
+    let mut kinds = class_kinds(class);
+    let sum =
+        |words: &[f32; MAX_WORDS]| -> f32 { words.iter().zip(weights).map(|(m, w)| m * w).sum() };
+
+    let mut best: Option<(f32, Match)> = None;
+    for (kind, at) in &r.names {
+        let mut m = match_name(q, v.string(*at)?);
+        kinds |= m.kinds;
+        if *kind == NAME_BRAND || *kind == NAME_ALT {
+            m.words.iter_mut().for_each(|w| *w *= 0.95);
+        }
+        let s = sum(&m.words) * (0.8 + 0.2 * m.cover);
+        if best.as_ref().is_none_or(|b| s > b.0) {
+            best = Some((s, m));
+        }
+    }
+    let mut m = best.map_or(
+        Match {
+            words: [0.0; MAX_WORDS],
+            cover: 0.0,
+            kinds: 0,
+        },
+        |b| b.1,
+    );
+    let named = m.words.iter().any(|w| *w > 0.0);
+    let by_category = f.category.0 != 0;
+    if !named && !by_category {
+        return Ok(());
+    }
+    let own = m.words;
+    if by_category {
+        for (i, w) in m.words.iter_mut().enumerate() {
+            if f.category.0 >> i & 1 == 1 {
+                *w = w.max(f.category.1 * 0.97);
+            }
+        }
+        // «кофе»: a cafe is as good as a shop with that word in the name.
+        m.cover = m.cover.max(0.9);
+    }
+    // The address explains the rest, but not the same word twice when the
+    // name itself is the better reading.
+    for (i, w) in m.words.iter_mut().enumerate() {
+        if q.words.get(i).is_some_and(|w| w.content) {
+            *w = w.max(f32::from(up[i]) / 255.0 * 0.95);
+        }
+    }
+
+    // Role words: «проспект», «область», "city".
+    let mut above = 0u32;
+    if up.iter().any(|w| *w > 0) {
+        above = v
+            .ancestors(f.doc)
+            .chain((d.zone != NONE).then_some(d.zone))
+            .fold(0, |k, a| {
+                k | class_kinds(v.class(a)) | if v.is_road(a) { Kind::STREETS } else { 0 }
+            });
+    }
+    if road && kinds & Kind::STREETS == 0 {
+        kinds |= Kind::Street.bit();
+    }
+    for (i, w) in q.words.iter().enumerate() {
+        if let Some(k) = w.t.kind.filter(|_| !w.content) {
+            m.words[i] = if kinds & k.bit() != 0 {
+                1.0
+            } else if above & k.bit() != 0 {
+                0.9
+            } else if road && k.bit() & Kind::STREETS != 0 {
+                0.3
+            } else {
+                0.0
+            };
+        }
+    }
+
+    // "8 мкр": this number names a block; it is not a house or a street.
+    let mut confusion = 0.0;
+    for i in 0..q.words.len() {
+        let is_block = q.words[i].t.number
+            && [i.wrapping_sub(1), i + 1].iter().any(|j| {
+                q.words
+                    .get(*j)
+                    .is_some_and(|w| w.t.kind == Some(Kind::Microdistrict))
+            });
+        if is_block && up[i] == 0 && (own[i] == 0.0 || kinds & Kind::Microdistrict.bit() == 0) {
+            confusion = 0.25;
+        }
+        // "мкр 8 10": the first of two neighbours is meant.
+        if is_block && own[i] > 0.0 {
+            confusion = 0.0;
+            break;
+        }
+    }
+
+    // «Астана 4-ші көше» is the fourth street of the city, not the house 4
+    // on the street «Астана».
+    let mask = |words: &dyn Fn(usize) -> bool| {
+        (0..q.words.len())
+            .filter(|&i| q.words[i].content && words(i))
+            .fold(0u16, |a, i| a | 1 << i)
+    };
+    let own_mask = mask(&|i| own[i] > 0.0);
+    let elsewhere = mask(&|i| up[i] > 0) & towns & !own_mask != 0;
+    if road && own_mask & !towns == 0 && !elsewhere && mask(&|_| true) != own_mask {
+        confusion += 0.06;
+    }
+
+    let total: f32 = weights.iter().sum::<f32>().max(0.1);
+    let score = |words: &[f32; MAX_WORDS], cover: f32, at: Coord| -> f32 {
+        let text = sum(words) / total;
+        let mut near = 0.0;
+        let mut near_weight = 0.0;
+        if let Some(from) = q.from {
+            near = nearness(from, at);
+            near_weight = if q.near || q.only_category() {
+                0.4
+            } else {
+                0.12
+            };
+        }
+        let rank = f32::from(d.rank) / 65535.0;
+        let match_weight = 1.0 - RANK - near_weight;
+        match_weight * text * (0.85 + 0.15 * cover) + RANK * rank + near_weight * near - confusion
+    };
+    let allowed = |at: Coord| q.area.is_none_or(|a| a.contains(at));
+
+    // Houses of this street or place.
+    let mut house_found = false;
+    if let Some(list) = r.houses {
+        // Words the name and the address leave open.
+        let free: u16 = (0..q.words.len())
+            .filter(|&i| m.words[i] < 0.5 || !q.words[i].content)
+            .fold(0, |a, i| a | 1 << i);
+        let mut wanted = numbers.iter().filter(|(mask, _)| {
+            q.words
+                .iter()
+                .enumerate()
+                .all(|(i, w)| mask >> i & 1 == 0 || free >> i & 1 == 1 || !w.t.number)
+        });
+        if let Some((mask, number)) = wanted.next() {
+            let mut close: Vec<(f32, RawHouse)> = Vec::new();
+            for h in HouseIter::new(v.houses.get(list)?) {
+                let h = h?;
+                if h.lead < number.lead {
+                    continue;
+                }
+                if h.lead > number.lead {
+                    break;
+                }
+                let have = if h.rest.is_empty() && !h.whole {
+                    Vec::new()
+                } else {
+                    HouseNumber::parse(&h.label()).unwrap_or_default().parts
+                };
+                let quality = if have == number.parts {
+                    1.0
+                } else if have.starts_with(&number.parts) {
+                    0.7 // "10/2" for "10"
+                } else if number.parts.starts_with(&have) {
+                    0.6 // "10" for "10/2"
+                } else {
+                    continue;
+                };
+                close.push((quality, h));
+            }
+            // Stable: outlines come before points.
+            close.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let exact = close.first().is_some_and(|c| c.0 == 1.0);
+            let mut taken = 0;
+            for (quality, h) in close {
+                if taken == 3 || taken > 0 && exact && !q.words.last().is_some_and(|w| w.open) {
+                    break;
+                }
+                if !allowed(h.at) {
+                    continue;
+                }
+                let mut words = m.words;
+                for (i, w) in words.iter_mut().enumerate() {
+                    if mask >> i & 1 == 1 {
+                        *w = quality;
+                    }
+                }
+                let s = score(&words, m.cover, h.at);
+                out.push(Candidate {
+                    score: s,
+                    hit: v.house_hit(f.doc, &h, q.lang, q.from, s)?,
+                    line: true,
+                });
+                taken += 1;
+                house_found |= quality == 1.0;
+            }
+        }
+    }
+    if house_found {
+        return Ok(());
+    }
+
+    // An organisation at the written address.
+    if let Some(h) = r.house
+        && let Some(h) = HouseNumber::parse(v.string(h)?)
+        && let Some((mask, _)) = numbers.iter().find(|n| n.1 == h)
+    {
+        for (i, w) in m.words.iter_mut().enumerate() {
+            if mask >> i & 1 == 1 {
+                *w = w.max(0.95);
+            }
+        }
+    }
+
+    // A crossing: this street and another one explain all the words.
+    if road
+        && let Some(list) = r.crossings
+        && (0..q.words.len()).any(|i| q.words[i].content && m.words[i] < 0.5)
+        && *crossings_left > 0
+    {
+        let mut cur = Cursor::new(v.crossings.get(list)?);
+        let (mut other, mut lon, mut lat) = (0u32, i64::from(d.lon), i64::from(d.lat));
+        while !cur.is_empty() && *crossings_left > 0 {
+            *crossings_left -= 1;
+            other = other.wrapping_add(cur.varint()? as u32);
+            lon = lon.wrapping_add(cur.signed()?);
+            lat = lat.wrapping_add(cur.signed()?);
+            let Some(&i) = c.index.get(&other) else {
+                continue;
+            };
+            let theirs = &c.found[i as usize].words;
+            let mut words = m.words;
+            let mut added = false;
+            for (i, w) in words.iter_mut().enumerate() {
+                let t = f32::from(theirs[i]) / 255.0;
+                if own[i] < 0.5 && t > *w && q.words.get(i).is_some_and(|w| w.content) {
+                    *w = t;
+                    added = true;
+                }
+            }
+            let complete = (0..q.words.len()).all(|i| !q.words[i].content || words[i] >= 0.5);
+            let at = Coord::new(lon as i32, lat as i32);
+            if !added || !complete || !allowed(at) || !v.is_road(other) {
+                continue;
+            }
+            // Each pair is met from both sides; the better one came first.
+            let (this, that) = (v.name(&r, class, q.lang)?, v.name_of(other, q.lang)?);
+            let known = |a: &str, b: &str| {
+                let name = format!("{a} / {b}");
+                out.iter()
+                    .any(|c| c.hit.position == degrees(at) && c.hit.name == name)
+            };
+            if known(&this, &that) || known(&that, &this) {
+                continue;
+            }
+            // Two whole streets, and less likely than one object.
+            let len = f32::from(c.found[i as usize].len.max(1));
+            let matched = theirs.iter().filter(|w| **w > 0).count() as f32;
+            let s = score(&words, m.cover * (matched / len).min(1.0), at) - 0.04;
+            // «Абая Усть-Каменогорск» is a street in the city, not its
+            // crossing with «Усть-Каменогорская».
+            let theirs_mask = mask(&|i| own[i] < 0.5 && theirs[i] > 0);
+            let s = if theirs_mask & !towns == 0 && theirs_mask != 0 {
+                s - 0.08
+            } else {
+                s
+            };
+            out.push(Candidate {
+                score: s,
+                hit: Hit {
+                    id: id_text(unpack_id(r.id)),
+                    class: class_name(class),
+                    name: format!("{this} / {that}"),
+                    address: v.address(f.doc, v.zone_at(f.doc, at), None, q.lang)?,
+                    position: degrees(at),
+                    bbox: None,
+                    distance: q.from.map(|f| metres(f, at)),
+                    score: round(s),
+                },
+                line: true,
+            });
+        }
+    }
+
+    if !allowed(d.coord()) {
+        return Ok(());
+    }
+    let s = score(&m.words, m.cover, d.coord());
+    out.push(Candidate {
+        score: s,
+        hit: v.hit(f.doc, q.lang, q.from, s)?,
+        line: layer != Some(Layer::Poi) && !is_settlement(class),
+    });
+    Ok(())
+}
+
+/// Sorts, drops the weak tail and repeated lines.
+fn finish(mut out: Vec<Candidate>, limit: usize) -> Result<Vec<Hit>> {
+    out.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| a.hit.id.cmp(&b.hit.id))
+    });
+    let floor = out.first().map_or(0.0, |c| c.score) * 0.45;
+    let mut hits: Vec<Hit> = Vec::with_capacity(limit);
+    let mut lines: Vec<bool> = Vec::new();
+    for c in out {
+        if hits.len() >= limit || c.score < floor {
+            break;
+        }
+        let at = |h: &Hit| Coord::from_degrees(h.position[0], h.position[1]);
+        let repeated = hits.iter().zip(&lines).any(|(h, line)| {
+            h.name == c.hit.name
+                && (h.address == c.hit.address && (*line || c.line)
+                    // Both platforms of a stop, two doors of one shop.
+                    || h.class == c.hit.class && metres(at(h), at(&c.hit)) < 200.0
+                    || *line && c.line && h.class == c.hit.class && metres(at(h), at(&c.hit)) < 1000.0)
+        });
+        if !repeated {
+            lines.push(c.line);
+            hits.push(c.hit);
+        }
+    }
+    Ok(hits)
+}
