@@ -6,6 +6,7 @@
 pub mod classify;
 pub mod clean;
 pub mod clip;
+pub mod coast;
 pub mod compose;
 pub mod extsort;
 pub mod features;
@@ -19,7 +20,7 @@ pub mod tiles;
 pub mod topology;
 pub mod world;
 
-pub use features::build_features;
+pub use features::{Own, build_features, build_own_features};
 pub use tiles::{TileOptions, build_tiles};
 
 use serde::Serialize;

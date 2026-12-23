@@ -44,6 +44,7 @@ pub fn build_base(dir: &Path, out: &Path, meta: &str, progress: Progress) -> Res
         max_zoom: BASE_ZOOM,
         world: None,
         meta: meta.into(),
+        ..Default::default()
     };
     crate::build_tiles(&features, &out.join("tiles.jgf"), &opts, progress)
 }
@@ -173,7 +174,7 @@ fn feature(
             set("name:ru", get("name_ru"));
             if alone {
                 let known = |r: &&registry::Region| r.country == get("adm0_a3").as_deref();
-                let known = registry::REGIONS.iter().find(known);
+                let known = registry::regions().find(known);
                 set("name:kk", known.map(|r| r.names[0].to_owned()));
             }
             let people = num("pop_est").filter(|v| *v > 0.0);

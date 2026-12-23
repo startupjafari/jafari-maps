@@ -16,9 +16,10 @@ use geocore::{
 };
 use geoformat::features::FeatureFile;
 use geoformat::tile::{self, EXTENT, Tile, TileFeature, TileGeom, TileLayer, Value, keys};
-use geoformat::{ContainerWriter, FileKind};
+use geoformat::{BlobWriter, ContainerWriter, FileKind};
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap};
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -33,6 +34,9 @@ pub struct TileOptions {
     pub world: Option<PathBuf>,
     /// JSON kept in the file.
     pub meta: String,
+    /// Leave out tiles below one of open sea, see [`Tile::is_open_sea`]: for
+    /// parts of the world map, where the reader fills them in.
+    pub sparse_sea: bool,
 }
 
 impl Default for TileOptions {
@@ -41,6 +45,7 @@ impl Default for TileOptions {
             max_zoom: 14,
             world: None,
             meta: "{}".into(),
+            sparse_sea: false,
         }
     }
 }
@@ -65,27 +70,73 @@ pub fn build_tiles(
         FeatureFile::open(features).with_context(|| format!("reading {}", features.display()))?;
     progress("survey", 0.0);
     let survey = topology::survey(&file, dir)?;
-    let sorter = Sorter::new(dir, 48 << 20)?;
     let stats = Mutex::new(Stats::default());
-    let cutter = Cutter {
-        max: opts.max_zoom,
-        regions: (0..=opts.max_zoom)
-            .map(|z| region(&survey.bbox, z))
-            .collect(),
-        survey: &survey,
+    let mut target = ContainerWriter::create(out, FileKind::Tiles)?;
+    target.section(geoformat::features::TAG_META, opts.meta.as_bytes())?;
+    let mut writer = TileWriter {
+        blobs: target.blobs(tile::BLOBS)?,
+        zooms: BTreeMap::new(),
+        sea: opts.sparse_sea.then(Sea::default),
     };
+    let passes = passes(std::fs::metadata(features)?.len(), opts.max_zoom);
+    let share = 0.9 / passes.len() as f32;
+    for (i, zooms) in passes.into_iter().enumerate() {
+        let from = 0.1 + share * i as f32;
+        let progress = |step: &str, f: f32| progress(step, from + share * f);
+        let cutter = Cutter {
+            max: opts.max_zoom,
+            regions: (0..=opts.max_zoom)
+                .map(|z| region(&survey.bbox, z))
+                .collect(),
+            survey: &survey,
+            zooms,
+        };
+        let sorter = cut(&file, opts, &cutter, dir, &progress)?;
+        put_together(sorter, &cutter.zooms, &mut writer, &stats, &progress)?;
+    }
+    let TileWriter { blobs, zooms, .. } = writer;
+    blobs.finish()?;
+    target.finish()?;
+    let mut stats = stats.into_inner().expect("no panics");
+    stats.zooms = zooms.into_values().collect();
+    stats.finish(out, start)?;
+    progress("done", 1.0);
+    Ok(stats)
+}
 
-    progress("cutting", 0.1);
+/// Zooms that are cut and written together. Pieces of all zooms of a large
+/// country would take many times the space of the result while they are
+/// sorted; the two highest zooms are most of them.
+fn passes(features: u64, max: u8) -> Vec<RangeInclusive<u8>> {
+    if features < LARGE_MAP || max < 3 {
+        return vec![0..=max];
+    }
+    vec![0..=max - 2, max - 1..=max - 1, max..=max]
+}
+
+const LARGE_MAP: u64 = 400 << 20;
+
+/// Cuts everything into tiles of the zooms of `cutter`.
+fn cut(
+    file: &FeatureFile,
+    opts: &TileOptions,
+    cutter: &Cutter,
+    dir: &Path,
+    progress: Progress,
+) -> Result<Sorter> {
+    let sorter = Sorter::new(dir, 48 << 20)?;
+    progress("cutting", 0.0);
     let blocks = file.block_count()?;
     let done = std::sync::atomic::AtomicUsize::new(0);
     (0..blocks).into_par_iter().try_for_each(|i| {
         let list = file.block(i)?;
         sorter.with(|w| list.iter().for_each(|f| cutter.feature(f, false, w)))?;
         let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        progress("cutting", 0.1 + 0.4 * n as f32 / blocks as f32);
+        progress("cutting", 0.5 * n as f32 / blocks as f32);
         anyhow::Ok(())
     })?;
-    survey
+    cutter
+        .survey
         .borders
         .par_chunks(256)
         .try_for_each(|b| sorter.with(|w| b.iter().for_each(|b| cutter.border(b, w))))?;
@@ -104,18 +155,50 @@ pub fn build_tiles(
             })?;
     }
 
-    progress("tiles", 0.5);
-    let mut target = ContainerWriter::create(out, FileKind::Tiles)?;
-    target.section(geoformat::features::TAG_META, opts.meta.as_bytes())?;
-    let mut blobs = target.blobs(tile::BLOBS)?;
-    let mut merged = sorter.finish()?.peekable();
-    let last = TileId {
-        z: opts.max_zoom,
-        x: 0,
-        y: 0,
+    Ok(sorter)
+}
+
+struct TileWriter<'w> {
+    blobs: BlobWriter<'w>,
+    zooms: BTreeMap<u8, ZoomStats>,
+    /// Kept only when tiles of open sea may be left out.
+    sea: Option<Sea>,
+}
+
+/// Tiles of open sea at the last two zooms, by key in ascending order.
+#[derive(Default)]
+struct Sea {
+    zoom: u8,
+    above: Vec<u64>,
+    here: Vec<u64>,
+}
+
+impl Sea {
+    /// Notes a tile of open sea; tells whether the one above it is one too.
+    fn add(&mut self, id: TileId) -> bool {
+        if id.z != self.zoom {
+            let here = std::mem::take(&mut self.here);
+            self.above = if id.z == self.zoom + 1 { here } else { vec![] };
+            self.zoom = id.z;
+        }
+        self.here.push(id.key());
+        id.parent()
+            .is_some_and(|p| self.above.binary_search(&p.key()).is_ok())
     }
-    .key();
-    let mut zooms: BTreeMap<u8, ZoomStats> = BTreeMap::new();
+}
+
+/// Makes tiles of the sorted pieces and writes them.
+fn put_together(
+    sorter: Sorter,
+    zooms: &RangeInclusive<u8>,
+    writer: &mut TileWriter,
+    stats: &Mutex<Stats>,
+    progress: Progress,
+) -> Result<()> {
+    progress("tiles", 0.5);
+    let mut merged = sorter.finish()?.peekable();
+    let first_key = |z| TileId { z, x: 0, y: 0 }.key();
+    let (first, end) = (first_key(*zooms.start()), first_key(zooms.end() + 1));
     while merged.peek().is_some() {
         let (mut batch, mut bytes) = (Vec::new(), 0);
         while bytes < 24 << 20
@@ -134,21 +217,29 @@ pub fn build_tiles(
             .into_par_iter()
             .map(|(key, group)| -> Result<_> {
                 let id = TileId::from_key(key).context("tile key")?;
-                let tile = assemble(id.z, group, &stats)?;
+                let mut tile = assemble(id.z, group, stats)?;
+                let sea = tile.is_open_sea();
+                if sea {
+                    // One shape for all, so that they are stored once.
+                    tile = Tile::open_sea();
+                }
                 let blob = if tile.is_empty() {
                     None
                 } else {
                     Some(tile.to_blob()?)
                 };
                 let n: usize = tile.layers.iter().map(|l| l.features.len()).sum();
-                Ok((id, blob, n))
+                Ok((id, blob, n, sea))
             })
             .collect();
         for r in ready {
-            let (id, blob, n) = r?;
+            let (id, blob, n, sea) = r?;
             let Some(blob) = blob else { continue };
-            blobs.push(id.key(), &blob)?;
-            let s = zooms.entry(id.z).or_insert_with(|| ZoomStats {
+            if sea && writer.sea.as_mut().is_some_and(|s| s.add(id)) {
+                continue;
+            }
+            writer.blobs.push(id.key(), &blob)?;
+            let s = writer.zooms.entry(id.z).or_insert_with(|| ZoomStats {
                 zoom: id.z,
                 ..Default::default()
             });
@@ -159,17 +250,11 @@ pub fn build_tiles(
                 s.max_bytes = blob.len() as u64;
                 s.max_tile = format!("{}/{}/{}", id.z, id.x, id.y);
             }
-            let part = id.key().saturating_sub(last) as f32 / (3.0 * last as f32);
-            progress("tiles", 0.5 + 0.5 * part.min(1.0));
+            let part = (id.key() - first) as f32 / (end - first) as f32;
+            progress("tiles", 0.5 + 0.5 * part);
         }
     }
-    blobs.finish()?;
-    target.finish()?;
-    let mut stats = stats.into_inner().expect("no panics");
-    stats.zooms = zooms.into_values().collect();
-    stats.finish(out, start)?;
-    progress("done", 1.0);
-    Ok(stats)
+    Ok(())
 }
 
 /// Tiles to build at a zoom: the world first, then the data with a margin
@@ -399,6 +484,13 @@ fn line_attrs(f: &Feature, z: u8, max: u8) -> Vec<(String, Value)> {
     out
 }
 
+/// First zoom where a water has room for its name: a label needs 50 pixels.
+fn label_zoom(km2: f64, at: Coord) -> u8 {
+    // Side of the area in tile units at zoom 0.
+    let side = km2.sqrt() / at.lat_deg().to_radians().cos().max(0.05) / 40_075.0 * 4096.0;
+    (400.0 / side).log2().ceil().clamp(0.0, 30.0) as u8
+}
+
 fn point_attrs(f: &Feature) -> Vec<(String, Value)> {
     let mut out = Vec::new();
     names(&f.attrs, &mut out);
@@ -459,6 +551,8 @@ fn land_order(c: Class) -> u8 {
 
 struct Cutter<'a> {
     max: u8,
+    /// Only tiles of these are made.
+    zooms: RangeInclusive<u8>,
     regions: Vec<Range>,
     survey: &'a Survey,
 }
@@ -504,6 +598,17 @@ impl Cutter<'_> {
     /// `overview` marks features of the world file.
     fn feature(&self, f: &Feature, overview: bool, w: &mut Writer) {
         match &f.geometry {
+            // A sea whose surface is part of the ocean has a name only.
+            Geometry::Points(points) if f.class == Class::OCEAN => {
+                let km2 = f.attrs.get("area").and_then(number).unwrap_or(0.0);
+                let mut attrs = Vec::new();
+                names(&f.attrs, &mut attrs);
+                attrs.push((keys::RANK.into(), Value::Int((km2 * 100.0) as i64)));
+                for &p in points.iter().filter(|_| attrs.len() > 1) {
+                    let from = label_zoom(km2, p);
+                    self.point(f, p, attrs.clone(), from, self.max, w);
+                }
+            }
             Geometry::Points(points) => {
                 let from = first_zoom(f, self.survey, self.max);
                 let to = if overview { WORLD_ZOOMS } else { self.max };
@@ -533,7 +638,7 @@ impl Cutter<'_> {
         to: u8,
         w: &mut Writer,
     ) {
-        for z in from..=to {
+        for z in from.max(*self.zooms.start())..=to.min(*self.zooms.end()) {
             let g = grid(world(p), z);
             let e = i64::from(EXTENT);
             let at = g.map(|v| v.div_euclid(e));
@@ -556,11 +661,14 @@ impl Cutter<'_> {
     fn lines(&self, f: &Feature, lines: &[Vec<Coord>], to: u8, w: &mut Writer) {
         let from = first_zoom(f, self.survey, self.max);
         let mut lines: Vec<Vec<Vertex>> = lines.iter().map(|l| vertices(l, |_| false)).collect();
-        for z in (from..=to).rev() {
-            let attrs = line_attrs(f, z, self.max);
+        for z in (from.max(*self.zooms.start())..=to).rev() {
             lines.iter_mut().for_each(|l| {
                 simplify::line(l, z, tolerance(z, self.max));
             });
+            if !self.zooms.contains(&z) {
+                continue;
+            }
+            let attrs = line_attrs(f, z, self.max);
             let parts: Vec<Vec<clip::P>> = lines
                 .iter()
                 .filter(|l| l.len() >= 2)
@@ -616,7 +724,7 @@ impl Cutter<'_> {
                     .collect()
             })
             .collect();
-        for z in (from..=self.max).rev() {
+        for z in (from.max(*self.zooms.start())..=self.max).rev() {
             let mut attrs = Vec::new();
             if layer == Some(Layer::Building) && z == self.max {
                 building_attrs(&f.attrs, &mut attrs);
@@ -626,6 +734,8 @@ impl Cutter<'_> {
                 }
             }
             let least = min_area(f.class, z, self.max);
+            // Pieces of the ocean adjoin each other: none may be left out.
+            let whole = f.class == Class::OCEAN && f.id.kind() == SourceKind::Other;
             // Corners of buildings matter more than the odd byte.
             let tolerance = if layer == Some(Layer::Building) {
                 if z == self.max { 2 } else { 24 }
@@ -636,11 +746,12 @@ impl Cutter<'_> {
                 rings
                     .iter_mut()
                     .for_each(|r| simplify::ring(r, z, tolerance));
-                let big = |r: &Vec<Vertex>| {
+                let size = |r: &Vec<Vertex>| {
                     let g: Vec<World> = r.iter().map(|v| grid(v.at, z)).collect();
-                    r.len() >= 3 && area2(&g).abs() >= least
+                    if r.len() < 3 { 0 } else { area2(&g).abs() }
                 };
-                if rings.first().is_some_and(big) {
+                let big = |r: &Vec<Vertex>| size(r) >= least;
+                if rings.first().is_some_and(|r| big(r) || whole && size(r) > 0) {
                     let mut outer = true;
                     rings.retain(|r| std::mem::take(&mut outer) || big(r));
                 } else {
@@ -650,6 +761,9 @@ impl Cutter<'_> {
             polys.retain(|p| !p.is_empty());
             if polys.is_empty() {
                 return;
+            }
+            if !self.zooms.contains(&z) {
+                continue;
             }
             for rings in &polys {
                 let parts = rings
@@ -688,9 +802,7 @@ impl Cutter<'_> {
             .map(|p| geodesy::ring_area(&p.outer))
             .sum::<f64>()
             / 1e6;
-        // Side of the area in tile units at zoom 0; a label needs 50 pixels.
-        let side = km2.sqrt() / at.lat_deg().to_radians().cos().max(0.05) / 40_075.0 * 4096.0;
-        let zoom = (400.0 / side).log2().ceil().clamp(0.0, 30.0) as u8;
+        let zoom = label_zoom(km2, at);
         if zoom > self.max + 2 {
             return;
         }
@@ -813,6 +925,9 @@ fn combine(list: Vec<TileFeature>) -> Vec<TileFeature> {
         let mut it = l.into_iter();
         if let Some(mut first) = it.next() {
             it.for_each(|f| first.parts.extend(f.parts));
+            if first.class == Class::OCEAN {
+                clean::join(&mut first.parts);
+            }
             out.push(first);
         }
     }
@@ -1015,6 +1130,25 @@ mod tests {
         assert_eq!(join(parts, true).len(), 4);
         let ring = vec![vec![[0, 0], [5, 0], [5, 5]], vec![[5, 5], [0, 5], [0, 0]]];
         assert_eq!(join(ring, false).len(), 1);
+    }
+
+    #[test]
+    fn open_sea_is_left_out_below_open_sea() {
+        let mut s = Sea::default();
+        let t = |z, x, y| TileId { z, x, y };
+        assert!(!s.add(t(3, 1, 1)));
+        // Below it, and below one that was left out.
+        assert!(s.add(t(4, 2, 2)) && s.add(t(4, 3, 2)));
+        assert!(!s.add(t(4, 9, 9)));
+        assert!(s.add(t(5, 4, 5)) && !s.add(t(5, 0, 0)));
+        // No open sea at zoom 6.
+        assert!(!s.add(t(7, 16, 20)));
+        assert!(Tile::open_sea().is_open_sea());
+        let blob = Tile::open_sea().to_blob().unwrap();
+        assert!(Tile::from_blob(&blob).unwrap().is_open_sea());
+        let mut half = Tile::open_sea();
+        half.layers[0].features[0].parts[0][1][0] = 100;
+        assert!(!half.is_open_sea() && !Tile::default().is_open_sea());
     }
 
     #[test]

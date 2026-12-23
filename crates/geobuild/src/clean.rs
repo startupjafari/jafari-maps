@@ -204,6 +204,27 @@ pub fn polygon(mut rings: Vec<Vec<P>>) -> Option<Vec<Vec<P>>> {
     rebuild(edges)
 }
 
+/// Edges up to which [`join`] works: its time grows with their square.
+const JOIN_EDGES: usize = 4000;
+
+/// Makes one surface of valid polygons that adjoin each other. They stay as
+/// they are if they are too many or cannot be put in order.
+pub fn join(rings: &mut Vec<Vec<P>>) {
+    if rings.len() < 2 {
+        return;
+    }
+    let mut edges: Vec<(Edge, ())> = edges_of(rings).into_iter().map(|e| (e, ())).collect();
+    cancel(&mut edges);
+    let edges: Vec<Edge> = edges.into_iter().map(|e| e.0).collect();
+    if edges.len() <= JOIN_EDGES
+        && let Some(whole) = rebuild(edges)
+    {
+        *rings = whole;
+        rings.iter_mut().for_each(tidy);
+        rings.retain(|r| !r.is_empty());
+    }
+}
+
 /// Splits edges until they meet only in their ends. A label tells what an
 /// edge belongs to; equal edges cancel only within one label.
 fn node<L: Copy + Ord>(edges: Vec<(Edge, L)>) -> Option<Vec<(Edge, L)>> {
@@ -495,6 +516,23 @@ fn split_loops(walk: &[P], out: &mut Vec<Vec<P>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adjoining_polygons_become_one() {
+        let sq = |x, y| vec![[x, y], [x + 10, y], [x + 10, y + 10], [x, y + 10]];
+        let mut r = vec![sq(0, 0), sq(10, 0), sq(0, 10), sq(10, 10), sq(50, 0)];
+        join(&mut r);
+        assert!(is_valid(&r));
+        assert_eq!(r.iter().map(|r| (signed_area(r), r.len())).max(), Some((800, 4)));
+        assert_eq!(r.len(), 2);
+        // Around a hole; one side of a common edge has a point more.
+        let mut r = vec![sq(0, 0), sq(10, 0), sq(20, 0), sq(0, 10), sq(20, 10)];
+        r.push(vec![[0, 20], [15, 20], [30, 20], [30, 30], [0, 30]]);
+        join(&mut r);
+        assert!(is_valid(&r));
+        assert_eq!(r.iter().map(|r| signed_area(r)).sum::<i64>(), 2 * 800);
+        assert_eq!(r.len(), 2);
+    }
 
     fn area(r: &[Vec<P>]) -> i64 {
         r.iter().map(|r| signed_area(r)).sum()
