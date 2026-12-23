@@ -1,0 +1,78 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "gem-active-faults"
+readiness = "ready"
+group = "nature"
+theme = "geology"
+color = "#e03131"
+icon = "activity"
+shape = "line"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Белсенді жарылымдар (GEM)"
+ru = "Активные разломы (GEM)"
+en = "Active faults (GEM)"
+
+[about]
+kk = "Global Earthquake Model қорының біріктірілген базасы. Сызық — жарылымның жер бетіндегі шамамен ізі, каталогтың масштабы 1:100 000 және одан ұсақ. Құрылыс алаңын бағалауға жарамайды."
+ru = "Сводная база фонда Global Earthquake Model. Линия — приблизительный след разлома на поверхности; для оценки строительной площадки не годится."
+en = "Harmonized database of the Global Earthquake Model Foundation. A line is the approximate trace of a fault; not for assessing a building site."
+
+[license]
+id = "CC-BY-SA-4.0"
+attribution = "GEM Foundation, Global Active Faults Database"
+url = "https://github.com/GEMScienceTools/gem-global-active-faults#license"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "geojson"
+urls = ["https://raw.githubusercontent.com/GEMScienceTools/gem-global-active-faults/master/geojson/gem_active_faults_harmonized.geojson"]
+
+[schedule]
+every = "90d"
+fresh_for = "3650d"
+at_least = "1h"
+
+[mapping]
+name = { en = "properties.name" }
+category = "properties.slip_type"
+category_values = { Reverse = "reverse", Normal = "normal", Dextral = "strike", Sinistral = "strike", Strike-Slip = "strike", Reverse-Dextral = "reverse", Reverse-Sinistral = "reverse", Reverse-Strike-Slip = "reverse", Dextral-Reverse = "strike", Sinistral-Reverse = "strike", Dextral-Normal = "strike", Sinistral-Normal = "strike", Normal-Dextral = "normal", Normal-Sinistral = "normal", Normal-Strike-Slip = "normal", Subduction_Thrust = "reverse", "Blind Thrust" = "reverse", Dextral_Transform = "strike", Sinistral_Transform = "strike", Dextral-Oblique = "strike", Syncline = "other", Spreading_Ridge = "normal", Anticline = "other" }
+
+[[mapping.props]]
+id = "slip"
+path = "properties.slip_type"
+names = { kk = "Жылжу түрі", ru = "Тип подвижки", en = "Type of slip" }
+
+[[mapping.props]]
+id = "rate"
+path = "properties.net_slip_rate"
+unit = "mm/y"
+names = { kk = "Жылжу жылдамдығы (ең ықтимал, ең аз, ең көп)", ru = "Скорость подвижки (вероятная, меньшая, большая)", en = "Slip rate (likely, least, most)" }
+
+[[mapping.props]]
+id = "catalog"
+path = "properties.catalog_name"
+names = { kk = "Бастапқы каталог", ru = "Исходный каталог", en = "Original catalogue" }
+
+[[categories]]
+id = "reverse"
+names = { kk = "Көтерілім, бастырма", ru = "Взброс, надвиг", en = "Reverse, thrust" }
+color = "#c92a2a"
+
+[[categories]]
+id = "normal"
+names = { kk = "Лықсыма", ru = "Сброс", en = "Normal" }
+color = "#1c7ed6"
+
+[[categories]]
+id = "strike"
+names = { kk = "Ығыспа", ru = "Сдвиг", en = "Strike-slip" }
+color = "#e8590c"
+
+[[categories]]
+id = "other"
+names = { kk = "Басқа немесе белгісіз", ru = "Другое или неизвестно", en = "Other or unknown" }
+color = "#868e96"

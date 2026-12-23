@@ -13,4 +13,22 @@
 | `metar.geojson` | `aviationweather.gov/api/data/metar?bbox=40,46,56,88&format=geojson` | ничего |
 | `sensor_community.json` | `data.sensor.community/airrohr/v1/filter/country=KZ` | координаты огрублены до 0,01°: датчики стоят у частных домов |
 
+Получено 24.12.2026 (UTC 23.12 вечером); вырезаны отдельные записи, сами значения не менялись.
+
+| Файл | Откуда | Что оставлено |
+|---|---|---|
+| `ourairports_*.csv` | `davidmegginson.github.io/ourairports-data/` | часть строк Казахстана |
+| `wri_power_plants.csv` | `raw.githubusercontent.com/wri/global-power-plant-database` | все 33 строки `KAZ`. CC BY 4.0 |
+| `climate_trace.json` | `api.climatetrace.org/v7/sources?gadmId=KAZ` | первые 8. © Climate TRACE, CC BY 4.0 |
+| `gem_faults.geojson` | `GEMScienceTools/gem-global-active-faults` | 10 разломов у Алматы. © GEM Foundation, CC BY-SA 4.0 |
+| `pb2002_steps.json` | `fraxen/tectonicplates` | первые 6. ODC-By 1.0, P. Bird, H. Ahlenius |
+| `gcat_lp.tsv` | `planet4589.org/space/gcat/tsv/tables/lp.tsv` | шапка и строки `GIK-5 1…`, `A51`. J. McDowell, CC BY 4.0 |
+| `unesco_whc.json`, `unesco_mab.json` | `data.unesco.org`, наборы `whc001` и `mab001` | объекты Казахстана. © UNESCO, CC BY-SA 4.0 |
+| `ncei_*.json` | `www.ngdc.noaa.gov/hazel/hazard-service/api/v1` | землетрясения Казахстана; первые 5 вулканов и цунами |
+| `gdw_barriers.zip` | Global Dam Watch 1.0, figshare 25988293 | 6 плотин Казахстана, слой упакован заново. CC BY 4.0 |
+| `rgi_altai.zip` | RGI 7.0, область 10 | 32 ледника у Белухи, слой упакован заново. CC BY 4.0 |
+| `mining_polygons.gpkg` | PANGAEA 942325 | 12 участков Казахстана; индекс и триггеры убраны. Maus et al., CC BY-SA 4.0 |
+| `kontur_population.gpkg` | Kontur Population, H3 r4, 01.12.2026 | 8 самых населённых шестиугольников; индекс и триггеры убраны. CC BY 4.0 |
+| `metar_world.xml` | `aviationweather.gov/data/cache/metars.cache.xml.gz` | 10 станций `UA…` |
+
 Условия использования — [docs/SOURCES.md](../../../../docs/SOURCES.md).

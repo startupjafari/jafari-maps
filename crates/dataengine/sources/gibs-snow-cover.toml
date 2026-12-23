@@ -7,7 +7,7 @@ color = "#ef8b8b"
 icon = "snowflake"
 shape = "raster"
 kind = "observation"
-bbox = [46.0, 40.0, 88.0, 56.0]
+bbox = [-180.0, -90.0, 180.0, 90.0]
 
 [names]
 kk = "Қар жамылғысы, кешегі күн (NASA)"
@@ -42,8 +42,10 @@ at_least = "6h"
 
 [raster]
 layer = "VIIRS_NOAA20_NDSI_Snow_Cover"
-min_zoom = 3
-max_zoom = 6
+min_zoom = 0
+max_zoom = 4
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 6 }
 
 [[legend]]
 color = "#eef08e"

@@ -1,0 +1,80 @@
+# Checked 2026-12-24: docs/SOURCES.md
+# 190 thousand hexagons: runs when the administrator wants it.
+id = "kontur-population-kazakhstan"
+readiness = "ready"
+group = "other"
+theme = "population"
+color = "#d0202a"
+icon = "building-2"
+shape = "area"
+kind = "reference"
+bbox = [46.0, 40.0, 88.0, 56.0]
+min_zoom = 13
+optional = true
+
+[names]
+kk = "Қазақстан халқы, алтыбұрыштар 400 м (Kontur)"
+ru = "Население Казахстана, шестиугольники 400 м (Kontur)"
+en = "Population of Kazakhstan, hexagons of 400 m (Kontur)"
+
+[about]
+kk = "Алтыбұрыштағы адам саны: санақ, ғимараттар мен спутник деректерінен есептелген баға, 2026 жылғы желтоқсан. Санақ нәтижесі емес."
+ru = "Число людей в шестиугольнике: оценка по переписям, зданиям и спутниковым данным, декабрь 2026 года. Это не результат переписи."
+en = "People in a hexagon: estimate from censuses, buildings and satellite data, December 2026. Not a result of a census."
+
+[license]
+id = "CC-BY-4.0"
+attribution = "Kontur Population: Global Population Density, Kontur, 2026-12-01"
+url = "https://data.humdata.org/dataset/kontur-population-dataset"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "geopackage"
+urls = ["https://geodata-eu-central-1-kontur-public.s3.amazonaws.com/kontur_datasets/kontur_population_KZ_20261201.gpkg.gz"]
+
+[schedule]
+every = "90d"
+fresh_for = "3650d"
+at_least = "1h"
+
+[mapping]
+records = "population"
+id = "h3"
+classes = { path = "population", steps = [[0.0, "p0"], [10.0, "p10"], [100.0, "p100"], [500.0, "p500"], [2000.0, "p2000"], [10000.0, "p10000"]] }
+
+[[mapping.props]]
+id = "population"
+path = "population"
+names = { kk = "Халқы, баға", ru = "Население, оценка", en = "Population, estimate" }
+
+[[categories]]
+id = "p0"
+names = { kk = "10 дейін", ru = "До 10", en = "Up to 10" }
+color = "#ffe8a3"
+
+[[categories]]
+id = "p10"
+names = { kk = "10–100", ru = "10–100", en = "10–100" }
+color = "#ffc94d"
+
+[[categories]]
+id = "p100"
+names = { kk = "100–500", ru = "100–500", en = "100–500" }
+color = "#ff9f1c"
+
+[[categories]]
+id = "p500"
+names = { kk = "500–2 000", ru = "500–2 000", en = "500–2,000" }
+color = "#f3621b"
+
+[[categories]]
+id = "p2000"
+names = { kk = "2 000–10 000", ru = "2 000–10 000", en = "2,000–10,000" }
+color = "#d0202a"
+
+[[categories]]
+id = "p10000"
+names = { kk = "10 000 және көп", ru = "10 000 и более", en = "10,000 and more" }
+color = "#8f0d3a"

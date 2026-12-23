@@ -1,0 +1,63 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "gibs-observed-floods"
+readiness = "ready"
+group = "live"
+theme = "floods"
+color = "#1971c2"
+icon = "waves"
+shape = "raster"
+kind = "observation"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Байқалған су тасқыны, 3 күн (VIIRS)"
+ru = "Наблюдаемые разливы за 3 дня (VIIRS)"
+en = "Observed floods of 3 days (VIIRS)"
+
+[about]
+kk = "Спутник үш күнде көрген су: әдеттегі айдын, маусымдық жайылым және ерекше тасу. Бұлт пен тау көлеңкесі қате береді; ресми ескерту емес."
+ru = "Вода, увиденная спутником за три дня: обычная, сезонный разлив и необычный разлив. Облака и тени гор дают ошибки; это не официальное предупреждение."
+en = "Water seen from the satellite in three days: usual, recurring and unusual. Clouds and shadows of mountains give errors; not an official warning."
+
+[license]
+id = "LicenseRef-NASA-open-data"
+attribution = "NASA GIBS/EOSDIS"
+url = "https://www.earthdata.nasa.gov/learn/use-data/data-use-policy"
+store = true
+redistribute = true
+commercial = true
+notice = "We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Observing System Data and Information System (EOSDIS)."
+
+[request]
+format = "wms"
+urls = ["https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi?TIME={since}"]
+window = "1d"
+max_bytes = 2000000
+
+[schedule]
+every = "24h"
+fresh_for = "96h"
+at_least = "6h"
+
+[raster]
+layer = "VIIRS_Combined_Flood_3-Day"
+min_zoom = 0
+max_zoom = 4
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 6 }
+
+[[legend]]
+color = "#32d2f5"
+names = { kk = "Әдеттегі су", ru = "Обычная вода", en = "Usual water" }
+
+[[legend]]
+color = "#ffff00"
+names = { kk = "Маусымдық жайылым", ru = "Сезонный разлив", en = "Recurring flood" }
+
+[[legend]]
+color = "#fa1e24"
+names = { kk = "Ерекше тасу", ru = "Необычный разлив", en = "Unusual flood" }
+
+[[legend]]
+color = "#afafaf"
+names = { kk = "Мәлімет жеткіліксіз", ru = "Данных мало", en = "Too little data" }

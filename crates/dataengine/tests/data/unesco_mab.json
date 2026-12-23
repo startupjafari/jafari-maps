@@ -1,0 +1,212 @@
+[
+{
+"mab_id": "KZAk2014",
+"title_en": "Ak-Zhayik",
+"date": "2014-01-01",
+"area_total": 396346,
+"population_total": 17000,
+"url": "https://www.unesco.org/en/mab/ak-zhayik",
+"country_title_en": "Kazakhstan",
+"withdrawal": "0",
+"coordinates": {
+"lon": 51.75,
+"lat": 46.92
+}
+},
+{
+"mab_id": "KZAl2013",
+"title_en": "Alakol",
+"date": "2013-01-01",
+"area_total": 557679,
+"population_total": 32030,
+"url": "https://www.unesco.org/en/mab/alakol",
+"country_title_en": "Kazakhstan",
+"withdrawal": "0",
+"coordinates": {
+"lon": 81.7667,
+"lat": 46.1833
+}
+},
+{
+"mab_id": "KZBa2016",
+"title_en": "Barsakelmes",
+"date": "2016-01-01",
+"area_total": 407135,
+"population_total": 19000,
+"url": "https://www.unesco.org/en/mab/barsakelmes",
+"country_title_en": "Kazakhstan",
+"withdrawal": "0",
+"coordinates": {
+"lon": 60.53,
+"lat": 45.8
+}
+},
+{
+"mab_id": "KZCh2018",
+"title_en": "Charyn",
+"date": "2018-01-01",
+"area_total": 239731,
+"population_total": 10000,
+"url": "https://www.unesco.org/en/mab/charyn",
+"country_title_en": "Kazakhstan",
+"withdrawal": "0",
+"coordinates": {
+"lon": 79.1667,
+"lat": 43.4667
+}
+},
+{
+"mab_id": "KZMa2022",
+"title_en": "Markakol",
+"date": "2022-01-01",
+"area_total": 164408,
+"population_total": 2000,
+"url": "https://www.unesco.org/en/mab/markakol",
+"country_title_en": "Kazakhstan",
+"withdrawal": "0",
+"coordinates": {
+"lon": 85.75,
+"lat": 48.7667
+}
+},
+{
+"mab_id": "KZAk2015",
+"title_en": "Aksu-Zhabagly",
+"date": "2015-01-01",
+"area_total": 357734,
+"population_total": 150000,
+"url": "https://www.unesco.org/en/mab/aksu-zhabagly",
+"country_title_en": "Kazakhstan",
+"withdrawal": "0",
+"coordinates": {
+"lon": 70.5709,
+"lat": 42.3384
+}
+},
+{
+"mab_id": "KZAl2020",
+"title_en": "Almaty",
+"date": "2020-01-01",
+"area_total": 176960,
+"population_total": 50000,
+"url": "https://www.unesco.org/en/mab/almaty",
+"country_title_en": "Kazakhstan",
+"withdrawal": "0",
+"coordinates": {
+"lon": 77.3333,
+"lat": 43.1667
+}
+},
+{
+"mab_id": "KZGr2017",
+"title_en": "Katon-Karagay",
+"date": "2014-01-01",
+"area_total": 1631940,
+"population_total": 40000,
+"url": "https://www.unesco.org/en/mab/katon-karagay",
+"country_title_en": "Kazakhstan",
+"withdrawal": "0",
+"coordinates": {
+"lon": 86.0943,
+"lat": 49.3367
+}
+},
+{
+"mab_id": "KZKo2012",
+"title_en": "Korgalzhyn",
+"date": "2012-01-01",
+"area_total": 1603171,
+"population_total": 11400,
+"url": "https://www.unesco.org/en/mab/korgalzhyn",
+"country_title_en": "Kazakhstan",
+"withdrawal": "0",
+"coordinates": {
+"lon": 69.2025,
+"lat": 50.0947
+}
+},
+{
+"mab_id": "KZAl2017",
+"title_en": "Altyn-Emel",
+"date": "2017-01-01",
+"area_total": 535909,
+"population_total": 4000,
+"url": "https://www.unesco.org/en/mab/altyn-emel",
+"country_title_en": "Kazakhstan",
+"withdrawal": "0",
+"coordinates": {
+"lon": 78.8333,
+"lat": 44.0833
+}
+},
+{
+"mab_id": "KZBu2022",
+"title_en": "Burabay",
+"date": "2022-01-01",
+"area_total": 136019,
+"population_total": 10030,
+"url": "https://www.unesco.org/en/mab/burabay",
+"country_title_en": "Kazakhstan",
+"withdrawal": "0",
+"coordinates": {
+"lon": 70.6667,
+"lat": 52.8333
+}
+},
+{
+"mab_id": "KZKa2017",
+"title_en": "Karatau",
+"date": "2017-01-01",
+"area_total": 151792,
+"population_total": 83000,
+"url": "https://www.unesco.org/en/mab/karatau",
+"country_title_en": "Kazakhstan",
+"withdrawal": "0",
+"coordinates": {
+"lon": 68.6666,
+"lat": 43.7166
+}
+},
+{
+"mab_id": "KZKo2021",
+"title_en": "Kolsai Kolderi",
+"date": "2021-01-01",
+"area_total": 242085,
+"population_total": 8030,
+"url": "https://www.unesco.org/en/mab/kolsai-kolderi",
+"country_title_en": "Kazakhstan",
+"withdrawal": "0",
+"coordinates": {
+"lon": 78.0,
+"lat": 42.93
+}
+},
+{
+"mab_id": "KZWe2020",
+"title_en": "West Altai",
+"date": "2020-01-01",
+"area_total": 189477,
+"population_total": 50000,
+"url": "https://www.unesco.org/en/mab/west-altai",
+"country_title_en": "Kazakhstan",
+"withdrawal": "0",
+"coordinates": {
+"lon": 84.0,
+"lat": 50.333
+}
+},
+{
+"mab_id": "KZZh2018",
+"title_en": "Zhongar",
+"date": "2018-01-01",
+"area_total": 645548,
+"population_total": 13000,
+"url": "https://www.unesco.org/en/mab/zhongar",
+"country_title_en": "Kazakhstan",
+"withdrawal": "0",
+"coordinates": {
+"lon": 80.75,
+"lat": 45.4167
+}
+}
+]

@@ -7,7 +7,7 @@ color = "#5c7cfa"
 icon = "satellite"
 shape = "raster"
 kind = "observation"
-bbox = [46.0, 40.0, 88.0, 56.0]
+bbox = [-180.0, -90.0, 180.0, 90.0]
 
 [names]
 kk = "Кешегі жерсерік суреті (NASA)"
@@ -41,5 +41,7 @@ at_least = "6h"
 
 [raster]
 layer = "VIIRS_NOAA20_CorrectedReflectance_TrueColor"
-min_zoom = 3
-max_zoom = 7
+min_zoom = 0
+max_zoom = 4
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 7 }

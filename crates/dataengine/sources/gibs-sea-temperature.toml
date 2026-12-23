@@ -1,0 +1,75 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "gibs-sea-temperature"
+readiness = "ready"
+group = "nature"
+theme = "water"
+color = "#1098ad"
+icon = "waves"
+shape = "raster"
+kind = "observation"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Су бетінің температурасы (MUR)"
+ru = "Температура поверхности воды (MUR)"
+en = "Sea surface temperature (MUR)"
+
+[about]
+kk = "Теңіздер мен ірі көлдер бетінің температурасы, соның ішінде Каспий, бірнеше спутниктің бағасы, 1 км."
+ru = "Температура поверхности морей и крупных озёр, в том числе Каспия, по оценке нескольких спутников, 1 км."
+en = "Temperature of the surface of seas and large lakes, the Caspian too, estimated from several satellites, 1 km."
+
+[license]
+id = "LicenseRef-NASA-open-data"
+attribution = "NASA GIBS/EOSDIS"
+url = "https://www.earthdata.nasa.gov/learn/use-data/data-use-policy"
+store = true
+redistribute = true
+commercial = true
+notice = "We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Observing System Data and Information System (EOSDIS)."
+
+[request]
+format = "wms"
+urls = ["https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi?TIME={since}"]
+window = "2d"
+max_bytes = 2000000
+
+[schedule]
+every = "24h"
+fresh_for = "96h"
+at_least = "6h"
+
+[raster]
+layer = "GHRSST_L4_MUR_Sea_Surface_Temperature"
+min_zoom = 0
+max_zoom = 4
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 6 }
+
+[[legend]]
+color = "#2b001a"
+names = { kk = "0 °C төмен", ru = "Ниже 0 °C", en = "Below 0 °C" }
+
+[[legend]]
+color = "#67086e"
+names = { kk = "5 °C", ru = "5 °C", en = "5 °C" }
+
+[[legend]]
+color = "#1f3079"
+names = { kk = "10 °C", ru = "10 °C", en = "10 °C" }
+
+[[legend]]
+color = "#2b92e0"
+names = { kk = "15 °C", ru = "15 °C", en = "15 °C" }
+
+[[legend]]
+color = "#8eda00"
+names = { kk = "20 °C", ru = "20 °C", en = "20 °C" }
+
+[[legend]]
+color = "#fe7e00"
+names = { kk = "25 °C", ru = "25 °C", en = "25 °C" }
+
+[[legend]]
+color = "#9c1400"
+names = { kk = "30 °C", ru = "30 °C", en = "30 °C" }

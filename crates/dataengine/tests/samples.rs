@@ -87,6 +87,94 @@ fn sensor_community() {
     assert_eq!(o.category.as_deref(), Some("pm15"));
 }
 
+fn all(id: &str, file: &str) -> Vec<Object> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let read = answer(id, &std::fs::read(dir.join(file)).unwrap());
+    let objects: Vec<_> = read.records.into_iter().map(|r| r.object).collect();
+    let known: Vec<_> = definition(id).categories;
+    for o in &objects {
+        // Nothing falls into "other" or out of the legend unseen.
+        let c = o.category.as_deref();
+        let there = c.is_none_or(|c| {
+            (c != "other" || id == "gem-active-faults") && known.iter().any(|k| k.id == c)
+        });
+        assert!(there && !o.id.is_empty(), "{id}: {o:?}");
+    }
+    objects
+}
+
+/// How many there are, and what one of them is.
+#[test]
+fn reference_sources() {
+    let named = |o: &[Object], name: &str| {
+        let found = o
+            .iter()
+            .find(|o| o.names.get("en").is_some_and(|n| n == name));
+        found.unwrap_or_else(|| panic!("{name}")).clone()
+    };
+    let o = all("ourairports-airports", "ourairports_airports.csv");
+    assert_eq!(o.len(), 23);
+    let a = named(&o, "Almaty International Airport");
+    assert_eq!(
+        (a.id.as_str(), a.category.as_deref()),
+        ("UAAA", Some("large"))
+    );
+    assert_eq!(a.props["iata"], "ALA");
+    // Feet in the source.
+    assert!((a.props["elevation"].as_f64().unwrap() - 681.0).abs() < 5.0);
+    let o = all("ourairports-runways", "ourairports_runways.csv");
+    assert!(o.iter().any(|o| o.category.as_deref() == Some("l3000")));
+    assert!(all("ourairports-navaids", "ourairports_navaids.csv").len() > 20);
+    let o = all("wri-power-plants", "wri_power_plants.csv");
+    assert_eq!(o.len(), 33);
+    let coal = o.iter().filter(|o| o.category.as_deref() == Some("coal"));
+    assert_eq!(coal.count(), 22);
+    assert_eq!(all("climate-trace-industry", "climate_trace.json").len(), 8);
+    assert_eq!(all("gem-active-faults", "gem_faults.geojson").len(), 10);
+    assert_eq!(
+        all("tectonic-plate-boundaries", "pb2002_steps.json").len(),
+        6
+    );
+    let o = all("gcat-launch-sites", "gcat_lp.tsv");
+    let gagarin = o.iter().find(|o| o.props["code"] == "1").unwrap();
+    assert_eq!(gagarin.props["site"], "GIK-5");
+    let o = all("unesco-world-heritage", "unesco_whc.json");
+    assert_eq!(o.len(), 7);
+    assert!(o.iter().all(|o| o.names.contains_key("ru")));
+    assert_eq!(
+        all("unesco-biosphere-reserves", "unesco_mab.json").len(),
+        15
+    );
+    let o = all("ncei-significant-earthquakes", "ncei_earthquakes.json");
+    assert_eq!(o.len(), 9);
+    assert!(o.iter().all(|o| o.props["year"].is_number()));
+    assert_eq!(all("ncei-volcanoes", "ncei_volcanoes.json").len(), 5);
+    assert_eq!(all("ncei-tsunamis", "ncei_tsunamis.json").len(), 5);
+    let o = all("global-dam-watch", "gdw_barriers.zip");
+    assert_eq!(o.len(), 6);
+    assert!(o.iter().all(|o| o.props["country"] == "Kazakhstan"));
+    assert_eq!(all("rgi-glaciers-central-asia", "rgi_altai.zip").len(), 32);
+    assert_eq!(all("global-mining-areas", "mining_polygons.gpkg").len(), 12);
+    let o = all("kontur-population-world", "kontur_population.gpkg");
+    assert!(o.iter().all(|o| o.category.as_deref() == Some("p1000000")));
+}
+
+/// The file for the world says the same as the service for a box.
+#[test]
+fn metar_of_the_world() {
+    let o = sample("metar-world", "metar_world.xml");
+    assert_eq!(o.len(), 10);
+    let o = find(&o, "UADD");
+    assert_eq!(o.category.as_deref(), Some("t-25"));
+    assert_eq!(o.observed, Some(1_798_057_800));
+    let near = |p: &str, v: f64| (o.props[p].as_f64().unwrap() - v).abs() < 0.1;
+    assert!(
+        near("pressure", 1037.9) && near("wind_speed", 1.03),
+        "{o:?}"
+    );
+    assert_eq!(o.props["wind_direction"], "VRB");
+}
+
 /// The answer from the documentation of OpenAQ, not from the service.
 #[test]
 fn openaq() {

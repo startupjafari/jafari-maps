@@ -1,0 +1,79 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "gibs-soil-moisture"
+readiness = "ready"
+group = "nature"
+theme = "soil"
+color = "#0b7285"
+icon = "droplet"
+shape = "raster"
+kind = "observation"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Топырақ ылғалдылығы, 0–100 см (SMAP)"
+ru = "Влажность почвы, 0–100 см (SMAP)"
+en = "Soil moisture, 0–100 cm (SMAP)"
+
+[about]
+kk = "Тамыр қабатындағы су үлесі: SMAP спутнигі мен модельдің бірлескен бағасы, 9 км, төрт күн кідіріспен."
+ru = "Доля воды в корневом слое: совместная оценка спутника SMAP и модели, 9 км, с задержкой в четыре дня."
+en = "Share of water in the root zone: estimate of the SMAP satellite and a model together, 9 km, four days late."
+
+[license]
+id = "LicenseRef-NASA-open-data"
+attribution = "NASA GIBS/EOSDIS, NSIDC"
+url = "https://www.earthdata.nasa.gov/learn/use-data/data-use-policy"
+store = true
+redistribute = true
+commercial = true
+notice = "We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Observing System Data and Information System (EOSDIS)."
+
+[request]
+format = "wms"
+urls = ["https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi?TIME={since}"]
+window = "4d"
+max_bytes = 2000000
+
+[schedule]
+every = "24h"
+fresh_for = "96h"
+at_least = "6h"
+
+[raster]
+layer = "SMAP_L4_Analyzed_Root_Zone_Soil_Moisture"
+min_zoom = 0
+max_zoom = 4
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 6 }
+
+[[legend]]
+color = "#ffd400"
+names = { kk = "0,06 м³/м³", ru = "0,06 м³/м³", en = "0.06 m³/m³" }
+
+[[legend]]
+color = "#fffe00"
+names = { kk = "0,12", ru = "0,12", en = "0.12" }
+
+[[legend]]
+color = "#82c100"
+names = { kk = "0,17", ru = "0,17", en = "0.17" }
+
+[[legend]]
+color = "#068200"
+names = { kk = "0,23", ru = "0,23", en = "0.23" }
+
+[[legend]]
+color = "#00bd7c"
+names = { kk = "0,29", ru = "0,29", en = "0.29" }
+
+[[legend]]
+color = "#00feff"
+names = { kk = "0,35", ru = "0,35", en = "0.35" }
+
+[[legend]]
+color = "#008eff"
+names = { kk = "0,41", ru = "0,41", en = "0.41" }
+
+[[legend]]
+color = "#0000be"
+names = { kk = "0,52 және жоғары", ru = "0,52 и выше", en = "0.52 and above" }

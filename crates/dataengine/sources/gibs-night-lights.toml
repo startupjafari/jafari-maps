@@ -1,0 +1,63 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "gibs-night-lights"
+readiness = "ready"
+group = "live"
+theme = "satellite"
+color = "#f59f00"
+icon = "sun"
+shape = "raster"
+kind = "observation"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Түнгі жарық (VIIRS)"
+ru = "Ночные огни (VIIRS)"
+en = "Night lights (VIIRS)"
+
+[about]
+kk = "Қала, жол және газ алауларының түнгі жарығы, ай сәулесі алынып тасталған, 500 м. Бұлтты түндердің орны алдыңғы күндермен толтырылған."
+ru = "Ночной свет городов, дорог и газовых факелов без лунного света, 500 м. Облачные ночи заполнены предыдущими."
+en = "Light of towns, roads and gas flares at night, moonlight removed, 500 m. Cloudy nights are filled with earlier ones."
+
+[license]
+id = "LicenseRef-NASA-open-data"
+attribution = "NASA GIBS/EOSDIS"
+url = "https://www.earthdata.nasa.gov/learn/use-data/data-use-policy"
+store = true
+redistribute = true
+commercial = true
+notice = "We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Observing System Data and Information System (EOSDIS)."
+
+[request]
+format = "wms"
+urls = ["https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi?TIME={since}"]
+window = "2d"
+max_bytes = 2000000
+
+[schedule]
+every = "24h"
+fresh_for = "96h"
+at_least = "6h"
+
+[raster]
+layer = "VIIRS_NOAA20_GapFilled_BRDF_Corrected_DayNightBand_Radiance"
+min_zoom = 0
+max_zoom = 4
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 6 }
+
+[[legend]]
+color = "#070707"
+names = { kk = "0,1 нВт/(см²·ср)", ru = "0,1 нВт/(см²·ср)", en = "0.1 nW/(cm²·sr)" }
+
+[[legend]]
+color = "#787878"
+names = { kk = "4,5", ru = "4,5", en = "4.5" }
+
+[[legend]]
+color = "#b5b5b5"
+names = { kk = "12,5", ru = "12,5", en = "12.5" }
+
+[[legend]]
+color = "#f1f1f1"
+names = { kk = "31 және жоғары", ru = "31 и выше", en = "31 and above" }

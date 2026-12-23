@@ -7,7 +7,7 @@ color = "#d9480f"
 icon = "activity"
 shape = "point"
 kind = "observation"
-bbox = [46.0, 40.0, 88.0, 56.0]
+bbox = [-180.0, -90.0, 180.0, 90.0]
 
 [names]
 kk = "Жер сілкіністері (USGS)"
@@ -15,9 +15,9 @@ ru = "Землетрясения (USGS)"
 en = "Earthquakes (USGS)"
 
 [about]
-kk = "АҚШ Геологиялық қызметінің каталогы, соңғы 30 күн. Қазақстандағы әлсіз (шамамен 4-тен төмен) жер сілкіністерінің көбі бұл каталогқа түспейді."
-ru = "Каталог Геологической службы США за последние 30 дней. Большинство слабых (примерно ниже 4) землетрясений Казахстана в этот каталог не попадает."
-en = "Catalogue of the U.S. Geological Survey for the last 30 days. Most weak earthquakes of Kazakhstan (below about 4) are not in it."
+kk = "АҚШ Геологиялық қызметінің каталогы, соңғы 30 күн: бүкіл әлем бойынша 2,5 магнитудадан, Қазақстан мен оның маңында — барлығы. Қазақстандағы әлсіз (шамамен 4-тен төмен) жер сілкіністерінің көбі бұл каталогқа түспейді."
+ru = "Каталог Геологической службы США за последние 30 дней: по миру — от магнитуды 2,5, в Казахстане и вокруг — все. Большинство слабых (примерно ниже 4) землетрясений Казахстана в этот каталог не попадает."
+en = "Catalogue of the U.S. Geological Survey for the last 30 days: the world from magnitude 2.5, Kazakhstan and its surroundings whole. Most weak earthquakes of Kazakhstan (below about 4) are not in it."
 
 [license]
 id = "LicenseRef-USGS-public-domain"
@@ -37,7 +37,11 @@ within = { magnitude = 1.5 }
 
 [request]
 format = "geojson"
-urls = ["https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&eventtype=earthquake&orderby=time&starttime={since}&minlongitude={west}&minlatitude={south}&maxlongitude={east}&maxlatitude={north}"]
+# The world from magnitude 2.5, some 2500 events; Kazakhstan and around it all.
+urls = [
+  "https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&eventtype=earthquake&orderby=time&starttime={since}&minlongitude={west}&minlatitude={south}&maxlongitude={east}&maxlatitude={north}&minmagnitude=2.5",
+  "https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&eventtype=earthquake&orderby=time&starttime={since}&minlongitude=46&minlatitude=40&maxlongitude=88&maxlatitude=56",
+]
 window = "30d"
 max_bytes = 20000000
 

@@ -1,0 +1,148 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "metar-world"
+readiness = "ready"
+group = "live"
+theme = "weather"
+color = "#1c7ed6"
+icon = "cloud-sun"
+shape = "point"
+kind = "observation"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Әуежайлардағы ауа райы, бүкіл әлем (METAR)"
+ru = "Погода в аэропортах, весь мир (METAR)"
+en = "Weather at airports, the world (METAR)"
+
+[about]
+kk = "Дүние жүзіндегі әуежай метеостанцияларының соңғы бақылаулары. Бұл болжам емес және бүкіл қаланың ауа райы емес. Авиациялық навигацияға арналмаған."
+ru = "Последние наблюдения метеостанций аэропортов мира. Это не прогноз и не погода всего города. Не для авиационной навигации."
+en = "Latest observations of airport weather stations of the world. Not a forecast and not the weather of the whole city. Not for air navigation."
+
+[license]
+id = "LicenseRef-NWS-public-domain"
+attribution = "NOAA/NWS Aviation Weather Center"
+url = "https://www.weather.gov/disclaimer"
+store = true
+redistribute = true
+commercial = true
+notice = "Data of the NOAA/NWS Aviation Weather Center, converted for the map. Not an official product of the U.S. government; no endorsement by NOAA/NWS is implied."
+
+[same_event]
+group = "metar"
+rank = 2
+# The same report of the same station.
+within_seconds = 60
+within_km = 3.0
+
+[request]
+format = "xml"
+# The file for the whole world the service asks to use instead of many requests.
+urls = ["https://aviationweather.gov/data/cache/metars.cache.xml.gz"]
+max_bytes = 30000000
+
+[schedule]
+every = "30m"
+fresh_for = "2h"
+at_least = "10m"
+
+[mapping]
+records = "response.data.METAR"
+id = "station_id"
+latest_by = "station_id"
+name = { en = "station_id" }
+lon = "longitude"
+lat = "latitude"
+observed = ["observation_time"]
+observed_format = "rfc3339"
+classes = { path = "temp_c", steps = [[-100.0, "t-60"], [-25.0, "t-25"], [-10.0, "t-10"], [0.0, "t0"], [10.0, "t10"], [25.0, "t25"], [35.0, "t35"]] }
+
+[[mapping.props]]
+id = "temperature"
+path = "temp_c"
+unit = "°C"
+names = { kk = "Температура", ru = "Температура", en = "Temperature" }
+
+[[mapping.props]]
+id = "dew_point"
+path = "dewpoint_c"
+unit = "°C"
+names = { kk = "Шық нүктесі", ru = "Точка росы", en = "Dew point" }
+
+[[mapping.props]]
+id = "wind_speed"
+path = "wind_speed_kt"
+unit = "m/s"
+scale = 0.514444
+names = { kk = "Жел жылдамдығы", ru = "Скорость ветра", en = "Wind speed" }
+
+[[mapping.props]]
+id = "wind_gust"
+path = "wind_gust_kt"
+unit = "m/s"
+scale = 0.514444
+names = { kk = "Жел екпіні", ru = "Порывы ветра", en = "Wind gusts" }
+
+[[mapping.props]]
+id = "wind_direction"
+path = "wind_dir_degrees"
+unit = "°"
+names = { kk = "Жел қайдан соғады", ru = "Откуда ветер", en = "Wind from" }
+
+[[mapping.props]]
+id = "pressure"
+path = "altim_in_hg"
+unit = "hPa"
+scale = 33.8639
+names = { kk = "Теңіз деңгейіне келтірілген қысым (QNH)", ru = "Давление, приведённое к уровню моря (QNH)", en = "Pressure at sea level (QNH)" }
+
+[[mapping.props]]
+id = "visibility"
+path = "visibility_statute_mi"
+unit = "mi"
+names = { kk = "Көріну қашықтығы", ru = "Видимость", en = "Visibility" }
+
+[[mapping.props]]
+id = "phenomena"
+path = "wx_string"
+names = { kk = "Құбылыстар (METAR коды)", ru = "Явления (код METAR)", en = "Phenomena (METAR code)" }
+
+[[mapping.props]]
+id = "report"
+path = "raw_text"
+names = { kk = "Бастапқы мәлімет", ru = "Исходная сводка", en = "Original report" }
+
+[[categories]]
+id = "t-60"
+names = { kk = "−25 °C-тан төмен", ru = "Ниже −25 °C", en = "Below −25 °C" }
+color = "#5f3dc4"
+
+[[categories]]
+id = "t-25"
+names = { kk = "−25…−10 °C", ru = "−25…−10 °C", en = "−25…−10 °C" }
+color = "#1864ab"
+
+[[categories]]
+id = "t-10"
+names = { kk = "−10…0 °C", ru = "−10…0 °C", en = "−10…0 °C" }
+color = "#339af0"
+
+[[categories]]
+id = "t0"
+names = { kk = "0…10 °C", ru = "0…10 °C", en = "0…10 °C" }
+color = "#12b886"
+
+[[categories]]
+id = "t10"
+names = { kk = "10…25 °C", ru = "10…25 °C", en = "10…25 °C" }
+color = "#94d82d"
+
+[[categories]]
+id = "t25"
+names = { kk = "25…35 °C", ru = "25…35 °C", en = "25…35 °C" }
+color = "#fd7e14"
+
+[[categories]]
+id = "t35"
+names = { kk = "35 °C және жоғары", ru = "35 °C и выше", en = "35 °C and above" }
+color = "#c92a2a"
