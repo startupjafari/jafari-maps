@@ -3,9 +3,9 @@
 //! A coastline goes around the world, an extract has pieces of it. So the area
 //! is divided into cells: in a cell with a coast its pieces are closed along
 //! the edge, with the water on their right; a cell without one is sea or land
-//! as a whole, which Natural Earth or the nearest coast tells. A cell where
-//! the coast has a gap is divided further, so an error in the source spoils a
-//! kilometre and not a sea.
+//! as a whole, which the nearest coast tells or, far from any, Natural Earth.
+//! A cell where the coast has a gap is divided further, so an error in the
+//! source spoils a kilometre and not a sea.
 
 use crate::rings;
 use anyhow::{Context, Result};
@@ -18,19 +18,18 @@ use std::path::Path;
 const COAST_ZOOM: u8 = 10;
 /// …and never smaller than this.
 const LAST_ZOOM: u8 = 14;
+/// How far to look for a coast, in cells.
+const FAR: i64 = 64;
 
 type Edge = (Coord, Coord);
 
 // ------------------------------------------------------------------ prior --
 
 /// What Natural Earth knows about sea and land, on a grid of 0.1°.
-pub struct Prior(Vec<u8>);
+pub struct Prior(Vec<bool>);
 
 const COLUMNS: usize = 3600;
 const ROWS: usize = 1800;
-const SEA: u8 = 1;
-/// Closer to the coast than Natural Earth is exact.
-const NEAR: u8 = 2;
 
 impl Prior {
     /// `dir` has the archives of `geosource::fetch::plan_natural_earth`.
@@ -66,7 +65,7 @@ impl Prior {
 
     /// Bodies of water that do not overlap, each as rings of one polygon.
     pub fn new(waters: &[Vec<Vec<Coord>>]) -> Self {
-        let mut grid = vec![0u8; COLUMNS * ROWS];
+        let mut grid = vec![false; COLUMNS * ROWS];
         let place = |c: Coord| {
             let x = (f64::from(c.lon) / 1e6 + 1800.0).clamp(0.0, COLUMNS as f64 - 0.001);
             let y = (f64::from(c.lat) / 1e6 + 900.0).clamp(0.0, ROWS as f64 - 0.001);
@@ -77,18 +76,6 @@ impl Prior {
             for r in rings {
                 for (i, &b) in r.iter().enumerate() {
                     let (p, q) = (place(r[(i + r.len() - 1) % r.len()]), place(b));
-                    let steps = (p.0 - q.0).abs().max((p.1 - q.1).abs()).ceil() as usize * 2 + 1;
-                    for s in 0..=steps {
-                        let t = s as f64 / steps as f64;
-                        let (x, y) = (p.0 + t * (q.0 - p.0), p.1 + t * (q.1 - p.1));
-                        for dy in -1i64..=1 {
-                            let row = (y as i64 + dy).clamp(0, ROWS as i64 - 1) as usize;
-                            for dx in -1i64..=1 {
-                                let col = (x as i64 + dx).rem_euclid(COLUMNS as i64) as usize;
-                                grid[row * COLUMNS + col] |= NEAR;
-                            }
-                        }
-                    }
                     let (lo, hi) = if p.1 < q.1 { (p, q) } else { (q, p) };
                     for (row, cuts) in cuts.iter_mut().enumerate().skip(lo.1 as usize) {
                         let y = row as f64 + 0.5;
@@ -106,7 +93,7 @@ impl Prior {
                 for [from, to] in c.as_chunks::<2>().0 {
                     let (from, to) = ((from + 0.5) as usize, (to + 0.5) as usize);
                     for v in &mut grid[row * COLUMNS + from..row * COLUMNS + to.min(COLUMNS)] {
-                        *v |= SEA;
+                        *v = true;
                     }
                 }
             }
@@ -114,12 +101,11 @@ impl Prior {
         Self(grid)
     }
 
-    /// Is the point in the sea, and is that certain?
-    fn at(&self, c: Coord) -> (bool, bool) {
+    /// Is the point in the sea?
+    fn at(&self, c: Coord) -> bool {
         let x = ((c.lon as i64 + 1_800_000_000) / 1_000_000).clamp(0, COLUMNS as i64 - 1);
         let y = ((c.lat as i64 + 900_000_000) / 1_000_000).clamp(0, ROWS as i64 - 1);
-        let v = self.0[y as usize * COLUMNS + x as usize];
-        (v & SEA != 0, v & NEAR == 0)
+        self.0[y as usize * COLUMNS + x as usize]
     }
 }
 
@@ -362,13 +348,14 @@ impl Builder<'_> {
 
     /// Sea or land, for a point in a cell without a coast.
     fn uniform(&self, at: Coord) -> Cell {
-        let (sea, certain) = self.prior.at(at);
-        let sea = if certain {
-            sea
+        // The overview has bays that are dry today and takes the ice shelves
+        // of Antarctica for sea, so it has the word only far from any coast.
+        let sea = self.right_of_nearest(at);
+        if sea.unwrap_or_else(|| self.prior.at(at)) {
+            Cell::Sea
         } else {
-            self.right_of_nearest(at).unwrap_or(sea)
-        };
-        if sea { Cell::Sea } else { Cell::Land }
+            Cell::Land
+        }
     }
 
     /// Is the point on the water side of the nearest coast?
@@ -382,7 +369,11 @@ impl Builder<'_> {
         };
         let (x, y) = cell_of(at);
         let mut best: Option<(f64, f64)> = None;
-        for r in 0..=2i64 {
+        let mut last = FAR;
+        for r in 0..=FAR {
+            if r > last {
+                break;
+            }
             for dx in -r..=r {
                 for dy in -r..=r {
                     if dx.abs().max(dy.abs()) != r {
@@ -416,9 +407,10 @@ impl Builder<'_> {
                     }
                 }
             }
-            // The next ring may still be closer than a find in this one.
-            if best.is_some() && r > 0 {
-                break;
+            // Something in the corner of this ring may be farther than what
+            // is in the next ones.
+            if best.is_some() {
+                last = last.min(r * 3 / 2 + 1);
             }
         }
         best.map(|b| b.1 > 0.0)
@@ -710,6 +702,17 @@ mod tests {
             without: vec![],
         };
         assert!(map(&[], &inland, &north()).0.0.is_empty());
+    }
+
+    #[test]
+    fn a_bay_that_fell_dry_is_land() {
+        // The overview still has the coast at 10, today it is at 11.2.
+        let ways = [line(&[(25.0, 11.2), (22.0, 11.2), (19.0, 11.2)])];
+        let (m, _) = map(&ways, &area(), &north());
+        assert!(m.sea(22.0, 11.3));
+        for lat in [8.1, 9.9, 10.1, 10.6, 11.1] {
+            assert!(!m.sea(21.0, lat) && !m.sea(23.9, lat), "{lat}");
+        }
     }
 
     #[test]
