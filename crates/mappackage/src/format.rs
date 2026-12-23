@@ -3,7 +3,12 @@
 //! ```text
 //! magic, version, lengths | signature | key || description | table || blocks
 //! ```
+//!
+//! Format 1 carries a map, format 2 carries layers of the data engine. Only
+//! the description differs, so a program that knows one format refuses the
+//! other by its number.
 
+use crate::layers::{Changes, LayerRecord, LayersDescription};
 use crate::{At, Error, PublicKey, Result, SigningKey, TrustStore};
 use geobuild::manifest::{FileRecord, Manifest, SourceRecord};
 use serde::{Deserialize, Serialize};
@@ -13,7 +18,8 @@ use std::io::Read;
 use std::path::Path;
 
 pub const MAGIC: &[u8; 8] = b"JMAPPKG\0";
-pub const VERSION: u32 = 1;
+pub const MAP: u32 = 1;
+pub const LAYERS: u32 = 2;
 /// Magic, version, two lengths; then the signature and the key.
 const PREFIX: usize = 20;
 pub const HEADER: usize = PREFIX + 64 + 32;
@@ -22,7 +28,16 @@ const MAX_DESCRIPTION: u32 = 4 << 20;
 const MAX_TABLE: u32 = 128 << 20;
 /// Raise it when packages start to need a newer reader of the data files.
 const PLATFORM: &str = "0.2.0";
-const CONTEXT: &[u8] = b"jafari-maps package v1\0";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PackageKind {
+    /// A version of a dataset; [`crate::install`].
+    #[default]
+    Map,
+    /// Layers of the data engine; [`crate::unpack_layers`].
+    Layers,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Description {
@@ -32,6 +47,19 @@ pub struct Description {
     pub platform: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<Base>,
+    // Programs of 0.2 do not know the rest and ignore it.
+    #[serde(default)]
+    pub kind: PackageKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bbox: Option<[f64; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub obtained: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub packed: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<Changes>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -74,7 +102,7 @@ pub struct Table {
 const BLOCK: usize = 32 + 4 + 4 + 4 + 8;
 const NO_FILE: u32 = u32::MAX;
 
-fn damaged(what: impl Into<String>) -> Error {
+pub fn damaged(what: impl Into<String>) -> Error {
     Error::Damaged(what.into())
 }
 
@@ -103,7 +131,10 @@ pub fn check_names(m: &Manifest) -> Result<(), String> {
     }
     let mut total = 0u64;
     for (name, f) in &m.files {
-        if !plain(name) || name == geobuild::manifest::FILE || name.ends_with(".part") {
+        if !plain(name)
+            || [geobuild::manifest::FILE, crate::RECEIPT].contains(&name.as_str())
+            || name.ends_with(".part")
+        {
             return Err(format!("bad file name {name:?}"));
         }
         total = total.checked_add(f.bytes).ok_or("sizes overflow")?;
@@ -115,18 +146,61 @@ pub fn check_names(m: &Manifest) -> Result<(), String> {
     Ok(())
 }
 
+/// UTC to the second, always 20 characters: such texts are ordered like the
+/// times they mean.
+pub fn is_time(t: &str) -> bool {
+    t.len() == 20
+        && t.bytes().zip(b"0000-00-00T00:00:00Z").all(|(b, p)| {
+            if *p == b'0' {
+                b.is_ascii_digit()
+            } else {
+                b == *p
+            }
+        })
+}
+
+/// Checks of the optional fields, the same in both formats.
+pub fn check_about(
+    region: Option<&str>,
+    bbox: Option<[f64; 4]>,
+    times: [Option<&str>; 2],
+) -> Result<(), String> {
+    if region.is_some_and(|r| r.is_empty() || r.len() > 200 || r.chars().any(char::is_control)) {
+        return Err("bad name of the region".into());
+    }
+    if let Some([w, s, e, n]) = bbox
+        && !(-180.0 <= w && w < e && e <= 180.0 && -90.0 <= s && s < n && n <= 90.0)
+    {
+        return Err("bad box".into());
+    }
+    if times.into_iter().flatten().any(|t| !is_time(t)) {
+        return Err("bad time".into());
+    }
+    Ok(())
+}
+
 impl Description {
     pub fn new(manifest: Manifest, base: Option<Base>) -> Self {
         Self {
             manifest,
             platform: PLATFORM.into(),
             base,
+            kind: PackageKind::Map,
+            region: None,
+            bbox: None,
+            obtained: None,
+            packed: None,
+            changes: None,
         }
     }
 
     fn check(&self) -> Result<()> {
         check_names(&self.manifest).map_err(damaged)?;
-        parse_version(&self.platform).ok_or_else(|| damaged("platform version"))?;
+        if self.kind != PackageKind::Map {
+            return Err(damaged("kind of the package"));
+        }
+        let times = [self.obtained.as_deref(), self.packed.as_deref()];
+        check_about(self.region.as_deref(), self.bbox, times).map_err(damaged)?;
         if let Some(b) = &self.base {
             if !plain(&b.version) || b.version == self.manifest.version || b.version == "current" {
                 return Err(damaged("base version"));
@@ -143,18 +217,70 @@ impl Description {
         }
         Ok(())
     }
+}
+
+/// What the description says, by the format.
+#[derive(Clone, Debug)]
+pub enum Content {
+    Map(Box<Description>),
+    Layers(Box<LayersDescription>),
+}
+
+impl Content {
+    fn parse(format: u32, json: &[u8]) -> Result<Self> {
+        let bad = |e| damaged(format!("description: {e}"));
+        let c = if format == LAYERS {
+            let d: LayersDescription = serde_json::from_slice(json).map_err(bad)?;
+            d.check().map_err(damaged)?;
+            Self::Layers(Box::new(d))
+        } else {
+            let d: Description = serde_json::from_slice(json).map_err(bad)?;
+            d.check()?;
+            Self::Map(Box::new(d))
+        };
+        parse_version(c.platform()).ok_or_else(|| damaged("platform version"))?;
+        Ok(c)
+    }
+
+    pub fn platform(&self) -> &str {
+        match self {
+            Self::Map(d) => &d.platform,
+            Self::Layers(d) => &d.platform,
+        }
+    }
+
+    pub fn files(&self) -> &BTreeMap<String, FileRecord> {
+        match self {
+            Self::Map(d) => &d.manifest.files,
+            Self::Layers(d) => &d.files,
+        }
+    }
+
+    pub fn base(&self) -> Option<&Base> {
+        match self {
+            Self::Map(d) => d.base.as_ref(),
+            Self::Layers(_) => None,
+        }
+    }
 
     /// Whether the file is copied whole from the base.
     pub fn same(&self, name: &str) -> Option<&str> {
-        self.base.as_ref()?.same.get(name).map(String::as_str)
+        self.base()?.same.get(name).map(String::as_str)
     }
 
     pub fn check_platform(&self) -> Result<()> {
-        if parse_version(&self.platform) > parse_version(env!("CARGO_PKG_VERSION")) {
-            return Err(Error::Platform(self.platform.clone()));
+        if !supported(self.platform()) {
+            return Err(Error::Platform(self.platform().to_owned()));
         }
         Ok(())
     }
+}
+
+/// Whether this program is new enough for a package that wants `platform`.
+/// An unreadable version is not supported.
+pub fn supported(platform: &str) -> bool {
+    parse_version(platform)
+        .is_some_and(|p| parse_version(env!("CARGO_PKG_VERSION")).is_some_and(|own| p <= own))
 }
 
 fn parse_version(v: &str) -> Option<[u32; 3]> {
@@ -190,7 +316,7 @@ impl Table {
 
     /// Checks everything that can be checked without reading the blocks.
     /// `data` is the length of the blocks in the package.
-    fn decode(b: &[u8], d: &Description, data: u64) -> Result<Self> {
+    fn decode(b: &[u8], d: &Content, data: u64) -> Result<Self> {
         let u32_at = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
         if b.len() < 4 {
             return Err(damaged("table of blocks"));
@@ -201,7 +327,11 @@ impl Table {
             .and_then(|x| x.checked_add(4))
             .filter(|&x| x <= b.len() && (b.len() - x).is_multiple_of(4))
             .ok_or_else(|| damaged("table of blocks"))?;
-        let base: Vec<&FileRecord> = d.base.iter().flat_map(|base| base.files.values()).collect();
+        let base: Vec<&FileRecord> = d
+            .base()
+            .iter()
+            .flat_map(|base| base.files.values())
+            .collect();
         let mut next = 0u64;
         let mut blocks = Vec::with_capacity(n);
         for i in (4..refs_at).step_by(BLOCK) {
@@ -241,10 +371,10 @@ impl Table {
     }
 
     /// The numbers of blocks by file, without the files taken whole.
-    pub fn files<'a>(&'a self, d: &'a Description) -> Result<Vec<(&'a str, &'a [u32])>> {
+    pub fn files<'a>(&'a self, d: &'a Content) -> Result<Vec<(&'a str, &'a [u32])>> {
         let mut rest = &self.refs[..];
         let mut out = Vec::new();
-        for (name, f) in &d.manifest.files {
+        for (name, f) in d.files() {
             if d.same(name).is_some() {
                 continue;
             }
@@ -269,14 +399,19 @@ impl Table {
 }
 
 fn message(prefix: &[u8], description: &[u8], table: &[u8]) -> Vec<u8> {
+    let context: &[u8] = if prefix[8..12] == LAYERS.to_le_bytes() {
+        b"jafari-maps package v2\0"
+    } else {
+        b"jafari-maps package v1\0"
+    };
     let mut h = blake3::Hasher::new();
     h.update(prefix).update(description);
     h.update(table);
-    [CONTEXT, h.finalize().as_bytes()].concat()
+    [context, h.finalize().as_bytes()].concat()
 }
 
 /// Everything before the blocks.
-pub fn encode_head(d: &[u8], table: &[u8], key: &SigningKey) -> Result<Vec<u8>> {
+pub fn encode_head(format: u32, d: &[u8], table: &[u8], key: &SigningKey) -> Result<Vec<u8>> {
     let len = |b: &[u8], max: u32| {
         u32::try_from(b.len())
             .ok()
@@ -285,7 +420,7 @@ pub fn encode_head(d: &[u8], table: &[u8], key: &SigningKey) -> Result<Vec<u8>> 
     };
     let mut o = Vec::with_capacity(HEADER + d.len() + table.len());
     o.extend(MAGIC);
-    o.extend(VERSION.to_le_bytes());
+    o.extend(format.to_le_bytes());
     o.extend(len(d, MAX_DESCRIPTION)?.to_le_bytes());
     o.extend(len(table, MAX_TABLE)?.to_le_bytes());
     let signature = key.sign(&message(&o, d, table));
@@ -304,7 +439,7 @@ pub struct Package {
     pub id: String,
     pub bytes: u64,
     pub signer: PublicKey,
-    pub description: Description,
+    pub content: Content,
     pub table: Table,
     /// Offset of the blocks.
     pub data: u64,
@@ -324,8 +459,9 @@ impl Package {
         if &head[..8] != MAGIC {
             return Err(Error::NotPackage);
         }
-        if u32_at(8) != VERSION {
-            return Err(Error::Format(u32_at(8)));
+        let format = u32_at(8);
+        if ![MAP, LAYERS].contains(&format) {
+            return Err(Error::Format(format));
         }
         let (d_len, t_len) = (u32_at(12), u32_at(16));
         let data = HEADER as u64 + u64::from(d_len) + u64::from(t_len);
@@ -344,10 +480,8 @@ impl Package {
         if !signer.verify(&message, &head[PREFIX..PREFIX + 64]) {
             return Err(Error::BadSignature);
         }
-        let description: Description =
-            serde_json::from_slice(&d).map_err(|e| damaged(format!("description: {e}")))?;
-        description.check()?;
-        let table = Table::decode(&table, &description, meta.len() - data)?;
+        let content = Content::parse(format, &d)?;
+        let table = Table::decode(&table, &content, meta.len() - data)?;
         let mut id = blake3::Hasher::new();
         id.update(&message).update(&signer.0);
         Ok(Self {
@@ -355,36 +489,91 @@ impl Package {
             id: id.finalize().to_hex()[..32].to_owned(),
             bytes: meta.len(),
             signer,
-            description,
+            content,
             table,
             data,
         })
     }
 
+    /// The description of a map; a package of layers is an error.
+    pub fn map(&self) -> Result<&Description> {
+        match &self.content {
+            Content::Map(d) => Ok(d),
+            Content::Layers(_) => Err(Error::Kind("layers")),
+        }
+    }
+
+    pub fn layers(&self) -> Result<&LayersDescription> {
+        match &self.content {
+            Content::Layers(d) => Ok(d),
+            Content::Map(_) => Err(Error::Kind("a map")),
+        }
+    }
+
     pub fn info(&self, trust: &TrustStore) -> PackageInfo {
-        let m = &self.description.manifest;
-        PackageInfo {
+        let files = self.content.files();
+        let mut i = PackageInfo {
             id: self.id.clone(),
-            dataset: m.id.clone(),
-            version: m.version.clone(),
-            names: m.names.clone(),
-            created: m.created.clone(),
+            kind: PackageKind::Map,
+            dataset: String::new(),
+            version: String::new(),
+            names: BTreeMap::new(),
+            created: String::new(),
             bytes: self.bytes,
-            unpacked: m.files.values().map(|f| f.bytes).sum(),
-            files: m
-                .files
+            unpacked: files.values().map(|f| f.bytes).sum(),
+            files: files
                 .iter()
                 .map(|(name, f)| PackedFile {
                     name: name.clone(),
                     bytes: f.bytes,
                 })
                 .collect(),
-            sources: m.sources.clone(),
-            needs: self.description.base.as_ref().map(|b| b.version.clone()),
-            platform: self.description.platform.clone(),
+            sources: Vec::new(),
+            needs: None,
+            base: None,
+            region: None,
+            bbox: None,
+            obtained: None,
+            packed: None,
+            changes: None,
+            layers: Vec::new(),
+            platform: self.content.platform().to_owned(),
             signer: self.signer.fingerprint(),
             trusted_by: trust.name_of(&self.signer).map(str::to_owned),
+        };
+        match &self.content {
+            Content::Map(d) => {
+                let m = &d.manifest;
+                i.dataset.clone_from(&m.id);
+                i.version.clone_from(&m.version);
+                i.names.clone_from(&m.names);
+                i.created.clone_from(&m.created);
+                i.sources.clone_from(&m.sources);
+                i.needs = d.base.as_ref().map(|b| b.version.clone());
+                i.base.clone_from(&i.needs);
+                i.region.clone_from(&d.region);
+                i.bbox = d.bbox.or(Some(m.bbox));
+                i.obtained.clone_from(&d.obtained);
+                i.packed.clone_from(&d.packed);
+                i.changes = d.changes;
+            }
+            Content::Layers(d) => {
+                i.kind = PackageKind::Layers;
+                i.dataset.clone_from(&d.id);
+                i.version.clone_from(&d.version);
+                i.names.clone_from(&d.names);
+                i.created.clone_from(&d.packed);
+                i.sources = d.layers.iter().map(LayerRecord::source_record).collect();
+                i.base.clone_from(&d.base);
+                i.region.clone_from(&d.region);
+                i.bbox = d.bbox;
+                i.obtained.clone_from(&d.obtained);
+                i.packed = Some(d.packed.clone());
+                i.changes = d.changes();
+                i.layers.clone_from(&d.layers);
+            }
         }
+        i
     }
 }
 
@@ -398,6 +587,8 @@ pub struct PackedFile {
 pub struct PackageInfo {
     /// Of the package itself, 32 hexadecimal digits; see [`crate::discard`].
     pub id: String,
+    pub kind: PackageKind,
+    /// Id of the dataset, or the name of a package of layers.
     pub dataset: String,
     pub version: String,
     pub names: BTreeMap<String, String>,
@@ -410,7 +601,22 @@ pub struct PackageInfo {
     pub files: Vec<PackedFile>,
     pub sources: Vec<SourceRecord>,
     /// The version that must be installed first: the package is an update.
+    /// Layers say it one by one: [`LayerRecord::base`].
     pub needs: Option<String>,
+    /// For a map the same as `needs`; for layers the package this one follows.
+    pub base: Option<String>,
+    /// Name of the area as its maker wrote it.
+    pub region: Option<String>,
+    /// West, south, east, north.
+    pub bbox: Option<[f64; 4]>,
+    /// State of the data, RFC 3339.
+    pub obtained: Option<String>,
+    /// When the package was made, RFC 3339. Absent in packages of 0.2.
+    pub packed: Option<String>,
+    /// Objects, against `base`.
+    pub changes: Option<Changes>,
+    /// Of a package of layers.
+    pub layers: Vec<LayerRecord>,
     /// The oldest version of the program that can install it.
     pub platform: String,
     /// Fingerprint of the key it is signed with.

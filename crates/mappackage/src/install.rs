@@ -1,7 +1,8 @@
-use crate::format::{Package, Place, plain};
+use crate::format::{Description, Package, Place, is_time, plain};
+use crate::layers::Changes;
 use crate::{At, Control, Error, Result, TrustStore, go};
 use geobuild::manifest::{self, FileRecord, Manifest};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt};
@@ -9,6 +10,64 @@ use std::path::{Path, PathBuf};
 
 /// Left free for the manifest, directories and everybody else.
 const RESERVE: u64 = 64 << 20;
+
+/// Written next to the manifest of an installed map.
+pub const RECEIPT: &str = "installed.json";
+
+/// Where an installed map came from. Maps built here have none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Receipt {
+    /// [`crate::PackageInfo::id`].
+    pub package: String,
+    pub signer: String,
+    /// RFC 3339, as are the other times.
+    pub installed: String,
+    #[serde(default)]
+    pub packed: Option<String>,
+    #[serde(default)]
+    pub obtained: Option<String>,
+    #[serde(default)]
+    pub region: Option<String>,
+    #[serde(default)]
+    pub changes: Option<Changes>,
+}
+
+impl Receipt {
+    /// Of a directory of a version.
+    pub fn read(version_dir: &Path) -> Option<Self> {
+        serde_json::from_slice(&fs::read(version_dir.join(RECEIPT)).ok()?).ok()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct InstallOptions {
+    /// Install even if the package is older than the version in use. The
+    /// caller should record who asked for it.
+    pub allow_older: bool,
+}
+
+/// When both were packed, that decides. A map built here or packed by 0.2
+/// has only the time when it was built.
+pub fn older(d: &Description, current: &Manifest, receipt: Option<&Receipt>) -> Option<Error> {
+    let packed = (d.packed.as_ref()).zip(receipt.and_then(|r| r.packed.as_ref()));
+    let (a, b) = packed.unwrap_or((&d.manifest.created, &current.created));
+    (is_time(a) && is_time(b) && a < b).then(|| Error::Older {
+        package: format!("{}, {a}", d.manifest.version),
+        installed: format!("{}, {b}", current.version),
+    })
+}
+
+/// The version in use, if it is readable.
+pub fn current(region: &Path) -> Option<(PathBuf, Manifest)> {
+    let v = fs::read_to_string(region.join("current")).ok()?;
+    let v = v.trim();
+    if !plain(v) {
+        return None;
+    }
+    let dir = region.join(v);
+    let m = manifest::read(&dir).ok()?;
+    Some((dir, m))
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Installed {
@@ -21,7 +80,7 @@ pub struct Installed {
 }
 
 /// One installation at a time in a data directory, whatever process runs it.
-fn lock(staging: &Path) -> Result<File> {
+pub fn lock(staging: &Path) -> Result<File> {
     fs::create_dir_all(staging).at(staging)?;
     let path = staging.join("lock");
     let f = OpenOptions::new()
@@ -37,7 +96,7 @@ fn lock(staging: &Path) -> Result<File> {
     }
 }
 
-fn remove(dir: &Path) -> Result<()> {
+pub fn remove(dir: &Path) -> Result<()> {
     match fs::remove_dir_all(dir) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).at(dir),
         _ => Ok(()),
@@ -58,18 +117,19 @@ pub fn discard(data: &Path, id: &str) -> Result<()> {
     remove(&staging.join(id))
 }
 
-fn free(dir: &Path) -> Result<u64> {
+/// Free bytes on the disk of a directory.
+pub fn free(dir: &Path) -> Result<u64> {
     let s = rustix::fs::statvfs(dir)
         .map_err(std::io::Error::from)
         .at(dir)?;
     Ok(s.f_bavail.saturating_mul(s.f_frsize))
 }
 
-struct Job<'a> {
-    package: &'a Package,
-    control: &'a dyn Control,
-    done: u64,
-    total: u64,
+pub struct Job<'a> {
+    pub package: &'a Package,
+    pub control: &'a dyn Control,
+    pub done: u64,
+    pub total: u64,
 }
 
 impl Job<'_> {
@@ -95,7 +155,7 @@ impl Job<'_> {
     }
 
     /// Whether `path` is exactly the wanted file.
-    fn matches(&mut self, path: &Path, want: &FileRecord) -> Result<bool> {
+    pub fn matches(&mut self, path: &Path, want: &FileRecord) -> Result<bool> {
         let mut f = File::open(path).at(path)?;
         if f.metadata().at(path)?.len() != want.bytes {
             return Ok(false);
@@ -114,7 +174,7 @@ impl Job<'_> {
     }
 
     /// Writes one file from its blocks, continuing `path.part` if it exists.
-    fn unpack(
+    pub fn unpack(
         &mut self,
         path: &Path,
         want: &FileRecord,
@@ -206,23 +266,34 @@ impl Job<'_> {
     }
 }
 
-/// Installs a package next to the other versions of its dataset. It does not
-/// become the current one: see [`geobuild::manifest::set_current`].
-///
-/// After [`Error::Paused`], a failure or a killed process the same call
-/// continues; [`Error::Cancelled`] removes everything.
+/// [`install_with`] that refuses anything older than the version in use.
 pub fn install(
     package: &Path,
     data: &Path,
     trust: &TrustStore,
     c: &dyn Control,
 ) -> Result<Installed> {
+    install_with(package, data, trust, &InstallOptions::default(), c)
+}
+
+/// Installs a package next to the other versions of its dataset. It does not
+/// become the current one: see [`geobuild::manifest::set_current`].
+///
+/// After [`Error::Paused`], a failure or a killed process the same call
+/// continues; [`Error::Cancelled`] removes everything.
+pub fn install_with(
+    package: &Path,
+    data: &Path,
+    trust: &TrustStore,
+    o: &InstallOptions,
+    c: &dyn Control,
+) -> Result<Installed> {
     let p = Package::open(package)?;
     if trust.name_of(&p.signer).is_none() {
         return Err(Error::Untrusted(p.signer.fingerprint()));
     }
-    let d = &p.description;
-    d.check_platform()?;
+    let d = p.map()?;
+    p.content.check_platform()?;
     let m = &d.manifest;
     debug_assert!(plain(&m.id) && plain(&m.version));
     let region = data.join("datasets").join(&m.id);
@@ -234,6 +305,16 @@ pub fn install(
         bytes: m.files.values().map(|f| f.bytes).sum(),
         already,
     };
+
+    // Before anything is written, and before a version that is already here
+    // may be reported as installed and switched on.
+    if !o.allow_older
+        && let Some((dir, now)) = current(&region)
+        && now.version != m.version
+        && let Some(e) = older(d, &now, Receipt::read(&dir).as_ref())
+    {
+        return Err(e);
+    }
 
     let staging = data.join("staging");
     let _lock = lock(&staging)?;
@@ -259,12 +340,41 @@ pub fn install(
     Ok(result(false))
 }
 
-fn sync_dir(dir: &Path) -> Result<()> {
+/// Creates the directory for these files if they fit, counting what an
+/// interrupted attempt has left there.
+pub fn make_room<'a>(
+    dir: &Path,
+    files: impl Iterator<Item = (&'a String, &'a FileRecord)>,
+) -> Result<()> {
+    fs::create_dir_all(dir).at(dir)?;
+    let present = |name: &str| -> u64 {
+        let path = dir.join(name);
+        [path.with_added_extension("part"), path]
+            .iter()
+            .filter_map(|p| fs::metadata(p).ok())
+            .map(|m| m.len())
+            .max()
+            .unwrap_or(0)
+    };
+    let need = RESERVE
+        + files
+            .map(|(n, f)| f.bytes.saturating_sub(present(n)))
+            .sum::<u64>();
+    let have = free(dir)?;
+    if need > have {
+        // Nothing new was written, but an empty directory is of no use.
+        let _ = fs::remove_dir(dir);
+        return Err(Error::NoSpace { need, free: have });
+    }
+    Ok(())
+}
+
+pub fn sync_dir(dir: &Path) -> Result<()> {
     File::open(dir).and_then(|d| d.sync_all()).at(dir)
 }
 
 fn unpack(p: &Package, m: &Manifest, region: &Path, dir: &Path, c: &dyn Control) -> Result<()> {
-    let d = &p.description;
+    let d = p.map()?;
     let mut base = Vec::new();
     let mut base_dir = PathBuf::new();
     if let Some(b) = &d.base {
@@ -279,29 +389,10 @@ fn unpack(p: &Package, m: &Manifest, region: &Path, dir: &Path, c: &dyn Control)
             base.push((path, f));
         }
     }
-    let files = p.table.files(d)?;
+    let files = p.table.files(&p.content)?;
 
-    fs::create_dir_all(dir).at(dir)?;
-    let present = |name: &str| -> u64 {
-        let path = dir.join(name);
-        [path.with_added_extension("part"), path]
-            .iter()
-            .filter_map(|p| fs::metadata(p).ok())
-            .map(|m| m.len())
-            .max()
-            .unwrap_or(0)
-    };
-    let need = RESERVE
-        + files
-            .iter()
-            .map(|(n, _)| m.files[*n].bytes.saturating_sub(present(n)))
-            .sum::<u64>();
-    let have = free(dir)?;
-    if need > have {
-        // Nothing new was written, but an empty directory is of no use.
-        let _ = fs::remove_dir(dir);
-        return Err(Error::NoSpace { need, free: have });
-    }
+    let own = |n: &String| p.content.same(n).is_none();
+    make_room(dir, m.files.iter().filter(|(n, _)| own(n)))?;
 
     let mut job = Job {
         package: p,
@@ -319,7 +410,7 @@ fn unpack(p: &Package, m: &Manifest, region: &Path, dir: &Path, c: &dyn Control)
             }
             fs::remove_file(&path).at(&path)?;
         }
-        if let Some(from) = d.same(name) {
+        if let Some(from) = p.content.same(name) {
             let from = base_dir.join(from);
             if !job.matches(&from, want)? {
                 return Err(Error::WrongBase(format!("{} is damaged", from.display())));
@@ -337,6 +428,19 @@ fn unpack(p: &Package, m: &Manifest, region: &Path, dir: &Path, c: &dyn Control)
         }
     }
     manifest::write(dir, m).map_err(|e| Error::Dataset(format!("{e:#}")))?;
+    let receipt = Receipt {
+        package: p.id.clone(),
+        signer: p.signer.fingerprint(),
+        installed: manifest::now(),
+        packed: d.packed.clone(),
+        obtained: d.obtained.clone(),
+        region: d.region.clone(),
+        changes: d.changes,
+    };
+    let path = dir.join(RECEIPT);
+    let json = serde_json::to_vec_pretty(&receipt).map_err(|e| Error::Dataset(e.to_string()))?;
+    fs::write(&path, json).at(&path)?;
+    File::open(&path).and_then(|f| f.sync_all()).at(&path)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).at(dir)?;
     sync_dir(dir)
 }

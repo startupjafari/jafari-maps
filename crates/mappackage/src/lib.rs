@@ -10,13 +10,21 @@ mod create;
 mod format;
 mod install;
 mod key;
+mod layers;
+mod preview;
 #[cfg(test)]
 mod tests;
 
-pub use create::create;
-pub use format::{PackageInfo, PackedFile, inspect};
-pub use install::{Installed, discard, install};
+pub use create::{About, create, create_with, time};
+pub use format::{PackageInfo, PackageKind, PackedFile, inspect, is_time, supported};
+pub use install::{
+    InstallOptions, Installed, RECEIPT, Receipt, discard, free, install, install_with,
+};
 pub use key::{PublicKey, SigningKey, TrustStore, check_key_name, verify_text};
+pub use layers::{
+    Changes, LayerRecord, LayersMeta, UnpackedLayers, create_layers, secret, unpack_layers,
+};
+pub use preview::{FileChange, FileState, InstalledMap, MapPreview, preview};
 
 use std::path::PathBuf;
 
@@ -81,6 +89,10 @@ pub enum Error {
     Exists(String),
     #[error("not enough disk space: {need} bytes needed, {free} free")]
     NoSpace { need: u64, free: u64 },
+    #[error("the package is older than what is in use: {package} against {installed}")]
+    Older { package: String, installed: String },
+    #[error("the package carries {0}")]
+    Kind(&'static str),
     #[error("another installation is running")]
     Busy,
     #[error("paused")]
@@ -112,6 +124,8 @@ impl Error {
             Self::WrongBase(_) => "wrong_base",
             Self::Exists(_) => "version_exists",
             Self::NoSpace { .. } => "no_space",
+            Self::Older { .. } => "older",
+            Self::Kind(_) => "wrong_kind",
             Self::Busy => "busy",
             Self::Paused => "paused",
             Self::Cancelled => "cancelled",

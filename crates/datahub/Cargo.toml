@@ -11,17 +11,27 @@ publish.workspace = true
 [dependencies]
 dataengine.workspace = true
 mappackage.workspace = true
+geobuild.workspace = true
 geocore.workspace = true
+geoformat.workspace = true
+geofusion.workspace = true
 anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+chacha20poly1305.workspace = true
+getrandom.workspace = true
+hyper.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+toml.workspace = true
+zeroize.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 blake3.workspace = true
 clap = { version = "4", features = ["derive", "env"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [[bin]]
 name = "jmaps-hub"

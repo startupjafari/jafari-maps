@@ -1,6 +1,7 @@
 use crate::chunk::split;
-use crate::format::{Base, Block, Description, Package, PackageInfo, Place, Table};
-use crate::format::{check_names, encode_head};
+use crate::format::{self, Base, Block, Description, Package, PackageInfo, Place, Table};
+use crate::format::{check_about, check_names, encode_head};
+use crate::layers::Changes;
 use crate::{At, Control, Error, PackOptions, Result, SigningKey, TrustStore, go};
 use geobuild::manifest::{self, Manifest};
 use rayon::prelude::*;
@@ -8,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::os::unix::fs::{FileExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Against level 3 the packages are 4 % smaller and take twice as long to
 /// make; unpacking costs the same. See `docs/PACKAGES.md`.
@@ -16,7 +17,7 @@ const LEVEL: i32 = 9;
 /// Blocks compressed at once; each is at most 64 KiB.
 const BATCH: usize = 512;
 
-fn dataset(e: impl std::fmt::Display) -> Error {
+pub fn dataset(e: impl std::fmt::Display) -> Error {
     Error::Dataset(e.to_string())
 }
 
@@ -26,13 +27,38 @@ fn open(dir: &Path) -> Result<Manifest> {
     Ok(m)
 }
 
-/// Packs a dataset directory. `out` appears only when it is complete, and
-/// must not exist.
+/// What the maker tells about a package of a map; nothing of it is needed to
+/// install it.
+#[derive(Clone, Debug, Default)]
+pub struct About {
+    /// Name of the area for people.
+    pub region: Option<String>,
+    /// State of the data, RFC 3339 in UTC to the second; by default the newest
+    /// time among the sources.
+    pub obtained: Option<String>,
+    /// Objects against the base, counted by the caller.
+    pub changes: Option<Changes>,
+}
+
+/// [`create_with`] without anything to tell.
 pub fn create(
     dataset_dir: &Path,
     out: &Path,
     key: &SigningKey,
     o: &PackOptions,
+    c: &dyn Control,
+) -> Result<PackageInfo> {
+    create_with(dataset_dir, out, key, o, &About::default(), c)
+}
+
+/// Packs a dataset directory. `out` appears only when it is complete, and
+/// must not exist.
+pub fn create_with(
+    dataset_dir: &Path,
+    out: &Path,
+    key: &SigningKey,
+    o: &PackOptions,
+    about: &About,
     c: &dyn Control,
 ) -> Result<PackageInfo> {
     if out.exists() {
@@ -112,18 +138,74 @@ pub fn create(
         total = 2 * own(&base);
     }
 
+    let mut d = Description::new(m.clone(), base);
+    d.region.clone_from(&about.region);
+    d.bbox = Some(m.bbox);
+    d.packed = Some(manifest::now());
+    d.changes = about.changes.filter(|_| d.base.is_some());
+    d.obtained = about.obtained.clone().or_else(|| {
+        let newest = m.sources.iter().filter_map(|s| s.timestamp).max()?;
+        time(newest)
+    });
+    let times = [d.obtained.as_deref(), None];
+    check_about(d.region.as_deref(), d.bbox, times).map_err(dataset)?;
+    let list = m
+        .files
+        .iter()
+        .filter(|(n, _)| d.base.as_ref().is_none_or(|b| !b.same.contains_key(*n)))
+        .map(|(n, f)| (dataset_dir.join(n), f))
+        .collect::<Vec<_>>();
+    let json = serde_json::to_vec(&d).map_err(dataset)?;
+    let known = Known {
+        blocks: base_blocks,
+        done,
+        total,
+    };
+    write(format::MAP, &json, &list, known, out, key, c)
+}
+
+/// Seconds since 1970 as RFC 3339.
+pub fn time(seconds: i64) -> Option<String> {
+    let t = chrono::DateTime::from_timestamp(seconds, 0)?;
+    let t = t.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    format::is_time(&t).then_some(t)
+}
+
+/// What was found out before the package is written.
+#[derive(Default)]
+pub struct Known {
+    /// Blocks of the base by their hash: the number of a file, the offset.
+    pub blocks: HashMap<[u8; 32], (u32, u64)>,
+    pub done: u64,
+    /// `done` and twice the size of the files.
+    pub total: u64,
+}
+
+/// Writes a package of these files, in the order of their names.
+pub fn write(
+    format: u32,
+    json: &[u8],
+    files: &[(PathBuf, &manifest::FileRecord)],
+    base: Known,
+    out: &Path,
+    key: &SigningKey,
+    c: &dyn Control,
+) -> Result<PackageInfo> {
+    let Known {
+        blocks: base_blocks,
+        mut done,
+        total,
+    } = base;
     // First pass: borders. After it the size of everything before the blocks
     // is known, so the blocks are written once, straight to their place.
     let mut table = Table::default();
     let mut known: HashMap<[u8; 32], u32> = HashMap::new();
     let mut sources = Vec::new(); // of the blocks to store: file, offset, content
-    let d = Description::new(m.clone(), base);
-    for (name, f) in m.files.iter().filter(|(n, _)| d.same(n).is_none()) {
-        let path = dataset_dir.join(name);
+    for (path, f) in files {
         let file = sources.len();
         let mut found = Vec::new();
         split(
-            &path,
+            path,
             f,
             c,
             &mut |n| {
@@ -158,9 +240,8 @@ pub fn create(
         sources.push((path, found));
     }
 
-    let json = serde_json::to_vec(&d).map_err(dataset)?;
     // Also the check that the limits are kept, before the long part.
-    let head = encode_head(&json, &table.encode(), key)?.len() as u64;
+    let head = encode_head(format, json, &table.encode(), key)?.len() as u64;
     let dir = match out.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),
@@ -169,7 +250,7 @@ pub fn create(
     let mut w = BufWriter::with_capacity(1 << 20, tmp.as_file());
     w.seek(SeekFrom::Start(head)).at(out)?;
     let mut offset = 0u64;
-    let own_bytes = own(&d.base);
+    let own_bytes: u64 = files.iter().map(|(_, f)| f.bytes).sum();
     let stored: u64 = sources
         .iter()
         .flat_map(|(_, l)| l)
@@ -209,7 +290,7 @@ pub fn create(
         }
     }
     w.seek(SeekFrom::Start(0)).at(out)?;
-    w.write_all(&encode_head(&json, &table.encode(), key)?)
+    w.write_all(&encode_head(format, json, &table.encode(), key)?)
         .and_then(|()| w.flush())
         .at(out)?;
     drop(w);

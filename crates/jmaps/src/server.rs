@@ -50,6 +50,32 @@ pub struct Serve {
     /// writable.
     #[arg(long, env = "JMAPS_MANAGE_DATA")]
     manage_data: bool,
+    /// Networks of the organization: 10.0.0.0/8,192.168.0.0/16. Only sources
+    /// marked as internal and updates may use them; when air-gapped, nothing
+    /// else is reached at all.
+    #[arg(
+        long,
+        env = "JMAPS_INTERNAL_NET",
+        value_delimiter = ',',
+        value_name = "CIDR"
+    )]
+    internal_net: Vec<String>,
+    /// Agreed HTTP proxy for requests to the outside: http://proxy:3128
+    #[arg(long, env = "JMAPS_GATEWAY", value_name = "URL")]
+    gateway: Option<String>,
+    /// Address or site told to data sources that want to know who asks.
+    #[arg(long, env = "JMAPS_CONTACT")]
+    contact: Option<String>,
+    /// Repository of packages made by jmaps-hub.
+    #[arg(long, env = "JMAPS_UPDATES_URL", value_name = "URL")]
+    updates_url: Option<String>,
+    /// Run without external data sources and their layers.
+    #[arg(
+        long,
+        env = "JMAPS_NO_SOURCES",
+        value_parser = clap::builder::FalseyValueParser::new()
+    )]
+    no_sources: bool,
     /// Sign-in through LDAP or Active Directory: a TOML or JSON file, see
     /// docs/SECURITY.md.
     #[arg(long, env = "JMAPS_LDAP_CONFIG", value_name = "FILE")]
@@ -139,6 +165,15 @@ pub fn serve(data: PathBuf, mode: Mode, s: Serve) -> Result<()> {
         .filter(|t| !t.is_empty());
     c.verify_data = !s.skip_verify;
     c.manage_data = s.manage_data;
+    c.sources = !s.no_sources;
+    c.internal_nets = given(s.internal_net)
+        .iter()
+        .map(|p| p.parse().map_err(anyhow::Error::msg))
+        .collect::<Result<_>>()?;
+    let one = |v: Option<String>| given(v.into_iter().collect()).pop();
+    c.gateway = one(s.gateway);
+    c.contact = one(s.contact);
+    c.updates_url = one(s.updates_url);
     c.ldap = s
         .ldap_config
         .filter(|p| !p.as_os_str().is_empty())

@@ -17,6 +17,7 @@ geosearch.workspace = true
 routing.workspace = true
 maps-server.workspace = true
 mappackage.workspace = true
+dataengine.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
 clap = { version = "4", features = ["derive", "env"] }
@@ -24,6 +25,7 @@ serde_json.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 tracing-subscriber.workspace = true
+zeroize.workspace = true
 
 [lints]
 workspace = true

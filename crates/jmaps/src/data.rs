@@ -715,6 +715,20 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
     Ok(())
 }
 
+/// Numbers of objects changed between two versions, if both have objects.
+pub fn count_changes(old: &Path, new: &Path) -> Result<Option<mappackage::Changes>> {
+    let (a, b) = [old, new].map(|d| d.join(Part::Features.file())).into();
+    if !a.is_file() || !b.is_file() {
+        return Ok(None);
+    }
+    let t = geofusion::diff::diff(&a, &b, 0)?.total;
+    Ok(Some(mappackage::Changes {
+        added: t.added,
+        changed: t.changed,
+        removed: t.removed,
+    }))
+}
+
 /// Shows what changed on the map between two versions.
 pub fn diff(data: &Path, region: &str, a: &str, b: &str, json: bool) -> Result<()> {
     let file = |v: &str| -> Result<PathBuf> {
