@@ -15,7 +15,7 @@ use geoformat::features::{self as format, FeatureWriter};
 use geoformat::{ContainerWriter, FileKind};
 use geosource::pbf::{MemberKind, PbfError, PbfFile, Want};
 use rayon::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Mutex;
@@ -285,6 +285,19 @@ impl Relations {
         Ok(r)
     }
 
+    /// Ways of the coast that are no shore of the ocean: those of lakes with
+    /// nothing but coast around them. A bay that is an area of water has other
+    /// ways too, across its mouth, and without its shore the coast would end
+    /// there.
+    fn inland(&self, coast: &HashSet<i64>) -> HashSet<i64> {
+        let mut closed: Vec<bool> = self.list.iter().map(|r| r.lake).collect();
+        for m in &self.members {
+            closed[m.1 as usize] &= m.2 || coast.contains(&m.0);
+        }
+        let of_lake = |m: &&(i64, u32, bool)| closed[m.1 as usize] && coast.contains(&m.0);
+        self.members.iter().filter(of_lake).map(|m| m.0).collect()
+    }
+
     fn tags(&self, rel: &Relation) -> Result<Vec<(&str, &str)>> {
         let mut c = Cursor::new(&self.text[rel.tags.clone()]);
         let mut out = Vec::new();
@@ -523,14 +536,10 @@ impl Build<'_> {
                         for m in used_by {
                             self.coasts[m.1 as usize].fetch_add(1, Ordering::Relaxed);
                         }
-                        // The shore of a sea that is an area, and in a part of
-                        // the world map, where the ocean is all seas, that of
-                        // a lake.
-                        let other = |m: &(i64, u32, bool)| {
-                            let r = &relations.list[m.1 as usize];
-                            if self.own.is_some() { r.lake } else { r.sea }
-                        };
-                        if !used_by.iter().any(other) {
+                        // The shore of a sea that is an area. In a part of the
+                        // world map the ocean is all seas; see `ocean`.
+                        let sea = |m: &(i64, u32, bool)| relations.list[m.1 as usize].sea;
+                        if self.own.is_some() || !used_by.iter().any(sea) {
                             found.push((COAST, w.id, false, line.clone()));
                         }
                     }
@@ -664,7 +673,7 @@ impl Build<'_> {
                             self.relation(r, relations.tags(r)?, coasts, &group, &mut sink)
                         }
                         None => match self.own {
-                            Some(own) => ocean(&group, own, &mut sink),
+                            Some(own) => ocean(&group, relations, own, &mut sink),
                             None => coast(&group, &mut sink),
                         },
                     }
@@ -682,7 +691,7 @@ impl Build<'_> {
                     out,
                     counts: &mut counts,
                 };
-                ocean(&[], own, &mut sink)
+                ocean(&[], relations, own, &mut sink)
             })??;
             counts.flush(self.stats);
         }
@@ -738,8 +747,7 @@ impl Build<'_> {
                 None => "multipolygon with missing parts (closed rings kept)",
             });
             let mark = |r: &[Coord]| (r.iter().min().copied(), r.len());
-            let holes: std::collections::HashSet<_> =
-                rings::join(&inner).0.iter().map(|r| mark(r)).collect();
+            let holes: HashSet<_> = rings::join(&inner).0.iter().map(|r| mark(r)).collect();
             polys.retain(|p| !holes.contains(&mark(&p.outer)));
         }
         let id = FeatureId::new(SourceKind::Relation, rel.id as u64);
@@ -772,7 +780,7 @@ fn coast(group: &[Record], sink: &mut Sink) -> Result<()> {
         sink.counts.drop("coastline cut by the extract");
     }
     // Joining may reverse a ring; the first edge tells the true direction.
-    let edges: std::collections::HashSet<(Coord, Coord)> = ways
+    let edges: HashSet<(Coord, Coord)> = ways
         .iter()
         .flat_map(|w| w.windows(2).map(|e| (e[0], e[1])))
         .collect();
@@ -798,10 +806,14 @@ fn coast(group: &[Record], sink: &mut Sink) -> Result<()> {
 }
 
 /// The ocean in the area of a part of the world map, one object for a cell.
-fn ocean(group: &[Record], own: &Own, sink: &mut Sink) -> Result<()> {
+fn ocean(group: &[Record], relations: &Relations, own: &Own, sink: &mut Sink) -> Result<()> {
+    let coast = group.iter().map(|r| r.key[1] as i64).collect();
+    let inland = relations.inland(&coast);
     let mut ways = Vec::with_capacity(group.len());
     for r in group {
-        ways.push(get_line(&mut Cursor::new(&r.data[1..]))?);
+        if !inland.contains(&(r.key[1] as i64)) {
+            ways.push(get_line(&mut Cursor::new(&r.data[1..]))?);
+        }
     }
     let report = coast::build(&ways, &own.area, &own.prior, &mut |cell, polys| {
         let a = [("kind", "natural=coastline")].into_iter().collect();

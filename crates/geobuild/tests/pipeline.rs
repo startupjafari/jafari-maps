@@ -282,8 +282,27 @@ fn a_region_gets_the_sea_around_its_coast() {
     for (i, c) in square(50.4, 10.4, 0.2).into_iter().enumerate() {
         o.node(1 + i as i64, c.lon_deg(), c.lat_deg(), &[]);
     }
-    o.way(1, &[1, 2, 3], &[("natural", "coastline")]);
-    o.way(2, &[3, 4, 1], &[("natural", "coastline")]);
+    // A bay in the north, which is an area of water with a line for its mouth.
+    let bay = [(50.55, 10.6), (50.55, 10.5), (50.45, 10.5), (50.45, 10.6)];
+    // A lake with a coast around it, the water on the right.
+    let lake = [
+        (50.42, 10.42),
+        (50.42, 10.44),
+        (50.44, 10.44),
+        (50.44, 10.42),
+    ];
+    for (i, (x, y)) in bay.into_iter().chain(lake).enumerate() {
+        o.node(5 + i as i64, x, y, &[]);
+    }
+    let coast = [("natural", "coastline")];
+    let water = [("natural", "water"), ("type", "multipolygon")];
+    o.way(1, &[1, 2, 3, 5], &coast);
+    o.way(2, &[5, 6, 7, 8], &coast);
+    o.way(3, &[8, 5], &[]);
+    o.way(4, &[8, 4, 1], &coast);
+    o.way(5, &[9, 10, 11, 12, 9], &coast);
+    o.relation(1, &[2, 3], &water);
+    o.relation(2, &[5], &water);
     o.write(&path("in.pbf"));
     let limits = vec![Polygon {
         outer: square(50.0, 10.0, 1.0),
@@ -311,7 +330,17 @@ fn a_region_gets_the_sea_around_its_coast() {
         });
         hits.count()
     };
-    assert_eq!(in_sea(50.5, 10.5), 0);
+    for (x, y) in [
+        (50.5, 10.45),
+        (50.5, 10.499),
+        (50.43, 10.43),
+        (50.41, 10.59),
+    ] {
+        assert_eq!(in_sea(x, y), 0, "{x} {y}");
+    }
+    for (x, y) in [(50.5, 10.501), (50.46, 10.55), (50.5, 10.599)] {
+        assert_eq!(in_sea(x, y), 1, "{x} {y}");
+    }
     for (x, y) in [(50.05, 10.05), (50.39, 10.5), (50.61, 10.5), (50.95, 10.95)] {
         assert_eq!(in_sea(x, y), 1, "{x} {y}");
     }
