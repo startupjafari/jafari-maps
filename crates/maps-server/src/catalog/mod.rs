@@ -28,7 +28,7 @@ pub const LANGS: [&str; 3] = ["kk", "ru", "en"];
 /// The map is told to be stale when its extract is older.
 const MAP_FRESH_FOR: i64 = 90 * 24 * 3600;
 /// Objects of a source read for one window.
-const SOURCE_LIMIT: usize = 50_000;
+const SOURCE_LIMIT: usize = 500_000;
 
 /// Category of a kind in [`View`]: not in the layer.
 const OUT: u8 = u8::MAX;
@@ -434,77 +434,92 @@ pub fn source_marks(
     let Some(categories) = chosen(only, ask.categories) else {
         return Ok(Marks::default());
     };
-    let (objects, found) = engine.query(
+    let mut places = engine.places(
         &d.id,
         &dataengine::Query {
             bbox: Some(w.cells_bbox()),
             categories,
             text: (!ask.words.is_empty()).then(|| ask.words.join(" ")),
-            limit: SOURCE_LIMIT,
+            limit: 0,
         },
     )?;
-    let mut truncated = found > objects.len() as u64;
+    // Such a source does not come from the network; a file may be one.
+    let mut truncated = places.len() > SOURCE_LIMIT;
+    places.truncate(SOURCE_LIMIT);
     let (mut total, mut repeated) = (0, 0);
     let mut grouper = Grouper::new(w);
-    let (mut shapes, mut room) = (Vec::new(), MAX_VERTICES);
+    let mut drawn = Vec::new();
+    for (i, p) in places.iter().enumerate() {
+        let [west, south, east, north] = p.bounds;
+        let b = index::world_box(&geocore::BBox {
+            min: Coord::from_degrees(west, south),
+            max: Coord::from_degrees(east, north),
+        });
+        let inside = intersects(&b, &w.exact);
+        if repeats(&p.id) {
+            repeated += u64::from(inside);
+            continue;
+        }
+        total += u64::from(inside);
+        if !marks::shows(&b, w.zoom) {
+            let middle = Coord::from_degrees((west + east) / 2.0, (south + north) / 2.0);
+            let at = WorldPoint::from_coord(middle);
+            if intersects(&w.cells, &[at.x, at.y, at.x, at.y]) {
+                grouper.add(at, i);
+            }
+        } else if inside {
+            drawn.push(((b[2] - b[0]).max(b[3] - b[1]), i));
+        }
+    }
     let look = |category: &Option<String>| {
         let id = category.as_ref()?;
         d.categories.iter().find(|c| c.id == *id)
     };
     let color = |c: &Option<String>| look(c).and_then(|c| c.color.clone());
     let name = |n: &Names| pick(n, ask.lang).map(str::to_owned);
-    for (i, o) in objects.iter().enumerate() {
-        let g = geometry_of(&o.geometry);
-        let Some(at) = crate::features::position(&g) else {
+
+    // The largest first: what does not fit is the least seen.
+    drawn.sort_unstable_by_key(|(size, i)| (std::cmp::Reverse(*size), *i));
+    truncated |= drawn.len() > MAX_SHAPES;
+    drawn.truncate(MAX_SHAPES);
+    let wanted: Vec<_> = drawn.iter().map(|d| &places[d.1]).collect();
+    let (mut shapes, mut room) = (Vec::new(), MAX_VERTICES);
+    for o in engine.objects_at(&d.id, &wanted)?.into_iter().flatten() {
+        let Some((drawn, vertices)) = draw(&geometry_of(&o.geometry), w) else {
             continue;
         };
-        let at = WorldPoint::from_coord(at);
-        let b = index::world_box(&g.bbox());
-        let inside = intersects(&b, &w.exact);
-        if repeats(&o.id) {
-            repeated += u64::from(inside);
+        if vertices > room {
+            truncated = true;
             continue;
         }
-        total += u64::from(inside);
-        if matches!(g, Geometry::Points(_)) || !marks::shows(&b, w.zoom) {
-            if intersects(&w.cells, &[at.x, at.y, at.x, at.y]) {
-                grouper.add(at, i);
-            }
-        } else if inside && let Some((drawn, vertices)) = draw(&g, w) {
-            if vertices > room || shapes.len() == MAX_SHAPES {
-                truncated = true;
-                continue;
-            }
-            room -= vertices;
-            shapes.push(Drawing {
-                id: o.id.clone(),
-                drawn,
-                name: name(&o.names),
-                category: o.category.clone(),
-                color: color(&o.category),
-            });
-        }
+        room -= vertices;
+        shapes.push(Drawing {
+            drawn,
+            name: name(&o.names),
+            color: color(&o.category),
+            category: o.category,
+            id: o.id,
+        });
     }
     let (groups, more) = grouper.finish();
+    let single: Vec<_> = groups.iter().filter(|g| g.n == 1).collect();
+    let wanted: Vec<_> = single.iter().map(|g| &places[g.first]).collect();
+    let mut single = engine.objects_at(&d.id, &wanted)?.into_iter();
     let marks = groups.iter().map(|g| {
         let mut m = Mark::group(g);
-        if g.n == 1 {
-            let o = &objects[g.first];
-            m.id = Some(o.id.clone());
+        if g.n == 1
+            && let Some(o) = single.next().flatten()
+        {
             m.name = name(&o.names);
-            m.category = o.category.clone();
             m.color = color(&o.category);
             m.size = look(&o.category).and_then(|c| c.size);
+            m.category = o.category;
+            m.id = Some(o.id);
         }
         m
     });
     Ok(Marks {
-        // What was not read cannot be placed: then it is of the whole cells.
-        total: if found > objects.len() as u64 {
-            found
-        } else {
-            total
-        },
+        total,
         truncated: truncated || more,
         repeated,
         repeated_all: 0,
@@ -701,6 +716,11 @@ pub fn source_layer(s: &SourceState, theme: Option<&Theme>) -> Value {
         },
         "legend": legend,
     });
+    if let Some(r) = d.raster.as_ref().filter(|_| v["raster"].is_object())
+        && let Some(detail) = dataengine::formats::wms::detail(r, d.bbox)
+    {
+        v["raster"]["detail"] = json!(detail);
+    }
     if unattainable(d) {
         v["readiness"] = json!(d.readiness);
         v["reason"] = json!(d.reason);

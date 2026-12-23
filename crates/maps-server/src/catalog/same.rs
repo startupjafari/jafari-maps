@@ -116,13 +116,27 @@ impl Same {
             }
             i
         }
+        // Only records of neighbouring times and latitudes are compared: a file
+        // of a satellite has thousands of the same minute.
+        let far = sources.iter().map(|s| s.1.within_km).fold(0.01, f64::max);
+        let cell = |r: &Record| {
+            let band = r.at[1].to_radians() * 6371.0088 / far;
+            (
+                r.time.div_euclid(longest.max(1) as i64),
+                band.floor() as i64,
+            )
+        };
+        let mut cells: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+        for (i, r) in all.iter().enumerate() {
+            cells.entry(cell(r)).or_default().push(i);
+        }
         let mut pairs = Vec::new();
         let mut work = 0;
         for (i, a) in all.iter().enumerate() {
-            for (j, b) in all.iter().enumerate().skip(i + 1) {
-                if a.time.abs_diff(b.time) > longest {
-                    break;
-                }
+            let (t, band) = cell(a);
+            let near = (0..9).filter_map(|n| cells.get(&(t + n / 3 - 1, band + n % 3 - 1)));
+            for &j in near.flatten().filter(|j| **j > i) {
+                let b = &all[j];
                 work += 1;
                 if work > MAX_WORK {
                     tracing::warn!(
@@ -245,7 +259,19 @@ impl Cache {
         }
         let mut objects = Vec::new();
         for s in &all {
+            // A source of the whole world: only where the others have something.
+            let others = all.iter().filter(|o| o.definition.id != s.definition.id);
+            let bbox = others.map(|o| o.definition.bbox).reduce(|a, b| {
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ]
+            });
+            // A record at the very edge may have its pair outside.
             let everything = Query {
+                bbox: bbox.map(|[w, s, e, n]| [w - 2.0, s - 1.0, e + 2.0, n + 1.0]),
                 limit: usize::MAX,
                 ..Query::default()
             };

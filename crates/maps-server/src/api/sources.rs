@@ -230,6 +230,9 @@ pub async fn create(
 pub struct EditSource {
     enabled: Option<bool>,
     every: Option<u64>,
+    /// `null` returns to the area of the description.
+    #[serde(default, deserialize_with = "nullable")]
+    area: Option<Option<[f64; 4]>>,
     #[serde(default, deserialize_with = "nullable")]
     access: Option<Option<LayerAccess>>,
     definition: Option<Definition>,
@@ -270,8 +273,11 @@ pub async fn update(
             app.store.source_access_set(&org, &id, a.as_ref(), e)?;
             app.layers_changed();
         }
-        if b.enabled.is_some() || b.every.is_some() || b.definition.is_some() {
+        if b.enabled.is_some() || b.every.is_some() || b.definition.is_some() || b.area.is_some() {
             let mut details = json!({ "enabled": b.enabled, "every": b.every });
+            if let Some(a) = &b.area {
+                details["area"] = json!(a);
+            }
             if let Some(d) = &b.definition {
                 details["hosts"] = json!(hosts(d));
                 details["internal"] = json!(d.internal);
@@ -280,6 +286,7 @@ pub async fn update(
                 enabled: b.enabled,
                 every: b.every,
                 definition: b.definition,
+                area: b.area,
             };
             app.recorded(changed.details(details), || engine.update(&id, patch))?;
         }
@@ -635,6 +642,7 @@ fn imported(q: &Import, file: &[u8]) -> ApiResult<Definition> {
         internal: false,
         dedupe_metres: None,
         min_zoom: 0,
+        optional: false,
         page: None,
         same_event: None,
     })
