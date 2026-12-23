@@ -47,7 +47,6 @@ fn main() -> anyhow::Result<()> {
             "url": "https://example.org/", "store": true},
         "group": "other", "theme": "measured", "color": "#336699", "icon": "dot",
         "shape": "area", "kind": "reference", "bbox": [-180.0, -90.0, 180.0, 90.0],
-        "request": {"format": "geojson"},
         "schedule": {"every": "365d", "fresh_for": "365d", "at_least": "1h"},
         "mapping": {"id": "id", "name": {"en": "properties.name"},
             "props": [{"id": "value", "path": "properties.value", "names": {"en": "Value"}}]},
