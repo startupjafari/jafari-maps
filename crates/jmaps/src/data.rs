@@ -425,14 +425,18 @@ fn osm_features(
 /// Where a region has data that is its own, for a part of the world map.
 fn own_area(data: &Path, region: &str) -> Result<geobuild::Own> {
     let limits = geosource::outlines::limits(region).to_vec();
-    ensure!(!limits.is_empty(), "{region} is not a part of the world map");
+    ensure!(
+        !limits.is_empty(),
+        "{region} is not a part of the world map"
+    );
     let here = known(region)?;
     // An extract larger than its region has others inside.
     let shared = here.file_stem() != here.id;
-    let others = registry::COUNTRIES.iter().filter(|r| shared && r.id != region);
-    let boxes = |l: &[geocore::Polygon]| {
-        geocore::BBox::of(l.iter().flat_map(|p| p.outer.iter().copied()))
-    };
+    let others = registry::COUNTRIES
+        .iter()
+        .filter(|r| shared && r.id != region);
+    let boxes =
+        |l: &[geocore::Polygon]| geocore::BBox::of(l.iter().flat_map(|p| p.outer.iter().copied()));
     let around = boxes(&limits);
     let without = others
         .map(|r| geosource::outlines::limits(r.id))
@@ -674,8 +678,15 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
             Part::Features => {
                 let again = o.only.contains(&Part::Features);
                 let own = o.world.then(|| own_area(data, region)).transpose()?;
-                osm =
-                    osm_features(data, region, &m.sources[0], &pbf, again, own.as_ref(), &progress)?;
+                osm = osm_features(
+                    data,
+                    region,
+                    &m.sources[0],
+                    &pbf,
+                    again,
+                    own.as_ref(),
+                    &progress,
+                )?;
                 println!("map: {:.0} s", started.elapsed().as_secs_f64());
                 continue;
             }

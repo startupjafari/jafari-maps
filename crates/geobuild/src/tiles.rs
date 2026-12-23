@@ -751,7 +751,10 @@ impl Cutter<'_> {
                     if r.len() < 3 { 0 } else { area2(&g).abs() }
                 };
                 let big = |r: &Vec<Vertex>| size(r) >= least;
-                if rings.first().is_some_and(|r| big(r) || whole && size(r) > 0) {
+                if rings
+                    .first()
+                    .is_some_and(|r| big(r) || whole && size(r) > 0)
+                {
                     let mut outer = true;
                     rings.retain(|r| std::mem::take(&mut outer) || big(r));
                 } else {

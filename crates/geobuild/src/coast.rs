@@ -37,7 +37,8 @@ impl Prior {
     pub fn read(dir: &Path) -> Result<Self> {
         let open = |name: &str| -> Result<(Vec<Shape>, Table)> {
             let path = dir.join(name);
-            let zip = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+            let zip =
+                std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
             Ok((
                 shapes(&unzip(&zip, ".shp")?)?,
                 Table::parse(&unzip(&zip, ".dbf")?)?,
@@ -197,7 +198,11 @@ fn clip(e: &Edge, b: &BBox) -> Option<Edge> {
             }
             continue;
         }
-        let (near, far) = if d > 0.0 { (lo[i], hi[i]) } else { (hi[i], lo[i]) };
+        let (near, far) = if d > 0.0 {
+            (lo[i], hi[i])
+        } else {
+            (hi[i], lo[i])
+        };
         let (t0, t1) = ((near - p[i]) as f64 / d, (far - p[i]) as f64 / d);
         if t0 > from.0 {
             from = (t0, Some((i, near)));
@@ -343,7 +348,10 @@ impl Builder<'_> {
             let same = |c: &Cell| *c == v || (*c == Cell::Any && id.z >= COAST_ZOOM);
             found.iter().all(same) && found.contains(&v)
         };
-        if let Some(v) = [Cell::Any, Cell::Sea, Cell::Land].into_iter().find(|v| whole(*v)) {
+        if let Some(v) = [Cell::Any, Cell::Sea, Cell::Land]
+            .into_iter()
+            .find(|v| whole(*v))
+        {
             return v;
         }
         for (id, cell) in children.into_iter().zip(found) {
@@ -382,7 +390,9 @@ impl Builder<'_> {
                     }
                     let n = 1i64 << COAST_ZOOM;
                     let key = ((i64::from(x) + dx).rem_euclid(n), i64::from(y) + dy);
-                    let Ok(row) = u32::try_from(key.1) else { continue };
+                    let Ok(row) = u32::try_from(key.1) else {
+                        continue;
+                    };
                     for e in self.near.get(&(key.0 as u32, row)).into_iter().flatten() {
                         let (a, b) = (flat(e.0), flat(e.1));
                         let d = [b[0] - a[0], b[1] - a[1]];

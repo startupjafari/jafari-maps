@@ -336,7 +336,11 @@ fn a_region_gets_the_sea_around_its_coast() {
     let (all, sparse) = (tiles("all", false), tiles("sparse", true));
     let seas = |t: &std::collections::BTreeMap<u64, bool>| t.values().filter(|s| **s).count();
     let (n, left) = (seas(&all), seas(&sparse));
-    assert!(n > 1000 && left * 5 < n, "{left} of {n}, {} tiles", all.len());
+    assert!(
+        n > 1000 && left * 5 < n,
+        "{left} of {n}, {} tiles",
+        all.len()
+    );
     // Nothing else is missing, and what is has open sea above it.
     for (key, open) in &all {
         if sparse.contains_key(key) {

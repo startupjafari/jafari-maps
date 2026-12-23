@@ -1,9 +1,9 @@
 //! OSM PBF to `features.jgf`.
 
 use crate::classify::{self, Hit, Tags, get};
+use crate::coast::{self, Area, Prior};
 use crate::extsort::{Record, Sorter, Writer};
 use crate::nodes::{self, Lookup, Nodes};
-use crate::coast::{self, Area, Prior};
 use crate::{Progress, Stats, add, rings};
 use anyhow::{Context, Result};
 use geocore::varint::{self, Cursor};
@@ -98,7 +98,11 @@ fn build(
     };
     let mut file = ContainerWriter::create(out, FileKind::Features)?;
     file.section(format::TAG_META, meta.as_bytes())?;
-    let mut writer = FeatureWriter::new(&mut file)?;
+    let mut writer = match own {
+        // The whole world should fit on one disk.
+        Some(_) => FeatureWriter::compact(&mut file)?,
+        None => FeatureWriter::new(&mut file)?,
+    };
     write_blocks(sorter, &mut writer, |done| {
         progress("writing", 0.5 + 0.5 * done as f32 / total as f32);
     })?;
@@ -146,6 +150,7 @@ pub fn write_blocks(
             done += block.len();
             blocks.push(block);
         }
+        let packer = &*writer;
         let ready: Vec<_> = blocks
             .into_par_iter()
             .map(|b| {
@@ -153,7 +158,7 @@ pub fn write_blocks(
                 for r in b {
                     list.extend(format::decode_block(&r.data)?);
                 }
-                FeatureWriter::prepare(&list)
+                packer.pack(&list)
             })
             .collect();
         for b in ready {

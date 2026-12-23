@@ -332,11 +332,21 @@ fn plan(data: &Path, o: &Choice) -> Result<()> {
             );
         }
     }
-    let largest = all.iter().take(taken).flatten().map(|r| source_bytes(r)).max();
+    let largest = all
+        .iter()
+        .take(taken)
+        .flatten()
+        .map(|r| source_bytes(r))
+        .max();
     let largest = largest.unwrap_or(0);
     // The last country is the largest: its peak comes on top of the others.
     let peak = sum - rates.result(largest, o.with_routes) + rates.peak(largest, o.with_routes);
-    let sources: u64 = all.iter().take(taken).flatten().map(|r| source_bytes(r)).sum();
+    let sources: u64 = all
+        .iter()
+        .take(taken)
+        .flatten()
+        .map(|r| source_bytes(r))
+        .sum();
     println!(
         "to download {:.1} GB; the results take {:.1} GB, at most {:.1} GB at once",
         gb(sources),
@@ -373,7 +383,15 @@ fn status(data: &Path) -> Result<()> {
     }
     println!(
         "{:28} {:8} {:>9} {:>9} {:>6} {:>8} {:>8} {:>7} {:>10}",
-        "region", "version", "source MB", "result MB", "ratio", "load s", "build s", "check s", "memory MB"
+        "region",
+        "version",
+        "source MB",
+        "result MB",
+        "ratio",
+        "load s",
+        "build s",
+        "check s",
+        "memory MB"
     );
     let mut failed = 0;
     for e in last.values() {
@@ -396,7 +414,9 @@ fn status(data: &Path) -> Result<()> {
             e.memory as f64 / 1e6
         );
     }
-    let here = registry::COUNTRIES.iter().filter(|r| done(data, r.id).is_some());
+    let here = registry::COUNTRIES
+        .iter()
+        .filter(|r| done(data, r.id).is_some());
     println!(
         "{} of {} regions are here, {failed} failed",
         here.count(),
@@ -434,7 +454,10 @@ fn go(data: &Path, o: &Run) -> Result<()> {
     let client = fetch::Client::default();
     let earth = fetch::plan_natural_earth();
     if fetch::downloaded(data, earth.source, &earth.region).is_none() {
-        ensure!(o.download, "the overview of the world is missing: run `jmaps fetch monaco`");
+        ensure!(
+            o.download,
+            "the overview of the world is missing: run `jmaps fetch monaco`"
+        );
         fetch::download(&client, &earth, data, None, &|_, _| {})?;
     }
     let taken = o.choice.batches.unwrap_or(batches.len()).min(batches.len());
@@ -534,7 +557,12 @@ fn country(
             return Ok(false);
         }
         room(data, o, rates.peak(e.source_bytes, routes))?;
-        println!("{} {}: {:.1} MB", region.id, e.version, e.source_bytes as f64 / 1e6);
+        println!(
+            "{} {}: {:.1} MB",
+            region.id,
+            e.version,
+            e.source_bytes as f64 / 1e6
+        );
         // One file at a time, over one connection.
         fetch::download(client, &plan, data, Some(plan.bytes()), &|_, _| {})?;
     }
@@ -549,7 +577,13 @@ fn country(
     let started = Instant::now();
     let skip = if routes { "terrain" } else { "terrain,routing" };
     let build = [
-        "build", region.id, "--version", &e.version, "--world", "--skip", skip,
+        "build",
+        region.id,
+        "--version",
+        &e.version,
+        "--world",
+        "--skip",
+        skip,
         // It becomes the current one when it has passed the check.
         "--no-activate",
     ];
@@ -560,7 +594,12 @@ fn country(
     }
     result?;
     let started = Instant::now();
-    child(data, o, &["verify", region.id, "--version", &e.version], &mut 0)?;
+    child(
+        data,
+        o,
+        &["verify", region.id, "--version", &e.version],
+        &mut 0,
+    )?;
     e.verify_seconds = started.elapsed().as_secs_f64();
     let m = manifest::read(&dir)?;
     e.files = m.files.iter().map(|(k, f)| (k.clone(), f.bytes)).collect();
@@ -732,10 +771,13 @@ mod tests {
         let e = |source, map, routes| Entry {
             ok: true,
             source_bytes: source,
-            files: [("tiles.jgf".to_owned(), map), ("graph.jgf".to_owned(), routes)]
-                .into_iter()
-                .filter(|f| f.1 > 0)
-                .collect(),
+            files: [
+                ("tiles.jgf".to_owned(), map),
+                ("graph.jgf".to_owned(), routes),
+            ]
+            .into_iter()
+            .filter(|f| f.1 > 0)
+            .collect(),
             ..Entry::default()
         };
         assert_eq!(rates(&[e(1_000_000, 9_000_000, 0)]), MEASURED);

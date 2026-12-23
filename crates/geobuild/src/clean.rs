@@ -523,7 +523,10 @@ mod tests {
         let mut r = vec![sq(0, 0), sq(10, 0), sq(0, 10), sq(10, 10), sq(50, 0)];
         join(&mut r);
         assert!(is_valid(&r));
-        assert_eq!(r.iter().map(|r| (signed_area(r), r.len())).max(), Some((800, 4)));
+        assert_eq!(
+            r.iter().map(|r| (signed_area(r), r.len())).max(),
+            Some((800, 4))
+        );
         assert_eq!(r.len(), 2);
         // Around a hole; one side of a common edge has a point more.
         let mut r = vec![sq(0, 0), sq(10, 0), sq(20, 0), sq(0, 10), sq(20, 10)];

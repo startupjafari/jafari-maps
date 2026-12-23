@@ -125,9 +125,7 @@ impl Edges {
     fn at(&self, p: u64) -> impl Iterator<Item = usize> + '_ {
         let from = self.list.partition_point(|e| e.a < p);
         let starts = (from..self.list.len()).take_while(move |&i| self.list[i].a == p);
-        let from = self
-            .by_b
-            .partition_point(|&i| self.list[i as usize].b < p);
+        let from = self.by_b.partition_point(|&i| self.list[i as usize].b < p);
         let ends = self.by_b[from..].iter().map(|&i| i as usize);
         starts.chain(ends.take_while(move |&i| self.list[i].b == p))
     }
@@ -420,7 +418,10 @@ mod tests {
         // An island: a border without a beginning.
         add(&[c(50, 0), c(55, 0), c(55, 5)], 2, 4);
         let e = Edges::from_sorted(e).unwrap();
-        let mut got: Vec<_> = borders(&e).iter().map(|b| (b.level, b.line.len())).collect();
+        let mut got: Vec<_> = borders(&e)
+            .iter()
+            .map(|b| (b.level, b.line.len()))
+            .collect();
         got.sort_unstable();
         assert_eq!(got, [(2, 4), (2, 4), (2, 4), (4, 2)]);
     }
