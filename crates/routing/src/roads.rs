@@ -10,8 +10,11 @@
 
 use crate::cost::{self, FOOT, TRUCK};
 use crate::format::{Damaged, NONE, Seg, View, class, flag, node, phase};
+use crate::import::normalize;
 use crate::states::Forbidden;
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 pub const HISTORY: u32 = 1 << 31;
 
@@ -78,8 +81,32 @@ pub struct Roads<'a> {
     pub fits: &'a [bool],
 }
 
-/// Roads leaving a junction, read once for all the turns there.
-type Around = Vec<(u32, Seg)>;
+/// A junction, read once for all the turns there.
+struct Around {
+    /// Roads leaving it, and bearings there in degrees.
+    roads: Vec<(u32, Seg, f64)>,
+    flags: u16,
+}
+
+impl Around {
+    fn iter(&self) -> impl Iterator<Item = (u32, &Seg)> {
+        self.roads.iter().map(|(d, s, _)| (*d, s))
+    }
+
+    fn get(&self, d: u32) -> Result<(&Seg, f64), Damaged> {
+        let r = self.roads.iter().find(|r| r.0 == d).ok_or(Damaged)?;
+        Ok((&r.1, r.2))
+    }
+}
+
+/// Junctions read last: a search comes to each by several roads. They are kept
+/// by file and number.
+type Recent = Vec<Option<((u64, u32), Rc<Around>)>>;
+const RECENT: usize = 256;
+
+thread_local! {
+    static AROUND: RefCell<Recent> = RefCell::new(vec![None; RECENT]);
+}
 
 impl Roads<'_> {
     fn fit(&self, limit: u32) -> bool {
@@ -127,11 +154,23 @@ impl Roads<'_> {
         s.speed[self.profile * 2 + (d & 1) as usize] > 0
     }
 
-    fn around(&self, n: u32) -> Result<Around, Damaged> {
-        self.view
-            .leaving(n)?
-            .map(|d| Ok((d, self.view.seg(d)?)))
-            .collect()
+    fn around(&self, n: u32) -> Result<Rc<Around>, Damaged> {
+        let key = (self.view.id, n);
+        let place = n as usize % RECENT;
+        AROUND.with_borrow_mut(|recent| {
+            if let Some((k, a)) = &recent[place]
+                && *k == key
+            {
+                return Ok(a.clone());
+            }
+            let read = |d| Ok((d, self.view.seg(d)?, self.view.bearing(d)?));
+            let a = Rc::new(Around {
+                roads: self.view.leaving(n)?.map(read).collect::<Result<_, _>>()?,
+                flags: self.view.flags(n)?,
+            });
+            recent[place] = Some((key, a.clone()));
+            Ok(a)
+        })
     }
 
     /// All states of a segment or junction, the one to start in first.
@@ -141,8 +180,8 @@ impl Roads<'_> {
                 return Ok(Vec::new());
             }
             let [mut open, mut closed] = [false; 2];
-            for (d, s) in self.around(key)? {
-                if self.open(d, &s) || self.open(d ^ 1, &s) {
+            for (d, s) in self.around(key)?.iter() {
+                if self.open(d, s) || self.open(d ^ 1, s) {
                     let zone = s.restricted(FOOT);
                     (open, closed) = (open | !zone, closed | zone);
                 }
@@ -191,13 +230,14 @@ impl Roads<'_> {
         state: u32,
         (a, sa): (u32, &Seg),
         (b, sb): (u32, &Seg),
-        (n, flags): (u32, u16),
+        n: u32,
         around: &Around,
         out: &mut impl FnMut(Step),
     ) -> Result<(), Damaged> {
         if !self.open(b, sb) || sb.kinds() & self.avoid != 0 {
             return Ok(());
         }
+        let flags = around.flags;
         let phases = self.next_phases(phase_of(state), b, sb);
         if phases.is_empty() {
             return Ok(());
@@ -230,12 +270,12 @@ impl Roads<'_> {
                 from_dir: (a & 1) as usize,
                 to: sb,
                 reverse,
-                angle: self.view.angle(a, b)?,
+                angle: normalize(around.get(b)?.1 - around.get(a ^ 1)?.1 - 180.0),
                 node: flags,
                 roads: around.iter().filter(|(_, s)| used(s)).count(),
                 dead_end: reverse
                     && (flags & node::block(self.profile) != 0
-                        || !around.iter().any(|(d, s)| *d != b && self.open(*d, s))),
+                        || !around.iter().any(|(d, s)| d != b && self.open(d, s))),
             },
         );
         let Some(turn) = turn else { return Ok(()) };
@@ -271,12 +311,11 @@ impl Roads<'_> {
         if self.profile == FOOT {
             return self.walk(state, false, &mut out);
         }
-        let sa = self.view.seg(key)?;
-        let n = if key & 1 == 0 { sa.to } else { sa.from };
+        let n = self.view.ends(key)?.1;
         let around = self.around(n)?;
-        let flags = self.view.flags(n)?;
-        for (b, sb) in &around {
-            self.turn(state, (key, &sa), (*b, sb), (n, flags), &around, &mut out)?;
+        let sa = around.get(key ^ 1)?.0;
+        for (b, sb) in around.iter() {
+            self.turn(state, (key, sa), (b, sb), n, &around, &mut out)?;
         }
         Ok(())
     }
@@ -286,11 +325,10 @@ impl Roads<'_> {
         if self.profile == FOOT {
             return self.walk(state, true, &mut out);
         }
-        let sb = self.view.seg(b)?;
-        let n = if b & 1 == 0 { sb.from } else { sb.to };
+        let n = self.view.ends(b)?.0;
         let around = self.around(n)?;
-        let flags = self.view.flags(n)?;
-        for (o, sa) in &around {
+        let sb = around.get(b)?.0;
+        for (o, sa) in around.iter() {
             let a = o ^ 1;
             if !self.open(a, sa) {
                 continue;
@@ -299,7 +337,7 @@ impl Roads<'_> {
             for &p in self.phases(a, sa) {
                 let all = histories.iter().map(|id| HISTORY | id << 2 | p);
                 for from in std::iter::once(a << 2 | p).chain(all) {
-                    self.turn(from, (a, sa), (b, &sb), (n, flags), &around, &mut |s| {
+                    self.turn(from, (a, sa), (b, sb), n, &around, &mut |s| {
                         if s.state == state {
                             out(Step { state: from, ..s });
                         }
@@ -329,10 +367,10 @@ impl Roads<'_> {
                 limits: [0; 3],
             });
         }
-        let flags = self.view.flags(v)?;
         let around = self.around(v)?;
-        for (o, s) in &around {
-            let d = if back { o ^ 1 } else { *o };
+        let flags = around.flags;
+        for (o, s) in around.iter() {
+            let d = if back { o ^ 1 } else { o };
             if s.restricted(FOOT) != (p != phase::OPEN)
                 || s.kinds() & self.avoid != 0
                 || !self.open(d, s)
@@ -351,7 +389,7 @@ impl Roads<'_> {
             let boards = s.flags & flag::FERRY != 0 && {
                 let land = |l: &Around| l.iter().any(|(_, s)| s.class != class::FERRY);
                 if back {
-                    land(&self.around(u)?)
+                    land(&*self.around(u)?)
                 } else {
                     land(&around)
                 }

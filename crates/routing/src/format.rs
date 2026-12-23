@@ -11,6 +11,7 @@ use bytemuck::{Pod, Zeroable};
 use geocore::Coord;
 use geocore::varint::{self, Cursor};
 use geoformat::Container;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Version of the sections below, stored in `META`.
 pub const SCHEMA: u32 = 1;
@@ -675,6 +676,8 @@ pub fn unpack_points(raw: &[u8], first: Coord, out: &mut Vec<Coord>) -> Result<(
 /// damaged file must be an error, and reading all of it on open is too slow.
 #[derive(Clone, Copy)]
 pub struct View<'a> {
+    /// Every opened file has its own.
+    pub id: u64,
     nodes: Nodes<'a>,
     adj_index: Column<'a>,
     adj: Column<'a>,
@@ -698,7 +701,9 @@ impl<'a> View<'a> {
             p.ok_or(geoformat::Error::Invalid("a table of the graph is damaged"))
         };
         let paged = c.has(tag::CELLS);
+        static OPENED: AtomicU64 = AtomicU64::new(0);
         let v = Self {
+            id: OPENED.fetch_add(1, Ordering::Relaxed),
             nodes: if paged {
                 Nodes::Paged(table(tag::NODES, 5)?)
             } else {
@@ -845,11 +850,17 @@ impl<'a> View<'a> {
 
     /// Junctions where a directed segment begins and ends.
     pub fn ends(&self, directed: u32) -> Result<(u32, u32), Damaged> {
-        let s = self.seg(directed)?;
-        Ok(if directed & 1 == 0 {
-            (s.from, s.to)
+        let i = directed as usize / 2;
+        let (from, to) = if let Segs::Paged(t, ..) = self.segs {
+            t.row::<2>(i).map(|r| (r[0], r[1])).ok_or(Damaged)?
         } else {
-            (s.to, s.from)
+            let s = self.segs.get(i)?;
+            (s.from, s.to)
+        };
+        Ok(if directed & 1 == 0 {
+            (from, to)
+        } else {
+            (to, from)
         })
     }
 
@@ -879,18 +890,22 @@ impl<'a> View<'a> {
         Ok((a as usize..b as usize).filter_map(move |i| adj.get(i)))
     }
 
+    /// Compass bearing when leaving the beginning of a directed segment, in
+    /// degrees, by 1/256 of a turn.
+    pub fn bearing(&self, d: u32) -> Result<f64, Damaged> {
+        let i = d as usize / 2;
+        let h = match self.heads {
+            Heads::Plain(h) => h.get(i).copied(),
+            Heads::Paged(h) => h.first(i).map(|h| [h as u8, (h >> 8) as u8]),
+        };
+        let h = h.ok_or(Damaged)?[(d & 1) as usize];
+        Ok(f64::from(h) * 360.0 / 256.0)
+    }
+
     /// Clockwise turn angle in `[-180, 180)`, within about a degree.
     pub fn angle(&self, a: u32, b: u32) -> Result<f64, Damaged> {
-        let head = |d: u32, end: u32| -> Result<f64, Damaged> {
-            let i = d as usize / 2;
-            let h = match self.heads {
-                Heads::Plain(h) => h.get(i).copied(),
-                Heads::Paged(h) => h.first(i).map(|h| [h as u8, (h >> 8) as u8]),
-            };
-            let h = h.ok_or(Damaged)?[((d ^ end) & 1) as usize];
-            Ok(f64::from(h) * 360.0 / 256.0)
-        };
-        Ok(crate::import::normalize(head(b, 0)? - head(a, 1)? - 180.0))
+        let turn = self.bearing(b)? - self.bearing(a ^ 1)? - 180.0;
+        Ok(crate::import::normalize(turn))
     }
 
     /// All points of a segment in its own direction.

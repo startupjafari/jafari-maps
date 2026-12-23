@@ -1,11 +1,12 @@
 //! Routes over the cells: the shortest path and alternatives to it.
 
 use crate::cancel::Cancel;
-use crate::cells::{Net, Opened};
+use crate::cells::{Move, Net, Opened};
 use crate::format::{Damaged, NONE};
 use crate::heap::Labels;
 use crate::query::{self, Halt, Hop, PATIENCE, Path, SHARE, STRETCH, Seed, Space};
 use crate::roads::Step;
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 /// Alternatives checked for a request.
@@ -86,7 +87,7 @@ impl Search<'_> {
         let Some((state, cost)) = self.meet(sides, &seeds, to, &opened, None)? else {
             return Ok(None);
         };
-        let mut p = self.path(space, state, cost)?;
+        let mut p = self.path(space, &mut HashMap::new(), state, cost)?;
         if let Some((s, x)) = first.get(&p.first) {
             p.hops.insert(0, hop(*s, x.state, x));
             p.first = *s;
@@ -104,13 +105,20 @@ impl Search<'_> {
     }
 
     /// The path through a state seen from both ends.
-    fn path(&self, space: &mut Space, state: u32, cost: u32) -> Result<Path, Halt> {
+    /// `known`: moves of other ways, which often have the same.
+    fn path(
+        &self,
+        space: &mut Space,
+        known: &mut HashMap<Move, Vec<Hop>>,
+        state: u32,
+        cost: u32,
+    ) -> Result<Path, Halt> {
         let mut moves = Vec::new();
         let start = |l: &Labels| l.find(state).ok_or(Damaged);
         let mut l = space.forward.get(start(&space.forward)?);
         while l.parent != NONE {
             let p = space.forward.get(l.parent);
-            moves.push((p.node, l.node, l.via));
+            moves.push((p.node, l.node, l.via, l.dist - p.dist));
             l = p;
         }
         let first = l.node;
@@ -118,20 +126,29 @@ impl Search<'_> {
         let mut l = space.backward.get(start(&space.backward)?);
         while l.parent != NONE {
             let p = space.backward.get(l.parent);
-            moves.push((l.node, p.node, l.via));
+            moves.push((l.node, p.node, l.via, l.dist - p.dist));
             l = p;
         }
+        let mut hops = Vec::new();
         let mut steps = Vec::new();
         let mut patience = self.patience();
-        for (from, to, via) in moves {
-            self.net
-                .unpack(&mut space.inner, from, to, via, &mut steps, &mut patience)?;
+        for m in moves {
+            let own = match known.entry(m) {
+                Entry::Occupied(o) => o.into_mut(),
+                Entry::Vacant(v) => {
+                    steps.clear();
+                    self.net
+                        .unpack(&mut space.inner, m, &mut steps, &mut patience)?;
+                    v.insert(steps.iter().map(|(a, b, s)| hop(*a, *b, s)).collect())
+                }
+            };
+            hops.extend_from_slice(own);
         }
         Ok(Path {
             first,
             last: l.node,
             cost,
-            hops: steps.iter().map(|(a, b, s)| hop(*a, *b, s)).collect(),
+            hops,
         })
     }
 
@@ -156,7 +173,8 @@ impl Search<'_> {
         let Some((state, cost)) = self.meet(sides, from, to, &opened, Some(STRETCH))? else {
             return Ok(Vec::new());
         };
-        let best = self.path(space, state, cost)?;
+        let mut known = HashMap::new();
+        let best = self.path(space, &mut known, state, cost)?;
         let moves = moves(space, state);
         let shared = [
             shared(&space.forward, &moves, false),
@@ -211,7 +229,7 @@ impl Search<'_> {
             if out.len() > more {
                 break;
             }
-            let p = self.path(space, state, cost)?;
+            let p = self.path(space, &mut known, state, cost)?;
             let begin = from.iter().find(|s| s.0 == p.first).map_or(0, |s| s.1);
             let middle = u32::midpoint(plateau.from, plateau.to);
             let mut done = begin;

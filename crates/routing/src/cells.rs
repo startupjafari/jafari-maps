@@ -19,6 +19,7 @@ use crate::pages::{Bits, GROUP, Pages, ROWS, bits};
 use crate::query::Halt;
 use crate::roads::{Roads, Step, phase_of};
 use crate::vehicle::Limits;
+use geocore::Coord;
 use rayon::prelude::*;
 
 /// Numbers of the cells of a junction.
@@ -263,6 +264,54 @@ impl Opened {
 /// What a junction belongs to in a search.
 type Place<'a> = Option<(usize, u32, Cell<'a>, Variant)>;
 
+/// From a state to a state, how, at what cost.
+pub type Move = (u32, u32, Via, u32);
+
+/// Where a way of a known cost most likely goes: from every place on it the
+/// rest is not much faster than the whole.
+#[derive(Clone, Copy)]
+struct Corridor {
+    to: Coord,
+    /// Metres in a unit of longitude; the cost of a metre.
+    narrow: f64,
+    pace: f64,
+    cost: f64,
+}
+
+impl Corridor {
+    const ANY: Self = Self {
+        to: Coord { lon: 0, lat: 0 },
+        narrow: 0.0,
+        pace: 0.0,
+        cost: f64::INFINITY,
+    };
+    /// Metres in a unit of latitude.
+    const UNIT: f64 = 0.011_13;
+    /// How the pace of the rest may differ from that of the whole.
+    const PACE: f64 = 0.6;
+
+    fn new(from: Coord, to: Coord, cost: u32) -> Self {
+        let mut c = Self {
+            to,
+            narrow: Self::UNIT * to.lat_deg().to_radians().cos(),
+            pace: 0.0,
+            cost: cost.into(),
+        };
+        c.pace = Self::PACE * c.cost / c.metres(from).max(1.0);
+        c
+    }
+
+    fn metres(&self, p: Coord) -> f64 {
+        let x = f64::from(p.lon) - f64::from(self.to.lon);
+        let y = f64::from(p.lat) - f64::from(self.to.lat);
+        (x * self.narrow).hypot(y * Self::UNIT)
+    }
+
+    fn has(&self, spent: u32, p: Coord) -> bool {
+        f64::from(spent) + self.pace * self.metres(p) <= self.cost
+    }
+}
+
 /// The graph of a search over the cells.
 #[derive(Clone)]
 pub struct Net<'a> {
@@ -474,22 +523,27 @@ impl<'a> Net<'a> {
     }
 
     /// Shortest ways from a state inside a cell and one step out of it.
-    /// `target`: stop there.
+    /// `target`: stop there, and do not go where it will not be found.
     fn inside(
         &self,
         labels: &mut Labels,
         (level, cell): (usize, u32),
         from: u32,
-        target: Option<u32>,
+        target: Option<(u32, Corridor)>,
     ) -> Result<(), Damaged> {
         labels.clear();
         labels.improve(from, 0, NONE, 0);
         while let Some((label, d)) = labels.pop() {
             let state = labels.get(label).node;
-            if target == Some(state) {
+            if target.is_some_and(|t| t.0 == state) {
                 break;
             }
             let junction = self.roads.at(state)?;
+            if let Some((_, c)) = &target
+                && !c.has(d, self.roads.view.node(junction)?)
+            {
+                continue;
+            }
             if self.map.up(self.map.leaf(junction)?, level)? != cell {
                 continue;
             }
@@ -514,14 +568,12 @@ impl<'a> Net<'a> {
     pub fn unpack(
         &self,
         labels: &mut Labels,
-        from: u32,
-        to: u32,
-        via: Via,
+        whole: Move,
         out: &mut Vec<(u32, u32, Step)>,
         patience: &mut impl FnMut() -> Result<(), Halt>,
     ) -> Result<(), Halt> {
-        let mut stack = vec![(from, to, via)];
-        while let Some((from, to, via)) = stack.pop() {
+        let mut stack = vec![whole];
+        while let Some((from, to, via, cost)) = stack.pop() {
             patience()?;
             if via == 0 {
                 let mut best: Option<Step> = None;
@@ -536,12 +588,20 @@ impl<'a> Net<'a> {
             let level = via as usize;
             let leaf = self.map.leaf(self.roads.at(from)?)?;
             let cell = self.map.up(leaf, level)?;
-            self.inside(labels, (level, cell), from, Some(to))?;
+            // The cost is known, so a guess about the way can be checked.
+            let view = &self.roads.view;
+            let ends = [from, to].map(|s| view.node(self.roads.at(s)?));
+            let [a, b] = ends;
+            let narrow = Corridor::new(a?, b?, cost);
+            self.inside(labels, (level, cell), from, Some((to, narrow)))?;
+            if labels.dist(to) != cost {
+                self.inside(labels, (level, cell), from, Some((to, Corridor::ANY)))?;
+            }
             let mut l = labels.get(labels.find(to).ok_or(Damaged)?);
             while l.parent != NONE {
                 let p = labels.get(l.parent);
                 // Strictly smaller cells, so the end is certain.
-                stack.push((p.node, l.node, l.via));
+                stack.push((p.node, l.node, l.via, l.dist - p.dist));
                 l = p;
             }
         }
