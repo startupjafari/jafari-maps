@@ -70,10 +70,32 @@ fn metar() {
     assert_eq!(all.len(), 48);
     let o = find(&all, "UNEE");
     assert_eq!(o.category.as_deref(), Some("t-25"));
-    // 4 knots.
-    let wind = o.props["wind_speed"].as_f64().unwrap();
-    assert!((wind - 2.06).abs() < 0.01, "{wind}");
-    assert_eq!(o.props["visibility"], "6+");
+    // `15002MPS`: not by way of 4 knots, and `9999` not as 6 miles.
+    assert_eq!(o.props["wind_speed"], 2.0);
+    assert_eq!(o.props["wind_direction"], 150);
+    assert_eq!(o.props["visibility_metres"], "10000+");
+    // The service made knots and miles out of the same reports.
+    let data: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/metar.geojson"))
+            .unwrap(),
+    )
+    .unwrap();
+    let mut seen = 0;
+    for f in data["features"].as_array().unwrap() {
+        let p = &f["properties"];
+        let o = find(&all, p["id"].as_str().unwrap());
+        if let Some(knots) = p["wspd"].as_f64() {
+            let ours = o.props["wind_speed"].as_f64().unwrap() * 3600.0 / 1852.0;
+            assert!((ours - knots).abs() <= 1.01, "{}: {ours} {knots}", o.id);
+            seen += 1;
+        }
+        if let Some(miles) = p["visib"].as_f64() {
+            let ours = o.props["visibility_metres"].as_f64().unwrap() / 1609.344;
+            assert!((ours - miles).abs() < 0.15, "{}: {ours} {miles}", o.id);
+            seen += 1;
+        }
+    }
+    assert!(seen > 45, "{seen}");
 }
 
 #[test]

@@ -3,6 +3,7 @@
 use crate::definition::{Definition, Shape, check};
 use crate::engine::{Core, json};
 use crate::formats::wms;
+use crate::grid;
 use crate::model::{Object, Run, RunState};
 use crate::quality::{self, touches};
 use crate::store::central::{self, From as Origin, Stored};
@@ -34,6 +35,8 @@ enum Line {
     Put(Object),
     /// Raster sources have these instead of `put`; their id is `z/x/y`.
     Tile(Tile),
+    /// The numbers of a model, in files of the schema 2.
+    Grid(Field),
     Del(String),
     End(End),
 }
@@ -44,6 +47,14 @@ struct Tile {
     z: u8,
     x: u32,
     y: u32,
+    data: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Field {
+    /// Field, time and part, see [`grid::parse_id`].
+    id: String,
     data: String,
 }
 
@@ -63,6 +74,12 @@ struct End {
 
 fn bad(what: &str) -> Error {
     Error::Invalid(format!("layer file: {what}"))
+}
+
+/// 2: what a program before 1.0 cannot read, so it says so.
+fn schema(d: &Definition) -> u32 {
+    let new = d.grid.is_some() || d.mapping.props.iter().any(|p| p.code.is_some());
+    1 + u32::from(new)
 }
 
 fn area(d: &Definition) -> String {
@@ -111,8 +128,14 @@ impl Core {
         if old.as_ref().is_some_and(|o| o.version > current.version) {
             return Err(Error::WrongBase);
         }
+        // An old program has these sources itself, and can read the rest.
+        if e.builtin {
+            let d = &mut e.definition;
+            d.license.date(current.observed.unwrap_or(current.fetched));
+            d.mapping.props.iter_mut().for_each(|p| p.code = None);
+        }
         let head = LayerHead {
-            schema: 1,
+            schema: schema(&e.definition),
             version: current.version,
             base,
             observed: current.observed,
@@ -219,7 +242,10 @@ impl Core {
                 }
                 central::switch(c, id, Some(s.version), None)?;
                 succeed(c, id, &r)?;
-                oldest.push((id.to_owned(), central::prune(c, id, self.keep)?));
+                oldest.push((
+                    id.to_owned(),
+                    central::prune(c, id, self.kept(&head.definition))?,
+                ));
                 runs.push(r);
             }
             Ok((runs, oldest))
@@ -380,6 +406,13 @@ impl Core {
                     Item::object(&o)
                 }
                 Line::Tile(t) => tile(d, t)?,
+                Line::Grid(f) => {
+                    let data = STANDARD.decode(&f.data).ok();
+                    data.filter(|d| d.len() <= MAX_TILE)
+                        .and_then(|data| grid::item(d, &f.id, data))
+                        .filter(|i| touches(&i.bounds, &d.bbox))
+                        .ok_or_else(|| bad("a wrong field"))?
+                }
                 Line::Del(id) => {
                     if head.base.is_none() {
                         return Err(bad("a removal without a base"));
@@ -553,7 +586,7 @@ fn open(path: &Path) -> Result<(LayerHead, BufReader<File>)> {
     }
     // First alone: a newer file may have another head.
     let s: Schema = serde_json::from_slice(&line).map_err(|_| bad("a wrong head"))?;
-    if s.schema != 1 {
+    if !(1..=2).contains(&s.schema) {
         return Err(bad("made by a newer program"));
     }
     let head: LayerHead = serde_json::from_slice(&line).map_err(|_| bad("a wrong head"))?;
@@ -561,6 +594,7 @@ fn open(path: &Path) -> Result<(LayerHead, BufReader<File>)> {
     d.check(false).map_err(|e| bad(&e))?;
     let times = 0..1i64 << 40;
     let fits = d.has_data()
+        && schema(d) == s.schema
         && (1..MAX_VERSION).contains(&head.version)
         && head.base.is_none_or(|b| (1..=head.version).contains(&b))
         && times.contains(&head.fetched)
@@ -575,6 +609,7 @@ fn write(c: &rusqlite::Connection, head: &LayerHead, out: &Path) -> Result<Chang
     // One view of the data, whatever is installed meanwhile.
     let tx = c.unchecked_transaction()?;
     let raster = head.definition.shape == Shape::Raster;
+    let model = head.definition.grid.is_some();
     let bbox = Some(head.definition.bbox);
     let io = |e: std::io::Error| Error::from(anyhow::Error::new(e).context("layer file"));
     let mut w = BufWriter::new(File::create(out).map_err(io)?);
@@ -588,6 +623,14 @@ fn write(c: &rusqlite::Connection, head: &LayerHead, out: &Path) -> Result<Chang
     let (mut put, mut del) = (0, 0);
     items::each_new(&tx, head.base, head.version, bbox, &mut |id, body| {
         put += 1;
+        if model {
+            let data = STANDARD.encode(body);
+            let f = Line::Grid(Field {
+                id: id.into(),
+                data,
+            });
+            return line(&mut w, &|w| serde_json::to_writer(w, &f));
+        }
         if raster {
             let (z, x, y) = tile_id(id).context("a damaged tile")?;
             let data = STANDARD.encode(body);

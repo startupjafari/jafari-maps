@@ -623,3 +623,59 @@ fn updates_that_do_not_say_the_digest_of_their_base() {
         assert_eq!(digests(&s, &["a"]), before);
     }
 }
+
+/// Copernicus wants the year of the data in the text.
+#[test]
+fn a_license_has_the_year_of_the_data() {
+    let id = "glofas-floods";
+    let b = Bench::new(Mode::Online);
+    // 2026-12-31 23:00 UTC.
+    let eve = 1_798_758_000;
+    b.time.store(eve, SeqCst);
+    let e = b.open();
+    b.answers(|_| {
+        Ok(net::Reply {
+            content_type: Some("image/png".into()),
+            ..reply(PNG)
+        })
+    });
+    e.sync(id, "manual").unwrap();
+    // The next day the same data still is of the old year.
+    b.pass(7200);
+    let l = e.source(id).unwrap().definition.license;
+    let text = "Copernicus Emergency Management Service information 2026";
+    assert!(l.attribution.ends_with(text), "{}", l.attribution);
+    assert!(l.notice.contains(&format!("{text}. ")), "{}", l.notice);
+    let file = b.dir.path().join("f");
+    e.export_layer(id, None, None, &file).unwrap();
+    let head = std::fs::read_to_string(&file).unwrap();
+    let head = head.lines().next().unwrap();
+    assert!(head.contains(text) && !head.contains("{year}"), "{head}");
+    b.pass(86_400);
+    e.sync(id, "manual").unwrap();
+    let l = e.source(id).unwrap().definition.license;
+    assert!(l.attribution.ends_with("2027"), "{}", l.attribution);
+}
+
+/// The words are of this program: files stay readable for the one before.
+#[test]
+fn reports_of_airports_go_to_old_programs_too() {
+    let b = Bench::new(Mode::Online);
+    b.time.store(1_798_030_000, SeqCst);
+    let e = b.open();
+    let sample = include_bytes!("../../tests/data/metar.geojson");
+    b.answers(|_| Ok(reply(sample.as_slice())));
+    assert_eq!(
+        e.sync("metar-weather", "manual").unwrap().state,
+        RunState::Done
+    );
+    let file = b.dir.path().join("f");
+    e.export_layer("metar-weather", None, None, &file).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    let head = text.lines().next().unwrap();
+    assert!(head.starts_with("{\"schema\":1,"));
+    assert!(
+        !head.contains("\"code\"") && !head.contains("\"grid\""),
+        "{head}"
+    );
+}

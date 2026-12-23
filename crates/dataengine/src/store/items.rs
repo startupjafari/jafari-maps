@@ -613,6 +613,14 @@ pub fn object(c: &Connection, v: u64, id: &str, now: i64) -> Result<Object> {
     parse(rows.next()?.ok_or(Error::NotFound)?, 0)
 }
 
+/// Ids of what is in a version, for sources with few items.
+pub fn ids(c: &Connection, v: u64) -> Result<Vec<String>> {
+    let mut q =
+        c.prepare_cached("SELECT id FROM items WHERE since <= ?1 AND till > ?1 ORDER BY id")?;
+    let rows = q.query_map([v as i64], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 pub fn tile(c: &Connection, v: u64, id: &str) -> Result<Option<(Vec<u8>, &'static str)>> {
     let found = c
         .prepare_cached(

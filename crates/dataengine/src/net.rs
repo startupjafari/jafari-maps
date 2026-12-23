@@ -124,6 +124,9 @@ pub struct Get {
     /// From an earlier [`Reply`]: makes the request conditional.
     pub etag: Option<String>,
     pub last_modified: Option<String>,
+    /// Only these bytes, the last one included. A server that sends the whole
+    /// file instead is [`NetError::Damaged`].
+    pub range: Option<(u64, u64)>,
     /// For everything together, with redirects and repeats; `None` is a minute.
     pub timeout: Option<Duration>,
     pub cancel: Option<Arc<AtomicBool>>,
@@ -273,7 +276,10 @@ impl Client {
         loop {
             let result = self
                 .send(get, None, Some(end))
-                .and_then(|r| read_reply(r, max));
+                .and_then(|r| match get.range {
+                    Some(part) if !is_part(&r, part) => Err(NetError::Damaged.into()),
+                    _ => read_reply(r, max),
+                });
             match result {
                 Err(e) if e.repeat && tries < REPEATS => {
                     let wait = self.inner.pace.pause * 2u32.pow(tries);
@@ -381,6 +387,11 @@ impl Client {
                 }
             }
             match range {
+                None if get.range.is_some() => {
+                    let (from, to) = get.range.unwrap_or_default();
+                    headers.push(("accept-encoding", "identity".into()));
+                    headers.push(("range", format!("bytes={from}-{to}")));
+                }
                 None => {
                     headers.push(("accept-encoding", "gzip".into()));
                     let condition = [
@@ -741,6 +752,15 @@ impl<R: Read> Read for Metered<R> {
 
 fn length(r: &Response<Body>) -> Option<u64> {
     header(r, "content-length")?.parse().ok()
+}
+
+/// Whether the answer is the asked part and nothing else.
+fn is_part(e: &Exchange, (from, to): (u64, u64)) -> bool {
+    let range = header(&e.response, "content-range");
+    let part = range.as_deref().and_then(|r| r.split('/').next());
+    let status = e.response.status();
+    // What an error is, is told later.
+    !status.is_success() || (status == 206 && part == Some(&format!("bytes {from}-{to}")))
 }
 
 fn read_reply(e: Exchange, max: u64) -> Result<Reply, Failure> {

@@ -1,8 +1,8 @@
 //! From a record of any format to an object: paths, texts, numbers, times.
 
 use super::geometry::{self, Geo};
-use super::{FormatError, Limits, Read, Record};
-use crate::definition::Mapping;
+use super::{FormatError, Limits, Read, Record, metar};
+use crate::definition::{Code, Mapping};
 use crate::model::{Object, Shape};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -270,6 +270,7 @@ struct Prop {
     id: String,
     path: Path,
     scale: Option<f64>,
+    code: Option<Code>,
     /// Texts with a number become numbers.
     numeric: bool,
 }
@@ -314,6 +315,7 @@ impl<'a> Mapper<'a> {
                 id: p.id.clone(),
                 path: Path::parse(&p.path)?,
                 scale: p.scale,
+                code: p.code,
                 numeric: p.scale.is_some() || p.unit.is_some(),
             })
         });
@@ -558,6 +560,9 @@ impl<'a> Mapper<'a> {
 
 impl Prop {
     fn value(&self, v: &Value) -> Option<Value> {
+        if let Some(c) = self.code {
+            return metar::value(c, &text(v)?);
+        }
         if self.numeric
             && let Some(n) = number(v)
         {

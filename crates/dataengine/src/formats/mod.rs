@@ -1,7 +1,10 @@
 //! Readers of the formats: bytes and a [`crate::definition::Mapping`] become objects.
 
+mod aec;
 mod geometry;
+pub mod grib;
 mod json;
+pub mod metar;
 mod parquet;
 mod record;
 mod table;
@@ -155,7 +158,7 @@ fn records(
         Format::Geoparquet => parquet::records(data, mapping.geometry.as_deref(), limits, each),
         Format::Wfs if is_json(data) => json::features(data, list, limits, each),
         Format::Wfs => wfs::records(data, limits, each),
-        Format::Wms => Err(FormatError::Mapping("WMS has no records".into())),
+        Format::Wms | Format::Grib2 => Err(FormatError::Mapping("pictures have no records".into())),
     }
 }
 

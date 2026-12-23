@@ -30,6 +30,8 @@ impl Fetch for net::Client {
     }
 }
 
+mod model;
+
 pub const WORKERS: usize = 4;
 const HOUR: u64 = 3600;
 /// The most a server may ask us to wait.
@@ -195,6 +197,7 @@ impl Job<'_> {
             last_modified: old.and_then(|o| o.1.clone()),
             timeout: Some(Duration::from_secs(120)),
             cancel: Some(self.cancel.clone()),
+            range: None,
         }
     }
 
@@ -208,6 +211,9 @@ impl Job<'_> {
     fn download(&self, old: Option<&str>) -> Result<Got, Failure> {
         if self.d.raster.is_some() {
             return self.pyramid();
+        }
+        if let Some(g) = &self.d.grid {
+            return self.model(g, old);
         }
         let mut got = Got::default();
         let mut all = Reader::default();
@@ -729,7 +735,7 @@ impl Core {
                     central::add_version(tx, id, &stored, new.from)?;
                 }
                 succeed(tx, id, r)?;
-                central::prune(tx, id, self.keep)
+                central::prune(tx, id, self.kept(d))
             })?;
             return self.forget(id, oldest);
         }
@@ -745,10 +751,18 @@ impl Core {
             central::add_version(tx, id, &stored, new.from)?;
             central::switch(tx, id, Some(n), new.validators.as_deref())?;
             succeed(tx, id, r)?;
-            central::prune(tx, id, self.keep)
+            central::prune(tx, id, self.kept(d))
         })?;
         tracing::info!(source = id, version = n, objects, "new data");
         self.forget(id, oldest)
+    }
+
+    /// Old runs of a model are of little use, and large.
+    pub fn kept(&self, d: &Definition) -> u32 {
+        match d.grid {
+            Some(_) => self.keep.min(3),
+            None => self.keep,
+        }
     }
 
     /// Deletes objects of forgotten versions. Not an error of the run: the
@@ -927,6 +941,11 @@ impl Core {
             now: self.now(),
             cancel: Arc::default(),
         };
+        if let Some(g) = &d.grid {
+            let got = job.try_model(g)?;
+            (t.bytes, t.read) = (got.bytes, got.read);
+            return Ok(());
+        }
         let first = job.r.urls.first().ok_or(Failure::new("no_request"))?;
         let mut url = job.url(first);
         if let Some(raster) = &d.raster {

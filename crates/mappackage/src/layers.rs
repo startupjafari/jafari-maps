@@ -231,7 +231,7 @@ fn check_head(path: &Path, l: &LayerRecord) -> Result<(), String> {
     }
     let head: Value = serde_json::from_slice(&line).map_err(|e| bad(&e.to_string()))?;
     let d = &head["definition"];
-    if head["schema"] != 1 {
+    if head["schema"] != 1 && head["schema"] != 2 {
         return Err(bad("another format of the layer"));
     }
     if d["id"] != l.source.as_str()

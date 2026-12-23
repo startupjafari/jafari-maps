@@ -8,6 +8,7 @@ mod camera;
 pub mod definition;
 mod engine;
 pub mod formats;
+pub mod grid;
 mod layers;
 pub mod model;
 pub mod net;
@@ -263,6 +264,24 @@ impl Engine {
         y: u32,
     ) -> Result<Option<(Vec<u8>, &'static str)>> {
         self.core.image(id, version, (z, x, y))
+    }
+
+    /// Picture of a layer of a model at one of [`SourceState::times`].
+    /// `None`: nothing of the source is there.
+    pub fn field_image(
+        &self,
+        id: &str,
+        version: u64,
+        layer: &str,
+        at: i64,
+        tile: (u8, u32, u32),
+    ) -> Result<Option<(Vec<u8>, &'static str)>> {
+        self.core.field_image(id, version, (layer, at), tile)
+    }
+
+    /// All times of the installed run of a model at a place.
+    pub fn forecast(&self, id: &str, lon_lat: [f64; 2]) -> Result<Forecast> {
+        self.core.forecast(id, lon_lat)
     }
 
     /// A frame of a camera: only sources with the theme `cameras`.

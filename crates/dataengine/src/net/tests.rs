@@ -835,3 +835,35 @@ fn real_https() {
     }
     assert!(gate.heads().len() >= 2);
 }
+
+#[test]
+fn a_part_is_the_part_that_was_asked_for() {
+    let part = |range: &str, code: u16| {
+        let body = "HTTP/1.1 CODE X\r\ncontent-length: 3\r\nconnection: close\r\ncontent-range: RANGE\r\n\r\nabc";
+        Server::answering(
+            body.replace("CODE", &code.to_string())
+                .replace("RANGE", range),
+        )
+    };
+    let ask = |s: &Server| {
+        client(loopback()).get(&Get {
+            range: Some((10, 12)),
+            ..inside(s.url("/f"))
+        })
+    };
+    let s = part("bytes 10-12/500", 206);
+    assert_eq!(ask(&s).unwrap().bytes, b"abc");
+    let head = s.heads()[0].to_lowercase();
+    assert!(head.contains("range: bytes=10-12\r\n"), "{head}");
+    assert!(head.contains("accept-encoding: identity\r\n"), "{head}");
+    for (range, code) in [("bytes 0-2/500", 206), ("bytes 10-12/500", 200)] {
+        assert!(
+            matches!(ask(&part(range, code)), Err(NetError::Damaged)),
+            "{range} {code}"
+        );
+    }
+    assert!(matches!(
+        ask(&Server::answering(status(404, ""))),
+        Err(NetError::Http(404))
+    ));
+}
