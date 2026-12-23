@@ -4,13 +4,13 @@ import { look, SIZES, THEMES } from './look';
 
 const MB = 1024 * 1024;
 const block = (p: Page, name: string) => p.getByRole('region', { name, exact: true });
-const dialog = (p: Page) => p.locator('dialog');
+const dialog = (p: Page) => p.locator('dialog:not(.jm-dialog--wide)');
 const jmp = (name: string, bytes: number) => ({ name, mimeType: 'application/octet-stream', buffer: Buffer.alloc(bytes) });
 
 async function open(page: Page, fake: Fake) {
   await fake.install(page);
   await page.goto('/#admin=data');
-  await expect(page.getByRole('heading', { name: 'Наборы данных' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Наборы данных' })).toBeVisible();
 }
 
 test('without the right to manage: says what to do, keeps the list', async ({ page }) => {
@@ -152,7 +152,7 @@ for (const theme of THEMES)
       await expect(page.locator('.progress')).toHaveCount(5);
       await look(page, 'dc-top');
       await block(page, 'Пакеты').scrollIntoViewIfNeeded();
-      await page.locator('.admin').evaluate((e) => (e.scrollTop = e.scrollHeight));
+      await page.locator('.jm-dialog--wide > .jm-dialog__body').evaluate((e) => (e.scrollTop = e.scrollHeight));
       await look(page, 'dc-bottom');
       await page.getByRole('button', { name: /^Сделать пакет.*261221/ }).click();
       await look(page, 'dc-export');
@@ -173,3 +173,45 @@ for (const locale of ['kk-KZ', 'en-GB'])
     await look(page, `dc-${locale}`);
     await context.close();
   });
+
+test('administration is a window over the map', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const fake = new Fake();
+  await fake.install(page);
+  await page.goto('/#at=43.2389,76.9455,14');
+  const win = page.getByRole('dialog', { name: 'Управление' });
+  const menu = async () => {
+    await page.locator('#account').click();
+    await page.locator('#account-menu').getByRole('button', { name: 'Управление' }).click();
+    await expect(win.getByRole('region', { name: 'Наборы данных' })).toBeVisible();
+  };
+  await menu();
+  await expect(page.locator('#map')).toBeVisible();
+  const box = (await win.boundingBox())!;
+  await win.getByRole('button', { name: 'Журнал' }).click();
+  await expect(win.getByRole('region', { name: 'Журнал' })).toBeVisible();
+  expect(await win.boundingBox()).toEqual(box);
+  await win.getByRole('button', { name: 'Наборы данных' }).click();
+
+  // Escape takes away the upper window only.
+  await win.getByRole('button', { name: /^Удалить.*261101/ }).click();
+  await expect(dialog(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(win).toBeVisible();
+  // A file picker closed without a choice.
+  await win.locator('input[type=file]').evaluate((e) => e.dispatchEvent(new Event('cancel', { bubbles: true })));
+  await expect(win).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(win).toHaveCount(0);
+  await expect(page.locator('#account')).toBeFocused();
+  expect(page.url()).toContain('at=43.2389,76.9455,14');
+
+  await menu();
+  await page.mouse.click(8, 300);
+  await expect(win).toHaveCount(0);
+  await menu();
+  await win.getByRole('button', { name: 'Закрыть' }).click();
+  await expect(win).toHaveCount(0);
+});

@@ -8,7 +8,7 @@ import { look, SIZES, THEMES } from './look';
 const AT = '#at=43.2389,76.9455,14';
 const VIA = `${AT}&p=route&via=43.2380,76.9450;43.2600,76.9280`;
 const sheet = (p: Page) => p.locator('#sheet');
-const dialog = (p: Page) => p.locator('dialog');
+const dialog = (p: Page) => p.locator('dialog:not(.jm-dialog--wide)');
 const fail = (status: number, code: string) => ({ status, json: { error: { code, message: code } } });
 
 async function withProfiles(page: Page, profiles: string[]) {

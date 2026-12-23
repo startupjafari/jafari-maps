@@ -57,11 +57,11 @@ export function App() {
     <>
       <Boot />
       {/* The map stays mounted under the admin pages: coming back is instant. */}
-      <div className="app" inert={!!admin}>
+      <div className="app">
         <Gate />
       </div>
       {admin && (
-        <Suspense fallback={<div className="admin" aria-busy />}>
+        <Suspense>
           <Admin tab={admin} />
         </Suspense>
       )}

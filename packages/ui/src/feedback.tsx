@@ -12,10 +12,14 @@ interface DialogProps {
   alert?: boolean;
   /** Only a button inside closes it: for what is shown once and must be kept. */
   locked?: boolean;
+  /** A large window of a constant height; only its content scrolls. */
+  wide?: boolean;
+  /** Stays in sight between the title and the content. */
+  bar?: ReactNode;
 }
 
 /** Modal on the native <dialog>: focus trap, inert page and Escape come from the browser. */
-export function Dialog({ title, closeLabel, onClose, children, alert, locked }: DialogProps) {
+export function Dialog({ title, closeLabel, onClose, children, alert, locked, wide, bar }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => {
@@ -30,10 +34,12 @@ export function Dialog({ title, closeLabel, onClose, children, alert, locked }: 
   return (
     <dialog
       ref={ref}
-      className="jm-dialog"
+      className={wide ? 'jm-dialog jm-dialog--wide' : 'jm-dialog'}
       role={alert ? 'alertdialog' : undefined}
       aria-labelledby={id}
       onCancel={(e) => {
+        // A file picker closed without a choice sends "cancel" up to here.
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         if (!locked) onClose();
       }}
@@ -52,6 +58,7 @@ export function Dialog({ title, closeLabel, onClose, children, alert, locked }: 
         </h2>
         {!locked && <IconButton label={closeLabel} icon={X} onClick={onClose} />}
       </div>
+      {bar}
       <div className="jm-dialog__body">{children}</div>
     </dialog>
   );

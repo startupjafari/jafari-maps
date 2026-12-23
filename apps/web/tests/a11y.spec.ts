@@ -25,7 +25,7 @@ for (const theme of THEMES)
         // One page for all: a new map for every screen is what takes the time here.
         if (name === 'map') await page.goto(`/${hash}`);
         else await page.evaluate((h) => (location.hash = h), hash);
-        if (name !== 'map') await expect(page.locator(name === 'admin' ? '.admin h1' : '#sheet')).toBeVisible();
+        if (name !== 'map') await expect(page.locator(name === 'admin' ? '.admin' : '#sheet')).toBeVisible();
         await expect(page.getByText('Готовим карту')).toBeHidden({ timeout: 90_000 });
         await expect(page.locator('.jm-skeleton')).toHaveCount(0);
         await look(page, name);

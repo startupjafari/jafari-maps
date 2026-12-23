@@ -1,28 +1,17 @@
 .admin {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  display: flex;
-  flex-direction: column;
-  overflow: auto;
-  background: var(--jf-bg);
+  display: grid;
+  gap: 16px;
+  min-width: 0;
 }
-.admin__bar {
-  position: sticky;
-  top: 0;
-  z-index: 1;
+.admin > .jm-btn {
+  justify-self: center;
+}
+.admin__tabs {
   display: flex;
-  align-items: stretch;
-  gap: 8px;
-  padding: env(safe-area-inset-top) 12px 0;
+  flex: none;
+  gap: 4px;
+  padding: 0 8px;
   border-bottom: 1px solid var(--jf-border);
-  background: var(--jf-surface);
-}
-.admin__bar > .jm-btn {
-  align-self: center;
-}
-.admin__bar nav {
-  display: flex;
   overflow-x: auto;
 }
 .admin__tab {
@@ -30,8 +19,9 @@
   align-items: center;
   gap: 8px;
   flex: none;
-  min-height: 60px;
-  padding: 0 14px;
+  min-height: 48px;
+  padding: 0 12px;
+  border-bottom: 2px solid transparent;
   color: var(--jf-text-secondary);
   font-weight: 550;
 }
@@ -42,27 +32,8 @@
   outline-offset: -3px;
 }
 .admin__tab[aria-current] {
-  background: var(--jf-accent-soft);
+  border-color: var(--jf-brand);
   color: var(--jf-brand-soft-text);
-}
-.admin__main {
-  display: grid;
-  align-content: start;
-  gap: 16px;
-  width: min(1200px, 100%);
-  margin: 0 auto;
-  padding: 28px 20px calc(40px + env(safe-area-inset-bottom));
-}
-.admin__main h1 {
-  font-size: 1.5rem;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-}
-.admin__main h1:focus {
-  outline: none;
-}
-.admin__main > .jm-btn {
-  justify-self: center;
 }
 .admin__tools {
   display: flex;
@@ -309,18 +280,6 @@
   }
 }
 @media (max-width: 859px) {
-  .admin__bar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0;
-    padding-inline: 0;
-  }
-  .admin__bar > .jm-btn {
-    align-self: flex-start;
-  }
-  .admin__tab {
-    min-height: 48px;
-  }
   .table,
   .table tbody,
   .table tr,

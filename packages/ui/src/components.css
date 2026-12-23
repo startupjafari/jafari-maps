@@ -434,6 +434,35 @@ textarea.jm-input {
   padding-top: 4px;
 }
 
+.jm-dialog--wide {
+  width: min(1240px, calc(100vw - 48px));
+  height: min(900px, calc(100dvh - 48px));
+  max-height: none;
+  overflow: hidden;
+}
+.jm-dialog--wide[open] {
+  display: flex;
+  flex-direction: column;
+}
+.jm-dialog--wide > .jm-dialog__body {
+  flex: 1;
+  align-content: start;
+  min-height: 0;
+  padding: 20px 20px calc(20px + env(safe-area-inset-bottom));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+@media (max-width: 859px) {
+  .jm-dialog--wide {
+    width: 100vw;
+    max-width: none;
+    height: 100dvh;
+    padding-top: env(safe-area-inset-top);
+    border: 0;
+    border-radius: 0;
+  }
+}
+
 /* States */
 .jm-skeleton {
   display: block;

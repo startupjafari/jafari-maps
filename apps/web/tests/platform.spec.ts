@@ -12,7 +12,7 @@ test.skip(!TOKEN, 'needs a fresh server: PLATFORM_TOKEN');
 
 const AT = '#at=43.2389,76.9455,14';
 const OWNER = { login: 'owner', password: 'correct horse battery' };
-const dialog = (p: Page) => p.locator('dialog');
+const dialog = (p: Page) => p.locator('dialog:not(.jm-dialog--wide)');
 const block = (p: Page, name: string) => p.getByRole('region', { name, exact: true });
 
 /** RFC 6238, written here on its own to check the server and the shown secret together. */

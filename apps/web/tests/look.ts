@@ -22,7 +22,7 @@ export async function look(page: Page, name: string) {
       .map(([e, r]) => `${e.className} ${e.getAttribute('aria-label') ?? e.textContent} ${Math.round(r.width)}×${Math.round(r.height)}`),
   );
   expect(small, name).toEqual([]);
-  const wide = await page.evaluate(() => [...document.querySelectorAll('.admin, #sheet, dialog[open]')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className));
+  const wide = await page.evaluate(() => [...document.querySelectorAll('.jm-dialog__body, #sheet, dialog[open]')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className));
   expect(wide, `${name}: scrolls sideways`).toEqual([]);
   if (process.env.SHOTS) {
     const theme = await page.evaluate(() => (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));

@@ -54,7 +54,7 @@ test('no screen asks anyone but its own server', async ({ browser, baseURL }) =>
   ];
   for (const h of hashes) {
     await page.evaluate((x) => (location.hash = x), h);
-    await expect(page.locator(h.includes('admin') ? '.admin h1' : '#sheet')).toBeVisible();
+    await expect(page.locator(h.includes('admin') ? '.admin' : '#sheet')).toBeVisible();
     await expect(page.locator('.jm-skeleton')).toHaveCount(0);
   }
   await page.evaluate((x) => (location.hash = x), `${AT}&p=view`);

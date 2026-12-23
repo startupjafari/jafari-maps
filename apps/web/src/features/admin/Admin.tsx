@@ -1,8 +1,8 @@
-import { Button, State } from '@jafari/maps-ui';
-import { ArrowLeft, Database, KeyRound, LogIn, ScrollText, ShieldAlert, Users } from 'lucide-react';
+import { Button, Dialog, State } from '@jafari/maps-ui';
+import { Database, KeyRound, LogIn, ScrollText, ShieldAlert, Users } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { useT } from '../../i18n';
-import { type AdminTab, go } from '../../lib/nav';
+import { type AdminTab, go, nav } from '../../lib/nav';
 import { isAdmin, useSession } from '../../lib/session';
 import { openAuth } from '../auth/store';
 import { AuditTab } from './AuditTab';
@@ -18,24 +18,33 @@ const TABS = [
   { id: 'audit', icon: ScrollText, body: AuditTab },
 ] as const satisfies readonly { id: AdminTab; icon: unknown; body: unknown }[];
 
+/** A window over the map: the map stays where it was. */
 export default function Admin({ tab }: { tab: AdminTab }) {
   const t = useT();
   const user = useSession((s) => s.user);
-  const heading = useRef<HTMLHeadingElement>(null);
   const Body = TABS.find((x) => x.id === tab)!.body;
-  const nav = useRef<HTMLElement>(null);
+  const strip = useRef<HTMLElement>(null);
   useEffect(() => {
-    heading.current?.focus({ preventScroll: true });
-    // On a phone the strip of tabs is wider than the screen.
-    nav.current?.querySelector('[aria-current]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    // On a phone the strip of tabs is wider than the screen; a new tab starts from its top.
+    strip.current?.querySelector('[aria-current]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    strip.current?.nextElementSibling?.scrollTo(0, 0);
   }, [tab]);
+  useEffect(
+    () => () =>
+      queueMicrotask(() => {
+        // The menu item that opened the window is hidden by now: focus goes to the button of that menu.
+        if (!nav.get().admin && document.activeElement === document.body) document.getElementById('account')?.focus();
+      }),
+    [],
+  );
   return (
-    <div className="admin">
-      <header className="admin__bar">
-        <Button variant="ghost" icon={ArrowLeft} onClick={() => go({ admin: null })}>
-          {t.admin.toMap}
-        </Button>
-        <nav ref={nav} aria-label={t.admin.title}>
+    <Dialog
+      title={t.admin.title}
+      closeLabel={t.app.close}
+      onClose={() => go({ admin: null })}
+      wide
+      bar={
+        <nav ref={strip} className="admin__tabs" aria-label={t.admin.title}>
           {TABS.map(({ id, icon: Icon }) => (
             <button key={id} type="button" className="admin__tab" aria-current={id === tab ? 'page' : undefined} onClick={() => go({ admin: id })}>
               <Icon size={18} aria-hidden />
@@ -43,11 +52,9 @@ export default function Admin({ tab }: { tab: AdminTab }) {
             </button>
           ))}
         </nav>
-      </header>
-      <main className="admin__main">
-        <h1 ref={heading} tabIndex={-1}>
-          {t.admin.tabs[tab]}
-        </h1>
+      }
+    >
+      <section className="admin" aria-label={t.admin.tabs[tab]}>
         {isAdmin(user) ? (
           <Body />
         ) : (
@@ -64,7 +71,7 @@ export default function Admin({ tab }: { tab: AdminTab }) {
             }
           />
         )}
-      </main>
-    </div>
+      </section>
+    </Dialog>
   );
 }

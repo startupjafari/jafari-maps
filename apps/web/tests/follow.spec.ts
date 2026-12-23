@@ -32,6 +32,10 @@ const fix = (page: Page, [lon, lat]: P, heading: number | null, o = {}) =>
   page.evaluate(([a, b, h, x]) => (window as unknown as { fix(...v: unknown[]): void }).fix(a, b, h, x), [lon, lat, heading, o] as const);
 const heading = (a: P, b: P) => ((Math.atan2((b[0] - a[0]) * Math.cos((a[1] * Math.PI) / 180), b[1] - a[1]) * 180) / Math.PI + 360) % 360;
 const centre = (page: Page) => page.evaluate(() => document.querySelector('.position')!.textContent);
+/** The map came to the latitude of the point. The panel moves the middle aside, so not the longitude;
+ *  at zoom 14 the text has three digits or five. */
+const arrived = (page: Page, [, lat]: P) =>
+  expect.poll(async () => Math.abs(Number(/\d+\.\d+/.exec((await centre(page))!)![0]) - lat)).toBeLessThan(0.00051);
 
 /** Opens the trip and sets off; returns the line and the requests for routes made after that. */
 async function depart(page: Page, hash = VIA, button = 'Поехали') {
@@ -65,7 +69,7 @@ test('the way, a look aside, leaving the route, arrival', async ({ page }) => {
   // The map goes along until it is moved by hand.
   const far = line[Math.floor(line.length / 3)]!;
   await fix(page, far, null);
-  await expect.poll(() => centre(page)).toContain(far[1].toFixed(3));
+  await arrived(page, far);
   await page.mouse.move(700, 400);
   await page.mouse.down();
   await page.mouse.move(800, 480, { steps: 5 });
@@ -81,7 +85,7 @@ test('the way, a look aside, leaving the route, arrival', async ({ page }) => {
   expect(await centre(page)).toBe(still);
   await back.click();
   await expect(back).toBeHidden();
-  await expect.poll(() => centre(page)).toContain(line[Math.floor(line.length / 3) + 1]![1].toFixed(3));
+  await arrived(page, line[Math.floor(line.length / 3) + 1]!);
 
   // Something else on the map does not end the trip.
   await page.keyboard.press('Escape');
