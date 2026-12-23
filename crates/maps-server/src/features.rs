@@ -182,7 +182,7 @@ fn class_name(c: Class) -> String {
 }
 
 /// A point on the feature itself, where its marker belongs.
-fn position(g: &Geometry) -> Option<geocore::Coord> {
+pub fn position(g: &Geometry) -> Option<geocore::Coord> {
     match g {
         Geometry::Points(p) => p.first().copied(),
         Geometry::Lines(l) => {

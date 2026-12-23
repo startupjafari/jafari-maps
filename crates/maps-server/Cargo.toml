@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 dataengine.workspace = true
+datahub.workspace = true
 geobuild.workspace = true
 geocore.workspace = true
 geoformat.workspace = true

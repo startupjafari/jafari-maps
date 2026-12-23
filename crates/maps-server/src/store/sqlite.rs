@@ -104,11 +104,37 @@ CREATE TABLE jobs (
     error TEXT,
     created INTEGER NOT NULL) STRICT;
 ",
+    "
+CREATE TABLE source_access (
+    source TEXT PRIMARY KEY,
+    access TEXT) STRICT, WITHOUT ROWID;
+CREATE TABLE themes (
+    seq INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    source TEXT,
+    body TEXT NOT NULL) STRICT;
+CREATE TABLE changes (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    time INTEGER NOT NULL,
+    actor TEXT,
+    kind TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL,
+    version TEXT,
+    previous TEXT,
+    package TEXT,
+    older INTEGER NOT NULL,
+    error TEXT) STRICT;
+CREATE TABLE facts (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
+ALTER TABLE jobs ADD COLUMN actor TEXT;
+",
 ];
 
 const READERS: usize = 4;
 /// Finished jobs kept for the list.
 const JOBS: i64 = 100;
+/// Entries of the history of data.
+const CHANGES: i64 = 1000;
 /// `seen` is written at most this often, so requests stay read-only.
 const TOUCH: i64 = 300;
 
@@ -605,6 +631,14 @@ fn role(name: &str) -> Option<Role> {
     Role::ALL.into_iter().find(|r| r.name() == name)
 }
 
+/// An unreadable access (damage) grants nothing but to owners.
+fn access_or_owner(text: &str) -> LayerAccess {
+    serde_json::from_str(text).unwrap_or(LayerAccess {
+        role: Role::Owner,
+        users: None,
+    })
+}
+
 /// The columns of an access; its users must be of the organization.
 fn access_columns(
     tx: &Connection,
@@ -633,6 +667,8 @@ fn set_access(tx: &Transaction, org: &str, id: &str, a: &LayerAccess) -> Result<
 const USER: &str = "users.id, users.login, users.name, users.role, users.disabled, users.created, users.last_login, users.totp IS NOT NULL, users.origin";
 const ACCOUNT: &str = "orgs.id, orgs.name,
     orgs.id = (SELECT id FROM orgs ORDER BY created, rowid LIMIT 1)";
+
+const FIRST_ORG: &str = "SELECT id FROM orgs ORDER BY created, rowid LIMIT 1";
 
 fn user_row(r: &Row) -> rusqlite::Result<User> {
     let name: String = r.get(3)?;
@@ -1428,10 +1464,154 @@ impl Store for SqliteStore {
         })
     }
 
+    fn first_org(&self) -> Result<Option<String>> {
+        Ok(self
+            .read()
+            .query_row(FIRST_ORG, [], |r| r.get(0))
+            .optional()?)
+    }
+
+    fn source_access(&self) -> Result<SourceAccess> {
+        let c = self.read();
+        let mut s = c.prepare_cached("SELECT source, access FROM source_access")?;
+        let rows = s.query_map([], |r| {
+            let access: Option<String> = r.get(1)?;
+            Ok((r.get(0)?, access.map(|a| access_or_owner(&a))))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    fn source_access_set(
+        &self,
+        org: &str,
+        source: &str,
+        access: Option<&LayerAccess>,
+        e: AuditEvent,
+    ) -> Result<()> {
+        self.write(|tx| {
+            if let Some(a) = access {
+                access_columns(tx, org, a)?;
+            }
+            let access = access.map(serde_json::to_string).transpose();
+            tx.execute(
+                "INSERT OR REPLACE INTO source_access (source, access) VALUES (?1, ?2)",
+                params![source, access.map_err(anyhow::Error::from)?],
+            )?;
+            self.append(tx, &e)
+        })
+    }
+
+    fn source_forget(&self, source: &str, e: AuditEvent) -> Result<()> {
+        self.write(|tx| {
+            tx.execute("DELETE FROM source_access WHERE source = ?1", [source])?;
+            tx.execute("DELETE FROM themes WHERE source = ?1", [source])?;
+            self.append(tx, &e)
+        })
+    }
+
+    fn themes(&self) -> Result<Vec<Theme>> {
+        let c = self.read();
+        let mut s = c.prepare_cached("SELECT body FROM themes ORDER BY seq")?;
+        let rows = s.query_map([], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for body in rows {
+            // One from a newer server is left out, like an unknown job.
+            out.extend(serde_json::from_str(&body?).ok());
+        }
+        Ok(out)
+    }
+
+    fn theme_put(&self, org: &str, t: &Theme, quota: usize, e: AuditEvent) -> Result<()> {
+        let body = serde_json::to_string(t).map_err(anyhow::Error::from)?;
+        self.write(|tx| {
+            if let Some(a) = &t.access {
+                access_columns(tx, org, a)?;
+            }
+            tx.execute(
+                "INSERT INTO themes (id, source, body) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (id) DO UPDATE SET source = excluded.source, body = excluded.body",
+                params![t.id, t.source, body],
+            )?;
+            let n: i64 = tx.query_row("SELECT count(*) FROM themes", [], |r| r.get(0))?;
+            if n as usize > quota {
+                return Err(StoreError::Quota);
+            }
+            self.append(tx, &e)
+        })
+    }
+
+    fn theme_delete(&self, id: &str, e: AuditEvent) -> Result<()> {
+        self.write(|tx| {
+            changed(tx.execute("DELETE FROM themes WHERE id = ?1", [id])?)?;
+            self.append(tx, &e)
+        })
+    }
+
+    fn change_add(&self, c: &Change) -> Result<()> {
+        self.write(|tx| {
+            tx.execute(
+                "INSERT INTO changes (time, actor, kind, action, target, version, previous,
+                 package, older, error) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    c.time, c.actor, c.kind, c.action, c.target, c.version, c.previous, c.package,
+                    c.older, c.error
+                ],
+            )?;
+            tx.execute(
+                "DELETE FROM changes WHERE seq <= (SELECT max(seq) FROM changes) - ?1",
+                [CHANGES],
+            )?;
+            Ok(())
+        })
+    }
+
+    fn changes(&self, limit: u32) -> Result<Vec<Change>> {
+        let c = self.read();
+        let mut s = c.prepare_cached(
+            "SELECT seq, time, actor, kind, action, target, version, previous, package, older,
+             error FROM changes ORDER BY seq DESC LIMIT ?1",
+        )?;
+        let rows = s.query_map([limit], |r| {
+            Ok(Change {
+                id: r.get(0)?,
+                time: r.get(1)?,
+                actor: r.get(2)?,
+                kind: r.get(3)?,
+                action: r.get(4)?,
+                target: r.get(5)?,
+                version: r.get(6)?,
+                previous: r.get(7)?,
+                package: r.get(8)?,
+                older: r.get(9)?,
+                error: r.get(10)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    fn fact(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .read()
+            .query_row("SELECT value FROM facts WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    fn fact_set(&self, key: &str, value: &str) -> Result<()> {
+        self.write(|tx| {
+            tx.execute(
+                "INSERT OR REPLACE INTO facts (key, value) VALUES (?1, ?2)",
+                [key, value],
+            )?;
+            Ok(())
+        })
+    }
+
     fn jobs(&self) -> Result<Vec<Job>> {
         let c = self.read();
         let mut s = c.prepare_cached(
-            "SELECT id, org, spec, state, done, total, error, created FROM jobs ORDER BY seq",
+            "SELECT id, org, spec, state, done, total, error, created, actor FROM jobs ORDER BY seq",
         )?;
         let rows = s.query_map([], |r| {
             let (spec, state): (String, String) = (r.get(2)?, r.get(3)?);
@@ -1451,6 +1631,7 @@ impl Store for SqliteStore {
                 total: r.get::<_, i64>(5)? as u64,
                 error: r.get(6)?,
                 created: r.get(7)?,
+                actor: r.get(8)?,
             }))
         })?;
         Ok(rows
@@ -1462,8 +1643,8 @@ impl Store for SqliteStore {
         let spec = serde_json::to_string(&j.spec).map_err(anyhow::Error::from)?;
         self.write(|tx| {
             tx.execute(
-                "INSERT INTO jobs (id, org, spec, state, done, total, error, created)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                "INSERT INTO jobs (id, org, spec, state, done, total, error, created, actor)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                  ON CONFLICT (id) DO UPDATE SET state = excluded.state, done = excluded.done,
                  total = excluded.total, error = excluded.error",
                 params![
@@ -1474,7 +1655,8 @@ impl Store for SqliteStore {
                     j.done as i64,
                     j.total as i64,
                     j.error,
-                    j.created
+                    j.created,
+                    j.actor
                 ],
             )?;
             tx.execute(

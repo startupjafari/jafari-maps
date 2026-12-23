@@ -7,7 +7,7 @@ use crate::auth::{Ip, Principal};
 use crate::data::plain;
 use crate::error::{ApiError, ApiResult, Body, Path, Query, Raw};
 use crate::jobs::{self, Order, Spec};
-use crate::store::{AuditEvent, Job, StoreError};
+use crate::store::{AuditEvent, Change, Job, StoreError, now};
 use crate::uploads::Upload;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -36,6 +36,7 @@ pub enum Refusal {
     PartSize,
     Active,
     Rejected,
+    NoUpdates,
     Store(StoreError),
     Io(std::io::Error),
 }
@@ -82,6 +83,7 @@ impl From<Refusal> for ApiError {
                 "dataset_rejected",
                 "the version is damaged; the one before it stays",
             ),
+            Refusal::NoUpdates => conflict("no_updates", "no repository of updates is configured"),
             Refusal::Store(e) => e.into(),
             Refusal::Io(e) => Self::internal(e),
         }
@@ -94,7 +96,7 @@ type Seen = (u64, Option<SystemTime>, Result<PackageInfo, &'static str>);
 #[derive(Default)]
 pub struct PackageCache(Mutex<HashMap<String, Seen>>);
 
-fn package_file(name: &str) -> ApiResult<()> {
+pub fn package_file(name: &str) -> ApiResult<()> {
     let ok = plain(name, 200)
         && name
             .strip_suffix(".jmp")
@@ -120,7 +122,7 @@ fn version_name(dataset: &str, version: &str) -> Result<(), Refusal> {
 impl App {
     /// Work with files, off the async threads. It goes on when the client
     /// leaves.
-    async fn files<T: Send + 'static>(
+    pub async fn files<T: Send + 'static>(
         self: &Arc<Self>,
         f: impl FnOnce(&App) -> Result<T, Refusal> + Send + 'static,
     ) -> ApiResult<T> {
@@ -130,7 +132,7 @@ impl App {
             .map_err(ApiError::internal)??)
     }
 
-    fn trusted(&self) -> TrustStore {
+    pub fn trusted(&self) -> TrustStore {
         TrustStore::open(&self.config.trust_dir())
             .inspect_err(|e| tracing::error!(error = %e, "the trusted keys cannot be read"))
             .unwrap_or_default()
@@ -140,8 +142,55 @@ impl App {
         self.config.data_dir.join("datasets").join(dataset)
     }
 
-    fn activate(&self, id: &str, version: &str, e: AuditEvent) -> Result<(), Refusal> {
+    /// The version people get now.
+    pub fn serving(&self, id: &str) -> Option<String> {
+        Some(self.catalog.get(id)?.manifest.version.clone())
+    }
+
+    /// Switches to a version that is on the disk. The one before stays there.
+    pub fn activate(
+        &self,
+        id: &str,
+        version: &str,
+        actor: Option<String>,
+        e: AuditEvent,
+    ) -> Result<(), Refusal> {
         version_name(id, version)?;
+        let made = |v: &str| {
+            let m = geobuild::manifest::read(&self.region_dir(id).join(v)).ok()?;
+            Some(m.created)
+        };
+        let previous = self.serving(id);
+        let older = previous
+            .as_deref()
+            .and_then(made)
+            .zip(made(version))
+            .is_some_and(|(old, new)| new < old);
+        let r = self.switch(id, version, e);
+        let error = match r {
+            Ok(false) => return Ok(()),
+            Ok(true) => None,
+            Err(Refusal::NotFound) => return Err(Refusal::NotFound),
+            Err(Refusal::Rejected) => Some("dataset_rejected"),
+            Err(_) => Some("internal"),
+        };
+        self.remember(Change {
+            time: now(),
+            actor,
+            kind: "map".into(),
+            action: if older { "rollback" } else { "activate" }.into(),
+            target: id.to_owned(),
+            version: Some(version.to_owned()),
+            previous,
+            older,
+            error: error.map(str::to_owned),
+            ..Change::default()
+        });
+        r.map(|_| ())
+    }
+
+    /// `false`: it was in use already.
+    fn switch(&self, id: &str, version: &str, e: AuditEvent) -> Result<bool, Refusal> {
         let _one = self.versions.lock().unwrap_or_else(|e| e.into_inner());
         let region = self.region_dir(id);
         if !region.join(version).join("manifest.json").is_file() {
@@ -159,7 +208,7 @@ impl App {
                 .is_some_and(|d| d.manifest.version == version)
         };
         if serving() && old.as_deref().map(<[u8]>::trim_ascii) == Some(version.as_bytes()) {
-            return Ok(());
+            return Ok(false);
         }
         // First, so that nothing happens that is not recorded.
         self.store.audit(e)?;
@@ -170,7 +219,7 @@ impl App {
         }
         self.refresh_data();
         if serving() {
-            return Ok(());
+            return Ok(true);
         }
         // The catalog still serves the old one; a restart must do so too.
         match old {
@@ -189,7 +238,7 @@ impl App {
 
     /// Whether an installation takes data from this version.
     fn updates(&self, s: &Spec, id: &str, version: &str) -> bool {
-        let Spec::Install { file } = s else {
+        let Spec::Install { file, .. } = s else {
             return false;
         };
         mappackage::inspect(&self.jobs.packages().join(file), &TrustStore::default())
@@ -269,6 +318,33 @@ pub async fn status(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
                 })
             })
             .collect();
+        let used: u64 = datasets.iter().filter_map(|d| d["bytes"].as_u64()).sum();
+        let packages: u64 = std::fs::read_dir(app.jobs.packages())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.metadata().ok())
+            .filter(std::fs::Metadata::is_file)
+            .map(|m| m.len())
+            .sum();
+        let state = app.layer_state()?;
+        let stored: u64 = state.sources.iter().map(|s| s.bytes_on_disk).sum();
+        let layers: Vec<Value> = state
+            .sources
+            .iter()
+            .filter(|s| s.enabled || s.current.is_some())
+            .map(|s| {
+                let v = s.current.as_ref();
+                json!({
+                    "source": s.definition.id, "names": s.definition.names,
+                    "kind": s.definition.kind, "status": s.status, "enabled": s.enabled,
+                    "version": v.map(|v| v.version), "objects": v.map_or(0, |v| v.objects),
+                    "observed": v.and_then(|v| v.observed).map(time),
+                    "fetched": v.map(|v| time(v.fetched)), "fresh_for": s.fresh_for,
+                    "bytes": s.bytes_on_disk,
+                })
+            })
+            .collect();
         let trust = app.trusted();
         let keys: Vec<Value> = trust
             .keys()
@@ -278,7 +354,13 @@ pub async fn status(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
         Ok(Json(json!({
             "mode": app.config.mode,
             "manageable": app.config.manage_data,
-            "disk": { "total": total, "free": free },
+            "sources": app.engine.is_some(),
+            "updates": app.config.updates_url.is_some(),
+            "disk": {
+                "total": total, "free": free,
+                "used": { "datasets": used, "packages": packages, "layers": stored },
+            },
+            "layers": layers,
             "datasets": datasets,
             "trusted_keys": keys,
         })))
@@ -478,7 +560,13 @@ pub async fn job_create(
     Body(spec): Body<Spec>,
 ) -> ApiResult<Response> {
     match &spec {
-        Spec::Install { file } => package_file(file)?,
+        Spec::Install { file, .. } => package_file(file)?,
+        Spec::Download { package } => {
+            package_file(package)?;
+            if app.config.updates_url.is_none() {
+                return Err(Refusal::NoUpdates.into());
+            }
+        }
         Spec::Verify { dataset, version } => version_name(dataset, version)?,
         Spec::Export {
             dataset,
@@ -501,8 +589,25 @@ pub async fn job_create(
         }
     }
     let org = p.org()?.to_owned();
+    let actor = Some(p.account()?.user.login.clone());
     let e = p.event("data.job.create", ip);
-    let job = app.files(move |app| app.jobs.add(org, spec, e)).await?;
+    // An entry of its own, easy to find: somebody may go back on purpose.
+    let older = matches!(
+        spec,
+        Spec::Install {
+            allow_older: true,
+            ..
+        }
+    )
+    .then(|| p.event("data.install.older", ip).target(spec.target()));
+    let job = app
+        .files(move |app| {
+            if let Some(e) = older {
+                app.store.audit(e)?;
+            }
+            app.jobs.add(org, actor, spec, e)
+        })
+        .await?;
     Ok((StatusCode::ACCEPTED, Json(job_json(&job))).into_response())
 }
 
@@ -533,7 +638,9 @@ pub async fn dataset_activate(
         .event("data.version.activate", ip)
         .target(&id)
         .details(json!({ "version": version }));
-    app.files(move |app| app.activate(&id, &version, e)).await?;
+    let actor = Some(p.account()?.user.login.clone());
+    app.files(move |app| app.activate(&id, &version, actor, e))
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -547,7 +654,20 @@ pub async fn dataset_delete(
         .event("data.version.delete", ip)
         .target(&id)
         .details(json!({ "version": version }));
-    app.files(move |app| app.delete_version(&id, &version, e))
-        .await?;
+    let actor = Some(p.account()?.user.login.clone());
+    app.files(move |app| {
+        app.delete_version(&id, &version, e)?;
+        app.remember(Change {
+            time: now(),
+            actor,
+            kind: "map".into(),
+            action: "delete".into(),
+            target: id,
+            version: Some(version),
+            ..Change::default()
+        });
+        Ok(())
+    })
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -1,0 +1,692 @@
+//! The catalogue of thematic layers: objects of the map and of sources, in
+//! one form for the client.
+//!
+//! A layer of the map is a selection of classes and kinds from the table
+//! ([`table`]) or from a theme of an administrator; a layer of a source is
+//! what the data engine keeps. Who may see what is decided in
+//! [`crate::shown`] before anything here.
+
+pub mod index;
+pub mod marks;
+pub mod table;
+
+use crate::data::{Dataset, FeatureSet, Source};
+use crate::store::Theme;
+use dataengine::definition::{Definition, Names, Readiness, Shape};
+use dataengine::{Engine, SourceState, Status};
+use geocore::mercator::WorldPoint;
+use geocore::{Class, Coord, Geometry, Polygon};
+use index::{Columns, LayerIndex, WorldBox, intersects};
+use marks::{Drawn, Group, Grouper, MAX_SHAPES, MAX_VERTICES, Window, draw};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use table::{CategoryDef, LAYERS, LayerDef, Names3};
+
+pub const LANGS: [&str; 3] = ["kk", "ru", "en"];
+/// The map is told to be stale when its extract is older.
+const MAP_FRESH_FOR: i64 = 90 * 24 * 3600;
+/// Objects of a source read for one window.
+const SOURCE_LIMIT: usize = 50_000;
+
+/// Category of a kind in [`View`]: not in the layer.
+const OUT: u8 = u8::MAX;
+/// In the layer, without a category.
+const PLAIN: u8 = u8::MAX - 1;
+
+fn names(n: &Names3) -> Names {
+    let pairs = LANGS.iter().zip(n);
+    pairs.map(|(l, n)| ((*l).into(), (*n).into())).collect()
+}
+
+/// The name in a language, else in any.
+fn pick(n: &Names, lang: usize) -> Option<&str> {
+    let order = [LANGS[lang.min(2)], "ru", "en", "kk"];
+    let known = order.iter().find_map(|l| n.get(*l));
+    known.or_else(|| n.values().next()).map(String::as_str)
+}
+
+// ---------------------------------------------------------------- the map --
+
+/// A layer of the map applied to the kinds of one dataset.
+pub struct View {
+    /// For each class the category of every kind.
+    classes: Vec<(Class, Vec<u8>)>,
+    categories: Vec<&'static CategoryDef>,
+    geometry: table::Geometry,
+    shape_zoom: u8,
+}
+
+fn view_of<'a>(
+    categories: impl Iterator<Item = &'a CategoryDef>,
+    index: &LayerIndex,
+) -> BTreeMap<Class, Vec<u8>> {
+    let kinds = index.kinds();
+    let mut out: BTreeMap<Class, Vec<u8>> = BTreeMap::new();
+    let mut exact = Vec::new();
+    for (n, c) in categories.enumerate() {
+        for (class, only) in c.rules {
+            let all = out.entry(*class).or_insert_with(|| vec![OUT; kinds.len()]);
+            if only.is_empty() {
+                all.fill(n as u8);
+            } else {
+                exact.push((n as u8, *class, *only));
+            }
+        }
+    }
+    for (n, class, only) in exact {
+        if let Some(all) = out.get_mut(&class) {
+            for (of, kind) in all.iter_mut().zip(kinds) {
+                if only.contains(&kind.as_str()) {
+                    *of = n;
+                }
+            }
+        }
+    }
+    out
+}
+
+impl View {
+    pub fn builtin(l: &LayerDef, index: &LayerIndex) -> Self {
+        Self {
+            classes: view_of(l.categories.iter(), index).into_iter().collect(),
+            categories: l.categories.iter().collect(),
+            geometry: l.geometry,
+            shape_zoom: l.shape_zoom,
+        }
+    }
+
+    /// The categories of a theme are those of the table its objects are in.
+    pub fn theme(t: &Theme, index: &LayerIndex) -> Self {
+        let wanted: Vec<Class> = t
+            .classes
+            .iter()
+            .filter_map(|c| Class::by_name(c))
+            .filter(|c| table::indexed(*c))
+            .collect();
+        let touches = |c: &&CategoryDef| c.rules.iter().any(|r| wanted.contains(&r.0));
+        let categories: Vec<&'static CategoryDef> = LAYERS
+            .iter()
+            .flat_map(|l| l.categories)
+            .filter(touches)
+            .collect();
+        let mut by_class = view_of(categories.iter().copied(), index);
+        let classes: Vec<(Class, Vec<u8>)> = wanted
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .map(|class| {
+                let known = by_class.remove(class);
+                let mut kinds = known.unwrap_or_else(|| vec![OUT; index.kinds().len()]);
+                for (of, kind) in kinds.iter_mut().zip(index.kinds()) {
+                    if !t.filter.kind.is_empty() && !t.filter.kind.contains(kind) {
+                        *of = OUT;
+                    } else if *of == OUT {
+                        *of = PLAIN;
+                    }
+                }
+                (*class, kinds)
+            })
+            .collect();
+        let shaped = LAYERS.iter().filter(|l| {
+            let mut rules = l.categories.iter().flat_map(|c| c.rules);
+            l.geometry != table::Geometry::Point && rules.any(|r| wanted.contains(&r.0))
+        });
+        let shaped = shaped.max_by_key(|l| l.shape_zoom);
+        Self {
+            classes,
+            categories,
+            geometry: shaped.map_or(table::Geometry::Point, |l| l.geometry),
+            shape_zoom: shaped.map_or(0, |l| l.shape_zoom),
+        }
+    }
+
+    fn has(&self, class: Class) -> bool {
+        self.classes.binary_search_by_key(&class, |c| c.0).is_ok()
+    }
+
+    /// Calls `f` with every object of the layer in these boxes and its
+    /// category.
+    fn each(
+        &self,
+        index: &LayerIndex,
+        c: &Columns,
+        window: Option<WorldBox>,
+        mut f: impl FnMut(usize, u8),
+    ) {
+        for (class, kinds) in &self.classes {
+            for i in index.runs(*class, window).flatten() {
+                let category = kinds[usize::from(c.kinds[i])];
+                // An area whose named point is in the layer too is one object.
+                if category != OUT && !(c.twins[i] != 0 && self.has(Class(c.twins[i]))) {
+                    f(i, category);
+                }
+            }
+        }
+    }
+
+    /// All objects, and by category.
+    fn counts(&self, index: &LayerIndex) -> geoformat::Result<(u64, Vec<u64>)> {
+        let mut by = vec![0; self.categories.len()];
+        let mut all = 0;
+        self.each(index, &index.columns()?, None, |_, category| {
+            all += 1;
+            if let Some(n) = by.get_mut(usize::from(category)) {
+                *n += 1;
+            }
+        });
+        Ok((all, by))
+    }
+
+    fn shapes_at(&self, w: &Window) -> bool {
+        self.geometry != table::Geometry::Point && w.zoom >= self.shape_zoom.into()
+    }
+}
+
+/// What is asked about one layer.
+pub struct Ask<'a> {
+    pub window: &'a Window,
+    /// Empty: all.
+    pub categories: &'a [String],
+    /// Folded words that have to be in one name.
+    pub words: &'a [String],
+    pub lang: usize,
+}
+
+#[derive(Serialize)]
+pub struct Mark {
+    at: [f64; 2],
+    n: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    category: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    size: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bounds: Option<[f64; 4]>,
+}
+
+impl Mark {
+    fn group(g: &Group) -> Self {
+        Self {
+            at: g.at(),
+            n: g.n,
+            id: None,
+            name: None,
+            category: None,
+            color: None,
+            size: None,
+            bounds: g.bounds(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct Drawing {
+    id: String,
+    #[serde(flatten)]
+    drawn: Drawn,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    category: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color: Option<String>,
+}
+
+#[derive(Serialize, Default)]
+pub struct Marks {
+    /// In the window itself.
+    total: u64,
+    /// There are more than could be sent.
+    truncated: bool,
+    marks: Vec<Mark>,
+    shapes: Vec<Drawing>,
+}
+
+/// Names of the dataset that match, computed once for all layers.
+pub type Matching = Option<Vec<bool>>;
+
+pub fn matching(index: &LayerIndex, words: &[String]) -> geoformat::Result<Matching> {
+    if words.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(index.columns()?.matching(words)))
+}
+
+pub fn map_marks(
+    set: &FeatureSet,
+    index: &LayerIndex,
+    view: &View,
+    ask: &Ask,
+    matching: &Matching,
+) -> geoformat::Result<Marks> {
+    let c = index.columns()?;
+    let w = ask.window;
+    let id_of = |category: u8| view.categories.get(usize::from(category)).map(|c| c.id);
+    let wanted: Vec<bool> = view
+        .categories
+        .iter()
+        .map(|c| ask.categories.is_empty() || ask.categories.iter().any(|a| a == c.id))
+        .collect();
+    let shapes = view.shapes_at(w);
+    let mut total = 0;
+    let mut grouper = Grouper::new(w);
+    let mut drawn: Vec<(u32, usize)> = Vec::new();
+    view.each(index, &c, Some(w.cells), |i, category| {
+        let ok = match wanted.get(usize::from(category)) {
+            Some(ok) => *ok,
+            None => ask.categories.is_empty(),
+        };
+        if !ok || matching.as_ref().is_some_and(|m| !m[c.names[i] as usize]) {
+            return;
+        }
+        let [x, y] = c.at[i];
+        let at = WorldPoint { x, y };
+        let extent = match view.geometry {
+            table::Geometry::Point => None,
+            _ => c.extent(i),
+        };
+        let inside = extent.map_or_else(|| w.has(at), |e| intersects(e, &w.exact));
+        total += u64::from(inside);
+        match extent.filter(|e| shapes && marks::shows(e, w.zoom)) {
+            Some(e) if inside => drawn.push(((e[2] - e[0]).max(e[3] - e[1]), i)),
+            Some(_) => {}
+            None if intersects(&w.cells, &[x, y, x, y]) => grouper.add(at, i),
+            None => {}
+        }
+    });
+    let category_of = |i: usize| {
+        let class = index.class_of(i)?;
+        let n = view.classes.binary_search_by_key(&class, |c| c.0).ok()?;
+        id_of(view.classes[n].1[usize::from(c.kinds[i])])
+    };
+    let (groups, mut truncated) = grouper.finish();
+    let marks = groups
+        .iter()
+        .map(|g| {
+            let mut m = Mark::group(g);
+            if g.n == 1 {
+                let i = g.first;
+                m.id = Some(crate::features::format_id(geocore::FeatureId(c.ids[i])));
+                m.name = c.name(c.names[i], ask.lang).map(str::to_owned);
+                m.category = category_of(i).map(str::to_owned);
+            }
+            m
+        })
+        .collect();
+    drawn.sort_unstable_by_key(|(size, i)| (std::cmp::Reverse(*size), *i));
+    truncated |= drawn.len() > MAX_SHAPES;
+    drawn.truncate(MAX_SHAPES);
+    let order: Vec<usize> = drawn.iter().map(|d| d.1).collect();
+    let (mut out, mut room) = (Vec::new(), MAX_VERTICES);
+    index.shapes(&set.file, &order, w.zoom, |n, g| {
+        let Some((d, vertices)) = draw(g, w) else {
+            return true;
+        };
+        if vertices > room {
+            truncated = true;
+            return false;
+        }
+        room -= vertices;
+        let i = order[n];
+        out.push(Drawing {
+            id: crate::features::format_id(geocore::FeatureId(c.ids[i])),
+            drawn: d,
+            name: c.name(c.names[i], ask.lang).map(str::to_owned),
+            category: category_of(i).map(str::to_owned),
+            color: None,
+        });
+        true
+    })?;
+    Ok(Marks {
+        total,
+        truncated,
+        marks,
+        shapes: out,
+    })
+}
+
+// ------------------------------------------------------------ the sources --
+
+/// Whether a source is a layer of the catalogue. Without data and switched
+/// off it is only a line in the administration; what cannot be had at all
+/// stays here with the reason.
+pub fn listed(s: &SourceState) -> bool {
+    s.enabled || s.current.is_some() || unattainable(&s.definition)
+}
+
+fn unattainable(d: &Definition) -> bool {
+    matches!(
+        d.readiness,
+        Readiness::NeedsAgreement | Readiness::Unavailable
+    )
+}
+
+fn geometry_of(s: &dataengine::Shape) -> Geometry {
+    use dataengine::Shape as S;
+    let line = |l: &[[f64; 2]]| -> Vec<Coord> {
+        l.iter().map(|p| Coord::from_degrees(p[0], p[1])).collect()
+    };
+    let polygon = |rings: &[Vec<[f64; 2]>]| {
+        // Ours are open.
+        let mut rings = rings.iter().map(|r| {
+            let mut r = line(r);
+            if r.len() > 1 && r.first() == r.last() {
+                r.pop();
+            }
+            r
+        });
+        Polygon {
+            outer: rings.next().unwrap_or_default(),
+            holes: rings.collect(),
+        }
+    };
+    match s {
+        S::Point(p) => Geometry::Points(line(&[*p])),
+        S::LineString(l) => Geometry::Lines(vec![line(l)]),
+        S::MultiLineString(l) => Geometry::Lines(l.iter().map(|l| line(l)).collect()),
+        S::Polygon(p) => Geometry::Polygons(vec![polygon(p)]),
+        S::MultiPolygon(p) => Geometry::Polygons(p.iter().map(|p| polygon(p)).collect()),
+    }
+}
+
+/// `only` is the selection of a theme.
+pub fn source_marks(
+    engine: &Engine,
+    d: &Definition,
+    only: &[String],
+    ask: &Ask,
+) -> dataengine::Result<Marks> {
+    let w = ask.window;
+    let categories: Vec<String> = match (only, ask.categories) {
+        ([], asked) => asked.to_vec(),
+        (only, []) => only.to_vec(),
+        (only, asked) => {
+            let both: Vec<_> = asked.iter().filter(|c| only.contains(c)).cloned().collect();
+            if both.is_empty() {
+                return Ok(Marks::default()); // an empty list would mean all
+            }
+            both
+        }
+    };
+    let (objects, found) = engine.query(
+        &d.id,
+        &dataengine::Query {
+            bbox: Some(w.cells_bbox()),
+            categories,
+            text: (!ask.words.is_empty()).then(|| ask.words.join(" ")),
+            limit: SOURCE_LIMIT,
+        },
+    )?;
+    let mut truncated = found > objects.len() as u64;
+    let mut total = 0;
+    let mut grouper = Grouper::new(w);
+    let (mut shapes, mut room) = (Vec::new(), MAX_VERTICES);
+    let look = |category: &Option<String>| {
+        let id = category.as_ref()?;
+        d.categories.iter().find(|c| c.id == *id)
+    };
+    let color = |c: &Option<String>| look(c).and_then(|c| c.color.clone());
+    let name = |n: &Names| pick(n, ask.lang).map(str::to_owned);
+    for (i, o) in objects.iter().enumerate() {
+        let g = geometry_of(&o.geometry);
+        let Some(at) = crate::features::position(&g) else {
+            continue;
+        };
+        let at = WorldPoint::from_coord(at);
+        let b = index::world_box(&g.bbox());
+        let inside = intersects(&b, &w.exact);
+        total += u64::from(inside);
+        if matches!(g, Geometry::Points(_)) || !marks::shows(&b, w.zoom) {
+            if intersects(&w.cells, &[at.x, at.y, at.x, at.y]) {
+                grouper.add(at, i);
+            }
+        } else if inside && let Some((drawn, vertices)) = draw(&g, w) {
+            if vertices > room || shapes.len() == MAX_SHAPES {
+                truncated = true;
+                continue;
+            }
+            room -= vertices;
+            shapes.push(Drawing {
+                id: o.id.clone(),
+                drawn,
+                name: name(&o.names),
+                category: o.category.clone(),
+                color: color(&o.category),
+            });
+        }
+    }
+    let (groups, more) = grouper.finish();
+    let marks = groups.iter().map(|g| {
+        let mut m = Mark::group(g);
+        if g.n == 1 {
+            let o = &objects[g.first];
+            m.id = Some(o.id.clone());
+            m.name = name(&o.names);
+            m.category = o.category.clone();
+            m.color = color(&o.category);
+            m.size = look(&o.category).and_then(|c| c.size);
+        }
+        m
+    });
+    Ok(Marks {
+        // What was not read cannot be placed: then it is of the whole cells.
+        total: if found > objects.len() as u64 {
+            found
+        } else {
+            total
+        },
+        truncated: truncated || more,
+        marks: marks.collect(),
+        shapes,
+    })
+}
+
+// ---------------------------------------------------------- the catalogue --
+
+fn time(t: i64) -> String {
+    crate::api::time(t)
+}
+
+/// What a theme changes in the layer it is made of.
+fn dress(layer: &mut Value, t: &Theme) {
+    layer["id"] = json!(t.id);
+    layer["group"] = json!(t.group);
+    layer["names"] = json!(t.names);
+    layer["color"] = json!(t.color);
+    layer["icon"] = json!(t.icon);
+    layer["min_zoom"] = json!(t.min_zoom);
+    layer["custom"] = json!(true);
+}
+
+/// Name, licence and attribution of the objects of a layer: OSM and whatever
+/// was merged into it.
+fn map_source(d: &Dataset, index: &LayerIndex, view: &View) -> Value {
+    let merged: Vec<&str> = index.sources(|c| view.has(c)).collect();
+    let used: Vec<&Source> = d
+        .manifest
+        .sources
+        .iter()
+        .filter(|s| s.id == "osm" || merged.contains(&s.id.as_str()))
+        .collect();
+    let title = |s: &Source| match s.id.as_str() {
+        "osm" => "OpenStreetMap".to_owned(),
+        "overture" => "Overture Maps".into(),
+        id => id.to_owned(),
+    };
+    let join = |f: &dyn Fn(&Source) -> String, by: &str| {
+        let all: Vec<String> = used.iter().map(|s| f(s)).collect();
+        all.join(by)
+    };
+    json!({
+        "id": "osm",
+        "name": join(&title, ", "),
+        "license": join(&|s| s.license.clone(), "; "),
+        "attribution": join(&|s| s.attribution.clone(), ", "),
+        "url": used.first().map_or("", |s| s.url.as_str()),
+    })
+}
+
+/// `None` when the dataset has nothing for it.
+fn map_layer(
+    d: &Dataset,
+    index: &LayerIndex,
+    view: &View,
+    now: i64,
+) -> geoformat::Result<Option<Value>> {
+    let (count, by) = view.counts(index)?;
+    if count == 0 {
+        return Ok(None);
+    }
+    let categories: Vec<Value> = view
+        .categories
+        .iter()
+        .zip(by)
+        .filter(|(_, n)| *n > 0)
+        .map(|(c, n)| json!({"id": c.id, "names": names(&c.names), "count": n, "color": null}))
+        .collect();
+    let classes = view.classes.iter().filter_map(|c| c.0.info());
+    let osm = d.manifest.sources.iter().find(|s| s.id == "osm");
+    let observed = osm.and_then(|s| s.timestamp);
+    let created = chrono::DateTime::parse_from_rfc3339(&d.manifest.created);
+    let fetched = created.ok().map(|t| t.timestamp());
+    let stale = observed
+        .or(fetched)
+        .is_some_and(|t| now - t > MAP_FRESH_FOR);
+    Ok(Some(json!({
+        "origin": "map",
+        "geometry": match view.geometry {
+            table::Geometry::Point => "point",
+            table::Geometry::Line => "line",
+            table::Geometry::Area => "area",
+        },
+        "count": count,
+        "classes": classes.map(|c| c.name).collect::<Vec<_>>(),
+        "categories": categories,
+        "source": map_source(d, index, view),
+        "time": observed.or(fetched).map(|_| json!({
+            "kind": "reference",
+            "observed": observed.map(time),
+            "fetched": fetched.map(time),
+            "fresh_for": MAP_FRESH_FOR,
+        })),
+        "status": if stale { Status::Stale } else { Status::Local },
+        "version": d.manifest.version,
+        "raster": null,
+        "legend": [],
+    })))
+}
+
+/// The layers of the table and the themes over the map, in that order.
+pub fn map_layers(
+    d: &Dataset,
+    index: &LayerIndex,
+    themes: &[&Theme],
+    now: i64,
+) -> geoformat::Result<Vec<Value>> {
+    let mut out = Vec::new();
+    for l in LAYERS {
+        if let Some(mut v) = map_layer(d, index, &View::builtin(l, index), now)? {
+            v["id"] = json!(l.id);
+            v["group"] = json!(l.group);
+            v["names"] = json!(names(&l.names));
+            v["color"] = json!(l.color);
+            v["icon"] = json!(l.icon);
+            v["min_zoom"] = json!(l.min_zoom);
+            out.push(v);
+        }
+    }
+    for t in themes {
+        if let Some(mut v) = map_layer(d, index, &View::theme(t, index), now)? {
+            dress(&mut v, t);
+            out.push(v);
+        }
+    }
+    Ok(out)
+}
+
+pub fn source_layer(s: &SourceState, theme: Option<&Theme>) -> Value {
+    let d = &s.definition;
+    let only = theme.map_or(&[][..], |t| &t.filter.categories);
+    let shown = |id: &String| only.is_empty() || only.contains(id);
+    let current = s.current.as_ref();
+    let categories = d.categories.iter().filter(|c| shown(&c.id));
+    let count = match only {
+        [] => current.map_or(0, |v| v.objects),
+        only => only.iter().filter_map(|c| s.by_category.get(c)).sum(),
+    };
+    let legend: Vec<Value> = if d.legend.is_empty() {
+        let colored = categories.clone().filter(|c| c.color.is_some());
+        colored
+            .map(|c| json!({"color": c.color, "size": c.size, "names": c.names}))
+            .collect()
+    } else {
+        let all = d.legend.iter();
+        all.map(|l| json!({"color": l.color, "size": null, "names": l.names}))
+            .collect()
+    };
+    let known = table::GROUPS.iter().any(|g| g.0 == d.group);
+    let mut v = json!({
+        "id": d.id,
+        "group": if known { d.group.as_str() } else { "other" },
+        "names": d.names,
+        "about": d.about,
+        "theme": d.theme,
+        "origin": "source",
+        "geometry": d.shape,
+        "color": d.color,
+        "icon": d.icon,
+        "min_zoom": d.min_zoom,
+        "count": count,
+        "categories": categories.map(|c| json!({
+            "id": c.id, "names": c.names, "color": c.color, "size": c.size,
+            "count": s.by_category.get(&c.id).copied().unwrap_or(0),
+        })).collect::<Vec<_>>(),
+        "source": {
+            "id": d.id,
+            "name": pick(&d.names, 2).unwrap_or(&d.id),
+            "license": d.license.id,
+            "attribution": d.license.attribution,
+            "url": d.license.url,
+            "notice": d.license.notice,
+        },
+        "time": current.map(|c| json!({
+            "kind": d.kind,
+            "observed": c.observed.map(time),
+            "fetched": time(c.fetched),
+            "fresh_for": s.fresh_for,
+        })),
+        "status": s.status,
+        "version": current.map(|c| c.version.to_string()),
+        "raster": match (&d.raster, current) {
+            (Some(r), Some(c)) if d.shape == Shape::Raster => json!({
+                "version": c.version, "min_zoom": r.min_zoom, "max_zoom": r.max_zoom, "bbox": d.bbox,
+            }),
+            _ => Value::Null,
+        },
+        "legend": legend,
+    });
+    if unattainable(d) {
+        v["readiness"] = json!(d.readiness);
+        v["reason"] = json!(d.reason);
+    }
+    if let Some(t) = theme {
+        dress(&mut v, t);
+    }
+    v
+}
+
+/// Groups in their order, only those with layers.
+pub fn groups(layers: &[Value]) -> Vec<Value> {
+    let used = |id: &str| layers.iter().any(|l| l["group"] == id);
+    let known = table::GROUPS.iter().filter(|g| used(g.0));
+    known
+        .map(|(id, n)| json!({"id": id, "names": names(n)}))
+        .collect()
+}

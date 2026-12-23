@@ -40,7 +40,7 @@ pub enum Access {
     Org { role: Role, scope: Scope },
     /// An administrator of the first organization: map data is common to all.
     /// `change` also needs [`crate::Config::manage_data`].
-    Data { change: bool },
+    Data { role: Role, change: bool },
 }
 
 /// The verified identity, in the request extensions.
@@ -428,8 +428,8 @@ async fn authorize(app: &App, req: &Parts, ip: IpAddr, access: Access) -> ApiRes
             }
         }
         (Access::Org { scope, .. }, Principal::Key(k)) => check_key(app, k, headers, Some(scope))?,
-        (Access::Data { change }, Principal::User { account, .. }) => {
-            if account.user.role < Role::Admin {
+        (Access::Data { role, change }, Principal::User { account, .. }) => {
+            if account.user.role < role {
                 return Err(ApiError::forbidden());
             }
             if !account.first_org || (change && !app.config.manage_data) {

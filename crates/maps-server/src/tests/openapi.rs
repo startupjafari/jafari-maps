@@ -59,12 +59,10 @@ fn openapi_matches_router() {
             assert_eq!(has("apiKey: []"), api_key, "apiKey of {key:?}");
             assert_eq!(has("- {}") || has("security: []"), anonymous, "{key:?}");
         }
-        if let Access::User(role) | Access::Org { role, .. } = r.access {
+        if let Access::User(role) | Access::Org { role, .. } | Access::Data { role, .. } = r.access
+        {
             let line = format!("x-role: {}", role.name());
             assert!(has(&line), "{key:?} must have `{line}`");
-        }
-        if matches!(r.access, Access::Data { .. }) {
-            assert!(has("x-role: admin"), "{key:?} must have `x-role: admin`");
         }
         if let Access::Map { scope: Some(s), .. } | Access::Org { scope: s, .. } = r.access {
             let line = format!("x-scope: {}", serde_json::to_string(&s).unwrap());

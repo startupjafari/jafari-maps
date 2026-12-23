@@ -1,11 +1,14 @@
 //! HTTP handlers. Access is checked before them by [`crate::auth::guard`].
 
 pub mod account;
+pub mod catalog;
 pub mod data_center;
 pub mod geo;
 pub mod manage;
 pub mod personal;
+pub mod sources;
 pub mod system;
+pub mod updates;
 
 use crate::error::{ApiError, ApiResult};
 use crate::store::StoreError;

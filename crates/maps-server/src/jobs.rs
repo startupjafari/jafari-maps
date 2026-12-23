@@ -4,16 +4,20 @@
 //! so after a restart unfinished jobs are there and wait, paused. Progress is
 //! in memory only.
 
+use crate::App;
 use crate::api::data_center::Refusal;
 use crate::crypto;
-use crate::store::{AuditEvent, Job, JobState, Store, now};
-use mappackage::{Control, Error, PackOptions, Run, SigningKey, TrustStore};
+use crate::error::ApiError;
+use crate::store::{AuditEvent, Change, Job, JobState, Store, now};
+use datahub::repo::RepoError;
+use mappackage::{Control, Error, InstallOptions, PackOptions, PackageInfo, PackageKind, Run};
+use mappackage::{SigningKey, TrustStore};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 
 /// What to do; also the body of the request and the column in the database.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +25,16 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 pub enum Spec {
     Install {
         file: String,
+        /// Also what is older than the version in use.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        allow_older: bool,
+        /// Switch to the new version of a map. Layers always switch at once.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        activate: bool,
+    },
+    /// A file of the repository of updates.
+    Download {
+        package: String,
     },
     Verify {
         dataset: String,
@@ -41,6 +55,7 @@ impl Spec {
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Install { .. } => "install",
+            Self::Download { .. } => "download",
             Self::Verify { .. } => "verify",
             Self::Export { .. } => "export",
         }
@@ -48,7 +63,7 @@ impl Spec {
 
     pub fn target(&self) -> String {
         match self {
-            Self::Install { file } => file.clone(),
+            Self::Install { file, .. } | Self::Download { package: file } => file.clone(),
             Self::Verify { dataset, version }
             | Self::Export {
                 dataset, version, ..
@@ -59,12 +74,12 @@ impl Spec {
     }
 
     pub fn uses_file(&self, name: &str) -> bool {
-        matches!(self, Self::Install { file } if file == name)
+        matches!(self, Self::Install { file, .. } | Self::Download { package: file } if file == name)
     }
 
     pub fn uses_version(&self, id: &str, v: &str) -> bool {
         match self {
-            Self::Install { .. } => false,
+            Self::Install { .. } | Self::Download { .. } => false,
             Self::Verify { dataset, version } => dataset == id && version == v,
             Self::Export {
                 dataset,
@@ -129,6 +144,36 @@ pub struct Jobs {
     state: Mutex<State>,
     wake: Condvar,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// Installing and switching need the rest of the server.
+    app: OnceLock<Weak<App>>,
+}
+
+/// Why a job ended before its time.
+enum Stop {
+    Package(Error),
+    /// An error code of the API; the reason is in the log.
+    Code(String),
+}
+
+impl From<Error> for Stop {
+    fn from(e: Error) -> Self {
+        Self::Package(e)
+    }
+}
+
+impl From<ApiError> for Stop {
+    fn from(e: ApiError) -> Self {
+        Self::Code(e.code.to_owned())
+    }
+}
+
+impl Stop {
+    fn code(&self) -> String {
+        match self {
+            Self::Package(e) => error_code(e).to_owned(),
+            Self::Code(c) => c.clone(),
+        }
+    }
 }
 
 const MAX_WAITING: usize = 32;
@@ -174,7 +219,13 @@ impl Jobs {
             }),
             wake: Condvar::new(),
             thread: Mutex::default(),
+            app: OnceLock::new(),
         })
+    }
+
+    /// Before [`Self::start`].
+    pub fn attach(&self, app: &Arc<App>) {
+        let _ = self.app.set(Arc::downgrade(app));
     }
 
     pub fn start(self: &Arc<Self>) -> std::io::Result<()> {
@@ -246,10 +297,17 @@ impl Jobs {
     }
 
     /// The names in `spec` are already checked to be plain.
-    pub fn add(&self, org: String, spec: Spec, e: AuditEvent) -> Result<Job, Refusal> {
+    pub fn add(
+        &self,
+        org: String,
+        actor: Option<String>,
+        spec: Spec,
+        e: AuditEvent,
+    ) -> Result<Job, Refusal> {
         let mut s = self.lock();
         let live: Vec<&Job> = s.jobs.iter().filter(|j| !j.state.finished()).collect();
-        if live.iter().any(|j| j.spec == spec) {
+        let same = |j: &&Job| j.spec == spec || j.spec.uses_file(&spec.target());
+        if live.iter().any(same) {
             return Err(Refusal::InUse);
         }
         if live.len() >= MAX_WAITING {
@@ -257,9 +315,14 @@ impl Jobs {
         }
         // Under the lock, so that nothing named here is deleted meanwhile.
         match &spec {
-            Spec::Install { file } => {
+            Spec::Install { file, .. } => {
                 if !self.packages().join(file).is_file() {
                     return Err(Refusal::NotFound);
+                }
+            }
+            Spec::Download { package } => {
+                if self.packages().join(package).exists() {
+                    return Err(Refusal::FileExists);
                 }
             }
             Spec::Verify { dataset, version } => self.needs(dataset, version)?,
@@ -285,6 +348,7 @@ impl Jobs {
         let job = Job {
             id: crypto::new_id(),
             org,
+            actor,
             spec,
             state: JobState::Queued,
             done: 0,
@@ -365,9 +429,16 @@ impl Jobs {
         Ok(changed)
     }
 
-    /// Removes what an installation left.
+    /// Removes what an installation or a download left.
     fn clean(&self, spec: &Spec) {
-        let Spec::Install { file } = spec else { return };
+        let file = match spec {
+            Spec::Install { file, .. } => file,
+            Spec::Download { package } => {
+                let _ = std::fs::remove_file(self.packages().join(format!("{package}.part")));
+                return;
+            }
+            _ => return,
+        };
         let done = mappackage::inspect(&self.packages().join(file), &TrustStore::default())
             .and_then(|i| mappackage::discard(&self.data, &i.id));
         if let Err(e) = done {
@@ -394,19 +465,23 @@ impl Jobs {
                 }
             };
             self.save(&job, None);
-            let r = catch_unwind(AssertUnwindSafe(|| self.run(&job.spec, &steer)));
+            let r = catch_unwind(AssertUnwindSafe(|| self.run(&job, &steer)));
             (job.state, job.error) = match r {
                 Ok(Ok(())) => (JobState::Done, None),
-                Ok(Err(Error::Paused)) => (JobState::Paused, None),
-                Ok(Err(Error::Cancelled)) => (JobState::Cancelled, None),
+                Ok(Err(Stop::Package(Error::Paused))) => (JobState::Paused, None),
+                Ok(Err(Stop::Package(Error::Cancelled))) => (JobState::Cancelled, None),
                 Ok(Err(e)) => {
-                    tracing::error!(job = job.id, error = %e, "a job on map data failed");
-                    (JobState::Failed, Some(error_code(&e).to_owned()))
+                    let code = e.code();
+                    if let Stop::Package(e) = e {
+                        tracing::error!(job = job.id, error = %e, "a job on map data failed");
+                    }
+                    (JobState::Failed, Some(code))
                 }
                 // The panic itself is already in the log.
                 Err(_) => (JobState::Failed, Some("internal".to_owned())),
             };
-            if job.state == JobState::Failed {
+            // A download goes on where it stopped when it is asked for again.
+            if job.state == JobState::Failed && !matches!(job.spec, Spec::Download { .. }) {
                 // There is no way to continue it, so it must not hold space.
                 self.clean(&job.spec);
             }
@@ -429,19 +504,147 @@ impl Jobs {
         }
     }
 
+    fn install(
+        &self,
+        app: &App,
+        job: &Job,
+        file: &str,
+        allow_older: bool,
+        activate: bool,
+        c: &Steer,
+    ) -> Result<(), Stop> {
+        let path = self.packages().join(file);
+        let trust = self.trust()?;
+        let info = mappackage::inspect(&path, &trust)?;
+        let kind = match info.kind {
+            PackageKind::Map => "map",
+            PackageKind::Layers => "layers",
+        };
+        let change = Change {
+            actor: job.actor.clone(),
+            kind: kind.into(),
+            action: "install".into(),
+            target: info.dataset.clone(),
+            version: Some(info.version.clone()),
+            package: Some(file.to_owned()),
+            ..Change::default()
+        };
+        let from = (path.as_path(), &trust);
+        let r = match info.kind {
+            PackageKind::Map => self.install_map(app, from, &info, allow_older, &change, c),
+            PackageKind::Layers => self.install_layers(app, from, allow_older, &change, c),
+        };
+        if let Err(e) = r {
+            if !matches!(e, Stop::Package(Error::Paused | Error::Cancelled)) {
+                app.remember(Change {
+                    time: now(),
+                    error: Some(e.code()),
+                    ..change
+                });
+            }
+            return Err(e);
+        }
+        if activate && info.kind == PackageKind::Map {
+            let e = AuditEvent {
+                org: Some(job.org.clone()),
+                ..AuditEvent::system("data.version.activate")
+                    .target(&info.dataset)
+                    .details(serde_json::json!({ "version": info.version, "job": job.id }))
+            };
+            app.activate(&info.dataset, &info.version, job.actor.clone(), e)
+                .map_err(ApiError::from)?;
+        }
+        Ok(())
+    }
+
+    fn install_map(
+        &self,
+        app: &App,
+        (path, trust): (&Path, &TrustStore),
+        info: &PackageInfo,
+        allow_older: bool,
+        change: &Change,
+        c: &Steer,
+    ) -> Result<(), Stop> {
+        let previous = app.serving(&info.dataset);
+        let older = allow_older && mappackage::preview(path, &self.data, trust)?.older;
+        let o = InstallOptions { allow_older };
+        let done = mappackage::install_with(path, &self.data, trust, &o, c)?;
+        if !done.already {
+            app.remember(Change {
+                time: now(),
+                previous,
+                older,
+                ..change.clone()
+            });
+        }
+        Ok(())
+    }
+
+    fn install_layers(
+        &self,
+        app: &App,
+        (path, trust): (&Path, &TrustStore),
+        allow_older: bool,
+        change: &Change,
+        c: &Steer,
+    ) -> Result<(), Stop> {
+        let engine = app.engine()?;
+        let u = mappackage::unpack_layers(path, &self.data.join("staging"), trust, c)?;
+        // From here on it is one change that takes a moment.
+        let now_in_use = |source: &str| engine.source(source).ok().and_then(|s| s.current);
+        let layers = u.info.layers.clone();
+        let before: Vec<_> = layers.iter().map(|l| now_in_use(&l.source)).collect();
+        let r = engine.import_layers(&u.files, allow_older);
+        app.layers_changed();
+        if let Err(e) = u.remove() {
+            tracing::warn!(error = %e, "unpacked layers are still on the disk");
+        }
+        if let Err(e) = r {
+            tracing::error!(error = %e, "layers are not installed");
+            return Err(ApiError::from(e).into());
+        }
+        for (l, before) in layers.iter().zip(before) {
+            let version = now_in_use(&l.source).map_or(l.version, |v| v.version);
+            app.remember(Change {
+                time: now(),
+                target: l.source.clone(),
+                version: Some(version.to_string()),
+                previous: before.as_ref().map(|v| v.version.to_string()),
+                older: before.is_some_and(|v| l.fetched < v.fetched),
+                ..change.clone()
+            });
+        }
+        Ok(())
+    }
+
     fn save(&self, job: &Job, e: Option<AuditEvent>) {
         if let Err(e) = self.store.job_put(job, e) {
             tracing::error!(error = %e, "cannot record the state of a job");
         }
     }
 
-    fn run(&self, spec: &Spec, c: &Steer) -> Result<(), Error> {
-        match spec {
-            Spec::Install { file } => {
-                let file = self.packages().join(file);
-                mappackage::install(&file, &self.data, &self.trust()?, c).map(|_| ())
+    fn run(&self, job: &Job, c: &Steer) -> Result<(), Stop> {
+        let app = || {
+            let a = self.app.get().and_then(Weak::upgrade);
+            a.ok_or(Stop::Package(Error::Paused)) // the server is stopping
+        };
+        match &job.spec {
+            Spec::Install {
+                file,
+                allow_older,
+                activate,
+            } => self.install(&*app()?, job, file, *allow_older, *activate, c),
+            Spec::Download { package } => app()?.download(package, c).map_err(|e| match e {
+                RepoError::Package(e) => Stop::Package(e),
+                e => {
+                    tracing::error!(job = job.id, error = %e, "a download failed");
+                    Stop::Code(e.code().into_owned())
+                }
+            }),
+            Spec::Verify { dataset, version } => {
+                Ok(verify(&self.version_dir(dataset, version), c)?)
             }
-            Spec::Verify { dataset, version } => verify(&self.version_dir(dataset, version), c),
             Spec::Export {
                 dataset,
                 version,
@@ -470,21 +673,32 @@ impl Jobs {
                 std::fs::create_dir_all(&packages).map_err(io)?;
                 let free = disk(&packages).map_err(io)?.1;
                 if need > free {
-                    return Err(Error::NoSpace { need, free });
+                    return Err(Error::NoSpace { need, free }.into());
                 }
                 let o = PackOptions {
                     files: files.clone(),
                     base: base.as_ref().map(|b| self.version_dir(dataset, b)),
                 };
                 let out = packages.join(package_name(dataset, version, base.as_deref()));
-                mappackage::create(&dir, &out, &key, &o, c).map(|_| ())
+                mappackage::create(&dir, &out, &key, &o, c)?;
+                Ok(())
             }
         }
     }
 }
 
 fn details(j: &Job) -> serde_json::Value {
-    serde_json::json!({ "kind": j.spec.kind(), "target": j.spec.target() })
+    let mut d = serde_json::json!({ "kind": j.spec.kind(), "target": j.spec.target() });
+    if let Spec::Install {
+        allow_older,
+        activate,
+        ..
+    } = &j.spec
+    {
+        d["allow_older"] = (*allow_older).into();
+        d["activate"] = (*activate).into();
+    }
+    d
 }
 
 /// The server did it; the administrators who may ask for jobs should see it.

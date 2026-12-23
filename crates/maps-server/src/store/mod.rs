@@ -173,6 +173,60 @@ impl Default for LayerAccess {
     }
 }
 
+/// A layer of the catalogue made by an administrator: a selection from the
+/// classes of the map or from one source.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Theme {
+    /// `theme-…`, so that it is never the id of a source or a built-in layer.
+    pub id: String,
+    pub names: std::collections::BTreeMap<String, String>,
+    pub group: String,
+    pub color: String,
+    pub icon: String,
+    pub classes: Vec<String>,
+    pub source: Option<String>,
+    pub filter: ThemeFilter,
+    pub min_zoom: u8,
+    /// `None`: everybody who sees the map.
+    pub access: Option<LayerAccess>,
+}
+
+/// Empty lists select everything.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ThemeFilter {
+    /// Of a source.
+    pub categories: Vec<String>,
+    /// Of map objects: `amenity=dentist`.
+    pub kind: Vec<String>,
+}
+
+/// Settings of access by source. A missing one: the default for the source;
+/// `None`: opened to everybody who sees the map.
+pub type SourceAccess = std::collections::BTreeMap<String, Option<LayerAccess>>;
+
+/// What happened to installed data.
+#[derive(Clone, Debug, Default)]
+pub struct Change {
+    pub id: i64,
+    pub time: i64,
+    /// Login of the person.
+    pub actor: Option<String>,
+    /// `map` or `layers`.
+    pub kind: String,
+    /// `install`, `activate`, `rollback` or `delete`.
+    pub action: String,
+    /// The dataset or the sources.
+    pub target: String,
+    pub version: Option<String>,
+    /// What was in use before.
+    pub previous: Option<String>,
+    pub package: Option<String>,
+    /// Allowed although it is older than what was in use.
+    pub older: bool,
+    pub error: Option<String>,
+}
+
 /// Who asks for a layer: a user, or an API key with the role it stands for.
 #[derive(Clone, Debug)]
 pub struct Reader {
@@ -248,6 +302,8 @@ pub struct Job {
     pub id: String,
     /// The organization of whoever asked for it, for the audit log.
     pub org: String,
+    /// Login of that person, for the history.
+    pub actor: Option<String>,
     pub spec: crate::jobs::Spec,
     pub state: JobState,
     pub done: u64,
@@ -525,6 +581,31 @@ pub trait Store: Send + Sync {
         e: AuditEvent,
     ) -> Result<LayerInfo>;
     fn layer_delete(&self, org: &str, who: &Reader, id: &str, e: AuditEvent) -> Result<()>;
+
+    /// The oldest organization: common data belongs to its administrators.
+    fn first_org(&self) -> Result<Option<String>>;
+    fn source_access(&self) -> Result<SourceAccess>;
+    /// `org`: whose users the access may name.
+    fn source_access_set(
+        &self,
+        org: &str,
+        source: &str,
+        access: Option<&LayerAccess>,
+        e: AuditEvent,
+    ) -> Result<()>;
+    /// The source is gone; its themes go with it.
+    fn source_forget(&self, source: &str, e: AuditEvent) -> Result<()>;
+    fn themes(&self) -> Result<Vec<Theme>>;
+    /// Creates or replaces.
+    fn theme_put(&self, org: &str, t: &Theme, quota: usize, e: AuditEvent) -> Result<()>;
+    fn theme_delete(&self, id: &str, e: AuditEvent) -> Result<()>;
+
+    fn change_add(&self, c: &Change) -> Result<()>;
+    /// Newest first.
+    fn changes(&self, limit: u32) -> Result<Vec<Change>>;
+    /// Small facts of the server itself, not secret.
+    fn fact(&self, key: &str) -> Result<Option<String>>;
+    fn fact_set(&self, key: &str, value: &str) -> Result<()>;
 
     /// All jobs, oldest first.
     fn jobs(&self) -> Result<Vec<Job>>;

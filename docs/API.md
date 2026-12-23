@@ -15,17 +15,17 @@
 
 | Код HTTP | `code` |
 |---|---|
-| 400 | `bad_request`, `bad_bearing`, `bad_vehicle`, `invalid_password`, `wrong_password`, `totp_invalid`, `invalid_layer` |
+| 400 | `bad_request`, `bad_bearing`, `bad_vehicle`, `invalid_password`, `wrong_password`, `totp_invalid`, `invalid_layer`, `invalid_source`, `secret_in_source`, `invalid_file`, `bad_key` |
 | 401 | `unauthorized`, `invalid_credentials`, `totp_required`, `totp_invalid`, `invalid_setup_token` |
 | 403 | `forbidden`, `csrf`, `origin_not_allowed`, `scope_missing`, `data_locked` |
 | 404 | `not_found`, `unknown_dataset`, `unknown_version`, `no_search_data`, `no_routing_data`, `no_terrain_data`, `outside_coverage`, `point_too_far`, `no_route`, `no_profile` |
 | 405 | `method_not_allowed` |
-| 409 | `already_configured`, `login_taken`, `last_owner`, `quota_exceeded`, `managed_by_directory`, `use_password_change`, `totp_enabled`, `totp_disabled`, `dataset_active`, `dataset_rejected`, `in_use`, `job_state`, `file_exists`, `wrong_offset`, `no_signing_key` |
+| 409 | `already_configured`, `login_taken`, `last_owner`, `quota_exceeded`, `managed_by_directory`, `use_password_change`, `totp_enabled`, `totp_disabled`, `dataset_active`, `dataset_rejected`, `in_use`, `job_state`, `file_exists`, `wrong_offset`, `no_signing_key`, `no_updates`, `key_exists`, `id_taken`, `older`, `wrong_base`; источники — `builtin`, `busy`, `too_soon`, `no_request`, `air_gapped`, `needs_key`, `needs_contact`, `needs_agreement`, `unavailable`, `license_forbids`, `sources_off` |
 | 413 | `too_large` |
 | 415 | `unsupported_media_type` |
 | 429 | `rate_limited` (есть `Retry-After`) |
 | 500 | `internal`, `data_corrupted` |
-| 503 | `overloaded`, `timeout`, `preparing`, `not_ready`, `directory_unavailable` (есть `Retry-After`) |
+| 503 | `overloaded`, `timeout`, `preparing`, `not_ready`, `directory_unavailable`, `source_unavailable` (есть `Retry-After`) |
 | 507 | `no_space` |
 
 ## Вход
@@ -35,7 +35,7 @@
 `Authorization: Bearer jmk_…`.
 
 ```jsonc
-GET  /api/v1/auth/status    → { "setup_required": false, "public_access": true, "version": "0.2.0",
+GET  /api/v1/auth/status    → { "setup_required": false, "public_access": true, "version": "0.3.0",
                                 "mode": "on-premise", "ldap": false }   // без входа
 POST /api/v1/auth/setup     { "token": "…из консоли сервера…", "organization": "Моя компания",
                               "login": "owner", "name": "Имя", "password": "не короче 12 знаков" } → 201 Me
@@ -84,6 +84,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `GET /api/v1/tiles/{dataset}/{version}/{z}/{x}/{y}` | `tiles` |
 | `GET /api/v1/terrain/{dataset}/{version}/{z}/{x}/{y}`, `POST /api/v1/elevation` | `tiles` |
 | `GET /api/v1/search`, `/reverse`, `/features/{dataset}/{id}` | `search` |
+| `GET /api/v1/catalog`, `/catalog/objects` | `search` |
 | `POST /api/v1/route` | `routing` |
 
 - **Наборы данных.** `capabilities` перечисляет только то, что построено и открылось: `tiles`, `search`, `routing`,
@@ -106,6 +107,25 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
   поля необязательны; умолчания и учитываемые ограничения — в [`ROUTING.md`](ROUTING.md). `vehicle` с другим профилем или
   невозможные размеры — `400 bad_vehicle`; в графе нет профиля — `404 no_profile`.
 - **Пробок нет**: `duration` — по разрешённым скоростям и типу дороги.
+
+### Каталог слоёв
+
+`GET /catalog` — слои карты, источников и темы администратора в одном виде; `GET /catalog/objects` — что из них показать в окне.
+
+- **Слои карты** (`origin: "map"`) — отбор по классу и `kind` из `features.jgf`; таблица — `crates/maps-server/src/catalog/table.rs`.
+  Слой без объектов в наборе не показывается. Набор — `dataset`, без него — самый мелкий из загруженных. Индекс строится при первом
+  открытии набора и хранится в `<state>/index`; пока он строится — `preparing: true`, а `/catalog/objects` отвечает `503 preparing`.
+- **Свежесть слоя карты** считается от времени выгрузки OSM: до 90 дней — `local`, потом `stale`. Остальные правила — `P1_OPEN_DATA.md`.
+- **Группы.** До масштаба 17 объекты собираются по ячейкам в 96·√k пикселей, где k — `among`: сколько слоёв на карте вместе
+  (1–12, по умолчанию — сколько слоёв в запросе); общее число отметок от числа слоёв почти не растёт. Ячейки привязаны к карте, а не к окну: при
+  сдвиге карты группа не меняется. Ячейка на краю окна учитывается целиком, поэтому сумма `n` бывает больше `total` — числа объектов ровно в `bbox`.
+- **Линии и области** приходят в `shapes`, когда на экране они крупнее 12 пикселей, а слой это поддерживает (вода — с масштаба 8, леса и
+  дороги — с 9, парки — с 10); остальные — отметками, дважды объект не приходит. Форма упрощена до половины пикселя и обрезана по окну
+  с запасом в одно окно.
+- **Пределы ответа** — 2000 отметок, 600 форм и 40 000 вершин на слой, 12 слоёв, 64 подкатегории; не поместилось — `truncated: true`.
+- **`q`** — все слова должны быть в одном из названий объекта на любом языке; регистр не важен, `ё` = `е`.
+- **Недоступный слой** неотличим от несуществующего: его просто нет в ответе. Встроенные слои карты одинаковы для всех, поэтому ответ
+  только с ними имеет `ETag` и `private, no-cache` (права проверяются при каждом запросе); всё остальное — `no-store`.
 
 ### Высоты
 
@@ -223,15 +243,20 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 
 | Запрос | |
 |---|---|
-| `GET /api/v1/data/status` | режим, диск, все версии наборов с файлами, источниками и лицензиями, доверенные ключи |
+| `GET /api/v1/data/status` | режим, диск, включённые слои источников и их актуальность, все версии наборов с файлами, источниками и лицензиями, доверенные ключи |
 | `GET /api/v1/data/packages`, `DELETE …/packages/{file}` | файлы `<data>/packages/*.jmp`; `info.trusted_by: null` — ключ не доверенный, пакет не установится; `error` — код, если пакет не читается |
 | `POST /api/v1/data/uploads` | `{file, bytes}` → `201 {id, file, bytes, offset}` |
 | `PUT …/uploads/{id}?offset=` | тело — очередная часть до 8 МиБ → `{offset}`; последняя публикует файл |
 | `GET …/uploads`, `DELETE …/uploads/{id}` | незаконченные загрузки |
-| `POST /api/v1/data/jobs` | `{kind: "install", file}`, `{kind: "verify", dataset, version}`, `{kind: "export", dataset, version, files?, base?}` → `202 Job` |
+| `POST /api/v1/data/jobs` | `{kind: "install", file, allow_older?, activate?}`, `{kind: "download", package}`, `{kind: "verify", dataset, version}`, `{kind: "export", dataset, version, files?, base?}` → `202 Job` |
 | `GET …/jobs`, `POST …/jobs/{id}/pause`, `/resume`, `/cancel` | задания, от новых к старым; `done` и `total` — байты |
 | `POST /api/v1/data/datasets/{id}/{version}/activate` | `204`, когда версия уже отдаётся |
 | `DELETE /api/v1/data/datasets/{id}/{version}` | `204`; действующую — `409 dataset_active` |
+| `GET /api/v1/data/packages/{file}/preview` | что изменит установка; ничего не устанавливает |
+| `GET /api/v1/data/updates` | что предлагает хранилище `--updates-url` |
+| `GET /api/v1/data/history` | последние 200 установок, переключений, откатов и удалений, и неудачные тоже |
+| `POST /api/v1/data/trust` | **только владелец**: `{key, password, name?, dry_run?}` → `201 {name, fingerprint}` |
+| `DELETE /api/v1/data/trust/{fingerprint}` | **только владелец**: `{password}` → `204` |
 
 - **Загрузка** продолжается после обрыва связи и перезапуска сервера: `GET /data/uploads` называет `offset`. Часть не с того места
   ничего не меняет и получает `409 wrong_offset`, рядом с `error` — верный `offset`. Имя — латинские буквы, цифры, `.`, `_`, `-`, с
@@ -240,11 +265,82 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 - **Задания** идут по одному. После перезапуска незаконченные — `paused`, их продолжает человек. Установка продолжается с того же
   места, проверка и экспорт — с начала. Приостановка и отмена работающего задания наступают через доли секунды: ответ ещё
   показывает `running`. Причина отказа — `error`: коды из `PACKAGES.md`, `no_space` или `internal`.
-- **Установка** версию не включает: это отдельный шаг. `activate` перед сменой проверяет суммы всех файлов, поэтому на большом
+- **Установка карты** версию не включает, если не передать `activate: true`: это отдельный шаг. Включение перед сменой проверяет суммы всех файлов, поэтому на большом
   наборе занимает минуты. Повреждённая версия не включается (`409 dataset_rejected`), прежняя продолжает работать.
 - **Экспорт** кладёт рядом с другими пакет `<набор>-<версия>.jmp` или, с `base`, `<набор>-<версия>-from-<база>.jmp`, подписанный
   ключом сервера `<state>/package.key`; нет ключа — `409 no_signing_key`. Скачать пакет через API нельзя: заберите файл с узла.
 - Пакет или версия, нужные незаконченному заданию, не удаляются: `409 in_use`.
+- **Пакет слоёв** ставится целиком или не ставится совсем и начинает действовать сразу; прежние версии слоёв остаются, вернуться к ним —
+  `POST /sources/{id}/rollback`. Источник, которого на сервере не было, появляется выключенным.
+- **Старое поверх нового.** Пакет старше действующих данных отклоняется: задание заканчивается с `older`. `allow_older: true` ставит его
+  намеренно; об этом есть отдельная запись аудита `data.install.older` и `older: true` в истории.
+- **Предпросмотр.** `installable` — можно ли ставить, `error` — почему нет (`untrusted`, `needs_base`, `no_space`, `wrong_base`, `invalid_source`, …),
+  `older` — понадобится ли `allow_older`. У пакета карты заполнены `map` и `files`, у слоёв — `layers` с числом добавленных, изменённых и
+  удалённых объектов по каждому, `new` — источника ещё нет, `access` — кто увидит слой после установки (`null` — все). Если пакет не доверенный или нет места, он не распаковывается, и числа — те, что заявил сам пакет.
+  Нечитаемый пакет — `409` с кодом из `PACKAGES.md`.
+- **Обновления.** `{configured: false}`, если хранилище не задано. Иначе `{configured, url, checked, error, packages}`; у пакета `state`: `new`,
+  `needs_base` (нет версии, поверх которой он ставится), `downloaded` или `installed`. Список подписан и проверяется тем же
+  доверием, что пакеты; более старый, чем уже виденный, не принимается (`error: "catalog_older"`). Ответ хранится до 60 секунд, ошибка — 15. Прерванная
+  загрузка (`download`) продолжается, если её запросить снова.
+- **Доверие.** `key` — строка файла `.pub` целиком или только сам ключ и тогда `name`. С `dry_run: true` пароль не нужен и ничего не
+  меняется: ответ `200` показывает отпечаток, чтобы сверить его с отправителем. Неверный пароль — `400 wrong_password`, имя или ключ
+  уже заняты — `409 key_exists`.
+- **Опрос.** `GET /data/status`, `/data/jobs`, `/data/updates` и `/sources` рассчитаны на запрос раз в несколько секунд: состояние источников
+  собирается не чаще раза в секунду на всех.
+
+```jsonc
+// GET /data/history: для карты версия — имя версии, для слоёв — номер строкой
+{ "id": 12, "time": "…", "actor": "aida" /* или null */, "kind": "layers", "action": "install", "target": "usgs-earthquakes",
+  "version": "14", "previous": "13", "package": "layers-kz-14.jmp", "older": false, "ok": true, "error": null }
+```
+
+`action` — `install`, `activate`, `rollback` или `delete`. У неудачной установки слоёв `target` — серия пакетов.
+
+## Источники и темы
+
+Внешние данные получает Data Engine ([`DATA_ENGINE.md`](DATA_ENGINE.md)); описание источника и модель объекта — в
+[`P1_OPEN_DATA.md`](P1_OPEN_DATA.md). Права — как в Data Center: чтение настроек — администратор первой организации, изменение — ещё и
+`--manage-data`. Карточки, кадры и картинки доступны вместе с картой, если слой виден этому человеку или ключу.
+
+| Запрос | |
+|---|---|
+| `GET /api/v1/sources` | все источники: `SourceState` и `access`; с `--no-sources` — `[]` |
+| `POST /api/v1/sources` | `{definition}` → `201`; источник создаётся выключенным |
+| `PATCH /api/v1/sources/{id}` | любые из `{enabled, every, access, definition}`; `every` — секунды. У встроенного описание не меняется: `409 builtin` |
+| `DELETE /api/v1/sources/{id}` | `204`, вместе с данными; встроенный — `409 builtin` |
+| `PUT /api/v1/sources/{id}/key`, `DELETE …/key` | `{key}` → `204`; прочитать ключ нельзя, видно только `has_key` |
+| `POST /api/v1/sources/test` | `{id}` или `{definition}` → отчёт: `ok`, `error`, образцы, `fields` для сопоставления; ничего не сохраняет |
+| `POST …/{id}/sync`, `…/{id}/cancel` | `202`; чаще `at_least` источника — `409 too_soon` |
+| `GET …/{id}/runs`, `…/{id}/versions` | последние 100 прогонов; хранимые версии |
+| `POST …/{id}/rollback` | `{version}` → `SourceState` |
+| `GET …/{id}/export` | GeoJSON; лицензия и время — в `metadata`; если лицензия не разрешает передачу — `409 license_forbids` |
+| `POST /api/v1/sources/import?name=&format=&license=&attribution=` | тело — файл до 64 МБ → `201` |
+| `GET …/{id}/objects/{object}?lang=` | карточка; `scope` ключа — `search` |
+| `GET …/{id}/objects/{object}/snapshot` | кадр камеры; `scope` ключа — `search` |
+| `GET …/{id}/images/{version}/{z}/{x}/{y}` | тайл растра, `204` — пусто; `scope` ключа — `tiles` |
+| `GET /api/v1/themes`, `POST`, `PATCH …/{id}`, `DELETE …/{id}` | свои тематические слои |
+
+- **Время** в `SourceState`, прогонах и версиях — секунды с 1970 года (UTC); в карточке, истории, обновлениях и `/data/status` — RFC 3339.
+- **Кто видит слой источника.** `access: null` — все, кому открыта карта. Иначе `{role, users}`, как у пользовательских слоёв, но только в **первой**
+  организации. Без явной настройки публичны только встроенные источники. Созданный администратором, импортированный, пришедший пакетом и любой
+  с `internal: true` видны лишь вошедшим сотрудникам и ключам первой организации (`{"role": "viewer", "users": null}`), как и темы на их основе. Открыть
+  такой источник всем можно только явным `PATCH {"access": null}`; это записывается в аудит (`source.access`). Новое описание, новый файл и
+  установка пакета доступ не меняют. Скрытый слой отвечает `404`.
+- **Совпадение `id`.** Новая версия программы может принести встроенный источник с `id` вашего. Ваш остаётся как был — описание, данные, ключ и
+  доступ, — а встроенный скрыт: `hides_builtin: true`. Чтобы получить встроенный, удалите свой (вместе с данными). Пакет для встроенного
+  источника поверх созданного администратором не ставится: `409 id_taken`, в предпросмотре — `error` слоя.
+- **Секреты** — только в `key`: `key_header` в описании называет заголовок, `{key}` — место в адресе. Имя и пароль в адресе, параметр вроде `api_key=…` или заголовок
+  вроде `Authorization` в `headers` — `400 secret_in_source`. При смене узлов в описании сохранённый ключ стирается; проверить черновик с другими
+  узлами, пока ключ сохранён, нельзя.
+- **Отклонённая версия** (прогон `rejected`) не действует, но видна в `/versions`; принять её — `rollback` на неё.
+- **Импорт**: `format` — `geojson`, `csv`, `kml`, `gpx`, `xml`, `json`, `geoparquet`. Столбцы CSV узнаются по обычным именам (`lon`, `lat`, `name`, `адрес`, …), для
+  остального есть `mapping` — JSON сопоставления. `source=<id>` вместо `name` и лицензии загружает новую версию существующего источника без
+  `request` (ответ `200`). Выгрузка и пакеты разрешены только лицензиям из короткого списка открытых; для прочих измените описание.
+  Из файла ничего не взято — `400 invalid_file`, источник не создаётся.
+- **Карточка** содержит только свойства, названные в описании. Внутренних адресов в ней нет, вместо адреса камеры — `snapshot`, путь на этом
+  сервере. Кадр хранится около 10 секунд; `Last-Modified` — время ответа сервера, а не съёмки. Камера молчит, адрес запрещён или
+  пришла не картинка — одинаково `503 source_unavailable`; причина — в журнале сервера.
+- **Тема** собирается либо из `classes` карты (тогда `filter.kind`), либо из одного `source` (тогда `filter.categories`). `id` — `theme-…`, даёт сервер.
 
 ## Пределы частоты
 
@@ -255,6 +351,8 @@ IPv6 считается по сети /64. Превышение — `429` и `Re
 ## Состояние
 
 `GET /healthz` — процесс жив. `GET /readyz` — `200`, если база доступна и наборы данных просмотрены; иначе `503`.
+Источники в метриках: `jmaps_source_runs_total{source,state}` (с запуска сервера; `failed` и `rejected` — неудачи), `jmaps_source_age_seconds`, `jmaps_source_stale`,
+`jmaps_source_last_run_failed`, `jmaps_source_objects`.
 `GET /metrics` — Prometheus: с `Authorization: Bearer <metrics_token>`, если он задан, иначе только с самого узла напрямую.
 
 ## Замер раздачи тайлов

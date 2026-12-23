@@ -23,12 +23,12 @@ pub async fn datasets(State(app): State<Arc<App>>) -> Response {
     Json(list).into_response()
 }
 
-fn unknown_dataset() -> ApiError {
+pub fn unknown_dataset() -> ApiError {
     ApiError::new(StatusCode::NOT_FOUND, "unknown_dataset", "no such dataset")
 }
 
 /// Damage found while serving: the file changed after it was checked.
-fn corrupted(d: &Dataset, file: &str, e: impl std::fmt::Display) -> ApiError {
+pub fn corrupted(d: &Dataset, file: &str, e: impl std::fmt::Display) -> ApiError {
     tracing::error!(dataset = d.manifest.id, file, error = %e, "data file is damaged");
     ApiError::new(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -124,7 +124,7 @@ pub struct LangQuery {
     lang: Option<String>,
 }
 
-fn lang(l: Option<String>) -> ApiResult<String> {
+pub fn lang(l: Option<String>) -> ApiResult<String> {
     match l {
         None => Ok("ru".into()),
         Some(l) if ["kk", "ru", "en"].contains(&l.as_str()) => Ok(l),
@@ -184,7 +184,7 @@ fn point(lat: Option<f64>, lon: Option<f64>) -> ApiResult<Option<Coord>> {
     }
 }
 
-fn parse_bbox(s: &str) -> Option<[f64; 4]> {
+pub fn parse_bbox(s: &str) -> Option<[f64; 4]> {
     let v: Vec<f64> = s
         .split(',')
         .map(|p| p.trim().parse().ok())

@@ -463,6 +463,16 @@ fn session_guesser(session: &[u8; 32]) -> Guesser {
 }
 
 impl App {
+    /// Asks somebody who is signed in for their own password once more.
+    pub async fn confirm(&self, p: &Principal, password: Zeroizing<String>) -> ApiResult<()> {
+        let (account, session) = p.session()?;
+        let g = session_guesser(session);
+        self.attempt(&g)?;
+        self.own_password(account, password).await?;
+        self.guesses.success(&g);
+        Ok(())
+    }
+
     /// Whether this is the password of a person who is signed in. The caller
     /// has reserved an attempt.
     async fn own_password(&self, a: &Account, password: Zeroizing<String>) -> ApiResult<()> {

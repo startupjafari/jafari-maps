@@ -44,7 +44,7 @@ fn write_features(path: &Path) {
     write_feature_file(path, features);
 }
 
-fn write_feature_file(path: &Path, features: Vec<Feature>) {
+pub fn write_feature_file(path: &Path, features: Vec<Feature>) {
     let mut w = ContainerWriter::create(path, FileKind::Features).unwrap();
     let mut fw = FeatureWriter::new(&mut w).unwrap();
     for block in features.chunks(FeatureWriter::BLOCK) {

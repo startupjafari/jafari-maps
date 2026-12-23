@@ -77,7 +77,9 @@ async fn every_route_enforces_its_access() {
             .replace("{z}/{x}/{y}", "0/0/0")
             .replace("{id}", "nothing")
             .replace("{file}", "nothing.jmp")
-            .replace("{order}", "pause");
+            .replace("{order}", "pause")
+            .replace("{fingerprint}", "nothing")
+            .replace("{object}", "nothing");
         for (role, scope, client) in &callers {
             let allowed = match r.access {
                 Access::Open => true,
@@ -85,7 +87,7 @@ async fn every_route_enforces_its_access() {
                     role.is_some() || scope.is_some_and(|s| want.is_none_or(|w| w == s))
                 }
                 Access::User(want) => role.is_some_and(|r| r >= want),
-                Access::Data { .. } => role.is_some_and(|r| r >= Role::Admin),
+                Access::Data { role: want, .. } => role.is_some_and(|r| r >= want),
                 Access::Org {
                     role: want,
                     scope: w,

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Jafari Maps Server API
-  version: 0.2.0
+  version: 0.3.0
   description: >-
     Самостоятельный картографический сервер: тайлы, поиск, маршруты, места и слои.
     Координаты — [долгота, широта] в градусах, расстояния — метры, длительности — секунды.
@@ -17,6 +17,7 @@ tags:
   - name: auth
   - name: manage
   - name: data
+  - name: sources
   - name: system
 paths:
   /healthz:
@@ -457,6 +458,67 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Feature' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/catalog:
+    get:
+      tags: [map]
+      operationId: catalog
+      summary: Каталог тематических слоёв
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/DatasetQuery'
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Catalog' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/catalog/objects:
+    get:
+      tags: [map]
+      operationId: catalogObjects
+      summary: Отметки и формы слоёв в окне
+      description: Неизвестный, пустой или недоступный слой в ответе просто отсутствует.
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/DatasetQuery'
+        - $ref: '#/components/parameters/CatalogLayers'
+        - $ref: '#/components/parameters/BboxRequired'
+        - $ref: '#/components/parameters/Zoom'
+        - $ref: '#/components/parameters/Among'
+        - $ref: '#/components/parameters/NameFilter'
+        - $ref: '#/components/parameters/Lang'
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CatalogObjects' }
+        '304': { description: Не изменилось }
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
@@ -1137,6 +1199,590 @@ paths:
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/data/packages/{file}/preview:
+    get:
+      tags: [data]
+      operationId: previewPackage
+      summary: Что изменит установка пакета; ничего не устанавливает
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/PackageFile'
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Preview' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/data/updates:
+    get:
+      tags: [data]
+      operationId: updates
+      summary: Что предлагает хранилище обновлений
+      x-role: admin
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Updates' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/data/history:
+    get:
+      tags: [data]
+      operationId: history
+      summary: Последние 200 установок и переключений, от новых к старым
+      x-role: admin
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/HistoryEntry' } }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/data/trust:
+    post:
+      tags: [data]
+      operationId: trustKey
+      summary: Доверять ключу подписи; нужен пароль владельца
+      x-role: owner
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewTrustedKey' }
+      responses:
+        '201':
+          description: Добавлен
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrustedKey' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '409': { $ref: '#/components/responses/E409' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/data/trust/{fingerprint}:
+    delete:
+      tags: [data]
+      operationId: distrustKey
+      summary: Больше не доверять ключу; нужен пароль владельца
+      x-role: owner
+      security:
+        - session: []
+      parameters:
+        - { name: fingerprint, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordOnly' }
+      responses:
+        '204':
+          description: Удалён
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/sources:
+    get:
+      tags: [sources]
+      operationId: sources
+      summary: Источники данных и их состояние
+      x-role: admin
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/SourceState' } }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [sources]
+      operationId: createSource
+      summary: Создать свой источник (выключенным)
+      x-role: admin
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewSource' }
+      responses:
+        '201':
+          description: Создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SourceState' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '409': { $ref: '#/components/responses/E409' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/sources/test:
+    post:
+      tags: [sources]
+      operationId: testSource
+      summary: Пробный запрос; ничего не сохраняет
+      x-role: admin
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TestSource' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestReport' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/sources/import:
+    post:
+      tags: [sources]
+      operationId: importSource
+      summary: Источник из файла или новая версия такого источника
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - { name: format, in: query, required: true, schema: { type: string, enum: [geojson, csv, kml, gpx, xml, json, geoparquet] } }
+        - { name: name, in: query, description: Обязательно для нового источника., schema: { type: string } }
+        - { name: license, in: query, description: 'SPDX или LicenseRef-…; обязательно для нового источника.', schema: { type: string } }
+        - { name: attribution, in: query, description: Обязательно для нового источника., schema: { type: string } }
+        - { name: url, in: query, description: Страница с условиями лицензии., schema: { type: string } }
+        - { name: source, in: query, description: Источник без request; файл станет его новой версией (ответ 200)., schema: { type: string } }
+        - { name: mapping, in: query, description: Mapping в JSON; для xml и json нужен почти всегда., schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '201':
+          description: Создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SourceState' }
+        '200':
+          description: Новая версия источника
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/sources/{id}:
+    patch:
+      tags: [sources]
+      operationId: updateSource
+      summary: Включить, частота, доступ, описание
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EditSource' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SourceState' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [sources]
+      operationId: deleteSource
+      summary: Удалить свой источник вместе с данными
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204':
+          description: Удалён
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/sources/{id}/key:
+    put:
+      tags: [sources]
+      operationId: setSourceKey
+      summary: Сохранить ключ источника; прочитать его нельзя
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SourceKey' }
+      responses:
+        '204':
+          description: Сохранён
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [sources]
+      operationId: deleteSourceKey
+      summary: Удалить ключ источника
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204':
+          description: Удалён
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/sources/{id}/sync:
+    post:
+      tags: [sources]
+      operationId: syncSource
+      summary: Обновить сейчас
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '202':
+          description: В очереди
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SourceState' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/sources/{id}/cancel:
+    post:
+      tags: [sources]
+      operationId: cancelSource
+      summary: Прервать обновление
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '202':
+          description: Прерывается
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SourceState' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/sources/{id}/runs:
+    get:
+      tags: [sources]
+      operationId: sourceRuns
+      summary: Последние 100 прогонов, от новых к старым
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/SourceRun' } }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/sources/{id}/versions:
+    get:
+      tags: [sources]
+      operationId: sourceVersions
+      summary: Хранимые версии данных
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/SourceVersion' } }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/sources/{id}/rollback:
+    post:
+      tags: [sources]
+      operationId: rollbackSource
+      summary: Сделать действующей хранимую версию
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RollbackSource' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SourceState' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/sources/{id}/export:
+    get:
+      tags: [sources]
+      operationId: exportSource
+      summary: Данные в GeoJSON вместе с лицензией
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/geo+json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/sources/{id}/objects/{object}:
+    get:
+      tags: [sources]
+      operationId: sourceObject
+      summary: Карточка объекта
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/SourceObjectId'
+        - $ref: '#/components/parameters/Lang'
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SourceObject' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/sources/{id}/objects/{object}/snapshot:
+    get:
+      tags: [sources]
+      operationId: cameraFrame
+      summary: Кадр разрешённой камеры
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/SourceObjectId'
+      responses:
+        '200':
+          description: Готово
+          content:
+            image/*:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/sources/{id}/images/{version}/{z}/{x}/{y}:
+    get:
+      tags: [sources]
+      operationId: sourceImage
+      summary: Тайл растрового источника
+      x-scope: "tiles"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/SourceVersionNumber'
+        - $ref: '#/components/parameters/Z'
+        - $ref: '#/components/parameters/X'
+        - $ref: '#/components/parameters/Y'
+      responses:
+        '200':
+          description: Готово
+          content:
+            image/*:
+              schema: { type: string, format: binary }
+        '204':
+          description: Пустой тайл
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/themes:
+    get:
+      tags: [sources]
+      operationId: themes
+      summary: Свои тематические слои
+      x-role: admin
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Theme' } }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [sources]
+      operationId: createTheme
+      summary: Создать тематический слой
+      x-role: admin
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewTheme' }
+      responses:
+        '201':
+          description: Создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Theme' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/themes/{id}:
+    patch:
+      tags: [sources]
+      operationId: updateTheme
+      summary: Изменить; без поля — прежнее значение
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewTheme' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Theme' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [sources]
+      operationId: deleteTheme
+      summary: Удалить тематический слой
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204':
+          description: Удалён
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        default: { $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
     session:
@@ -1177,7 +1823,14 @@ components:
     SearchLimit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 10 } }
     ReverseLimit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 20, default: 1 } }
     Bbox: { name: bbox, in: query, description: 'запад,юг,восток,север', schema: { type: string }, example: '76,43,77,44' }
+    BboxRequired: { name: bbox, in: query, required: true, description: 'запад,юг,восток,север', schema: { type: string }, example: '76,43,77,44' }
+    CatalogLayers: { name: layers, in: query, required: true, description: 'До 12 слоёв; после двоеточия — подкатегории через плюс.', schema: { type: string }, example: 'education:school+college,finance' }
+    Zoom: { name: zoom, in: query, required: true, schema: { type: number, minimum: 0, maximum: 24 } }
+    Among: { name: among, in: query, description: 'Сколько слоёв на карте вместе: чем больше, тем крупнее группы. По умолчанию — число слоёв в запросе.', schema: { type: integer, minimum: 1, maximum: 12 } }
+    NameFilter: { name: q, in: query, description: 'Слова, которые все есть в одном из названий объекта.', schema: { type: string, maxLength: 200 } }
     PackageFile: { name: file, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-][A-Za-z0-9._-]*[.]jmp$' }, example: kazakhstan-261221.jmp }
+    SourceObjectId: { name: object, in: path, required: true, schema: { type: string } }
+    SourceVersionNumber: { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
     Offset: { name: offset, in: query, required: true, description: Сколько байт уже принято., schema: { type: integer, minimum: 0 } }
     Order: { name: order, in: path, required: true, schema: { type: string, enum: [pause, resume, cancel] } }
     Before: { name: before, in: query, description: id последней полученной записи., schema: { type: integer } }
@@ -1316,6 +1969,120 @@ components:
           properties: { max_zoom: { type: integer, maximum: 13 }, bbox: { $ref: '#/components/schemas/Box' } }
         profiles: { type: array, items: { $ref: '#/components/schemas/Profile' } }
     Profile: { type: string, enum: [car, foot, bicycle, truck] }
+    Texts: { type: object, description: 'По языкам: kk, ru, en.', additionalProperties: { type: string } }
+    Catalog:
+      type: object
+      required: [groups, layers, preparing]
+      properties:
+        groups:
+          type: array
+          items: { type: object, required: [id, names], properties: { id: { type: string }, names: { $ref: '#/components/schemas/Texts' } } }
+        layers: { type: array, items: { $ref: '#/components/schemas/CatalogLayer' } }
+        preparing: { type: boolean, description: 'Индекс карты ещё строится, её слоёв пока нет.' }
+    CatalogLayer:
+      type: object
+      required: [id, group, names, origin, geometry, color, icon, min_zoom, count, categories, source, time, status, version, raster, legend]
+      properties:
+        id: { type: string }
+        custom: { type: boolean, description: 'Слой создан администратором; id годится для /themes/{id}.' }
+        group: { type: string, enum: [services, transport, leisure, nature, live, other] }
+        names: { $ref: '#/components/schemas/Texts' }
+        about: { $ref: '#/components/schemas/Texts' }
+        theme: { type: string, description: 'Тема источника: earthquakes, fires, weather…' }
+        origin: { type: string, enum: [map, source] }
+        geometry: { type: string, enum: [point, line, area, raster] }
+        color: { type: string }
+        icon: { type: string, description: Имя значка lucide. }
+        min_zoom: { type: integer }
+        count: { type: integer }
+        classes: { type: array, description: 'Классы объектов карты; только при origin=map.', items: { type: string } }
+        categories:
+          type: array
+          items:
+            type: object
+            required: [id, names, count, color]
+            properties:
+              id: { type: string }
+              names: { $ref: '#/components/schemas/Texts' }
+              count: { type: integer }
+              color: { type: [string, 'null'] }
+              size: { type: [integer, 'null'], description: 'Диаметр отметки, пиксели.' }
+        source:
+          type: object
+          required: [id, name, license, attribution, url]
+          properties:
+            id: { type: string }
+            name: { type: string }
+            license: { type: string }
+            attribution: { type: string, description: 'Подпись, которую обязательно показать.' }
+            url: { type: string }
+            notice: { type: string }
+        time:
+          type: [object, 'null']
+          required: [kind, observed, fetched, fresh_for]
+          properties:
+            kind: { type: string, enum: [observation, forecast, reference] }
+            observed: { type: [string, 'null'], format: date-time }
+            fetched: { type: [string, 'null'], format: date-time }
+            fresh_for: { type: integer, description: Секунды. }
+        status: { type: string, enum: [current, local, stale, unavailable, empty] }
+        version: { type: [string, 'null'], description: Меняется вместе с объектами слоя. }
+        readiness: { type: string, enum: [needs_agreement, unavailable], description: Источник получить нельзя; причина — в reason. }
+        reason: { $ref: '#/components/schemas/Texts' }
+        raster:
+          type: [object, 'null']
+          required: [version, min_zoom, max_zoom, bbox]
+          properties:
+            version: { type: integer }
+            min_zoom: { type: integer }
+            max_zoom: { type: integer }
+            bbox: { $ref: '#/components/schemas/Box' }
+        legend:
+          type: array
+          items:
+            type: object
+            required: [color, size, names]
+            properties:
+              color: { type: string }
+              size: { type: [integer, 'null'] }
+              names: { $ref: '#/components/schemas/Texts' }
+    CatalogObjects:
+      type: object
+      required: [layers]
+      properties:
+        layers:
+          type: object
+          additionalProperties:
+            type: object
+            required: [total, truncated, marks, shapes]
+            properties:
+              total: { type: integer, description: Объектов ровно в окне. }
+              truncated: { type: boolean, description: 'Поместилось не всё: приблизьте карту или уточните отбор.' }
+              marks: { type: array, maxItems: 2000, items: { $ref: '#/components/schemas/Mark' } }
+              shapes: { type: array, maxItems: 600, items: { $ref: '#/components/schemas/Shape' } }
+    Mark:
+      type: object
+      description: 'Объект (n = 1) или группа. Чего нет, то неизвестно.'
+      required: [at, n]
+      properties:
+        at: { $ref: '#/components/schemas/LngLat' }
+        n: { type: integer, minimum: 1 }
+        bounds: { $ref: '#/components/schemas/Box' }
+        id: { type: string }
+        name: { type: string }
+        category: { type: string }
+        color: { type: string }
+        size: { type: integer }
+    Shape:
+      type: object
+      required: [id, type, coordinates]
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [line, area] }
+        coordinates: { type: array, description: 'line — как у MultiLineString, area — как у MultiPolygon.', items: {} }
+        name: { type: string }
+        category: { type: string }
+        color: { type: string }
     ElevationRequest:
       type: object
       required: [points]
@@ -1576,11 +2343,36 @@ components:
         url: { type: string }
     DataStatus:
       type: object
-      required: [mode, manageable, disk, datasets, trusted_keys]
+      required: [mode, manageable, sources, updates, disk, layers, datasets, trusted_keys]
       properties:
         mode: { $ref: '#/components/schemas/Mode' }
         manageable: { type: boolean, description: Запущен ли сервер с --manage-data. }
-        disk: { type: object, required: [total, free], properties: { total: { type: integer }, free: { type: integer } } }
+        sources: { type: boolean, description: Работает ли движок источников (нет --no-sources). }
+        updates: { type: boolean, description: Задано ли хранилище обновлений. }
+        disk:
+          type: object
+          required: [total, free, used]
+          properties:
+            total: { type: integer }
+            free: { type: integer }
+            used: { type: object, properties: { datasets: { type: integer }, packages: { type: integer }, layers: { type: integer } } }
+        layers:
+          type: array
+          description: Включённые источники и те, у которых есть данные.
+          items:
+            type: object
+            properties:
+              source: { type: string }
+              names: { $ref: '#/components/schemas/Names' }
+              kind: { type: string, enum: [observation, forecast, reference] }
+              status: { $ref: '#/components/schemas/LayerStatus' }
+              enabled: { type: boolean }
+              version: { type: [integer, 'null'] }
+              objects: { type: integer }
+              observed: { type: [string, 'null'], format: date-time }
+              fetched: { type: [string, 'null'], format: date-time }
+              fresh_for: { type: integer, description: Секунды. }
+              bytes: { type: integer }
         datasets:
           type: array
           items:
@@ -1620,6 +2412,10 @@ components:
         files: { type: array, items: { $ref: '#/components/schemas/FileSize' } }
         sources: { type: array, items: { $ref: '#/components/schemas/DataSource' } }
         needs: { type: [string, 'null'], description: Версия, поверх которой ставится дополнение. }
+        kind: { type: string, enum: [map, layers] }
+        packed: { type: string, format: date-time }
+        obtained: { type: [string, 'null'], description: Когда данные получены из источника. }
+        layers: { type: array, items: { type: object }, description: Состав пакета слоёв. }
         platform: { type: string }
         signer: { type: string, description: Отпечаток ключа подписи. }
         trusted_by: { type: [string, 'null'], description: Имя этого ключа среди доверенных; null — не установится. }
@@ -1641,7 +2437,15 @@ components:
         - type: object
           additionalProperties: false
           required: [kind, file]
-          properties: { kind: { const: install }, file: { type: string } }
+          properties:
+            kind: { const: install }
+            file: { type: string }
+            allow_older: { type: boolean, default: false, description: Поставить и то, что старше действующего. }
+            activate: { type: boolean, default: false, description: Сразу включить карту; слои включаются всегда. }
+        - type: object
+          additionalProperties: false
+          required: [kind, package]
+          properties: { kind: { const: download }, package: { type: string, description: Имя файла из /data/updates. } }
         - type: object
           additionalProperties: false
           required: [kind, dataset, version]
@@ -1660,13 +2464,251 @@ components:
       required: [id, kind, target, state, done, total, error, created]
       properties:
         id: { type: string }
-        kind: { type: string, enum: [install, verify, export] }
+        kind: { type: string, enum: [install, download, verify, export] }
         target: { type: string, description: Имя пакета или набор/версия. }
         state: { type: string, enum: [queued, running, paused, done, failed, cancelled] }
         done: { type: integer, description: Байты. }
         total: { type: integer }
         error: { type: [string, 'null'], example: untrusted }
         created: { type: string, format: date-time }
+    Names: { type: object, description: 'Тексты по языкам: kk, ru, en.', additionalProperties: { type: string } }
+    LayerStatus: { type: string, enum: [current, local, stale, unavailable, empty] }
+    LayerAccessOrAll:
+      description: null — виден всем, кому открыта карта.
+      oneOf: [{ $ref: '#/components/schemas/LayerAccess' }, { type: 'null' }]
+    SourceDefinition:
+      type: object
+      description: Все поля — в docs/P1_OPEN_DATA.md, раздел 3; неизвестное поле — ошибка.
+      required: [id, names, readiness, license, group, theme, color, icon, shape, kind, schedule, bbox]
+    NewSource: { type: object, additionalProperties: false, required: [definition], properties: { definition: { $ref: '#/components/schemas/SourceDefinition' } } }
+    TestSource:
+      type: object
+      description: Ровно одно из двух.
+      additionalProperties: false
+      properties: { id: { type: string }, definition: { $ref: '#/components/schemas/SourceDefinition' } }
+    EditSource:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean }
+        every: { type: integer, description: Секунды; не меньше at_least источника. }
+        access: { $ref: '#/components/schemas/LayerAccessOrAll' }
+        definition: { $ref: '#/components/schemas/SourceDefinition' }
+    SourceKey: { type: object, additionalProperties: false, required: [key], properties: { key: { type: string, minLength: 1, maxLength: 2048, writeOnly: true } } }
+    RollbackSource: { type: object, additionalProperties: false, required: [version], properties: { version: { type: integer } } }
+    SourceVersion:
+      type: object
+      description: Времена — секунды с 1970 года, UTC.
+      required: [version, created, observed, fetched, objects, current]
+      properties:
+        version: { type: integer }
+        created: { type: integer }
+        observed: { type: [integer, 'null'] }
+        fetched: { type: integer }
+        objects: { type: integer }
+        current: { type: boolean }
+    SourceRun:
+      type: object
+      description: Времена — секунды с 1970 года, UTC.
+      required: [id, state, cause, started, finished, bytes, read, dropped, added, changed, removed, version, error]
+      properties:
+        id: { type: integer }
+        state: { type: string, enum: [queued, running, done, unchanged, failed, rejected, cancelled] }
+        cause: { type: string, enum: [schedule, manual, package, file, rollback] }
+        started: { type: integer }
+        finished: { type: [integer, 'null'] }
+        bytes: { type: integer }
+        read: { type: integer }
+        dropped: { type: object, additionalProperties: { type: integer }, description: Отброшено, по причинам. }
+        added: { type: integer }
+        changed: { type: integer }
+        removed: { type: integer }
+        version: { type: [integer, 'null'] }
+        error: { type: [string, 'null'] }
+    SourceState:
+      type: object
+      required: [definition, builtin, hides_builtin, enabled, every, has_key, status, blocked, current, fresh_for, last_run, next_run, bytes_on_disk, by_category, access]
+      properties:
+        definition: { $ref: '#/components/schemas/SourceDefinition' }
+        builtin: { type: boolean }
+        hides_builtin: { type: boolean, description: 'Свой источник занял id встроенного; встроенный появится, когда свой удалят.' }
+        enabled: { type: boolean }
+        every: { type: integer }
+        has_key: { type: boolean }
+        status: { $ref: '#/components/schemas/LayerStatus' }
+        blocked: { type: [string, 'null'], enum: [air_gapped, needs_key, needs_contact, needs_agreement, unavailable, license_forbids, null] }
+        current: { oneOf: [{ $ref: '#/components/schemas/SourceVersion' }, { type: 'null' }] }
+        fresh_for: { type: integer }
+        last_run: { oneOf: [{ $ref: '#/components/schemas/SourceRun' }, { type: 'null' }] }
+        next_run: { type: [integer, 'null'] }
+        bytes_on_disk: { type: integer }
+        by_category: { type: object, additionalProperties: { type: integer } }
+        access: { $ref: '#/components/schemas/LayerAccessOrAll' }
+    TestReport:
+      type: object
+      required: [ok, error, millis, bytes, read, dropped, sample, fields, records]
+      properties:
+        ok: { type: boolean }
+        error: { type: [string, 'null'] }
+        millis: { type: integer }
+        bytes: { type: integer }
+        read: { type: integer }
+        dropped: { type: object, additionalProperties: { type: integer } }
+        sample: { type: array, items: { type: object } }
+        fields: { type: array, items: { type: object, properties: { path: { type: string }, sample: { type: string } } } }
+        records: { type: array, items: { type: string }, description: Где в JSON или XML лежат списки записей. }
+    SourceObject:
+      type: object
+      description: Времена — RFC 3339. Внутренних адресов и адреса кадра здесь не бывает.
+      required: [id, layer, names, category, geometry, position, bbox, observed, until, props, source, time, status, snapshot, page]
+      properties:
+        id: { type: string }
+        layer: { type: string }
+        names: { $ref: '#/components/schemas/Names' }
+        category: { type: [object, 'null'], properties: { id: { type: string }, names: { $ref: '#/components/schemas/Names' }, color: { type: [string, 'null'] } } }
+        geometry: { type: object }
+        position: { $ref: '#/components/schemas/LngLat' }
+        bbox: { oneOf: [{ $ref: '#/components/schemas/Box' }, { type: 'null' }] }
+        observed: { type: [string, 'null'], format: date-time }
+        until: { type: [string, 'null'], format: date-time }
+        props:
+          type: array
+          items:
+            type: object
+            properties: { id: { type: string }, names: { $ref: '#/components/schemas/Names' }, unit: { type: [string, 'null'] }, value: { type: [string, number, boolean] } }
+        source:
+          type: object
+          properties: { id: { type: string }, name: { type: string }, license: { type: string }, attribution: { type: string }, url: { type: string }, notice: { type: string } }
+        time:
+          type: object
+          properties:
+            kind: { type: string, enum: [observation, forecast, reference] }
+            observed: { type: [string, 'null'], format: date-time }
+            fetched: { type: [string, 'null'], format: date-time }
+            fresh_for: { type: integer }
+        status: { $ref: '#/components/schemas/LayerStatus' }
+        snapshot: { type: [string, 'null'], description: Адрес кадра на этом сервере. }
+        page: { type: [string, 'null'] }
+    Theme:
+      type: object
+      required: [id, names, group, color, icon, classes, source, filter, min_zoom, access]
+      properties:
+        id: { type: string, pattern: '^theme-' }
+        names: { $ref: '#/components/schemas/Names' }
+        group: { type: string }
+        color: { type: string }
+        icon: { type: string }
+        classes: { type: array, items: { type: string }, description: Классы объектов карты; при source — пусто. }
+        source: { type: [string, 'null'] }
+        filter: { $ref: '#/components/schemas/ThemeFilter' }
+        min_zoom: { type: integer }
+        access: { $ref: '#/components/schemas/LayerAccessOrAll' }
+    ThemeFilter:
+      type: object
+      additionalProperties: false
+      properties:
+        categories: { type: array, items: { type: string }, description: Только вместе с source. }
+        kind: { type: array, items: { type: string }, description: Только вместе с classes. }
+    NewTheme:
+      type: object
+      additionalProperties: false
+      properties:
+        names: { $ref: '#/components/schemas/Names' }
+        group: { type: string }
+        color: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+        icon: { type: string }
+        classes: { type: array, items: { type: string } }
+        source: { type: [string, 'null'] }
+        filter: { $ref: '#/components/schemas/ThemeFilter' }
+        min_zoom: { type: integer, minimum: 0, maximum: 22 }
+        access: { $ref: '#/components/schemas/LayerAccessOrAll' }
+    LayerChange:
+      type: object
+      properties:
+        source: { type: string }
+        names: { $ref: '#/components/schemas/Names' }
+        installed: { type: [integer, 'null'] }
+        incoming: { type: integer }
+        base: { type: [integer, 'null'] }
+        added: { type: integer }
+        changed: { type: integer }
+        removed: { type: integer }
+        objects: { type: integer }
+        older: { type: boolean }
+        error: { type: [string, 'null'] }
+        access: { $ref: '#/components/schemas/LayerAccessOrAll' }
+        new: { type: boolean, description: Источника на сервере ещё нет. }
+    Preview:
+      type: object
+      required: [info, installable, error, older, disk, layers, map]
+      properties:
+        info: { $ref: '#/components/schemas/PackageInfo' }
+        installable: { type: boolean }
+        error: { type: [string, 'null'], example: untrusted }
+        older: { type: boolean, description: Понадобится allow_older. }
+        already: { type: boolean, description: Только у карты; эта версия уже на диске. }
+        disk: { type: object, properties: { need: { type: integer }, free: { type: integer } } }
+        layers: { type: array, items: { $ref: '#/components/schemas/LayerChange' } }
+        files:
+          type: array
+          description: Только у карты.
+          items: { type: object, properties: { name: { type: string }, state: { type: string }, bytes: { type: [integer, 'null'] }, new_bytes: { type: [integer, 'null'] } } }
+        map: { type: [object, 'null'], properties: { installed: { type: [string, 'null'] }, incoming: { type: string }, older: { type: boolean } } }
+    Updates:
+      type: object
+      required: [configured]
+      properties:
+        configured: { type: boolean }
+        url: { type: string }
+        checked: { type: string, format: date-time }
+        error: { type: [string, 'null'], example: timeout }
+        packages:
+          type: array
+          items:
+            type: object
+            required: [file, kind, id, version, bytes, state]
+            properties:
+              file: { type: string }
+              kind: { type: string, enum: [map, layers] }
+              id: { type: string }
+              version: { type: string }
+              base: { type: [string, 'null'] }
+              bytes: { type: integer }
+              blake3: { type: string }
+              packed: { type: string, format: date-time }
+              obtained: { type: [string, 'null'] }
+              region: { type: [string, 'null'] }
+              names: { $ref: '#/components/schemas/Names' }
+              layers: { type: array, items: { type: object } }
+              sources: { type: array, items: { type: object } }
+              platform: { type: string }
+              state: { type: string, enum: [new, needs_base, downloaded, installed] }
+    HistoryEntry:
+      type: object
+      required: [id, time, actor, kind, action, target, version, previous, package, older, ok, error]
+      properties:
+        id: { type: integer }
+        time: { type: string, format: date-time }
+        actor: { type: [string, 'null'], description: Логин. }
+        kind: { type: string, enum: [map, layers] }
+        action: { type: string, enum: [install, activate, rollback, delete] }
+        target: { type: string, description: 'Набор, источник или серия пакетов.' }
+        version: { type: [string, 'null'] }
+        previous: { type: [string, 'null'] }
+        package: { type: [string, 'null'] }
+        older: { type: boolean }
+        ok: { type: boolean }
+        error: { type: [string, 'null'] }
+    NewTrustedKey:
+      type: object
+      additionalProperties: false
+      required: [key]
+      properties:
+        key: { type: string, description: Строка из .pub или только сам ключ. }
+        name: { type: string }
+        password: { type: string, format: password, description: Не нужен лишь при dry_run. }
+        dry_run: { type: boolean, default: false, description: Только показать отпечаток (ответ 200). }
+    TrustedKey: { type: object, required: [name, fingerprint], properties: { name: { type: string }, fingerprint: { type: string } } }
     FeatureCollection:
       type: object
       description: GeoJSON (RFC 7946) с названием; GeometryCollection не поддерживается.

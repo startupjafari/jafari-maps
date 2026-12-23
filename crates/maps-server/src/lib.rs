@@ -7,6 +7,7 @@
 mod api;
 mod auth;
 pub mod backup;
+mod catalog;
 mod config;
 mod crypto;
 mod data;
@@ -20,6 +21,8 @@ mod net;
 mod pool;
 mod routes;
 mod serve;
+mod shown;
+mod sources;
 mod store;
 mod terrain;
 mod totp;
@@ -51,17 +54,27 @@ use tokio::sync::{Semaphore, watch};
 struct App {
     config: Config,
     store: Arc<dyn Store>,
-    catalog: Catalog,
+    catalog: Arc<Catalog>,
+    /// External sources; `None` when they are switched off.
+    engine: Option<Arc<dataengine::Engine>>,
+    /// What the layers of sources look like now, for a moment.
+    shown: shown::Cache,
     heights: terrain::HeightCache,
     cache: AuthCache,
     origins: Origins,
     limiter: RateLimiter,
     guesses: GuessThrottle,
     metrics: Arc<Metrics>,
+    started: i64,
     search_pool: Pool,
     route_pool: Pool,
     hash_permits: Arc<Semaphore>,
     layer_permits: Arc<Semaphore>,
+    /// Imports, exports and trials of sources.
+    source_permits: Arc<Semaphore>,
+    /// Frames of cameras: each may wait for a slow camera.
+    frame_permits: Arc<Semaphore>,
+    updates: api::updates::Cache,
     connections: Arc<Semaphore>,
     setup_token: Option<blake3::Hash>,
     directory: Option<Arc<ldap::Directory>>,
@@ -118,8 +131,14 @@ impl Handle {
         let _ = self.server.await;
         let _ = self.watcher.await;
         let _ = self.people.await;
-        let jobs = self.app.jobs.clone();
-        let _ = tokio::task::spawn_blocking(move || jobs.stop()).await;
+        let app = self.app.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            app.jobs.stop();
+            if let Some(e) = &app.engine {
+                e.stop();
+            }
+        })
+        .await;
     }
 }
 
@@ -157,6 +176,7 @@ async fn signal() -> anyhow::Result<()> {
 /// Opens the state, binds the address and begins to serve. Datasets are
 /// opened in the background; `/readyz` tells when.
 pub async fn start(config: Config) -> anyhow::Result<Handle> {
+    config.check_network()?;
     let origins = Origins::new(config.public_url.as_deref(), &config.trusted_origins)?;
     let certs = config
         .tls
@@ -171,7 +191,13 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         .transpose()?
         .map(Arc::new);
     let c = config.clone();
-    let (lock, store, configured, jobs, uploads) = tokio::task::spawn_blocking(move || {
+    let catalog = Arc::new(Catalog::new(
+        &config.data_dir,
+        &config.state_dir,
+        config.verify_data,
+    ));
+    let maps = catalog.clone();
+    let (lock, store, configured, jobs, uploads, engine) = tokio::task::spawn_blocking(move || {
         let lock = backup::lock_state(&c.state_dir)?;
         let store = backup::open_store(&c)?;
         let configured = store.configured()?;
@@ -192,11 +218,13 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         } else {
             uploads::Uploads::none(&c.data_dir)
         };
+        let engine = if c.sources {
+            Some(sources::open(&c, maps)?)
+        } else {
+            None
+        };
         let jobs = Arc::new(jobs::Jobs::open(&c, store.clone())?);
-        if c.manage_data {
-            jobs.start()?;
-        }
-        anyhow::Ok((lock, store, configured, jobs, uploads))
+        anyhow::Ok((lock, store, configured, jobs, uploads, engine))
     })
     .await??;
     let setup_token = (!configured).then(crypto::new_token);
@@ -209,17 +237,23 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         uploads,
         packages: Default::default(),
         versions: Default::default(),
-        catalog: Catalog::new(&config.data_dir, &config.state_dir, config.verify_data),
+        catalog,
+        engine,
+        shown: Default::default(),
         heights: terrain::HeightCache::new(l.height_cache_bytes),
         cache: AuthCache::default(),
         origins,
         limiter: RateLimiter::default(),
         guesses: GuessThrottle::new(l.login_failures),
         metrics: Arc::default(),
+        started: store::now(),
         search_pool: Pool::new("search", l.search_threads, l.search_queue, l.search_timeout)?,
         route_pool: Pool::new("route", l.route_threads, l.route_queue, l.route_timeout)?,
         hash_permits: Arc::new(Semaphore::new(cores.clamp(1, 4))),
         layer_permits: Arc::new(Semaphore::new(2)),
+        source_permits: Arc::new(Semaphore::new(2)),
+        frame_permits: Arc::new(Semaphore::new(8)),
+        updates: Default::default(),
         connections: Arc::new(Semaphore::new(l.max_connections)),
         setup_token: setup_token.as_ref().map(|t| blake3::hash(t.as_bytes())),
         config,
@@ -228,6 +262,14 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         .await
         .with_context(|| format!("cannot listen on {}", app.config.listen))?;
     let addr = listener.local_addr()?;
+    app.jobs.attach(&app);
+    if app.config.manage_data {
+        app.jobs.start()?;
+    }
+    // Only now: a server that could not start must not have asked anybody.
+    if let Some(e) = &app.engine {
+        e.start();
+    }
     let (stop, stopped) = watch::channel(false);
     let server = tokio::spawn(serve::run(
         listener,
@@ -322,7 +364,12 @@ async fn envelope(State(app): State<Arc<App>>, req: Request, next: Next) -> Resp
     let id = crypto::hex(&crypto::random::<8>());
     let api = req.uri().path().starts_with("/api/");
     let limits = &app.config.limits;
-    let limit = if route.starts_with("/api/v1/data/") {
+    let long = [
+        "/api/v1/sources/test",
+        "/api/v1/sources/import",
+        "/api/v1/sources/{id}/export",
+    ];
+    let limit = if route.starts_with("/api/v1/data/") || long.contains(&&route[..]) {
         limits.data_timeout
     } else {
         limits.request_timeout

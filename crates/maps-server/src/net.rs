@@ -34,6 +34,10 @@ impl FromStr for IpNet {
 }
 
 impl IpNet {
+    pub fn parts(&self) -> (IpAddr, u8) {
+        (self.addr, self.prefix)
+    }
+
     pub fn contains(&self, ip: IpAddr) -> bool {
         match (self.addr, ip.to_canonical()) {
             (IpAddr::V4(n), IpAddr::V4(ip)) => {

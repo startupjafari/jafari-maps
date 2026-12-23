@@ -248,7 +248,7 @@ fn info(id: String, l: &geojson::Layer) -> LayerInfo {
 }
 
 /// Nobody may shut themselves out of a layer or hide it above their role.
-fn check_access(who: &Reader, a: &LayerAccess) -> ApiResult<()> {
+pub fn check_access(who: &Reader, a: &LayerAccess) -> ApiResult<()> {
     if a.users.as_ref().is_some_and(|u| u.len() > 500) {
         return Err(ApiError::bad_request("at most 500 users of a layer"));
     }
@@ -271,7 +271,7 @@ fn layer_details(l: &LayerInfo, access: Option<&LayerAccess>) -> Value {
     v
 }
 
-fn access_details(a: &LayerAccess) -> Value {
+pub fn access_details(a: &LayerAccess) -> Value {
     json!({ "role": a.role, "users": a.users.as_ref().map(Vec::len) })
 }
 

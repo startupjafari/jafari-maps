@@ -1,7 +1,7 @@
 //! The table of routes: what exists, who may call it, what answers.
 
 use crate::App;
-use crate::api::{account, data_center, geo, manage, personal, system};
+use crate::api::{account, catalog, data_center, geo, manage, personal, sources, system, updates};
 use crate::auth::{Access, guard};
 use crate::store::{Role, Scope};
 use axum::Router;
@@ -35,6 +35,7 @@ fn route<H: Handler<T, Arc<App>>, T: 'static>(
 }
 
 const UPLOAD: &str = "/api/v1/data/uploads/{id}";
+const IMPORT: &str = "/api/v1/sources/import";
 
 pub fn routes() -> Vec<Route> {
     const GET: Method = Method::GET;
@@ -57,7 +58,18 @@ pub fn routes() -> Vec<Route> {
         role: Role::Editor,
         scope: Scope::LayersWrite,
     };
-    let data = Access::Data { change: true };
+    let data = Access::Data {
+        role: Role::Admin,
+        change: true,
+    };
+    let look = Access::Data {
+        role: Role::Admin,
+        change: false,
+    };
+    let trust = Access::Data {
+        role: Role::Owner,
+        change: true,
+    };
     let (viewer, admin) = (User(Role::Viewer), User(Role::Admin));
     vec![
         route(GET, "/healthz", Open, system::healthz),
@@ -100,6 +112,8 @@ pub fn routes() -> Vec<Route> {
         route(GET, "/api/v1/reverse", search, geo::reverse),
         route(GET, "/api/v1/features/{dataset}/{id}", card, geo::feature),
         route(POST, "/api/v1/route", routing, geo::route),
+        route(GET, "/api/v1/catalog", card, catalog::catalog),
+        route(GET, "/api/v1/catalog/objects", card, catalog::objects),
         route(GET, "/api/v1/users", admin, manage::users),
         route(POST, "/api/v1/users", admin, manage::user_create),
         route(PATCH, "/api/v1/users/{id}", admin, manage::user_update),
@@ -123,12 +137,7 @@ pub fn routes() -> Vec<Route> {
         route(PUT, "/api/v1/layers/{id}", write, personal::layer_replace),
         route(PATCH, "/api/v1/layers/{id}", write, personal::layer_update),
         route(DELETE, "/api/v1/layers/{id}", write, personal::layer_delete),
-        route(
-            GET,
-            "/api/v1/data/status",
-            Access::Data { change: false },
-            data_center::status,
-        ),
+        route(GET, "/api/v1/data/status", look, data_center::status),
         route(GET, "/api/v1/data/packages", data, data_center::packages),
         route(
             DELETE,
@@ -165,6 +174,72 @@ pub fn routes() -> Vec<Route> {
             data,
             data_center::dataset_delete,
         ),
+        route(
+            GET,
+            "/api/v1/data/packages/{file}/preview",
+            data,
+            updates::preview,
+        ),
+        route(GET, "/api/v1/data/updates", data, updates::updates),
+        route(GET, "/api/v1/data/history", look, updates::history),
+        route(POST, "/api/v1/data/trust", trust, updates::trust_add),
+        route(
+            DELETE,
+            "/api/v1/data/trust/{fingerprint}",
+            trust,
+            updates::trust_delete,
+        ),
+        route(GET, "/api/v1/sources", look, sources::list),
+        route(POST, "/api/v1/sources", data, sources::create),
+        route(PATCH, "/api/v1/sources/{id}", data, sources::update),
+        route(DELETE, "/api/v1/sources/{id}", data, sources::delete),
+        route(PUT, "/api/v1/sources/{id}/key", data, sources::key_set),
+        route(
+            DELETE,
+            "/api/v1/sources/{id}/key",
+            data,
+            sources::key_delete,
+        ),
+        route(POST, "/api/v1/sources/test", data, sources::test),
+        route(POST, IMPORT, data, sources::import),
+        route(POST, "/api/v1/sources/{id}/sync", data, sources::sync),
+        route(POST, "/api/v1/sources/{id}/cancel", data, sources::cancel),
+        route(GET, "/api/v1/sources/{id}/runs", look, sources::runs),
+        route(
+            GET,
+            "/api/v1/sources/{id}/versions",
+            look,
+            sources::versions,
+        ),
+        route(
+            POST,
+            "/api/v1/sources/{id}/rollback",
+            data,
+            sources::rollback,
+        ),
+        route(GET, "/api/v1/sources/{id}/export", look, sources::export),
+        route(
+            GET,
+            "/api/v1/sources/{id}/objects/{object}",
+            card,
+            sources::object,
+        ),
+        route(
+            GET,
+            "/api/v1/sources/{id}/objects/{object}/snapshot",
+            search,
+            sources::snapshot,
+        ),
+        route(
+            GET,
+            "/api/v1/sources/{id}/images/{version}/{z}/{x}/{y}",
+            tiles,
+            sources::image,
+        ),
+        route(GET, "/api/v1/themes", look, sources::themes),
+        route(POST, "/api/v1/themes", data, sources::theme_create),
+        route(PATCH, "/api/v1/themes/{id}", data, sources::theme_update),
+        route(DELETE, "/api/v1/themes/{id}", data, sources::theme_delete),
     ]
 }
 
@@ -175,6 +250,9 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         let body = match r.access {
             Access::Org { .. } => limits.layer_bytes,
             Access::Data { .. } if r.path == UPLOAD => limits.chunk_bytes,
+            Access::Data { .. } if r.path == IMPORT => limits.import_bytes,
+            // Definitions with their legends and names in three languages.
+            Access::Data { .. } => limits.body_bytes.max(256 << 10),
             _ => limits.body_bytes,
         };
         let handler = r.handler.layer(DefaultBodyLimit::max(body)).layer(

@@ -14,16 +14,17 @@ pub struct Tls {
     pub key: PathBuf,
 }
 
-/// Where the server stands. The server itself never opens connections to the
-/// outside in any mode, except to the configured directory (LDAP).
+/// Where the server stands, and with that where it may connect to: the
+/// directory (LDAP), the update repository, and the data sources through
+/// `dataengine::net`, the only place that knows the rules for them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Mode {
     Online,
     #[default]
     OnPremise,
-    /// No network but the own one: the directory must have a private address
-    /// and nothing may be downloaded.
+    /// No network but the own one: the directory must have a private address,
+    /// sources and updates only addresses of [`Config::internal_nets`].
     AirGapped,
 }
 
@@ -35,6 +36,16 @@ impl Mode {
             Self::Online => "online",
             Self::OnPremise => "on-premise",
             Self::AirGapped => "air-gapped",
+        }
+    }
+}
+
+impl From<Mode> for dataengine::Mode {
+    fn from(m: Mode) -> Self {
+        match m {
+            Mode::Online => Self::Online,
+            Mode::OnPremise => Self::OnPremise,
+            Mode::AirGapped => Self::AirGapped,
         }
     }
 }
@@ -108,6 +119,9 @@ pub struct Limits {
     pub data_timeout: Duration,
     /// Unfinished uploads of map packages.
     pub uploads: usize,
+    /// A file an administrator makes a source of.
+    pub import_bytes: usize,
+    pub themes: usize,
 }
 
 impl Default for Limits {
@@ -139,6 +153,8 @@ impl Default for Limits {
             chunk_bytes: 8 << 20,
             data_timeout: Duration::from_secs(600),
             uploads: 16,
+            import_bytes: 64 << 20,
+            themes: 200,
         }
     }
 }
@@ -175,6 +191,17 @@ pub struct Config {
     /// Lets administrators of the first organization install, switch and
     /// delete datasets over HTTP.
     pub manage_data: bool,
+    /// Runs the data engine: external sources and their layers.
+    pub sources: bool,
+    /// Networks of the organization: the only ones sources marked as internal
+    /// may use, and the only ones at all when air-gapped.
+    pub internal_nets: Vec<IpNet>,
+    /// `http://host:port` of an agreed proxy for requests to the outside.
+    pub gateway: Option<String>,
+    /// Told to those sources that want to know who asks.
+    pub contact: Option<String>,
+    /// Repository of packages made by `jmaps-hub`.
+    pub updates_url: Option<String>,
     /// Sign-in through a directory.
     pub ldap: Option<LdapConfig>,
     pub limits: Limits,
@@ -198,6 +225,11 @@ impl Config {
             reload_interval: Duration::from_secs(5),
             mode: Mode::default(),
             manage_data: false,
+            sources: true,
+            internal_nets: Vec::new(),
+            gateway: None,
+            contact: None,
+            updates_url: None,
             ldap: None,
             limits: Limits::default(),
         }
@@ -209,8 +241,77 @@ impl Config {
             .unwrap_or_else(|| KeySource::File(self.state_dir.join("master.key")))
     }
 
+    /// Settings that contradict each other must not be found out at night by
+    /// a failing update.
+    pub fn check_network(&self) -> anyhow::Result<()> {
+        use anyhow::{Context, ensure};
+        let air_gapped = self.mode == Mode::AirGapped;
+        for (ip, bits) in self.internal_nets.iter().map(IpNet::parts) {
+            // The whole internet is nobody's own network.
+            let least = if ip.is_ipv4() { 8 } else { 7 };
+            ensure!(
+                bits >= least,
+                "--internal-net {ip}/{bits} is too wide: /{least} is the most"
+            );
+        }
+        if let Some(g) = &self.gateway {
+            ensure!(!air_gapped, "an air-gapped server cannot have a gateway");
+            let u: axum::http::Uri = g.parse().ok().context("the gateway is http://host:port")?;
+            ensure!(
+                u.scheme_str() == Some("http")
+                    && u.port_u16().is_some()
+                    && matches!(u.path(), "" | "/")
+                    && u.authority().is_some_and(|a| !a.as_str().contains('@')),
+                "the gateway is http://host:port"
+            );
+        }
+        if let Some(c) = &self.contact {
+            ensure!(
+                c.len() <= 200 && c.bytes().all(|b| (0x20..0x7f).contains(&b)),
+                "the contact is up to 200 printable latin characters"
+            );
+        }
+        if let Some(u) = &self.updates_url {
+            let u: axum::http::Uri = u.parse().ok().context("the address of updates")?;
+            let host = u.host().unwrap_or_default();
+            ensure!(
+                matches!(u.scheme_str(), Some("http" | "https"))
+                    && !host.is_empty()
+                    && u.query().is_none()
+                    && u.authority().is_some_and(|a| !a.as_str().contains('@')),
+                "the address of updates is http(s)://host/path"
+            );
+            if air_gapped {
+                // A name is checked at every connection, after it is resolved.
+                let ip = host.trim_matches(['[', ']']).parse::<std::net::IpAddr>();
+                ensure!(
+                    match ip {
+                        Ok(ip) => self.internal_nets.iter().any(|n| n.contains(ip)),
+                        Err(_) => !self.internal_nets.is_empty(),
+                    },
+                    "an air-gapped server takes updates only from an address of --internal-net"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// What the data engine and the client of the repository may reach.
+    pub fn net_policy(&self) -> dataengine::net::Policy {
+        dataengine::net::Policy {
+            air_gapped: self.mode == Mode::AirGapped,
+            internal: self.internal_nets.iter().map(IpNet::parts).collect(),
+            gateway: self.gateway.clone(),
+            contact: self.contact.clone(),
+        }
+    }
+
     pub fn database(&self) -> PathBuf {
         self.state_dir.join("maps.db")
+    }
+
+    pub fn engine_dir(&self) -> PathBuf {
+        self.state_dir.join("engine")
     }
 
     /// Names and public keys of those whose map packages are accepted.

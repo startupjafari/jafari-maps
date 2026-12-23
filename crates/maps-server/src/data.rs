@@ -3,6 +3,7 @@
 //! A request holds an [`Arc`] to the dataset it started with, so a new
 //! version never disturbs it; the old files are unmapped after the last user.
 
+use crate::catalog::index::LayerIndex;
 use crate::features::FeatureIndex;
 use crate::store::AuditEvent;
 use crate::terrain::{TerrainInfo, TerrainSet};
@@ -44,13 +45,16 @@ impl Manifest {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Source {
     #[serde(default)]
-    id: String,
+    pub id: String,
     #[serde(default)]
     version: String,
     #[serde(default)]
-    license: String,
-    attribution: String,
-    url: String,
+    pub license: String,
+    pub attribution: String,
+    pub url: String,
+    /// Time of the last change in an OSM extract.
+    #[serde(default, skip_serializing)]
+    pub timestamp: Option<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -162,11 +166,18 @@ pub struct FeatureSet {
     pub file: FeatureFile,
     /// Set by a background task; `None` inside when building failed.
     index: OnceLock<Option<FeatureIndex>>,
+    /// The same for the layers of the map; only of the main file.
+    layers: OnceLock<Option<LayerIndex>>,
 }
 
 impl FeatureSet {
     pub fn index(&self) -> Option<&FeatureIndex> {
         self.index.get()?.as_ref()
+    }
+
+    /// `None`: being built; `Some(None)`: it failed.
+    pub fn layers(&self) -> Option<Option<&LayerIndex>> {
+        self.layers.get().map(Option::as_ref)
     }
 }
 
@@ -223,6 +234,10 @@ impl Dataset {
                 .as_ref()
                 .map_or_else(Vec::new, routing::Router::profiles),
         }
+    }
+
+    pub fn signature(&self) -> &blake3::Hash {
+        &self.signature
     }
 
     /// For ordering: the smaller dataset is the more specific one.
@@ -347,6 +362,7 @@ fn load(path: &Path, m: Manifest, signature: blake3::Hash, full: bool) -> anyhow
         anyhow::Ok(FeatureSet {
             file: FeatureFile::open(p)?,
             index: OnceLock::new(),
+            layers: OnceLock::new(),
         })
     };
     open("features.jgf", &mut |p, _| {
@@ -671,30 +687,42 @@ impl Catalog {
         let own = d.features.iter().map(|f| ("features.jgf", f));
         let layers = d.extras.iter().map(|(n, f)| (&n[..], f));
         own.chain(layers)
-            .filter_map(|(file, f)| self.index_file(d, file, f))
+            .flat_map(|(file, f)| self.index_file(d, file, f))
             .collect()
     }
 
-    fn index_file(&self, d: &Dataset, file: &str, f: &FeatureSet) -> Option<String> {
-        let sum = &d.manifest.files.get(file)?.blake3;
+    fn index_file(&self, d: &Dataset, file: &str, f: &FeatureSet) -> Vec<String> {
+        let Some(sum) = d.manifest.files.get(file).map(|f| &f.blake3) else {
+            return Vec::new();
+        };
         let name = format!("{}.idx", sum.to_ascii_lowercase());
         // The sum comes from the manifest and is not trusted as a file name.
         if sum.len() != 64 || !safe_name(sum) {
-            return None;
+            return Vec::new();
         }
+        let failed = |e: &anyhow::Error| {
+            tracing::error!(
+                dataset = d.manifest.id,
+                file,
+                error = %format!("{e:#}"),
+                "cannot index the features"
+            );
+        };
         f.index.get_or_init(|| {
             FeatureIndex::open_or_build(&self.index_dir.join(&name), &f.file)
-                .inspect_err(|e| {
-                    tracing::error!(
-                        dataset = d.manifest.id,
-                        file,
-                        error = %format!("{e:#}"),
-                        "cannot index the features"
-                    );
-                })
+                .inspect_err(failed)
                 .ok()
         });
-        Some(name)
+        if file != "features.jgf" {
+            return vec![name];
+        }
+        let layers = format!("{}.layers.idx", sum.to_ascii_lowercase());
+        f.layers.get_or_init(|| {
+            LayerIndex::open_or_build(&self.index_dir.join(&layers), &f.file)
+                .inspect_err(failed)
+                .ok()
+        });
+        vec![name, layers]
     }
 
     fn build_indexes(&self) {

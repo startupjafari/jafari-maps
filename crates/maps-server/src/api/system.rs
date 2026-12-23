@@ -65,9 +65,23 @@ pub async fn metrics(
         .map(|d| (d.manifest.id.clone(), d.manifest.version.clone()))
         .collect();
     let open = app.config.limits.max_connections - app.connections.available_permits();
-    (
-        [(header::CONTENT_TYPE, "text/plain; version=0.0.4")],
-        app.metrics.render(&datasets, open),
-    )
-        .into_response()
+    let mut text = app.metrics.render(&datasets, open);
+    let state = super::sources::blocking(&app, |app| {
+        let Some(engine) = &app.engine else {
+            return Ok(String::new());
+        };
+        let s = app.layer_state()?;
+        for x in &s.sources {
+            if let Some(last) = &x.last_run {
+                let id = &x.definition.id;
+                let runs = || engine.runs(id, 1000).unwrap_or_default();
+                app.metrics.count_runs(id, last, app.started, runs);
+            }
+        }
+        Ok(app.metrics.render_sources(&s.sources))
+    })
+    .await;
+    // The rest is worth more than an error.
+    text.push_str(&state.unwrap_or_default());
+    ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], text).into_response()
 }
