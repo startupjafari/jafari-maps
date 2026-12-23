@@ -599,3 +599,97 @@ fn real_answers() {
         assert_eq!(r.state, RunState::Unchanged, "{id}");
     }
 }
+
+#[test]
+fn another_area() {
+    let b = Bench::new(Mode::Online);
+    let e = b.open();
+    let mut d = definition("a");
+    d.kind = definition::Kind::Reference;
+    d.schedule.every = "30d".into();
+    e.add(d).unwrap();
+    e.update("a", on()).unwrap();
+    // One in ten is in the west.
+    let mut records = row(300, 1);
+    for r in records.iter_mut().step_by(10) {
+        r["lon"] = json!(50.0);
+    }
+    assert_eq!(b.sync(&e, &records).version, Some(1));
+    let area = |a: Option<[f64; 4]>| Patch {
+        area: Some(a),
+        ..Patch::default()
+    };
+    // Not outside of what the description allows, and not a wrong one.
+    for a in [[40.0, 40.0, 55.0, 56.0], [55.0, 40.0, 50.0, 56.0]] {
+        assert!(matches!(
+            e.update("a", area(Some(a))),
+            Err(Error::Invalid(_))
+        ));
+    }
+    let west = [46.0, 40.0, 55.0, 56.0];
+    e.update("a", area(Some(west))).unwrap();
+    let s = e.source("a").unwrap();
+    assert_eq!((s.area, s.definition.bbox), (Some(west), west));
+    // Soon, and not in thirty days.
+    assert!(s.next_run.unwrap() <= b.time.load(SeqCst) + 60);
+    // Ten times fewer, but that is what was wanted: not a sharp drop.
+    let r = b.sync(&e, &records);
+    assert_eq!((r.state, r.version), (RunState::Done, Some(2)));
+    assert_eq!((all(&e, "a").len(), r.dropped["outside"]), (30, 270));
+    assert!(e.source("a").unwrap().next_run.unwrap() > b.time.load(SeqCst) + 86400);
+    // From now on it is one again.
+    let r = b.sync(&e, &records[..11]);
+    assert_eq!(r.state, RunState::Done, "less than a hundred before");
+    drop(e);
+    let e = b.open();
+    assert_eq!(e.source("a").unwrap().area, Some(west));
+    e.update("a", area(None)).unwrap();
+    let s = e.source("a").unwrap();
+    assert_eq!((s.area, s.definition.bbox[2]), (None, 88.0));
+    b.sync(&e, &records);
+    assert_eq!(all(&e, "a").len(), 300);
+    let r = b.sync(&e, &records[..11]);
+    assert_eq!(r.error.as_deref(), Some("sharp_drop"));
+}
+
+/// A set of tiles has no tile where there is nothing.
+#[test]
+fn missing_tiles_of_a_set() {
+    let b = Bench::new(Mode::Online);
+    let e = b.open();
+    let mut d = raster("a");
+    d.request.as_mut().unwrap().urls = vec!["https://example.org/{z}/{x}/{y}.png".into()];
+    e.add(d).unwrap();
+    b.answers(|g| match g.url.contains("/3/") {
+        true => Ok(reply(PNG)),
+        false => Err(NetError::Http(404)),
+    });
+    b.pass(100);
+    let r = e.sync("a", "manual").unwrap();
+    assert_eq!(r.state, RunState::Done);
+    assert!(r.dropped["no_tile"] > 0);
+    // Nothing at all is not a picture of nothing.
+    b.answers(|_| Err(NetError::Http(404)));
+    b.pass(100);
+    let r = e.sync("a", "manual").unwrap();
+    assert_eq!(r.error.as_deref(), Some("nothing_readable"));
+}
+
+/// Settings and data of the version 0.3.0, before there were areas.
+#[test]
+fn a_directory_of_an_older_program() {
+    let b = Bench::new(Mode::Online);
+    let e = b.with_source();
+    b.sync(&e, &row(3, 1));
+    drop(e);
+    let c = rusqlite::Connection::open(b.dir.path().join("engine/engine.db")).unwrap();
+    c.execute_batch(
+        "ALTER TABLE sources DROP COLUMN area; ALTER TABLE sources DROP COLUMN resized;
+         PRAGMA application_id = 1;",
+    )
+    .unwrap();
+    drop(c);
+    let e = b.open();
+    assert_eq!(e.source("a").unwrap().area, None);
+    assert_eq!(all(&e, "a").len(), 3);
+}

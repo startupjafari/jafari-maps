@@ -28,7 +28,8 @@ base64.workspace = true
 ureq.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
-rusqlite.workspace = true
+# Reading GeoPackage out of memory, with limits.
+rusqlite = { workspace = true, features = ["serialize", "limits"] }
 chrono.workspace = true
 zeroize.workspace = true
 tracing.workspace = true

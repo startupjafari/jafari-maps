@@ -39,6 +39,10 @@ pub enum Format {
     Kml,
     Gpx,
     Geoparquet,
+    /// A ZIP with one or more layers; `records` is the name of one.
+    Shapefile,
+    /// The same for tables of a GeoPackage.
+    Geopackage,
     Wfs,
     Wms,
 }
@@ -97,6 +101,9 @@ pub struct Definition {
     /// Page of an object on the site of the source, `https` with `{id}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<String>,
+    /// Large: a built-in source that runs only when the administrator wants it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
     /// Other sources report the same events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub same_event: Option<SameEvent>,
@@ -264,14 +271,25 @@ pub struct LegendEntry {
     pub names: Names,
 }
 
-/// A small pyramid of 256 pixel Mercator tiles, downloaded whole.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A small pyramid of 256 pixel Mercator tiles, downloaded whole: 1000 tiles
+/// at most, see [`crate::formats::wms::MAX_TILES`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Raster {
     pub layer: String,
     #[serde(default)]
     pub style: String,
     pub min_zoom: u8,
-    /// All zooms together: 400 tiles at most.
+    pub max_zoom: u8,
+    /// Deeper zooms of a part of the box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<Detail>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Detail {
+    pub bbox: [f64; 4],
+    /// Above that of the pyramid. Zooms the limit has no place for are left out.
     pub max_zoom: u8,
 }

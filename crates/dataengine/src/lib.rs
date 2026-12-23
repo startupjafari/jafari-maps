@@ -90,6 +90,17 @@ pub struct Patch {
     pub every: Option<u64>,
     /// Not for built-in sources.
     pub definition: Option<Definition>,
+    /// Another area than the one of the description; `Some(None)` returns to it.
+    pub area: Option<Option<[f64; 4]>>,
+}
+
+/// An object that was found but not read.
+#[derive(Clone, Debug)]
+pub struct Place {
+    row: i64,
+    pub id: Box<str>,
+    /// West, south, east, north; of a point both corners are the same.
+    pub bounds: [f64; 4],
 }
 
 #[derive(Clone, Debug, Default)]
@@ -247,6 +258,18 @@ impl Engine {
     /// Objects of the current version, and how many match without the limit.
     pub fn query(&self, id: &str, q: &Query) -> Result<(Vec<Object>, u64)> {
         self.core.query(id, q)
+    }
+
+    /// Where the objects of [`Engine::query`] are, all of them, without
+    /// reading them.
+    pub fn places(&self, id: &str, q: &Query) -> Result<Vec<Place>> {
+        self.core.places(id, q)
+    }
+
+    /// The objects of some [`Place`]s; one that was forgotten meanwhile is
+    /// `None`.
+    pub fn objects_at(&self, id: &str, places: &[&Place]) -> Result<Vec<Option<Object>>> {
+        self.core.objects_at(id, places)
     }
 
     pub fn object(&self, id: &str, object: &str) -> Result<Object> {

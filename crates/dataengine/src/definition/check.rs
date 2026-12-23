@@ -507,6 +507,7 @@ mod tests {
                     style: String::new(),
                     min_zoom: 0,
                     max_zoom: 12,
+                    detail: None,
                 });
             },
         ];

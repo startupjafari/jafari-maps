@@ -3,7 +3,7 @@
 use crate::definition::check::{MAX_BYTES, seconds};
 use crate::definition::{Definition, Request};
 use crate::engine::{Core, Entry, json};
-use crate::formats::{self, FormatError, wms};
+use crate::formats::{self, FormatError, Limits, wms};
 use crate::model::{Object, Run, RunState, Shape, TestReport};
 use crate::net::{self, Get, NetError, Reply};
 use crate::quality::{self, Dropped};
@@ -232,7 +232,7 @@ impl Job<'_> {
                 replies.push(if r.not_modified {
                     None
                 } else {
-                    Some(formats::read(self.r.format, &r.bytes, &self.d.mapping)?)
+                    Some(read(self.r.format, &r.bytes, self.d)?)
                 });
                 // The parsed ones are, so all together have one limit.
                 let read = replies.iter().flatten().map(|r| r.records.len());
@@ -244,15 +244,15 @@ impl Job<'_> {
                 got.not_modified = true;
                 return Ok(got);
             }
-            for (i, read) in replies.into_iter().enumerate() {
-                let read = match read {
+            for (i, reply) in replies.into_iter().enumerate() {
+                let read = match reply {
                     Some(r) => r,
                     // Its neighbour has changed: this one is needed whole too.
                     None => {
                         let mut r = self.fetch(&self.get(self.url(&self.r.urls[i]), None))?;
                         got.bytes += r.transferred;
                         fresh.urls[i] = (r.etag.take(), r.last_modified.take());
-                        formats::read(self.r.format, &r.bytes, &self.d.mapping)?
+                        read(self.r.format, &r.bytes, self.d)?
                     }
                 };
                 all.add(read, &mut got)?;
@@ -284,7 +284,7 @@ impl Job<'_> {
             if last.replace(hash) == Some(hash) {
                 return Ok(());
             }
-            let read = formats::read(self.r.format, &r.bytes, &self.d.mapping)?;
+            let read = read(self.r.format, &r.bytes, self.d)?;
             let records = read.read;
             all.add(read, got)?;
             // An offset steps by the size of a page: a short one is the last.
@@ -311,7 +311,18 @@ impl Job<'_> {
         }
         let base = self.url(base);
         for (z, x, y) in wms::tiles(raster, self.d.bbox)? {
-            let r = self.fetch(&self.get(wms::tile_url(&base, raster, z, x, y), None))?;
+            let get = self.get(wms::tile_url(&base, raster, z, x, y), None);
+            if self.cancel.load(Relaxed) {
+                return Err(Failure::CANCELLED);
+            }
+            let r = match self.core.fetch.get(&get) {
+                // A set of tiles has none where there is nothing to show.
+                Err(NetError::Http(404 | 204)) if base.contains("{z}") => {
+                    quality::count(&mut got.dropped, "no_tile", 1);
+                    continue;
+                }
+                r => r?,
+            };
             let media = wms::check_tile(&r.bytes)?;
             got.bytes += r.transferred;
             got.read += 1;
@@ -321,6 +332,9 @@ impl Job<'_> {
                 return Err(Failure::new("too_large"));
             }
             got.tiles.extend(Item::tile((z, x, y), media, r.bytes));
+        }
+        if got.tiles.is_empty() {
+            return Err(Failure::new("nothing_readable"));
         }
         Ok(got)
     }
@@ -382,6 +396,19 @@ impl Reader {
         }
         Ok(())
     }
+}
+
+/// What is outside the area does not take memory.
+fn read(
+    format: crate::definition::Format,
+    data: &[u8],
+    d: &Definition,
+) -> Result<formats::Read, FormatError> {
+    let limits = Limits {
+        area: Some(d.bbox),
+        ..Limits::default()
+    };
+    formats::read_within(format, data, &d.mapping, &limits)
 }
 
 fn newest(objects: &[Object]) -> Option<i64> {
@@ -474,6 +501,10 @@ impl Core {
             n => (60u64 << (n - 1).min(20)).min((6 * HOUR).max(e.at_least())),
         };
         let spread = random % (wait / 10).clamp(1, 300);
+        // Another area: as soon as the source may be asked.
+        if e.row.resized && e.row.failures == 0 {
+            return self.earliest(e);
+        }
         let next = last.min(self.now()).saturating_add((wait + spread) as i64);
         next.max(self.earliest(e))
     }
@@ -629,7 +660,7 @@ impl Core {
             return Ok(self.not_modified(id, r)?);
         }
         let objects = quality::filter(&e.definition, got.objects, self.now(), &mut r.dropped);
-        if objects.is_empty() && all_bad(got.read, &r.dropped) {
+        if objects.is_empty() && got.tiles.is_empty() && all_bad(got.read, &r.dropped) {
             return Err(Failure::new("nothing_readable"));
         }
         let content = Content {
@@ -713,7 +744,9 @@ impl Core {
         }
 
         let before = current.as_ref().map_or(0, |c| c.objects);
-        if new.from == Origin::Network && quality::fell(d, before, objects) {
+        let resized = self.db.read(|c| central::source(c, id))?;
+        let resized = resized.is_some_and(|s| s.resized);
+        if new.from == Origin::Network && !resized && quality::fell(d, before, objects) {
             // Kept, but not installed: the administrator switches to it if the
             // source is right.
             r.state = RunState::Rejected;
@@ -841,10 +874,7 @@ impl Core {
         let data = std::fs::read(file).map_err(io)?;
         let mut got = Got::default();
         let mut all = Reader::default();
-        all.add(
-            formats::read(format, &data, &e.definition.mapping)?,
-            &mut got,
-        )?;
+        all.add(read(format, &data, &e.definition)?, &mut got)?;
         drop(data);
         // Only for `locate`: nothing is requested.
         let request = Request {
@@ -944,7 +974,7 @@ impl Core {
         t.bytes = r.transferred;
         let seen = formats::inspect(job.r.format, &r.bytes, &d.mapping);
         (t.fields, t.records) = (seen.fields, seen.records);
-        let read = formats::read(job.r.format, &r.bytes, &d.mapping)?;
+        let read = read(job.r.format, &r.bytes, d)?;
         let mut got = Got::default();
         let mut all = Reader::default();
         all.add(read, &mut got)?;

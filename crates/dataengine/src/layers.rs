@@ -1,6 +1,6 @@
 //! Layer files of packages, part 6 of the contract: writing, looking, installing.
 
-use crate::definition::{Definition, Shape, check};
+use crate::definition::{Definition, Raster, Shape, check};
 use crate::engine::{Core, json};
 use crate::formats::wms;
 use crate::model::{Object, Run, RunState};
@@ -489,17 +489,22 @@ fn short(id: &str) -> [u8; 16] {
 }
 
 fn tile(d: &Definition, t: Tile) -> Result<Item> {
-    let zooms = d.raster.as_ref().map(|r| r.min_zoom..=r.max_zoom);
-    if !zooms.is_some_and(|z| z.contains(&t.z)) {
+    let deep = |r: &Raster| r.detail.as_ref().map_or(r.max_zoom, |d| d.max_zoom);
+    let zooms = d.raster.as_ref().map(|r| (r.min_zoom..=deep(r), r));
+    let Some((_, r)) = zooms.filter(|(z, _)| z.contains(&t.z)) else {
         return Err(bad("a tile the source does not have"));
-    }
+    };
+    let area = match &r.detail {
+        Some(x) if t.z > r.max_zoom => x.bbox,
+        _ => d.bbox,
+    };
     let data = STANDARD.decode(&t.data).map_err(|_| bad("a wrong tile"))?;
     let media = wms::check_tile(&data).map_err(|_| bad("a tile is not a picture"))?;
     if data.len() > MAX_TILE {
         return Err(bad("a tile is too large"));
     }
     Item::tile((t.z, t.x, t.y), media, data)
-        .filter(|i| touches(&i.bounds, &d.bbox))
+        .filter(|i| touches(&i.bounds, &area))
         .ok_or_else(|| bad("a tile outside"))
 }
 

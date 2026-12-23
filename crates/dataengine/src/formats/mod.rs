@@ -1,13 +1,17 @@
 //! Readers of the formats: bytes and a [`crate::definition::Mapping`] become objects.
 
 mod geometry;
+mod gpkg;
 mod json;
 mod parquet;
 mod record;
+mod shapefile;
 mod table;
 pub mod wfs;
+mod wkb;
 pub mod wms;
 mod xml;
+mod zip;
 
 use crate::definition::{Format, Mapping, Paging};
 use crate::model::{Field, Object};
@@ -27,6 +31,9 @@ pub struct Limits {
     pub depth: usize,
     /// After decompression of a `.gz` or a Parquet file.
     pub bytes: u64,
+    /// West, south, east, north: what is elsewhere is dropped at once, as
+    /// `outside`.
+    pub area: Option<[f64; 4]>,
 }
 
 impl Default for Limits {
@@ -36,6 +43,7 @@ impl Default for Limits {
             vertices: 200_000,
             depth: 64,
             bytes: 100_000_000,
+            area: None,
         }
     }
 }
@@ -106,7 +114,7 @@ pub fn read_within(
     mapping: &Mapping,
     limits: &Limits,
 ) -> Result<Read, FormatError> {
-    let data = unpack(data, limits)?;
+    let data = unpack(format, data, limits)?;
     let mapping = with_usual_times(format, &data, mapping);
     let mut mapper = Mapper::new(&mapping, kind(format, &data), limits)?;
     if matches!(format, Format::Csv | Format::Geoparquet) {
@@ -153,6 +161,8 @@ fn records(
         Format::Kml => xml::kml(data, limits, each),
         Format::Gpx => xml::gpx(data, limits, each),
         Format::Geoparquet => parquet::records(data, mapping.geometry.as_deref(), limits, each),
+        Format::Shapefile => shapefile::records(data, list, limits, each),
+        Format::Geopackage => gpkg::records(data, list, limits, each),
         Format::Wfs if is_json(data) => json::features(data, list, limits, each),
         Format::Wfs => wfs::records(data, limits, each),
         Format::Wms => Err(FormatError::Mapping("WMS has no records".into())),
@@ -168,7 +178,7 @@ fn kind(format: Format, data: &[u8]) -> Kind {
     match format {
         Format::Json | Format::Geoparquet => Kind::Json,
         Format::Geojson => Kind::Feature,
-        Format::Csv => Kind::Table,
+        Format::Csv | Format::Shapefile | Format::Geopackage => Kind::Table,
         Format::Wfs if is_json(data) => Kind::Feature,
         _ => Kind::Xml,
     }
@@ -197,23 +207,37 @@ fn memchr(data: &[u8], word: &[u8]) -> bool {
     data.windows(word.len()).any(|w| w == word)
 }
 
-/// A file may come packed: `.gz`, and `.kmz`, which is a ZIP.
-fn unpack<'d>(data: &'d [u8], limits: &Limits) -> Result<Cow<'d, [u8]>, FormatError> {
-    let bad = |format| FormatError::Syntax { format, at: 0 };
+/// A file may come packed: `.gz`, or in a ZIP, as KML does in `.kmz`.
+fn unpack<'d>(
+    format: Format,
+    data: &'d [u8],
+    limits: &Limits,
+) -> Result<Cow<'d, [u8]>, FormatError> {
     let out = if data.starts_with(&[0x1f, 0x8b]) {
         let mut out = Vec::new();
         flate2::read::MultiGzDecoder::new(data)
             .take(limits.bytes + 1)
             .read_to_end(&mut out)
-            .map_err(|_| bad("gzip"))?;
+            .map_err(|_| FormatError::Syntax {
+                format: "gzip",
+                at: 0,
+            })?;
         out
-    } else if data.starts_with(b"PK\x03\x04") {
-        use geosource::shapefile::{ShapeError, unzip_up_to};
-        let max = usize::try_from(limits.bytes).unwrap_or(usize::MAX);
-        unzip_up_to(data, ".kml", max).map_err(|e| match e {
-            ShapeError::TooLarge => FormatError::TooLarge,
-            _ => bad("zip"),
-        })?
+    } else if format != Format::Shapefile && zip::is_zip(data) {
+        let endings: &[&str] = match format {
+            Format::Json | Format::Geojson => &[".geojson", ".json"],
+            Format::Csv => &[".csv", ".tsv", ".txt"],
+            Format::Gpx => &[".gpx"],
+            Format::Geoparquet => &[".parquet", ".geoparquet"],
+            Format::Geopackage => &[".gpkg"],
+            Format::Xml => &[".xml"],
+            _ => &[".kml"],
+        };
+        let all = zip::members(data)?;
+        let one = endings
+            .iter()
+            .find_map(|e| all.iter().find(|m| m.stem(e).is_some()));
+        one.ok_or(FormatError::NoRecords)?.whole(limits.bytes)?
     } else {
         return Ok(Cow::Borrowed(data));
     };
@@ -292,12 +316,14 @@ const LISTS: usize = 10;
 /// Works with an empty and a wrong mapping, only its `records` matters.
 pub fn inspect(format: Format, data: &[u8], mapping: &Mapping) -> Inspect {
     let limits = Limits::default();
-    let Ok(data) = unpack(data, &limits) else {
+    let Ok(data) = unpack(format, data, &limits) else {
         return Inspect::default();
     };
     let mut lists = match format {
         Format::Json => json::lists(&data),
         Format::Xml => xml::lists(&data, &limits),
+        Format::Shapefile => shapefile::layers(&data).unwrap_or_default(),
+        Format::Geopackage => gpkg::layers(&data).unwrap_or_default(),
         _ => Vec::new(),
     };
     lists.truncate(LISTS);
@@ -400,5 +426,7 @@ fn encode(s: &str) -> String {
     out
 }
 
+#[cfg(test)]
+mod gis_tests;
 #[cfg(test)]
 mod tests;

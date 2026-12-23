@@ -1,5 +1,5 @@
 use super::*;
-use crate::definition::{Definition, NumberClasses, Prop, Raster};
+use crate::definition::{Definition, Detail, NumberClasses, Prop, Raster};
 use crate::model::Shape;
 
 fn m(toml: &str) -> Mapping {
@@ -937,6 +937,7 @@ fn wms_tiles() {
         style: String::new(),
         min_zoom: 3,
         max_zoom: 6,
+        detail: None,
     };
     let url = wms::tile_url(
         "https://e.org/ows?TIME=2026-12-22&layers=x",
@@ -982,6 +983,32 @@ fn wms_tiles() {
     };
     assert!(wms::tiles(&deep, [46.0, 40.0, 88.0, 56.0]).is_err());
     assert!(wms::tiles(&raster, [f64::NAN, 0.0, 1.0, 1.0]).is_err());
+
+    let world = [-180.0, -90.0, 180.0, 90.0];
+    let with = |bbox, max_zoom| Raster {
+        min_zoom: 0,
+        max_zoom: 4,
+        detail: Some(Detail { bbox, max_zoom }),
+        ..raster.clone()
+    };
+    let r = with([46.0, 40.0, 88.0, 56.0], 7);
+    let list = wms::tiles(&r, world).unwrap();
+    assert!(
+        list.len() < 600 && list.contains(&(7, 91, 47)),
+        "{}",
+        list.len()
+    );
+    assert!(
+        list.iter()
+            .all(|t| t.0 < 5 || (18..=24).contains(&(t.1 >> (t.0 - 5))))
+    );
+    assert_eq!(wms::detail(&r, world).unwrap().max_zoom, 7);
+    // There is no place for the seventh zoom of half a world, nor for the fifth.
+    let r = with([0.0, 0.0, 180.0, 80.0], 7);
+    assert_eq!(wms::detail(&r, world).unwrap().max_zoom, 5);
+    assert_eq!(wms::detail(&with(world, 7), world), None);
+    assert_eq!(wms::tiles(&with(world, 7), world).unwrap().len(), 341);
+    assert!(wms::tiles(&with(world, 4), world).is_err());
 
     assert_eq!(wms::check_tile(&png(256, 256)).unwrap(), "image/png");
     assert_eq!(wms::picture(&png(640, 480)).unwrap().1, (640, 480));

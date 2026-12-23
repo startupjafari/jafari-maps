@@ -415,6 +415,12 @@ impl<'a> Mapper<'a> {
             None if !address.is_empty() => (Shape::Point([f64::NAN; 2]), Some(address.join(", "))),
             None => return Err("no_geometry"),
         };
+        if let Some(area) = &self.limits.area
+            && address.is_none()
+            && !crate::quality::touches(&crate::quality::bounds(&geometry), area)
+        {
+            return Err("outside");
+        }
         if geometry::vertices(&geometry) > self.limits.vertices {
             return Err("too_many_vertices");
         }
