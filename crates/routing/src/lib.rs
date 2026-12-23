@@ -4,17 +4,21 @@
 
 mod build;
 mod cancel;
+mod cells;
 #[doc(hidden)]
 pub mod check;
-mod contract;
 mod cost;
+mod cut;
 mod format;
 mod guide;
 mod heap;
 mod heights;
 mod import;
+mod over;
+mod pages;
 mod phrases;
 mod query;
+mod roads;
 mod route;
 mod slope;
 mod snap;

@@ -1,5 +1,5 @@
-//! An independent answer to compare with: plain Dijkstra on the graph before
-//! contraction. Not part of the API; used by tests and `examples/verify.rs`.
+//! An independent answer to compare with: plain Dijkstra on the graph made
+//! straight from the network. Not part of the API; used by tests and `examples/verify.rs`.
 
 use crate::cancel::Cancel;
 use crate::format::{NONE, STATE_MASK};
@@ -8,17 +8,30 @@ use crate::query::Space;
 use crate::route::{RouteError, Router};
 use crate::states::{self, Base};
 use crate::vehicle::Vehicle;
-use crate::{Profile, cost};
+use crate::{Profile, cost, cut};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::path::Path;
 
+const SMALL: cut::Sizes = cut::Sizes {
+    smallest: 5,
+    growth: 3,
+};
+
+/// Like [`crate::build`], but with tiny cells: small maps then have several
+/// levels of them.
+pub fn build_small(pbf: &Path, terrain: Option<&Path>, out: &Path) -> anyhow::Result<crate::Stats> {
+    crate::build::build_with(pbf, terrain, out, "{}", SMALL, &|_, _| {})
+}
+
 pub struct Roads(Network);
 
 impl Roads {
-    /// `terrain` must be the file the graph was built with.
-    pub fn read(pbf: &Path, terrain: Option<&Path>) -> anyhow::Result<Self> {
-        Ok(Self(import::read(pbf, terrain, &|_, _| {})?))
+    /// `terrain` must be the file the graph was built with; `small`: see
+    /// [`build_small`].
+    pub fn read(pbf: &Path, terrain: Option<&Path>, small: bool) -> anyhow::Result<Self> {
+        let sizes = if small { SMALL } else { cut::SIZES };
+        Ok(Self(import::read(pbf, terrain, sizes, &|_, _| {})?))
     }
 }
 
@@ -127,11 +140,11 @@ pub fn file_cost(
     let e = router.engine(profile, Some(vehicle))?;
     let cancel = Cancel::default();
     let search = e.search(avoid, &cancel);
-    let Some((_, start)) = e.graph.states(from).next() else {
+    let Some((_, start)) = e.states(from)?.first().copied() else {
         return Ok(None);
     };
     let mut best = None;
-    for (_, goal) in e.graph.states(to) {
+    for (_, goal) in e.states(to)? {
         let cycle = (goal == start).then_some(start);
         // On foot nobody needs to come back to the same junction.
         if cycle.is_some() && profile as usize == cost::FOOT {

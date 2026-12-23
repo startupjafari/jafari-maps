@@ -49,9 +49,9 @@ fn straight_way_and_exact_geometry() {
         assert!(b.passes(&r, 300.0, 40.0));
         assert_eq!(r.geometry.len(), 3);
         assert!(near(r.distance, 302.7 + 402.0, 1.0), "{}", r.distance);
-        // The middle vertex is the one from the source, to the last digit.
-        let v = m.position(300.0, 40.0).map(|x| (x * 1e7).round() / 1e7);
-        assert_eq!(r.geometry[1], v);
+        // Inner vertices are kept to 1e-6 of a degree, 11 cm.
+        let v = m.position(300.0, 40.0).map(|x| (x * 1e6).round() / 1e6);
+        assert!((0..2).all(|k| near(r.geometry[1][k], v[k], 1e-9)));
         let sum: f64 = r.legs[0].steps.iter().map(|s| s.distance).sum();
         assert!(near(sum, r.distance, 0.05));
     }

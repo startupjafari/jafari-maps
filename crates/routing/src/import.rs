@@ -1,8 +1,10 @@
 //! From a PBF file to the road network in memory.
 
 use crate::cost;
+use crate::cut;
 use crate::format::{Seg, flag, node};
 use crate::heights::{self, TerrainStats};
+use crate::pages::ROWS;
 use crate::tags::{self, WayAttr};
 use crate::truck;
 use crate::vehicle::Limits;
@@ -26,8 +28,15 @@ pub struct Network {
     pub geom: Vec<u8>,
     pub name_index: Vec<u32>,
     pub names: Vec<u8>,
-    /// Compass bearing when leaving each end of a segment (`from`, `to`).
-    pub heads: Vec<[f32; 2]>,
+    /// Compass bearing when leaving each end of a segment (`from`, `to`), as
+    /// it is stored: in 1/256 of a turn.
+    pub heads: Vec<[u8; 2]>,
+    /// The first junction and the first segment of every smallest cell, and
+    /// where the last one ends. Both begin a page: the numbers left over are
+    /// not used, which keeps the others in place when a road is added.
+    pub leaves: Vec<[u32; 2]>,
+    /// See [`cut::Cells::starts`].
+    pub starts: [Vec<u32>; cut::LEVELS - 1],
     /// Forbidden sequences of directed segments by profile, none on foot;
     /// two elements — an ordinary turn, more — through a way.
     forbidden: [Vec<Vec<u32>>; cost::PROFILES],
@@ -66,9 +75,11 @@ impl Network {
 
     /// Clockwise turn angle in `[-180, 180]`.
     pub fn angle(&self, a: u32, b: u32) -> f64 {
-        let arrive = self.heads[a as usize / 2][1 - (a & 1) as usize] + 180.0;
-        let leave = self.heads[b as usize / 2][(b & 1) as usize];
-        normalize(f64::from(leave - arrive))
+        let head = |d: u32, end: u32| {
+            let h = self.heads[d as usize / 2][((d ^ end) & 1) as usize];
+            f64::from(h) * 360.0 / 256.0
+        };
+        normalize(head(b, 0) - head(a, 1) - 180.0)
     }
 
     /// Roads the profile can use in at least one direction at a junction.
@@ -253,8 +264,13 @@ struct Piece {
     /// Range in `refs`, both ends included.
     first: u32,
     last: u32,
+    leaf: u32,
+    inner: bool,
     key: u64,
 }
+
+/// Length in centimetres, bearings of both ends, inner points.
+type Shape = (u32, [u8; 2], Vec<u8>);
 
 const MISSING: Coord = Coord::new(i32::MIN, i32::MIN);
 
@@ -267,6 +283,7 @@ fn hilbert_key(c: Coord) -> u64 {
 pub fn read(
     path: &Path,
     terrain: Option<&Path>,
+    sizes: cut::Sizes,
     progress: &(dyn Fn(&str, f32) + Sync),
 ) -> anyhow::Result<Network> {
     let pbf = PbfFile::open(path)?;
@@ -413,6 +430,8 @@ pub fn read(
                         way: way as u32,
                         first: f,
                         last: i - 1,
+                        leaf: 0,
+                        inner: false,
                         key: 0,
                     });
                 }
@@ -428,6 +447,8 @@ pub fn read(
                         way: way as u32,
                         first: f,
                         last: i,
+                        leaf: 0,
+                        inner: false,
                         key: 0,
                     });
                     first = Some(i);
@@ -441,13 +462,8 @@ pub fn read(
         pieces.len() < 1 << 28,
         "too many road segments for one graph"
     );
-    // Neighbours on the map become neighbours on disk.
-    pieces.par_iter_mut().for_each(|p| {
-        let line = &refs[p.first as usize..=p.last as usize];
-        p.key = hilbert_key(coords[line[line.len() / 2] as usize]);
-    });
-    pieces.par_sort_unstable_by_key(|p| (p.key, p.way, p.first));
-
+    // Neighbours on the map become neighbours on disk: junctions and segments
+    // are stored by the cells of the network they are in.
     let mut order: Vec<(u64, u32)> = pieces
         .par_iter()
         .flat_map_iter(|p| [p.first, p.last])
@@ -459,6 +475,20 @@ pub fn read(
     order.par_sort_unstable();
     order.dedup();
     let mut number = vec![u32::MAX; ids.len()];
+    for (&(_, p), i) in order.iter().zip(0..) {
+        number[p as usize] = i;
+    }
+    progress("cells", 0.0);
+    let ends = |p: &Piece| [p.first, p.last].map(|r| refs[r as usize] as usize);
+    let cells = {
+        let places: Vec<[i32; 2]> = (order.par_iter())
+            .map(|(_, p)| [coords[*p as usize].lon, coords[*p as usize].lat])
+            .collect();
+        let edges = pieces.par_iter().map(|p| ends(p).map(|p| number[p]));
+        cut::cut(&places, edges.collect(), sizes)
+    };
+    let mut leaves: Vec<[u32; 2]> = Vec::with_capacity(cells.sizes.len() + 1);
+    let mut leaf_of = vec![0u32; order.len() + cells.sizes.len() * ROWS];
     let mut net = Network {
         limits: vec![Limits::NONE],
         conditions_skipped: skipped,
@@ -471,22 +501,65 @@ pub fn read(
             list.len() as u32 - 1
         })
     };
-    for &(_, p) in &order {
-        number[p as usize] = net.nodes.len() as u32;
-        let c = coords[p as usize];
-        net.nodes.push([c.lon, c.lat]);
-        net.node_flags.push(flags.get(&p).copied().unwrap_or(0));
-        if let Some(l) = narrow.get(&p) {
-            let l = number_of(*l, &mut net.limits);
-            net.passage.insert(number[p as usize], l);
+    let mut rest = &cells.order[..];
+    for (size, leaf) in cells.sizes.iter().zip(0..) {
+        let own;
+        (own, rest) = rest.split_at(*size as usize);
+        leaves.push([net.nodes.len() as u32, 0]);
+        for &i in own {
+            let (_, p) = order[i as usize];
+            let v = net.nodes.len() as u32;
+            number[p as usize] = v;
+            leaf_of[v as usize] = leaf;
+            let c = coords[p as usize];
+            net.nodes.push([c.lon, c.lat]);
+            net.node_flags.push(flags.get(&p).copied().unwrap_or(0));
+            if let Some(l) = narrow.get(&p) {
+                let l = number_of(*l, &mut net.limits);
+                net.passage.insert(v, l);
+                net.node_flags[v as usize] |= node::PASSAGE;
+            }
+        }
+        // Unused numbers up to the next page.
+        let last = net.nodes[net.nodes.len() - 1];
+        net.nodes
+            .resize(net.nodes.len().next_multiple_of(ROWS), last);
+        net.node_flags.resize(net.nodes.len(), node::UNUSED);
+    }
+    leaves.push([net.nodes.len() as u32, 0]);
+    net.starts = cells.starts;
+    drop(order);
+    pieces.par_iter_mut().for_each(|p| {
+        let line = &refs[p.first as usize..=p.last as usize];
+        let [a, b] = ends(p).map(|p| leaf_of[number[p] as usize]);
+        p.leaf = a;
+        // Roads to other cells come first: their numbers are far apart.
+        p.inner = a == b;
+        p.key = hilbert_key(coords[line[line.len() / 2] as usize]);
+    });
+    drop(leaf_of);
+    pieces.par_sort_unstable_by_key(|p| (p.leaf, p.inner, p.key, p.way, p.first));
+    // `None`: a number that is not used.
+    let mut slots: Vec<Option<Piece>> = Vec::with_capacity(pieces.len() * 4 / 3);
+    let mut pieces = pieces.into_iter().peekable();
+    for leaf in 0..leaves.len() as u32 {
+        slots.resize_with(slots.len().next_multiple_of(ROWS), || None);
+        leaves[leaf as usize][1] = slots.len() as u32;
+        while let Some(p) = pieces.next_if(|p| p.leaf == leaf) {
+            slots.push(Some(p));
         }
     }
-    drop(order);
+    drop(pieces);
+    let pieces = slots;
+    net.leaves = leaves;
 
     // Geometry, lengths and bearings.
-    let shapes: Vec<(u32, [f32; 2], Vec<u8>)> = pieces
+    let shapes: Vec<Shape> = pieces
         .par_iter()
         .map(|p| {
+            let Some(p) = p else {
+                return Shape::default();
+            };
             let line: Vec<Coord> = refs[p.first as usize..=p.last as usize]
                 .iter()
                 .map(|r| coords[*r as usize])
@@ -501,13 +574,29 @@ pub fn read(
                 g.resize(g.len().next_multiple_of(4), 0);
             }
             let cm = (geodesy::length(&line) * 100.0).round() as u32;
-            let heads = [head(line.iter()), head(line.iter().rev())];
+            let turn = |deg: f32| (deg * 256.0 / 360.0).round() as u32 as u8;
+            let heads = [head(line.iter()), head(line.iter().rev())].map(turn);
             (cm, heads, g)
         })
         .collect();
     net.geom = vec![0; 4];
     let urban = settlements(&pieces, &shapes, &attrs, &refs, &coords);
+    let mut leaf = 0;
     for (p, (len_cm, heads, g)) in pieces.iter().zip(&shapes) {
+        while net.leaves[leaf + 1][1] as usize <= net.segs.len() {
+            leaf += 1;
+        }
+        let Some(p) = p else {
+            let n = net.leaves[leaf][0];
+            net.segs.push(Seg {
+                from: n,
+                to: n,
+                flags: flag::UNUSED,
+                ..Seg::default()
+            });
+            net.heads.push([0; 2]);
+            continue;
+        };
         let (a, name) = &attrs[p.way as usize];
         let mid = coords[refs[((p.first + p.last) / 2) as usize] as usize];
         let in_town = urban.contains(&cell(mid));
@@ -560,6 +649,7 @@ pub fn read(
                 s.limit[dir] = number_of(r.hard[dir], &mut net.limits);
                 let l = number_of(r.through[dir], &mut net.limits);
                 if l != 0 && s.speed[cost::TRUCK * 2 + dir] > 0 {
+                    s.flags |= flag::THROUGH;
                     net.through
                         .insert(net.segs.len() as u32 * 2 + dir as u32, l);
                 }
@@ -569,11 +659,12 @@ pub fn read(
         net.heads.push(*heads);
     }
     drop(shapes);
-    (net.name_index, net.names) = (names.index, names.data);
+    names.arrange(&mut net);
 
     // Adjacency.
     let mut index = vec![0u32; net.nodes.len() + 1];
-    for s in &net.segs {
+    let used = |s: &&Seg| s.flags & flag::UNUSED == 0;
+    for s in net.segs.iter().filter(used) {
         index[s.from as usize + 1] += 1;
         index[s.to as usize + 1] += 1;
     }
@@ -581,8 +672,8 @@ pub fn read(
         index[i] += index[i - 1];
     }
     let mut fill = index.clone();
-    net.adj = vec![0; net.segs.len() * 2];
-    for (i, s) in net.segs.iter().enumerate() {
+    net.adj = vec![0; index[index.len() - 1] as usize];
+    for (i, s) in net.segs.iter().enumerate().filter(|(_, s)| used(s)) {
         for (n, d) in [(s.from, 0), (s.to, 1)] {
             let at = &mut fill[n as usize];
             net.adj[*at as usize] = i as u32 * 2 + d;
@@ -595,7 +686,9 @@ pub fn read(
     let used: HashSet<u32> = way_of.values().copied().collect();
     let mut segs_of: HashMap<u32, Vec<u32>> = HashMap::new();
     for (i, p) in pieces.iter().enumerate() {
-        if used.contains(&p.way) {
+        if let Some(p) = p
+            && used.contains(&p.way)
+        {
             segs_of.entry(p.way).or_default().push(i as u32);
         }
     }
@@ -635,6 +728,15 @@ pub fn read(
     for f in &mut net.forbidden {
         f.sort_unstable();
         f.dedup();
+    }
+    for i in 0..cost::PROFILES {
+        for f in std::mem::take(&mut net.forbidden[i]) {
+            for d in &f[..f.len() - 1] {
+                let n = net.ends(*d).1;
+                net.node_flags[n as usize] |= node::RULE;
+            }
+            net.forbidden[i].push(f);
+        }
     }
     crate::states::enclose(&mut net);
     match terrain {
@@ -677,8 +779,8 @@ fn cell(c: Coord) -> (i32, i32) {
 /// Cells inside settlements: OSM rarely says that a limit of 60 km/h applies
 /// because of the settlement, but streets with houses give it away.
 fn settlements(
-    pieces: &[Piece],
-    shapes: &[(u32, [f32; 2], Vec<u8>)],
+    pieces: &[Option<Piece>],
+    shapes: &[Shape],
     attrs: &[(WayAttr, u32)],
     refs: &[u32],
     coords: &[Coord],
@@ -686,6 +788,7 @@ fn settlements(
     use crate::format::class;
     let mut metres: HashMap<(i32, i32), f32> = HashMap::new();
     for (p, s) in pieces.iter().zip(shapes) {
+        let Some(p) = p else { continue };
         let c = attrs[p.way as usize].0.class;
         if c == class::RESIDENTIAL || c == class::LIVING_STREET {
             let mid = coords[refs[((p.first + p.last) / 2) as usize] as usize];
@@ -848,6 +951,30 @@ impl Names {
         self.data.extend_from_slice(&rec);
         self.known.insert(rec, i);
         i
+    }
+}
+
+impl Names {
+    /// Numbers names in the order of the segments: neighbours, which often
+    /// share them, get close numbers.
+    fn arrange(self, net: &mut Network) {
+        let mut number = vec![0u32; self.index.len()];
+        net.name_index = vec![0];
+        net.names = vec![0; 5];
+        for s in net.segs.iter_mut().filter(|s| s.name != 0) {
+            let old = s.name as usize;
+            if number[old] == 0 {
+                number[old] = net.name_index.len() as u32;
+                net.name_index.push(net.names.len() as u32);
+                let at = self.index[old] as usize;
+                let end = self
+                    .index
+                    .get(old + 1)
+                    .map_or(self.data.len(), |e| *e as usize);
+                net.names.extend_from_slice(&self.data[at..end]);
+            }
+            s.name = number[old];
+        }
     }
 }
 

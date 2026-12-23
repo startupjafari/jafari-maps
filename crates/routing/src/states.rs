@@ -1,11 +1,13 @@
-//! The graph a search really runs on: one per profile.
+//! The graph a search really runs on, one per profile, made in memory from the
+//! network. Searches compute it from the file, see `roads.rs`; this one is
+//! what they are checked against, and it tells which roads are cut off.
 //!
 //! For cars and bicycles a state is "has just travelled this directed
 //! segment", so every turn is an arc with its own cost. Pedestrians turn for
 //! free, and their states are plain junctions, which halves the size.
 
 use crate::cost::{self, FOOT, TRUCK};
-use crate::format::{NONE, PHASE_SHIFT, class, flag, node, phase};
+use crate::format::{NONE, PHASE_SHIFT, class, flag, phase};
 use crate::import::{Network, blocked};
 use crate::vehicle::Limits;
 use rayon::prelude::*;
@@ -74,18 +76,18 @@ pub struct Base {
 }
 
 /// Turn restrictions prepared for lookups.
-struct Forbidden {
+pub struct Forbidden {
     pairs: HashSet<(u32, u32)>,
     long: HashSet<Vec<u32>>,
     /// Beginnings (two or more segments) of the long ones. Having travelled
     /// one of them is part of the state.
-    begun: HashMap<Vec<u32>, usize>,
+    pub begun: HashMap<Vec<u32>, usize>,
     /// First segments of the long ones.
     first: HashSet<u32>,
 }
 
 impl Forbidden {
-    fn new(list: &[Vec<u32>]) -> Self {
+    pub fn new(list: &[Vec<u32>]) -> Self {
         let mut f = Self {
             pairs: HashSet::new(),
             long: HashSet::new(),
@@ -108,7 +110,7 @@ impl Forbidden {
     }
 
     /// `None` — forbidden, else the longest beginning now in progress.
-    fn step(&self, history: &[u32], next: u32) -> Option<Option<usize>> {
+    pub fn step(&self, history: &[u32], next: u32) -> Option<Option<usize>> {
         let last = history[history.len() - 1];
         if self.pairs.contains(&(last, next)) {
             return None;
@@ -295,13 +297,6 @@ fn entries(net: &Network) -> (Vec<Limits>, HashMap<u32, [u32; 4]>) {
     (list, out)
 }
 
-/// Cost of arriving at a junction on foot.
-fn arrival(flags: u16) -> u32 {
-    let gate = if flags & node::GATE != 0 { 20 } else { 0 };
-    let border = if flags & node::BORDER != 0 { 6000 } else { 0 };
-    gate + border + cost::gate_weight(flags, FOOT)
-}
-
 fn by_junction(net: &Network) -> Base {
     let n = net.nodes.len();
     let mut map = vec![NONE; n];
@@ -381,7 +376,7 @@ fn by_junction(net: &Network) -> Base {
             };
             out.push(BaseArc {
                 to,
-                weight: w + boarding + arrival(net.node_flags[u as usize]),
+                weight: w + boarding + cost::arrival(net.node_flags[u as usize]),
                 segment: d,
                 kinds: seg.kinds(),
                 limit: 0,

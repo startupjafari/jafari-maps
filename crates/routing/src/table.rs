@@ -1,4 +1,4 @@
-//! A table of numbers in which every column takes only as many bits as its
+//! A table of numbers in files of schema 3 (now `pages.rs`), in which every column takes only as many bits as its
 //! largest value needs. Rows are read one by one, straight from the file.
 //!
 //! Layout: rows and columns (`u32` each), a byte with the width of every
@@ -64,6 +64,7 @@ impl<'a> Table<'a> {
 }
 
 /// Bytes of a table with the given rows.
+#[cfg(test)]
 pub fn pack<const N: usize>(rows: impl ExactSizeIterator<Item = [u32; N]> + Clone) -> Vec<u8> {
     const { assert!(N <= COLUMNS) };
     let mut most = [0u32; N];

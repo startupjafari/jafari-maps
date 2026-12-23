@@ -1,5 +1,6 @@
-//! Searches in a contraction hierarchy: the shortest path, its expansion to
-//! road segments, and alternatives.
+//! Searches in a contraction hierarchy, which files up to 0.3 have: the
+//! shortest path, its expansion to road segments, and alternatives. Files that
+//! are written now have cells instead, see `over.rs`.
 
 use crate::cancel::Cancel;
 use crate::format::{Arc, Damaged, Hierarchy, NONE, View};
@@ -13,6 +14,7 @@ pub struct Space {
     pub forward: Labels,
     pub backward: Labels,
     pub checks: [Labels; 2],
+    pub inner: Labels,
     top: Vec<[Reach; 2]>,
 }
 
@@ -72,9 +74,9 @@ struct Reach {
 }
 
 /// Alternatives may be this much longer than the best route.
-const STRETCH: f64 = 1.3;
+pub const STRETCH: f64 = 1.3;
 /// ... may share this much of it,
-const SHARE: f64 = 0.72;
+pub const SHARE: f64 = 0.72;
 /// ... and must be shortest paths themselves over this part of its length on
 /// both sides of the point where they were found.
 const LOCAL: f64 = 0.2;
@@ -89,9 +91,9 @@ const DETOUR: f64 = 1.75;
 /// size of the best route.
 const SQUARES: i64 = 24;
 /// Trips from this many road segments on are long.
-const LONG: usize = 400;
+pub const LONG: usize = 400;
 /// The clock is read once in this many steps.
-const PATIENCE: usize = 64;
+pub const PATIENCE: usize = 64;
 
 /// More hops than any real route has; damaged files may loop.
 const MAX_HOPS: usize = 1 << 22;
@@ -113,7 +115,7 @@ fn stretched(cost: u32) -> u32 {
 }
 
 /// Segments travelled more than once, in either direction.
-fn repeated(p: &Path) -> impl Iterator<Item = u32> {
+pub fn repeated(p: &Path) -> impl Iterator<Item = u32> {
     let mut seen = HashSet::new();
     p.hops
         .iter()
@@ -245,13 +247,10 @@ impl Search<'_> {
     }
 
     /// Cost only; used for checks.
-    pub fn cost(
-        &self,
-        sides: [&mut Labels; 2],
-        from: &[Seed],
-        to: &[Seed],
-    ) -> Result<Option<u32>, Halt> {
-        Ok(self.meet(sides, from, to, None, false)?.map(|m| m.cost))
+    fn check(&self, sides: &mut [Labels; 2], from: u32, to: u32) -> Result<Option<u32>, Halt> {
+        let [f, b] = sides;
+        let m = self.meet([f, b], &[(from, 0)], &[(to, 0)], None, false)?;
+        Ok(m.map(|m| m.cost))
     }
 
     /// The path through a meeting state, and how many of its hops precede it.
@@ -444,15 +443,10 @@ impl Search<'_> {
                     cycle: None,
                 },
             )?;
-            if self.acceptable(
-                &mut space.checks,
-                &p,
-                middle,
-                &out,
-                &mut used,
-                &twice,
-                false,
-            )? {
+            let checks = &mut space.checks;
+            if acceptable(&p, middle, 0, &out, &mut used, &twice, false, |a, b| {
+                self.check(checks, a, b)
+            })? {
                 out.push(p);
             }
         }
@@ -638,7 +632,10 @@ impl Search<'_> {
                 cost,
                 hops,
             };
-            if self.acceptable(&mut space.checks, &p, middle, out, used, twice, true)? {
+            let checks = &mut space.checks;
+            if acceptable(&p, middle, 0, out, used, twice, true, |a, b| {
+                self.check(checks, a, b)
+            })? {
                 out.push(p);
             }
         }
@@ -657,69 +654,74 @@ impl Search<'_> {
         let c = self.view.node(junction).ok()?;
         Some([c.lon, c.lat])
     }
+}
 
-    #[allow(clippy::too_many_arguments)]
-    fn acceptable(
-        &self,
-        checks: &mut [Labels; 2],
-        p: &Path,
-        middle: usize,
-        chosen: &[Path],
-        used: &mut Vec<HashSet<u32>>,
-        twice: &HashSet<u32>,
-        long: bool,
-    ) -> Result<bool, Halt> {
-        for c in &chosen[used.len()..] {
-            used.push(c.hops.iter().map(|h| h.segment).collect());
-        }
-        // The same street twice is a detour, not an alternative, unless the
-        // best path does it too: one may have to turn round at the start.
-        if repeated(p).any(|s| !twice.contains(&s)) {
+/// Is a path through `middle` worth offering next to the chosen ones?
+/// `certain`: so much of it on both sides of the middle is known to be the
+/// shortest; `cost` finds the shortest between two states.
+#[allow(clippy::too_many_arguments)]
+pub fn acceptable(
+    p: &Path,
+    middle: usize,
+    certain: u64,
+    chosen: &[Path],
+    used: &mut Vec<HashSet<u32>>,
+    twice: &HashSet<u32>,
+    long: bool,
+    cost: impl FnOnce(u32, u32) -> Result<Option<u32>, Halt>,
+) -> Result<bool, Halt> {
+    for c in &chosen[used.len()..] {
+        used.push(c.hops.iter().map(|h| h.segment).collect());
+    }
+    // The same street twice is a detour, not an alternative, unless the
+    // best path does it too: one may have to turn round at the start.
+    if repeated(p).any(|s| !twice.contains(&s)) {
+        return Ok(false);
+    }
+    let total: u64 = p.hops.iter().map(|h| u64::from(h.weight)).sum();
+    let mut reach = (f64::from(chosen[0].cost) * LOCAL) as u64;
+    for (i, u) in used.iter().enumerate() {
+        let shared: u64 = p
+            .hops
+            .iter()
+            .filter(|h| u.contains(&h.segment))
+            .map(|h| u64::from(h.weight))
+            .sum();
+        if shared as f64 > SHARE * total as f64 {
             return Ok(false);
         }
-        let total: u64 = p.hops.iter().map(|h| u64::from(h.weight)).sum();
-        let mut reach = (f64::from(chosen[0].cost) * LOCAL) as u64;
-        for (i, u) in used.iter().enumerate() {
-            let shared: u64 = p
-                .hops
-                .iter()
-                .filter(|h| u.contains(&h.segment))
-                .map(|h| u64::from(h.weight))
-                .sum();
-            if shared as f64 > SHARE * total as f64 {
+        // Across a country two whole corridors are rarely equal for a
+        // fifth of the trip. There the detour itself is the measure.
+        if long && i == 0 {
+            let own = (total - shared) as f64;
+            let best: u64 = chosen[0].hops.iter().map(|h| u64::from(h.weight)).sum();
+            if own > DETOUR * best.saturating_sub(shared) as f64 {
                 return Ok(false);
             }
-            // Across a country two whole corridors are rarely equal for a
-            // fifth of the trip. There the detour itself is the measure.
-            if long && i == 0 {
-                let own = (total - shared) as f64;
-                let best: u64 = chosen[0].hops.iter().map(|h| u64::from(h.weight)).sum();
-                if own > DETOUR * best.saturating_sub(shared) as f64 {
-                    return Ok(false);
-                }
-                reach = (own * LOCAL) as u64;
-            }
+            reach = (own * LOCAL) as u64;
         }
-        let (mut a, mut z, mut before, mut after) = (middle, middle, 0u64, 0u64);
-        // Whole segments that fit: a road longer than the window cannot be
-        // cut shorter inside it.
-        while a > 0 && before + u64::from(p.hops[a - 1].weight) <= reach {
-            a -= 1;
-            before += u64::from(p.hops[a].weight);
-        }
-        while z < p.hops.len() && after + u64::from(p.hops[z].weight) <= reach {
-            after += u64::from(p.hops[z].weight);
-            z += 1;
-        }
-        if a == z {
-            return Ok(true);
-        }
-        let (x, y) = (p.hops[a].from, p.hops[z - 1].to);
-        if x == y {
-            return Ok(false);
-        }
-        let [f, b] = checks;
-        let shortest = self.cost([f, b], &[(x, 0)], &[(y, 0)])?;
-        Ok(shortest.map(u64::from) == Some(before + after))
     }
+    let (mut a, mut z, mut before, mut after) = (middle, middle, 0u64, 0u64);
+    // Whole segments that fit: a road longer than the window cannot be
+    // cut shorter inside it.
+    while a > 0 && before + u64::from(p.hops[a - 1].weight) <= reach {
+        a -= 1;
+        before += u64::from(p.hops[a].weight);
+    }
+    while z < p.hops.len() && after + u64::from(p.hops[z].weight) <= reach {
+        after += u64::from(p.hops[z].weight);
+        z += 1;
+    }
+    if a == z {
+        return Ok(true);
+    }
+    let (x, y) = (p.hops[a].from, p.hops[z - 1].to);
+    if x == y {
+        return Ok(false);
+    }
+    if before.max(after) <= certain {
+        return Ok(true);
+    }
+    let shortest = cost(x, y)?;
+    Ok(shortest.map(u64::from) == Some(before + after))
 }

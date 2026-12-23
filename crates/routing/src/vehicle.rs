@@ -68,6 +68,14 @@ pub struct Load {
     hazmat: bool,
 }
 
+impl Load {
+    /// Does everything that stops the usual truck stop this one?
+    pub fn is_usual_or_larger(&self) -> bool {
+        let usual = Vehicle::default().load();
+        usual.is_some_and(|u| self.size.iter().zip(&u.size).all(|(a, b)| a >= b))
+    }
+}
+
 /// The largest vehicle a road lets through: height, width, length in cm,
 /// weight and axle load in 10 kg. `MAX`: no limit is known.
 #[repr(C)]
