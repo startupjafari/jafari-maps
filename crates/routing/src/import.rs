@@ -4,6 +4,8 @@ use crate::cost;
 use crate::format::{Seg, flag, node};
 use crate::heights::{self, TerrainStats};
 use crate::tags::{self, WayAttr};
+use crate::truck;
+use crate::vehicle::Limits;
 use geocore::{Coord, geodesy, hilbert, varint};
 use geosource::pbf::{MemberKind, PbfError, PbfFile, Tags, Want};
 use rayon::prelude::*;
@@ -26,15 +28,28 @@ pub struct Network {
     pub names: Vec<u8>,
     /// Compass bearing when leaving each end of a segment (`from`, `to`).
     pub heads: Vec<[f32; 2]>,
-    /// Forbidden sequences of directed segments for cars and bicycles;
+    /// Forbidden sequences of directed segments by profile, none on foot;
     /// two elements — an ordinary turn, more — through a way.
-    pub forbidden: [Vec<Vec<u32>>; 2],
+    forbidden: [Vec<Vec<u32>>; cost::PROFILES],
+    /// Distinct limits for trucks, the first is "none"; the rest here and
+    /// `Seg::limit` are numbers in this list.
+    pub limits: Vec<Limits>,
+    /// Directed segments: who may pass through, not only come to an address.
+    pub through: HashMap<u32, u32>,
+    /// Junctions: who fits through what stands there.
+    pub passage: HashMap<u32, u32>,
+    /// Tags with conditions for trucks that are not taken into account.
+    pub conditions_skipped: usize,
     pub restrictions: usize,
     /// Restrictions that could not be tied to the network unambiguously.
     pub restrictions_skipped: usize,
 }
 
 impl Network {
+    pub fn forbidden(&self, profile: usize) -> &[Vec<u32>] {
+        &self.forbidden[profile]
+    }
+
     pub fn ends(&self, d: u32) -> (u32, u32) {
         let s = &self.segs[d as usize / 2];
         if d & 1 == 0 {
@@ -135,8 +150,8 @@ struct RawRestriction {
     to: i64,
     via_node: Option<i64>,
     via_ways: Vec<i64>,
-    /// Applies to cars, to bicycles.
-    who: [bool; 2],
+    /// By profile.
+    who: [bool; cost::PROFILES],
 }
 
 fn restriction(tags: Tags, members: &[(MemberKind, i64, &str)], out: &mut Vec<RawRestriction>) {
@@ -155,13 +170,18 @@ fn restriction(tags: Tags, members: &[(MemberKind, i64, &str)], out: &mut Vec<Ra
         .iter()
         .find_map(|k| tags.get(k));
     let bike = tags.get("restriction:bicycle");
+    let truck = ["restriction:hgv", "restriction:motor_vehicle"]
+        .iter()
+        .find_map(|k| tags.get(k));
+    let heavy = truck::turn(tags);
     let except: HashSet<&str> = tags
         .get("except")
         .map(|v| v.split(';').map(str::trim).collect())
         .unwrap_or_default();
     let ex_car = except.contains("motorcar") || except.contains("motor_vehicle");
     let ex_bike = except.contains("bicycle");
-    let mut add = |value: &str, who: [bool; 2]| {
+    let ex_truck = except.contains("hgv") || except.contains("motor_vehicle");
+    let mut add = |value: &str, who: [bool; cost::PROFILES]| {
         let (only, rest) = match (value.strip_prefix("no_"), value.strip_prefix("only_")) {
             (Some(r), _) => (false, r),
             (_, Some(r)) => (true, r),
@@ -202,14 +222,25 @@ fn restriction(tags: Tags, members: &[(MemberKind, i64, &str)], out: &mut Vec<Ra
         }
     };
     if let Some(v) = car {
-        add(v, [!ex_car, false]);
+        add(v, [!ex_car, false, false, false]);
     }
     if let Some(v) = bike {
-        add(v, [false, true]);
+        add(v, [false, false, true, false]);
+    }
+    if let Some(v) = truck {
+        add(v, [false, false, false, !ex_truck]);
+    }
+    if let Some(v) = heavy {
+        add(v, [false, false, false, !ex_truck]);
     }
     if let Some(v) = general {
-        let who = [!ex_car && car.is_none(), !ex_bike && bike.is_none()];
-        if who != [false, false] {
+        let who = [
+            !ex_car && car.is_none(),
+            false,
+            !ex_bike && bike.is_none(),
+            !ex_truck && truck.is_none(),
+        ];
+        if who.contains(&true) {
             add(v, who);
         }
     }
@@ -264,6 +295,8 @@ pub fn read(
     let mut refs: Vec<i64> = Vec::new();
     let mut way_of: HashMap<i64, u32> = HashMap::new();
     let mut names = Names::default();
+    let mut rules: HashMap<u32, truck::Rules> = HashMap::new();
+    let mut skipped = 0;
     pbf.for_each_ordered(Want::WAYS, |b| {
         for w in &b.ways {
             let t = b.way_tags(w);
@@ -274,7 +307,17 @@ pub fn read(
             if line.len() < 2 {
                 continue;
             }
-            let Some(a) = tags::way(t) else { continue };
+            let Some((a, truck)) = tags::way(t) else {
+                continue;
+            };
+            skipped += truck.skipped as usize;
+            if [truck.hard, truck.through]
+                .concat()
+                .iter()
+                .any(|l| !l.is_none())
+            {
+                rules.insert(attrs.len() as u32, truck);
+            }
             if mentioned.contains(&w.id) {
                 way_of.insert(w.id, attrs.len() as u32);
             }
@@ -321,6 +364,7 @@ pub fn read(
     }
     let mut coords = vec![MISSING; ids.len()];
     let mut flags: HashMap<u32, u16> = HashMap::new();
+    let mut narrow: HashMap<u32, Limits> = HashMap::new();
     let mut at = 0usize;
     let mut last = i64::MIN;
     pbf.for_each_ordered(Want::NODES, |b| {
@@ -339,6 +383,11 @@ pub fn read(
                     let f = tags::node(t);
                     if f != 0 {
                         flags.insert(at as u32, f);
+                        junction[at] = true;
+                    }
+                    let l = truck::node(t);
+                    if !l.is_none() {
+                        narrow.insert(at as u32, l);
                         junction[at] = true;
                     }
                 }
@@ -410,12 +459,27 @@ pub fn read(
     order.par_sort_unstable();
     order.dedup();
     let mut number = vec![u32::MAX; ids.len()];
-    let mut net = Network::default();
+    let mut net = Network {
+        limits: vec![Limits::NONE],
+        conditions_skipped: skipped,
+        ..Network::default()
+    };
+    let mut known = HashMap::from([(Limits::NONE, 0u32)]);
+    let mut number_of = |l: Limits, list: &mut Vec<Limits>| {
+        *known.entry(l).or_insert_with(|| {
+            list.push(l);
+            list.len() as u32 - 1
+        })
+    };
     for &(_, p) in &order {
         number[p as usize] = net.nodes.len() as u32;
         let c = coords[p as usize];
         net.nodes.push([c.lon, c.lat]);
         net.node_flags.push(flags.get(&p).copied().unwrap_or(0));
+        if let Some(l) = narrow.get(&p) {
+            let l = number_of(*l, &mut net.limits);
+            net.passage.insert(number[p as usize], l);
+        }
     }
     drop(order);
 
@@ -482,12 +546,23 @@ pub fn read(
                     continue;
                 }
                 s.speed[profile * 2 + dir] = match (profile, ferry) {
-                    (cost::CAR, Some(v)) => v.round() as u8,
+                    (cost::CAR | cost::TRUCK, Some(v)) => v.round() as u8,
                     (_, Some(v)) => (v * 5.0).round() as u8,
                     (cost::CAR, None) => tags::car_speed(a, dir, in_town),
+                    (cost::TRUCK, None) => tags::truck_speed(a, dir, in_town),
                     (cost::FOOT, None) => a.foot,
                     _ => a.bike,
                 };
+            }
+        }
+        if let Some(r) = rules.get(&p.way) {
+            for dir in 0..2 {
+                s.limit[dir] = number_of(r.hard[dir], &mut net.limits);
+                let l = number_of(r.through[dir], &mut net.limits);
+                if l != 0 && s.speed[cost::TRUCK * 2 + dir] > 0 {
+                    net.through
+                        .insert(net.segs.len() as u32 * 2 + dir as u32, l);
+                }
             }
         }
         net.segs.push(s);
@@ -545,9 +620,9 @@ pub fn read(
         for id in &r.via_ways {
             ways.push(find(*id).as_slice());
         }
-        for (i, profile) in [cost::CAR, cost::BIKE].into_iter().enumerate() {
+        for i in 0..cost::PROFILES {
             if r.who[i] {
-                match resolve(&net, profile, r, find(r.from), via, &ways, find(r.to)) {
+                match resolve(&net, i, r, find(r.from), via, &ways, find(r.to)) {
                     Some(list) => {
                         net.forbidden[i].extend(list);
                         net.restrictions += usize::from(i == 0);
@@ -778,5 +853,5 @@ impl Names {
 
 /// True when a junction blocks the profile.
 pub fn blocked(flags: u16, profile: usize) -> bool {
-    flags & (node::BLOCK_CAR << profile) != 0
+    flags & node::block(profile) != 0
 }

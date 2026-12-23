@@ -1,12 +1,14 @@
 //! Requests and answers: from points on the map to finished routes.
 
 use crate::Profile;
+use crate::cancel::Cancel;
 use crate::cost::{self, FOOT};
 use crate::format::{self, Damaged, Hierarchy, NONE, View, flag, phase, snap_bit};
 use crate::guide;
 use crate::phrases::Lang;
-use crate::query::{Path, Search, Seed, Space};
+use crate::query::{Halt, Path, Search, Seed, Space};
 use crate::snap::{self, Snap};
+use crate::vehicle::{Load, Vehicle};
 use geocore::{Coord, geodesy};
 use geoformat::{Container, FileKind};
 use serde::{Deserialize, Serialize};
@@ -41,6 +43,9 @@ pub struct RouteRequest {
     /// Direction of travel at the first point, degrees clockwise from north.
     #[serde(default)]
     pub depart_bearing: Option<f64>,
+    /// Only for [`Profile::Truck`]; without it the usual truck is meant.
+    #[serde(default)]
+    pub vehicle: Option<Vehicle>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -134,10 +139,25 @@ pub enum RouteError {
     PointTooFar(usize),
     #[error("there is no route between these points")]
     NoRoute,
+    #[error("the vehicle is impossible, or the profile is not a truck")]
+    BadVehicle,
+    #[error("the graph has no profile `{}`", .0.name())]
+    NoProfile(Profile),
+    #[error("the calculation was stopped")]
+    Timeout,
     #[error(transparent)]
     Damaged(#[from] Damaged),
     #[error(transparent)]
     File(#[from] geoformat::Error),
+}
+
+impl From<Halt> for RouteError {
+    fn from(h: Halt) -> Self {
+        match h {
+            Halt::Damaged => Damaged.into(),
+            Halt::Stopped => Self::Timeout,
+        }
+    }
 }
 
 impl RouteError {
@@ -150,6 +170,9 @@ impl RouteError {
             Self::BadBearing => "bad_bearing",
             Self::PointTooFar(_) => "point_too_far",
             Self::NoRoute => "no_route",
+            Self::BadVehicle => "bad_vehicle",
+            Self::NoProfile(_) => "no_profile",
+            Self::Timeout => "timeout",
             Self::Damaged(_) | Self::File(_) => "data_damaged",
         }
     }
@@ -157,7 +180,8 @@ impl RouteError {
     /// Suitable HTTP status.
     pub fn status(&self) -> u16 {
         match self {
-            Self::PointTooFar(_) | Self::NoRoute => 404,
+            Self::PointTooFar(_) | Self::NoRoute | Self::NoProfile(_) => 404,
+            Self::Timeout => 503,
             Self::Damaged(_) | Self::File(_) => 500,
             _ => 400,
         }
@@ -202,6 +226,21 @@ impl RouteError {
                 "Бұл нүктелердің арасында маршрут табылмады",
                 "Маршрут между этими точками не найден",
                 "No route was found between these points",
+            ),
+            Self::BadVehicle => text(
+                "Көліктің өлшемдері қате немесе профиль жүк көлігіне арналмаған",
+                "Неверные размеры машины, или профиль не грузовой",
+                "The vehicle size is invalid, or the profile is not a truck",
+            ),
+            Self::NoProfile(_) => text(
+                "Бұл картада мұндай көлік түріне арналған маршруттар жоқ",
+                "На этой карте нет маршрутов для такого вида транспорта",
+                "This map has no routes for this way of travelling",
+            ),
+            Self::Timeout => text(
+                "Маршрут уақытында есептелмеді, қайталап көріңіз",
+                "Маршрут не успел рассчитаться, попробуйте ещё раз",
+                "The route was not calculated in time, please try again",
             ),
             Self::Damaged(_) | Self::File(_) => text(
                 "Маршрут деректері бүлінген",
@@ -272,6 +311,10 @@ pub(crate) struct Engine<'a> {
     pub view: View<'a>,
     pub profile: usize,
     pub graph: Hierarchy<'a>,
+    /// The truck; `None` for everyone else.
+    load: Option<Load>,
+    /// Whether it fits, by the number of limits.
+    fits: Vec<bool>,
 }
 
 impl Router {
@@ -289,16 +332,30 @@ impl Router {
         let known = match meta["schema"].as_u64() {
             Some(v) if v == u64::from(format::SCHEMA) => !file.has(format::tag::GRADES),
             Some(v) if v == u64::from(format::SCHEMA_TERRAIN) => file.has(format::tag::GRADES),
+            Some(v) if v == u64::from(format::SCHEMA_PACKED) => {
+                file.has(format::tag::ATTRS) && file.has(format::tag::LIMITS)
+            }
             _ => false,
         };
         if !known {
             return Err(geoformat::Error::Invalid("unknown version of the routing graph").into());
         }
         let router = Self { file, meta };
-        for p in Profile::ALL {
-            router.engine(p)?;
+        for p in router.profiles() {
+            router.engine(p, None)?;
         }
         Ok(router)
+    }
+
+    /// Profiles this file can answer for: older graphs have no trucks.
+    pub fn profiles(&self) -> Vec<Profile> {
+        Profile::ALL.into_iter().filter(|p| self.has(*p)).collect()
+    }
+
+    fn has(&self, p: Profile) -> bool {
+        // The first three are in every graph; a file without one of them is
+        // damaged and must not open.
+        p != Profile::Truck || self.file.has(format::tag::hierarchy(p as usize, b'M'))
     }
 
     /// What the file says about itself: source, bounds, statistics.
@@ -308,7 +365,7 @@ impl Router {
 
     /// Do times of this profile take slopes into account?
     pub fn uses_relief(&self, profile: Profile) -> bool {
-        profile != Profile::Car && self.file.has(format::tag::GRADES)
+        matches!(profile, Profile::Foot | Profile::Bicycle) && self.file.has(format::tag::GRADES)
     }
 
     /// Stored sections and their sizes.
@@ -325,15 +382,41 @@ impl Router {
         Ok(self.file.verify()?)
     }
 
-    pub(crate) fn engine(&self, profile: Profile) -> Result<Engine<'_>, RouteError> {
+    /// `vehicle` is ignored unless the profile is a truck.
+    pub(crate) fn engine(
+        &self,
+        profile: Profile,
+        vehicle: Option<Vehicle>,
+    ) -> Result<Engine<'_>, RouteError> {
+        let view = View::new(&self.file)?;
+        let load = match profile {
+            Profile::Truck => {
+                let v = vehicle.unwrap_or_default();
+                Some(v.load().ok_or(RouteError::BadVehicle)?)
+            }
+            _ => None,
+        };
         Ok(Engine {
-            view: View::new(&self.file)?,
             profile: profile as usize,
             graph: format::hierarchy(&self.file, profile as usize)?,
+            fits: load.map_or_else(Vec::new, |v| {
+                view.limits.iter().map(|l| l.lets(&v)).collect()
+            }),
+            load,
+            view,
         })
     }
 
     pub fn route(&self, r: &RouteRequest) -> Result<RouteResponse, RouteError> {
+        self.route_with(r, &Cancel::default())
+    }
+
+    /// The same, but gives up with [`RouteError::Timeout`] when told to.
+    pub fn route_with(
+        &self,
+        r: &RouteRequest,
+        cancel: &Cancel,
+    ) -> Result<RouteResponse, RouteError> {
         if r.points.len() < 2 {
             return Err(RouteError::TooFewPoints);
         }
@@ -351,14 +434,36 @@ impl Router {
         {
             return Err(RouteError::BadBearing);
         }
-        let engine = self.engine(r.profile)?;
-        SPACE.with_borrow_mut(|space| engine.route(space, r))
+        if r.vehicle
+            .is_some_and(|v| r.profile != Profile::Truck || v.load().is_none())
+        {
+            return Err(RouteError::BadVehicle);
+        }
+        if !self.has(r.profile) {
+            return Err(RouteError::NoProfile(r.profile));
+        }
+        if cancel.is_cancelled() {
+            return Err(RouteError::Timeout);
+        }
+        let engine = self.engine(r.profile, r.vehicle)?;
+        SPACE.with_borrow_mut(|space| engine.route(space, r, cancel))
     }
 }
 
 impl Engine<'_> {
+    pub(crate) fn search<'a>(&'a self, avoid: u32, cancel: &'a Cancel) -> Search<'a> {
+        Search {
+            graph: self.graph,
+            avoid,
+            by_junction: self.profile == FOOT,
+            fits: &self.fits,
+            view: self.view,
+            cancel,
+        }
+    }
+
     fn weight(&self, d: u32) -> Result<u32, Damaged> {
-        let s = self.view.seg(d)?;
+        let s = &self.view.seg(d)?;
         let grade = cost::grade(self.view.grades, d, self.profile);
         cost::weight(s, self.profile, (d & 1) as usize, grade).ok_or(Damaged)
     }
@@ -369,6 +474,16 @@ impl Engine<'_> {
             .is_ok_and(|s| s.speed[self.profile * 2 + (d & 1) as usize] > 0)
     }
 
+    /// Can this vehicle be on the segment at all?
+    fn passable(&self, d: u32) -> bool {
+        self.open(d)
+            && (self.load.is_none()
+                || self.view.seg(d).is_ok_and(|s| {
+                    let l = s.limit[(d & 1) as usize] as usize;
+                    l == 0 || self.fits.get(l) == Some(&true)
+                }))
+    }
+
     /// Directions in which a snapped point can be left (`end == 0`) or
     /// reached (`end == 1`).
     fn directions(&self, segment: u32, end: usize, islands: bool) -> Vec<u32> {
@@ -376,7 +491,7 @@ impl Engine<'_> {
         (0..2)
             .filter(|&dir| {
                 let connected = bits & snap_bit(self.profile, dir, end) != 0;
-                self.open(segment * 2 + dir as u32) && (islands || connected)
+                self.passable(segment * 2 + dir as u32) && (islands || connected)
             })
             .map(|dir| segment * 2 + dir as u32)
             .collect()
@@ -388,17 +503,25 @@ impl Engine<'_> {
         ends: &[usize],
         islands: bool,
         avoid: u32,
-    ) -> Result<Option<Snap>, Damaged> {
-        snap::nearest(&self.view, Coord::from_degrees(p[0], p[1]), MAX_SNAP, |s| {
+        cancel: &Cancel,
+    ) -> Result<Option<Snap>, RouteError> {
+        let allowed = |s: u32| {
             let kinds = self.view.segs.get(s as usize).map_or(7, |s| s.kinds());
             kinds & avoid == 0
                 && ends
                     .iter()
                     .all(|e| !self.directions(s, *e, islands).is_empty())
-        })
+        };
+        let p = Coord::from_degrees(p[0], p[1]);
+        Ok(snap::nearest(&self.view, p, MAX_SNAP, cancel, allowed)?)
     }
 
-    fn route(&self, space: &mut Space, r: &RouteRequest) -> Result<RouteResponse, RouteError> {
+    fn route(
+        &self,
+        space: &mut Space,
+        r: &RouteRequest,
+        cancel: &Cancel,
+    ) -> Result<RouteResponse, RouteError> {
         let last = r.points.len() - 1;
         let ends = |i: usize| -> &'static [usize] {
             match i {
@@ -411,7 +534,7 @@ impl Engine<'_> {
         let mut near = Vec::new();
         let mut far = None;
         for (i, p) in r.points.iter().enumerate() {
-            let any = self.snap(*p, ends(i), true, 0)?;
+            let any = self.snap(*p, ends(i), true, 0, cancel)?;
             let main = match any {
                 Some(s)
                     if ends(i)
@@ -420,7 +543,7 @@ impl Engine<'_> {
                 {
                     Some(s)
                 }
-                _ => self.snap(*p, ends(i), false, 0)?,
+                _ => self.snap(*p, ends(i), false, 0, cancel)?,
             };
             if main.is_none() {
                 far = far.or(Some(i));
@@ -435,7 +558,7 @@ impl Engine<'_> {
                 snaps.len() < r.points.len() || snaps[i].distance > n.distance + 20.0
             });
         if cut_off {
-            match self.through(space, r, &near, true) {
+            match self.through(space, r, &near, true, cancel) {
                 Err(RouteError::NoRoute) => {}
                 done => return done,
             }
@@ -443,7 +566,7 @@ impl Engine<'_> {
         if let Some(i) = far {
             return Err(RouteError::PointTooFar(i));
         }
-        self.through(space, r, &snaps, false)
+        self.through(space, r, &snaps, false, cancel)
     }
 
     fn through(
@@ -452,6 +575,7 @@ impl Engine<'_> {
         r: &RouteRequest,
         snaps: &[Snap],
         islands: bool,
+        cancel: &Cancel,
     ) -> Result<RouteResponse, RouteError> {
         let avoid = r.avoid.iter().fold(0, |m, a| {
             m | match a {
@@ -481,9 +605,17 @@ impl Engine<'_> {
                     from.retain(fits);
                 }
             }
-            let mut found = self.leg(space, avoid, &pair[0], &from, &pair[1], &to, more)?;
+            let mut found = self.leg(
+                space,
+                &self.search(avoid, cancel),
+                &pair[0],
+                &from,
+                &pair[1],
+                &to,
+                more,
+            )?;
             if found.is_empty() && avoid != 0 {
-                found = self.around(space, avoid, r, i, pair, &from, &to, islands)?;
+                found = self.around(space, avoid, r, i, pair, &from, &to, islands, cancel)?;
             }
             if found.is_empty() {
                 return Err(RouteError::NoRoute);
@@ -500,7 +632,7 @@ impl Engine<'_> {
             // A private gate is a reason not to go there, but its weight is
             // not in the time: such a route would look better than it is.
             if i == 0 || self.gates(legs)? <= gates {
-                out.push(self.assemble(r, legs, snaps)?);
+                out.push(self.assemble(r, legs, snaps, cancel)?);
             }
         }
         // The search orders by weight, which on foot and by bicycle includes
@@ -536,18 +668,19 @@ impl Engine<'_> {
         from: &[u32],
         to: &[u32],
         islands: bool,
+        cancel: &Cancel,
     ) -> Result<Vec<Vec<Piece>>, RouteError> {
         let bad = |s: &Snap| self.view.seg(s.segment * 2).map(|s| s.kinds() & avoid != 0);
         let mut chain: Vec<(Snap, u32)> = vec![(pair[0], avoid)];
         if bad(&pair[0])? {
-            let Some(s) = self.snap(r.points[i], &[0, 1], islands, avoid)? else {
+            let Some(s) = self.snap(r.points[i], &[0, 1], islands, avoid, cancel)? else {
                 return Ok(Vec::new());
             };
             chain[0].1 = 0;
             chain.push((s, avoid));
         }
         if bad(&pair[1])? {
-            let Some(s) = self.snap(r.points[i + 1], &[0, 1], islands, avoid)? else {
+            let Some(s) = self.snap(r.points[i + 1], &[0, 1], islands, avoid, cancel)? else {
                 return Ok(Vec::new());
             };
             chain.push((s, 0));
@@ -569,7 +702,8 @@ impl Engine<'_> {
             } else {
                 self.directions(b.segment, 1, islands)
             };
-            let mut found = self.leg(space, avoid, &a, &start, &b, &end, 0)?;
+            let mut found =
+                self.leg(space, &self.search(avoid, cancel), &a, &start, &b, &end, 0)?;
             let Some(mut next) = found.pop() else {
                 return Ok(Vec::new());
             };
@@ -589,17 +723,13 @@ impl Engine<'_> {
     fn leg(
         &self,
         space: &mut Space,
-        avoid: u32,
+        search: &Search,
         a: &Snap,
         from: &[u32],
         b: &Snap,
         to: &[u32],
         more: usize,
     ) -> Result<Vec<Vec<Piece>>, RouteError> {
-        let search = Search {
-            graph: self.graph,
-            avoid,
-        };
         let (a, b) = (Cut::of(a), Cut::of(b));
         let part = |d: u32, share: f64| -> Result<u32, Damaged> {
             Ok((f64::from(self.weight(d)?) * share).round() as u32)
@@ -732,7 +862,7 @@ impl Engine<'_> {
     }
 
     fn seconds(&self, p: &Piece) -> Result<f64, Damaged> {
-        let s = self.view.seg(p.segment)?;
+        let s = &self.view.seg(p.segment)?;
         let grade = cost::grade(self.view.grades, p.segment, self.profile);
         let dir = (p.segment & 1) as usize;
         let whole = cost::duration(s, self.profile, dir, grade).ok_or(Damaged)?;
@@ -761,7 +891,8 @@ impl Engine<'_> {
         r: &RouteRequest,
         legs: &[Vec<Piece>],
         snaps: &[Snap],
-    ) -> Result<Route, Damaged> {
+        cancel: &Cancel,
+    ) -> Result<Route, RouteError> {
         let mut geometry: Vec<[f64; 2]> = Vec::new();
         let mut line = Vec::new();
         let mut out = Vec::new();
@@ -777,6 +908,9 @@ impl Engine<'_> {
             });
             if kept.is_empty() {
                 kept.extend(pieces.first());
+            }
+            if cancel.is_cancelled() {
+                return Err(RouteError::Timeout);
             }
             let mut travelled = Vec::with_capacity(kept.len());
             let start = geometry.len().saturating_sub(1);

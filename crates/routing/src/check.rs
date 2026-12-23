@@ -1,11 +1,13 @@
 //! An independent answer to compare with: plain Dijkstra on the graph before
 //! contraction. Not part of the API; used by tests and `examples/verify.rs`.
 
+use crate::cancel::Cancel;
 use crate::format::{NONE, STATE_MASK};
 use crate::import::{self, Network};
-use crate::query::{Search, Space};
+use crate::query::Space;
 use crate::route::{RouteError, Router};
 use crate::states::{self, Base};
+use crate::vehicle::Vehicle;
 use crate::{Profile, cost};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -46,7 +48,21 @@ impl Reference {
             .collect()
     }
 
-    pub fn tree(&self, key: u32, avoid: u32) -> Tree {
+    /// Keys that some trucks cannot reach directly.
+    pub fn limited(&self) -> Vec<u32> {
+        let arcs = self.base.arcs.items.iter().filter(|a| a.limit != 0);
+        let mut keys: Vec<u32> = arcs.map(|a| a.segment).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        keys
+    }
+
+    /// `vehicle` matters only for trucks.
+    pub fn tree(&self, key: u32, avoid: u32, vehicle: Vehicle) -> Tree {
+        let load = vehicle.load();
+        let fits = |limit: u32| {
+            load.is_some_and(|v| self.base.limits[limit as usize].lets(&v)) || limit == 0
+        };
         let start = self.base.map[key as usize] & STATE_MASK;
         let mut t = Tree {
             dist: vec![u32::MAX; self.base.arcs.count()],
@@ -60,7 +76,7 @@ impl Reference {
                 continue;
             }
             for a in self.base.arcs.row(v) {
-                if a.kinds & avoid != 0 {
+                if a.kinds & avoid != 0 || !fits(a.limit) {
                     continue;
                 }
                 let n = d + a.weight;
@@ -101,18 +117,16 @@ impl Reference {
 pub fn file_cost(
     router: &Router,
     profile: Profile,
-    avoid: u32,
+    (avoid, vehicle): (u32, Vehicle),
     from: u32,
     to: u32,
 ) -> Result<Option<u32>, RouteError> {
     thread_local! {
         static SPACE: std::cell::RefCell<Space> = std::cell::RefCell::default();
     }
-    let e = router.engine(profile)?;
-    let search = Search {
-        graph: e.graph,
-        avoid,
-    };
+    let e = router.engine(profile, Some(vehicle))?;
+    let cancel = Cancel::default();
+    let search = e.search(avoid, &cancel);
     let Some((_, start)) = e.graph.states(from).next() else {
         return Ok(None);
     };

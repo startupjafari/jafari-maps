@@ -33,5 +33,8 @@ fn main() -> anyhow::Result<()> {
         },
     )?;
     println!("{}", serde_json::to_string_pretty(&stats)?);
+    for (tag, bytes) in routing::Router::open(out.as_ref())?.sections() {
+        println!("{tag} {bytes}");
+    }
     Ok(())
 }

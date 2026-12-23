@@ -262,6 +262,7 @@ impl Built {
             lang: routing::Lang::En,
             avoid: Vec::new(),
             depart_bearing: None,
+            vehicle: None,
         }
     }
 
@@ -281,4 +282,109 @@ impl Built {
             .iter()
             .any(|p| (p[0] - lon).abs() < d && (p[1] - lat).abs() < d)
     }
+}
+
+/// SplitMix64.
+pub struct Random(pub u64);
+
+impl Random {
+    pub fn below(&mut self, n: u64) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        (z ^ (z >> 31)) % n
+    }
+}
+
+/// Any roads, turns and limits of trucks.
+pub fn random_map(seed: u64) -> Map {
+    generate(seed, true)
+}
+
+/// The maps of `tests/data`, as they were when trucks were not known.
+pub fn old_map(seed: u64) -> Map {
+    generate(seed, false)
+}
+
+fn generate(seed: u64, trucks: bool) -> Map {
+    let mut r = Random(seed);
+    let side = 4 + r.below(3) as i64;
+    let mut m = Map::default();
+    let id = |x: i64, y: i64| 1 + y * side + x;
+    for y in 0..side {
+        for x in 0..side {
+            let tag = match r.below(14) {
+                0 => "highway=traffic~signals",
+                1 => "barrier=gate",
+                2 => "barrier=bollard",
+                4 if trucks => "barrier=height~restrictor maxheight=3.5",
+                3 => "barrier=gate access=private",
+                _ => "",
+            };
+            let (dx, dy) = (r.below(80) as f64, r.below(80) as f64);
+            m.node(id(x, y), x as f64 * 200.0 + dx, y as f64 * 200.0 + dy, tag);
+        }
+    }
+    let mut ways = Vec::new();
+    for y in 0..side {
+        for x in 0..side {
+            for (u, v) in [(x + 1, y), (x, y + 1), (x + 1, y + 1)] {
+                let diagonal = u != x && v != y;
+                if u >= side || v >= side || r.below(10) < if diagonal { 7 } else { 2 } {
+                    continue;
+                }
+                let class = ["residential", "primary", "service", "footway", "motorway"]
+                    [[0, 0, 0, 1, 2, 3, 4][r.below(7) as usize]];
+                let mut t = format!("highway={class}");
+                let kinds = [
+                    (4, " oneway=yes"),
+                    (6, " surface=gravel"),
+                    (7, " access=private"),
+                    (9, " oneway:bicycle=no"),
+                    (9, " maxheight=3.8"),
+                    (9, " maxweight=8 maxlength=12"),
+                    (12, " maxaxleload:forward=6"),
+                    (12, " hgv:conditional=destination_@_(weight>7.5)"),
+                    (12, " hgv:backward=no"),
+                    (12, " hazmat=no"),
+                    (12, " maxweight:conditional=none_@_destination maxweight=5"),
+                ];
+                for (chance, tag) in &kinds[..if trucks { kinds.len() } else { 4 }] {
+                    if r.below(*chance) == 0 {
+                        t.push_str(tag);
+                    }
+                }
+                let w = 1000 + ways.len() as i64;
+                m.way(w, &[id(x, y), id(u, v)], &t);
+                ways.push((w, id(x, y), id(u, v)));
+            }
+        }
+    }
+    let kinds = [
+        "no~left~turn",
+        "no~right~turn",
+        "no~entry",
+        "only~straight~on",
+        "no~u~turn",
+    ];
+    for i in 0..12 {
+        let (a, b) = (
+            ways[r.below(ways.len() as u64) as usize],
+            ways[r.below(ways.len() as u64) as usize],
+        );
+        let kind = kinds[r.below(5) as usize];
+        let t = format!("type=restriction restriction={kind}");
+        // Through a node when the ways touch, otherwise through a way.
+        let ends = |w: (i64, i64, i64)| [w.1, w.2];
+        if let Some(v) = ends(a).into_iter().find(|v| ends(b).contains(v)) {
+            m.relation(i, &[(1, a.0, "from"), (0, v, "via"), (1, b.0, "to")], &t);
+        } else if let Some(c) = ways.iter().find(|c| {
+            ends(**c).iter().any(|v| ends(a).contains(v))
+                && ends(**c).iter().any(|v| ends(b).contains(v))
+        }) {
+            m.relation(i, &[(1, a.0, "from"), (1, c.0, "via"), (1, b.0, "to")], &t);
+        }
+    }
+    m
 }

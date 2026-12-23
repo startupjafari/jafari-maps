@@ -1,7 +1,7 @@
 //! Time of complete requests (snapping, search, geometry, instructions):
 //! `cargo run --release -p routing --example bench -- graph.jgf [REQUESTS]`
 use rayon::prelude::*;
-use routing::{Lang, Profile, RouteRequest, Router};
+use routing::{Lang, RouteRequest, Router};
 use std::time::Instant;
 
 /// Centres of cities of Kazakhstan, `[lon, lat]`.
@@ -66,7 +66,7 @@ fn main() -> anyhow::Result<()> {
         "trips",
         "alt",
         "median ms",
-        "p90 ms",
+        "p95 ms",
         "p99 ms",
         "max ms",
         "failed",
@@ -74,7 +74,7 @@ fn main() -> anyhow::Result<()> {
         "routes",
         "slower"
     );
-    for profile in Profile::ALL {
+    for profile in router.profiles() {
         for (name, trips) in [("city", &city), ("country", &country)] {
             for alternatives in [0, 2] {
                 let ask = |points: &Vec<[f64; 2]>| {
@@ -85,6 +85,7 @@ fn main() -> anyhow::Result<()> {
                         lang: Lang::Ru,
                         avoid: Vec::new(),
                         depart_bearing: None,
+                        vehicle: None,
                     })
                 };
                 // The first pass brings the file into memory.
@@ -117,7 +118,7 @@ fn main() -> anyhow::Result<()> {
                     name,
                     alternatives,
                     q(0.5),
-                    q(0.9),
+                    q(0.95),
                     q(0.99),
                     times[ok - 1],
                     n - ok,

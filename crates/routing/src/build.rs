@@ -1,16 +1,19 @@
 //! Building `graph.jgf`.
 
 use crate::contract;
-use crate::cost::PROFILES;
+use crate::cost::{FOOT, PROFILES, TRUCK};
 use crate::format::{
-    NONE, PHASE_SHIFT, SCHEMA, SCHEMA_TERRAIN, STATE_MASK, TREE, snap_bit, tag, tree_levels,
+    Attr, NONE, PHASE_SHIFT, Packer, SCHEMA_PACKED, SEG_COLUMNS, STATE_MASK, TREE, pack_state,
+    snap_bit, tag, tree_levels,
 };
 use crate::heights::TerrainStats;
 use crate::import::{self, Network};
 use crate::states;
+use crate::table;
 use geocore::{BBox, Coord, varint::Cursor};
 use geoformat::{ContainerWriter, FileKind};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::Path;
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -31,6 +34,10 @@ pub struct Stats {
     pub restrictions: usize,
     /// Restrictions that contradict the map or allow several readings.
     pub restrictions_skipped: usize,
+    /// Directed segments and junctions with limits for trucks.
+    pub limits: usize,
+    /// Tags with conditions for trucks, mostly hours, that are not used.
+    pub conditions_skipped: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub terrain: Option<TerrainStats>,
     pub profiles: Vec<ProfileStats>,
@@ -56,6 +63,15 @@ pub fn build(
         road_km: net.segs.iter().map(|s| s.metres()).sum::<f64>() / 1000.0,
         restrictions: net.restrictions,
         restrictions_skipped: net.restrictions_skipped,
+        limits: net
+            .segs
+            .iter()
+            .flat_map(|s| s.limit)
+            .filter(|l| *l != 0)
+            .count()
+            + net.through.len()
+            + net.passage.len(),
+        conditions_skipped: net.conditions_skipped,
         terrain: net.terrain.clone(),
         ..Stats::default()
     };
@@ -73,8 +89,11 @@ pub fn build(
     w.array(tag::NODES, &net.nodes)?;
     w.array(tag::NODE_FLAGS, &net.node_flags)?;
     w.array(tag::ADJ_INDEX, &net.adj_index)?;
-    w.array(tag::ADJ, &net.adj)?;
-    w.array(tag::SEGS, &net.segs)?;
+    w.raw(tag::ADJ, &column(&net.adj))?;
+    let (segs, attrs) = records(&net);
+    w.raw(tag::SEGS, &table::pack(segs.iter().copied()))?;
+    w.array(tag::ATTRS, &attrs)?;
+    drop(segs);
     w.raw(tag::GEOM, &net.geom)?;
     let heads: Vec<[u8; 2]> = net
         .heads
@@ -93,6 +112,7 @@ pub fn build(
     // The hierarchies do not need the geometry any more.
     net.geom = Vec::new();
     net.names = Vec::new();
+    let mut limits = net.limits.clone();
     for profile in 0..PROFILES {
         let name = crate::Profile::ALL[profile].name();
         let t = std::time::Instant::now();
@@ -105,26 +125,55 @@ pub fn build(
         let c = contract::contract(&base, profile != crate::cost::FOOT, &|f| {
             progress(name, 0.2 + share * (profile as f32 + f));
         });
-        let renumber = |v: u32| v >> PHASE_SHIFT << PHASE_SHIFT | c.rank[(v & STATE_MASK) as usize];
+        let renumber =
+            |v: u32| v >> PHASE_SHIFT << PHASE_SHIFT | c.number[(v & STATE_MASK) as usize];
         let map: Vec<u32> = base
             .map
             .iter()
             .map(|v| if *v == NONE { NONE } else { renumber(*v) })
             .collect();
         let extra: Vec<[u32; 2]> = base.extra.iter().map(|e| [e[0], renumber(e[1])]).collect();
-        w.array(tag::hierarchy(profile, b'I'), &c.index)?;
-        w.array(tag::hierarchy(profile, b'A'), &c.arcs)?;
-        w.array(tag::hierarchy(profile, b'M'), &map)?;
-        w.array(tag::hierarchy(profile, b'X'), &extra)?;
+        let states = base.arcs.count();
+        if profile == TRUCK {
+            limits = c.limits.clone();
+        }
+        let part = |p: u8| tag::hierarchy(profile, p);
+        let mut packer = Packer::default();
+        let mut row = Vec::new();
+        for v in 0..states as u32 {
+            c.row(v, &mut row);
+            packer.push(&mut row, profile == FOOT, profile == TRUCK)?;
+        }
+        w.array(part(b'T'), &[states as u32, c.top])?;
+        w.array(part(b'B'), &packer.blocks)?;
+        w.raw(part(b'D'), &packer.data)?;
+        {
+            let mut of = vec![0u32; states];
+            let keys = map.iter().zip(0..).map(|(v, d)| (*v, d));
+            let more = extra.iter().map(|e| (e[1], e[0]));
+            for (v, d) in keys.chain(more).filter(|(v, _)| *v != NONE) {
+                of[(v & STATE_MASK) as usize] = d;
+            }
+            let skip = if profile == FOOT {
+                states - c.top as usize
+            } else {
+                0
+            };
+            w.raw(part(b'S'), &column(&of[skip..]))?;
+        }
+        let packed: Vec<u32> = map.iter().map(|v| pack_state(*v)).collect();
+        w.raw(part(b'M'), &column(&packed))?;
+        w.array(part(b'X'), &extra)?;
         stats.profiles.push(ProfileStats {
             profile: name,
-            states: base.arcs.count(),
+            states,
             turns: base.arcs.items.len(),
             shortcuts: c.shortcuts,
-            stored_arcs: c.arcs.len(),
+            stored_arcs: c.arcs(),
             seconds: t.elapsed().as_secs_f64(),
         });
     }
+    w.array(tag::LIMITS, &limits)?;
     let source = serde_json::from_str::<serde_json::Value>(meta)
         .unwrap_or_else(|_| serde_json::Value::String(meta.to_owned()));
     let deg = |c: Coord| [c.lon_deg(), c.lat_deg()];
@@ -132,7 +181,7 @@ pub fn build(
     w.section(
         tag::META,
         &serde_json::to_vec(&serde_json::json!({
-            "schema": if terrain.is_some() { SCHEMA_TERRAIN } else { SCHEMA },
+            "schema": SCHEMA_PACKED,
             "source": source,
             "bbox": corners,
             "stats": &stats,
@@ -143,6 +192,32 @@ pub fn build(
     stats.seconds = start.elapsed().as_secs_f64();
     progress("done", 1.0);
     Ok(stats)
+}
+
+fn column(v: &[u32]) -> Vec<u8> {
+    table::pack(v.iter().map(|v| [*v]))
+}
+
+/// Segments as they are stored. Attributes come in a few thousand
+/// combinations, so they are kept apart.
+fn records(net: &Network) -> (Vec<[u32; SEG_COLUMNS]>, Vec<Attr>) {
+    let mut known: HashMap<Attr, u32> = HashMap::new();
+    let mut attrs = Vec::new();
+    let segs = net.segs.iter().map(|s| {
+        let a = Attr {
+            flags: s.flags,
+            limit: s.limit,
+            speed: s.speed,
+            class: s.class,
+            ..Attr::default()
+        };
+        let attr = *known.entry(a).or_insert_with(|| {
+            attrs.push(a);
+            attrs.len() as u32 - 1
+        });
+        [s.from, s.to, s.geom, s.len_cm, s.name, attr]
+    });
+    (segs.collect(), attrs)
 }
 
 /// Boxes of the segment tree, leaves first. Segments are already in Hilbert

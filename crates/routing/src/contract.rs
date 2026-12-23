@@ -5,11 +5,16 @@
 //! Arcs carry the set of avoidable road kinds on them, and a witness counts
 //! only if it adds no kind: one hierarchy then answers queries for every
 //! combination of `avoid` exactly (Geisberger, Rice, Sanders, Tsotras, 2012).
+//! Truck limits work the same way: an arc carries the smallest limits on it,
+//! and a witness counts only if every vehicle that fits the shortcut fits the
+//! witness too. Limits are kept as numbers of distinct sets; 0 is "none".
 
 use crate::format::{Arc, NONE};
 use crate::heap::Labels;
-use crate::states::{Base, Rows};
+use crate::states::{Base, BaseArc, Rows};
+use crate::vehicle::Limits;
 use rayon::prelude::*;
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Default)]
 struct Dyn {
@@ -19,6 +24,36 @@ struct Dyn {
     mid: u32,
     /// Original arcs inside.
     hops: u32,
+    limit: u32,
+}
+
+/// Numbers of distinct limits.
+struct Sets {
+    list: Vec<Limits>,
+    known: HashMap<Limits, u32>,
+}
+
+impl Sets {
+    fn new(list: &[Limits]) -> Self {
+        // Numbers used by the network stay as they are.
+        let known = list.iter().copied().zip(0..).collect();
+        Self {
+            list: list.to_vec(),
+            known,
+        }
+    }
+
+    fn number(&mut self, l: Limits) -> u32 {
+        *self.known.entry(l).or_insert_with(|| {
+            self.list.push(l);
+            self.list.len() as u32 - 1
+        })
+    }
+}
+
+/// Does everything that passes limits `b` pass `a`?
+fn wider(sets: &[Limits], a: u32, b: u32) -> bool {
+    a == 0 || a == b || sets[a as usize].covers(&sets[b as usize])
 }
 
 impl Dyn {
@@ -78,10 +113,12 @@ impl Pool {
     }
 
     /// Adds an arc unless a parallel one is as good; drops those it beats.
-    fn insert(&mut self, v: u32, d: Dyn) {
+    fn insert(&mut self, v: u32, d: Dyn, sets: &[Limits]) {
         let dir = Arc::FORWARD | Arc::BACKWARD;
         let same = |o: &Dyn| o.to == d.to && (o.packed ^ d.packed) & dir == 0;
-        let covers = |a: Dyn, b: Dyn| a.weight() <= b.weight() && a.kinds() & !b.kinds() == 0;
+        let covers = |a: Dyn, b: Dyn| {
+            a.weight() <= b.weight() && a.kinds() & !b.kinds() == 0 && wider(sets, a.limit, b.limit)
+        };
         if self.list(v).iter().any(|o| same(o) && covers(*o, d)) {
             return;
         }
@@ -112,11 +149,40 @@ impl Pool {
 }
 
 pub struct Contracted {
-    pub index: Vec<u32>,
-    pub arcs: Vec<Arc>,
-    /// Old state to new state; new numbers grow with importance.
-    pub rank: Vec<u32>,
+    /// In the order of removal; see `row`.
+    arcs: Rows<Arc>,
+    /// Order of removal to the final number, and back.
+    order: Vec<u32>,
+    back: Vec<u32>,
+    /// State of the base graph to the final number; arcs lead from lower
+    /// numbers to higher ones.
+    pub number: Vec<u32>,
+    /// This many last states are the most important ones.
+    pub top: u32,
+    /// Meaning of `Arc::limit`.
+    pub limits: Vec<Limits>,
     pub shortcuts: usize,
+}
+
+impl Contracted {
+    pub fn arcs(&self) -> usize {
+        self.arcs.items.len()
+    }
+
+    /// Arcs of a state, both in final numbers.
+    pub fn row(&self, v: u32, out: &mut Vec<Arc>) {
+        out.clear();
+        let number = |v: u32| self.order[v as usize];
+        out.extend(self.arcs.row(self.back[v as usize]).iter().map(|a| Arc {
+            to: number(a.to),
+            mid: if a.has(Arc::SHORTCUT) {
+                number(a.mid)
+            } else {
+                a.mid
+            },
+            ..*a
+        }));
+    }
 }
 
 struct Found {
@@ -125,44 +191,58 @@ struct Found {
     weight: u32,
     kinds: u32,
     hops: u32,
+    limit: Limits,
 }
 
-/// Shortcuts needed to remove `v`. Vertices with `gone` set are not used by
-/// witnesses: they are removed in the same round.
+/// What the searches of a round share.
+struct Round<'a> {
+    g: &'a Pool,
+    /// Vertices removed in this round: witnesses must not use them.
+    gone: &'a [bool],
+    sets: &'a [Limits],
+}
+
+/// Shortcuts needed to remove `v`.
 fn shortcuts(
-    g: &Pool,
-    gone: &[bool],
+    r: &Round,
     v: u32,
     settle: usize,
     loops: bool,
     space: &mut Labels,
     out: &mut Vec<Found>,
 ) {
-    let list = g.list(v);
+    let list = r.g.list(v);
+    let both = |a: &Dyn, b: &Dyn| match (a.limit, b.limit) {
+        (0, 0) => Limits::NONE,
+        (x, y) => r.sets[x as usize].and(&r.sets[y as usize]),
+    };
+    let mut classes: Vec<(u32, Limits)> = Vec::new();
     for a in list.iter().filter(|a| a.is(Arc::BACKWARD) && a.to != v) {
-        for avoid_set in 0..8u32 {
-            // One search per distinct set of kinds.
-            let mut max = 0;
-            let mut targets = 0;
-            for b in list.iter().filter(|b| b.is(Arc::FORWARD) && b.to != v) {
-                if a.kinds() | b.kinds() == avoid_set && (b.to != a.to || loops) {
-                    if b.to != a.to {
-                        max = max.max(a.weight() + b.weight());
-                    }
-                    targets += 1;
-                }
+        let onward = || {
+            list.iter()
+                .filter(|b| b.is(Arc::FORWARD) && b.to != v && (b.to != a.to || loops))
+        };
+        // One search per distinct set of kinds and limits.
+        classes.clear();
+        for b in onward() {
+            let class = (a.kinds() | b.kinds(), both(a, b));
+            if !classes.contains(&class) {
+                classes.push(class);
             }
-            if targets == 0 {
-                continue;
-            }
+        }
+        classes.sort_by_key(|c| c.0);
+        for class in &classes {
+            let same = |b: &&Dyn| (a.kinds() | b.kinds(), both(a, b)) == *class;
+            let max = onward()
+                .filter(same)
+                .filter(|b| b.to != a.to)
+                .map(|b| a.weight() + b.weight())
+                .max();
             space.clear();
-            if max > 0 {
-                witness(g, gone, v, a.to, avoid_set, max, settle, space);
+            if let Some(max) = max {
+                witness(r, v, a.to, class, max, settle, space);
             }
-            for b in list.iter().filter(|b| b.is(Arc::FORWARD) && b.to != v) {
-                if a.kinds() | b.kinds() != avoid_set || (b.to == a.to && !loops) {
-                    continue;
-                }
+            for b in onward().filter(same) {
                 let w = a.weight() + b.weight();
                 if w > Arc::MAX_WEIGHT || (b.to != a.to && space.dist(b.to) <= w) {
                     continue;
@@ -171,21 +251,20 @@ fn shortcuts(
                     from: a.to,
                     to: b.to,
                     weight: w,
-                    kinds: avoid_set,
+                    kinds: class.0,
                     hops: a.hops + b.hops,
+                    limit: class.1,
                 });
             }
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn witness(
-    g: &Pool,
-    gone: &[bool],
+    r: &Round,
     v: u32,
     from: u32,
-    kinds: u32,
+    (kinds, limit): &(u32, Limits),
     max: u32,
     settle: usize,
     space: &mut Labels,
@@ -198,12 +277,13 @@ fn witness(
         }
         settled += 1;
         let u = space.get(label).node;
-        for a in g.list(u) {
+        for a in r.g.list(u) {
             if a.is(Arc::FORWARD)
                 && a.kinds() & !kinds == 0
                 && a.to != v
                 && d + a.weight() <= max
-                && !gone[a.to as usize]
+                && !r.gone[a.to as usize]
+                && (a.limit == 0 || r.sets[a.limit as usize].covers(limit))
             {
                 space.improve(a.to, d + a.weight(), label, NONE);
             }
@@ -236,20 +316,28 @@ fn scramble(v: u32) -> u32 {
 /// most important one; needed when start and finish share a segment.
 pub fn contract(base: &Base, loops: bool, progress: &(dyn Fn(f32) + Sync)) -> Contracted {
     let n = base.arcs.count();
-    let mut g = initial(&base.arcs);
+    let mut sets = Sets::new(&base.limits);
+    let mut g = initial(&base.arcs, &sets.list);
     let mut level = vec![0u32; n];
     let mut gone = vec![false; n];
     let mut done = vec![false; n];
     let mut score = vec![0u32; n];
     let mut rank = vec![NONE; n];
     let mut next_rank = 0u32;
-    let mut out: Vec<Arc> = Vec::with_capacity(base.arcs.items.len() * 2);
-    let mut counts: Vec<u32> = Vec::with_capacity(n + 1);
+    let mut out = Rows {
+        first: Vec::with_capacity(n + 1),
+        items: Vec::with_capacity(base.arcs.items.len() * 2),
+    };
     let mut left: Vec<u32> = (0..n as u32).collect();
     let mut dirty = left.clone();
-    counts.push(0);
+    out.first.push(0);
     while !left.is_empty() {
         // Scores of vertices whose surroundings have changed.
+        let round = Round {
+            g: &g,
+            gone: &gone,
+            sets: &sets.list,
+        };
         let fresh: Vec<u32> = dirty
             .par_iter()
             .with_min_len(64)
@@ -257,7 +345,7 @@ pub fn contract(base: &Base, loops: bool, progress: &(dyn Fn(f32) + Sync)) -> Co
                 || (Labels::default(), Vec::new()),
                 |(space, found), &v| {
                     found.clear();
-                    shortcuts(&g, &gone, v, 60, false, space, found);
+                    shortcuts(&round, v, 60, false, space, found);
                     priority(&g, v, level[v as usize], found)
                 },
             )
@@ -278,12 +366,17 @@ pub fn contract(base: &Base, loops: bool, progress: &(dyn Fn(f32) + Sync)) -> Co
         for &v in &set {
             gone[v as usize] = true;
         }
+        let round = Round {
+            g: &g,
+            gone: &gone,
+            sets: &sets.list,
+        };
         let found: Vec<Vec<Found>> = set
             .par_iter()
             .with_min_len(16)
             .map_init(Labels::default, |space, &v| {
                 let mut found = Vec::new();
-                shortcuts(&g, &gone, v, 1000, loops, space, &mut found);
+                shortcuts(&round, v, 1000, loops, space, &mut found);
                 found
             })
             .collect();
@@ -291,8 +384,8 @@ pub fn contract(base: &Base, loops: bool, progress: &(dyn Fn(f32) + Sync)) -> Co
         for (&v, found) in set.iter().zip(&found) {
             rank[v as usize] = next_rank;
             next_rank += 1;
-            flush(g.list(v), &mut out);
-            counts.push(out.len() as u32);
+            flush(g.list(v), &mut out.items);
+            out.first.push(out.items.len() as u32);
             let around: Vec<u32> = g.list(v).iter().map(|a| a.to).filter(|u| *u != v).collect();
             for u in around {
                 g.retain(u, |a| a.to != v);
@@ -308,12 +401,13 @@ pub fn contract(base: &Base, loops: bool, progress: &(dyn Fn(f32) + Sync)) -> Co
                     packed: packed | Arc::FORWARD,
                     mid: v,
                     hops: f.hops,
+                    limit: sets.number(f.limit),
                 };
-                g.insert(f.from, d);
+                g.insert(f.from, d, &sets.list);
                 if f.from != f.to {
                     d.to = f.from;
                     d.packed = packed | Arc::BACKWARD;
-                    g.insert(f.to, d);
+                    g.insert(f.to, d, &sets.list);
                 }
             }
         }
@@ -324,22 +418,89 @@ pub fn contract(base: &Base, loops: bool, progress: &(dyn Fn(f32) + Sync)) -> Co
         progress(1.0 - left.len() as f32 / n as f32);
     }
     drop(g);
-    out.par_iter_mut().for_each(|a| {
+    out.items.par_iter_mut().for_each(|a| {
         a.to = rank[a.to as usize];
         if a.has(Arc::SHORTCUT) {
             a.mid = rank[a.mid as usize];
         }
     });
-    let shortcuts = out.iter().filter(|a| a.has(Arc::SHORTCUT)).count();
+    let shortcuts = out.items.iter().filter(|a| a.has(Arc::SHORTCUT)).count();
+    let top = TOP.min(n as u32);
+    let order = arrange(&out, top);
+    rank.iter_mut().for_each(|r| *r = order[*r as usize]);
+    let mut back = vec![0u32; n];
+    for (v, i) in order.iter().zip(0..) {
+        back[*v as usize] = i;
+    }
     Contracted {
-        index: counts,
         arcs: out,
-        rank,
+        order,
+        back,
+        number: rank,
+        top,
+        limits: sets.list,
         shortcuts,
     }
 }
 
-fn initial(arcs: &Rows<crate::states::BaseArc>) -> Pool {
+/// States where long alternatives may meet, see `Search::over_top`.
+const TOP: u32 = 1 << 14;
+
+/// New numbers of states given in the order of removal. Any order works in
+/// which arcs lead upwards. This one goes through the hierarchy as through a
+/// tree, a state right after what lies below it, so that numbers met together
+/// are close: they take fewer bytes and share cache lines. The `top` most
+/// important states stay together at the end.
+fn arrange(arcs: &Rows<Arc>, top: u32) -> Vec<u32> {
+    let n = arcs.count() as u32;
+    let mut above = vec![0u32; n as usize];
+    let mut first = vec![0u32; n as usize + 1];
+    for v in 0..n {
+        for a in arcs.row(v).iter().filter(|a| a.to != v) {
+            above[v as usize] += 1;
+            first[a.to as usize + 1] += 1;
+        }
+    }
+    for i in 0..n as usize {
+        first[i + 1] += first[i];
+    }
+    let mut fill = first.clone();
+    let mut below = vec![0u32; first[n as usize] as usize];
+    for v in 0..n {
+        for a in arcs.row(v).iter().filter(|a| a.to != v) {
+            below[fill[a.to as usize] as usize] = v;
+            fill[a.to as usize] += 1;
+        }
+    }
+    drop(fill);
+    let mut order = vec![NONE; n as usize];
+    let mut next = n;
+    let mut stack: Vec<u32> = (0..n - top).filter(|v| above[*v as usize] == 0).collect();
+    let mut freed = Vec::new();
+    let mut give = |v: u32, stack: &mut Vec<u32>| {
+        next -= 1;
+        order[v as usize] = next;
+        freed.clear();
+        for &u in &below[first[v as usize] as usize..first[v as usize + 1] as usize] {
+            above[u as usize] -= 1;
+            if above[u as usize] == 0 && u < n - top {
+                freed.push(u);
+            }
+        }
+        // `below` is sorted; the least important goes first, having less
+        // underneath.
+        stack.extend(freed.iter().rev());
+    };
+    for v in (n - top..n).rev() {
+        give(v, &mut stack);
+    }
+    while let Some(v) = stack.pop() {
+        give(v, &mut stack);
+    }
+    order
+}
+
+fn initial(arcs: &Rows<BaseArc>, sets: &[Limits]) -> Pool {
     let n = arcs.count();
     let mut size = vec![0u32; n];
     for v in 0..n as u32 {
@@ -367,12 +528,13 @@ fn initial(arcs: &Rows<crate::states::BaseArc>) -> Pool {
                 packed: packed | Arc::FORWARD,
                 mid: a.segment,
                 hops: 1,
+                limit: a.limit,
             };
-            g.insert(v, d);
+            g.insert(v, d, sets);
             if a.to != v {
                 d.to = v;
                 d.packed = packed | Arc::BACKWARD;
-                g.insert(a.to, d);
+                g.insert(a.to, d, sets);
             }
         }
     }
@@ -391,7 +553,7 @@ fn flush(list: &[Dyn], out: &mut Vec<Arc>) {
             } else {
                 o.mid != NONE && o.mid ^ 1 == d.mid
             };
-            o.to == d.to && mids && o.packed ^ d.packed == other
+            o.to == d.to && mids && o.packed ^ d.packed == other && o.limit == d.limit
         });
         match twin {
             Some(o) => {
@@ -405,6 +567,7 @@ fn flush(list: &[Dyn], out: &mut Vec<Arc>) {
                 to: d.to,
                 packed: d.packed,
                 mid: d.mid,
+                limit: d.limit,
             }),
         }
     }

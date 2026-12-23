@@ -1,6 +1,8 @@
 //! Finding the road next to a point.
 
+use crate::cancel::Cancel;
 use crate::format::{Damaged, TREE, View, tree_levels};
+use crate::query::Halt;
 use geocore::{Coord, geodesy};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -65,8 +67,9 @@ pub fn nearest(
     v: &View,
     p: Coord,
     limit: f64,
+    cancel: &Cancel,
     allowed: impl Fn(u32) -> bool,
-) -> Result<Option<Snap>, Damaged> {
+) -> Result<Option<Snap>, Halt> {
     let plane = Plane::new(p);
     let levels = tree_levels(v.segs.len());
     let mut starts = Vec::with_capacity(levels.len());
@@ -78,10 +81,15 @@ pub fn nearest(
     let mut best: Option<Snap> = None;
     let mut line = Vec::new();
     let mut queue = BinaryHeap::new();
+    let mut steps = 0u32;
     queue.push((Reverse(Metres(0.0)), levels.len() - 1, 0usize));
     while let Some((Reverse(Metres(d)), level, i)) = queue.pop() {
         if d > best.as_ref().map_or(limit, |b| b.distance) {
             break;
+        }
+        steps += 1;
+        if steps.is_multiple_of(32) && cancel.is_cancelled() {
+            return Err(Halt::Stopped);
         }
         if level == 0 {
             for s in i * TREE..((i + 1) * TREE).min(v.segs.len()) {

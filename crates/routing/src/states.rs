@@ -4,9 +4,10 @@
 //! segment", so every turn is an arc with its own cost. Pedestrians turn for
 //! free, and their states are plain junctions, which halves the size.
 
-use crate::cost::{self, FOOT};
+use crate::cost::{self, FOOT, TRUCK};
 use crate::format::{NONE, PHASE_SHIFT, class, flag, node, phase};
 use crate::import::{Network, blocked};
+use crate::vehicle::Limits;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 
@@ -17,6 +18,8 @@ pub struct BaseArc {
     /// Directed segment travelled, or [`NONE`].
     pub segment: u32,
     pub kinds: u32,
+    /// Number of the limits of `segment` and the junction before it.
+    pub limit: u32,
 }
 
 /// Compressed rows: `items[first[i]..first[i + 1]]`.
@@ -66,6 +69,8 @@ pub struct Base {
     pub map: Vec<u32>,
     /// Other states of a key, sorted.
     pub extra: Vec<[u32; 2]>,
+    /// What the numbers in `BaseArc::limit` mean; the first is "none".
+    pub limits: Vec<Limits>,
 }
 
 /// Turn restrictions prepared for lookups.
@@ -136,16 +141,21 @@ pub fn build(net: &Network, profile: usize) -> Base {
 }
 
 fn by_segment(net: &Network, profile: usize) -> Base {
-    let forbidden = Forbidden::new(&net.forbidden[usize::from(profile != cost::CAR)]);
+    let forbidden = Forbidden::new(net.forbidden(profile));
     let mut histories: Vec<&Vec<u32>> = vec![&EMPTY; forbidden.begun.len()];
     static EMPTY: Vec<u32> = Vec::new();
     for (seq, id) in &forbidden.begun {
         histories[*id] = seq;
     }
     let restricted = |d: u32| net.segs[d as usize / 2].restricted(profile);
+    // Trucks above some size may use a street only at the ends of a route,
+    // the others freely: such a street has states of all three phases.
+    let split = |d: u32| profile == TRUCK && net.through.contains_key(&d);
     let phases = |d: u32| -> &'static [u32] {
         if restricted(d) {
             &[phase::START, phase::END]
+        } else if split(d) {
+            &[phase::START, phase::OPEN, phase::END]
         } else {
             &[phase::OPEN]
         }
@@ -188,6 +198,11 @@ fn by_segment(net: &Network, profile: usize) -> Base {
         }
     }
     extra.sort_unstable();
+    let (limits, entry) = if profile == TRUCK {
+        entries(net)
+    } else {
+        (vec![Limits::NONE], HashMap::new())
+    };
     let arcs = Rows::build(states.len(), |i, out| {
         let s = &states[i as usize];
         let a = s.segment;
@@ -200,11 +215,12 @@ fn by_segment(net: &Network, profile: usize) -> Base {
             };
             // Streets for residents: out of them at the start of a route,
             // into them at its end, never through them.
-            let to_phase = match (s.phase, restricted(b)) {
-                (phase::START, true) => phase::START,
-                (_, true) => phase::END,
-                (phase::END, false) => continue,
-                (_, false) => phase::OPEN,
+            let to_phases: &[u32] = match (s.phase, restricted(b), split(b)) {
+                (phase::START, true, _) | (phase::START, _, true) => &[phase::START],
+                (_, true, _) | (phase::END, _, true) => &[phase::END],
+                (phase::END, false, false) => continue,
+                (_, false, true) => &[phase::OPEN, phase::END],
+                (_, false, false) => &[phase::OPEN],
             };
             let own = [a];
             let history = s.begun.map_or(&own[..], |i| &histories[i][..]);
@@ -214,21 +230,69 @@ fn by_segment(net: &Network, profile: usize) -> Base {
             let Some(turn) = net.turn(profile, a, b, at, roads) else {
                 continue;
             };
-            let to = begun
-                .and_then(|id| history_state.get(&(id, to_phase)).copied())
-                .unwrap_or_else(|| {
-                    let first = map[b as usize] & crate::format::STATE_MASK;
-                    first + u32::from(to_phase == phase::END)
+            for &to_phase in to_phases {
+                let to = begun
+                    .and_then(|id| history_state.get(&(id, to_phase)).copied())
+                    .unwrap_or_else(|| {
+                        let first = map[b as usize] & crate::format::STATE_MASK;
+                        let at = phases(b).iter().position(|p| *p == to_phase);
+                        first + at.unwrap_or(0) as u32
+                    });
+                let limit = entry.get(&b).map_or(0, |e| {
+                    let through = to_phase == phase::OPEN;
+                    e[usize::from(through) * 2 + usize::from(a ^ 1 == b)]
                 });
-            out.push(BaseArc {
-                to,
-                weight: w + turn,
-                segment: b,
-                kinds: seg.kinds(),
-            });
+                out.push(BaseArc {
+                    to,
+                    weight: w + turn,
+                    segment: b,
+                    kinds: seg.kinds(),
+                    limit,
+                });
+            }
         }
     });
-    Base { arcs, map, extra }
+    Base {
+        arcs,
+        map,
+        extra,
+        limits,
+    }
+}
+
+/// Limits met when a directed segment is entered, for those that have any:
+/// `through * 2 + turning back`. Who turns back at a junction does not pass
+/// what stands on it.
+fn entries(net: &Network) -> (Vec<Limits>, HashMap<u32, [u32; 4]>) {
+    let mut list = net.limits.clone();
+    let mut known: HashMap<Limits, u32> = list.iter().copied().zip(0..).collect();
+    let mut out = HashMap::new();
+    for d in 0..net.segs.len() as u32 * 2 {
+        let own = net.segs[d as usize / 2].limit[(d & 1) as usize];
+        let through = net.through.get(&d).copied().unwrap_or(0);
+        let before = net.passage.get(&net.ends(d).0).copied().unwrap_or(0);
+        if own | through | before == 0 {
+            continue;
+        }
+        let get = |i: u32| net.limits[i as usize];
+        out.insert(
+            d,
+            std::array::from_fn(|i| {
+                let mut l = get(own);
+                if i & 2 != 0 {
+                    l = l.and(&get(through));
+                }
+                if i & 1 == 0 {
+                    l = l.and(&get(before));
+                }
+                *known.entry(l).or_insert_with(|| {
+                    list.push(l);
+                    list.len() as u32 - 1
+                })
+            }),
+        );
+    }
+    (list, out)
 }
 
 /// Cost of arriving at a junction on foot.
@@ -289,6 +353,7 @@ fn by_junction(net: &Network) -> Base {
                 weight: 0,
                 segment: NONE,
                 kinds: 0,
+                limit: 0,
             });
         }
         let on_land = || {
@@ -319,10 +384,16 @@ fn by_junction(net: &Network) -> Base {
                 weight: w + boarding + arrival(net.node_flags[u as usize]),
                 segment: d,
                 kinds: seg.kinds(),
+                limit: 0,
             });
         }
     });
-    Base { arcs, map, extra }
+    Base {
+        arcs,
+        map,
+        extra,
+        limits: vec![Limits::NONE],
+    }
 }
 
 // -------------------------------------------------------------- components --
@@ -420,7 +491,7 @@ pub fn enclose(net: &mut Network) {
         let open = connection(net, profile, false);
         for (d, (a, o)) in all.iter().zip(&open).enumerate() {
             if a.0 && !o.0 || a.1 && !o.1 {
-                net.segs[d / 2].flags |= flag::RESTRICTED << profile;
+                net.segs[d / 2].flags |= flag::restricted(profile);
             }
         }
     }
@@ -456,7 +527,8 @@ fn connection(net: &Network, profile: usize, restricted: bool) -> Vec<(bool, boo
             })
             .collect()
     } else {
-        let pairs: HashSet<(u32, u32)> = net.forbidden[usize::from(profile != cost::CAR)]
+        let pairs: HashSet<(u32, u32)> = net
+            .forbidden(profile)
             .iter()
             .filter(|s| s.len() == 2)
             .map(|s| (s[0], s[1]))

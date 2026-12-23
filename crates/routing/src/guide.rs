@@ -3,7 +3,7 @@
 //! A manoeuvre is reported only where a driver has a choice; bends, side
 //! yards and changes of road attributes are passed in silence.
 
-use crate::cost::{CAR, FOOT};
+use crate::cost::{FOOT, motor};
 use crate::format::{Damaged, Seg, class, flag};
 use crate::phrases::{Lang, Phrase, instruction};
 use crate::route::{Engine, Maneuver, Modifier, Step, round};
@@ -81,11 +81,11 @@ impl Engine<'_> {
         if b == a ^ 1 {
             return Ok(Some((Maneuver::Uturn, Modifier::Left, 180.0)));
         }
-        let (sa, sb) = (self.view.seg(a)?, self.view.seg(b)?);
+        let (sa, sb) = (&self.view.seg(a)?, &self.view.seg(b)?);
         let car = self.profile != FOOT;
-        let around = self.view.leaving(self.view.ends(b)?.0)?;
-        let mut others: Vec<(f64, &Seg)> = Vec::new();
-        for &d in around {
+        let around = || -> Result<_, Damaged> { self.view.leaving(self.view.ends(b)?.0) };
+        let mut others: Vec<(f64, Seg)> = Vec::new();
+        for d in around()? {
             if d == b || d == a ^ 1 || !self.open(d) {
                 continue;
             }
@@ -110,7 +110,7 @@ impl Engine<'_> {
         if car && from_link && !to_link && angle.abs() < 45.0 {
             // Another carriageway flows into the same road.
             let mut joined = false;
-            for &d in around {
+            for d in around()? {
                 let s = self.view.seg(d)?;
                 joined |= d != a ^ 1
                     && d != b
@@ -149,7 +149,7 @@ impl Engine<'_> {
             return Ok(Some((Maneuver::Ramp, modifier, angle)));
         }
         if angle.abs() < 35.0 {
-            let Some((other, s)) = rival else {
+            let Some((other, s)) = &rival else {
                 return renamed();
             };
             let to_side = s.flags & flag::LINK != 0 && !to_link;
@@ -180,7 +180,7 @@ impl Engine<'_> {
     /// Exits passed at the end of a roundabout piece.
     fn exits(&self, d: u32) -> Result<u32, Damaged> {
         let mut n = 0;
-        for &o in self.view.leaving(self.view.ends(d)?.1)? {
+        for o in self.view.leaving(self.view.ends(d)?.1)? {
             if self.open(o) && !self.is_round(o)? {
                 n += 1;
             }
@@ -276,7 +276,7 @@ impl Engine<'_> {
         for e in kept {
             // Stepping aside to cross a street is not a change of direction.
             if let Some(p) = out.last()
-                && self.profile != CAR
+                && !motor(self.profile)
                 && p.maneuver == Maneuver::Turn
                 && e.maneuver == Maneuver::Turn
                 && p.angle * e.angle < 0.0
@@ -295,8 +295,8 @@ impl Engine<'_> {
                 let between: f64 = t[p.at..e.at].iter().map(|x| x.distance).sum();
                 let total = p.angle + e.angle;
                 let (a, b) = (
-                    self.view.seg(t[p.at - 1].segment)?,
-                    self.view.seg(t[e.at].segment)?,
+                    &self.view.seg(t[p.at - 1].segment)?,
+                    &self.view.seg(t[e.at].segment)?,
                 );
                 if between < 45.0 && total.abs() > 150.0 && self.same_road(a, b)? {
                     p.maneuver = Maneuver::Uturn;

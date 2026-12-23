@@ -1,6 +1,8 @@
 //! OSM tags to routing attributes: classes, access, speeds, barriers.
 
+use crate::cost;
 use crate::format::{class, flag, node};
+use crate::truck;
 use geosource::pbf::Tags;
 
 /// Permission of one travel mode on a way or a barrier.
@@ -12,7 +14,7 @@ pub enum Access {
     Restricted,
 }
 
-fn access_value(v: &str) -> Option<Access> {
+pub fn access_value(v: &str) -> Option<Access> {
     Some(match v {
         "yes" | "permissive" | "designated" | "official" | "public" | "allowed" => Access::Yes,
         "destination" | "private" | "customers" | "delivery" | "permit" | "residents"
@@ -37,7 +39,7 @@ fn access(tags: Tags, keys: &[&str], default: Access) -> Access {
     explicit(tags, keys).unwrap_or(default)
 }
 
-fn explicit(tags: Tags, keys: &[&str]) -> Option<Access> {
+pub fn explicit(tags: Tags, keys: &[&str]) -> Option<Access> {
     keys.iter().find_map(|k| tags.get(k).and_then(access_value))
 }
 
@@ -54,6 +56,8 @@ pub struct WayAttr {
     pub open: u8,
     /// Posted limit by direction, km/h; 0 when unknown.
     pub limit: [u8; 2],
+    /// The same for trucks only.
+    pub truck_limit: [u8; 2],
     /// Speed the surface allows a car, km/h.
     pub cap: u8,
     /// Fixed car speed (service roads, tracks, ferries), km/h; 0 when unset.
@@ -172,7 +176,7 @@ fn surface(v: &str) -> Option<(u8, f32, bool)> {
 }
 
 /// Attributes of a way, or `None` when nobody can travel along it.
-pub fn way(tags: Tags) -> Option<WayAttr> {
+pub fn way(tags: Tags) -> Option<(WayAttr, truck::Rules)> {
     let ferry = tags.get("route") == Some("ferry");
     let highway = tags.get("highway");
     let mut a = WayAttr {
@@ -287,6 +291,7 @@ pub fn way(tags: Tags) -> Option<WayAttr> {
     }
 
     let mut car = access(tags, &CAR, default[0]);
+    let truck = truck::way(tags, default[0]);
     let mut foot = access(tags, &FOOT, default[1]);
     let mut bike = access(tags, &BIKE, default[2]);
     // A general `access=yes` does not turn a footpath into a road.
@@ -373,6 +378,19 @@ pub fn way(tags: Tags) -> Option<WayAttr> {
             0b11
         },
     );
+    let truck_dirs = oneway(tags.get("oneway:hgv"))
+        .or(oneway(tags.get("oneway:motor_vehicle")))
+        .unwrap_or(general);
+    let truck_open = (0..2)
+        .filter(|d| truck.access[*d] != no)
+        .fold(0, |m, d| m | 1 << d);
+    // The strictest of two directions; `truck::way` leaves a street to
+    // residents only as a whole.
+    let truck_access = match truck.access {
+        [Access::Restricted, _] | [_, Access::Restricted] => Access::Restricted,
+        [Access::No, Access::No] => no,
+        _ => yes,
+    };
     let car_dirs = oneway(tags.get("oneway:motor_vehicle"))
         .or(oneway(tags.get("oneway:motorcar")))
         .unwrap_or(general);
@@ -389,15 +407,16 @@ pub fn way(tags: Tags) -> Option<WayAttr> {
     let bike_dirs =
         oneway(tags.get("oneway:bicycle")).unwrap_or(if contraflow { 0b11 } else { general });
     let foot_dirs = oneway(tags.get("oneway:foot")).unwrap_or(0b11);
-    for (p, acc, dirs, restricted) in [
-        (0, car, car_dirs, flag::RESTRICTED),
-        (1, foot, foot_dirs, flag::RESTRICTED << 1),
-        (2, bike, bike_dirs, flag::RESTRICTED << 2),
+    for (p, acc, dirs) in [
+        (cost::CAR, car, car_dirs),
+        (cost::FOOT, foot, foot_dirs),
+        (cost::BIKE, bike, bike_dirs),
+        (cost::TRUCK, truck_access, truck_dirs & truck_open),
     ] {
         if acc != no {
             a.open |= dirs << (p * 2);
             if acc == Access::Restricted {
-                a.flags |= restricted;
+                a.flags |= flag::restricted(p);
             }
         }
     }
@@ -423,7 +442,40 @@ pub fn way(tags: Tags) -> Option<WayAttr> {
     for (i, k) in ["maxspeed:forward", "maxspeed:backward"].iter().enumerate() {
         a.limit[i] = tags.get(k).and_then(parse_speed).or(limit).unwrap_or(0);
     }
-    Some(a)
+    let own = |k: &str| tags.get(k).and_then(parse_speed);
+    let hgv = own("maxspeed:hgv");
+    a.truck_limit =
+        ["maxspeed:hgv:forward", "maxspeed:hgv:backward"].map(|k| own(k).or(hgv).unwrap_or(0));
+    Some((a, truck))
+}
+
+/// Truck speed in km/h.
+pub fn truck_speed(a: &WayAttr, dir: usize, urban: bool) -> u8 {
+    let mut b = *a;
+    if a.truck_limit[dir] > 0 {
+        b.limit[dir] = a.truck_limit[dir];
+    }
+    let car = car_speed(&b, dir, urban);
+    if a.fixed > 0 && a.class != class::TRACK {
+        return car; // Yards and ferries: nobody hurries there.
+    }
+    // The traffic code of Kazakhstan, 10.3: over 3.5 t no more than 90 km/h on
+    // motorways and 70 elsewhere outside settlements. The share of the limit
+    // really driven is the same as for cars.
+    let cap = match (a.class, urban) {
+        (class::MOTORWAY, _) => 85,
+        (_, false) => 66,
+        (_, true) => 51,
+    };
+    // Heavy vehicles gather speed slowly and suffer more from bad surfaces.
+    let share = if a.flags & flag::UNPAVED != 0 {
+        0.8
+    } else if urban || a.flags & flag::LINK != 0 {
+        0.9
+    } else {
+        1.0
+    };
+    ((f32::from(car) * share).round() as u8).min(cap).max(3)
 }
 
 /// Car speed in km/h once it is known whether the road is in a settlement.
@@ -555,6 +607,20 @@ pub fn node(tags: Tags) -> u16 {
             Access::Restricted => f |= private,
             Access::Yes => {}
         }
+    }
+    // Trucks follow the same rules under names of their own.
+    let mut a = truck::barrier(tags).unwrap_or(car_default);
+    let own = ["hgv", "motor_vehicle", "vehicle"];
+    if car_default == Access::No && explicit(tags, &own).is_none() {
+        a = Access::No;
+    }
+    if locked && a == Access::Yes {
+        a = Access::Restricted;
+    }
+    match a {
+        Access::No => f |= node::BLOCK_TRUCK,
+        Access::Restricted => f |= node::PRIVATE_TRUCK,
+        Access::Yes => {}
     }
     f
 }

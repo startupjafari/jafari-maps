@@ -36,10 +36,8 @@ fn level_ground_changes_nothing() {
             assert_eq!(plain.route(p, &trip), level.route(p, &trip));
         }
         assert!(!plain.router.uses_relief(p));
-        assert_eq!(level.router.uses_relief(p), p != CAR);
+        assert_eq!(level.router.uses_relief(p), p == FOOT || p == BIKE);
     }
-    assert_eq!(plain.router.meta()["schema"], 1);
-    assert_eq!(level.router.meta()["schema"], 2);
     let has = |r: &Router| r.sections().iter().any(|s| s.0 == "GRAD");
     assert!(!has(&plain.router) && has(&level.router));
 }
