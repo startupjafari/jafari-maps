@@ -1,10 +1,12 @@
 import { sources, updates } from './admin.en';
 import { num, plural } from './plural';
+import { worldDict } from './world';
 import type { Dict } from './ru';
 
 const n = (v: number, one: string, other = `${one}s`) => plural('en', v, { one, other });
 
 const en: Dict = {
+  world: worldDict.en,
   app: { name: 'Jafari Maps', close: 'Close', back: 'Back', cancel: 'Cancel', save: 'Save', delete: 'Delete', edit: 'Edit', retry: 'Try again', more: 'Show more', undo: 'Undo', copy: 'Copy', copied: 'Copied', copyFailed: 'The browser did not allow copying', loading: 'Loading…', optional: 'optional', panel: 'Worksheet', expand: 'Expand sheet', collapse: 'Collapse sheet', map: 'Map', skip: 'Skip to search' },
   units: { m: 'm', km: 'km', m2: 'm²', ha: 'ha', km2: 'km²', min: 'min', h: 'h', d: 'd', kb: 'KB', mb: 'MB', gb: 'GB', tb: 'TB', t: 't' },
   modes: { label: 'Tools', route: 'Route', layers: 'Layers', places: 'Places', measure: 'Measure', view: 'View', about: 'About' },

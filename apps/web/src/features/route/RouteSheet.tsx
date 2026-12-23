@@ -7,6 +7,7 @@ import {
 import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLang, useT } from '../../i18n';
 import { ApiError, type Avoid, getRoute, type Profile, type Route, type Step } from '../../lib/api';
+import { nameIn, useWorld } from '../../lib/world';
 import { can, profilesOf, useDataset, useLoad } from '../../lib/data';
 import { explain } from '../../lib/errors';
 import { useFormat } from '../../lib/format';
@@ -224,7 +225,9 @@ function Planner({ onClose }: { onClose(): void }) {
           <p className="muted hint">{t.route.emptyText}</p>
         </div>
       ) : error ? (
-        error instanceof ApiError && NO_ROUTE.has(error.code) ? (
+        ['no_routing_data', 'no_border_route'].includes(error.code) ? (
+          <State icon={RouteOff} {...explain(error)} />
+        ) : error instanceof ApiError && NO_ROUTE.has(error.code) ? (
           <State
             icon={RouteOff}
             title={error.code === 'outside_coverage' ? t.errors.outside : t.route.none}
@@ -264,6 +267,7 @@ function Planner({ onClose }: { onClose(): void }) {
           </div>
           <div className="pad stack">
             <Note>{truck ? `${t.route.noTrafficTruck}. ${t.route.vehicle.caution}` : profile === 'car' ? t.route.noTraffic : chosen.relief ? t.route.reliefFoot : t.route.noReliefFoot}</Note>
+            {data?.crossings?.map((c, i) => <Border key={i} {...c} />)}
             {data?.waypoints.map((w, i) => w.distance > 60 && <OffRoad key={i} index={i} metres={w.distance} />)}
           </div>
           {chosen.elevation && <Elevation profile={chosen.elevation} geometry={chosen.geometry} />}
@@ -288,6 +292,19 @@ function Planner({ onClose }: { onClose(): void }) {
         </div>
       )}
     </Sheet>
+  );
+}
+
+/** Roads are joined over a border, but nobody has said that it may be crossed there. */
+function Border({ from, to, checkpoint }: { from: string; to: string; checkpoint: boolean }) {
+  const t = useT();
+  const lang = useLang();
+  const info = useWorld();
+  const name = (id: string) => nameIn(info?.members.find((m) => m.id === id)?.names, lang, id);
+  return (
+    <Note tone={checkpoint ? undefined : 'warning'}>
+      <b>{t.world.crossing(name(from), name(to))}</b>. {checkpoint ? t.world.checkpoint : t.world.noCheckpoint}
+    </Note>
   );
 }
 

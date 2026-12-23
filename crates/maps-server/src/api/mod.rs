@@ -9,6 +9,7 @@ pub mod personal;
 pub mod sources;
 pub mod system;
 pub mod updates;
+pub mod world;
 
 use crate::error::{ApiError, ApiResult};
 use crate::store::StoreError;

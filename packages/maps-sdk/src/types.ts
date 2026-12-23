@@ -42,6 +42,8 @@ export interface DatasetInfo {
   profiles?: string[];
   /** Heights of the ground, if the dataset has them. */
   terrain?: { max_zoom: number; bbox: Bounds } | null;
+  /** The map of the world: the overview and all installed countries as one dataset. */
+  composite?: boolean;
 }
 
 /** Ways to show heights. All of them are off at first and do nothing without `dataset.terrain`. */

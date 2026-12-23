@@ -713,9 +713,23 @@ impl Build<'_> {
             // extract. Borders would be wrong; of other areas we keep closed
             // outer rings, but a hole that lost its outer ring is not land.
             let border = classify::border(&tags);
-            // A country with parts overseas, which are in other extracts, has
-            // whole borders all the same.
-            if border.is_some_and(|b| self.own.is_none() || b.1 != 2) {
+            let closed: usize = polys
+                .iter()
+                .flat_map(|p| std::iter::once(&p.outer).chain(&p.holes))
+                .map(Vec::len)
+                .sum();
+            let known: usize = ways.iter().map(Vec::len).sum();
+            // Parts overseas are in other extracts: the rest is whole.
+            let mainland = self.own.is_some() && closed * 2 >= known;
+            if let Some((hit, level)) = border.filter(|b| b.1 != 2 || !mainland) {
+                // An extract may lack one way of the border of its own
+                // country, or its islands: the lines that are here are true,
+                // only an area cannot be made of them.
+                if level == 2 && group.len() * 2 > rel.ways as usize {
+                    let id = FeatureId::new(SourceKind::Relation, rel.id as u64);
+                    sink.put(id, hit, &tags, Geometry::Lines(ways), false);
+                    return Ok(());
+                }
                 sink.counts.drop("border cut by the extract");
                 return Ok(());
             }

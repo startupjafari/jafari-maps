@@ -358,6 +358,10 @@ impl Router {
         p != Profile::Truck || self.file.has(format::tag::hierarchy(p as usize, b'M'))
     }
 
+    pub(crate) fn view(&self) -> Result<View<'_>, RouteError> {
+        Ok(View::new(&self.file)?)
+    }
+
     /// What the file says about itself: source, bounds, statistics.
     pub fn meta(&self) -> &serde_json::Value {
         &self.meta

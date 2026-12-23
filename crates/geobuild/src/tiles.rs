@@ -330,7 +330,8 @@ fn first_zoom(f: &Feature, survey: &Survey, max: u8) -> u8 {
         Class::AIRPORT if f.attrs.get("iata").is_none() => 11,
         Class::TRAIN_STATION if f.attrs.get("kind") == Some("railway=halt") => 13,
         Class::PEAK if !named => 13,
-        Class::COUNTRY => f
+        // The overview says where its places appear.
+        Class::COUNTRY | Class::CITY | Class::TOWN => f
             .attrs
             .get("min_zoom")
             .and_then(|v| v.parse().ok())
@@ -1193,7 +1194,7 @@ mod tests {
         let [one, three] = ["one", "three"].map(|n| std::fs::read(path(n)).unwrap());
         assert!(one.len() > 1000 && one == three);
         assert_eq!(passes(true, 14), [0..=12, 13..=13, 14..=14]);
-        assert_eq!(passes(false, 14), [0..=14]);
+        assert!(passes(false, 14).iter().eq([&(0..=14)]));
     }
 
     #[test]

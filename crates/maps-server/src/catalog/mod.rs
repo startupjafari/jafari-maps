@@ -271,90 +271,119 @@ pub fn matching(index: &LayerIndex, words: &[String]) -> geoformat::Result<Match
     Ok(Some(index.columns()?.matching(words)))
 }
 
-pub fn map_marks(
-    index: &LayerIndex,
-    view: &View,
-    ask: &Ask,
-    matching: &Matching,
-) -> geoformat::Result<Marks> {
-    let c = index.columns()?;
-    let w = ask.window;
-    let id_of = |category: u8| view.categories.get(usize::from(category)).map(|c| c.id);
-    let wanted: Vec<bool> = view
-        .categories
+/// One dataset of those a layer of the map is made of.
+pub struct Part<'a> {
+    pub index: &'a LayerIndex,
+    pub view: View,
+    pub names: &'a Matching,
+    /// Neighbours have the same objects near a border: only those are taken
+    /// for which this says yes. `None`: all.
+    pub own: Option<Box<dyn Fn(WorldPoint) -> bool + 'a>>,
+}
+
+pub fn map_marks(parts: &[Part], ask: &Ask) -> geoformat::Result<Marks> {
+    /// A lone object of a group: its part and its number there.
+    const PART: u32 = 40;
+    let columns = parts
         .iter()
-        .map(|c| ask.categories.is_empty() || ask.categories.iter().any(|a| a == c.id))
-        .collect();
-    let shapes = view.shapes_at(w);
+        .map(|p| p.index.columns())
+        .collect::<geoformat::Result<Vec<_>>>()?;
+    let w = ask.window;
     let mut total = 0;
     let mut grouper = Grouper::new(w);
-    let mut drawn: Vec<(u32, usize)> = Vec::new();
-    view.each(index, &c, Some(w.cells), |i, category| {
-        let ok = match wanted.get(usize::from(category)) {
-            Some(ok) => *ok,
-            None => ask.categories.is_empty(),
-        };
-        if !ok || matching.as_ref().is_some_and(|m| !m[c.names[i] as usize]) {
-            return;
-        }
-        let [x, y] = c.at[i];
-        let at = WorldPoint { x, y };
-        let extent = match view.geometry {
-            table::Geometry::Point => None,
-            _ => c.extent(i),
-        };
-        let inside = extent.map_or_else(|| w.has(at), |e| intersects(e, &w.exact));
-        total += u64::from(inside);
-        match extent.filter(|e| shapes && marks::shows(e, w.zoom)) {
-            Some(e) if inside => drawn.push(((e[2] - e[0]).max(e[3] - e[1]), i)),
-            Some(_) => {}
-            None if intersects(&w.cells, &[x, y, x, y]) => grouper.add(at, i),
-            None => {}
-        }
-    });
-    let category_of = |i: usize| {
-        let class = index.class_of(i)?;
-        let n = view.classes.binary_search_by_key(&class, |c| c.0).ok()?;
-        id_of(view.classes[n].1[usize::from(c.kinds[i])])
+    let mut drawn: Vec<(u32, usize, usize)> = Vec::new();
+    for (n, (p, c)) in parts.iter().zip(&columns).enumerate() {
+        let view = &p.view;
+        let wanted: Vec<bool> = view
+            .categories
+            .iter()
+            .map(|c| ask.categories.is_empty() || ask.categories.iter().any(|a| a == c.id))
+            .collect();
+        let shapes = view.shapes_at(w);
+        view.each(p.index, c, Some(w.cells), |i, category| {
+            let ok = match wanted.get(usize::from(category)) {
+                Some(ok) => *ok,
+                None => ask.categories.is_empty(),
+            };
+            if !ok || p.names.as_ref().is_some_and(|m| !m[c.names[i] as usize]) {
+                return;
+            }
+            let [x, y] = c.at[i];
+            let at = WorldPoint { x, y };
+            if p.own.as_ref().is_some_and(|own| !own(at)) {
+                return;
+            }
+            let extent = match view.geometry {
+                table::Geometry::Point => None,
+                _ => c.extent(i),
+            };
+            let inside = extent.map_or_else(|| w.has(at), |e| intersects(e, &w.exact));
+            total += u64::from(inside);
+            match extent.filter(|e| shapes && marks::shows(e, w.zoom)) {
+                Some(e) if inside => drawn.push(((e[2] - e[0]).max(e[3] - e[1]), n, i)),
+                Some(_) => {}
+                None if intersects(&w.cells, &[x, y, x, y]) => grouper.add(at, n << PART | i),
+                None => {}
+            }
+        });
+    }
+    let category_of = |n: usize, i: usize| {
+        let (p, c) = (&parts[n], &columns[n]);
+        let class = p.index.class_of(i)?;
+        let k = p.view.classes.binary_search_by_key(&class, |c| c.0).ok()?;
+        let category = p.view.classes[k].1[usize::from(c.kinds[i])];
+        let all = &p.view.categories;
+        all.get(usize::from(category)).map(|c| c.id.to_owned())
     };
+    let name_of = |n: usize, i: usize| {
+        let c = &columns[n];
+        c.name(c.names[i], ask.lang).map(str::to_owned)
+    };
+    let id_of =
+        |n: usize, i: usize| crate::features::format_id(geocore::FeatureId(columns[n].ids[i]));
     let (groups, mut truncated) = grouper.finish();
     let marks = groups
         .iter()
         .map(|g| {
             let mut m = Mark::group(g);
             if g.n == 1 {
-                let i = g.first;
-                m.id = Some(crate::features::format_id(geocore::FeatureId(c.ids[i])));
-                m.name = c.name(c.names[i], ask.lang).map(str::to_owned);
-                m.category = category_of(i).map(str::to_owned);
+                let (n, i) = (g.first >> PART, g.first & ((1 << PART) - 1));
+                m.id = Some(id_of(n, i));
+                m.name = name_of(n, i);
+                m.category = category_of(n, i);
             }
             m
         })
         .collect();
-    drawn.sort_unstable_by_key(|(size, i)| (std::cmp::Reverse(*size), *i));
+    drawn.sort_unstable_by_key(|(size, n, i)| (std::cmp::Reverse(*size), *n, *i));
     truncated |= drawn.len() > MAX_SHAPES;
     drawn.truncate(MAX_SHAPES);
-    let order: Vec<usize> = drawn.iter().map(|d| d.1).collect();
     let (mut out, mut room) = (Vec::new(), MAX_VERTICES);
-    index.shapes(&order, w.zoom, |n, g| {
-        let Some((d, vertices)) = draw(g, w) else {
-            return true;
-        };
-        if vertices > room {
-            truncated = true;
-            return false;
+    for (n, p) in parts.iter().enumerate() {
+        let order: Vec<usize> = drawn.iter().filter(|d| d.1 == n).map(|d| d.2).collect();
+        if order.is_empty() {
+            continue;
         }
-        room -= vertices;
-        let i = order[n];
-        out.push(Drawing {
-            id: crate::features::format_id(geocore::FeatureId(c.ids[i])),
-            drawn: d,
-            name: c.name(c.names[i], ask.lang).map(str::to_owned),
-            category: category_of(i).map(str::to_owned),
-            color: None,
-        });
-        true
-    })?;
+        p.index.shapes(&order, w.zoom, |k, g| {
+            let Some((d, vertices)) = draw(g, w) else {
+                return true;
+            };
+            if vertices > room {
+                truncated = true;
+                return false;
+            }
+            room -= vertices;
+            let i = order[k];
+            out.push(Drawing {
+                id: id_of(n, i),
+                drawn: d,
+                name: name_of(n, i),
+                category: category_of(n, i),
+                color: None,
+            });
+            true
+        })?;
+    }
     Ok(Marks {
         total,
         truncated,
@@ -362,6 +391,49 @@ pub fn map_marks(
         shapes: out,
         ..Marks::default()
     })
+}
+
+/// The layers of the same datasets together: their objects are counted
+/// together, and the data are as old as the oldest of them.
+pub fn add_layers(all: &mut Vec<Value>, more: Vec<Value>) {
+    for l in more {
+        let Some(old) = all.iter_mut().find(|o| o["id"] == l["id"]) else {
+            all.push(l);
+            continue;
+        };
+        let sum = |a: &Value, b: &Value| json!(a.as_u64().unwrap_or(0) + b.as_u64().unwrap_or(0));
+        old["count"] = sum(&old["count"], &l["count"]);
+        for c in l["categories"].as_array().into_iter().flatten() {
+            let list = old["categories"].as_array_mut();
+            let Some(list) = list else { continue };
+            match list.iter_mut().find(|o| o["id"] == c["id"]) {
+                Some(o) => o["count"] = sum(&o["count"], &c["count"]),
+                None => list.push(c.clone()),
+            }
+        }
+        for (key, by) in [("name", ", "), ("license", "; "), ("attribution", ", ")] {
+            let (Some(a), Some(b)) = (old["source"][key].as_str(), l["source"][key].as_str())
+            else {
+                continue;
+            };
+            let known: Vec<&str> = a.split(by).collect();
+            let new = b.split(by).filter(|b| !known.contains(b));
+            let all: Vec<&str> = known.iter().copied().chain(new).collect();
+            old["source"][key] = json!(all.join(by));
+        }
+        for key in ["observed", "fetched"] {
+            let (a, b) = (&old["time"][key], &l["time"][key]);
+            if let (Some(x), Some(y)) = (a.as_str(), b.as_str())
+                && y < x
+            {
+                old["time"][key] = json!(y);
+                old["status"] = l["status"].clone();
+            }
+        }
+    }
+    // In the order of the table; the themes stay behind it.
+    let place = |v: &Value| LAYERS.iter().position(|l| v["id"] == l.id);
+    all.sort_by_key(|v| place(v).unwrap_or(usize::MAX));
 }
 
 // ------------------------------------------------------------ the sources --

@@ -4,13 +4,13 @@ import { Database, Lock } from 'lucide-react';
 import { useLang, useT } from '../../i18n';
 import { can, CAPABILITIES, datasets, loadDatasets, useDataset } from '../../lib/data';
 import { getStatus } from '../../lib/datacenter';
-import { go } from '../../lib/nav';
 import { useStore } from '../../lib/store';
 import { Credits, datasetName } from '../DatasetFacts';
 import { Failure } from '../search/SearchSheet';
 import { CenterSkeleton, DataCenter } from './data/DataCenter';
 import { useLive } from './data/useLive';
 import { Table, TableSkeleton } from './Table';
+import { openDataset } from '../world/open';
 
 /** With the rights to manage data this is the Data Center, otherwise the list of what is open. */
 export function DataTab() {
@@ -73,10 +73,7 @@ function Opened() {
             ) : (
               can(r, 'tiles') && (
                 <Button
-                  onClick={() => {
-                    datasets.set({ current: r });
-                    go({ admin: null, dataset: r.id, camera: null });
-                  }}
+                  onClick={() => openDataset(r)}
                 >
                   {d.open}
                 </Button>

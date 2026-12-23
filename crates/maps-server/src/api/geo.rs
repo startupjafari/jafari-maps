@@ -1,17 +1,24 @@
 //! Datasets, tiles, feature cards, search and routes.
 
+use super::world;
 use crate::App;
 use crate::data::{Dataset, DatasetInfo, TileSet};
 use crate::error::{ApiError, ApiResult, Body, Path, Query};
 use crate::features;
 use crate::terrain::{self, Elevation, Sampler, TerrainSet};
 use crate::web::none_match;
+use crate::world::World;
+use crate::world::route::Crossing;
+use crate::world::search::Found;
+use crate::world::tiles::{Damage, Kind, Source};
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use bytes::Bytes;
+use geobuild::territory::WORLD;
 use geocore::{Coord, TileId};
-use geosearch::{Hit, SearchQuery, SearchResponse};
+use geosearch::{Hit, SearchQuery};
 use routing::{Lang, Route, RouteError, RouteRequest, Waypoint};
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
@@ -19,7 +26,10 @@ use std::sync::Arc;
 
 pub async fn datasets(State(app): State<Arc<App>>) -> Response {
     let all = app.catalog.all();
-    let list: Vec<DatasetInfo> = all.iter().map(|d| d.info()).collect();
+    let world = app.catalog.world();
+    let mut list: Vec<DatasetInfo> = all.iter().map(|d| d.info()).collect();
+    // Last: older clients take the first one.
+    list.extend(world.as_ref().map(|w| w.info()));
     Json(list).into_response()
 }
 
@@ -46,6 +56,9 @@ pub async fn tile(
     Path(path): Path<TilePath>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
+    if path.0 == WORLD {
+        return world_tile(&app, path, &headers, Kind::Map).await;
+    }
     serve_tile(&app, path, &headers, "tiles.jgf", |d| {
         let m = &d.manifest;
         let tiles = d.tiles.as_ref()?;
@@ -58,11 +71,118 @@ pub async fn terrain_tile(
     Path(path): Path<TilePath>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
+    if path.0 == WORLD {
+        return world_tile(&app, path, &headers, Kind::Terrain).await;
+    }
     serve_tile(&app, path, &headers, "terrain.jgf", |d| {
         let t = d.terrain.as_ref()?;
         let zooms = 0..=t.info.max_zoom;
         Some((&t.tiles, zooms, "application/x-jafari-terrain"))
     })
+}
+
+fn unknown_version() -> ApiError {
+    ApiError::new(
+        StatusCode::NOT_FOUND,
+        "unknown_version",
+        "this version is not served any more",
+    )
+}
+
+/// The same answers as [`serve_tile`], from several datasets.
+async fn world_tile(
+    app: &Arc<App>,
+    (_, version, z, x, y): TilePath,
+    headers: &HeaderMap,
+    kind: Kind,
+) -> ApiResult<Response> {
+    let world = app.catalog.world().ok_or_else(unknown_dataset)?;
+    let today = world.version == version;
+    if !today && !World::is_version(&version) {
+        return Err(unknown_version());
+    }
+    let tile = TileId::new(z, x, y)
+        .ok_or_else(|| ApiError::bad_request("there is no tile with this address"))?;
+    let deepest = match kind {
+        Kind::Map => Some(world.max_zoom()),
+        Kind::Terrain => world.terrain().map(|t| t.max_zoom),
+    };
+    if deepest.is_none_or(|d| z > d) {
+        return Err(ApiError::not_found());
+    }
+    let (file, content_type) = match kind {
+        Kind::Map => ("tiles.jgf", "application/x-jafari-tile"),
+        Kind::Terrain => ("terrain.jgf", "application/x-jafari-terrain"),
+    };
+    let damaged = |d: Damage| corrupted(&d.dataset, file, d.error);
+    let (etag, bytes) = match world.source(tile, kind).map_err(damaged)? {
+        Source::Nothing => (format!("\"{version}-{:x}\"", tile.key()), None),
+        Source::Own(d) => {
+            let tiles = match kind {
+                Kind::Map => d.tiles.as_ref(),
+                Kind::Terrain => d.terrain.as_ref().map(|t| &t.tiles),
+            };
+            let tiles = tiles.ok_or_else(ApiError::not_found)?;
+            let etag = tiles.etag(tile);
+            if none_match(headers, &etag) {
+                (etag, None)
+            } else {
+                let bytes = tiles.get(tile).map_err(|e| corrupted(&d, file, e))?;
+                (etag, bytes)
+            }
+        }
+        Source::Made(m) => {
+            let etag = m.etag();
+            if none_match(headers, &etag) {
+                (etag, None)
+            } else if let Some(b) = app.world_tiles.known(&m) {
+                (etag, b)
+            } else {
+                let cache = app.world_tiles.clone();
+                let made = app.tile_pool.run(move || cache.get(&world, &m)).await?;
+                (etag, made.map_err(damaged)?)
+            }
+        }
+    };
+    let mut r = answer(app, headers, &etag, bytes, content_type);
+    if !today {
+        r.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    }
+    Ok(r)
+}
+
+fn answer(
+    app: &App,
+    headers: &HeaderMap,
+    etag: &str,
+    bytes: Option<Bytes>,
+    content_type: &'static str,
+) -> Response {
+    let mut r = if none_match(headers, etag) {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else if let Some(bytes) = bytes {
+        let mut r = axum::body::Body::from(bytes).into_response();
+        r.headers_mut()
+            .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+        r
+    } else {
+        StatusCode::NO_CONTENT.into_response()
+    };
+    let h = r.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(etag) {
+        h.insert(header::ETAG, v);
+    }
+    // Shared caches may keep tiles only when everybody may read them.
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(if app.config.public_access {
+            "public, max-age=31536000, immutable"
+        } else {
+            "private, max-age=31536000, immutable"
+        }),
+    );
+    r
 }
 
 fn serve_tile(
@@ -76,52 +196,28 @@ fn serve_tile(
         .catalog
         .version(&id, &version)
         .ok_or_else(unknown_dataset)?
-        .map_err(|()| {
-            ApiError::new(
-                StatusCode::NOT_FOUND,
-                "unknown_version",
-                "this version is not served any more",
-            )
-        })?;
+        .map_err(|()| unknown_version())?;
     let tile = TileId::new(z, x, y)
         .ok_or_else(|| ApiError::bad_request("there is no tile with this address"))?;
     let (tiles, _, content_type) = pick(&d)
         .filter(|(_, zooms, _)| zooms.contains(&z))
         .ok_or_else(ApiError::not_found)?;
     let etag = tiles.etag(tile);
-    let mut r = if none_match(headers, &etag) {
-        StatusCode::NOT_MODIFIED.into_response()
+    let bytes = if none_match(headers, &etag) {
+        None
     } else {
         // The file is mapped: this is a lookup in memory and no copy.
-        match tiles.get(tile).map_err(|e| corrupted(&d, file, e))? {
-            Some(bytes) => {
-                let mut r = axum::body::Body::from(bytes).into_response();
-                r.headers_mut()
-                    .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-                r
-            }
-            None => StatusCode::NO_CONTENT.into_response(),
-        }
+        tiles.get(tile).map_err(|e| corrupted(&d, file, e))?
     };
-    let h = r.headers_mut();
-    if let Ok(v) = HeaderValue::from_str(&etag) {
-        h.insert(header::ETAG, v);
-    }
-    // Shared caches may keep tiles only when everybody may read them.
-    h.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static(if app.config.public_access {
-            "public, max-age=31536000, immutable"
-        } else {
-            "private, max-age=31536000, immutable"
-        }),
-    );
-    Ok(r)
+    Ok(answer(app, headers, &etag, bytes, content_type))
 }
 
 #[derive(Deserialize)]
 pub struct LangQuery {
     lang: Option<String>,
+    /// Where the object was seen: tells its country in the world.
+    lat: Option<f64>,
+    lon: Option<f64>,
 }
 
 pub fn lang(l: Option<String>) -> ApiResult<String> {
@@ -136,41 +232,56 @@ pub async fn feature(
     State(app): State<Arc<App>>,
     Path((dataset, id)): Path<(String, String)>,
     Query(q): Query<LangQuery>,
-) -> ApiResult<Json<features::Card>> {
+) -> ApiResult<Response> {
+    if dataset == WORLD {
+        return world::feature(&app, &id, point(q.lat, q.lon)?, lang(q.lang)?).await;
+    }
     let d = app.catalog.get(&dataset).ok_or_else(unknown_dataset)?;
     let id = features::parse_id(&id)
         .ok_or_else(|| ApiError::bad_request("an id is n, w, r or o and a number"))?;
     let lang = lang(q.lang)?;
     let set = d.features.as_ref().ok_or_else(ApiError::not_found)?;
     if set.index().is_none() {
-        return Err(ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "preparing",
-            "the feature index is not ready",
-        )
-        .retry(10));
+        return Err(preparing(&app, &d));
     }
     app.search_pool
         .run(move || {
-            let set = d.features.as_ref().ok_or_else(ApiError::not_found)?;
-            let own = [("features.jgf", set)];
-            let layers = d.extras.iter().map(|(name, set)| (&name[..], set));
-            for (name, set) in own.into_iter().chain(layers) {
-                // A layer without an index is logged where it was built.
-                let Some(index) = set.index() else { continue };
-                let found = index
-                    .find(&set.file, id)
-                    .map_err(|e| corrupted(&d, name, e))?;
-                if let Some(card) = features::card(&found, &lang) {
-                    return Ok(Json(card));
-                }
-            }
-            Err(ApiError::not_found())
+            let card = card(&d, id, &lang)?;
+            let card = card.ok_or_else(ApiError::not_found)?;
+            Ok(Json(card).into_response())
         })
         .await?
 }
 
-fn point(lat: Option<f64>, lon: Option<f64>) -> ApiResult<Option<Coord>> {
+/// Asks for the index and tells the client to come again.
+pub fn preparing(app: &App, d: &Arc<Dataset>) -> ApiError {
+    app.catalog.want(d);
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "preparing",
+        "the feature index is not ready",
+    )
+    .retry(10)
+}
+
+/// The card of an object from one dataset; blocking.
+pub fn card(d: &Dataset, id: geocore::FeatureId, lang: &str) -> ApiResult<Option<features::Card>> {
+    let own = d.features.iter().map(|set| ("features.jgf", set));
+    let layers = d.extras.iter().map(|(name, set)| (&name[..], set));
+    for (name, set) in own.chain(layers) {
+        // A layer without an index is logged where it was built.
+        let Some(index) = set.index() else { continue };
+        let found = index
+            .find(&set.file, id)
+            .map_err(|e| corrupted(d, name, e))?;
+        if let Some(card) = features::card(&found, lang) {
+            return Ok(Some(card));
+        }
+    }
+    Ok(None)
+}
+
+pub fn point(lat: Option<f64>, lon: Option<f64>) -> ApiResult<Option<Coord>> {
     match (lat, lon) {
         (None, None) => Ok(None),
         (Some(lat), Some(lon))
@@ -251,7 +362,7 @@ fn merge(mut hits: Vec<Hit>, limit: usize) -> Vec<Hit> {
 pub async fn search(
     State(app): State<Arc<App>>,
     Query(p): Query<SearchParams>,
-) -> ApiResult<Json<SearchResponse>> {
+) -> ApiResult<Json<Found>> {
     let q = p.q.trim().to_owned();
     if q.chars().count() > 200 {
         return Err(ApiError::bad_request("q is longer than 200 characters"));
@@ -272,6 +383,9 @@ pub async fn search(
         bbox,
         limit: Some(limit),
     };
+    if let Some(w) = world::whole(&app, p.dataset.as_deref())? {
+        return world::search(&app, w, query).await;
+    }
     let (list, inside) = candidates(
         &app,
         p.dataset.as_deref(),
@@ -280,7 +394,7 @@ pub async fn search(
         "no_search_data",
     )?;
     if query.q.is_empty() {
-        return Ok(Json(SearchResponse { hits: Vec::new() }));
+        return Ok(Json(Found::default()));
     }
     app.search_pool
         .run(move || {
@@ -297,12 +411,10 @@ pub async fn search(
                     );
                 }
                 if !hits.is_empty() {
-                    return Ok(Json(SearchResponse {
-                        hits: merge(hits, limit),
-                    }));
+                    return Ok(Json(merge(hits, limit).into()));
                 }
             }
-            Ok(Json(SearchResponse { hits: Vec::new() }))
+            Ok(Json(Found::default()))
         })
         .await?
 }
@@ -319,10 +431,13 @@ pub struct ReverseParams {
 pub async fn reverse(
     State(app): State<Arc<App>>,
     Query(p): Query<ReverseParams>,
-) -> ApiResult<Json<SearchResponse>> {
+) -> ApiResult<Json<Found>> {
     let at = point(Some(p.lat), Some(p.lon))?.ok_or_else(ApiError::not_found)?;
     let lang = lang(p.lang)?;
     let limit = p.limit.unwrap_or(1).clamp(1, 20);
+    if let Some(w) = world::whole(&app, p.dataset.as_deref())? {
+        return world::reverse(&app, w, at, lang, limit).await;
+    }
     let (mut list, inside) = candidates(
         &app,
         p.dataset.as_deref(),
@@ -340,10 +455,10 @@ pub async fn reverse(
                     .reverse(at, &lang, limit)
                     .map_err(|e| corrupted(d, "search.jgf", e))?;
                 if !hits.is_empty() {
-                    return Ok(Json(SearchResponse { hits }));
+                    return Ok(Json(hits.into()));
                 }
             }
-            Ok(Json(SearchResponse { hits: Vec::new() }))
+            Ok(Json(Found::default()))
         })
         .await?
 }
@@ -377,13 +492,19 @@ pub async fn elevation(
     for p in &r.points {
         point(Some(p[1]), Some(p[0]))?;
     }
-    let (list, _) = candidates(
-        &app,
-        q.dataset.as_deref(),
-        None,
-        |d| d.terrain.is_some(),
-        "no_terrain_data",
-    )?;
+    let list = match world::whole(&app, q.dataset.as_deref())? {
+        Some(w) => w.grounds(&r.points),
+        None => {
+            candidates(
+                &app,
+                q.dataset.as_deref(),
+                None,
+                |d| d.terrain.is_some(),
+                "no_terrain_data",
+            )?
+            .0
+        }
+    };
     let shared = app.clone();
     app.route_pool
         .run(move || {
@@ -409,17 +530,20 @@ pub async fn elevation(
 /// What the routing engine found, with what only the server knows.
 #[derive(Serialize)]
 pub struct RouteAnswer {
-    routes: Vec<RouteWithHeights>,
-    waypoints: Vec<Waypoint>,
+    pub routes: Vec<RouteWithHeights>,
+    pub waypoints: Vec<Waypoint>,
+    /// Borders on the way of a route through several countries.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub crossings: Vec<Crossing>,
 }
 
 #[derive(Serialize)]
-struct RouteWithHeights {
+pub struct RouteWithHeights {
     #[serde(flatten)]
-    route: Route,
+    pub route: Route,
     /// Whether the slopes changed the duration.
-    relief: bool,
-    elevation: Option<Elevation>,
+    pub relief: bool,
+    pub elevation: Option<Elevation>,
 }
 
 /// Damaged heights cost the profile and not the route.
@@ -444,6 +568,10 @@ pub async fn route(
         .iter()
         .map(|p| point(Some(p[1]), Some(p[0])))
         .collect::<ApiResult<Vec<_>>>()?;
+    if let Some(w) = world::whole(&app, q.dataset.as_deref())? {
+        let points = points.into_iter().flatten().collect();
+        return world::route(&app, w, r, points).await;
+    }
     let (mut list, _) = candidates(
         &app,
         q.dataset.as_deref(),
@@ -468,22 +596,7 @@ pub async fn route(
             for d in &list {
                 let Some(router) = &d.router else { continue };
                 match router.route_with(&r, cancel) {
-                    Ok(found) => {
-                        let relief = router.uses_relief(r.profile);
-                        let heights = |route: &Route| {
-                            let t = d.terrain.as_ref()?;
-                            elevation_of(&shared, d, t, route)
-                        };
-                        let routes = found.routes.into_iter().map(|route| RouteWithHeights {
-                            elevation: heights(&route),
-                            relief,
-                            route,
-                        });
-                        return Ok(Json(RouteAnswer {
-                            routes: routes.collect(),
-                            waypoints: found.waypoints,
-                        }));
-                    }
+                    Ok(found) => return Ok(Json(own_answer(&shared, d, &r, found))),
                     Err(e) => {
                         let e = route_error(d, e, r.lang);
                         if e.status != StatusCode::NOT_FOUND {
@@ -498,7 +611,28 @@ pub async fn route(
         .await?
 }
 
-fn route_error(d: &Dataset, e: RouteError, lang: Lang) -> ApiError {
+/// The answer of one dataset.
+pub fn own_answer(
+    app: &App,
+    d: &Dataset,
+    r: &RouteRequest,
+    found: routing::RouteResponse,
+) -> RouteAnswer {
+    let relief = d.router.as_ref().is_some_and(|x| x.uses_relief(r.profile));
+    let heights = |route: &Route| elevation_of(app, d, d.terrain.as_ref()?, route);
+    let routes = found.routes.into_iter().map(|route| RouteWithHeights {
+        elevation: heights(&route),
+        relief,
+        route,
+    });
+    RouteAnswer {
+        routes: routes.collect(),
+        waypoints: found.waypoints,
+        crossings: Vec::new(),
+    }
+}
+
+pub fn route_error(d: &Dataset, e: RouteError, lang: Lang) -> ApiError {
     match StatusCode::from_u16(e.status()) {
         Ok(s) if matches!(e, RouteError::Timeout) => {
             ApiError::new(s, e.code(), e.message(lang)).retry(5)

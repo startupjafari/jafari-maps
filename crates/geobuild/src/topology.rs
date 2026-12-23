@@ -249,6 +249,62 @@ pub struct Covered {
     pub water: bool,
 }
 
+/// Where the data of a file are, gathered by blocks.
+#[derive(Default)]
+pub(crate) struct Extent {
+    /// Middle of a block and how many features it has: they are near one
+    /// another.
+    blocks: Vec<(Coord, usize)>,
+    all: Option<BBox>,
+    country: Option<BBox>,
+}
+
+impl Extent {
+    pub fn add(&mut self, block: &[Feature]) {
+        let mut own = BBox::EMPTY;
+        for f in block {
+            let b = f.geometry.bbox();
+            own.union(&b);
+            if f.class == Class::COUNTRY_BORDER {
+                self.country.get_or_insert(BBox::EMPTY).union(&b);
+            }
+        }
+        if !own.is_empty() {
+            self.all.get_or_insert(BBox::EMPTY).union(&own);
+            self.blocks.push((own.center(), block.len()));
+        }
+    }
+
+    pub fn merge(&mut self, o: Self) {
+        self.blocks.extend(o.blocks);
+        for (a, b) in [(&mut self.all, o.all), (&mut self.country, o.country)] {
+            if let Some(b) = b {
+                a.get_or_insert(BBox::EMPTY).union(&b);
+            }
+        }
+    }
+
+    /// The box of the countries, if nearly all data are in it: the only
+    /// borders that an extract has in full may be those of an exclave.
+    /// Otherwise of everything.
+    pub fn bbox(&self) -> BBox {
+        let all = self.all.unwrap_or(BBox::EMPTY);
+        let Some(country) = self.country else {
+            return all;
+        };
+        let count = |inside: &dyn Fn(Coord) -> bool| -> usize {
+            let here = self.blocks.iter().filter(|b| inside(b.0));
+            here.map(|b| b.1).sum()
+        };
+        let share = |n: usize| n * 100 >= count(&|_| true) * 95;
+        if share(count(&|c| country.contains(c))) {
+            country
+        } else {
+            all
+        }
+    }
+}
+
 /// Waters larger than this, in square metres, hide the overview ones.
 const LARGE_WATER: f64 = 20e6;
 
@@ -256,21 +312,18 @@ pub fn survey(file: &FeatureFile, tmp: &Path) -> Result<Survey> {
     let sorter = Sorter::new(tmp, 48 << 20)?;
     let edges = Sorter::new(tmp, 24 << 20)?;
     let river_ways = Mutex::new(Vec::new());
-    let boxes = Mutex::new((BBox::EMPTY, BBox::EMPTY));
+    let extent = Mutex::new(Extent::default());
     let covered = Mutex::new(Vec::new());
     let countries = Mutex::new(Vec::new());
     (0..file.block_count()?).into_par_iter().try_for_each(|i| {
         let block = file.block(i)?;
-        let (mut all, mut country) = (BBox::EMPTY, BBox::EMPTY);
+        extent.lock().expect("no panics").add(&block);
         sorter.with(|w| {
             for f in &block {
-                let b = f.geometry.bbox();
-                all.union(&b);
-                if f.class == Class::COUNTRY_BORDER {
-                    country.union(&b);
-                    if let Some(name) = f.attrs.name("en") {
-                        countries.lock().expect("no panics").push(name.to_owned());
-                    }
+                if f.class == Class::COUNTRY_BORDER
+                    && let Some(name) = f.attrs.name("en")
+                {
+                    countries.lock().expect("no panics").push(name.to_owned());
                 }
                 let Geometry::Polygons(polys) = &f.geometry else {
                     continue;
@@ -287,17 +340,13 @@ pub fn survey(file: &FeatureFile, tmp: &Path) -> Result<Survey> {
         for f in block {
             collect(f, &edges, &river_ways, &covered)?;
         }
-        let mut b = boxes.lock().expect("no panics");
-        b.0.union(&all);
-        b.1.union(&country);
         anyhow::Ok(())
     })?;
-    let (all, country) = boxes.into_inner().expect("no panics");
     Ok(Survey {
         junctions: Junctions::from_sorted(sorter)?,
         borders: borders(&Edges::from_sorted(edges)?),
         rivers: rivers(river_ways.into_inner().expect("no panics")),
-        bbox: if country.is_empty() { all } else { country },
+        bbox: extent.into_inner().expect("no panics").bbox(),
         covered: covered.into_inner().expect("no panics"),
         countries: countries.into_inner().expect("no panics"),
     })
@@ -342,6 +391,17 @@ fn collect(
                 ends,
                 metres,
             });
+        }
+        // A border with a way missing.
+        Geometry::Lines(lines) if f.class == Class::COUNTRY_BORDER => {
+            edges.with(|w| {
+                for e in lines.iter().flat_map(|l| l.windows(2)) {
+                    let (a, b) = (pack(e[0]), pack(e[1]));
+                    if a != b {
+                        Edges::put(w, a, b, 2, f.id);
+                    }
+                }
+            })?;
         }
         Geometry::Polygons(polys) if f.class.layer() == Some(Layer::Boundary) => {
             let level = f.attrs.get("admin_level").and_then(|l| l.parse().ok());

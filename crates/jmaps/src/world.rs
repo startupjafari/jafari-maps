@@ -4,6 +4,7 @@ use crate::data::region_dir;
 use anyhow::{Context, Result, ensure};
 use geobuild::manifest::{self, Manifest, SourceRecord};
 use geobuild::territory::{self, BASE, Territory};
+use geobuild::world::Lands;
 use geocore::Polygon;
 use geosource::fetch;
 use std::path::{Path, PathBuf};
@@ -118,7 +119,11 @@ pub fn base(data: &Path, version: Option<&str>) -> Result<()> {
         .context("the archives of Natural Earth are needed: any `jmaps fetch` brings them")?;
     let search = dir.join("search.jgf");
     geosearch::build(&dir.join("features.jgf"), &search, &m.meta(), &quiet)?;
-    manifest::add_files(&mut m, &dir, &["features.jgf", "tiles.jgf", "search.jgf"])?;
+    manifest::add_files(
+        &mut m,
+        &dir,
+        &["features.jgf", "tiles.jgf", "search.jgf", Lands::FILE],
+    )?;
     manifest::write(&dir, &m)?;
     manifest::set_current(&region, version)?;
     println!(

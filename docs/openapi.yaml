@@ -269,6 +269,50 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '429': { $ref: '#/components/responses/E429' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/world:
+    get:
+      tags: [map]
+      operationId: world
+      summary: Состав карты мира
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/World' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/world/at:
+    get:
+      tags: [map]
+      operationId: worldAt
+      summary: Чьи данные показаны в точке
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/LatRequired'
+        - $ref: '#/components/parameters/LonRequired'
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorldPlace' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/tiles/{dataset}/{version}/{z}/{x}/{y}:
     get:
       tags: [map]
@@ -452,6 +496,8 @@ paths:
         - $ref: '#/components/parameters/Dataset'
         - $ref: '#/components/parameters/FeatureId'
         - $ref: '#/components/parameters/Lang'
+        - $ref: '#/components/parameters/Lat'
+        - $ref: '#/components/parameters/Lon'
       responses:
         '200':
           description: Готово
@@ -1813,7 +1859,7 @@ components:
     DatasetQuery:
       name: dataset
       in: query
-      description: Идентификатор набора; без него набор выбирается по точке.
+      description: Идентификатор набора; без него набор выбирается по точке. world — все страны вместе.
       schema: { type: string }
     Q: { name: q, in: query, required: true, schema: { type: string, maxLength: 200 } }
     Lang: { name: lang, in: query, schema: { type: string, enum: [kk, ru, en], default: ru } }
@@ -1989,6 +2035,39 @@ components:
           required: [max_zoom, bbox]
           properties: { max_zoom: { type: integer, maximum: 13 }, bbox: { $ref: '#/components/schemas/Box' } }
         profiles: { type: array, items: { $ref: '#/components/schemas/Profile' } }
+        composite: { type: boolean, description: 'Составной набор world: основа мира и все установленные страны. Поля нет — обычный набор.' }
+    World:
+      type: object
+      required: [id, version, base, members, apart, missing]
+      properties:
+        id: { const: world }
+        version: { type: string, description: Меняется с каждой установленной или удалённой страной. }
+        base: { $ref: '#/components/schemas/WorldMember' }
+        members: { type: array, items: { $ref: '#/components/schemas/WorldMember' } }
+        apart: { type: array, description: 'Наборы без territory.json: они не входят в карту мира.', items: { type: string } }
+        missing:
+          type: array
+          description: Страны, которые сервер знает, но которые не установлены.
+          items: { type: object, required: [id, names], properties: { id: { type: string }, names: { $ref: '#/components/schemas/Texts' } } }
+    WorldMember:
+      allOf:
+        - $ref: '#/components/schemas/Dataset'
+        - type: object
+          required: [created, bytes, countries, sources, ready]
+          properties:
+            created: { type: string }
+            bytes: { type: integer, description: Размер файлов на диске. }
+            countries: { type: [array, 'null'], description: 'Коды ISO 3166-1 alpha-2.', items: { type: string } }
+            sources: { type: array, items: { type: object } }
+            ready: { type: boolean, description: 'Построен ли индекс карточек; на большом сервере он строится по требованию.' }
+    WorldPlace:
+      type: object
+      required: [dataset, names, country, routing]
+      properties:
+        dataset: { type: [string, 'null'], description: 'null — страна не установлена, видна только мировая основа.' }
+        names: { oneOf: [{ $ref: '#/components/schemas/Texts' }, { type: 'null' }] }
+        country: { oneOf: [{ $ref: '#/components/schemas/Texts' }, { type: 'null' }], description: 'Страна по мировой основе, если своя не установлена; в море — null.' }
+        routing: { type: boolean, description: Есть ли здесь данные о дорогах. }
     Profile: { type: string, enum: [car, foot, bicycle, truck] }
     Texts: { type: object, description: 'По языкам: kk, ru, en.', additionalProperties: { type: string } }
     Catalog:
@@ -2000,6 +2079,7 @@ components:
           items: { type: object, required: [id, names], properties: { id: { type: string }, names: { $ref: '#/components/schemas/Texts' } } }
         layers: { type: array, items: { $ref: '#/components/schemas/CatalogLayer' } }
         preparing: { type: boolean, description: 'Индекс карты ещё строится, её слоёв пока нет.' }
+        counted: { type: array, description: 'Только для world: по скольким странам из скольких посчитаны объекты.', minItems: 2, maxItems: 2, items: { type: integer } }
     CatalogLayer:
       type: object
       required: [id, group, names, origin, geometry, color, icon, min_zoom, count, categories, source, time, status, version, raster, legend]
@@ -2073,6 +2153,7 @@ components:
       type: object
       required: [layers]
       properties:
+        partial: { type: boolean, description: 'Только для world: часть стран в окне ещё готовится, повторите запрос позже.' }
         layers:
           type: object
           additionalProperties:
@@ -2133,10 +2214,13 @@ components:
         distance: { type: [number, 'null'] }
         score: { type: number }
         source: { type: string, description: Источник отдельного слоя; нет — основной набор. }
+        dataset: { type: string, description: 'Только для world: набор, из которого взят объект.' }
     Hits:
       type: object
       required: [hits]
-      properties: { hits: { type: array, items: { $ref: '#/components/schemas/Hit' } } }
+      properties:
+        hits: { type: array, items: { $ref: '#/components/schemas/Hit' } }
+        partial: { type: boolean, description: 'Только для world: не все страны успели ответить.' }
     Feature:
       type: object
       required: [id, class, name, names, position, bbox, address, attrs]
@@ -2149,6 +2233,7 @@ components:
         bbox: { $ref: '#/components/schemas/Box' }
         address: { type: [string, 'null'] }
         attrs: { type: object, description: Атрибуты с ключами источника., additionalProperties: { type: string } }
+        dataset: { type: string, description: 'Только для world: набор, из которого взят объект.' }
     RouteRequest:
       type: object
       required: [profile, points]
@@ -2185,6 +2270,20 @@ components:
               position: { $ref: '#/components/schemas/LngLat' }
               distance: { type: number, description: Метры от заданной точки до дороги. }
               name: { type: string }
+        crossings:
+          type: array
+          description: >-
+            Переходы границ на маршруте через несколько стран; нет поля — маршрут внутри одной. Открыт ли пункт
+            пропуска и для кого, в данных нет.
+          items:
+            type: object
+            required: [position, from, to, checkpoint, leg]
+            properties:
+              position: { $ref: '#/components/schemas/LngLat' }
+              from: { type: string, description: Набор. }
+              to: { type: string, description: Набор. }
+              checkpoint: { type: boolean, description: 'Отмечен ли на этой дороге пункт пропуска.' }
+              leg: { type: integer, minimum: 0 }
     Route:
       type: object
       required: [distance, duration, geometry, bbox, legs, relief, elevation]

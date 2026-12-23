@@ -6,6 +6,9 @@ import { usePhone } from '../../lib/media';
 import { useSession } from '../../lib/session';
 import { settings, useSettings } from '../../lib/settings';
 import { useStore } from '../../lib/store';
+import { isWorld, useWorld } from '../../lib/world';
+import { framing, useMap } from '../../map/controller';
+import { Countries } from '../world/Countries';
 import { DatasetFacts, TerrainCredit } from '../DatasetFacts';
 import { LayerSources } from '../layers/LayerCredits';
 import { Sheet } from '../Sheet';
@@ -18,6 +21,8 @@ export default function AboutSheet({ onClose }: { onClose(): void }) {
   const mode = useSession((s) => s.mode);
   const recent = useSettings((s) => s.recent);
   const dataset = useDataset();
+  const info = useWorld();
+  const map = useMap();
   // Runs after the sheet has put its scroll at the top.
   const asked = useStore(creditAsked, (s) => s.asked);
   useEffect(() => {
@@ -38,6 +43,12 @@ export default function AboutSheet({ onClose }: { onClose(): void }) {
         <div className="section">
           <h3>{t.data.title}</h3>
           <DatasetFacts dataset={dataset} />
+        </div>
+      )}
+      {info && isWorld(dataset) && (
+        <div className="section">
+          <h3>{t.world.countries}</h3>
+          <Countries info={info} onGo={(m) => map?.fitBounds(m.bbox, { padding: framing(32) })} />
         </div>
       )}
       {dataset?.terrain && <TerrainCredit dataset={dataset} />}

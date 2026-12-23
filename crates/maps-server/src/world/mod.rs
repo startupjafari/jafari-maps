@@ -1,0 +1,169 @@
+//! `world`: one map of the overview and all countries that are installed. It
+//! has no files of its own. The contract is `docs/WORLD.md`.
+
+pub mod route;
+pub mod search;
+pub mod tiles;
+
+use crate::data::{Attribution, Capability, Dataset, DatasetInfo};
+use crate::terrain::TerrainInfo;
+use geobuild::compose::Partition;
+use geobuild::territory::{BASE, WORLD};
+use geocore::Coord;
+use std::sync::{Arc, OnceLock};
+
+/// Changes when tiles are put together in another way.
+const EDITION: u32 = 1;
+
+pub struct World {
+    pub base: Arc<Dataset>,
+    /// Datasets with a territory; the partition names them by position.
+    pub members: Vec<Arc<Dataset>>,
+    pub partition: Partition,
+    /// Also the `{version}` in the addresses of its tiles.
+    pub version: String,
+    /// Of what every tile may depend on: the overview and which countries
+    /// have borders of their own.
+    ground: blake3::Hash,
+    /// Roads out of every member, found when a route needs them.
+    exits: Vec<OnceLock<Vec<route::Exit>>>,
+}
+
+impl World {
+    pub fn new(base: Arc<Dataset>, members: Vec<Arc<Dataset>>) -> Self {
+        let sets: Vec<_> = members
+            .iter()
+            .filter_map(|d| Some((d.manifest.id.as_str(), &**d.territory.as_ref()?)))
+            .collect();
+        debug_assert_eq!(sets.len(), members.len());
+        let partition = Partition::new(&sets);
+        let mut h = blake3::Hasher::new();
+        h.update(&EDITION.to_le_bytes());
+        h.update(base.signature().as_bytes());
+        for c in partition.codes() {
+            h.update(c.as_bytes());
+        }
+        let ground = h.finalize();
+        for d in &members {
+            h.update(d.manifest.id.as_bytes()).update(&[0]);
+            h.update(d.signature().as_bytes());
+        }
+        Self {
+            version: format!("w{}", &h.finalize().to_hex()[..16]),
+            exits: members.iter().map(|_| OnceLock::new()).collect(),
+            base,
+            members,
+            partition,
+            ground,
+        }
+    }
+
+    /// Is it how versions of the world are written? Countries are installed
+    /// one after another, and a page may have been opened several versions
+    /// ago: it gets the tiles of today rather than none.
+    pub fn is_version(s: &str) -> bool {
+        s.strip_prefix('w').is_some_and(|h| {
+            h.len() == 16 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+    }
+
+    /// Are these the same datasets?
+    pub fn is_of(&self, base: &Arc<Dataset>, members: &[Arc<Dataset>]) -> bool {
+        Arc::ptr_eq(&self.base, base)
+            && self.members.len() == members.len()
+            && self
+                .members
+                .iter()
+                .zip(members)
+                .all(|(a, b)| Arc::ptr_eq(a, b))
+    }
+
+    /// Datasets with data at a place, the one that answers for it first.
+    pub fn at(&self, c: Coord) -> Vec<Arc<Dataset>> {
+        let sets = self.partition.sets_at(c);
+        sets.into_iter().map(|n| self.members[n].clone()).collect()
+    }
+
+    pub fn owner(&self, c: Coord) -> Option<&Arc<Dataset>> {
+        self.partition.owner(c).map(|n| &self.members[n])
+    }
+
+    /// Heights at any of these places, the best source first.
+    pub fn grounds(&self, points: &[[f64; 2]]) -> Vec<Arc<Dataset>> {
+        let mut out: Vec<usize> = Vec::new();
+        for p in points {
+            for n in self.partition.sets_at(Coord::from_degrees(p[0], p[1])) {
+                if !out.contains(&n) {
+                    out.push(n);
+                }
+            }
+        }
+        let all = out.into_iter().map(|n| self.members[n].clone());
+        all.filter(|d| d.terrain.is_some()).collect()
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Arc<Dataset>> {
+        std::iter::once(&self.base).chain(&self.members)
+    }
+
+    pub fn terrain(&self) -> Option<TerrainInfo> {
+        let mut all = self.members.iter().filter_map(|d| d.terrain.as_ref());
+        let mut out = all.next()?.info;
+        for t in all {
+            out.max_zoom = out.max_zoom.max(t.info.max_zoom);
+            for i in 0..2 {
+                out.bbox[i] = out.bbox[i].min(t.info.bbox[i]);
+                out.bbox[i + 2] = out.bbox[i + 2].max(t.info.bbox[i + 2]);
+            }
+        }
+        Some(out)
+    }
+
+    pub fn max_zoom(&self) -> u8 {
+        self.all().map(|d| d.manifest.max_zoom).max().unwrap_or(0)
+    }
+
+    /// Described like any other dataset, so that any client can show it.
+    pub fn info(&self) -> DatasetInfo<'_> {
+        let mut attribution: Vec<Attribution> = Vec::new();
+        let mut capabilities = vec![Capability::Tiles];
+        let mut profiles = Vec::new();
+        for i in self.all().map(|d| d.info()) {
+            for a in i.attribution {
+                if !attribution.contains(&a) {
+                    attribution.push(a);
+                }
+            }
+            for c in i.capabilities {
+                if !capabilities.contains(&c) {
+                    capabilities.push(c);
+                }
+            }
+            for p in i.profiles {
+                if !profiles.contains(&p) {
+                    profiles.push(p);
+                }
+            }
+        }
+        capabilities.sort();
+        profiles.sort_by_key(|p| *p as u8);
+        DatasetInfo {
+            id: WORLD,
+            version: &self.version,
+            names: &self.base.manifest.names,
+            bbox: self.base.manifest.bbox,
+            min_zoom: 0,
+            max_zoom: self.max_zoom(),
+            attribution,
+            capabilities,
+            terrain: self.terrain(),
+            profiles,
+            composite: true,
+        }
+    }
+}
+
+/// Is this a dataset that is shown only as a part of the world?
+pub fn hidden(id: &str) -> bool {
+    id == BASE
+}

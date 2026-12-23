@@ -3,7 +3,7 @@ import { Banknote, Coffee, Crosshair, Fuel, History, Hospital, Hotel, Landmark, 
 import { useEffect, useMemo, useState } from 'react';
 import { useLang, useT } from '../../i18n';
 import { className } from '../../i18n/classes';
-import type { Hit } from '../../lib/api';
+import { type Hit, isPartial } from '../../lib/api';
 import { can, useDataset } from '../../lib/data';
 import { explain } from '../../lib/errors';
 import { useFormat } from '../../lib/format';
@@ -268,7 +268,14 @@ function Results({ q, onClose }: { q: string; onClose(): void }) {
     <Sheet
       id={`results-${q}`}
       title={q}
-      heading={hits && hits.length > 0 && <p className="muted">{hits.length < LIMIT ? t.search.found(hits.length) : t.search.capped}</p>}
+      heading={
+        hits && (
+          <>
+            {hits.length > 0 && <p className="muted">{hits.length < LIMIT ? t.search.found(hits.length) : t.search.capped}</p>}
+            {isPartial(hits) && <p className="muted">{t.world.partial}</p>}
+          </>
+        )
+      }
       onBack={() => back({ q: '', panel: 'search' })}
       onClose={onClose}
       focus
