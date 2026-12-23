@@ -50,6 +50,10 @@ COPY --from=build /usr/local/bin/jmaps /usr/local/bin/jmaps-hub /usr/local/bin/
 COPY --from=build /src/apps/web/dist /usr/share/jafari-maps/web
 COPY --from=build /sbom/THIRD-PARTY-LICENSES.txt /usr/share/doc/jafari-maps/
 COPY LICENSE NOTICE packages/maps-sdk/Inter-OFL.txt /usr/share/doc/jafari-maps/
+# The authorities of the public Internet: without them every https source is
+# refused. The slim image has none. An internal one is added by JMAPS_INTERNAL_CA.
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=build /usr/share/doc/ca-certificates/copyright /usr/share/doc/ca-certificates/copyright
 
 # Numeric, so Kubernetes can verify runAsNonRoot.
 USER 10001:10001
