@@ -100,13 +100,47 @@ impl Camera {
         self.bearing = turn(0.0, fix(self.bearing, 0.0));
         self.pitch = fix(self.pitch, 0.0).clamp(0.0, MAX_PITCH);
         self.center.x = fix(self.center.x, 0.5).rem_euclid(1.0);
-        let y = fix(self.center.y, 0.5);
-        let margin = if projection == Projection::Globe && self.zoom < GLOBE_ZOOM.1 {
-            0.03
-        } else {
-            (vp.height / 2.0 / (TILE_SIZE * self.zoom.exp2())).min(0.5)
+        self.center.y = fix(self.center.y, 0.5).clamp(0.0, 1.0);
+        if projection == Projection::Globe && self.zoom < GLOBE_ZOOM.1 {
+            self.center.y = self.center.y.clamp(0.03, 0.97);
+            return self;
+        }
+        self.filling(vp)
+    }
+
+    /// The plane ends at the poles. Changes the camera as little as needed so
+    /// that nothing beyond them is on the screen: first the zoom, then the
+    /// latitude, then the tilt.
+    fn filling(mut self, vp: &Viewport) -> Self {
+        let pitch = std::mem::take(&mut self.pitch);
+        // North and south edge of the visible ground, pixels from the centre.
+        let edges = |c: Self| {
+            crate::cover::ground(&View::new(c, *vp, Projection::Mercator))
+                .iter()
+                .fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p[1]), a.1.max(p[1])))
         };
-        self.center.y = y.clamp(margin, 1.0 - margin);
+        let (north, south) = edges(self);
+        self.zoom = self
+            .zoom
+            .max(((south - north) / TILE_SIZE).log2())
+            .min(MAX_ZOOM);
+        let size = TILE_SIZE * self.zoom.exp2();
+        let (lo, hi) = (-north / size, 1.0 - south / size);
+        self.center.y = self.center.y.min(hi).max(lo);
+        let fits = |pitch: f64| {
+            let (north, south) = edges(Self { pitch, ..self });
+            self.center.y * size + north >= -0.5 && self.center.y * size + south <= size + 0.5
+        };
+        if pitch == 0.0 || fits(pitch) {
+            self.pitch = pitch;
+            return self;
+        }
+        let (mut lo, mut hi) = (0.0, pitch);
+        for _ in 0..16 {
+            let m = (lo + hi) / 2.0;
+            if fits(m) { lo = m } else { hi = m }
+        }
+        self.pitch = lo;
         self
     }
 }

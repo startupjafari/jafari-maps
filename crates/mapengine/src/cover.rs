@@ -6,7 +6,7 @@ use geocore::TileId;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Placement {
     pub id: TileId,
-    /// Copy of the world: -1, 0 or 1.
+    /// Copy of the world: 0 holds the camera centre, 1 is the next one east.
     pub wrap: i32,
 }
 
@@ -55,7 +55,7 @@ pub fn local_rect(view: &View, p: Placement) -> ([f64; 2], f64) {
 }
 
 /// Visible ground as a convex quadrilateral in local pixels, cut at the haze.
-fn ground(view: &View) -> [[f64; 2]; 4] {
+pub fn ground(view: &View) -> [[f64; 2]; 4] {
     let (w, h) = (view.viewport.width, view.viewport.height);
     let pitch = view.camera.pitch.to_radians();
     let (sin, cos) = pitch.sin_cos();
@@ -125,12 +125,22 @@ pub fn cover(view: &View, data: &Coverage) -> Vec<Placement> {
     let pitch = view.camera.pitch.to_radians().sin();
     let (sb, cb) = view.camera.bearing.to_radians().sin_cos();
     let mut out: Vec<(f64, Placement)> = Vec::new();
-    let mut stack: Vec<Placement> = [-1, 0, 1]
+    // A wide screen shows more than three small worlds side by side.
+    let copy =
+        |x: f64| ((view.camera.center.x + x / view.world_size).floor() as i32).clamp(-16, 16);
+    let xs = quad.map(|p| p[0]);
+    let copies = if view.globe > 0.0 {
+        -1..=1
+    } else {
+        copy(xs.into_iter().fold(f64::MAX, f64::min))
+            ..=copy(xs.into_iter().fold(f64::MIN, f64::max))
+    };
+    let mut stack: Vec<Placement> = copies
         .map(|wrap| Placement {
             id: TileId { z: 0, x: 0, y: 0 },
             wrap,
         })
-        .to_vec();
+        .collect();
     while let Some(p) = stack.pop() {
         let (o, side) = local_rect(view, p);
         let curved = view.globe > 0.0;
@@ -346,6 +356,82 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// The flat map has no empty area, whatever the screen and the camera.
+    #[test]
+    fn the_flat_world_fills_the_screen() {
+        for (width, height) in [(1904.0, 897.0), (3440.0, 1300.0), (390.0, 844.0)] {
+            for padding in [0.0, 300.0] {
+                let vp = Viewport {
+                    width,
+                    height,
+                    ratio: 1.0,
+                    padding: Padding {
+                        right: padding,
+                        ..Padding::default()
+                    },
+                };
+                for zoom in [0.0, 1.0, 2.5, 4.0] {
+                    for bearing in [0.0, 35.0, 90.0, 180.0] {
+                        for pitch in [0.0, 30.0, 70.0] {
+                            for (x, y) in [(0.02, 0.0), (0.5, 0.35), (0.98, 1.0)] {
+                                let c = Camera {
+                                    center: World { x, y },
+                                    zoom,
+                                    bearing,
+                                    pitch,
+                                }
+                                .sanitized(&vp, Projection::Mercator);
+                                let v = View::new(c, vp, Projection::Mercator);
+                                let tiles = cover(&v, &WORLD);
+                                assert!(tiles.len() < 120, "{c:?}: {}", tiles.len());
+                                for i in 0..=8 {
+                                    for j in 0..=8 {
+                                        let s = [
+                                            (width - 2.0) * f64::from(i) / 8.0 + 1.0,
+                                            (height - 2.0) * f64::from(j) / 8.0 + 1.0,
+                                        ];
+                                        let Some(l) = v.unproject_local(s) else {
+                                            continue; // sky
+                                        };
+                                        if v.project_local(l).unwrap()[2] > v.distance * FAR {
+                                            continue; // haze
+                                        }
+                                        assert!(
+                                            tiles.iter().any(|t| {
+                                                let (o, side) = local_rect(&v, *t);
+                                                (0..2).all(|k| {
+                                                    l[k] >= o[k] - 0.6 && l[k] <= o[k] + side + 0.6
+                                                })
+                                            }),
+                                            "empty at {s:?}: {c:?}"
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Over Kazakhstan the limits must not be felt at working zooms.
+    #[test]
+    fn limits_do_not_touch_ordinary_views() {
+        for (zoom, pitch) in [
+            (3.0, 0.0),
+            (5.0, 0.0),
+            (6.0, 45.0),
+            (8.0, 70.0),
+            (16.0, 70.0),
+        ] {
+            let v = view(zoom, 30.0, pitch, Projection::Mercator);
+            let c = v.camera.sanitized(&v.viewport, Projection::Mercator);
+            assert_eq!((c.zoom, c.pitch), (zoom, pitch));
+            assert!((c.center.y - v.camera.center.y).abs() < 1e-12);
         }
     }
 

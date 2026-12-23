@@ -222,6 +222,7 @@ impl Engine {
         self.viewport.padding = p;
         self.dirty = true;
         self.place_again = true;
+        self.set(self.camera);
     }
 
     pub fn set_theme(&mut self, t: Theme) {
