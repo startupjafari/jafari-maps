@@ -7,6 +7,8 @@ export const SIZES = [[390, 844], [820, 1180], [1920, 1080]] as const;
 
 /** WCAG 2.2 AA by axe, 44 px targets, nothing wider than the screen. With SHOTS a picture is left there. */
 export async function look(page: Page, name: string) {
+  // A window that is still fading in has pale text. Endless ones, a spinner, are not waited for.
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished)));
   const { violations } = await new AxeBuilder({ page })
     // Results on the map may overlap; each has an equal target in the list (WCAG 2.5.8, "Equivalent").
     .exclude('.pin--dot')
