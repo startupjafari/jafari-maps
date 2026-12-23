@@ -2,14 +2,18 @@
 
 use crate::grid::{Area, Grid, around, metres};
 use crate::names::{self, Name};
+use crate::parts::{self, Part};
 use crate::{Counts, Input, Kind, PRIORITIES, Report, SourceReport, address, category, store};
 use anyhow::{Context, Result, ensure};
 use geobuild::{Progress, rings};
 use geocore::{Attrs, BBox, Class, Coord, Feature, FeatureId, Geometry, Layer, Polygon};
+use geoformat::features::FeatureWriter;
+use geosource::registry;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 /// A place is looked for this far from its position, metres.
 const PLACE_RADIUS: f64 = 250.0;
@@ -72,10 +76,54 @@ struct Outline {
     street: bool,
 }
 
-/// What has to be known about the map while other sources are compared.
-struct Osm {
+/// What is known about the whole map before its parts are looked at.
+struct Country {
     count: u64,
     area: Option<Area>,
+    /// Keys of the names of settlements and regions.
+    settlements: HashSet<String>,
+}
+
+impl Country {
+    fn read(path: &Path) -> Result<Self> {
+        let parts = store::blocks(path, |block| {
+            let (mut borders, mut settlements) = (Vec::new(), Vec::new());
+            let count = block.len() as u64;
+            for f in block {
+                if f.class.layer() == Some(Layer::Place)
+                    && !matches!(f.class, Class::PEAK | Class::MOUNTAIN_PASS)
+                {
+                    for k in ["name", "name:kk", "name:ru", "name:en"] {
+                        settlements.extend(f.attrs.get(k).map(names::settlement_key));
+                    }
+                }
+                if f.class == Class::COUNTRY_BORDER
+                    && let Geometry::Polygons(p) = f.geometry
+                {
+                    for p in p {
+                        borders.push(p.outer);
+                        borders.extend(p.holes);
+                    }
+                }
+            }
+            Ok((count, borders, settlements))
+        })?;
+        let area = parts.iter().flat_map(|p| p.1.iter().map(Vec::as_slice));
+        Ok(Self {
+            area: Area::new(area),
+            count: parts.iter().map(|p| p.0).sum(),
+            settlements: parts.into_iter().flat_map(|p| p.2).collect(),
+        })
+    }
+
+    fn inside(&self, c: Coord) -> bool {
+        self.area.as_ref().is_none_or(|a| a.contains(c))
+    }
+}
+
+/// What has to be known about a part of the map while other sources are
+/// compared.
+struct Osm {
     places: Vec<Place>,
     place_grid: Grid,
     houses: Vec<House>,
@@ -83,8 +131,6 @@ struct Osm {
     outlines: Vec<Outline>,
     points: Vec<Coord>,
     outline_grid: Grid,
-    /// Keys of the names of settlements and regions.
-    settlements: HashSet<String>,
 }
 
 fn phones(a: &Attrs) -> Vec<String> {
@@ -135,30 +181,15 @@ fn names(a: &Attrs) -> Vec<Name> {
 }
 
 #[derive(Default)]
-struct Part {
-    count: u64,
-    borders: Vec<Vec<Coord>>,
+struct Pieces {
     places: Vec<Place>,
     houses: Vec<House>,
     outlines: Vec<(Outline, Vec<Coord>)>,
-    settlements: Vec<String>,
 }
 
 impl Osm {
-    fn read(path: &Path, buildings: bool) -> Result<Self> {
-        let parts = store::blocks(path, |block| {
-            let mut p = Part {
-                count: block.len() as u64,
-                ..Part::default()
-            };
-            for f in block {
-                p.take(f, buildings);
-            }
-            Ok(p)
-        })?;
-        let mut out = Self {
-            count: 0,
-            area: None,
+    fn empty() -> Self {
+        Self {
             places: Vec::new(),
             place_grid: Grid::new(0.004),
             houses: Vec::new(),
@@ -166,12 +197,19 @@ impl Osm {
             outlines: Vec::new(),
             points: Vec::new(),
             outline_grid: Grid::new(0.001),
-            settlements: HashSet::new(),
-        };
-        let mut borders = Vec::new();
+        }
+    }
+
+    fn read(path: &Path, area: &BBox, buildings: bool) -> Result<Self> {
+        let parts = store::blocks_in(path, area, |block| {
+            let mut p = Pieces::default();
+            for f in block {
+                p.take(f, buildings);
+            }
+            Ok(p)
+        })?;
+        let mut out = Self::empty();
         for p in parts {
-            out.count += p.count;
-            borders.extend(p.borders);
             for x in p.places {
                 out.place_grid
                     .insert(out.places.len() as u32, &BBox::of([x.at]));
@@ -189,9 +227,7 @@ impl Osm {
                 out.points.extend(ring);
                 out.outlines.push(x);
             }
-            out.settlements.extend(p.settlements);
         }
-        out.area = Area::new(borders.iter().map(Vec::as_slice));
         rayon::join(
             || out.outline_grid.finish(),
             || {
@@ -205,30 +241,12 @@ impl Osm {
     fn ring(&self, o: &Outline) -> &[Coord] {
         &self.points[o.from..o.from + o.len as usize]
     }
-
-    fn inside(&self, c: Coord) -> bool {
-        self.area.as_ref().is_none_or(|a| a.contains(c))
-    }
 }
 
-impl Part {
+impl Pieces {
     fn take(&mut self, f: Feature, buildings: bool) {
         let key = (f.id, f.class);
         let layer = f.class.layer();
-        if f.class == Class::COUNTRY_BORDER
-            && let Geometry::Polygons(p) = &f.geometry
-        {
-            for p in p {
-                self.borders.push(p.outer.clone());
-                self.borders.extend(p.holes.iter().cloned());
-            }
-        }
-        if layer == Some(Layer::Place) && !matches!(f.class, Class::PEAK | Class::MOUNTAIN_PASS) {
-            for k in ["name", "name:kk", "name:ru", "name:en"] {
-                self.settlements
-                    .extend(f.attrs.get(k).map(names::settlement_key));
-            }
-        }
         let building = f.class == Class::BUILDING;
         if layer == Some(Layer::Poi) || building && f.attrs.name("ru").is_some() {
             let names = names(&f.attrs);
@@ -363,7 +381,7 @@ impl Candidate {
     }
 
     /// Why the place is not good enough to be put on the map.
-    fn weakness(&self, osm: &Osm) -> Option<&'static str> {
+    fn weakness(&self, country: &Country) -> Option<&'static str> {
         let a = &self.feature.attrs;
         if a.get("kind").is_none() {
             return Some("no_category");
@@ -376,7 +394,8 @@ impl Candidate {
         }
         // "Almaty" as a shop: a post of somebody who was there.
         let name = names::settlement_key(a.get("name").unwrap_or(""));
-        osm.settlements
+        country
+            .settlements
             .contains(&name)
             .then_some("name_of_settlement")
     }
@@ -409,12 +428,16 @@ impl Fill {
 }
 
 struct Work<'a> {
+    country: &'a Country,
+    part: Part,
     osm: Osm,
     out: &'a geobuild::extsort::Sorter,
     /// Ids of added objects.
     ids: Mutex<HashSet<FeatureId>>,
     fills: Fills,
+    /// What was added so far; of finished parts, only along their edges.
     listed: Listed,
+    added: Near,
     pairs: Option<&'a mut Vec<Pair>>,
 }
 
@@ -436,18 +459,16 @@ impl Work<'_> {
         input: &Input,
         counts: &mut Counts,
         datasets: &mut Datasets,
-        added: &mut Near,
     ) -> Result<()> {
-        // Read whole: a country has some tens of thousands of them.
-        let osm = &self.osm;
-        let read = store::blocks(&input.path, |block| {
+        let (osm, part, country) = (&self.osm, self.part, self.country);
+        let read = store::blocks_in(&input.path, &part.with_margin(), |block| {
             let mut found = Vec::new();
             for f in block
                 .into_iter()
-                .filter(|f| f.class.layer() == Some(Layer::Poi))
+                .filter(|f| f.class.layer() == Some(Layer::Poi) && part.owns(&f.geometry.bbox()))
             {
                 let Some(c) = Candidate::new(f) else { continue };
-                let inside = osm.inside(c.at);
+                let inside = country.inside(c.at);
                 let best = if inside { osm.find_place(&c) } else { None };
                 found.push((c, inside, best));
             }
@@ -460,7 +481,6 @@ impl Work<'_> {
                 .total_cmp(&a.confidence)
                 .then(a.feature.id.cmp(&b.feature.id))
         });
-        let mut enriched = HashSet::new();
         for (c, inside, best) in list {
             if !inside {
                 counts.drop("outside");
@@ -483,7 +503,14 @@ impl Work<'_> {
                 }
                 // Names must agree: a filled phone of a neighbour is worse
                 // than none.
-                if c.confidence >= MIN_FILL && similarity >= 0.8 && enriched.insert(p.key) {
+                let filled = |l: &Vec<Fill>| {
+                    let own = |f: &Fill| f.source == source && f.kind == Kind::Place;
+                    l.iter().any(own)
+                };
+                if c.confidence >= MIN_FILL
+                    && similarity >= 0.8
+                    && !self.fills.get(&p.key).is_some_and(filled)
+                {
                     let value = |k: &str| Some((k.to_owned(), c.feature.attrs.get(k)?.to_owned()));
                     self.fills.entry(p.key).or_default().push(Fill {
                         source,
@@ -493,15 +520,15 @@ impl Work<'_> {
                 }
                 continue;
             }
-            if let Some(why) = c.weakness(&self.osm) {
+            if let Some(why) = c.weakness(country) {
                 counts.drop(why);
-            } else if added.has(&c) {
+            } else if self.added.has(&c) {
                 counts.drop("duplicate");
             } else {
                 self.add(&c.feature)?;
                 counts.added += 1;
-                datasets.count(&c.feature);
-                added.insert(c);
+                credit(datasets, &c.feature);
+                self.added.insert(c);
             }
         }
         Ok(())
@@ -522,16 +549,19 @@ impl Work<'_> {
             In(u32),
             New,
         }
-        let osm = &self.osm;
-        let read = store::blocks(&input.path, |block| {
+        let (osm, part, country) = (&self.osm, self.part, self.country);
+        let read = store::blocks_in(&input.path, &part.with_margin(), |block| {
             let mut out = Vec::new();
-            for f in block.into_iter().filter(|f| f.class == Class::HOUSE_NUMBER) {
+            for f in block
+                .into_iter()
+                .filter(|f| f.class == Class::HOUSE_NUMBER && part.owns(&f.geometry.bbox()))
+            {
                 let Some(at) = crate::sources::position(&f) else {
                     continue;
                 };
                 let number = address::number_key(f.attrs.get("addr:housenumber").unwrap_or(""));
                 let street = f.attrs.get("addr:street").and_then(Name::new);
-                let found = if !osm.inside(at) {
+                let found = if !country.inside(at) {
                     Found::Outside
                 } else if let Some(same) = osm.house(at, &number, street.as_ref()) {
                     if same { Found::Known } else { Found::Conflict }
@@ -586,7 +616,7 @@ impl Work<'_> {
                     }
                     self.add(&f)?;
                     counts.added += 1;
-                    datasets.count(&f);
+                    credit(datasets, &f);
                 }
             }
         }
@@ -595,27 +625,33 @@ impl Work<'_> {
 
     /// Block by block: there may be more of them than fit in memory.
     fn buildings(&self, input: &Input, counts: &mut Counts, datasets: &mut Datasets) -> Result<()> {
-        let parts = store::blocks(&input.path, |block| {
+        let part = self.part;
+        let parts = store::blocks_in(&input.path, &part.with_margin(), |block| {
             let (mut n, mut d) = (Counts::default(), Datasets::default());
-            for f in block.into_iter().filter(|f| f.class == Class::BUILDING) {
+            for f in block
+                .into_iter()
+                .filter(|f| f.class == Class::BUILDING && part.owns(&f.geometry.bbox()))
+            {
                 let Geometry::Polygons(p) = &f.geometry else {
                     continue;
                 };
-                if !rings::label_point(p).is_some_and(|c| self.osm.inside(c)) {
+                if !rings::label_point(p).is_some_and(|c| self.country.inside(c)) {
                     n.drop("outside");
                 } else if self.osm.covers(p) {
                     n.matched += 1;
                 } else {
                     self.add(&f)?;
                     n.added += 1;
-                    d.count(&f);
+                    credit(&mut d, &f);
                 }
             }
             Ok((n, d))
         })?;
         for (n, d) in parts {
             counts.add(&n);
-            datasets.add(d);
+            for (k, n) in d {
+                *datasets.entry(k).or_default() += n;
+            }
         }
         Ok(())
     }
@@ -629,6 +665,14 @@ struct Listed(HashMap<(String, i32, i32), Vec<Spot>>);
 type Spot = (Coord, Option<Name>);
 
 impl Listed {
+    /// Forgets what no other part can meet.
+    fn forget(&mut self, done: &Part) {
+        self.0.retain(|_, l| {
+            l.retain(|(c, _)| !done.is_deep(*c));
+            !l.is_empty()
+        });
+    }
+
     /// `false` if the address is there already.
     fn insert(&mut self, at: Coord, number: String, street: Option<Name>) -> bool {
         let (x, y) = (Near::cell(at.lon), Near::cell(at.lat));
@@ -655,20 +699,12 @@ impl Listed {
     }
 }
 
-#[derive(Default)]
-struct Datasets(BTreeMap<String, u64>);
+/// Objects added, by the supplier that the source names.
+type Datasets = BTreeMap<String, u64>;
 
-impl Datasets {
-    fn count(&mut self, f: &Feature) {
-        if let Some(d) = f.attrs.get("source:dataset") {
-            *self.0.entry(d.to_owned()).or_default() += 1;
-        }
-    }
-
-    fn add(&mut self, o: Self) {
-        for (k, n) in o.0 {
-            *self.0.entry(k).or_default() += n;
-        }
+fn credit(datasets: &mut Datasets, f: &Feature) {
+    if let Some(d) = f.attrs.get("source:dataset") {
+        *datasets.entry(d.to_owned()).or_default() += 1;
     }
 }
 
@@ -678,6 +714,13 @@ struct Near(HashMap<(i32, i32), Vec<Place>>);
 
 impl Near {
     const SIDE: i32 = 60_000;
+
+    fn forget(&mut self, done: &Part) {
+        self.0.retain(|_, l| {
+            l.retain(|p| !done.is_deep(p.at));
+            !l.is_empty()
+        });
+    }
 
     fn cell(v: i32) -> i32 {
         v.div_euclid(Self::SIDE)
@@ -807,7 +850,128 @@ impl Osm {
     }
 }
 
+// ------------------------------------------------------------------- names --
+
+/// A settlement or an organisation is this near to its item, metres. A river
+/// or a region may be anywhere.
+const LABEL_RADIUS: f64 = 30_000.0;
+
+struct Label {
+    source: usize,
+    at: Coord,
+    names: Attrs,
+    /// [`Self::UNUSED`] and so on: what the map has under this id.
+    found: AtomicU8,
+}
+
+impl Label {
+    const UNUSED: u8 = 0;
+    const FAR: u8 = 1;
+    const USED: u8 = 2;
+}
+
+/// Names by the id of Wikidata.
+#[derive(Default)]
+struct Labels {
+    by_id: HashMap<String, Label>,
+    /// Sources of repeated ids.
+    doubles: Vec<usize>,
+}
+
+impl Labels {
+    fn read(extras: &[Input]) -> Result<Self> {
+        let mut out = Self::default();
+        for (source, input) in extras.iter().enumerate() {
+            if !input.kinds.contains_key(&Kind::Name) {
+                continue;
+            }
+            for f in store::blocks(&input.path, Ok)?.into_iter().flatten() {
+                let at = crate::sources::position(&f);
+                let (Some(id), Some(at)) = (f.attrs.get("wikidata"), at) else {
+                    continue;
+                };
+                let label = Label {
+                    source,
+                    at,
+                    names: f
+                        .attrs
+                        .iter()
+                        .filter(|a| a.0.starts_with("name:"))
+                        .collect(),
+                    found: AtomicU8::new(Label::UNUSED),
+                };
+                match out.by_id.entry(id.to_owned()) {
+                    Entry::Vacant(e) => drop(e.insert(label)),
+                    Entry::Occupied(_) => out.doubles.push(source),
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Gives an object the names it lacks; returns the source and what was
+    /// set, if anything was.
+    fn apply(&self, f: &mut Feature) -> Option<(usize, Vec<String>)> {
+        if self.by_id.is_empty() {
+            return None;
+        }
+        let label = self.by_id.get(f.attrs.get("wikidata")?)?;
+        let wide = matches!(f.class, Class::REGION | Class::DISTRICT | Class::COUNTRY);
+        let small = matches!(f.class.layer(), Some(Layer::Place | Layer::Poi));
+        if small && !wide && metres(label.at, f.geometry.bbox().center()) > LABEL_RADIUS {
+            label.found.fetch_max(Label::FAR, Ordering::Relaxed);
+            return None;
+        }
+        label.found.fetch_max(Label::USED, Ordering::Relaxed);
+        let mut set = Vec::new();
+        for (k, v) in label.names.iter() {
+            if f.attrs.get(k).is_none() {
+                f.attrs.set(k, v);
+                f.attrs.set(&format!("source:{k}"), registry::WIKIDATA.id);
+                set.push(k.to_owned());
+            }
+        }
+        (!set.is_empty()).then_some((label.source, set))
+    }
+
+    fn count(&self, sources: &mut [SourceReport]) {
+        for i in &self.doubles {
+            let n = sources[*i].kinds.entry(Kind::Name).or_default();
+            n.drop("duplicate");
+        }
+        for l in self.by_id.values() {
+            let n = sources[l.source].kinds.entry(Kind::Name).or_default();
+            match l.found.load(Ordering::Relaxed) {
+                Label::USED => n.matched += 1,
+                Label::FAR => n.drop("far_away"),
+                _ => n.drop("not_on_map"),
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------------ result --
+
+/// Blocks of everything that is held in memory while a part is compared.
+fn weights(osm: &Path, extras: &[Input]) -> Result<Vec<(Coord, u64)>> {
+    let mut out: Vec<(Coord, u64)> = Vec::new();
+    let block = FeatureWriter::BLOCK as u64;
+    out.extend(store::boxes(osm)?.iter().map(|b| (b.center(), block)));
+    for e in extras {
+        let left = |k: &Kind| {
+            let n = e.kinds.get(k);
+            n.map_or(0, |n| n.read - n.dropped.values().sum::<u64>())
+        };
+        // Buildings are read one block after another.
+        let held = left(&Kind::Place) + left(&Kind::Address);
+        let all = held + left(&Kind::Building);
+        if held > 0 {
+            let own = (block * held).div_ceil(all);
+            out.extend(store::boxes(&e.path)?.iter().map(|b| (b.center(), own)));
+        }
+    }
+    Ok(out)
+}
 
 /// Merges normalised sources into the feature file of OpenStreetMap and
 /// writes a new one. `meta` is its JSON metadata.
@@ -830,6 +994,18 @@ pub fn fuse_with(
     progress: Progress,
     pairs: Option<&mut Vec<Pair>>,
 ) -> Result<Report> {
+    fuse_in_parts(osm, extras, out, meta, progress, pairs, parts::LIMIT)
+}
+
+fn fuse_in_parts(
+    osm: &Path,
+    extras: &[Input],
+    out: &Path,
+    meta: &str,
+    progress: Progress,
+    pairs: Option<&mut Vec<Pair>>,
+    limit: u64,
+) -> Result<Report> {
     let start = std::time::Instant::now();
     for e in extras {
         ensure!(
@@ -850,16 +1026,24 @@ pub fn fuse_with(
     }
     progress("index of the map", 0.0);
     let has = |k| extras.iter().any(|e| e.kinds.contains_key(&k));
-    let index = Osm::read(osm, has(Kind::Address) || has(Kind::Building))?;
+    let buildings = has(Kind::Address) || has(Kind::Building);
+    let country = Country::read(osm)?;
+    let mut parts = parts::divide(&weights(osm, extras)?, limit).into_iter();
+    let count = parts.len();
+    let first = parts.next().context("no parts")?;
+    let labels = Labels::read(extras)?;
     let dir = out.parent().context("no output directory")?;
     std::fs::create_dir_all(dir)?;
     let sorter = store::sorter(dir)?;
     let mut work = Work {
-        osm: index,
+        country: &country,
+        part: first,
+        osm: Osm::read(osm, &first.with_margin(), buildings)?,
         out: &sorter,
         ids: Mutex::default(),
         fills: Fills::new(),
         listed: Listed::default(),
+        added: Near::default(),
         pairs,
     };
     let mut sources: Vec<SourceReport> = extras
@@ -873,49 +1057,58 @@ pub fn fuse_with(
             datasets: BTreeMap::new(),
         })
         .collect();
-    for (step, (kind, order)) in PRIORITIES.iter().enumerate() {
-        progress(
-            match kind {
+    for (n, next) in parts.map(Some).chain([None]).enumerate() {
+        for (step, (kind, order)) in PRIORITIES.iter().enumerate() {
+            let step = (n as f32 + step as f32 / PRIORITIES.len() as f32) / count as f32;
+            let name = match kind {
                 Kind::Place => "places",
                 Kind::Address => "addresses",
                 Kind::Building => "buildings",
-            },
-            0.15 + 0.15 * step as f32,
-        );
-        let mut added = Near::default();
-        for id in *order {
-            let Some(i) = extras.iter().position(|e| e.source.id == *id) else {
-                continue;
+                Kind::Name => continue, // While writing.
             };
-            let Some(mut counts) = extras[i].kinds.get(kind).cloned() else {
-                continue;
-            };
-            let mut datasets = Datasets(std::mem::take(&mut sources[i].datasets));
-            match kind {
-                Kind::Place => {
-                    work.places(i, &extras[i], &mut counts, &mut datasets, &mut added)?
+            progress(name, 0.15 + 0.45 * step);
+            for id in *order {
+                let Some(i) = extras.iter().position(|e| e.source.id == *id) else {
+                    continue;
+                };
+                let SourceReport {
+                    kinds, datasets, ..
+                } = &mut sources[i];
+                let Some(counts) = kinds.get_mut(kind) else {
+                    continue;
+                };
+                match kind {
+                    Kind::Place => work.places(i, &extras[i], counts, datasets)?,
+                    Kind::Address => work.addresses(i, &extras[i], counts, datasets)?,
+                    Kind::Building => work.buildings(&extras[i], counts, datasets)?,
+                    Kind::Name => {}
                 }
-                Kind::Address => work.addresses(i, &extras[i], &mut counts, &mut datasets)?,
-                Kind::Building => work.buildings(&extras[i], &mut counts, &mut datasets)?,
             }
-            sources[i].kinds.insert(*kind, counts);
-            sources[i].datasets = datasets.0;
         }
+        let Some(next) = next else { break };
+        work.added.forget(&work.part);
+        work.listed.forget(&work.part);
+        // The old part has to go before the new one comes.
+        work.osm = Osm::empty();
+        work.osm = Osm::read(osm, &next.with_margin(), buildings)?;
+        work.part = next;
     }
     progress("writing", 0.6);
-    let Work {
-        osm: index,
-        ids,
-        fills,
-        ..
-    } = work;
-    let osm_count = index.count;
-    drop(index);
+    let Work { ids, fills, .. } = work;
+    let osm_count = country.count;
     let done = AtomicU64::new(0);
     let gains: Mutex<BTreeMap<(usize, Kind), Counts>> = Mutex::default();
     store::blocks(osm, |block| {
         sorter.with(|w| {
             for mut f in block {
+                if let Some((source, set)) = labels.apply(&mut f) {
+                    let mut all = gains.lock().expect("no panics");
+                    let n = all.entry((source, Kind::Name)).or_default();
+                    n.enriched += 1;
+                    for k in set {
+                        *n.filled.entry(k).or_default() += 1;
+                    }
+                }
                 for fill in fills.get(&(f.id, f.class)).into_iter().flatten() {
                     let set = fill.apply(&mut f.attrs, extras[fill.source].source.id);
                     if set.is_empty() {
@@ -937,6 +1130,7 @@ pub fn fuse_with(
     for ((i, kind), gain) in gains.into_inner().expect("no panics") {
         sources[i].kinds.entry(kind).or_default().add(&gain);
     }
+    labels.count(&mut sources);
     let objects = osm_count + ids.into_inner().expect("no panics").len() as u64;
     store::write(sorter, out, meta, &|n| {
         progress("writing", 0.8 + 0.2 * n as f32 / objects.max(1) as f32);
@@ -962,7 +1156,7 @@ mod tests {
     use super::*;
     use crate::sources::feature_id;
     use geocore::SourceKind;
-    use geosource::registry::{GEONAMES, OPENADDRESSES, OVERTURE, Source};
+    use geosource::registry::{GEONAMES, OPENADDRESSES, OVERTURE, Source, WIKIDATA};
 
     /// Metres east and north of a corner in the test country.
     fn at(x: f64, y: f64) -> Coord {
@@ -1052,6 +1246,14 @@ mod tests {
 
     impl Run {
         fn new(map: &[Feature], extras: &[(&'static Source, Kind, Vec<Feature>)]) -> Self {
+            Self::in_parts(map, extras, parts::LIMIT)
+        }
+
+        fn in_parts(
+            map: &[Feature],
+            extras: &[(&'static Source, Kind, Vec<Feature>)],
+            limit: u64,
+        ) -> Self {
             let dir = tempfile::tempdir().unwrap();
             let base = dir.path().join("osm.jgf");
             save(&base, map);
@@ -1077,7 +1279,8 @@ mod tests {
                 })
                 .collect();
             let out = dir.path().join("out.jgf");
-            let report = fuse(&base, &inputs, &out, "{}", &|_, _| {}).unwrap();
+            let quiet = &|_: &str, _: f32| {};
+            let report = fuse_in_parts(&base, &inputs, &out, "{}", quiet, None, limit).unwrap();
             // Everything that was read is accounted for.
             for c in report.sources.iter().flat_map(|s| s.kinds.values()) {
                 let dropped: u64 = c.dropped.values().sum();
@@ -1303,6 +1506,104 @@ mod tests {
         let r = Run::new(&map, &[(&OVERTURE, Kind::Building, list)]);
         let n = r.count(Kind::Building);
         assert_eq!((n.matched, n.added), (3, 2), "{n:?}");
+    }
+
+    /// More than one block of everything, on both sides of every edge.
+    #[test]
+    fn a_country_in_parts_is_the_same_country() {
+        let (mut map, mut places, mut houses, mut buildings) = (vec![], vec![], vec![], vec![]);
+        for i in 0..90u32 {
+            for j in 0..60u32 {
+                let (x, y) = (f64::from(i) * 500.0, f64::from(j) * 500.0);
+                let n = u64::from(i * 60 + j);
+                let name = format!("{} {n}", ["Айгерим", "Береке", "Достық"][n as usize % 3]);
+                let id = n.to_string();
+                map.push(osm(n, Class::BUILDING, square(x, y, 20.0), &[]));
+                if n % 2 == 0 {
+                    let at = Geometry::Points(vec![at(x, y)]);
+                    map.push(osm(n, Class::SHOP, at, &[("name", &name)]));
+                }
+                places.push(shop(&id, x + 30.0, y, &name, &[("phone", "+77270000000")]));
+                let a = [("addr:street", "Абая"), ("addr:housenumber", id.as_str())];
+                let place = Geometry::Points(vec![at(x + 5.0, y + 5.0)]);
+                houses.push(other(&OVERTURE, &id, Class::HOUSE_NUMBER, place, &a));
+                let side = square(x + 10.0 * f64::from(n as u32 % 5), y, 20.0);
+                buildings.push(other(
+                    &OVERTURE,
+                    &format!("b{n}"),
+                    Class::BUILDING,
+                    side,
+                    &[],
+                ));
+            }
+        }
+        let extras = [
+            (&OVERTURE, Kind::Place, places),
+            (&OPENADDRESSES, Kind::Address, houses),
+        ];
+        let sorted = |mut r: Run| {
+            r.out.sort_by_key(|f| (f.id, f.class));
+            let counts: Vec<_> = r.report.sources.into_iter().map(|s| s.kinds).collect();
+            (r.out, counts)
+        };
+        let whole = sorted(Run::new(&map, &extras));
+        assert!(whole.1[0][&Kind::Place].matched >= 2700, "{:?}", whole.1);
+        assert!(whole.1[1][&Kind::Address].enriched > 5000, "{:?}", whole.1);
+        assert!(whole == sorted(Run::in_parts(&map, &extras, 4096)));
+        let extras = [(&OVERTURE, Kind::Building, buildings)];
+        let whole = sorted(Run::new(&map, &extras));
+        assert!(whole.1[0][&Kind::Building].added > 1000);
+        assert!(whole == sorted(Run::in_parts(&map, &extras, 4096)));
+    }
+
+    #[test]
+    fn names_come_by_the_id_of_wikidata() {
+        let point = |x| Geometry::Points(vec![at(x, 0.0)]);
+        let map = [
+            osm(
+                1,
+                Class::VILLAGE,
+                point(0.0),
+                &[
+                    ("name", "Қарабас"),
+                    ("name:ru", "Карабас"),
+                    ("wikidata", "Q1"),
+                ],
+            ),
+            // The tag is that of a village of the same name elsewhere.
+            osm(2, Class::VILLAGE, point(0.0), &[("wikidata", "Q2")]),
+            // A river is long, its item one point.
+            osm(3, Class::RIVER, point(0.0), &[("wikidata", "Q3")]),
+            osm(4, Class::VILLAGE, point(0.0), &[("name", "Қарабас")]),
+        ];
+        let item = |id: &str, x: f64, names: &[(&str, &str)]| {
+            let mut a = names.to_vec();
+            a.push(("wikidata", id));
+            other(&WIKIDATA, id, Class::LOCALITY, point(x), &a)
+        };
+        let list = vec![
+            item(
+                "Q1",
+                900.0,
+                &[("name:kk", "Қарабас"), ("name:ru", "Другое")],
+            ),
+            item("Q2", 90_000.0, &[("name:kk", "Алыс")]),
+            item("Q3", 90_000.0, &[("name:kk", "Өзен")]),
+            item("Q4", 0.0, &[("name:kk", "Жоқ")]),
+        ];
+        let r = Run::new(&map, &[(&WIKIDATA, Kind::Name, list)]);
+        let n = r.count(Kind::Name);
+        assert_eq!((n.matched, n.added, n.enriched), (2, 0, 2), "{n:?}");
+        assert_eq!(n.filled, [("name:kk".to_owned(), 2)].into());
+        assert_eq!(n.dropped.len(), 2, "{n:?}");
+        let a = &r.get(map[0].id, Class::VILLAGE).attrs;
+        assert_eq!(a.get("name:ru"), Some("Карабас")); // never replaced
+        assert_eq!(a.get("name:kk"), Some("Қарабас"));
+        assert_eq!(a.get("source:name:kk"), Some("wikidata"));
+        assert_eq!(r.get(map[1].id, Class::VILLAGE), &map[1]);
+        let river = r.get(map[2].id, Class::RIVER);
+        assert_eq!(river.attrs.get("name:kk"), Some("Өзен"));
+        assert_eq!(r.get(map[3].id, Class::VILLAGE), &map[3]);
     }
 
     #[test]

@@ -236,6 +236,16 @@ impl FeatureFile {
         &self.file
     }
 
+    /// Boxes of the blocks, in their order.
+    pub fn boxes(&self) -> Result<Vec<BBox>> {
+        let raw = self.file.array::<[i32; 4]>(TAG_BOXES)?;
+        let one = |b: &[i32; 4]| BBox {
+            min: Coord::new(b[0], b[1]),
+            max: Coord::new(b[2], b[3]),
+        };
+        Ok(raw.iter().map(one).collect())
+    }
+
     pub fn block_count(&self) -> Result<usize> {
         Ok(self.file.array::<[i32; 4]>(TAG_BOXES)?.len())
     }
