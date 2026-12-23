@@ -2,7 +2,11 @@
 
 pub mod cells;
 pub mod fetch;
+pub mod geonames;
 pub mod geotiff;
+pub mod openaddresses;
+pub mod overture;
 pub mod pbf;
 pub mod registry;
 pub mod shapefile;
+pub mod wkb;

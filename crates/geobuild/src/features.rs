@@ -80,7 +80,7 @@ pub fn build_features(pbf: &Path, out: &Path, meta: &str, progress: Progress) ->
 }
 
 /// Compresses sorted features in parallel, block by block.
-pub(crate) fn write_blocks(
+pub fn write_blocks(
     sorter: Sorter,
     writer: &mut FeatureWriter,
     mut progress: impl FnMut(usize),
@@ -132,7 +132,7 @@ pub(crate) fn write_blocks(
 }
 
 /// Position in the file: the large ones, then the Hilbert curve.
-pub(crate) fn sort_key(f: &Feature) -> [u64; 2] {
+pub fn sort_key(f: &Feature) -> [u64; 2] {
     let b = f.geometry.bbox();
     let (nw, se) = (
         WorldPoint::from_coord(Coord::new(b.min.lon, b.max.lat)),

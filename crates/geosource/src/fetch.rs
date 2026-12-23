@@ -12,6 +12,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -38,6 +39,10 @@ pub enum FetchError {
     NoSpace { need: u64, free: u64 },
     #[error("no elevation data for {0}")]
     NoTerrain(String),
+    #[error("{0} was replaced on the server during the download; start again")]
+    Changed(String),
+    #[error("{0} covers single countries only, and {1} is not one")]
+    NotACountry(&'static str, String),
 }
 
 type Result<T> = std::result::Result<T, FetchError>;
@@ -57,6 +62,9 @@ pub enum Checksum {
     /// what vouches for the origin.
     Md5(String),
     Sha256(String),
+    /// The server publishes none (GeoNames). Size and HTTPS vouch for the
+    /// transfer, and the archives have sums of their own inside.
+    Unpublished,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -83,11 +91,15 @@ impl Plan {
 
     /// `<data>/sources/<source>/<region>/<version>`
     pub fn dir(&self, data: &Path) -> PathBuf {
-        data.join("sources")
-            .join(self.source.id)
-            .join(&self.region)
-            .join(&self.version)
+        source_dir(data, self.source, &self.region, &self.version)
     }
+}
+
+pub(crate) fn source_dir(data: &Path, source: &Source, region: &str, version: &str) -> PathBuf {
+    data.join("sources")
+        .join(source.id)
+        .join(region)
+        .join(version)
 }
 
 pub struct Client {
@@ -130,7 +142,62 @@ impl Client {
         }
     }
 
-    fn head(&self, url: &str) -> Result<Head> {
+    #[cfg(test)]
+    pub(crate) fn for_tests() -> Self {
+        Self::new(false, 3, Duration::from_millis(1))
+    }
+
+    /// A part of a remote file that still has the tag `etag`.
+    pub(crate) fn range(&self, url: &str, etag: &str, r: Range<u64>) -> Result<Vec<u8>> {
+        let mut tries = 0;
+        loop {
+            let e = match self.range_once(url, etag, &r) {
+                Ok(body) => return Ok(body),
+                Err(e) => e,
+            };
+            tries += 1;
+            // Another version of the file will not come back by itself.
+            if tries > self.attempts || matches!(e, FetchError::Changed(_)) {
+                return Err(e);
+            }
+            std::thread::sleep(self.pause * 2u32.pow(tries.min(5)));
+        }
+    }
+
+    fn range_once(&self, url: &str, etag: &str, r: &Range<u64>) -> Result<Vec<u8>> {
+        let fail = |reason: String| FetchError::Http {
+            url: url.into(),
+            reason,
+        };
+        let mut a = self
+            .agent
+            .get(url)
+            .header("range", format!("bytes={}-{}", r.start, r.end - 1))
+            .header("if-match", etag)
+            .call()
+            .map_err(|e| fail(e.to_string()))?;
+        match a.status().as_u16() {
+            206 => {}
+            412 => return Err(FetchError::Changed(url.into())),
+            s => return Err(fail(format!("status {s} for a part of the file"))),
+        }
+        let want = format!("bytes {}-{}/", r.start, r.end - 1);
+        if header(&a, "content-range").is_none_or(|v| !v.starts_with(&want)) {
+            return Err(fail("another part of the file than asked".into()));
+        }
+        let size = r.end - r.start;
+        let mut body = Vec::with_capacity(size as usize);
+        let mut reader = a.body_mut().as_reader().take(size + 1);
+        reader
+            .read_to_end(&mut body)
+            .map_err(|e| fail(e.to_string()))?;
+        if body.len() as u64 != size {
+            return Err(fail("the connection was closed early".into()));
+        }
+        Ok(body)
+    }
+
+    pub(crate) fn head(&self, url: &str) -> Result<Head> {
         let r = self.agent.head(url).call().map_err(|e| FetchError::Http {
             url: url.into(),
             reason: e.to_string(),
@@ -144,7 +211,7 @@ impl Client {
         })
     }
 
-    fn text(&self, url: &str) -> Result<String> {
+    pub(crate) fn text(&self, url: &str, limit: u64) -> Result<String> {
         let fail = |reason: String| FetchError::Http {
             url: url.into(),
             reason,
@@ -159,23 +226,23 @@ impl Client {
         }
         r.body_mut()
             .with_config()
-            .limit(64 * 1024)
+            .limit(limit)
             .read_to_string()
             .map_err(|e| fail(e.to_string()))
     }
 }
 
-struct Head {
+pub(crate) struct Head {
     status: u16,
     /// After redirects.
     url: String,
     bytes: Option<u64>,
-    etag: Option<String>,
+    pub(crate) etag: Option<String>,
     modified: Option<String>,
 }
 
 impl Head {
-    fn size(&self) -> Result<u64> {
+    pub(crate) fn size(&self) -> Result<u64> {
         if self.status != 200 {
             return Err(FetchError::Http {
                 url: self.url.clone(),
@@ -214,7 +281,7 @@ fn plan_osm(client: &Client, region: &str, latest: &str) -> Result<Plan> {
     // Next to the dated file, on the server we asked: a redirect may lead to
     // a mirror that has no checksums.
     let base = latest.rsplit_once('/').map_or("", |b| b.0);
-    let sum = client.text(&format!("{base}/{name}.md5"))?;
+    let sum = client.text(&format!("{base}/{name}.md5"), 64 * 1024)?;
     let sum = sum.split_whitespace().next().unwrap_or_default();
     if sum.len() != 32 || !sum.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(FetchError::Unknown("the checksum of the file"));
@@ -334,7 +401,7 @@ fn yymmdd(http_date: &str) -> Option<String> {
 
 /// Calls `f` for every item on up to `threads` threads; results keep the
 /// order. After the first error nothing new is begun.
-fn in_parallel<T: Sync, R: Send>(
+pub(crate) fn in_parallel<T: Sync, R: Send>(
     threads: usize,
     items: &[T],
     f: impl Fn(&T) -> Result<R> + Sync,
@@ -395,15 +462,7 @@ pub fn download(
         part.max(size(dir.join(&f.name))).min(f.bytes)
     };
     let need: u64 = plan.files.iter().map(|f| f.bytes - have(f)).sum();
-    if need > 0
-        && let Some(free) = free_space(&dir)?
-        && free < need.saturating_add(RESERVE)
-    {
-        return Err(FetchError::NoSpace {
-            need: need.saturating_add(RESERVE),
-            free,
-        });
-    }
+    check_space(&dir, need)?;
     // A broken connection may take bytes back, hence one counter per file.
     let done: Vec<AtomicU64> = plan.files.iter().map(|_| AtomicU64::new(0)).collect();
     let report = |i: usize, n: u64| {
@@ -418,6 +477,20 @@ pub fn download(
     })?;
     write_record(plan, &dir)?;
     Ok(dir)
+}
+
+/// Fails when `need` more bytes would fill the disk.
+pub(crate) fn check_space(dir: &Path, need: u64) -> Result<()> {
+    if need > 0
+        && let Some(free) = free_space(dir)?
+        && free < need.saturating_add(RESERVE)
+    {
+        return Err(FetchError::NoSpace {
+            need: need.saturating_add(RESERVE),
+            free,
+        });
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -460,27 +533,168 @@ fn complete(dir: &Path) -> Option<bool> {
 
 /// Where the files came from and under which terms, next to the files.
 fn write_record(plan: &Plan, dir: &Path) -> Result<()> {
-    let path = dir.join("source.json");
-    let known = std::fs::read(&path)
-        .ok()
-        .and_then(|t| serde_json::from_slice::<serde_json::Value>(&t).ok());
     let files = serde_json::to_value(&plan.files).map_err(std::io::Error::from)?;
-    if known.is_some_and(|k| k["files"] == files) {
+    let same = |k: &serde_json::Value| k["files"] == files;
+    if record(dir).as_ref().is_some_and(same) {
         return Ok(());
     }
+    put_record(
+        plan.source,
+        &plan.region,
+        &plan.version,
+        plan.source.license,
+        &files,
+        dir,
+    )
+}
+
+fn record(dir: &Path) -> Option<serde_json::Value> {
+    serde_json::from_slice(&std::fs::read(dir.join("source.json")).ok()?).ok()
+}
+
+/// Adds `new` files to the record of a version that is filled in steps. Files
+/// of the same name are replaced; those that are gone are forgotten.
+pub(crate) fn write_files(
+    source: &Source,
+    region: &str,
+    version: &str,
+    license: &str,
+    new: Vec<serde_json::Value>,
+    dir: &Path,
+) -> Result<()> {
+    let mut files = match record(dir) {
+        Some(mut r) => r["files"].as_array_mut().map(std::mem::take),
+        None => None,
+    }
+    .unwrap_or_default();
+    files.retain(|f| {
+        let here = f["name"].as_str().is_some_and(|n| dir.join(n).is_file());
+        here && new.iter().all(|n| n["name"] != f["name"])
+    });
+    files.extend(new);
+    files.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    put_record(source, region, version, license, &files.into(), dir)
+}
+
+fn put_record(
+    source: &Source,
+    region: &str,
+    version: &str,
+    license: &str,
+    files: &serde_json::Value,
+    dir: &Path,
+) -> Result<()> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let text = serde_json::json!({
-        "id": plan.source.id, "region": plan.region, "version": plan.version,
-        "license": plan.source.license, "attribution": plan.source.attribution,
-        "notice": plan.source.notice, "terms": plan.source.url,
+        "id": source.id, "region": region, "version": version,
+        "license": license, "attribution": source.attribution,
+        "notice": source.notice, "terms": source.url,
         "downloaded": now, "files": files,
     });
     let tmp = dir.join(".source.json.part");
     std::fs::write(&tmp, format!("{text:#}\n"))?;
-    std::fs::rename(tmp, path)?;
+    std::fs::rename(tmp, dir.join("source.json"))?;
     Ok(())
+}
+
+/// The record of one file of a version if the file is here in full.
+pub(crate) fn recorded(dir: &Path, name: &str) -> Option<serde_json::Value> {
+    let mut r = record(dir)?;
+    let f = r["files"]
+        .as_array_mut()?
+        .iter_mut()
+        .find(|f| f["name"] == name)?;
+    let size = dir.join(name).metadata().ok()?.len();
+    (f["bytes"] == size).then(|| f.take())
+}
+
+/// License written in the record of a version; imported files name their own.
+pub fn recorded_license(dir: &Path) -> Option<String> {
+    Some(record(dir)?["license"].as_str()?.to_owned())
+}
+
+/// Puts files that are already on this machine where [`download`] would have
+/// put them: the way into a closed network. `license` is the identifier of
+/// the terms of these files.
+pub fn import(
+    data: &Path,
+    source: &'static Source,
+    region: &str,
+    version: &str,
+    license: &str,
+    files: &[PathBuf],
+) -> Result<PathBuf> {
+    if registry::source(source.id) != Some(source) {
+        return Err(FetchError::UnknownSource(source.id.into()));
+    }
+    let dir = source_dir(data, source, region, version);
+    std::fs::create_dir_all(&dir)?;
+    let mut records = Vec::new();
+    for path in files {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !plain(name) {
+            return Err(FetchError::Unknown("a safe file name"));
+        }
+        let mut from = File::open(path)?;
+        check_space(&dir, from.metadata()?.len())?;
+        let part = dir.join(format!("{name}.part"));
+        let mut to = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&part)?;
+        let bytes = std::io::copy(&mut from, &mut to)?;
+        to.seek(SeekFrom::Start(0))?;
+        let sum = Checksum::Sha256(hash::<Sha256>(&mut to)?);
+        to.sync_all()?;
+        std::fs::rename(&part, dir.join(name))?;
+        records.push(serde_json::json!({
+            "name": name, "url": null, "bytes": bytes, "checksum": sum,
+        }));
+    }
+    write_files(source, region, version, license, records, &dir)?;
+    Ok(dir)
+}
+
+/// GeoNames of a country: places, and their names by language.
+pub fn plan_geonames(client: &Client, region: &Region) -> Result<Plan> {
+    let code = region
+        .country
+        .and_then(registry::iso2)
+        .ok_or_else(|| FetchError::NotACountry("GeoNames", region.id.into()))?;
+    let base = "https://download.geonames.org/export/dump";
+    let wanted = [
+        (format!("{code}.zip"), format!("{base}/{code}.zip")),
+        (
+            format!("{code}-names.zip"),
+            format!("{base}/alternatenames/{code}.zip"),
+        ),
+    ];
+    let mut files = Vec::new();
+    let mut version = String::new();
+    for (name, url) in wanted {
+        let head = client.head(&url)?;
+        let bytes = head.size()?;
+        let day = head.modified.as_deref().and_then(yymmdd);
+        let day = day.ok_or(FetchError::Unknown("the date of the file"))?;
+        version = version.max(day);
+        let checksum = Checksum::Unpublished;
+        files.push(Remote {
+            name,
+            url,
+            bytes,
+            checksum,
+        });
+    }
+    Ok(Plan {
+        source: &registry::GEONAMES,
+        region: region.id.into(),
+        version,
+        files,
+    })
 }
 
 fn hash<D: Digest>(file: &mut File) -> Result<String> {
@@ -500,17 +714,21 @@ fn matches(file: &mut File, sum: &Checksum) -> Result<bool> {
     Ok(match sum {
         Checksum::Md5(want) => hash::<Md5>(file)? == *want,
         Checksum::Sha256(want) => hash::<Sha256>(file)? == *want,
+        Checksum::Unpublished => true,
     })
 }
 
-fn fetch_file(client: &Client, f: &Remote, dir: &Path, progress: &dyn Fn(u64)) -> Result<()> {
-    // Names come from servers: only plain file names are acceptable.
-    let plain = !f.name.is_empty()
-        && !f.name.starts_with('.')
-        && f.name
+/// Names come from servers and users: only plain file names are acceptable.
+fn plain(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && name
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
-    if !plain {
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+fn fetch_file(client: &Client, f: &Remote, dir: &Path, progress: &dyn Fn(u64)) -> Result<()> {
+    if !plain(&f.name) {
         return Err(FetchError::Unknown("a safe file name"));
     }
     let target = dir.join(&f.name);
@@ -731,7 +949,7 @@ mod tests {
     }
 
     fn client() -> Client {
-        Client::new(false, 3, Duration::from_millis(1))
+        Client::for_tests()
     }
 
     fn plan(s: &Server) -> Plan {
@@ -866,6 +1084,8 @@ mod tests {
             attribution: "",
             url: "",
             share_alike: false,
+            mergeable: false,
+            namespace: 0,
             notice: "",
         };
         p.source = &OTHER;
@@ -975,6 +1195,27 @@ mod tests {
             assert!(matches!(e, Err(FetchError::NoSpace { .. })), "{e:?}");
             assert!(s.log.lock().unwrap().is_empty());
         }
+    }
+
+    #[test]
+    fn local_files_take_the_place_of_a_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a.csv"), dir.path().join("b.csv"));
+        std::fs::write(&a, "one").unwrap();
+        std::fs::write(&b, "two").unwrap();
+        let source = &registry::OPENADDRESSES;
+        let put = |f: &Path| import(dir.path(), source, "land", "261221", "CC0-1.0", &[f.into()]);
+        put(&a).unwrap();
+        let at = put(&b).unwrap(); // in two steps
+        assert_eq!(recorded_license(&at).as_deref(), Some("CC0-1.0"));
+        let have = downloaded(dir.path(), source, "land");
+        assert_eq!(have, Some(("261221".into(), at.clone())));
+        std::fs::remove_file(at.join("a.csv")).unwrap();
+        assert_eq!(downloaded(dir.path(), source, "land"), None);
+        let hidden = dir.path().join(".x");
+        std::fs::write(&hidden, "x").unwrap();
+        assert!(put(&hidden).is_err());
+        assert!(put(&dir.path().join("missing")).is_err());
     }
 
     #[test]

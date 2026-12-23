@@ -78,6 +78,25 @@ pub fn covering(rings: &[Vec<Coord>], margin: f64) -> Vec<(i32, i32)> {
     out.into_iter().collect()
 }
 
+/// Boxes `[west, south, east, north]` that together cover a country, for
+/// sources that are asked by area. `outlines` is the directory of
+/// [`crate::fetch::plan_natural_earth`].
+pub fn boxes_of(
+    region: &crate::registry::Region,
+    outlines: &std::path::Path,
+) -> Result<Vec<[f64; 4]>, crate::fetch::FetchError> {
+    use crate::fetch::FetchError;
+    let code = region
+        .country
+        .ok_or_else(|| FetchError::NotACountry("Overture", region.id.into()))?;
+    let archive = std::fs::read(outlines.join("ne_10m_admin_0_countries.zip"))?;
+    let rings = outline(&archive, code)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let cell = |(w, s): (i32, i32)| [w, s, w + 1, s + 1].map(f64::from);
+    // The outline is good to about a kilometre.
+    Ok(covering(&rings, 0.02).into_iter().map(cell).collect())
+}
+
 /// Whether a segment meets the cell widened by `margin` (Liang, Barsky, 1984).
 fn touches(a: (f64, f64), b: (f64, f64), cell: (i32, i32), margin: f64) -> bool {
     let (mut from, mut to) = (0.0f64, 1.0f64);

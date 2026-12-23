@@ -13,6 +13,12 @@ pub struct Source {
     pub url: &'static str,
     /// Published databases made from this source keep its license.
     pub share_alike: bool,
+    /// Its data may be merged into a database under the ODbL. If not, the
+    /// source stays a layer of its own and never enters `features.jgf`.
+    pub mergeable: bool,
+    /// The top four bits of the ids of its objects, see `docs/GEOFUSION.md`.
+    /// 0 is Natural Earth and sources whose objects have no ids of ours.
+    pub namespace: u8,
     /// Longer text that the license wants next to the data and in the
     /// description of the map; empty if there is none.
     pub notice: &'static str,
@@ -25,6 +31,8 @@ pub const OSM: Source = Source {
     attribution: "© OpenStreetMap contributors",
     url: "https://www.openstreetmap.org/copyright",
     share_alike: true,
+    mergeable: true,
+    namespace: 0,
     notice: "",
 };
 
@@ -35,6 +43,8 @@ pub const NATURAL_EARTH: Source = Source {
     attribution: "Made with Natural Earth",
     url: "https://www.naturalearthdata.com/about/terms-of-use/",
     share_alike: false,
+    mergeable: true,
+    namespace: 0,
     notice: "",
 };
 
@@ -47,6 +57,9 @@ pub const COPERNICUS_DEM: Source = Source {
     attribution: "Copernicus DEM © DLR, Airbus",
     url: "https://docs.sentinel-hub.com/api/latest/static/files/data/dem/resources/license/License-COPDEM-30.pdf",
     share_alike: false,
+    // A file of its own, not map objects; see docs/LICENSING.md.
+    mergeable: false,
+    namespace: 0,
     // Articles 4 to 7 of the license; the wording is prescribed.
     notice: "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and \
              Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all \
@@ -54,7 +67,91 @@ pub const COPERNICUS_DEM: Source = Source {
              delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
 };
 
-pub const SOURCES: &[Source] = &[OSM, NATURAL_EARTH, COPERNICUS_DEM];
+/// Overture Maps. The license belongs to a record, not to the whole: the
+/// field `sources` of each names it, and [`terms`] decides what may be merged.
+pub const OVERTURE: Source = Source {
+    id: "overture",
+    name: "Overture Maps",
+    license: "CDLA-Permissive-2.0 AND CC0-1.0 AND Apache-2.0 AND ODbL-1.0",
+    attribution: "Overture Maps Foundation",
+    url: "https://docs.overturemaps.org/attribution/",
+    share_alike: true,
+    mergeable: true,
+    namespace: 1,
+    notice: "Contains data from Meta, Microsoft and other contributors of the Overture Maps \
+             Foundation (CDLA Permissive 2.0), AllThePlaces (CC0 1.0) and Foursquare (Apache 2.0; \
+             Copyright 2024 Foursquare Labs, Inc. All rights reserved.), changed: selected, \
+             converted and merged with OpenStreetMap",
+};
+
+/// OpenAddresses collects files of many publishers; it grants no license for
+/// them. An import names the license of the file, and [`terms`] judges it.
+pub const OPENADDRESSES: Source = Source {
+    id: "openaddresses",
+    name: "OpenAddresses",
+    license: PER_FILE,
+    attribution: "OpenAddresses",
+    url: "https://openaddresses.io/",
+    share_alike: false,
+    mergeable: true,
+    namespace: 2,
+    notice: "",
+};
+
+/// CC BY 4.0 adds conditions that the ODbL does not carry on, so GeoNames
+/// stays an independent layer:
+/// <https://osmfoundation.org/wiki/Licence/Licence_Compatibility>.
+pub const GEONAMES: Source = Source {
+    id: "geonames",
+    name: "GeoNames",
+    license: "CC-BY-4.0",
+    attribution: "GeoNames",
+    url: "https://www.geonames.org/about.html",
+    share_alike: false,
+    mergeable: false,
+    namespace: 3,
+    notice: "",
+};
+
+/// License of a source whose every file has its own; records of such files
+/// carry an identifier that [`terms`] knows.
+pub const PER_FILE: &str = "LicenseRef-PerFile";
+
+pub const SOURCES: &[Source] = &[
+    OSM,
+    NATURAL_EARTH,
+    COPERNICUS_DEM,
+    OVERTURE,
+    OPENADDRESSES,
+    GEONAMES,
+];
+
+/// What a license lets us do with a single record or file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Terms {
+    pub license: &'static str,
+    /// See [`Source::mergeable`].
+    pub mergeable: bool,
+}
+
+/// Licenses we have read and accept. `None` means no use at all: unclear
+/// rights are a reason to refuse.
+pub fn terms(license: &str) -> Option<Terms> {
+    const KNOWN: &[(&str, bool)] = &[
+        ("ODbL-1.0", true),
+        ("CDLA-Permissive-2.0", true),
+        ("CC0-1.0", true),
+        ("PDDL-1.0", true),
+        ("Apache-2.0", true),
+        ("CC-BY-4.0", false),
+    ];
+    // Overture writes some of them without the version or with spaces.
+    let plain = license.trim().replace(' ', "-").to_ascii_lowercase();
+    KNOWN
+        .iter()
+        .find(|(id, _)| id.to_ascii_lowercase() == plain)
+        .map(|&(license, mergeable)| Terms { license, mergeable })
+}
 
 pub fn source(id: &str) -> Option<&'static Source> {
     SOURCES.iter().find(|s| s.id == id)
@@ -178,6 +275,25 @@ pub const REGIONS: &[Region] = &[
     },
 ];
 
+/// Two-letter code of a country (ISO 3166-1) by its code in Natural Earth.
+pub fn iso2(country: &str) -> Option<&'static str> {
+    Some(match country {
+        "KAZ" => "KZ",
+        "KGZ" => "KG",
+        "UZB" => "UZ",
+        "TJK" => "TJ",
+        "TKM" => "TM",
+        "RUS" => "RU",
+        "BLR" => "BY",
+        "ARM" => "AM",
+        "AZE" => "AZ",
+        "MDA" => "MD",
+        "MNG" => "MN",
+        "MCO" => "MC",
+        _ => return None,
+    })
+}
+
 pub fn region(id: &str) -> Option<&'static Region> {
     REGIONS.iter().find(|r| r.id == id)
 }
@@ -235,6 +351,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn licenses_decide_what_is_merged() {
+        let merge = |l| terms(l).map(|t| t.mergeable);
+        assert_eq!(merge("CDLA-Permissive-2.0"), Some(true));
+        assert_eq!(merge("odbl-1.0"), Some(true));
+        assert_eq!(merge("CC-BY-4.0"), Some(false));
+        for unknown in ["", "CC-BY-SA-4.0", "CC-BY-NC-4.0", "other", PER_FILE] {
+            assert_eq!(merge(unknown), None, "{unknown:?}");
+        }
+    }
+
+    #[test]
     fn every_source_has_terms_and_ids_are_unique() {
         for (i, s) in SOURCES.iter().enumerate() {
             assert!(!s.license.is_empty() && !s.attribution.is_empty());
@@ -244,6 +371,11 @@ mod tests {
         for (i, r) in REGIONS.iter().enumerate() {
             assert!(REGIONS[..i].iter().all(|o| o.id != r.id));
             assert!(r.names.iter().all(|n| !n.is_empty()));
+            assert!(r.country.is_none_or(|c| iso2(c).is_some()));
+        }
+        for (i, s) in SOURCES.iter().enumerate().filter(|s| s.1.namespace > 0) {
+            assert!(s.namespace < 16);
+            assert!(SOURCES[..i].iter().all(|o| o.namespace != s.namespace));
         }
         assert_eq!(source("google"), None);
         assert_eq!(

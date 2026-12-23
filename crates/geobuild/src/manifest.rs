@@ -79,14 +79,21 @@ impl Manifest {
         .to_string()
     }
 
-    fn check(&self) -> Result<()> {
+    /// What [`read`] and [`write`] require; packages check it before unpacking.
+    pub fn check(&self) -> Result<()> {
         ensure!(self.schema == SCHEMA, "manifest schema {}", self.schema);
         ensure!(!self.sources.is_empty(), "a dataset without sources");
         for s in &self.sources {
             let known = registry::source(&s.id)
                 .with_context(|| format!("source {:?} has no license record", s.id))?;
+            // Files of some sources have terms of their own, one by one.
+            let license = if known.license == registry::PER_FILE {
+                registry::terms(&s.license).is_some()
+            } else {
+                known.license == s.license
+            };
             ensure!(
-                known.license == s.license && !s.attribution.is_empty(),
+                license && !s.attribution.is_empty(),
                 "wrong license for source {:?}",
                 s.id
             );
@@ -341,6 +348,12 @@ mod tests {
         let mut bad = sample();
         bad.sources[0].license = "MIT".into();
         assert!(write(&d, &bad).is_err());
+        // A source with a license for every file needs one that we know.
+        let mut own = sample();
+        own.sources[0] = SourceRecord::new(&registry::OPENADDRESSES, "261221", None);
+        assert!(write(&d, &own).is_err());
+        own.sources[0].license = "CC0-1.0".into();
+        write(&d, &own).unwrap();
         bad.sources[0].id = "unknown".into();
         assert!(write(&d, &bad).is_err());
         bad = sample();
