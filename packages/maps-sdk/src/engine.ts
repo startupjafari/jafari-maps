@@ -31,6 +31,7 @@ export interface Engine {
   set_language(l: string): void;
   set_visible(group: string, on: boolean): void;
   set_buildings_3d(on: boolean): void;
+  set_disputed_dashed(on: boolean): void;
   set_globe(on: boolean): void;
   set_terrain(bbox: Float64Array, maxZoom: number): void;
   set_relief(shading: boolean, contours: boolean, surface: boolean): void;

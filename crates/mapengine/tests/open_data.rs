@@ -1,7 +1,7 @@
 //! Pictures, ready marks and opacity of classes, checked on real frames.
 
 use geocore::{Class, FeatureId, Layer, SourceKind, TileId};
-use geoformat::tile::{Tile, TileFeature, TileGeom, TileLayer};
+use geoformat::tile::{Tile, TileFeature, TileGeom, TileLayer, Value, keys};
 use mapengine::camera::{Camera, Projection, World};
 use mapengine::cover::Coverage;
 use mapengine::overlay::{Overlay, OverlayKind, Styles};
@@ -99,12 +99,106 @@ fn a_picture_fills_its_bounds_and_nothing_else() {
             let p = view.project(World::from_lnglat(lng, lat)).unwrap();
             at(&px, p[0] as usize, p[1] as usize)
         };
-        for (lng, lat) in [(61.0, 48.0), (75.0, 48.0), (68.0, 43.5), (68.0, 52.0)] {
+        for (lng, lat) in [(62.5, 48.0), (73.5, 48.0), (68.0, 43.5), (68.0, 52.0)] {
             assert_eq!(see(lng, lat), [255, 0, 0], "{projection:?} {pitch}");
         }
         assert_ne!(see(57.0, 48.0), [255, 0, 0], "{projection:?} {pitch}");
         assert_ne!(see(79.0, 48.0), [255, 0, 0], "{projection:?} {pitch}");
     }
+}
+
+#[test]
+fn a_picture_ends_softly_and_never_beyond_its_bounds() {
+    let mut b = Bench::new([400, 400], 1.0);
+    b.engine.jump(camera(3.4));
+    let bare = {
+        settle(&mut b, "rain", |_| None);
+        b.picture()
+    };
+    b.engine.set_picture("rain", Some(picture(1, 5)), true);
+    settle(&mut b, "rain", |_| Some(plain(RED)));
+    let px = b.picture();
+    let view = b.engine.view();
+    let x = |lng| view.project(World::from_lnglat(lng, 48.0)).unwrap()[0] as usize;
+    let red = |x| i32::from(at(&px, x, SIDE / 2)[0]);
+    let (edge, inner) = (x(60.0), x(62.5));
+    // Outside there is the map as it was: the edge invents nothing.
+    for x in x(56.0)..edge {
+        assert_eq!(at(&px, x, SIDE / 2), at(&bare, x, SIDE / 2), "{x}");
+    }
+    let steps: Vec<i32> = (edge..inner).map(red).collect();
+    assert!(steps.windows(2).all(|w| w[1] >= w[0] - 2), "{steps:?}");
+    // No step is the whole way from the map to the picture.
+    assert!(steps.windows(2).all(|w| w[1] - w[0] < 60), "{steps:?}");
+}
+
+#[test]
+fn a_picture_of_the_world_has_no_edge() {
+    let mut b = Bench::new([400, 400], 1.0);
+    let whole = Picture {
+        data: Coverage {
+            min: World { x: 0.0, y: 0.0 },
+            max: World { x: 1.0, y: 1.0 },
+            min_zoom: 0,
+            max_zoom: 3,
+        },
+        ..picture(0, 3)
+    };
+    b.engine.jump(Camera {
+        center: World::from_lnglat(180.0, 0.0),
+        ..camera(3.0)
+    });
+    b.engine.set_picture("sky", Some(whole), true);
+    settle(&mut b, "sky", |_| Some(plain(RED)));
+    let px = b.picture();
+    // The line of dates is in the middle.
+    assert!((0..SIDE).all(|x| at(&px, x, SIDE / 2) == [255, 0, 0]));
+}
+
+#[test]
+fn disputed_borders_are_dashed_only_on_request() {
+    let border = |y: i32, attrs: Vec<(String, Value)>| TileFeature {
+        id: FeatureId::new(SourceKind::Other, y as u64),
+        class: Class::COUNTRY_BORDER,
+        geom: TileGeom::Line,
+        parts: vec![vec![[0, y], [4096, y]]],
+        attrs,
+    };
+    let tile = Tile {
+        layers: vec![TileLayer {
+            layer: Layer::Boundary,
+            features: vec![
+                border(1500, vec![]),
+                border(2500, vec![(keys::DISPUTED.into(), Value::Int(1))]),
+            ],
+        }],
+    };
+    let mut b = Bench::new([400, 400], 1.0);
+    b.engine.jump(Camera {
+        center: World { x: 0.5, y: 0.5 },
+        ..camera(0.0)
+    });
+    b.frame(16.0);
+    let root = TileId { z: 0, x: 0, y: 0 };
+    b.engine
+        .tile_ready(root, prepare(0, &tile), tile.to_blob().unwrap());
+    // Pixels of a line that look like the land around it.
+    let gaps = |b: &mut Bench, y: usize| {
+        for _ in 0..30 {
+            b.frame(100.0);
+        }
+        let px = b.picture();
+        let row = (200.0 + (y as f64 - 2048.0) / 8.0) as usize;
+        (20..380)
+            .filter(|&x| (row - 1..=row + 1).all(|r| close(at(&px, x, r), at(&px, x, row - 20))))
+            .count()
+    };
+    assert_eq!((gaps(&mut b, 1500), gaps(&mut b, 2500)), (0, 0));
+    b.engine.set_disputed_dashed(true);
+    assert_eq!(gaps(&mut b, 1500), 0);
+    assert!(gaps(&mut b, 2500) > 60);
+    b.engine.set_disputed_dashed(false);
+    assert_eq!(gaps(&mut b, 2500), 0);
 }
 
 #[test]

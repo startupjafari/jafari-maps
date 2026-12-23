@@ -146,7 +146,7 @@ fn the_overview_neither_floods_nor_repeats_the_data() {
                 3,
                 Class::COUNTRY_BORDER,
                 lines(&far),
-                &[("left", "There"), ("right", "Beyond")],
+                &[("left", "There"), ("right", "Beyond"), ("disputed", "yes")],
             ),
             feature(o, 4, Class::LAKE, area(&old_lake), &[("name", "Lake")]),
         ],
@@ -195,4 +195,14 @@ fn the_overview_neither_floods_nor_repeats_the_data() {
     };
     assert_eq!(crossings(at(50.0, 47.0), false), 1);
     assert_eq!(crossings(at(80.0, 40.0), true), 1);
+    // A disputed stretch is told from the rest.
+    for (lon, lat, disputed) in [(80.0, 40.0, 1), (50.0, 47.0, 0)] {
+        let (t, _) = tile(&out, 5, at(lon, lat));
+        let near = t.layer(Layer::Boundary).unwrap();
+        assert!(
+            near.features
+                .iter()
+                .any(|f| f.int(keys::DISPUTED).unwrap_or(0) == disputed)
+        );
+    }
 }

@@ -70,6 +70,8 @@ pub mod keys {
     pub const HOUSE: &str = "hn";
     /// Elevation in metres (Int).
     pub const ELEVATION: &str = "ele";
+    /// On a border: the source calls this stretch disputed or not final (Int 1).
+    pub const DISPUTED: &str = "dsp";
 }
 
 #[derive(Clone, Debug, PartialEq)]

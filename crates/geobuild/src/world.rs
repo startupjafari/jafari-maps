@@ -18,6 +18,10 @@ pub const FILES: [&str; 4] = [
     "ne_10m_admin_0_countries.zip",
 ];
 
+/// Stretches that Natural Earth itself does not call an international
+/// boundary, by the start of `featurecla`.
+const DISPUTED: [&str; 4] = ["Disputed", "Indefinite", "Indeterminant", "Line of control"];
+
 /// Features of the overview have ids `Other` | table | row.
 fn id(table: usize, row: usize) -> FeatureId {
     FeatureId::new(SourceKind::Other, (table as u64) << 32 | row as u64)
@@ -104,6 +108,10 @@ fn feature(
                 .any(|s| kind.starts_with(s))
             {
                 return None;
+            }
+            // Drawn like the rest; an application may choose dashes.
+            if DISPUTED.iter().any(|s| kind.starts_with(s)) {
+                set("disputed", Some("yes".into()));
             }
             // Both sides, to leave out borders known from a better source.
             set("left", get("adm0_left"));

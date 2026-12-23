@@ -347,6 +347,9 @@ fn line_attrs(f: &Feature, z: u8, max: u8) -> Vec<(String, Value)> {
     let a = &f.attrs;
     let on = |k: &str| a.get(k).is_some_and(|v| v != "no");
     let layer = f.class.layer();
+    if layer == Some(Layer::Boundary) && on("disputed") {
+        out.push((keys::DISPUTED.into(), Value::Int(1)));
+    }
     if layer != Some(Layer::Rail) {
         let from = match (layer, f.class) {
             (Some(Layer::Waterway), Class::RIVER) => 8,
