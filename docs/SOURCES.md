@@ -38,6 +38,8 @@
 | OpenStreetMap | основа карты, не Data Engine | работает | да | ODbL 1.0 | да / да / да | нет |
 | Overture Maps | GeoFusion | работает | да | по записям: ODbL, CDLA и др. | по записи | нет |
 | GeoNames | GeoFusion, отдельный файл | работает | да | CC BY 4.0 | да / да / да | нет |
+| CLDR | названия стран и городов kk, внутри программы | работает | весь мир | Unicode-3.0 | да / да / да | нет |
+| Wikidata | GeoFusion, названия kk/ru/en | только импорт файла | не измерено | CC0 1.0 | да / да / да | нет |
 
 ## Что нужно от владельца
 
@@ -174,4 +176,9 @@ API v4: <https://data.egov.kz/pages/samples>; без ключа — `403 API key
 
 - **OpenStreetMap** — ODbL 1.0, <https://www.openstreetmap.org/copyright>: «You are free to copy, distribute, transmit and adapt our data, as long as you credit OpenStreetMap and its contributors».
 - **Overture Maps** — лицензия у каждой темы и записи своя, <https://docs.overturemaps.org/attribution/>; отбор — `geosource::registry::terms`.
+  Адресов Казахстана в выпуске 2026-12-16.0 нет: 31 975 скачанных — Латвия и Япония. Темы divisions и base по нашему краю — те же данные OSM (замер в
+  [DATASETS.md](DATASETS.md)). Здания Казахстана — 1 432 526 462 байта, нужно разрешение владельца.
+- **CLDR** — Unicode License v3, <https://www.unicode.org/license/v3>; выпуск 49.0.0, файлы <https://github.com/unicode-org/cldr-json>, взяты 24.12.2026.
+- **Wikidata** — CC0 1.0, <https://www.wikidata.org/wiki/Wikidata:Licensing>. Программа к ней не обращается: правила Wikimedia просят у автоматических
+  клиентов контакт, поэтому владелец скачивает ответ сам, см. [GEOFUSION.md](GEOFUSION.md#названия).
 - **GeoNames** — CC BY, «commercial usage is allowed», <https://www.geonames.org/export/>; лежит отдельными файлами.
