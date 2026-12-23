@@ -4,7 +4,7 @@
 use crate::api::Hit;
 use crate::area::point_segment;
 use crate::format::*;
-use crate::index::{Answer, SearchIndex, View, is_settlement, lang_index};
+use crate::index::{Answer, SearchIndex, View, is_settlement, lang_index, metres};
 use geocore::varint::Cursor;
 use geocore::{Class, Coord};
 use geoformat::Result;
@@ -50,6 +50,19 @@ impl SearchIndex {
     pub fn reverse(&self, at: Coord, lang: &str, limit: usize) -> Result<Vec<Hit>> {
         let list = self.reverse_in(&self.view()?, at, lang_index(lang), limit.clamp(1, 50))?;
         Ok(list.into_iter().map(|a| a.hit).collect())
+    }
+
+    /// The settlement whose centre is nearest, however far it is.
+    pub fn nearest_settlement(&self, at: Coord, lang: &str) -> Result<Option<Hit>> {
+        let v = self.view()?;
+        let nearest = v
+            .places
+            .iter()
+            .map(|p| (metres(at, Coord::new(p.lon, p.lat)), p.doc))
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        nearest
+            .map(|(_, doc)| v.hit(doc, lang_index(lang), Some(at), 0.3))
+            .transpose()
     }
 
     pub(crate) fn reverse_in(

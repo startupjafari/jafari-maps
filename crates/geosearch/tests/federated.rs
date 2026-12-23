@@ -260,6 +260,10 @@ fn reverse_joins_both() {
     let hits = f.reverse(at(90_100.0, 0.0), "ru", 3).unwrap();
     assert_eq!(ids(&hits), ["o3"]);
     assert_eq!(f.reverse(at(300.0, 30.0), "ru", 1).unwrap().len(), 1);
+    let hamlet = f.nearest_settlement(at(80_000.0, 0.0), "ru").unwrap();
+    assert_eq!(hamlet.unwrap().id, "o3");
+    let town = f.nearest_settlement(at(300.0, 30.0), "ru").unwrap();
+    assert_eq!(town.unwrap().source, None);
 }
 
 #[test]

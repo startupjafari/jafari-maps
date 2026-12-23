@@ -160,6 +160,22 @@ impl Federated {
         Ok(body.into_iter().map(|a| a.hit).collect())
     }
 
+    /// The settlement whose centre is nearest, however far it is.
+    pub fn nearest_settlement(&self, at: Coord, lang: &str) -> Result<Option<Hit>> {
+        let mut best: Option<Hit> = None;
+        for (source, index) in &self.list {
+            let Some(mut h) = index.nearest_settlement(at, lang)? else {
+                continue;
+            };
+            // Of the same place in two indexes the main one speaks.
+            if best.as_ref().is_none_or(|b| h.distance < b.distance) {
+                h.source = (!source.is_empty()).then(|| source.clone());
+                best = Some(h);
+            }
+        }
+        Ok(best)
+    }
+
     /// The place of `a` (from index number `n`) as an earlier index has it.
     fn twin(
         &self,

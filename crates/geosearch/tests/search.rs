@@ -622,6 +622,23 @@ fn reverse_gives_house_street_and_town() {
 }
 
 #[test]
+fn the_nearest_settlement_is_found_at_any_distance() {
+    let i = index();
+    let h = i
+        .nearest_settlement(at(300_000.0, 250_000.0), "ru")
+        .unwrap();
+    let h = h.unwrap();
+    assert!(["city", "town", "village", "hamlet"].contains(&h.class.as_str()));
+    assert!(h.distance.unwrap() > 300_000.0, "{h:?}");
+    // In the middle of the town: the town itself, not a house of it.
+    let h = i.nearest_settlement(at(0.0, 0.0), "ru").unwrap().unwrap();
+    assert_eq!(h.id, "n10");
+    // The far side of the world does not overflow.
+    let far = Coord::from_degrees(-180.0, -90.0);
+    assert!(i.nearest_settlement(far, "en").unwrap().is_some());
+}
+
+#[test]
 fn nonsense_is_answered_quickly() {
     let i = index();
     for q in [

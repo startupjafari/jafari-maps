@@ -314,6 +314,8 @@ pub struct ReverseParams {
     lang: Option<String>,
     limit: Option<usize>,
     dataset: Option<String>,
+    /// `settlement`: only the nearest city, town or village, however far.
+    kind: Option<String>,
 }
 
 pub async fn reverse(
@@ -330,10 +332,34 @@ pub async fn reverse(
         searchable,
         "no_search_data",
     )?;
-    // Unlike a search, what is near a point cannot be in another dataset.
-    list.truncate(inside);
+    let settlement = match p.kind.as_deref() {
+        None => false,
+        Some("settlement") => true,
+        Some(_) => return Err(ApiError::bad_request("kind is settlement or absent")),
+    };
+    // Unlike a search, what is near a point cannot be in another dataset. A
+    // point beyond the border still has a nearest town of the dataset.
+    if !settlement {
+        list.truncate(inside);
+    }
     app.search_pool
         .run(move || {
+            if settlement {
+                let mut best: Option<geosearch::Hit> = None;
+                for d in &list {
+                    let Some(index) = &d.search else { continue };
+                    let hit = index
+                        .nearest_settlement(at, &lang)
+                        .map_err(|e| corrupted(d, "search.jgf", e))?;
+                    if let Some(h) = hit
+                        && best.as_ref().is_none_or(|b| h.distance < b.distance)
+                    {
+                        best = Some(h);
+                    }
+                }
+                let hits = best.into_iter().collect();
+                return Ok(Json(SearchResponse { hits }));
+            }
             for d in &list {
                 let Some(index) = &d.search else { continue };
                 let hits = index
