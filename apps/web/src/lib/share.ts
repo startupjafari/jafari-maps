@@ -1,9 +1,27 @@
 import { toast } from '@jafari/maps-ui';
 import { t } from '../i18n';
 
+/** Over plain HTTP the browser hides `navigator.clipboard`; the old way still works there. */
+function copyByHand(text: string): boolean {
+  const back = document.activeElement;
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.readOnly = true;
+  area.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+  // Nothing outside an open dialog can take the selection.
+  (document.querySelector('dialog[open]') ?? document.body).append(area);
+  area.focus({ preventScroll: true });
+  area.select();
+  const ok = document.execCommand('copy');
+  area.remove();
+  if (back instanceof HTMLElement) back.focus({ preventScroll: true });
+  return ok;
+}
+
 export async function copy(text: string, done = t().app.copied) {
   try {
-    await navigator.clipboard.writeText(text);
+    if (navigator.clipboard) await navigator.clipboard.writeText(text);
+    else if (!copyByHand(text)) throw new Error('refused');
     toast(done);
   } catch {
     toast(t().app.copyFailed, { tone: 'error' });
