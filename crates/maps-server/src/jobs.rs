@@ -678,6 +678,7 @@ impl Jobs {
                 let o = PackOptions {
                     files: files.clone(),
                     base: base.as_ref().map(|b| self.version_dir(dataset, b)),
+                    plain: false,
                 };
                 let out = packages.join(package_name(dataset, version, base.as_deref()));
                 mappackage::create(&dir, &out, &key, &o, c)?;

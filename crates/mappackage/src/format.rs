@@ -4,11 +4,13 @@
 //! magic, version, lengths | signature | key || description | table || blocks
 //! ```
 //!
-//! Format 1 carries a map, format 2 carries layers of the data engine. Only
-//! the description differs, so a program that knows one format refuses the
-//! other by its number.
+//! Format 1 carries a map, format 2 carries layers of the data engine: only
+//! the description differs. Format 3 is a map again, an update that has
+//! differences between unpacked contents, see [`crate::patch`]. A program that
+//! does not know a format refuses it by its number.
 
 use crate::layers::{Changes, LayerRecord, LayersDescription};
+use crate::patch::MAX_OUT;
 use crate::{At, Error, PublicKey, Result, SigningKey, TrustStore};
 use geobuild::manifest::{FileRecord, Manifest, SourceRecord};
 use serde::{Deserialize, Serialize};
@@ -20,6 +22,8 @@ use std::path::Path;
 pub const MAGIC: &[u8; 8] = b"JMAPPKG\0";
 pub const MAP: u32 = 1;
 pub const LAYERS: u32 = 2;
+/// A map with [`Place::Patch`].
+pub const UPDATE: u32 = 3;
 /// Magic, version, two lengths; then the signature and the key.
 const PREFIX: usize = 20;
 pub const HEADER: usize = PREFIX + 64 + 32;
@@ -28,6 +32,8 @@ const MAX_DESCRIPTION: u32 = 4 << 20;
 const MAX_TABLE: u32 = 128 << 20;
 /// Raise it when packages start to need a newer reader of the data files.
 const PLATFORM: &str = "0.2.0";
+/// Of packages of format [`UPDATE`].
+pub const PLATFORM_UPDATE: &str = "0.3.0";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -79,6 +85,8 @@ pub enum Place {
     Package { offset: u64, bytes: u32 },
     /// In a file of the base, by its number.
     Base { file: u32, offset: u64 },
+    /// In the package, as a difference from the base: [`crate::patch`].
+    Patch { offset: u64, bytes: u32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +109,7 @@ pub struct Table {
 
 const BLOCK: usize = 32 + 4 + 4 + 4 + 8;
 const NO_FILE: u32 = u32::MAX;
+const PATCH: u32 = u32::MAX - 1;
 
 pub fn damaged(what: impl Into<String>) -> Error {
     Error::Damaged(what.into())
@@ -268,6 +277,12 @@ impl Content {
         self.base()?.same.get(name).map(String::as_str)
     }
 
+    /// Of the files of the base, by their numbers.
+    pub fn base_sizes(&self) -> Vec<u64> {
+        let files = self.base().map(|b| b.files.values());
+        files.into_iter().flatten().map(|f| f.bytes).collect()
+    }
+
     pub fn check_platform(&self) -> Result<()> {
         if !supported(self.platform()) {
             return Err(Error::Platform(self.platform().to_owned()));
@@ -297,6 +312,7 @@ impl Table {
             let (bytes, file, offset) = match b.place {
                 Place::Package { offset, bytes } => (bytes, NO_FILE, offset),
                 Place::Base { file, offset } => (b.raw, file, offset),
+                Place::Patch { offset, bytes } => (bytes, PATCH, offset),
             };
             o.extend(b.hash);
             o.extend(b.raw.to_le_bytes());
@@ -316,7 +332,7 @@ impl Table {
 
     /// Checks everything that can be checked without reading the blocks.
     /// `data` is the length of the blocks in the package.
-    fn decode(b: &[u8], d: &Content, data: u64) -> Result<Self> {
+    fn decode(b: &[u8], format: u32, d: &Content, data: u64) -> Result<Self> {
         let u32_at = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
         if b.len() < 4 {
             return Err(damaged("table of blocks"));
@@ -339,8 +355,18 @@ impl Table {
             hash.copy_from_slice(&b[i..i + 32]);
             let (raw, bytes, file) = (u32_at(i + 32), u32_at(i + 36), u32_at(i + 40));
             let offset = u64::from(u32_at(i + 44)) | u64::from(u32_at(i + 48)) << 32;
-            let mut ok = raw > 0 && raw as usize <= crate::chunk::MAX && bytes > 0 && bytes <= raw;
-            let place = if file == NO_FILE {
+            let mut ok = raw > 0 && bytes > 0;
+            if file == PATCH {
+                ok &= format == UPDATE && d.base().is_some();
+                ok &= raw.max(bytes) as usize <= MAX_OUT;
+            } else {
+                ok &= raw as usize <= crate::chunk::MAX && bytes <= raw;
+            }
+            let place = if file == PATCH {
+                ok &= offset == next;
+                next = next.saturating_add(bytes.into());
+                Place::Patch { offset, bytes }
+            } else if file == NO_FILE {
                 // Blocks follow each other: none is hidden, none overlaps.
                 ok &= offset == next;
                 next = next.saturating_add(bytes.into());
@@ -399,10 +425,11 @@ impl Table {
 }
 
 fn message(prefix: &[u8], description: &[u8], table: &[u8]) -> Vec<u8> {
-    let context: &[u8] = if prefix[8..12] == LAYERS.to_le_bytes() {
-        b"jafari-maps package v2\0"
-    } else {
-        b"jafari-maps package v1\0"
+    // The formats have contexts of their own.
+    let context: &[u8] = match prefix[8] {
+        2 => b"jafari-maps package v2\0",
+        3 => b"jafari-maps package v3\0",
+        _ => b"jafari-maps package v1\0",
     };
     let mut h = blake3::Hasher::new();
     h.update(prefix).update(description);
@@ -460,7 +487,7 @@ impl Package {
             return Err(Error::NotPackage);
         }
         let format = u32_at(8);
-        if ![MAP, LAYERS].contains(&format) {
+        if ![MAP, LAYERS, UPDATE].contains(&format) {
             return Err(Error::Format(format));
         }
         let (d_len, t_len) = (u32_at(12), u32_at(16));
@@ -481,7 +508,7 @@ impl Package {
             return Err(Error::BadSignature);
         }
         let content = Content::parse(format, &d)?;
-        let table = Table::decode(&table, &content, meta.len() - data)?;
+        let table = Table::decode(&table, format, &content, meta.len() - data)?;
         let mut id = blake3::Hasher::new();
         id.update(&message).update(&signer.0);
         Ok(Self {

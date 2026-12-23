@@ -1,10 +1,10 @@
-use crate::chunk::split;
+use crate::chunk::{MAX, split};
 use crate::format::{self, Base, Block, Description, Package, PackageInfo, Place, Table};
 use crate::format::{check_about, check_names, encode_head};
 use crate::layers::Changes;
+use crate::patch::{self, GATHER, Part, Similar};
 use crate::{At, Control, Error, PackOptions, Result, SigningKey, TrustStore, go};
 use geobuild::manifest::{self, Manifest};
-use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
@@ -19,6 +19,10 @@ const BATCH: usize = 512;
 
 pub fn dataset(e: impl std::fmt::Display) -> Error {
     Error::Dataset(e.to_string())
+}
+
+fn changed(path: &Path) -> Error {
+    dataset(format!("{} is being changed", path.display()))
 }
 
 fn open(dir: &Path) -> Result<Manifest> {
@@ -79,6 +83,8 @@ pub fn create_with(
 
     let mut base = None;
     let mut base_blocks: HashMap<[u8; 32], (u32, u64)> = HashMap::new();
+    let mut similar = None;
+    let mut base_files = Vec::new();
     let mut done = 0u64;
     let own = |b: &Option<Base>| -> u64 {
         let same = |n: &str| b.as_ref().is_some_and(|b| b.same.contains_key(n));
@@ -117,21 +123,36 @@ pub fn create_with(
         let old: u64 = list.iter().map(|(_, _, r)| r.bytes).sum();
         base = Some(b.clone());
         total = old + 2 * own(&base);
+        if !o.plain && !list.is_empty() {
+            similar = Some(Similar::default());
+        }
         for (i, name, r) in list {
             split(
                 &dir.join(name),
                 r,
+                similar.is_some(),
                 c,
                 &mut |n| {
                     done += n;
                     c.progress(done, total);
                 },
-                &mut |at, bytes| {
+                &mut |at, part, bytes| {
                     base_blocks
                         .entry(*blake3::hash(bytes).as_bytes())
                         .or_insert((i, at));
+                    if let Some(s) = &mut similar {
+                        s.add(i, at, part, bytes);
+                    }
                 },
             )?;
+        }
+        if let Some(s) = &mut similar {
+            s.seal();
+            for name in b.files.keys() {
+                let path = dir.join(name);
+                let f = File::open(&path).at(&path)?;
+                base_files.push((path, f));
+            }
         }
     }
     if total == 0 {
@@ -153,15 +174,27 @@ pub fn create_with(
         .files
         .iter()
         .filter(|(n, _)| d.base.as_ref().is_none_or(|b| !b.same.contains_key(*n)))
-        .map(|(n, f)| (dataset_dir.join(n), f))
+        .map(|(n, f)| Input {
+            path: dataset_dir.join(n),
+            record: f,
+            compare: similar.is_some() && d.base.as_ref().is_some_and(|b| b.files.contains_key(n)),
+        })
         .collect::<Vec<_>>();
-    let json = serde_json::to_vec(&d).map_err(dataset)?;
     let known = Known {
         blocks: base_blocks,
+        similar: similar.unwrap_or_default(),
+        files: base_files,
         done,
         total,
     };
-    write(format::MAP, &json, &list, known, out, key, c)
+    let format = if list.iter().any(|i| i.compare) {
+        d.platform = format::PLATFORM_UPDATE.into();
+        format::UPDATE
+    } else {
+        format::MAP
+    };
+    let json = serde_json::to_vec(&d).map_err(dataset)?;
+    write(format, &json, &list, known, out, key, c)
 }
 
 /// Seconds since 1970 as RFC 3339.
@@ -176,16 +209,37 @@ pub fn time(seconds: i64) -> Option<String> {
 pub struct Known {
     /// Blocks of the base by their hash: the number of a file, the offset.
     pub blocks: HashMap<[u8; 32], (u32, u64)>,
+    pub similar: Similar,
+    /// Files of the base in the order of its description.
+    pub files: Vec<(PathBuf, File)>,
     pub done: u64,
     /// `done` and twice the size of the files.
     pub total: u64,
+}
+
+pub struct Input<'a> {
+    pub path: PathBuf,
+    pub record: &'a manifest::FileRecord,
+    /// Store what is new as differences from the base.
+    pub compare: bool,
+}
+
+/// What the second pass stores: one block of the table.
+struct Job {
+    block: usize,
+    /// In the file.
+    at: u64,
+    len: usize,
+    /// Of a difference; empty for a plain block.
+    parts: Vec<Part>,
+    content: usize,
 }
 
 /// Writes a package of these files, in the order of their names.
 pub fn write(
     format: u32,
     json: &[u8],
-    files: &[(PathBuf, &manifest::FileRecord)],
+    files: &[Input],
     base: Known,
     out: &Path,
     key: &SigningKey,
@@ -193,6 +247,8 @@ pub fn write(
 ) -> Result<PackageInfo> {
     let Known {
         blocks: base_blocks,
+        similar,
+        files: base_files,
         mut done,
         total,
     } = base;
@@ -200,25 +256,92 @@ pub fn write(
     // is known, so the blocks are written once, straight to their place.
     let mut table = Table::default();
     let mut known: HashMap<[u8; 32], u32> = HashMap::new();
-    let mut sources = Vec::new(); // of the blocks to store: file, offset, content
-    for (path, f) in files {
-        let file = sources.len();
-        let mut found = Vec::new();
+    let mut sources: Vec<(&PathBuf, Vec<Job>)> = Vec::new();
+    for Input {
+        path,
+        record,
+        compare,
+    } in files
+    {
+        let mut jobs: Vec<Job> = Vec::new();
+        // Hash of what the last difference makes, while more may be added.
+        let mut open: Option<blake3::Hasher> = None;
         split(
             path,
-            f,
+            record,
+            *compare,
             c,
             &mut |n| {
                 done += n;
                 c.progress(done, total);
             },
-            &mut |at, bytes| {
+            &mut |at, part, bytes| {
                 let hash = *blake3::hash(bytes).as_bytes();
+                let here = base_blocks.get(&hash).copied();
+                if *compare {
+                    if let Some((file, offset)) = here {
+                        open = None;
+                        // Frames are longer than a block may be.
+                        for (i, b) in (0..).zip(bytes.chunks(MAX)) {
+                            table.refs.push(table.blocks.len() as u32);
+                            table.blocks.push(Block {
+                                hash: *blake3::hash(b).as_bytes(),
+                                raw: b.len() as u32,
+                                place: Place::Base {
+                                    file,
+                                    offset: offset + i * MAX as u64,
+                                },
+                            });
+                        }
+                        return;
+                    }
+                    let content = (part.plain + part.raw) as usize;
+                    match jobs.last_mut().zip(open.as_mut()) {
+                        Some((j, h))
+                            if j.content + content <= GATHER && j.len + bytes.len() <= GATHER =>
+                        {
+                            j.len += bytes.len();
+                            j.content += content;
+                            j.parts.push(part);
+                            let b = &mut table.blocks[j.block];
+                            b.raw += bytes.len() as u32;
+                            b.hash = *h.update(bytes).finalize().as_bytes();
+                        }
+                        _ => {
+                            table.refs.push(table.blocks.len() as u32);
+                            jobs.push(Job {
+                                block: table.blocks.len(),
+                                at,
+                                len: bytes.len(),
+                                parts: vec![part],
+                                content,
+                            });
+                            table.blocks.push(Block {
+                                hash,
+                                raw: bytes.len() as u32,
+                                place: Place::Patch {
+                                    offset: 0,
+                                    bytes: 0,
+                                },
+                            });
+                            let mut h = blake3::Hasher::new();
+                            h.update(bytes);
+                            open = Some(h);
+                        }
+                    }
+                    return;
+                }
                 let n = *known.entry(hash).or_insert_with(|| {
-                    let place = match base_blocks.get(&hash) {
-                        Some(&(file, offset)) => Place::Base { file, offset },
+                    let place = match here {
+                        Some((file, offset)) => Place::Base { file, offset },
                         None => {
-                            found.push((table.blocks.len(), at));
+                            jobs.push(Job {
+                                block: table.blocks.len(),
+                                at,
+                                len: bytes.len(),
+                                parts: Vec::new(),
+                                content: 0,
+                            });
                             // Filled in by the second pass.
                             Place::Package {
                                 offset: 0,
@@ -236,8 +359,7 @@ pub fn write(
                 table.refs.push(n);
             },
         )?;
-        debug_assert_eq!(file, sources.len());
-        sources.push((path, found));
+        sources.push((path, jobs));
     }
 
     // Also the check that the limits are kept, before the long part.
@@ -250,41 +372,47 @@ pub fn write(
     let mut w = BufWriter::with_capacity(1 << 20, tmp.as_file());
     w.seek(SeekFrom::Start(head)).at(out)?;
     let mut offset = 0u64;
-    let own_bytes: u64 = files.iter().map(|(_, f)| f.bytes).sum();
+    let own_bytes: u64 = files.iter().map(|i| i.record.bytes).sum();
     let stored: u64 = sources
         .iter()
         .flat_map(|(_, l)| l)
-        .map(|(i, _)| u64::from(table.blocks[*i].raw))
+        .map(|j| j.len as u64)
         .sum();
     // What the base or another block already has needs no second pass.
     done += own_bytes - stored;
     for (path, list) in &sources {
         let file = File::open(path).at(path)?;
-        for batch in list.chunks(BATCH) {
+        let mut rest = &list[..];
+        while !rest.is_empty() {
             go(c)?;
-            let packed: Vec<(usize, Vec<u8>)> = batch
-                .par_iter()
-                .map(|&(i, at)| {
-                    let b = &table.blocks[i];
-                    let mut raw = vec![0; b.raw as usize];
-                    file.read_exact_at(&mut raw, at).at(path)?;
-                    if *blake3::hash(&raw).as_bytes() != b.hash {
-                        return Err(dataset(format!("{} is being changed", path.display())));
-                    }
-                    let z = zstd::bulk::compress(&raw, LEVEL).at(path)?;
-                    Ok((i, if z.len() < raw.len() { z } else { raw }))
-                })
-                .collect::<Result<_>>()?;
-            for (i, bytes) in packed {
-                w.write_all(&bytes).at(out)?;
-                let b = &mut table.blocks[i];
-                b.hash = *blake3::hash(&bytes).as_bytes();
-                b.place = Place::Package {
-                    offset,
-                    bytes: bytes.len() as u32,
+            let n = patch::together(rest.iter().take(BATCH).map(|j| patch::weight(&j.parts)));
+            let batch;
+            (batch, rest) = rest.split_at(n);
+            let packed = patch::each(batch.iter().collect(), |j: &Job| {
+                let mut raw = vec![0; j.len];
+                file.read_exact_at(&mut raw, j.at).at(path)?;
+                if *blake3::hash(&raw).as_bytes() != table.blocks[j.block].hash {
+                    return Err(changed(path));
+                }
+                if !j.parts.is_empty() {
+                    return patch::make(&raw, &j.parts, &similar, &base_files);
+                }
+                let z = zstd::bulk::compress(&raw, LEVEL).at(path)?;
+                Ok(if z.len() < raw.len() { z } else { raw })
+            });
+            for (j, stored) in batch.iter().zip(packed) {
+                let stored = stored?;
+                w.write_all(&stored).at(out)?;
+                let b = &mut table.blocks[j.block];
+                b.hash = *blake3::hash(&stored).as_bytes();
+                let bytes = stored.len() as u32;
+                b.place = if j.parts.is_empty() {
+                    Place::Package { offset, bytes }
+                } else {
+                    Place::Patch { offset, bytes }
                 };
-                offset += bytes.len() as u64;
-                done += u64::from(b.raw);
+                offset += stored.len() as u64;
+                done += j.len as u64;
             }
             c.progress(done, total);
         }

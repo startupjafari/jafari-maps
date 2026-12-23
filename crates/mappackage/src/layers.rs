@@ -2,7 +2,7 @@
 //! `docs/P1_OPEN_DATA.md`, part 6. What is in a file is checked by the engine
 //! when it imports it; here only that it is the file the package promises.
 
-use crate::create::{Known, dataset, time, write};
+use crate::create::{Input, Known, dataset, time, write};
 use crate::format::{self, Package, PackageInfo, check_about, damaged, is_time, plain};
 use crate::install::{Job, lock, make_room, remove, sync_dir};
 use crate::{At, Control, Error, Result, SigningKey, TrustStore, go};
@@ -300,8 +300,12 @@ pub fn create_layers(
         files: packed,
     };
     d.check().map_err(dataset)?;
-    let list: Vec<(PathBuf, &FileRecord)> =
-        d.files.iter().map(|(n, f)| (paths[n].clone(), f)).collect();
+    let input = |(n, record): (&String, _)| Input {
+        path: paths[n].clone(),
+        record,
+        compare: false,
+    };
+    let list: Vec<Input> = d.files.iter().map(input).collect();
     let known = Known {
         total: 2 * d.files.values().map(|f| f.bytes).sum::<u64>(),
         ..Known::default()

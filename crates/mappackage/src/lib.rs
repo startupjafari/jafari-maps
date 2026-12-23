@@ -11,6 +11,7 @@ mod format;
 mod install;
 mod key;
 mod layers;
+mod patch;
 mod preview;
 #[cfg(test)]
 mod tests;
@@ -63,6 +64,9 @@ pub struct PackOptions {
     /// Directory of another version of the same dataset. The package then
     /// has only what that version lacks and installs only next to it.
     pub base: Option<PathBuf>,
+    /// Make an update of format 1: larger, but it is read by programs of 0.2
+    /// and does not depend on the version of the compressor.
+    pub plain: bool,
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -87,6 +91,12 @@ pub enum Error {
     WrongBase(String),
     #[error("{0} is already there with other contents")]
     Exists(String),
+    #[error(
+        "this program compresses data differently than the one that made the update (zstd {}): \
+         use a complete package, or an update made with --plain",
+        zstd::zstd_safe::version_string()
+    )]
+    Rebuild,
     #[error("not enough disk space: {need} bytes needed, {free} free")]
     NoSpace { need: u64, free: u64 },
     #[error("the package is older than what is in use: {package} against {installed}")]
@@ -122,6 +132,7 @@ impl Error {
             Self::Platform(_) => "platform_too_old",
             Self::NeedsBase(_) => "needs_base",
             Self::WrongBase(_) => "wrong_base",
+            Self::Rebuild => "cannot_rebuild",
             Self::Exists(_) => "version_exists",
             Self::NoSpace { .. } => "no_space",
             Self::Older { .. } => "older",

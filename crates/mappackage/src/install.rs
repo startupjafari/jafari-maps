@@ -1,8 +1,10 @@
 use crate::format::{Description, Package, Place, is_time, plain};
 use crate::layers::Changes;
+use crate::patch::{self, Patch};
 use crate::{At, Control, Error, Result, TrustStore, go};
 use geobuild::manifest::{self, FileRecord, Manifest};
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt};
@@ -10,6 +12,10 @@ use std::path::{Path, PathBuf};
 
 /// Left free for the manifest, directories and everybody else.
 const RESERVE: u64 = 64 << 20;
+/// Blocks unpacked at once, if they are small.
+const BATCH: usize = 256;
+/// Differences read ahead.
+const STORED: usize = 8 << 20;
 
 /// Written next to the manifest of an installed map.
 pub const RECEIPT: &str = "installed.json";
@@ -173,6 +179,22 @@ impl Job<'_> {
         Ok(ok)
     }
 
+    /// Reads a difference; the others are read when they are needed.
+    fn fetch(&self, r: u32, base: &[(PathBuf, File)]) -> Result<Work> {
+        let b = &self.package.table.blocks[r as usize];
+        let mut w = Work {
+            block: r,
+            stored: Vec::new(),
+            weight: 2 * b.raw as usize,
+        };
+        if let Place::Patch { .. } = b.place {
+            w.stored = self.package.stored(r, base)?;
+            let p = Patch::parse(&w.stored, &self.package.content.base_sizes())?;
+            w.weight += p.weight() + w.stored.len();
+        }
+        Ok(w)
+    }
+
     /// Writes one file from its blocks, continuing `path.part` if it exists.
     pub fn unpack(
         &mut self,
@@ -206,50 +228,28 @@ impl Job<'_> {
             out.set_len(ready).at(&part)?;
             let mut h = self.hash(&mut out, &part, ready)?;
             out.seek(SeekFrom::Start(ready)).at(&part)?;
-            let mut stored = Vec::new();
-            let mut raw = Vec::with_capacity(crate::chunk::MAX);
-            for &r in &refs[first..] {
-                let b = &blocks[r as usize];
-                let bad = |what: &str| Error::Damaged(format!("{what}, block {r}"));
-                match b.place {
-                    Place::Package { offset, bytes } => {
-                        stored.resize(bytes as usize, 0);
-                        self.package
-                            .file
-                            .read_exact_at(&mut stored, self.package.data + offset)
-                            .map_err(|e| bad(&e.to_string()))?;
-                    }
-                    Place::Base { file, offset } => {
-                        let (name, f) = &base[file as usize];
-                        stored.resize(b.raw as usize, 0);
-                        f.read_exact_at(&mut stored, offset).at(name)?;
-                    }
+            let mut rest = refs[first..].iter();
+            let mut next: VecDeque<Work> = VecDeque::new();
+            loop {
+                // What the differences need is known when they are read.
+                while next.len() < BATCH
+                    && next.iter().map(|w| w.stored.len()).sum::<usize>() < STORED
+                    && let Some(&r) = rest.next()
+                {
+                    next.push_back(self.fetch(r, base)?);
                 }
-                if *blake3::hash(&stored).as_bytes() != b.hash {
-                    return Err(match b.place {
-                        Place::Package { .. } => bad("wrong checksum"),
-                        Place::Base { file, .. } => Error::WrongBase(format!(
-                            "{} is damaged",
-                            base[file as usize].0.display()
-                        )),
-                    });
+                if next.is_empty() {
+                    break;
                 }
-                let content = if stored.len() == b.raw as usize {
-                    &stored
-                } else {
-                    raw.clear();
-                    // The capacity is the limit: a block cannot grow over it.
-                    let n = zstd::bulk::Decompressor::new()
-                        .and_then(|mut d| d.decompress_to_buffer(&stored, &mut raw))
-                        .map_err(|_| bad("compression"))?;
-                    if n != b.raw as usize {
-                        return Err(bad("wrong length"));
-                    }
-                    &raw
-                };
-                h.update(content);
-                out.write_all(content).at(&part)?;
-                self.advance(content.len() as u64)?;
+                let n = patch::together(next.iter().map(|w| w.weight));
+                let batch: Vec<Work> = next.drain(..n).collect();
+                let ready = patch::each(batch, |w| self.package.content(w, base));
+                for content in ready {
+                    let content = content?;
+                    h.update(&content);
+                    out.write_all(&content).at(&part)?;
+                    self.advance(content.len() as u64)?;
+                }
             }
             out.sync_all().at(&part)?;
             drop(out);
@@ -263,6 +263,68 @@ impl Job<'_> {
             // After a power failure the part may have holes. Start it again.
             self.done = start;
         }
+    }
+}
+
+/// A block to be unpacked.
+struct Work {
+    block: u32,
+    /// Checked bytes from the package, if they are read already.
+    stored: Vec<u8>,
+    weight: usize,
+}
+
+impl Package {
+    /// The bytes of a block as they are stored, checked.
+    fn stored(&self, r: u32, base: &[(PathBuf, File)]) -> Result<Vec<u8>> {
+        let b = &self.table.blocks[r as usize];
+        let bad = |what: &str| Error::Damaged(format!("{what}, block {r}"));
+        let mut stored;
+        match b.place {
+            Place::Package { offset, bytes } | Place::Patch { offset, bytes } => {
+                stored = vec![0; bytes as usize];
+                self.file
+                    .read_exact_at(&mut stored, self.data + offset)
+                    .map_err(|e| bad(&e.to_string()))?;
+            }
+            Place::Base { file, offset } => {
+                let (name, f) = &base[file as usize];
+                stored = vec![0; b.raw as usize];
+                f.read_exact_at(&mut stored, offset).at(name)?;
+            }
+        }
+        if *blake3::hash(&stored).as_bytes() != b.hash {
+            return Err(match b.place {
+                Place::Base { file, .. } => {
+                    Error::WrongBase(format!("{} is damaged", base[file as usize].0.display()))
+                }
+                _ => bad("wrong checksum"),
+            });
+        }
+        Ok(stored)
+    }
+
+    /// The bytes that a block adds to its file.
+    fn content(&self, w: Work, base: &[(PathBuf, File)]) -> Result<Vec<u8>> {
+        let b = &self.table.blocks[w.block as usize];
+        let len = b.raw as usize;
+        if let Place::Patch { .. } = b.place {
+            return Patch::parse(&w.stored, &self.content.base_sizes())?.apply(len, base);
+        }
+        let stored = self.stored(w.block, base)?;
+        if stored.len() == len {
+            return Ok(stored);
+        }
+        let bad = |what: &str| Error::Damaged(format!("{what}, block {}", w.block));
+        // The capacity is the limit: a block cannot grow over it.
+        let mut raw = Vec::with_capacity(len);
+        let n = zstd::bulk::Decompressor::new()
+            .and_then(|mut d| d.decompress_to_buffer(&stored, &mut raw))
+            .map_err(|_| bad("compression"))?;
+        if n != len {
+            return Err(bad("wrong length"));
+        }
+        Ok(raw)
     }
 }
 
@@ -328,7 +390,8 @@ pub fn install_with(
         };
     }
     let r = unpack(&p, m, &region, &dir, c);
-    if matches!(r, Err(Error::Cancelled)) {
+    // What cannot be rebuilt now cannot be later either.
+    if matches!(r, Err(Error::Cancelled | Error::Rebuild)) {
         remove(&dir)?;
     }
     r?;

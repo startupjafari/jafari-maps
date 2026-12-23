@@ -88,6 +88,10 @@ pub enum Package {
         /// Make an update for servers that have this version.
         #[arg(long, value_name = "VERSION")]
         base: Option<String>,
+        /// Make a larger update, for servers older than 0.3 and for those that
+        /// answer `cannot_rebuild`.
+        #[arg(long, requires = "base")]
+        plain: bool,
         /// Only these files: tiles.jgf,search.jgf
         #[arg(long, value_delimiter = ',')]
         files: Option<Vec<String>>,
@@ -378,6 +382,7 @@ pub fn run(data: &Path, p: Package) -> Result<()> {
             region,
             version,
             base,
+            plain,
             files,
             area,
             key,
@@ -395,6 +400,7 @@ pub fn run(data: &Path, p: Package) -> Result<()> {
             let o = PackOptions {
                 files,
                 base: base.map(|b| dir.join(b)),
+                plain,
             };
             let key = SigningKey::load(&key)?;
             ensure!(!out.exists(), "{} exists already", out.display());

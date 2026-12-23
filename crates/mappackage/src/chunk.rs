@@ -3,6 +3,7 @@
 //! Method: W. Xia et al., "FastCDC: a Fast and Efficient Content-Defined
 //! Chunking Approach for Data Deduplication", USENIX ATC 2016.
 
+use crate::patch::{MAX_FRAME, Part, find_frame};
 use crate::{At, Control, Error, Result, go};
 use std::fs::File;
 use std::io::Read;
@@ -14,7 +15,7 @@ pub const MAX: usize = 64 << 10;
 
 /// Pseudo-random numbers by byte (SplitMix64). Other numbers would only
 /// find fewer common chunks: a package records the borders it uses.
-const GEAR: [u64; 256] = {
+pub const GEAR: [u64; 256] = {
     let mut t = [0; 256];
     let mut i = 0;
     while i < 256 {
@@ -47,17 +48,40 @@ pub fn cut(data: &[u8]) -> usize {
     end
 }
 
-/// Splits a file, checking it against its size and hash.
-/// `f` gets the offset and the bytes of each chunk.
+/// The first part of `data`: a chunk, or a zstd frame with the few bytes before
+/// it. Without `frames`, or if none is near, always a chunk.
+fn part(data: &[u8], frames: bool) -> Part {
+    let found = frames.then(|| find_frame(data, MAX)).flatten();
+    let plain = |n: usize| Part {
+        plain: n as u32,
+        frame: 0,
+        raw: 0,
+    };
+    match found {
+        Some((at, len, raw)) if at < MIN => Part {
+            plain: at as u32,
+            frame: len as u32,
+            raw: raw as u32,
+        },
+        Some((at, ..)) => plain(cut(&data[..at])),
+        None => plain(cut(data)),
+    }
+}
+
+/// Splits a file, checking it against its size and hash; into chunks, or
+/// into chunks and zstd frames. `f` gets the offset and the bytes of each.
 pub fn split(
     path: &Path,
     want: &geobuild::manifest::FileRecord,
+    frames: bool,
     c: &dyn Control,
     advance: &mut dyn FnMut(u64),
-    f: &mut dyn FnMut(u64, &[u8]),
+    f: &mut dyn FnMut(u64, Part, &[u8]),
 ) -> Result<()> {
+    // What must be visible to find the next part.
+    let ahead = if frames { MAX + MAX_FRAME } else { MAX };
     let mut file = File::open(path).at(path)?;
-    let mut buf = vec![0; 8 << 20];
+    let mut buf = vec![0; ahead + (8 << 20)];
     let (mut start, mut len) = (0, 0);
     let mut offset = 0;
     let mut whole = blake3::Hasher::new();
@@ -75,9 +99,10 @@ pub fn split(
             }
         }
         let last = len < buf.len();
-        while len >= MAX || (last && len > 0) {
-            let n = cut(&buf[start..start + len]);
-            f(offset, &buf[start..start + n]);
+        while len >= ahead || (last && len > 0) {
+            let p = part(&buf[start..start + len], frames);
+            let n = (p.plain + p.frame) as usize;
+            f(offset, p, &buf[start..start + n]);
             offset += n as u64;
             advance(n as u64);
             start += n;
