@@ -1,0 +1,22 @@
+{
+  "format": 2,
+  "created": "2026-12-23T21:00:38Z",
+  "schema": 3,
+  "bytes": 139264,
+  "blake3": "09b318cce495900620ca760f1bb63a0d5bbdf80cb9b0f4be5c4fc2efc5efbb34",
+  "key_ids": [
+    1
+  ],
+  "engine": [
+    {
+      "file": "engine.db",
+      "bytes": 24576,
+      "blake3": "aaaa15875852d0793c5206de13a5866a6d5dadbccec3846dc8c440e419731220"
+    },
+    {
+      "file": "sources/file-332881635136.db",
+      "bytes": 32768,
+      "blake3": "e80f1e087fda047ab94fb96162631aa6fe6110dc5255c6b9670429e7f9103dc9"
+    }
+  ]
+}
