@@ -91,6 +91,8 @@ pub struct Version {
 pub struct SourceState {
     pub definition: Definition,
     pub builtin: bool,
+    /// It has the id of a built-in source, which is not there because of it.
+    pub hides_builtin: bool,
     pub enabled: bool,
     /// Seconds between runs, as set by the administrator or the definition.
     pub every: u64,
@@ -116,4 +118,15 @@ pub struct TestReport {
     pub read: u64,
     pub dropped: BTreeMap<String, u64>,
     pub sample: Vec<Object>,
+    /// Leaves of the first record, also when the mapping is empty or wrong.
+    pub fields: Vec<Field>,
+    /// JSON and XML: where lists of records were found, the longest first.
+    pub records: Vec<String>,
+}
+
+/// A path that can go to a [`crate::definition::Mapping`], and a value found there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Field {
+    pub path: String,
+    pub sample: String,
 }

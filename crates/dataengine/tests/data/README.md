@@ -1,0 +1,15 @@
+# Образцы ответов источников
+
+Настоящие ответы, полученные 23.12.2026 около 12:38 UTC запросами с User-Agent `jafari-maps/0.3`. Только для тестов.
+
+| Файл | Откуда | Что изменено |
+|---|---|---|
+| `usgs_earthquakes.geojson` | `earthquake.usgs.gov/fdsnws/event/1/query`, рамка 46–88° в. д., 40–56° с. ш., 30 дней | ничего |
+| `emsc_earthquakes.geojson` | `www.seismicportal.eu/fdsnws/event/1/query?format=json`, та же рамка, 30 дней | первые 30 событий из 83, отступы; `metadata.count` исправлен. © EMSC-CSEM, CC BY 4.0 |
+| `firms_noaa20.csv`, `firms_noaa21.csv` | `firms.modaps.eosdis.nasa.gov/data/active_fire/…/*_Russia_Asia_24h.csv` | первые 5 строк файла (вне Казахстана или у границы) и строки в рамке 46,4–87,4 / 40,5–55,5 |
+| `firms_modis.csv` | то же, MODIS C6.1: другие столбцы (`brightness`, уверенность числом) | первые 5 строк; в рамке за сутки не было ничего |
+| `firms_snpp_empty.csv` | то же, Suomi NPP: сервер отдал только заголовок | ничего |
+| `metar.geojson` | `aviationweather.gov/api/data/metar?bbox=40,46,56,88&format=geojson` | ничего |
+| `sensor_community.json` | `data.sensor.community/airrohr/v1/filter/country=KZ` | координаты огрублены до 0,01°: датчики стоят у частных домов |
+
+Условия использования — [docs/SOURCES.md](../../../../docs/SOURCES.md).

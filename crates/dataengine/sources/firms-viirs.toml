@@ -1,0 +1,93 @@
+# Checked 2026-12-23: docs/SOURCES.md
+# Files cover the whole of Russia and Asia: `bbox` cuts them.
+id = "firms-viirs"
+readiness = "ready"
+group = "live"
+theme = "fires"
+color = "#f76707"
+icon = "flame"
+shape = "point"
+kind = "observation"
+bbox = [46.0, 40.0, 88.0, 56.0]
+
+[about]
+kk = "VIIRS жерсерік аспаптары байқаған жылу ауытқулары. Бұл расталған өрт емес: газ алаулары, зауыттар және күн шағылысы да болуы мүмкін. Нүкте — шамамен 375 м пиксельдің ортасы."
+ru = "Тепловые аномалии, замеченные спутниковым прибором VIIRS. Это не подтверждённый пожар: так выглядят и газовые факелы, заводы, блики солнца. Точка — центр пикселя примерно 375 м."
+en = "Thermal anomalies seen by the VIIRS satellite instrument. Not a confirmed fire: gas flares, factories and sun glint look the same. A point is the centre of a pixel of about 375 m."
+
+[license]
+id = "LicenseRef-NASA-open-data"
+attribution = "NASA FIRMS, part of LANCE/ESDIS"
+url = "https://www.earthdata.nasa.gov/learn/use-data/data-use-policy"
+store = true
+redistribute = true
+commercial = true
+notice = "We acknowledge the use of data and/or imagery from NASA's Fire Information for Resource Management System (FIRMS) (https://earthdata.nasa.gov/firms), part of NASA's Earth Observing System Data and Information System (EOSDIS). The data are provided \"as is\"; NASA does not endorse this product."
+
+[names]
+kk = "Жылу ауытқулары (NASA FIRMS)"
+ru = "Тепловые аномалии (NASA FIRMS)"
+en = "Thermal anomalies (NASA FIRMS)"
+
+[request]
+format = "csv"
+urls = [
+  "https://firms.modaps.eosdis.nasa.gov/data/active_fire/suomi-npp-viirs-c2/csv/SUOMI_VIIRS_C2_Russia_Asia_48h.csv",
+  "https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-20-viirs-c2/csv/J1_VIIRS_C2_Russia_Asia_48h.csv",
+  "https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-21-viirs-c2/csv/J2_VIIRS_C2_Russia_Asia_48h.csv",
+]
+# In summer the files are many times larger than in winter.
+max_bytes = 60000000
+
+[schedule]
+every = "1h"
+fresh_for = "12h"
+at_least = "30m"
+
+[mapping]
+lon = "longitude"
+lat = "latitude"
+category = "confidence"
+category_values = { low = "low", nominal = "nominal", high = "high", l = "low", n = "nominal", h = "high" }
+observed = ["acq_date", "acq_time"]
+observed_format = "%Y-%m-%d %H%M"
+
+[[mapping.props]]
+id = "frp"
+path = "frp"
+unit = "MW"
+names = { kk = "Жылу сәулелену қуаты (FRP)", ru = "Мощность теплового излучения (FRP)", en = "Fire radiative power (FRP)" }
+
+[[mapping.props]]
+id = "brightness"
+path = "bright_ti4"
+unit = "K"
+names = { kk = "Жарықтық температурасы, I4 арнасы", ru = "Яркостная температура, канал I4", en = "Brightness temperature, channel I4" }
+
+[[mapping.props]]
+id = "satellite"
+path = "satellite"
+names = { kk = "Жерсерік", ru = "Спутник", en = "Satellite" }
+
+[[mapping.props]]
+id = "daynight"
+path = "daynight"
+names = { kk = "Күн (D) / түн (N)", ru = "День (D) / ночь (N)", en = "Day (D) / night (N)" }
+
+[[categories]]
+id = "low"
+names = { kk = "Сенімділігі төмен", ru = "Низкая уверенность", en = "Low confidence" }
+color = "#ffc078"
+size = 8
+
+[[categories]]
+id = "nominal"
+names = { kk = "Сенімділігі орташа", ru = "Обычная уверенность", en = "Nominal confidence" }
+color = "#f76707"
+size = 10
+
+[[categories]]
+id = "high"
+names = { kk = "Сенімділігі жоғары", ru = "Высокая уверенность", en = "High confidence" }
+color = "#c92a2a"
+size = 13

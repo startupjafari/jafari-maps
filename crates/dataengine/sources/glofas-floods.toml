@@ -1,0 +1,60 @@
+# Checked 2026-12-23: docs/SOURCES.md
+id = "glofas-floods"
+readiness = "ready"
+group = "live"
+theme = "floods"
+color = "#1971c2"
+icon = "waves"
+shape = "raster"
+kind = "forecast"
+bbox = [46.0, 40.0, 88.0, 56.0]
+
+[names]
+kk = "Су тасқыны болжамы, 15 күн (GloFAS)"
+ru = "Прогноз паводков на 15 дней (GloFAS)"
+en = "Flood forecast, 15 days (GloFAS)"
+
+[about]
+kk = "Copernicus GloFAS модельдік болжамы: алдағы 15 күнде өзен ағынының сирек деңгейден асу ықтималдығы. Бақыланған тасқын емес және ресми ескерту емес; ресми ескертулерді «Қазгидромет» береді."
+ru = "Модельный прогноз Copernicus GloFAS: вероятность того, что в ближайшие 15 дней расход реки превысит редкий уровень. Это не наблюдаемый паводок и не официальное предупреждение; официальные даёт «Казгидромет»."
+en = "Model forecast of Copernicus GloFAS: probability that river discharge exceeds a rare level within 15 days. Not an observed flood and not an official warning; official ones come from Kazhydromet."
+
+[license]
+id = "LicenseRef-CEMS-FLOODS"
+attribution = "Generated using Copernicus Emergency Management Service information 2026"
+url = "https://ewds.climate.copernicus.eu/licences/cems-floods"
+store = true
+redistribute = true
+commercial = true
+notice = "Generated using Copernicus Emergency Management Service information 2026. Neither the European Commission nor ECMWF is responsible for any use that may be made of the information it contains. For information only, not an official flood warning."
+
+[request]
+format = "wms"
+urls = ["https://ows.globalfloods.eu/glofas-ows/ows.py"]
+max_bytes = 2000000
+
+[schedule]
+every = "12h"
+fresh_for = "36h"
+at_least = "6h"
+
+[raster]
+layer = "FloodSummary1_30"
+min_zoom = 3
+max_zoom = 6
+
+[[legend]]
+color = "#a700d5"
+names = { kk = "20 жылда бір болатын деңгейден асуы мүмкін", ru = "Возможно превышение уровня, бывающего раз в 20 лет", en = "May exceed the 20-year level" }
+
+[[legend]]
+color = "#dd0000"
+names = { kk = "5 жылда бір болатын деңгейден асуы мүмкін", ru = "Возможно превышение уровня, бывающего раз в 5 лет", en = "May exceed the 5-year level" }
+
+[[legend]]
+color = "#fefd00"
+names = { kk = "2 жылда бір болатын деңгейден асуы мүмкін", ru = "Возможно превышение уровня, бывающего раз в 2 года", en = "May exceed the 2-year level" }
+
+[[legend]]
+color = "#fefec0"
+names = { kk = "Түсі ақшыл болса, ықтималдығы төмен: 30–50 %, 50–75 %, 75–100 %", ru = "Бледнее цвет — ниже вероятность: 30–50 %, 50–75 %, 75–100 %", en = "Paler means less likely: 30–50 %, 50–75 %, 75–100 %" }

@@ -1,0 +1,34 @@
+# Checked 2026-12-23: docs/SOURCES.md
+id = "ecmwf-forecast"
+readiness = "unavailable"
+group = "live"
+theme = "weather"
+color = "#1864ab"
+icon = "cloud"
+shape = "raster"
+kind = "forecast"
+bbox = [46.0, 40.0, 88.0, 56.0]
+
+[names]
+kk = "Ауа райы болжамы (ECMWF)"
+ru = "Прогноз погоды (ECMWF)"
+en = "Weather forecast (ECMWF)"
+
+[reason]
+kk = "Деректер ашық (CC BY 4.0), бірақ GRIB2 пішімінде беріледі; Data Engine оны әзірге оқымайды."
+ru = "Данные открыты (CC BY 4.0), но выдаются в формате GRIB2, который Data Engine пока не читает."
+en = "The data is open (CC BY 4.0) but comes as GRIB2, which the Data Engine does not read yet."
+
+[license]
+id = "CC-BY-4.0"
+attribution = "ECMWF"
+url = "https://www.ecmwf.int/en/forecasts/datasets/open-data"
+store = true
+redistribute = true
+commercial = true
+
+# Not used: there is nothing to download.
+[schedule]
+every = "30d"
+fresh_for = "30d"
+at_least = "1d"

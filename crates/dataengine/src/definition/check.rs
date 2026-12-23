@@ -1,0 +1,429 @@
+//! What is wrong with a description, in words for the administrator.
+
+use super::*;
+use crate::formats::wms;
+use std::collections::BTreeSet;
+
+pub const LANGS: [&str; 3] = ["kk", "ru", "en"];
+/// Answer after decompression.
+pub const MAX_BYTES: u64 = 100_000_000;
+const GROUPS: [&str; 5] = ["services", "transport", "nature", "live", "other"];
+const YEAR: u64 = 366 * 86400;
+
+type Check<T = ()> = Result<T, String>;
+
+/// `90s`, `15m`, `6h`, `30d` in seconds.
+pub fn seconds(text: &str) -> Option<u64> {
+    let unit = match text.chars().last()? {
+        's' => 1,
+        'm' => 60,
+        'h' => 3600,
+        'd' => 86400,
+        _ => return None,
+    };
+    let digits = &text[..text.len() - 1];
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok()?.checked_mul(unit)
+}
+
+pub fn slug(s: &str, max: usize) -> bool {
+    (1..=max).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+/// Of a source: it is a part of addresses and a name of a file.
+pub fn source_id(s: &str) -> bool {
+    slug(s, 48) && !s.contains('_') && !s.starts_with('-')
+}
+
+fn text(what: &str, s: &str, max: usize) -> Check {
+    if s.chars().count() > max {
+        return Err(format!("{what}: longer than {max} characters"));
+    }
+    if s.chars().any(|c| c.is_control() && c != '\n') {
+        return Err(format!("{what}: control characters"));
+    }
+    Ok(())
+}
+
+fn names(what: &str, n: &Names, max: usize, required: bool, all: bool) -> Check {
+    if required && !n.values().any(|v| !v.trim().is_empty()) {
+        return Err(format!("{what}: empty"));
+    }
+    for (lang, v) in n {
+        if !slug(lang, 8) {
+            return Err(format!("{what}: a wrong language"));
+        }
+        text(what, v, max)?;
+    }
+    if all && (required || !n.is_empty()) {
+        for l in LANGS {
+            if n.get(l).is_none_or(|v| v.trim().is_empty()) {
+                return Err(format!("{what}: no text for {l}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn color(what: &str, s: &str) -> Check {
+    let ok = s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit());
+    ok.then_some(())
+        .ok_or_else(|| format!("{what}: not a color like #1c7ed6"))
+}
+
+pub fn bbox(b: &[f64; 4]) -> bool {
+    let [w, s, e, n] = *b;
+    (-180.0..=180.0).contains(&w)
+        && (-180.0..=180.0).contains(&e)
+        && (-90.0..=90.0).contains(&s)
+        && (-90.0..=90.0).contains(&n)
+        && w < e
+        && s < n
+}
+
+/// Host of an address, with the port, in lower case.
+pub fn host(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let host = rest.split(['/', '?', '#']).next()?;
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
+fn url(u: &str, internal: bool) -> Check {
+    if u.len() > 4000 || u.bytes().any(|b| b <= b' ' || b == 0x7f) {
+        return Err("address: too long, or has spaces".into());
+    }
+    if !(u.starts_with("https://") || internal && u.starts_with("http://")) {
+        return Err("address: only https; http only for internal sources".into());
+    }
+    let host = host(u).ok_or("address: no host")?;
+    if host.contains(['@', '{', '}', '\\']) {
+        return Err("address: a wrong host".into());
+    }
+    let mut rest = u;
+    while let Some(at) = rest.find('{') {
+        let tail = &rest[at + 1..];
+        let end = tail.find('}').ok_or("address: an unclosed {")?;
+        let known = [
+            "west", "south", "east", "north", "since", "key", "z", "x", "y",
+        ];
+        if !known.contains(&&tail[..end]) {
+            return Err(format!("address: unknown {{{}}}", &tail[..end]));
+        }
+        rest = &tail[end + 1..];
+    }
+    Ok(())
+}
+
+impl Request {
+    fn check(&self, internal: bool) -> Check {
+        if self.urls.is_empty() || self.urls.len() > 32 {
+            return Err("request: from 1 to 32 addresses".into());
+        }
+        for u in &self.urls {
+            url(u, internal)?;
+        }
+        let since = self.urls.iter().any(|u| u.contains("{since}"));
+        match &self.window {
+            Some(w) if seconds(w).is_none_or(|s| s == 0 || s > 10 * YEAR) => {
+                return Err("window: not a duration like 30d".into());
+            }
+            None if since => return Err("window: needed for {since}".into()),
+            _ => {}
+        }
+        if self.headers.len() > 16 {
+            return Err("headers: more than 16".into());
+        }
+        let own = [
+            "host",
+            "connection",
+            "content-length",
+            "transfer-encoding",
+            "user-agent",
+            "accept-encoding",
+            "range",
+            "if-none-match",
+            "if-modified-since",
+            "proxy-authorization",
+        ];
+        for h in self.headers.keys().chain(&self.key_header) {
+            let token = (1..=64).contains(&h.len())
+                && h.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b));
+            if !token || own.contains(&h.to_ascii_lowercase().as_str()) {
+                return Err(format!("headers: {h:.64} cannot be set"));
+            }
+        }
+        for v in self.headers.values() {
+            if v.len() > 1000 || !v.bytes().all(|b| (b' '..0x7f).contains(&b)) {
+                return Err("headers: a wrong value".into());
+            }
+        }
+        if let Some(p) = &self.paging {
+            let name = (1..=64).contains(&p.param.len())
+                && p.param
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.$".contains(&b));
+            if !name || p.step == 0 {
+                return Err("paging: a wrong parameter or step".into());
+            }
+            if p.max_pages == 0 || p.max_pages as usize * self.urls.len() > 1000 {
+                return Err("paging: from 1 to 1000 requests".into());
+            }
+        }
+        if self.max_bytes.is_some_and(|m| m == 0 || m > MAX_BYTES) {
+            return Err("max_bytes: 100 MB is the most".into());
+        }
+        Ok(())
+    }
+
+    /// Whether the key has a place to go.
+    pub fn takes_key(&self) -> bool {
+        self.key_header.is_some() || self.urls.iter().any(|u| u.contains("{key}"))
+    }
+}
+
+impl Definition {
+    pub fn builtin(name: &str, toml: &str) -> Check<Self> {
+        let d: Self = toml::from_str(toml).map_err(|e| e.to_string())?;
+        if d.id != name {
+            return Err("the name of the file is not the id".into());
+        }
+        d.check(true)?;
+        Ok(d)
+    }
+
+    /// Everything but the mapping: enough to look at an answer.
+    pub fn check_request(&self) -> Check {
+        if !source_id(&self.id) {
+            return Err("id: only a-z, 0-9 and -, up to 48".into());
+        }
+        if !bbox(&self.bbox) {
+            return Err("bbox: west, south, east, north in degrees".into());
+        }
+        if let Some(r) = &self.request {
+            r.check(self.internal)?;
+            if (r.format == Format::Wms) != (self.shape == Shape::Raster) {
+                return Err("shape: raster and wms go together".into());
+            }
+        }
+        if (self.shape == Shape::Raster) != self.raster.is_some() && self.has_data() {
+            return Err("raster: only and always for the shape raster".into());
+        }
+        if let Some(r) = &self.raster {
+            text("raster", &r.layer, 500)?;
+            text("raster", &r.style, 200)?;
+            if r.layer.is_empty() {
+                return Err("raster: no layer".into());
+            }
+            wms::tiles(r, self.bbox).map_err(|e| format!("raster: {e}"))?;
+        }
+        Ok(())
+    }
+
+    /// `false` for the records which only explain why there is no source.
+    pub fn has_data(&self) -> bool {
+        matches!(self.readiness, Readiness::Ready | Readiness::NeedsKey)
+    }
+
+    /// `all`: every text in three languages.
+    pub fn check(&self, all: bool) -> Check {
+        self.check_request()?;
+        names("names", &self.names, 200, true, all)?;
+        names("about", &self.about, 4000, false, all)?;
+        let explain = self.readiness != Readiness::Ready;
+        names("reason", &self.reason, 2000, explain, all)?;
+        if self.readiness == Readiness::NeedsKey
+            && !self.request.as_ref().is_some_and(Request::takes_key)
+        {
+            return Err("request: no place for the key".into());
+        }
+
+        text("license", &self.license.id, 100)?;
+        text("license", &self.license.attribution, 1000)?;
+        text("license", &self.license.notice, 10_000)?;
+        if self.license.id.trim().is_empty() || self.license.attribution.trim().is_empty() {
+            return Err("license: id and attribution are needed".into());
+        }
+        let page = &self.license.url;
+        if !page.is_empty() && !page.starts_with("https://") && !page.starts_with("http://") {
+            return Err("license: a wrong address".into());
+        }
+
+        if !GROUPS.contains(&self.group.as_str()) {
+            return Err(format!("group: one of {}", GROUPS.join(", ")));
+        }
+        if !slug(&self.theme, 48) || !slug(&self.icon, 48) {
+            return Err("theme, icon: only a-z, 0-9, - and _".into());
+        }
+        color("color", &self.color)?;
+        if self.min_zoom > 22 {
+            return Err("min_zoom: 22 is the most".into());
+        }
+        if self
+            .dedupe_metres
+            .is_some_and(|m| !(0.0..=10_000.0).contains(&m))
+        {
+            return Err("dedupe_metres: from 0 to 10000".into());
+        }
+
+        let time = |what: &str, s: &str| match seconds(s) {
+            Some(v) if (1..=10 * YEAR).contains(&v) => Ok(v),
+            _ => Err(format!("{what}: not a duration like 15m, 6h or 30d")),
+        };
+        let every = time("every", &self.schedule.every)?;
+        time("fresh_for", &self.schedule.fresh_for)?;
+        let least = time("at_least", &self.schedule.at_least)?;
+        // Our own services may be asked more often than somebody else's.
+        let floor = if self.internal { 5 } else { 60 };
+        if least < floor {
+            return Err(format!("at_least: not less than {floor}s"));
+        }
+        if every < least {
+            return Err("every: less than at_least".into());
+        }
+
+        let mut ids = BTreeSet::new();
+        for c in &self.categories {
+            if !slug(&c.id, 64) || !ids.insert(c.id.as_str()) {
+                return Err(format!("categories: a wrong or repeated id {:.64}", c.id));
+            }
+            names("categories", &c.names, 200, true, all)?;
+            if let Some(c) = &c.color {
+                color("categories", c)?;
+            }
+            if c.size.is_some_and(|s| s == 0 || s > 100) {
+                return Err("categories: size from 1 to 100".into());
+            }
+        }
+        if ids.len() > 500 || self.legend.len() > 100 {
+            return Err("too many categories or legend entries".into());
+        }
+        for l in &self.legend {
+            color("legend", &l.color)?;
+            names("legend", &l.names, 200, true, all)?;
+        }
+        self.check_mapping(&ids, all)
+    }
+
+    fn check_mapping(&self, categories: &BTreeSet<&str>, all: bool) -> Check {
+        let m = &self.mapping;
+        let known = |c: &str| c == "other" || categories.is_empty() || categories.contains(c);
+        let classes = m.classes.iter().flat_map(|c| c.steps.iter().map(|s| &s.1));
+        for c in m.category_values.values().chain(classes) {
+            if !known(c) {
+                return Err(format!("mapping: no category {c:.64}"));
+            }
+        }
+        if let Some(c) = &m.classes
+            && (c.steps.is_empty()
+                || c.steps.iter().any(|s| !s.0.is_finite())
+                || !c.steps.is_sorted_by(|a, b| a.0 < b.0))
+        {
+            return Err("mapping: classes have to ascend".into());
+        }
+        if m.props.len() > 64 {
+            return Err("mapping: more than 64 props".into());
+        }
+        let mut ids = BTreeSet::new();
+        for p in &m.props {
+            if !slug(&p.id, 64) || !ids.insert(&p.id) {
+                return Err(format!("mapping: a wrong or repeated prop {:.64}", p.id));
+            }
+            names("props", &p.names, 200, true, all)?;
+            if p.scale.is_some_and(|s| !s.is_finite()) {
+                return Err("mapping: a wrong scale".into());
+            }
+        }
+        let table = self
+            .request
+            .as_ref()
+            .is_some_and(|r| matches!(r.format, Format::Json | Format::Csv | Format::Xml));
+        let place = m.geometry.is_some()
+            || m.lat_lon.is_some()
+            || m.lon.is_some() && m.lat.is_some()
+            || !m.address.is_empty();
+        if table && self.has_data() && !place {
+            return Err("mapping: no coordinates, geometry or address".into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::definition;
+
+    #[test]
+    fn durations() {
+        assert_eq!(seconds("15m"), Some(900));
+        assert_eq!(seconds("30d"), Some(2_592_000));
+        for bad in [
+            "",
+            "m",
+            "-1m",
+            "1.5h",
+            "10",
+            "1w",
+            "99999999999999999999d",
+            "1д",
+        ] {
+            assert_eq!(seconds(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn one_language_is_enough_only_for_own_sources() {
+        let d = definition("own");
+        d.check(false).unwrap();
+        assert!(d.check(true).is_err());
+    }
+
+    #[test]
+    fn wrong_descriptions() {
+        let change: &[fn(&mut Definition)] = &[
+            |d| d.id = "../etc".into(),
+            |d| d.id = "Big".into(),
+            |d| d.bbox = [10.0, 0.0, 5.0, 1.0],
+            |d| d.bbox[0] = f64::NAN,
+            |d| d.color = "red".into(),
+            |d| d.color = "#жж".into(),
+            |d| d.names.clear(),
+            |d| d.license.attribution.clear(),
+            |d| d.schedule.every = "30s".into(),
+            |d| d.schedule.at_least = "1s".into(),
+            |d| d.mapping.lon = None,
+            |d| d.request.as_mut().unwrap().urls[0] = "http://example.org/".into(),
+            |d| d.request.as_mut().unwrap().urls[0] = "https://a@example.org/".into(),
+            |d| d.request.as_mut().unwrap().urls[0] = "https://{key}.example.org/".into(),
+            |d| d.request.as_mut().unwrap().urls[0] = "https://example.org/{user}".into(),
+            |d| d.request.as_mut().unwrap().urls[0] = "https://example.org/?t={since}".into(),
+            |d| d.request.as_mut().unwrap().urls.clear(),
+            |d| d.request.as_mut().unwrap().max_bytes = Some(MAX_BYTES + 1),
+            |d| d.request.as_mut().unwrap().key_header = Some("Host".into()),
+            |d| {
+                let r = d.request.as_mut().unwrap();
+                r.headers.insert("X-A".into(), "1\r\nX-B: 2".into());
+            },
+            |d| {
+                d.shape = Shape::Raster;
+                d.request.as_mut().unwrap().format = Format::Wms;
+                d.raster = Some(Raster {
+                    layer: "a".into(),
+                    style: String::new(),
+                    min_zoom: 0,
+                    max_zoom: 12,
+                });
+            },
+        ];
+        for (i, f) in change.iter().enumerate() {
+            let mut d = definition("own");
+            f(&mut d);
+            assert!(d.check(false).is_err(), "{i}");
+        }
+    }
+}

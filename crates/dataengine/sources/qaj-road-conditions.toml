@@ -1,0 +1,39 @@
+# Checked 2026-12-23: docs/SOURCES.md
+id = "qaj-road-conditions"
+readiness = "needs_agreement"
+group = "transport"
+theme = "roads"
+color = "#e67700"
+icon = "route"
+shape = "line"
+kind = "observation"
+bbox = [46.0, 40.0, 88.0, 56.0]
+
+[names]
+kk = "Жол жағдайы (ҚазАвтоЖол)"
+ru = "Состояние дорог (КазАвтоЖол)"
+en = "Road conditions (QazAvtoJol)"
+
+[about]
+kk = "Республикалық маңызы бар жолдардағы ауа райы, жабылулар мен шектеулер."
+ru = "Погодные условия, закрытия и ограничения на дорогах республиканского значения."
+en = "Weather conditions, closures and restrictions on national roads."
+
+[reason]
+kk = "Құжатталған ашық API табылмады; ru.qaj.kz толық емес TLS сертификат тізбегін беретіндіктен тексерілмеді. «ҚазАвтоЖол» ҰК-мен келісім керек."
+ru = "Документированного открытого API не найдено; сайт ru.qaj.kz проверить не удалось: сервер отдаёт неполную цепочку сертификатов TLS. Нужна договорённость с НК «КазАвтоЖол»."
+en = "No documented open API was found; ru.qaj.kz could not be checked because its server sends an incomplete TLS certificate chain. An agreement with QazAvtoJol is needed."
+
+[license]
+id = "LicenseRef-not-specified"
+attribution = "АО «НК «КазАвтоЖол»"
+url = "https://ru.qaj.kz/"
+store = false
+redistribute = false
+commercial = false
+
+# Not used: there is nothing to download.
+[schedule]
+every = "30d"
+fresh_for = "30d"
+at_least = "1d"

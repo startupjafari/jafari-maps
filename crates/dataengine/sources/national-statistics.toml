@@ -1,0 +1,34 @@
+# Checked 2026-12-23: docs/SOURCES.md
+id = "national-statistics"
+readiness = "unavailable"
+group = "other"
+theme = "statistics"
+color = "#5f3dc4"
+icon = "chart-column"
+shape = "area"
+kind = "reference"
+bbox = [46.0, 40.0, 88.0, 56.0]
+
+[names]
+kk = "Ұлттық статистика бюросы (stat.gov.kz)"
+ru = "Бюро национальной статистики (stat.gov.kz)"
+en = "Bureau of National Statistics (stat.gov.kz)"
+
+[reason]
+kk = "Шарттары еркін, бірақ қаралған беттерде координаттары бар объектілер де, құжатталған API да табылмады: деректер — өңірлер бойынша кестелер."
+ru = "Условия свободные, но на просмотренных страницах нет ни объектов с координатами, ни документированного API: данные — таблицы по регионам."
+en = "The terms are free, but the pages looked at have neither objects with coordinates nor a documented API: the data is tables by region."
+
+[license]
+id = "LicenseRef-stat-gov-kz"
+attribution = "Бюро национальной статистики Агентства по стратегическому планированию и реформам Республики Казахстан"
+url = "https://stat.gov.kz/ru/description/"
+store = true
+redistribute = true
+commercial = true
+
+# Not used: there is nothing to download.
+[schedule]
+every = "30d"
+fresh_for = "30d"
+at_least = "1d"

@@ -1,0 +1,66 @@
+# Checked 2026-12-23: docs/SOURCES.md
+id = "gibs-snow-cover"
+readiness = "ready"
+group = "nature"
+theme = "snow"
+color = "#ef8b8b"
+icon = "snowflake"
+shape = "raster"
+kind = "observation"
+bbox = [46.0, 40.0, 88.0, 56.0]
+
+[names]
+kk = "Қар жамылғысы, кешегі күн (NASA)"
+ru = "Снежный покров за вчера (NASA)"
+en = "Snow cover, yesterday (NASA)"
+
+[about]
+kk = "NOAA-20 жерсерігінің VIIRS аспабы бойынша қар индексі (NDSI), өткен UTC тәулігі. Бұлт пен қараңғы жерлерде дерек жоқ: бос орын қар жоқ дегенді білдірмейді. Қардың қалыңдығын көрсетпейді."
+ru = "Индекс снега (NDSI) по прибору VIIRS спутника NOAA-20 за прошедшие сутки UTC. Под облаками и в темноте данных нет: пустое место не значит, что снега нет. Толщину снега не показывает."
+en = "Snow index (NDSI) of the VIIRS instrument on NOAA-20 for the past UTC day. No data under clouds and in darkness: an empty place does not mean there is no snow. Does not show depth."
+
+[license]
+id = "LicenseRef-NASA-open-data"
+attribution = "NASA GIBS, part of ESDIS"
+url = "https://nasa-gibs.github.io/gibs-api-docs/"
+store = true
+redistribute = true
+commercial = true
+notice = "We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Science Data and Information System (ESDIS)."
+
+[request]
+format = "wms"
+# The picture of today is not whole until the evening.
+urls = ["https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi?TIME={since}"]
+window = "1d"
+max_bytes = 2000000
+
+[schedule]
+every = "12h"
+fresh_for = "48h"
+at_least = "6h"
+
+[raster]
+layer = "VIIRS_NOAA20_NDSI_Snow_Cover"
+min_zoom = 3
+max_zoom = 6
+
+[[legend]]
+color = "#eef08e"
+names = { kk = "NDSI 1–20", ru = "NDSI 1–20", en = "NDSI 1–20" }
+
+[[legend]]
+color = "#f0d08a"
+names = { kk = "NDSI 21–40", ru = "NDSI 21–40", en = "NDSI 21–40" }
+
+[[legend]]
+color = "#f0b088"
+names = { kk = "NDSI 41–60", ru = "NDSI 41–60", en = "NDSI 41–60" }
+
+[[legend]]
+color = "#f0968a"
+names = { kk = "NDSI 61–80", ru = "NDSI 61–80", en = "NDSI 61–80" }
+
+[[legend]]
+color = "#ee7a84"
+names = { kk = "NDSI 81–100", ru = "NDSI 81–100", en = "NDSI 81–100" }

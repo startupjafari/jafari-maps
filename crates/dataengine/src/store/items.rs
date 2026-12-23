@@ -1,0 +1,608 @@
+//! Objects or tiles of one source by versions.
+
+use super::{connect, lock, prepare};
+use crate::model::Object;
+use crate::quality::{bounds, fold};
+use crate::{Changes, Error, Query, Result};
+use anyhow::Context;
+use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+const STEPS: &[&str] = &["
+CREATE TABLE items (
+    row INTEGER PRIMARY KEY,
+    id TEXT NOT NULL,
+    since INTEGER NOT NULL,
+    till INTEGER NOT NULL,
+    hash BLOB NOT NULL,
+    category TEXT,
+    until INTEGER,
+    w REAL NOT NULL, s REAL NOT NULL, e REAL NOT NULL, n REAL NOT NULL,
+    names TEXT NOT NULL, -- folded, a line each; the media type of a tile
+    body BLOB NOT NULL) STRICT;
+CREATE INDEX items_id ON items(id, till);
+CREATE INDEX items_since ON items(since);
+CREATE INDEX items_till ON items(till);
+CREATE VIRTUAL TABLE boxes USING rtree(row, w, e, s, n);
+"];
+
+/// `till` of what is in the newest version.
+const OPEN: i64 = i64::MAX;
+const POOL: usize = 8;
+/// Everything: instead of a box that is not given.
+const WORLD: [f64; 4] = [-1e9, -1e9, 1e9, 1e9];
+
+/// `?1` and `?2` are versions, `?3`–`?6` a box.
+const IN_BOX: &str = "o.w <= ?5 AND o.e >= ?3 AND o.s <= ?6 AND o.n >= ?4";
+const IN_BOX_P: &str = "p.w <= ?5 AND p.e >= ?3 AND p.s <= ?6 AND p.n >= ?4";
+
+pub struct Item {
+    pub id: String,
+    pub category: Option<String>,
+    pub until: Option<i64>,
+    pub bounds: [f64; 4],
+    pub names: String,
+    pub body: Vec<u8>,
+}
+
+impl Item {
+    pub fn object(o: &Object) -> Self {
+        let mut names: Vec<_> = o
+            .names
+            .values()
+            .map(|n| fold(&n.replace('\n', " ")))
+            .collect();
+        names.sort();
+        names.dedup();
+        Self {
+            id: o.id.clone(),
+            category: o.category.clone(),
+            until: o.until,
+            bounds: bounds(&o.geometry),
+            names: names.join("\n"),
+            body: serde_json::to_vec(o).expect("an object is always JSON"),
+        }
+    }
+
+    pub fn tile((z, x, y): (u8, u32, u32), media: &str, body: Vec<u8>) -> Option<Self> {
+        let b = geocore::TileId::new(z, x, y)?.bbox();
+        Some(Self {
+            id: format!("{z}/{x}/{y}"),
+            category: None,
+            until: None,
+            bounds: [
+                b.min.lon_deg(),
+                b.min.lat_deg(),
+                b.max.lon_deg(),
+                b.max.lat_deg(),
+            ],
+            names: media.into(),
+            body,
+        })
+    }
+
+    fn hash(&self) -> [u8; 32] {
+        blake3::hash(&self.body).into()
+    }
+}
+
+pub fn tile_id(id: &str) -> Option<(u8, u32, u32)> {
+    let mut p = id.split('/');
+    let t = (
+        p.next()?.parse().ok()?,
+        p.next()?.parse().ok()?,
+        p.next()?.parse().ok()?,
+    );
+    (p.next().is_none() && format!("{}/{}/{}", t.0, t.1, t.2) == id).then_some(t)
+}
+
+/// The file of one source. Readers never wait for the writer (WAL).
+pub struct Items {
+    path: PathBuf,
+    /// How many times the file was deleted, and connections to the present one.
+    readers: Mutex<(u64, Vec<Connection>)>,
+    writer: Mutex<()>,
+}
+
+impl Items {
+    pub fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            readers: Mutex::default(),
+            writer: Mutex::default(),
+        }
+    }
+
+    /// Held from the first written object until the pointer has moved.
+    pub fn writing(&self) -> MutexGuard<'_, ()> {
+        lock(&self.writer)
+    }
+
+    pub fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let (age, c) = {
+            let mut pool = lock(&self.readers);
+            (pool.0, pool.1.pop())
+        };
+        let c = match c {
+            Some(c) => c,
+            None if !self.path.exists() => return Err(Error::NotFound),
+            None => {
+                let c = connect(&self.path)?;
+                c.pragma_update(None, "query_only", true)?;
+                c
+            }
+        };
+        let out = f(&c);
+        let mut pool = lock(&self.readers);
+        if pool.0 == age && pool.1.len() < POOL {
+            pool.1.push(c);
+        }
+        out
+    }
+
+    pub fn bytes(&self) -> u64 {
+        ["", "-wal"]
+            .iter()
+            .filter_map(|s| std::fs::metadata(with_suffix(&self.path, s)).ok())
+            .map(|m| m.len())
+            .sum()
+    }
+
+    /// Call with [`Items::writing`] held.
+    pub fn delete(&self) -> std::io::Result<()> {
+        {
+            let mut pool = lock(&self.readers);
+            pool.0 += 1;
+            pool.1.clear();
+        }
+        for s in ["", "-wal", "-shm"] {
+            match std::fs::remove_file(with_suffix(&self.path, s)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes what is above `newest`, and tells the oldest version the file
+    /// still has whole.
+    pub fn recover(&self, newest: u64) -> Result<u64> {
+        if !self.path.exists() {
+            return Ok(0);
+        }
+        let c = prepare(&self.path, STEPS)?;
+        clean(&c, newest as i64)?;
+        Ok(floor(&c)?)
+    }
+
+    /// Starts version `n`. `newest` is the last one written, `current` the
+    /// installed one: they differ after a rollback.
+    pub fn stage(&self, current: Option<u64>, newest: u64, n: u64, whole: bool) -> Result<Stage> {
+        let c = prepare(&self.path, STEPS)?;
+        clean(&c, newest as i64)?;
+        Stage::begin(c, current, newest, n, whole)
+    }
+
+    /// The first version of a source without a file, only to look at it.
+    pub fn stage_in_memory() -> Result<Stage> {
+        let c = Connection::open_in_memory()?;
+        for s in STEPS {
+            c.execute_batch(s)?;
+        }
+        Stage::begin(c, None, 0, 1, true)
+    }
+
+    pub fn exists(&self) -> bool {
+        self.path.exists()
+    }
+
+    /// Forgets the versions below `oldest`.
+    pub fn prune(&self, oldest: u64) -> Result<()> {
+        let mut c = connect(&self.path)?;
+        let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
+            "DELETE FROM boxes WHERE row IN (SELECT row FROM items WHERE till <= ?1)",
+            [oldest as i64],
+        )?;
+        tx.execute("DELETE FROM items WHERE till <= ?1", [oldest as i64])?;
+        tx.pragma_update(None, "user_version", oldest.min(i32::MAX as u64) as i64)?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+fn with_suffix(p: &Path, s: &str) -> PathBuf {
+    let mut p = p.as_os_str().to_owned();
+    p.push(s);
+    p.into()
+}
+
+pub fn floor(c: &Connection) -> rusqlite::Result<u64> {
+    c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+        .map(|v| v.max(0) as u64)
+}
+
+fn clean(c: &Connection, newest: i64) -> rusqlite::Result<()> {
+    let dirty: bool = c.query_row(
+        "SELECT EXISTS (SELECT 1 FROM items WHERE since > ?1)
+             OR EXISTS (SELECT 1 FROM items WHERE till > ?1 AND till < ?2)",
+        [newest, OPEN],
+        |r| r.get(0),
+    )?;
+    if !dirty {
+        return Ok(());
+    }
+    let tx = c.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM boxes WHERE row IN (SELECT row FROM items WHERE since > ?1)",
+        [newest],
+    )?;
+    tx.execute("DELETE FROM items WHERE since > ?1", [newest])?;
+    tx.execute(
+        "UPDATE items SET till = ?2 WHERE till > ?1 AND till < ?2",
+        [newest, OPEN],
+    )?;
+    tx.commit()
+}
+
+/// A version being written: one open transaction, gone with the connection
+/// if nobody commits it.
+pub struct Stage {
+    c: Connection,
+    current: Option<u64>,
+    n: i64,
+    /// Rows of a whole set that came again; `None` for differences.
+    seen: Option<HashSet<i64>>,
+}
+
+impl Stage {
+    fn begin(
+        c: Connection,
+        current: Option<u64>,
+        newest: u64,
+        n: u64,
+        whole: bool,
+    ) -> Result<Self> {
+        c.execute_batch("BEGIN IMMEDIATE")?;
+        let n = i64::try_from(n).map_err(|_| Error::Invalid("version".into()))?;
+        // Differences are from the installed version, the file continues the
+        // newest one: bring its state back first.
+        if !whole && let Some(cur) = current.filter(|c| *c != newest) {
+            let cur = cur as i64;
+            c.execute(
+                "UPDATE items SET till = ?2 WHERE till = ?3 AND since > ?1",
+                [cur, n, OPEN],
+            )?;
+            let top: i64 =
+                c.query_row("SELECT coalesce(max(row), 0) FROM items", [], |r| r.get(0))?;
+            c.execute(
+                "INSERT INTO items (id, since, till, hash, category, until, w, s, e, n, names, body)
+                 SELECT id, ?2, ?3, hash, category, until, w, s, e, n, names, body FROM items
+                 WHERE since <= ?1 AND till > ?1 AND till < ?3",
+                [cur, n, OPEN],
+            )?;
+            c.execute(
+                "INSERT INTO boxes SELECT row, w, e, s, n FROM items WHERE row > ?1",
+                [top],
+            )?;
+        }
+        Ok(Self {
+            c,
+            current,
+            n,
+            seen: whole.then(HashSet::new),
+        })
+    }
+
+    pub fn put(&mut self, i: &Item) -> Result<()> {
+        let hash = i.hash();
+        let old: Option<(i64, i64, bool)> = self
+            .c
+            .prepare_cached("SELECT row, since, hash = ?3 FROM items WHERE id = ?1 AND till = ?2")?
+            .query_row(params![i.id, OPEN, hash], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()?;
+        if let Some((row, since, same)) = old {
+            if same {
+                if let Some(s) = &mut self.seen {
+                    s.insert(row);
+                }
+                return Ok(());
+            }
+            self.close(row, since)?;
+        }
+        let [w, s, e, n] = i.bounds;
+        self.c
+            .prepare_cached(
+                "INSERT INTO items (id, since, till, hash, category, until, w, s, e, n, names, body)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            )?
+            .execute(params![
+                i.id, self.n, OPEN, hash, i.category, i.until, w, s, e, n, i.names, i.body
+            ])?;
+        let row = self.c.last_insert_rowid();
+        self.c
+            .prepare_cached("INSERT INTO boxes VALUES (?1, ?2, ?3, ?4, ?5)")?
+            .execute(params![row, w, e, s, n])?;
+        if let Some(s) = &mut self.seen {
+            s.insert(row);
+        }
+        Ok(())
+    }
+
+    /// `false`: there is no such object.
+    pub fn delete(&mut self, id: &str) -> Result<bool> {
+        let old: Option<(i64, i64)> = self
+            .c
+            .prepare_cached("SELECT row, since FROM items WHERE id = ?1 AND till = ?2")?
+            .query_row(params![id, OPEN], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        if let Some((row, since)) = old {
+            self.close(row, since)?;
+        }
+        Ok(old.is_some())
+    }
+
+    fn close(&self, row: i64, since: i64) -> Result<()> {
+        if since == self.n {
+            for sql in [
+                "DELETE FROM items WHERE row = ?1",
+                "DELETE FROM boxes WHERE row = ?1",
+            ] {
+                self.c.prepare_cached(sql)?.execute([row])?;
+            }
+        } else {
+            self.c
+                .prepare_cached("UPDATE items SET till = ?2 WHERE row = ?1")?
+                .execute([row, self.n])?;
+        }
+        Ok(())
+    }
+
+    /// What is new against the installed version, how much there is, and the
+    /// digest of it.
+    pub fn finish(&mut self) -> Result<(Changes, u64, String)> {
+        if let Some(seen) = self.seen.take() {
+            let gone: Vec<i64> = {
+                let mut q = self.c.prepare("SELECT row FROM items WHERE till = ?1")?;
+                let rows = q.query_map([OPEN], |r| r.get(0))?;
+                rows.filter(|r| r.as_ref().map_or(true, |r| !seen.contains(r)))
+                    .collect::<rusqlite::Result<_>>()?
+            };
+            for row in gone {
+                self.close(row, 0)?;
+            }
+        }
+        let n = self.n as u64;
+        let changes = changes(&self.c, self.current, n, None)?;
+        let (count, digest) = digest(&self.c, n, None)?;
+        Ok((changes, count, digest))
+    }
+
+    pub fn commit(self) -> Result<()> {
+        Ok(self.c.execute_batch("COMMIT")?)
+    }
+}
+
+/// Version 0 has nothing: it stands for "no version".
+fn versions(a: Option<u64>, b: u64, bbox: Option<[f64; 4]>) -> [Value; 6] {
+    let [w, s, e, n] = bbox.unwrap_or(WORLD).map(Value::Real);
+    [
+        Value::Integer(a.unwrap_or(0) as i64),
+        Value::Integer(b as i64),
+        w,
+        s,
+        e,
+        n,
+    ]
+}
+
+pub fn changes(c: &Connection, a: Option<u64>, b: u64, bbox: Option<[f64; 4]>) -> Result<Changes> {
+    let args = versions(a, b, bbox);
+    let (added, changed) = c.query_row(
+        &format!(
+            "SELECT count(*) FILTER (WHERE old IS NULL), count(*) FILTER (WHERE old <> hash) FROM (
+                 SELECT o.hash, (SELECT p.hash FROM items p WHERE p.id = o.id
+                     AND p.since <= ?1 AND p.till > ?1 AND {IN_BOX_P}) AS old
+                 FROM items o WHERE o.since <= ?2 AND o.till > ?2 AND {IN_BOX}
+                     AND NOT (o.since <= ?1 AND o.till > ?1))"
+        ),
+        params_from_iter(&args),
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+    )?;
+    let removed: i64 = c.query_row(
+        &format!("SELECT count(*) FROM ({})", gone()),
+        params_from_iter(&args),
+        |r| r.get(0),
+    )?;
+    Ok(Changes {
+        added: added as u64,
+        changed: changed as u64,
+        removed: removed as u64,
+    })
+}
+
+fn gone() -> String {
+    format!(
+        "SELECT o.id FROM items o WHERE o.since <= ?1 AND o.till > ?1 AND {IN_BOX}
+             AND NOT (o.since <= ?2 AND o.till > ?2)
+             AND NOT EXISTS (SELECT 1 FROM items p WHERE p.id = o.id
+                 AND p.since <= ?2 AND p.till > ?2 AND {IN_BOX_P})
+         ORDER BY o.id"
+    )
+}
+
+/// Ids that are in `a` and not in `b`.
+pub fn each_gone(
+    c: &Connection,
+    a: u64,
+    b: u64,
+    bbox: Option<[f64; 4]>,
+    f: &mut dyn FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    let mut q = c.prepare(&gone())?;
+    let mut rows = q.query(params_from_iter(versions(Some(a), b, bbox)))?;
+    while let Some(r) = rows.next()? {
+        f(r.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?)?;
+    }
+    Ok(())
+}
+
+type Each<'a> = dyn FnMut(&str, &[u8]) -> Result<()> + 'a;
+
+/// Id and body of what is in `b` and not the same in `a`.
+pub fn each_new(
+    c: &Connection,
+    a: Option<u64>,
+    b: u64,
+    bbox: Option<[f64; 4]>,
+    f: &mut Each,
+) -> Result<()> {
+    let mut q = c.prepare(&format!(
+        "SELECT o.id, o.body FROM items o
+         WHERE o.since <= ?2 AND o.till > ?2 AND {IN_BOX}
+             AND NOT (o.since <= ?1 AND o.till > ?1)
+             AND NOT EXISTS (SELECT 1 FROM items p WHERE p.id = o.id AND p.hash = o.hash
+                 AND p.since <= ?1 AND p.till > ?1 AND {IN_BOX_P})
+         ORDER BY o.id"
+    ))?;
+    let mut rows = q.query(params_from_iter(versions(a, b, bbox)))?;
+    while let Some(r) = rows.next()? {
+        f(
+            r.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?,
+            r.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?,
+        )?;
+    }
+    Ok(())
+}
+
+/// Number and digest of what is in a version: the same content has the same
+/// digest on every installation.
+pub fn digest(c: &Connection, v: u64, bbox: Option<[f64; 4]>) -> Result<(u64, String)> {
+    let mut q = c.prepare(&format!(
+        "SELECT o.id, o.hash FROM items o
+         WHERE o.since <= ?2 AND o.till > ?2 AND {IN_BOX} ORDER BY o.id"
+    ))?;
+    let mut rows = q.query(params_from_iter(versions(None, v, bbox)))?;
+    let (mut count, mut h) = (0, blake3::Hasher::new());
+    while let Some(r) = rows.next()? {
+        let id = r.get_ref(0)?.as_bytes().map_err(rusqlite::Error::from)?;
+        h.update(&(id.len() as u64).to_le_bytes()).update(id);
+        h.update(r.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?);
+        count += 1;
+    }
+    Ok((count, h.finalize().to_hex().to_string()))
+}
+
+/// How many objects there are now by category, and when the next one is over.
+pub fn count(c: &Connection, v: u64, now: i64) -> Result<(BTreeMap<String, u64>, u64, i64)> {
+    let mut q = c.prepare(
+        "SELECT category, count(*), min(until) FROM items
+         WHERE since <= ?1 AND till > ?1 AND (until IS NULL OR until > ?2) GROUP BY category",
+    )?;
+    let mut rows = q.query([v as i64, now])?;
+    let (mut by, mut all, mut next) = (BTreeMap::new(), 0, i64::MAX);
+    while let Some(r) = rows.next()? {
+        let n = r.get::<_, i64>(1)? as u64;
+        all += n;
+        if let Some(c) = r.get::<_, Option<String>>(0)? {
+            by.insert(c, n);
+        }
+        next = next.min(r.get::<_, Option<i64>>(2)?.unwrap_or(i64::MAX));
+    }
+    Ok((by, all, next))
+}
+
+fn parse(r: &Row, column: usize) -> Result<Object> {
+    let raw = r
+        .get_ref(column)?
+        .as_blob()
+        .map_err(rusqlite::Error::from)?;
+    Ok(serde_json::from_slice(raw).context("a damaged object")?)
+}
+
+pub fn query(c: &Connection, v: u64, q: &Query, now: i64) -> Result<(Vec<Object>, u64)> {
+    let mut args = vec![Value::Integer(v as i64), Value::Integer(now)];
+    let mut sql = String::from("SELECT o.names, o.body FROM ");
+    let visible = "o.since <= ?1 AND o.till > ?1 AND (o.until IS NULL OR o.until > ?2)";
+    if let Some(b) = q.bbox {
+        if !b.iter().all(|v| v.is_finite()) {
+            return Err(Error::Invalid("bbox".into()));
+        }
+        args.extend(b.map(Value::Real));
+        // The tree keeps rounded numbers: it finds, the columns decide.
+        sql += &format!(
+            "boxes b CROSS JOIN items o ON o.row = b.row
+             WHERE b.w <= ?5 AND b.e >= ?3 AND b.s <= ?6 AND b.n >= ?4 AND {IN_BOX} AND {visible}"
+        );
+    } else {
+        sql += &format!("items o WHERE {visible}");
+    }
+    if !q.categories.is_empty() {
+        let marks: Vec<_> = q
+            .categories
+            .iter()
+            .take(500)
+            .map(|c| {
+                args.push(Value::Text(c.clone()));
+                format!("?{}", args.len())
+            })
+            .collect();
+        sql += &format!(" AND o.category IN ({})", marks.join(","));
+    }
+    let text = fold(q.text.as_deref().unwrap_or(""));
+    let words: Vec<&str> = text.split_whitespace().take(16).collect();
+    let (mut out, mut total) = (Vec::new(), 0);
+    if words.is_empty() && q.limit == 0 {
+        let sql = sql.replacen("o.names, o.body", "count(*)", 1);
+        let n: i64 = c.query_row(&sql, params_from_iter(args), |r| r.get(0))?;
+        return Ok((out, n as u64));
+    }
+    let mut stmt = c.prepare(&sql)?;
+    let mut rows = stmt.query(params_from_iter(args))?;
+    while let Some(r) = rows.next()? {
+        if !words.is_empty() {
+            let names = r.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+            if !names.lines().any(|n| words.iter().all(|w| n.contains(w))) {
+                continue;
+            }
+        }
+        total += 1;
+        if out.len() < q.limit {
+            out.push(parse(r, 1)?);
+        }
+    }
+    Ok((out, total))
+}
+
+pub fn object(c: &Connection, v: u64, id: &str, now: i64) -> Result<Object> {
+    let mut q = c.prepare_cached(
+        "SELECT body FROM items WHERE id = ?1 AND since <= ?2 AND till > ?2
+             AND (until IS NULL OR until > ?3)",
+    )?;
+    let mut rows = q.query(params![id, v as i64, now])?;
+    parse(rows.next()?.ok_or(Error::NotFound)?, 0)
+}
+
+pub fn tile(c: &Connection, v: u64, id: &str) -> Result<Option<(Vec<u8>, &'static str)>> {
+    let found = c
+        .prepare_cached(
+            "SELECT body, names FROM items WHERE id = ?1 AND since <= ?2 AND till > ?2",
+        )?
+        .query_row(params![id, v as i64], |r| {
+            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(1)?))
+        })
+        .optional()?;
+    Ok(found.map(|(b, m)| {
+        let media = if m == "image/jpeg" {
+            "image/jpeg"
+        } else {
+            "image/png"
+        };
+        (b, media)
+    }))
+}

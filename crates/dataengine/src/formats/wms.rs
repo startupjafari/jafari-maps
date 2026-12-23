@@ -1,0 +1,147 @@
+//! Web Map Service: requests for tiles and the check of what came.
+//! OGC 01-068r3 (1.1.1) and 06-042 (1.3.0).
+
+use super::{FormatError, with_params};
+use crate::definition::Raster;
+
+/// Zooms together, see [`Raster`].
+pub const MAX_TILES: usize = 400;
+const EDGE: f64 = 20_037_508.342_789_244;
+
+/// `GetMap` for a Mercator tile. `base` is the address of the service; its own
+/// parameters stay, among them `version` (1.3.0 without it) and `format`.
+/// An address with `{z}`, `{x}` and `{y}` is used as a template of tiles.
+pub fn tile_url(base: &str, raster: &Raster, z: u8, x: u32, y: u32) -> String {
+    if ["{z}", "{x}", "{y}"].iter().all(|p| base.contains(p)) {
+        return base
+            .replace("{z}", &z.to_string())
+            .replace("{x}", &x.to_string())
+            .replace("{y}", &y.to_string());
+    }
+    let query = base.split_once('?').map_or("", |(_, q)| q);
+    let param = |name: &str| {
+        query
+            .split('&')
+            .filter_map(|p| p.split_once('='))
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v)
+    };
+    let old = param("version").is_some_and(|v| v.starts_with("1.1") || v.starts_with("1.0"));
+    let size = 2.0 * EDGE / f64::from(1u32 << z.min(30));
+    let (west, north) = (f64::from(x) * size - EDGE, EDGE - f64::from(y) * size);
+    // The axes of EPSG:3857 are east, north in both versions.
+    let bbox = format!(
+        "{west:.4},{:.4},{:.4},{north:.4}",
+        north - size,
+        west + size
+    );
+    let mut set = vec![
+        ("service", "WMS"),
+        ("request", "GetMap"),
+        ("version", if old { "1.1.1" } else { "1.3.0" }),
+        ("layers", &raster.layer),
+        ("styles", &raster.style),
+        (if old { "srs" } else { "crs" }, "EPSG:3857"),
+        ("bbox", &bbox),
+        ("width", "256"),
+        ("height", "256"),
+    ];
+    if param("format").is_none() {
+        set.push(("format", "image/png"));
+    }
+    if param("transparent").is_none() {
+        set.push(("transparent", "true"));
+    }
+    with_params(base, &set)
+}
+
+/// Tiles `(z, x, y)` of the pyramid that touch the box; an error above
+/// [`MAX_TILES`].
+pub fn tiles(raster: &Raster, bbox: [f64; 4]) -> Result<Vec<(u8, u32, u32)>, FormatError> {
+    let bad = |s: &str| Err(FormatError::Mapping(s.into()));
+    let [w, s, e, n] = bbox;
+    if !bbox.iter().all(|v| v.is_finite()) || w > e || s > n {
+        return bad("bbox");
+    }
+    if raster.min_zoom > raster.max_zoom || raster.max_zoom > 22 {
+        return bad("raster zooms");
+    }
+    let mut out = Vec::new();
+    for z in raster.min_zoom..=raster.max_zoom {
+        let side = f64::from(1u32 << z);
+        let cell = |v: f64| (v * side).floor().clamp(0.0, side - 1.0) as u32;
+        let col = |lon: f64| cell((lon + 180.0) / 360.0);
+        let row = |lat: f64| {
+            let r = lat.clamp(-85.051_128, 85.051_128).to_radians();
+            cell((1.0 - r.tan().asinh() / std::f64::consts::PI) / 2.0)
+        };
+        let (x0, x1, y0, y1) = (col(w), col(e), row(n), row(s));
+        let count = u64::from(x1 - x0 + 1) * u64::from(y1 - y0 + 1);
+        if out.len() as u64 + count > MAX_TILES as u64 {
+            return bad("more than 400 tiles");
+        }
+        for y in y0..=y1 {
+            out.extend((x0..=x1).map(|x| (z, x, y)));
+        }
+    }
+    Ok(out)
+}
+
+/// The media type of a whole PNG or JPEG of 256×256. Services answer errors
+/// as XML with the status 200; that is [`FormatError::Service`].
+pub fn check_tile(data: &[u8]) -> Result<&'static str, FormatError> {
+    let (media, size) = picture(data)?;
+    if size == (256, 256) {
+        Ok(media)
+    } else {
+        Err(FormatError::Picture)
+    }
+}
+
+/// Media type and size of a whole PNG or JPEG, for example of a camera.
+pub fn picture(data: &[u8]) -> Result<(&'static str, (u32, u32)), FormatError> {
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let int = |at: usize| {
+            data.get(at..at + 4)
+                .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+        };
+        let whole = data.ends_with(b"IEND\xae\x42\x60\x82") && data.get(12..16) == Some(b"IHDR");
+        return match (whole, int(16), int(20)) {
+            (true, Some(w), Some(h)) => Ok(("image/png", (w, h))),
+            _ => Err(FormatError::Picture),
+        };
+    }
+    if data.starts_with(&[0xff, 0xd8, 0xff]) {
+        return jpeg_size(data)
+            .map(|s| ("image/jpeg", s))
+            .ok_or(FormatError::Picture);
+    }
+    Err(super::xml::service_error(data).unwrap_or(FormatError::Picture))
+}
+
+fn jpeg_size(data: &[u8]) -> Option<(u32, u32)> {
+    // Some encoders pad the end with zeros.
+    let end = data.iter().rposition(|b| *b != 0)?;
+    if data[..=end].last_chunk::<2>()? != &[0xff, 0xd9] {
+        return None;
+    }
+    let two = |i: usize| {
+        data.get(i..i + 2)
+            .map(|b| u32::from(u16::from_be_bytes([b[0], b[1]])))
+    };
+    let mut at = 2;
+    loop {
+        if *data.get(at)? != 0xff {
+            return None;
+        }
+        match *data.get(at + 1)? {
+            0xff => at += 1, // fill byte
+            // Start of frame; C4, C8 and CC are other segments.
+            m @ 0xc0..=0xcf if ![0xc4, 0xc8, 0xcc].contains(&m) => {
+                return Some((two(at + 7)?, two(at + 5)?));
+            }
+            0xd8..=0xda | 0x01 => return None,
+            _ => at += 2 + two(at + 2)?.max(2) as usize,
+        }
+    }
+}

@@ -4,16 +4,29 @@
 //! Everything blocks; an async caller uses its blocking pool. One [`Engine`]
 //! per directory, shared between threads.
 
+mod camera;
 pub mod definition;
+mod engine;
 pub mod formats;
+mod layers;
 pub mod model;
 pub mod net;
+mod quality;
+mod status;
+mod store;
+mod sync;
+#[cfg(test)]
+mod testing;
+#[cfg(test)]
+mod tests;
 
 pub use definition::Definition;
 pub use model::*;
+pub use store::{reseal, snapshot};
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -108,69 +121,138 @@ pub struct LayerHead {
     pub fetched: i64,
 }
 
+/// One directory has one engine at a time; the second gets [`Error::Busy`].
 pub struct Engine {
-    _options: Options,
+    core: Arc<engine::Core>,
+    threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
-// The bodies are written by the owner of the core; the signatures are the contract.
-#[allow(unused_variables)]
 impl Engine {
     pub fn open(options: Options) -> Result<Self> {
-        Ok(Self { _options: options })
+        let mut policy = options.net.clone();
+        policy.air_gapped |= options.mode == Mode::AirGapped;
+        let fetch = Arc::new(net::Client::new(policy));
+        Self::with(options, fetch, Box::new(engine::system_clock))
     }
+
+    fn with(
+        options: Options,
+        fetch: Arc<dyn sync::Fetch>,
+        clock: Box<dyn Fn() -> i64 + Send + Sync>,
+    ) -> Result<Self> {
+        Ok(Self {
+            core: Arc::new(engine::Core::open(options, fetch, clock)?),
+            threads: Mutex::default(),
+        })
+    }
+
     /// Starts the threads of the scheduler. Without it only explicit runs happen.
-    pub fn start(self: &Arc<Self>) {}
-    /// Finishes or cancels what runs.
-    pub fn stop(&self) {}
+    pub fn start(self: &Arc<Self>) {
+        let mut threads = store::lock(&self.threads);
+        if !threads.is_empty() {
+            return;
+        }
+        self.core.resume();
+        for i in 0..sync::WORKERS {
+            let core = self.core.clone();
+            let t = std::thread::Builder::new()
+                .name(format!("sources-{i}"))
+                .spawn(move || core.work());
+            match t {
+                Ok(t) => threads.push(t),
+                Err(e) => tracing::error!("cannot start a thread for sources: {e}"),
+            }
+        }
+    }
+
+    /// Cancels what runs and waits for it. Afterwards nothing runs until
+    /// [`Engine::start`]; reading works.
+    pub fn stop(&self) {
+        self.core.halt();
+        for t in store::lock(&self.threads).drain(..) {
+            if t.join().is_err() {
+                tracing::error!("a thread for sources has panicked");
+            }
+        }
+    }
+
     pub fn sources(&self) -> Result<Vec<SourceState>> {
-        Ok(Vec::new())
+        let ids = self.core.ids()?;
+        let states = ids.iter().map(|id| self.core.state(id));
+        // Removed between the two questions: not an error.
+        states
+            .filter(|s| !matches!(s, Err(Error::NotFound)))
+            .collect()
     }
+
     pub fn source(&self, id: &str) -> Result<SourceState> {
-        Err(Error::NotFound)
+        self.core.state(id)
     }
+
+    /// A source of the administrator; disabled until [`Engine::update`].
     pub fn add(&self, d: Definition) -> Result<()> {
-        Err(Error::NotFound)
+        self.core.add(d)
     }
+
+    /// Another server in the addresses takes the key away.
     pub fn update(&self, id: &str, p: Patch) -> Result<()> {
-        Err(Error::NotFound)
+        self.core.update(id, p)
     }
+
     pub fn remove(&self, id: &str) -> Result<()> {
-        Err(Error::NotFound)
+        self.core.remove(id)
     }
+
     pub fn set_key(&self, id: &str, key: Option<&str>) -> Result<()> {
-        Err(Error::NotFound)
+        self.core.set_key(id, key)
     }
+
     /// Downloads and reads, stores nothing.
     pub fn test(&self, d: &Definition) -> Result<TestReport> {
-        Err(Error::NotFound)
+        self.core.test(d)
     }
-    /// Puts a run into the queue.
+
+    /// Puts a run into the queue. [`Error::Busy`]: there is one already.
+    /// `Blocked("too_soon")`: `at_least` has not passed.
     pub fn request_sync(&self, id: &str) -> Result<()> {
-        Err(Error::NotFound)
+        self.core.request_sync(id)
     }
-    /// Runs now, in this thread.
+
+    /// Runs now, in this thread, also a disabled source. A run that did not
+    /// succeed is not an `Err`: look at its state.
     pub fn sync(&self, id: &str, cause: &str) -> Result<Run> {
-        Err(Error::NotFound)
+        self.core.sync(id, cause)
     }
+
     pub fn cancel(&self, id: &str) -> Result<()> {
-        Err(Error::NotFound)
+        self.core.entry(id)?;
+        self.core.cancel(id)
     }
+
     pub fn runs(&self, id: &str, limit: usize) -> Result<Vec<Run>> {
-        Err(Error::NotFound)
+        self.core.runs(id, limit)
     }
+
+    /// The newest first. A rejected one is here too, never current.
     pub fn versions(&self, id: &str) -> Result<Vec<Version>> {
-        Err(Error::NotFound)
+        self.core.versions(id)
     }
+
+    /// Switches to any version there is, also to a rejected one. The next run
+    /// compares the source with it, so stop the source to stay there.
     pub fn rollback(&self, id: &str, version: u64) -> Result<()> {
-        Err(Error::NotFound)
+        self.core.rollback(id, version)
     }
+
     /// Objects of the current version, and how many match without the limit.
     pub fn query(&self, id: &str, q: &Query) -> Result<(Vec<Object>, u64)> {
-        Err(Error::NotFound)
+        self.core.query(id, q)
     }
+
     pub fn object(&self, id: &str, object: &str) -> Result<Object> {
-        Err(Error::NotFound)
+        self.core.object(id, object)
     }
+
     /// Picture of a raster source and its media type.
     pub fn image(
         &self,
@@ -180,16 +262,19 @@ impl Engine {
         x: u32,
         y: u32,
     ) -> Result<Option<(Vec<u8>, &'static str)>> {
-        Err(Error::NotFound)
+        self.core.image(id, version, (z, x, y))
     }
+
     /// A frame of a camera: only sources with the theme `cameras`.
     pub fn snapshot(&self, id: &str, object: &str) -> Result<(Vec<u8>, &'static str)> {
-        Err(Error::NotFound)
+        self.core.snapshot(id, object)
     }
+
     /// A file of the administrator as a new version of a source without `request`.
     pub fn import_file(&self, id: &str, format: definition::Format, file: &Path) -> Result<Run> {
-        Err(Error::NotFound)
+        self.core.import_file(id, format, file)
     }
+
     /// Writes a layer file: whole, or the differences from `base`.
     pub fn export_layer(
         &self,
@@ -198,14 +283,23 @@ impl Engine {
         bbox: Option<[f64; 4]>,
         out: &Path,
     ) -> Result<(LayerHead, Changes)> {
-        Err(Error::NotFound)
+        self.core.export_layer(id, base, bbox, out)
     }
-    /// What installing these files would change.
+
+    /// What installing these files would change. The age is not looked at:
+    /// compare `fetched` with the current version.
     pub fn preview_layers(&self, files: &[PathBuf]) -> Result<Vec<(LayerHead, Changes)>> {
-        Err(Error::NotFound)
+        self.core.preview_layers(files)
     }
-    /// Installs all files or none.
+
+    /// Installs all files or none. The runs are in the order of the files.
     pub fn import_layers(&self, files: &[PathBuf], allow_older: bool) -> Result<Vec<Run>> {
-        Err(Error::NotFound)
+        self.core.import_layers(files, allow_older)
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.stop();
     }
 }

@@ -1,0 +1,39 @@
+# Checked 2026-12-23: docs/SOURCES.md
+id = "city-cameras"
+readiness = "needs_agreement"
+group = "transport"
+theme = "cameras"
+color = "#495057"
+icon = "camera"
+shape = "point"
+kind = "observation"
+bbox = [46.0, 40.0, 88.0, 56.0]
+
+[names]
+kk = "Қала және туристік камералар"
+ru = "Городские и туристические камеры"
+en = "City and tourist cameras"
+
+[about]
+kk = "Мысалы, Шымбұлақ курортының трансляциялары (shymbulak.com)."
+ru = "Например, трансляции курорта Шымбулак (shymbulak.com)."
+en = "For example, the streams of the Shymbulak resort (shymbulak.com)."
+
+[reason]
+kk = "Трансляциялар көпшілікке ашық, бірақ кадрларды қайта көрсетуге рұқсат беретін шарттар табылмады. Әр иеден жазбаша рұқсат керек; содан кейін камера өз көзі ретінде қосылады."
+ru = "Трансляции открыты для просмотра, но условий, разрешающих показывать кадры у себя, не найдено. Нужно письменное разрешение каждого владельца; после него камеры подключаются как свой источник."
+en = "The streams can be watched, but no terms were found that allow showing the frames elsewhere. Each owner has to permit it in writing; then the cameras are added as an own source."
+
+[license]
+id = "LicenseRef-not-specified"
+attribution = "Владельцы камер"
+url = "https://shymbulak.com/live"
+store = false
+redistribute = false
+commercial = false
+
+# Not used: there is nothing to download.
+[schedule]
+every = "30d"
+fresh_for = "30d"
+at_least = "1d"

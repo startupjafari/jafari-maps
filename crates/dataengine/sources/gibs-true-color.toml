@@ -1,0 +1,45 @@
+# Checked 2026-12-23: docs/SOURCES.md
+id = "gibs-true-color"
+readiness = "ready"
+group = "nature"
+theme = "satellite"
+color = "#5c7cfa"
+icon = "satellite"
+shape = "raster"
+kind = "observation"
+bbox = [46.0, 40.0, 88.0, 56.0]
+
+[names]
+kk = "Кешегі жерсерік суреті (NASA)"
+ru = "Спутниковый снимок за вчера (NASA)"
+en = "Satellite image, yesterday (NASA)"
+
+[about]
+kk = "NOAA-20 жерсерігінің VIIRS аспабы, табиғи түстер, өткен UTC тәулігі. Бұлт, шаң мен түтінді шолуға арналған; үйлер мен жолдар көрінбейді."
+ru = "Прибор VIIRS спутника NOAA-20, естественные цвета, прошедшие сутки UTC. Для обзора облаков, пыли и дыма; домов и дорог на нём не видно."
+en = "VIIRS instrument on NOAA-20, natural colours, past UTC day. An overview of clouds, dust and smoke; houses and roads cannot be seen."
+
+[license]
+id = "LicenseRef-NASA-open-data"
+attribution = "NASA GIBS, part of ESDIS"
+url = "https://nasa-gibs.github.io/gibs-api-docs/"
+store = true
+redistribute = true
+commercial = true
+notice = "We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Science Data and Information System (ESDIS)."
+
+[request]
+format = "wms"
+urls = ["https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi?format=image/jpeg&TIME={since}"]
+window = "1d"
+max_bytes = 2000000
+
+[schedule]
+every = "12h"
+fresh_for = "48h"
+at_least = "6h"
+
+[raster]
+layer = "VIIRS_NOAA20_CorrectedReflectance_TrueColor"
+min_zoom = 3
+max_zoom = 7

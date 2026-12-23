@@ -14,6 +14,8 @@ pub enum ShapeError {
     Unsupported(&'static str),
     #[error("{0:?} is not in the archive")]
     Missing(String),
+    #[error("too large")]
+    TooLarge,
 }
 
 type Result<T> = std::result::Result<T, ShapeError>;
@@ -38,6 +40,11 @@ fn f64le(d: &[u8], at: usize) -> Option<f64> {
 
 /// The member of a ZIP archive whose name ends with `suffix`.
 pub fn unzip(archive: &[u8], suffix: &str) -> Result<Vec<u8>> {
+    unzip_up_to(archive, suffix, MAX_MEMBER)
+}
+
+/// [`unzip`] of a member that is not larger than `max` bytes.
+pub fn unzip_up_to(archive: &[u8], suffix: &str, max: usize) -> Result<Vec<u8>> {
     let broken = || ShapeError::Broken("zip");
     // The end record is followed only by a comment of up to 64 KiB.
     let from = archive.len().saturating_sub(22 + 65_535);
@@ -62,8 +69,8 @@ pub fn unzip(archive: &[u8], suffix: &str) -> Result<Vec<u8>> {
         let method = field(10)?;
         let word = |i| u32le(head, i).ok_or_else(broken);
         let (crc, packed, size, local) = (word(16)?, word(20)?, word(24)?, word(42)?);
-        if size > MAX_MEMBER {
-            return Err(ShapeError::Unsupported("zip member size"));
+        if size > max {
+            return Err(ShapeError::TooLarge);
         }
         let skip = u16le(archive, local + 26)
             .zip(u16le(archive, local + 28))

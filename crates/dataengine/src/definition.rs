@@ -1,5 +1,7 @@
 //! What a source is: the description in a TOML file or from an administrator.
 
+pub mod check;
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -162,6 +164,9 @@ pub struct Schedule {
 
 /// Where the parts of an object are in a record. A path is `a.b.0.c`; for CSV
 /// it is the name of a column, for XML names of elements, `@name` an attribute.
+/// In a list `[key=value]` takes the first item with that value, for example
+/// `values.[type=P2].value`. The record of GeoJSON is the whole feature:
+/// `id`, `properties.mag`, `geometry.coordinates.2`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Mapping {
@@ -171,6 +176,8 @@ pub struct Mapping {
     pub id: Option<String>,
     pub lon: Option<String>,
     pub lat: Option<String>,
+    /// One text with both, `51.117469,71.428171`: latitude first. Instead of `lon` and `lat`.
+    pub lat_lon: Option<String>,
     /// GeoJSON, WKT or WKB, instead of `lon` and `lat`.
     pub geometry: Option<String>,
     /// Address to geocode if there are no coordinates; parts are joined.

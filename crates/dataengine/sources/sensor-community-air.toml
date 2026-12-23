@@ -1,0 +1,101 @@
+# Checked 2026-12-23: docs/SOURCES.md
+id = "sensor-community-air"
+readiness = "ready"
+group = "live"
+theme = "air"
+color = "#2f9e44"
+icon = "wind"
+shape = "point"
+kind = "observation"
+bbox = [46.0, 40.0, 88.0, 56.0]
+
+[names]
+kk = "Ауа: PM2.5, әуесқой датчиктер (Sensor.Community)"
+ru = "Воздух: PM2.5, любительские датчики (Sensor.Community)"
+en = "Air: PM2.5, citizen sensors (Sensor.Community)"
+
+[about]
+kk = "Тұрғындар орнатқан арзан датчиктердің лездік көрсеткіштері. Датчиктер тексерілмеген, ылғал мен аяз нәтижені бұрмалайды. Бұл ресми мониторинг емес; ДДҰ шектері 24 сағаттық орташаға арналған, мұнда тек түс шкаласы ретінде берілген."
+ru = "Мгновенные показания недорогих датчиков, поставленных жителями. Датчики не поверены, влага и мороз искажают результат. Это не официальный мониторинг; пороги ВОЗ относятся к среднему за 24 часа, здесь они — только шкала цвета."
+en = "Momentary readings of low-cost sensors installed by residents. Not calibrated; humidity and frost distort them. Not official monitoring; the WHO levels are for 24-hour means and serve here only as a colour scale."
+
+[license]
+id = "DbCL-1.0"
+attribution = "Sensor.Community contributors"
+url = "https://opendatacommons.org/licenses/dbcl/1-0/"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "json"
+urls = ["https://data.sensor.community/airrohr/v1/filter/country=KZ"]
+# "In the best case" the service wants a contact; it is not a condition.
+max_bytes = 5000000
+
+[schedule]
+every = "15m"
+fresh_for = "1h"
+at_least = "5m"
+
+[mapping]
+id = "sensor.id"
+latest_by = "sensor.id"
+lon = "location.longitude"
+lat = "location.latitude"
+observed = ["timestamp"]
+observed_format = "%Y-%m-%d %H:%M:%S"
+classes = { path = "sensordatavalues.[value_type=P2].value", steps = [[0.0, "pm0"], [15.0, "pm15"], [25.0, "pm25"], [37.5, "pm37"], [50.0, "pm50"], [75.0, "pm75"]] }
+
+# One device sends several records; only those with PM2.5, only outdoors.
+[mapping.only]
+"sensordatavalues.[value_type=P2].value_type" = ["P2"]
+"location.indoor" = ["0"]
+
+[[mapping.props]]
+id = "pm25"
+path = "sensordatavalues.[value_type=P2].value"
+unit = "µg/m³"
+names = { kk = "PM2.5", ru = "PM2.5", en = "PM2.5" }
+
+[[mapping.props]]
+id = "pm10"
+path = "sensordatavalues.[value_type=P1].value"
+unit = "µg/m³"
+names = { kk = "PM10", ru = "PM10", en = "PM10" }
+
+[[mapping.props]]
+id = "sensor"
+path = "sensor.sensor_type.name"
+names = { kk = "Датчик түрі", ru = "Тип датчика", en = "Sensor type" }
+
+# Steps: 24-hour guideline and interim targets 4–1 of the WHO, 2021.
+[[categories]]
+id = "pm0"
+names = { kk = "15 мкг/м³ дейін", ru = "До 15 мкг/м³", en = "Up to 15 µg/m³" }
+color = "#2f9e44"
+
+[[categories]]
+id = "pm15"
+names = { kk = "15–25 мкг/м³", ru = "15–25 мкг/м³", en = "15–25 µg/m³" }
+color = "#94d82d"
+
+[[categories]]
+id = "pm25"
+names = { kk = "25–37,5 мкг/м³", ru = "25–37,5 мкг/м³", en = "25–37.5 µg/m³" }
+color = "#fcc419"
+
+[[categories]]
+id = "pm37"
+names = { kk = "37,5–50 мкг/м³", ru = "37,5–50 мкг/м³", en = "37.5–50 µg/m³" }
+color = "#fd7e14"
+
+[[categories]]
+id = "pm50"
+names = { kk = "50–75 мкг/м³", ru = "50–75 мкг/м³", en = "50–75 µg/m³" }
+color = "#e03131"
+
+[[categories]]
+id = "pm75"
+names = { kk = "75 мкг/м³ және жоғары", ru = "75 мкг/м³ и более", en = "75 µg/m³ and above" }
+color = "#862e9c"
