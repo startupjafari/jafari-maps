@@ -200,7 +200,11 @@ pub(super) const COUNTRIES: &[Region] = &[
     Region { id: "ukraine", names: ["Украина", "Украина", "Ukraine"], origin: Origin::Geofabrik("europe/ukraine"), country: Some("UKR"), iso: &["UA"], continent: "europe", kilobytes: 888560 },
     Region { id: "united-kingdom", names: ["Ұлыбритания", "Великобритания", "United Kingdom"], origin: Origin::Geofabrik("europe/united-kingdom"), country: Some("GBR"), iso: &["GB"], continent: "europe", kilobytes: 2304692 },
     Region { id: "uruguay", names: ["Уругвай", "Уругвай", "Uruguay"], origin: Origin::Geofabrik("south-america/uruguay"), country: Some("URY"), iso: &["UY"], continent: "south-america", kilobytes: 57099 },
-    Region { id: "us", names: ["Америка Құрама Штаттары", "Соединенные Штаты", "United States"], origin: Origin::Geofabrik("north-america/us"), country: Some("USA"), iso: &["US"], continent: "north-america", kilobytes: 12346319 },
+    Region { id: "us-midwest", names: ["Америка Құрама Штаттары (Midwest)", "Соединенные Штаты (Midwest)", "United States (Midwest)"], origin: Origin::Geofabrik("north-america/us-midwest"), country: None, iso: &["US"], continent: "north-america", kilobytes: 2577000 },
+    Region { id: "us-northeast", names: ["Америка Құрама Штаттары (Northeast)", "Соединенные Штаты (Northeast)", "United States (Northeast)"], origin: Origin::Geofabrik("north-america/us-northeast"), country: None, iso: &["US"], continent: "north-america", kilobytes: 1825000 },
+    Region { id: "us-pacific", names: ["Америка Құрама Штаттары (Pacific)", "Соединенные Штаты (Pacific)", "United States (Pacific)"], origin: Origin::Geofabrik("north-america/us-pacific"), country: None, iso: &["US"], continent: "north-america", kilobytes: 173000 },
+    Region { id: "us-south", names: ["Америка Құрама Штаттары (South)", "Соединенные Штаты (South)", "United States (South)"], origin: Origin::Geofabrik("north-america/us-south"), country: None, iso: &["US"], continent: "north-america", kilobytes: 4188000 },
+    Region { id: "us-west", names: ["Америка Құрама Штаттары (West)", "Соединенные Штаты (West)", "United States (West)"], origin: Origin::Geofabrik("north-america/us-west"), country: None, iso: &["US"], continent: "north-america", kilobytes: 3436000 },
     Region { id: "uzbekistan", names: ["Өзбекстан", "Узбекистан", "Uzbekistan"], origin: Origin::Geofabrik("asia/uzbekistan"), country: Some("UZB"), iso: &["UZ"], continent: "asia", kilobytes: 126678 },
     Region { id: "vanuatu", names: ["Вануату", "Вануату", "Vanuatu"], origin: Origin::Geofabrik("australia-oceania/vanuatu"), country: Some("VUT"), iso: &["VU"], continent: "australia-oceania", kilobytes: 7909 },
     Region { id: "venezuela", names: ["Венесуэла", "Венесуэла", "Venezuela"], origin: Origin::Geofabrik("south-america/venezuela"), country: Some("VEN"), iso: &["VE"], continent: "south-america", kilobytes: 129144 },
@@ -209,4 +213,10 @@ pub(super) const COUNTRIES: &[Region] = &[
     Region { id: "yemen", names: ["Йемен", "Йемен", "Yemen"], origin: Origin::Geofabrik("asia/yemen"), country: Some("YEM"), iso: &["YE"], continent: "asia", kilobytes: 43580 },
     Region { id: "zambia", names: ["Замбия", "Замбия", "Zambia"], origin: Origin::Geofabrik("africa/zambia"), country: Some("ZMB"), iso: &["ZM"], continent: "africa", kilobytes: 252793 },
     Region { id: "zimbabwe", names: ["Зимбабве", "Зимбабве", "Zimbabwe"], origin: Origin::Geofabrik("africa/zimbabwe"), country: Some("ZWE"), iso: &["ZW"], continent: "africa", kilobytes: 182764 },
+];
+
+/// Countries that stand above as several regions.
+#[rustfmt::skip]
+pub(super) const DIVIDED: &[Region] = &[
+    Region { id: "us", names: ["Америка Құрама Штаттары", "Соединенные Штаты", "United States"], origin: Origin::Geofabrik("north-america/us"), country: Some("USA"), iso: &["US"], continent: "north-america", kilobytes: 12346319 },
 ];

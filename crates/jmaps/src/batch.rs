@@ -745,7 +745,7 @@ mod tests {
     fn batches_go_from_small_to_large_and_have_everything_once() {
         let list = choose(&choice()).unwrap();
         assert_eq!(list.len(), registry::COUNTRIES.len());
-        assert_eq!(list.last().unwrap().id, "us");
+        assert_eq!(list.last().unwrap().id, "canada");
         let all = batches(&list, 5_000_000_000);
         let flat: Vec<&str> = all.iter().flatten().map(|r| r.id).collect();
         assert_eq!(flat, list.iter().map(|r| r.id).collect::<Vec<_>>());

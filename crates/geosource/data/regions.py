@@ -36,6 +36,11 @@ MORE_MB = {
     "mayotte": 10.99, "bermuda": 2.05, "falklands": 5.59, "us/puerto-rico": 74.64,
 }
 CARIBBEAN = "TT BB LC AG KN DM GD VC KY TC VG VI AI MS SX MF BL AW CW BQ".split()
+# Too large to build at once: made of parts. Megabytes from the page
+# https://download.geofabrik.de/north-america/us/index.html, 2026-12-24.
+PARTS = {
+    "us": {"us-midwest": 2577, "us-northeast": 1825, "us-pacific": 173, "us-south": 4188, "us-west": 3436},
+}
 # Codes that the index lacks, first those that give the name.
 CODES = {
     "comores": ["KM"], "kosovo": ["XK"], "canary-islands": ["ES"],
@@ -101,11 +106,14 @@ def outline(key):
     return rings
 
 
-rows = []
-for key in list(mb) + list(MORE):
+rows, divided = [], []
+whole = {part: key for key, parts in PARTS.items() for part in parts}
+for key in list(mb) + list(MORE) + list(whole):
     if key in REPEATS:
         continue
     p = props[key]
+    if key in whole:
+        p["iso3166-1:alpha2"] = props[whole[key]]["iso3166-1:alpha2"]
     url = p["urls"]["pbf"].removeprefix("https://download.geofabrik.de/")
     path = url.removesuffix("-latest.osm.pbf")
     head, _, last = path.rpartition("/")
@@ -113,10 +121,13 @@ for key in list(mb) + list(MORE):
         path = head  # as Region::latest_url() writes it
     codes = [MORE[key]] if key in MORE else CODES.get(key) or p["iso3166-1:alpha2"]
     name = KEEP.get(key) or named([NAMES[key]] if key in NAMES else codes)
-    a3 = A3.get(codes[0]) if len(codes) == 1 and key not in ("canary-islands", "ile-de-clipperton") else None
-    size = MORE_MB.get(key) or mb[key]
+    if key in whole:
+        # No open source has these in Kazakh and Russian.
+        name = tuple(f"{n} ({p['name'].removeprefix('US ')})" for n in name)
+    a3 = A3.get(codes[0]) if len(codes) == 1 and key not in whole and key not in ("canary-islands", "ile-de-clipperton") else None
+    size = PARTS[whole[key]][key] if key in whole else MORE_MB.get(key) or mb[key]
     top = path.split("/")[0]
-    rows.append((key.split("/")[-1], path, top, codes + INSIDE.get(key, []), a3, name, size, key))
+    (divided if key in PARTS else rows).append((key.split("/")[-1], path, top, codes + INSIDE.get(key, []), a3, name, size, key))
 rows.append(("caribbean", "central-america", "central-america", CARIBBEAN, None,
              named([NAMES["caribbean"]]), 798.06, "central-america"))
 rows.sort()
@@ -132,11 +143,21 @@ use super::{{Origin, Region}};
 #[rustfmt::skip]
 pub(super) const COUNTRIES: &[Region] = &["""]
 q = lambda s: json.dumps(s, ensure_ascii=False)
-for rid, path, top, codes, a3, name, size, _ in rows:
-    out.append(
+def line(row):
+    rid, path, top, codes, a3, name, size, _ = row
+    return (
         f"    Region {{ id: {q(rid)}, names: [{', '.join(map(q, name))}], "
         f"origin: Origin::Geofabrik({q(path)}), country: {f'Some({q(a3)})' if a3 else 'None'}, "
         f"iso: &[{', '.join(map(q, codes))}], continent: {q(top)}, kilobytes: {round(max(size, 0.01) * 1000)} }},")
+
+
+out += map(line, rows)
+out.append("""];
+
+/// Countries that stand above as several regions.
+#[rustfmt::skip]
+pub(super) const DIVIDED: &[Region] = &[""")
+out += map(line, divided)
 out.append("];\n")
 open(sys.path[0] + "/../src/regions.rs", "w").write("\n".join(out))
 

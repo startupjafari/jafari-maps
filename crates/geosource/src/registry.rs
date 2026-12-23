@@ -222,12 +222,12 @@ pub const COUNTRIES: &[Region] = regions::COUNTRIES;
 
 /// Everything that can be downloaded.
 pub fn regions() -> impl Iterator<Item = &'static Region> {
-    COUNTRIES.iter().chain(WHOLES)
+    COUNTRIES.iter().chain(regions::DIVIDED).chain(WHOLES)
 }
 
 /// Two-letter code of a country (ISO 3166-1) by its code in Natural Earth.
 pub fn iso2(country: &str) -> Option<&'static str> {
-    let r = COUNTRIES.iter().find(|r| r.country == Some(country))?;
+    let r = regions().find(|r| r.country == Some(country))?;
     r.iso.first().copied()
 }
 
@@ -332,7 +332,7 @@ mod tests {
 
     #[test]
     fn the_world_has_every_country_once() {
-        assert_eq!(COUNTRIES.len(), 202);
+        assert_eq!(COUNTRIES.len(), 206);
         // The members of the United Nations and the two observers, from
         // https://www.un.org/en/about-us/member-states (24.12.2026).
         let members = "AF AL DZ AD AO AG AR AM AU AT AZ BS BH BD BB BY BE BZ BJ BT BO BA BW BR BN \
@@ -346,8 +346,13 @@ mod tests {
         assert_eq!(members.len(), 195);
         for code in members {
             let main = COUNTRIES.iter().filter(|r| r.iso.contains(&code)).count();
-            // Spain and France also have regions far away from them.
-            let known = if ["ES", "FR"].contains(&code) { 2 } else { 1 };
+            // Spain and France also have regions far away from them, and the
+            // United States are too large to build at once.
+            let known = match code {
+                "ES" | "FR" => 2,
+                "US" => 5,
+                _ => 1,
+            };
             assert_eq!(main, known, "{code}");
         }
         for r in COUNTRIES {
@@ -356,5 +361,6 @@ mod tests {
         }
         assert_eq!(region("caribbean").unwrap().file_stem(), "central-america");
         assert_eq!(iso2("KAZ"), Some("KZ"));
+        assert_eq!(iso2("USA"), Some("US"));
     }
 }
