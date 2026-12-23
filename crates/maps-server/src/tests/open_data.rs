@@ -581,7 +581,7 @@ async fn an_update_of_layers_needs_its_base() {
     let there = blocking(move || e.source("wells").unwrap().current.unwrap()).await;
     assert_eq!(
         (&l["status"], &v["current"]["fetched"]),
-        (&json!("local"), &json!(there.fetched)),
+        (&json!("local"), &json!(crate::api::time(there.fetched))),
         "{l}"
     );
 }

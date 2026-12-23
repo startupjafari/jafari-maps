@@ -368,6 +368,9 @@ async fn a_key_never_comes_back() {
     all += &String::from_utf8_lossy(&s.client().get("/metrics").await.body);
     assert!(all.contains("\"has_key\":true"));
     assert!(!all.contains(KEY));
+    let r = c.delete("/api/v1/sources/office/key").await;
+    assert_eq!(r.status, 204, "{r:?}");
+    assert_eq!(state(&mut c, "office").await["has_key"], false);
     // Not on the disk either.
     s.handle.shutdown().await;
     for f in ["engine.db", "engine.db-wal"] {

@@ -125,8 +125,39 @@ impl App {
 }
 
 pub fn source_json(s: &SourceState, access: Option<LayerAccess>) -> ApiResult<Value> {
-    let mut v = serde_json::to_value(s).map_err(ApiError::internal)?;
+    let mut v = with_times(s)?;
+    for part in ["current", "last_run"] {
+        times(&mut v[part]);
+    }
     v["access"] = json!(access);
+    Ok(v)
+}
+
+/// The engine counts seconds; every moment of the API is RFC 3339.
+pub(super) fn times(v: &mut Value) {
+    const MOMENTS: [&str; 8] = [
+        "created",
+        "observed",
+        "fetched",
+        "started",
+        "finished",
+        "next_run",
+        "until",
+        "timestamp",
+    ];
+    let Some(v) = v.as_object_mut() else { return };
+    for k in MOMENTS {
+        if let Some(m) = v.get_mut(k)
+            && let Some(t) = m.as_i64()
+        {
+            *m = json!(time(t));
+        }
+    }
+}
+
+fn with_times(v: impl serde::Serialize) -> ApiResult<Value> {
+    let mut v = serde_json::to_value(v).map_err(ApiError::internal)?;
+    times(&mut v);
     Ok(v)
 }
 
@@ -406,8 +437,10 @@ pub async fn test(
         };
         let details = json!({ "hosts": hosts(&d) });
         app.store.audit(e.target(&d.id).details(details))?;
-        let r = engine.test(&d)?;
-        Ok(Json(serde_json::to_value(r).map_err(ApiError::internal)?))
+        let mut r = with_times(engine.test(&d)?)?;
+        let sample = r["sample"].as_array_mut();
+        sample.into_iter().flatten().for_each(times);
+        Ok(Json(r))
     })
     .await
 }
@@ -447,15 +480,29 @@ pub async fn cancel(
 pub async fn runs(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-) -> ApiResult<Json<Vec<dataengine::Run>>> {
-    blocking(&app, move |app| Ok(Json(app.engine()?.runs(&id, 100)?))).await
+) -> ApiResult<Json<Vec<Value>>> {
+    blocking(&app, move |app| {
+        let list = app.engine()?.runs(&id, 100)?;
+        list.iter()
+            .map(with_times)
+            .collect::<ApiResult<_>>()
+            .map(Json)
+    })
+    .await
 }
 
 pub async fn versions(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-) -> ApiResult<Json<Vec<dataengine::Version>>> {
-    blocking(&app, move |app| Ok(Json(app.engine()?.versions(&id)?))).await
+) -> ApiResult<Json<Vec<Value>>> {
+    blocking(&app, move |app| {
+        let list = app.engine()?.versions(&id)?;
+        list.iter()
+            .map(with_times)
+            .collect::<ApiResult<_>>()
+            .map(Json)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -930,11 +977,12 @@ pub async fn object(
     Path((id, object)): Path<(String, String)>,
     Query(q): Query<Language>,
 ) -> ApiResult<Json<Value>> {
+    let lang = super::geo::lang(q.lang)?;
     blocking(&app, move |app| {
         let s = app.shown_source(&id, &p)?;
         let engine = app.engine()?;
         let o = engine.object(&id, &object)?;
-        let lang = q.lang.as_deref().unwrap_or("ru");
+        let lang = lang.as_str();
         let mut card = record(&s, &o, lang);
         // The same event in other sources: beside, each with its license.
         let mut also = Vec::new();

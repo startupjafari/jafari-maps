@@ -372,7 +372,7 @@ pub async fn status(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
 pub struct PackageFile {
     file: String,
     bytes: u64,
-    info: Option<PackageInfo>,
+    info: Option<Value>,
     error: Option<&'static str>,
 }
 
@@ -414,6 +414,7 @@ pub async fn packages(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<Package
                     .map(|(n, _)| n.clone()),
                 ..i
             });
+            let info = info.as_ref().map(super::updates::package);
             out.push(PackageFile {
                 file,
                 bytes,
@@ -459,6 +460,7 @@ pub async fn uploads(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<Upload>>
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NewUpload {
     file: String,
     bytes: u64,

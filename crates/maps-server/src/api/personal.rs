@@ -68,6 +68,7 @@ pub async fn places(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NewPlace {
     name: String,
     #[serde(default)]
@@ -102,6 +103,7 @@ pub async fn place_create(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EditPlace {
     name: Option<String>,
     note: Option<String>,

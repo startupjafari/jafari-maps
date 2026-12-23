@@ -1,5 +1,6 @@
 import type { DatasetInfo, Language } from '@jafari/maps';
 import { api } from './api';
+import { timeOf } from './freshness';
 import type { LayerAccess } from '../features/places/layers';
 
 /** Names of the sources as in geosource::registry; a new one is shown by its id. */
@@ -21,7 +22,8 @@ export function sourceUrl(d: DatasetInfo | null, id: string): string | undefined
 }
 
 // ---------------------------------------------------------------------------
-// Data Engine: docs/P1_OPEN_DATA.md, sections 2, 3 and 8. Times are seconds since 1970.
+// Data Engine: docs/P1_OPEN_DATA.md, sections 2, 3 and 8. The server writes times
+// as RFC 3339; here they are seconds since 1970, see `withSeconds`.
 
 export type Names = Partial<Record<Language, string>>;
 export type Readiness = 'ready' | 'needs_key' | 'needs_agreement' | 'unavailable';
@@ -167,22 +169,38 @@ export interface Theme {
   access: LayerAccess | null;
 }
 
+const TIMES = new Set(['created', 'observed', 'fetched', 'started', 'finished', 'next_run']);
+/** Times of an answer in seconds. What the definition calls "observed" is a field of the source, not a time. */
+export function withSeconds<T>(v: T): T {
+  if (Array.isArray(v)) return v.map(withSeconds) as T;
+  if (!v || typeof v !== 'object') return v;
+  return Object.fromEntries(
+    Object.entries(v).map(([k, x]: [string, unknown]) => {
+      if (k === 'definition' || k === 'props') return [k, x];
+      if (!TIMES.has(k)) return [k, withSeconds(x)];
+      const ms = timeOf(x);
+      return [k, ms === null ? null : Math.floor(ms / 1000)];
+    }),
+  ) as T;
+}
+const timed = async <T>(...a: Parameters<typeof api>): Promise<T> => withSeconds(await api<T>(...a));
+
 const of = (id: string, rest = '') => `/sources/${encodeURIComponent(id)}${rest}`;
-export const getSources = (signal?: AbortSignal) => api<SourceState[]>('/sources', { signal });
-export const getRuns = (id: string, signal?: AbortSignal) => api<Run[]>(of(id, '/runs'), { signal });
-export const getVersions = (id: string, signal?: AbortSignal) => api<SourceVersion[]>(of(id, '/versions'), { signal });
-export const addSource = (definition: Definition) => api<SourceState>('/sources', { method: 'POST', body: { definition } });
-export const patchSource = (id: string, body: { enabled?: boolean; every?: number; access?: LayerAccess | null; definition?: Definition }) => api<SourceState>(of(id), { method: 'PATCH', body });
+export const getSources = (signal?: AbortSignal) => timed<SourceState[]>('/sources', { signal });
+export const getRuns = (id: string, signal?: AbortSignal) => timed<Run[]>(of(id, '/runs'), { signal });
+export const getVersions = (id: string, signal?: AbortSignal) => timed<SourceVersion[]>(of(id, '/versions'), { signal });
+export const addSource = (definition: Definition) => timed<SourceState>('/sources', { method: 'POST', body: { definition } });
+export const patchSource = (id: string, body: { enabled?: boolean; every?: number; access?: LayerAccess | null; definition?: Definition }) => timed<SourceState>(of(id), { method: 'PATCH', body });
 export const deleteSource = (id: string) => api<void>(of(id), { method: 'DELETE' });
 export const putKey = (id: string, key: string) => api<void>(of(id, '/key'), { method: 'PUT', body: { key } });
 export const deleteKey = (id: string) => api<void>(of(id, '/key'), { method: 'DELETE' });
-export const testSource = (body: { id: string } | { definition: Definition }, signal?: AbortSignal) => api<TestReport>('/sources/test', { method: 'POST', body, signal });
+export const testSource = (body: { id: string } | { definition: Definition }, signal?: AbortSignal) => timed<TestReport>('/sources/test', { method: 'POST', body, signal });
 export const syncSource = (id: string) => api<unknown>(of(id, '/sync'), { method: 'POST' });
 export const cancelSource = (id: string) => api<unknown>(of(id, '/cancel'), { method: 'POST' });
 export const rollbackSource = (id: string, version: number) => api<unknown>(of(id, '/rollback'), { method: 'POST', body: { version } });
 export const exportUrl = (id: string) => `/api/v1${of(id, '/export')}`;
 export const importSource = (file: Blob, o: { name: string; format: string; license: string; attribution: string; url?: string; source?: string }) =>
-  api<SourceState>(`/sources/import?${new URLSearchParams(Object.entries(o).filter(([, v]) => v) as [string, string][])}`, { method: 'POST', body: file });
+  timed<SourceState>(`/sources/import?${new URLSearchParams(Object.entries(o).filter(([, v]) => v) as [string, string][])}`, { method: 'POST', body: file });
 export const getThemes = (signal?: AbortSignal) => api<Theme[]>('/themes', { signal });
 export const saveTheme = (theme: Omit<Theme, 'id'>, id?: string) => api<Theme>(id ? `/themes/${encodeURIComponent(id)}` : '/themes', { method: id ? 'PATCH' : 'POST', body: theme });
 export const deleteTheme = (id: string) => api<void>(`/themes/${encodeURIComponent(id)}`, { method: 'DELETE' });

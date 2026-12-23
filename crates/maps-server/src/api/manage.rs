@@ -229,7 +229,7 @@ pub async fn key_create(
         return Err(ApiError::bad_request("rate_per_min must be 1 to 100000"));
     }
     let created = now();
-    let expires_at = b.expires_at.map(|t| t.timestamp());
+    let expires_at = b.expires_at.map(|t| t.as_second());
     if expires_at.is_some_and(|t| t <= created) {
         return Err(ApiError::bad_request("expires_at is in the past"));
     }

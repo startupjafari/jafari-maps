@@ -180,7 +180,7 @@ pub async fn updates(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
         };
         let mut packages = Vec::new();
         for e in list {
-            let mut v = serde_json::to_value(e).map_err(ApiError::internal)?;
+            let mut v = package(e);
             v["state"] = app.entry_state(e, &state.sources).into();
             packages.push(v);
         }
@@ -190,6 +190,17 @@ pub async fn updates(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
         })))
     })
     .await
+}
+
+/// The description of a package; its parts carry their times in seconds.
+pub(super) fn package(info: &impl serde::Serialize) -> Value {
+    let mut v = json!(info);
+    for part in ["layers", "sources"] {
+        if let Some(list) = v[part].as_array_mut() {
+            list.iter_mut().for_each(super::sources::times);
+        }
+    }
+    v
 }
 
 pub async fn history(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<Value>>> {
@@ -206,6 +217,9 @@ pub async fn history(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<Value>>>
 }
 
 fn unusable(e: mappackage::Error) -> ApiError {
+    if let mappackage::Error::Io { .. } = e {
+        return ApiError::internal(e);
+    }
     tracing::warn!(error = %e, "a package cannot be previewed");
     ApiError::new(StatusCode::CONFLICT, e.code(), "the package is not usable")
 }
@@ -262,7 +276,7 @@ pub async fn preview(
             }
         };
         out["installable"] = out["error"].is_null().into();
-        out["info"] = json!(info);
+        out["info"] = package(&info);
         Ok(Json(out))
     })
     .await

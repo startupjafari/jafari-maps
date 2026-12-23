@@ -4,6 +4,7 @@ mod access;
 mod catalog;
 mod client;
 mod content;
+mod contract;
 mod data_center;
 mod directory;
 mod factor;

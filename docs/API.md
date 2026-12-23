@@ -1,26 +1,32 @@
 # HTTP API Jafari Maps Server, версия 1
 
-Машиночитаемое описание — [`openapi.yaml`](openapi.yaml); тест `openapi_matches_router` следит, чтобы список маршрутов
-в нём совпадал с сервером. Здесь — правила, которых в схеме не видно.
+Машиночитаемое описание — [`openapi.yaml`](openapi.yaml). Оно проверяется тестами в обе стороны: каждый маршрут описан, каждый описанный
+существует (`openapi_matches_router`); каждый ответ, который получают тесты сервера, — его код, `code` ошибки и поля — сверяется со схемой, и
+лишнее поле — тоже ошибка (`tests/contract.rs`). Здесь — правила, которых в схеме не видно.
 
 ## Общее
 
 - Координаты — `[долгота, широта]` в градусах, расстояния — метры, длительности — секунды, время — RFC 3339 (UTC).
 - `lang` — `kk`, `ru` или `en`; без параметра — `ru`.
-- Ошибка всегда имеет вид `{"error":{"code":"no_route","message":"…"}}`. Ветвитесь по `code`; `message` — по-английски,
+- Ошибка всегда имеет вид `{"error":{"code":"no_route","message":"…"}}`; одно исключение по составу — `wrong_offset`, где рядом с `error` есть
+  `offset`, и одно по виду — `GET /readyz`, который и при `503` отвечает своим состоянием. Ветвитесь по `code`; `message` — по-английски,
   для разработчика, показывать его пользователю не нужно (исключение — ошибки построения маршрута: они на языке `lang`
   из запроса). Введённые координаты и текст в `message` не повторяются.
+- Незнакомое поле в теле запроса — `400 bad_request`: опечатка в ограничении не должна пройти молча. Незнакомый параметр строки запроса не учитывается.
+  `limit` за пределами допустимого приводится к ближайшему допустимому.
+- Списки приходят целиком, массивом: места, слои и темы ограничены квотами, задания, прогоны и история — последними записями, а людей, ключи и источники заводит сам администратор.
+  Постранично читается только `GET /audit`: `before` — `id` последней полученной записи, `limit` — до 500; пустой массив — конец.
 - `X-Request-Id` в ответе связывает запрос с записью в журнале сервера.
 - Ответы API, кроме тайлов карты и рельефа, — `Cache-Control: no-store`.
 
 | Код HTTP | `code` |
 |---|---|
-| 400 | `bad_request`, `bad_bearing`, `bad_vehicle`, `invalid_password`, `wrong_password`, `totp_invalid`, `invalid_layer`, `invalid_source`, `secret_in_source`, `invalid_file`, `bad_key` |
+| 400 | `bad_request`, `bad_bearing`, `bad_vehicle`, `invalid_password`, `wrong_password`, `totp_invalid`, `invalid_layer`, `invalid_source`, `secret_in_source`, `invalid_file`, `bad_key`, `bad_point` |
 | 401 | `unauthorized`, `invalid_credentials`, `totp_required`, `totp_invalid`, `invalid_setup_token` |
 | 403 | `forbidden`, `csrf`, `origin_not_allowed`, `scope_missing`, `data_locked` |
 | 404 | `not_found`, `unknown_dataset`, `unknown_version`, `no_search_data`, `no_routing_data`, `no_terrain_data`, `outside_coverage`, `point_too_far`, `no_route`, `no_profile` |
 | 405 | `method_not_allowed` |
-| 409 | `already_configured`, `login_taken`, `last_owner`, `quota_exceeded`, `managed_by_directory`, `use_password_change`, `totp_enabled`, `totp_disabled`, `dataset_active`, `dataset_rejected`, `in_use`, `job_state`, `file_exists`, `wrong_offset`, `no_signing_key`, `no_updates`, `key_exists`, `id_taken`, `older`, `wrong_base`; источники — `builtin`, `busy`, `too_soon`, `no_request`, `air_gapped`, `needs_key`, `needs_contact`, `needs_agreement`, `unavailable`, `license_forbids`, `sources_off` |
+| 409 | `already_configured`, `login_taken`, `last_owner`, `quota_exceeded`, `managed_by_directory`, `use_password_change`, `totp_enabled`, `totp_disabled`, `dataset_active`, `dataset_rejected`, `in_use`, `job_state`, `file_exists`, `wrong_offset`, `no_signing_key`, `no_updates`, `key_exists`, `id_taken`, `older`, `wrong_base`, `builtin`, `busy`, `too_soon`, `no_request`, `air_gapped`, `needs_key`, `needs_contact`, `needs_agreement`, `unavailable`, `license_forbids`, `sources_off`, `disabled`, `cancelled`, `not_package`, `package_format`, `package_damaged`, `bad_signature`, `platform_too_old`, `wrong_kind`, `bad_dataset` |
 | 413 | `too_large` |
 | 415 | `unsupported_media_type` |
 | 429 | `rate_limited` (есть `Retry-After`) |
@@ -74,6 +80,23 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
   дефисы не важны.
 - Потерян телефон и запасные коды — администратор сбрасывает фактор: `PATCH /api/v1/users/{id} {"totp": false}`; себе — нельзя.
 
+### Совместимость
+
+Версия — в адресе: `/api/v1`. Пока она не сменилась, программа, написанная по этому описанию, продолжает работать с новыми версиями сервера.
+
+**Не меняется** без `/api/v2`: адреса и методы; имена, типы и единицы полей; смысл и обязательность параметров; `code` существующих ошибок и их
+код HTTP; права, нужные маршруту; формат тайлов, на который указывает `Content-Type`. Обязательное поле ответа не исчезает и не становится `null`, если не могло быть им раньше.
+
+**Может появиться** в любой версии, и клиент должен быть к этому готов: новый маршрут; новое поле ответа; новый необязательный параметр или поле
+запроса; новый `code`; новое значение там, где перечень открыт, — класс объекта, слой и группа каталога, источник, вид транспорта, `capabilities`,
+состояние, действие аудита. Незнакомое пропускайте, незнакомый `code` обрабатывайте по коду HTTP.
+
+**Не обещается**: тексты `message`, порядок полей, `score` и порядок равных результатов поиска, `X-Request-Id`, состав `details` аудита, имена метрик, сами данные карты.
+Идентификатор объекта — тот, что дал источник: он живёт, пока источник его не сменит.
+
+Устаревшее сначала помечается `deprecated` в `openapi.yaml` и в `CHANGELOG.md` и работает до следующей версии API. Ошибка безопасности
+может быть исправлена и с нарушением этих правил — тогда об этом сказано в `CHANGELOG.md`.
+
 ## Карта, поиск, маршруты
 
 Доступны без входа, если `public_access = true`; иначе нужны сессия или ключ с нужным `scope`.
@@ -98,6 +121,8 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
   явно. Без него поиск начинается с наборов, в рамку которых попадает точка `lat, lon` (меньшая рамка — первой), и только
   если там пусто — идёт по остальным; без точки ответы всех наборов объединяются по `score`. Маршрут берёт набор, чья
   рамка содержит все точки; если таких нет — `outside_coverage`. Маршрут между разными наборами не строится.
+- **Адрес в карточке** (`address` у `/features`) составлен по тому же индексу и тем же правилам, что у `/reverse`, на языке `lang`: улица и дом, затем
+  город. У объекта без своего адреса — место, в котором он находится; дом по соседству ему не приписывается. `null` — рядом ничего не известно.
 - `limit` поиска — 1..200 (по умолчанию 10), `reverse` — 1..20 (по умолчанию 1); `bbox=запад,юг,восток,север`; `lat` и
   `lon` — только вместе; `q` — до 200 знаков.
 - **Рельеф.** Поле `terrain` набора — `{"max_zoom": 11, "bbox": [запад, юг, восток, север]}` или `null`. Тайлы рельефа
@@ -326,7 +351,6 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `GET …/{id}/images/{version}/{z}/{x}/{y}` | тайл растра, `204` — пусто; `scope` ключа — `tiles` |
 | `GET /api/v1/themes`, `POST`, `PATCH …/{id}`, `DELETE …/{id}` | свои тематические слои |
 
-- **Время** в `SourceState`, прогонах и версиях — секунды с 1970 года (UTC); в карточке, истории, обновлениях и `/data/status` — RFC 3339.
 - **Кто видит слой источника.** `access: null` — все, кому открыта карта. Иначе `{role, users}`, как у пользовательских слоёв, но только в **первой**
   организации. Без явной настройки публичны только встроенные источники. Созданный администратором, импортированный, пришедший пакетом и любой
   с `internal: true` видны лишь вошедшим сотрудникам и ключам первой организации (`{"role": "viewer", "users": null}`), как и темы на их основе. Открыть

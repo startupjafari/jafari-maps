@@ -77,6 +77,10 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AuthStatus' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/auth/setup:
     post:
@@ -99,7 +103,11 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
         '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/auth/login:
     post:
@@ -121,7 +129,11 @@ paths:
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
         '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/auth/logout:
     post:
@@ -136,6 +148,9 @@ paths:
           description: Сессия закрыта
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/auth/me:
     get:
@@ -152,6 +167,10 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Me' }
         '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/auth/password:
     post:
@@ -172,7 +191,12 @@ paths:
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
+        '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
         '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/auth/totp/begin:
     post:
@@ -197,7 +221,10 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
         '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/auth/totp/confirm:
@@ -223,7 +250,11 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
         '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/auth/totp/disable:
     post:
@@ -245,7 +276,10 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
         '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/datasets:
@@ -268,6 +302,8 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/tiles/{dataset}/{version}/{z}/{x}/{y}:
     get:
@@ -305,6 +341,7 @@ paths:
         '404': { $ref: '#/components/responses/E404' }
         '429': { $ref: '#/components/responses/E429' }
         '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/terrain/{dataset}/{version}/{z}/{x}/{y}:
     get:
@@ -342,6 +379,7 @@ paths:
         '404': { $ref: '#/components/responses/E404' }
         '429': { $ref: '#/components/responses/E429' }
         '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/elevation:
     post:
@@ -555,6 +593,8 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
         '429': { $ref: '#/components/responses/E429' }
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
@@ -577,6 +617,9 @@ paths:
                 items: { $ref: '#/components/schemas/User' }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
     post:
       tags: [manage]
@@ -600,6 +643,11 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/users/{id}:
     patch:
@@ -630,6 +678,11 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
     delete:
       tags: [manage]
@@ -647,6 +700,9 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/keys:
     get:
@@ -666,6 +722,9 @@ paths:
                 items: { $ref: '#/components/schemas/Key' }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
     post:
       tags: [manage]
@@ -688,6 +747,11 @@ paths:
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/keys/{id}:
     delete:
@@ -705,6 +769,9 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/audit:
     get:
@@ -728,6 +795,9 @@ paths:
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/places:
     get:
@@ -746,6 +816,10 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Place' }
         '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
     post:
       tags: [places]
@@ -769,6 +843,11 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/places/{id}:
     patch:
@@ -795,6 +874,11 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
     delete:
       tags: [places]
@@ -811,6 +895,9 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/layers:
     get:
@@ -832,6 +919,9 @@ paths:
                 items: { $ref: '#/components/schemas/Layer' }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
     post:
       tags: [layers]
@@ -859,6 +949,9 @@ paths:
         '409': { $ref: '#/components/responses/E409' }
         '413': { $ref: '#/components/responses/E413' }
         '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/layers/{id}:
     get:
@@ -881,6 +974,9 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
     put:
       tags: [layers]
@@ -910,6 +1006,9 @@ paths:
         '404': { $ref: '#/components/responses/E404' }
         '413': { $ref: '#/components/responses/E413' }
         '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
     patch:
       tags: [layers]
@@ -937,6 +1036,11 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
     delete:
       tags: [layers]
@@ -955,6 +1059,9 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/data/status:
     get:
@@ -972,6 +1079,9 @@ paths:
               schema: { $ref: '#/components/schemas/DataStatus' }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/data/packages:
     get:
@@ -989,6 +1099,9 @@ paths:
               schema: { type: array, items: { $ref: '#/components/schemas/PackageFile' } }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/data/packages/{file}:
     delete:
@@ -1007,6 +1120,9 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/data/uploads:
     get:
@@ -1024,6 +1140,9 @@ paths:
               schema: { type: array, items: { $ref: '#/components/schemas/Upload' } }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
     post:
       tags: [data]
@@ -1047,6 +1166,11 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         '507': { $ref: '#/components/responses/E507' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/data/uploads/{id}:
@@ -1081,6 +1205,9 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '413': { $ref: '#/components/responses/E413' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         '507': { $ref: '#/components/responses/E507' }
         default: { $ref: '#/components/responses/Error' }
     delete:
@@ -1098,6 +1225,9 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/data/jobs:
     get:
@@ -1115,6 +1245,9 @@ paths:
               schema: { type: array, items: { $ref: '#/components/schemas/Job' } }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
     post:
       tags: [data]
@@ -1139,6 +1272,11 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/data/jobs/{id}/{order}:
     post:
@@ -1161,6 +1299,9 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/data/datasets/{id}/{version}/activate:
     post:
@@ -1180,6 +1321,9 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/data/datasets/{id}/{version}:
     delete:
@@ -1199,6 +1343,9 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/data/packages/{file}/preview:
     get:
@@ -1220,6 +1367,9 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/data/updates:
     get:
@@ -1237,6 +1387,9 @@ paths:
               schema: { $ref: '#/components/schemas/Updates' }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/data/history:
     get:
@@ -1254,6 +1407,9 @@ paths:
               schema: { type: array, items: { $ref: '#/components/schemas/HistoryEntry' } }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/data/trust:
     post:
@@ -1274,10 +1430,20 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TrustedKey' }
+        '200':
+          description: 'dry_run: ключ прочитан, ничего не изменилось'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrustedKey' }
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/data/trust/{fingerprint}:
     delete:
@@ -1301,6 +1467,11 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/sources:
     get:
@@ -1318,6 +1489,9 @@ paths:
               schema: { type: array, items: { $ref: '#/components/schemas/SourceState' } }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
     post:
       tags: [sources]
@@ -1341,6 +1515,11 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/sources/test:
     post:
@@ -1366,6 +1545,11 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/sources/import:
     post:
@@ -1396,12 +1580,18 @@ paths:
               schema: { $ref: '#/components/schemas/SourceState' }
         '200':
           description: Новая версия источника
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SourceState' }
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
         '413': { $ref: '#/components/responses/E413' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/sources/{id}:
     patch:
@@ -1429,6 +1619,11 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
     delete:
       tags: [sources]
@@ -1446,6 +1641,9 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/sources/{id}/key:
     put:
@@ -1470,6 +1668,11 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
     delete:
       tags: [sources]
@@ -1487,6 +1690,9 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/sources/{id}/sync:
     post:
@@ -1508,6 +1714,9 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/sources/{id}/cancel:
     post:
@@ -1529,6 +1738,9 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/sources/{id}/runs:
     get:
@@ -1550,6 +1762,9 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/sources/{id}/versions:
     get:
@@ -1571,6 +1786,9 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/sources/{id}/rollback:
     post:
@@ -1598,6 +1816,11 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/sources/{id}/export:
     get:
@@ -1620,6 +1843,9 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/sources/{id}/objects/{object}:
     get:
@@ -1645,6 +1871,8 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/sources/{id}/objects/{object}/snapshot:
     get:
@@ -1669,6 +1897,7 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/sources/{id}/images/{version}/{z}/{x}/{y}:
@@ -1699,6 +1928,8 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/themes:
     get:
@@ -1716,6 +1947,9 @@ paths:
               schema: { type: array, items: { $ref: '#/components/schemas/Theme' } }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
     post:
       tags: [sources]
@@ -1740,6 +1974,11 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/themes/{id}:
     patch:
@@ -1767,6 +2006,11 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
     delete:
       tags: [sources]
@@ -1783,6 +2027,9 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
@@ -1858,23 +2105,26 @@ components:
     AuditLimit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
   responses:
     Error: { description: Ошибка, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-    E400: { description: Неверный запрос, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-    E401: { description: Нужен вход или ключ, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-    E403: { description: 'Нет прав, чужой источник или нет нужного scope', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-    E404: { description: Не найдено, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-    E409: { description: Противоречит текущему состоянию, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-    E413: { description: Слишком большое тело, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-    E415: { description: Неподдерживаемый Content-Type, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    E400: { x-codes: [bad_request, bad_bearing, bad_vehicle, invalid_password, wrong_password, totp_invalid, invalid_layer, invalid_source, secret_in_source, invalid_file, bad_key, bad_point], description: Неверный запрос, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    E401: { x-codes: [unauthorized, invalid_credentials, totp_required, totp_invalid, invalid_setup_token], description: Нужен вход или ключ, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    E403: { x-codes: [forbidden, csrf, origin_not_allowed, scope_missing, data_locked], description: 'Нет прав, чужой источник или нет нужного scope', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    E404: { x-codes: [not_found, unknown_dataset, unknown_version, no_search_data, no_routing_data, no_terrain_data, outside_coverage, point_too_far, no_route, no_profile], description: Не найдено, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    E405: { description: Такого метода у адреса нет, x-codes: [method_not_allowed], content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    E409: { x-codes: [already_configured, login_taken, last_owner, quota_exceeded, managed_by_directory, use_password_change, totp_enabled, totp_disabled, dataset_active, dataset_rejected, in_use, job_state, file_exists, wrong_offset, no_signing_key, no_updates, key_exists, id_taken, older, wrong_base, builtin, busy, too_soon, no_request, air_gapped, needs_key, needs_contact, needs_agreement, unavailable, license_forbids, sources_off, disabled, cancelled, not_package, package_format, package_damaged, bad_signature, platform_too_old, wrong_kind, bad_dataset], description: Противоречит текущему состоянию, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    E413: { x-codes: [too_large], description: Слишком большое тело, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    E415: { x-codes: [unsupported_media_type], description: Неподдерживаемый Content-Type, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E429:
+      x-codes: [rate_limited]
       description: Слишком часто
       headers: { Retry-After: { schema: { type: integer }, description: секунды } }
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
-    E500: { description: Ошибка сервера или повреждённые данные карты, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    E500: { x-codes: [internal, data_corrupted], description: Ошибка сервера или повреждённые данные карты, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E503:
+      x-codes: [overloaded, timeout, preparing, not_ready, directory_unavailable, source_unavailable]
       description: 'Перегрузка, превышено время или данные готовятся'
       headers: { Retry-After: { schema: { type: integer }, description: секунды } }
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
-    E507: { description: Не хватает места на диске, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    E507: { x-codes: [no_space], description: Не хватает места на диске, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   schemas:
     Error:
       type: object
@@ -1912,14 +2162,17 @@ components:
     Origin: { type: string, enum: [local, ldap] }
     PasswordOnly:
       type: object
+      additionalProperties: false
       required: [password]
       properties: { password: { type: string, format: password } }
     CodeOnly:
       type: object
+      additionalProperties: false
       required: [code]
       properties: { code: { type: string } }
     PasswordAndCode:
       type: object
+      additionalProperties: false
       required: [password, code]
       properties: { password: { type: string, format: password }, code: { type: string } }
     TotpSecret:
@@ -1933,6 +2186,7 @@ components:
         recovery_codes: { type: array, minItems: 10, maxItems: 10, items: { type: string }, description: Показываются один раз. }
     Setup:
       type: object
+      additionalProperties: false
       required: [token, organization, login, name, password]
       properties:
         token: { type: string, description: Одноразовый токен из консоли сервера. }
@@ -1942,6 +2196,7 @@ components:
         password: { $ref: '#/components/schemas/Password' }
     Login:
       type: object
+      additionalProperties: false
       required: [login, password]
       properties:
         login: { type: string }
@@ -1949,6 +2204,7 @@ components:
         totp: { type: [string, 'null'], description: Код второго фактора или запасной код. }
     PasswordChange:
       type: object
+      additionalProperties: false
       required: [current, new]
       properties: { current: { type: string, format: password }, new: { $ref: '#/components/schemas/Password' } }
     Me:
@@ -2110,6 +2366,7 @@ components:
         color: { type: string }
     ElevationRequest:
       type: object
+      additionalProperties: false
       required: [points]
       properties: { points: { type: array, minItems: 1, maxItems: 512, items: { $ref: '#/components/schemas/LngLat' } } }
     Heights:
@@ -2151,6 +2408,7 @@ components:
         attrs: { type: object, description: Атрибуты с ключами источника., additionalProperties: { type: string } }
     RouteRequest:
       type: object
+      additionalProperties: false
       required: [profile, points]
       properties:
         profile: { $ref: '#/components/schemas/Profile' }
@@ -2317,6 +2575,7 @@ components:
         created: { type: string, format: date-time }
     NewPlace:
       type: object
+      additionalProperties: false
       required: [name, position]
       properties:
         name: { type: string, minLength: 1, maxLength: 120 }
@@ -2325,6 +2584,7 @@ components:
         color: { type: [string, 'null'], maxLength: 32, pattern: '^[A-Za-z0-9#_-]+$' }
     EditPlace:
       type: object
+      additionalProperties: false
       properties:
         name: { type: string, minLength: 1, maxLength: 120 }
         note: { type: string, maxLength: 2000 }
@@ -2366,6 +2626,8 @@ components:
         license: { type: string }
         attribution: { type: string }
         url: { type: string }
+        timestamp: { type: string, format: date-time, description: 'Состояние данных, если источник его сообщает.' }
+        sequence: { type: integer, description: 'Номер в потоке обновлений источника.' }
     DataStatus:
       type: object
       required: [mode, manageable, sources, updates, disk, layers, datasets, trusted_keys]
@@ -2438,14 +2700,39 @@ components:
         sources: { type: array, items: { $ref: '#/components/schemas/DataSource' } }
         needs: { type: [string, 'null'], description: Версия, поверх которой ставится дополнение. }
         kind: { type: string, enum: [map, layers] }
-        packed: { type: string, format: date-time }
+        packed: { type: [string, 'null'], format: date-time, description: null — пакет сделан версией 0.2. }
         obtained: { type: [string, 'null'], description: Когда данные получены из источника. }
-        layers: { type: array, items: { type: object }, description: Состав пакета слоёв. }
+        layers: { type: array, items: { $ref: '#/components/schemas/PackedLayer' }, description: Состав пакета слоёв. }
+        base: { type: [string, 'null'], description: 'У карты — то же, что needs; у слоёв — предыдущий пакет серии.' }
+        region: { type: [string, 'null'], description: 'Название области, если карта — часть набора.' }
+        bbox: { oneOf: [{ $ref: '#/components/schemas/Box' }, { type: 'null' }] }
+        changes: { oneOf: [{ $ref: '#/components/schemas/Changes' }, { type: 'null' }] }
         platform: { type: string }
         signer: { type: string, description: Отпечаток ключа подписи. }
         trusted_by: { type: [string, 'null'], description: Имя этого ключа среди доверенных; null — не установится. }
+    Changes:
+      type: object
+      description: Объектов против предыдущей версии.
+      required: [added, changed, removed]
+      properties: { added: { type: integer }, changed: { type: integer }, removed: { type: integer } }
+    PackedLayer:
+      type: object
+      required: [source, version, base, observed, fetched, objects, changes, license, attribution, url, names]
+      properties:
+        source: { type: string }
+        version: { type: integer }
+        base: { type: [integer, 'null'] }
+        observed: { type: [string, 'null'], format: date-time }
+        fetched: { type: string, format: date-time }
+        objects: { type: integer }
+        changes: { oneOf: [{ $ref: '#/components/schemas/Changes' }, { type: 'null' }] }
+        license: { type: string }
+        attribution: { type: string }
+        url: { type: string }
+        names: { $ref: '#/components/schemas/Names' }
     NewUpload:
       type: object
+      additionalProperties: false
       required: [file, bytes]
       properties: { file: { type: string, maxLength: 200 }, bytes: { type: integer, minimum: 1 } }
     Upload:
@@ -2496,7 +2783,7 @@ components:
         total: { type: integer }
         error: { type: [string, 'null'], example: untrusted }
         created: { type: string, format: date-time }
-    Names: { type: object, description: 'Тексты по языкам: kk, ru, en.', additionalProperties: { type: string } }
+    Names: { type: object, description: 'Тексты по языкам: kk, ru, en; und — язык неизвестен.', additionalProperties: { type: string } }
     LayerStatus: { type: string, enum: [current, local, stale, unavailable, empty] }
     LayerAccessOrAll:
       description: null — виден всем, кому открыта карта.
@@ -2523,25 +2810,23 @@ components:
     RollbackSource: { type: object, additionalProperties: false, required: [version], properties: { version: { type: integer } } }
     SourceVersion:
       type: object
-      description: Времена — секунды с 1970 года, UTC.
       required: [version, created, observed, fetched, objects, current]
       properties:
         version: { type: integer }
-        created: { type: integer }
-        observed: { type: [integer, 'null'] }
-        fetched: { type: integer }
+        created: { type: string, format: date-time }
+        observed: { type: [string, 'null'], format: date-time }
+        fetched: { type: string, format: date-time }
         objects: { type: integer }
         current: { type: boolean }
     SourceRun:
       type: object
-      description: Времена — секунды с 1970 года, UTC.
       required: [id, state, cause, started, finished, bytes, read, dropped, added, changed, removed, version, error]
       properties:
         id: { type: integer }
         state: { type: string, enum: [queued, running, done, unchanged, failed, rejected, cancelled] }
         cause: { type: string, enum: [schedule, manual, package, file, rollback] }
-        started: { type: integer }
-        finished: { type: [integer, 'null'] }
+        started: { type: string, format: date-time }
+        finished: { type: [string, 'null'], format: date-time }
         bytes: { type: integer }
         read: { type: integer }
         dropped: { type: object, additionalProperties: { type: integer }, description: Отброшено, по причинам. }
@@ -2565,7 +2850,7 @@ components:
         current: { oneOf: [{ $ref: '#/components/schemas/SourceVersion' }, { type: 'null' }] }
         fresh_for: { type: integer }
         last_run: { oneOf: [{ $ref: '#/components/schemas/SourceRun' }, { type: 'null' }] }
-        next_run: { type: [integer, 'null'] }
+        next_run: { type: [string, 'null'], format: date-time }
         bytes_on_disk: { type: integer }
         by_category: { type: object, additionalProperties: { type: integer } }
         access: { $ref: '#/components/schemas/LayerAccessOrAll' }
@@ -2603,7 +2888,7 @@ components:
             properties: { id: { type: string }, names: { $ref: '#/components/schemas/Names' }, unit: { type: [string, 'null'] }, value: { type: [string, number, boolean] } }
         source:
           type: object
-          properties: { id: { type: string }, name: { type: string }, license: { type: string }, attribution: { type: string }, url: { type: string }, notice: { type: string } }
+          properties: { id: { type: string }, name: { type: string, description: На языке запроса. }, names: { $ref: '#/components/schemas/Names' }, license: { type: string }, attribution: { type: string }, url: { type: string }, notice: { type: string } }
         time:
           type: object
           properties:
@@ -2612,7 +2897,7 @@ components:
             fetched: { type: [string, 'null'], format: date-time }
             fresh_for: { type: integer }
         status: { $ref: '#/components/schemas/LayerStatus' }
-        snapshot: { type: [string, 'null'], description: Адрес кадра на этом сервере. }
+        snapshot: { type: boolean, description: Есть ли кадр камеры; адрес — эта карточка и /snapshot. }
         page: { type: [string, 'null'] }
         also:
           type: array
@@ -2708,8 +2993,10 @@ components:
               obtained: { type: [string, 'null'] }
               region: { type: [string, 'null'] }
               names: { $ref: '#/components/schemas/Names' }
-              layers: { type: array, items: { type: object } }
-              sources: { type: array, items: { type: object } }
+              bbox: { oneOf: [{ $ref: '#/components/schemas/Box' }, { type: 'null' }] }
+              changes: { oneOf: [{ $ref: '#/components/schemas/Changes' }, { type: 'null' }] }
+              layers: { type: array, items: { $ref: '#/components/schemas/PackedLayer' } }
+              sources: { type: array, items: { $ref: '#/components/schemas/DataSource' } }
               platform: { type: string }
               state: { type: string, enum: [new, needs_base, downloaded, installed] }
     HistoryEntry:
