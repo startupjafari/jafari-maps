@@ -456,7 +456,7 @@ pub trait Store: Send + Sync {
         &self,
         hash: &[u8; 32],
         user: &str,
-        factor: bool,
+        proof: &Proof,
         now: i64,
         e: AuditEvent,
     ) -> Result<()>;

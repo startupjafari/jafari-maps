@@ -35,6 +35,22 @@ pub async fn readyz(State(app): State<Arc<App>>) -> Response {
     (status, Json(body)).into_response()
 }
 
+/// A page of another site may point its own name at 127.0.0.1 and then read
+/// the answer in a browser of this machine; the name remains in `Host`.
+fn host_is_here(headers: &HeaderMap) -> bool {
+    let Some(host) = headers.get(header::HOST) else {
+        // HTTP/2 has it in the address, and browsers do not speak it here.
+        return true;
+    };
+    let host = host.to_str().unwrap_or("evil.example");
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    };
+    let ip = name.trim_start_matches('[').trim_end_matches(']');
+    !name.contains('.') || ip.parse::<std::net::IpAddr>().is_ok()
+}
+
 pub async fn metrics(
     State(app): State<Arc<App>>,
     Extension(peer): Extension<Peer>,
@@ -53,6 +69,7 @@ pub async fn metrics(
                 && !["x-forwarded-for", "x-real-ip", "forwarded", "via"]
                     .iter()
                     .any(|h| headers.contains_key(*h))
+                && host_is_here(&headers)
         }
     };
     if !allowed {

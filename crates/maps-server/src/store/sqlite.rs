@@ -868,7 +868,7 @@ impl Store for SqliteStore {
         &self,
         hash: &[u8; 32],
         user: &str,
-        factor: bool,
+        proof: &Proof,
         now: i64,
         e: AuditEvent,
     ) -> Result<()> {
@@ -880,8 +880,9 @@ impl Store for SqliteStore {
             // The state may have changed while the password was being checked.
             changed(tx.execute(
                 "UPDATE users SET last_login = ?1
-                 WHERE id = ?2 AND disabled = 0 AND (totp IS NULL OR ?3)",
-                params![now, user, factor],
+                 WHERE id = ?2 AND disabled = 0 AND (totp IS NULL OR ?3)
+                   AND (?4 IS NULL OR password = ?4)",
+                params![now, user, proof.factor, proof.password],
             )?)?;
             tx.execute(
                 "INSERT INTO sessions (hash, user, created, seen) VALUES (?1, ?2, ?3, ?3)",

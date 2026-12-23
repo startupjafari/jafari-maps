@@ -631,3 +631,29 @@ async fn own_password_and_factor_are_not_changed_as_an_administrator() {
     assert_eq!(deputy.json("PATCH", &path, body).await.status, 200);
     s.sign_in("admin").await;
 }
+
+/// The password was changed while a sign-in with the old one was being
+/// checked: the change closes sessions, and this one must not come after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replaced_password_opens_no_session() {
+    let s = TestServer::new().await;
+    s.org("owner").await;
+    let store = &s.handle.app.store;
+    let (account, old) = store.account_by_login("owner").unwrap().unwrap();
+    let (org, user) = (account.org.id, account.user.id);
+    let event = || crate::store::AuditEvent::system("test");
+    let open = |password: &str, token: u8| {
+        let proof = crate::store::Proof {
+            password: Some(password.to_owned()),
+            factor: false,
+        };
+        store.session_create(&[token; 32], &user, &proof, crate::store::now(), event())
+    };
+    open(&old, 1).unwrap();
+    let new = crate::crypto::hash_password("another good password").unwrap();
+    store
+        .password_change(&org, &user, &new, &[1; 32], event())
+        .unwrap();
+    assert!(open(&old, 2).is_err());
+    open(&new, 3).unwrap();
+}

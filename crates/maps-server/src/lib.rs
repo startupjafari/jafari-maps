@@ -278,9 +278,12 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         listener,
         acceptor,
         service(&app),
-        l,
-        app.connections.clone(),
-        app.metrics.clone(),
+        serve::Gate {
+            limits: l,
+            proxies: app.config.trusted_proxies.clone(),
+            permits: app.connections.clone(),
+            metrics: app.metrics.clone(),
+        },
         stopped.clone(),
     ));
     let watcher = tokio::spawn(watch_files(app.clone(), certs, stopped.clone()));
