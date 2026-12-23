@@ -59,7 +59,10 @@ pub fn write_manifest(dir: &Path, id: &str, version: &str) {
     let mut files = serde_json::Map::new();
     for e in std::fs::read_dir(dir).unwrap() {
         let p = e.unwrap().path();
-        if p.extension().is_some_and(|e| e == "jgf") || p.ends_with("territory.json") {
+        if p.extension().is_some_and(|e| e == "jgf")
+            || p.ends_with("territory.json")
+            || p.ends_with("countries.json")
+        {
             let data = std::fs::read(&p).unwrap();
             files.insert(
                 p.file_name().unwrap().to_str().unwrap().into(),

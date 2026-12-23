@@ -88,9 +88,7 @@ pub async fn at(State(app): State<Arc<App>>, Query(p): Query<Place>) -> ApiResul
     let owner = w.owner(c);
     let country = match owner {
         Some(_) => None,
-        None => w
-            .country(c)
-            .map_err(|e| corrupted(&e.dataset, "search.jgf", e.error))?,
+        None => w.country(c),
     };
     Ok(Json(json!({
         "dataset": owner.map(|d| &d.manifest.id),

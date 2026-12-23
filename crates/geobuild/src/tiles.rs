@@ -235,7 +235,8 @@ fn first_zoom(f: &Feature, survey: &Survey, max: u8) -> u8 {
         Class::AIRPORT if f.attrs.get("iata").is_none() => 11,
         Class::TRAIN_STATION if f.attrs.get("kind") == Some("railway=halt") => 13,
         Class::PEAK if !named => 13,
-        Class::COUNTRY => f
+        // The overview says where its places appear.
+        Class::COUNTRY | Class::CITY | Class::TOWN => f
             .attrs
             .get("min_zoom")
             .and_then(|v| v.parse().ok())

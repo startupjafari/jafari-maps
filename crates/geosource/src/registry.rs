@@ -344,6 +344,12 @@ pub const NATURAL_EARTH_FILES: &[Pinned] = &[
         4_930_492,
         "ce1ac7036499a0edd641fbc093cd209a98f96a49d2eca8480aaacad35138a7f6",
     ),
+    (
+        "ne_10m_populated_places.zip",
+        "https://naciscdn.org/naturalearth/10m/cultural/ne_10m_populated_places.zip",
+        2_811_199,
+        "cd149186f03d2603e0410da399b980a4357d0ac32d3a2305a49ed3dffcc41d7b",
+    ),
 ];
 
 #[cfg(test)]

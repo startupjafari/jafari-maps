@@ -12,6 +12,7 @@ use crate::world::{self, World};
 use anyhow::{Context, bail, ensure};
 use bytes::Bytes;
 use geobuild::territory::{self, Territory};
+use geobuild::world::Lands;
 use geocore::{BBox, Coord, TileId};
 use geoformat::features::FeatureFile;
 use geoformat::{BlobReader, Container, FileKind};
@@ -201,6 +202,8 @@ pub struct Dataset {
     /// The part of the world it answers for; without it the dataset is a map
     /// of its own only.
     pub territory: Option<Arc<Territory>>,
+    /// Whose land is where: only in the overview of the world.
+    pub lands: Option<Lands>,
     /// Changes when the version or its manifest does.
     signature: blake3::Hash,
     /// Its indexes are made when somebody needs them.
@@ -430,8 +433,14 @@ fn load(
         place = Some(Arc::new(Territory::read(p)?));
         Ok(())
     });
+    let mut lands = None;
+    open(Lands::FILE, &mut |p, _| {
+        lands = Some(Lands::read(p)?);
+        Ok(())
+    });
     let [w, s, e, n] = m.bbox;
     let dataset = Dataset {
+        lands,
         territory: place,
         on_demand: AtomicBool::new(false),
         bbox: BBox {

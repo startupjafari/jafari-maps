@@ -176,6 +176,9 @@ fn publish_base(data: &Path) {
             place(11, Class::CITY, "Париж", 2.35, 48.85),
         ],
     );
+    let france = json!({"lands": [{"names": {"en": "France", "ru": "Франция"},
+        "polygons": [[[[0, 44], [6, 44], [6, 50], [0, 50]]]]}]});
+    std::fs::write(dir.join("countries.json"), france.to_string()).unwrap();
     finish(&dir, Class::OCEAN, BASE, "1");
     edit(&dir, |v| {
         v["bbox"] = json!([-180, -85, 180, 85]);
@@ -272,7 +275,12 @@ async fn one_map_of_several_countries() {
     for (lon, dataset) in [(65, json!("west")), (85, json!("east")), (-30, json!(null))] {
         let r = c.get(&format!("/api/v1/world/at?lat=43&lon={lon}")).await;
         assert_eq!(r.json()["dataset"], dataset);
+        assert_eq!(r.json()["country"], json!(null));
     }
+    // Not installed, but the overview knows whose land it is.
+    let r = c.get("/api/v1/world/at?lat=47&lon=2").await.json();
+    assert_eq!(r["dataset"], json!(null));
+    assert_eq!(r["country"]["ru"], "Франция");
 
     // A country goes: another version. Pages of the last one get the tiles
     // of today, and those it had no part in keep their tags.
@@ -472,7 +480,7 @@ async fn checked_files_are_not_read_again() {
     let state = s.config.state_dir.join("checked.json");
     let read = || -> Value { serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap() };
     let before = read();
-    assert_eq!(before.as_object().unwrap().len(), 3 + 2 * 5);
+    assert_eq!(before.as_object().unwrap().len(), 4 + 2 * 5);
     let TestServer {
         dir,
         config,

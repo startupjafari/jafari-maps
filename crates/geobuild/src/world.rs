@@ -2,15 +2,16 @@
 //! surrounds the detailed data at small scales.
 
 use crate::extsort::Sorter;
-use crate::{Progress, Stats, add, features, rings};
-use anyhow::{Context, Result};
-use geocore::{Attrs, Class, Coord, Feature, FeatureId, Geometry, SourceKind};
+use crate::{Progress, Stats, add, features, rings, territory};
+use anyhow::{Context, Result, ensure};
+use geocore::{Attrs, BBox, Class, Coord, Feature, FeatureId, Geometry, Polygon, SourceKind};
 use geoformat::features::{self as format, FeatureWriter};
 use geoformat::tile::keys;
 use geoformat::{ContainerWriter, FileKind};
 use geosource::registry;
 use geosource::shapefile::{Shape, Table, shapes, unzip};
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 /// Archives that [`build`] expects in its input directory.
@@ -20,6 +21,9 @@ pub const FILES: [&str; 4] = [
     "ne_10m_admin_0_boundary_lines_land.zip",
     "ne_10m_admin_0_countries.zip",
 ];
+
+/// Towns, only in the overview that is a map of its own.
+const PLACES: &str = "ne_10m_populated_places.zip";
 
 /// Features of the overview have ids `Other` | table | row.
 fn id(table: usize, row: usize) -> FeatureId {
@@ -45,7 +49,102 @@ pub fn build_base(dir: &Path, out: &Path, meta: &str, progress: Progress) -> Res
         world: None,
         meta: meta.into(),
     };
+    lands(dir)?.write(&out.join(Lands::FILE))?;
     crate::build_tiles(&features, &out.join("tiles.jgf"), &opts, progress)
+}
+
+/// Outlines of countries, to say whose land a place is where no country is
+/// installed. Coarse: about a kilometre.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Lands {
+    lands: Vec<Land>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Land {
+    names: BTreeMap<String, String>,
+    polygons: territory::Rings,
+    #[serde(skip)]
+    parts: Vec<(BBox, Polygon)>,
+}
+
+impl Lands {
+    pub const FILE: &str = "countries.json";
+    const MAX_BYTES: u64 = 32 << 20;
+    /// Metres.
+    const TOLERANCE: f64 = 1000.0;
+
+    fn write(&self, path: &Path) -> Result<()> {
+        Ok(std::fs::write(path, serde_json::to_vec(self)?)?)
+    }
+
+    pub fn read(path: &Path) -> Result<Self> {
+        let len = std::fs::metadata(path)?.len();
+        ensure!(len <= Self::MAX_BYTES, "{} is too large", Self::FILE);
+        let mut out: Self = serde_json::from_slice(&std::fs::read(path)?)?;
+        let mut points = 0;
+        for l in &mut out.lands {
+            let polygons = territory::from_rings(std::mem::take(&mut l.polygons), &mut points)?;
+            l.parts = polygons
+                .into_iter()
+                .map(|p| (BBox::of(p.outer.iter().copied()), p))
+                .collect();
+        }
+        Ok(out)
+    }
+
+    /// Names of the country at a place; `None` at sea.
+    pub fn at(&self, c: Coord) -> Option<&BTreeMap<String, String>> {
+        let here = |(b, p): &(BBox, Polygon)| b.contains(c) && rings::contains(p, c);
+        let land = self.lands.iter().find(|l| l.parts.iter().any(here))?;
+        Some(&land.names)
+    }
+}
+
+fn lands(dir: &Path) -> Result<Lands> {
+    let (list, table) = open(dir, FILES[3])?;
+    let mut out = Lands::default();
+    for (row, shape) in list.into_iter().enumerate() {
+        let Shape::Rings(r) = shape else { continue };
+        let parts = rings::nest(r).into_iter().filter_map(|p| {
+            let small = |r: &Vec<Coord>| territory::simplify(r, Lands::TOLERANCE);
+            Some(Polygon {
+                outer: small(&p.outer).unwrap_or(p.outer),
+                holes: p.holes.iter().filter_map(small).collect(),
+            })
+        });
+        let names: BTreeMap<_, _> = names(&table, row, true).into_iter().collect();
+        out.lands.push(Land {
+            names,
+            polygons: territory::to_rings(&parts.collect::<Vec<_>>()),
+            parts: Vec::new(),
+        });
+    }
+    Ok(out)
+}
+
+/// `(language, name)` of a country. Natural Earth has no Kazakh ones.
+fn names(table: &Table, row: usize, kazakh: bool) -> Vec<(String, String)> {
+    let get = |f: &str| table.get(row, f);
+    let known = |r: &&registry::Region| r.country == get("adm0_a3").as_deref();
+    let known = registry::REGIONS.iter().find(known).filter(|_| kazakh);
+    [
+        ("en", get("name_en").or_else(|| get("name"))),
+        ("ru", get("name_ru")),
+        ("kk", known.map(|r| r.names[0].to_owned())),
+    ]
+    .into_iter()
+    .filter_map(|(l, n)| Some((l.to_owned(), n?)))
+    .collect()
+}
+
+fn open(dir: &Path, name: &str) -> Result<(Vec<Shape>, Table)> {
+    let path = dir.join(name);
+    let zip = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    let list = shapes(&unzip(&zip, ".shp")?)?;
+    let table = Table::parse(&unzip(&zip, ".dbf")?)?;
+    ensure!(list.len() == table.len(), "{name}: shapes without rows");
+    Ok((list, table))
 }
 
 /// ISO 3166-1 alpha-2 by the code of Natural Earth.
@@ -69,13 +168,11 @@ fn convert(dir: &Path, out: &Path, meta: &str, alone: bool, progress: Progress) 
     std::fs::create_dir_all(tmp)?;
     let sorter = Sorter::new(tmp, 48 << 20)?;
     let mut stats = Stats::default();
-    for (n, name) in FILES.iter().enumerate() {
+    // Archives that were downloaded for a country before have no towns.
+    let places = Some(PLACES).filter(|p| alone && dir.join(p).exists());
+    for (n, name) in FILES.into_iter().chain(places).enumerate() {
         progress(name, n as f32 / FILES.len() as f32);
-        let path = dir.join(name);
-        let zip = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-        let list = shapes(&unzip(&zip, ".shp")?)?;
-        let table = Table::parse(&unzip(&zip, ".dbf")?)?;
-        anyhow::ensure!(list.len() == table.len(), "{name}: shapes without rows");
+        let (list, table) = open(dir, name)?;
         sorter.with(|w| {
             for (row, shape) in list.into_iter().enumerate() {
                 let Some((class, geometry, attrs)) = feature(n, &table, row, shape, &codes, alone)
@@ -169,12 +266,13 @@ fn feature(
             {
                 return None;
             }
-            set("name", get("name_en").or_else(|| get("name")));
-            set("name:ru", get("name_ru"));
-            if alone {
-                let known = |r: &&registry::Region| r.country == get("adm0_a3").as_deref();
-                let known = registry::REGIONS.iter().find(known);
-                set("name:kk", known.map(|r| r.names[0].to_owned()));
+            for (lang, name) in names(table, row, alone) {
+                let key = if lang == "en" {
+                    "name".into()
+                } else {
+                    format!("name:{lang}")
+                };
+                set(&key, Some(name));
             }
             let people = num("pop_est").filter(|v| *v > 0.0);
             set("population", people.map(|v| format!("{v:.0}")));
@@ -191,7 +289,64 @@ fn feature(
             set("min_zoom", Some(format!("{zoom:.0}")));
             (Class::COUNTRY, Geometry::Points(vec![at]))
         }
+        (4, _) => {
+            let num = |f: &str| get(f)?.parse::<f64>().ok();
+            let kind = get("featurecla")?.to_ascii_lowercase();
+            if !kind.contains("capital") && kind != "populated place" {
+                return None;
+            }
+            let at = Coord::from_degrees(num("longitude")?, num("latitude")?);
+            set("name", get("name_en").or_else(|| get("name")));
+            set("name:ru", get("name_ru"));
+            let people = num("pop_max").filter(|v| *v > 0.0);
+            set("population", people.map(|v| format!("{v:.0}")));
+            let capital = kind == "admin-0 capital";
+            set("capital", capital.then(|| "yes".into()));
+            let zoom = (num("min_zoom")? - 1.0).max(2.0).floor();
+            set("min_zoom", Some(format!("{zoom:.0}")));
+            let large = capital || people.is_some_and(|p| p >= 100_000.0);
+            let class = if large { Class::CITY } else { Class::TOWN };
+            (class, Geometry::Points(vec![at]))
+        }
         _ => return None,
     };
     Some((class, geometry, attrs))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lands_are_found_by_a_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(Lands::FILE);
+        let read = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            Lands::read(&path)
+        };
+        // With a lake or another country inside.
+        let good = r#"{"lands":[{"names":{"en":"A"},"polygons":[
+            [[[0,0],[10,0],[10,10],[0,10]],[[4,4],[6,4],[6,6],[4,6]]],
+            [[[20,0],[21,0],[21,1]]]]}]}"#;
+        let lands = read(good).unwrap();
+        let at = |lon: f64, lat: f64| lands.at(Coord::from_degrees(lon, lat)).map(|n| &n["en"]);
+        assert_eq!(at(1.0, 1.0).unwrap(), "A");
+        assert_eq!(at(20.9, 0.5).unwrap(), "A");
+        assert!(at(5.0, 5.0).is_none() && at(15.0, 5.0).is_none());
+        for bad in [
+            "",
+            "{",
+            r#"{"lands":[{"names":{},"polygons":[[]]}]}"#,
+            r#"{"lands":[{"names":{},"polygons":[[[[0,0],[1,1]]]]}]}"#,
+            r#"{"lands":[{"names":{},"polygons":[[[[0,0],[999,1],[2,2]]]]}]}"#,
+        ] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(Lands::MAX_BYTES + 1)
+            .unwrap();
+        assert!(Lands::read(&path).is_err());
+    }
 }

@@ -40,7 +40,7 @@ pub struct Country {
     pub polygons: Vec<Polygon>,
 }
 
-type Rings = Vec<Vec<Vec<[f64; 2]>>>;
+pub(crate) type Rings = Vec<Vec<Vec<[f64; 2]>>>;
 
 #[derive(Serialize, Deserialize)]
 struct File {
@@ -73,7 +73,7 @@ pub fn contains(polys: &[Polygon], p: Coord) -> bool {
     polys.iter().any(|x| rings::contains(x, p))
 }
 
-fn to_rings(polys: &[Polygon]) -> Rings {
+pub(crate) fn to_rings(polys: &[Polygon]) -> Rings {
     let ring = |r: &Vec<Coord>| r.iter().map(|c| [c.lon_deg(), c.lat_deg()]).collect();
     polys
         .iter()
@@ -86,7 +86,7 @@ fn to_rings(polys: &[Polygon]) -> Rings {
         .collect()
 }
 
-fn from_rings(list: Rings, points: &mut usize) -> Result<Vec<Polygon>> {
+pub(crate) fn from_rings(list: Rings, points: &mut usize) -> Result<Vec<Polygon>> {
     let mut out = Vec::with_capacity(list.len());
     for p in list {
         let mut rings = Vec::with_capacity(p.len());
@@ -269,8 +269,12 @@ pub fn build(features: &Path, limits: Vec<Polygon>, countries: Vec<String>) -> R
             })
             .filter_map(|p| {
                 Some(Polygon {
-                    outer: simplify(&p.outer)?,
-                    holes: p.holes.iter().filter_map(|h| simplify(h)).collect(),
+                    outer: simplify(&p.outer, TOLERANCE)?,
+                    holes: p
+                        .holes
+                        .iter()
+                        .filter_map(|h| simplify(h, TOLERANCE))
+                        .collect(),
                 })
             })
             .collect();
@@ -292,7 +296,7 @@ pub fn build(features: &Path, limits: Vec<Polygon>, countries: Vec<String>) -> R
 }
 
 /// Douglas and Peucker's method for a ring; `None` if nothing is left.
-fn simplify(ring: &[Coord]) -> Option<Vec<Coord>> {
+pub(crate) fn simplify(ring: &[Coord], tolerance: f64) -> Option<Vec<Coord>> {
     let first = *ring.first()?;
     // The point farthest from the first divides the ring into two lines.
     let far = (1..ring.len()).max_by_key(|&i| {
@@ -330,7 +334,7 @@ fn simplify(ring: &[Coord]) -> Option<Vec<Coord>> {
             })
             .max_by(|x, y| x.0.total_cmp(&y.0));
         if let Some((d, i)) = worst
-            && d > TOLERANCE
+            && d > tolerance
         {
             keep[i] = true;
             stack.extend([(a, i), (i, b)]);
@@ -415,7 +419,7 @@ mod tests {
         r.extend(side(&|i| (1_000_000 - i, 1_000_000 + off(i))));
         r.extend(side(&|i| (off(i), 1_000_000 - i)));
         let ring: Vec<Coord> = r.into_iter().map(|(x, y)| Coord::new(x, y)).collect();
-        let s = simplify(&ring).unwrap();
+        let s = simplify(&ring, TOLERANCE).unwrap();
         assert!(s.len() < 12, "{}", s.len());
         let (a, b) = (geodesy::ring_area(&ring), geodesy::ring_area(&s));
         assert!((a - b).abs() < a * 0.01);

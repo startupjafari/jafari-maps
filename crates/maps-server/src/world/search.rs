@@ -258,19 +258,8 @@ impl World {
     }
 
     /// The country of a place by the overview; `None` at sea.
-    pub fn country(&self, c: Coord) -> Result<Option<BTreeMap<&'static str, String>>> {
-        let Some(index) = &self.base.search else {
-            return Ok(None);
-        };
-        let mut out = BTreeMap::new();
-        for lang in ["kk", "ru", "en"] {
-            let hits = index.reverse(c, lang, 50);
-            let hits = hits.map_err(super::tiles::damage(&self.base))?;
-            if let Some(h) = hits.into_iter().find(|h| h.class == "country") {
-                out.insert(lang, h.name);
-            }
-        }
-        Ok((!out.is_empty()).then_some(out))
+    pub fn country(&self, c: Coord) -> Option<&BTreeMap<String, String>> {
+        self.base.lands.as_ref()?.at(c)
     }
 
     pub fn reverse(&self, c: Coord, lang: &str, limit: usize) -> Result<Found> {
