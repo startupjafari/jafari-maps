@@ -113,6 +113,19 @@ pub const GEONAMES: Source = Source {
     notice: "",
 };
 
+/// Labels of Wikidata, joined to the map by the tag `wikidata`.
+pub const WIKIDATA: Source = Source {
+    id: "wikidata",
+    name: "Wikidata",
+    license: "CC0-1.0",
+    attribution: "Wikidata",
+    url: "https://www.wikidata.org/wiki/Wikidata:Licensing",
+    share_alike: false,
+    mergeable: true,
+    namespace: 4,
+    notice: "",
+};
+
 /// License of a source whose every file has its own; records of such files
 /// carry an identifier that [`terms`] knows.
 pub const PER_FILE: &str = "LicenseRef-PerFile";
@@ -124,6 +137,8 @@ pub const SOURCES: &[Source] = &[
     OVERTURE,
     OPENADDRESSES,
     GEONAMES,
+    WIKIDATA,
+    crate::cldr::SOURCE,
 ];
 
 /// What a license lets us do with a single record or file.
@@ -343,6 +358,12 @@ pub const NATURAL_EARTH_FILES: &[Pinned] = &[
         "https://naciscdn.org/naturalearth/10m/cultural/ne_10m_admin_0_countries.zip",
         4_930_492,
         "ce1ac7036499a0edd641fbc093cd209a98f96a49d2eca8480aaacad35138a7f6",
+    ),
+    (
+        "ne_10m_populated_places.zip",
+        "https://naciscdn.org/naturalearth/10m/cultural/ne_10m_populated_places.zip",
+        2_811_199,
+        "cd149186f03d2603e0410da399b980a4357d0ac32d3a2305a49ed3dffcc41d7b",
     ),
 ];
 

@@ -3,6 +3,7 @@
 //! Everything that grows with the size of a country goes through a temporary
 //! file ([`extsort`], [`nodes`]); memory holds only indexes and small batches.
 
+mod cities;
 pub mod classify;
 pub mod clean;
 pub mod clip;

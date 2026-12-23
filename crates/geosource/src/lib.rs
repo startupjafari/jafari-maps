@@ -1,6 +1,7 @@
 //! Reading and downloading open geographic data.
 
 pub mod cells;
+pub mod cldr;
 pub mod fetch;
 pub mod geonames;
 pub mod geotiff;
@@ -9,4 +10,5 @@ pub mod overture;
 pub mod pbf;
 pub mod registry;
 pub mod shapefile;
+pub mod wikidata;
 pub mod wkb;

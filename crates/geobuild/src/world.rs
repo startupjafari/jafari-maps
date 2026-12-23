@@ -2,7 +2,7 @@
 //! surrounds the detailed data at small scales.
 
 use crate::extsort::Sorter;
-use crate::{Progress, Stats, add, features, rings};
+use crate::{Progress, Stats, add, cities, features, rings};
 use anyhow::{Context, Result};
 use geocore::{Attrs, Class, Coord, Feature, FeatureId, Geometry, SourceKind};
 use geoformat::features::{self as format, FeatureWriter};
@@ -10,12 +10,14 @@ use geoformat::{ContainerWriter, FileKind};
 use geosource::shapefile::{Shape, Table, shapes, unzip};
 use std::path::Path;
 
-/// Archives that [`build`] expects in its input directory.
-pub const FILES: [&str; 4] = [
+/// Archives that [`build`] expects in its input directory. Copies made before
+/// the last one was added do without cities.
+pub const FILES: [&str; 5] = [
     "ne_10m_ocean.zip",
     "ne_10m_lakes.zip",
     "ne_10m_admin_0_boundary_lines_land.zip",
     "ne_10m_admin_0_countries.zip",
+    cities::FILE,
 ];
 
 /// Features of the overview have ids `Other` | table | row.
@@ -34,16 +36,27 @@ pub fn build(dir: &Path, out: &Path, meta: &str, progress: Progress) -> Result<S
     for (n, name) in FILES.iter().enumerate() {
         progress(name, n as f32 / FILES.len() as f32);
         let path = dir.join(name);
+        if *name == cities::FILE && !path.exists() {
+            add(&mut stats.dropped, "no file of cities", 1);
+            continue;
+        }
         let zip = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
         let list = shapes(&unzip(&zip, ".shp")?)?;
         let table = Table::parse(&unzip(&zip, ".dbf")?)?;
         anyhow::ensure!(list.len() == table.len(), "{name}: shapes without rows");
+        let kazakh = match n {
+            3 => cities::countries_in_kazakh(&table),
+            _ => Default::default(),
+        };
         sorter.with(|w| {
             for (row, shape) in list.into_iter().enumerate() {
-                let Some((class, geometry, attrs)) = feature(n, &table, row, shape) else {
+                let Some((class, geometry, mut attrs)) = feature(n, &table, row, shape) else {
                     add(&mut stats.dropped, "not used on the map", 1);
                     continue;
                 };
+                if let Some(name) = kazakh.get(&row) {
+                    attrs.set("name:kk", *name);
+                }
                 add(
                     &mut stats.classes,
                     class.info().map_or("unknown", |i| i.name),
@@ -134,6 +147,7 @@ fn feature(
             set("min_zoom", Some(format!("{zoom:.0}")));
             (Class::COUNTRY, Geometry::Points(vec![at]))
         }
+        (4, shape) => return cities::city(table, row, shape),
         _ => return None,
     };
     Some((class, geometry, attrs))

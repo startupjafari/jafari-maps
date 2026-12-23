@@ -104,6 +104,14 @@ fn the_overview_neither_floods_nor_repeats_the_data() {
                 area(&lake),
                 &[("name", "Көл")],
             ),
+            // Just outside the border, as extracts have it.
+            feature(
+                SourceKind::Node,
+                3,
+                Class::TOWN,
+                Geometry::Points(vec![at(48.0, 50.0)]),
+                &[("name", "Ours"), ("wikidata", "Q1")],
+            ),
         ],
     );
     // An ocean that winds around the country and leaves the land open to the
@@ -130,6 +138,11 @@ fn the_overview_neither_floods_nor_repeats_the_data() {
     let old_lake = [(54.0, 44.0), (58.0, 44.0), (58.0, 48.0), (54.0, 48.0)];
     let lines = |p: &[(f64, f64)]| Geometry::Lines(vec![ring(p)]);
     let o = SourceKind::Other;
+    let city = |id, p: (f64, f64), wikidata| {
+        let place = Geometry::Points(vec![at(p.0, p.1)]);
+        let a = [("name", wikidata), ("wikidata", wikidata), ("min_zoom", "4")];
+        feature(o, id, Class::CITY, place, &a)
+    };
     write(
         &path("world.jgf"),
         &[
@@ -149,10 +162,14 @@ fn the_overview_neither_floods_nor_repeats_the_data() {
                 &[("left", "There"), ("right", "Beyond")],
             ),
             feature(o, 4, Class::LAKE, area(&old_lake), &[("name", "Lake")]),
+            // Known to the data by its id; inside the country; elsewhere.
+            city(5, (48.1, 50.0), "Q1"),
+            city(6, (60.0, 50.0), "Q2"),
+            city(7, (72.0, 50.0), "Q3"),
         ],
     );
     let opts = TileOptions {
-        max_zoom: 8,
+        max_zoom: 10,
         world: Some(path("world.jgf")),
         ..TileOptions::default()
     };
@@ -180,6 +197,15 @@ fn the_overview_neither_floods_nor_repeats_the_data() {
             assert_eq!(covered(&t, Class::OCEAN, p), 1, "zoom {z}");
         }
     }
+    let cities = |z, lon, lat| {
+        let (t, _) = tile(&out, z, at(lon, lat));
+        let all = t.layers.iter().flat_map(|l| &l.features);
+        all.filter(|f| f.class == Class::CITY).count()
+    };
+    for z in 0..=10 {
+        assert_eq!(cities(z, 72.0, 50.0), usize::from((4..=9).contains(&z)), "{z}");
+    }
+    assert_eq!((cities(8, 48.1, 50.0), cities(8, 60.0, 50.0)), (0, 0));
     // One line across the western border, and the far border is there.
     let crossings = |c: Coord, vertical: bool| {
         let (t, p) = tile(&out, 5, c);
