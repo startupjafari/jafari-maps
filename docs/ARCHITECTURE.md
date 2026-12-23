@@ -30,6 +30,8 @@ PBF ──► geobuild ──► features.jgf ──► geobuild (тайлы) �
 | `crates/geobuild` | OSM → `features.jgf` → `tiles.jgf` |
 | `crates/geofusion` | слияние OSM с другими источниками, см. [GEOFUSION.md](GEOFUSION.md) |
 | `crates/mappackage` | пакеты карт, см. [PACKAGES.md](PACKAGES.md) |
+| `crates/dataengine` | внешние источники данных, см. [DATA_ENGINE.md](DATA_ENGINE.md) |
+| `crates/datahub` | подготовка пакетов для закрытых сетей, см. [DATA_HUB.md](DATA_HUB.md) |
 | `crates/routing` | граф дорог, маршруты, манёвры |
 | `crates/geosearch` | индекс, поиск, геокодирование |
 | `crates/mapengine` | движок отображения (wgpu), без привязки к платформе |
@@ -165,6 +167,10 @@ interface JafariMap {
 ```
 
 Zoom — вещественный 0..22, тайл 512 CSS-пикселей на своём масштабе; данные выше `max_zoom` растягиваются.
+
+## Открытые данные
+
+Каталог слоёв, источники и пакеты слоёв — [P1_OPEN_DATA.md](P1_OPEN_DATA.md).
 
 ## Рельеф
 

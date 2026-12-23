@@ -23,4 +23,10 @@ Apache License, Version 2.0; changed: selected, merged, reformatted.
 Contains data of GeoNames (extra-geonames.jgf, search-geonames.jgf), CC BY 4.0,
 https://www.geonames.org; changed: selected and reformatted.
 
+Open data layers are downloaded by an installation or arrive in packages; none
+of them is part of the source code. Their licenses and credits are in
+docs/SOURCES.md and are shown with every layer. Samples of answers in
+crates/dataengine/tests/data keep the licenses of their sources (see the
+README there).
+
 Flag images: flag-icons, Copyright (c) 2013 Panayiotis Lipiridis, MIT License.

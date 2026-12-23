@@ -67,7 +67,7 @@ pub trait Control: Sync { fn progress(&self, done: u64, total: u64); fn state(&s
 
 | | online | on-premise | air-gapped |
 |---|---|---|---|
-| Сервер обращается наружу | нет | нет | нет |
+| Сервер обращается наружу | нет (с 0.3.0 — [Data Engine](P1_OPEN_DATA.md)) | нет (то же) | нет |
 | `jmaps fetch` | да | да | отказ до открытия соединения |
 | LDAP | любой адрес | любой адрес | только частные адреса |
 
