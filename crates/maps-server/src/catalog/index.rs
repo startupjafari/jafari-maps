@@ -56,12 +56,29 @@ const OVERVIEW_ZOOM: u32 = 11;
 /// Objects under one box.
 const STEP: usize = 64;
 const NONE: u32 = u32::MAX;
+/// Parts of the file closer than this are read from the disk as one.
+const GAP: usize = 32 << 10;
 /// Between the names of a record; removed from the names themselves.
 const FIELD: char = '\u{1f}';
 /// A place mapped as a node and again as an area, not farther than this.
 const SAME_PLACE_METRES: f64 = 150.0;
 /// Exact geometry is written to the disk in parts of this size.
 const PART: usize = 1 << 20;
+
+/// Ranges in order of their starts, those with less than `gap` between them
+/// made one.
+fn joined(parts: impl IntoIterator<Item = Range<usize>>, gap: usize) -> Vec<Range<usize>> {
+    let mut out: Vec<Range<usize>> = Vec::new();
+    for r in parts {
+        match out.last_mut() {
+            Some(l) if l.start <= r.start && r.start <= l.end.saturating_add(gap) => {
+                l.end = l.end.max(r.end);
+            }
+            _ => out.push(r),
+        }
+    }
+    out
+}
 
 /// A box on the integer world of [`WorldPoint`]: west, north, east, south.
 pub type WorldBox = [u32; 4];
@@ -633,7 +650,76 @@ impl LayerIndex {
             classes.push((Class(*class), first..boxes.len()));
         }
         (this.boxes, this.classes) = (boxes, classes);
+        // Everything has been read once; what is dropped from memory later
+        // comes back by the parts below, not by megabytes around each page.
+        this.file.read_sparsely();
         Ok(this)
+    }
+
+    /// Asks for parts of a column that are about to be read, in any order.
+    fn ahead<T>(&self, all: &[T], mut parts: Vec<Range<usize>>) {
+        parts.sort_unstable_by_key(|r| r.start);
+        for r in joined(parts, GAP / size_of::<T>()) {
+            if let Some(part) = all.get(r) {
+                self.file.fetch(part);
+            }
+        }
+    }
+
+    /// Asks for what [`Self::runs`] of these classes will need.
+    pub fn runs_ahead(
+        &self,
+        c: &Columns,
+        classes: impl Iterator<Item = Class>,
+        window: Option<WorldBox>,
+        extents: bool,
+    ) {
+        let mut runs: Vec<_> = classes.flat_map(|k| self.runs(k, window)).collect();
+        runs.sort_unstable_by_key(|r| r.start);
+        let runs = joined(runs, GAP / size_of::<u64>());
+        self.ahead(c.kinds, runs.clone());
+        self.ahead(c.twins, runs.clone());
+        self.ahead(c.at, runs.clone());
+        self.ahead(c.names, runs.clone());
+        if extents {
+            self.ahead(c.extent, runs.clone());
+            let used = runs.into_iter().flatten().map(|i| c.extent[i]);
+            let used = used.filter(|e| *e != NONE).map(|e| e as usize);
+            self.ahead(c.extents, joined(used.map(|e| e..e + 1), 0));
+        }
+    }
+
+    /// Asks for the ids and the names of these objects.
+    pub fn names_ahead(&self, c: &Columns, objects: &[usize]) {
+        self.ahead(c.ids, objects.iter().map(|i| *i..i + 1).collect());
+        self.ahead(c.names, objects.iter().map(|i| *i..i + 1).collect());
+        let names = || objects.iter().map(|i| c.names[*i] as usize);
+        self.ahead(c.offsets, names().map(|n| n..n + 2).collect());
+        let text = names().map(|n| c.offsets[n] as usize..c.offsets[n + 1] as usize);
+        self.ahead(c.text, text.collect());
+    }
+
+    /// Asks for every name.
+    pub fn text_ahead(&self, c: &Columns) {
+        self.file.fetch(c.offsets);
+        self.file.fetch(c.text);
+    }
+
+    fn shapes_ahead(&self, c: &Columns, objects: &[usize], zoom: u32) {
+        let extents = || {
+            let all = objects.iter().map(|i| c.extent[*i] as usize);
+            all.filter(|e| *e < c.extents.len())
+        };
+        let offsets = extents().map(|e| e..e + 2).collect();
+        if zoom <= OVERVIEW_ZOOM {
+            self.ahead(c.rough_at, offsets);
+            let at = |e: usize| c.rough_at[e] as usize;
+            self.ahead(c.rough, extents().map(|e| at(e)..at(e + 1)).collect());
+        } else {
+            self.ahead(c.exact_at, offsets);
+            let at = |e: usize| c.exact_at[e] as usize;
+            self.ahead(c.exact, extents().map(|e| at(e)..at(e + 1)).collect());
+        }
     }
 
     pub fn columns(&self) -> geoformat::Result<Columns<'_>> {
@@ -695,6 +781,7 @@ impl LayerIndex {
         mut f: impl FnMut(usize, &Geometry) -> bool,
     ) -> geoformat::Result<()> {
         let c = self.columns()?;
+        self.shapes_ahead(&c, wanted, zoom);
         for (n, i) in wanted.iter().enumerate() {
             if let Some(g) = c.shape(*i, zoom)?
                 && !f(n, &g)
@@ -750,6 +837,14 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn near_parts_are_read_as_one() {
+        let of = |gap| joined([0..4, 4..5, 7..9, 8..8, 20..21, 3..4], gap);
+        assert_eq!(of(0), [0..5, 7..9, 20..21, 3..4]);
+        assert_eq!(of(2), [0..9, 20..21, 3..4]);
+        assert!(joined([], 5).is_empty());
     }
 
     #[test]

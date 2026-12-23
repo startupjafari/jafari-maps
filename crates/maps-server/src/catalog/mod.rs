@@ -155,6 +155,9 @@ impl View {
         window: Option<WorldBox>,
         mut f: impl FnMut(usize, u8),
     ) {
+        let shaped = self.geometry != table::Geometry::Point;
+        let classes = self.classes.iter().map(|k| k.0);
+        index.runs_ahead(c, classes, window, shaped && window.is_some());
         for (class, kinds) in &self.classes {
             for i in index.runs(*class, window).flatten() {
                 let category = kinds[usize::from(c.kinds[i])];
@@ -268,7 +271,9 @@ pub fn matching(index: &LayerIndex, words: &[String]) -> geoformat::Result<Match
     if words.is_empty() {
         return Ok(None);
     }
-    Ok(Some(index.columns()?.matching(words)))
+    let c = index.columns()?;
+    index.text_ahead(&c);
+    Ok(Some(c.matching(words)))
 }
 
 pub fn map_marks(
@@ -318,6 +323,8 @@ pub fn map_marks(
         id_of(view.classes[n].1[usize::from(c.kinds[i])])
     };
     let (groups, mut truncated) = grouper.finish();
+    let alone = groups.iter().filter(|g| g.n == 1).map(|g| g.first);
+    index.names_ahead(&c, &alone.collect::<Vec<_>>());
     let marks = groups
         .iter()
         .map(|g| {
@@ -336,6 +343,7 @@ pub fn map_marks(
     drawn.truncate(MAX_SHAPES);
     let order: Vec<usize> = drawn.iter().map(|d| d.1).collect();
     let (mut out, mut room) = (Vec::new(), MAX_VERTICES);
+    index.names_ahead(&c, &order);
     index.shapes(&order, w.zoom, |n, g| {
         let Some((d, vertices)) = draw(g, w) else {
             return true;

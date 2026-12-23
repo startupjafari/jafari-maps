@@ -155,6 +155,32 @@ impl Container {
         Ok(this)
     }
 
+    /// From now on a page that is not in memory is read alone, without its
+    /// neighbours: by default the system reads up to megabytes around it.
+    /// For files read here and there; what is used in a row is asked for
+    /// with [`Container::fetch`].
+    pub fn read_sparsely(&self) {
+        #[cfg(all(feature = "native", unix))]
+        if let Data::Mapped(m) = &self.data {
+            // Advice only: without it the answers are the same.
+            let _ = m.advise(memmap2::Advice::Random);
+        }
+    }
+
+    /// Asks the system to begin reading a part of a section into memory.
+    pub fn fetch<T>(&self, part: &[T]) {
+        #[cfg(all(feature = "native", unix))]
+        if let Data::Mapped(m) = &self.data {
+            let start = (part.as_ptr() as usize).checked_sub(m.as_ptr() as usize);
+            let len = size_of_val(part);
+            if let Some(at) = start.filter(|a| len > 0 && a + len <= m.len()) {
+                let _ = m.advise_range(memmap2::Advice::WillNeed, at, len);
+            }
+        }
+        #[cfg(not(all(feature = "native", unix)))]
+        let _ = part;
+    }
+
     fn bytes(&self) -> &[u8] {
         match &self.data {
             Data::Owned(a) => &bytemuck::cast_slice(&a.words)[..a.len],
@@ -586,6 +612,27 @@ mod tests {
         w.array(*b"NUMS", &[1u32, 2, 3]).unwrap();
         w.finish().unwrap();
         path
+    }
+
+    #[test]
+    fn advice_changes_no_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = sample(dir.path());
+        let bytes = std::fs::read(&path).unwrap();
+        for c in [
+            Container::open(&path, FileKind::Tiles).unwrap(),
+            Container::from_bytes(&bytes, FileKind::Tiles).unwrap(),
+        ] {
+            c.read_sparsely();
+            let all = c.array::<u32>(*b"NUMS").unwrap();
+            c.fetch(all);
+            c.fetch(&all[1..2]);
+            c.fetch(&all[3..]);
+            // Not of this file at all.
+            c.fetch(&[1u64, 2]);
+            assert_eq!(all, [1, 2, 3]);
+            c.verify().unwrap();
+        }
     }
 
     #[test]
