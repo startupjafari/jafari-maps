@@ -340,8 +340,10 @@ Docker Compose: сделайте копию (`--profile backup run --rm backup`)
 ```sh
 docker compose down
 docker run --rm --network none -v jafari-maps_state:/var/lib/jafari-maps/state -v jafari-maps_backups:/backups:ro \
-  jafari-maps:<новая версия> state restore /backups/<копия>
+  jafari-maps:<прежняя версия> state restore /backups/<копия>
 ```
+
+Именно **прежним** образом: новый сразу переведёт восстановленную базу на свою схему.
 
 `rollback` без ключа проверяет, читает ли прежняя программа нынешнюю базу. Если новая версия её изменила, потребуется
 `--restore-state`: вернётся копия, сделанная перед обновлением, а учётные записи, места и слои, появившиеся после него, останутся

@@ -492,7 +492,8 @@ cmd_server() {
       return ;;
     *) remote "${SUDO[@]}" bash "$current/install.sh" "$action" "${restore[@]}" </dev/null; return ;;
   esac
-  remote "${SUDO[@]}" bash "$current/install.sh" status </dev/null
+  # Ответа уже дождался install.sh. У нового Data Hub расписание ещё стоит: нет ключа.
+  remote "${SUDO[@]}" bash "$current/install.sh" status </dev/null || true
 }
 cmd_reset() {
   local what=server yes=0 a answer
