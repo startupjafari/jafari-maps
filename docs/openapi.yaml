@@ -5,7 +5,8 @@ info:
   description: >-
     Самостоятельный картографический сервер: тайлы, поиск, маршруты, места и слои.
     Координаты — [долгота, широта] в градусах, расстояния — метры, длительности — секунды.
-    Правила, которых не видно в схеме, — в docs/API.md. Маршруты сверяет тест openapi_matches_router.
+    Правила, которых не видно в схеме, — в docs/API.md. Маршруты, ответы и примеры сверяют тесты сервера.
+    Примеры ответов — настоящие (Казахстан, выгрузка OSM 21.12.2026); длинные списки в них сокращены, ключ скрыт.
 servers:
   - url: /
 tags:
@@ -76,6 +77,7 @@ paths:
           description: Готово
           content:
             application/json:
+              example: {"ldap": false, "mode": "air-gapped", "public_access": true, "setup_required": true, "version": "0.3.0"}
               schema: { $ref: '#/components/schemas/AuthStatus' }
         '403': { $ref: '#/components/responses/E403' }
         '429': { $ref: '#/components/responses/E429' }
@@ -98,6 +100,7 @@ paths:
           description: Создано, сессия открыта (Set-Cookie)
           content:
             application/json:
+              example: {"organization": {"id": "6d1a684191f386a8af5a0708748372e8", "name": "Example"}, "user": {"id": "f2d588d94f5a60d8470c43595b59a3aa", "login": "owner", "name": "Aida", "origin": "local", "role": "owner", "totp": false}}
               schema: { $ref: '#/components/schemas/Me' }
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
@@ -165,6 +168,7 @@ paths:
           description: Готово
           content:
             application/json:
+              example: {"organization": {"id": "6d1a684191f386a8af5a0708748372e8", "name": "Example"}, "user": {"id": "f2d588d94f5a60d8470c43595b59a3aa", "login": "owner", "name": "Aida", "origin": "local", "role": "owner", "totp": false}}
               schema: { $ref: '#/components/schemas/Me' }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
@@ -296,6 +300,7 @@ paths:
           description: Готово
           content:
             application/json:
+              example: [{"id": "kazakhstan", "version": "261221-platform", "names": {"en": "Kazakhstan", "kk": "Қазақстан", "ru": "Казахстан"}, "bbox": [46.4932179, 40.5686902, 87.3156336, 55.4430854], "min_zoom": 0, "max_zoom": 14, "attribution": [{"text": "© OpenStreetMap contributors", "url": "https://www.openstreetmap.org/copyright"}], "capabilities": ["tiles", "search", "routing", "terrain", "features"], "terrain": {"max_zoom": 11, "bbox": [46.0, 40.0, 88.0, 56.0]}, "profiles": ["car", "foot", "bicycle", "truck"]}]
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/Dataset' }
@@ -403,6 +408,7 @@ paths:
           description: Готово
           content:
             application/json:
+              example: {"heights": [872.6, 2311.8]}
               schema: { $ref: '#/components/schemas/Heights' }
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
@@ -437,6 +443,7 @@ paths:
           description: Готово
           content:
             application/json:
+              example: {"hits": [{"id": "w235578098", "class": "building", "name": "улица Толе Би 10", "address": "Тараз", "position": [71.4004433, 42.8989122], "bbox": null, "distance": null, "score": 0.887}]}
               schema: { $ref: '#/components/schemas/Hits' }
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
@@ -467,6 +474,7 @@ paths:
           description: Готово
           content:
             application/json:
+              example: {"hits": [{"id": "o304843833247516098", "class": "cinema", "name": "Bekmambetov Cinema", "address": "Bostandıq District, Almaty", "position": [76.9455649, 43.2380694], "bbox": null, "distance": 26.2, "score": 0.969}]}
               schema: { $ref: '#/components/schemas/Hits' }
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
@@ -495,6 +503,7 @@ paths:
           description: Готово
           content:
             application/json:
+              example: {"id": "w235578098", "class": "building", "name": null, "names": {}, "position": [71.4004433, 42.8989122], "bbox": [71.3999284, 42.8988232, 71.4009582, 42.8990012], "address": "улица Толе Би 10, Тараз", "attrs": {"addr:city": "Тараз", "addr:country": "KZ", "addr:housenumber": "10"}}
               schema: { $ref: '#/components/schemas/Feature' }
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
@@ -521,6 +530,7 @@ paths:
           description: Готово
           content:
             application/json:
+              example: {"groups": [{"id": "services", "names": {"en": "Services", "kk": "Қызметтер", "ru": "Услуги и учреждения"}}], "layers": [{"categories": [{"color": null, "count": 1438, "id": "hospital", "names": {"en": "Hospitals", "kk": "Ауруханалар", "ru": "Больницы"}}, {"color": null, "count": 1191, "id": "clinic", "names": {"en": "Clinics", "kk": "Емханалар мен клиникалар", "ru": "Поликлиники и клиники"}}], "classes": ["hospital", "clinic"], "color": "#EF4444", "count": 4376, "geometry": "point", "group": "services", "icon": "hospital", "id": "health", "legend": [], "min_zoom": 0, "names": {"en": "Healthcare", "kk": "Денсаулық сақтау", "ru": "Здравоохранение"}, "origin": "map", "raster": null, "source": {"attribution": "© OpenStreetMap contributors, Overture Maps Foundation", "id": "osm", "license": "ODbL-1.0; CDLA-Permissive-2.0 AND CC0-1.0 AND Apache-2.0 AND ODbL-1.0", "name": "OpenStreetMap, Overture Maps", "url": "https://www.openstreetmap.org/copyright"}, "status": "local", "time": {"fetched": "2026-12-23T10:33:28Z", "fresh_for": 7776000, "kind": "reference", "observed": "2026-12-21T21:22:51Z"}, "version": "261221-platform"}], "preparing": false}
               schema: { $ref: '#/components/schemas/Catalog' }
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
@@ -556,6 +566,7 @@ paths:
           description: Готово
           content:
             application/json:
+              example: {"layers": {"health": {"marks": [{"at": [76.93207, 43.24344], "category": "hospital", "id": "o353151954877941268", "n": 1, "name": "Центр Медицины Сна"}, {"at": [76.9322673, 43.2434477], "category": "hospital", "id": "o483040902764544624", "n": 1, "name": "Medline"}], "shapes": [], "total": 86, "truncated": false}}}
               schema: { $ref: '#/components/schemas/CatalogObjects' }
         '304': { description: Не изменилось }
         '400': { $ref: '#/components/responses/E400' }
@@ -588,6 +599,7 @@ paths:
           description: Готово
           content:
             application/json:
+              example: {"routes": [{"distance": 268.79, "duration": 199.23, "geometry": [[76.94549662932938, 43.23833188200707], [76.9456021, 43.2383378]], "bbox": [76.94549662932938, 43.23833188200707, 76.9470715, 43.2389357], "legs": [{"distance": 268.79, "duration": 199.23, "steps": [{"maneuver": "depart", "modifier": null, "exit": null, "name": "", "ref": "", "distance": 79.15, "duration": 59.66, "position": [76.94549662932938, 43.23833188200707], "geometry_index": 0, "bearing_after": 85, "instruction": "Двигайтесь на восток"}]}], "relief": true, "elevation": {"distance": [0.0, 29.9], "height": [872.6, 873.0], "ascent": 0, "descent": 0, "min": 873, "max": 875}}], "waypoints": [{"position": [76.94549662932938, 43.23833188200707], "distance": 3.56, "name": ""}, {"position": [76.9470672, 43.2389357], "distance": 8.99, "name": ""}]}
               schema: { $ref: '#/components/schemas/RouteResponse' }
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
@@ -743,6 +755,7 @@ paths:
           description: Создан
           content:
             application/json:
+              example: {"allowed_origins": ["https://example.kz"], "created": "2026-12-23T21:33:22Z", "expires_at": null, "id": "8b99ae0bedd92e2d2ca1f26da10f8e97", "key": "jmk_…", "name": "site", "prefix": "jmk_K6ztAJ", "rate_per_min": 600, "scopes": ["tiles", "search"]}
               schema: { $ref: '#/components/schemas/CreatedKey' }
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
@@ -789,6 +802,7 @@ paths:
           description: Готово
           content:
             application/json:
+              example: [{"action": "key.create", "actor": {"id": "f2d588d94f5a60d8470c43595b59a3aa", "name": "owner", "type": "user"}, "details": {"expires_at": null, "scopes": ["tiles", "search"]}, "id": 5, "ip": "127.0.0.1", "target": "8b99ae0bedd92e2d2ca1f26da10f8e97", "time": "2026-12-23T21:33:22Z"}, {"action": "layer.create", "actor": {"id": "f2d588d94f5a60d8470c43595b59a3aa", "name": "owner", "type": "user"}, "details": {"bytes": 165, "features": 1}, "id": 4, "ip": "127.0.0.1", "target": "a9f3420d57e3c0bb5ad9ae3dc187c74d", "time": "2026-12-23T21:33:22Z"}]
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/AuditEntry' }
@@ -838,6 +852,7 @@ paths:
           description: Добавлено
           content:
             application/json:
+              example: {"color": "#6ca8ff", "created": "2026-12-23T21:33:22Z", "id": "106ff108bf2027e89da48746c2a15233", "name": "Встреча", "note": "", "position": [76.9455, 43.2383]}
               schema: { $ref: '#/components/schemas/Place' }
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
@@ -942,6 +957,7 @@ paths:
           description: Добавлен
           content:
             application/json:
+              example: {"access": {"role": "viewer", "users": null}, "bytes": 165, "created": "2026-12-23T21:33:22Z", "features": 1, "id": "a9f3420d57e3c0bb5ad9ae3dc187c74d", "name": "Объекты", "updated": "2026-12-23T21:33:22Z"}
               schema: { $ref: '#/components/schemas/Layer' }
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
