@@ -699,9 +699,11 @@ fn a_ferry_is_announced() {
     for p in Profile::ALL {
         let r = b.route(p, &[(50.0, 0.0), (2950.0, 0.0)]);
         let steps = &r.legs[0].steps;
+        let said: Vec<_> = steps.iter().map(|s| &s.instruction[..]).collect();
+        assert_eq!(said[1], "Take the ferry", "{p:?}");
         assert!(
-            steps.iter().any(|s| s.instruction.contains("паром")),
-            "{p:?} {steps:?}"
+            p == Profile::Foot || said[2] == "Continue on East",
+            "{said:?}"
         );
     }
 }

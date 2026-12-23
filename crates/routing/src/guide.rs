@@ -113,7 +113,8 @@ impl Engine<'_> {
         let renamed = || -> Result<_, Damaged> {
             let named =
                 |s: &Seg| -> Result<bool, Damaged> { Ok(!self.view.name(s.name)?[0].is_empty()) };
-            Ok((car && !same && named(sa)? && named(sb)?).then_some((
+            let before = ferry(sa) || named(sa)?;
+            Ok((car && !same && before && named(sb)?).then_some((
                 Maneuver::Continue,
                 Modifier::Straight,
                 angle,
