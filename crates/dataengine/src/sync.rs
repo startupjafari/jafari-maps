@@ -1,7 +1,7 @@
 //! A run: requests, reading, the check, a new version. And who starts runs.
 
 use crate::definition::check::{MAX_BYTES, seconds};
-use crate::definition::{Definition, Request};
+use crate::definition::{self, Definition, Request};
 use crate::engine::{Core, Entry, json};
 use crate::formats::{self, FormatError, Limits, wms};
 use crate::model::{Object, Run, RunState, Shape, TestReport};
@@ -174,7 +174,8 @@ impl Job<'_> {
             .replace("{south}", &s.to_string())
             .replace("{east}", &e.to_string())
             .replace("{north}", &n.to_string())
-            .replace("{since}", &since);
+            .replace("{since}", &since)
+            .replace("{day}", since.get(..10).unwrap_or(""));
         // Last: braces inside a key are not ours. They are escaped anyway.
         if let Some(k) = &self.key {
             u = u.replace("{key}", &percent(k));
@@ -211,8 +212,8 @@ impl Job<'_> {
         }
         let mut got = Got::default();
         let mut all = Reader::default();
-        // A page or a moving `{since}` is another address every time.
-        let steady = self.r.paging.is_none() && !self.r.urls.iter().any(|u| u.contains("{since}"));
+        // A page or a moving time is another address every time.
+        let steady = self.r.paging.is_none() && !self.r.urls.iter().any(|u| definition::moves(u));
         if steady {
             let made_by = made_by(self.d)?;
             let old: Option<Validators> = old
@@ -304,7 +305,7 @@ impl Job<'_> {
         };
         // Pictures of a time we ask for. A window of whole days means pictures
         // of days: the hour of the request says nothing.
-        if base.contains("{since}") {
+        if definition::moves(base) {
             let since = self.now - self.window();
             let whole = self.window() % 86400 == 0;
             got.observed = Some(since - if whole { since.rem_euclid(86400) } else { 0 });
@@ -315,7 +316,15 @@ impl Job<'_> {
             if self.cancel.load(Relaxed) {
                 return Err(Failure::CANCELLED);
             }
-            let r = match self.core.fetch.get(&get) {
+            let mut answer = self.core.fetch.get(&get);
+            // One bad moment of a service must not cost hundreds of pictures.
+            for _ in 0..2 {
+                let refused = |r: &Reply| wms::check_tile(&r.bytes).is_err();
+                if answer.as_ref().is_ok_and(refused) && !self.cancel.load(Relaxed) {
+                    answer = self.core.fetch.get(&get);
+                }
+            }
+            let r = match answer {
                 // A set of tiles has none where there is nothing to show.
                 Err(NetError::Http(404 | 204)) if base.contains("{z}") => {
                     quality::count(&mut got.dropped, "no_tile", 1);

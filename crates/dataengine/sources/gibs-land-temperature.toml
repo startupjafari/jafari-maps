@@ -30,7 +30,7 @@ notice = "We acknowledge the use of imagery provided by services from NASA's Glo
 
 [request]
 format = "wms"
-urls = ["https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi?TIME={since}"]
+urls = ["https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_NOAA20_L3_Land_Surface_Temp_Daily_Day/default/{day}/GoogleMapsCompatible_Level7/{z}/{y}/{x}.png"]
 window = "2d"
 max_bytes = 2000000
 

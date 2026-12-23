@@ -22,7 +22,7 @@
 | `climate_trace.json` | `api.climatetrace.org/v7/sources?gadmId=KAZ` | первые 8. © Climate TRACE, CC BY 4.0 |
 | `gem_faults.geojson` | `GEMScienceTools/gem-global-active-faults` | 10 разломов у Алматы. © GEM Foundation, CC BY-SA 4.0 |
 | `pb2002_steps.json` | `fraxen/tectonicplates` | первые 6. ODC-By 1.0, P. Bird, H. Ahlenius |
-| `gcat_lp.tsv` | `planet4589.org/space/gcat/tsv/tables/lp.tsv` | шапка и строки `GIK-5 1…`, `A51`. J. McDowell, CC BY 4.0 |
+| `gcat_lp.tsv` | `planet4589.org/space/gcat/tsv/tables/lp.tsv` | шапка и строки `GIK-5` (LC1, LC31), `A51`. J. McDowell, CC BY 4.0 |
 | `unesco_whc.json`, `unesco_mab.json` | `data.unesco.org`, наборы `whc001` и `mab001` | объекты Казахстана. © UNESCO, CC BY-SA 4.0 |
 | `ncei_*.json` | `www.ngdc.noaa.gov/hazel/hazard-service/api/v1` | землетрясения Казахстана; первые 5 вулканов и цунами |
 | `gdw_barriers.zip` | Global Dam Watch 1.0, figshare 25988293 | 6 плотин Казахстана, слой упакован заново. CC BY 4.0 |

@@ -108,7 +108,7 @@ fn url(u: &str, internal: bool) -> Check {
         let tail = &rest[at + 1..];
         let end = tail.find('}').ok_or("address: an unclosed {")?;
         let known = [
-            "west", "south", "east", "north", "since", "key", "z", "x", "y",
+            "west", "south", "east", "north", "since", "day", "key", "z", "x", "y",
         ];
         if !known.contains(&&tail[..end]) {
             return Err(format!("address: unknown {{{}}}", &tail[..end]));
@@ -126,12 +126,12 @@ impl Request {
         for u in &self.urls {
             url(u, internal)?;
         }
-        let since = self.urls.iter().any(|u| u.contains("{since}"));
+        let since = self.urls.iter().any(|u| moves(u));
         match &self.window {
             Some(w) if seconds(w).is_none_or(|s| s == 0 || s > 10 * YEAR) => {
                 return Err("window: not a duration like 30d".into());
             }
-            None if since => return Err("window: needed for {since}".into()),
+            None if since => return Err("window: needed for {since} and {day}".into()),
             _ => {}
         }
         if self.headers.len() > 16 {

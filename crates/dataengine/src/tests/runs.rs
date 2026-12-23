@@ -536,6 +536,15 @@ fn pictures() {
     let r = e.sync("a", "manual").unwrap();
     assert_eq!(r.state, RunState::Failed);
     assert!(e.image("a", 1, z, x, y).unwrap().is_some());
+    // One bad answer is asked for again.
+    let first = std::sync::atomic::AtomicBool::new(true);
+    b.pass(100);
+    b.answers(move |_| {
+        let bad = first.swap(false, SeqCst);
+        Ok(reply(if bad { b"<ServiceException/>" } else { PNG }))
+    });
+    let r = e.sync("a", "manual").unwrap();
+    assert_eq!(r.state, RunState::Unchanged, "{r:?}");
     // The next day looks the same, and is another day.
     b.pass(86400);
     b.answers(|_| Ok(reply(PNG)));

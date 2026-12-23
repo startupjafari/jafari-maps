@@ -136,11 +136,12 @@ fn reference_sources() {
         6
     );
     let o = all("gcat-launch-sites", "gcat_lp.tsv");
-    let gagarin = o.iter().find(|o| o.props["code"] == "1").unwrap();
+    let gagarin = o.iter().find(|o| o.props["code"] == "LC1").unwrap();
     assert_eq!(gagarin.props["site"], "GIK-5");
     let o = all("unesco-world-heritage", "unesco_whc.json");
     assert_eq!(o.len(), 7);
-    assert!(o.iter().all(|o| o.names.contains_key("ru")));
+    // One has no Russian name at the source.
+    assert_eq!(o.iter().filter(|o| o.names.contains_key("ru")).count(), 6);
     assert_eq!(
         all("unesco-biosphere-reserves", "unesco_mab.json").len(),
         15
@@ -149,7 +150,8 @@ fn reference_sources() {
     assert_eq!(o.len(), 9);
     assert!(o.iter().all(|o| o.props["year"].is_number()));
     assert_eq!(all("ncei-volcanoes", "ncei_volcanoes.json").len(), 5);
-    assert_eq!(all("ncei-tsunamis", "ncei_tsunamis.json").len(), 5);
+    // The fifth has no place.
+    assert_eq!(all("ncei-tsunamis", "ncei_tsunamis.json").len(), 4);
     let o = all("global-dam-watch", "gdw_barriers.zip");
     assert_eq!(o.len(), 6);
     assert!(o.iter().all(|o| o.props["country"] == "Kazakhstan"));

@@ -28,6 +28,11 @@ pub enum Kind {
     Reference,
 }
 
+/// Whether an address changes with the time.
+pub(crate) fn moves(url: &str) -> bool {
+    url.contains("{since}") || url.contains("{day}")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Format {
@@ -150,7 +155,8 @@ pub struct License {
 pub struct Request {
     pub format: Format,
     /// One or more addresses of the same format, results are joined.
-    /// `{west} {south} {east} {north}`, `{since}` (RFC 3339, now minus `window`), `{key}`.
+    /// `{west} {south} {east} {north}`, `{since}` (RFC 3339, now minus `window`),
+    /// `{day}` (its date, 2026-12-24), `{key}`.
     pub urls: Vec<String>,
     /// Length of `{since}`, for example `30d`.
     #[serde(default)]

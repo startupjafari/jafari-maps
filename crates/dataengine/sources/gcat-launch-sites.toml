@@ -10,14 +10,14 @@ kind = "reference"
 bbox = [-180.0, -90.0, 180.0, 90.0]
 
 [names]
-kk = "Ғарыш старттары (GCAT)"
-ru = "Космические стартовые площадки (GCAT)"
-en = "Space launch pads (GCAT)"
+kk = "Старт алаңдары: ғарыш және зымырандар (GCAT)"
+ru = "Стартовые площадки: космос и ракеты (GCAT)"
+en = "Launch pads: space and missiles (GCAT)"
 
 [about]
-kk = "Джонатан Макдауэллдің каталогы: Байқоңырдың және басқа полигондардың старт алаңдары, соның ішінде бұрынғылары. Координаталардың дәлдігі қасиеттерде көрсетілген."
-ru = "Каталог Джонатана Макдауэлла: стартовые площадки Байконура и других полигонов, в том числе бывшие. Точность координат указана в свойствах."
-en = "Catalogue of Jonathan McDowell: launch pads of Baikonur and other ranges, former ones too. The accuracy of a position is among the properties."
+kk = "Джонатан Макдауэллдің каталогы: Байқоңырдың және басқа полигондардың старт алаңдары, соның ішінде бұрынғылары және зымыран шахталары. Координаталардың дәлдігі қасиеттерде көрсетілген."
+ru = "Каталог Джонатана Макдауэлла: стартовые площадки Байконура и других полигонов и ракетные шахты, в том числе бывшие. Точность координат указана в свойствах."
+en = "Catalogue of Jonathan McDowell: launch pads of Baikonur and other ranges and missile silos, former ones too. The accuracy of a position is among the properties."
 
 [license]
 id = "CC-BY-4.0"
