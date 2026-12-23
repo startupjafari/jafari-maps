@@ -5,16 +5,19 @@ use crate::App;
 use crate::auth::Principal;
 use crate::catalog::index::LayerIndex;
 use crate::catalog::marks::Window;
+use crate::catalog::same::{self, Peer, Same};
 use crate::catalog::table::LAYERS;
 use crate::catalog::{self, Ask, LANGS, Marks, View};
 use crate::data::{Dataset, FeatureSet};
 use crate::error::{ApiError, ApiResult, Query};
+use crate::shown::Shown;
 use crate::store::{Theme, now};
 use crate::web::none_match;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
+use dataengine::SourceState;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -108,17 +111,137 @@ pub struct ObjectParams {
     zoom: f64,
     /// How many layers are on the map, if the others are asked for apart.
     among: Option<usize>,
+    /// Layers on the map together with these, but asked for apart: a list of
+    /// [`Beside`] in JSON. Events they show are not repeated here.
+    with: Option<String>,
     q: Option<String>,
     lang: Option<String>,
 }
 
+/// A layer as it is on the map.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Beside {
+    layer: String,
+    #[serde(default)]
+    categories: Vec<String>,
+    #[serde(default)]
+    q: String,
+}
+
+fn parse_with(s: &str) -> Option<Vec<Beside>> {
+    let all: Vec<Beside> = serde_json::from_str(s).ok()?;
+    let ok = |b: &Beside| {
+        word(&b.layer)
+            && b.categories.len() <= MAX_CATEGORIES
+            && b.categories.iter().all(|c| word(c))
+            && b.q.chars().count() <= 200
+    };
+    (all.len() <= MAX_LAYERS && all.iter().all(ok)).then_some(all)
+}
+
+fn words(q: &str) -> Vec<String> {
+    let q = geosearch::normalize(q);
+    q.split_whitespace().map(str::to_owned).collect()
+}
+
+fn word(s: &str) -> bool {
+    (1..=64).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+/// The source of a layer and what a theme takes from it; `None` for the map
+/// and for what may not be seen.
+fn source_of<'a>(shown: &'a Shown, id: &'a str) -> Option<(&'a str, &'a [String])> {
+    match shown.themes.iter().find(|t| t.id == id) {
+        Some(t) => Some((t.source.as_deref()?, &t.filter.categories)),
+        None if LAYERS.iter().any(|l| l.id == id) => None,
+        None => Some((id, &[])),
+    }
+}
+
+/// What the layers on the map show of the events their sources share.
+#[derive(Default)]
+struct Together {
+    on_map: Vec<Peer>,
+    /// Layer that is asked for → its place in `on_map`.
+    own: BTreeMap<String, usize>,
+    /// By source; only where another one on the map may have the same events.
+    same: BTreeMap<String, Arc<Same>>,
+}
+
+impl Together {
+    /// Blocking.
+    fn of(
+        app: &App,
+        shown: &Shown,
+        asked: &[(String, Vec<String>)],
+        text: &[String],
+        with: &[Beside],
+    ) -> dataengine::Result<Self> {
+        let mut out = Self::default();
+        let Some(engine) = &app.engine else {
+            return Ok(out);
+        };
+        let beside: Vec<_> = with.iter().map(|b| (b, words(&b.q))).collect();
+        let layers = asked.iter().map(|(id, c)| (id, c, text, true));
+        let beside = beside
+            .iter()
+            .filter(|(b, _)| asked.iter().all(|a| a.0 != b.layer))
+            .map(|(b, q)| (&b.layer, &b.categories, &q[..], false));
+        // Layer, its source and group, what it shows, whether it is asked for.
+        let layers: Vec<_> = layers
+            .chain(beside)
+            .filter_map(|(id, categories, words, asked)| {
+                let (source, only) = source_of(shown, id)?;
+                let mut all = shown.sources.iter();
+                let state = all.find(|s| s.definition.id == source)?;
+                let group = same::group(state)?;
+                Some((id, state, group, only, categories, words, asked))
+            })
+            .collect();
+        for (id, state, group, only, categories, words, asked) in &layers {
+            let source = &state.definition.id;
+            let others = |l: &&(_, &Arc<SourceState>, &str, _, _, _, _)| {
+                l.2 == *group && l.1.definition.id != *source
+            };
+            if layers.iter().find(others).is_none() {
+                continue;
+            }
+            let Some(categories) = catalog::chosen(only, categories) else {
+                continue;
+            };
+            let found = match words {
+                [] => None,
+                words => {
+                    let q = dataengine::Query {
+                        text: Some(words.join(" ")),
+                        limit: usize::MAX,
+                        ..Default::default()
+                    };
+                    let (objects, _) = engine.query(source, &q)?;
+                    Some(objects.into_iter().map(|o| o.id).collect())
+                }
+            };
+            if *asked {
+                out.own.insert((*id).clone(), out.on_map.len());
+                if let Some(s) = app.same.get(engine, &shown.sources, state)? {
+                    out.same.insert(source.clone(), s);
+                }
+            }
+            out.on_map.push(Peer {
+                source: source.clone(),
+                categories,
+                found,
+            });
+        }
+        Ok(out)
+    }
+}
+
 /// `education:school+college,banks`: layers and their chosen categories.
 fn parse_layers(s: &str) -> Option<Vec<(String, Vec<String>)>> {
-    let word = |s: &str| {
-        (1..=64).contains(&s.len())
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-    };
     let mut out: Vec<(String, Vec<String>)> = Vec::new();
     for part in s.split(',') {
         let (id, categories) = match part.split_once(':') {
@@ -165,10 +288,10 @@ pub async fn objects(
         return Err(ApiError::bad_request("among is 1 to 12"));
     }
     let window = Window::new(bbox, q.zoom, among);
-    let words: Vec<String> = geosearch::normalize(&text)
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect();
+    let with = parse_with(q.with.as_deref().unwrap_or("[]")).ok_or_else(|| {
+        ApiError::bad_request("with is a JSON list of up to 12 {layer, categories, q}")
+    })?;
+    let words = words(&text);
 
     // Built-in layers are the same for everybody who sees the map and change
     // only with the dataset. Everything else is answered anew.
@@ -205,6 +328,12 @@ pub async fn objects(
             let mut names = None;
             let mut out: BTreeMap<String, Marks> = BTreeMap::new();
             let mut waiting = false;
+            let together = match Together::of(&shared, &shown, &asked, &words, &with) {
+                Ok(t) => t,
+                // Removed a moment ago.
+                Err(dataengine::Error::NotFound) => Together::default(),
+                Err(e) => return Err(ApiError::internal(e)),
+            };
             for (id, categories) in &asked {
                 if cancel.is_cancelled() {
                     return Err(ApiError::internal("nobody waits for the marks"));
@@ -230,8 +359,17 @@ pub async fn objects(
                         else {
                             continue; // hidden, unknown or without data
                         };
-                        match catalog::source_marks(engine, &s.definition, only, &ask) {
-                            Ok(m) => m,
+                        let (all, now) = (&together.on_map, now());
+                        let same = together.same.get(source);
+                        let repeats =
+                            |o: &str| same.is_some_and(|s| s.repeats(source, o, all, now));
+                        match catalog::source_marks(engine, &s.definition, only, &ask, repeats) {
+                            Ok(mut m) => {
+                                if let (Some(s), Some(n)) = (same, together.own.get(id)) {
+                                    m.repeated_all = s.repeated(&all[*n], all, now);
+                                }
+                                m
+                            }
                             // Removed a moment ago.
                             Err(dataengine::Error::NotFound) => continue,
                             Err(e) => return Err(ApiError::internal(e)),
@@ -300,6 +438,18 @@ fn cached(mut r: Response, etag: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layers_beside() {
+        let one = r#"[{"layer":"a-b","categories":["m4"],"q":"Ал \"маты"},{"layer":"c"}]"#;
+        let all = parse_with(one).unwrap();
+        assert_eq!((all.len(), &all[0].q[..]), (2, "Ал \"маты"));
+        assert!(parse_with("[]").unwrap().is_empty());
+        for bad in ["", "{}", r#"[{"layer":"a/b"}]"#, r#"[{"layer":"a","x":1}]"#] {
+            assert!(parse_with(bad).is_none(), "{bad}");
+        }
+        assert!(parse_with(&format!("[{}]", [r#"{"layer":"a"}"#; 13].join(","))).is_none());
+    }
 
     #[test]
     fn layers_and_categories() {

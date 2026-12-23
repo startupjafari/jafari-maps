@@ -172,6 +172,29 @@ test('objects are asked for again only when their version changes; without the s
   await expect(sheet(page)).not.toContainText('На карте прежние данные');
 });
 
+test('layers with the same events tell each other what is on the map', async ({ page }) => {
+  const fake = new FakeLayers();
+  const quakes = fake.layers.find((l) => l.id === 'quakes')!;
+  quakes.same_event = 'earthquakes';
+  fake.layers.push({ ...quakes, id: 'tremors', names: { ru: 'Толчки', kk: 'Толчки', en: 'Tremors' }, source: { ...(quakes.source as object), id: 'tremors' }, version: '1' });
+  await fake.install(page);
+  await page.goto(`/${AT}&p=layers&l=quakes:strong,food`);
+  await ready(page);
+  await expect.poll(() => fake.objects.length).toBe(1);
+  expect(fake.objects[0]!.get('with')).toBeNull();
+  // The second layer changes what the first one has to show: both are asked for, together.
+  await theme(page, 'Толчки').click();
+  await expect.poll(() => fake.objects.at(-1)!.get('layers')).toContain('tremors');
+  expect(fake.objects.at(-1)!.get('layers')).toContain('quakes:strong');
+  expect(fake.objects.at(-1)!.get('with')).toBeNull();
+  // A filter parts the requests: then each names the other one.
+  await settings(page, 'Толчки').click();
+  await sheet(page).getByRole('searchbox', { name: /Найти в слое/ }).fill('первый');
+  const besides = () => fake.objects.filter((p) => p.get('with')).map((p) => [p.get('layers'), JSON.parse(p.get('with')!)]);
+  await expect.poll(besides).toContainEqual(['tremors', [{ layer: 'quakes', categories: ['strong'], q: '' }]]);
+  await expect.poll(besides).toContainEqual(['quakes:strong', [{ layer: 'tremors', categories: [], q: 'первый' }]]);
+});
+
 test('a camera: its picture with a time, and an honest word when there is none', async ({ page }) => {
   const fake = new FakeLayers();
   await fake.install(page);
@@ -269,5 +292,30 @@ test.describe('a real server', () => {
     await expect(sheet(page)).toContainText(/На этом участке: \d+/);
     expect(asked.length).toBeGreaterThan(0);
     await expect(sheet(page).locator('.theme__more-body .row').first()).toBeVisible();
+  });
+
+  test('an earthquake of two catalogues is one mark with two reports', async ({ page, request }) => {
+    const [dataset] = await (await request.get('/api/v1/datasets')).json();
+    const catalog = await (await request.get(`/api/v1/catalog?dataset=${dataset?.id}`)).json();
+    const [usgs, emsc] = ['usgs-earthquakes', 'emsc-earthquakes'].map((id) => catalog.layers?.find((l: { id: string }) => l.id === id));
+    test.skip(!usgs?.count || !emsc?.count, 'this server has no earthquakes');
+    const objects = async (layers: string) => (await (await request.get(`/api/v1/catalog/objects?layers=${layers}&bbox=46,40,88,56&zoom=17`)).json()).layers;
+    const both = await objects('usgs-earthquakes,emsc-earthquakes');
+    const again = both['emsc-earthquakes'].repeated ?? 0;
+    expect(both['usgs-earthquakes'].total).toBe(usgs.count);
+    expect(both['emsc-earthquakes'].total + again).toBe((await objects('emsc-earthquakes'))['emsc-earthquakes'].total);
+    test.skip(!again, 'no event is in both catalogues now');
+    for (const m of both['usgs-earthquakes'].marks) {
+      const card = await (await request.get(`/api/v1/sources/usgs-earthquakes/objects/${m.id}`)).json();
+      if (!card.also.length) continue;
+      await page.goto(`/#at=${m.at[1]},${m.at[0]},9&l=usgs-earthquakes,emsc-earthquakes&so=usgs-earthquakes/${m.id}`);
+      await ready(page);
+      const other = sheet(page).getByRole('region', { name: /ЕМСЦ/ });
+      await expect(other).toContainText('Магнитуда');
+      await expect(other).toContainText('CC-BY-4.0');
+      await expect(other.getByRole('link', { name: 'seismicportal.eu' }).first()).toHaveAttribute('href', new RegExp(`unid=${card.also[0].id}$`));
+      return;
+    }
+    throw new Error('the marks say there are common events, the cards do not');
   });
 });

@@ -509,6 +509,7 @@ paths:
         - $ref: '#/components/parameters/BboxRequired'
         - $ref: '#/components/parameters/Zoom'
         - $ref: '#/components/parameters/Among'
+        - $ref: '#/components/parameters/Beside'
         - $ref: '#/components/parameters/NameFilter'
         - $ref: '#/components/parameters/Lang'
         - $ref: '#/components/parameters/IfNoneMatch'
@@ -1827,6 +1828,26 @@ components:
     CatalogLayers: { name: layers, in: query, required: true, description: 'До 12 слоёв; после двоеточия — подкатегории через плюс.', schema: { type: string }, example: 'education:school+college,finance' }
     Zoom: { name: zoom, in: query, required: true, schema: { type: number, minimum: 0, maximum: 24 } }
     Among: { name: among, in: query, description: 'Сколько слоёв на карте вместе: чем больше, тем крупнее группы. По умолчанию — число слоёв в запросе.', schema: { type: integer, minimum: 1, maximum: 12 } }
+    Beside:
+      name: with
+      in: query
+      description: >-
+        Слои, которые стоят на карте вместе с запрошенными, но запрашиваются отдельно. Событие, которое показывает
+        один из них, здесь не повторяется. Слои одного запроса учитывают друг друга сами.
+      content:
+        application/json:
+          schema:
+            type: array
+            maxItems: 12
+            items:
+              type: object
+              additionalProperties: false
+              required: [layer]
+              properties:
+                layer: { type: string }
+                categories: { type: array, maxItems: 64, items: { type: string }, description: Пусто — все. }
+                q: { type: string, maxLength: 200, description: Отбор по названию в этом слое. }
+          example: [{ layer: usgs-earthquakes, categories: [m4, m5] }]
     NameFilter: { name: q, in: query, description: 'Слова, которые все есть в одном из названий объекта.', schema: { type: string, maxLength: 200 } }
     PackageFile: { name: file, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-][A-Za-z0-9._-]*[.]jmp$' }, example: kazakhstan-261221.jmp }
     SourceObjectId: { name: object, in: path, required: true, schema: { type: string } }
@@ -2028,6 +2049,7 @@ components:
             fresh_for: { type: integer, description: Секунды. }
         status: { type: string, enum: [current, local, stale, unavailable, empty] }
         version: { type: [string, 'null'], description: Меняется вместе с объектами слоя. }
+        same_event: { type: [string, 'null'], description: 'Только у источников: в слоях с одним и тем же словом бывают записи об одних и тех же событиях.' }
         readiness: { type: string, enum: [needs_agreement, unavailable], description: Источник получить нельзя; причина — в reason. }
         reason: { $ref: '#/components/schemas/Texts' }
         raster:
@@ -2057,8 +2079,10 @@ components:
             type: object
             required: [total, truncated, marks, shapes]
             properties:
-              total: { type: integer, description: Объектов ровно в окне. }
+              total: { type: integer, description: 'Объектов ровно в окне, без повторов.' }
               truncated: { type: boolean, description: 'Поместилось не всё: приблизьте карту или уточните отбор.' }
+              repeated: { type: integer, minimum: 1, description: 'Событий в окне, которые показывает другой слой; нет поля — нет и повторов.' }
+              repeated_all: { type: integer, minimum: 1, description: То же во всём слое. }
               marks: { type: array, maxItems: 2000, items: { $ref: '#/components/schemas/Mark' } }
               shapes: { type: array, maxItems: 600, items: { $ref: '#/components/schemas/Shape' } }
     Mark:
@@ -2590,6 +2614,10 @@ components:
         status: { $ref: '#/components/schemas/LayerStatus' }
         snapshot: { type: [string, 'null'], description: Адрес кадра на этом сервере. }
         page: { type: [string, 'null'] }
+        also:
+          type: array
+          description: 'То же событие в других источниках: полные записи со своими лицензиями, ничего не усреднено. Недоступные источники не упоминаются. У вложенных записей этого поля нет.'
+          items: { type: object }
     Theme:
       type: object
       required: [id, names, group, color, icon, classes, source, filter, min_zoom, access]

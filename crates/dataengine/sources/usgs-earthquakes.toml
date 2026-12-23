@@ -27,6 +27,14 @@ store = true
 redistribute = true
 commercial = true
 
+[same_event]
+group = "earthquakes"
+rank = 1
+# Measured on 76 pairs of 30 days: docs/SOURCES.md
+within_seconds = 10
+within_km = 100.0
+within = { magnitude = 1.5 }
+
 [request]
 format = "geojson"
 urls = ["https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&eventtype=earthquake&orderby=time&starttime={since}&minlongitude={west}&minlatitude={south}&maxlongitude={east}&maxlatitude={north}"]

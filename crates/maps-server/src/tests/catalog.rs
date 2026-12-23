@@ -775,3 +775,181 @@ async fn a_closed_map_has_a_closed_catalogue() {
     let r = s.client().header("if-none-match", &tag).get(&objects).await;
     assert_eq!(r.status, 401);
 }
+
+/// Two catalogues of earthquakes, as they come in packages: the server has
+/// never asked anybody for them.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_event_of_two_sources_is_shown_once() {
+    let s = server(true).await;
+    s.org("owner").await;
+    let mut anybody = s.client();
+    let definition = |id: &str, rank: u8| -> Definition {
+        let mut d = serde_json::to_value(quakes()).unwrap();
+        d["id"] = json!(id);
+        d["license"] = json!({"id": format!("LicenseRef-{id}"), "attribution": format!("Net {id}"),
+            "url": "https://example.org", "store": true, "redistribute": true});
+        d["mapping"]["observed"] = json!(["properties.t"]);
+        d["mapping"]["observed_format"] = json!("unix");
+        d["mapping"]["props"] =
+            json!([{"id": "magnitude", "path": "properties.m", "names": {"en": "M"}}]);
+        d["page"] = json!(format!("https://example.org/{id}?e={{id}}"));
+        d["same_event"] = json!({"group": "quakes", "rank": rank, "within_seconds": 10,
+            "within_km": 100, "within": {"magnitude": 1.5}});
+        serde_json::from_value(d).unwrap()
+    };
+    let now = crate::store::now();
+    let quake = |id: &str, ago: i64, lon: f64, m: f64| {
+        json!({"type": "Feature", "id": id, "geometry": {"type": "Point", "coordinates": [lon, 43.0]},
+            "properties": {"place": format!("Place {id}"), "t": now - ago, "m": m,
+                "c": if m < 4.0 { "weak" } else { "strong" }}})
+    };
+    let first = json!([quake("a1", 5000, 77.0, 4.2), quake("a2", 9000, 60.0, 5.0)]);
+    let second = json!([
+        quake("b 1", 5004, 77.3, 3.9), // a1 once more
+        quake("b2", 4000, 77.0, 3.0),  // an aftershock
+        quake("b3", 90_000, 77.1, 4.0),
+    ]);
+    let app = s.handle.app.clone();
+    let dir = s.dir.path().to_owned();
+    let sources = [
+        (definition("first", 1), first),
+        (definition("second", 2), second),
+    ];
+    tokio::task::spawn_blocking(move || {
+        let engine = app.engine.clone().unwrap();
+        let mut files = Vec::new();
+        for (d, features) in &sources {
+            let raw = dir.join("raw.geojson");
+            let all = json!({"type": "FeatureCollection", "features": features});
+            std::fs::write(&raw, all.to_string()).unwrap();
+            engine.add(d.clone()).unwrap();
+            engine.import_file(&d.id, Format::Geojson, &raw).unwrap();
+            let file = dir.join(format!("{}.layer", d.id));
+            engine.export_layer(&d.id, None, None, &file).unwrap();
+            engine.remove(&d.id).unwrap();
+            files.push(file);
+        }
+        engine.import_layers(&files, false).unwrap();
+        for (d, _) in &sources {
+            let org = app.store.first_org().unwrap().unwrap();
+            let e = AuditEvent::system("test");
+            app.store.source_access_set(&org, &d.id, None, e).unwrap();
+        }
+        app.layers_changed();
+    })
+    .await
+    .unwrap();
+
+    let c = anybody.get("/api/v1/catalog").await.json();
+    for (id, count) in [("first", 2), ("second", 3)] {
+        assert_eq!(layer(&c, id)["same_event"], "quakes");
+        assert_eq!(layer(&c, id)["count"], count, "each source is whole");
+    }
+    // Ids in a layer, and how many are left to the other one in the window.
+    let ids = |r: &Value, layer: &str| {
+        let l = &r["layers"][layer];
+        let marks = l["marks"].as_array().unwrap().iter();
+        let mut ids: Vec<String> = marks
+            .filter_map(|m| Some(m["id"].as_str()?.to_owned()))
+            .collect();
+        ids.sort();
+        assert_eq!(l["total"], ids.len(), "{l}");
+        (ids.join(","), l["repeated"].as_u64().unwrap_or(0))
+    };
+    let both = anybody.get(&url("second,first", KZ, 17.0, "")).await.json();
+    assert_eq!(ids(&both, "first"), ("a1,a2".into(), 0));
+    assert_eq!(ids(&both, "second"), ("b2,b3".into(), 1));
+    assert_eq!(both["layers"]["second"]["repeated_all"], 1);
+    // Groups count it once as well.
+    let far = anybody.get(&url("second,first", KZ, 3.0, "")).await.json();
+    let n: u64 = ["first", "second"]
+        .iter()
+        .flat_map(|l| far["layers"][l]["marks"].as_array().unwrap())
+        .map(|m| m["n"].as_u64().unwrap())
+        .sum();
+    assert_eq!(n, 4);
+    // Alone each is whole.
+    let one = anybody.get(&url("second", KZ, 17.0, "")).await.json();
+    assert_eq!(ids(&one, "second"), ("b 1,b2,b3".into(), 0));
+
+    let beside = |with: Value| {
+        let bytes = with.to_string().into_bytes();
+        let with: String = bytes.iter().map(|b| format!("%{b:02X}")).collect();
+        format!("&with={with}")
+    };
+    // The window has the record of the second source, but not the one that
+    // stands for it: the event is where that one is, and not here.
+    let edge = "77.2,42.9,77.4,43.1";
+    let with = beside(json!([{"layer": "first"}]));
+    let r = anybody.get(&url("second", edge, 17.0, &with)).await.json();
+    assert_eq!(ids(&r, "second"), (String::new(), 1));
+    assert_eq!(r["layers"].as_object().unwrap().len(), 1);
+    // What the other layer filters out is shown here.
+    for (with, want) in [
+        (
+            json!([{"layer": "first", "categories": ["strong"]}]),
+            "b2,b3",
+        ),
+        (
+            json!([{"layer": "first", "categories": ["weak"]}]),
+            "b 1,b2,b3",
+        ),
+        (json!([{"layer": "first", "q": "place A1"}]), "b2,b3"),
+        (json!([{"layer": "first", "q": "a2"}]), "b 1,b2,b3"),
+        (json!([{"layer": "nobody"}]), "b 1,b2,b3"),
+    ] {
+        let r = anybody
+            .get(&url("second", KZ, 17.0, &beside(with.clone())))
+            .await;
+        assert_eq!(ids(&r.json(), "second").0, want, "{with}");
+    }
+    let r = anybody.get(&url("second", KZ, 17.0, "&with=first")).await;
+    assert_eq!(r.status, 400);
+
+    // Each card has its own source first and the other beside, unmixed.
+    let magnitude = |c: &Value| c["props"][0]["value"].clone();
+    let c = anybody.get("/api/v1/sources/first/objects/a1").await.json();
+    let other = &c["also"][0];
+    assert_eq!((magnitude(&c), magnitude(other)), (json!(4.2), json!(3.9)));
+    assert_eq!(c["source"]["license"], "LicenseRef-first");
+    assert_eq!(other["source"]["license"], "LicenseRef-second");
+    assert_eq!(other["page"], "https://example.org/second?e=b%201");
+    assert_ne!(c["observed"], other["observed"]);
+    let c = anybody
+        .get("/api/v1/sources/second/objects/b%201")
+        .await
+        .json();
+    assert_eq!(
+        (&c["id"], &c["also"][0]["id"]),
+        (&json!("b 1"), &json!("a1"))
+    );
+    let c = anybody
+        .get("/api/v1/sources/second/objects/b2")
+        .await
+        .json();
+    assert_eq!(c["also"], json!([]));
+
+    // Who may not see the first source does not learn of it.
+    let app = s.handle.app.clone();
+    tokio::task::spawn_blocking(move || {
+        let org = app.store.first_org().unwrap().unwrap();
+        let closed = LayerAccess {
+            role: Role::Admin,
+            users: None,
+        };
+        let e = AuditEvent::system("test");
+        app.store
+            .source_access_set(&org, "first", Some(&closed), e)
+            .unwrap();
+        app.layers_changed();
+    })
+    .await
+    .unwrap();
+    let r = anybody.get(&url("second,first", KZ, 17.0, "")).await.json();
+    assert_eq!(ids(&r, "second"), ("b 1,b2,b3".into(), 0));
+    let c = anybody
+        .get("/api/v1/sources/second/objects/b%201")
+        .await
+        .json();
+    assert_eq!(c["also"], json!([]));
+}

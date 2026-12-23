@@ -94,6 +94,29 @@ pub struct Definition {
     pub dedupe_metres: Option<f64>,
     #[serde(default)]
     pub min_zoom: u8,
+    /// Page of an object on the site of the source, `https` with `{id}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
+    /// Other sources report the same events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same_event: Option<SameEvent>,
+}
+
+/// Sources of one `group` may each have a record of one event. The records
+/// stay apart, as their licenses are; only the map shows the event once. Two
+/// records are of one event if they agree in the time, the place and every
+/// number of `within`; of two sources the stricter limits count.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SameEvent {
+    pub group: String,
+    /// The record of the source with the lowest rank stands on the map.
+    pub rank: u8,
+    pub within_seconds: u32,
+    pub within_km: f64,
+    /// Id of a prop → how far its values may be apart.
+    #[serde(default)]
+    pub within: BTreeMap<String, f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -8,6 +8,7 @@ icon = "activity"
 shape = "point"
 kind = "observation"
 bbox = [46.0, 40.0, 88.0, 56.0]
+page = "https://www.seismicportal.eu/eventdetails.html?unid={id}"
 
 [names]
 kk = "Жер сілкіністері (EMSC)"
@@ -15,9 +16,9 @@ ru = "Землетрясения (ЕМСЦ)"
 en = "Earthquakes (EMSC)"
 
 [about]
-kk = "Еуропа-Жерорта теңізі сейсмологиялық орталығының каталогы, соңғы 30 күн. USGS-ке қарағанда әлсіз сілкіністер көбірек; бір сілкініс екі каталогта да болуы мүмкін, координаттары мен магнитудасы сәл өзгеше."
-ru = "Каталог Европейско-Средиземноморского сейсмологического центра за последние 30 дней. Слабых землетрясений больше, чем у USGS; одно и то же событие бывает в обоих каталогах с немного разными координатами и магнитудой."
-en = "Catalogue of the European-Mediterranean Seismological Centre for the last 30 days. It has more weak earthquakes than USGS; the same event may be in both with slightly different coordinates and magnitude."
+kk = "Еуропа-Жерорта теңізі сейсмологиялық орталығының каталогы, соңғы 30 күн. USGS-ке қарағанда әлсіз сілкіністер көбірек; екі қабат бірге қосылса, ортақ сілкініс картада бір рет көрсетіледі, ал карточкада екі каталогтың да мәліметі бар."
+ru = "Каталог Европейско-Средиземноморского сейсмологического центра за последние 30 дней. Слабых землетрясений больше, чем у USGS; когда включены оба слоя, общее событие стоит на карте один раз, а в карточке есть сведения обоих каталогов."
+en = "Catalogue of the European-Mediterranean Seismological Centre for the last 30 days. It has more weak earthquakes than USGS; when both layers are on, an event they share is on the map once, and its card has what both catalogues say."
 
 [license]
 id = "CC-BY-4.0"
@@ -26,6 +27,14 @@ url = "https://www.seismicportal.eu/terms.html"
 store = true
 redistribute = true
 commercial = true
+
+[same_event]
+group = "earthquakes"
+rank = 2
+# Measured on 76 pairs of 30 days: docs/SOURCES.md
+within_seconds = 10
+within_km = 100.0
+within = { magnitude = 1.5 }
 
 [request]
 format = "geojson"

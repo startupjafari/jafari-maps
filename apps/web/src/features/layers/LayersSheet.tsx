@@ -146,6 +146,7 @@ function Theme({ layer: l, on, open, onOpen }: { layer: CatalogLayer; on: boolea
   const bad = l.status === 'stale' || l.status === 'unavailable' || l.status === 'empty';
   // A source nobody has connected yet: the settings say why.
   const nothing = !on && l.origin === 'source' && l.status === 'empty';
+  const repeated = useMarks((s) => s.shown[l.id]?.repeatedAll ?? 0);
   return (
     <li className="theme" data-on={on || undefined}>
       <div className="theme__head">
@@ -159,6 +160,7 @@ function Theme({ layer: l, on, open, onOpen }: { layer: CatalogLayer; on: boolea
             </span>
             <span id={`${id}-n`} className="theme__sub">
               {l.count !== null && l.geometry !== 'raster' && !(l.status === 'empty' && !l.count) && <span className="jm-num">{c.total(l.count)}</span>}
+              {on && repeated > 0 && <span className="jm-num">{c.repeatedAll(repeated)}</span>}
               {l.time?.kind === 'forecast' && <span>{c.isForecast}</span>}
               {bad && <StatusTag status={l.status} />}
             </span>
@@ -297,6 +299,7 @@ function Visible({ layer: l }: { layer: CatalogLayer }) {
       <p className="muted small jm-num" role="status">
         {marks ? (marks.total ? c.inView(marks.total) : loading ? c.loading : c.nothing) : error ? c.failed : c.loading}
         {marks?.truncated && ` ${c.truncated}`}
+        {!!marks?.repeated && <span className="cap">{c.repeated(marks.repeated)}</span>}
       </p>
       {error && !marks && (
         <Button onClick={retryMarks}>{t.app.retry}</Button>

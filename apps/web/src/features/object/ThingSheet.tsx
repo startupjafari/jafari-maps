@@ -1,6 +1,6 @@
 import { Button, IconButton, Note, Skeleton, State } from '@jafari/maps-ui';
 import { CameraOff, Copy, MapPinOff, RefreshCw, Route, Share2 } from 'lucide-react';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLang, useT } from '../../i18n';
 import { unitName } from '../../i18n/units';
 import { ApiError } from '../../lib/api';
@@ -29,7 +29,9 @@ export default function ThingSheet({ thing, onClose }: { thing: Thing; onClose()
   useEffect(followCatalog, []);
   const layer = useCatalog((s) => s.catalog?.layers.find((l) => l.source?.id === thing.source && l.origin === 'source'));
   // A new version of the source may have a new observation of the same object.
-  const { data, error, reload } = useLoad(`${id} ${lang} ${layer?.version ?? ''}`, (s) => getThing(thing, lang, s), { keep: true });
+  // So may another source that tells of the same event.
+  const versions = useCatalog((s) => (layer?.sameEvent ? s.catalog?.layers.filter((l) => l.sameEvent === layer.sameEvent).map((l) => l.version).join() : layer?.version) ?? '');
+  const { data, error, reload } = useLoad(`${id} ${lang} ${versions}`, (s) => getThing(thing, lang, s), { keep: true });
   const card = data && data.id === thing.id ? data : null;
 
   const shown = useRef<string | null>(null);
@@ -84,6 +86,9 @@ export default function ThingSheet({ thing, onClose }: { thing: Thing; onClose()
           <Note tone={card.status === 'local' ? 'info' : 'warning'}>{c.statusText[card.status]}</Note>
         </div>
       )}
+      {card.also.map((o) => (
+        <Also key={`${o.layer}/${o.id}`} card={o} />
+      ))}
     </Sheet>
   );
 }
@@ -95,7 +100,23 @@ const Row = ({ label, children }: { label: string; children: ReactNode }) => (
   </div>
 );
 
-function Facts({ card }: { card: ThingCard }) {
+/** What another source says of the same event: apart, with its own name and licence. */
+function Also({ card }: { card: ThingCard }) {
+  const t = useT();
+  const lang = useLang();
+  const id = useId();
+  const source = card.source ? nameOf(card.source.names, lang, card.source.name) : card.layer;
+  return (
+    <section className="section" aria-labelledby={id}>
+      <h3 id={id}>{t.catalog.thing.also(source)}</h3>
+      <p className="muted small">{[nameOf(card.names, lang, ''), t.catalog.thing.alsoText].filter(Boolean).join('. ')}</p>
+      <Facts card={card} flush />
+      {card.source && <SourceLine source={card.source} />}
+    </section>
+  );
+}
+
+function Facts({ card, flush = false }: { card: ThingCard; flush?: boolean }) {
   const t = useT();
   const c = t.catalog;
   const lang = useLang();
@@ -105,7 +126,7 @@ function Facts({ card }: { card: ThingCard }) {
   const observed = card.observed ?? card.time?.observed ?? null;
   const fetched = card.time?.fetched ?? null;
   return (
-    <dl className="facts">
+    <dl className={flush ? 'facts facts--flush' : 'facts'}>
       {observed !== null && (
         <Row label={{ observation: c.thing.observed, forecast: c.thing.forecast, reference: c.thing.reference }[kind]}>
           {exact(observed, lang)}
