@@ -267,6 +267,37 @@ fn reverse_joins_both() {
 }
 
 #[test]
+fn a_hamlet_only_the_gazetteer_knows_is_not_the_nearest_settlement() {
+    use SourceKind::Other;
+    let layer = || {
+        index(&[
+            node(
+                Other,
+                1,
+                Class::HAMLET,
+                80_000.0,
+                0.0,
+                &[("name", "Talgarsky")],
+            ),
+            node(Other, 2, Class::VILLAGE, 90_000.0, 0.0, &[("name", "Село")]),
+        ])
+    };
+    let nearest = |source: &str| {
+        let f = Federated::new(vec![
+            (String::new(), main_index()),
+            (source.into(), layer()),
+        ]);
+        f.nearest_settlement(at(80_000.0, 0.0), "ru")
+            .unwrap()
+            .unwrap()
+            .name
+    };
+    assert_eq!(nearest("geonames"), "Село");
+    // A layer of the organisation is taken at its word.
+    assert_eq!(nearest("villages"), "Talgarsky");
+}
+
+#[test]
 fn one_index_behaves_as_before_and_none_is_empty() {
     let one = Federated::new(vec![(String::new(), main_index())]);
     let main = main_index();

@@ -164,7 +164,10 @@ impl Federated {
     pub fn nearest_settlement(&self, at: Coord, lang: &str) -> Result<Option<Hit>> {
         let mut best: Option<Hit> = None;
         for (source, index) in &self.list {
-            let Some(mut h) = index.nearest_settlement(at, lang)? else {
+            // The gazetteer rounds the points of many hamlets to minutes of
+            // a degree and keeps ones long gone: "9 km away" would be wrong.
+            let suits = |h: &Hit| source != "geonames" || h.class != "hamlet";
+            let Some(mut h) = index.nearest_settlement_of(at, lang, suits)? else {
                 continue;
             };
             // Of the same place in two indexes the main one speaks.
