@@ -84,7 +84,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `GET /api/v1/tiles/{dataset}/{version}/{z}/{x}/{y}` | `tiles` |
 | `GET /api/v1/terrain/{dataset}/{version}/{z}/{x}/{y}`, `POST /api/v1/elevation` | `tiles` |
 | `GET /api/v1/search`, `/reverse`, `/features/{dataset}/{id}` | `search` |
-| `GET /api/v1/catalog`, `/catalog/objects` | `search` |
+| `GET /api/v1/catalog`, `/catalog/objects`, `/statistics/{source}`, `/statistics/{source}/borders` | `search` |
 | `POST /api/v1/route` | `routing` |
 
 - **Наборы данных.** `capabilities` перечисляет только то, что построено и открылось: `tiles`, `search`, `routing`,
@@ -132,6 +132,17 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 - **`q`** — все слова должны быть в одном из названий объекта на любом языке; регистр не важен, `ё` = `е`.
 - **Недоступный слой** неотличим от несуществующего: его просто нет в ответе. Встроенные слои карты одинаковы для всех, поэтому ответ
   только с ними имеет `ETag` и `private, no-cache` (права проверяются при каждом запросе); всё остальное — `no-store`.
+
+### Официальная статистика
+
+`GET /statistics/{source}` — показатели источника, у которого в каталоге `statistics: true`; `GET /statistics/{source}/borders` — границы территорий для картограммы.
+
+- **Значения** — `units[].values[показатель]`, по одному на каждый год из `indicators[].years`. `null` — данных нет, это не ноль.
+- **Расчётные показатели** (`derived` не пуст) источник не публикует, их считает сервер: `of × times ÷ per`. `area` — площадь по границам набора карты,
+  `people_at_end` — население на начало следующего года, `people_on_average` — среднее на оба конца года. Нет части формулы — нет и значения.
+- **Площадь** области — сумма её районов: граница прибрежной области в OpenStreetMap проходит по морю, граница района — нет. Нет какого-то района — берётся собственная граница.
+- **Границы** — GeoJSON, `id` — код КАТО; упрощены до 200 м так, что соседи не расходятся. В наборе без границ список пуст, а значения есть.
+- Ответ имеет `ETag` и `private, no-cache`, сжимается gzip; права слоя проверяются при каждом запросе. Набор ещё читается — `503 preparing`.
 
 ### Высоты
 

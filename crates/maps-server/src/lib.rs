@@ -7,6 +7,7 @@
 mod api;
 mod auth;
 pub mod backup;
+mod borders;
 mod catalog;
 mod config;
 mod crypto;
@@ -61,6 +62,7 @@ struct App {
     shown: shown::Cache,
     /// Which records of several sources are of one event.
     same: catalog::same::Cache,
+    statistics: api::statistics::Cache,
     heights: terrain::HeightCache,
     cache: AuthCache,
     origins: Origins,
@@ -243,6 +245,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         engine,
         shown: Default::default(),
         same: Default::default(),
+        statistics: Default::default(),
         heights: terrain::HeightCache::new(l.height_cache_bytes),
         cache: AuthCache::default(),
         origins,

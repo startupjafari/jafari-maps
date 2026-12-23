@@ -637,6 +637,7 @@ fn imported(q: &Import, file: &[u8]) -> ApiResult<Definition> {
         min_zoom: 0,
         page: None,
         same_event: None,
+        statistics: None,
     })
 }
 
@@ -702,6 +703,11 @@ pub async fn import(
     if matches!(q.format, Format::Wms | Format::Wfs) {
         return Err(ApiError::bad_request(
             "this format is a service, not a file",
+        ));
+    }
+    if q.format == Format::Xlsx {
+        return Err(ApiError::bad_request(
+            "XLSX is only read by the source of statistics: save the table as CSV",
         ));
     }
     if file.is_empty() {

@@ -7,6 +7,7 @@ pub mod geo;
 pub mod manage;
 pub mod personal;
 pub mod sources;
+pub mod statistics;
 pub mod system;
 pub mod updates;
 
