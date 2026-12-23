@@ -140,7 +140,11 @@ fn the_overview_neither_floods_nor_repeats_the_data() {
     let o = SourceKind::Other;
     let city = |id, p: (f64, f64), wikidata| {
         let place = Geometry::Points(vec![at(p.0, p.1)]);
-        let a = [("name", wikidata), ("wikidata", wikidata), ("min_zoom", "4")];
+        let a = [
+            ("name", wikidata),
+            ("wikidata", wikidata),
+            ("min_zoom", "4"),
+        ];
         feature(o, id, Class::CITY, place, &a)
     };
     write(
@@ -203,7 +207,11 @@ fn the_overview_neither_floods_nor_repeats_the_data() {
         all.filter(|f| f.class == Class::CITY).count()
     };
     for z in 0..=10 {
-        assert_eq!(cities(z, 72.0, 50.0), usize::from((4..=9).contains(&z)), "{z}");
+        assert_eq!(
+            cities(z, 72.0, 50.0),
+            usize::from((4..=9).contains(&z)),
+            "{z}"
+        );
     }
     assert_eq!((cities(8, 48.1, 50.0), cities(8, 60.0, 50.0)), (0, 0));
     // One line across the western border, and the far border is there.
