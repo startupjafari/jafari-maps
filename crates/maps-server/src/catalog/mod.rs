@@ -13,7 +13,7 @@ pub mod table;
 
 use crate::data::{Dataset, Source};
 use crate::store::Theme;
-use dataengine::definition::{Definition, Names, Readiness, Shape};
+use dataengine::definition::{Definition, Grid, GridLayer, Names, Readiness, Shape};
 use dataengine::{Engine, SourceState, Status};
 use geocore::mercator::WorldPoint;
 use geocore::{Class, Coord, Geometry, Polygon};
@@ -637,6 +637,7 @@ pub fn map_layers(
 }
 
 pub fn source_layer(s: &SourceState, theme: Option<&Theme>) -> Value {
+    let license = s.license(crate::store::now());
     let d = &s.definition;
     let only = theme.map_or(&[][..], |t| &t.filter.categories);
     let shown = |id: &String| only.is_empty() || only.contains(id);
@@ -678,10 +679,10 @@ pub fn source_layer(s: &SourceState, theme: Option<&Theme>) -> Value {
             "name": pick(&d.names, 2).unwrap_or(&d.id),
             // `names` of the layer are those of a theme, if it is one.
             "names": d.names,
-            "license": d.license.id,
-            "attribution": d.license.attribution,
-            "url": d.license.url,
-            "notice": d.license.notice,
+            "license": license.id,
+            "attribution": license.attribution,
+            "url": license.url,
+            "notice": license.notice,
         },
         "time": current.map(|c| json!({
             "kind": d.kind,
@@ -709,6 +710,45 @@ pub fn source_layer(s: &SourceState, theme: Option<&Theme>) -> Value {
         dress(&mut v, t);
     }
     v
+}
+
+/// The layers of a model: one source, a layer for each picture of it.
+pub fn model_layers(s: &SourceState) -> Vec<Value> {
+    let Some(g) = &s.definition.grid else {
+        return Vec::new();
+    };
+    let current = s.current.as_ref();
+    let run = current.and_then(|c| c.observed);
+    let mut base = source_layer(s, None);
+    if let Some(t) = base["time"].as_object_mut() {
+        t.insert("issued".into(), json!(run.map(time)));
+    }
+    let one = |l: &GridLayer| {
+        let mut v = base.clone();
+        v["id"] = json!(Grid::layer_id(&s.definition.id, l));
+        v["names"] = json!(l.names);
+        v["color"] = json!(l.color);
+        v["icon"] = json!(l.icon);
+        let legend = dataengine::grid::legend(g, l);
+        let legend = legend.iter();
+        v["legend"] = legend
+            .map(|e| json!({"color": e.color, "size": null, "names": e.names}))
+            .collect();
+        let sum = g.fields.iter().any(|f| f.id == l.field && f.sum);
+        let before = run.into_iter().chain(s.times.iter().copied());
+        let times = before.zip(&s.times);
+        if let Some(c) = current.filter(|_| !s.times.is_empty()) {
+            v["raster"] = json!({
+                "version": c.version, "min_zoom": g.min_zoom, "max_zoom": g.max_zoom,
+                "bbox": s.definition.bbox, "layer": l.id,
+                "times": times.map(|(before, at)| json!({
+                    "at": time(*at), "since": sum.then(|| time(before)),
+                })).collect::<Vec<_>>(),
+            });
+        }
+        v
+    };
+    g.layers.iter().map(one).collect()
 }
 
 /// Groups in their order, only those with layers.

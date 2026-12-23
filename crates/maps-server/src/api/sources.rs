@@ -17,6 +17,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use dataengine::definition::{self, Definition, Format, Names, Readiness};
+use dataengine::formats::metar;
 use dataengine::{Engine, Error, Object, Patch, RunState, Shape, SourceState};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -525,7 +526,7 @@ pub async fn export(
         let (objects, _) = engine.query(&id, &all)?;
         let v = s.current.as_ref();
         let head = json!({
-            "source": d.id, "names": d.names, "license": d.license,
+            "source": d.id, "names": d.names, "license": s.license(now()),
             "version": v.map(|v| v.version),
             "observed": v.and_then(|v| v.observed).map(time),
             "fetched": v.map(|v| time(v.fetched)),
@@ -630,6 +631,7 @@ fn imported(q: &Import, file: &[u8]) -> ApiResult<Definition> {
         bbox: [-180.0, -90.0, 180.0, 90.0],
         mapping,
         raster: None,
+        grid: None,
         categories: Vec::new(),
         legend: Vec::new(),
         internal: false,
@@ -882,7 +884,13 @@ fn record(s: &SourceState, o: &Object, lang: &str) -> Value {
         })
     });
     let props: Vec<Value> = shown_props(d, o)
-        .map(|(p, v)| json!({ "id": p.id, "names": p.names, "unit": p.unit, "value": v }))
+        .map(|(p, v)| {
+            let mut out = json!({ "id": p.id, "names": p.names, "unit": p.unit, "value": v });
+            if let Some(words) = p.code.and_then(|c| metar::describe(c, v)) {
+                out["texts"] = json!(words);
+            }
+            out
+        })
         .collect();
     let page = shown_props(d, o)
         .filter(|(p, _)| p.id == "url" || p.id == "page")
@@ -890,7 +898,7 @@ fn record(s: &SourceState, o: &Object, lang: &str) -> Value {
         .map(str::to_owned)
         .or_else(|| page(d, &o.id));
     let b = bounds(&o.geometry);
-    let (l, v) = (&d.license, s.current.as_ref());
+    let (l, v) = (s.license(now()), s.current.as_ref());
     json!({
         "id": o.id, "layer": d.id, "names": o.names, "category": category,
         "geometry": o.geometry, "position": position(&o.geometry, b),
@@ -956,16 +964,35 @@ pub async fn object(
     .await
 }
 
+/// Of a model: which picture of it.
+#[derive(Deserialize)]
+pub struct Picture {
+    layer: Option<String>,
+    time: Option<String>,
+}
+
 pub async fn image(
     State(app): State<Arc<App>>,
     Extension(p): Extension<Principal>,
     Path((id, version, z, x, y)): Path<(String, u64, u8, u32, u32)>,
+    Query(q): Query<Picture>,
 ) -> ApiResult<Response> {
     let (image, open) = blocking(&app, move |app| {
         let s = app.shown_source(&id, &p)?;
         let set = &app.layer_state()?.access;
         let open = effective(&s, set).is_none() && app.config.public_access;
-        Ok((app.engine()?.image(&id, version, z, x, y)?, open))
+        let engine = app.engine()?;
+        if s.definition.grid.is_none() {
+            return Ok((engine.image(&id, version, z, x, y)?, open));
+        }
+        let at = q.time.as_deref().and_then(parse_time);
+        let (Some(layer), Some(at)) = (&q.layer, at) else {
+            return Err(ApiError::bad_request(
+                "layer and time are needed, as raster in the catalogue has them",
+            ));
+        };
+        let image = engine.field_image(&id, version, layer, at, (z, x, y))?;
+        Ok((image, open))
     })
     .await?;
     let mut r = match image {
@@ -982,6 +1009,72 @@ pub async fn image(
         }),
     );
     Ok(r)
+}
+
+fn parse_time(s: &str) -> Option<i64> {
+    let t = chrono::DateTime::parse_from_rfc3339(s).ok()?;
+    Some(t.timestamp())
+}
+
+#[derive(Deserialize)]
+pub struct Place {
+    lon: f64,
+    lat: f64,
+}
+
+/// All that a model says about a place.
+pub async fn forecast(
+    State(app): State<Arc<App>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+    Query(q): Query<Place>,
+) -> ApiResult<Json<Value>> {
+    let fits = (-180.0..=180.0).contains(&q.lon) && (-90.0..=90.0).contains(&q.lat);
+    if !fits {
+        return Err(ApiError::bad_request("lon and lat are degrees"));
+    }
+    blocking(&app, move |app| {
+        let s = app.shown_source(&id, &p)?;
+        let f = app.engine()?.forecast(&id, [q.lon, q.lat])?;
+        let (d, v) = (&s.definition, s.current.as_ref());
+        let Some(g) = &d.grid else {
+            return Err(ApiError::not_found());
+        };
+        let times = f.times.iter().map(|t| {
+            let values: BTreeMap<&str, Value> = g
+                .fields
+                .iter()
+                .zip(&t.values)
+                .filter_map(|(f, v)| {
+                    let v = v.as_ref()?;
+                    let mut out = json!({ "value": v.value });
+                    if let Some(d) = v.from_degrees {
+                        out["from"] = json!(d);
+                    }
+                    if let Some(t) = v.since {
+                        out["since"] = json!(time(t));
+                    }
+                    Some((f.id.as_str(), out))
+                })
+                .collect();
+            json!({ "at": time(t.at), "values": values })
+        });
+        let l = s.license(now());
+        Ok(Json(json!({
+            "id": d.id, "names": d.names, "kind": d.kind, "position": [q.lon, q.lat],
+            "issued": f.run.map(time), "fetched": v.map(|v| time(v.fetched)),
+            "fresh_for": s.fresh_for, "status": s.status,
+            "fields": g.fields.iter().map(|f| json!({
+                "id": f.id, "names": f.names, "unit": f.unit,
+            })).collect::<Vec<_>>(),
+            "times": times.collect::<Vec<_>>(),
+            "source": {
+                "id": d.id, "names": d.names, "license": l.id,
+                "attribution": l.attribution, "url": l.url, "notice": l.notice,
+            },
+        })))
+    })
+    .await
 }
 
 /// A frame of a camera. People cause a request to the outside here, but only

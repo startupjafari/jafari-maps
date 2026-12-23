@@ -323,7 +323,8 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `POST /api/v1/sources/import?name=&format=&license=&attribution=` | тело — файл до 64 МБ → `201` |
 | `GET …/{id}/objects/{object}?lang=` | карточка; `scope` ключа — `search` |
 | `GET …/{id}/objects/{object}/snapshot` | кадр камеры; `scope` ключа — `search` |
-| `GET …/{id}/images/{version}/{z}/{x}/{y}` | тайл растра, `204` — пусто; `scope` ключа — `tiles` |
+| `GET …/{id}/images/{version}/{z}/{x}/{y}` | тайл растра, `204` — пусто; `scope` ключа — `tiles`. У прогнозов модели нужны `?layer=&time=` из `raster` каталога, иначе `400` |
+| `GET …/{id}/forecast?lon=&lat=` | прогноз модели в точке: `issued` — начало выпуска, `fields` — поля и единицы, `times` — значения по срокам; `scope` ключа — `search` |
 | `GET /api/v1/themes`, `POST`, `PATCH …/{id}`, `DELETE …/{id}` | свои тематические слои |
 
 - **Время** в `SourceState`, прогонах и версиях — секунды с 1970 года (UTC); в карточке, истории, обновлениях и `/data/status` — RFC 3339.
