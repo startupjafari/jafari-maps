@@ -63,7 +63,7 @@ jobs:
       - name: Compose files
         run: |
           cd deployments/docker
-          export MAPS_DATA=/srv MAPS_LDAP=/srv MAPS_LDAP_HOST=dc.example.kz
+          export MAPS_DATA=/srv MAPS_CA=/srv/ca.crt MAPS_LDAP=/srv MAPS_LDAP_HOST=dc.example.kz
           # shellcheck disable=SC2086 # several words on purpose
           for more in "" "-f compose.airgap.yml" "-f compose.manage.yml" "-f compose.ldap.yml" "-f compose.ca.yml" \
             "-f compose.airgap.yml -f compose.ldap.yml -f compose.airgap-ldap.yml"; do
