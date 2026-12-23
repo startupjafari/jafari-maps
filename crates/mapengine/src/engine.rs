@@ -4,14 +4,15 @@
 
 use crate::anim::{Animation, Inertia};
 use crate::camera::{Camera, Ground, Padding, Projection, View, Viewport, World, smoothstep};
+use crate::cluster::Clustering;
 use crate::cover::{Coverage, Piece, Placement, WORLD_ZOOM, cover, resolve};
-use crate::labels::{Labels, Language, Quads, Scene};
-use crate::overlay::{Built, Overlay, Overlays};
+use crate::labels::{Labels, Language, Scene};
+use crate::overlay::{Built, Overlay, Overlays, Touched};
 use crate::pick::{self, Picked};
 use crate::prepare::{LabelSource, Prepared, prepare_blob};
 use crate::relief::{self, Relief, Store};
 use crate::render::{Frame, GpuTile, ReliefFrame, Renderer};
-use crate::style::{self, Group, Row, Theme, Visible};
+use crate::style::{self, Group, Look, Palette, Row, Theme};
 use crate::terrain::{Terrain, prepare_terrain};
 use geocore::{FeatureId, TileId};
 use geoformat::tile::Tile;
@@ -56,9 +57,8 @@ pub struct Engine {
     camera: Camera,
     viewport: Viewport,
     projection: Projection,
-    theme: Theme,
+    look: Look,
     language: Language,
-    visible: Visible,
     data: Coverage,
     buildings_3d: bool,
     /// Follows `buildings_3d` smoothly.
@@ -112,9 +112,8 @@ impl Engine {
             camera: Camera::default().sanitized(&viewport, Projection::Mercator),
             viewport,
             projection: Projection::Mercator,
-            theme: Theme::Dark,
+            look: Look::default(),
             language: Language::Ru,
-            visible: Visible([true; 5]),
             data,
             buildings_3d: true,
             raise: 1.0,
@@ -405,8 +404,8 @@ impl Engine {
     }
 
     pub fn set_theme(&mut self, t: Theme) {
-        self.dirty |= t != self.theme;
-        self.theme = t;
+        self.dirty |= t != self.look.theme;
+        self.look.theme = t;
     }
 
     pub fn set_language(&mut self, l: Language) {
@@ -418,7 +417,24 @@ impl Engine {
     }
 
     pub fn set_visible(&mut self, g: Group, on: bool) {
-        self.visible.0[g as usize] = on;
+        self.look.visible.0[g as usize] = on;
+        self.restyled();
+    }
+
+    /// 0 hides a group, 1 shows it as it is.
+    pub fn set_opacity(&mut self, g: Group, opacity: f32) {
+        self.look.opacity[g as usize] = opacity.clamp(0.0, 1.0);
+        self.restyled();
+    }
+
+    /// Colours of the application instead of those of a theme.
+    pub fn set_palette(&mut self, t: Theme, p: Palette) {
+        self.look.palettes[t as usize] = p;
+        self.restyled();
+    }
+
+    fn restyled(&mut self) {
+        self.edition += 1;
         self.dirty = true;
         self.place_again = true;
     }
@@ -442,6 +458,23 @@ impl Engine {
     pub fn set_overlay(&mut self, id: &str, o: Option<Overlay>) {
         self.overlays.set(id, o);
         self.dirty = true;
+    }
+
+    /// Groups crowded points of an overlay that is already there.
+    pub fn cluster_overlay(&mut self, id: &str, c: Clustering) {
+        self.overlays.cluster(id, c);
+        self.dirty = true;
+    }
+
+    pub fn set_overlay_opacity(&mut self, id: &str, opacity: f32) {
+        self.overlays.set_opacity(id, opacity);
+        self.dirty = true;
+    }
+
+    /// Points and groups of overlays near a place on the screen.
+    pub fn overlays_at(&self, at: [f64; 2], radius: f64) -> Vec<Touched> {
+        let at = at.map(|v| v as f32);
+        self.overlays.touched(&self.view(), at, radius as f32)
     }
 
     // ------------------------------------------------------------ relief --
@@ -614,7 +647,7 @@ impl Engine {
         for p in pieces.iter().chain(contours) {
             (p.place, p.clip.map(f32::to_bits)).hash(&mut h);
         }
-        (self.edition, self.theme as u8, self.visible.0).hash(&mut h);
+        (self.edition, self.look.theme as u8).hash(&mut h);
         (shade.to_bits(), contours.len(), self.growth() > 0.0).hash(&mut h);
         h.finish().max(1)
     }
@@ -835,7 +868,7 @@ impl Engine {
     }
 
     fn rows(&self) -> Vec<Row> {
-        style::rows(self.theme, self.camera.zoom as f32, self.visible)
+        style::rows(&self.look, self.camera.zoom as f32)
     }
 
     /// Draws one frame. `now` is any monotonic clock in milliseconds.
@@ -870,9 +903,8 @@ impl Engine {
             (self.place_again || moved) && now - self.placed_at < PLACE_EVERY && self.moving();
         let scene = Scene {
             view: &view,
-            theme: self.theme,
+            look: &self.look,
             language: self.language,
-            visible: self.visible,
         };
         if (self.place_again || moved)
             && now - self.placed_at
@@ -901,11 +933,21 @@ impl Engine {
             || self.placed_view != Some(self.camera);
 
         let still = !self.moving() && !moved;
-        let mut quads: Quads = self.labels.emit(&scene, still);
-        if self.labels.atlas.restarted {
-            // Sprites found before the restart are stale; lay out again.
-            self.labels.atlas.restarted = false;
-            quads = self.labels.emit(&scene, still);
+        let (mut points, mut groups) = (Vec::new(), Vec::new());
+        let mut quads = self.labels.emit(&scene, still);
+        for attempt in 0..2 {
+            if attempt > 0 {
+                quads = self.labels.emit(&scene, still);
+            }
+            points.clear();
+            groups.clear();
+            let labels = &mut self.labels;
+            self.overlays
+                .points(&view, labels, &mut points, &mut groups);
+            // Sprites found before a restart are stale: lay out again.
+            if !std::mem::take(&mut self.labels.atlas.restarted) {
+                break;
+            }
         }
         self.renderer.update_atlas(&mut self.labels.atlas);
 
@@ -914,8 +956,6 @@ impl Engine {
             self.built = Some(b);
             self.edition += 1;
         }
-        let mut points = Vec::new();
-        self.overlays.points(&view, &mut points);
 
         let rows = self.rows();
         let growth = self.growth() as f32;
@@ -949,7 +989,7 @@ impl Engine {
         let frame = Frame {
             relief,
             view: &view,
-            theme: self.theme,
+            look: &self.look,
             rows: &rows,
             pieces: pieces
                 .iter()
@@ -962,6 +1002,7 @@ impl Engine {
             overlay: self.built.as_ref().filter(|b| !b.steps.is_empty()),
             quads: &quads,
             points: &points,
+            groups: &groups,
         };
         self.renderer.draw(&frame, target, size);
     }

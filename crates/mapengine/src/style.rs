@@ -35,6 +35,158 @@ impl Visible {
     }
 }
 
+/// Everything about the picture that an application may choose.
+#[derive(Clone, Debug)]
+pub struct Look {
+    pub theme: Theme,
+    pub visible: Visible,
+    /// Of the groups, 0..=1.
+    pub opacity: [f32; 5],
+    /// Colours of the application, one set per theme.
+    pub palettes: [Palette; 2],
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            theme: Theme::Dark,
+            visible: Visible([true; 5]),
+            opacity: [1.0; 5],
+            palettes: Default::default(),
+        }
+    }
+}
+
+impl Look {
+    pub fn has(&self, g: Group) -> bool {
+        self.visible.has(g) && self.opacity[g as usize] > 0.0
+    }
+
+    pub fn alpha(&self, g: Group) -> f32 {
+        self.opacity[g as usize]
+    }
+
+    fn find(&self, name: Name, part: Part) -> Option<u32> {
+        let all = &self.palettes[self.theme as usize].0;
+        // A palette is short, and most maps have none.
+        all.iter().find(|e| e.0 == name && e.1 == part).map(|e| e.2)
+    }
+
+    fn class(&self, class: Class, part: Part, i: Ink) -> u32 {
+        self.find(Name::Class(class), part)
+            .unwrap_or(i[self.theme as usize])
+    }
+
+    /// A colour of [`SCENE`].
+    pub fn scene(&self, what: Surface, i: Ink) -> [f32; 4] {
+        let own = self.find(Name::Surface(what), Part::Color);
+        let own = own.or_else(|| match what {
+            Surface::Land => self.find(Name::Class(Class::LAND), Part::Color),
+            // Walls follow buildings, a little darker.
+            Surface::BuildingWall => self
+                .find(Name::Class(Class::BUILDING), Part::Color)
+                .map(|c| mix_hex(c, 0, [0.3, 0.1][self.theme as usize])),
+            _ => None,
+        });
+        rgba(own.unwrap_or(i[self.theme as usize]), 1.0)
+    }
+
+    pub fn label(&self, style: &LabelStyle) -> [f32; 4] {
+        rgba(self.class(style.class, Part::Label, style.ink), 1.0)
+    }
+}
+
+/// What a colour of a palette belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Name {
+    Class(Class),
+    Surface(Surface),
+}
+
+/// Colours of [`SCENE`] that a palette may change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    /// The same as the class `land`.
+    Land,
+    Sky,
+    Space,
+    Halo,
+    BuildingWall,
+    Contour,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Area, line, or the mark of a place that is only a label.
+    Color = 0,
+    /// Edge of a road or of a building.
+    Outline = 1,
+    /// Text and icon.
+    Label = 2,
+}
+
+/// Colours that replace those of the style.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Palette(Vec<(Name, Part, u32)>);
+
+impl Palette {
+    /// `name` is a class of the schema or one of `sky`, `space`, `halo`,
+    /// `building_wall`, `contour`. False when the map draws nothing such.
+    pub fn set(&mut self, name: &str, part: Part, rgb: u32) -> bool {
+        let surface = match name {
+            "sky" => Some(Surface::Sky),
+            "space" => Some(Surface::Space),
+            "halo" => Some(Surface::Halo),
+            "building_wall" => Some(Surface::BuildingWall),
+            "contour" => Some(Surface::Contour),
+            _ => None,
+        };
+        let (name, part) = if let Some(s) = surface {
+            if part != Part::Color {
+                return false;
+            }
+            (Name::Surface(s), part)
+        } else {
+            let Some(class) = Class::by_name(name) else {
+                return false;
+            };
+            let [color, outline, label] = parts(class);
+            // For a class that is only a label its one colour is meant.
+            let part = if part == Part::Color && !color {
+                Part::Label
+            } else {
+                part
+            };
+            if ![color, outline, label][part as usize] {
+                return false;
+            }
+            (Name::Class(class), part)
+        };
+        self.0.retain(|e| (e.0, e.1) != (name, part));
+        self.0.push((name, part, rgb & 0xff_ffff));
+        true
+    }
+}
+
+/// Which colours a class has, by [`Part`].
+pub fn parts(class: Class) -> [bool; 3] {
+    let line = LINES.iter().find(|l| l.class == class);
+    [
+        line.is_some() || FILLS.iter().any(|f| f.class == class),
+        line.is_some_and(|l| l.casing_zoom != NONE)
+            || class == Class::BUILDING
+            || class == Class::BUILDING_PART,
+        LABELS.iter().any(|l| l.class == class),
+    ]
+}
+
+fn mix_hex(a: u32, b: u32, t: f32) -> u32 {
+    [16, 8, 0].iter().fold(0, |out, s| {
+        let v = |c: u32| ((c >> s) & 255) as f32;
+        out << 8 | (v(a) + (v(b) - v(a)) * t).round() as u32
+    })
+}
+
 // ---------------------------------------------------------------- surfaces --
 
 pub struct Scene {
@@ -606,18 +758,17 @@ pub fn at(stops: Stops, zoom: f32) -> f32 {
 }
 
 /// The whole table for one zoom.
-pub fn rows(theme: Theme, zoom: f32, visible: Visible) -> Vec<Row> {
-    let t = theme as usize;
+pub fn rows(look: &Look, zoom: f32) -> Vec<Row> {
     let mut rows = vec![Row::default(); ROWS];
     let start = |c: Class| f32::from(c.info().map_or(0, |i| i.min_zoom));
     for f in FILLS {
         let Some(i) = row_of(f.class) else { continue };
-        let shown = match f.class.layer() {
-            Some(Layer::Land) => f.class == Class::LAND || visible.has(Group::Landcover),
-            Some(Layer::Building) => visible.has(Group::Buildings),
-            _ => true,
+        let group = match f.class.layer() {
+            Some(Layer::Land) if f.class != Class::LAND => Some(Group::Landcover),
+            Some(Layer::Building) => Some(Group::Buildings),
+            _ => None,
         };
-        if !shown {
+        if group.is_some_and(|g| !look.has(g)) {
             continue;
         }
         let z = start(f.class);
@@ -628,32 +779,39 @@ pub fn rows(theme: Theme, zoom: f32, visible: Visible) -> Vec<Row> {
             ramp(z - 0.2, z + 0.8, zoom)
         };
         rows[usize::from(i)] = Row {
-            ink: rgba(f.ink[t], fade),
+            ink: rgba(
+                look.class(f.class, Part::Color, f.ink),
+                fade * group.map_or(1.0, |g| look.alpha(g)),
+            ),
             ..Row::default()
         };
     }
-    if visible.has(Group::Buildings) {
+    if look.has(Group::Buildings) {
         for c in [Class::BUILDING, Class::BUILDING_PART] {
             let r = &mut rows[usize::from(row_of(c).unwrap_or(0))];
-            r.casing = rgba(BUILDING_OUTLINE[t], ramp(14.5, 15.5, zoom));
+            let edge = look.class(c, Part::Outline, BUILDING_OUTLINE);
+            r.casing = rgba(edge, ramp(14.5, 15.5, zoom) * look.alpha(Group::Buildings));
             r.size = [0.0, 0.45, 0.0, 0.0];
         }
     }
-    let land = rgba(SCENE.land[t], 1.0);
+    let land = look.scene(Surface::Land, SCENE.land);
     for l in LINES {
         let Some(i) = row_of(l.class) else { continue };
-        if l.class.layer() == Some(Layer::Rail) && !visible.has(Group::Transit) {
+        let transit = l.class.layer() == Some(Layer::Rail);
+        if transit && !look.has(Group::Transit) {
             continue;
         }
         let from = start(l.class);
         if zoom < from - 0.5 {
             continue;
         }
+        let ink = look.class(l.class, Part::Color, l.ink);
+        let casing = look.class(l.class, Part::Outline, l.casing);
         let width = at(l.width, zoom);
         let edge = ramp(l.casing_zoom.0, l.casing_zoom.1, zoom);
         let mut row = Row {
-            ink: rgba(l.ink[t], ramp(from - 0.5, from + 0.3, zoom)),
-            casing: rgba(l.casing[t], edge),
+            ink: rgba(ink, ramp(from - 0.5, from + 0.3, zoom)),
+            casing: rgba(casing, edge),
             size: [
                 width,
                 edge * (0.5 + width * 0.05).min(1.4),
@@ -668,12 +826,16 @@ pub fn rows(theme: Theme, zoom: f32, visible: Visible) -> Vec<Row> {
             row.casing[3] = row.ink[3];
             row.size[1] = 0.8 * edge;
         }
+        if transit {
+            row.ink[3] *= look.alpha(Group::Transit);
+            row.casing[3] *= look.alpha(Group::Transit);
+        }
         rows[usize::from(i)] = row;
         if l.casing_zoom != NONE {
             let mut under = row;
             under.ink = mix(row.ink, land, 0.62);
             under.ink[3] = row.ink[3];
-            under.casing = mix(rgba(l.ink[t], 1.0), land, 0.35);
+            under.casing = mix(rgba(ink, 1.0), land, 0.35);
             under.casing[3] = row.casing[3];
             rows[usize::from(i + TUNNEL)] = under;
         } else {
@@ -685,7 +847,7 @@ pub fn rows(theme: Theme, zoom: f32, visible: Visible) -> Vec<Row> {
         (CONTOUR_MAJOR, SCENE.contour_major, 1.5),
     ] {
         rows[usize::from(i)] = Row {
-            ink: rgba(ink[t], 1.0),
+            ink: look.scene(Surface::Contour, ink),
             size: [width * ramp(8.6, 11.0, zoom).max(0.6), 0.0, 0.0, 0.0],
             ..Row::default()
         };
@@ -1201,15 +1363,16 @@ pub fn shield(theme: Theme, class: Class) -> [[f32; 4]; 3] {
     [rgba(text[t], 1.0), rgba(plate[t], 1.0), rgba(edge[t], 1.0)]
 }
 
-pub fn ink(theme: Theme, i: Ink) -> [f32; 4] {
-    rgba(i[theme as usize], 1.0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const ALL: Visible = Visible([true; 5]);
+    fn look(theme: Theme) -> Look {
+        Look {
+            theme,
+            ..Look::default()
+        }
+    }
 
     #[test]
     fn every_drawn_class_has_a_style() {
@@ -1240,7 +1403,7 @@ mod tests {
         assert!((at(&[(10.0, 1.0), (12.0, 4.0)], 11.0) - 2.0).abs() < 1e-6);
         for theme in [Theme::Dark, Theme::Light] {
             for z in 0..=44 {
-                for r in rows(theme, z as f32 / 2.0, ALL) {
+                for r in rows(&look(theme), z as f32 / 2.0) {
                     assert!(
                         r.ink
                             .iter()
@@ -1257,10 +1420,79 @@ mod tests {
 
     #[test]
     fn hidden_groups_disappear() {
-        let mut v = ALL;
-        v.0[Group::Landcover as usize] = false;
-        let r = rows(Theme::Dark, 14.0, v);
-        assert_eq!(r[usize::from(row_of(Class::FOREST).unwrap())].ink[3], 0.0);
-        assert_eq!(r[usize::from(row_of(Class::LAND).unwrap())].ink[3], 1.0);
+        let mut l = look(Theme::Dark);
+        l.visible.0[Group::Landcover as usize] = false;
+        let alpha = |l: &Look, c| rows(l, 14.0)[usize::from(row_of(c).unwrap())].ink[3];
+        assert_eq!(alpha(&l, Class::FOREST), 0.0);
+        assert_eq!(alpha(&l, Class::LAND), 1.0);
+        l.visible.0[Group::Landcover as usize] = true;
+        l.opacity = [0.5; 5];
+        assert_eq!(alpha(&l, Class::FOREST), 0.5);
+        assert_eq!(alpha(&l, Class::BUILDING), 0.5);
+        assert_eq!(alpha(&l, Class::RAILWAY), 0.5);
+        assert_eq!(alpha(&l, Class::LAND), 1.0);
+        assert_eq!(alpha(&l, Class::PRIMARY), 1.0);
+    }
+
+    #[test]
+    fn a_palette_changes_only_what_it_names() {
+        let mut l = look(Theme::Light);
+        let before = rows(&l, 15.0);
+        let p = &mut l.palettes[Theme::Light as usize];
+        assert!(p.set("motorway", Part::Color, 0xff0000));
+        assert!(p.set("motorway", Part::Outline, 0x00ff00));
+        assert!(p.set("cafe", Part::Color, 0x0000ff));
+        assert!(p.set("halo", Part::Color, 0x123456));
+        assert!(p.set("building", Part::Color, 0x646464));
+        for (name, part) in [
+            ("motorwey", Part::Color),
+            ("cafe", Part::Outline),
+            ("forest", Part::Outline),
+            ("sky", Part::Label),
+            ("", Part::Color),
+        ] {
+            assert!(!p.set(name, part, 0), "{name}");
+        }
+        let after = rows(&l, 15.0);
+        let row = |c| usize::from(row_of(c).unwrap());
+        assert_eq!(after[row(Class::MOTORWAY)].ink[..3], [1.0, 0.0, 0.0]);
+        assert_eq!(after[row(Class::MOTORWAY)].casing[..3], [0.0, 1.0, 0.0]);
+        assert_eq!(after[row(Class::PRIMARY)], before[row(Class::PRIMARY)]);
+        let cafe = label_style(Class::CAFE).unwrap();
+        assert_eq!(l.label(cafe)[..3], [0.0, 0.0, 1.0]);
+        assert_eq!(l.scene(Surface::Halo, SCENE.halo)[..3], rgb(0x123456));
+        let wall = l.scene(Surface::BuildingWall, SCENE.building_wall);
+        assert_eq!(wall[..3], rgb(0x5a5a5a));
+        l.theme = Theme::Dark;
+        assert_eq!(rows(&l, 15.0), rows(&look(Theme::Dark), 15.0));
+    }
+
+    #[test]
+    fn the_sdk_knows_the_same_names() {
+        let ts = include_str!("../../../packages/maps-sdk/src/palette.ts");
+        let mut known: Vec<(&str, String)> = ts
+            .lines()
+            .filter_map(|l| l.trim().strip_suffix("',")?.split_once(": '"))
+            .map(|(n, p)| (n, p.to_owned()))
+            .collect();
+        let mut want: Vec<(&str, String)> = CLASSES
+            .iter()
+            .filter_map(|c| {
+                let p = parts(c.class);
+                let text: String = ["c", "o", "l"]
+                    .iter()
+                    .zip(p)
+                    .filter(|x| x.1)
+                    .map(|x| *x.0)
+                    .collect();
+                (!text.is_empty()).then_some((c.name, text))
+            })
+            .chain(
+                ["sky", "space", "halo", "building_wall", "contour"].map(|n| (n, "c".to_owned())),
+            )
+            .collect();
+        known.sort();
+        want.sort();
+        assert_eq!(known, want);
     }
 }

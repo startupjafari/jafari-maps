@@ -3,19 +3,50 @@
 //! map_snapshot TILES.jgf OUT.png LNG LAT ZOOM [bearing=0] [pitch=0] [theme=dark]
 //!          [lang=ru] [size=1280x800] [ratio=1] [globe] [route]
 //!          [terrain=TERRAIN.jgf] [shading] [contours] [surface]
+//!          [color=CLASS:RRGGBB]… [buildings=OPACITY] [points]
 
 use geoformat::{Container, FileKind};
 use mapengine::camera::{Camera, Projection, World};
+use mapengine::cluster::Clustering;
 use mapengine::engine::Engine;
 use mapengine::labels::Language;
 use mapengine::overlay::{Overlay, OverlayKind};
 use mapengine::relief::Relief;
-use mapengine::style::Theme;
+use mapengine::style::{Group, Palette, Part, Theme};
 
 #[path = "../tests/common/mod.rs"]
 mod common;
 
 type Setup = Box<dyn FnOnce(&mut Engine)>;
+
+/// Points around the centre, crowded in the middle.
+fn crowd(e: &mut Engine, c: World) {
+    let at = |i: u32| {
+        let (a, r) = (f64::from(i) * 2.4, f64::from(i * i) * 2e-11);
+        World {
+            x: c.x + a.cos() * r,
+            y: c.y + a.sin() * r,
+        }
+    };
+    let points = Overlay {
+        kind: OverlayKind::Points,
+        parts: vec![(0..1500).map(at).collect()],
+        polygons: vec![],
+        color: [0.2, 0.39, 0.91, 1.0],
+        width: 12.0,
+        outline_color: [1.0; 4],
+        outline: 2.0,
+        order: 0,
+    };
+    e.set_overlay("crowd", Some(points));
+    let groups = Clustering {
+        radius: 48.0,
+        max_zoom: 16,
+        min_points: 2,
+        text_color: [1.0; 4],
+    };
+    e.cluster_overlay("crowd", groups);
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -33,6 +64,7 @@ fn main() {
     let (mut size, mut ratio) = ([1280u32, 800u32], 1.0);
     let mut setup: Vec<Setup> = Vec::new();
     let (mut relief, mut terrain) = (Relief::default(), None);
+    let mut palette = Palette::default();
     for a in &args[5..] {
         match a.split_once('=').unwrap_or((a, "")) {
             ("terrain", v) => {
@@ -47,6 +79,19 @@ fn main() {
             ("size", v) => {
                 let (w, h) = v.split_once('x').expect("WxH");
                 size = [w.parse().expect("width"), h.parse().expect("height")];
+            }
+            ("color", v) => {
+                let (name, rgb) = v.split_once(':').expect("CLASS:RRGGBB");
+                let rgb = u32::from_str_radix(rgb, 16).expect("RRGGBB");
+                assert!(palette.set(name, Part::Color, rgb), "unknown class");
+            }
+            ("buildings", v) => {
+                let v = num(v) as f32;
+                setup.push(Box::new(move |e| e.set_opacity(Group::Buildings, v)));
+            }
+            ("points", _) => {
+                let c = camera.center;
+                setup.push(Box::new(move |e| crowd(e, c)));
             }
             ("theme", v) => {
                 let t = if v == "light" {
@@ -120,6 +165,9 @@ fn main() {
     let mut bench = common::Bench::new(size, ratio);
     for f in setup {
         f(&mut bench.engine);
+    }
+    for t in [Theme::Dark, Theme::Light] {
+        bench.engine.set_palette(t, palette.clone());
     }
     bench.engine.jump(camera);
     match &terrain {

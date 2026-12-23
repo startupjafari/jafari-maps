@@ -1,6 +1,6 @@
 //! Vector tiles: what the server sends and the map engine draws.
 
-use crate::{Result, codec};
+use crate::{Result, codec, compact};
 use geocore::varint::{self, Corrupt, Cursor};
 use geocore::{Class, FeatureId, Layer};
 
@@ -11,6 +11,9 @@ pub const EXTENT: i32 = 4096;
 pub const BUFFER: i32 = 128;
 /// Blob set prefix in a [`crate::FileKind::Tiles`] file; keys are `TileId::key`.
 pub const BLOBS: [u8; 3] = *b"TIL";
+/// First byte of blobs since version 2, before the version itself. A blob of
+/// version 1 starts with its raw size, which is never zero.
+const COMPACT: u8 = 0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -269,11 +272,30 @@ impl Tile {
     /// The form stored in tile files and sent over HTTP.
     #[cfg(feature = "native")]
     pub fn to_blob(&self) -> Result<Vec<u8>> {
+        match compact::encode(self) {
+            Some(body) => {
+                let mut out = Vec::with_capacity(body.len() + 2);
+                out.extend([COMPACT, 2]);
+                out.extend(body);
+                Ok(out)
+            }
+            None => self.to_blob_v1(),
+        }
+    }
+
+    /// Version 1, which older programs read as well.
+    #[cfg(feature = "native")]
+    pub fn to_blob_v1(&self) -> Result<Vec<u8>> {
         codec::compress(&self.encode(), 19)
     }
 
+    /// Reads both versions.
     pub fn from_blob(blob: &[u8]) -> Result<Self> {
-        Self::decode(&codec::decompress(blob)?)
+        match blob {
+            [COMPACT, 2, body @ ..] => compact::decode(body),
+            [COMPACT, v, ..] => Err(crate::Error::Version((*v).into())),
+            _ => Self::decode(&codec::decompress(blob)?),
+        }
     }
 }
 

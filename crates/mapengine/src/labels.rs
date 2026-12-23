@@ -7,7 +7,7 @@ use crate::camera::{View, World};
 use crate::cover::{Piece, local_rect};
 use crate::icons::Icon;
 use crate::prepare::LabelSource;
-use crate::style::{self, Group, LabelStyle, SCENE, Theme, Visible, Weight};
+use crate::style::{self, Group, LabelStyle, Look, SCENE, Surface, Weight};
 use crate::text::{ATLAS, Atlas, EM, Fonts, Shaped, Symbol, wrap};
 use bytemuck::{Pod, Zeroable};
 use geocore::{Class, Layer};
@@ -149,9 +149,8 @@ pub struct Quads {
 /// What the placer needs to know about the map around it.
 pub struct Scene<'a> {
     pub view: &'a View,
-    pub theme: Theme,
+    pub look: &'a Look,
     pub language: Language,
-    pub visible: Visible,
 }
 
 #[derive(Default)]
@@ -613,9 +612,9 @@ impl Labels {
         let Some(style) = style::label_style(class) else {
             return;
         };
-        let on = scene.visible.has(style.group)
-            && (scene.visible.has(Group::Labels) || style.icon.is_some())
-            && (class != Class::HOUSE_NUMBER || scene.visible.has(Group::Buildings));
+        let on = scene.look.has(style.group)
+            && (scene.look.has(Group::Labels) || style.icon.is_some())
+            && (class != Class::HOUSE_NUMBER || scene.look.has(Group::Buildings));
         if !on || s.points.is_empty() {
             return;
         }
@@ -901,7 +900,7 @@ impl Labels {
         let view = scene.view;
         let zoom = view.camera.zoom as f32;
         let ratio = view.viewport.ratio as f32;
-        let halo = style::ink(scene.theme, SCENE.halo);
+        let halo = scene.look.scene(Surface::Halo, SCENE.halo);
         let Self {
             fonts,
             atlas,
@@ -913,7 +912,8 @@ impl Labels {
                 continue;
             }
             let size = l.size(zoom);
-            let ink = style::ink(scene.theme, l.style.ink);
+            let ink = scene.look.label(l.style);
+            let group = scene.look.alpha(l.style.group);
             let mut glyph = |s: Symbol,
                              pen: [f32; 2],
                              turn: [f32; 2],
@@ -974,7 +974,7 @@ impl Labels {
                         // From the middle of the letter back to its pen position.
                         let (dx, dy) = (-(end - x) / 2.0 * size, BASELINE * size);
                         let pen = [c[0] + dx * d[0] - dy * d[1], c[1] + dx * d[1] + dy * d[0]];
-                        glyph(*s, pen, *d, size, ink, halo_px, l.opacity);
+                        glyph(*s, pen, *d, size, ink, halo_px, l.opacity * group);
                         let r = size * 0.55;
                         l.rects.push([c[0] - r, c[1] - r, c[0] + r, c[1] + r]);
                     }
@@ -983,7 +983,7 @@ impl Labels {
                     let Some(p) = view.project_local(view.local(*w)) else {
                         continue;
                     };
-                    let alpha = l.opacity * (1.0 - view.haze(p[2]) as f32);
+                    let alpha = l.opacity * group * (1.0 - view.haze(p[2]) as f32);
                     let snap = |v: f64| {
                         let v = v as f32;
                         if crisp {
@@ -1042,7 +1042,7 @@ impl Labels {
                             out.plates.push(plate([3.6; 2], 3.6, ink, halo, 1.3));
                         }
                         Kind::Shield => {
-                            let [text, fill, edge] = style::shield(scene.theme, l.class);
+                            let [text, fill, edge] = style::shield(scene.look.theme, l.class);
                             let half = [l.lines[0].width * 10.5 / 2.0 + 5.0, 8.0];
                             out.plates.push(plate(half, 4.5, fill, edge, 1.0));
                             (color, halo_px) = (text, 0.0);
@@ -1100,6 +1100,36 @@ impl Labels {
             }
         }
         out
+    }
+
+    /// A number of an overlay, in the middle of `at`.
+    pub fn number(
+        &mut self,
+        text: &str,
+        at: [f32; 2],
+        size: f32,
+        color: [u8; 4],
+        out: &mut Vec<Quad>,
+    ) {
+        let shaped = self.fonts.shape(text, Weight::SemiBold, 0.0);
+        let k = size / EM;
+        for (s, x) in &shaped.glyphs {
+            let sp = self.atlas.sprite(&self.fonts, *s);
+            let half = [2, 3].map(|i| f32::from(sp.rect[i]) * k / 2.0);
+            let pen = [
+                at[0] + (x - shaped.width / 2.0) * size,
+                at[1] + BASELINE * size,
+            ];
+            out.push(Quad {
+                center: [0, 1].map(|i| pen[i] + sp.offset[i] * size + half[i]),
+                half,
+                turn: [1.0, 0.0],
+                uv: sp.rect,
+                color,
+                edge: [0; 4],
+                shape: [2.0 * crate::sdf::SPREAD * k, 0.0, 0.0],
+            });
+        }
     }
 
     /// Labels under a screen point, the most important first.
@@ -1195,9 +1225,8 @@ mod tests {
     fn place(l: &mut Labels, v: &View, s: &[Arc<LabelSource>], language: Language) -> Quads {
         let scene = Scene {
             view: v,
-            theme: Theme::Dark,
+            look: &Look::default(),
             language,
-            visible: Visible([true; 5]),
         };
         l.place(&scene, &[(piece(), s)]);
         l.fade(0.0, true);

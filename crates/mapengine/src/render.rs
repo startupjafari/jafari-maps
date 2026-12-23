@@ -9,7 +9,7 @@ use crate::prepare::{
     FILL_WATER, FillVertex, LINE_BUILDING, LINE_ROAD, LINE_TUNNEL, LineInstance, MeshVertex,
     Prepared, Range,
 };
-use crate::style::{self, ROWS, Row, SCENE, Theme, rgb};
+use crate::style::{self, Group, Look, ROWS, Row, SCENE, Surface, Theme, rgb};
 use crate::terrain::{RIM, SLOPE_SIDE, Slope, Terrain};
 use crate::text::{ATLAS, Atlas};
 use bytemuck::{Pod, Zeroable};
@@ -114,9 +114,16 @@ struct Layers {
     area: wgpu::RenderPipeline,
     line: wgpu::RenderPipeline,
     casing: wgpu::RenderPipeline,
-    mesh: wgpu::RenderPipeline,
+    mesh: Solid,
     user_area: wgpu::RenderPipeline,
     stroke: wgpu::RenderPipeline,
+}
+
+/// Buildings. Translucent ones are drawn twice, first only into the depth:
+/// otherwise walls would shine through each other.
+struct Solid {
+    depth: wgpu::RenderPipeline,
+    color: wgpu::RenderPipeline,
 }
 
 /// What shaded slopes need. Made when they are first switched on.
@@ -140,7 +147,7 @@ struct Raised {
     layers: Layers,
     shade: wgpu::RenderPipeline,
     ground: wgpu::RenderPipeline,
-    mesh: wgpu::RenderPipeline,
+    mesh: Solid,
     layout: wgpu::BindGroupLayout,
     /// Uniforms and their groups, one per slice.
     globals: [wgpu::Buffer; SLICES],
@@ -190,7 +197,7 @@ pub struct Renderer {
 /// Everything a frame depends on.
 pub struct Frame<'a> {
     pub view: &'a View,
-    pub theme: Theme,
+    pub look: &'a Look,
     pub rows: &'a [Row],
     pub pieces: Vec<(Piece, &'a GpuTile)>,
     /// 0 = flat buildings, 1 = full height.
@@ -198,6 +205,8 @@ pub struct Frame<'a> {
     pub overlay: Option<&'a Built>,
     pub quads: &'a Quads,
     pub points: &'a [Quad],
+    /// Above everything.
+    pub groups: &'a [Quad],
     pub relief: Option<ReliefFrame<'a>>,
 }
 
@@ -246,6 +255,24 @@ struct Maker<'a> {
 
 impl Maker<'_> {
     fn make(&self, vs: &str, fs: &str, buffer: VertexInput, solid: bool) -> wgpu::RenderPipeline {
+        self.masked(vs, fs, buffer, solid, wgpu::ColorWrites::ALL)
+    }
+
+    fn solid(&self, vs: &str, fs: &str, buffer: VertexInput) -> Solid {
+        Solid {
+            depth: self.masked(vs, fs, buffer, true, wgpu::ColorWrites::empty()),
+            color: self.make(vs, fs, buffer, true),
+        }
+    }
+
+    fn masked(
+        &self,
+        vs: &str,
+        fs: &str,
+        buffer: VertexInput,
+        solid: bool,
+        write_mask: wgpu::ColorWrites,
+    ) -> wgpu::RenderPipeline {
         let layout = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -297,7 +324,7 @@ impl Maker<'_> {
                     targets: &[Some(wgpu::ColorTargetState {
                         format: self.format,
                         blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
+                        write_mask,
                     })],
                 }),
                 multiview_mask: None,
@@ -321,11 +348,10 @@ impl Maker<'_> {
             ),
             line: self.make("vs_line", "fs_line", line_buffer, false),
             casing: self.make("vs_casing", "fs_line", line_buffer, false),
-            mesh: self.make(
+            mesh: self.solid(
                 "vs_mesh",
                 "fs_mesh",
                 Some((size_of::<MeshVertex>(), false, &MESH[..3])),
-                true,
             ),
             user_area: self.make(
                 "vs_user_area",
@@ -858,7 +884,8 @@ impl Renderer {
 
     fn globals(&self, f: &Frame) -> Globals {
         let v = f.view;
-        let t = f.theme as usize;
+        let look = f.look;
+        let t = look.theme as usize;
         let e = v.eye();
         let (sp, cp) = v.camera.pitch.to_radians().sin_cos();
         let (sb, cb) = v.camera.bearing.to_radians().sin_cos();
@@ -893,19 +920,19 @@ impl Renderer {
                 v.origin[1],
             ]),
             angles: q([sp, cp, sb, cb]),
-            land: c4(SCENE.land[t], 1.0),
-            sky: c4(SCENE.sky[t], 1.0),
-            space: c4(SCENE.space[t], 1.0),
+            land: look.scene(Surface::Land, SCENE.land),
+            sky: look.scene(Surface::Sky, SCENE.sky),
+            space: look.scene(Surface::Space, SCENE.space),
             glow: c4(
                 SCENE.glow[t],
-                if f.theme == Theme::Dark { 1.0 } else { 0.7 },
+                if look.theme == Theme::Dark { 1.0 } else { 0.7 },
             ),
             graticule: c4(SCENE.graticule[t], 1.0),
-            wall: c4(SCENE.building_wall[t], 1.0),
+            wall: look.scene(Surface::BuildingWall, SCENE.building_wall),
             more: q([
                 1.0 / v.meters_per_pixel(),
                 (v.camera.center.x - 0.5) * std::f64::consts::TAU,
-                if f.theme == Theme::Dark { 1.0 } else { 0.15 },
+                if look.theme == Theme::Dark { 1.0 } else { 0.15 },
                 0.0,
             ]),
             cap: style::row_of(Class::OCEAN).map_or([0.0; 4], |i| f.rows[usize::from(i)].ink),
@@ -1015,6 +1042,21 @@ impl Renderer {
     }
 
     fn meshes(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        f: &Frame,
+        solid: &Solid,
+        group: &wgpu::BindGroup,
+        shown: &dyn Fn(Placement) -> bool,
+        raised: bool,
+    ) {
+        if f.growth > 0.0 && f.look.alpha(Group::Buildings) < 1.0 {
+            self.mesh_pass(pass, f, &solid.depth, group, shown, raised);
+        }
+        self.mesh_pass(pass, f, &solid.color, group, shown, raised);
+    }
+
+    fn mesh_pass(
         &self,
         pass: &mut wgpu::RenderPass,
         f: &Frame,
@@ -1143,7 +1185,8 @@ impl Renderer {
             }
         }
 
-        let parts = [f.points, &f.quads.plates, &f.quads.halos, &f.quads.glyphs];
+        let q = f.quads;
+        let parts = [f.points, &q.plates, &q.halos, &q.glyphs, f.groups];
         let all: Vec<Quad> = parts.concat();
         self.quads
             .write(&self.device, &self.queue, bytemuck::cast_slice(&all));
@@ -1335,11 +1378,10 @@ impl Renderer {
                     GRID,
                     true,
                 ),
-                mesh: maker(self.samples, true, &[main, Some(textures)]).make(
+                mesh: maker(self.samples, true, &[main, Some(textures)]).solid(
                     "vs_raised",
                     "fs_mesh",
                     Some((size_of::<MeshVertex>(), false, MESH)),
-                    true,
                 ),
                 groups: globals.iter().map(|g| self.group_for(g)).collect(),
                 globals,

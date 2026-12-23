@@ -2,8 +2,9 @@
 //! a copy relative to a nearby anchor, clipped to the surroundings of the
 //! view, so a route across a country is exact at street zoom.
 
-use crate::camera::{View, World};
-use crate::labels::Quad;
+use crate::camera::{FAR, View, World};
+use crate::cluster::{self, Clustering, Node};
+use crate::labels::{Labels, Quad};
 use crate::triangulate::{Pt, subdivide, triangulate};
 use bytemuck::{Pod, Zeroable};
 
@@ -73,6 +74,112 @@ struct Entry {
     overlay: Overlay,
     /// Triangles of fills in world coordinates.
     mesh: (Vec<World>, Vec<u32>),
+    /// Multiplies the opacity of the colours.
+    opacity: f32,
+    clusters: Option<(Clustering, Vec<Node>)>,
+}
+
+impl Entry {
+    fn color(&self, c: [f32; 4]) -> [f32; 4] {
+        [c[0], c[1], c[2], c[3] * self.opacity]
+    }
+
+    /// Points and groups on the screen or close to it, the lowest first.
+    fn marks<'a>(&'a self, view: &'a View) -> impl Iterator<Item = Mark> + 'a {
+        let o = &self.overlay;
+        let level = self
+            .clusters
+            .as_ref()
+            .map(|(c, _)| cluster::level(view.camera.zoom, c));
+        let single = o
+            .parts
+            .iter()
+            .filter(move |_| level.is_none())
+            .flatten()
+            .zip(0..)
+            .map(|(&at, index)| Node {
+                at,
+                count: 1,
+                index,
+                from: 0,
+                to: 0,
+                min: at,
+                max: at,
+            });
+        let grouped = self
+            .clusters
+            .iter()
+            .flat_map(|c| &c.1)
+            .filter(move |n| level.is_some_and(|l| (n.from..=n.to).contains(&l)))
+            .copied();
+        let screen = [view.viewport.width, view.viewport.height];
+        // Nothing farther than this from the centre can be on the screen:
+        // spares most points of a large layer the projection.
+        let reach = if view.globe > 0.0 {
+            f64::MAX
+        } else {
+            (screen[0].hypot(screen[1]) + 600.0) * (1.0 + FAR * view.camera.pitch.min(1.0))
+        };
+        single.chain(grouped).filter_map(move |node| {
+            let p = view.local(node.at);
+            if p[0].abs() > reach || p[1].abs() > reach {
+                return None;
+            }
+            let at = view.project(node.at)?.map(|v| v as f32);
+            let r = if node.is_group() {
+                group_radius(o, node.count)
+            } else {
+                o.width / 2.0
+            };
+            let far = r + o.outline + 2.0;
+            let inside = |i: usize| at[i] >= -far && at[i] <= screen[i] as f32 + far;
+            (inside(0) && inside(1)).then_some(Mark { node, at, r })
+        })
+    }
+}
+
+/// A point or a group on the screen.
+struct Mark {
+    node: Node,
+    at: [f32; 2],
+    /// Without the outline.
+    r: f32,
+}
+
+/// What the application learns about an overlay under the pointer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Touched {
+    pub overlay: String,
+    /// Of the point; of the first one for a group.
+    pub index: u32,
+    pub count: u32,
+    pub at: World,
+    pub min: World,
+    pub max: World,
+    /// First zoom at which a group falls apart.
+    pub splits: Option<u8>,
+}
+
+const GROUP_TEXT: f32 = 12.0;
+
+/// `12 345`: digits read the same in every language of the map.
+fn group_text(count: u32) -> String {
+    let digits = count.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn group_radius(o: &Overlay, count: u32) -> f32 {
+    // Room for the number: a digit is about 0.65 em wide.
+    let text = group_text(count).len() as f32 * GROUP_TEXT * 0.65 / 2.0 + 6.0;
+    let size = 12.0 + 3.0 * (count as f32).log10();
+    text.max(size).max(o.width / 2.0)
 }
 
 #[derive(Default)]
@@ -156,6 +263,9 @@ fn clip(a: [f64; 2], b: [f64; 2], r: f64) -> Option<([f64; 2], [f64; 2])> {
 
 impl Overlays {
     pub fn set(&mut self, id: &str, overlay: Option<Overlay>) {
+        // A new shape of the same layer keeps its opacity.
+        let old = self.entries.iter().find(|e| e.id == id);
+        let opacity = old.map_or(1.0, |e| e.opacity);
         self.entries.retain(|e| e.id != id);
         if let Some(overlay) = overlay {
             let mesh = if overlay.kind == OverlayKind::Fill {
@@ -172,10 +282,29 @@ impl Overlays {
                     id: id.to_owned(),
                     overlay,
                     mesh,
+                    opacity,
+                    clusters: None,
                 },
             );
         }
         self.changed = true;
+    }
+
+    /// Shows groups instead of crowded points; only for points.
+    pub fn cluster(&mut self, id: &str, c: Clustering) {
+        for e in &mut self.entries {
+            if e.id == id && e.overlay.kind == OverlayKind::Points {
+                let points = e.overlay.parts.concat();
+                e.clusters = Some((c, cluster::build(&points, &c)));
+            }
+        }
+    }
+
+    pub fn set_opacity(&mut self, id: &str, opacity: f32) {
+        for e in self.entries.iter_mut().filter(|e| e.id == id) {
+            e.opacity = opacity.clamp(0.0, 1.0);
+            self.changed = true;
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -206,7 +335,7 @@ impl Overlays {
             let o = &e.overlay;
             if o.kind == OverlayKind::Fill && !e.mesh.1.is_empty() {
                 let base = b.vertices.len() as u32;
-                let color = bytes(o.color);
+                let color = bytes(e.color(o.color));
                 b.vertices.extend(e.mesh.0.iter().map(|w| AreaVertex {
                     pos: view.local(*w).map(|v| v as f32),
                     color,
@@ -227,6 +356,7 @@ impl Overlays {
             } else {
                 (o.color, o.width)
             };
+            let (color, edge_color) = (e.color(color), e.color(o.outline_color));
             let edge = if closed { 0.0 } else { o.outline };
             let strokes = |b: &mut Built, color, edge_color, size: [f32; 2]| {
                 let start = b.strokes.len() as u32;
@@ -251,50 +381,82 @@ impl Overlays {
             };
             if edge > 0.0 && color[3] >= 1.0 {
                 // Opaque lines cross themselves cleanly in two passes.
-                strokes(
-                    &mut b,
-                    o.outline_color,
-                    o.outline_color,
-                    [width + 2.0 * edge, 0.0],
-                );
+                strokes(&mut b, edge_color, edge_color, [width + 2.0 * edge, 0.0]);
                 strokes(&mut b, color, color, [width, 0.0]);
             } else {
-                strokes(&mut b, color, o.outline_color, [width, edge]);
+                strokes(&mut b, color, edge_color, [width, edge]);
             }
         }
         Some(b)
     }
 
-    /// Points are drawn as upright discs, above all lines.
-    pub fn points(&self, view: &View, out: &mut Vec<Quad>) {
+    /// Points are drawn as upright discs, above all lines. Groups go to
+    /// `groups`, each with its number: above the labels of the map.
+    pub fn points(
+        &self,
+        view: &View,
+        labels: &mut Labels,
+        points: &mut Vec<Quad>,
+        groups: &mut Vec<Quad>,
+    ) {
         for e in &self.entries {
             let o = &e.overlay;
-            if o.kind != OverlayKind::Points {
+            if o.kind != OverlayKind::Points || e.opacity <= 0.0 {
                 continue;
             }
-            let r = o.width / 2.0 + o.outline;
-            for w in o.parts.iter().flatten() {
-                let Some(s) = view.project(*w) else { continue };
-                let at = s.map(|v| v as f32);
-                let far = r + 2.0;
-                if at[0] < -far
-                    || at[1] < -far
-                    || at[0] > view.viewport.width as f32 + far
-                    || at[1] > view.viewport.height as f32 + far
-                {
-                    continue;
-                }
-                out.push(Quad {
-                    center: at,
+            let (color, edge) = (bytes(e.color(o.color)), bytes(e.color(o.outline_color)));
+            for m in e.marks(view) {
+                let r = m.r + o.outline;
+                let disc = Quad {
+                    center: m.at,
                     half: [r; 2],
                     turn: [1.0, 0.0],
                     uv: [0; 4],
-                    color: bytes(o.color),
-                    edge: bytes(o.outline_color),
+                    color,
+                    edge,
                     shape: [r, o.outline, 1.0],
-                });
+                };
+                match &e.clusters {
+                    Some((c, _)) if m.node.is_group() => {
+                        groups.push(disc);
+                        let ink = bytes(e.color(c.text_color));
+                        labels.number(&group_text(m.node.count), m.at, GROUP_TEXT, ink, groups);
+                    }
+                    _ => points.push(disc),
+                }
             }
         }
+    }
+
+    /// Points and groups within `radius` of a place on the screen, the
+    /// topmost first.
+    pub fn touched(&self, view: &View, at: [f32; 2], radius: f32) -> Vec<Touched> {
+        let mut out: Vec<(bool, Touched)> = Vec::new();
+        for e in &self.entries {
+            if e.overlay.kind != OverlayKind::Points || e.opacity <= 0.0 {
+                continue;
+            }
+            for m in e.marks(view) {
+                let d = (m.at[0] - at[0]).hypot(m.at[1] - at[1]);
+                if d > m.r + e.overlay.outline + radius {
+                    continue;
+                }
+                let n = m.node;
+                let hit = Touched {
+                    overlay: e.id.clone(),
+                    index: n.index,
+                    count: n.count,
+                    at: n.at,
+                    min: n.min,
+                    max: n.max,
+                    splits: n.is_group().then_some(n.to.saturating_add(1)),
+                };
+                out.push((n.is_group(), hit));
+            }
+        }
+        out.reverse();
+        out.sort_by_key(|h| !h.0);
+        out.into_iter().map(|h| h.1).collect()
     }
 }
 
@@ -488,7 +650,60 @@ mod tests {
         o.set("l", None);
         assert!(o.is_empty() && o.rebuild(&view(7.0), Some(&b)).unwrap().steps.is_empty());
         // Degenerate input.
+        o.cluster("none", GROUPS);
         o.set("x", Some(line(vec![vec![], vec![World::default()]])));
         assert!(o.rebuild(&view(7.0), None).unwrap().strokes.is_empty());
+    }
+
+    const GROUPS: Clustering = Clustering {
+        radius: 48.0,
+        max_zoom: 16,
+        min_points: 2,
+        text_color: [1.0; 4],
+    };
+
+    fn points(list: Vec<World>) -> Overlay {
+        Overlay {
+            kind: OverlayKind::Points,
+            width: 10.0,
+            ..line(vec![list])
+        }
+    }
+
+    #[test]
+    fn groups_are_drawn_and_found() {
+        let c = view(10.0).camera.center;
+        let near = World { x: c.x + 2e-6, ..c };
+        let far = World { x: c.x + 1e-3, ..c };
+        let mut o = Overlays::default();
+        o.set("p", Some(points(vec![c, near, far, World::default()])));
+        let mut labels = Labels::default();
+        let mut draw = |o: &Overlays, zoom| {
+            let (mut p, mut g) = (vec![], vec![]);
+            o.points(&view(zoom), &mut labels, &mut p, &mut g);
+            (p.len(), g.len())
+        };
+        // Four points, one of them out of sight.
+        assert_eq!(draw(&o, 9.0), (3, 0));
+        o.cluster("p", GROUPS);
+        // The number has one digit.
+        assert_eq!(draw(&o, 9.0), (1, 2));
+        assert_eq!(draw(&o, 17.0).1, 0);
+        let v = view(9.0);
+        let hits = o.touched(&v, [401.0, 301.0], 2.0);
+        assert_eq!((hits.len(), hits[0].count, hits[0].index), (1, 2, 0));
+        let splits = f64::from(hits[0].splits.unwrap());
+        assert!(draw(&o, splits).0 >= 2 && draw(&o, splits - 0.01).1 == 2);
+        assert!(o.touched(&v, [10.0, 10.0], 2.0).is_empty());
+        o.set_opacity("p", 0.0);
+        assert_eq!(draw(&o, 9.0), (0, 0));
+        assert!(o.touched(&v, [401.0, 301.0], 2.0).is_empty());
+    }
+
+    #[test]
+    fn numbers_are_readable() {
+        assert_eq!(group_text(7), "7");
+        assert_eq!(group_text(1234), "1 234");
+        assert_eq!(group_text(1_000_000), "1 000 000");
     }
 }

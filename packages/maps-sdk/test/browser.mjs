@@ -28,10 +28,12 @@ const args = backend === 'webgpu'
 process.on('exit', () => server.kill());
 const browser = await chromium.launch({ executablePath, args });
 const errors = [];
+const hosts = new Set();
 let failed = false;
 
 async function open(query, size = { width: 1000, height: 700 }, scale = 1) {
   const page = await browser.newPage({ viewport: size, deviceScaleFactor: scale });
+  page.on('request', (r) => /^(blob|data):/.test(r.url()) || hosts.add(new URL(r.url()).host));
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   await page.addInitScript(() => {
@@ -212,6 +214,49 @@ try {
     near(dropped[0], want[0], 1e-5, 'marker');
     await page.evaluate(() => (map.setPadding({}), map.setOverlay('area', null)));
   });
+  await check('groups of points, opacity and palette survive a lost device', async () => {
+    const look = await page.evaluate(() => {
+      const c = map.camera().center;
+      const points = Array.from({ length: 5000 }, (_, i) => [c[0] + (i % 100) * 1e-5, c[1] + Math.floor(i / 100) * 1e-5]);
+      points.push([c[0] - 0.004, c[1]]);
+      const t = performance.now();
+      map.setOverlay('shops', { type: 'points', coordinates: points, color: '#3563e9', width: 14, cluster: { textColor: '#fff' } });
+      const ms = performance.now() - t;
+      map.setOverlayOpacity('shops', 0.8);
+      map.setGroupOpacity('buildings', 0.4);
+      map.setPalette({ dark: { land: '#402010', halo: '#000' } });
+      let threw = 0;
+      for (const f of [() => map.setPalette({ dark: { land: 'nope' } }), () => map.setGroupOpacity('x', 1), () => map.setGroupOpacity('poi', NaN), () => map.queryOverlays([NaN, 0])])
+        try { f(); } catch (e) { threw += e instanceof TypeError; }
+      return { ms, threw, center: c, ratio: map.stats().pixelRatio };
+    });
+    console.log(`     5001 points grouped in ${look.ms.toFixed(1)} ms`);
+    assert.equal(look.threw, 4);
+    assert.equal(look.ratio, 1);
+    const query = (at) => page.evaluate((w) => map.queryOverlays(map.project(w), 40), at);
+    const both = async () => {
+      const hits = await query(look.center);
+      assert.equal(hits[0].type, 'cluster');
+      assert.equal(hits[0].overlay, 'shops');
+      assert.ok(hits[0].zoom > (await camera(page)).zoom - 1 && hits[0].index === null);
+      const [one] = await query([look.center[0] - 0.004, look.center[1]]);
+      assert.deepEqual([one.type, one.index, one.count, one.zoom], ['point', 5000, 1, null]);
+      near(one.position[0], look.center[0] - 0.004, 1e-9, 'point');
+    };
+    await clear(page);
+    await page.waitForTimeout(600);
+    await both();
+    await shot(page, 'groups');
+    await clear(page);
+    if (backend === 'webgpu') await page.evaluate(() => window.device.destroy());
+    else await page.evaluate(() => document.querySelector('canvas').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
+    await page.waitForFunction(() => window.events.some((e) => e[0] === 'error' && e[1].code === 'gpu'));
+    await idle(page);
+    await both();
+    await shot(page, 'groups-again');
+    await page.evaluate(() => (map.setOverlay('shops', null), map.setPalette(null), map.setGroupOpacity('buildings', 1)));
+    assert.deepEqual(await query(look.center), []);
+  });
   await check('theme, language, groups and size', async () => {
     await clear(page);
     await page.evaluate(() => (map.setTheme('light'), map.setLanguage('kk'), map.setGroupVisible('poi', false), map.setBuildings3d(true), map.jumpTo({ zoom: 16.4, pitch: 60, bearing: 20 })));
@@ -345,6 +390,7 @@ try {
       await page.close();
     });
   }
+  await check('nothing outside the own server is asked', () => assert.deepEqual([...hosts], [`127.0.0.1:${port}`]));
   const real = errors.filter((e) => !/GroupMarkerNotSet|status of 503/.test(e));
   await check('no errors in the console', () => assert.deepEqual(real, []));
 } finally {

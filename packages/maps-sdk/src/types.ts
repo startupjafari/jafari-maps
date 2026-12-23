@@ -1,3 +1,5 @@
+import type { PaletteName } from './palette.js';
+
 /** Longitude and latitude in degrees. */
 export type LngLat = [number, number];
 /** West, south, east, north in degrees. */
@@ -35,6 +37,8 @@ export interface DatasetInfo {
   max_zoom: number;
   attribution?: { text: string; url: string }[];
   capabilities?: string[];
+  /** Kinds of routes the dataset has. */
+  profiles?: string[];
   /** Heights of the ground, if the dataset has them. */
   terrain?: { max_zoom: number; bbox: Bounds } | null;
 }
@@ -72,7 +76,21 @@ export interface MapOptions {
   attribution?: boolean;
   /** Default `auto`: WebGPU where the browser has it, otherwise WebGL 2. */
   backend?: 'auto' | 'webgpu' | 'webgl2';
+  /** Colours instead of those of the themes, see `setPalette`. */
+  palette?: Partial<Record<Theme, Palette>>;
+  /**
+   * Default `auto`: sharpness and memory follow the device, and the map becomes less sharp while the GPU cannot keep up.
+   * `high` never does that; `low` starts at one pixel per CSS pixel with little memory.
+   */
+  quality?: Quality;
 }
+
+export type Quality = 'auto' | 'high' | 'low';
+
+/** `color` is the area or the line itself, `outline` its edge, `label` its text and icon. */
+export type PaletteEntry = string | { color?: string; outline?: string; label?: string };
+/** Colours by name: classes of the map (`forest`, `motorway`, `building`, `cafe`), `halo` of labels, `sky`, …; `#rgb` or `#rrggbb`. */
+export type Palette = { [name in PaletteName]?: PaletteEntry };
 
 export interface PickedFeature {
   /** `n|w|r|o` + number. */
@@ -110,8 +128,36 @@ export interface PointsOverlay extends OverlayBase {
   coordinates: LngLat[];
   /** Diameter in CSS pixels, default 10. */
   width?: number;
+  /** Crowded points become one disc with their number, which falls apart as the map comes closer. */
+  cluster?: boolean | ClusterOptions;
+}
+export interface ClusterOptions {
+  /** CSS pixels around a point that its group takes in, 1..512, default 48. */
+  radius?: number;
+  /** Above this zoom every point is alone, 0..22, default 16. */
+  maxZoom?: number;
+  /** Smaller groups stay points, 2..1000, default 2. */
+  minPoints?: number;
+  /** Colour of the number, default white. The disc has the colour and the outline of the overlay. */
+  textColor?: string;
 }
 export type Overlay = LineOverlay | FillOverlay | PointsOverlay;
+
+/** A point of an overlay, or a group of them, on the screen. */
+export interface OverlayHit {
+  /** Id given to `setOverlay`. */
+  overlay: string;
+  type: 'point' | 'cluster';
+  /** Index in `coordinates`; `null` for a group. */
+  index: number | null;
+  /** Points in it; 1 for a point. */
+  count: number;
+  position: LngLat;
+  /** Box around the points, for `fitBounds`. */
+  bounds: Bounds;
+  /** Zoom at which the group falls apart; `null` for a point. */
+  zoom: number | null;
+}
 
 export interface MarkerOptions {
   position: LngLat;
@@ -166,6 +212,8 @@ export interface MapStats {
   gpuMemory: number;
   /** `webgpu` or `webgl2`. */
   backend: string;
+  /** Pixels per CSS pixel the map is drawn with now; less than the screen has while the GPU cannot keep up. */
+  pixelRatio: number;
 }
 
 export interface JafariMap {
@@ -183,6 +231,13 @@ export interface JafariMap {
   setTheme(t: Theme): void;
   setLanguage(l: Language): void;
   setGroupVisible(group: LayerGroup, on: boolean): void;
+  /** 0..1; independent of `setGroupVisible`. */
+  setGroupOpacity(group: LayerGroup, opacity: number): void;
+  /**
+   * Replaces colours of the themes; a theme or a name left out keeps the colours of Jafari Maps, `null` brings all of them back.
+   * Throws a `TypeError` for an unknown name or a wrong colour, and then changes nothing.
+   */
+  setPalette(p: Partial<Record<Theme, Palette>> | null): void;
   setBuildings3d(on: boolean): void;
   setProjection(p: Projection): void;
   setRelief(r: Partial<Relief>): void;
@@ -193,6 +248,10 @@ export interface JafariMap {
    */
   elevation(p: LngLat): number | null;
   setOverlay(id: string, o: Overlay | null): void;
+  /** 0..1, multiplied by `opacity` of the overlay. Cheap: nothing is computed again. Kept until the overlay is removed. */
+  setOverlayOpacity(id: string, opacity: number): void;
+  /** Points and groups of `points` overlays near a place of the container, topmost first. */
+  queryOverlays(point: [number, number], radius?: number): OverlayHit[];
   addMarker(o: MarkerOptions): Marker;
   /** Returns a function that removes the listener. */
   on<E extends keyof MapEvents>(e: E, f: (v: MapEvents[E]) => void): () => void;

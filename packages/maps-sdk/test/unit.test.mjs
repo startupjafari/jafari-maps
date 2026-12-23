@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BadTile, TileLoader } from '../dist/loader.js';
+import { MapsApiError, createClient } from '../dist/client.js';
 import { flatten, parseColor } from '../dist/overlay.js';
+import { PALETTE_NAMES, flattenPalettes } from '../dist/palette.js';
+import { Sharpness } from '../dist/quality.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
@@ -108,4 +111,96 @@ test('kinds of tiles with the same place are different tiles', async () => {
   assert.deepEqual(s.prepared, [[5, 1, 2], [37, 1, 2], [69, 1, 2]]);
   assert.equal(s.log.filter((l) => l[0] === 'ready').length, 3);
   s.loader.close();
+});
+
+test('groups of points: options are checked', () => {
+  const points = (cluster) => flatten({ type: 'points', coordinates: [[71, 51]], color: '#fff', cluster });
+  assert.equal(points(undefined).cluster, null);
+  assert.equal(points(false).cluster, null);
+  assert.deepEqual(points(true).cluster, { radius: 48, maxZoom: 16, minPoints: 2, textColor: new Float32Array([1, 1, 1, 1]) });
+  assert.equal(points({ radius: 20, textColor: '#000' }).cluster.radius, 20);
+  for (const bad of [{ radius: 0 }, { radius: NaN }, { maxZoom: 40 }, { minPoints: 1 }, { textColor: 'red' }]) assert.throws(() => points(bad), TypeError);
+});
+
+test('a palette is checked as a whole', () => {
+  const { dark, light } = flattenPalettes({ dark: { forest: '#010203', motorway: { color: '#fff', outline: '#000' }, cafe: '#00f' } });
+  assert.deepEqual(dark.names, ['forest', 'motorway', 'motorway', 'cafe']);
+  assert.deepEqual([...dark.parts], [0, 0, 1, 2]);
+  assert.deepEqual([...dark.colors], [0x010203, 0xffffff, 0, 0xff]);
+  assert.equal(light.names.length, 0);
+  assert.equal(flattenPalettes(null).dark.names.length, 0);
+  assert.ok(PALETTE_NAMES.includes('building_wall'));
+  for (const bad of [{ dark: { woods: '#fff' } }, { dark: { forest: 'green' } }, { dark: { forest: { outline: '#fff' } } }, { dark: { forest: '#ffffff80' } }, { dark: { forest: 5 } }, { dark: { constructor: '#fff' } }, { night: {} }])
+    assert.throws(() => flattenPalettes(bad), TypeError, JSON.stringify(bad));
+});
+
+function play(s, frames, gap, cost = 3) {
+  let changed = 0;
+  for (let i = 0; i < frames; i++) if (s.frame((play.now += gap), cost, true)) changed++;
+  return changed;
+}
+play.now = 0;
+
+test('a weak GPU gets fewer pixels, and a strong one keeps them', () => {
+  const s = new Sharpness('auto', { ratio: 2, memory: 8 });
+  assert.equal(play(s, 300, 16), 0);
+  assert.equal(s.ratio, 2);
+  assert.equal(play(s, 60, 50), 2);
+  assert.equal(s.ratio, 1.1);
+  // Fluent again: one careful step up, and never again after it has failed.
+  assert.equal(play(s, 200, 16), 1);
+  assert.equal(s.ratio, 1.5);
+  assert.equal(play(s, 30, 50), 1);
+  assert.equal(play(s, 2000, 16), 0);
+  assert.equal(s.ratio, 1.1);
+  s.moved(1);
+  assert.equal(s.ratio, 1);
+});
+
+test('sharpness does not react to a busy processor, to pauses, or when it must not', () => {
+  const s = new Sharpness('auto', { ratio: 2, memory: 8 });
+  assert.equal(play(s, 300, 50, 40), 0);
+  assert.equal(play(s, 300, 1000), 0);
+  assert.equal(play(new Sharpness('high', { ratio: 2, memory: 8 }), 300, 60), 0);
+  const low = new Sharpness('low', { ratio: 3, memory: 8 });
+  assert.deepEqual([low.ratio, low.samples, low.budget], [1, 1, 96 * 2 ** 20]);
+});
+
+const json = (value, init) => new Response(JSON.stringify(value), init);
+
+test('the client asks only its own server and names everything as the API does', async () => {
+  const seen = [];
+  const api = createClient({
+    baseUrl: 'http://maps.local/',
+    apiKey: 'k',
+    fetch: async (url, o) => (seen.push([o.method, url, o.body && JSON.parse(o.body), o.headers.authorization]), json({ hits: [{ id: '1' }], heights: [1, null], routes: [] })),
+  });
+  assert.deepEqual(await api.search({ q: 'Абай 1', near: [71, 51], bbox: [1, 2, 3, 4], limit: 5 }), [{ id: '1' }]);
+  await api.reverse({ at: [71, 51], lang: 'kk' });
+  await api.feature({ dataset: 'a/b', id: '7' });
+  assert.deepEqual(await api.elevation({ points: [[71, 51], [0, 0]] }), [1, null]);
+  await api.route({ profile: 'truck', points: [[71, 51], [72, 51]], vehicle: { height: 4, weight: 20, hazmat: true }, dataset: 'kz' });
+  await api.datasets();
+  assert.ok(seen.every((s) => s[1].startsWith('http://maps.local/api/v1/') && s[3] === 'Bearer k'));
+  const q = new URL(seen[0][1]).searchParams;
+  assert.deepEqual(Object.fromEntries(q), { q: 'Абай 1', lon: '71', lat: '51', bbox: '1,2,3,4', limit: '5' });
+  assert.ok(seen[2][1].endsWith('/features/a%2Fb/7'));
+  assert.deepEqual(seen[4].slice(0, 3), ['POST', 'http://maps.local/api/v1/route?dataset=kz', { profile: 'truck', points: [[71, 51], [72, 51]], vehicle: { height: 4, weight: 20, hazmat: true } }]);
+});
+
+test('errors of the client have a code', async () => {
+  const client = (answer, more) => createClient({ baseUrl: '', fetch: answer, ...more });
+  const code = (c, more = {}) => (e) => e instanceof MapsApiError && Object.entries({ code: c, ...more }).every(([k, v]) => e[k] === v);
+  const limited = json({ error: { code: 'rate_limited', message: 'Slow down' } }, { status: 429, headers: { 'retry-after': '7', 'x-request-id': 'r1' } });
+  await assert.rejects(client(async () => limited).datasets(), code('rate_limited', { status: 429, retryAfter: 7, requestId: 'r1', message: 'Slow down' }));
+  await assert.rejects(client(async () => new Response('<html>', { status: 502 })).datasets(), code('bad_response', { status: 502 }));
+  await assert.rejects(client(async () => json({}, { status: 500 })).datasets(), code('bad_response', { status: 500 }));
+  await assert.rejects(client(async () => { throw new TypeError('x'); }).datasets(), code('network', { status: 0 }));
+  const hang = (_, o) => new Promise((_, no) => o.signal.addEventListener('abort', () => no(o.signal.reason)));
+  await assert.rejects(client(hang, { timeout: 10 }).datasets(), code('timeout'));
+  const stop = new AbortController();
+  const p = client(hang).datasets({ signal: stop.signal });
+  stop.abort();
+  await assert.rejects(p, { name: 'AbortError' });
+  await assert.rejects(client(hang).datasets({ signal: stop.signal }), { name: 'AbortError' });
 });

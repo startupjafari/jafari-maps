@@ -1,0 +1,126 @@
+# @jafari/maps
+
+Карта Jafari Maps для веб-приложений: свой движок на Rust (WebGPU, запасной путь — WebGL2) и клиент API.
+Работает с вашим сервером Jafari Maps и ни к чему больше не обращается: шрифты и значки внутри пакета, адресов в интернете
+в нём нет. Поэтому всё ниже работает и в закрытой сети.
+
+## Подключение
+
+Пакет лежит в репозитории и не опубликован в npm. В монорепозитории — `"@jafari/maps": "workspace:*"`; отдельному проекту —
+`pnpm build:sdk && pnpm --filter @jafari/maps pack`, затем установка полученного `.tgz` с диска. Нужен сборщик, который понимает
+`new URL('…', import.meta.url)` (Vite, Rollup, webpack 5), или просто раздача каталога `dist`.
+
+## Карта
+
+```ts
+import { createMap } from '@jafari/maps';
+
+const map = await createMap({
+  container: document.getElementById('map')!, // у элемента должны быть размеры
+  baseUrl: 'http://maps.local:9200',
+  theme: 'light',
+  language: 'kk',
+});
+map.on('click', (e) => console.log(e.lngLat, e.features[0]?.name));
+map.flyTo({ center: [71.43, 51.13], zoom: 15 });
+// …
+map.destroy();
+```
+
+Без сборщика, с любого сервера в той же сети:
+
+```html
+<div id="map" style="height: 100vh"></div>
+<script type="module">
+  import { createMap } from '/maps/index.js'; // каталог dist
+  await createMap({ container: document.getElementById('map'), baseUrl: 'http://maps.local:9200' });
+</script>
+```
+
+Если приложение открыто не с самого сервера карт, нужен ключ API, в котором разрешён адрес приложения (`apiKey` в `createMap`):
+без него браузер не пропустит запросы. Как создать ключ — в `docs/API.md`.
+
+## Точки и группы
+
+```ts
+map.setOverlay('shops', {
+  type: 'points',
+  coordinates: shops.map((s) => [s.lng, s.lat]),
+  color: '#3563e9',
+  outline: { color: '#ffffff', width: 2 },
+  cluster: { radius: 50, minPoints: 3 }, // или просто true
+});
+
+map.on('click', (e) => {
+  const hit = map.queryOverlays(e.point)[0];
+  if (hit?.type === 'cluster') map.flyTo({ center: hit.position, zoom: hit.zoom! });
+  if (hit?.type === 'point') open(shops[hit.index!]);
+});
+map.setOverlayOpacity('shops', 0.6);
+map.setOverlay('shops', null); // убрать
+```
+
+Группы считает движок. Линии и области — `type: 'line'` и `'fill'`, свои элементы HTML — `map.addMarker`.
+
+## Цвета, прозрачность, слабые устройства
+
+```ts
+map.setPalette({
+  light: { ocean: '#a8d5ff', lake: '#a8d5ff', motorway: { color: '#ffb347', outline: '#d98a1f' }, city: { label: '#222244' } },
+  dark: { land: '#101418' },
+});
+map.setPalette(null); // цвета Jafari Maps
+map.setGroupOpacity('buildings', 0.5); // poi, buildings, labels, transit, landcover
+```
+
+Имена — в `PALETTE_NAMES`. Опечатка в имени или цвете — `TypeError`, карта остаётся прежней.
+
+`quality: 'auto'` (по умолчанию) снижает чёткость, если видеокарта не успевает, и возвращает её, когда может; `'high'` не
+снижает никогда, `'low'` сразу бережёт память и видеокарту. Что происходит сейчас — `map.stats().pixelRatio`.
+
+## Клиент API
+
+Работает без карты, в браузере и в Node 24:
+
+```ts
+import { createClient, MapsApiError } from '@jafari/maps/client';
+
+const api = createClient({ baseUrl: 'http://maps.local:9200', apiKey: process.env.MAPS_KEY });
+
+const [place] = await api.search({ q: 'Абай көшесі 10', near: [71.43, 51.13], lang: 'kk' });
+const [address] = await api.reverse({ at: [71.43, 51.13], limit: 1 });
+
+const { routes } = await api.route({
+  profile: 'truck',
+  points: [[71.43, 51.13], [73.1, 49.8]],
+  vehicle: { height: 4, weight: 38, axle_load: 10 }, // только для truck; без него — типовой грузовик
+});
+
+const [height] = await api.elevation({ points: [[77.08, 43.05]] }); // null, если данных нет
+```
+
+Отмена и ошибки:
+
+```ts
+const stop = new AbortController();
+try {
+  await api.search({ q }, { signal: stop.signal });
+} catch (e) {
+  if (e instanceof MapsApiError) {
+    // code — от сервера (`rate_limited`, `no_route`, …) или `network`, `timeout`, `bad_response`
+    if (e.code === 'rate_limited') await wait(e.retryAfter ?? 1);
+  } else throw e; // AbortError: отменили вы
+}
+```
+
+Ключ API, вставленный в страницу, виден каждому посетителю: для браузера берите ключ, ограниченный адресом приложения.
+
+Полные типы — в `src/types.ts` и `src/client.ts`, устройство движка — `docs/MAP_ENGINE.md`, API сервера — `docs/API.md`.
+
+## Разработка
+
+```sh
+pnpm build:sdk                            # wasm и TypeScript
+pnpm --filter @jafari/maps test           # быстрые тесты
+pnpm --filter @jafari/maps test:browser   # настоящий браузер, см. начало test/browser.mjs
+```

@@ -2,9 +2,11 @@ import { type Backend, type Engine, choose, createEngine, standIn } from './engi
 import { Gestures } from './gestures.js';
 import { TileLoader, WorkerPool } from './loader.js';
 import { type FlatOverlay, flatten } from './overlay.js';
+import { type FlatPalette, flattenPalettes } from './palette.js';
+import { Sharpness } from './quality.js';
 import type {
-  Bounds, Camera, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, Marker, MarkerOptions, Overlay, Padding,
-  PickedFeature, Projection, Relief, Theme,
+  Bounds, Camera, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, Marker, MarkerOptions, Overlay, OverlayHit,
+  Padding, Palette, PickedFeature, Projection, Relief, Theme,
 } from './types.js';
 
 const LABEL: Record<Language, string> = { kk: 'Карта', ru: 'Карта', en: 'Map' };
@@ -18,11 +20,14 @@ interface Look {
   theme: Theme;
   language: Language;
   hidden: Set<LayerGroup>;
+  opacity: Map<LayerGroup, number>;
+  palettes: Record<Theme, FlatPalette>;
   buildings3d: boolean;
   projection: Projection;
   relief: Relief;
   padding: Required<Padding>;
   overlays: Map<string, FlatOverlay>;
+  overlayOpacity: Map<string, number>;
 }
 
 export async function createMap(options: MapOptions): Promise<JafariMap> {
@@ -45,6 +50,11 @@ function finite(...values: number[]): void {
   if (!values.every(Number.isFinite)) throw new TypeError('A coordinate or camera value is not a finite number');
 }
 
+function share(v: number): number {
+  if (!Number.isFinite(v)) throw new TypeError('An opacity is a number from 0 to 1');
+  return Math.min(Math.max(v, 0), 1);
+}
+
 class WebMap implements JafariMap {
   private readonly box: HTMLDivElement;
   private canvas = document.createElement('canvas');
@@ -56,6 +66,7 @@ class WebMap implements JafariMap {
     hover: new Set(), error: new Set(),
   };
   private readonly look: Look;
+  private readonly sharpness: Sharpness;
   private engine!: Engine;
   private backend: Backend = 'webgl2';
   private loader!: TileLoader;
@@ -95,12 +106,18 @@ class WebMap implements JafariMap {
       theme: o.theme ?? 'dark',
       language: o.language ?? 'ru',
       hidden: new Set(),
+      opacity: new Map(),
+      palettes: flattenPalettes(o.palette),
       buildings3d: true,
       projection: 'mercator',
       relief: { shading: false, contours: false, surface: false },
       padding: full(0),
       overlays: new Map(),
+      overlayOpacity: new Map(),
     };
+    const quality = o.quality ?? 'auto';
+    if (!['auto', 'high', 'low'].includes(quality)) throw new TypeError(`Unknown quality: ${quality}`);
+    this.sharpness = new Sharpness(quality, { ratio: devicePixelRatio, memory: (navigator as { deviceMemory?: number }).deviceMemory });
     const media = matchMedia('(prefers-reduced-motion: reduce)');
     this.reduced = o.reducedMotion ?? media.matches;
     if (o.reducedMotion === undefined) {
@@ -206,14 +223,15 @@ class WebMap implements JafariMap {
     this.box.prepend(canvas);
     const engine = await createEngine(backend, canvas, this.size, this.o.dataset, (message) => {
       if (canvas === this.canvas) this.lost(message);
-    });
-    const memory = (navigator as { deviceMemory?: number }).deviceMemory ?? 4;
-    engine.set_budget((memory <= 2 ? 96 : memory <= 4 ? 192 : 320) * 2 ** 20);
+    }, this.sharpness.samples);
+    engine.set_budget(this.sharpness.budget);
     const l = this.look;
     engine.set_reduced_motion(this.reduced);
     engine.set_theme(l.theme === 'light');
     engine.set_language(l.language);
     for (const g of l.hidden) engine.set_visible(g, false);
+    for (const [g, v] of l.opacity) engine.set_opacity(g, v);
+    this.pushPalettes(engine);
     engine.set_buildings_3d(l.buildings3d);
     engine.set_globe(l.projection === 'globe');
     const t = this.o.dataset.terrain;
@@ -230,6 +248,7 @@ class WebMap implements JafariMap {
       engine.jump(c.center[0], c.center[1], c.zoom, c.bearing, c.pitch);
     }
     for (const [id, o] of l.overlays) this.pushOverlay(engine, id, o);
+    for (const [id, v] of l.overlayOpacity) engine.set_overlay_opacity(id, v);
     return engine;
   }
 
@@ -300,8 +319,15 @@ class WebMap implements JafariMap {
         const drawn = this.engine.frame(now);
         // The canvas is not ready or the GPU is behind: the same frame later.
         if (!drawn) return this.wake();
-        this.push(this.costs, performance.now() - start, 60);
+        const cost = performance.now() - start;
+        this.push(this.costs, cost, 60);
         this.push(this.frames, now, 240);
+        if (this.sharpness.frame(now, cost, this.moving)) {
+          // The new size clears the canvas: its first frame comes at once.
+          this.size.ratio = this.sharpness.ratio;
+          this.engine.resize(this.size.width, this.size.height, this.size.ratio);
+          this.engine.frame(now);
+        }
         // One frame may be all a change needs: its end is announced as well.
         this.wasIdle = false;
       }
@@ -347,7 +373,8 @@ class WebMap implements JafariMap {
 
   private measure(): void {
     const r = this.o.container.getBoundingClientRect();
-    this.size = { width: Math.max(r.width, 1), height: Math.max(r.height, 1), ratio: Math.min(devicePixelRatio || 1, 3) };
+    this.sharpness.moved(devicePixelRatio);
+    this.size = { width: Math.max(r.width, 1), height: Math.max(r.height, 1), ratio: this.sharpness.ratio };
   }
 
   private watchRatio(): void {
@@ -493,6 +520,24 @@ class WebMap implements JafariMap {
     this.set((e) => e.set_visible(group, on));
   }
 
+  setGroupOpacity(group: LayerGroup, opacity: number): void {
+    if (!GROUPS.includes(group)) throw new TypeError(`Unknown layer group: ${group}`);
+    const v = share(opacity);
+    this.look.opacity.set(group, v);
+    this.set((e) => e.set_opacity(group, v));
+  }
+
+  setPalette(p: Partial<Record<Theme, Palette>> | null): void {
+    this.look.palettes = flattenPalettes(p);
+    this.set((e) => this.pushPalettes(e));
+  }
+
+  private pushPalettes(e: Engine): void {
+    const { dark, light } = this.look.palettes;
+    e.set_palette(false, dark.names, dark.parts, dark.colors);
+    e.set_palette(true, light.names, light.parts, light.colors);
+  }
+
   setBuildings3d(on: boolean): void {
     this.look.buildings3d = on;
     this.set((e) => e.set_buildings_3d(on));
@@ -528,6 +573,7 @@ class WebMap implements JafariMap {
   setOverlay(id: string, o: Overlay | null): void {
     if (!o) {
       this.look.overlays.delete(id);
+      this.look.overlayOpacity.delete(id);
       this.set((e) => e.remove_overlay(id));
       return;
     }
@@ -538,6 +584,34 @@ class WebMap implements JafariMap {
 
   private pushOverlay(e: Engine, id: string, o: FlatOverlay): void {
     e.set_overlay(id, o.kind, o.coords, o.parts, o.polygons, o.color, o.width, o.outlineColor, o.outline, o.order);
+    if (o.cluster) e.cluster_overlay(id, o.cluster.radius, o.cluster.maxZoom, o.cluster.minPoints, o.cluster.textColor);
+  }
+
+  setOverlayOpacity(id: string, opacity: number): void {
+    const v = share(opacity);
+    if (!this.look.overlays.has(id)) return;
+    this.look.overlayOpacity.set(id, v);
+    this.set((e) => e.set_overlay_opacity(id, v));
+  }
+
+  queryOverlays(point: Point, radius = 4): OverlayHit[] {
+    finite(...point, radius);
+    const v = this.engine.query_overlays(point[0], point[1], radius);
+    const out: OverlayHit[] = [];
+    for (let i = 0; i + 9 < v.length; i += 10) {
+      const [count, index, zoom, lng, lat, w, s, e, n] = v.slice(i + 1, i + 10) as [number, number, number, number, number, number, number, number, number];
+      const group = count > 1;
+      out.push({
+        overlay: v[i] as string,
+        type: group ? 'cluster' : 'point',
+        index: group ? null : index,
+        count,
+        position: [lng, lat],
+        bounds: [w, s, e, n],
+        zoom: group ? zoom : null,
+      });
+    }
+    return out;
   }
 
   addMarker(o: MarkerOptions): Marker {
@@ -597,6 +671,7 @@ class WebMap implements JafariMap {
       tiles: this.engine.tile_count(),
       gpuMemory: this.engine.gpu_bytes(),
       backend: this.backend,
+      pixelRatio: this.size.ratio,
     };
   }
 

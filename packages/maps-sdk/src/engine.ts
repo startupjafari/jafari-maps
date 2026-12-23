@@ -39,6 +39,12 @@ export interface Engine {
   set_reduced_motion(on: boolean): void;
   set_overlay(id: string, kind: number, coords: Float64Array, parts: Uint32Array, polygons: Uint32Array, color: Float32Array, width: number, outlineColor: Float32Array, outline: number, order: number): void;
   remove_overlay(id: string): void;
+  cluster_overlay(id: string, radius: number, maxZoom: number, minPoints: number, textColor: Float32Array): void;
+  set_overlay_opacity(id: string, opacity: number): void;
+  /** id, count, index, zoom (0 for a point), lng, lat, west, south, east, north for every hit. */
+  query_overlays(x: number, y: number, radius: number): unknown[];
+  set_opacity(group: string, opacity: number): void;
+  set_palette(light: boolean, names: string[], parts: Uint8Array, colors: Uint32Array): void;
   query(x: number, y: number, radius: number): unknown[];
   labels(): string[];
   tile_count(): number;
@@ -48,7 +54,7 @@ export interface Engine {
 interface Glue {
   default(o: { module_or_path: URL }): Promise<unknown>;
   Map: {
-    create(canvas: HTMLCanvasElement, width: number, height: number, ratio: number, bbox: Float64Array, minZoom: number, maxZoom: number, lost: (message: string) => void): Promise<Engine>;
+    create(canvas: HTMLCanvasElement, width: number, height: number, ratio: number, bbox: Float64Array, minZoom: number, maxZoom: number, lost: (message: string) => void, samples: number): Promise<Engine>;
   };
 }
 
@@ -90,6 +96,7 @@ export async function createEngine(
   size: { width: number; height: number; ratio: number },
   data: { bbox: readonly number[]; min_zoom: number; max_zoom: number },
   lost: (message: string) => void,
+  samples: number,
 ): Promise<Engine> {
   let glue = loaded.get(backend);
   if (!glue) {
@@ -99,7 +106,7 @@ export async function createEngine(
     glue.catch(() => loaded.delete(backend));
   }
   const { Map: M } = await glue;
-  return M.create(canvas, size.width, size.height, size.ratio, Float64Array.from(data.bbox), data.min_zoom, data.max_zoom, lost);
+  return M.create(canvas, size.width, size.height, size.ratio, Float64Array.from(data.bbox), data.min_zoom, data.max_zoom, lost, samples);
 }
 
 /** Far outside any screen, like the engine's own answer for places out of sight. */
@@ -125,6 +132,7 @@ export function standIn(camera: number[]): Engine {
     unproject: () => Float64Array.from(camera.slice(0, 2)),
     wanted: () => new Uint32Array(),
     query: () => [],
+    query_overlays: () => [],
     labels: () => [],
     needs_frame: () => false,
     moving: () => false,

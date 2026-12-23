@@ -2,6 +2,7 @@ use super::error;
 use geocore::schema::CLASSES;
 use geocore::{FeatureId, SourceKind, TileId};
 use mapengine::camera::{Camera, Padding, Projection, Viewport, World};
+use mapengine::cluster::Clustering;
 use mapengine::cover::Coverage;
 use mapengine::engine::Engine;
 use mapengine::labels::Language;
@@ -9,7 +10,7 @@ use mapengine::overlay::{Overlay, OverlayKind};
 use mapengine::prepare::Prepared;
 use mapengine::relief::Relief;
 use mapengine::render::Renderer;
-use mapengine::style::{Group, Theme};
+use mapengine::style::{Group, Palette, Part, Theme};
 use mapengine::terrain::Terrain;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -80,7 +81,7 @@ impl Map {
     #[expect(clippy::too_many_arguments)]
     /// `bbox` is west, south, east, north. Fails when the browser cannot give
     /// a device of the kind this file was built for. `lost` is called once,
-    /// with a message, if the device goes away later.
+    /// with a message, if the device goes away later. `samples` is 1 or 4.
     pub async fn create(
         canvas: HtmlCanvasElement,
         width: f64,
@@ -90,6 +91,7 @@ impl Map {
         min_zoom: u8,
         max_zoom: u8,
         lost: js_sys::Function,
+        samples: u32,
     ) -> Result<Map, JsError> {
         let backends = if cfg!(feature = "webgpu") {
             wgpu::Backends::BROWSER_WEBGPU
@@ -155,7 +157,10 @@ impl Map {
             ratio: 1.0,
             padding: Padding::default(),
         };
-        let renderer = Renderer::new(device.clone(), queue.clone(), format, 4);
+        let renderer = {
+            let samples = if samples > 1 { 4 } else { 1 };
+            Renderer::new(device.clone(), queue.clone(), format, samples)
+        };
         let mut map = Self {
             engine: Engine::new(renderer, viewport, data),
             surface,
@@ -175,6 +180,8 @@ impl Map {
         let side = |v: f64| ((v * ratio).round() as u32).clamp(1, self.max_side);
         (self.config.width, self.config.height) = (side(width), side(height));
         self.surface.configure(&self.device, &self.config);
+        // The canvas is blank now: its next frame must not wait for old ones.
+        self.pending = Arc::default();
         self.engine.resize(width, height, ratio);
     }
 
@@ -427,15 +434,35 @@ impl Map {
     }
 
     pub fn set_visible(&mut self, group: &str, on: bool) -> Result<(), JsError> {
-        let g = match group {
-            "poi" => Group::Poi,
-            "buildings" => Group::Buildings,
-            "labels" => Group::Labels,
-            "transit" => Group::Transit,
-            "landcover" => Group::Landcover,
-            _ => return Err(error("unknown layer group")),
-        };
-        self.engine.set_visible(g, on);
+        self.engine.set_visible(named(group)?, on);
+        Ok(())
+    }
+
+    pub fn set_opacity(&mut self, group: &str, opacity: f32) -> Result<(), JsError> {
+        self.engine.set_opacity(named(group)?, opacity);
+        Ok(())
+    }
+
+    /// Replaces all colours of one theme. `parts`: 0 colour, 1 outline,
+    /// 2 label. The map stays as it is when a name is unknown.
+    pub fn set_palette(
+        &mut self,
+        light: bool,
+        names: Vec<String>,
+        parts: &[u8],
+        colors: &[u32],
+    ) -> Result<(), JsError> {
+        let mut p = Palette::default();
+        for ((name, part), rgb) in names.iter().zip(parts).zip(colors) {
+            let part = [Part::Color, Part::Outline, Part::Label]
+                .get(usize::from(*part))
+                .ok_or_else(|| error("unknown part"))?;
+            if !p.set(name, *part, *rgb) {
+                return Err(error(format!("nothing to colour: {name}")));
+            }
+        }
+        let theme = if light { Theme::Light } else { Theme::Dark };
+        self.engine.set_palette(theme, p);
         Ok(())
     }
 
@@ -515,7 +542,58 @@ impl Map {
         self.engine.set_overlay(id, None);
     }
 
+    /// Groups crowded points of an overlay that is already set.
+    pub fn cluster_overlay(
+        &mut self,
+        id: &str,
+        radius: f64,
+        max_zoom: u8,
+        min_points: u32,
+        text_color: &[f32],
+    ) -> Result<(), JsError> {
+        let text_color = text_color
+            .try_into()
+            .map_err(|_| error("a colour needs four numbers"))?;
+        let c = Clustering {
+            radius: radius.clamp(1.0, 512.0),
+            max_zoom: max_zoom.min(22),
+            min_points,
+            text_color,
+        };
+        self.engine.cluster_overlay(id, c);
+        Ok(())
+    }
+
+    pub fn set_overlay_opacity(&mut self, id: &str, opacity: f32) {
+        self.engine.set_overlay_opacity(id, opacity);
+    }
+
     // ----------------------------------------------------------- queries --
+
+    /// Overlay id, count, index, zoom where a group falls apart (0 for a
+    /// point), lng, lat, west, south, east, north for every hit.
+    pub fn query_overlays(&self, x: f64, y: f64, radius: f64) -> js_sys::Array {
+        let out = js_sys::Array::new();
+        for t in self.engine.overlays_at([x, y], radius) {
+            let ((lng, lat), (w, n), (e, s)) =
+                (t.at.to_lnglat(), t.min.to_lnglat(), t.max.to_lnglat());
+            out.push(&t.overlay.into());
+            for v in [
+                f64::from(t.count),
+                f64::from(t.index),
+                f64::from(t.splits.unwrap_or(0)),
+                lng,
+                lat,
+                w,
+                s,
+                e,
+                n,
+            ] {
+                out.push(&v.into());
+            }
+        }
+        out
+    }
 
     /// id, class, name, layer, lng, lat for every feature, topmost first.
     pub fn query(&mut self, x: f64, y: f64, radius: f64) -> js_sys::Array {
@@ -551,6 +629,17 @@ impl Drop for Map {
     fn drop(&mut self) {
         LOST.with_borrow_mut(|all| all.remove(&self.id));
     }
+}
+
+fn named(group: &str) -> Result<Group, JsError> {
+    Ok(match group {
+        "poi" => Group::Poi,
+        "buildings" => Group::Buildings,
+        "labels" => Group::Labels,
+        "transit" => Group::Transit,
+        "landcover" => Group::Landcover,
+        _ => return Err(error("unknown layer group")),
+    })
 }
 
 fn camera(lng: f64, lat: f64, zoom: f64, bearing: f64, pitch: f64) -> Camera {

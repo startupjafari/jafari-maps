@@ -343,11 +343,11 @@ impl Builder {
 
 /// Middle of the box around a ring.
 fn middle(ring: &[Pt]) -> Pt {
-    [0, 1].map(|i| {
-        let lo = ring.iter().map(|p| p[i]).min().unwrap_or(0);
-        let hi = ring.iter().map(|p| p[i]).max().unwrap_or(0);
-        (lo + hi) / 2
-    })
+    if ring.is_empty() {
+        return [0; 2];
+    }
+    let [lo, hi] = bounds(ring);
+    [0, 1].map(|i| (lo[i] + hi[i]) / 2)
 }
 
 fn push_range(ranges: &mut Vec<Range>, key: u32, start: u32, count: u32) {
@@ -356,6 +356,29 @@ fn push_range(ranges: &mut Vec<Range>, key: u32, start: u32, count: u32) {
         Some(r) if r.key == key => r.count += count,
         _ => ranges.push(Range { key, start, count }),
     }
+}
+
+/// Is one of `points`, sorted by x, inside?
+fn has_any(rings: &[Vec<Pt>], points: &[Pt]) -> bool {
+    let Some(ring) = rings.first() else {
+        return false;
+    };
+    let [lo, hi] = bounds(ring);
+    let from = points.partition_point(|p| p[0] < lo[0]);
+    points[from..]
+        .iter()
+        .take_while(|p| p[0] <= hi[0])
+        .any(|p| (lo[1]..=hi[1]).contains(&p[1]) && contains(rings, *p))
+}
+
+fn bounds(ring: &[Pt]) -> [Pt; 2] {
+    ring.iter()
+        .fold([[i32::MAX; 2], [i32::MIN; 2]], |[lo, hi], p| {
+            [
+                [lo[0].min(p[0]), lo[1].min(p[1])],
+                [hi[0].max(p[0]), hi[1].max(p[1])],
+            ]
+        })
 }
 
 fn contains(rings: &[Vec<Pt>], p: Pt) -> bool {
@@ -376,50 +399,62 @@ pub(crate) fn segment_distance(p: [f64; 2], a: Pt, b: Pt) -> f64 {
     let (a, b) = (a.map(f64::from), b.map(f64::from));
     let d = [b[0] - a[0], b[1] - a[1]];
     let len2 = d[0] * d[0] + d[1] * d[1];
+    squared([p[0] - a[0], p[1] - a[1]], d, len2).sqrt()
+}
+
+/// Squared distance to a segment from its start along `d`; `p` is relative to
+/// the start.
+fn squared(p: [f64; 2], d: [f64; 2], len2: f64) -> f64 {
     let t = if len2 == 0.0 {
         0.0
     } else {
-        (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / len2).clamp(0.0, 1.0)
+        ((p[0] * d[0] + p[1] * d[1]) / len2).clamp(0.0, 1.0)
     };
-    (p[0] - a[0] - d[0] * t).hypot(p[1] - a[1] - d[1] * t)
+    let e = [p[0] - d[0] * t, p[1] - d[1] * t];
+    e[0] * e[0] + e[1] * e[1]
 }
 
 /// A point well inside a polygon and its distance to the edge: the best cell
 /// of a coarse grid, refined around the winner.
 fn roomy_point(rings: &[Vec<Pt>]) -> Option<(Pt, f32)> {
-    let outer = rings.first()?;
-    let lo = [0, 1].map(|i| {
-        outer
-            .iter()
-            .map(|p| p[i])
-            .min()
-            .unwrap_or(0)
-            .clamp(0, EXTENT)
-    });
-    let hi = [0, 1].map(|i| {
-        outer
-            .iter()
-            .map(|p| p[i])
-            .max()
-            .unwrap_or(0)
-            .clamp(0, EXTENT)
-    });
-    let score = |p: Pt| {
-        if !contains(rings, p) {
-            return -1.0;
-        }
-        let q = p.map(f64::from);
-        let mut best = f64::MAX;
-        for r in rings {
-            for i in 0..r.len() {
-                best = best.min(segment_distance(q, r[i], r[(i + 1) % r.len()]));
+    let outer = rings.first().filter(|r| !r.is_empty())?;
+    let [lo, hi] = bounds(outer).map(|p| p.map(|v| v.clamp(0, EXTENT)));
+    struct Edge {
+        a: [f64; 2],
+        d: [f64; 2],
+        len2: f64,
+    }
+    let edges: Vec<Edge> = rings
+        .iter()
+        .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
+        .map(|(a, b)| {
+            let d = [0, 1].map(|i| f64::from(b[i]) - f64::from(a[i]));
+            Edge {
+                a: a.map(f64::from),
+                d,
+                len2: d[0] * d[0] + d[1] * d[1],
             }
-        }
-        best
-    };
+        })
+        .collect();
     let mut center = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2];
     let mut half = [(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2];
-    let mut best = score(center);
+    // Squared; negative while no point inside is known.
+    let mut best = -1.0;
+    let mut offer = |p: Pt, center: &mut Pt| {
+        let q = p.map(f64::from);
+        let mut room = f64::MAX;
+        for e in &edges {
+            room = room.min(squared([q[0] - e.a[0], q[1] - e.a[1]], e.d, e.len2));
+            // Most points of the grid lose here, long before the last edge.
+            if room <= best {
+                return;
+            }
+        }
+        if contains(rings, p) {
+            (best, *center) = (room, p);
+        }
+    };
+    offer(center, &mut center.clone());
     for _ in 0..3 {
         let from = center;
         for gy in -3..=3 {
@@ -428,15 +463,12 @@ fn roomy_point(rings: &[Vec<Pt>]) -> Option<(Pt, f32)> {
                     (from[0] + half[0] * gx * 2 / 7).clamp(lo[0], hi[0]),
                     (from[1] + half[1] * gy * 2 / 7).clamp(lo[1], hi[1]),
                 ];
-                let s = score(p);
-                if s > best {
-                    (best, center) = (s, p);
-                }
+                offer(p, &mut center);
             }
         }
         half = half.map(|h| h / 3);
     }
-    (best >= 0.0).then_some((center, best as f32))
+    (best >= 0.0).then_some((center, best.sqrt() as f32))
 }
 
 fn names(f: &TileFeature) -> [String; 4] {
@@ -460,8 +492,11 @@ fn label(f: &TileFeature) -> LabelSource {
 /// Joins pieces of one street that meet end to end, preferring the straightest
 /// continuation, so that its name has room.
 fn join_lines(mut parts: Vec<Vec<Pt>>) -> Vec<Vec<Pt>> {
+    // Ends of the parts, close together: they are compared again and again.
+    let mut ends: Vec<[Pt; 2]> = parts.iter().map(|p| [p[0], p[p.len() - 1]]).collect();
     let mut out = Vec::new();
     while let Some(mut line) = parts.pop() {
+        ends.pop();
         for _ in 0..2 {
             loop {
                 let end = line[line.len() - 1];
@@ -473,7 +508,11 @@ fn join_lines(mut parts: Vec<Vec<Pt>>) -> Vec<Vec<Pt>> {
                 };
                 let d = dir(before, end);
                 let mut best: Option<(f64, usize, bool)> = None;
-                for (i, p) in parts.iter().enumerate() {
+                for (i, e) in ends.iter().enumerate() {
+                    if e[0] != end && e[1] != end {
+                        continue;
+                    }
+                    let p = &parts[i];
                     for flip in [false, true] {
                         let n = p.len();
                         let (a, b) = if flip {
@@ -492,6 +531,7 @@ fn join_lines(mut parts: Vec<Vec<Pt>>) -> Vec<Vec<Pt>> {
                 }
                 let Some((_, i, flip)) = best else { break };
                 let mut next = parts.swap_remove(i);
+                ends.swap_remove(i);
                 if flip {
                     next.reverse();
                 }
@@ -637,7 +677,8 @@ pub fn prepare(zoom: u8, tile: &Tile) -> Prepared {
         lines: Vec::new(),
         fills: Vec::new(),
     };
-    let parts = has_parts(tile);
+    let mut parts = has_parts(tile);
+    parts.sort_unstable();
     for l in &tile.layers {
         for f in &l.features {
             let polygon = f.geom == TileGeom::Polygon;
@@ -670,14 +711,7 @@ pub fn prepare(zoom: u8, tile: &Tile) -> Prepared {
                 Layer::Road if f.geom != TileGeom::Point => b.road(f, false),
                 Layer::Rail if f.geom != TileGeom::Point => b.road(f, true),
                 Layer::Building if polygon => {
-                    let outline = f.class == Class::BUILDING
-                        && parts.iter().any(|p| {
-                            let r = &f.parts[0];
-                            let hit = |i: usize| {
-                                r.iter().any(|q| q[i] <= p[i]) && r.iter().any(|q| q[i] >= p[i])
-                            };
-                            hit(0) && hit(1) && contains(&f.parts, *p)
-                        });
+                    let outline = f.class == Class::BUILDING && has_any(&f.parts, &parts);
                     b.building(f, !outline);
                 }
                 _ => {}

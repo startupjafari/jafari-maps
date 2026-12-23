@@ -1,15 +1,7 @@
-import type { LngLat, Overlay } from './types.js';
+import { parseColor } from './color.js';
+import type { ClusterOptions, LngLat, Overlay } from './types.js';
 
-/** `#rgb`, `#rrggbb` or `#rrggbbaa` to 0..1 components. */
-export function parseColor(text: string, opacity = 1): Float32Array {
-  const m = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(text);
-  if (!m) throw new TypeError(`Not a colour: ${text}`);
-  let h = m[1]!;
-  if (h.length === 3) h = [...h].map((c) => c + c).join('');
-  const v = [0, 2, 4, 6].map((i) => (i < h.length ? parseInt(h.slice(i, i + 2), 16) / 255 : 1));
-  v[3]! *= Math.min(Math.max(opacity, 0), 1);
-  return Float32Array.from(v);
-}
+export { parseColor };
 
 export interface FlatOverlay {
   kind: number;
@@ -21,6 +13,8 @@ export interface FlatOverlay {
   outlineColor: Float32Array;
   outline: number;
   order: number;
+  /** Radius, deepest zoom, fewest points, then the colour of the number. */
+  cluster: { radius: number; maxZoom: number; minPoints: number; textColor: Float32Array } | null;
 }
 
 const isPoint = (v: unknown): v is LngLat => Array.isArray(v) && typeof v[0] === 'number';
@@ -52,5 +46,19 @@ export function flatten(o: Overlay): FlatOverlay {
     outlineColor: o.outline ? parseColor(o.outline.color, o.opacity) : new Float32Array(4),
     outline: o.outline?.width ?? 0,
     order: Math.round(o.order ?? 0),
+    cluster: o.type === 'points' && o.cluster ? grouping(o.cluster === true ? {} : o.cluster) : null,
+  };
+}
+
+function grouping(c: ClusterOptions): NonNullable<FlatOverlay['cluster']> {
+  const within = (name: string, v: number, low: number, high: number) => {
+    if (!(v >= low && v <= high)) throw new TypeError(`cluster.${name} must be between ${low} and ${high}`);
+    return v;
+  };
+  return {
+    radius: within('radius', c.radius ?? 48, 1, 512),
+    maxZoom: Math.floor(within('maxZoom', c.maxZoom ?? 16, 0, 22)),
+    minPoints: Math.ceil(within('minPoints', c.minPoints ?? 2, 2, 1000)),
+    textColor: parseColor(c.textColor ?? '#ffffff'),
   };
 }
