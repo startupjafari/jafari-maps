@@ -150,6 +150,13 @@ impl Central {
         c.pragma_update(None, "foreign_keys", true)?;
         // A removed key must not linger in the file.
         c.pragma_update(None, "secure_delete", true)?;
+        let cut: Vec<(String, i64)> = c
+            .prepare("SELECT source, id FROM runs WHERE state = 'running'")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (source, run) in cut {
+            cut_short(&c, &source, run, now)?;
+        }
         c.execute(
             "UPDATE runs SET state = 'failed', error = 'interrupted', finished = ?1
              WHERE state IN ('queued', 'running')",
@@ -169,6 +176,23 @@ impl Central {
     pub fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         f(&lock(&self.0))
     }
+}
+
+/// Seconds before a run that the stop of the program cut short is made again.
+/// Not at once: a program that keeps restarting must not flood the source.
+const AGAIN: i64 = 600;
+
+/// The program stopped in the middle of a run: that request does not count, or
+/// the source would wait for its whole period with nothing to show.
+pub fn cut_short(c: &Connection, id: &str, run: i64, now: i64) -> rusqlite::Result<()> {
+    c.execute(
+        "UPDATE sources SET not_before = ?3, attempted =
+             (SELECT max(started) FROM runs WHERE source = ?1 AND id < ?2
+              AND state NOT IN ('cancelled', 'queued', 'running') AND error IS NOT 'interrupted')
+         WHERE id = ?1",
+        rusqlite::params![id, run, now.saturating_add(AGAIN)],
+    )?;
+    Ok(())
 }
 
 pub fn ensure(c: &Connection, id: &str) -> Result<()> {

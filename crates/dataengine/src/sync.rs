@@ -581,6 +581,7 @@ impl Core {
             };
             r.error = f.code;
             tracing::warn!(source = id, code = r.error, "no new data");
+            let stopped = r.state == RunState::Cancelled && lock(&self.sched).stopping;
             let later = f.pause.map(|p| self.now().saturating_add(p as i64));
             self.db.write(|c| {
                 central::finish_run(c, &r)?;
@@ -588,6 +589,9 @@ impl Core {
                     "UPDATE sources SET failures = failures + ?2, not_before = ?3 WHERE id = ?1",
                     rusqlite::params![id, r.error.is_some(), later],
                 )?;
+                if stopped {
+                    central::cut_short(c, id, run, self.now())?;
+                }
                 Ok(())
             })?;
         }

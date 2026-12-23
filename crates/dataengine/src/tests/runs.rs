@@ -379,6 +379,53 @@ fn queue_cancel_and_stop() {
 }
 
 #[test]
+fn a_run_cut_short_by_a_restart_is_made_again_soon() {
+    for killed in [false, true] {
+        let b = Bench::new(Mode::OnPremise);
+        let e = b.with_source();
+        e.update("a", on()).unwrap();
+        b.sync(&e, &row(1, 1));
+        b.pass(4000);
+        b.answers(|g| {
+            let c = g.cancel.as_ref().unwrap();
+            while !c.load(SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(NetError::Cancelled)
+        });
+        let running = |e: &Engine| e.runs("a", 1).unwrap()[0].state == RunState::Running;
+        e.start();
+        until("run", || running(&e));
+        e.stop();
+        if killed {
+            // As if nothing had been written after the start.
+            e.core
+                .db
+                .write(|c| {
+                    c.execute(
+                        "UPDATE runs SET state = 'running' WHERE state = 'cancelled'",
+                        [],
+                    )?;
+                    c.execute(
+                        "UPDATE sources SET attempted = ?1, not_before = NULL WHERE id = 'a'",
+                        [e.core.now()],
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+        }
+        drop(e);
+        let e = b.open();
+        let next = e.source("a").unwrap().next_run.unwrap();
+        assert_eq!(next - e.core.now(), 600, "killed: {killed}");
+        assert_eq!(code(e.sync("a", "manual").unwrap_err()), "too_soon");
+        b.pass(600);
+        b.serves(&row(2, 1));
+        assert_eq!(e.sync("a", "manual").unwrap().state, RunState::Done);
+    }
+}
+
+#[test]
 fn a_panic_ends_only_the_run() {
     let b = Bench::new(Mode::Online);
     let e = b.with_source();

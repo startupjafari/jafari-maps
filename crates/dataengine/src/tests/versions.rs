@@ -97,6 +97,8 @@ fn a_crash_in_the_middle_is_not_seen() {
     };
     assert_eq!(rows("SELECT count(*) FROM items"), 20);
     assert_eq!(rows("SELECT count(*) FROM boxes"), 20);
+    // A run cut short is made again after ten minutes.
+    b.pass(600);
     let r = b.sync(&e, &row(21, 1));
     assert_eq!((r.version, r.added, r.removed), (Some(2), 1, 0));
 }
