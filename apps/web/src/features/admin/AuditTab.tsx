@@ -43,7 +43,7 @@ export function AuditTab() {
         rows={rows}
         rowKey={(r) => String(r.id)}
         columns={[
-          { key: 'when', label: a.when, num: true, cell: (r) => f.date(r.time, true) },
+          { key: 'when', label: a.when, num: true, cell: (r) => <span className="when">{f.date(r.time, true)}</span> },
           { key: 'who', label: a.who, cell: (r) => r.actor.name ?? a.actors[r.actor.type] },
           { key: 'what', label: a.what, cell: (r) => (a.actions as Record<string, string>)[r.action] ?? <code>{r.action}</code> },
           { key: 'details', label: a.details, cell: (r) => <span className="muted wrap">{[auditTarget(r.target), details(r.details)].filter(Boolean).join('; ') || '—'}</span> },
