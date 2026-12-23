@@ -15,11 +15,11 @@ mod quality;
 mod status;
 mod store;
 mod sync;
-mod time;
 #[cfg(test)]
 mod testing;
 #[cfg(test)]
 mod tests;
+mod time;
 
 pub use definition::Definition;
 pub use model::*;
