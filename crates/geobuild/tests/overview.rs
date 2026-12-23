@@ -6,7 +6,7 @@ use geocore::{
     WorldPoint,
 };
 use geoformat::features::{FeatureWriter, write_boxes};
-use geoformat::tile::{self, EXTENT, Tile, TileGeom, signed_area};
+use geoformat::tile::{self, EXTENT, Tile, TileGeom, keys, signed_area};
 use geoformat::{Container, ContainerWriter, FileKind};
 use std::path::Path;
 
