@@ -123,14 +123,20 @@ fn lands(dir: &Path) -> Result<Lands> {
     Ok(out)
 }
 
-/// `(language, name)` of a country. Natural Earth has no Kazakh ones.
+/// `(language, name)` of a country: as the regions are called here if it is
+/// one of them. Natural Earth has no Kazakh names.
 fn names(table: &Table, row: usize, kazakh: bool) -> Vec<(String, String)> {
     let get = |f: &str| table.get(row, f);
     let known = |r: &&registry::Region| r.country == get("adm0_a3").as_deref();
     let known = registry::REGIONS.iter().find(known).filter(|_| kazakh);
     [
         ("en", get("name_en").or_else(|| get("name"))),
-        ("ru", get("name_ru")),
+        (
+            "ru",
+            known
+                .map(|r| r.names[1].to_owned())
+                .or_else(|| get("name_ru")),
+        ),
         ("kk", known.map(|r| r.names[0].to_owned())),
     ]
     .into_iter()
@@ -273,6 +279,9 @@ fn feature(
                     format!("name:{lang}")
                 };
                 set(&key, Some(name));
+            }
+            if alone {
+                set("alt_name", get("name_ru"));
             }
             let people = num("pop_est").filter(|v| *v > 0.0);
             set("population", people.map(|v| format!("{v:.0}")));
