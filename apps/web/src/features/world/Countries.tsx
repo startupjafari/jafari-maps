@@ -1,3 +1,4 @@
+import { Button } from '@jafari/maps-ui';
 import { useMemo } from 'react';
 import { useLang, useT } from '../../i18n';
 import { can, CAPABILITIES } from '../../lib/data';
@@ -53,9 +54,7 @@ export function Countries({ info, onGo }: { info: WorldInfo; onGo?(m: WorldMembe
                 </div>
               </dl>
               {onGo && m !== info.base && (
-                <button type="button" className="link" onClick={() => onGo(m)}>
-                  {w.country}
-                </button>
+                <Button onClick={() => onGo(m)}>{w.country}</Button>
               )}
             </details>
           </li>

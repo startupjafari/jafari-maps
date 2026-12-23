@@ -683,8 +683,12 @@ fn known_border(f: &TileFeature, limits: Option<&[Vec<[i32; 2]>]>) -> Option<Til
     if f.str(keys::LEFT).is_some() || f.str(keys::RIGHT).is_some() {
         return None;
     }
-    let Some(limits) = limits else {
-        return Some(f.clone());
+    let limits = match limits {
+        // Borders of countries are only in a set if they are true. Drawn for
+        // a small zoom they may pass a little outside of the limits, and a
+        // cut would leave a gap.
+        Some(l) if f.class != Class::COUNTRY_BORDER => l,
+        _ => return Some(f.clone()),
     };
     let edges = clean::edges_of(limits);
     let area = Area::new(&edges);
@@ -1203,6 +1207,39 @@ mod tests {
             .sum();
         assert_eq!(sum, 2 * 4352 * 4352);
         assert_eq!(m.layer(Layer::Boundary).unwrap().features.len(), 1);
+    }
+
+    #[test]
+    fn a_border_that_leaves_the_limits_has_no_gap() {
+        let t = sets();
+        let p = partition(&t[..1]);
+        let edge = TileId::containing(WorldPoint::from_coord(Coord::from_degrees(-0.5, 7.0)), 12);
+        let Cover::Seam(seam) = p.cover(edge) else {
+            panic!("the end of the limits");
+        };
+        let line = |class, y| {
+            let parts = vec![vec![[0, y], [4096, y]]];
+            let mut l = feature(Layer::Boundary, class, 9, TileGeom::Line, parts);
+            l.features.remove(0)
+        };
+        let own = Tile {
+            layers: vec![TileLayer {
+                layer: Layer::Boundary,
+                features: vec![
+                    line(Class::COUNTRY_BORDER, 1000),
+                    line(Class::REGION_BORDER, 3000),
+                ],
+            }],
+        };
+        let m = p.merge(&seam, vec![Some(own), None], Tile::default(), false);
+        let long = |class| {
+            let l = m.layer(Layer::Boundary).unwrap();
+            let f = l.features.iter().find(|f| f.class == class).unwrap();
+            let x = f.parts.iter().flatten().map(|p| p[0]);
+            x.clone().max().unwrap() - x.min().unwrap()
+        };
+        assert_eq!(long(Class::COUNTRY_BORDER), 4096);
+        assert!(long(Class::REGION_BORDER) < 4000);
     }
 
     #[test]
