@@ -19,6 +19,7 @@ mod pool;
 mod routes;
 mod serve;
 mod store;
+mod terrain;
 mod web;
 
 pub use config::{Config, KeySource, Limits, Tls};
@@ -46,6 +47,7 @@ struct App {
     config: Config,
     store: Arc<dyn Store>,
     catalog: Catalog,
+    heights: terrain::HeightCache,
     cache: AuthCache,
     origins: Origins,
     limiter: RateLimiter,
@@ -162,6 +164,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
     let app = Arc::new(App {
         store: Arc::new(store),
         catalog: Catalog::new(&config.data_dir, &config.state_dir, config.verify_data),
+        heights: terrain::HeightCache::new(l.height_cache_bytes),
         cache: AuthCache::default(),
         origins,
         limiter: RateLimiter::default(),

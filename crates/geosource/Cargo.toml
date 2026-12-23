@@ -21,6 +21,10 @@ rustls.workspace = true
 md-5.workspace = true
 sha2.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# Free space on the disk; nothing in std tells it.
+rustix.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 

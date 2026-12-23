@@ -23,6 +23,10 @@ enum Command {
     /// Download the newest source files of a region.
     Fetch {
         region: String,
+        /// Download the heights of the country (Copernicus DEM, gigabytes)
+        /// instead of its map.
+        #[arg(long)]
+        terrain: bool,
         /// Accept a download of up to this many megabytes. Larger plans than
         /// 100 MB are refused without it.
         #[arg(long, value_name = "MB")]
@@ -61,7 +65,11 @@ fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Command::Regions => data::regions(),
-        Command::Fetch { region, confirm_mb } => data::fetch(&cli.data, &region, confirm_mb),
+        Command::Fetch {
+            region,
+            terrain,
+            confirm_mb,
+        } => data::fetch(&cli.data, &region, terrain, confirm_mb),
         Command::Build {
             region,
             version,

@@ -1,7 +1,7 @@
 import type { LngLat, Overlay } from '@jafari/maps';
 import { Button, IconButton, Note, Segmented, Skeleton, State } from '@jafari/maps-ui';
 import {
-  ArrowUp, ArrowUpDown, Bike, Car, Check, CornerUpLeft, CornerUpRight, Download, Flag, Footprints, type LucideIcon, Merge, MoveUpLeft, MoveUpRight,
+  ArrowUp, ArrowUpDown, Bike, Car, CornerUpLeft, CornerUpRight, Download, Flag, Footprints, type LucideIcon, Merge, MoveUpLeft, MoveUpRight,
   Plus, RefreshCw, RotateCcw, RouteOff, Trash2, Undo2,
 } from 'lucide-react';
 import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -16,6 +16,8 @@ import { download } from '../../lib/share';
 import { fly, framing, inView, type PinSpec, useMap, useMapClick, useMapColors, useOverlay, usePins } from '../../map/controller';
 import { Failure } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
+import { ToggleTile } from '../ToggleTile';
+import { Elevation } from './Elevation';
 import { PointField } from './PointField';
 import { letter, reorder, resetRoute, setLabel, setPoints, useLabels } from './store';
 
@@ -228,9 +230,10 @@ function Planner({ onClose }: { onClose(): void }) {
         <div aria-busy={loading} className="routes">
           <Options routes={routes} chosen={chosen} />
           <div className="pad stack">
-            <Note>{profile === 'car' ? t.route.noTraffic : t.route.noTrafficFoot}</Note>
+            <Note>{profile === 'car' ? t.route.noTraffic : chosen.relief ? t.route.reliefFoot : t.route.noReliefFoot}</Note>
             {data?.waypoints.map((w, i) => w.distance > 60 && <OffRoad key={i} index={i} metres={w.distance} />)}
           </div>
+          {chosen.elevation && <Elevation profile={chosen.elevation} geometry={chosen.geometry} />}
           <Steps route={chosen} active={step} names={via.map((_, i) => nameOf(i))} onStep={setStep} />
           <div className="pad">
             <Button
@@ -270,19 +273,14 @@ function AvoidList({ value, foot }: { value: Avoid[]; foot: boolean }) {
         {AVOID.map((a) => {
           const on = value.includes(a);
           return (
-            <button
+            <ToggleTile
               key={a}
-              type="button"
-              role="switch"
-              className="tile"
-              aria-checked={on}
+              label={t.route[a]}
+              checked={on}
               // Nobody walks along a motorway anyway.
               disabled={foot && a === 'motorway'}
-              onClick={() => refine({ avoid: on ? value.filter((x) => x !== a) : [...value, a], alt: 0 })}
-            >
-              {t.route[a]}
-              {on && <Check size={16} aria-hidden />}
-            </button>
+              onChange={() => refine({ avoid: on ? value.filter((x) => x !== a) : [...value, a], alt: 0 })}
+            />
           );
         })}
       </div>

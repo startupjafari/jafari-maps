@@ -230,6 +230,76 @@ paths:
         '429': { $ref: '#/components/responses/E429' }
         '500': { $ref: '#/components/responses/E500' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/terrain/{dataset}/{version}/{z}/{x}/{y}:
+    get:
+      tags: [map]
+      operationId: terrainTile
+      summary: Тайл высот Jafari GeoFormat
+      x-scope: "tiles"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/Dataset'
+        - $ref: '#/components/parameters/Version'
+        - $ref: '#/components/parameters/Z'
+        - $ref: '#/components/parameters/X'
+        - $ref: '#/components/parameters/Y'
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Сетка 257 × 257 высот, формат — docs/GEOFORMAT.md
+          headers:
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+          content:
+            application/x-jafari-terrain:
+              schema: { type: string, format: binary }
+        '204':
+          description: Высот здесь нет
+        '304':
+          description: Не изменился
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/elevation:
+    post:
+      tags: [map]
+      operationId: elevation
+      summary: Высоты точек
+      x-scope: "tiles"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/DatasetQuery'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ElevationRequest' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Heights' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/search:
     get:
       tags: [search]
@@ -841,7 +911,7 @@ components:
           properties: { id: { type: string }, name: { type: string } }
     Dataset:
       type: object
-      required: [id, version, names, bbox, min_zoom, max_zoom, attribution, capabilities]
+      required: [id, version, names, bbox, min_zoom, max_zoom, attribution, capabilities, terrain]
       properties:
         id: { type: string }
         version: { type: string }
@@ -853,7 +923,23 @@ components:
           type: array
           description: Подписи, которые обязательно показать на карте.
           items: { type: object, required: [text, url], properties: { text: { type: string }, url: { type: string } } }
-        capabilities: { type: array, items: { type: string, enum: [tiles, search, routing, features] } }
+        capabilities: { type: array, items: { type: string, enum: [tiles, search, routing, terrain, features] } }
+        terrain:
+          type: [object, 'null']
+          required: [max_zoom, bbox]
+          properties: { max_zoom: { type: integer, maximum: 13 }, bbox: { $ref: '#/components/schemas/Box' } }
+    ElevationRequest:
+      type: object
+      required: [points]
+      properties: { points: { type: array, minItems: 1, maxItems: 512, items: { $ref: '#/components/schemas/LngLat' } } }
+    Heights:
+      type: object
+      required: [heights]
+      properties:
+        heights:
+          type: array
+          description: Метры над уровнем моря в порядке точек; null — неизвестно.
+          items: { type: [number, 'null'] }
     Hit:
       type: object
       required: [id, class, name, address, position, bbox, distance, score]
@@ -908,12 +994,14 @@ components:
               name: { type: string }
     Route:
       type: object
-      required: [distance, duration, geometry, bbox, legs]
+      required: [distance, duration, geometry, bbox, legs, relief, elevation]
       properties:
         distance: { type: number }
         duration: { type: number, description: По разрешённым скоростям и типу дороги; пробок в данных нет. }
         geometry: { type: array, items: { $ref: '#/components/schemas/LngLat' } }
         bbox: { $ref: '#/components/schemas/Box' }
+        relief: { type: boolean, description: Учтён ли уклон в duration. }
+        elevation: { oneOf: [{ $ref: '#/components/schemas/Elevation' }, { type: 'null' }] }
         legs:
           type: array
           items:
@@ -923,6 +1011,17 @@ components:
               distance: { type: number }
               duration: { type: number }
               steps: { type: array, items: { $ref: '#/components/schemas/Step' } }
+    Elevation:
+      type: object
+      description: Профиль высот; distance и height одной длины.
+      required: [distance, height, ascent, descent, min, max]
+      properties:
+        distance: { type: array, minItems: 2, maxItems: 200, items: { type: number }, description: Метры от начала маршрута. }
+        height: { type: array, minItems: 2, maxItems: 200, items: { type: [number, 'null'] }, description: Метры; null — неизвестно. }
+        ascent: { type: integer, description: Набор по сглаженному профилю без колебаний меньше 10 м. }
+        descent: { type: integer }
+        min: { type: integer }
+        max: { type: integer }
     Step:
       type: object
       required: [maneuver, modifier, exit, name, ref, distance, duration, position, geometry_index, bearing_after, instruction]

@@ -8,6 +8,7 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
 function setup(answer) {
   const log = [];
   const calls = [];
+  const prepared = [];
   const sink = {
     ready: (...a) => log.push(['ready', ...a.slice(0, 3)]),
     empty: (...a) => log.push(['empty', ...a]),
@@ -16,7 +17,8 @@ function setup(answer) {
   };
   const time = { now: 0 };
   const preparer = {
-    prepare: async (z, blob) => {
+    prepare: async (z, blob, x, y) => {
+      prepared.push([z, x, y]);
       if (new Uint8Array(blob)[0] === 9) throw new BadTile('bad');
       return { prepared: new Uint8Array(1), blob };
     },
@@ -31,7 +33,7 @@ function setup(answer) {
     });
   };
   const loader = new TileLoader((z, x, y) => `${z}/${x}/${y}`, {}, preparer, sink, request, () => time.now);
-  return { loader, log, calls, time };
+  return { loader, log, calls, time, prepared };
 }
 const body = (...b) => new Response(new Uint8Array(b));
 
@@ -95,4 +97,15 @@ test('overlay shapes', () => {
   assert.deepEqual([...flatten({ ...base, type: 'points', coordinates: ring }).parts], [3]);
   assert.deepEqual([...flatten({ ...base, type: 'line', coordinates: [] }).coords], []);
   assert.throws(() => flatten({ ...base, type: 'line', coordinates: [[1, Infinity]] }), TypeError);
+});
+
+test('kinds of tiles with the same place are different tiles', async () => {
+  const s = setup(() => body(1));
+  // A map tile, a terrain tile and contour lines.
+  s.loader.update(Uint32Array.from([5, 1, 2, 37, 1, 2, 69, 1, 2]));
+  await tick();
+  assert.deepEqual(s.calls, ['5/1/2', '37/1/2', '69/1/2']);
+  assert.deepEqual(s.prepared, [[5, 1, 2], [37, 1, 2], [69, 1, 2]]);
+  assert.equal(s.log.filter((l) => l[0] === 'ready').length, 3);
+  s.loader.close();
 });

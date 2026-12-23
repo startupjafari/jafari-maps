@@ -5,8 +5,10 @@
 //! Local ground space: origin at the camera centre, x east, y south, z up,
 //! unit = one CSS pixel at the current zoom.
 
-use geocore::mercator;
+use crate::terrain::Terrain;
+use geocore::{TileId, mercator};
 use std::f64::consts::{PI, TAU};
+use std::sync::Arc;
 
 pub const TILE_SIZE: f64 = 512.0;
 pub const MIN_ZOOM: f64 = 0.0;
@@ -145,6 +147,17 @@ impl Camera {
     }
 }
 
+/// The raised surface under the camera. Without it the ground is a plane.
+#[derive(Clone, Debug)]
+pub struct Ground {
+    /// Tiles that are drawn, the most detailed first.
+    pub tiles: Arc<Vec<(TileId, Arc<Terrain>)>>,
+    /// Height above the sea of the camera centre, metres.
+    pub base: f64,
+    /// 0 = flat, 1 = true heights.
+    pub lift: f64,
+}
+
 /// A camera together with a screen, ready to project.
 #[derive(Clone, Debug)]
 pub struct View {
@@ -165,6 +178,9 @@ pub struct View {
     cos_b: f64,
     pub sin_lat: f64,
     pub cos_lat: f64,
+    ground: Option<Ground>,
+    /// Pixels per metre of ground height.
+    pub rise: f64,
 }
 
 impl View {
@@ -196,7 +212,115 @@ impl View {
             cos_b,
             sin_lat,
             cos_lat,
+            ground: None,
+            rise: 0.0,
         }
+    }
+
+    /// The same view of a raised surface.
+    pub fn on(mut self, ground: Ground) -> Self {
+        self.rise = ground.lift / self.meters_per_pixel();
+        self.ground = Some(ground);
+        self
+    }
+
+    pub fn ground(&self) -> Option<&Ground> {
+        self.ground.as_ref()
+    }
+
+    /// Height of the surface over the plane of the centre, pixels.
+    pub fn height(&self, p: [f64; 2]) -> f64 {
+        let Some(g) = &self.ground else { return 0.0 };
+        let w = self.world(p);
+        let x = w.x.rem_euclid(1.0);
+        for (id, t) in g.tiles.iter() {
+            let n = f64::from(1u32 << id.z);
+            let (u, v) = (x * n - f64::from(id.x), w.y * n - f64::from(id.y));
+            if (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v) {
+                return (t.at(u, v) - g.base) * self.rise;
+            }
+        }
+        0.0
+    }
+
+    /// Lowest and highest place of the surface, pixels from the plane of the
+    /// centre, never up to the eye itself.
+    pub fn relief(&self) -> [f64; 2] {
+        let Some(g) = &self.ground else {
+            return [0.0; 2];
+        };
+        let r = g.tiles.iter().fold([g.base; 2], |a, (_, t)| {
+            [
+                a[0].min(f64::from(t.range[0])),
+                a[1].max(f64::from(t.range[1])),
+            ]
+        });
+        r.map(|h| ((h - g.base) * self.rise).min(self.distance * self.cos_p * 0.9))
+    }
+
+    /// Where the ray through a screen point first meets the raised surface:
+    /// local position and view depth.
+    pub fn cast(&self, s: [f64; 2]) -> Option<([f64; 2], f64)> {
+        let (d, e) = (self.ray(s), self.eye());
+        let [lo, hi] = self.relief();
+        let far = self.distance * FAR * 1.1;
+        let at = |t: f64| [e[0] + d[0] * t, e[1] + d[1] * t];
+        let over = |t: f64| e[2] + d[2] * t - self.height(at(t));
+        // Between the highest and the lowest ground.
+        let mut t0: f64 = 0.0;
+        let mut t1 = far;
+        if d[2] < -1e-9 {
+            t0 = t0.max((hi - e[2]) / d[2]);
+            t1 = t1.min((lo - 1.0 - e[2]) / d[2]);
+        } else if e[2] > hi {
+            return None;
+        }
+        if t0 >= t1 {
+            return None;
+        }
+        // Steps grow with the distance: what matters is pixels on the screen.
+        let mut a = t0;
+        loop {
+            let b = (a + (self.distance * 0.004).max(a * 0.008)).min(t1);
+            if over(b) <= 0.0 {
+                let (mut a, mut b) = (a, b);
+                for _ in 0..24 {
+                    let m = (a + b) / 2.0;
+                    if over(m) <= 0.0 { b = m } else { a = m }
+                }
+                return Some((at(b), b));
+            }
+            if b >= t1 {
+                return None;
+            }
+            a = b;
+        }
+    }
+
+    /// True when the surface hides a place of itself from the eye.
+    pub fn hidden(&self, p: [f64; 2]) -> bool {
+        if self.ground.is_none() {
+            return false;
+        }
+        let e = self.eye();
+        // A little above the ground, where the label is.
+        let z = self.height(p) + 3.0;
+        let d = [e[0] - p[0], e[1] - p[1], e[2] - z];
+        let hi = self.relief()[1];
+        let whole = d[0].hypot(d[1]).max(1.0);
+        let mut way = 6.0f64;
+        while way < whole {
+            let t = way / whole;
+            let h = z + d[2] * t;
+            if h > hi {
+                return false;
+            }
+            if self.height([p[0] + d[0] * t, p[1] + d[1] * t]) > h + 2.0 {
+                return true;
+            }
+            way *= 1.12;
+        }
+        false
     }
 
     /// Offset from the centre in local ground pixels, the shorter way around.
@@ -209,7 +333,7 @@ impl View {
         ]
     }
 
-    fn world(&self, p: [f64; 2]) -> World {
+    pub fn world(&self, p: [f64; 2]) -> World {
         World {
             x: self.camera.center.x + p[0] / self.world_size,
             y: self.camera.center.y + p[1] / self.world_size,
@@ -266,8 +390,9 @@ impl View {
         self.project_raised(p, 0.0)
     }
 
+    /// `height` is counted from the ground there.
     pub fn project_raised(&self, p: [f64; 2], height: f64) -> Option<[f64; 3]> {
-        let (q, facing) = self.bend(p, height);
+        let (q, facing) = self.bend(p, self.height(p) + height);
         let s = self.to_screen(q);
         (facing > 0.0 && s[2] > self.distance * 0.01).then_some(s)
     }
@@ -279,7 +404,8 @@ impl View {
     /// Like [`View::project`], but always gives a position: for points out of
     /// sight it is somewhere outside the visible map.
     pub fn project_any(&self, w: World) -> [f64; 2] {
-        let (q, facing) = self.bend(self.local(w), 0.0);
+        let p = self.local(w);
+        let (q, facing) = self.bend(p, self.height(p));
         let s = self.to_screen(q);
         if facing > 0.0 && s[2] > self.distance * 0.01 {
             [s[0], s[1]]
@@ -333,6 +459,9 @@ impl View {
 
     /// Local position on the ground, `None` above the horizon.
     pub fn unproject_local(&self, s: [f64; 2]) -> Option<[f64; 2]> {
+        if self.ground.is_some() {
+            return self.cast(s).map(|c| c.0);
+        }
         if self.globe == 0.0 {
             return self.unproject_plane(s, 0.0);
         }

@@ -54,8 +54,71 @@ pub fn local_rect(view: &View, p: Placement) -> ([f64; 2], f64) {
     )
 }
 
+/// Part of a raised surface that can be on the screen: distances ahead of the
+/// centre, and the left and right limits per pixel of view depth.
+#[derive(Clone, Copy, Debug)]
+pub struct Reach {
+    pub ahead: [f64; 2],
+    pub sides: [f64; 2],
+    /// Lowest ground, pixels.
+    lowest: f64,
+    distance: f64,
+    sin: f64,
+    cos: f64,
+}
+
+impl Reach {
+    pub fn new(view: &View) -> Self {
+        let (sin, cos) = view.camera.pitch.to_radians().sin_cos();
+        let (sb, cb) = view.camera.bearing.to_radians().sin_cos();
+        let (w, h, d) = (view.viewport.width, view.viewport.height, view.distance);
+        let [lo, hi] = view.relief();
+        // Depth is d + ahead · sin − height · cos.
+        let end = |z: f64| ((FAR - 1.0) * d + z * cos) / sin.max(1e-6);
+        let mut ahead = [f64::MAX, f64::MIN];
+        for z in [lo, hi] {
+            for y in [0.0, h + 120.0] {
+                let f = view
+                    .unproject_plane([view.origin[0], y], z)
+                    .map_or(f64::MAX, |p| p[0] * sb - p[1] * cb)
+                    .min(end(z));
+                ahead = [ahead[0].min(f), ahead[1].max(f)];
+            }
+        }
+        Self {
+            ahead,
+            sides: [-view.origin[0] / d, (w - view.origin[0]) / d],
+            lowest: lo,
+            distance: d,
+            sin,
+            cos,
+        }
+    }
+
+    /// View depth of the lowest ground at a distance ahead, and back.
+    pub fn depth(&self, ahead: f64) -> f64 {
+        (self.distance + ahead * self.sin - self.lowest * self.cos).max(self.distance * 0.1)
+    }
+
+    pub fn at_depth(&self, depth: f64) -> f64 {
+        (depth - self.distance + self.lowest * self.cos) / self.sin.max(1e-6)
+    }
+
+    fn quad(&self, view: &View) -> [[f64; 2]; 4] {
+        let (sb, cb) = view.camera.bearing.to_radians().sin_cos();
+        let [near, far] = self.ahead;
+        let [l, r] = self.sides;
+        let (dn, df) = (self.depth(near), self.depth(far));
+        [[l * df, far], [r * df, far], [r * dn, near], [l * dn, near]]
+            .map(|[x, f]| [x * cb + f * sb, x * sb - f * cb])
+    }
+}
+
 /// Visible ground as a convex quadrilateral in local pixels, cut at the haze.
 pub fn ground(view: &View) -> [[f64; 2]; 4] {
+    if view.ground().is_some() {
+        return Reach::new(view).quad(view);
+    }
     let (w, h) = (view.viewport.width, view.viewport.height);
     let pitch = view.camera.pitch.to_radians();
     let (sin, cos) = pitch.sin_cos();

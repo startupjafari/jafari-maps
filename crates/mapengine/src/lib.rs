@@ -5,6 +5,7 @@
 
 pub mod anim;
 pub mod camera;
+pub mod contour;
 pub mod cover;
 #[cfg(feature = "render")]
 pub mod engine;
@@ -14,9 +15,12 @@ pub mod overlay;
 pub mod pick;
 pub mod prepare;
 #[cfg(feature = "render")]
+pub mod relief;
+#[cfg(feature = "render")]
 pub mod render;
 pub mod sdf;
 pub mod style;
+pub mod terrain;
 pub mod text;
 pub mod triangulate;
 

@@ -101,12 +101,20 @@ impl Manifest {
                 "file name {name:?}"
             );
         }
+        let dem = registry::COPERNICUS_DEM.id;
+        ensure!(
+            !self.files.contains_key(TERRAIN) || self.sources.iter().any(|s| s.id == dem),
+            "{TERRAIN} without the source {dem}"
+        );
         let b = self.bbox;
         ensure!(b[0] < b[2] && b[1] < b[3], "bounding box {b:?}");
         ensure!(self.min_zoom <= self.max_zoom, "zoom range");
         Ok(())
     }
 }
+
+/// Heights in a dataset; [`Manifest::check`] ties the file to its source.
+pub const TERRAIN: &str = "terrain.jgf";
 
 /// Records size and hash of `names` in `dir`, keeping the other records.
 /// Call it after each file is built.
@@ -161,6 +169,48 @@ pub fn verify(dir: &Path) -> Result<Manifest> {
         }
     }
     Ok(m)
+}
+
+/// Takes the finished heights of the newest other version of the region:
+/// they do not depend on the map. `wanted` is the version of the source, if it
+/// matters. Returns the record of the source for the new manifest.
+pub fn reuse_terrain(
+    region_dir: &Path,
+    version: &str,
+    wanted: Option<&str>,
+) -> Result<Option<SourceRecord>> {
+    let mut found = Vec::new();
+    for e in std::fs::read_dir(region_dir)? {
+        let dir = e?.path();
+        let Ok(m) = read(&dir) else { continue };
+        let of = |s: &&SourceRecord| s.id == registry::COPERNICUS_DEM.id;
+        if let (Some(file), Some(source)) = (m.files.get(TERRAIN), m.sources.iter().find(of))
+            && m.version != version
+            && wanted.is_none_or(|w| w == source.version)
+        {
+            found.push((m.version, dir, file.clone(), source.clone()));
+        }
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, dir, file, source) in found {
+        let from = dir.join(TERRAIN);
+        // What is damaged there must not be signed anew here.
+        if record(&from).ok().as_ref() != Some(&file) {
+            continue;
+        }
+        let target = region_dir.join(version);
+        std::fs::create_dir_all(&target)?;
+        // Published files never change, so two versions may share one. Under
+        // a temporary name first: the target may exist.
+        let tmp = tempfile::tempdir_in(&target)?;
+        let new = tmp.path().join(TERRAIN);
+        if std::fs::hard_link(&from, &new).is_err() {
+            std::fs::copy(&from, &new)?;
+        }
+        std::fs::rename(&new, target.join(TERRAIN))?;
+        return Ok(Some(source));
+    }
+    Ok(None)
 }
 
 /// Makes `version` the current one of `<datasets>/<region>`.
@@ -302,5 +352,38 @@ mod tests {
             },
         );
         assert!(write(&d, &bad).is_err());
+    }
+
+    #[test]
+    fn terrain_moves_to_a_new_version_with_its_source() {
+        let root = tempfile::tempdir().unwrap();
+        let region = root.path();
+        let dem = SourceRecord::new(&registry::COPERNICUS_DEM, "220509", None);
+        let version = |v: &str, body: &[u8]| {
+            let d = region.join(v);
+            std::fs::create_dir(&d).unwrap();
+            std::fs::write(d.join(TERRAIN), body).unwrap();
+            let mut m = sample();
+            m.version = v.into();
+            add_files(&mut m, &d, &[TERRAIN]).unwrap();
+            assert!(write(&d, &m).is_err(), "heights without their source");
+            m.sources.push(dem.clone());
+            write(&d, &m).unwrap();
+        };
+        version("261201", b"older");
+        version("261221", b"newer");
+        let got = reuse_terrain(region, "270101", Some("220509")).unwrap();
+        assert_eq!(got, Some(dem.clone()));
+        let new = region.join("270101").join(TERRAIN);
+        assert_eq!(std::fs::read(&new).unwrap(), b"newer");
+        assert_eq!(
+            reuse_terrain(region, "270101", Some("300101")).unwrap(),
+            None
+        );
+        // A damaged file is passed over.
+        std::fs::remove_file(region.join("261221").join(TERRAIN)).unwrap();
+        std::fs::write(region.join("261221").join(TERRAIN), b"newez").unwrap();
+        assert_eq!(reuse_terrain(region, "270101", None).unwrap(), Some(dem));
+        assert_eq!(std::fs::read(&new).unwrap(), b"older");
     }
 }

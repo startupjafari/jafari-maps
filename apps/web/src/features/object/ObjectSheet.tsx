@@ -17,6 +17,7 @@ import { addPlace, placeAt, removePlace, usePlaces } from '../places/store';
 import { routeWith } from '../route/store';
 import { Failure } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
+import { ElevationFact } from './ElevationFact';
 
 export function ObjectSheet({ id, onClose }: { id: string; onClose(): void }) {
   const t = useT();
@@ -208,7 +209,8 @@ function Facts({ data }: { data: FeatureCard }) {
           </Fact>
         )}
         {population > 0 && <Fact label={o.population}>{o.people(population)}</Fact>}
-        {ele !== null && <Fact label={o.elevation}>{`${f.number(ele)}\u00A0${t.units.m}`}</Fact>}
+        {/* A surveyed height beats the model, and two numbers would only raise questions. */}
+        {ele !== null ? <Fact label={o.elevation}>{`${f.number(ele)}\u00A0${t.units.m}`}</Fact> : <ElevationFact point={data.position} />}
         {height !== null && <Fact label={o.height}>{`${f.number(height, 1)}\u00A0${t.units.m}`}</Fact>}
         {a['building:levels'] && <Fact label={o.levels}>{a['building:levels']}</Fact>}
         {a.cuisine && <Fact label={o.cuisine}>{split(a.cuisine).join(', ').replace(/_/g, ' ')}</Fact>}

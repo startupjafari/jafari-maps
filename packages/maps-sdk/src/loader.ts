@@ -11,7 +11,7 @@ export interface TileSink {
 
 /** Turns a blob into GPU-ready arrays. */
 export interface Preparer {
-  prepare(zoom: number, blob: ArrayBuffer): Promise<{ prepared: Uint8Array; blob: ArrayBuffer }>;
+  prepare(zoom: number, blob: ArrayBuffer, x: number, y: number): Promise<{ prepared: Uint8Array; blob: ArrayBuffer }>;
   close(): void;
 }
 
@@ -26,7 +26,10 @@ interface Attempt {
   after: number;
 }
 
-/** Keeps downloads equal to what the engine wants at the moment. */
+/**
+ * Keeps downloads equal to what the engine wants at the moment. The zoom of a tile also carries its kind (see
+ * `Map.wanted` in mapengine-wasm); only the URL and the worker need to know.
+ */
 export class TileLoader {
   private readonly active = new Map<TileKey, AbortController>();
   private readonly retry = new Map<TileKey, Attempt>();
@@ -105,7 +108,7 @@ export class TileLoader {
       }
       if (!res.ok) throw new HttpError(res.status);
       const raw = await res.arrayBuffer();
-      const { prepared, blob } = await this.preparer.prepare(z, raw);
+      const { prepared, blob } = await this.preparer.prepare(z, raw, x, y);
       // A tile that went out of sight meanwhile is still worth keeping.
       if (this.closed) return;
       if (current()) this.active.delete(key);
@@ -115,7 +118,7 @@ export class TileLoader {
       this.active.delete(key);
       if (e instanceof BadTile) {
         this.done(key, () => this.sink.broken(z, x, y));
-        this.sink.error({ code: 'tile', message: `Tile ${key} is damaged: ${e.message}` });
+        this.sink.error({ code: 'tile', message: `Tile ${title(z, x, y)} is damaged: ${e.message}` });
         return;
       }
       const failures = (this.retry.get(key)?.failures ?? 0) + 1;
@@ -123,7 +126,7 @@ export class TileLoader {
       if (!this.failing) {
         this.failing = true;
         const denied = e instanceof HttpError && (e.status === 401 || e.status === 403);
-        this.sink.error({ code: denied ? 'unauthorized' : 'network', message: `Tile ${key}: ${(e as Error).message}` });
+        this.sink.error({ code: denied ? 'unauthorized' : 'network', message: `Tile ${title(z, x, y)}: ${(e as Error).message}` });
       }
       this.pump();
     }
@@ -137,6 +140,10 @@ export class TileLoader {
     tell();
     this.pump();
   }
+}
+
+function title(z: number, x: number, y: number): string {
+  return `${['', 'terrain ', 'contours '][z >> 5] ?? ''}${z & 31}/${x}/${y}`;
 }
 
 class HttpError extends Error {
@@ -159,7 +166,8 @@ export class WorkerPool implements Preparer {
   private readonly jobs = new Map<number, { ok(r: { prepared: Uint8Array; blob: ArrayBuffer }): void; fail(e: Error): void }>();
   private next = 0;
 
-  constructor(count = Math.min(Math.max((navigator.hardwareConcurrency || 2) - 1, 1), 3)) {
+  /** `terrainZoom` is the deepest zoom with heights. */
+  constructor(private readonly terrainZoom = 0, count = Math.min(Math.max((navigator.hardwareConcurrency || 2) - 1, 1), 3)) {
     for (let i = 0; i < count; i++) {
       const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
       const entry = { worker, busy: 0 };
@@ -181,13 +189,13 @@ export class WorkerPool implements Preparer {
     }
   }
 
-  prepare(zoom: number, blob: ArrayBuffer): Promise<{ prepared: Uint8Array; blob: ArrayBuffer }> {
+  prepare(zoom: number, blob: ArrayBuffer, x: number, y: number): Promise<{ prepared: Uint8Array; blob: ArrayBuffer }> {
     const entry = this.workers.reduce((a, b) => (b.busy < a.busy ? b : a));
     entry.busy++;
     const id = this.next++;
     return new Promise((ok, fail) => {
       this.jobs.set(id, { ok, fail });
-      entry.worker.postMessage({ id, zoom, blob }, [blob]);
+      entry.worker.postMessage({ id, zoom, x, y, source: Math.min(zoom & 31, this.terrainZoom), blob }, [blob]);
     });
   }
 

@@ -2,7 +2,10 @@
 
 use crate::contract;
 use crate::cost::PROFILES;
-use crate::format::{NONE, PHASE_SHIFT, SCHEMA, STATE_MASK, TREE, snap_bit, tag, tree_levels};
+use crate::format::{
+    NONE, PHASE_SHIFT, SCHEMA, SCHEMA_TERRAIN, STATE_MASK, TREE, snap_bit, tag, tree_levels,
+};
+use crate::heights::TerrainStats;
 use crate::import::{self, Network};
 use crate::states;
 use geocore::{BBox, Coord, varint::Cursor};
@@ -28,27 +31,32 @@ pub struct Stats {
     pub restrictions: usize,
     /// Restrictions that contradict the map or allow several readings.
     pub restrictions_skipped: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terrain: Option<TerrainStats>,
     pub profiles: Vec<ProfileStats>,
     pub bytes: u64,
     pub seconds: f64,
 }
 
 /// Builds the routing graph of a region straight from its PBF file. `meta` is
-/// kept in the file as is (dataset, version, source, licence).
+/// kept in the file as is (dataset, version, source, licence). With a terrain
+/// file slopes change the times on foot and by bicycle.
 pub fn build(
     pbf: &Path,
+    terrain: Option<&Path>,
     out: &Path,
     meta: &str,
     progress: &(dyn Fn(&str, f32) + Sync),
 ) -> anyhow::Result<Stats> {
     let start = std::time::Instant::now();
-    let mut net = import::read(pbf, &|s, f| progress(s, f * 0.2))?;
+    let mut net = import::read(pbf, terrain, &|s, f| progress(s, f * 0.2))?;
     let mut stats = Stats {
         junctions: net.nodes.len(),
         segments: net.segs.len(),
         road_km: net.segs.iter().map(|s| s.metres()).sum::<f64>() / 1000.0,
         restrictions: net.restrictions,
         restrictions_skipped: net.restrictions_skipped,
+        terrain: net.terrain.clone(),
         ..Stats::default()
     };
     let mut w = ContainerWriter::create(out, FileKind::Graph)?;
@@ -75,6 +83,9 @@ pub fn build(
         .collect();
     w.array(tag::HEADS, &heads)?;
     w.array(tag::SNAP, &snap)?;
+    if terrain.is_some() {
+        w.array(tag::GRADES, &net.grades)?;
+    }
     w.array(tag::TREE, &tree(&net))?;
     w.array(tag::NAME_INDEX, &net.name_index)?;
     w.raw(tag::NAMES, &net.names)?;
@@ -121,7 +132,7 @@ pub fn build(
     w.section(
         tag::META,
         &serde_json::to_vec(&serde_json::json!({
-            "schema": SCHEMA,
+            "schema": if terrain.is_some() { SCHEMA_TERRAIN } else { SCHEMA },
             "source": source,
             "bbox": corners,
             "stats": &stats,

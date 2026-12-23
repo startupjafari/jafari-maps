@@ -2,6 +2,7 @@
 //! time, for the others roads with heavy traffic weigh more than they last.
 
 use crate::format::{Seg, class, flag, node};
+use crate::slope::LEVEL;
 
 pub const CAR: usize = 0;
 pub const FOOT: usize = 1;
@@ -15,9 +16,20 @@ pub fn speed(s: &Seg, profile: usize, dir: usize) -> Option<f64> {
     (v > 0).then(|| f64::from(v) * unit / 3.6)
 }
 
-/// Travel time in seconds.
-pub fn duration(s: &Seg, profile: usize, dir: usize) -> Option<f64> {
-    speed(s, profile, dir).map(|v| s.metres() / v)
+/// How much longer a directed segment takes because of its slopes. `grades`
+/// is empty when heights are not known.
+pub fn grade(grades: &[[u16; 4]], directed: u32, profile: usize) -> f64 {
+    match grades.get(directed as usize / 2) {
+        Some(g) if profile != CAR => {
+            f64::from(g[(profile - 1) * 2 + (directed & 1) as usize]) / f64::from(LEVEL)
+        }
+        _ => 1.0,
+    }
+}
+
+/// Travel time in seconds; `grade` as given by [`grade`].
+pub fn duration(s: &Seg, profile: usize, dir: usize, grade: f64) -> Option<f64> {
+    speed(s, profile, dir).map(|v| s.metres() / v * grade)
 }
 
 fn dislike(s: &Seg, profile: usize) -> f64 {
@@ -32,8 +44,8 @@ fn dislike(s: &Seg, profile: usize) -> f64 {
     }
 }
 
-pub fn weight(s: &Seg, profile: usize, dir: usize) -> Option<u32> {
-    let t = duration(s, profile, dir)? * dislike(s, profile);
+pub fn weight(s: &Seg, profile: usize, dir: usize, grade: f64) -> Option<u32> {
+    let t = duration(s, profile, dir, grade)? * dislike(s, profile);
     Some(((t * 10.0).round() as u32).max(1))
 }
 

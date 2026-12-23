@@ -404,6 +404,12 @@ pub fn way(tags: Tags) -> Option<WayAttr> {
     if a.open == 0 {
         return None;
     }
+    if ["bridge", "tunnel"]
+        .iter()
+        .any(|k| tags.get(k).is_some_and(|v| v != "no"))
+    {
+        a.flags |= flag::STRUCTURE;
+    }
 
     let limit = [
         "maxspeed",

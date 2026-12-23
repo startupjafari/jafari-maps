@@ -118,7 +118,7 @@ test('builds, reorders and restores a route', async ({ page }) => {
 
   await sheet(page).getByRole('radio', { name: 'Пешком' }).click();
   await expect.poll(() => page.url()).toContain('by=foot');
-  await expect(sheet(page).getByText('Время рассчитано по средней скорости')).toBeVisible();
+  await expect(sheet(page).getByText('Время рассчитано')).toBeVisible();
 
   await sheet(page).getByRole('button', { name: 'Добавить точку' }).click();
   await page.locator('#map canvas').click({ position: { x: 600, y: 300 } });

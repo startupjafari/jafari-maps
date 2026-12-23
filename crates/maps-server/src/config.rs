@@ -61,6 +61,9 @@ pub struct Limits {
     pub route_threads: usize,
     pub route_queue: usize,
     pub route_timeout: Duration,
+    /// Memory for decoded terrain tiles, about 264 kB each; shared by all
+    /// datasets.
+    pub height_cache_bytes: usize,
 }
 
 impl Default for Limits {
@@ -88,6 +91,7 @@ impl Default for Limits {
             route_threads: cores.div_ceil(2),
             route_queue: 32,
             route_timeout: Duration::from_secs(15),
+            height_cache_bytes: 64 << 20,
         }
     }
 }

@@ -264,6 +264,7 @@ async fn positions_and_queries_stay_out_of_logs_audit_and_metrics() {
         format!("/api/v1/reverse?lat={lat}&lon={lon}x"),
         "/api/v1/tiles/kz/1/4/11/7654321".to_owned(),
         "/api/v1/tiles/kz/1/14/11111/7777".to_owned(),
+        "/api/v1/terrain/kz/1/14/11111/7777".to_owned(),
         format!("/{word}/{lat}"),
     ] {
         let r = c.get(&path).await;
@@ -280,6 +281,10 @@ async fn positions_and_queries_stay_out_of_logs_audit_and_metrics() {
         json!({"profile": "car", "points": [at, at, word]}),
     ] {
         let r = c.post("/api/v1/route", body).await;
+        assert!(!contains(&r.body, word) && !contains(&r.body, "7654321"));
+    }
+    for body in [json!({"points": [at]}), json!({"points": [at, word]})] {
+        let r = c.post("/api/v1/elevation", body).await;
         assert!(!contains(&r.body, word) && !contains(&r.body, "7654321"));
     }
     let r = c

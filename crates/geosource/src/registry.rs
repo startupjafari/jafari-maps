@@ -13,6 +13,9 @@ pub struct Source {
     pub url: &'static str,
     /// Published databases made from this source keep its license.
     pub share_alike: bool,
+    /// Longer text that the license wants next to the data and in the
+    /// description of the map; empty if there is none.
+    pub notice: &'static str,
 }
 
 pub const OSM: Source = Source {
@@ -22,6 +25,7 @@ pub const OSM: Source = Source {
     attribution: "© OpenStreetMap contributors",
     url: "https://www.openstreetmap.org/copyright",
     share_alike: true,
+    notice: "",
 };
 
 pub const NATURAL_EARTH: Source = Source {
@@ -31,9 +35,26 @@ pub const NATURAL_EARTH: Source = Source {
     attribution: "Made with Natural Earth",
     url: "https://www.naturalearthdata.com/about/terms-of-use/",
     share_alike: false,
+    notice: "",
 };
 
-pub const SOURCES: &[Source] = &[OSM, NATURAL_EARTH];
+/// Copernicus DEM GLO-30 Public. Heights of the surface, with buildings and
+/// trees, above the EGM2008 geoid.
+pub const COPERNICUS_DEM: Source = Source {
+    id: "copernicus-dem",
+    name: "Copernicus DEM GLO-30",
+    license: "LicenseRef-Copernicus-WorldDEM-30",
+    attribution: "Copernicus DEM © DLR, Airbus",
+    url: "https://docs.sentinel-hub.com/api/latest/static/files/data/dem/resources/license/License-COPDEM-30.pdf",
+    share_alike: false,
+    // Articles 4 to 7 of the license; the wording is prescribed.
+    notice: "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and \
+             Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all \
+             rights reserved. The organisations in charge of the Copernicus programme by law or by \
+             delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
+};
+
+pub const SOURCES: &[Source] = &[OSM, NATURAL_EARTH, COPERNICUS_DEM];
 
 pub fn source(id: &str) -> Option<&'static Source> {
     SOURCES.iter().find(|s| s.id == id)
@@ -54,6 +75,8 @@ pub struct Region {
     /// Names in Kazakh, Russian and English.
     pub names: [&'static str; 3],
     pub origin: Origin,
+    /// Code (`ADM0_A3`) of the outline in Natural Earth, for single countries.
+    pub country: Option<&'static str>,
 }
 
 const fn geofabrik(id: &'static str, path: &'static str, names: [&'static str; 3]) -> Region {
@@ -61,6 +84,16 @@ const fn geofabrik(id: &'static str, path: &'static str, names: [&'static str; 3
         id,
         names,
         origin: Origin::Geofabrik(path),
+        country: None,
+    }
+}
+
+impl Region {
+    const fn country(self, code: &'static str) -> Self {
+        Self {
+            country: Some(code),
+            ..self
+        }
     }
 }
 
@@ -71,50 +104,59 @@ pub const REGIONS: &[Region] = &[
         "kazakhstan",
         "asia/kazakhstan",
         ["Қазақстан", "Казахстан", "Kazakhstan"],
-    ),
+    )
+    .country("KAZ"),
     geofabrik(
         "kyrgyzstan",
         "asia/kyrgyzstan",
         ["Қырғызстан", "Кыргызстан", "Kyrgyzstan"],
-    ),
+    )
+    .country("KGZ"),
     geofabrik(
         "uzbekistan",
         "asia/uzbekistan",
         ["Өзбекстан", "Узбекистан", "Uzbekistan"],
-    ),
+    )
+    .country("UZB"),
     geofabrik(
         "tajikistan",
         "asia/tajikistan",
         ["Тәжікстан", "Таджикистан", "Tajikistan"],
-    ),
+    )
+    .country("TJK"),
     geofabrik(
         "turkmenistan",
         "asia/turkmenistan",
         ["Түрікменстан", "Туркменистан", "Turkmenistan"],
-    ),
-    geofabrik("russia", "russia", ["Ресей", "Россия", "Russia"]),
+    )
+    .country("TKM"),
+    geofabrik("russia", "russia", ["Ресей", "Россия", "Russia"]).country("RUS"),
     geofabrik(
         "belarus",
         "europe/belarus",
         ["Беларусь", "Беларусь", "Belarus"],
-    ),
-    geofabrik("armenia", "asia/armenia", ["Армения", "Армения", "Armenia"]),
+    )
+    .country("BLR"),
+    geofabrik("armenia", "asia/armenia", ["Армения", "Армения", "Armenia"]).country("ARM"),
     geofabrik(
         "azerbaijan",
         "asia/azerbaijan",
         ["Әзербайжан", "Азербайджан", "Azerbaijan"],
-    ),
+    )
+    .country("AZE"),
     geofabrik(
         "moldova",
         "europe/moldova",
         ["Молдова", "Молдова", "Moldova"],
-    ),
+    )
+    .country("MDA"),
     geofabrik(
         "mongolia",
         "asia/mongolia",
         ["Моңғолия", "Монголия", "Mongolia"],
-    ),
-    geofabrik("monaco", "europe/monaco", ["Монако", "Монако", "Monaco"]),
+    )
+    .country("MNG"),
+    geofabrik("monaco", "europe/monaco", ["Монако", "Монако", "Monaco"]).country("MCO"),
     geofabrik("asia", "asia", ["Азия", "Азия", "Asia"]),
     geofabrik("europe", "europe", ["Еуропа", "Европа", "Europe"]),
     geofabrik("africa", "africa", ["Африка", "Африка", "Africa"]),
@@ -132,6 +174,7 @@ pub const REGIONS: &[Region] = &[
         id: "planet",
         names: ["Бүкіл әлем", "Весь мир", "World"],
         origin: Origin::Planet,
+        country: None,
     },
 ];
 
@@ -151,6 +194,9 @@ impl Region {
         }
     }
 }
+
+/// Bucket of the AWS Open Data programme with the cells of one degree.
+pub const COPERNICUS_DEM_URL: &str = "https://copernicus-dem-30m.s3.amazonaws.com";
 
 /// A file of a source that is pinned to one version: `(name, address, size,
 /// SHA-256)`.

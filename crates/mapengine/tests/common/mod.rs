@@ -99,6 +99,47 @@ impl Bench {
         panic!("the map never settles");
     }
 
+    /// Like [`Bench::settle`], with a terrain file next to the tiles.
+    pub fn settle_relief(&mut self, tiles: Option<&Container>, terrain: &Container) {
+        let blobs = tiles.map(|t| t.blobs(geoformat::tile::BLOBS).expect("tiles"));
+        let heights = terrain.blobs(geoformat::raster::BLOBS).expect("terrain");
+        let e = |s: &mut Self| -> bool {
+            s.frame(100.0);
+            for id in s.engine.wanted().to_vec() {
+                match blobs.as_ref().and_then(|b| b.get(id.key()).expect("read")) {
+                    Some(b) => s.engine.tile_blob(id, b.to_vec()).expect("a valid tile"),
+                    None => s.engine.tile_empty(id),
+                }
+            }
+            for id in s.engine.terrain_wanted().to_vec() {
+                match heights.get(id.key()).expect("read") {
+                    Some(b) => s.engine.terrain_blob(id, b).expect("valid heights"),
+                    None => s.engine.terrain_ready(id, None),
+                }
+            }
+            for id in s.engine.contours_wanted().to_vec() {
+                let z = s.engine.contour_source(id.z);
+                let d = id.z - z;
+                let from = geocore::TileId {
+                    z,
+                    x: id.x >> d,
+                    y: id.y >> d,
+                };
+                let made = heights.get(from.key()).expect("read").map(|b| {
+                    mapengine::contour::prepare_contours(id, z, b).expect("valid heights")
+                });
+                s.engine.contours_ready(id, made);
+            }
+            s.engine.idle()
+        };
+        for _ in 0..400 {
+            if e(self) {
+                return;
+            }
+        }
+        panic!("the map never settles");
+    }
+
     /// Waits for the GPU, so that its work is not measured as ours.
     pub fn finish(&self) {
         self.device
@@ -153,4 +194,16 @@ pub fn write_png(path: &std::path::Path, px: Vec<u8>, size: [u32; 2]) {
     e.write_header()
         .and_then(|mut w| w.write_image_data(&px))
         .expect("PNG");
+}
+
+/// Tells the engine what a terrain file covers.
+pub fn use_terrain(engine: &mut Engine, terrain: &Container) {
+    let meta = terrain.section(*b"META").expect("META");
+    let meta: serde_json::Value = serde_json::from_slice(&meta).expect("JSON");
+    let at = |i: usize| meta["bbox"][i].as_f64().expect("bbox");
+    engine.set_terrain(
+        World::from_lnglat(at(0), at(3)),
+        World::from_lnglat(at(2), at(1)),
+        meta["max_zoom"].as_u64().expect("max_zoom") as u8,
+    );
 }

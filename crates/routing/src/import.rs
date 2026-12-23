@@ -1,7 +1,8 @@
 //! From a PBF file to the road network in memory.
 
 use crate::cost;
-use crate::format::{Seg, node};
+use crate::format::{Seg, flag, node};
+use crate::heights::{self, TerrainStats};
 use crate::tags::{self, WayAttr};
 use geocore::{Coord, geodesy, hilbert, varint};
 use geosource::pbf::{MemberKind, PbfError, PbfFile, Tags, Want};
@@ -17,6 +18,9 @@ pub struct Network {
     pub adj_index: Vec<u32>,
     pub adj: Vec<u32>,
     pub segs: Vec<Seg>,
+    /// Time factors for slopes; empty without a terrain file.
+    pub grades: Vec<[u16; 4]>,
+    pub terrain: Option<TerrainStats>,
     pub geom: Vec<u8>,
     pub name_index: Vec<u32>,
     pub names: Vec<u8>,
@@ -65,6 +69,12 @@ impl Network {
 
     pub fn open(&self, d: u32, profile: usize) -> bool {
         self.segs[d as usize / 2].speed[profile * 2 + (d & 1) as usize] > 0
+    }
+
+    pub fn weight(&self, d: u32, profile: usize) -> Option<u32> {
+        let grade = cost::grade(&self.grades, d, profile);
+        let dir = (d & 1) as usize;
+        cost::weight(&self.segs[d as usize / 2], profile, dir, grade)
     }
 
     /// Turn cost without regard to turn restrictions.
@@ -223,7 +233,11 @@ fn hilbert_key(c: Coord) -> u64 {
     hilbert::encode(32, q(c.lon), q(c.lat))
 }
 
-pub fn read(path: &Path, progress: &(dyn Fn(&str, f32) + Sync)) -> anyhow::Result<Network> {
+pub fn read(
+    path: &Path,
+    terrain: Option<&Path>,
+    progress: &(dyn Fn(&str, f32) + Sync),
+) -> anyhow::Result<Network> {
     let pbf = PbfFile::open(path)?;
 
     progress("restrictions", 0.0);
@@ -548,6 +562,19 @@ pub fn read(path: &Path, progress: &(dyn Fn(&str, f32) + Sync)) -> anyhow::Resul
         f.dedup();
     }
     crate::states::enclose(&mut net);
+    match terrain {
+        Some(path) => {
+            progress("heights", 0.0);
+            let (grades, stats) = heights::grades(&net, path)?;
+            net.grades = grades;
+            net.terrain = Some(stats);
+        }
+        // Graphs without heights stay what they were.
+        None => net
+            .segs
+            .iter_mut()
+            .for_each(|s| s.flags &= !flag::STRUCTURE),
+    }
     Ok(net)
 }
 

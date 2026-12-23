@@ -12,6 +12,7 @@ import { type PinSpec, reveal, useMap, usePins } from '../../map/controller';
 import { routeWith } from '../route/store';
 import { Failure, HitBody, ListSkeleton } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
+import { ElevationFact } from './ElevationFact';
 import { SaveButton } from './ObjectSheet';
 
 export function HereSheet({ point, onClose }: { point: LngLat; onClose(): void }) {
@@ -50,6 +51,11 @@ export function HereSheet({ point, onClose }: { point: LngLat; onClose(): void }
         <SaveButton position={point} name={name} />
         {midway && <Button onClick={() => routeWith('via', point, name)}>{t.here.via}</Button>}
       </div>
+      {dataset?.terrain && (
+        <dl className="facts">
+          <ElevationFact point={point} />
+        </dl>
+      )}
       {searchable && (
         <div className="section">
           <h3>{t.here.nearby}</h3>

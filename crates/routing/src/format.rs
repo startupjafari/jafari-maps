@@ -8,6 +8,9 @@ use geoformat::Container;
 
 /// Version of the sections below, stored in `META`.
 pub const SCHEMA: u32 = 1;
+/// The same with slopes ([`tag::GRADES`]). A program that ignores them would
+/// answer wrongly, so it must refuse the file.
+pub const SCHEMA_TERRAIN: u32 = 2;
 
 /// Road classes, from the most to the least important.
 pub mod class {
@@ -40,6 +43,8 @@ pub mod flag {
     /// Shifted by the profile number: only for the ends of a route.
     pub const RESTRICTED: u32 = 1 << 5;
     pub const URBAN: u32 = 1 << 8;
+    /// On a bridge or in a tunnel; only in graphs with slopes.
+    pub const STRUCTURE: u32 = 1 << 9;
 }
 
 /// Junction flags.
@@ -173,6 +178,8 @@ pub mod tag {
     pub const HEADS: [u8; 4] = *b"HEAD";
     pub const SNAP: [u8; 4] = *b"SNAP";
     pub const TREE: [u8; 4] = *b"TREE";
+    /// Optional: time factors for slopes, `[u16; 4]` per segment.
+    pub const GRADES: [u8; 4] = *b"GRAD";
     pub const NAME_INDEX: [u8; 4] = *b"NAMI";
     pub const NAMES: [u8; 4] = *b"NAMD";
     /// `part`: `I` arc index, `A` arcs, `M` key to state, `X` extra states.
@@ -234,6 +241,8 @@ pub struct View<'a> {
     /// Bearings when leaving each end, in 1/256 of a turn.
     pub heads: &'a [[u8; 2]],
     pub snap: &'a [u16],
+    /// Empty when the graph is built without heights.
+    pub grades: &'a [[u16; 4]],
     pub tree: &'a [[i32; 4]],
     pub name_index: &'a [u32],
     pub names: &'a [u8],
@@ -250,6 +259,11 @@ impl<'a> View<'a> {
             geom: c.raw(tag::GEOM)?,
             heads: c.array(tag::HEADS)?,
             snap: c.array(tag::SNAP)?,
+            grades: if c.has(tag::GRADES) {
+                c.array(tag::GRADES)?
+            } else {
+                &[]
+            },
             tree: c.array(tag::TREE)?,
             name_index: c.array(tag::NAME_INDEX)?,
             names: c.raw(tag::NAMES)?,
@@ -258,6 +272,7 @@ impl<'a> View<'a> {
             && v.adj_index.len() == v.nodes.len() + 1
             && v.heads.len() == v.segs.len()
             && v.snap.len() == v.segs.len()
+            && (v.grades.len() == v.segs.len() || !c.has(tag::GRADES))
             && v.tree.len() == tree_levels(v.segs.len()).iter().sum::<usize>();
         if !sizes {
             return Err(geoformat::Error::Invalid("graph sections do not match"));

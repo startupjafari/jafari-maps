@@ -96,9 +96,13 @@ fn random_map(seed: u64) -> Map {
 fn hierarchy_equals_dijkstra_on_random_maps() {
     let (mut compared, mut reachable) = (0, 0);
     for seed in 0..40 {
-        let b = random_map(seed).build();
+        // Every other map stands on hills: weights then depend on direction.
+        let hills = |x: f64, y: f64| 900.0 + 60.0 * (x / 170.0).sin() * (y / 230.0).cos();
+        let on: Option<&dyn Fn(f64, f64) -> f64> = if seed % 2 == 1 { Some(&hills) } else { None };
+        let b = random_map(seed).build_on(on);
         let pbf = b.dir.path().join("m.osm.pbf");
-        let roads = check::Roads::read(&pbf).unwrap();
+        let terrain = on.map(|_| b.dir.path().join("terrain.jgf"));
+        let roads = check::Roads::read(&pbf, terrain.as_deref()).unwrap();
         for p in Profile::ALL {
             let reference = check::Reference::new(&roads, p);
             let keys = reference.keys();
@@ -138,6 +142,8 @@ fn answers_are_consistent() {
             q.alternatives = 3;
             let Ok(a) = b.router.route(&q) else { continue };
             found += 1;
+            // Offered best first, by the time that people see.
+            assert!(a.routes.windows(2).all(|w| w[0].duration <= w[1].duration));
             for route in &a.routes {
                 assert_eq!(route.geometry[0], a.waypoints[0].position);
                 assert_eq!(

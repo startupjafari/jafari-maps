@@ -10,15 +10,18 @@ mod cost;
 mod format;
 mod guide;
 mod heap;
+mod heights;
 mod import;
 mod phrases;
 mod query;
 mod route;
+mod slope;
 mod snap;
 mod states;
 mod tags;
 
 pub use build::{ProfileStats, Stats, build};
+pub use heights::TerrainStats;
 pub use phrases::Lang;
 pub use route::{
     Avoid, Leg, MAX_ALTERNATIVES, MAX_POINTS, MAX_SNAP, Maneuver, Modifier, Route, RouteError,

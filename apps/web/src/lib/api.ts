@@ -35,12 +35,25 @@ export interface Step {
   bearing_after: number;
   instruction: string;
 }
+/** Up to 200 samples along the way; a height is `null` where the model has no data. */
+export interface ElevationProfile {
+  distance: number[];
+  height: (number | null)[];
+  ascent: number;
+  descent: number;
+  min: number;
+  max: number;
+}
 export interface Route {
   distance: number;
   duration: number;
   geometry: LngLat[];
   bbox: Bounds;
   legs: { distance: number; duration: number; steps: Step[] }[];
+  /** `null` when the dataset has no terrain. */
+  elevation?: ElevationProfile | null;
+  /** The slope is part of `duration`. */
+  relief?: boolean;
 }
 export interface RouteResponse {
   routes: Route[];
@@ -144,6 +157,9 @@ export const reverse = (p: LngLat, lang: Language, dataset: string, limit: numbe
 
 export const getFeature = (dataset: string, id: string, lang: Language, signal?: AbortSignal) =>
   api<FeatureCard>(`/features/${encodeURIComponent(dataset)}/${encodeURIComponent(id)}?${query({ lang })}`, { signal });
+
+export const getElevations = (points: LngLat[], dataset: string, signal?: AbortSignal) =>
+  api<{ heights: (number | null)[] }>(`/elevation?${query({ dataset })}`, { method: 'POST', body: { points }, signal }).then((r) => r.heights);
 
 export const getRoute = (r: RouteRequest, dataset: string, signal?: AbortSignal) =>
   api<RouteResponse>(`/route?${query({ dataset })}`, { method: 'POST', body: r, signal });

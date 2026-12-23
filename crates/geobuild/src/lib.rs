@@ -12,6 +12,7 @@ pub mod manifest;
 pub mod nodes;
 pub mod rings;
 pub mod simplify;
+pub mod terrain;
 pub mod tiles;
 pub mod topology;
 pub mod world;

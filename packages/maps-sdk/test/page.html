@@ -15,11 +15,13 @@
       baseUrl: '',
       dataset: {
         id: 'kazakhstan', version: 'dev', bbox: [46.4, 40.5, 87.4, 55.5], min_zoom: 0, max_zoom: 14,
+        ...(q.has('relief') && { terrain: { max_zoom: 11, bbox: [76, 43, 78, 44] } }),
         attribution: [{ text: '© OpenStreetMap contributors', url: 'https://www.openstreetmap.org/copyright' }],
       },
       center: [n('lng', 76.945), n('lat', 43.238)], zoom: n('zoom', 14), pitch: n('pitch', 0), bearing: n('bearing', 0),
       theme: q.get('theme') ?? 'dark', language: q.get('lang') ?? 'ru', backend: q.get('backend') ?? 'auto',
     });
+    if (q.get('relief')) map.setRelief(Object.fromEntries(q.get('relief').split(',').map((k) => [k, true])));
     if (q.has('globe')) map.setProjection('globe');
     for (const e of ['load', 'idle', 'moveend', 'click', 'dblclick', 'contextmenu', 'hover', 'error']) map.on(e, (v) => window.events.push([e, v && 'originalEvent' in v ? { ...v, originalEvent: 0 } : v]));
     window.map = map;

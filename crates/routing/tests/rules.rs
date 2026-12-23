@@ -569,3 +569,56 @@ fn alternatives_are_different_and_reasonable() {
         assert_eq!(b.router.route(&q).unwrap().routes.len(), 1);
     }
 }
+
+#[test]
+fn the_fastest_route_comes_first() {
+    // The search prefers a quiet street although the main road is faster.
+    let mut m = Map::default();
+    m.node(1, 0.0, 0.0, "")
+        .node(2, 2000.0, 0.0, "")
+        .node(3, 1000.0, 400.0, "")
+        .node(4, -300.0, 0.0, "")
+        .node(5, 2300.0, 0.0, "")
+        // Side streets keep both roads in the index.
+        .node(6, 1000.0, 0.0, "")
+        .node(7, 1000.0, -200.0, "")
+        .node(8, 1000.0, 600.0, "")
+        .way(5, &[6, 7], "highway=residential")
+        .way(6, &[3, 8], "highway=residential")
+        .way(1, &[1, 6, 2], "highway=primary name=Main")
+        .way(2, &[1, 3, 2], "highway=residential name=Quiet")
+        .way(3, &[4, 1], "highway=residential")
+        .way(4, &[2, 5], "highway=residential");
+    let b = m.build();
+    let mut q = b.request(BIKE, &[(-200.0, 0.0), (2200.0, 0.0)]);
+    let alone = b.router.route(&q).unwrap().routes.remove(0);
+    assert!(b.passes(&alone, 1000.0, 400.0));
+    q.alternatives = 2;
+    let both = b.router.route(&q).unwrap().routes;
+    assert_eq!(both.len(), 2);
+    assert!(!b.passes(&both[0], 1000.0, 400.0));
+    assert!(both[0].duration < both[1].duration);
+    assert_eq!(both[1], alone);
+}
+
+#[test]
+fn a_private_gate_is_not_offered_as_faster() {
+    let mut m = Map::default();
+    m.node(1, 0.0, 0.0, "")
+        .node(2, 2000.0, 0.0, "")
+        .node(3, 1000.0, 400.0, "")
+        .node(6, 1000.0, 0.0, "barrier=gate access=private")
+        .node(4, -300.0, 0.0, "")
+        .node(5, 2300.0, 0.0, "")
+        .way(1, &[1, 6, 2], "highway=residential name=Main")
+        .way(2, &[1, 3, 2], "highway=residential name=Quiet")
+        .way(3, &[4, 1], "highway=residential")
+        .way(4, &[2, 5], "highway=residential");
+    let b = m.build();
+    for p in Profile::ALL {
+        let mut q = b.request(p, &[(-200.0, 0.0), (2200.0, 0.0)]);
+        q.alternatives = 2;
+        let routes = b.router.route(&q).unwrap().routes;
+        assert!(routes.iter().all(|r| b.passes(r, 1000.0, 400.0)), "{p:?}");
+    }
+}

@@ -188,18 +188,15 @@ pub fn locate(at: Coord, z: u8) -> (TileId, f64, f64) {
     (tile, part(u64::from(p.x), x), part(u64::from(p.y), y))
 }
 
-/// Height from the deepest tile that knows the point. For many points in a row
-/// keep the decoded tiles instead.
+/// Height from the deepest zoom of the file. Coarser tiles are for drawing only:
+/// their averages reach kilometres beyond the edge of the data. For many points
+/// in a row keep the decoded tiles instead.
 pub fn height_at(set: &BlobReader<'_>, max_zoom: u8, at: Coord) -> Result<Option<f32>> {
-    for z in (0..=max_zoom.min(MAX_ZOOM)).rev() {
-        let (tile, u, v) = locate(at, z);
-        if let Some(blob) = set.get(tile.key())?
-            && let Some(h) = HeightTile::decode(blob)?.sample(u, v)
-        {
-            return Ok(Some(h));
-        }
+    let (tile, u, v) = locate(at, max_zoom.min(MAX_ZOOM));
+    match set.get(tile.key())? {
+        Some(blob) => Ok(HeightTile::decode(blob)?.sample(u, v)),
+        None => Ok(None),
     }
-    Ok(None)
 }
 
 #[cfg(all(test, feature = "native"))]
@@ -282,12 +279,11 @@ mod tests {
         let file = Container::open(&path, FileKind::Raster).unwrap();
         let set = file.blobs(BLOBS).unwrap();
         let want = hills(false).sample(u, v).unwrap();
-        // Zoom 11 has nothing there: a coarser one answers.
-        let got = height_at(&set, 11, peak).unwrap().unwrap();
+        let got = height_at(&set, 9, peak).unwrap().unwrap();
         assert!((want - got).abs() < 0.1);
-        assert_eq!(
-            height_at(&set, 11, Coord::from_degrees(10.0, 10.0)).unwrap(),
-            None
-        );
+        // A deeper zoom without the tile is unknown, not a coarse guess.
+        assert_eq!(height_at(&set, 11, peak).unwrap(), None);
+        let far = Coord::from_degrees(10.0, 10.0);
+        assert_eq!(height_at(&set, 9, far).unwrap(), None);
     }
 }

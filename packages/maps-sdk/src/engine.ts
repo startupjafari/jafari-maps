@@ -21,6 +21,7 @@ export interface Engine {
   set_padding(top: number, right: number, bottom: number, left: number): void;
   project(lng: number, lat: number): Float64Array;
   unproject(x: number, y: number): Float64Array;
+  /** z, x, y, …; z + 32 is a terrain tile, z + 64 a tile of contour lines. */
   wanted(): Uint32Array;
   tile_ready(z: number, x: number, y: number, prepared: Uint8Array, blob: Uint8Array): void;
   tile_empty(z: number, x: number, y: number): void;
@@ -31,6 +32,10 @@ export interface Engine {
   set_visible(group: string, on: boolean): void;
   set_buildings_3d(on: boolean): void;
   set_globe(on: boolean): void;
+  set_terrain(bbox: Float64Array, maxZoom: number): void;
+  set_relief(shading: boolean, contours: boolean, surface: boolean): void;
+  /** NaN when not known. */
+  elevation(lng: number, lat: number): number;
   set_reduced_motion(on: boolean): void;
   set_overlay(id: string, kind: number, coords: Float64Array, parts: Uint32Array, polygons: Uint32Array, color: Float32Array, width: number, outlineColor: Float32Array, outline: number, order: number): void;
   remove_overlay(id: string): void;
@@ -124,6 +129,7 @@ export function standIn(camera: number[]): Engine {
     needs_frame: () => false,
     moving: () => false,
     idle: () => false,
+    elevation: () => NaN,
     tile_count: () => 0,
     gpu_bytes: () => 0,
   };

@@ -27,6 +27,7 @@ wgpu = { version = "31.0.1", default-features = false, optional = true }
 geosource.workspace = true
 png = "0.18"
 pollster = "1"
+serde_json.workspace = true
 
 [lints]
 workspace = true

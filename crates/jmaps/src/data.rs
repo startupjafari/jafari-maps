@@ -13,17 +13,27 @@ pub enum Part {
     Features,
     Tiles,
     Search,
+    /// Heights; built only if they were downloaded.
+    Terrain,
+    /// Uses the heights when the dataset has them.
     Routing,
 }
 
 impl Part {
-    const ALL: [Self; 4] = [Self::Features, Self::Tiles, Self::Search, Self::Routing];
+    const ALL: [Self; 5] = [
+        Self::Features,
+        Self::Tiles,
+        Self::Search,
+        Self::Terrain,
+        Self::Routing,
+    ];
 
     const fn file(self) -> &'static str {
         match self {
             Self::Features => "features.jgf",
             Self::Tiles => "tiles.jgf",
             Self::Search => "search.jgf",
+            Self::Terrain => manifest::TERRAIN,
             Self::Routing => "graph.jgf",
         }
     }
@@ -55,38 +65,64 @@ pub fn regions() -> Result<()> {
     Ok(())
 }
 
-pub fn fetch(data: &Path, region: &str, confirm_mb: Option<u64>) -> Result<()> {
+pub fn fetch(data: &Path, region: &str, terrain: bool, confirm_mb: Option<u64>) -> Result<()> {
     let client = fetch::Client::default();
+    let region = known(region)?;
     let confirmed = confirm_mb.map(|m| m.saturating_mul(1_000_000));
-    for plan in [
-        fetch::plan_natural_earth(),
-        fetch::plan_region(&client, known(region)?)?,
-    ] {
-        println!(
-            "{} {} {}: {:.1} MB, {}",
-            plan.source.name,
-            plan.region,
-            plan.version,
-            plan.bytes() as f64 / 1e6,
-            plan.source.license
-        );
-        let last = Mutex::new(0);
-        let progress = |done: u64, all: u64| {
-            let tenth = done * 10 / all.max(1);
-            let mut l = last.lock().unwrap_or_else(|e| e.into_inner());
-            if tenth > *l {
-                *l = tenth;
-                eprintln!("  {}%", tenth * 10);
-            }
-        };
-        match fetch::download(&client, &plan, data, confirmed, &progress) {
-            Ok(dir) => println!("  {}", dir.display()),
-            Err(FetchError::NeedsConfirmation { bytes }) => bail!(
-                "this download needs a confirmation: add --confirm-mb {}",
-                bytes.div_ceil(1_000_000)
-            ),
-            Err(e) => return Err(e.into()),
+    // The outline of the country in it decides which heights are needed.
+    let earth = fetch::plan_natural_earth();
+    transfer(&client, &earth, data, confirmed)?;
+    if !terrain {
+        let plan = fetch::plan_region(&client, region)?;
+        return transfer(&client, &plan, data, confirmed);
+    }
+    let (plan, missing) = fetch::plan_terrain(&client, region, &earth.dir(data))?;
+    println!("{} cells of one degree", plan.files.len());
+    if missing > 0 {
+        println!("{missing} more have no data at the source: open sea, or not released");
+    }
+    transfer(&client, &plan, data, confirmed)
+}
+
+fn transfer(
+    client: &fetch::Client,
+    plan: &fetch::Plan,
+    data: &Path,
+    confirmed: Option<u64>,
+) -> Result<()> {
+    println!(
+        "{} {} {}: {:.1} MB, {}",
+        plan.source.name,
+        plan.region,
+        plan.version,
+        plan.bytes() as f64 / 1e6,
+        plan.source.license
+    );
+    if !plan.source.notice.is_empty() {
+        println!("  {}", plan.source.notice);
+    }
+    let last = Mutex::new(0);
+    // Large plans take hours: a line for every percent.
+    let parts = if plan.bytes() > 1_000_000_000 {
+        100
+    } else {
+        10
+    };
+    let progress = |done: u64, all: u64| {
+        let part = done * parts / all.max(1);
+        let mut l = last.lock().unwrap_or_else(|e| e.into_inner());
+        if part > *l {
+            *l = part;
+            eprintln!("  {}%", part * 100 / parts);
         }
+    };
+    match fetch::download(client, plan, data, confirmed, &progress) {
+        Ok(dir) => println!("  {}", dir.display()),
+        Err(FetchError::NeedsConfirmation { bytes }) => bail!(
+            "this download needs a confirmation: add --confirm-mb {}",
+            bytes.div_ceil(1_000_000)
+        ),
+        Err(e) => return Err(e.into()),
     }
     Ok(())
 }
@@ -153,10 +189,15 @@ pub fn build(
     // Parts that are not rebuilt keep their record, so a stale or foreign
     // file is noticed by `verify` instead of being signed again.
     let old = manifest::read(&dir).ok();
+    let dem = registry::COPERNICUS_DEM;
+    let mut heights: Option<SourceRecord> = None;
     if let Some(old) = &old {
         m.files.clone_from(&old.files);
         if !wanted(Part::Tiles) {
             m.max_zoom = old.max_zoom;
+        }
+        if old.files.contains_key(manifest::TERRAIN) {
+            heights = old.sources.iter().find(|s| s.id == dem.id).cloned();
         }
     }
     let osm_meta = Manifest {
@@ -169,6 +210,32 @@ pub fn build(
     for part in Part::ALL.into_iter().filter(|p| wanted(*p)) {
         let out = dir.join(part.file());
         let started = std::time::Instant::now();
+        // Heights change with their source, not with the map: a full build
+        // takes finished ones, `--only terrain` makes them again.
+        let mut source = None;
+        if part == Part::Terrain {
+            source = fetch::downloaded(data, &dem, region);
+            let newest = source.as_ref().map(|s| s.0.as_str());
+            if only.is_empty() {
+                let current = |h: &SourceRecord| newest.is_none_or(|n| n == h.version);
+                if heights.as_ref().is_some_and(current) {
+                    println!("{}: kept", part.file());
+                    continue;
+                }
+                if let Some(record) =
+                    manifest::reuse_terrain(&region_dir(data, region)?, &version, newest)?
+                {
+                    println!("{}: taken from another version", part.file());
+                    manifest::add_files(&mut m, &dir, &[part.file()])?;
+                    heights = Some(record);
+                    continue;
+                }
+                if source.is_none() {
+                    println!("no heights: run `jmaps fetch {region} --terrain` to have them");
+                    continue;
+                }
+            }
+        }
         let last = Mutex::new(String::new());
         let progress = |step: &str, f: f32| {
             let mut l = last.lock().unwrap_or_else(|e| e.into_inner());
@@ -197,8 +264,34 @@ pub fn build(
             Part::Search => {
                 geosearch::build(&features, &out, &osm_meta, &progress)?;
             }
+            Part::Terrain => {
+                let (from, dir) = source.with_context(|| {
+                    format!("no complete heights: run `jmaps fetch {region} --terrain` first")
+                })?;
+                let record = SourceRecord::new(&dem, &from, None);
+                let meta = serde_json::json!({
+                    "id": region, "version": from, "sources": [&record], "notice": dem.notice,
+                });
+                let opts = geobuild::terrain::TerrainOptions {
+                    meta: meta.to_string(),
+                    ..Default::default()
+                };
+                geobuild::terrain::build(&dir, &out, &opts, &progress)?;
+                heights = Some(record);
+            }
             Part::Routing => {
-                routing::build(&pbf, &out, &osm_meta, &progress)?;
+                // Only heights that the manifest knows: anything else in the
+                // directory may be left from a build that failed.
+                let terrain = dir.join(manifest::TERRAIN);
+                let mut sources = m.sources[..1].to_vec();
+                sources.extend(heights.clone());
+                let meta = Manifest {
+                    sources,
+                    ..m.clone()
+                }
+                .meta();
+                let terrain = heights.is_some().then_some(terrain.as_path());
+                routing::build(&pbf, terrain, &out, &meta, &progress)?;
             }
         }
         manifest::add_files(&mut m, &dir, &[part.file()])?;
@@ -209,6 +302,10 @@ pub fn build(
             started.elapsed().as_secs_f64()
         );
     }
+    if wanted(Part::Terrain) && !wanted(Part::Routing) && m.files.contains_key("graph.jgf") {
+        println!("routes use the heights after `jmaps build {region} --only routing`");
+    }
+    m.sources.extend(heights);
     m.bbox = manifest::data_bbox(&features)?;
     manifest::write(&dir, &m)?;
     manifest::set_current(&region_dir(data, region)?, &version)?;
@@ -265,6 +362,9 @@ pub fn verify(data: &Path, region: &str, version: Option<String>) -> Result<()> 
     // this program can use them.
     if m.files.contains_key(Part::Search.file()) {
         geosearch::SearchIndex::open(&dir.join(Part::Search.file()))?.verify()?;
+    }
+    if m.files.contains_key(Part::Terrain.file()) {
+        geobuild::terrain::verify(&dir.join(Part::Terrain.file()))?;
     }
     if m.files.contains_key(Part::Routing.file()) {
         routing::Router::open(&dir.join(Part::Routing.file()))?.verify()?;

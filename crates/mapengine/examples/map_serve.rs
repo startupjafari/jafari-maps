@@ -1,7 +1,7 @@
 //! A tiny tile server for checking the SDK in a browser without Jafari Maps
 //! Server. For local development only.
 //!
-//! map_serve TILES.jgf ROOT PORT
+//! map_serve TILES.jgf ROOT PORT [TERRAIN.jgf]
 
 use geocore::TileId;
 use geoformat::{Container, FileKind, tile};
@@ -37,8 +37,17 @@ fn file(root: &Path, path: &str) -> Option<(Vec<u8>, &'static str)> {
     Some((std::fs::read(full).ok()?, kind))
 }
 
-fn serve(s: TcpStream, tiles: &Container, root: &Path) -> std::io::Result<()> {
+fn serve(
+    s: TcpStream,
+    tiles: &Container,
+    terrain: Option<&Container>,
+    root: &Path,
+) -> std::io::Result<()> {
     let blobs = tiles.blobs(tile::BLOBS).map_err(std::io::Error::other)?;
+    let heights = terrain
+        .map(|t| t.blobs(geoformat::raster::BLOBS))
+        .transpose()
+        .map_err(std::io::Error::other)?;
     let mut out = s.try_clone()?;
     let mut input = BufReader::new(s);
     loop {
@@ -59,7 +68,15 @@ fn serve(s: TcpStream, tiles: &Container, root: &Path) -> std::io::Result<()> {
             .split('?')
             .next()
             .unwrap_or("/");
-        if let Some(rest) = path.strip_prefix("/api/v1/tiles/") {
+        let api = path.strip_prefix("/api/v1/").and_then(|p| {
+            let (kind, rest) = p.split_once('/')?;
+            match kind {
+                "tiles" => Some((&blobs, rest)),
+                "terrain" => Some((heights.as_ref()?, rest)),
+                _ => None,
+            }
+        });
+        if let Some((blobs, rest)) = api {
             let n: Vec<u32> = rest
                 .split('/')
                 .skip(2)
@@ -85,14 +102,17 @@ fn serve(s: TcpStream, tiles: &Container, root: &Path) -> std::io::Result<()> {
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let tiles = Arc::new(Container::open(a[0].as_ref(), FileKind::Tiles).expect("tiles.jgf"));
+    let terrain = a
+        .get(3)
+        .map(|p| Arc::new(Container::open(p.as_ref(), FileKind::Raster).expect("terrain.jgf")));
     let root: PathBuf = Path::new(&a[1]).canonicalize().expect("a directory");
     let port: u16 = a[2].parse().expect("a port");
     let listener = TcpListener::bind(("127.0.0.1", port)).expect("a free port");
     println!("http://127.0.0.1:{port}/");
     for s in listener.incoming().flatten() {
-        let (tiles, root) = (tiles.clone(), root.clone());
+        let (tiles, terrain, root) = (tiles.clone(), terrain.clone(), root.clone());
         std::thread::spawn(move || {
-            let _ = serve(s, &tiles, &root);
+            let _ = serve(s, &tiles, terrain.as_deref(), &root);
         });
     }
 }

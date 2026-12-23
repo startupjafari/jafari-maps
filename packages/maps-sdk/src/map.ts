@@ -4,7 +4,7 @@ import { TileLoader, WorkerPool } from './loader.js';
 import { type FlatOverlay, flatten } from './overlay.js';
 import type {
   Bounds, Camera, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, Marker, MarkerOptions, Overlay, Padding,
-  PickedFeature, Projection, Theme,
+  PickedFeature, Projection, Relief, Theme,
 } from './types.js';
 
 const LABEL: Record<Language, string> = { kk: 'Карта', ru: 'Карта', en: 'Map' };
@@ -20,6 +20,7 @@ interface Look {
   hidden: Set<LayerGroup>;
   buildings3d: boolean;
   projection: Projection;
+  relief: Relief;
   padding: Required<Padding>;
   overlays: Map<string, FlatOverlay>;
 }
@@ -96,6 +97,7 @@ class WebMap implements JafariMap {
       hidden: new Set(),
       buildings3d: true,
       projection: 'mercator',
+      relief: { shading: false, contours: false, surface: false },
       padding: full(0),
       overlays: new Map(),
     };
@@ -143,11 +145,19 @@ class WebMap implements JafariMap {
     if (this.dead) return this.engine.free();
     this.last = this.camera();
     const { baseUrl, dataset, apiKey } = this.o;
-    const root = `${baseUrl.replace(/\/+$/, '')}/api/v1/tiles/${encodeURIComponent(dataset.id)}/${encodeURIComponent(dataset.version)}`;
+    const api = `${baseUrl.replace(/\/+$/, '')}/api/v1`;
+    const data = `${encodeURIComponent(dataset.id)}/${encodeURIComponent(dataset.version)}`;
+    const deepest = dataset.terrain?.max_zoom ?? 0;
     this.loader = new TileLoader(
-      (z, x, y) => `${root}/${z}/${x}/${y}`,
+      (zoom, x, y) => {
+        const z = zoom & 31;
+        if (zoom < 32) return `${api}/tiles/${data}/${z}/${x}/${y}`;
+        // Contour lines are made from the terrain tile that contains them; the second request is for the HTTP cache.
+        const up = Math.max(z - deepest, 0);
+        return `${api}/terrain/${data}/${z - up}/${x >> up}/${y >> up}`;
+      },
       apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
-      new WorkerPool(),
+      new WorkerPool(deepest),
       {
         ready: (z, x, y, prepared, blob) => {
           try {
@@ -206,6 +216,11 @@ class WebMap implements JafariMap {
     for (const g of l.hidden) engine.set_visible(g, false);
     engine.set_buildings_3d(l.buildings3d);
     engine.set_globe(l.projection === 'globe');
+    const t = this.o.dataset.terrain;
+    if (t) {
+      engine.set_terrain(Float64Array.from(t.bbox), t.max_zoom);
+      engine.set_relief(l.relief.shading, l.relief.contours, l.relief.surface);
+    }
     engine.set_padding(l.padding.top, l.padding.right, l.padding.bottom, l.padding.left);
     if (this.recovering) {
       const [lng, lat, zoom, bearing, pitch] = this.engine.camera() as unknown as [number, number, number, number, number];
@@ -283,9 +298,12 @@ class WebMap implements JafariMap {
       if (this.engine.needs_frame()) {
         const start = performance.now();
         const drawn = this.engine.frame(now);
+        // The canvas is not ready or the GPU is behind: the same frame later.
+        if (!drawn) return this.wake();
         this.push(this.costs, performance.now() - start, 60);
         this.push(this.frames, now, 240);
-        if (!drawn) return this.wake();
+        // One frame may be all a change needs: its end is announced as well.
+        this.wasIdle = false;
       }
       this.loader.update(this.engine.wanted());
     } catch (e) {
@@ -483,6 +501,28 @@ class WebMap implements JafariMap {
   setProjection(p: Projection): void {
     this.look.projection = p;
     this.set((e) => e.set_globe(p === 'globe'));
+  }
+
+  setRelief(r: Partial<Relief>): void {
+    if (!this.o.dataset.terrain) return;
+    const old = this.look.relief;
+    const next: Relief = {
+      shading: r.shading ?? old.shading,
+      contours: r.contours ?? old.contours,
+      surface: r.surface ?? old.surface,
+    };
+    this.look.relief = next;
+    this.set((e) => e.set_relief(next.shading, next.contours, next.surface));
+  }
+
+  relief(): Relief {
+    return { ...this.look.relief };
+  }
+
+  elevation(p: LngLat): number | null {
+    finite(...p);
+    const v = this.engine.elevation(p[0], p[1]);
+    return Number.isFinite(v) ? v : null;
   }
 
   setOverlay(id: string, o: Overlay | null): void {

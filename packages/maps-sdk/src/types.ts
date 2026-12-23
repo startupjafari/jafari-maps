@@ -35,6 +35,18 @@ export interface DatasetInfo {
   max_zoom: number;
   attribution?: { text: string; url: string }[];
   capabilities?: string[];
+  /** Heights of the ground, if the dataset has them. */
+  terrain?: { max_zoom: number; bbox: Bounds } | null;
+}
+
+/** Ways to show heights. All of them are off at first and do nothing without `dataset.terrain`. */
+export interface Relief {
+  /** Shaded slopes. */
+  shading: boolean;
+  /** Lines of equal height, from zoom 9. */
+  contours: boolean;
+  /** Mountains rise when the map is tilted, from zoom 7. Not on the globe. */
+  surface: boolean;
 }
 
 export interface MapOptions {
@@ -173,6 +185,13 @@ export interface JafariMap {
   setGroupVisible(group: LayerGroup, on: boolean): void;
   setBuildings3d(on: boolean): void;
   setProjection(p: Projection): void;
+  setRelief(r: Partial<Relief>): void;
+  relief(): Relief;
+  /**
+   * Metres above sea level from the tiles loaded for the relief; `null` where nothing is loaded or known.
+   * The data is a surface model: roofs and tree tops count as ground.
+   */
+  elevation(p: LngLat): number | null;
   setOverlay(id: string, o: Overlay | null): void;
   addMarker(o: MarkerOptions): Marker;
   /** Returns a function that removes the listener. */

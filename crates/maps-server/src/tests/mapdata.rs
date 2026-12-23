@@ -116,6 +116,7 @@ pub fn publish_full(data: &Path, id: &str, version: &str) {
     std::fs::write(dir.join("roads.pbf"), map.pbf()).unwrap();
     routing::build(
         &dir.join("roads.pbf"),
+        None,
         &dir.join("graph.jgf"),
         "{}",
         &|_, _| (),

@@ -2,7 +2,7 @@
 
 use crate::Profile;
 use crate::cost::{self, FOOT};
-use crate::format::{self, Damaged, Hierarchy, NONE, View, phase, snap_bit};
+use crate::format::{self, Damaged, Hierarchy, NONE, View, flag, phase, snap_bit};
 use crate::guide;
 use crate::phrases::Lang;
 use crate::query::{Path, Search, Seed, Space};
@@ -56,6 +56,11 @@ pub struct Route {
     pub geometry: Vec<[f64; 2]>,
     pub bbox: [f64; 4],
     pub legs: Vec<Leg>,
+    /// Bridges and tunnels: first and last index in `geometry`, ascending,
+    /// not overlapping. Not a part of the answer: heights along a route need
+    /// them. Empty when the graph is built without heights.
+    #[serde(skip)]
+    pub structures: Vec<(u32, u32)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -281,7 +286,12 @@ impl Router {
     fn check(file: Container) -> Result<Self, RouteError> {
         let meta: serde_json::Value =
             serde_json::from_slice(&file.section(format::tag::META)?).map_err(|_| Damaged)?;
-        if meta["schema"].as_u64() != Some(u64::from(format::SCHEMA)) {
+        let known = match meta["schema"].as_u64() {
+            Some(v) if v == u64::from(format::SCHEMA) => !file.has(format::tag::GRADES),
+            Some(v) if v == u64::from(format::SCHEMA_TERRAIN) => file.has(format::tag::GRADES),
+            _ => false,
+        };
+        if !known {
             return Err(geoformat::Error::Invalid("unknown version of the routing graph").into());
         }
         let router = Self { file, meta };
@@ -294,6 +304,11 @@ impl Router {
     /// What the file says about itself: source, bounds, statistics.
     pub fn meta(&self) -> &serde_json::Value {
         &self.meta
+    }
+
+    /// Do times of this profile take slopes into account?
+    pub fn uses_relief(&self, profile: Profile) -> bool {
+        profile != Profile::Car && self.file.has(format::tag::GRADES)
     }
 
     /// Stored sections and their sizes.
@@ -344,7 +359,8 @@ impl Router {
 impl Engine<'_> {
     fn weight(&self, d: u32) -> Result<u32, Damaged> {
         let s = self.view.seg(d)?;
-        cost::weight(s, self.profile, (d & 1) as usize).ok_or(Damaged)
+        let grade = cost::grade(self.view.grades, d, self.profile);
+        cost::weight(s, self.profile, (d & 1) as usize, grade).ok_or(Damaged)
     }
 
     pub(crate) fn open(&self, d: u32) -> bool {
@@ -479,9 +495,17 @@ impl Engine<'_> {
             }
         }
         let mut out = Vec::with_capacity(routes.len());
-        for legs in &routes {
-            out.push(self.assemble(r, legs, snaps)?);
+        let gates = self.gates(&routes[0])?;
+        for (i, legs) in routes.iter().enumerate() {
+            // A private gate is a reason not to go there, but its weight is
+            // not in the time: such a route would look better than it is.
+            if i == 0 || self.gates(legs)? <= gates {
+                out.push(self.assemble(r, legs, snaps)?);
+            }
         }
+        // The search orders by weight, which on foot and by bicycle includes
+        // the dislike of busy roads. People see the time.
+        out.sort_by(|a, b| a.duration.total_cmp(&b.duration));
         let waypoints = snaps
             .iter()
             .map(|s| {
@@ -709,16 +733,27 @@ impl Engine<'_> {
 
     fn seconds(&self, p: &Piece) -> Result<f64, Damaged> {
         let s = self.view.seg(p.segment)?;
-        let whole = cost::duration(s, self.profile, (p.segment & 1) as usize).ok_or(Damaged)?;
-        let mut junction = p.junction;
-        if junction > 0 {
-            // Private gates weigh more than they last.
-            let (from, to) = self.view.ends(p.segment)?;
-            let n = if self.profile == FOOT { to } else { from };
-            let flags = *self.view.node_flags.get(n as usize).ok_or(Damaged)?;
-            junction = junction.saturating_sub(cost::gate_weight(flags, self.profile));
-        }
+        let grade = cost::grade(self.view.grades, p.segment, self.profile);
+        let dir = (p.segment & 1) as usize;
+        let whole = cost::duration(s, self.profile, dir, grade).ok_or(Damaged)?;
+        // Private gates weigh more than they last.
+        let junction = p.junction.saturating_sub(self.gate(p)?);
         Ok(whole * p.part() + f64::from(junction) / 10.0)
+    }
+
+    /// Weight of the private gate passed with this piece.
+    fn gate(&self, p: &Piece) -> Result<u32, Damaged> {
+        if p.junction == 0 {
+            return Ok(0);
+        }
+        let (from, to) = self.view.ends(p.segment)?;
+        let n = if self.profile == FOOT { to } else { from };
+        let flags = *self.view.node_flags.get(n as usize).ok_or(Damaged)?;
+        Ok(cost::gate_weight(flags, self.profile))
+    }
+
+    fn gates(&self, legs: &[Vec<Piece>]) -> Result<u32, Damaged> {
+        legs.iter().flatten().map(|p| self.gate(p)).sum()
     }
 
     fn assemble(
@@ -730,6 +765,9 @@ impl Engine<'_> {
         let mut geometry: Vec<[f64; 2]> = Vec::new();
         let mut line = Vec::new();
         let mut out = Vec::new();
+        let mut structures: Vec<(u32, u32)> = Vec::new();
+        // The last piece, if it is on a structure.
+        let mut bridge = NONE;
         for (i, pieces) in legs.iter().enumerate() {
             // A point exactly at a junction leaves an empty piece.
             let mut kept: Vec<Piece> = pieces.clone();
@@ -749,6 +787,17 @@ impl Engine<'_> {
                 let index = geometry.len() - 1;
                 self.view.points(p.segment / 2, &mut line)?;
                 self.draw(p, &line, &mut geometry)?;
+                let span = (index as u32, geometry.len() as u32 - 1);
+                if self.view.seg(p.segment)?.flags & flag::STRUCTURE == 0 {
+                    bridge = NONE;
+                } else if span.0 < span.1 {
+                    match structures.last_mut() {
+                        // Turning back starts a new stretch.
+                        Some(s) if bridge != NONE && bridge != p.segment ^ 1 => s.1 = span.1,
+                        _ => structures.push(span),
+                    }
+                    bridge = p.segment;
+                }
                 travelled.push(guide::Travel {
                     segment: p.segment,
                     index,
@@ -789,6 +838,7 @@ impl Engine<'_> {
             geometry,
             bbox,
             legs: out,
+            structures,
         })
     }
 

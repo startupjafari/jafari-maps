@@ -84,6 +84,7 @@ export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Ha
     m.setBuildings3d(s.buildings3d);
     if (s.projection === 'globe') m.setProjection('globe');
     for (const [g, on] of Object.entries(s.groups)) if (!on) m.setGroupVisible(g as keyof typeof s.groups, false);
+    if (dataset.terrain) m.setRelief(s.relief);
     cameraStore.set(m.camera());
     off.push(
       m.on('move', (c) => cameraStore.set(c)),
@@ -122,8 +123,8 @@ export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Ha
   };
 }
 
-/** Height of the islands over the upper edge; on a phone they are below the map. */
-const dock = () => (isPhone() ? 0 : 76);
+/** What lies over the upper edge: the islands, or on a phone the credit, two lines of it. */
+const dock = () => (isPhone() ? 40 : 76);
 
 /** Is the point on the part of the map that no panel covers? */
 function visible(map: JafariMap, p: LngLat, area: DOMRect): boolean {
@@ -213,7 +214,7 @@ export interface PinSpec {
   key: string;
   position: LngLat;
   label: string;
-  kind: 'pin' | 'dot' | 'vertex' | 'me' | 'place';
+  kind: 'pin' | 'dot' | 'vertex' | 'me' | 'place' | 'track';
   text?: string;
   color?: string;
   active?: boolean;

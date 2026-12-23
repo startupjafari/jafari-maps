@@ -1,6 +1,6 @@
-import type { DatasetInfo } from '@jafari/maps';
+import type { DatasetInfo, LngLat } from '@jafari/maps';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, getDatasets, isAbort } from './api';
+import { ApiError, getDatasets, getElevations, isAbort } from './api';
 import { createStore, useStore } from './store';
 
 export interface Loaded<T> {
@@ -43,7 +43,8 @@ export function useLoad<T>(key: string | null, load: (signal: AbortSignal) => Pr
   return { data: key !== null && (fresh || keep) ? state.data : undefined, error: fresh ? state.error : null, loading: key !== null && !fresh, reload };
 }
 
-export type Capability = 'tiles' | 'search' | 'routing';
+export const CAPABILITIES = ['tiles', 'search', 'routing', 'terrain'] as const;
+export type Capability = (typeof CAPABILITIES)[number];
 
 interface DatasetsState {
   list: DatasetInfo[] | null;
@@ -53,6 +54,14 @@ interface DatasetsState {
 export const datasets = createStore<DatasetsState>({ list: null, current: null, error: null });
 export const useDataset = () => useStore(datasets, (s) => s.current);
 export const can = (d: DatasetInfo | null, c: Capability) => !!d?.capabilities?.includes(c);
+
+/** Metres above sea level by the terrain model. `null`: unknown, as is a failed request, since
+ *  the height only adds to a card that is complete without it. */
+export function useElevation(p: LngLat | null): { height: number | null; loading: boolean } {
+  const d = useDataset();
+  const { data, loading } = useLoad(d?.terrain && p ? `${d.id} ${d.version} ${p}` : null, (s) => getElevations([p!], d!.id, s));
+  return { height: data?.[0] ?? null, loading };
+}
 
 export async function loadDatasets(wanted: string | null) {
   datasets.set({ error: null });

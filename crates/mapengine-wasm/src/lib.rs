@@ -17,5 +17,32 @@ pub fn prepare_tile(zoom: u8, blob: &[u8]) -> Result<Vec<u8>, JsError> {
         .map_err(error)
 }
 
+/// Decodes a terrain blob; the result goes to `Map::tile_ready` as well.
+#[cfg(feature = "worker")]
+#[wasm_bindgen]
+pub fn prepare_terrain(z: u8, x: u32, y: u32, blob: &[u8]) -> Result<Vec<u8>, JsError> {
+    let id = geocore::TileId::new(z, x, y).ok_or_else(|| error("no such tile"))?;
+    mapengine::terrain::prepare_terrain(id, blob)
+        .map(|t| t.to_bytes())
+        .map_err(error)
+}
+
+/// Contour lines of a tile from the blob of the terrain tile of zoom `source`
+/// that contains it.
+#[cfg(feature = "worker")]
+#[wasm_bindgen]
+pub fn prepare_contours(
+    z: u8,
+    x: u32,
+    y: u32,
+    source: u8,
+    blob: &[u8],
+) -> Result<Vec<u8>, JsError> {
+    let id = geocore::TileId::new(z, x, y).ok_or_else(|| error("no such tile"))?;
+    mapengine::contour::prepare_contours(id, source, blob)
+        .map(|p| p.to_bytes())
+        .map_err(error)
+}
+
 #[cfg(feature = "map")]
 mod map;

@@ -61,7 +61,7 @@ fn main() -> anyhow::Result<()> {
         .collect();
     let mut codes = std::collections::BTreeMap::new();
     println!(
-        "{:8} {:8} {:>4} {:>9} {:>9} {:>9} {:>9} {:>7} {:>9} {:>7}",
+        "{:8} {:8} {:>4} {:>9} {:>9} {:>9} {:>9} {:>7} {:>9} {:>7} {:>7}",
         "profile",
         "trips",
         "alt",
@@ -71,7 +71,8 @@ fn main() -> anyhow::Result<()> {
         "max ms",
         "failed",
         "mean km",
-        "routes"
+        "routes",
+        "slower"
     );
     for profile in Profile::ALL {
         for (name, trips) in [("city", &city), ("country", &country)] {
@@ -89,6 +90,8 @@ fn main() -> anyhow::Result<()> {
                 // The first pass brings the file into memory.
                 trips.par_iter().for_each(|t| drop(ask(t)));
                 let (mut times, mut km, mut routes) = (Vec::new(), 0.0, 0);
+                // Answers whose first route is not the fastest one.
+                let mut slower = 0;
                 for t in trips {
                     let start = Instant::now();
                     let a = ask(t);
@@ -98,6 +101,8 @@ fn main() -> anyhow::Result<()> {
                             times.push(ms);
                             km += a.routes[0].distance / 1000.0;
                             routes += a.routes.len();
+                            let first = a.routes[0].duration;
+                            slower += usize::from(a.routes.iter().any(|r| r.duration < first));
                         }
                         Err(e) => *codes.entry(e.code()).or_insert(0) += 1,
                     }
@@ -107,7 +112,7 @@ fn main() -> anyhow::Result<()> {
                 times.sort_by(f64::total_cmp);
                 let q = |p: f64| times[((ok - 1) as f64 * p) as usize];
                 println!(
-                    "{:8} {:8} {:>4} {:>9.2} {:>9.2} {:>9.2} {:>9.2} {:>7} {:>9.1} {:>7.2}",
+                    "{:8} {:8} {:>4} {:>9.2} {:>9.2} {:>9.2} {:>9.2} {:>7} {:>9.1} {:>7.2} {:>7}",
                     profile.name(),
                     name,
                     alternatives,
@@ -117,7 +122,8 @@ fn main() -> anyhow::Result<()> {
                     times[ok - 1],
                     n - ok,
                     km / ok as f64,
-                    routes as f64 / ok as f64
+                    routes as f64 / ok as f64,
+                    slower
                 );
             }
         }

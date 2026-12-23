@@ -86,6 +86,13 @@
   border-top: 1px solid var(--jf-border);
   overflow-wrap: anywhere;
 }
+/* A number broken in two reads as two numbers. */
+.table td.jm-num {
+  overflow-wrap: normal;
+}
+.table td.jm-num .line {
+  white-space: nowrap;
+}
 .table thead td {
   border: 0;
 }
@@ -143,6 +150,9 @@
   }
   .table thead {
     position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
     clip-path: inset(50%);
   }
   .table tr {

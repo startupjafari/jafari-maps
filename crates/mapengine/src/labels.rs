@@ -241,6 +241,8 @@ impl Label {
 
 /// Glyph centres and directions along a polyline on the screen.
 struct Along {
+    /// The anchor on the ground.
+    foot: [f64; 2],
     glyphs: Vec<([f32; 2], [f32; 2])>,
     /// Sharpest turn between neighbouring glyphs, cosine.
     bend: f32,
@@ -288,7 +290,9 @@ fn lay_along(
         0.0
     };
     let (a, b) = (f(seg), f(seg + 1));
-    let middle = screen([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])?;
+    let middle = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    let foot = [0, 1].map(|i| base[i] + f64::from(middle[i]) * scale);
+    let middle = screen(middle)?;
     // Screen path long enough on both sides, with distances from the anchor.
     let need = text.width * size / 2.0 + size * 2.0;
     let walk = |ids: &mut dyn Iterator<Item = usize>| -> Option<Path> {
@@ -341,6 +345,7 @@ fn lay_along(
     };
     let sign = if flip { -1.0 } else { 1.0 };
     let mut out = Along {
+        foot,
         glyphs: Vec::with_capacity(text.glyphs.len()),
         bend: 1.0,
     };
@@ -507,7 +512,7 @@ impl Labels {
                         _ => 2.5,
                     };
                     let icon = l.icon_rect().map(|r| shift(r, 2.0));
-                    if icon.is_some_and(|r| !grid.free(&r)) {
+                    if icon.is_some_and(|r| !grid.free(&r)) || view.hidden(view.local(*world)) {
                         continue;
                     }
                     let sides: &[Side] = match l.kind {
@@ -570,7 +575,7 @@ impl Labels {
                         .iter()
                         .map(|g| [g.0[0] - r, g.0[1] - r, g.0[0] + r, g.0[1] + r])
                         .collect();
-                    if !rects.iter().all(|r| grid.free(r)) {
+                    if !rects.iter().all(|r| grid.free(r)) || view.hidden(a.foot) {
                         continue;
                     }
                     rects.into_iter().for_each(|r| grid.take(r));
@@ -1105,6 +1110,7 @@ impl Labels {
             .filter(|l| {
                 l.shown
                     && l.kind != Kind::Shield
+                    && l.class != style::CONTOUR_CLASS
                     && l.rects.iter().any(|r| {
                         at[0] >= r[0] - radius
                             && at[0] <= r[2] + radius

@@ -45,6 +45,13 @@ pub struct Scene {
     pub graticule: Ink,
     pub halo: Ink,
     pub building_wall: Ink,
+    /// Slopes away from the light and towards it, and how strong they are.
+    pub shade: Ink,
+    pub gleam: Ink,
+    pub shade_alpha: [f32; 2],
+    pub gleam_alpha: [f32; 2],
+    pub contour: Ink,
+    pub contour_major: Ink,
 }
 
 pub const SCENE: Scene = Scene {
@@ -55,6 +62,12 @@ pub const SCENE: Scene = Scene {
     graticule: [0x1b2738, 0xdfe5ee],
     halo: [0x0b111b, 0xffffff],
     building_wall: [0x18233a, 0xd3dae6],
+    shade: [0x03060c, 0x4d5f7d],
+    gleam: [0x8fb0dc, 0xffffff],
+    shade_alpha: [0.62, 0.5],
+    gleam_alpha: [0.38, 0.75],
+    contour: [0x2b3850, 0xcfc6b6],
+    contour_major: [0x41526f, 0xb5a78f],
 };
 
 struct FillStyle {
@@ -532,7 +545,12 @@ const BASE_ROWS: usize = {
 };
 /// Tunnels use a second, paler copy of the table.
 pub const TUNNEL: u16 = BASE_ROWS as u16;
-pub const ROWS: usize = BASE_ROWS * 2;
+pub const ROWS: usize = BASE_ROWS * 2 + 2;
+/// Rows of contour lines, after all classes of the schema.
+pub const CONTOUR: u16 = TUNNEL * 2;
+pub const CONTOUR_MAJOR: u16 = CONTOUR + 1;
+/// Labels of contour lines need a class; no object of the map has this one.
+pub const CONTOUR_CLASS: Class = Class(u16::MAX);
 
 /// Row of the style table for a class that is drawn as an area or a line.
 pub fn row_of(class: Class) -> Option<u16> {
@@ -661,6 +679,16 @@ pub fn rows(theme: Theme, zoom: f32, visible: Visible) -> Vec<Row> {
         } else {
             rows[usize::from(i + TUNNEL)] = row;
         }
+    }
+    for (i, ink, width) in [
+        (CONTOUR, SCENE.contour, 0.9),
+        (CONTOUR_MAJOR, SCENE.contour_major, 1.5),
+    ] {
+        rows[usize::from(i)] = Row {
+            ink: rgba(ink[t], 1.0),
+            size: [width * ramp(8.6, 11.0, zoom).max(0.6), 0.0, 0.0, 0.0],
+            ..Row::default()
+        };
     }
     rows
 }
@@ -1136,7 +1164,24 @@ pub const LABELS: &[LabelStyle] = &[
     ),
 ];
 
+const CONTOUR_LABEL: LabelStyle = LabelStyle {
+    class: CONTOUR_CLASS,
+    min_zoom: 10.0,
+    max_zoom: 23.0,
+    size: &[(10.0, 9.0), (15.0, 10.5)],
+    weight: Weight::Medium,
+    ink: [0x8d9cb8, 0x86755a],
+    order: 900,
+    upper: false,
+    tracking: 0.0,
+    icon: None,
+    group: Group::Labels,
+};
+
 pub fn label_style(class: Class) -> Option<&'static LabelStyle> {
+    if class == CONTOUR_CLASS {
+        return Some(&CONTOUR_LABEL);
+    }
     LABELS.iter().find(|l| l.class == class)
 }
 

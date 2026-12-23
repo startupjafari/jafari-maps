@@ -38,6 +38,7 @@ tempfile = "3"
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 md-5 = "0.11"
 sha2 = "0.11"
+rustix = { version = "1.1", features = ["fs"] }
 
 # maps-server
 axum = { version = "0.8.9", default-features = false, features = ["http1", "http2", "tokio", "json", "query", "matched-path", "macros"] }

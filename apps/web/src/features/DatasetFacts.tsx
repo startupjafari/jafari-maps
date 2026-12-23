@@ -1,50 +1,94 @@
 import type { DatasetInfo } from '@jafari/maps';
 import { useLang, useT } from '../i18n';
-import { can } from '../lib/data';
+import { can, CAPABILITIES } from '../lib/data';
+import { openTerrainCredit } from './about/store';
 
 export const datasetName = (d: DatasetInfo, lang: 'kk' | 'ru' | 'en') => d.names?.[lang] ?? d.names?.en ?? d.id;
 
-/** Credits are links to the licence, as ODbL and the OSMF ask. */
-export function Credits({ dataset }: { dataset: DatasetInfo }) {
-  return dataset.attribution?.map((a, i) => (
-    <span key={a.url}>
+/** The licence of the terrain asks for these exact words, whatever the language of the page. */
+const TERRAIN_NOTICE =
+  'produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved';
+const TERRAIN_DISCLAIMER =
+  'The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30';
+const TERRAIN_SHORT = 'Copernicus DEM © DLR, Airbus';
+const isTerrain = (a: { text: string }) => /copernicus/i.test(a.text);
+/** Public domain: a credit is a courtesy and gives way where the line is short. */
+const isFree = (a: { url: string }) => /naturalearthdata\.com/.test(a.url);
+
+/** Credits are links to the licence, as ODbL and the OSMF ask. On the map the terrain is
+ *  credited in short, and the link leads to the full notice in "About". */
+export function Credits({ dataset, onMap, terrain = true }: { dataset: DatasetInfo; onMap?: boolean; terrain?: boolean }) {
+  const list = (dataset.attribution ?? []).filter((a) => !isTerrain(a));
+  if (dataset.terrain && terrain) list.push({ text: TERRAIN_SHORT, url: dataset.attribution?.find(isTerrain)?.url ?? '' });
+  return list.map((a, i) => (
+    <span key={a.text} className={onMap && dataset.terrain && isFree(a) ? 'credit__free' : undefined}>
       {i > 0 && ', '}
-      <a href={/^https?:/.test(a.url) ? a.url : undefined} target="_blank" rel="noopener noreferrer">
-        {a.text}
-      </a>
+      {onMap && isTerrain(a) ? (
+        <a href="#p=about" onClick={(e) => (e.preventDefault(), openTerrainCredit())}>
+          {a.text}
+        </a>
+      ) : (
+        <a href={/^https?:/.test(a.url) ? a.url : undefined} target="_blank" rel="noopener noreferrer">
+          {a.text}
+        </a>
+      )}
     </span>
   ));
+}
+
+/** What the height data is, whose it is and what nobody answers for. */
+export function TerrainCredit({ dataset }: { dataset: DatasetInfo }) {
+  const t = useT();
+  const lang = useLang();
+  const url = dataset.attribution?.find(isTerrain)?.url ?? '';
+  return (
+    <div className="section" id="terrain-credit">
+      <h3>{t.data.capabilities.terrain}</h3>
+      <p className="muted small">{t.data.terrain}</p>
+      <p className="muted small" lang="en">
+        {TERRAIN_NOTICE}. {TERRAIN_DISCLAIMER}.{' '}
+        {/^https?:/.test(url) && (
+          <a className="link" lang={lang} href={url} target="_blank" rel="noopener noreferrer">
+            {t.data.licence}
+          </a>
+        )}
+      </p>
+    </div>
+  );
 }
 
 export function DatasetFacts({ dataset: d }: { dataset: DatasetInfo }) {
   const t = useT();
   const lang = useLang();
+  const names = (on: boolean) => CAPABILITIES.filter((c) => can(d, c) === on).map((c) => t.data.capabilities[c].toLowerCase());
+  const [has, missing] = [names(true), names(false)];
+  if (has[0]) has[0] = has[0][0]!.toUpperCase() + has[0].slice(1);
   return (
     <>
       <dl className="facts facts--flush">
         <div className="fact">
           <dt>{t.view.dataset}</dt>
-          <dd>{datasetName(d, lang)}</dd>
-        </div>
-        <div className="fact">
-          <dt>{t.data.version}</dt>
-          <dd className="jm-num">{d.version}</dd>
+          <dd>
+            {datasetName(d, lang)}
+            <span className="cap muted small jm-num">{t.menu.version(d.version)}</span>
+          </dd>
         </div>
         <div className="fact">
           <dt>{t.data.source}</dt>
           <dd>
-            <Credits dataset={d} />
+            {/* The terrain has its own section right below. */}
+            <Credits dataset={d} terrain={false} />
           </dd>
         </div>
         <div className="fact">
           <dt>{t.data.has}</dt>
           <dd>
-            {(['tiles', 'search', 'routing'] as const).map((c) => (
-              <span key={c} className="cap">
-                {t.data.capabilities[c]}
-                {!can(d, c) && <span className="muted">, {t.data.missing}</span>}
+            {has.join(', ')}
+            {missing.length > 0 && (
+              <span className="cap muted small">
+                {t.data.missing}: {missing.join(', ')}
               </span>
-            ))}
+            )}
           </dd>
         </div>
       </dl>

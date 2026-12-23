@@ -23,6 +23,21 @@ struct Globals {
     more: vec4f,
     // Colour beyond the northern edge of the Mercator world.
     cap: vec4f,
+    // Height of the centre above the sea, pixels per metre of ground height,
+    // exaggeration of shaded slopes, strength of the shade.
+    relief: vec4f,
+    // Direction to the light.
+    light: vec4f,
+    // Slopes away from the light and towards it.
+    shade: vec4f,
+    gleam: vec4f,
+    // Growth of the view depth per pixel; w = 1 while the flat map is drawn
+    // into the slices that will cover the surface.
+    flat_map: vec4f,
+    // Left edge, 1 / width, far edge, 1 / depth of every slice.
+    slices: array<vec4f, 4>,
+    // Where one slice ends and the next one begins.
+    splits: vec4f,
 }
 
 struct Row {
@@ -36,6 +51,9 @@ struct Draw {
     scale: f32,
     pad: f32,
     clip: vec4f,
+    // Place of the tile corner in the terrain tile, share of it per tile
+    // unit, drop of the skirt; negative when there is no terrain tile.
+    relief: vec4f,
 }
 
 // Filled in from the style table by render.rs.
@@ -49,6 +67,9 @@ const FAR: f32 = 5.0;
 @group(0) @binding(2) var<uniform> draw: Draw;
 @group(0) @binding(3) var atlas: texture_2d<f32>;
 @group(0) @binding(4) var smooth_sampler: sampler;
+@group(1) @binding(0) var slopes: texture_2d<f32>;
+@group(1) @binding(1) var heights: texture_2d<f32>;
+@group(2) @binding(0) var flat_layers: texture_2d_array<f32>;
 
 struct Placed {
     clip: vec4f,
@@ -72,6 +93,9 @@ fn place(p: vec2f, h: f32) -> Placed {
 }
 
 fn haze(color: vec3f, w: f32) -> vec3f {
+    if g.flat_map.w > 0.0 {
+        return color;
+    }
     let k = smoothstep(FAR * 0.55, FAR * 0.98, w / g.eye.w) * (1.0 - g.globe.x);
     return mix(color, g.sky.rgb, k);
 }
@@ -313,7 +337,10 @@ fn vs_stroke(@builtin(vertex_index) i: u32, @location(0) ab: vec4f, @location(1)
     let c = corner(i);
     let px = max(place(mix(a, b, c.x), 0.0).clip.w / g.eye.w, 0.2) / g.misc.z;
     // User lines keep their width on the screen when the map is tilted.
-    let k = max(px * g.misc.z, 1.0);
+    var k = max(px * g.misc.z, 1.0);
+    if g.flat_map.w > 0.0 {
+        k = max(1.0 + dot(mix(a, b, c.x), g.flat_map.xy), 1.0);
+    }
     let half = max(size.x * k, px) / 2.0;
     let reach = half + size.y * k + px * 1.5;
     let along = mix(-reach, len + reach, c.x);
@@ -321,6 +348,9 @@ fn vs_stroke(@builtin(vertex_index) i: u32, @location(0) ab: vec4f, @location(1)
     let at = place(p, 0.0);
     out.clip = at.clip;
     out.at = vec4f(along, c.y * reach, at.clip.w, at.facing);
+    if g.flat_map.w > 0.0 {
+        out.at.z = 1.0 + dot(p, g.flat_map.xy);
+    }
     out.rel = vec4f(p - a, p - b);
     out.color = color;
     out.outline = outline;
@@ -356,22 +386,26 @@ struct MeshOut {
     @location(2) depth: f32,
 }
 
-@vertex
-fn vs_mesh(@location(0) pos: vec2i, @location(1) height_row: vec2u, @location(2) normal: vec4f) -> MeshOut {
-    let p = vec2f(pos);
+fn mesh_color(height_row: vec2u, normal: vec4f) -> vec4f {
     let row = rows[min(height_row.y, ROWS - 1u)];
     let metres = f32(height_row.x) / 10.0;
     let grow = g.misc.w;
-    let at = place(draw.offset + p * draw.scale, metres * g.more.x * grow);
     // Light from the north-west, fixed to the ground.
     let light = normalize(vec2f(-0.45, -0.9));
     let sun = dot(normal.xy, light) * 0.5 + 0.5;
     let foot = mix(0.72, 1.0, normal.w);
     let wall = mix(g.wall.rgb, row.ink.rgb * 1.12, sun * sun * 0.95) * foot;
     let roof = row.ink.rgb * (1.0 + 0.22 * grow * smoothstep(8.0, 120.0, metres) * g.more.z);
-    let color = select(wall, roof, normal.z > 0.5);
-    let shown = row.ink.a > 0.0;
-    return MeshOut(select(NOWHERE, at.clip, shown), p, vec4f(color, row.ink.a), at.clip.w);
+    return vec4f(select(wall, roof, normal.z > 0.5), row.ink.a);
+}
+
+@vertex
+fn vs_mesh(@location(0) pos: vec2i, @location(1) height_row: vec2u, @location(2) normal: vec4f) -> MeshOut {
+    let p = vec2f(pos);
+    let color = mesh_color(height_row, normal);
+    let metres = f32(height_row.x) / 10.0;
+    let at = place(draw.offset + p * draw.scale, metres * g.more.x * g.misc.w);
+    return MeshOut(select(NOWHERE, at.clip, color.a > 0.0), p, color, at.clip.w);
 }
 
 @fragment
@@ -380,6 +414,130 @@ fn fs_mesh(in: MeshOut) -> @location(0) vec4f {
         discard;
     }
     return vec4f(haze(in.color.rgb, in.depth), in.color.a);
+}
+
+// ----------------------------------------------------------------- relief --
+
+const CELLS: f32 = 256.0;
+const RIM: f32 = 2.0;
+
+struct ShadeOut {
+    @builtin(position) clip: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) depth: vec2f,
+}
+
+@vertex
+fn vs_shade(@location(0) pos: vec4i) -> ShadeOut {
+    let p = vec2f(pos.xy);
+    let at = place(draw.offset + p * draw.scale, 0.0);
+    return ShadeOut(at.clip, draw.relief.xy + p * draw.relief.z, vec2f(at.clip.w, at.facing));
+}
+
+// Cubic B-spline from four bilinear samples (Sigg, Hadwiger, GPU Gems 2,
+// chapter 20): large cells do not show as facets.
+fn slope(uv: vec2f) -> vec2f {
+    let size = CELLS + 2.0 * RIM;
+    let x = uv * CELLS + RIM - 0.5;
+    let i = floor(x);
+    let t = x - i;
+    let u = 1.0 - t;
+    let w0 = u * u * u / 6.0;
+    let w1 = (3.0 * t * t * t - 6.0 * t * t + 4.0) / 6.0;
+    let w3 = t * t * t / 6.0;
+    let low = w0 + w1;
+    let high = 1.0 - low;
+    let a = (i - 0.5 + w1 / low) / size;
+    let b = (i + 1.5 + w3 / high) / size;
+    let top = textureSampleLevel(slopes, smooth_sampler, vec2f(a.x, a.y), 0.0).rg * low.x + textureSampleLevel(slopes, smooth_sampler, vec2f(b.x, a.y), 0.0).rg * high.x;
+    let bottom = textureSampleLevel(slopes, smooth_sampler, vec2f(a.x, b.y), 0.0).rg * low.x + textureSampleLevel(slopes, smooth_sampler, vec2f(b.x, b.y), 0.0).rg * high.x;
+    return top * low.y + bottom * high.y;
+}
+
+@fragment
+fn fs_shade(in: ShadeOut) -> @location(0) vec4f {
+    if in.depth.y < 0.0 {
+        discard;
+    }
+    let s = slope(in.uv) * g.relief.z;
+    let steep = length(s);
+    let n = vec3f(-s, 1.0) / sqrt(1.0 + steep * steep);
+    // Level ground keeps its colour; steep ground is a little darker anyway.
+    let lit = (dot(n, g.light.xyz) - g.light.z) * 1.5 - (1.0 - n.z) * 0.3;
+    // Below a slope of a few percent there is mostly noise of the model.
+    let v = lit * smoothstep(0.015, 0.09, steep) * g.relief.w;
+    let ink = select(g.gleam, g.shade, v < 0.0);
+    var alpha = min(abs(v), 1.0) * ink.a;
+    if g.flat_map.w <= 0.0 {
+        alpha *= 1.0 - smoothstep(FAR * 0.55, FAR * 0.98, in.depth.x / g.eye.w) * (1.0 - g.globe.x);
+    }
+    return vec4f(ink.rgb, alpha);
+}
+
+// Height above the sea at a place in the terrain tile.
+fn ground(uv: vec2f) -> f32 {
+    if draw.relief.w < 0.0 {
+        return g.relief.x;
+    }
+    let x = clamp(uv, vec2f(0.0), vec2f(1.0)) * CELLS;
+    let i = min(vec2i(x), vec2i(255));
+    let t = x - vec2f(i);
+    let a = textureLoad(heights, i, 0).r;
+    let b = textureLoad(heights, i + vec2i(1, 0), 0).r;
+    let c = textureLoad(heights, i + vec2i(0, 1), 0).r;
+    let d = textureLoad(heights, i + vec2i(1, 1), 0).r;
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+}
+
+struct GroundOut {
+    @builtin(position) clip: vec4f,
+    @location(0) at: vec2f,
+    @location(1) depth: f32,
+}
+
+@vertex
+fn vs_ground(@location(0) pos: vec4i) -> GroundOut {
+    let p = vec2f(pos.xy);
+    let at = draw.offset + p * draw.scale;
+    let h = (ground(draw.relief.xy + p * draw.relief.z) - g.relief.x) * g.relief.y;
+    // Skirts hang down from the edges and close the cracks between tiles.
+    let clip = g.matrix * vec4f(at, h - f32(pos.z) * abs(draw.relief.w), 1.0);
+    return GroundOut(clip, at, clip.w);
+}
+
+@fragment
+fn fs_ground(in: GroundOut) -> @location(0) vec4f {
+    let ahead = vec2f(g.angles.z, -g.angles.w);
+    let right = vec2f(g.angles.w, g.angles.z);
+    let p = vec2f(dot(in.at, right), dot(in.at, ahead));
+    let dx = dpdx(p);
+    let dy = dpdy(p);
+    let i = i32(p.y > g.splits.x) + i32(p.y > g.splits.y) + i32(p.y > g.splits.z);
+    let s = g.slices[i];
+    let uv = vec2f((p.x - s.x) * s.y, (s.z - p.y) * s.w);
+    // Ground seen at a flat angle: four samples along the longer side of the
+    // footprint of the pixel.
+    let scale = vec2f(s.y, -s.w);
+    let long = select(dy, dx, dot(dx, dx) > dot(dy, dy)) * scale / 4.0;
+    var c = textureSampleLevel(flat_layers, smooth_sampler, uv - long * 1.5, i, 0.0).rgb;
+    c += textureSampleLevel(flat_layers, smooth_sampler, uv - long * 0.5, i, 0.0).rgb;
+    c += textureSampleLevel(flat_layers, smooth_sampler, uv + long * 0.5, i, 0.0).rgb;
+    c += textureSampleLevel(flat_layers, smooth_sampler, uv + long * 1.5, i, 0.0).rgb;
+    return vec4f(haze(c / 4.0, in.depth), 1.0);
+}
+
+@vertex
+fn vs_raised(@location(0) pos: vec2i, @location(1) height_row: vec2u, @location(2) normal: vec4f, @location(3) foot: vec2i) -> MeshOut {
+    let p = vec2f(pos);
+    let color = mesh_color(height_row, normal);
+    var floor_height = ground(draw.relief.xy + vec2f(foot) * draw.relief.z);
+    if height_row.x == 0u {
+        // Walls reach down to the ground on the lower side of a slope.
+        floor_height = min(floor_height, ground(draw.relief.xy + p * draw.relief.z));
+    }
+    let h = (floor_height - g.relief.x) * g.relief.y + f32(height_row.x) / 10.0 * g.more.x * g.misc.w;
+    let clip = g.matrix * vec4f(draw.offset + p * draw.scale, h, 1.0);
+    return MeshOut(select(NOWHERE, clip, color.a > 0.0), p, color, clip.w);
 }
 
 // ----------------------------------------------------------------- labels --

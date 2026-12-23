@@ -44,6 +44,8 @@ pub struct MeshVertex {
     pub row: u16,
     /// Normal, and 127 at the top / 0 at the ground.
     pub normal: [i8; 4],
+    /// The point whose height above the sea the whole building stands on.
+    pub foot: [i16; 2],
 }
 
 /// Consecutive elements with the same drawing order.
@@ -276,11 +278,13 @@ impl Builder {
             let (mut p, mut i) = (Vec::new(), Vec::new());
             self.mesh(poly, &mut p, &mut i);
             let start = self.out.mesh_vertices.len() as u32;
+            let foot = small(middle(&poly[0]));
             let v = |p: Pt, height, normal| MeshVertex {
                 pos: small(p),
                 height,
                 row,
                 normal,
+                foot,
             };
             self.out
                 .mesh_vertices
@@ -335,6 +339,15 @@ impl Builder {
         }
         self.out
     }
+}
+
+/// Middle of the box around a ring.
+fn middle(ring: &[Pt]) -> Pt {
+    [0, 1].map(|i| {
+        let lo = ring.iter().map(|p| p[i]).min().unwrap_or(0);
+        let hi = ring.iter().map(|p| p[i]).max().unwrap_or(0);
+        (lo + hi) / 2
+    })
 }
 
 fn push_range(ranges: &mut Vec<Range>, key: u32, start: u32, count: u32) {

@@ -94,6 +94,51 @@ impl Map {
         [lon, lat]
     }
 
+    fn terrain(&self, path: &std::path::Path, surface: &dyn Fn(f64, f64) -> f64) {
+        use geocore::mercator::{TileId, WorldPoint};
+        use geoformat::raster::{BLOBS, CELLS, HeightTile, SAMPLES, locate};
+        const ZOOM: u8 = 12;
+        let at = |x: f64, y: f64| {
+            let [lon, lat] = self.position(x, y);
+            locate(geocore::Coord::from_degrees(lon, lat), ZOOM).0
+        };
+        let (a, b) = (at(-1000.0, 9000.0), at(9000.0, -1000.0));
+        let mut tiles = Vec::new();
+        for y in a.y..=b.y {
+            for x in a.x..=b.x {
+                let tile = TileId { z: ZOOM, x, y };
+                let (ox, oy, side) = tile.origin();
+                let heights = (0..SAMPLES * SAMPLES).map(|i| {
+                    let part = |k: usize| (side as f64 * k as f64 / CELLS as f64) as u64;
+                    let c = WorldPoint {
+                        x: (ox + part(i % SAMPLES)) as u32,
+                        y: (oy + part(i / SAMPLES)) as u32,
+                    }
+                    .to_coord();
+                    surface(
+                        (c.lon_deg() - 76.9) * 81_209.6,
+                        (c.lat_deg() - 43.25) * 111_097.6,
+                    ) as f32
+                });
+                let tile_heights = HeightTile::new(heights.collect()).expect("size");
+                if tile_heights.has_data() {
+                    tiles.push((tile.key(), tile_heights.encode(5, 1).expect("encode")));
+                }
+            }
+        }
+        tiles.sort();
+        let mut w =
+            geoformat::ContainerWriter::create(path, geoformat::FileKind::Raster).expect("create");
+        let mut blobs = w.blobs(BLOBS).expect("blobs");
+        for (key, blob) in &tiles {
+            blobs.push(*key, blob).expect("push");
+        }
+        blobs.finish().expect("finish");
+        w.section(*b"META", br#"{"max_zoom":12,"bbox":[76.8,43.2,77.1,43.4]}"#)
+            .expect("meta");
+        w.finish().expect("finish");
+    }
+
     pub fn pbf(&self) -> Vec<u8> {
         let mut s = Strings(vec![String::new()]);
         let mut groups = Vec::new();
@@ -169,10 +214,27 @@ impl Map {
     }
 
     pub fn build(&self) -> Built {
+        self.build_on(None)
+    }
+
+    /// The map on a surface given in metres by metres; `NaN`: no data.
+    pub fn build_on(&self, surface: Option<&dyn Fn(f64, f64) -> f64>) -> Built {
         let dir = tempfile::tempdir().expect("temp dir");
         let (pbf, out) = (dir.path().join("m.osm.pbf"), dir.path().join("graph.jgf"));
         std::fs::write(&pbf, self.pbf()).expect("write");
-        let stats = routing::build(&pbf, &out, r#"{"test":true}"#, &|_, _| {}).expect("build");
+        let terrain = surface.map(|f| {
+            let path = dir.path().join("terrain.jgf");
+            self.terrain(&path, f);
+            path
+        });
+        let stats = routing::build(
+            &pbf,
+            terrain.as_deref(),
+            &out,
+            r#"{"test":true}"#,
+            &|_, _| {},
+        )
+        .expect("build");
         let router = Router::open(&out).expect("open");
         router.verify().expect("verify");
         Built {

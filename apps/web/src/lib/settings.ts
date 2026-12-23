@@ -1,4 +1,4 @@
-import type { Language, LayerGroup, Projection, Theme } from '@jafari/maps';
+import type { Language, LayerGroup, Projection, Relief, Theme } from '@jafari/maps';
 import { isObject, load, save } from './storage';
 import { createStore, useStore } from './store';
 
@@ -8,6 +8,8 @@ export interface Settings {
   buildings3d: boolean;
   projection: Projection;
   groups: Record<LayerGroup, boolean>;
+  /** Applies where the dataset has terrain. */
+  relief: Relief;
   recent: boolean;
 }
 
@@ -27,6 +29,9 @@ const defaults = (): Settings => ({
   buildings3d: true,
   projection: 'mercator',
   groups: { poi: true, buildings: true, labels: true, transit: true, landcover: true },
+  // Shading is quiet, lies under everything and explains the empty parts of the map.
+  // Contours add lines and labels, and a raised surface costs the graphics card: both on request.
+  relief: { shading: true, contours: false, surface: false },
   recent: true,
 });
 
@@ -35,6 +40,7 @@ function restore(): Settings {
   const s = load('settings', isObject, {});
   const bool = (v: unknown, or: boolean) => (typeof v === 'boolean' ? v : or);
   const g = isObject(s.groups) ? s.groups : {};
+  const r = isObject(s.relief) ? s.relief : {};
   return {
     language: LANGUAGES.find((l) => l === s.language) ?? d.language,
     theme: s.theme === 'dark' || s.theme === 'light' ? s.theme : 'system',
@@ -46,6 +52,11 @@ function restore(): Settings {
       labels: bool(g.labels, true),
       transit: bool(g.transit, true),
       landcover: bool(g.landcover, true),
+    },
+    relief: {
+      shading: bool(r.shading, d.relief.shading),
+      contours: bool(r.contours, d.relief.contours),
+      surface: bool(r.surface, d.relief.surface),
     },
     recent: bool(s.recent, true),
   };

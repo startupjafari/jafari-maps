@@ -1,5 +1,5 @@
-import type { LayerGroup } from '@jafari/maps';
-import { Segmented, Select, Switch } from '@jafari/maps-ui';
+import type { LayerGroup, Relief } from '@jafari/maps';
+import { Segmented, Select } from '@jafari/maps-ui';
 import { Box, Globe, Map as MapIcon, Monitor, Moon, Square, Sun } from 'lucide-react';
 import { useLang, useT } from '../../i18n';
 import { can, datasets, useDataset } from '../../lib/data';
@@ -8,8 +8,10 @@ import { type Settings, settings, useSettings } from '../../lib/settings';
 import { useStore } from '../../lib/store';
 import { cameraStore, mapState, useMap } from '../../map/controller';
 import { Sheet } from '../Sheet';
+import { ToggleTile } from '../ToggleTile';
 
 const GROUPS: readonly LayerGroup[] = ['poi', 'buildings', 'labels', 'transit', 'landcover'];
+const RELIEF: readonly (keyof Relief)[] = ['shading', 'contours', 'surface'];
 
 export default function ViewSheet({ onClose }: { onClose(): void }) {
   const t = useT();
@@ -65,9 +67,9 @@ export default function ViewSheet({ onClose }: { onClose(): void }) {
       </div>
       <div className="section">
         <h3>{t.view.show}</h3>
-        <div>
+        <div className="tiles" role="group" aria-label={t.view.show}>
           {GROUPS.map((g) => (
-            <Switch
+            <ToggleTile
               key={g}
               label={t.view[g]}
               checked={s.groups[g]}
@@ -77,7 +79,7 @@ export default function ViewSheet({ onClose }: { onClose(): void }) {
               }}
             />
           ))}
-          <Switch
+          <ToggleTile
             label={t.view.buildings3d}
             hint={t.view.buildings3dHint}
             checked={s.buildings3d && s.groups.buildings}
@@ -89,6 +91,27 @@ export default function ViewSheet({ onClose }: { onClose(): void }) {
           />
         </div>
       </div>
+      {dataset?.terrain && (
+        <div className="section">
+          <h3>{t.view.relief}</h3>
+          <div className="tiles" role="group" aria-label={t.view.relief}>
+            {RELIEF.map((k) => (
+              <ToggleTile
+                key={k}
+                label={t.view[k]}
+                hint={k === 'surface' ? t.view.buildings3dHint : undefined}
+                checked={s.relief[k]}
+                // The engine keeps the globe smooth.
+                disabled={k === 'surface' && s.projection === 'globe'}
+                onChange={(on) => {
+                  set({ relief: { ...s.relief, [k]: on } });
+                  map?.setRelief({ [k]: on });
+                }}
+              />
+            ))}
+          </div>
+        </div>
+      )}
       {usable.length > 1 && dataset && (
         <div className="section">
           <Select

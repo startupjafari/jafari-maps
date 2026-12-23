@@ -7,10 +7,14 @@ use mapengine::engine::Engine;
 use mapengine::labels::Language;
 use mapengine::overlay::{Overlay, OverlayKind};
 use mapengine::prepare::Prepared;
+use mapengine::relief::Relief;
 use mapengine::render::Renderer;
 use mapengine::style::{Group, Theme};
+use mapengine::terrain::Terrain;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 use wgpu::{CurrentSurfaceTexture, SurfaceConfiguration};
@@ -42,6 +46,23 @@ pub struct Map {
     config: SurfaceConfiguration,
     max_side: u32,
     id: u32,
+    /// Frames the GPU has not finished yet.
+    pending: Arc<AtomicU32>,
+    /// When the last frame was drawn, ms.
+    drawn: f64,
+}
+
+/// Browsers let a page submit frames faster than a slow GPU draws them. The
+/// queue then grows without limit and the whole tab stands still.
+const MAX_PENDING: u32 = 2;
+/// Draws anyway after this time, ms: a lost signal must not stop the map.
+const PATIENCE: f64 = 3000.0;
+
+/// Kinds of tiles are told apart by multiples of this in their zoom.
+const KIND: u32 = 32;
+
+fn tile(z: u32, x: u32, y: u32) -> Option<(u32, TileId)> {
+    Some((z / KIND, TileId::new((z % KIND) as u8, x, y)?))
 }
 
 fn id_text(id: FeatureId) -> String {
@@ -143,6 +164,8 @@ impl Map {
             queue,
             config,
             id,
+            pending: Arc::default(),
+            drawn: f64::NEG_INFINITY,
         };
         map.resize(width, height, ratio);
         Ok(map)
@@ -159,8 +182,14 @@ impl Map {
         self.engine.needs_frame()
     }
 
-    /// Draws one frame; false when the canvas could not be drawn to.
+    /// Draws one frame; false when the canvas could not be drawn to or the
+    /// GPU is still busy with earlier frames: try again at the next one.
     pub fn frame(&mut self, now: f64) -> bool {
+        // WebGL learns only here what is finished; WebGPU needs no asking.
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        if self.pending.load(Ordering::Relaxed) >= MAX_PENDING && now - self.drawn < PATIENCE {
+            return false;
+        }
         let texture = match self.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(t) | CurrentSurfaceTexture::Suboptimal(t) => t,
             CurrentSurfaceTexture::Outdated | CurrentSurfaceTexture::Lost => {
@@ -173,6 +202,12 @@ impl Map {
         self.engine
             .frame(now, &view, [self.config.width, self.config.height]);
         self.queue.present(texture);
+        self.drawn = now;
+        self.pending.fetch_add(1, Ordering::Relaxed);
+        let pending = self.pending.clone();
+        self.queue.on_submitted_work_done(move || {
+            pending.fetch_sub(1, Ordering::Relaxed);
+        });
         true
     }
 
@@ -289,39 +324,87 @@ impl Map {
 
     // ------------------------------------------------------------- tiles --
 
-    /// z, x, y of the tiles to load, the most important first.
+    /// z, x, y of the tiles to load, the most important first. The zoom also
+    /// tells the kind of the tile: plus 32 terrain, plus 64 contour lines.
     pub fn wanted(&self) -> Vec<u32> {
-        self.engine
-            .wanted()
-            .iter()
-            .flat_map(|t| [u32::from(t.z), t.x, t.y])
+        let lists = [
+            self.engine.wanted(),
+            self.engine.terrain_wanted(),
+            self.engine.contours_wanted(),
+        ];
+        let longest = lists.iter().map(|l| l.len()).max().unwrap_or(0);
+        // In turns, so that no kind waits for all tiles of another one.
+        (0..longest)
+            .flat_map(|i| {
+                (0u32..)
+                    .zip(lists)
+                    .filter_map(move |(k, l)| Some((k, l.get(i)?)))
+            })
+            .flat_map(|(kind, t)| [kind * KIND + u32::from(t.z), t.x, t.y])
             .collect()
     }
 
     pub fn tile_ready(
         &mut self,
-        z: u8,
+        z: u32,
         x: u32,
         y: u32,
         prepared: &[u8],
         blob: Vec<u8>,
     ) -> Result<(), JsError> {
-        let id = TileId::new(z, x, y).ok_or_else(|| error("no such tile"))?;
+        let (kind, id) = tile(z, x, y).ok_or_else(|| error("no such tile"))?;
+        if kind == 1 {
+            let t = Terrain::from_bytes(prepared).map_err(error)?;
+            self.engine.terrain_ready(id, Some(t));
+            return Ok(());
+        }
         let p = Prepared::from_bytes(prepared).map_err(error)?;
-        self.engine.tile_ready(id, p, blob);
+        match kind {
+            0 => self.engine.tile_ready(id, p, blob),
+            _ => self.engine.contours_ready(id, Some(p)),
+        }
         Ok(())
     }
 
-    pub fn tile_empty(&mut self, z: u8, x: u32, y: u32) {
-        if let Some(id) = TileId::new(z, x, y) {
-            self.engine.tile_empty(id);
+    pub fn tile_empty(&mut self, z: u32, x: u32, y: u32) {
+        match tile(z, x, y) {
+            Some((0, id)) => self.engine.tile_empty(id),
+            Some((1, id)) => self.engine.terrain_ready(id, None),
+            Some((_, id)) => self.engine.contours_ready(id, None),
+            None => {}
         }
     }
 
-    pub fn tile_broken(&mut self, z: u8, x: u32, y: u32) {
-        if let Some(id) = TileId::new(z, x, y) {
-            self.engine.tile_broken(id);
+    pub fn tile_broken(&mut self, z: u32, x: u32, y: u32) {
+        match tile(z, x, y) {
+            Some((0, id)) => self.engine.tile_broken(id),
+            _ => self.tile_empty(z, x, y),
         }
+    }
+
+    /// The dataset has heights inside west, south, east, north.
+    pub fn set_terrain(&mut self, bbox: &[f64], max_zoom: u8) -> Result<(), JsError> {
+        let &[w, s, e, n] = bbox else {
+            return Err(error("bbox needs four numbers"));
+        };
+        self.engine
+            .set_terrain(World::from_lnglat(w, n), World::from_lnglat(e, s), max_zoom);
+        Ok(())
+    }
+
+    pub fn set_relief(&mut self, shading: bool, contours: bool, surface: bool) {
+        self.engine.set_relief(Relief {
+            shading,
+            contours,
+            surface,
+        });
+    }
+
+    /// Metres above the sea; NaN when no loaded tile knows.
+    pub fn elevation(&self, lng: f64, lat: f64) -> f64 {
+        self.engine
+            .elevation(World::from_lnglat(lng, lat))
+            .unwrap_or(f64::NAN)
     }
 
     pub fn set_budget(&mut self, bytes: f64) {

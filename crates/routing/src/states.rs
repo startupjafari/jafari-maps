@@ -195,7 +195,7 @@ fn by_segment(net: &Network, profile: usize) -> Base {
         let roads = net.roads(at, profile);
         for &b in net.leaving(at) {
             let seg = &net.segs[b as usize / 2];
-            let Some(w) = cost::weight(seg, profile, (b & 1) as usize) else {
+            let Some(w) = net.weight(b, profile) else {
                 continue;
             };
             // Streets for residents: out of them at the start of a route,
@@ -301,7 +301,7 @@ fn by_junction(net: &Network) -> Base {
             if seg.restricted(FOOT) != (p != phase::OPEN) {
                 continue;
             }
-            let Some(w) = cost::weight(seg, FOOT, (d & 1) as usize) else {
+            let Some(w) = net.weight(d, FOOT) else {
                 continue;
             };
             let u = net.ends(d).1;

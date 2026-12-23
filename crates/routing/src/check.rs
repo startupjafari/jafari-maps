@@ -14,8 +14,9 @@ use std::path::Path;
 pub struct Roads(Network);
 
 impl Roads {
-    pub fn read(pbf: &Path) -> anyhow::Result<Self> {
-        Ok(Self(import::read(pbf, &|_, _| {})?))
+    /// `terrain` must be the file the graph was built with.
+    pub fn read(pbf: &Path, terrain: Option<&Path>) -> anyhow::Result<Self> {
+        Ok(Self(import::read(pbf, terrain, &|_, _| {})?))
     }
 }
 

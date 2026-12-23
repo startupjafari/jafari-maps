@@ -43,6 +43,7 @@ pub fn routes() -> Vec<Route> {
     use Access::{Open, User};
     let map = |scope, heavy| Access::Map { scope, heavy };
     let tiles = map(Some(Scope::Tiles), false);
+    let heights = map(Some(Scope::Tiles), true);
     let search = map(Some(Scope::Search), true);
     let card = map(Some(Scope::Search), false);
     let routing = map(Some(Scope::Routing), true);
@@ -72,6 +73,13 @@ pub fn routes() -> Vec<Route> {
             tiles,
             geo::tile,
         ),
+        route(
+            GET,
+            "/api/v1/terrain/{dataset}/{version}/{z}/{x}/{y}",
+            tiles,
+            geo::terrain_tile,
+        ),
+        route(POST, "/api/v1/elevation", heights, geo::elevation),
         route(GET, "/api/v1/search", search, geo::search),
         route(GET, "/api/v1/reverse", search, geo::reverse),
         route(GET, "/api/v1/features/{dataset}/{id}", card, geo::feature),

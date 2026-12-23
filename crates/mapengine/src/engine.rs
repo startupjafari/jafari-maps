@@ -3,17 +3,20 @@
 //! them over; nothing here blocks or does I/O.
 
 use crate::anim::{Animation, Inertia};
-use crate::camera::{Camera, Padding, Projection, View, Viewport, World, smoothstep};
+use crate::camera::{Camera, Ground, Padding, Projection, View, Viewport, World, smoothstep};
 use crate::cover::{Coverage, Piece, Placement, WORLD_ZOOM, cover, resolve};
 use crate::labels::{Labels, Language, Quads, Scene};
 use crate::overlay::{Built, Overlay, Overlays};
 use crate::pick::{self, Picked};
 use crate::prepare::{LabelSource, Prepared, prepare_blob};
-use crate::render::{Frame, GpuTile, Renderer};
+use crate::relief::{self, Relief, Store};
+use crate::render::{Frame, GpuTile, ReliefFrame, Renderer};
 use crate::style::{self, Group, Row, Theme, Visible};
+use crate::terrain::{Terrain, prepare_terrain};
 use geocore::{FeatureId, TileId};
 use geoformat::tile::Tile;
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 enum Slot {
@@ -39,6 +42,15 @@ impl Loaded {
 
 /// Labels are placed again at most this often while the map moves, ms.
 const PLACE_EVERY: f64 = 180.0;
+/// The surface rises between these zooms; below them mountains are no higher
+/// than a pixel or two, and the globe is still round.
+const SURFACE_ZOOM: (f64, f64) = (7.0, 8.5);
+/// ... and between these tilts: from above there is nothing to see of it.
+const SURFACE_PITCH: (f64, f64) = (2.0, 20.0);
+/// The camera follows the height of the ground with this time constant, ms.
+const FOLLOW: f64 = 120.0;
+/// Smallest distance of the eye from the ground, in camera distances.
+const CLEARANCE: f64 = 0.07;
 
 pub struct Engine {
     camera: Camera,
@@ -70,6 +82,23 @@ pub struct Engine {
 
     overlays: Overlays,
     built: Option<Built>,
+
+    relief: Relief,
+    terrain: Option<Store>,
+    contours: HashMap<TileId, Slot>,
+    terrain_wanted: Vec<TileId>,
+    contours_wanted: Vec<TileId>,
+    /// Terrain drawn in the last frame, the most detailed first.
+    hills: Arc<Vec<(TileId, Arc<Terrain>)>>,
+    /// Height of the camera centre above the sea, metres.
+    base: f64,
+    /// False while the camera keeps the height that a gesture gave it.
+    follow: bool,
+    /// These two follow their switches smoothly.
+    shade: f32,
+    surface: f32,
+    /// Counts changes of tiles and overlays.
+    edition: u64,
 
     renderer: Renderer,
     dirty: bool,
@@ -103,6 +132,17 @@ impl Engine {
             place_again: true,
             overlays: Overlays::default(),
             built: None,
+            relief: Relief::default(),
+            terrain: None,
+            contours: HashMap::new(),
+            terrain_wanted: Vec::new(),
+            contours_wanted: Vec::new(),
+            hills: Arc::default(),
+            base: 0.0,
+            follow: true,
+            shade: 0.0,
+            surface: 0.0,
+            edition: 0,
             renderer,
             dirty: true,
             fading: false,
@@ -117,7 +157,30 @@ impl Engine {
     }
 
     pub fn view(&self) -> View {
-        View::new(self.camera, self.viewport, self.projection)
+        self.view_of(self.camera)
+    }
+
+    fn view_of(&self, c: Camera) -> View {
+        let view = View::new(c, self.viewport, self.projection);
+        let lift = self.lift(&c);
+        if lift <= 0.0 || view.globe > 0.0 {
+            return view;
+        }
+        view.on(Ground {
+            tiles: self.hills.clone(),
+            base: self.base,
+            lift,
+        })
+    }
+
+    /// 0 = the map is flat, 1 = mountains have their full height.
+    fn lift(&self, c: &Camera) -> f64 {
+        if self.surface <= 0.0 || self.hills.is_empty() {
+            return 0.0;
+        }
+        smoothstep(0.0, 1.0, f64::from(self.surface))
+            * smoothstep(SURFACE_ZOOM.0, SURFACE_ZOOM.1, c.zoom)
+            * smoothstep(SURFACE_PITCH.0, SURFACE_PITCH.1, c.pitch)
     }
 
     pub fn viewport(&self) -> Viewport {
@@ -140,11 +203,13 @@ impl Engine {
 
     pub fn jump(&mut self, c: Camera) {
         self.stop();
+        self.follow = true;
         self.set(c);
     }
 
     pub fn ease(&mut self, c: Camera, now: f64, ms: f64) {
         self.stop();
+        self.follow = true;
         let c = c.sanitized(&self.viewport, self.projection);
         if self.reduced_motion || ms <= 0.0 {
             return self.set(c);
@@ -155,6 +220,7 @@ impl Engine {
 
     pub fn fly(&mut self, c: Camera, now: f64) {
         self.stop();
+        self.follow = true;
         let c = c.sanitized(&self.viewport, self.projection);
         if self.reduced_motion {
             return self.set(c);
@@ -171,20 +237,133 @@ impl Engine {
     /// Moves so that the ground at `from` comes to `to` (CSS pixels).
     pub fn drag(&mut self, from: [f64; 2], to: [f64; 2]) {
         let view = self.view();
+        if view.ground().is_some() {
+            return self.hold(&view, from, self.camera, to);
+        }
         let anchor = view.unproject_any(from);
         self.set(view.center_for_anchor(anchor, to, self.projection));
     }
 
     /// Changes zoom, bearing and pitch while the ground at `at` stays put.
     pub fn adjust(&mut self, at: [f64; 2], zoom: f64, bearing: f64, pitch: f64) {
-        let anchor = self.view().unproject_any(at);
+        let old = self.view();
         let mut c = self.camera;
         c.zoom += zoom;
         c.bearing += bearing;
         c.pitch += pitch;
         let c = c.sanitized(&self.viewport, self.projection);
+        if old.ground().is_some() {
+            return self.hold(&old, at, c, at);
+        }
+        let anchor = old.unproject_any(at);
         let view = View::new(c, self.viewport, self.projection);
         self.set(view.center_for_anchor(anchor, at, self.projection));
+    }
+
+    /// Camera `c`, moved so that the ground that `old` shows at `from` comes to
+    /// `to`.
+    fn hold(&mut self, old: &View, from: [f64; 2], mut c: Camera, to: [f64; 2]) {
+        let found = old.cast(from).map_or(0.0, |(p, _)| old.height(p));
+        // A plane near the height of the eye would send the map flying.
+        let height = found.min(old.eye()[2] * 0.6);
+        let metres = height / old.rise.max(1e-12);
+        let anchor = old.unproject_plane(from, height).map(|p| old.world(p));
+        if let Some(anchor) = anchor {
+            for _ in 0..3 {
+                let view = self.view_of(c);
+                let Some(p) = view.unproject_plane(to, metres * view.rise) else {
+                    break;
+                };
+                let at = view.world(p);
+                let dx = anchor.x - at.x;
+                c.center.x += dx - dx.round();
+                c.center.y = (c.center.y + anchor.y - at.y).clamp(0.02, 0.98);
+                c = c.sanitized(&self.viewport, self.projection);
+            }
+        }
+        self.set(c);
+        self.land();
+        self.clear();
+    }
+
+    /// Describes the same picture by the ground in the middle of the screen:
+    /// a gesture carries the eye along a level, not over hill and dale.
+    fn land(&mut self) {
+        let view = self.view();
+        self.follow = false;
+        let Some((p, depth)) = view.cast(view.origin) else {
+            return;
+        };
+        let closer = (view.distance / depth).log2();
+        if closer.abs() > 1.0 || view.rise <= 0.0 {
+            return;
+        }
+        let wish = Camera {
+            center: view.world(p),
+            zoom: self.camera.zoom + closer,
+            ..self.camera
+        };
+        let c = wish.sanitized(&self.viewport, self.projection);
+        if (c.zoom - wish.zoom).abs() > 1e-9
+            || (c.pitch - wish.pitch).abs() > 1e-9
+            || (c.center.y - wish.center.y).abs() > 1e-12
+        {
+            return;
+        }
+        self.base += view.height(p) / view.rise;
+        self.follow = true;
+        self.set(c);
+    }
+
+    /// Moves the eye away from the centre until it is above the ground.
+    fn clear(&mut self) {
+        for _ in 0..6 {
+            let view = self.view();
+            if view.ground().is_none() {
+                return;
+            }
+            let e = view.eye();
+            let near = view.distance * 0.06;
+            let mut top = f64::MIN;
+            for (dx, dy) in [(0.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                top = top.max(view.height([e[0] + dx * near, e[1] + dy * near]));
+            }
+            let room = e[2] - view.distance * CLEARANCE;
+            if top <= room || room <= 0.0 {
+                return;
+            }
+            let mut c = self.camera;
+            c.zoom -= (top / room).log2() + 0.01;
+            self.set(c);
+        }
+    }
+
+    /// Lets the plane of the camera go to the height of the ground there.
+    /// True while it is on its way.
+    fn follow_ground(&mut self, ms: f64) -> bool {
+        let Some(goal) = self
+            .terrain
+            .as_ref()
+            .and_then(|t| t.height(self.camera.center))
+        else {
+            return false;
+        };
+        if self.lift(&self.camera) <= 0.0 {
+            self.base = goal;
+            self.follow = true;
+            return false;
+        }
+        if !self.follow || self.base == goal {
+            return false;
+        }
+        self.dirty = true;
+        self.place_again = true;
+        if self.reduced_motion || (goal - self.base).abs() < 0.2 {
+            self.base = goal;
+            return false;
+        }
+        self.base += (goal - self.base) * (1.0 - (-ms / FOLLOW).exp());
+        true
     }
 
     /// Lets the map glide on; speeds are per millisecond.
@@ -265,6 +444,181 @@ impl Engine {
         self.dirty = true;
     }
 
+    // ------------------------------------------------------------ relief --
+
+    /// Tells that the dataset has heights in this rectangle.
+    pub fn set_terrain(&mut self, min: World, max: World, max_zoom: u8) {
+        self.terrain = Some(Store::new(min, max, max_zoom));
+        self.dirty = true;
+    }
+
+    /// Does nothing without terrain.
+    pub fn set_relief(&mut self, r: Relief) {
+        if self.terrain.is_some() && r != self.relief {
+            self.relief = r;
+            self.dirty = true;
+            self.place_again = true;
+        }
+    }
+
+    pub fn relief(&self) -> Relief {
+        self.relief
+    }
+
+    /// Metres above the sea from the loaded tiles.
+    pub fn elevation(&self, w: World) -> Option<f64> {
+        self.terrain.as_ref()?.elevation(w)
+    }
+
+    /// Terrain tiles to load, the most important first.
+    pub fn terrain_wanted(&self) -> &[TileId] {
+        &self.terrain_wanted
+    }
+
+    /// Contour tiles to prepare from terrain tiles of
+    /// [`Engine::contour_source`], the most important first.
+    pub fn contours_wanted(&self) -> &[TileId] {
+        &self.contours_wanted
+    }
+
+    /// Zoom of the terrain tile behind a contour tile.
+    pub fn contour_source(&self, zoom: u8) -> u8 {
+        self.terrain
+            .as_ref()
+            .map_or(zoom, |t| t.contour_source(zoom))
+    }
+
+    /// `None`: there is no tile, or it is damaged.
+    pub fn terrain_ready(&mut self, id: TileId, tile: Option<Terrain>) {
+        self.terrain_wanted.retain(|w| *w != id);
+        if let Some(t) = &mut self.terrain {
+            t.arrived(id, tile, self.frame);
+        }
+        self.edition += 1;
+        self.dirty = true;
+    }
+
+    /// A blob as the server sent it; prepared on this thread.
+    pub fn terrain_blob(&mut self, id: TileId, blob: &[u8]) -> geoformat::Result<()> {
+        match prepare_terrain(id, blob) {
+            Ok(t) => {
+                self.terrain_ready(id, Some(t));
+                Ok(())
+            }
+            Err(e) => {
+                self.terrain_ready(id, None);
+                Err(e)
+            }
+        }
+    }
+
+    /// Lines from [`crate::contour::prepare_contours`]; `None` as above.
+    pub fn contours_ready(&mut self, id: TileId, p: Option<Prepared>) {
+        self.contours_wanted.retain(|w| *w != id);
+        let slot = p.map_or(Slot::Empty, |p| self.loaded(p, Vec::new()));
+        self.contours.insert(id, slot);
+        self.edition += 1;
+        self.dirty = true;
+        self.place_again = true;
+    }
+
+    /// Anything of the relief is on the screen, or on its way out.
+    fn relief_shown(&self) -> bool {
+        self.terrain.is_some() && (self.relief.any() || self.shade > 0.0 || self.surface > 0.0)
+    }
+
+    /// Chooses terrain and contours for a view, uploads what is new.
+    fn update_relief(&mut self, view: &View) -> Vec<Piece> {
+        self.terrain_wanted.clear();
+        self.contours_wanted.clear();
+        let shown = self.relief_shown();
+        let Some(store) = &mut self.terrain else {
+            return Vec::new();
+        };
+        if !shown {
+            if !store.tiles.is_empty() {
+                store.tiles.clear();
+                self.contours.clear();
+                self.hills = Arc::default();
+                self.renderer.drop_raised();
+            }
+            return Vec::new();
+        }
+        let raised = self.surface > 0.0 || self.relief.surface;
+        if !raised {
+            self.renderer.drop_raised();
+        }
+        let places = store.places(view, view.ground().is_some());
+        self.terrain_wanted = store.wanted(&places);
+        let mut hills: Vec<TileId> = places.iter().filter_map(|p| store.source(p.id)).collect();
+        hills.sort_unstable_by_key(|t| (std::cmp::Reverse(t.z), t.x, t.y));
+        hills.dedup();
+        for id in &hills {
+            if store.attach(&self.renderer, *id, raised, self.frame) {
+                self.edition += 1;
+            }
+        }
+        if !hills.iter().eq(self.hills.iter().map(|h| &h.0)) {
+            let first = self.hills.is_empty();
+            self.hills = Arc::new(
+                hills
+                    .into_iter()
+                    .filter_map(|id| match store.tiles.get(&id) {
+                        Some(relief::Slot::Ready(h)) => Some((id, h.tile.clone())),
+                        _ => None,
+                    })
+                    .collect(),
+            );
+            if first && let Some(h) = store.height(self.camera.center) {
+                self.base = h;
+            }
+            // The next frame sees the ground of this one.
+            self.dirty = true;
+            self.place_again |= raised;
+        }
+        if !self.relief.contours {
+            return Vec::new();
+        }
+        let slot = |id: TileId| self.contours.get(&id);
+        let (wanted, pieces) = store.contours(
+            view,
+            |id| slot(id).is_some(),
+            |id| matches!(slot(id), Some(Slot::Ready(_))),
+        );
+        self.contours_wanted = wanted;
+        for p in &pieces {
+            if let Some(Slot::Ready(t)) = self.contours.get_mut(&p.place.id) {
+                t.used = self.frame;
+            }
+        }
+        pieces
+    }
+
+    /// Slopes look flat on small maps, where each cell is an average.
+    fn exaggeration(&self) -> f32 {
+        ((12.0 - self.camera.zoom).clamp(0.0, 9.0) * 0.28).exp2() as f32
+    }
+
+    /// Identity of everything that lies on the ground, see
+    /// [`ReliefFrame::key`].
+    fn flat_key(&self, view: &View, pieces: &[Piece], contours: &[Piece], shade: f32) -> u64 {
+        let mut h = DefaultHasher::new();
+        let c = &view.camera;
+        let (v, p) = (&view.viewport, &view.viewport.padding);
+        for f in [
+            c.center.x, c.center.y, c.zoom, c.bearing, c.pitch, v.width, v.height, v.ratio, p.top,
+            p.right, p.bottom, p.left, self.base, view.rise,
+        ] {
+            f.to_bits().hash(&mut h);
+        }
+        for p in pieces.iter().chain(contours) {
+            (p.place, p.clip.map(f32::to_bits)).hash(&mut h);
+        }
+        (self.edition, self.theme as u8, self.visible.0).hash(&mut h);
+        (shade.to_bits(), contours.len(), self.growth() > 0.0).hash(&mut h);
+        h.finish().max(1)
+    }
+
     // ------------------------------------------------------------- tiles --
 
     /// Tiles to load, the most important first. A tile that disappears from
@@ -275,15 +629,17 @@ impl Engine {
 
     /// A tile prepared by [`crate::prepare::prepare`] elsewhere.
     pub fn tile_ready(&mut self, id: TileId, p: Prepared, blob: Vec<u8>) {
-        let gpu = self.renderer.upload(&p);
-        let labels = p.labels.into_iter().map(Arc::new).collect();
-        let slot = Loaded {
-            gpu,
-            labels,
+        let slot = self.loaded(p, blob);
+        self.arrived(id, slot);
+    }
+
+    fn loaded(&self, p: Prepared, blob: Vec<u8>) -> Slot {
+        Slot::Ready(Box::new(Loaded {
+            gpu: self.renderer.upload(&p),
+            labels: p.labels.into_iter().map(Arc::new).collect(),
             blob,
             used: self.frame,
-        };
-        self.arrived(id, Slot::Ready(Box::new(slot)));
+        }))
     }
 
     /// A blob as the server sent it; prepared on this thread.
@@ -312,6 +668,7 @@ impl Engine {
         self.wanted.retain(|w| *w != id);
         self.tiles.insert(id, s);
         self.decoded.retain(|d| d.0 != id);
+        self.edition += 1;
         self.dirty = true;
         self.place_again = true;
     }
@@ -358,35 +715,46 @@ impl Engine {
     }
 
     fn evict(&mut self) {
-        let mut total: usize = self
-            .tiles
-            .values()
-            .map(|s| {
-                if let Slot::Ready(t) = s {
-                    t.bytes()
-                } else {
-                    64
+        let mut total = 0;
+        // Last use, kind, tile, size.
+        let mut old: Vec<(u64, u8, TileId, usize)> = Vec::new();
+        for (kind, map) in [(0, &self.tiles), (1, &self.contours)] {
+            for (id, s) in map {
+                let Slot::Ready(t) = s else {
+                    total += 64;
+                    continue;
+                };
+                total += t.bytes();
+                if t.used < self.frame {
+                    old.push((t.used, kind, *id, t.bytes()));
                 }
-            })
-            .sum();
+            }
+        }
+        for (id, s) in self.terrain.iter().flat_map(|t| &t.tiles) {
+            let relief::Slot::Ready(h) = s else {
+                total += 64;
+                continue;
+            };
+            total += h.bytes();
+            if h.used < self.frame {
+                old.push((h.used, 2, *id, h.bytes()));
+            }
+        }
         if total <= self.budget {
             return;
         }
-        let mut old: Vec<(u64, TileId, usize)> = self
-            .tiles
-            .iter()
-            .filter_map(|(id, s)| match s {
-                Slot::Ready(t) if t.used < self.frame => Some((t.used, *id, t.bytes())),
-                _ => None,
-            })
-            .collect();
         old.sort_unstable();
-        for (_, id, bytes) in old {
+        for (_, kind, id, bytes) in old {
             if total <= self.budget {
                 break;
             }
             total -= bytes;
-            self.tiles.remove(&id);
+            match (kind, &mut self.terrain) {
+                (0, _) => drop(self.tiles.remove(&id)),
+                (1, _) => drop(self.contours.remove(&id)),
+                (_, Some(t)) => drop(t.tiles.remove(&id)),
+                _ => {}
+            }
         }
     }
 
@@ -401,6 +769,7 @@ impl Engine {
         let tiles: usize = self
             .tiles
             .values()
+            .chain(self.contours.values())
             .map(|s| {
                 if let Slot::Ready(t) = s {
                     t.gpu.bytes
@@ -409,7 +778,19 @@ impl Engine {
                 }
             })
             .sum();
-        tiles + self.renderer.shared_bytes()
+        tiles + self.terrain_bytes() + self.renderer.shared_bytes()
+    }
+
+    /// Terrain textures on the GPU.
+    pub fn terrain_bytes(&self) -> usize {
+        self.terrain
+            .iter()
+            .flat_map(|t| t.tiles.values())
+            .map(|s| match s {
+                relief::Slot::Ready(h) => h.gpu.as_ref().map_or(0, |g| g.bytes),
+                relief::Slot::Empty => 0,
+            })
+            .sum()
     }
 
     // ------------------------------------------------------------ frames --
@@ -427,6 +808,7 @@ impl Engine {
     fn advance(&mut self, now: f64) {
         if let Some(a) = self.animation {
             self.set(a.at(now));
+            self.clear();
             if a.finished(now) {
                 self.animation = None;
             }
@@ -467,8 +849,12 @@ impl Engine {
         let goal = f32::from(u8::from(self.buildings_3d));
         let step = if self.reduced_motion { 1.0 } else { ms / 350.0 };
         self.raise += (goal - self.raise).clamp(-step, step);
-        let rising = self.raise != goal;
+        let mut rising = self.raise != goal;
+        rising |= self.step_relief(step, f64::from(ms));
 
+        let view = self.view();
+        let contours = self.update_relief(&view);
+        // The ground may have just appeared.
         let view = self.view();
         let (want, pieces) = self.pieces(&view);
         self.update_wanted(&want);
@@ -494,7 +880,9 @@ impl Engine {
         {
             let sources: Vec<(Piece, &[Arc<LabelSource>])> = pieces
                 .iter()
-                .filter_map(|p| match self.tiles.get(&p.place.id) {
+                .map(|p| (p, &self.tiles))
+                .chain(contours.iter().map(|p| (p, &self.contours)))
+                .filter_map(|(p, from)| match from.get(&p.place.id) {
                     Some(Slot::Ready(t)) => Some((*p, &t.labels[..])),
                     _ => None,
                 })
@@ -524,14 +912,42 @@ impl Engine {
         if let Some(b) = self.overlays.rebuild(&view, self.built.as_ref()) {
             self.renderer.update_overlay(&b);
             self.built = Some(b);
+            self.edition += 1;
         }
         let mut points = Vec::new();
         self.overlays.points(&view, &mut points);
 
         let rows = self.rows();
         let growth = self.growth() as f32;
+        let shade = self.shade_strength(&view);
+        let exaggeration = self.exaggeration();
+        let shown = self.relief_shown();
+        let key = self.flat_key(&view, &pieces, &contours, shade);
+        let relief = self
+            .terrain
+            .as_ref()
+            .filter(|_| shown)
+            .map(|store| ReliefFrame {
+                plots: store
+                    .places(&view, view.ground().is_some())
+                    .into_iter()
+                    .map(|p| store.plot(p))
+                    .collect(),
+                contours: contours
+                    .iter()
+                    .filter_map(|p| match self.contours.get(&p.place.id) {
+                        Some(Slot::Ready(t)) => Some((*p, &t.gpu)),
+                        _ => None,
+                    })
+                    .collect(),
+                floors: pieces.iter().map(|p| store.plot(p.place)).collect(),
+                shade,
+                exaggeration,
+                key,
+            });
         let tiles = &self.tiles;
         let frame = Frame {
+            relief,
             view: &view,
             theme: self.theme,
             rows: &rows,
@@ -550,9 +966,46 @@ impl Engine {
         self.renderer.draw(&frame, target, size);
     }
 
+    /// Moves the switches of the relief; true while they are on their way.
+    fn step_relief(&mut self, step: f32, ms: f64) -> bool {
+        if self.terrain.is_none() {
+            return false;
+        }
+        let to = |on: bool, v: &mut f32| {
+            let goal = f32::from(u8::from(on));
+            *v += (goal - *v).clamp(-step, step);
+            *v != goal
+        };
+        let was = self.surface;
+        let mut busy = to(self.relief.shading, &mut self.shade);
+        // Nothing rises before there is something to raise.
+        if !self.relief.surface || !self.hills.is_empty() {
+            busy |= to(self.relief.surface, &mut self.surface);
+        }
+        // Labels stand on the surface and move with it, the last step included.
+        self.place_again |= self.surface != was;
+        busy |= self.follow_ground(ms);
+        if self.surface > 0.0 && self.animation.is_none() && self.follow {
+            self.clear();
+        }
+        self.dirty |= busy;
+        busy
+    }
+
+    fn shade_strength(&self, view: &View) -> f32 {
+        // A raised surface without any light would not look raised.
+        let lift = view.ground().map_or(0.0, |g| g.lift as f32);
+        let on = self.shade.max(0.6 * lift);
+        // Streets need calm ground, and the data has no more to say there.
+        on * (1.0 - 0.5 * smoothstep(13.5, 17.0, self.camera.zoom) as f32)
+    }
+
     /// True when everything the view needs is loaded and drawn.
     pub fn idle(&self) -> bool {
-        !self.needs_frame() && self.wanted.is_empty()
+        !self.needs_frame()
+            && self.wanted.is_empty()
+            && self.terrain_wanted.is_empty()
+            && self.contours_wanted.is_empty()
     }
 
     // ----------------------------------------------------------- queries --

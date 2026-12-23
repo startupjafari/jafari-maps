@@ -1,9 +1,10 @@
 //! Datasets, tiles, feature cards, search and routes.
 
 use crate::App;
-use crate::data::{Dataset, DatasetInfo};
+use crate::data::{Dataset, DatasetInfo, TileSet};
 use crate::error::{ApiError, ApiResult, Body, Path, Query};
 use crate::features;
+use crate::terrain::{self, Elevation, Sampler, TerrainSet};
 use crate::web::none_match;
 use axum::Json;
 use axum::extract::State;
@@ -11,8 +12,9 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use geocore::{Coord, TileId};
 use geosearch::{Hit, SearchQuery, SearchResponse};
-use routing::{Lang, RouteError, RouteRequest, RouteResponse};
-use serde::Deserialize;
+use routing::{Lang, Route, RouteError, RouteRequest, Waypoint};
+use serde::{Deserialize, Serialize};
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 pub async fn datasets(State(app): State<Arc<App>>) -> Response {
@@ -35,10 +37,40 @@ fn corrupted(d: &Dataset, file: &str, e: impl std::fmt::Display) -> ApiError {
     )
 }
 
+type TilePath = (String, String, u8, u32, u32);
+/// Tiles, their zooms and content type.
+type Served<'a> = (&'a Arc<TileSet>, RangeInclusive<u8>, &'static str);
+
 pub async fn tile(
     State(app): State<Arc<App>>,
-    Path((id, version, z, x, y)): Path<(String, String, u8, u32, u32)>,
+    Path(path): Path<TilePath>,
     headers: HeaderMap,
+) -> ApiResult<Response> {
+    serve_tile(&app, path, &headers, "tiles.jgf", |d| {
+        let m = &d.manifest;
+        let tiles = d.tiles.as_ref()?;
+        Some((tiles, m.min_zoom..=m.max_zoom, "application/x-jafari-tile"))
+    })
+}
+
+pub async fn terrain_tile(
+    State(app): State<Arc<App>>,
+    Path(path): Path<TilePath>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    serve_tile(&app, path, &headers, "terrain.jgf", |d| {
+        let t = d.terrain.as_ref()?;
+        let zooms = 0..=t.info.max_zoom;
+        Some((&t.tiles, zooms, "application/x-jafari-terrain"))
+    })
+}
+
+fn serve_tile(
+    app: &App,
+    (id, version, z, x, y): TilePath,
+    headers: &HeaderMap,
+    file: &str,
+    pick: fn(&Dataset) -> Option<Served>,
 ) -> ApiResult<Response> {
     let d = app
         .catalog
@@ -53,23 +85,19 @@ pub async fn tile(
         })?;
     let tile = TileId::new(z, x, y)
         .ok_or_else(|| ApiError::bad_request("there is no tile with this address"))?;
-    let tiles = d
-        .tiles
-        .as_ref()
-        .filter(|_| (d.manifest.min_zoom..=d.manifest.max_zoom).contains(&z))
+    let (tiles, _, content_type) = pick(&d)
+        .filter(|(_, zooms, _)| zooms.contains(&z))
         .ok_or_else(ApiError::not_found)?;
     let etag = tiles.etag(tile);
-    let mut r = if none_match(&headers, &etag) {
+    let mut r = if none_match(headers, &etag) {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
         // The file is mapped: this is a lookup in memory and no copy.
-        match tiles.get(tile).map_err(|e| corrupted(&d, "tiles.jgf", e))? {
+        match tiles.get(tile).map_err(|e| corrupted(&d, file, e))? {
             Some(bytes) => {
                 let mut r = axum::body::Body::from(bytes).into_response();
-                r.headers_mut().insert(
-                    header::CONTENT_TYPE,
-                    HeaderValue::from_static("application/x-jafari-tile"),
-                );
+                r.headers_mut()
+                    .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
                 r
             }
             None => StatusCode::NO_CONTENT.into_response(),
@@ -315,15 +343,93 @@ pub async fn reverse(
 }
 
 #[derive(Deserialize)]
-pub struct RouteParams {
+pub struct DatasetParam {
     dataset: Option<String>,
+}
+
+const MAX_HEIGHTS: usize = 512;
+
+#[derive(Deserialize)]
+pub struct ElevationRequest {
+    points: Vec<[f64; 2]>,
+}
+
+#[derive(Serialize)]
+pub struct Heights {
+    /// In the order of the points; `null`: unknown.
+    heights: Vec<Option<f64>>,
+}
+
+pub async fn elevation(
+    State(app): State<Arc<App>>,
+    Query(q): Query<DatasetParam>,
+    Body(r): Body<ElevationRequest>,
+) -> ApiResult<Json<Heights>> {
+    if !(1..=MAX_HEIGHTS).contains(&r.points.len()) {
+        return Err(ApiError::bad_request("send 1 to 512 points"));
+    }
+    for p in &r.points {
+        point(Some(p[1]), Some(p[0]))?;
+    }
+    let (list, _) = candidates(
+        &app,
+        q.dataset.as_deref(),
+        None,
+        |d| d.terrain.is_some(),
+        "no_terrain_data",
+    )?;
+    let shared = app.clone();
+    app.route_pool
+        .run(move || {
+            let mut heights = vec![None; r.points.len()];
+            // The most specific dataset first, the others fill the gaps.
+            for d in &list {
+                let Some(t) = &d.terrain else { continue };
+                let mut sampler = Sampler::new(t, &shared.heights);
+                for (h, p) in heights.iter_mut().zip(&r.points) {
+                    if h.is_none() {
+                        *h = sampler
+                            .height(*p)
+                            .map_err(|e| corrupted(d, "terrain.jgf", e))?
+                            .map(|h| (h * 10.0).round() / 10.0);
+                    }
+                }
+            }
+            Ok(Json(Heights { heights }))
+        })
+        .await?
+}
+
+/// What the routing engine found, with what only the server knows.
+#[derive(Serialize)]
+pub struct RouteAnswer {
+    routes: Vec<RouteWithHeights>,
+    waypoints: Vec<Waypoint>,
+}
+
+#[derive(Serialize)]
+struct RouteWithHeights {
+    #[serde(flatten)]
+    route: Route,
+    /// Whether the slopes changed the duration.
+    relief: bool,
+    elevation: Option<Elevation>,
+}
+
+/// Damaged heights cost the profile and not the route.
+fn elevation_of(app: &App, d: &Dataset, t: &TerrainSet, r: &Route) -> Option<Elevation> {
+    let mut sampler = Sampler::new(t, &app.heights);
+    terrain::profile(&mut sampler, &r.geometry, &r.structures).unwrap_or_else(|e| {
+        corrupted(d, "terrain.jgf", e);
+        None
+    })
 }
 
 pub async fn route(
     State(app): State<Arc<App>>,
-    Query(q): Query<RouteParams>,
+    Query(q): Query<DatasetParam>,
     Body(r): Body<RouteRequest>,
-) -> ApiResult<Json<RouteResponse>> {
+) -> ApiResult<Json<RouteAnswer>> {
     if !(2..=25).contains(&r.points.len()) {
         return Err(ApiError::bad_request("a route needs 2 to 25 points"));
     }
@@ -347,6 +453,7 @@ pub async fn route(
             "no dataset covers all points",
         ));
     }
+    let shared = app.clone();
     app.route_pool
         .run(move || {
             let mut first_error = None;
@@ -355,7 +462,22 @@ pub async fn route(
             for d in &list {
                 let Some(router) = &d.router else { continue };
                 match router.route(&r) {
-                    Ok(found) => return Ok(Json(found)),
+                    Ok(found) => {
+                        let relief = router.uses_relief(r.profile);
+                        let heights = |route: &Route| {
+                            let t = d.terrain.as_ref()?;
+                            elevation_of(&shared, d, t, route)
+                        };
+                        let routes = found.routes.into_iter().map(|route| RouteWithHeights {
+                            elevation: heights(&route),
+                            relief,
+                            route,
+                        });
+                        return Ok(Json(RouteAnswer {
+                            routes: routes.collect(),
+                            waypoints: found.waypoints,
+                        }));
+                    }
                     Err(e) => {
                         let e = route_error(d, e, r.lang);
                         if e.status != StatusCode::NOT_FOUND {

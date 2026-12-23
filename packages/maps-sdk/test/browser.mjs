@@ -17,7 +17,8 @@ const tiles = process.env.JMAPS_TILES ?? globSync(join(repo, '.deploy/data/datas
 const serve = join(repo, 'target/release/examples/map_serve');
 if (!tiles || !existsSync(serve)) throw new Error('set JMAPS_TILES and run: cargo build --release -p mapengine --example map_serve');
 const port = 9246;
-const server = spawn(serve, [tiles, pkg, String(port)], { stdio: ['ignore', 'pipe', 'inherit'] });
+const terrain = process.env.JMAPS_TERRAIN ?? join(repo, '.deploy/data/samples/terrain-almaty.jgf');
+const server = spawn(serve, [tiles, pkg, String(port), ...(existsSync(terrain) ? [terrain] : [])], { stdio: ['ignore', 'pipe', 'inherit'] });
 await new Promise((ok, fail) => (server.stdout.once('data', ok), server.once('exit', () => fail(new Error('the tile server stopped')))));
 
 const executablePath = globSync(join(homedir(), '.cache/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell'))[0];
@@ -100,6 +101,13 @@ try {
     assert.ok(after[1] > before[1] + 0.4);
     near(after[0][0], before[0][0], 1e-6, 'lng');
     assert.ok((await events(page, 'moveend')).length > 0);
+  });
+  await check('a change of a single frame ends with idle too', async () => {
+    for (const theme of ['light', 'dark']) {
+      await clear(page);
+      await page.evaluate((t) => window.map.setTheme(t), theme);
+      await idle(page);
+    }
   });
   await check('right button turns and tilts, keyboard resets', async () => {
     await page.mouse.move(500, 300);
@@ -275,6 +283,68 @@ try {
     await shot(p, 'phone');
     await p.close();
   });
+  if (!existsSync(terrain)) console.log('skip relief: no terrain file');
+  else {
+    await check('relief: nothing is loaded until it is asked for', async () => {
+      page = await browser.newPage({ viewport: { width: 700, height: 450 } });
+      const asked = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+      page.on('request', (r) => r.url().includes('/terrain/') && asked.push(r.url()));
+      await page.goto(`http://127.0.0.1:${port}/test/page.html?backend=${backend}&relief&zoom=12&lng=77.0806&lat=43.1283`);
+      await page.waitForFunction(() => window.map || window.failure, null, { timeout: 60_000 });
+      await idle(page);
+      assert.equal(asked.length, 0);
+      assert.equal(await page.evaluate(() => map.elevation([77.0806, 43.1283])), null);
+      await clear(page);
+      await page.evaluate(() => map.setRelief({ shading: true }));
+      await idle(page);
+      assert.ok(asked.length > 0 && asked.every((u) => /\/api\/v1\/terrain\/kazakhstan\/dev\/\d+\/\d+\/\d+$/.test(u)), asked[0]);
+      assert.deepEqual(await page.evaluate(() => map.relief()), { shading: true, contours: false, surface: false });
+      // The server gives 2289.9 m for this point.
+      near(await page.evaluate(() => map.elevation([77.0806, 43.1283])), 2289.9, 2, 'elevation');
+      assert.equal(await page.evaluate(() => map.elevation([70, 50])), null);
+      await shot(page, 'shading');
+    });
+    await check('relief: contours', async () => {
+      await clear(page);
+      await page.evaluate(() => (map.setTheme('light'), map.setRelief({ contours: true })));
+      await idle(page);
+      await shot(page, 'contours');
+      assert.deepEqual(await events(page, 'error'), []);
+    });
+    await check('relief: the raised surface', async () => {
+      await clear(page);
+      await page.evaluate(() => (map.setRelief({ surface: true }), map.jumpTo({ pitch: 60, bearing: 30 })));
+      await idle(page);
+      await page.waitForTimeout(300);
+      await shot(page, 'surface');
+      const p = await page.evaluate(() => map.project(map.unproject([360, 260])));
+      near(p[0], 360, 0.1, 'x');
+      near(p[1], 260, 0.1, 'y');
+      const before = await page.evaluate(() => map.unproject([360, 260]));
+      await page.mouse.move(360, 260);
+      await page.mouse.down();
+      await page.mouse.move(300, 290, { steps: 4 });
+      const after = await page.evaluate((w) => map.project(w), before);
+      await page.mouse.up();
+      near(after[0], 300, 3, 'dragged x');
+      near(after[1], 290, 3, 'dragged y');
+    });
+    await check('relief comes back after the device is lost', async () => {
+      await clear(page);
+      await page.evaluate((b) => {
+        if (b === 'webgpu') map.jumpTo({ zoom: 12 });
+        else document.querySelector('canvas').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+      }, backend);
+      if (backend === 'webgl2') await page.waitForFunction(() => window.events.some((e) => e[0] === 'error' && e[1].code === 'gpu'));
+      await idle(page);
+      assert.equal(await page.evaluate(() => map.relief().surface), true);
+      const c = await camera(page);
+      assert.ok((await page.evaluate((w) => map.elevation(w), c.center)) > 500);
+      await page.close();
+    });
+  }
   const real = errors.filter((e) => !/GroupMarkerNotSet|status of 503/.test(e));
   await check('no errors in the console', () => assert.deepEqual(real, []));
 } finally {

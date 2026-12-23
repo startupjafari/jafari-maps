@@ -2,12 +2,14 @@
 //!
 //! map_snapshot TILES.jgf OUT.png LNG LAT ZOOM [bearing=0] [pitch=0] [theme=dark]
 //!          [lang=ru] [size=1280x800] [ratio=1] [globe] [route]
+//!          [terrain=TERRAIN.jgf] [shading] [contours] [surface]
 
 use geoformat::{Container, FileKind};
 use mapengine::camera::{Camera, Projection, World};
 use mapengine::engine::Engine;
 use mapengine::labels::Language;
 use mapengine::overlay::{Overlay, OverlayKind};
+use mapengine::relief::Relief;
 use mapengine::style::Theme;
 
 #[path = "../tests/common/mod.rs"]
@@ -30,8 +32,15 @@ fn main() {
     };
     let (mut size, mut ratio) = ([1280u32, 800u32], 1.0);
     let mut setup: Vec<Setup> = Vec::new();
+    let (mut relief, mut terrain) = (Relief::default(), None);
     for a in &args[5..] {
         match a.split_once('=').unwrap_or((a, "")) {
+            ("terrain", v) => {
+                terrain = Some(Container::open(v.as_ref(), FileKind::Raster).expect("terrain.jgf"));
+            }
+            ("shading", _) => relief.shading = true,
+            ("contours", _) => relief.contours = true,
+            ("surface", _) => relief.surface = true,
             ("bearing", v) => camera.bearing = num(v),
             ("pitch", v) => camera.pitch = num(v),
             ("ratio", v) => ratio = num(v),
@@ -113,13 +122,22 @@ fn main() {
         f(&mut bench.engine);
     }
     bench.engine.jump(camera);
-    bench.settle(&file);
+    match &terrain {
+        Some(t) => {
+            common::use_terrain(&mut bench.engine, t);
+            bench.engine.set_relief(relief);
+            bench.settle_relief(Some(&file), t);
+        }
+        None => bench.settle(&file),
+    }
     let px = bench.picture();
     common::write_png(args[1].as_ref(), px, bench.pixels());
     eprintln!(
-        "{} tiles, {:.1} MB on GPU, {} labels",
+        "{} tiles, {:.1} MB on GPU ({:.1} MB terrain), {} labels, {:?}",
         bench.engine.tile_count(),
         bench.engine.gpu_bytes() as f64 / 1e6,
-        bench.engine.visible_labels().len()
+        bench.engine.terrain_bytes() as f64 / 1e6,
+        bench.engine.visible_labels().len(),
+        bench.engine.camera()
     );
 }

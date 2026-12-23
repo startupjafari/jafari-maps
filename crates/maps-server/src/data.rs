@@ -5,6 +5,7 @@
 
 use crate::features::FeatureIndex;
 use crate::store::AuditEvent;
+use crate::terrain::{TerrainInfo, TerrainSet};
 use anyhow::{Context, bail, ensure};
 use bytes::Bytes;
 use geocore::{BBox, Coord, TileId};
@@ -55,6 +56,7 @@ pub enum Capability {
     Tiles,
     Search,
     Routing,
+    Terrain,
     /// Feature cards; becomes available when the id index is ready.
     Features,
 }
@@ -70,6 +72,7 @@ pub struct DatasetInfo<'a> {
     max_zoom: u8,
     attribution: Vec<Attribution>,
     capabilities: Vec<Capability>,
+    terrain: Option<TerrainInfo>,
 }
 
 self_cell::self_cell!(
@@ -107,9 +110,8 @@ impl AsRef<[u8]> for TileBytes {
 }
 
 impl TileSet {
-    fn open(path: &Path, blake3: &str) -> anyhow::Result<Self> {
-        let file = Container::open(path, FileKind::Tiles)?;
-        let cell = TileCell::try_new(file, |f| f.blobs(geoformat::tile::BLOBS))?;
+    pub fn new(file: Container, blobs: [u8; 3], blake3: &str) -> anyhow::Result<Self> {
+        let cell = TileCell::try_new(file, |f| f.blobs(blobs))?;
         Ok(Self {
             cell,
             tag: blake3.chars().take(16).collect(),
@@ -158,6 +160,7 @@ pub struct Dataset {
     pub features: Option<FeatureSet>,
     pub search: Option<geosearch::SearchIndex>,
     pub router: Option<routing::Router>,
+    pub terrain: Option<TerrainSet>,
     /// Changes when the version or its manifest does.
     signature: blake3::Hash,
 }
@@ -180,6 +183,7 @@ impl Dataset {
             (Capability::Tiles, self.tiles.is_some()),
             (Capability::Search, self.search.is_some()),
             (Capability::Routing, self.router.is_some()),
+            (Capability::Terrain, self.terrain.is_some()),
             (Capability::Features, indexed),
         ];
         DatasetInfo {
@@ -194,6 +198,7 @@ impl Dataset {
                 .into_iter()
                 .filter_map(|(c, on)| on.then_some(c))
                 .collect(),
+            terrain: self.terrain.as_ref().map(|t| t.info),
         }
     }
 
@@ -297,9 +302,11 @@ fn load(path: &Path, m: Manifest, signature: blake3::Hash, full: bool) -> anyhow
             broken.push((name.to_owned(), format!("{e:#}")));
         }
     };
-    let (mut tiles, mut features, mut search, mut router) = (None, None, None, None);
+    let (mut tiles, mut features, mut search) = (None, None, None);
+    let (mut router, mut terrain) = (None, None);
     open("tiles.jgf", &mut |p, sum| {
-        tiles = Some(Arc::new(TileSet::open(p, sum)?));
+        let file = Container::open(p, FileKind::Tiles)?;
+        tiles = Some(Arc::new(TileSet::new(file, geoformat::tile::BLOBS, sum)?));
         Ok(())
     });
     open("features.jgf", &mut |p, _| {
@@ -317,6 +324,10 @@ fn load(path: &Path, m: Manifest, signature: blake3::Hash, full: bool) -> anyhow
         router = Some(routing::Router::open(p)?);
         Ok(())
     });
+    open("terrain.jgf", &mut |p, sum| {
+        terrain = Some(TerrainSet::open(p, sum)?);
+        Ok(())
+    });
     let [w, s, e, n] = m.bbox;
     let dataset = Dataset {
         bbox: BBox {
@@ -328,6 +339,7 @@ fn load(path: &Path, m: Manifest, signature: blake3::Hash, full: bool) -> anyhow
         features,
         search,
         router,
+        terrain,
         signature,
     };
     Ok(Loaded { dataset, broken })

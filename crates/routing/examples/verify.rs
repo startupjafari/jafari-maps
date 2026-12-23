@@ -1,5 +1,5 @@
 //! Compares the finished file with plain Dijkstra on the real network:
-//! `cargo run --release -p routing --example verify -- FILE.osm.pbf graph.jgf [SOURCES] [TARGETS]`
+//! `cargo run --release -p routing --example verify -- FILE.osm.pbf graph.jgf [SOURCES] [TARGETS] [TERRAIN.jgf]`
 //!
 //! Every source gives one full Dijkstra tree compared at random targets; the
 //! set of avoided roads changes from source to source.
@@ -19,13 +19,13 @@ fn random(state: &mut u64) -> u64 {
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [pbf, graph, rest @ ..] = &args[..] else {
-        anyhow::bail!("usage: verify FILE.osm.pbf graph.jgf [SOURCES] [TARGETS]");
+        anyhow::bail!("usage: verify FILE.osm.pbf graph.jgf [SOURCES] [TARGETS] [TERRAIN.jgf]");
     };
     let number = |i: usize, d: usize| rest.get(i).and_then(|v| v.parse().ok()).unwrap_or(d);
     let (sources, targets) = (number(0, 50), number(1, 40));
     let router = Router::open(graph.as_ref())?;
     router.verify()?;
-    let roads = check::Roads::read(pbf.as_ref())?;
+    let roads = check::Roads::read(pbf.as_ref(), rest.get(2).map(AsRef::as_ref))?;
     let mut wrong_total = 0;
     for p in Profile::ALL {
         let reference = check::Reference::new(&roads, p);

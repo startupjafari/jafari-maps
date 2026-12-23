@@ -266,7 +266,7 @@ function Workspace() {
         <div className="credit">
           <Position />
           <ScaleBar />
-          <span className="credit__text">{dataset && <Credits dataset={dataset} />}</span>
+          <span className="credit__text">{dataset && <Credits dataset={dataset} onMap />}</span>
         </div>
         <MapControls />
         {phone && <Quick />}

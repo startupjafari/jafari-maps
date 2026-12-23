@@ -9,6 +9,7 @@ mod openapi;
 /// The hand-made road networks of the routing tests.
 #[path = "../../../routing/tests/common/mod.rs"]
 mod osm;
+mod terrain;
 
 pub use client::{Client, Reply};
 
