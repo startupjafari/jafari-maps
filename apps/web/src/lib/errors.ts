@@ -42,15 +42,18 @@ export function explain(e: unknown): { title: string; text?: string } {
     case 'no_profile':
       return { title: t().route.noProfile, text: t().route.noProfileText };
   }
-  // The Data Center: the same words for a refusal and for a failed job.
-  const known: Record<string, string> = t().admin.center.problems;
-  if (known[e.code]) return { title: known[e.code]! };
-  // The Data Engine and the updates: a refusal, or the code of the last run.
-  const more: Record<string, string> = { ...t().admin.sources.problems, ...t().admin.updates.problems };
-  if (more[e.code]) return { title: more[e.code]!.replace(/\.$/, '') };
+  const known = problem(e.code);
+  if (known) return { title: known.replace(/\.$/, '') };
   if (e.status === 401) return { title: d.unauthorized };
   if (e.status === 403) return { title: d.forbidden };
   if (e.status === 413) return { title: d.too_large };
   if (e.status >= 400 && e.status < 500) return { title: d.bad_request, text: d.bad_requestText };
   return { title: d.server, text: d.serverText };
 }
+
+/** Words for a code of the Data Center, the Data Engine and the updates: the same for a refusal, a failed job and the journal. */
+export const problem = (code: string): string | undefined => {
+  const { center, sources, updates } = t().admin;
+  const all: Record<string, string> = { ...updates.problems, ...sources.problems, ...center.problems };
+  return Object.hasOwn(all, code) ? all[code] : undefined;
+};

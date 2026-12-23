@@ -1275,6 +1275,15 @@ button.row:hover,
     display: none;
   }
 }
+/* Beside the tools the credit takes a second line; narrower, the tools end above it. */
+@media (min-width: 1140px) {
+  .stage:has(.sheet[data-side='left']) > .credit {
+    max-width: calc(100% - var(--sheet-w) - 3 * var(--gap));
+  }
+}
+.credit > :not(.credit__text) {
+  flex: none;
+}
 @media (max-width: 1259px) {
   .modes > .mode {
     flex-direction: column;

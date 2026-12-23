@@ -89,6 +89,15 @@ export default function ViewSheet({ onClose }: { onClose(): void }) {
               map?.setBuildings3d(on);
             }}
           />
+          <ToggleTile
+            label={t.view.disputed}
+            hint={t.view.disputedHint}
+            checked={s.disputedDashed}
+            onChange={(on) => {
+              set({ disputedDashed: on });
+              map?.setDisputedBorders(on ? 'dashed' : 'solid');
+            }}
+          />
         </div>
       </div>
       {dataset?.terrain && (
@@ -112,22 +121,6 @@ export default function ViewSheet({ onClose }: { onClose(): void }) {
           </div>
         </div>
       )}
-      <div className="section">
-        <h3>{t.view.disputed}</h3>
-        <Segmented
-          label={t.view.disputed}
-          value={s.disputedDashed ? 'dashed' : 'solid'}
-          onChange={(v) => {
-            set({ disputedDashed: v === 'dashed' });
-            map?.setDisputedBorders(v);
-          }}
-          options={[
-            { value: 'solid', label: t.view.solid },
-            { value: 'dashed', label: t.view.dashed },
-          ]}
-        />
-        <p className="muted small">{t.view.disputedHint}</p>
-      </div>
       {usable.length > 1 && dataset && (
         <div className="section">
           <Select

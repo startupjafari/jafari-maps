@@ -3,9 +3,9 @@ import { ScrollText } from 'lucide-react';
 import { useState } from 'react';
 import { useT } from '../../i18n';
 import { api } from '../../lib/api';
-import { auditDetails } from '../../lib/auditDetails';
+import { auditDetails, auditTarget } from '../../lib/auditDetails';
 import { useLoad } from '../../lib/data';
-import { explain } from '../../lib/errors';
+import { explain, problem } from '../../lib/errors';
 import { useFormat } from '../../lib/format';
 import { Failure } from '../search/SearchSheet';
 import { Table, TableSkeleton } from './Table';
@@ -34,7 +34,7 @@ export function AuditTab() {
   if (!data) return <TableSkeleton />;
   const rows = [...data, ...older];
   if (!rows.length) return <State icon={ScrollText} title={a.empty} />;
-  const details = (d: Record<string, unknown>) => auditDetails(d, { words: a, roles: t.auth.roles, bytes: f.bytes, date: f.date });
+  const details = (d: Record<string, unknown>) => auditDetails(d, { words: a, roles: t.auth.roles, bytes: f.bytes, date: f.date, problem });
   return (
     <>
       <Note>{a.privacy}</Note>
@@ -46,7 +46,7 @@ export function AuditTab() {
           { key: 'when', label: a.when, num: true, cell: (r) => f.date(r.time, true) },
           { key: 'who', label: a.who, cell: (r) => r.actor.name ?? a.actors[r.actor.type] },
           { key: 'what', label: a.what, cell: (r) => (a.actions as Record<string, string>)[r.action] ?? <code>{r.action}</code> },
-          { key: 'details', label: a.details, cell: (r) => <span className="muted wrap">{details(r.details) || '—'}</span> },
+          { key: 'details', label: a.details, cell: (r) => <span className="muted wrap">{[auditTarget(r.target), details(r.details)].filter(Boolean).join('; ') || '—'}</span> },
           { key: 'ip', label: a.ip, num: true, cell: (r) => r.ip ?? '—' },
         ]}
       />

@@ -101,7 +101,8 @@ function Suggestions() {
         ))}
       </ul>
       {!options.length && loading && <ListSkeleton rows={4} />}
-      {!options.length && !loading && !empty && <State icon={SearchX} title={t.search.none} text={t.search.noneText} />}
+      {/* Always here: a screen reader tells what appears in it while the focus stays in the field. */}
+      <div role="status">{!options.length && !loading && !empty && <State icon={SearchX} title={t.search.none} text={t.search.noneText} />}</div>
       {phone && recent}
       {empty && (
         <div className="section">

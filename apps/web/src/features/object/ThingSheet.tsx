@@ -54,7 +54,7 @@ export default function ThingSheet({ thing, onClose }: { thing: Thing; onClose()
   if (error && !card) {
     const gone = error instanceof ApiError && error.status === 404;
     return (
-      <Sheet id={id} title={gone ? c.thing.gone : t.errors.server} onClose={onClose}>
+      <Sheet id={id} title={(gone ? theme : '') || (gone ? c.thing.gone : t.errors.server)} onClose={onClose}>
         {gone ? <State icon={MapPinOff} title={c.thing.gone} text={c.thing.goneText} /> : <Failure error={error} retry={reload} />}
       </Sheet>
     );

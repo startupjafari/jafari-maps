@@ -167,8 +167,10 @@ test('keeps places in the browser and says so', async ({ page }) => {
   await expect(sheet(page).locator('.item')).toHaveCount(1);
   await page.reload();
   await expect(sheet(page).locator('.item')).toHaveCount(1);
-  await sheet(page).getByRole('button', { name: /^Удалить/ }).click();
+  await sheet(page).getByRole('button', { name: /^Удалить/ }).press('Enter');
   await expect(sheet(page).locator('.item')).toHaveCount(0);
+  // The button went away with its row: the keyboard is still in the sheet.
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('#sheet'))).toBe(true);
   await page.getByRole('button', { name: 'Вернуть', exact: true }).click();
   await expect(sheet(page).locator('.item')).toHaveCount(1);
 });
@@ -188,6 +190,32 @@ test('imports, restyles and exports a layer', async ({ page }) => {
   expect(file.suggestedFilename()).toBe('Прогулка.kml');
   await page.reload();
   await expect(sheet(page).locator('.layer')).toHaveCount(1);
+  await sheet(page).locator('.layer').getByRole('button', { name: 'Удалить' }).press('Enter');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Удалить' }).press('Enter');
+  await expect(sheet(page).locator('.layer')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('#sheet'))).toBe(true);
+});
+
+test('two points of an area are not saved as a line', async ({ page }) => {
+  await ready(page, `${ALMATY}&p=measure`);
+  const save = sheet(page).getByRole('button', { name: 'Сохранить слой' });
+  for (let i = 0; i < 2; i++) await sheet(page).getByRole('button', { name: 'Точка в центре' }).click();
+  await expect(save).toBeEnabled();
+  await sheet(page).getByRole('radio', { name: 'Площадь' }).click();
+  await expect(save).toBeDisabled();
+});
+
+test('a slow server: what is awaited is said, the interface answers at once', async ({ page }) => {
+  await page.route('**/api/v1/search?*', async (r) => {
+    await new Promise((f) => setTimeout(f, 2500));
+    await r.continue().catch(() => {});
+  });
+  await ready(page, ALMATY);
+  await field(page).fill('аптека');
+  await expect(sheet(page).getByRole('status', { name: 'Загрузка' })).toBeVisible({ timeout: 2000 });
+  // A new word does not wait for the old answer.
+  await field(page).fill('абая');
+  await expect(sheet(page).getByRole('option').first()).toContainText(/абая/i);
 });
 
 test('switches language and theme without a reload', async ({ page }) => {
@@ -267,6 +295,19 @@ test('every tool uses the whole height and shows everything at once', async ({ p
     const box = (await sheet(page).boundingBox())!;
     expect(box.y + box.height, id).toBeCloseTo(930 - 12, 0);
     expect(await page.locator('.sheet__body').evaluate((e) => e.scrollHeight - e.clientHeight), id).toBeLessThanOrEqual(0);
+  }
+});
+
+test('the credit and the scale stay in sight beside the tools', async ({ page }) => {
+  for (const width of [1140, 1280, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    await ready(page, `${ALMATY}&p=layers`);
+    await expect.poll(async () => (await sheet(page).boundingBox())!.y).toBe(80);
+    const tools = (await sheet(page).boundingBox())!;
+    const credit = (await page.locator('.credit').boundingBox())!;
+    const apart = credit.x >= tools.x + tools.width || credit.y >= tools.y + tools.height;
+    expect(apart, String(width)).toBe(true);
+    expect(credit.y + credit.height, String(width)).toBeLessThanOrEqual(900);
   }
 });
 
