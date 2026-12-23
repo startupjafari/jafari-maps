@@ -108,13 +108,13 @@ pub fn build_tiles(
 /// country would take many times the space of the result while they are
 /// sorted; the two highest zooms are most of them.
 fn passes(features: u64, max: u8) -> Vec<RangeInclusive<u8>> {
-    if features < LARGE_MAP || max < 3 {
-        return vec![0..=max];
-    }
-    vec![0..=max - 2, max - 1..=max - 1, max..=max]
+    let large = features >= LARGE_MAP && max >= 3;
+    let first = if large { max - 2 } else { max };
+    let alone = (first + 1..=max).map(|z| z..=z);
+    std::iter::once(0..=first).chain(alone).collect()
 }
 
-const LARGE_MAP: u64 = 400 << 20;
+const LARGE_MAP: u64 = 300 << 20;
 
 /// Cuts everything into tiles of the zooms of `cutter`.
 fn cut(
