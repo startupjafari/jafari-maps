@@ -1,5 +1,6 @@
 //! Server configuration. The command line fills it in.
 
+use crate::ldap::LdapConfig;
 use crate::net::IpNet;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -11,6 +12,42 @@ pub struct Tls {
     pub cert: PathBuf,
     /// PEM private key.
     pub key: PathBuf,
+}
+
+/// Where the server stands. The server itself never opens connections to the
+/// outside in any mode, except to the configured directory (LDAP).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Mode {
+    Online,
+    #[default]
+    OnPremise,
+    /// No network but the own one: the directory must have a private address
+    /// and nothing may be downloaded.
+    AirGapped,
+}
+
+impl Mode {
+    pub const ALL: [Self; 3] = [Self::Online, Self::OnPremise, Self::AirGapped];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Online => "online",
+            Self::OnPremise => "on-premise",
+            Self::AirGapped => "air-gapped",
+        }
+    }
+}
+
+impl std::str::FromStr for Mode {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, String> {
+        Self::ALL
+            .into_iter()
+            .find(|m| m.name() == s.trim())
+            .ok_or_else(|| "the mode is online, on-premise or air-gapped".into())
+    }
 }
 
 /// Where the encryption keys come from.
@@ -64,6 +101,13 @@ pub struct Limits {
     /// Memory for decoded terrain tiles, about 264 kB each; shared by all
     /// datasets.
     pub height_cache_bytes: usize,
+    /// One part of an uploaded map package.
+    pub chunk_bytes: usize,
+    /// For requests under `/api/v1/data/`: a part may come over a slow line,
+    /// and switching to another version checks all its files first.
+    pub data_timeout: Duration,
+    /// Unfinished uploads of map packages.
+    pub uploads: usize,
 }
 
 impl Default for Limits {
@@ -92,6 +136,9 @@ impl Default for Limits {
             route_queue: 32,
             route_timeout: Duration::from_secs(15),
             height_cache_bytes: 64 << 20,
+            chunk_bytes: 8 << 20,
+            data_timeout: Duration::from_secs(600),
+            uploads: 16,
         }
     }
 }
@@ -99,7 +146,7 @@ impl Default for Limits {
 #[derive(Clone, Debug)]
 pub struct Config {
     pub listen: SocketAddr,
-    /// Contains `datasets/`; the server only reads it.
+    /// Contains `datasets/`; the server only reads it, unless `manage_data`.
     pub data_dir: PathBuf,
     /// The server's own files: database, keys, indexes. Private.
     pub state_dir: PathBuf,
@@ -124,6 +171,12 @@ pub struct Config {
     pub verify_data: bool,
     /// How often `current` and the manifests are checked for changes.
     pub reload_interval: Duration,
+    pub mode: Mode,
+    /// Lets administrators of the first organization install, switch and
+    /// delete datasets over HTTP.
+    pub manage_data: bool,
+    /// Sign-in through a directory.
+    pub ldap: Option<LdapConfig>,
     pub limits: Limits,
 }
 
@@ -143,6 +196,9 @@ impl Config {
             metrics_token: None,
             verify_data: true,
             reload_interval: Duration::from_secs(5),
+            mode: Mode::default(),
+            manage_data: false,
+            ldap: None,
             limits: Limits::default(),
         }
     }
@@ -155,6 +211,16 @@ impl Config {
 
     pub fn database(&self) -> PathBuf {
         self.state_dir.join("maps.db")
+    }
+
+    /// Names and public keys of those whose map packages are accepted.
+    pub fn trust_dir(&self) -> PathBuf {
+        self.state_dir.join("trust")
+    }
+
+    /// Signs the packages made here.
+    pub fn package_key(&self) -> PathBuf {
+        self.state_dir.join("package.key")
     }
 
     /// Session cookies get `Secure` when browsers reach us over HTTPS.

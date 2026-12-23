@@ -267,6 +267,8 @@ pub enum Guesser {
     Ip(IpAddr),
     /// A browser that has signed in to this account before.
     Device([u8; 16]),
+    /// Somebody who knows the password of an account and tries codes.
+    Code([u8; 16]),
 }
 
 struct Failures {

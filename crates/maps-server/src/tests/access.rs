@@ -51,7 +51,11 @@ async fn first_start_needs_the_console_token_once() {
 /// route is covered without touching this test.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_route_enforces_its_access() {
-    let s = TestServer::with(|_, c| c.public_access = false).await;
+    let s = TestServer::with(|_, c| {
+        c.public_access = false;
+        c.manage_data = true;
+    })
+    .await;
     let mut owner = s.org("owner").await;
     let mut callers = vec![(None, None, s.client())];
     for role in ["viewer", "editor", "admin"] {
@@ -71,7 +75,9 @@ async fn every_route_enforces_its_access() {
             .replace("{dataset}", "none")
             .replace("{version}", "1")
             .replace("{z}/{x}/{y}", "0/0/0")
-            .replace("{id}", "nothing");
+            .replace("{id}", "nothing")
+            .replace("{file}", "nothing.jmp")
+            .replace("{order}", "pause");
         for (role, scope, client) in &callers {
             let allowed = match r.access {
                 Access::Open => true,
@@ -79,6 +85,7 @@ async fn every_route_enforces_its_access() {
                     role.is_some() || scope.is_some_and(|s| want.is_none_or(|w| w == s))
                 }
                 Access::User(want) => role.is_some_and(|r| r >= want),
+                Access::Data { .. } => role.is_some_and(|r| r >= Role::Admin),
                 Access::Org {
                     role: want,
                     scope: w,
@@ -373,11 +380,12 @@ async fn role_rules_and_session_ends() {
             .await;
         assert_eq!(r.status, 403, "an admin must not promote to {role}");
     }
-    for p in [path("owner"), path("admin")] {
+    // The own password has its own way, whatever the role.
+    for (p, status) in [(path("owner"), 403), (path("admin"), 409)] {
         let r = admin
             .json("PATCH", &p, json!({"password": "another password"}))
             .await;
-        assert_eq!(r.status, 403);
+        assert_eq!(r.status, status);
         assert_eq!(admin.delete(&p).await.status, 403);
     }
     for (method, body) in [
@@ -585,4 +593,39 @@ async fn addresses_are_limited_separately() {
     assert_eq!(neighbour.get("/api/v1/datasets").await.status, 429);
     let mut other = s.client().header("x-forwarded-for", "2001:db8:1::1");
     assert_eq!(other.get("/api/v1/datasets").await.status, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn own_password_and_factor_are_not_changed_as_an_administrator() {
+    let s = TestServer::new().await;
+    let mut owner = s.org("owner").await;
+    let mut admin = s.user(&mut owner, "admin", "admin").await;
+    let mut deputy = s.user(&mut owner, "deputy", "owner").await;
+    for (c, login) in [(&mut owner, "owner"), (&mut admin, "admin")] {
+        let me = c.get("/api/v1/auth/me").await.json();
+        let path = format!("/api/v1/users/{}", me["user"]["id"].as_str().unwrap());
+        // Beside other fields too, and then nothing of it happens.
+        for body in [
+            json!({"password": "another password"}),
+            json!({"password": "another password", "name": "New name"}),
+        ] {
+            let r = c.json("PATCH", &path, body).await;
+            assert_eq!((r.status, r.code().as_str()), (409, "use_password_change"));
+        }
+        let r = c.json("PATCH", &path, json!({"totp": false})).await;
+        assert_eq!((r.status, r.code().as_str()), (403, "forbidden"));
+        assert_eq!(c.get("/api/v1/auth/me").await.json(), me);
+        s.sign_in(login).await;
+        let body = json!({"current": "wrong", "new": "another password"});
+        let r = c.post("/api/v1/auth/password", body).await;
+        assert_eq!(r.code(), "wrong_password");
+        let body = json!({"current": PASSWORD, "new": "another password"});
+        assert_eq!(c.post("/api/v1/auth/password", body).await.status, 204);
+    }
+    // Others are still helped by those who manage them.
+    let me = admin.get("/api/v1/auth/me").await.json();
+    let path = format!("/api/v1/users/{}", me["user"]["id"].as_str().unwrap());
+    let body = json!({"password": PASSWORD, "totp": false});
+    assert_eq!(deputy.json("PATCH", &path, body).await.status, 200);
+    s.sign_in("admin").await;
 }

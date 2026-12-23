@@ -51,7 +51,7 @@ fn openapi_matches_router() {
         let (session, api_key, anonymous) = match r.access {
             Access::Open => (false, false, true),
             Access::Map { .. } => (true, true, true),
-            Access::User(_) => (true, false, false),
+            Access::User(_) | Access::Data { .. } => (true, false, false),
             Access::Org { .. } => (true, true, false),
         };
         if r.path != "/metrics" {
@@ -62,6 +62,9 @@ fn openapi_matches_router() {
         if let Access::User(role) | Access::Org { role, .. } = r.access {
             let line = format!("x-role: {}", role.name());
             assert!(has(&line), "{key:?} must have `{line}`");
+        }
+        if matches!(r.access, Access::Data { .. }) {
+            assert!(has("x-role: admin"), "{key:?} must have `x-role: admin`");
         }
         if let Access::Map { scope: Some(s), .. } | Access::Org { scope: s, .. } = r.access {
             let line = format!("x-scope: {}", serde_json::to_string(&s).unwrap());

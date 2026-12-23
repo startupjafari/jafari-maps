@@ -1,7 +1,7 @@
 //! The table of routes: what exists, who may call it, what answers.
 
 use crate::App;
-use crate::api::{account, geo, manage, personal, system};
+use crate::api::{account, data_center, geo, manage, personal, system};
 use crate::auth::{Access, guard};
 use crate::store::{Role, Scope};
 use axum::Router;
@@ -34,6 +34,8 @@ fn route<H: Handler<T, Arc<App>>, T: 'static>(
     }
 }
 
+const UPLOAD: &str = "/api/v1/data/uploads/{id}";
+
 pub fn routes() -> Vec<Route> {
     const GET: Method = Method::GET;
     const POST: Method = Method::POST;
@@ -55,6 +57,7 @@ pub fn routes() -> Vec<Route> {
         role: Role::Editor,
         scope: Scope::LayersWrite,
     };
+    let data = Access::Data { change: true };
     let (viewer, admin) = (User(Role::Viewer), User(Role::Admin));
     vec![
         route(GET, "/healthz", Open, system::healthz),
@@ -66,6 +69,19 @@ pub fn routes() -> Vec<Route> {
         route(POST, "/api/v1/auth/logout", viewer, account::sign_out),
         route(GET, "/api/v1/auth/me", viewer, account::me),
         route(POST, "/api/v1/auth/password", viewer, account::password),
+        route(POST, "/api/v1/auth/totp/begin", viewer, account::totp_begin),
+        route(
+            POST,
+            "/api/v1/auth/totp/confirm",
+            viewer,
+            account::totp_confirm,
+        ),
+        route(
+            POST,
+            "/api/v1/auth/totp/disable",
+            viewer,
+            account::totp_disable,
+        ),
         route(GET, "/api/v1/datasets", map(None, false), geo::datasets),
         route(
             GET,
@@ -105,7 +121,50 @@ pub fn routes() -> Vec<Route> {
         route(POST, "/api/v1/layers", write, personal::layer_create),
         route(GET, "/api/v1/layers/{id}", read, personal::layer_get),
         route(PUT, "/api/v1/layers/{id}", write, personal::layer_replace),
+        route(PATCH, "/api/v1/layers/{id}", write, personal::layer_update),
         route(DELETE, "/api/v1/layers/{id}", write, personal::layer_delete),
+        route(
+            GET,
+            "/api/v1/data/status",
+            Access::Data { change: false },
+            data_center::status,
+        ),
+        route(GET, "/api/v1/data/packages", data, data_center::packages),
+        route(
+            DELETE,
+            "/api/v1/data/packages/{file}",
+            data,
+            data_center::package_delete,
+        ),
+        route(GET, "/api/v1/data/uploads", data, data_center::uploads),
+        route(
+            POST,
+            "/api/v1/data/uploads",
+            data,
+            data_center::upload_create,
+        ),
+        route(PUT, UPLOAD, data, data_center::upload_put),
+        route(DELETE, UPLOAD, data, data_center::upload_delete),
+        route(GET, "/api/v1/data/jobs", data, data_center::jobs),
+        route(POST, "/api/v1/data/jobs", data, data_center::job_create),
+        route(
+            POST,
+            "/api/v1/data/jobs/{id}/{order}",
+            data,
+            data_center::job_steer,
+        ),
+        route(
+            POST,
+            "/api/v1/data/datasets/{id}/{version}/activate",
+            data,
+            data_center::dataset_activate,
+        ),
+        route(
+            DELETE,
+            "/api/v1/data/datasets/{id}/{version}",
+            data,
+            data_center::dataset_delete,
+        ),
     ]
 }
 
@@ -113,11 +172,10 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
     let limits = &app.config.limits;
     let mut out = Router::new();
     for r in routes() {
-        let layers = matches!(r.access, Access::Org { .. });
-        let body = if layers {
-            limits.layer_bytes
-        } else {
-            limits.body_bytes
+        let body = match r.access {
+            Access::Org { .. } => limits.layer_bytes,
+            Access::Data { .. } if r.path == UPLOAD => limits.chunk_bytes,
+            _ => limits.body_bytes,
         };
         let handler = r.handler.layer(DefaultBodyLimit::max(body)).layer(
             axum::middleware::from_fn_with_state((app.clone(), r.access), guard),

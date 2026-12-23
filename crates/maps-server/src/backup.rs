@@ -175,7 +175,7 @@ pub fn restore(config: &Config, from: &Path) -> anyhow::Result<Option<PathBuf>> 
         let s = SqliteStore::open(&copy, Keyring::load(&config.key_source(), false)?)?;
         let e = AuditEvent::system("backup.restore")
             .details(serde_json::json!({ "backup": info.created }));
-        s.drop_sessions(e)?;
+        s.after_restore(e)?;
     }
     File::open(&copy)?.sync_all()?;
 

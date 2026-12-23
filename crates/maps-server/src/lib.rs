@@ -13,6 +13,8 @@ mod data;
 mod error;
 mod features;
 mod geojson;
+mod jobs;
+mod ldap;
 mod metrics;
 mod net;
 mod pool;
@@ -20,9 +22,12 @@ mod routes;
 mod serve;
 mod store;
 mod terrain;
+mod totp;
+mod uploads;
 mod web;
 
-pub use config::{Config, KeySource, Limits, Tls};
+pub use config::{Config, KeySource, Limits, Mode, Tls};
+pub use ldap::LdapConfig;
 pub use net::IpNet;
 
 use anyhow::Context;
@@ -59,6 +64,12 @@ struct App {
     layer_permits: Arc<Semaphore>,
     connections: Arc<Semaphore>,
     setup_token: Option<blake3::Hash>,
+    directory: Option<Arc<ldap::Directory>>,
+    jobs: Arc<jobs::Jobs>,
+    uploads: uploads::Uploads,
+    packages: api::data_center::PackageCache,
+    /// Switching and deleting versions of datasets, one at a time.
+    versions: std::sync::Mutex<()>,
 }
 
 impl App {
@@ -80,6 +91,7 @@ pub struct Handle {
     stop: watch::Sender<bool>,
     server: tokio::task::JoinHandle<()>,
     watcher: tokio::task::JoinHandle<()>,
+    people: tokio::task::JoinHandle<()>,
     _lock: backup::StateLock,
 }
 
@@ -105,6 +117,9 @@ impl Handle {
         let _ = self.stop.send(true);
         let _ = self.server.await;
         let _ = self.watcher.await;
+        let _ = self.people.await;
+        let jobs = self.app.jobs.clone();
+        let _ = tokio::task::spawn_blocking(move || jobs.stop()).await;
     }
 }
 
@@ -149,20 +164,51 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         .map(serve::CertStore::open)
         .transpose()?;
     let acceptor = certs.as_ref().map(|c| c.acceptor()).transpose()?;
+    let directory = config
+        .ldap
+        .clone()
+        .map(|l| ldap::Directory::new(l, config.mode))
+        .transpose()?
+        .map(Arc::new);
     let c = config.clone();
-    let (lock, store, configured) = tokio::task::spawn_blocking(move || {
+    let (lock, store, configured, jobs, uploads) = tokio::task::spawn_blocking(move || {
         let lock = backup::lock_state(&c.state_dir)?;
         let store = backup::open_store(&c)?;
         let configured = store.configured()?;
         crypto::dummy_hash();
-        anyhow::Ok((lock, store, configured))
+        let store: Arc<dyn Store> = Arc::new(store);
+        let uploads = if c.manage_data {
+            let dir = c.data_dir.join("packages");
+            std::fs::create_dir_all(&dir)
+                .and_then(|()| tempfile::tempfile_in(&dir))
+                .with_context(|| {
+                    format!(
+                        "managing data needs a writable directory: {}",
+                        dir.display()
+                    )
+                })?;
+            api::data_center::sweep(&c.data_dir);
+            uploads::Uploads::open(&c.data_dir, c.limits.uploads)
+        } else {
+            uploads::Uploads::none(&c.data_dir)
+        };
+        let jobs = Arc::new(jobs::Jobs::open(&c, store.clone())?);
+        if c.manage_data {
+            jobs.start()?;
+        }
+        anyhow::Ok((lock, store, configured, jobs, uploads))
     })
     .await??;
     let setup_token = (!configured).then(crypto::new_token);
     let l = config.limits.clone();
     let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
     let app = Arc::new(App {
-        store: Arc::new(store),
+        store,
+        directory,
+        jobs,
+        uploads,
+        packages: Default::default(),
+        versions: Default::default(),
         catalog: Catalog::new(&config.data_dir, &config.state_dir, config.verify_data),
         heights: terrain::HeightCache::new(l.height_cache_bytes),
         cache: AuthCache::default(),
@@ -192,7 +238,8 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         app.metrics.clone(),
         stopped.clone(),
     ));
-    let watcher = tokio::spawn(watch_files(app.clone(), certs, stopped));
+    let watcher = tokio::spawn(watch_files(app.clone(), certs, stopped.clone()));
+    let people = tokio::spawn(watch_people(app.clone(), stopped));
     tracing::info!(%addr, tls = app.config.tls.is_some(), "listening");
     if !app.config.https() && !addr.ip().is_loopback() {
         tracing::warn!("passwords and positions travel unencrypted: configure TLS or public_url");
@@ -204,6 +251,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         stop,
         server,
         watcher,
+        people,
         _lock: lock,
     })
 }
@@ -231,6 +279,28 @@ async fn watch_files(
     }
 }
 
+/// Ends the sessions of people the directory does not let in any more and
+/// follows changes of their groups.
+async fn watch_people(app: Arc<App>, mut stop: watch::Receiver<bool>) {
+    let Some(directory) = &app.directory else {
+        return;
+    };
+    let mut heard = Instant::now();
+    loop {
+        tokio::select! {
+            () = tokio::time::sleep(directory.recheck_every()) => {}
+            () = serve::stopped(&mut stop) => return,
+        }
+        let done = tokio::select! {
+            r = app.recheck_people(directory, &mut heard) => r,
+            () = serve::stopped(&mut stop) => return,
+        };
+        if let Err(e) = done {
+            tracing::error!(code = e.code, "cannot check the people from the directory");
+        }
+    }
+}
+
 fn service(app: &Arc<App>) -> axum::Router {
     routes::router(app)
         .layer(from_fn_with_state(app.clone(), auth::cors))
@@ -251,7 +321,13 @@ async fn envelope(State(app): State<Arc<App>>, req: Request, next: Next) -> Resp
         .map_or("other".to_owned(), |m| m.as_str().to_owned());
     let id = crypto::hex(&crypto::random::<8>());
     let api = req.uri().path().starts_with("/api/");
-    let mut r = match tokio::time::timeout(app.config.limits.request_timeout, next.run(req)).await {
+    let limits = &app.config.limits;
+    let limit = if route.starts_with("/api/v1/data/") {
+        limits.data_timeout
+    } else {
+        limits.request_timeout
+    };
+    let mut r = match tokio::time::timeout(limit, next.run(req)).await {
         Ok(r) => r,
         Err(_) => ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,

@@ -15,17 +15,18 @@
 
 | Код HTTP | `code` |
 |---|---|
-| 400 | `bad_request`, `bad_bearing`, `invalid_password`, `invalid_layer` |
-| 401 | `unauthorized`, `invalid_credentials`, `invalid_setup_token` |
-| 403 | `forbidden`, `csrf`, `origin_not_allowed`, `scope_missing` |
-| 404 | `not_found`, `unknown_dataset`, `unknown_version`, `no_search_data`, `no_routing_data`, `no_terrain_data`, `outside_coverage`, `point_too_far`, `no_route` |
+| 400 | `bad_request`, `bad_bearing`, `bad_vehicle`, `invalid_password`, `wrong_password`, `totp_invalid`, `invalid_layer` |
+| 401 | `unauthorized`, `invalid_credentials`, `totp_required`, `totp_invalid`, `invalid_setup_token` |
+| 403 | `forbidden`, `csrf`, `origin_not_allowed`, `scope_missing`, `data_locked` |
+| 404 | `not_found`, `unknown_dataset`, `unknown_version`, `no_search_data`, `no_routing_data`, `no_terrain_data`, `outside_coverage`, `point_too_far`, `no_route`, `no_profile` |
 | 405 | `method_not_allowed` |
-| 409 | `already_configured`, `login_taken`, `last_owner`, `quota_exceeded` |
+| 409 | `already_configured`, `login_taken`, `last_owner`, `quota_exceeded`, `managed_by_directory`, `use_password_change`, `totp_enabled`, `totp_disabled`, `dataset_active`, `dataset_rejected`, `in_use`, `job_state`, `file_exists`, `wrong_offset`, `no_signing_key` |
 | 413 | `too_large` |
 | 415 | `unsupported_media_type` |
 | 429 | `rate_limited` (есть `Retry-After`) |
 | 500 | `internal`, `data_corrupted` |
-| 503 | `overloaded`, `timeout`, `preparing`, `not_ready` (есть `Retry-After`) |
+| 503 | `overloaded`, `timeout`, `preparing`, `not_ready`, `directory_unavailable` (есть `Retry-After`) |
+| 507 | `no_space` |
 
 ## Вход
 
@@ -34,19 +35,44 @@
 `Authorization: Bearer jmk_…`.
 
 ```jsonc
-GET  /api/v1/auth/status    → { "setup_required": false, "public_access": true, "version": "0.1.0" }   // без входа
+GET  /api/v1/auth/status    → { "setup_required": false, "public_access": true, "version": "0.2.0",
+                                "mode": "on-premise", "ldap": false }   // без входа
 POST /api/v1/auth/setup     { "token": "…из консоли сервера…", "organization": "Моя компания",
                               "login": "owner", "name": "Имя", "password": "не короче 12 знаков" } → 201 Me
-POST /api/v1/auth/login     { "login": "owner", "password": "…" } → Me
+POST /api/v1/auth/login     { "login": "owner", "password": "…", "totp": "123456" /* если включён второй фактор */ } → Me
 GET  /api/v1/auth/me        → Me; без входа — 401
 POST /api/v1/auth/password  { "current": "…", "new": "…" } → 204; остальные сессии закрываются; wrong_password — неверен текущий, invalid_password — слаб новый
 POST /api/v1/auth/logout    → 204
 // Me
-{ "user": { "id": "…", "login": "owner", "name": "Имя", "role": "owner" }, "organization": { "id": "…", "name": "…" } }
+{ "user": { "id": "…", "login": "owner", "name": "Имя", "role": "owner",
+            "totp": false, "origin": "local" }, "organization": { "id": "…", "name": "…" } }
 ```
 
 `login` — 2–64 знака `a-z 0-9 . _ @ + -`, регистр не различается, уникален на весь сервер. Подбор замедляется по адресу
 клиента (`429`), учётная запись при этом не блокируется.
+
+**Каталог организации.** Если сервер подключён к LDAP или Active Directory (`ldap: true`), тот же `/auth/login` принимает и
+учётные записи каталога. У них `origin: "ldap"`; имя, роль и пароль ведёт каталог, поэтому их изменение здесь —
+`409 managed_by_directory`. Отключить, удалить или сбросить второй фактор можно. Каталог не отвечает — вход получает обычный
+`401 invalid_credentials` (подробность — в журнале сервера), а подтверждение своего пароля — `503 directory_unavailable`.
+
+### Второй фактор
+
+TOTP по RFC 6238: SHA-1, 6 цифр, 30 секунд — то, что понимают распространённые приложения.
+
+```jsonc
+POST /api/v1/auth/totp/begin    { "password": "…" }                → { "secret": "BASE32", "uri": "otpauth://totp/…" }
+POST /api/v1/auth/totp/confirm  { "code": "123456" }               → { "recovery_codes": ["ABCD-EFGH-IJKL-MNOP", …] }   // 10, один раз
+POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
+```
+
+- `begin` ничего не включает; фактор действует с `confirm`. Включение, выключение и сброс закрывают остальные сессии.
+- Вход: верный пароль без кода — `401 totp_required`, неверный или уже использованный код — `401 totp_invalid`. При неверном
+  пароле ответ всегда `invalid_credentials`: включён ли фактор, он не сообщает. У вошедшего пользователя те же ошибки имеют
+  код HTTP 400 (`totp_invalid`, `wrong_password`): его сессия в порядке.
+- Код принимается один раз, с допуском ±30 секунд. Вместо него подходит запасной код — тоже один раз, регистр, пробелы и
+  дефисы не важны.
+- Потерян телефон и запасные коды — администратор сбрасывает фактор: `PATCH /api/v1/users/{id} {"totp": false}`; себе — нельзя.
 
 ## Карта, поиск, маршруты
 
@@ -62,6 +88,9 @@ POST /api/v1/auth/logout    → 204
 
 - **Наборы данных.** `capabilities` перечисляет только то, что построено и открылось: `tiles`, `search`, `routing`,
   `terrain`, а также `features` — готовы карточки объектов (индекс к ним сервер строит сам при первом открытии набора).
+  `profiles` — виды транспорта, для которых в графе есть маршруты: `car`, `foot`, `bicycle`, `truck`; без графа — пусто.
+- **Отдельные источники.** Данные, чья лицензия не позволяет слить их с основными, лежат в своих файлах, но ищутся вместе: у
+  такого найденного объекта есть поле `source`, а карточка открывается тем же запросом `/features/{dataset}/{id}`.
 - **Тайлы.** Адрес содержит версию, поэтому ответ неизменяем (`immutable`); есть `ETag` и `304`. Пустой тайл — `204`,
   масштаб вне `min_zoom..max_zoom` — `404`. После смены версии предыдущая отдаётся до следующей смены.
 - **Выбор набора.** Необязательный параметр `dataset` у `search`, `reverse` и `route` (в строке запроса) называет набор
@@ -73,6 +102,9 @@ POST /api/v1/auth/logout    → 204
 - **Рельеф.** Поле `terrain` набора — `{"max_zoom": 11, "bbox": [запад, юг, восток, север]}` или `null`. Тайлы рельефа
   подчиняются тем же правилам, что и тайлы карты; масштабы — `0..max_zoom`, `204` — высот здесь нет. Формат —
   [`GEOFORMAT.md`](GEOFORMAT.md), источник и обязательная подпись — [`TERRAIN.md`](TERRAIN.md).
+- **Грузовик.** Профиль `truck` принимает `vehicle: {height, width, length, weight, axle_load, hazmat}` — метры и тонны, все
+  поля необязательны; умолчания и учитываемые ограничения — в [`ROUTING.md`](ROUTING.md). `vehicle` с другим профилем или
+  невозможные размеры — `400 bad_vehicle`; в графе нет профиля — `404 no_profile`.
 - **Пробок нет**: `duration` — по разрешённым скоростям и типу дороги.
 
 ### Высоты
@@ -124,7 +156,7 @@ POST /api/v1/auth/logout    → 204
 |---|---|---|
 | `GET /api/v1/users` | admin | |
 | `POST /api/v1/users` | admin | `{login, name, role, password}` → 201 |
-| `PATCH /api/v1/users/{id}` | admin | любые из `{name, role, password, disabled}` |
+| `PATCH /api/v1/users/{id}` | admin | любые из `{name, role, password, disabled}`; `totp: false` — сбросить второй фактор. Свой пароль так не сменить (`409 use_password_change`, нужен `/auth/password`), свой фактор не сбросить (`403`) |
 | `DELETE /api/v1/users/{id}` | admin | 204 |
 | `GET /api/v1/keys` | admin | |
 | `POST /api/v1/keys` | admin | `{name, scopes, rate_per_min?, allowed_origins?, expires_at?}` → 201, поле `key` — единственный раз |
@@ -133,6 +165,7 @@ POST /api/v1/auth/logout    → 204
 | `GET/POST /api/v1/places`, `PATCH/DELETE /api/v1/places/{id}` | любой вошедший, только свои | `{name, position, note?, color?}` |
 | `GET /api/v1/layers`, `GET /api/v1/layers/{id}` | viewer или ключ с `layers:read` | |
 | `POST /api/v1/layers`, `PUT/DELETE /api/v1/layers/{id}` | editor или ключ с `layers:write` | GeoJSON |
+| `PATCH /api/v1/layers/{id}` | editor или ключ с `layers:write` | `{access}` |
 
 Списки — просто массивы. Администратор управляет редакторами и наблюдателями; назначать и менять администраторов и
 владельцев может только владелец. Последнего владельца нельзя удалить, понизить или отключить. Смена пароля, роли
@@ -141,14 +174,15 @@ POST /api/v1/auth/logout    → 204
 ```jsonc
 // User
 { "id": "…", "login": "aida", "name": "Аида", "role": "editor", "disabled": false,
-  "created": "2026-12-22T10:00:00Z", "last_login": null }
+  "created": "2026-12-22T10:00:00Z", "last_login": null, "totp": false, "origin": "local" }
 // Key
 { "id": "…", "name": "Сайт", "prefix": "jmk_Ab12", "scopes": ["tiles", "search"], "rate_per_min": 600,
   "allowed_origins": ["https://example.kz"], "expires_at": null, "created": "…", "key": "jmk_…" /* только при создании */ }
 // Place
 { "id": "…", "name": "Дом", "note": "", "position": [76.9, 43.2], "color": "blue", "created": "…" }
-// Layer (в списке и в ответах POST/PUT)
-{ "id": "…", "name": "Склады", "features": 12, "bytes": 3456, "created": "…", "updated": "…" }
+// Layer (в списке и в ответах POST/PUT/PATCH)
+{ "id": "…", "name": "Склады", "features": 12, "bytes": 3456, "created": "…", "updated": "…",
+  "access": { "role": "viewer", "users": null } }
 // Audit
 { "id": 17, "time": "…", "action": "user.create", "actor": { "type": "user", "id": "…", "name": "owner" },
   "target": "…" /* или null */, "ip": "192.0.2.1" /* или null */, "details": { "role": "editor" } }
@@ -170,11 +204,53 @@ POST /api/v1/auth/logout    → 204
 поля верхнего уровня и объектов не сохраняются (`id`, `properties`, `geometry` — сохраняются). `GET /layers/{id}`
 возвращает `FeatureCollection` с `name`. `Content-Type` — `application/geo+json` или `application/json`.
 
+**Кто видит слой.** `access.role` — наименьшая роль (`viewer`, `editor` или `admin`), `access.users` — `id` людей, которым он
+открыт, или `null` — всем с этой ролью. По умолчанию — `{"role": "viewer", "users": null}`. Условия складываются: человек из
+списка с ролью ниже `role` слоя не увидит. Владелец видит все слои. Недоступный слой отвечает `404`, как несуществующий, и на
+чтение, и на изменение.
+
+- Доступ задаётся необязательным полем `access` рядом с `name` в `POST` и `PUT` или отдельно, без содержимого, — `PATCH`. `PUT`
+  без `access` прежний доступ сохраняет. В самом GeoJSON из `GET /layers/{id}` этого поля нет.
+- Нельзя закрыть слой от самого себя, требовать роль выше своей и назвать человека из другой организации: `400`.
+- Ключ API считается редактором, если у него есть `layers:write`, иначе наблюдателем; слои со списком людей ключам не видны.
+
+## Data Center
+
+Управление картой: пакеты `.jmp` ([`PACKAGES.md`](PACKAGES.md)), задания и версии наборов. Наборы общие для всех организаций,
+поэтому доступ есть только у администраторов и владельцев **первой** организации и только если сервер запущен с `--manage-data`;
+иначе — `403 data_locked`. Исключение — `GET /data/status`: администратор первой организации видит состояние и без этого ключа,
+с `manageable: false`. Ключи API сюда не допускаются.
+
+| Запрос | |
+|---|---|
+| `GET /api/v1/data/status` | режим, диск, все версии наборов с файлами, источниками и лицензиями, доверенные ключи |
+| `GET /api/v1/data/packages`, `DELETE …/packages/{file}` | файлы `<data>/packages/*.jmp`; `info.trusted_by: null` — ключ не доверенный, пакет не установится; `error` — код, если пакет не читается |
+| `POST /api/v1/data/uploads` | `{file, bytes}` → `201 {id, file, bytes, offset}` |
+| `PUT …/uploads/{id}?offset=` | тело — очередная часть до 8 МиБ → `{offset}`; последняя публикует файл |
+| `GET …/uploads`, `DELETE …/uploads/{id}` | незаконченные загрузки |
+| `POST /api/v1/data/jobs` | `{kind: "install", file}`, `{kind: "verify", dataset, version}`, `{kind: "export", dataset, version, files?, base?}` → `202 Job` |
+| `GET …/jobs`, `POST …/jobs/{id}/pause`, `/resume`, `/cancel` | задания, от новых к старым; `done` и `total` — байты |
+| `POST /api/v1/data/datasets/{id}/{version}/activate` | `204`, когда версия уже отдаётся |
+| `DELETE /api/v1/data/datasets/{id}/{version}` | `204`; действующую — `409 dataset_active` |
+
+- **Загрузка** продолжается после обрыва связи и перезапуска сервера: `GET /data/uploads` называет `offset`. Часть не с того места
+  ничего не меняет и получает `409 wrong_offset`, рядом с `error` — верный `offset`. Имя — латинские буквы, цифры, `.`, `_`, `-`, с
+  окончанием `.jmp`; занятое — `409 file_exists`. Место проверяется заранее с учётом других загрузок (`507`). Одновременно
+  открытых загрузок — до 16.
+- **Задания** идут по одному. После перезапуска незаконченные — `paused`, их продолжает человек. Установка продолжается с того же
+  места, проверка и экспорт — с начала. Приостановка и отмена работающего задания наступают через доли секунды: ответ ещё
+  показывает `running`. Причина отказа — `error`: коды из `PACKAGES.md`, `no_space` или `internal`.
+- **Установка** версию не включает: это отдельный шаг. `activate` перед сменой проверяет суммы всех файлов, поэтому на большом
+  наборе занимает минуты. Повреждённая версия не включается (`409 dataset_rejected`), прежняя продолжает работать.
+- **Экспорт** кладёт рядом с другими пакет `<набор>-<версия>.jmp` или, с `base`, `<набор>-<версия>-from-<база>.jmp`, подписанный
+  ключом сервера `<state>/package.key`; нет ключа — `409 no_signing_key`. Скачать пакет через API нельзя: заберите файл с узла.
+- Пакет или версия, нужные незаконченному заданию, не удаляются: `409 in_use`.
+
 ## Пределы частоты
 
 У ключа — свой `rate_per_min`; у пользователя и у адреса — общий предел и отдельный, меньший, для поиска, маршрутов и высот.
 IPv6 считается по сети /64. Превышение — `429` и `Retry-After`. Тяжёлые запросы идут через ограниченную очередь:
-переполнение — `503 overloaded`, слишком долгий расчёт — `503 timeout`.
+переполнение — `503 overloaded`, слишком долгий расчёт — `503 timeout`. Расчёт маршрута прекращается и по тайм-ауту, и когда клиент закрыл соединение.
 
 ## Состояние
 

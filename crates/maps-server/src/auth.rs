@@ -6,7 +6,7 @@ use crate::App;
 use crate::crypto::token_hash;
 use crate::error::{ApiError, ApiResult};
 use crate::net::{Client, OriginCheck, client_ip, ip_bucket, normalize_origin};
-use crate::store::{Account, ActorKind, ApiKey, AuditEvent, Role, Scope, now};
+use crate::store::{Account, ActorKind, ApiKey, AuditEvent, Reader, Role, Scope, now};
 use axum::extract::{Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
@@ -38,6 +38,9 @@ pub enum Access {
     User(Role),
     /// A user with the role or a key with the scope.
     Org { role: Role, scope: Scope },
+    /// An administrator of the first organization: map data is common to all.
+    /// `change` also needs [`crate::Config::manage_data`].
+    Data { change: bool },
 }
 
 /// The verified identity, in the request extensions.
@@ -64,6 +67,33 @@ impl Principal {
         match self {
             Self::User { account, .. } => Ok(account),
             _ => Err(ApiError::unauthorized()),
+        }
+    }
+
+    /// The account and the hash of the session token.
+    pub fn session(&self) -> ApiResult<(&Account, &[u8; 32])> {
+        match self {
+            Self::User { account, session } => Ok((account, session)),
+            _ => Err(ApiError::unauthorized()),
+        }
+    }
+
+    /// As whom this principal looks at layers. A key stands for the lowest
+    /// role that may do what its scopes allow, and is nobody by name.
+    pub fn reader(&self) -> Reader {
+        match self {
+            Self::User { account, .. } => Reader {
+                role: account.user.role,
+                user: Some(account.user.id.clone()),
+            },
+            Self::Key(k) if k.scopes.contains(&Scope::LayersWrite) => Reader {
+                role: Role::Editor,
+                user: None,
+            },
+            _ => Reader {
+                role: Role::Viewer,
+                user: None,
+            },
         }
     }
 
@@ -398,7 +428,21 @@ async fn authorize(app: &App, req: &Parts, ip: IpAddr, access: Access) -> ApiRes
             }
         }
         (Access::Org { scope, .. }, Principal::Key(k)) => check_key(app, k, headers, Some(scope))?,
-        (Access::User(_), Principal::Key(_)) => return Err(ApiError::forbidden()),
+        (Access::Data { change }, Principal::User { account, .. }) => {
+            if account.user.role < Role::Admin {
+                return Err(ApiError::forbidden());
+            }
+            if !account.first_org || (change && !app.config.manage_data) {
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "data_locked",
+                    "map data is managed by the first organization, when the server allows it",
+                ));
+            }
+        }
+        (Access::User(_) | Access::Data { .. }, Principal::Key(_)) => {
+            return Err(ApiError::forbidden());
+        }
         (_, Principal::Anonymous) => return Err(ApiError::unauthorized()),
     }
     Ok(p)
@@ -476,7 +520,7 @@ pub async fn cors(State(app): State<Arc<App>>, mut req: Request, next: Next) -> 
         if preflight {
             h.insert(
                 header::ACCESS_CONTROL_ALLOW_METHODS,
-                HeaderValue::from_static("GET, POST, PUT, DELETE"),
+                HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE"),
             );
             h.insert(
                 header::ACCESS_CONTROL_ALLOW_HEADERS,

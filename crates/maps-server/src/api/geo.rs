@@ -153,13 +153,19 @@ pub async fn feature(
     app.search_pool
         .run(move || {
             let set = d.features.as_ref().ok_or_else(ApiError::not_found)?;
-            let index = set.index().ok_or_else(ApiError::not_found)?;
-            let found = index
-                .find(&set.file, id)
-                .map_err(|e| corrupted(&d, "features.jgf", e))?;
-            features::card(&found, &lang)
-                .map(Json)
-                .ok_or_else(ApiError::not_found)
+            let own = [("features.jgf", set)];
+            let layers = d.extras.iter().map(|(name, set)| (&name[..], set));
+            for (name, set) in own.into_iter().chain(layers) {
+                // A layer without an index is logged where it was built.
+                let Some(index) = set.index() else { continue };
+                let found = index
+                    .find(&set.file, id)
+                    .map_err(|e| corrupted(&d, name, e))?;
+                if let Some(card) = features::card(&found, &lang) {
+                    return Ok(Json(card));
+                }
+            }
+            Err(ApiError::not_found())
         })
         .await?
 }
@@ -455,13 +461,13 @@ pub async fn route(
     }
     let shared = app.clone();
     app.route_pool
-        .run(move || {
+        .run_with(move |cancel| {
             let mut first_error = None;
             // Bounding boxes of neighbours overlap: when the smaller dataset
             // has no road there, the next one may.
             for d in &list {
                 let Some(router) = &d.router else { continue };
-                match router.route(&r) {
+                match router.route_with(&r, cancel) {
                     Ok(found) => {
                         let relief = router.uses_relief(r.profile);
                         let heights = |route: &Route| {
@@ -494,6 +500,9 @@ pub async fn route(
 
 fn route_error(d: &Dataset, e: RouteError, lang: Lang) -> ApiError {
     match StatusCode::from_u16(e.status()) {
+        Ok(s) if matches!(e, RouteError::Timeout) => {
+            ApiError::new(s, e.code(), e.message(lang)).retry(5)
+        }
         Ok(s) if s.is_client_error() => ApiError::new(s, e.code(), e.message(lang)),
         _ => corrupted(d, "graph.jgf", e),
     }

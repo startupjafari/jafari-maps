@@ -26,7 +26,7 @@ fn write_tiles(path: &Path, version: &str) {
 }
 
 fn write_features(path: &Path) {
-    let features: Vec<Feature> = (1..=5000u64)
+    let features = (1..=5000u64)
         .map(|i| Feature {
             id: FeatureId::new(SourceKind::Node, i * 7),
             class: Class::CAFE,
@@ -41,6 +41,10 @@ fn write_features(path: &Path) {
             .collect(),
         })
         .collect();
+    write_feature_file(path, features);
+}
+
+fn write_feature_file(path: &Path, features: Vec<Feature>) {
     let mut w = ContainerWriter::create(path, FileKind::Features).unwrap();
     let mut fw = FeatureWriter::new(&mut w).unwrap();
     for block in features.chunks(FeatureWriter::BLOCK) {
@@ -99,6 +103,17 @@ pub fn publish(data: &Path, id: &str, version: &str) {
 
 /// [`publish`] with a search index and a road graph.
 pub fn publish_full(data: &Path, id: &str, version: &str) {
+    let mut map = Map::default();
+    map.node(1, 0.0, 0.0, "")
+        .node(2, 500.0, 0.0, "")
+        .node(3, 500.0, 500.0, "")
+        .way(1, &[1, 2], "highway=primary name=East_street")
+        .way(2, &[2, 3], "highway=primary name=North_street");
+    publish_roads(data, id, version, &map);
+}
+
+/// Everything a dataset may have, with these roads; returns its directory.
+fn publish_roads(data: &Path, id: &str, version: &str, map: &Map) -> std::path::PathBuf {
     let dir = build(data, id, version);
     geosearch::build(
         &dir.join("features.jgf"),
@@ -107,12 +122,6 @@ pub fn publish_full(data: &Path, id: &str, version: &str) {
         &|_, _| (),
     )
     .unwrap();
-    let mut map = Map::default();
-    map.node(1, 0.0, 0.0, "")
-        .node(2, 500.0, 0.0, "")
-        .node(3, 500.0, 500.0, "")
-        .way(1, &[1, 2], "highway=primary name=East_street")
-        .way(2, &[2, 3], "highway=primary name=North_street");
     std::fs::write(dir.join("roads.pbf"), map.pbf()).unwrap();
     routing::build(
         &dir.join("roads.pbf"),
@@ -124,6 +133,7 @@ pub fn publish_full(data: &Path, id: &str, version: &str) {
     .unwrap();
     write_manifest(&dir, id, version);
     activate(data, id, version);
+    dir
 }
 
 fn url(version: &str, z: u8, x: u32, y: u32) -> String {
@@ -436,4 +446,150 @@ async fn search_reverse_and_routes() {
         )
         .await;
     assert_eq!(r.code(), "bad_request");
+}
+
+/// Sources that may not be merged stay in files of their own.
+#[tokio::test(flavor = "multi_thread")]
+async fn separate_sources_are_searched_and_shown_together() {
+    let s = TestServer::with(|d, _| {
+        let data = d.join("data");
+        publish_full(&data, "kz", "1");
+        let dir = data.join("datasets/kz/1");
+        let extra = dir.join("extra-geonames.jgf");
+        let village = Feature {
+            id: FeatureId::new(SourceKind::Other, 1_518_980),
+            class: Class::VILLAGE,
+            geometry: Geometry::Points(vec![Coord::new(761_000_000, 431_000_000)]),
+            attrs: [
+                ("name", "Ушқоңыр".to_owned()),
+                ("source", "geonames".into()),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        write_feature_file(&extra, vec![village]);
+        let index = dir.join("search-geonames.jgf");
+        geosearch::build(&extra, &index, "{}", &|_, _| ()).unwrap();
+        write_manifest(&dir, "kz", "1");
+    })
+    .await;
+    let mut c = s.client();
+    let list = c.get("/api/v1/datasets").await.json();
+    assert_eq!(
+        list[0]["profiles"],
+        json!(["car", "foot", "bicycle", "truck"])
+    );
+    let q = "%D0%A3%D1%88%D2%9B%D0%BE%D2%A3%D1%8B%D1%80";
+    let r = c.get(&format!("/api/v1/search?q={q}&lang=kk")).await.json();
+    assert_eq!(
+        (&r["hits"][0]["id"], &r["hits"][0]["source"]),
+        (&json!("o1518980"), &json!("geonames")),
+        "{r}"
+    );
+    let r = c.get("/api/v1/search?q=Cafe%204999&lang=en").await.json();
+    assert_eq!(r["hits"][0]["id"], "n34993");
+    assert!(r["hits"][0].get("source").is_none(), "{r}");
+    let r = c
+        .get("/api/v1/reverse?lat=43.1&lon=76.1&lang=kk")
+        .await
+        .json();
+    assert_eq!(r["hits"][0]["id"], "o1518980", "{r}");
+    let r = c.get("/api/v1/features/kz/o1518980").await.json();
+    assert_eq!(
+        (&r["class"], &r["attrs"]["source"]),
+        (&json!("village"), &json!("geonames"))
+    );
+    assert_eq!(c.get("/api/v1/features/kz/n34993").await.status, 200);
+    assert_eq!(c.get("/api/v1/features/kz/o1").await.status, 404);
+
+    let map = Map::default();
+    let points = json!([map.position(0.0, 0.0), map.position(500.0, 500.0)]);
+    let body = |profile: &str, vehicle: Value| {
+        let mut b = json!({"profile": profile, "points": points, "lang": "en"});
+        if !vehicle.is_null() {
+            b["vehicle"] = vehicle;
+        }
+        b
+    };
+    let size = json!({"height": 4.0, "width": 2.5, "length": 16.0, "weight": 40.0});
+    let r = c.post("/api/v1/route", body("truck", size.clone())).await;
+    assert_eq!(r.status, 200, "{r:?}");
+    let r = c.post("/api/v1/route", body("car", size)).await;
+    assert_eq!((r.status, r.code().as_str()), (400, "bad_vehicle"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_route_that_takes_too_long_is_given_up() {
+    let s = TestServer::with(|d, c| {
+        publish_full(&d.join("data"), "kz", "1");
+        c.limits.route_timeout = Duration::from_nanos(1);
+    })
+    .await;
+    let map = Map::default();
+    let points = json!([map.position(0.0, 0.0), map.position(500.0, 500.0)]);
+    let body = json!({"profile": "car", "points": points, "lang": "en"});
+    let r = s.client().post("/api/v1/route", body).await;
+    assert_eq!((r.status, r.code().as_str()), (503, "timeout"));
+    assert_eq!(r.header("retry-after"), "5");
+}
+
+/// The deadline is a quarter of what the calculation needs. The only thread of
+/// the pool must be free after it: were the calculation still going, the next
+/// request would spend its own, same deadline in the queue — even twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_calculation_is_stopped_and_frees_its_thread() {
+    const LANES: i64 = 1000;
+    let map = ladder(LANES);
+    let far = (LANES - 1) as f64 * 50.0;
+    let points: Vec<_> = (0..routing::MAX_POINTS)
+        .map(|i| map.position(if i % 2 == 0 { 0.0 } else { far }, 0.0))
+        .collect();
+    let long = json!({"profile": "car", "points": points});
+    let near = [map.position(0.0, 0.0), map.position(50.0, 0.0)];
+    let short = json!({"profile": "car", "points": near});
+
+    let s = TestServer::with(|d, c| {
+        let dir = publish_roads(&d.join("data"), "kz", "1", &map);
+        let router = routing::Router::open(&dir.join("graph.jgf")).unwrap();
+        let request = serde_json::from_value(long.clone()).unwrap();
+        let needs = (0..3)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                router.route(&request).unwrap();
+                t.elapsed()
+            })
+            .min()
+            .unwrap();
+        c.limits.route_threads = 1;
+        c.limits.route_timeout = needs / 4;
+    })
+    .await;
+    let mut c = s.client();
+    for _ in 0..2 {
+        let r = c.post("/api/v1/route", long.clone()).await;
+        assert_eq!((r.status, r.code().as_str()), (503, "timeout"));
+        assert_eq!(r.header("retry-after"), "5");
+        let mut r = c.post("/api/v1/route", short.clone()).await;
+        if r.status != 200 {
+            // A busy machine may take the first one's time.
+            r = c.post("/api/v1/route", short.clone()).await;
+        }
+        assert_eq!(r.status, 200, "the thread is still busy");
+    }
+}
+
+/// Two parallel streets with `n` lanes between them: quick to prepare, long
+/// to search from end to end.
+fn ladder(n: i64) -> Map {
+    let mut map = Map::default();
+    for x in 0..n {
+        map.node(2 * x + 1, x as f64 * 50.0, 0.0, "")
+            .node(2 * x + 2, x as f64 * 50.0, 50.0, "")
+            .way(3 * x + 1, &[2 * x + 1, 2 * x + 2], "highway=residential");
+        if x > 0 {
+            map.way(3 * x + 2, &[2 * x - 1, 2 * x + 1], "highway=tertiary")
+                .way(3 * x + 3, &[2 * x, 2 * x + 2], "highway=tertiary");
+        }
+    }
+    map
 }

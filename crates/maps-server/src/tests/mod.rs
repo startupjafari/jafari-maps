@@ -3,6 +3,10 @@
 mod access;
 mod client;
 mod content;
+mod data_center;
+mod directory;
+mod factor;
+mod layers;
 mod maintenance;
 mod mapdata;
 mod openapi;

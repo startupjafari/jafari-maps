@@ -22,6 +22,7 @@ pub struct Metrics {
     timings: Mutex<BTreeMap<String, Timing>>,
     pub login_failures: AtomicU64,
     pub rate_limited: AtomicU64,
+    pub directory_errors: AtomicU64,
     pub rejected_connections: AtomicU64,
 }
 
@@ -110,6 +111,11 @@ impl Metrics {
                 "jmaps_rate_limited_total",
                 "Requests refused by a rate limit.",
                 &self.rate_limited,
+            ),
+            (
+                "jmaps_directory_errors_total",
+                "Failures of the LDAP directory.",
+                &self.directory_errors,
             ),
             (
                 "jmaps_rejected_connections_total",

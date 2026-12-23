@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Jafari Maps Server API
-  version: 0.1.0
+  version: 0.2.0
   description: >-
     Самостоятельный картографический сервер: тайлы, поиск, маршруты, места и слои.
     Координаты — [долгота, широта] в градусах, расстояния — метры, длительности — секунды.
@@ -16,6 +16,7 @@ tags:
   - name: layers
   - name: auth
   - name: manage
+  - name: data
   - name: system
 paths:
   /healthz:
@@ -171,6 +172,80 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '429': { $ref: '#/components/responses/E429' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/auth/totp/begin:
+    post:
+      tags: [auth]
+      operationId: totpBegin
+      summary: Получить секрет второго фактора; включает его totpConfirm
+      x-role: viewer
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordOnly' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TotpSecret' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/auth/totp/confirm:
+    post:
+      tags: [auth]
+      operationId: totpConfirm
+      summary: Включить второй фактор; остальные сессии закрываются
+      x-role: viewer
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CodeOnly' }
+      responses:
+        '200':
+          description: Включён
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecoveryCodes' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/auth/totp/disable:
+    post:
+      tags: [auth]
+      operationId: totpDisable
+      summary: Выключить второй фактор; остальные сессии закрываются
+      x-role: viewer
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordAndCode' }
+      responses:
+        '204':
+          description: Выключен
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/datasets:
     get:
@@ -468,6 +543,9 @@ paths:
       tags: [manage]
       operationId: updateUser
       summary: Изменить пользователя
+      description: >-
+        Свой пароль — только через /auth/password (здесь 409 use_password_change); свой второй фактор
+        здесь не сбросить (403).
       x-role: admin
       security:
         - session: []
@@ -770,6 +848,33 @@ paths:
         '413': { $ref: '#/components/responses/E413' }
         '415': { $ref: '#/components/responses/E415' }
         default: { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [layers]
+      operationId: updateLayer
+      summary: Изменить доступ к слою
+      x-role: editor
+      x-scope: "layers:write"
+      security:
+        - session: []
+        - apiKey: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EditLayer' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Layer' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        default: { $ref: '#/components/responses/Error' }
     delete:
       tags: [layers]
       operationId: deleteLayer
@@ -787,6 +892,250 @@ paths:
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/data/status:
+    get:
+      tags: [data]
+      operationId: dataStatus
+      summary: Режим, место на диске, версии наборов, доверенные ключи
+      x-role: admin
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataStatus' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/data/packages:
+    get:
+      tags: [data]
+      operationId: packages
+      summary: Пакеты в каталоге сервера
+      x-role: admin
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/PackageFile' } }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/data/packages/{file}:
+    delete:
+      tags: [data]
+      operationId: deletePackage
+      summary: Удалить пакет
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/PackageFile'
+      responses:
+        '204':
+          description: Удалён
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/data/uploads:
+    get:
+      tags: [data]
+      operationId: uploads
+      summary: Незаконченные загрузки
+      x-role: admin
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Upload' } }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [data]
+      operationId: createUpload
+      summary: Начать загрузку пакета
+      x-role: admin
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewUpload' }
+      responses:
+        '201':
+          description: Создана
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Upload' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '409': { $ref: '#/components/responses/E409' }
+        '507': { $ref: '#/components/responses/E507' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/data/uploads/{id}:
+    put:
+      tags: [data]
+      operationId: uploadPart
+      summary: Передать часть пакета; последняя публикует файл
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/Offset'
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary, maxLength: 8388608 }
+      responses:
+        '200':
+          description: Принята
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Offset' }
+        '409':
+          description: Часть начинается не там (offset — где продолжить) или файл с таким именем уже есть
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WrongOffset' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '413': { $ref: '#/components/responses/E413' }
+        '507': { $ref: '#/components/responses/E507' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [data]
+      operationId: deleteUpload
+      summary: Отменить загрузку
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204':
+          description: Удалена
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/data/jobs:
+    get:
+      tags: [data]
+      operationId: jobs
+      summary: Задания, от новых к старым
+      x-role: admin
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Job' } }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [data]
+      operationId: createJob
+      summary: Установить, проверить или экспортировать набор
+      x-role: admin
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewJob' }
+      responses:
+        '202':
+          description: В очереди
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/data/jobs/{id}/{order}:
+    post:
+      tags: [data]
+      operationId: steerJob
+      summary: Приостановить, продолжить или отменить задание
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/Order'
+      responses:
+        '200':
+          description: Принято; работающее задание меняет состояние, когда остановится
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/data/datasets/{id}/{version}/activate:
+    post:
+      tags: [data]
+      operationId: activateVersion
+      summary: Сделать версию действующей
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/Version'
+      responses:
+        '204':
+          description: Действует
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/data/datasets/{id}/{version}:
+    delete:
+      tags: [data]
+      operationId: deleteVersion
+      summary: Удалить недействующую версию
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/Version'
+      responses:
+        '204':
+          description: Удалена
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
         default: { $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
@@ -828,6 +1177,9 @@ components:
     SearchLimit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
     ReverseLimit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 20, default: 1 } }
     Bbox: { name: bbox, in: query, description: 'запад,юг,восток,север', schema: { type: string }, example: '76,43,77,44' }
+    PackageFile: { name: file, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-][A-Za-z0-9._-]*[.]jmp$' }, example: kazakhstan-261221.jmp }
+    Offset: { name: offset, in: query, required: true, description: Сколько байт уже принято., schema: { type: integer, minimum: 0 } }
+    Order: { name: order, in: path, required: true, schema: { type: string, enum: [pause, resume, cancel] } }
     Before: { name: before, in: query, description: id последней полученной записи., schema: { type: integer } }
     AuditLimit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
   responses:
@@ -848,6 +1200,7 @@ components:
       description: 'Перегрузка, превышено время или данные готовятся'
       headers: { Retry-After: { schema: { type: integer }, description: секунды } }
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    E507: { description: Не хватает места на диске, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   schemas:
     Error:
       type: object
@@ -874,8 +1227,36 @@ components:
         datasets: { type: integer }
     AuthStatus:
       type: object
-      required: [setup_required, public_access, version]
-      properties: { setup_required: { type: boolean }, public_access: { type: boolean }, version: { type: string } }
+      required: [setup_required, public_access, version, mode, ldap]
+      properties:
+        setup_required: { type: boolean }
+        public_access: { type: boolean }
+        version: { type: string }
+        mode: { $ref: '#/components/schemas/Mode' }
+        ldap: { type: boolean, description: Принимаются ли учётные записи каталога организации. }
+    Mode: { type: string, enum: [online, on-premise, air-gapped] }
+    Origin: { type: string, enum: [local, ldap] }
+    PasswordOnly:
+      type: object
+      required: [password]
+      properties: { password: { type: string, format: password } }
+    CodeOnly:
+      type: object
+      required: [code]
+      properties: { code: { type: string } }
+    PasswordAndCode:
+      type: object
+      required: [password, code]
+      properties: { password: { type: string, format: password }, code: { type: string } }
+    TotpSecret:
+      type: object
+      required: [secret, uri]
+      properties: { secret: { type: string, description: Base32. }, uri: { type: string, example: 'otpauth://totp/…' } }
+    RecoveryCodes:
+      type: object
+      required: [recovery_codes]
+      properties:
+        recovery_codes: { type: array, minItems: 10, maxItems: 10, items: { type: string }, description: Показываются один раз. }
     Setup:
       type: object
       required: [token, organization, login, name, password]
@@ -888,7 +1269,10 @@ components:
     Login:
       type: object
       required: [login, password]
-      properties: { login: { type: string }, password: { type: string, format: password } }
+      properties:
+        login: { type: string }
+        password: { type: string, format: password }
+        totp: { type: [string, 'null'], description: Код второго фактора или запасной код. }
     PasswordChange:
       type: object
       required: [current, new]
@@ -899,19 +1283,21 @@ components:
       properties:
         user:
           type: object
-          required: [id, login, name, role]
+          required: [id, login, name, role, totp, origin]
           properties:
             id: { type: string }
             login: { type: string }
             name: { type: string }
             role: { $ref: '#/components/schemas/Role' }
+            totp: { type: boolean }
+            origin: { $ref: '#/components/schemas/Origin' }
         organization:
           type: object
           required: [id, name]
           properties: { id: { type: string }, name: { type: string } }
     Dataset:
       type: object
-      required: [id, version, names, bbox, min_zoom, max_zoom, attribution, capabilities, terrain]
+      required: [id, version, names, bbox, min_zoom, max_zoom, attribution, capabilities, terrain, profiles]
       properties:
         id: { type: string }
         version: { type: string }
@@ -928,6 +1314,8 @@ components:
           type: [object, 'null']
           required: [max_zoom, bbox]
           properties: { max_zoom: { type: integer, maximum: 13 }, bbox: { $ref: '#/components/schemas/Box' } }
+        profiles: { type: array, items: { $ref: '#/components/schemas/Profile' } }
+    Profile: { type: string, enum: [car, foot, bicycle, truck] }
     ElevationRequest:
       type: object
       required: [points]
@@ -952,6 +1340,7 @@ components:
         bbox: { oneOf: [{ $ref: '#/components/schemas/Box' }, { type: 'null' }] }
         distance: { type: [number, 'null'] }
         score: { type: number }
+        source: { type: string, description: Источник отдельного слоя; нет — основной набор. }
     Hits:
       type: object
       required: [hits]
@@ -972,12 +1361,24 @@ components:
       type: object
       required: [profile, points]
       properties:
-        profile: { type: string, enum: [car, foot, bicycle] }
+        profile: { $ref: '#/components/schemas/Profile' }
         points: { type: array, minItems: 2, maxItems: 25, items: { $ref: '#/components/schemas/LngLat' } }
         alternatives: { type: integer, minimum: 0, default: 0 }
         lang: { $ref: '#/components/schemas/Lang' }
         avoid: { type: array, items: { type: string, enum: [motorway, unpaved, ferry] } }
         depart_bearing: { type: [number, 'null'], minimum: 0, maximum: 360 }
+        vehicle: { oneOf: [{ $ref: '#/components/schemas/Vehicle' }, { type: 'null' }] }
+    Vehicle:
+      type: object
+      description: Только для truck. Метры и тонны; что не задано — как у обычного тягача с полуприцепом.
+      additionalProperties: false
+      properties:
+        height: { type: number, exclusiveMinimum: 0, maximum: 20, default: 4 }
+        width: { type: number, exclusiveMinimum: 0, maximum: 20, default: 2.55 }
+        length: { type: number, exclusiveMinimum: 0, maximum: 200, default: 16.5 }
+        weight: { type: number, exclusiveMinimum: 0, maximum: 600, default: 40 }
+        axle_load: { type: number, exclusiveMinimum: 0, maximum: 600, default: 10 }
+        hazmat: { type: boolean, default: false }
     RouteResponse:
       type: object
       required: [routes, waypoints]
@@ -1041,7 +1442,7 @@ components:
         instruction: { type: string }
     User:
       type: object
-      required: [id, login, name, role, disabled, created, last_login]
+      required: [id, login, name, role, disabled, created, last_login, totp, origin]
       properties:
         id: { type: string }
         login: { type: string }
@@ -1050,6 +1451,8 @@ components:
         disabled: { type: boolean }
         created: { type: string, format: date-time }
         last_login: { type: [string, 'null'], format: date-time }
+        totp: { type: boolean }
+        origin: { $ref: '#/components/schemas/Origin' }
     NewUser:
       type: object
       additionalProperties: false
@@ -1067,6 +1470,7 @@ components:
         role: { $ref: '#/components/schemas/Role' }
         password: { $ref: '#/components/schemas/Password' }
         disabled: { type: boolean }
+        totp: { const: false, description: Сбросить второй фактор. }
     Key:
       type: object
       required: [id, name, prefix, scopes, rate_per_min, allowed_origins, expires_at, created]
@@ -1136,7 +1540,7 @@ components:
         color: { type: [string, 'null'], maxLength: 32, pattern: '^[A-Za-z0-9#_-]+$' }
     Layer:
       type: object
-      required: [id, name, features, bytes, created, updated]
+      required: [id, name, features, bytes, created, updated, access]
       properties:
         id: { type: string }
         name: { type: string }
@@ -1144,6 +1548,125 @@ components:
         bytes: { type: integer }
         created: { type: string, format: date-time }
         updated: { type: string, format: date-time }
+        access: { $ref: '#/components/schemas/LayerAccess' }
+    LayerAccess:
+      type: object
+      additionalProperties: false
+      required: [role]
+      properties:
+        role: { type: string, enum: [viewer, editor, admin], description: Наименьшая роль. }
+        users: { type: [array, 'null'], maxItems: 500, items: { type: string }, description: Только эти люди; null — все с этой ролью. }
+    EditLayer:
+      type: object
+      additionalProperties: false
+      required: [access]
+      properties: { access: { $ref: '#/components/schemas/LayerAccess' } }
+    FileSize:
+      type: object
+      required: [name, bytes]
+      properties: { name: { type: string }, bytes: { type: integer } }
+    DataSource:
+      type: object
+      required: [id, version, license, attribution, url]
+      properties:
+        id: { type: string }
+        version: { type: string }
+        license: { type: string }
+        attribution: { type: string }
+        url: { type: string }
+    DataStatus:
+      type: object
+      required: [mode, manageable, disk, datasets, trusted_keys]
+      properties:
+        mode: { $ref: '#/components/schemas/Mode' }
+        manageable: { type: boolean, description: Запущен ли сервер с --manage-data. }
+        disk: { type: object, required: [total, free], properties: { total: { type: integer }, free: { type: integer } } }
+        datasets:
+          type: array
+          items:
+            type: object
+            required: [id, version, names, current, bytes, created, files, sources]
+            properties:
+              id: { type: string }
+              version: { type: string }
+              names: { type: object, additionalProperties: { type: string } }
+              current: { type: boolean }
+              bytes: { type: integer }
+              created: { type: string }
+              files: { type: array, items: { $ref: '#/components/schemas/FileSize' } }
+              sources: { type: array, items: { $ref: '#/components/schemas/DataSource' } }
+        trusted_keys:
+          type: array
+          items: { type: object, required: [name, fingerprint], properties: { name: { type: string }, fingerprint: { type: string } } }
+    PackageFile:
+      type: object
+      required: [file, bytes, info, error]
+      properties:
+        file: { type: string }
+        bytes: { type: integer }
+        info: { oneOf: [{ $ref: '#/components/schemas/PackageInfo' }, { type: 'null' }] }
+        error: { type: [string, 'null'], description: Почему пакет не читается. }
+    PackageInfo:
+      type: object
+      required: [id, dataset, version, names, created, bytes, unpacked, files, sources, needs, platform, signer, trusted_by]
+      properties:
+        id: { type: string }
+        dataset: { type: string }
+        version: { type: string }
+        names: { type: object, additionalProperties: { type: string } }
+        created: { type: string }
+        bytes: { type: integer }
+        unpacked: { type: integer, description: Размер набора после установки. }
+        files: { type: array, items: { $ref: '#/components/schemas/FileSize' } }
+        sources: { type: array, items: { $ref: '#/components/schemas/DataSource' } }
+        needs: { type: [string, 'null'], description: Версия, поверх которой ставится дополнение. }
+        platform: { type: string }
+        signer: { type: string, description: Отпечаток ключа подписи. }
+        trusted_by: { type: [string, 'null'], description: Имя этого ключа среди доверенных; null — не установится. }
+    NewUpload:
+      type: object
+      required: [file, bytes]
+      properties: { file: { type: string, maxLength: 200 }, bytes: { type: integer, minimum: 1 } }
+    Upload:
+      type: object
+      required: [id, file, bytes, offset]
+      properties: { id: { type: string }, file: { type: string }, bytes: { type: integer }, offset: { type: integer } }
+    Offset: { type: object, required: [offset], properties: { offset: { type: integer } } }
+    WrongOffset:
+      allOf:
+        - $ref: '#/components/schemas/Error'
+        - { type: object, properties: { offset: { type: integer } } }
+    NewJob:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [kind, file]
+          properties: { kind: { const: install }, file: { type: string } }
+        - type: object
+          additionalProperties: false
+          required: [kind, dataset, version]
+          properties: { kind: { const: verify }, dataset: { type: string }, version: { type: string } }
+        - type: object
+          additionalProperties: false
+          required: [kind, dataset, version]
+          properties:
+            kind: { const: export }
+            dataset: { type: string }
+            version: { type: string }
+            files: { type: [array, 'null'], minItems: 1, items: { type: string }, description: Только эти файлы набора. }
+            base: { type: [string, 'null'], description: Другая версия; в пакет войдут только отличия от неё. }
+    Job:
+      type: object
+      required: [id, kind, target, state, done, total, error, created]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [install, verify, export] }
+        target: { type: string, description: Имя пакета или набор/версия. }
+        state: { type: string, enum: [queued, running, paused, done, failed, cancelled] }
+        done: { type: integer, description: Байты. }
+        total: { type: integer }
+        error: { type: [string, 'null'], example: untrusted }
+        created: { type: string, format: date-time }
     FeatureCollection:
       type: object
       description: GeoJSON (RFC 7946) с названием; GeometryCollection не поддерживается.

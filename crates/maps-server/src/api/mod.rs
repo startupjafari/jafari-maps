@@ -1,6 +1,7 @@
 //! HTTP handlers. Access is checked before them by [`crate::auth::guard`].
 
 pub mod account;
+pub mod data_center;
 pub mod geo;
 pub mod manage;
 pub mod personal;
@@ -27,6 +28,13 @@ impl From<StoreError> for ApiError {
                 "already_configured",
                 "the server already has an organization",
             ),
+            StoreError::UnknownUser => Self::bad_request("the access names an unknown user"),
+            StoreError::Directory => conflict(
+                "managed_by_directory",
+                "the directory of the organization keeps this",
+            ),
+            StoreError::TotpEnabled => conflict("totp_enabled", "the second factor is on already"),
+            StoreError::TotpDisabled => conflict("totp_disabled", "the second factor is off"),
             StoreError::Other(e) => Self::internal(format!("{e:#}")),
         }
     }

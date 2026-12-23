@@ -327,3 +327,125 @@ async fn slow_clients_and_too_many_connections_are_dropped() {
         .unwrap();
     assert_eq!(&buf, b"HTTP/1.1 503");
 }
+
+/// What stops expensive work when its client leaves, see [`crate::pool`].
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_is_dropped_with_its_connection() {
+    struct Told(Option<tokio::sync::oneshot::Sender<()>>);
+    impl Drop for Told {
+        fn drop(&mut self) {
+            let _ = self.0.take().unwrap().send(());
+        }
+    }
+    let (began, wait_begin) = tokio::sync::oneshot::channel();
+    let (dropped, wait_drop) = tokio::sync::oneshot::channel();
+    let both = Arc::new(std::sync::Mutex::new(Some((began, Told(Some(dropped))))));
+    let handler = move || async move {
+        let (began, _told) = both.lock().unwrap().take().unwrap();
+        began.send(()).unwrap();
+        std::future::pending::<()>().await;
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let server = tokio::spawn(crate::serve::run(
+        listener,
+        None,
+        axum::Router::new().route("/", axum::routing::get(handler)),
+        crate::Limits::default(),
+        Arc::new(tokio::sync::Semaphore::new(8)),
+        Arc::default(),
+        stopped,
+    ));
+    let mut io = tokio::net::TcpStream::connect(addr).await.unwrap();
+    io.write_all(b"GET / HTTP/1.1\r\nhost: x\r\n\r\n")
+        .await
+        .unwrap();
+    wait_begin.await.unwrap();
+    drop(io);
+    tokio::time::timeout(Duration::from_secs(5), wait_drop)
+        .await
+        .expect("the handler goes with the connection")
+        .unwrap();
+    stop.send(true).unwrap();
+    server.await.unwrap();
+}
+
+/// A database of the first schema, made by the version that had it.
+fn first_schema() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/schema1")
+}
+
+async fn check_first_schema(cfg: &Config) {
+    let handle = start(cfg.clone()).await.unwrap();
+    assert!(handle.setup_token().is_none());
+    let mut c = Client::new(handle.addr());
+    let sign_in = json!({"login": "owner", "password": PASSWORD});
+    let r = c.post("/api/v1/auth/login", sign_in).await;
+    assert_eq!(r.status, 200, "{r:?}");
+    let user = &r.json()["user"];
+    assert_eq!(
+        (&user["totp"], &user["origin"]),
+        (&json!(false), &json!("local"))
+    );
+    let places = c.get("/api/v1/places").await.json();
+    assert_eq!(places[0]["name"], "Before");
+    let layers = c.get("/api/v1/layers").await.json();
+    assert_eq!(layers[0]["name"], "Layer");
+    assert_eq!(
+        layers[0]["access"],
+        json!({"role": "viewer", "users": null})
+    );
+    let mut aida = Client::new(handle.addr());
+    let sign_in = json!({"login": "aida", "password": PASSWORD});
+    assert_eq!(aida.post("/api/v1/auth/login", sign_in).await.status, 200);
+    let path = format!("/api/v1/layers/{}", layers[0]["id"].as_str().unwrap());
+    let body = aida.get(&path).await.json();
+    assert_eq!(body["features"][0]["properties"]["title"], "Secret depot");
+    let mut key =
+        Client::new(handle.addr()).bearer("jmk_Lss1YOLp91kkfTBYNHbzL3qTvhX291nM7Q-I9rVwD9k");
+    assert_eq!(key.get(&path).await.status, 200);
+    let access = json!({"access": {"role": "editor", "users": null}});
+    assert_eq!(c.json("PATCH", &path, access).await.status, 200);
+    assert_eq!(key.get(&path).await.status, 404);
+    handle.shutdown().await;
+    let c1 = cfg.clone();
+    assert!(blocking(move || backup::verify_audit(&c1)).await.unwrap() > 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_database_of_the_first_schema_is_upgraded() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config(dir.path());
+    std::fs::create_dir_all(&cfg.state_dir).unwrap();
+    for f in ["maps.db", "master.key"] {
+        std::fs::copy(first_schema().join(f), cfg.state_dir.join(f)).unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o600);
+        std::fs::set_permissions(cfg.state_dir.join(f), mode).unwrap();
+    }
+    check_first_schema(&cfg).await;
+    // The second opening changes nothing more.
+    let c1 = cfg.clone();
+    let entries = blocking(move || backup::verify_audit(&c1)).await.unwrap();
+    let c1 = cfg.clone();
+    assert_eq!(
+        blocking(move || backup::verify_audit(&c1)).await.unwrap(),
+        entries
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_of_the_first_schema_is_restored() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config(dir.path());
+    std::fs::create_dir_all(&cfg.state_dir).unwrap();
+    let key = cfg.state_dir.join("master.key");
+    std::fs::copy(first_schema().join("master.key"), &key).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o600);
+    std::fs::set_permissions(&key, mode).unwrap();
+    let c1 = cfg.clone();
+    blocking(move || backup::restore(&c1, &first_schema()))
+        .await
+        .unwrap();
+    check_first_schema(&cfg).await;
+}

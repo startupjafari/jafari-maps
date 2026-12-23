@@ -1,7 +1,7 @@
 //! The error every handler returns.
 
 use axum::Json;
-use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
+use axum::extract::rejection::{BytesRejection, JsonRejection, PathRejection, QueryRejection};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
@@ -118,6 +118,30 @@ impl From<QueryRejection> for ApiError {
 impl From<PathRejection> for ApiError {
     fn from(_: PathRejection) -> Self {
         Self::bad_request("the path is malformed")
+    }
+}
+
+impl From<BytesRejection> for ApiError {
+    fn from(e: BytesRejection) -> Self {
+        match e.status() {
+            StatusCode::PAYLOAD_TOO_LARGE => Self::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "too_large",
+                "the request body is too large",
+            ),
+            _ => Self::bad_request("the body did not arrive"),
+        }
+    }
+}
+
+/// The body as it is.
+pub struct Raw(pub axum::body::Bytes);
+
+impl<S: Send + Sync> axum::extract::FromRequest<S> for Raw {
+    type Rejection = ApiError;
+
+    async fn from_request(r: axum::extract::Request, s: &S) -> ApiResult<Self> {
+        Ok(Self(axum::body::Bytes::from_request(r, s).await?))
     }
 }
 

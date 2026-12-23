@@ -12,6 +12,7 @@ mod sqlite;
 
 pub use sqlite::SqliteStore;
 
+use crate::totp::Code;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -64,6 +65,14 @@ pub struct Org {
     pub name: String,
 }
 
+/// Where the password and the role of a user are kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    Local,
+    Ldap,
+}
+
 #[derive(Clone, Debug)]
 pub struct User {
     pub id: String,
@@ -73,12 +82,28 @@ pub struct User {
     pub disabled: bool,
     pub created: i64,
     pub last_login: Option<i64>,
+    /// Whether signing in takes a second factor.
+    pub totp: bool,
+    pub origin: Origin,
+}
+
+/// Somebody the directory has just vouched for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirectoryUser {
+    /// Never given to another person, unlike the login.
+    pub directory_id: String,
+    pub login: String,
+    pub name: String,
+    pub role: Role,
 }
 
 /// A user together with the organization: everything a session needs.
 #[derive(Clone, Debug)]
 pub struct Account {
     pub org: Org,
+    /// The oldest organization of the server; its administrators manage what
+    /// all organizations share.
+    pub first_org: bool,
     pub user: User,
 }
 
@@ -89,6 +114,8 @@ pub struct UserPatch {
     /// Already hashed.
     pub password: Option<String>,
     pub disabled: Option<bool>,
+    /// Takes the second factor away from somebody who lost it.
+    pub reset_totp: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -127,6 +154,45 @@ pub struct Place {
     pub data: PlaceData,
 }
 
+/// Who may see a layer. Changing it takes the role of an editor as well.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayerAccess {
+    pub role: Role,
+    /// Only these users of the organization; `None`: all with the role.
+    #[serde(default)]
+    pub users: Option<Vec<String>>,
+}
+
+impl Default for LayerAccess {
+    fn default() -> Self {
+        Self {
+            role: Role::Viewer,
+            users: None,
+        }
+    }
+}
+
+/// Who asks for a layer: a user, or an API key with the role it stands for.
+#[derive(Clone, Debug)]
+pub struct Reader {
+    pub role: Role,
+    pub user: Option<String>,
+}
+
+impl LayerAccess {
+    /// Owners see everything: otherwise a layer whose only users are gone
+    /// could not be deleted by anybody.
+    pub fn allows(&self, r: &Reader) -> bool {
+        let listed = match (&self.users, &r.user) {
+            (None, _) => true,
+            (Some(list), Some(id)) => list.contains(id),
+            (Some(_), None) => false,
+        };
+        r.role == Role::Owner || (r.role >= self.role && listed)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct LayerInfo {
     pub id: String,
@@ -136,6 +202,59 @@ pub struct LayerInfo {
     pub bytes: u64,
     pub created: i64,
     pub updated: i64,
+    pub access: LayerAccess,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobState {
+    Queued,
+    Running,
+    Paused,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+impl JobState {
+    pub const ALL: [Self; 6] = [
+        Self::Queued,
+        Self::Running,
+        Self::Paused,
+        Self::Done,
+        Self::Failed,
+        Self::Cancelled,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::Paused => "paused",
+            Self::Done => "done",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    pub fn finished(self) -> bool {
+        matches!(self, Self::Done | Self::Failed | Self::Cancelled)
+    }
+}
+
+/// Long work on map data; survives a restart.
+#[derive(Clone, Debug)]
+pub struct Job {
+    pub id: String,
+    /// The organization of whoever asked for it, for the audit log.
+    pub org: String,
+    pub spec: crate::jobs::Spec,
+    pub state: JobState,
+    pub done: u64,
+    pub total: u64,
+    /// An error code of the API.
+    pub error: Option<String>,
+    pub created: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,6 +356,14 @@ pub enum StoreError {
     Quota,
     #[error("already configured")]
     AlreadyConfigured,
+    #[error("a user in the access is unknown")]
+    UnknownUser,
+    #[error("the directory keeps this")]
+    Directory,
+    #[error("the second factor is on already")]
+    TotpEnabled,
+    #[error("the second factor is off")]
+    TotpDisabled,
     #[error(transparent)]
     Other(#[from] anyhow::Error),
 }
@@ -267,7 +394,16 @@ pub trait Store: Send + Sync {
 
     /// The account and its password hash.
     fn account_by_login(&self, login: &str) -> Result<Option<(Account, String)>>;
-    fn session_create(&self, hash: &[u8; 32], user: &str, now: i64, e: AuditEvent) -> Result<()>;
+    /// `factor`: the second factor was checked. Without it the session of a
+    /// user who has one is refused.
+    fn session_create(
+        &self,
+        hash: &[u8; 32],
+        user: &str,
+        factor: bool,
+        now: i64,
+        e: AuditEvent,
+    ) -> Result<()>;
     /// `None` when unknown, expired or the user is disabled.
     fn session_account(&self, hash: &[u8; 32], now: i64) -> Result<Option<Account>>;
     fn session_delete(&self, hash: &[u8; 32], e: AuditEvent) -> Result<()>;
@@ -295,6 +431,48 @@ pub trait Store: Send + Sync {
         e: AuditEvent,
     ) -> Result<()>;
 
+    /// Keeps a secret until the first code proves that the application has it.
+    fn totp_begin(&self, org: &str, id: &str, secret: &[u8]) -> Result<()>;
+    /// Turns the second factor on when the code fits; ends all sessions but
+    /// `keep`.
+    fn totp_confirm(
+        &self,
+        org: &str,
+        id: &str,
+        code: &Code,
+        recovery: &[String],
+        keep: &[u8; 32],
+        e: AuditEvent,
+    ) -> Result<bool>;
+    /// Checks a code and uses it up. The event is written for a recovery code.
+    fn totp_use(&self, org: &str, id: &str, code: &Code, e: AuditEvent) -> Result<bool>;
+    /// Turns the second factor off when the code fits; ends all sessions but
+    /// `keep`.
+    fn totp_disable(
+        &self,
+        org: &str,
+        id: &str,
+        code: &Code,
+        keep: &[u8; 32],
+        e: AuditEvent,
+    ) -> Result<bool>;
+
+    /// Finds or creates the user a directory vouched for and takes over the
+    /// login, name and role. [`StoreError::LoginTaken`] when the login belongs
+    /// to somebody else, local or from the directory.
+    fn directory_sign_in(
+        &self,
+        org: Option<&str>,
+        who: &DirectoryUser,
+        ip: String,
+    ) -> Result<Account>;
+    /// Users from the directory who have sessions, with their organization
+    /// and directory id.
+    fn directory_sessions(&self) -> Result<Vec<(String, User, String)>>;
+    /// The present role by the directory; `None` ends the access. Sessions
+    /// end in both cases.
+    fn directory_change(&self, org: &str, id: &str, role: Option<Role>) -> Result<()>;
+
     fn keys(&self, org: &str) -> Result<Vec<ApiKey>>;
     fn key_create(&self, key: &ApiKey, hash: &[u8; 32], e: AuditEvent) -> Result<()>;
     fn key_delete(&self, org: &str, id: &str, e: AuditEvent) -> Result<()>;
@@ -314,8 +492,11 @@ pub trait Store: Send + Sync {
     ) -> Result<Place>;
     fn place_delete(&self, org: &str, user: &str, id: &str) -> Result<()>;
 
-    fn layers(&self, org: &str) -> Result<Vec<LayerInfo>>;
-    fn layer_get(&self, org: &str, id: &str) -> Result<(LayerInfo, Vec<u8>)>;
+    /// Layers that `who` may not see do not exist for these methods.
+    fn layers(&self, org: &str, who: &Reader) -> Result<Vec<LayerInfo>>;
+    fn layer_get(&self, org: &str, who: &Reader, id: &str) -> Result<(LayerInfo, Vec<u8>)>;
+    /// [`StoreError::UnknownUser`] when the access names somebody who is not
+    /// in the organization.
     fn layer_create(
         &self,
         org: &str,
@@ -324,15 +505,32 @@ pub trait Store: Send + Sync {
         quota: u32,
         e: AuditEvent,
     ) -> Result<()>;
-    /// Replaces everything but `created`; returns the stored description.
+    /// Replaces everything but `created`, and the access only when it is
+    /// given; returns the stored description.
     fn layer_replace(
         &self,
         org: &str,
+        who: &Reader,
         info: &LayerInfo,
         body: &[u8],
+        access: Option<&LayerAccess>,
         e: AuditEvent,
     ) -> Result<LayerInfo>;
-    fn layer_delete(&self, org: &str, id: &str, e: AuditEvent) -> Result<()>;
+    fn layer_access(
+        &self,
+        org: &str,
+        who: &Reader,
+        id: &str,
+        access: &LayerAccess,
+        e: AuditEvent,
+    ) -> Result<LayerInfo>;
+    fn layer_delete(&self, org: &str, who: &Reader, id: &str, e: AuditEvent) -> Result<()>;
+
+    /// All jobs, oldest first.
+    fn jobs(&self) -> Result<Vec<Job>>;
+    /// Stores a new job or the present state of a known one. Old finished
+    /// jobs are forgotten.
+    fn job_put(&self, job: &Job, e: Option<AuditEvent>) -> Result<()>;
 
     fn audit(&self, e: AuditEvent) -> Result<()>;
     /// Newest first: the organization's events and changes of map data.

@@ -6,7 +6,7 @@ use crate::auth::{Ip, Principal};
 use crate::crypto::new_id;
 use crate::error::{ApiError, ApiResult, Body, Path};
 use crate::geojson;
-use crate::store::{LayerInfo, Place, PlaceData, now};
+use crate::store::{LayerAccess, LayerInfo, Place, PlaceData, Reader, Role, now};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::extract::rejection::BytesRejection;
@@ -157,7 +157,7 @@ pub async fn place_delete(
 fn layer_json(l: &LayerInfo) -> Value {
     json!({
         "id": l.id, "name": l.name, "features": l.features, "bytes": l.bytes,
-        "created": time(l.created), "updated": time(l.updated),
+        "created": time(l.created), "updated": time(l.updated), "access": l.access,
     })
 }
 
@@ -166,7 +166,8 @@ pub async fn layers(
     Extension(p): Extension<Principal>,
 ) -> ApiResult<Json<Vec<Value>>> {
     let org = p.org()?.to_owned();
-    let list = app.db(move |s| s.layers(&org)).await?;
+    let who = p.reader();
+    let list = app.db(move |s| s.layers(&org, &who)).await?;
     Ok(Json(list.iter().map(layer_json).collect()))
 }
 
@@ -176,7 +177,8 @@ pub async fn layer_get(
     Path(id): Path<String>,
 ) -> ApiResult<Response> {
     let org = p.org()?.to_owned();
-    let (_, body) = app.db(move |s| s.layer_get(&org, &id)).await?;
+    let who = p.reader();
+    let (_, body) = app.db(move |s| s.layer_get(&org, &who, &id)).await?;
     let mut r = body.into_response();
     r.headers_mut().insert(
         header::CONTENT_TYPE,
@@ -241,7 +243,36 @@ fn info(id: String, l: &geojson::Layer) -> LayerInfo {
         bytes: l.body.len() as u64,
         created: t,
         updated: t,
+        access: l.access.clone().unwrap_or_default(),
     }
+}
+
+/// Nobody may shut themselves out of a layer or hide it above their role.
+fn check_access(who: &Reader, a: &LayerAccess) -> ApiResult<()> {
+    if a.users.as_ref().is_some_and(|u| u.len() > 500) {
+        return Err(ApiError::bad_request("at most 500 users of a layer"));
+    }
+    if a.role > Role::Admin {
+        return Err(ApiError::bad_request("the role is viewer, editor or admin"));
+    }
+    if !a.allows(who) {
+        return Err(ApiError::bad_request(
+            "the access must include whoever sets it",
+        ));
+    }
+    Ok(())
+}
+
+fn layer_details(l: &LayerInfo, access: Option<&LayerAccess>) -> Value {
+    let mut v = json!({ "features": l.features, "bytes": l.bytes });
+    if let Some(a) = access {
+        v["access"] = access_details(a);
+    }
+    v
+}
+
+fn access_details(a: &LayerAccess) -> Value {
+    json!({ "role": a.role, "users": a.users.as_ref().map(Vec::len) })
 }
 
 pub async fn layer_create(
@@ -253,10 +284,13 @@ pub async fn layer_create(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let l = read_layer(&app, &headers, body).await?;
     let info = info(new_id(), &l);
+    if let Some(a) = &l.access {
+        check_access(&p.reader(), a)?;
+    }
     let e = p
         .event("layer.create", ip)
         .target(&info.id)
-        .details(json!({ "features": info.features, "bytes": info.bytes }));
+        .details(layer_details(&info, l.access.as_ref()));
     let org = p.org()?.to_owned();
     let quota = app.config.limits.layers_per_org;
     let out = layer_json(&info);
@@ -275,13 +309,43 @@ pub async fn layer_replace(
 ) -> ApiResult<Json<Value>> {
     let l = read_layer(&app, &headers, body).await?;
     let info = info(id, &l);
+    let who = p.reader();
+    if let Some(a) = &l.access {
+        check_access(&who, a)?;
+    }
     let e = p
         .event("layer.update", ip)
         .target(&info.id)
-        .details(json!({ "features": info.features, "bytes": info.bytes }));
+        .details(layer_details(&info, l.access.as_ref()));
     let org = p.org()?.to_owned();
     let info = app
-        .db(move |s| s.layer_replace(&org, &info, &l.body, e))
+        .db(move |s| s.layer_replace(&org, &who, &info, &l.body, l.access.as_ref(), e))
+        .await?;
+    Ok(Json(layer_json(&info)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditLayer {
+    access: LayerAccess,
+}
+
+pub async fn layer_update(
+    State(app): State<Arc<App>>,
+    Extension(ip): Extension<Ip>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+    Body(b): Body<EditLayer>,
+) -> ApiResult<Json<Value>> {
+    let who = p.reader();
+    check_access(&who, &b.access)?;
+    let e = p
+        .event("layer.access", ip)
+        .target(&id)
+        .details(access_details(&b.access));
+    let org = p.org()?.to_owned();
+    let info = app
+        .db(move |s| s.layer_access(&org, &who, &id, &b.access, e))
         .await?;
     Ok(Json(layer_json(&info)))
 }
@@ -293,7 +357,8 @@ pub async fn layer_delete(
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
     let org = p.org()?.to_owned();
+    let who = p.reader();
     let e = p.event("layer.delete", ip).target(&id);
-    app.db(move |s| s.layer_delete(&org, &id, e)).await?;
+    app.db(move |s| s.layer_delete(&org, &who, &id, e)).await?;
     Ok(StatusCode::NO_CONTENT)
 }

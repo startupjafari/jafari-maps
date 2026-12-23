@@ -2,6 +2,7 @@
 //! checked structure, so nothing unchecked is kept or served.
 
 use crate::config::Limits;
+use crate::store::LayerAccess;
 use serde::de::{self, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
@@ -79,6 +80,9 @@ struct Feature {
 struct Collection {
     r#type: CollectionTag,
     name: String,
+    /// Ours, not of GeoJSON: kept beside the layer and not in it.
+    #[serde(default, skip_serializing)]
+    access: Option<LayerAccess>,
     features: Vec<Feature>,
 }
 
@@ -86,6 +90,7 @@ struct Collection {
 pub struct Layer {
     pub name: String,
     pub features: usize,
+    pub access: Option<LayerAccess>,
     pub body: Vec<u8>,
 }
 
@@ -120,6 +125,7 @@ pub fn check(raw: &[u8], limits: &Limits) -> Result<Layer, String> {
     }
     Ok(Layer {
         features: c.features.len(),
+        access: c.access.take(),
         body: serde_json::to_vec(&c).map_err(|_| "cannot be stored".to_owned())?,
         name: c.name,
     })

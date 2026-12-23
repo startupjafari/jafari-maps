@@ -28,12 +28,27 @@ pub struct Manifest {
     pub min_zoom: u8,
     #[serde(default)]
     pub max_zoom: u8,
-    sources: Vec<Source>,
+    #[serde(default)]
+    pub created: String,
+    pub sources: Vec<Source>,
     files: BTreeMap<String, FileEntry>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
-struct Source {
+impl Manifest {
+    /// Names and sizes.
+    pub fn files(&self) -> impl Iterator<Item = (&str, u64)> {
+        self.files.iter().map(|(n, f)| (n.as_str(), f.bytes))
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Source {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    license: String,
     attribution: String,
     url: String,
 }
@@ -73,6 +88,8 @@ pub struct DatasetInfo<'a> {
     attribution: Vec<Attribution>,
     capabilities: Vec<Capability>,
     terrain: Option<TerrainInfo>,
+    /// Ways of travelling the road graph has.
+    profiles: Vec<routing::Profile>,
 }
 
 self_cell::self_cell!(
@@ -158,7 +175,9 @@ pub struct Dataset {
     pub bbox: BBox,
     pub tiles: Option<Arc<TileSet>>,
     pub features: Option<FeatureSet>,
-    pub search: Option<geosearch::SearchIndex>,
+    /// Feature files of sources that may not be merged into the main one.
+    pub extras: Vec<(String, FeatureSet)>,
+    pub search: Option<geosearch::Federated>,
     pub router: Option<routing::Router>,
     pub terrain: Option<TerrainSet>,
     /// Changes when the version or its manifest does.
@@ -199,6 +218,10 @@ impl Dataset {
                 .filter_map(|(c, on)| on.then_some(c))
                 .collect(),
             terrain: self.terrain.as_ref().map(|t| t.info),
+            profiles: self
+                .router
+                .as_ref()
+                .map_or_else(Vec::new, routing::Router::profiles),
         }
     }
 
@@ -217,8 +240,12 @@ struct Loaded {
 }
 
 fn safe_name(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 64
+    plain(s, 64)
+}
+
+/// A name that cannot leave its directory: also no hidden files.
+pub fn plain(s: &str, max: usize) -> bool {
+    (1..=max).contains(&s.len())
         && !s.starts_with('.')
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
@@ -291,6 +318,12 @@ fn check_file(path: &Path, want: &FileEntry, full: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The source in the name of a layer file, `<prefix><source>.jgf`.
+fn layer_of<'a>(file: &'a str, prefix: &str) -> Option<&'a str> {
+    let s = file.strip_prefix(prefix)?.strip_suffix(".jgf")?;
+    plain(s, 64).then_some(s)
+}
+
 fn load(path: &Path, m: Manifest, signature: blake3::Hash, full: bool) -> anyhow::Result<Loaded> {
     let mut broken = Vec::new();
     let mut open = |name: &str, f: &mut dyn FnMut(&Path, &str) -> anyhow::Result<()>| {
@@ -302,24 +335,42 @@ fn load(path: &Path, m: Manifest, signature: blake3::Hash, full: bool) -> anyhow
             broken.push((name.to_owned(), format!("{e:#}")));
         }
     };
-    let (mut tiles, mut features, mut search) = (None, None, None);
+    let (mut tiles, mut features) = (None, None);
+    let (mut extras, mut indexes) = (Vec::new(), Vec::new());
     let (mut router, mut terrain) = (None, None);
     open("tiles.jgf", &mut |p, sum| {
         let file = Container::open(p, FileKind::Tiles)?;
         tiles = Some(Arc::new(TileSet::new(file, geoformat::tile::BLOBS, sum)?));
         Ok(())
     });
-    open("features.jgf", &mut |p, _| {
-        features = Some(FeatureSet {
+    let feature_set = |p: &Path| {
+        anyhow::Ok(FeatureSet {
             file: FeatureFile::open(p)?,
             index: OnceLock::new(),
-        });
+        })
+    };
+    open("features.jgf", &mut |p, _| {
+        features = Some(feature_set(p)?);
         Ok(())
     });
+    // The main index first; layers after it in the order of their names.
     open("search.jgf", &mut |p, _| {
-        search = Some(geosearch::SearchIndex::open(p)?);
+        indexes.push((String::new(), geosearch::SearchIndex::open(p)?));
         Ok(())
     });
+    for name in m.files.keys() {
+        if let Some(source) = layer_of(name, "search-") {
+            open(name, &mut |p, _| {
+                indexes.push((source.to_owned(), geosearch::SearchIndex::open(p)?));
+                Ok(())
+            });
+        } else if layer_of(name, "extra-").is_some() {
+            open(name, &mut |p, _| {
+                extras.push((name.clone(), feature_set(p)?));
+                Ok(())
+            });
+        }
+    }
     open("graph.jgf", &mut |p, _| {
         router = Some(routing::Router::open(p)?);
         Ok(())
@@ -337,7 +388,8 @@ fn load(path: &Path, m: Manifest, signature: blake3::Hash, full: bool) -> anyhow
         manifest: m,
         tiles,
         features,
-        search,
+        extras,
+        search: (!indexes.is_empty()).then(|| geosearch::Federated::new(indexes)),
         router,
         terrain,
         signature,
@@ -409,6 +461,60 @@ impl Catalog {
             .flatten()
             .find(|d| d.manifest.version == version);
         Some(found.cloned().ok_or(()))
+    }
+
+    /// A version that was refused is looked at once more.
+    pub fn allow_again(&self, id: &str) {
+        let _one = self.refreshing.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slots = self.slots.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(s) = slots.get_mut(id) {
+            s.rejected = None;
+        }
+    }
+
+    /// Lets go of the files of a version that is not the current one.
+    pub fn forget_version(&self, id: &str, version: &str) {
+        let _one = self.refreshing.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slots = self.slots.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(s) = slots.get_mut(id) {
+            s.previous = s.previous.take().filter(|d| d.manifest.version != version);
+        }
+    }
+
+    /// Every version with a sound manifest, and whether it is the one being
+    /// served; newest versions first.
+    pub fn on_disk(&self) -> Vec<(Manifest, bool)> {
+        let list = |d: &Path| {
+            let names = std::fs::read_dir(d).into_iter().flatten().flatten();
+            let mut v: Vec<String> = names
+                .filter_map(|e| e.file_name().into_string().ok())
+                .filter(|n| safe_name(n))
+                .collect();
+            v.sort();
+            v
+        };
+        let mut out = Vec::new();
+        for id in list(&self.dir) {
+            let region = self.dir.join(&id);
+            let served = self.get(&id);
+            for version in list(&region).into_iter().rev() {
+                let Ok(text) = read_small(&region.join(&version).join("manifest.json")) else {
+                    continue; // `current`, or a version that is being built
+                };
+                match parse_manifest(&id, &version, &text) {
+                    Ok(m) => {
+                        let current = served
+                            .as_ref()
+                            .is_some_and(|d| d.manifest.version == m.version);
+                        out.push((m, current));
+                    }
+                    Err(e) => tracing::warn!(
+                        dataset = id, version, error = %format!("{e:#}"), "bad manifest"
+                    ),
+                }
+            }
+        }
+        out
     }
 
     /// Looks for changes and opens new versions; blocking. Returns what to
@@ -559,11 +665,18 @@ impl Catalog {
             .insert(id.to_owned(), slot);
     }
 
-    /// Opens or builds the id index of the feature file; returns the name of
-    /// the index file.
-    fn index(&self, d: &Dataset) -> Option<String> {
-        let f = d.features.as_ref()?;
-        let sum = &d.manifest.files.get("features.jgf")?.blake3;
+    /// Opens or builds the id indexes of the feature files; returns the
+    /// names of the index files.
+    fn index(&self, d: &Dataset) -> Vec<String> {
+        let own = d.features.iter().map(|f| ("features.jgf", f));
+        let layers = d.extras.iter().map(|(n, f)| (&n[..], f));
+        own.chain(layers)
+            .filter_map(|(file, f)| self.index_file(d, file, f))
+            .collect()
+    }
+
+    fn index_file(&self, d: &Dataset, file: &str, f: &FeatureSet) -> Option<String> {
+        let sum = &d.manifest.files.get(file)?.blake3;
         let name = format!("{}.idx", sum.to_ascii_lowercase());
         // The sum comes from the manifest and is not trusted as a file name.
         if sum.len() != 64 || !safe_name(sum) {
@@ -574,6 +687,7 @@ impl Catalog {
                 .inspect_err(|e| {
                     tracing::error!(
                         dataset = d.manifest.id,
+                        file,
                         error = %format!("{e:#}"),
                         "cannot index the features"
                     );
@@ -584,7 +698,7 @@ impl Catalog {
     }
 
     fn build_indexes(&self) {
-        let used: Vec<String> = self.all().iter().filter_map(|d| self.index(d)).collect();
+        let used: Vec<String> = self.all().iter().flat_map(|d| self.index(d)).collect();
         // Indexes of versions that are gone; open mappings stay valid.
         for e in std::fs::read_dir(&self.index_dir)
             .into_iter()
