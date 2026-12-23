@@ -7,7 +7,7 @@ use mappackage::{LayerRecord, LayersMeta, SigningKey, create_layers};
 use std::path::PathBuf;
 use std::time::Instant;
 
-const DATA: &str = "/api/v1/data";
+pub const DATA: &str = "/api/v1/data";
 
 fn code(r: &Reply) -> (u16, String) {
     (r.status, r.code())
@@ -17,7 +17,7 @@ fn refusal(status: u16, code: &str) -> (u16, String) {
     (status, code.to_owned())
 }
 
-async fn job(c: &mut Client, body: Value) -> Value {
+pub async fn job(c: &mut Client, body: Value) -> Value {
     let r = c.post(&format!("{DATA}/jobs"), body).await;
     assert_eq!(r.status, 202, "{r:?}");
     let id = r.json()["id"].clone();
@@ -39,7 +39,7 @@ async fn job(c: &mut Client, body: Value) -> Value {
     }
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     tokio::task::spawn_blocking(f).await.unwrap()
 }
 

@@ -24,5 +24,8 @@ export function relative(ms: number, t: Dict, lang: Language, now = Date.now()):
   return date(lang, ms);
 }
 
-/** The local time of the reader, exact to the minute; data of whole days has no hour to show. */
-export const exact = (ms: number, lang: Language) => date(lang, ms, ms % DAY !== 0);
+/** Data of a whole day, not of its first minute: it has no hour, and "39 hours ago" would be false. */
+export const isDay = (ms: number) => ms % DAY === 0;
+
+/** The local time of the reader, exact to the minute. */
+export const exact = (ms: number, lang: Language) => date(lang, ms, !isDay(ms));

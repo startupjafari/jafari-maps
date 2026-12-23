@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import en from '../i18n/en';
 import ru from '../i18n/ru';
-import { isBase, layerParam, ownClasses, readCatalog, readMarks, readThing } from './catalog';
+import { isBase, layerParam, nameOf, ownClasses, readCatalog, readMarks, readThing } from './catalog';
 import { datasetDate } from './data';
-import { exact, relative, timeOf } from './freshness';
+import { exact, isDay, relative, timeOf } from './freshness';
 
 const plain = (s: string) => s.replace(/\u00a0/g, ' ');
 
@@ -13,6 +13,10 @@ describe('the catalogue', () => {
     const { layers } = readCatalog({ layers: [{ id: 'quakes', status: 'exploded', geometry: 'cube', color: 'red', time: { kind: 'x', observed: 'never' }, categories: 7 }, { id: '../x' }, 5] });
     expect(layers).toHaveLength(1);
     expect(layers[0]).toMatchObject({ id: 'quakes', status: 'local', geometry: 'point', color: '#6ca8ff', categories: [], count: null, time: { kind: 'reference', observed: null } });
+  });
+  it('has the name of a source in every language, or the only one', () => {
+    const { layers } = readCatalog({ layers: [{ id: 'a', source: { id: 'a', name: 'Snow', names: { ru: 'Снег', xx: 'no' } } }, { id: 'b', source: { id: 'osm', name: 'OpenStreetMap' } }] });
+    expect(layers.map((l) => nameOf(l.source!.names, 'ru', l.source!.name))).toEqual(['Снег', 'OpenStreetMap']);
   });
   it('knows every status and both ways to write a time', () => {
     for (const status of ['current', 'local', 'stale', 'unavailable', 'empty']) expect(readCatalog({ layers: [{ id: 'a', status }] }).layers[0]!.status).toBe(status);
@@ -56,6 +60,7 @@ describe('freshness', () => {
     expect(say(now - 400 * 1440 * MIN)).toMatch(/2025/);
     expect(exact(Date.UTC(2026, 11, 21), 'ru')).not.toMatch(/:/);
     expect(exact(now, 'ru')).toMatch(/:/);
+    expect([isDay(Date.UTC(2026, 11, 22)), isDay(now)]).toEqual([true, false]);
   });
   it('reads the day of the map from its version', () => {
     expect(new Date(datasetDate('261221-platform')!).getDate()).toBe(21);

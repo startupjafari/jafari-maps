@@ -1,8 +1,8 @@
 import { Status, type StatusTone } from '@jafari/maps-ui';
 import { useSyncExternalStore } from 'react';
 import { useLang, useT } from '../../i18n';
-import type { LayerSource, LayerTime, Status as Name } from '../../lib/catalog';
-import { exact, relative } from '../../lib/freshness';
+import { type LayerSource, type LayerTime, nameOf, type Status as Name } from '../../lib/catalog';
+import { exact, isDay, relative } from '../../lib/freshness';
 
 const TONES: Record<Name, StatusTone> = { current: 'success', local: 'neutral', stale: 'warning', unavailable: 'danger', empty: 'neutral' };
 
@@ -31,7 +31,7 @@ export function Fresh({ time }: { time: LayerTime | null }) {
   const c = t.catalog;
   const word = { observation: c.observed, forecast: c.forecast, reference: c.reference }[time.kind];
   const parts = [
-    time.observed !== null && word(time.kind === 'reference' ? exact(time.observed, lang) : `${exact(time.observed, lang)} (${relative(time.observed, t, lang)})`),
+    time.observed !== null && word(time.kind === 'reference' || isDay(time.observed) ? exact(time.observed, lang) : `${exact(time.observed, lang)} (${relative(time.observed, t, lang)})`),
     time.fetched !== null && c.fetched(relative(time.fetched, t, lang)),
   ].filter(Boolean);
   const line = parts.join(', ');
@@ -40,10 +40,13 @@ export function Fresh({ time }: { time: LayerTime | null }) {
 
 export function SourceLine({ source: s }: { source: LayerSource }) {
   const t = useT();
+  const name = nameOf(s.names, useLang(), s.name);
+  // Some notices begin with the very words of the attribution.
+  const said = s.attribution === name || s.notice?.startsWith(s.attribution);
   return (
     <p className="muted small wrap">
-      {t.catalog.source}: {s.name}
-      {s.attribution !== s.name && `. ${s.attribution}`}
+      {t.catalog.source}: {name}
+      {!said && `. ${s.attribution}`}
       {s.license && (
         <>
           {'. '}

@@ -860,6 +860,8 @@ button.row:hover,
   border-top: 0;
 }
 .fact dt {
+  /* A long label may be taller than its value. */
+  padding: 11px 0;
   color: var(--jf-text-secondary);
   font-size: var(--jm-text-small);
 }
@@ -871,7 +873,7 @@ button.row:hover,
 .facts--flush .fact {
   grid-template-columns: 96px minmax(0, 1fr);
 }
-.facts--flush .fact dd {
+.facts--flush .fact :is(dt, dd) {
   padding: 8px 0;
 }
 .fact dd.fact__copy {

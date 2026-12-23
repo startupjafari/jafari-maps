@@ -7,7 +7,7 @@ import { ApiError } from '../../lib/api';
 import { getSnapshot, getThing, nameOf, type ThingCard, type ThingProp, webLink } from '../../lib/catalog';
 import { useLoad } from '../../lib/data';
 import { useFormat } from '../../lib/format';
-import { exact, relative } from '../../lib/freshness';
+import { exact, isDay, relative } from '../../lib/freshness';
 import { formatCoords } from '../../lib/geo';
 import type { Thing } from '../../lib/nav';
 import { copy, share } from '../../lib/share';
@@ -109,7 +109,7 @@ function Facts({ card }: { card: ThingCard }) {
       {observed !== null && (
         <Row label={{ observation: c.thing.observed, forecast: c.thing.forecast, reference: c.thing.reference }[kind]}>
           {exact(observed, lang)}
-          {kind !== 'reference' && <span className="cap muted small">{relative(observed, t, lang)}</span>}
+          {kind !== 'reference' && !isDay(observed) && <span className="cap muted small">{relative(observed, t, lang)}</span>}
         </Row>
       )}
       {card.until !== null && <Row label={c.thing.until}>{exact(card.until, lang)}</Row>}

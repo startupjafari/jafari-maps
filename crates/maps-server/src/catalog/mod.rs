@@ -651,6 +651,8 @@ pub fn source_layer(s: &SourceState, theme: Option<&Theme>) -> Value {
         "source": {
             "id": d.id,
             "name": pick(&d.names, 2).unwrap_or(&d.id),
+            // `names` of the layer are those of a theme, if it is one.
+            "names": d.names,
             "license": d.license.id,
             "attribution": d.license.attribution,
             "url": d.license.url,

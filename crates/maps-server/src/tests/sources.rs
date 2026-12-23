@@ -74,6 +74,11 @@ impl Site {
         format!("http://127.0.0.1:{}{path}", self.port)
     }
 
+    /// For servers of other kinds that keep the same log.
+    pub fn note(&self, head: &str) {
+        self.log.lock().unwrap().push(head.into());
+    }
+
     pub fn asked(&self) -> Vec<String> {
         self.log.lock().unwrap().clone()
     }

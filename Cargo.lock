@@ -1757,6 +1757,7 @@ dependencies = [
  "hyper-util",
  "ldap3",
  "mappackage",
+ "parquet",
  "rcgen",
  "ring",
  "routing",

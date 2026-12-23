@@ -10,6 +10,7 @@ mod factor;
 mod layers;
 mod maintenance;
 mod mapdata;
+mod open_data;
 mod openapi;
 /// The hand-made road networks of the routing tests.
 #[path = "../../../routing/tests/common/mod.rs"]

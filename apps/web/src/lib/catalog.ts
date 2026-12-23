@@ -13,6 +13,8 @@ export type DataKind = 'observation' | 'forecast' | 'reference';
 export interface LayerSource {
   id: string;
   name: string;
+  /** By language; empty where the server sends one name. */
+  names: Names;
   license: string;
   attribution: string;
   url: string;
@@ -88,7 +90,7 @@ function source(v: unknown): LayerSource | null {
   if (!isObject(v) || !v.id) return null;
   const id = text(v.id);
   const name = text(v.name) || id;
-  return { id, name, license: text(v.license), attribution: text(v.attribution) || name, url: webLink(v.url) ?? '', notice: text(v.notice) || undefined };
+  return { id, name, names: names(v.names), license: text(v.license), attribution: text(v.attribution) || name, url: webLink(v.url) ?? '', notice: text(v.notice) || undefined };
 }
 const time = (v: unknown): LayerTime | null =>
   isObject(v) ? { kind: oneOf(v.kind, ['observation', 'forecast', 'reference'], 'reference'), observed: timeOf(v.observed), fetched: timeOf(v.fetched) } : null;

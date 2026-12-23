@@ -2013,6 +2013,7 @@ components:
           properties:
             id: { type: string }
             name: { type: string }
+            names: { type: object, additionalProperties: { type: string }, description: 'У источника: его имя по языкам.' }
             license: { type: string }
             attribution: { type: string, description: 'Подпись, которую обязательно показать.' }
             url: { type: string }
