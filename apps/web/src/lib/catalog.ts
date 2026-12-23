@@ -59,6 +59,8 @@ export interface CatalogLayer {
   about: Names;
   /** Data that cannot be had now, and why. There is nothing to switch on. */
   closed: { by: 'needs_agreement' | 'unavailable'; reason: Names } | null;
+  /** Layers with the same word may have records of the same events: together they show an event once. */
+  sameEvent: string | null;
 }
 export interface Catalog {
   groups: { id: string; names: Names }[];
@@ -119,6 +121,7 @@ function layer(l: Record<string, unknown>): CatalogLayer {
     legend: list(l.legend).flatMap((e) => (hex(e.color) ? [{ color: hex(e.color)!, names: names(e.names) }] : [])),
     about: names(l.about),
     closed: l.readiness === 'needs_agreement' || l.readiness === 'unavailable' ? { by: l.readiness, reason: names(l.reason) } : null,
+    sameEvent: text(l.same_event) || null,
   };
 }
 
@@ -159,6 +162,9 @@ export interface LayerMarks {
   /** Objects in the asked window. */
   total: number;
   truncated: boolean;
+  /** Events another layer on the map shows, not in `total`: in the window and in the whole layer. */
+  repeated?: number;
+  repeatedAll?: number;
   marks: Mark[];
   shapes: MapShape[];
   /** The grid the groups were made on, as it was asked for. */
@@ -190,7 +196,7 @@ export function readMarks(v: unknown): Record<string, LayerMarks> {
         return [{ at: m.at, n, id: text(m.id) || null, name: text(m.name), category: text(m.category) || null, color: hex(m.color), size: number(m.size), bounds: isBounds(m.bounds) ? m.bounds : null }];
       });
       const shapes = list(o.shapes).flatMap(shape);
-      return [id, { total: number(o.total) ?? marks.reduce((s, m) => s + m.n, shapes.length), truncated: o.truncated === true, marks, shapes }];
+      return [id, { total: number(o.total) ?? marks.reduce((s, m) => s + m.n, shapes.length), truncated: o.truncated === true, repeated: number(o.repeated) ?? 0, repeatedAll: number(o.repeated_all) ?? 0, marks, shapes }];
     }),
   );
 }
@@ -205,6 +211,8 @@ export interface MarksRequest {
   zoom: number;
   /** How many layers are on the map: with several of them groups are larger. */
   among: number;
+  /** Layers on the map that may have the same events and are asked for apart. */
+  beside: { layer: string; categories: readonly string[]; q: string }[];
   q: string;
   lang: Language;
 }
@@ -217,6 +225,7 @@ export const getMarks = (p: MarksRequest, signal?: AbortSignal) =>
       zoom: String(p.zoom),
       among: String(p.among),
       lang: p.lang,
+      ...(p.beside.length ? { with: JSON.stringify(p.beside) } : {}),
       ...(p.q ? { q: p.q } : {}),
     })}`,
     { signal },
@@ -244,6 +253,8 @@ export interface ThingCard {
   /** The camera gives a picture. */
   snapshot: boolean;
   page: string | null;
+  /** The same event as other sources tell it: nothing of it is in this card. */
+  also: ThingCard[];
 }
 
 export function readThing(v: unknown): ThingCard | null {
@@ -270,6 +281,7 @@ export function readThing(v: unknown): ThingCard | null {
     status: oneOf(v.status, STATUSES, 'local'),
     snapshot: v.snapshot === true,
     page,
+    also: list(v.also).flatMap((x) => readThing({ ...x, also: [] }) ?? []),
   };
 }
 

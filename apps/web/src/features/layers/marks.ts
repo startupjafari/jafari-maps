@@ -77,7 +77,10 @@ export function useMarkLoader() {
   const wanted = (list ?? []).filter((l) => !isBase(l) && l.geometry !== 'raster' && isOn(l, choices)).slice(0, MAX_LAYERS);
   // Layers that are not shown from here take no place.
   const among = Math.max(1, wanted.filter((l) => view && view.zoom >= Math.floor(l.minZoom)).length);
-  const keyOf = (l: CatalogLayer) => JSON.stringify([among, dataset?.id, l.id, l.version, choices[l.id], (filters[l.id] ?? '').trim(), lang]);
+  const lookOf = (l: CatalogLayer) => [l.id, l.version, choices[l.id], (filters[l.id] ?? '').trim()];
+  const besides = (l: CatalogLayer) => wanted.filter((o) => o !== l && l.sameEvent && o.sameEvent === l.sameEvent && view && view.zoom >= Math.floor(o.minZoom));
+  // What a layer shows depends on the layers that may show the same events.
+  const keyOf = (l: CatalogLayer) => JSON.stringify([among, dataset?.id, ...lookOf(l), besides(l).map(lookOf), lang]);
   const running = useRef<{ what: string; ctl: AbortController } | null>(null);
   const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const signature = view && dataset && list ? wanted.map(keyOf).join() : null;
@@ -118,7 +121,12 @@ export function useMarkLoader() {
       }
       Promise.all(
         [...byFilter].map(async ([q, group]) => {
-          const found = await getMarks({ dataset: dataset.id, layers: group.map((l) => layerParam(l.id, choices[l.id] ?? true)), ...area, among, q, lang }, ctl.signal);
+          const apart = [...new Set(group.flatMap(besides))].filter((l) => !group.includes(l));
+          const beside = apart.map((l) => {
+            const choice = choices[l.id];
+            return { layer: l.id, categories: typeof choice === 'object' ? choice : [], q: (filters[l.id] ?? '').trim() };
+          });
+          const found = await getMarks({ dataset: dataset.id, layers: group.map((l) => layerParam(l.id, choices[l.id] ?? true)), ...area, among, beside, q, lang }, ctl.signal);
           if (ctl.signal.aborted) return;
           const next = { ...marksStore.get().shown };
           for (const l of group) {
