@@ -39,7 +39,8 @@ JMAPS_CONTACT=maps@example.kz             # без контакта источн
 JMAPS_MODE=on-premise
 JMAPS_MANAGE_DATA=true
 JMAPS_INTERNAL_NET=10.20.0.7/32,10.20.8.0/24   # репозиторий; камеры, датчики, свои API
-JMAPS_UPDATES_URL=http://10.20.0.7:9240   # Data Hub
+JMAPS_UPDATES_URL=https://10.20.0.7:9240  # Data Hub
+JMAPS_INTERNAL_CA=/etc/jafari-maps/ca.crt # свой центр сертификации, раздел 8
 JMAPS_GATEWAY=http://10.20.0.5:3128       # необязательно
 ```
 
@@ -47,7 +48,8 @@ JMAPS_GATEWAY=http://10.20.0.5:3128       # необязательно
   остальных внутренних служб.
 - Через шлюз сервер не видит, куда на самом деле ушло соединение, поэтому частные сети и адреса метаданных облака обязан закрыть
   сам шлюз.
-- Репозиторий по `http` годится только внутри доверенной сети; за её пределами поставьте перед Data Hub веб-сервер с TLS.
+- `JMAPS_INTERNAL_CA` действует только для адресов из `JMAPS_INTERNAL_NET` и вдобавок к центрам системы. Прочесть репозиторий может любой,
+  кто достанет до порта Data Hub, и по HTTPS тоже: входа у него нет.
 
 ### Air-gapped
 
@@ -183,22 +185,44 @@ sudo systemctl restart jafari-maps-hub jafari-maps-hub-serve
 | | |
 |---|---|
 | `jafari-maps-hub` | расписание: получить → упаковать → опубликовать; что именно — `HUB_ARGS` в `hub.env`. Без `/etc/jafari-maps/package.key` не запускается |
-| `jafari-maps-hub-serve` | раздача репозитория, `JMAPS_HUB_LISTEN` (127.0.0.1:9240). Ключа подписи и ключей источников не видит |
-| `/etc/jafari-maps/hub.env` | шлюз, контакт, адрес, внутренние сети |
+| `jafari-maps-hub-serve` | раздача репозитория, `JMAPS_HUB_LISTEN` (127.0.0.1:9240), для сети — HTTPS. Ключа подписи и ключей источников не видит |
+| `/etc/jafari-maps/hub.env` | шлюз, контакт, адрес, сертификат, внутренние сети и их центр |
 | `/var/lib/jafari-maps/hub` | `engine/` — данные, `packages/` — готовые пакеты, `repo/` — репозиторий, `hub.key` — шифрует ключи источников |
 
 Каталог репозитория подписан, поэтому `repo/` можно раздавать любым веб-сервером или скопировать на внутренний узел без Data Hub.
-Сам Data Hub отдаёт его по HTTP: подмену покажет подпись, но читать его может любой, кто достанет
-до порта. За пределами доверенной сети — только за веб-сервером с HTTPS.
+Подмену покажет подпись, но входа у Data Hub нет: читать репозиторий может любой, кто достанет до порта. Закройте порт сетевым экраном от всех,
+кроме серверов карт.
+
+**HTTPS.** Сертификат — на то имя или адрес, которое стоит в `JMAPS_UPDATES_URL` серверов (раздел 8). На машине Data Hub, `hub.env`:
+
+```
+JMAPS_HUB_LISTEN=10.20.0.7:9240
+JMAPS_HUB_TLS_CERT=/etc/jafari-maps/tls.crt
+JMAPS_HUB_TLS_KEY=/etc/jafari-maps/tls.key
+```
+
+Затем `sudo systemctl restart jafari-maps-hub-serve`; обновлённые потом файлы подхватываются без перезапуска. На серверах карт, `maps.env`:
+
+```
+JMAPS_INTERNAL_NET=10.20.0.7/32
+JMAPS_UPDATES_URL=https://10.20.0.7:9240
+JMAPS_INTERNAL_CA=/etc/jafari-maps/ca.crt
+```
+
+Без сертификата раздача на адресе сети не запустится: открытый http разрешает только `JMAPS_HUB_INSECURE=true`.
 
 В контейнере — свой файл Compose, от сервера не зависит:
 
 ```sh
 install -d -o 10001 -g 10001 -m 0700 /srv/hub /srv/hub/repo
-HUB_DIR=/srv/hub HUB_KEY=/etc/jafari-maps/package.key HUB_BIND=10.20.0.7 docker compose -f compose.hub.yml up -d
+HUB_DIR=/srv/hub HUB_KEY=/etc/jafari-maps/package.key HUB_BIND=10.20.0.7 HUB_TLS=/srv/hub-tls \
+  docker compose -f compose.hub.yml -f compose.hub-tls.yml up -d
 ```
 
-Ключ принадлежит пользователю 10001, режим 0600: доступный другим программа не примет. Из исходников то же делает `deploy.sh`:
+Ключ принадлежит пользователю 10001, режим 0600: доступный другим программа не примет. `HUB_TLS` — каталог с `tls.crt` и `tls.key`, которые этот
+пользователь может прочесть. Без `compose.hub-tls.yml` — открытый http: порт виден только с этой машины, а `HUB_BIND` с другим адресом
+отдаст данные в сеть без шифрования. Образ сам по себе, без Compose, слушает все адреса контейнера и потому просит сертификат или
+`JMAPS_HUB_INSECURE=true`. Из исходников то же делает `deploy.sh`:
 `./deploy.sh hub …` (каталог `.deploy/hub`), раздача — `./deploy.sh up hub`.
 
 ## 5. Полный цикл: от источника до сервера без сети и обратно
@@ -319,6 +343,9 @@ JMAPS_TLS_KEY=/etc/jafari-maps/tls.key
 За обратным прокси с TLS вместо этого задайте `JMAPS_PUBLIC_URL=https://maps.example.kz` и `JMAPS_TRUSTED_PROXIES` — адрес прокси.
 Прокси обязан передавать `Host` и `X-Forwarded-For`; подробности — в [SECURITY.md](SECURITY.md).
 
+Тем же центром подписывают сертификат Data Hub: в `san.ext` — его имя или адрес, например `subjectAltName=IP:10.20.0.7`. Серверам карт `ca.crt`
+дают через `JMAPS_INTERNAL_CA` (раздел 4).
+
 ## 9. Вход через LDAP или Active Directory
 
 Файл настроек и его поля описаны в [SECURITY.md](SECURITY.md). Положите его, сертификат центра и файл пароля в `/etc/jafari-maps`
@@ -340,7 +367,8 @@ MAPS_DATA=/srv/maps docker compose up -d
 |---|---|
 | `-f compose.yml -f compose.airgap.yml` | сеть без выхода наружу (`internal`) |
 | `-f compose.yml -f compose.manage.yml` | каталог карт изменяемый, управление из браузера; `MAPS_DATA` принадлежит пользователю 10001 |
-| `-f compose.hub.yml` (отдельно) | Data Hub, раздел 4 |
+| `-f compose.hub.yml` (отдельно) | Data Hub, раздел 4; с `-f compose.hub-tls.yml` — по HTTPS |
+| `-f compose.yml -f compose.ca.yml` | свой центр сертификации для источников и Data Hub; `MAPS_CA` — его файл |
 | `-f compose.yml -f compose.ldap.yml` | вход через LDAP; `MAPS_LDAP` — каталог с `ldap.toml` |
 | `--profile backup run --rm backup` | копия состояния в том `backups`; хранятся 14 (`MAPS_BACKUPS_KEEP`) |
 
@@ -390,6 +418,7 @@ docker run --rm --network none -v /srv/maps:/var/lib/jafari-maps/data -v jafari-
 | `kubernetes/manage-data` | то же и Центр обновлений |
 | `kubernetes/on-premise` | Центр обновлений, свой реестр; исходящее — только частные адреса (443, 3128, 9240) и DNS кластера |
 | `kubernetes/hub` | Data Hub в кластере с интернетом: расписание и раздача в одном поде, ключ подписи виден только первому |
+| `kubernetes/hub-tls` | то же по HTTPS; сертификат — секрет `jafari-maps-hub-tls` |
 | `kubernetes/install-map` | задание: установить карту из пакета |
 
 Air-gapped без реестра — загрузите образ на каждый узел: `gunzip -c image/jafari-maps.tar.gz | ctr -n k8s.io images import -`.
@@ -433,5 +462,8 @@ kubectl apply -k kubernetes/on-premise       # адреса репозитори
 | «здесь уже установлен сервер карт» | Data Hub ставят на другую машину или в свой `--root` |
 | сервер не запускается: `air-gapped` и шлюз или репозиторий | уберите `JMAPS_GATEWAY`; адрес репозитория впишите в `JMAPS_INTERNAL_NET` |
 | `jafari-maps-hub` не запускается, `ConditionPathExists` | нет `/etc/jafari-maps/package.key` |
+| `jafari-maps-hub-serve` не запускается, `open to the network` | адрес сети без сертификата: `JMAPS_HUB_TLS_CERT` и `JMAPS_HUB_TLS_KEY`, раздел 4 |
+| Центр обновлений: сертификат выдан центром, которому сервер не доверяет (`certificate_untrusted`) | укажите центр: `JMAPS_INTERNAL_CA`, а адрес Data Hub — в `JMAPS_INTERNAL_NET` |
+| там же: чужое имя (`certificate_name`), срок (`certificate_expired`) | в сертификате нет имени или адреса из `JMAPS_UPDATES_URL`; срок истёк или часы неверны |
 | `ErrImageNeverPull` | образ не загружен на этот узел Kubernetes |
 | программа не запускается, `GLIBC_… not found` | система старше сборки: используйте контейнер |
