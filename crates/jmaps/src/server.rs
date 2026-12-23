@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 use maps_server::{LdapConfig, Mode, Tls, backup};
+use std::ffi::OsString;
 use std::io::IsTerminal;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -60,6 +61,10 @@ pub struct Serve {
         value_name = "CIDR"
     )]
     internal_net: Vec<String>,
+    /// PEM file with the certificate authority of the organization: trusted,
+    /// beside those of the system, for https to addresses of --internal-net.
+    #[arg(long, env = "JMAPS_INTERNAL_CA", value_name = "FILE")]
+    internal_ca: Option<OsString>, // a path would not be allowed to be empty
     /// Agreed HTTP proxy for requests to the outside: http://proxy:3128
     #[arg(long, env = "JMAPS_GATEWAY", value_name = "URL")]
     gateway: Option<String>,
@@ -170,6 +175,11 @@ pub fn serve(data: PathBuf, mode: Mode, s: Serve) -> Result<()> {
         .iter()
         .map(|p| p.parse().map_err(anyhow::Error::msg))
         .collect::<Result<_>>()?;
+    c.internal_ca = s
+        .internal_ca
+        .filter(|p| !p.is_empty())
+        .map(|p| dataengine::net::Ca::read(p.as_ref()))
+        .transpose()?;
     let one = |v: Option<String>| given(v.into_iter().collect()).pop();
     c.gateway = one(s.gateway);
     c.contact = one(s.contact);
@@ -226,6 +236,19 @@ pub fn state(data: PathBuf, s: State) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[derive(clap::Parser)]
+    struct Line {
+        #[command(flatten)]
+        serve: super::Serve,
+    }
+
+    #[test]
+    fn an_empty_authority_is_none() {
+        // As an empty line in the file of settings.
+        let l: Line = clap::Parser::parse_from(["jmaps", "--internal-ca", ""]);
+        assert!(l.serve.internal_ca.is_some_and(|p| p.is_empty()));
+    }
+
     #[test]
     fn empty_values_are_not_given() {
         let v = |s: &[&str]| super::given(s.iter().map(|s| s.to_string()).collect());

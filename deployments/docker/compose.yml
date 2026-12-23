@@ -6,6 +6,7 @@
 #   compose.airgap.yml  a network without a way out
 #   compose.manage.yml  Map Data Center: maps are installed from the browser
 #   compose.ldap.yml    signing in through LDAP or Active Directory
+#   compose.ca.yml      a certificate authority of your own, for sources and updates
 # Data Hub, on another machine: compose.hub.yml, by itself.
 # A copy of the state: docker compose -f … --profile backup run --rm backup
 name: jafari-maps

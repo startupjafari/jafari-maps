@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand};
 use dataengine::definition::Format;
 use dataengine::{Definition, Mode, net};
 use datahub::hub::{self, Hub, Pack, PackMap};
+use datahub::listen::{self, CertStore, Tls};
 use datahub::{publish, region, serve};
 use mappackage::{Control, PackageInfo, PackageKind, PublicKey, Run, SigningKey, TrustStore};
 use std::io::{IsTerminal, Read};
@@ -39,6 +40,10 @@ struct Cli {
     /// `10.0.0.0/8,192.168.1.0/24`.
     #[arg(long, global = true, env = "JMAPS_INTERNAL_NET", value_delimiter = ',')]
     internal_net: Vec<String>,
+    /// PEM file with the certificate authority of the organization: trusted,
+    /// beside those of the system, for https to addresses of --internal-net.
+    #[arg(long, global = true, env = "JMAPS_INTERNAL_CA", value_name = "FILE")]
+    internal_ca: Option<PathBuf>,
     /// Open no connections to the internet: only files and internal sources.
     #[arg(long, global = true)]
     offline: bool,
@@ -97,11 +102,22 @@ enum Command {
         #[arg(long, default_value_t = 5)]
         keep: usize,
     },
-    /// Give the repository out over HTTP, read only.
+    /// Give the repository out over HTTPS or HTTP, read only.
     Serve {
         repository: Option<PathBuf>,
         #[arg(long, env = "JMAPS_HUB_LISTEN", default_value = "127.0.0.1:9240")]
         listen: SocketAddr,
+        /// PEM certificate chain, the own certificate first. Renewed files
+        /// are taken over without a restart.
+        #[arg(long, env = "JMAPS_HUB_TLS_CERT", requires = "tls_key")]
+        tls_cert: Option<PathBuf>,
+        /// PEM private key.
+        #[arg(long, env = "JMAPS_HUB_TLS_KEY", requires = "tls_cert")]
+        tls_key: Option<PathBuf>,
+        /// Without TLS, listen on more than the machine itself: whoever is on
+        /// the way sees the data.
+        #[arg(long, env = "JMAPS_HUB_INSECURE")]
+        insecure: bool,
     },
     /// Sync, pack and publish again and again.
     Run {
@@ -259,9 +275,15 @@ fn policy(cli: &Cli) -> Result<net::Policy> {
         ensure!(bits <= if a.is_ipv4() { 32 } else { 128 }, "{}", bad());
         internal.push((a, bits));
     }
+    let ca = cli.internal_ca.as_deref().map(net::Ca::read).transpose()?;
+    ensure!(
+        ca.is_none() || !internal.is_empty(),
+        "--internal-ca is for servers of --internal-net, and that is not given"
+    );
     Ok(net::Policy {
         air_gapped: cli.offline,
         internal,
+        ca,
         gateway: some(&cli.gateway),
         contact: some(&cli.contact),
     })
@@ -366,7 +388,13 @@ fn sources(cli: &Cli, command: &Sources) -> Result<()> {
     }
 }
 
-fn serve(dir: PathBuf, listen: SocketAddr) -> Result<()> {
+fn serve(dir: PathBuf, listen: SocketAddr, tls: Option<Tls>, insecure: bool) -> Result<()> {
+    ensure!(
+        tls.is_some() || insecure || listen.ip().to_canonical().is_loopback(),
+        "{listen} is open to the network, and without TLS everybody on the way sees the data: \
+         give --tls-cert and --tls-key, or, knowing that, --insecure (JMAPS_HUB_INSECURE=true)"
+    );
+    let certs = tls.map(CertStore::open).transpose()?;
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -375,19 +403,19 @@ fn serve(dir: PathBuf, listen: SocketAddr) -> Result<()> {
         let socket = tokio::net::TcpListener::bind(listen)
             .await
             .with_context(|| format!("cannot listen on {listen}"))?;
-        tracing::info!(address = %socket.local_addr()?, dir = %dir.display(), "serving");
-        let end = async {
-            signal().await;
-            // Downloads can be continued, so nobody waits long for them.
-            tokio::spawn(async {
-                tokio::time::sleep(Duration::from_secs(5)).await;
-                std::process::exit(0);
-            });
-        };
-        axum::serve(socket, serve::router(dir))
-            .with_graceful_shutdown(end)
-            .await?;
-        Ok(())
+        let address = socket.local_addr()?;
+        tracing::info!(%address, tls = certs.is_some(), dir = %dir.display(), "serving");
+        if certs.is_none() && !address.ip().to_canonical().is_loopback() {
+            tracing::warn!("the data travels unencrypted: configure TLS");
+        }
+        listen::run(
+            socket,
+            certs,
+            serve::router(dir),
+            listen::Limits::default(),
+            signal(),
+        )
+        .await
     })
 }
 
@@ -516,7 +544,11 @@ fn main() -> Result<()> {
         "JMAPS_GATEWAY",
         "JMAPS_CONTACT",
         "JMAPS_INTERNAL_NET",
+        "JMAPS_INTERNAL_CA",
         "JMAPS_HUB_LISTEN",
+        "JMAPS_HUB_TLS_CERT",
+        "JMAPS_HUB_TLS_KEY",
+        "JMAPS_HUB_INSECURE",
     ] {
         if std::env::var_os(name).is_some_and(|v| v.is_empty()) {
             // SAFETY: nothing else runs yet, so nobody reads the environment.
@@ -605,7 +637,16 @@ fn main() -> Result<()> {
                 c.issued
             );
         }
-        Command::Serve { repository, listen } => serve(repo(repository), *listen)?,
+        Command::Serve {
+            repository,
+            listen,
+            tls_cert,
+            tls_key,
+            insecure,
+        } => {
+            let tls = (tls_cert.clone().zip(tls_key.clone())).map(|(cert, key)| Tls { cert, key });
+            serve(repo(repository), *listen, tls, *insecure)?;
+        }
         Command::Run {
             pack,
             maps,

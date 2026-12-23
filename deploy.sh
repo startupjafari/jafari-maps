@@ -8,6 +8,7 @@ ROOT=$PWD
 VARS=(DEPLOY_STATE_DIR DEPLOY_BIND DEPLOY_PORT_SERVER DEPLOY_PORT_WEB
   DEPLOY_PORT_HUB DEPLOY_REGION DEPLOY_PRIVATE DEPLOY_MODE DEPLOY_MANAGE
   DEPLOY_INTERNAL_NET DEPLOY_GATEWAY DEPLOY_CONTACT DEPLOY_UPDATES_URL
+  DEPLOY_INTERNAL_CA DEPLOY_HUB_TLS_CERT DEPLOY_HUB_TLS_KEY
   DEPLOY_SKIP_BUILD DEPLOY_JOBS
   DEPLOY_SIGN_KEY DEPLOY_IMAGE_TAG)
 load_settings() {
@@ -27,6 +28,7 @@ load_settings() {
   : "${DEPLOY_MODE:=on-premise}" "${DEPLOY_PRIVATE:=0}" "${DEPLOY_SKIP_BUILD:=0}" "${DEPLOY_JOBS:=}"
   : "${DEPLOY_PORT_HUB:=9240}" "${DEPLOY_MANAGE:=0}" "${DEPLOY_INTERNAL_NET:=}"
   : "${DEPLOY_GATEWAY:=}" "${DEPLOY_CONTACT:=}" "${DEPLOY_UPDATES_URL:=}"
+  : "${DEPLOY_INTERNAL_CA:=}" "${DEPLOY_HUB_TLS_CERT:=}" "${DEPLOY_HUB_TLS_KEY:=}"
   [[ $DEPLOY_STATE_DIR = /* ]] || DEPLOY_STATE_DIR=$ROOT/$DEPLOY_STATE_DIR
   [[ $DEPLOY_STATE_DIR =~ ^/[^/]+/[^/]+ ]] || die "DEPLOY_STATE_DIR слишком близко к корню: $DEPLOY_STATE_DIR"
   [[ $DEPLOY_REGION =~ ^[a-z][a-z0-9-]*$ ]] || die "DEPLOY_REGION: недопустимое имя"
@@ -70,10 +72,13 @@ component() {
 }
 port_of() { local v=DEPLOY_PORT_${1^^}; echo "${!v}"; }
 url_of() {
-  local host=$DEPLOY_BIND
+  local host=$DEPLOY_BIND scheme=http
+  if [[ $1 = hub && -n $DEPLOY_HUB_TLS_CERT ]]; then scheme=https; fi
   if [[ $host = 0.0.0.0 ]]; then host=127.0.0.1; fi
-  echo "http://$host:$(port_of "$1")"
+  echo "$scheme://$host:$(port_of "$1")"
 }
+# Только «жив ли свой процесс»: сертификат выписан на имя, а не на этот адрес.
+alive() { curl -fsk -o /dev/null --max-time 2 "$1"; }
 port_busy() { [[ -n $(ss -ltnH "sport = :$1" 2>/dev/null) ]]; }
 
 # Файл хранит pid и время старта процесса: чужой процесс с тем же pid не тронем.
@@ -169,7 +174,7 @@ cmd_build() { build_jmaps; build_hub; build_sdk; pnpm --filter ./apps/web build;
 
 wait_url() { # имя адрес
   for _ in {1..120}; do
-    if curl -fs -o /dev/null --max-time 2 "$2"; then return; fi
+    if alive "$2"; then return; fi
     pid_of "$1" >/dev/null || { tail -20 "$LOGS/$1.log" >&2; die "$1 завершился при запуске"; }
     sleep 0.5
   done
@@ -190,7 +195,15 @@ cmd_up() {
     [[ -x $JMAPS_HUB ]] || die "нет сборки: ./deploy.sh build"
     [[ -f $HUB/repo/catalog.json ]] ||
       die "репозитория ещё нет: ./deploy.sh hub sync, затем hub pack и hub publish (docs/INSTALL.md)"
-    launch hub "$JMAPS_HUB" --dir "$HUB" serve --listen "$DEPLOY_BIND:$DEPLOY_PORT_HUB"
+    local open=()
+    if [[ -n $DEPLOY_HUB_TLS_CERT$DEPLOY_HUB_TLS_KEY ]]; then
+      if [[ -n $DEPLOY_HUB_TLS_CERT ]]; then open+=(--tls-cert "$DEPLOY_HUB_TLS_CERT"); fi
+      if [[ -n $DEPLOY_HUB_TLS_KEY ]]; then open+=(--tls-key "$DEPLOY_HUB_TLS_KEY"); fi
+    elif [[ $DEPLOY_BIND != 127.* ]]; then
+      say "Внимание: репозиторий открыт на $DEPLOY_BIND без шифрования — задайте DEPLOY_HUB_TLS_CERT и DEPLOY_HUB_TLS_KEY"
+      open=(--insecure)
+    fi
+    launch hub "$JMAPS_HUB" --dir "$HUB" serve --listen "$DEPLOY_BIND:$DEPLOY_PORT_HUB" "${open[@]}"
     wait_url hub "$(url_of hub)/healthz"
   else
     if [[ $DEPLOY_SKIP_BUILD != 1 ]]; then cmd_build; fi
@@ -206,6 +219,7 @@ cmd_up() {
     if [[ -n $DEPLOY_GATEWAY ]]; then export JMAPS_GATEWAY=$DEPLOY_GATEWAY; fi
     if [[ -n $DEPLOY_CONTACT ]]; then args+=(--contact "$DEPLOY_CONTACT"); fi
     if [[ -n $DEPLOY_UPDATES_URL ]]; then args+=(--updates-url "$DEPLOY_UPDATES_URL"); fi
+    if [[ -n $DEPLOY_INTERNAL_CA ]]; then args+=(--internal-ca "$DEPLOY_INTERNAL_CA"); fi
     launch server "$JMAPS" --data "$DATA" serve "${args[@]}"
     wait_url server "$(url_of server)/readyz"
     # Одноразовый ключ первого входа сервер пишет только в свой журнал.
@@ -223,7 +237,7 @@ print_status() {
     if ! pid_of "$c" >/dev/null; then
       say "$c  остановлен"
       if [[ $c = server ]]; then rc=1; fi
-    elif curl -fs -o /dev/null --max-time 2 "$(url_of "$c")$path"; then say "$c  работает  $(url_of "$c")"
+    elif alive "$(url_of "$c")$path"; then say "$c  работает  $(url_of "$c")"
     else say "$c  не отвечает  $(url_of "$c")"; rc=1; fi
   done
   return $rc
@@ -256,7 +270,8 @@ cmd_hub() {
   # Ключ называем, только если он есть: иначе программа ответила бы про чужой файл.
   if [[ -f $DEPLOY_SIGN_KEY ]]; then env+=(JMAPS_PACKAGE_KEY="$DEPLOY_SIGN_KEY"); fi
   export JMAPS_GATEWAY=$DEPLOY_GATEWAY
-  env+=(JMAPS_CONTACT="$DEPLOY_CONTACT" JMAPS_INTERNAL_NET="$DEPLOY_INTERNAL_NET")
+  env+=(JMAPS_CONTACT="$DEPLOY_CONTACT" JMAPS_INTERNAL_NET="$DEPLOY_INTERNAL_NET"
+    JMAPS_INTERNAL_CA="$DEPLOY_INTERNAL_CA")
   env "${env[@]}" "$JMAPS_HUB" --dir "$HUB" "$@"
 }
 cmd_sources() { cmd_hub sources "${@:-list}"; }

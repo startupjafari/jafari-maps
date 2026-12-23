@@ -2,6 +2,7 @@
 
 mod address;
 mod transport;
+mod trust;
 
 use address::Url;
 use std::collections::HashMap;
@@ -20,12 +21,17 @@ use ureq::unversioned::transport::{
 use ureq::{Agent, Body};
 use zeroize::Zeroizing;
 
+pub use trust::Ca;
+
 #[derive(Clone, Debug, Default)]
 pub struct Policy {
     /// No connection is opened to anything outside `internal`.
     pub air_gapped: bool,
     /// Networks of the organization: address and prefix length.
     pub internal: Vec<(IpAddr, u8)>,
+    /// Certificate authority of the organization. It vouches only for
+    /// addresses in `internal`, never for servers of the Internet.
+    pub ca: Option<Ca>,
     /// `http://host:port` of the agreed gateway.
     pub gateway: Option<String>,
     /// Goes to `User-Agent` for sources that ask for it.
@@ -58,6 +64,12 @@ pub enum NetError {
     Connect,
     #[error("no trusted encrypted connection")]
     Tls,
+    #[error("the certificate of the server is not of a trusted authority")]
+    CertificateUntrusted,
+    #[error("the certificate of the server has expired or is not valid yet")]
+    CertificateExpired,
+    #[error("the certificate is of a server with another name")]
+    CertificateName,
     #[error("a wrong redirect")]
     Redirect,
     #[error("the answer is damaged or was cut")]
@@ -82,6 +94,9 @@ impl NetError {
             Self::Timeout => "timeout",
             Self::Connect => "connect",
             Self::Tls => "tls",
+            Self::CertificateUntrusted => "certificate_untrusted",
+            Self::CertificateExpired => "certificate_expired",
+            Self::CertificateName => "certificate_name",
             Self::Redirect => "bad_redirect",
             Self::Damaged => "damaged_answer",
             Self::Cancelled => "cancelled",
@@ -225,7 +240,8 @@ impl Client {
                 nets: policy.internal.clone(),
                 lookup: lookup.clone(),
             };
-            make_agent(resolver, proxy, pace)
+            let ca = policy.ca.as_ref().filter(|_| zone == Zone::Internal);
+            make_agent(resolver, proxy, ca, pace)
         };
         let public = match policy.gateway.as_deref().filter(|_| !policy.air_gapped) {
             None => Some(agent(Zone::Public, None)),
@@ -556,10 +572,10 @@ impl From<NetError> for Failure {
 }
 
 #[allow(deprecated)]
-fn make_agent(resolver: Checked, proxy: Option<ureq::Proxy>, pace: Pace) -> Agent {
+fn make_agent(resolver: Checked, proxy: Option<ureq::Proxy>, ca: Option<&Ca>, pace: Pace) -> Agent {
     // The provider is the one the server uses.
     let tls = ureq::tls::TlsConfig::builder()
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .root_certs(ca.map_or(ureq::tls::RootCerts::PlatformVerifier, Ca::roots))
         .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
         .build();
     let config = Agent::config_builder()
@@ -659,7 +675,8 @@ fn failure(e: &ureq::Error) -> Failure {
         E::HostNotFound => Failure::repeat(NetError::NameNotFound),
         // The time of a request is over, that of a download is not.
         E::Timeout(_) => Failure::repeat(NetError::Timeout),
-        E::Tls(_) | E::Rustls(_) | E::Pem(_) | E::TlsRequired => NetError::Tls.into(),
+        E::Rustls(e) => trust::failure(e).into(),
+        E::Tls(_) | E::Pem(_) | E::TlsRequired => NetError::Tls.into(),
         E::Io(e) => io_failure(e),
         E::ConnectProxyFailed(_) | E::ConnectionFailed => Failure::repeat(NetError::Connect),
         E::BadUri(_) | E::Http(_) | E::RequireHttpsOnly(_) => NetError::BadAddress.into(),
@@ -674,8 +691,8 @@ fn io_failure(e: &std::io::Error) -> Failure {
         return NetError::Cancelled.into();
     }
     if let Some(inner) = e.get_ref() {
-        if inner.is::<rustls::Error>() {
-            return NetError::Tls.into();
+        if let Some(e) = inner.downcast_ref::<rustls::Error>() {
+            return trust::failure(e).into();
         }
         if let Some(e) = inner.downcast_ref::<ureq::Error>() {
             return failure(e);

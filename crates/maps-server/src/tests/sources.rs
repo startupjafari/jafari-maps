@@ -737,6 +737,20 @@ async fn wrong_networks_stop_the_start() {
     assert!(refused(|c| c.gateway = Some("http://proxy:3128".into())).await);
     assert!(refused(|c| c.updates_url = Some("https://8.8.8.8/hub".into())).await);
     assert!(refused(|c| c.internal_nets = vec!["0.0.0.0/0".parse().unwrap()]).await);
+    fn ca(c: &mut Config) {
+        let file = c.state_dir.with_extension("ca.pem");
+        let k = rcgen::generate_simple_self_signed(vec!["ca".into()]).unwrap();
+        std::fs::write(&file, k.cert.pem()).unwrap();
+        c.internal_ca = Some(dataengine::net::Ca::read(&file).unwrap());
+    }
+    assert!(!refused(ca).await);
+    // Trusted for nobody: a mistake.
+    let alone = |c: &mut Config| {
+        ca(c);
+        c.internal_nets.clear();
+        c.mode = crate::Mode::OnPremise;
+    };
+    assert!(refused(alone).await);
     assert!(!refused(|c| c.updates_url = Some("http://10.1.1.1/hub".into())).await);
 }
 

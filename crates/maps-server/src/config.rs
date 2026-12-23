@@ -196,6 +196,9 @@ pub struct Config {
     /// Networks of the organization: the only ones sources marked as internal
     /// may use, and the only ones at all when air-gapped.
     pub internal_nets: Vec<IpNet>,
+    /// Certificate authority of the organization, for servers in
+    /// `internal_nets` only.
+    pub internal_ca: Option<dataengine::net::Ca>,
     /// `http://host:port` of an agreed proxy for requests to the outside.
     pub gateway: Option<String>,
     /// Told to those sources that want to know who asks.
@@ -227,6 +230,7 @@ impl Config {
             manage_data: false,
             sources: true,
             internal_nets: Vec::new(),
+            internal_ca: None,
             gateway: None,
             contact: None,
             updates_url: None,
@@ -254,6 +258,10 @@ impl Config {
                 "--internal-net {ip}/{bits} is too wide: /{least} is the most"
             );
         }
+        ensure!(
+            self.internal_ca.is_none() || !self.internal_nets.is_empty(),
+            "--internal-ca is for servers of --internal-net, and that is not given"
+        );
         if let Some(g) = &self.gateway {
             ensure!(!air_gapped, "an air-gapped server cannot have a gateway");
             let u: axum::http::Uri = g.parse().ok().context("the gateway is http://host:port")?;
@@ -301,6 +309,7 @@ impl Config {
         dataengine::net::Policy {
             air_gapped: self.mode == Mode::AirGapped,
             internal: self.internal_nets.iter().map(IpNet::parts).collect(),
+            ca: self.internal_ca.clone(),
             gateway: self.gateway.clone(),
             contact: self.contact.clone(),
         }

@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 
+#[path = "cycle/tls.rs"]
+mod tls;
+
 const SOURCE: &str = r##"
 id = "wells"
 readiness = "ready"

@@ -1,0 +1,38 @@
+# Data Hub that gives the repository out over HTTPS. The certificate has the
+# name the servers use, such as jafari-maps-hub.jafari-maps-hub.svc:
+#   kubectl -n jafari-maps-hub create secret tls jafari-maps-hub-tls --cert=tls.crt --key=tls.key
+#   kubectl apply -k deployments/kubernetes/hub-tls
+# A renewed secret is taken over without a restart.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../hub
+patches:
+  - patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: jafari-maps-hub
+        namespace: jafari-maps-hub
+      spec:
+        template:
+          spec:
+            containers:
+              - name: repository
+                env:
+                  - { name: JMAPS_HUB_INSECURE, value: "false" }
+                  - { name: JMAPS_HUB_TLS_CERT, value: /run/tls/tls.crt }
+                  - { name: JMAPS_HUB_TLS_KEY, value: /run/tls/tls.key }
+                readinessProbe:
+                  httpGet: { scheme: HTTPS }
+                livenessProbe:
+                  httpGet: { scheme: HTTPS }
+                volumeMounts:
+                  - name: tls
+                    mountPath: /run/tls
+                    readOnly: true
+            volumes:
+              - name: tls
+                secret:
+                  secretName: jafari-maps-hub-tls
+                  defaultMode: 0440

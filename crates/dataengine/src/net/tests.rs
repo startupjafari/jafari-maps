@@ -831,7 +831,7 @@ fn real_https() {
         let read = crate::formats::read(format, &r.bytes, &Default::default()).unwrap();
         assert!(!read.records.is_empty());
         let e = get("https://self-signed.badssl.com/").unwrap_err();
-        assert_eq!(e.code(), "tls");
+        assert_eq!(e.code(), "certificate_untrusted");
     }
     assert!(gate.heads().len() >= 2);
 }

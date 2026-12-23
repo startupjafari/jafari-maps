@@ -65,7 +65,7 @@ enum Command {
     #[command(subcommand)]
     Package(package::Package),
     /// Run the server.
-    Serve(server::Serve),
+    Serve(Box<server::Serve>),
     /// Maintain the server's own database.
     #[command(subcommand)]
     State(server::State),
@@ -93,7 +93,7 @@ fn main() -> anyhow::Result<()> {
             geobuild::manifest::set_current(&data::region_dir(&cli.data, &region)?, &version)
         }
         Command::Package(p) => package::run(&cli.data, p),
-        Command::Serve(s) => server::serve(cli.data, cli.mode, s),
+        Command::Serve(s) => server::serve(cli.data, cli.mode, *s),
         Command::State(s) => server::state(cli.data, s),
     }
 }
