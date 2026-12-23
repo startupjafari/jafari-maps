@@ -1,0 +1,119 @@
+//! Objects and what is known about a source.
+
+use crate::definition::{Definition, Names};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "coordinates")]
+pub enum Shape {
+    Point([f64; 2]),
+    LineString(Vec<[f64; 2]>),
+    MultiLineString(Vec<Vec<[f64; 2]>>),
+    Polygon(Vec<Vec<[f64; 2]>>),
+    MultiPolygon(Vec<Vec<Vec<[f64; 2]>>>),
+}
+
+/// Times are seconds since 1970, UTC.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Object {
+    pub id: String,
+    pub geometry: Shape,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub names: Names,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
+    /// Numbers, texts and booleans by [`crate::definition::Prop::id`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub props: BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Current,
+    Local,
+    Stale,
+    Unavailable,
+    Empty,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    Queued,
+    Running,
+    Done,
+    /// The data was the same as before.
+    Unchanged,
+    Failed,
+    /// Downloaded, but the check of quality did not let it in.
+    Rejected,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Run {
+    pub id: i64,
+    pub state: RunState,
+    /// `schedule`, `manual`, `package`, `file` or `rollback`.
+    pub cause: String,
+    pub started: i64,
+    pub finished: Option<i64>,
+    pub bytes: u64,
+    pub read: u64,
+    /// By reason: `duplicate`, `outside`, `bad_coordinates`, `bad_geometry`, `bad_time`, …
+    pub dropped: BTreeMap<String, u64>,
+    pub added: u64,
+    pub changed: u64,
+    pub removed: u64,
+    pub version: Option<u64>,
+    /// Stable code of an error, for example `timeout`, `http_403`, `address_forbidden`.
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Version {
+    pub version: u64,
+    pub created: i64,
+    pub observed: Option<i64>,
+    pub fetched: i64,
+    pub objects: u64,
+    pub current: bool,
+}
+
+/// Everything the administrator sees about a source.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SourceState {
+    pub definition: Definition,
+    pub builtin: bool,
+    pub enabled: bool,
+    /// Seconds between runs, as set by the administrator or the definition.
+    pub every: u64,
+    pub has_key: bool,
+    pub status: Status,
+    /// Why it cannot run now: `air_gapped`, `needs_key`, `needs_contact`,
+    /// `needs_agreement`, `unavailable`, `license_forbids`.
+    pub blocked: Option<String>,
+    pub current: Option<Version>,
+    pub fresh_for: u64,
+    pub last_run: Option<Run>,
+    pub next_run: Option<i64>,
+    pub bytes_on_disk: u64,
+    pub by_category: BTreeMap<String, u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct TestReport {
+    pub ok: bool,
+    pub error: Option<String>,
+    pub millis: u64,
+    pub bytes: u64,
+    pub read: u64,
+    pub dropped: BTreeMap<String, u64>,
+    pub sample: Vec<Object>,
+}

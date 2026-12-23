@@ -21,6 +21,7 @@ geosearch = { path = "crates/geosearch" }
 mapengine = { path = "crates/mapengine" }
 maps-server = { path = "crates/maps-server" }
 mappackage = { path = "crates/mappackage" }
+dataengine = { path = "crates/dataengine" }
 
 anyhow = "1.0"
 thiserror = "2.0"
@@ -41,6 +42,10 @@ ureq = { version = "3.6", default-features = false, features = ["rustls-no-provi
 md-5 = "0.11"
 sha2 = "0.11"
 rustix = { version = "1.1", features = ["fs"] }
+
+# dataengine: readers of open data formats
+quick-xml = "0.43"
+csv = "1"
 
 # mappackage: Ed25519 (rustls uses the same library)
 ring = "0.17"

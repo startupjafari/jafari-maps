@@ -1,0 +1,247 @@
+//! What a source is: the description in a TOML file or from an administrator.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Texts by language: `kk`, `ru`, `en`.
+pub type Names = BTreeMap<String, String>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Readiness {
+    Ready,
+    /// Works after the administrator enters a key.
+    NeedsKey,
+    /// Needs a contract or a permission; cannot be enabled.
+    NeedsAgreement,
+    /// No open data or no documented interface; cannot be enabled.
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Observation,
+    Forecast,
+    Reference,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Format {
+    /// JSON with a list of records somewhere inside.
+    Json,
+    Geojson,
+    Csv,
+    Xml,
+    Kml,
+    Gpx,
+    Geoparquet,
+    Wfs,
+    Wms,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shape {
+    Point,
+    Line,
+    Area,
+    Raster,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Definition {
+    /// `[a-z0-9-]`, up to 48.
+    pub id: String,
+    pub names: Names,
+    #[serde(default)]
+    pub about: Names,
+    pub readiness: Readiness,
+    /// Why it is not `ready`.
+    #[serde(default)]
+    pub reason: Names,
+    pub license: License,
+    /// Group of the layer catalogue: `services`, `transport`, `nature`, `live`, `other`.
+    pub group: String,
+    /// The layer it is shown as: `earthquakes`, `fires`, `weather`, `floods`, `air`, `cameras`, `roads`, …
+    pub theme: String,
+    pub color: String,
+    pub icon: String,
+    pub shape: Shape,
+    pub kind: Kind,
+    /// Absent for data that only arrives as files and packages.
+    #[serde(default)]
+    pub request: Option<Request>,
+    pub schedule: Schedule,
+    /// West, south, east, north. Objects outside are dropped.
+    pub bbox: [f64; 4],
+    #[serde(default)]
+    pub mapping: Mapping,
+    #[serde(default)]
+    pub raster: Option<Raster>,
+    #[serde(default)]
+    pub categories: Vec<Category>,
+    #[serde(default)]
+    pub legend: Vec<LegendEntry>,
+    /// Inside the organization's network: only addresses of `--internal-net`.
+    #[serde(default)]
+    pub internal: bool,
+    #[serde(default)]
+    pub dedupe_metres: Option<f64>,
+    #[serde(default)]
+    pub min_zoom: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct License {
+    /// SPDX identifier or `LicenseRef-…`.
+    pub id: String,
+    pub attribution: String,
+    /// Page with the terms.
+    pub url: String,
+    #[serde(default)]
+    pub store: bool,
+    #[serde(default)]
+    pub redistribute: bool,
+    #[serde(default)]
+    pub commercial: bool,
+    /// Longer text the license wants to be shown.
+    #[serde(default)]
+    pub notice: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub format: Format,
+    /// One or more addresses of the same format, results are joined.
+    /// `{west} {south} {east} {north}`, `{since}` (RFC 3339, now minus `window`), `{key}`.
+    pub urls: Vec<String>,
+    /// Length of `{since}`, for example `30d`.
+    #[serde(default)]
+    pub window: Option<String>,
+    /// Header the key goes to, instead of `{key}` in the address.
+    #[serde(default)]
+    pub key_header: Option<String>,
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    #[serde(default)]
+    pub paging: Option<Paging>,
+    /// The owner of the source wants a contact in `User-Agent`.
+    #[serde(default)]
+    pub needs_contact: bool,
+    /// Limit of the answer after decompression; 100 MB is the most.
+    #[serde(default)]
+    pub max_bytes: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Paging {
+    /// Name of the query parameter with the page or the offset.
+    pub param: String,
+    pub first: u32,
+    /// Added for the next page: 1 for page numbers, the page size for offsets.
+    pub step: u32,
+    pub max_pages: u32,
+}
+
+/// Durations are texts like `15m`, `6h`, `30d`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Schedule {
+    pub every: String,
+    /// Older data is stale.
+    pub fresh_for: String,
+    /// The administrator cannot ask more often than this.
+    pub at_least: String,
+}
+
+/// Where the parts of an object are in a record. A path is `a.b.0.c`; for CSV
+/// it is the name of a column, for XML names of elements, `@name` an attribute.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Mapping {
+    /// Path to the list of records (JSON), or the element of a record (XML).
+    pub records: Option<String>,
+    /// Without it the id is a hash of the position, the time and the name.
+    pub id: Option<String>,
+    pub lon: Option<String>,
+    pub lat: Option<String>,
+    /// GeoJSON, WKT or WKB, instead of `lon` and `lat`.
+    pub geometry: Option<String>,
+    /// Address to geocode if there are no coordinates; parts are joined.
+    pub address: Vec<String>,
+    pub name: Names,
+    pub category: Option<String>,
+    /// Value in the source → id of ours; without a match the value is dropped to `other`.
+    pub category_values: BTreeMap<String, String>,
+    /// Paths; two are joined with a space (a date and a time).
+    pub observed: Vec<String>,
+    /// `rfc3339`, `unix`, `unix_ms`, or a `chrono` pattern; UTC unless it has a zone.
+    pub observed_format: Option<String>,
+    /// After this time the object is gone.
+    pub until: Option<String>,
+    pub props: Vec<Prop>,
+    /// Records are kept only if all match: path → allowed values.
+    pub only: BTreeMap<String, Vec<String>>,
+    /// Records of the same place at different times: only the newest stays.
+    pub latest_by: Option<String>,
+    /// Category from a number: for magnitudes and concentrations.
+    pub classes: Option<NumberClasses>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Prop {
+    pub id: String,
+    pub path: String,
+    pub names: Names,
+    #[serde(default)]
+    pub unit: Option<String>,
+    /// Multiplied, for units.
+    #[serde(default)]
+    pub scale: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NumberClasses {
+    pub path: String,
+    /// Ascending: the category is the last whose `from` is not above the value.
+    pub steps: Vec<(f64, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Category {
+    pub id: String,
+    pub names: Names,
+    #[serde(default)]
+    pub color: Option<String>,
+    /// Diameter of the mark, CSS pixels.
+    #[serde(default)]
+    pub size: Option<u16>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LegendEntry {
+    pub color: String,
+    pub names: Names,
+}
+
+/// A small pyramid of 256 pixel Mercator tiles, downloaded whole.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Raster {
+    pub layer: String,
+    #[serde(default)]
+    pub style: String,
+    pub min_zoom: u8,
+    /// All zooms together: 400 tiles at most.
+    pub max_zoom: u8,
+}
