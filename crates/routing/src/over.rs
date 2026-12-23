@@ -9,7 +9,7 @@ use crate::roads::Step;
 use std::collections::{HashMap, HashSet};
 
 /// Alternatives checked for a request.
-const TRIES: usize = 24;
+const TRIES: usize = 40;
 
 pub struct Search<'a> {
     pub net: Net<'a>,
