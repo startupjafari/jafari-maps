@@ -9,6 +9,7 @@ use crate::table::TableWriter;
 use geocore::varint;
 use geoformat::{ContainerWriter, FileKind};
 use rayon::prelude::*;
+use std::collections::BTreeMap;
 
 /// Names of all documents, each text stored once; frequent texts come first
 /// and get short offsets.
@@ -122,12 +123,11 @@ impl Builder {
                 .cmp(&(b.0, b.1))
                 .then_with(|| label(a.2).cmp(&label(b.2)))
         });
-        let mut items: Vec<CellItem> = Vec::new();
         let mut house_table = TableWriter::default();
         let mut house_list: HashMap<u32, u64> = HashMap::new();
         for run in by_street.chunk_by(|a, b| a.0 == b.0) {
             let mut list = Vec::with_capacity(run.len());
-            for (n, (street, lead, i)) in run.iter().enumerate() {
+            for (_, lead, i) in run {
                 let a = &src.addresses[*i as usize];
                 list.push(House {
                     lead: *lead,
@@ -135,21 +135,12 @@ impl Builder {
                     id: a.id,
                     at: a.at,
                 });
-                items.push(CellItem {
-                    cell: cell_key(cell_of(a.at)),
-                    doc: *street,
-                    what: What::House {
-                        index: n as u32,
-                        at: a.at,
-                        half: a.half,
-                    },
-                });
             }
             house_list.insert(run[0].0, house_list.len() as u64);
             house_table.push(&encode_houses(&list));
         }
         table(&mut w, HOUSES, &house_table)?;
-        drop((by_street, house_table));
+        drop(house_table);
 
         let mut cross: Vec<(u32, u32, Coord)> = crossings(streets)
             .into_iter()
@@ -204,33 +195,53 @@ impl Builder {
         self.write_terms(&mut w, &order)?;
 
         // The reverse index.
-        for (new, d) in hot.iter().enumerate() {
-            if Class(d.class).layer() == Some(Layer::Poi) {
-                items.push(CellItem {
-                    cell: cell_key(cell_of(d.coord())),
-                    doc: new as u32,
-                    what: What::Object,
-                });
+        let each = |wanted: &dyn Fn(u32) -> bool, put: &mut dyn FnMut(CellItem)| {
+            for run in by_street.chunk_by(|a, b| a.0 == b.0) {
+                for (n, (street, _, i)) in run.iter().enumerate() {
+                    let a = &src.addresses[*i as usize];
+                    let cell = cell_key(cell_of(a.at));
+                    if wanted(cell) {
+                        let what = What::House {
+                            index: n as u32,
+                            at: a.at,
+                            half: a.half,
+                        };
+                        let doc = *street;
+                        put(CellItem { cell, doc, what });
+                    }
+                }
             }
-        }
-        for s in &streets.list {
-            let doc = remap(s.doc);
-            for &p in &s.parts {
-                pieces(&streets.roads[p as usize].line, |cell, line| {
-                    items.push(CellItem {
-                        cell,
-                        doc,
-                        what: What::Piece(line),
+            for (new, d) in hot.iter().enumerate() {
+                let cell = cell_key(cell_of(d.coord()));
+                if Class(d.class).layer() == Some(Layer::Poi) && wanted(cell) {
+                    let (doc, what) = (new as u32, What::Object);
+                    put(CellItem { cell, doc, what });
+                }
+            }
+            for s in &streets.list {
+                let doc = remap(s.doc);
+                for &p in &s.parts {
+                    pieces(&streets.roads[p as usize].line, |cell, line| {
+                        if wanted(cell) {
+                            let what = What::Piece(line);
+                            put(CellItem { cell, doc, what });
+                        }
                     });
-                });
+                }
             }
-        }
-        items.par_sort_unstable();
+        };
+        let mut count: BTreeMap<u32, usize> = BTreeMap::new();
+        each(&|_| true, &mut |i| *count.entry(i.cell).or_default() += 1);
         let mut cells = TableWriter::default();
         let mut keys: Vec<u32> = Vec::new();
-        for run in items.chunk_by(|a, b| a.cell == b.cell) {
-            keys.push(run[0].cell);
-            cells.push(&encode_cell(run));
+        for (from, to) in passes(&count, CELL_ITEMS) {
+            let mut items: Vec<CellItem> = Vec::new();
+            each(&|c| (from..=to).contains(&c), &mut |i| items.push(i));
+            items.par_sort_unstable();
+            for run in items.chunk_by(|a, b| a.cell == b.cell) {
+                keys.push(run[0].cell);
+                cells.push(&encode_cell(run));
+            }
         }
         w.array(CELL_KEYS, &keys)?;
         table(&mut w, CELLS, &cells)?;
@@ -284,14 +295,19 @@ impl Builder {
     }
 
     fn write_terms(&mut self, w: &mut ContainerWriter, order: &[u32]) -> anyhow::Result<()> {
-        let lists: Vec<Vec<(String, u8)>> = order.par_iter().map(|&i| terms(self.doc(i))).collect();
         let mut words: HashMap<String, u32> = HashMap::new();
         let mut postings: Vec<(u32, u32, u8)> = Vec::new();
-        for (doc, list) in lists.into_iter().enumerate() {
-            for (t, payload) in list {
-                let n = words.len() as u32;
-                let id = *words.entry(t).or_insert(n);
-                postings.push((id, doc as u32, payload));
+        let mut doc = 0;
+        for part in order.chunks(1 << 16) {
+            let lists: Vec<Vec<(String, u8)>> =
+                part.par_iter().map(|&i| terms(self.doc(i))).collect();
+            for list in lists {
+                for (t, payload) in list {
+                    let n = words.len() as u32;
+                    let id = *words.entry(t).or_insert(n);
+                    postings.push((id, doc, payload));
+                }
+                doc += 1;
             }
         }
         let mut sorted: Vec<(String, u32)> = words.into_iter().collect();
@@ -377,6 +393,28 @@ struct CellItem {
     what: What,
 }
 
+/// Things of the reverse index held in memory at once.
+const CELL_ITEMS: usize = 8_000_000;
+
+/// Ranges of cells, first and last, with up to `limit` things in each.
+fn passes(count: &BTreeMap<u32, usize>, limit: usize) -> Vec<(u32, u32)> {
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    let mut sum = 0;
+    for (&cell, &n) in count {
+        match out.last_mut() {
+            Some(last) if sum + n <= limit => {
+                last.1 = cell;
+                sum += n;
+            }
+            _ => {
+                out.push((cell, cell));
+                sum = n;
+            }
+        }
+    }
+    out
+}
+
 /// Cuts a line into pieces, each belonging to the cell of its middle.
 fn pieces(line: &[Coord], mut put: impl FnMut(u32, Vec<Coord>)) {
     let line = simplify(line, 180.0); // about 2 m
@@ -454,4 +492,17 @@ fn encode_cell(items: &[CellItem]) -> Vec<u8> {
         }
     }
     o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::passes;
+
+    #[test]
+    fn passes_have_every_cell_once() {
+        let count = [(3, 5), (4, 5), (9, 1), (12, 40), (13, 2)].into();
+        assert_eq!(passes(&count, 10), [(3, 4), (9, 9), (12, 12), (13, 13)]);
+        assert_eq!(passes(&count, 1000), [(3, 13)]);
+        assert!(passes(&[].into(), 10).is_empty());
+    }
 }
