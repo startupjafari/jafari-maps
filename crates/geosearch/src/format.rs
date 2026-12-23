@@ -17,6 +17,8 @@ pub const AREA_HEADS: [u8; 4] = *b"AHED";
 pub const AREA_BUCKETS: [u8; 4] = *b"ABKT";
 pub const AREA_EDGES: [u8; 4] = *b"AEDG";
 pub const PLACES: [u8; 4] = *b"PLCS";
+/// Absent in files written before postcodes were indexed.
+pub const POSTCODES: [u8; 4] = *b"POST";
 
 pub const NONE: u32 = u32::MAX;
 
@@ -42,6 +44,22 @@ impl Doc {
     }
 }
 
+/// A postcode and where it is mostly used; sorted by `code`.
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+pub struct Postcode {
+    /// See [`crate::text::postcode`]; padded with zeros.
+    pub code: [u8; 12],
+    pub lon: i32,
+    pub lat: i32,
+    /// The settlement or region.
+    pub doc: u32,
+    /// West, south, east, north of the middle nine tenths.
+    pub bbox: [i32; 4],
+    /// Packed id of the object at `lon`, `lat`, low half first.
+    pub id: [u32; 2],
+}
+
 /// Deepest border that is a district of a town; below are rural okrugs.
 pub const MAX_ZONE_LEVEL: u32 = 7;
 
@@ -59,9 +77,38 @@ pub struct Place {
 /// The widest `Place::radius`; bounds the search window.
 pub const MAX_RADIUS: f64 = 25_000.0;
 
-/// The settlement a point most likely belongs to: the smallest ratio of
-/// distance to radius, at most one. `places` are sorted by latitude.
-pub fn nearest_place(places: &[Place], p: Coord) -> Option<u32> {
+/// A village inside the border of a city (the border covers the villages the
+/// city governs) takes the points within this share of its radius, and all of
+/// it far from the city.
+const NESTED: f64 = 0.6;
+
+/// The settlement of a point. `around` is the one whose border contains it;
+/// `border` tells which other settlements have a border: that border does not
+/// contain the point, so they are only the last resort.
+pub fn settlement_at(
+    places: &[Place],
+    p: Coord,
+    around: Option<u32>,
+    border: &dyn Fn(u32) -> bool,
+) -> Option<u32> {
+    let near = nearest_place(places, p, &|d| Some(d) == around || !border(d));
+    match (around, near) {
+        (Some(town), Some((ratio, doc)))
+            if ratio < NESTED
+                // The city itself is too far to claim the point.
+                || nearest_place(places, p, &|d| d == town).is_none() =>
+        {
+            Some(doc)
+        }
+        (Some(town), _) => Some(town),
+        (None, Some((_, doc))) => Some(doc),
+        (None, None) => nearest_place(places, p, &|_| true).map(|n| n.1),
+    }
+}
+
+/// The smallest ratio of distance to radius, at most one. `places` are
+/// sorted by latitude.
+fn nearest_place(places: &[Place], p: Coord, fits: &dyn Fn(u32) -> bool) -> Option<(f64, u32)> {
     let window = (MAX_RADIUS / 11_000.0 * 1e6) as i32; // 1e-7 degrees
     let from = places.partition_point(|x| x.lat < p.lat.saturating_sub(window));
     let k = p.lat_deg().to_radians().cos();
@@ -73,11 +120,11 @@ pub fn nearest_place(places: &[Place], p: Coord) -> Option<u32> {
         let dy = (f64::from(x.lat) - f64::from(p.lat)) * METRES;
         let dx = (f64::from(x.lon) - f64::from(p.lon)) * METRES * k;
         let ratio = dx.hypot(dy) / f64::from(x.radius.max(1));
-        if ratio < best.0 {
+        if ratio < best.0 && fits(x.doc) {
             best = (ratio, Some(x.doc));
         }
     }
-    best.1
+    best.1.map(|doc| (best.0, doc))
 }
 
 /// Metres in 1e-7 degree of latitude.
@@ -90,6 +137,8 @@ pub const NAME_RU: u8 = 2;
 pub const NAME_EN: u8 = 3;
 pub const NAME_ALT: u8 = 4;
 pub const NAME_BRAND: u8 = 5;
+/// A name in a language that is not shown, only found.
+pub const NAME_OTHER: u8 = 6;
 
 // Fields of a posting; the low four bits are the number of words in the name.
 pub const FIELD_NAME: u8 = 0;

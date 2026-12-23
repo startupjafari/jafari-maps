@@ -127,6 +127,9 @@ pub struct Fuzzy<'q> {
     pub max: u8,
     /// Accept words that continue after the key.
     pub prefix: bool,
+    /// Last bytes of the key that a word may lack: a mistake near an ending
+    /// hides it from the stemmer («онежсокая» for «онежская»).
+    pub tail: usize,
     /// Automaton nodes that may still be visited.
     pub budget: u32,
 }
@@ -234,8 +237,12 @@ impl<'a> Dict<'a> {
         let n = q.key.len();
         let mut arcs = self.arcs(addr)?;
         if arcs.last {
-            if row[n] <= q.max && !q.prefix {
-                found(at..at.saturating_add(1), row[n]);
+            let free = n.saturating_sub(q.tail);
+            let d = row[free..n]
+                .iter()
+                .fold(row[n], |a, b| a.min(b.max(&1).to_owned()));
+            if d <= q.max && !q.prefix {
+                found(at..at.saturating_add(1), d);
             }
             at = at.wrapping_add(1);
         }
@@ -333,6 +340,7 @@ mod tests {
                         key: key.as_bytes(),
                         max,
                         prefix,
+                        tail: 0,
                         budget: u32::MAX,
                     };
                     d.fuzzy(&mut q, &mut |r, _| got.extend(r)).unwrap();
@@ -358,6 +366,28 @@ mod tests {
     }
 
     #[test]
+    fn a_free_tail_finds_words_under_a_spoilt_ending() {
+        let bytes = build([b"onejsk".as_slice(), b"onejskoe", b"vedensk"]);
+        let d = Dict::new(&bytes).unwrap();
+        let find = |key: &str, tail| {
+            let mut got = Vec::new();
+            let mut q = Fuzzy {
+                key: key.as_bytes(),
+                max: 1,
+                prefix: false,
+                tail,
+                budget: 1000,
+            };
+            d.fuzzy(&mut q, &mut |r, n| got.push((r.start, n))).unwrap();
+            got
+        };
+        assert_eq!(find("onejsokai", 0), []);
+        assert_eq!(find("onejsokai", 3), [(0, 1)]);
+        assert_eq!(find("vedesnki", 3), [(2, 1)]);
+        assert_eq!(find("vedensk", 3), [(2, 0)]);
+    }
+
+    #[test]
     fn damage_never_panics_or_hangs() {
         let w = words();
         let bytes = build(w.iter().take(300).map(|s| s.as_bytes()));
@@ -371,6 +401,7 @@ mod tests {
                         key: b"abdik",
                         max: 2,
                         prefix: true,
+                        tail: 3,
                         budget: 1000,
                     };
                     let _ = d.fuzzy(&mut q, &mut |_, _| {});

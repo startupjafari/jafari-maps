@@ -86,6 +86,10 @@ impl Builder {
         place.iter_mut().for_each(|p| p.doc = remap(p.doc));
         place.retain(|p| p.doc != NONE);
         w.array(PLACES, &place)?;
+        let mut codes = self.postcodes(src);
+        codes.iter_mut().for_each(|c| c.doc = remap(c.doc));
+        self.stats.postcodes = codes.len() as u64;
+        w.array(POSTCODES, &codes)?;
         self.areas
             .heads
             .iter_mut()
@@ -112,11 +116,7 @@ impl Builder {
             let label = |i: u32| {
                 let a = &src.addresses[i as usize];
                 // Outlines before points: they are the better place.
-                (
-                    &src.strings[a.number as usize],
-                    !read::is_outline(a.id),
-                    a.id,
-                )
+                (&src.strings[a.number as usize], a.ring.1 == 0, a.id)
             };
             (a.0, a.1)
                 .cmp(&(b.0, b.1))
@@ -237,6 +237,50 @@ impl Builder {
         w.finish()?;
         self.stats.bytes = std::fs::metadata(out)?.len();
         Ok(())
+    }
+
+    /// Each code with the town where most of its places are: the rest are
+    /// usually mistakes in the source.
+    fn postcodes(&self, src: &Source) -> Vec<Postcode> {
+        let mut by_code: HashMap<&str, Vec<(Coord, u64)>> = HashMap::new();
+        for (code, at, id) in &src.postcodes {
+            by_code.entry(code).or_default().push((*at, *id));
+        }
+        let mut out: Vec<Postcode> = by_code
+            .into_par_iter()
+            .filter_map(|(code, places)| {
+                let mut towns: HashMap<u32, Vec<(Coord, u64)>> = HashMap::new();
+                for p in places {
+                    towns.entry(self.locate(p.0).0).or_default().push(p);
+                }
+                let (doc, places) = towns
+                    .into_iter()
+                    .max_by_key(|(doc, p)| (p.len(), std::cmp::Reverse(*doc)))?;
+                let mut lon: Vec<i32> = places.iter().map(|p| p.0.lon).collect();
+                let mut lat: Vec<i32> = places.iter().map(|p| p.0.lat).collect();
+                lon.sort_unstable();
+                lat.sort_unstable();
+                let part = |v: &[i32], percent: usize| v[(v.len() - 1) * percent / 100];
+                let middle = Coord::new(part(&lon, 50), part(&lat, 50));
+                // A real place and not a point in between.
+                let (at, id) = places.into_iter().min_by(|a, b| {
+                    let far = |p: &(Coord, u64)| geocore::geodesy::haversine(p.0, middle);
+                    far(a).total_cmp(&far(b)).then(a.1.cmp(&b.1))
+                })?;
+                let mut key = [0; 12];
+                key.get_mut(..code.len())?.copy_from_slice(code.as_bytes());
+                Some(Postcode {
+                    code: key,
+                    lon: at.lon,
+                    lat: at.lat,
+                    doc,
+                    bbox: [part(&lon, 5), part(&lat, 5), part(&lon, 95), part(&lat, 95)],
+                    id: [id as u32, (id >> 32) as u32],
+                })
+            })
+            .collect();
+        out.sort_unstable_by_key(|p| p.code);
+        out
     }
 
     fn write_terms(&mut self, w: &mut ContainerWriter, order: &[u32]) -> anyhow::Result<()> {

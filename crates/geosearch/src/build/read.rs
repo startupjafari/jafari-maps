@@ -2,7 +2,8 @@
 
 use crate::format::*;
 use crate::lexicon;
-use geocore::{Attrs, BBox, Class, Coord, Feature, Geometry, Layer, Polygon, SourceKind};
+use crate::text;
+use geocore::{Attrs, BBox, Class, Coord, Feature, Geometry, Layer, Polygon};
 use geoformat::features::FeatureFile;
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -75,6 +76,7 @@ pub struct Source {
     pub rings: Vec<Coord>,
     /// House numbers without a street or place.
     pub homeless: u64,
+    pub postcodes: Vec<(String, Coord, u64)>,
 }
 
 #[derive(Default)]
@@ -87,6 +89,7 @@ struct Part {
     waterways: Vec<Road>,
     addresses: Vec<(Address, String, String, Vec<Coord>)>,
     homeless: u64,
+    postcodes: Vec<(String, Coord, u64)>,
 }
 
 pub fn read(file: &FeatureFile, progress: &(dyn Fn(&str, f32) + Sync)) -> anyhow::Result<Source> {
@@ -113,6 +116,7 @@ pub fn read(file: &FeatureFile, progress: &(dyn Fn(&str, f32) + Sync)) -> anyhow
             out.borders.extend(p.borders);
             out.roads.extend(p.roads);
             out.waterways.extend(p.waterways);
+            out.postcodes.extend(p.postcodes);
             let mut intern = |s: String| {
                 *interned.entry(s).or_insert_with_key(|s| {
                     out.strings.push(s.clone());
@@ -174,12 +178,29 @@ fn names(a: &Attrs, brands: bool) -> Names {
             add(NAME_ALT, v);
         }
     }
+    // Names in all other languages: found, but not shown.
+    for (_, v) in a.iter().filter(|(k, _)| other_language(k)) {
+        v.split(';').for_each(|v| add(NAME_OTHER, v));
+    }
     if brands {
         for v in ["brand", "operator"].iter().filter_map(|k| a.get(k)) {
             v.split(';').for_each(|v| add(NAME_BRAND, v));
         }
     }
     out
+}
+
+/// `name:tr`, `name:uz-Latn`, but not `name:prefix` or `name:signed`.
+fn other_language(key: &str) -> bool {
+    let Some(tag) = key.strip_prefix("name:") else {
+        return false;
+    };
+    let (lang, script) = tag.split_once('-').unwrap_or((tag, "Xxxx"));
+    (2..=3).contains(&lang.len())
+        && lang.bytes().all(|b| b.is_ascii_lowercase())
+        && !matches!(lang, "kk" | "ru" | "en")
+        && script.len() == 4
+        && script.bytes().all(|b| b.is_ascii_alphabetic())
 }
 
 /// A point that stands for the object, and the size of the object.
@@ -248,6 +269,12 @@ fn number(a: &Attrs, key: &str) -> f64 {
 impl Part {
     fn take(&mut self, f: Feature) {
         self.features += 1;
+        if let Some(list) = f.attrs.get("addr:postcode")
+            && let Some((at, ..)) = anchor(&f.geometry)
+        {
+            let codes = list.split([';', ',', '/']).filter_map(text::postcode);
+            self.postcodes.extend(codes.map(|c| (c, at, pack_id(f.id))));
+        }
         let Some(layer) = f.class.layer() else {
             return;
         };
@@ -420,9 +447,4 @@ fn object(f: &Feature) -> Option<Object> {
         street: text("addr:street").or_else(|| text("addr:place")),
         house: text("addr:housenumber").filter(|h| h.len() <= 40),
     })
-}
-
-/// Whether this address comes from an outline and not from a point.
-pub fn is_outline(id: u64) -> bool {
-    unpack_id(id).kind() != SourceKind::Node
 }

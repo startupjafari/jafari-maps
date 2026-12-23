@@ -122,7 +122,7 @@ impl Builder {
         let keys: Vec<(u32, Vec<String>, f64)> = roads
             .par_iter()
             .map(|r| {
-                let analyzed: Vec<_> = r.names.iter().map(|n| text::analyze(&n.1)).collect();
+                let analyzed: Vec<_> = own(&r.names).map(|n| text::analyze(&n.1)).collect();
                 let kinds = analyzed.iter().fold(0, |k, n| k | n.kinds);
                 let mid = r.line[r.line.len() / 2];
                 let highway = kinds & Kind::STREETS == Kind::Highway.bit()
@@ -160,9 +160,7 @@ impl Builder {
         let keys: Vec<_> = water
             .iter()
             .map(|r| {
-                let mut n: Vec<_> = r
-                    .names
-                    .iter()
+                let mut n: Vec<_> = own(&r.names)
                     .map(|n| text::analyze(&n.1).content())
                     .collect();
                 n.sort();

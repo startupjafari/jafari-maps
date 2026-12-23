@@ -129,6 +129,47 @@ fn world() -> World {
         ],
     );
 
+    // A village inside the border of the city, known in other languages too.
+    w.node(
+        12,
+        Class::VILLAGE,
+        9000.0,
+        -9000.0,
+        &[
+            ("name", "Қараөзек"),
+            ("name:ru", "Караозек"),
+            ("name:tr", "Siyahdere"),
+            ("name:zh", "黑溪"),
+            ("name:ar", "كرأوزك"),
+            ("name:prefix", "Prefixword"),
+            ("source", "Sourceword"),
+            ("source:id", "Sourceword"),
+        ],
+    );
+    // The station has the name of its village.
+    w.node(
+        13,
+        Class::TRAIN_STATION,
+        9100.0,
+        -9000.0,
+        &[("name", "Қараөзек"), ("wikidata", "Q1")],
+    );
+    // Address points of another source, with postcodes.
+    for (i, code) in ["050063", "050063", "A05E6K3"].iter().enumerate() {
+        w.add(
+            SourceKind::Other,
+            900 + i as u64,
+            Class::HOUSE_NUMBER,
+            Geometry::Points(vec![at(-500.0 + 40.0 * i as f64, -30.0)]),
+            &[
+                ("addr:street", "проспект Абая"),
+                ("addr:housenumber", ["21", "23", "25"][i]),
+                ("addr:postcode", code),
+                ("source", "addresses"),
+            ],
+        );
+    }
+
     // One avenue out of pieces with different sets of names.
     let abay = [
         ("name", "Абай даңғылы"),
@@ -245,7 +286,8 @@ fn index_bytes() -> &'static [u8] {
         file.finish().unwrap();
         let out = dir.path().join("search.jgf");
         let stats = geosearch::build(&features, &out, r#"{"id":"test"}"#, &|_, _| {}).unwrap();
-        assert_eq!(stats.houses, 9);
+        assert_eq!(stats.houses, 12);
+        assert_eq!(stats.postcodes, 2);
         assert_eq!(stats.houses_without_road, 1);
         std::fs::read(out).unwrap()
     })
@@ -368,10 +410,117 @@ fn addresses_in_any_order_and_form() {
 }
 
 #[test]
+fn what_people_add_to_an_address_does_not_spoil_it() {
+    for q in [
+        "г. Алматы, пр. Абая, д. 10, кв. 25",
+        "Алматы абая 10 офис 12",
+        "Алматы, Абай даңғылы 10 үй, 25 пәтер, 3 қабат",
+        "Abay ave 10 apt 25, Almaty",
+        "абая 10, 2 подъезд",
+        "Алматы Абая 10, 2 подъезд, 3 этаж, кв 25",
+        "Алматы Абая 10, подъезд 2, этаж 3",
+        "050000, Алматы, Абая 10",
+        "Абая 10, Алматы 050063",
+    ] {
+        assert_eq!(first(q), "w201", "{q}");
+    }
+    // Without another number it is the house itself.
+    assert_eq!(first("незнакомая кв 7"), "w212");
+}
+
+#[test]
+fn postcodes() {
+    for (q, name) in [
+        ("050063", "050063"),
+        ("индекс 050063", "050063"),
+        ("Алматы 050063", "050063"),
+        ("a05e6k3", "A05E6K3"),
+        ("А05Е6К3", "A05E6K3"), // Cyrillic letters
+        ("A05 E6K3", ""),
+    ] {
+        let hits = ask(q, "ru");
+        let code = hits.first().filter(|h| h.class == "postcode");
+        assert_eq!(code.map_or("", |h| h.name.as_str()), name, "{q}");
+        if let Some(h) = code {
+            assert_eq!(h.address, "Алматы, Казахстан");
+            assert!(h.id.starts_with('o'), "{h:?}");
+        }
+    }
+    // Nobody mapped this one: nothing is invented.
+    assert!(ask("999999", "ru").iter().all(|h| h.class != "postcode"));
+}
+
+#[test]
+fn points_of_other_sources_are_houses() {
+    let h = &ask("абая 23 алматы", "ru")[0];
+    assert_eq!((h.id.as_str(), h.class.as_str()), ("o901", "house_number"));
+    let near = index().reverse(at(-460.0, -30.0), "ru", 3).unwrap();
+    assert_eq!(near[0].id, "o901");
+    // Where the data came from is no name.
+    assert!(ask("sourceword", "ru").is_empty());
+    assert!(
+        ask("addresses", "ru")
+            .iter()
+            .all(|h| h.class != "house_number")
+    );
+}
+
+#[test]
+fn names_in_other_languages_are_found_but_not_shown() {
+    for q in ["Siyahdere", "siyahder", "黑溪", "کرأوزك", "كراوزك"] {
+        let h = &ask(q, "ru")[0];
+        assert_eq!((h.id.as_str(), h.name.as_str()), ("n12", "Караозек"), "{q}");
+    }
+    assert!(ask("prefixword", "ru").is_empty());
+}
+
+#[test]
+fn a_kazakh_keyboard_on_the_digit_row() {
+    // «қараөзек» with the Russian and with the English layout on.
+    for q in ["0ара-зек", "0fhf-ptr"] {
+        assert_eq!(first(q), "n12", "{q}");
+    }
+    // «абая 25» typed with the Kazakh layout on.
+    assert_eq!(first("алматы абая әғ"), "o902");
+}
+
+#[test]
+fn a_village_inside_the_border_of_a_city() {
+    let i = index();
+    let hits = i.reverse(at(9050.0, -9300.0), "ru", 5).unwrap();
+    assert_eq!(hits.last().unwrap().id, "n12", "{hits:?}");
+    // Farther out it is the city again.
+    let hits = i.reverse(at(6000.0, -6000.0), "ru", 5).unwrap();
+    assert_eq!(hits.last().unwrap().id, "n10", "{hits:?}");
+    // The bare name is the village and not its station.
+    assert_eq!(first("караозек"), "n12");
+}
+
+#[test]
+fn coordinates_in_the_order_that_is_on_the_map() {
+    for q in [
+        "43.2, 76.9",
+        "76.9, 43.2",
+        "76.9 43.2",
+        "(43.2; 76.9)",
+        "43°12'00\"N 76°54'00\"E",
+    ] {
+        let h = &ask(q, "ru")[0];
+        assert_eq!((h.id.as_str(), h.position), ("o0", [LON, LAT]), "{q}");
+    }
+    // Neither order is mapped: latitude first.
+    assert_eq!(ask("10.5, 20.5", "ru")[0].position, [20.5, 10.5]);
+}
+
+#[test]
 fn crossings_and_organisations() {
     let h = &ask("угол Абая и Казыбек би", "ru")[0];
     assert_eq!(h.position, [LON, LAT]);
     assert!(h.name.contains(" / "), "{h:?}");
+
+    for q in ["Абая уг. Казыбек би", "corner of Abay and Kazybek bi"] {
+        assert_eq!(ask(q, "ru")[0].position, [LON, LAT], "{q}");
+    }
 
     let near = |q: &str| {
         let q = SearchQuery {

@@ -5,6 +5,7 @@ mod api;
 mod area;
 mod build;
 mod dict;
+mod federated;
 mod format;
 mod index;
 mod lexicon;
@@ -15,4 +16,5 @@ mod text;
 
 pub use api::{Hit, SearchQuery, SearchResponse};
 pub use build::{Stats, build};
+pub use federated::Federated;
 pub use index::SearchIndex;

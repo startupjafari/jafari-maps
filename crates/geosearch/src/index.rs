@@ -17,6 +17,27 @@ pub struct SearchIndex {
     file: Container,
 }
 
+/// A hit that still knows where it came from.
+pub(crate) struct Answer {
+    pub hit: Hit,
+    pub doc: u32,
+    pub what: What,
+    /// Place in a merged list, when it is not the score.
+    pub strength: Option<f64>,
+}
+
+pub(crate) enum What {
+    /// The number as mapped.
+    House(String),
+    Crossing,
+    Street,
+    Object,
+    /// A settlement or a unit above it.
+    Area,
+    /// The coordinate that was asked for.
+    Point,
+}
+
 /// All sections with their types.
 #[derive(Clone, Copy)]
 pub(crate) struct View<'a> {
@@ -31,6 +52,7 @@ pub(crate) struct View<'a> {
     pub cells: Table<'a>,
     pub areas: Areas<'a>,
     pub places: &'a [Place],
+    pub postcodes: &'a [Postcode],
 }
 
 impl SearchIndex {
@@ -86,6 +108,10 @@ impl SearchIndex {
                 edges: f.array(AREA_EDGES)?,
             },
             places: f.array(PLACES)?,
+            postcodes: match f.has(POSTCODES) {
+                true => f.array(POSTCODES)?,
+                false => &[],
+            },
         })
     }
 }
@@ -229,6 +255,7 @@ impl<'a> View<'a> {
             bbox: r.bbox.map(box_degrees),
             distance: from.map(|f| metres(f, d.coord())),
             score: round(score),
+            source: None,
         })
     }
 
@@ -242,7 +269,11 @@ impl<'a> View<'a> {
         score: f32,
     ) -> Result<Hit> {
         let id = unpack_id(house.id);
-        let point = id.kind() == geocore::SourceKind::Node;
+        // Other sources deliver address points, outlines come from OSM.
+        let point = matches!(
+            id.kind(),
+            geocore::SourceKind::Node | geocore::SourceKind::Other
+        );
         Ok(Hit {
             id: id_text(id),
             class: class_name(if point {
@@ -256,7 +287,33 @@ impl<'a> View<'a> {
             bbox: None,
             distance: from.map(|f| metres(f, house.at)),
             score: round(score),
+            source: None,
         })
+    }
+
+    pub fn house_answer(
+        &self,
+        street: u32,
+        house: &RawHouse,
+        lang: usize,
+        from: Option<Coord>,
+        score: f32,
+    ) -> Result<Answer> {
+        Ok(Answer {
+            hit: self.house_hit(street, house, lang, from, score)?,
+            doc: street,
+            what: What::House(house.label()),
+            strength: None,
+        })
+    }
+
+    /// The house number `index` of a street.
+    pub fn house(&self, street: u32, index: u32) -> Result<Option<RawHouse<'a>>> {
+        let Some(list) = self.record(street)?.houses else {
+            return Ok(None);
+        };
+        let house = HouseIter::new(self.houses.get(list)?).nth(index as usize);
+        Ok(house.transpose()?)
     }
 
     pub fn is_road(&self, i: u32) -> bool {

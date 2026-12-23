@@ -10,9 +10,10 @@ use crate::lexicon;
 use crate::text::{self, Kind};
 use geocore::{BBox, Class, Coord, Layer};
 use geoformat::features::FeatureFile;
+use rayon::prelude::*;
 use read::{Names, Object, Source};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// What the index holds.
@@ -32,6 +33,7 @@ pub struct Stats {
     pub crossings: u64,
     pub terms: u64,
     pub postings: u64,
+    pub postcodes: u64,
     pub bytes: u64,
 }
 
@@ -49,6 +51,11 @@ struct Draft {
     categories: Vec<u16>,
     /// Role words of all names; filled by [`Builder::index_content`].
     kinds: u32,
+}
+
+/// The names an object is known by here; the others are only for finding it.
+fn own(names: &Names) -> impl Iterator<Item = &(u8, String)> {
+    names.iter().filter(|n| n.0 != NAME_OTHER)
 }
 
 fn is_settlement(c: Class) -> bool {
@@ -84,6 +91,9 @@ pub fn build(
     let houses = b.match_houses(&src, &streets);
     b.add_objects(&mut src, &houses);
     b.stats.houses = houses.iter().filter(|h| **h != NONE).count() as u64;
+    b.docs
+        .par_iter_mut()
+        .for_each(|d| drop_known_spellings(&mut d.names));
     progress("write", 0.0);
     b.write(out, meta, &src, &streets, &houses)?;
     progress("write", 1.0);
@@ -97,6 +107,8 @@ struct Builder {
     /// Areas whose box touches a coarse cell.
     area_cells: HashMap<(i32, i32), Vec<u32>>,
     places: Vec<Place>,
+    /// Documents with a border of their own.
+    bordered: HashSet<u32>,
     /// Streets, places and suburbs by the own words of their names.
     by_content: HashMap<String, Vec<u32>>,
     stats: Stats,
@@ -146,14 +158,13 @@ impl Builder {
         out.into_iter().map(|h| (h.level, h.doc)).collect()
     }
 
-    /// The settlement of a point: by its border when there is one, else by
-    /// the nearest settlement whose assumed radius reaches the point.
+    /// The settlement of a point, see [`settlement_at`].
     fn settlement(&self, p: Coord, around: &[(u32, u32)]) -> Option<u32> {
-        around
+        let town = around
             .iter()
             .find(|a| is_settlement(self.doc(a.1).class))
-            .map(|a| a.1)
-            .or_else(|| nearest_place(&self.places, p))
+            .map(|a| a.1);
+        settlement_at(&self.places, p, town, &|d| self.bordered.contains(&d))
     }
 
     /// Parent and zone of something that stands at `p`.
@@ -214,6 +225,7 @@ impl Builder {
                 let old = p
                     .names
                     .iter()
+                    .filter(|n| n.0 != NAME_OTHER)
                     .flat_map(|n| lexicon::former_names(&text::analyze(&n.1).content()))
                     .map(|n| (NAME_ALT, (*n).to_owned()))
                     .collect();
@@ -222,10 +234,7 @@ impl Builder {
             let i = self.push(draft(p, rank));
             seen.insert((key.clone(), g.0, g.1), i);
             let names = self.doc(i).names.clone();
-            let mut keys: Vec<_> = names
-                .iter()
-                .map(|n| text::analyze(&n.1).content())
-                .collect();
+            let mut keys: Vec<_> = own(&names).map(|n| text::analyze(&n.1).content()).collect();
             keys.sort();
             keys.dedup();
             for k in keys {
@@ -241,11 +250,9 @@ impl Builder {
             let Some(head) = probe.heads.first() else {
                 continue;
             };
-            let kinds = b.names.iter().fold(0, |k, n| k | text::analyze(&n.1).kinds);
+            let kinds = own(&b.names).fold(0, |k, n| k | text::analyze(&n.1).kinds);
             let unit = kinds & (Kind::Region.bit() | Kind::District.bit()) != 0;
-            let mut twins: Vec<u32> = b
-                .names
-                .iter()
+            let mut twins: Vec<u32> = own(&b.names)
                 .filter_map(|n| same.get(&text::analyze(&n.1).content()))
                 .flatten()
                 .copied()
@@ -306,7 +313,10 @@ impl Builder {
             let mut names = b.names;
             if is_settlement(d.class) {
                 // «Павлодар Қ.Ә.» is the unit, not a name for the town.
-                names.iter_mut().for_each(|n| n.0 = NAME_ALT);
+                names
+                    .iter_mut()
+                    .filter(|n| n.0 != NAME_OTHER)
+                    .for_each(|n| n.0 = NAME_ALT);
             }
             merge_names(&mut d.names, names);
             d.bbox = Some(b.bbox);
@@ -314,6 +324,7 @@ impl Builder {
             own_level.entry(doc).or_insert(u32::from(b.level));
             self.areas.add(doc, u32::from(b.level), &b.polygons);
         }
+        self.bordered = self.areas.heads.iter().map(|h| h.doc).collect();
         for (i, h) in self.areas.heads.iter().enumerate() {
             let (a, b) = (
                 grid(Coord::new(h.min[0], h.min[1]), AREA_CELL),
@@ -376,10 +387,7 @@ impl Builder {
     }
 
     fn index_content(&mut self, i: u32) {
-        let names: Vec<_> = self
-            .doc(i)
-            .names
-            .iter()
+        let names: Vec<_> = own(&self.doc(i).names)
             .map(|n| text::analyze(&n.1))
             .collect();
         self.docs[i as usize].kinds = names.iter().fold(0, |k, n| k | n.kinds);
@@ -512,6 +520,13 @@ fn draft(o: Object, rank: f64) -> Draft {
     }
 }
 
+/// Most translations are transliterations with the same key: only spellings
+/// that would not be found otherwise are worth their place.
+fn drop_known_spellings(names: &mut Names) {
+    let mut seen: HashSet<String> = own(names).map(|n| text::analyze(&n.1).content()).collect();
+    names.retain(|n| n.0 != NAME_OTHER || seen.insert(text::analyze(&n.1).content()));
+}
+
 /// Adds names that are not there yet; a second name in the same language
 /// becomes an alternative.
 fn merge_names(into: &mut Names, from: Names) {
@@ -527,7 +542,9 @@ fn merge_names(into: &mut Names, from: Names) {
         } else {
             k
         };
-        if into.len() < 12 {
+        let limit = if k == NAME_OTHER { 300 } else { 12 };
+        let same_sort = |n: &&(u8, String)| (n.0 == NAME_OTHER) == (k == NAME_OTHER);
+        if into.iter().filter(same_sort).count() < limit {
             into.push((kind, n));
         }
     }
