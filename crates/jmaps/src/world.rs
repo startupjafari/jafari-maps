@@ -1,9 +1,10 @@
 //! What makes one world of many countries, see `docs/WORLD.md`.
 
 use crate::data::region_dir;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use geobuild::manifest::{self, Manifest, SourceRecord};
 use geobuild::territory::{self, BASE, Territory};
+use geocore::Polygon;
 use geosource::fetch;
 use std::path::{Path, PathBuf};
 
@@ -11,10 +12,11 @@ use std::path::{Path, PathBuf};
 pub struct Outline {
     pub region: String,
     /// Outline of the extract, the `.poly` file next to it at Geofabrik.
+    /// Known already for the regions of `jmaps regions`.
     #[arg(long)]
-    pub poly: PathBuf,
-    /// ISO 3166-1 alpha-2 codes of the countries in it.
-    #[arg(long, value_delimiter = ',')]
+    pub poly: Option<PathBuf>,
+    /// ISO 3166-1 alpha-2 codes of the countries in it; needed with `--poly`.
+    #[arg(long, value_delimiter = ',', requires = "poly")]
     pub countries: Vec<String>,
     /// The current version by default.
     #[arg(long)]
@@ -33,7 +35,10 @@ pub fn territory(data: &Path, o: &Outline) -> Result<()> {
     };
     let dir = region.join(crate::data::plain(&version)?);
     let mut m = manifest::read(&dir)?;
-    let t = add_territory(&mut m, &dir, &o.poly, &o.countries)?;
+    let t = match &o.poly {
+        Some(poly) => add_territory(&mut m, &dir, poly, &o.countries)?,
+        None => add_known(&mut m, &dir, &o.region)?,
+    };
     manifest::write(&dir, &m)?;
     println!(
         "{} {}: {} border(s) inside, {:.0} thousand km² with data",
@@ -57,7 +62,28 @@ pub fn add_territory(
         std::fs::read_to_string(poly).with_context(|| format!("reading {}", poly.display()))?;
     let limits =
         territory::parse_poly(&text).with_context(|| format!("reading {}", poly.display()))?;
-    let t = territory::build(&dir.join("features.jgf"), limits, countries.to_vec())?;
+    write_territory(m, dir, limits, countries.to_vec())
+}
+
+/// [`add_territory`] for a region whose outline is in this program.
+pub fn add_known(m: &mut Manifest, dir: &Path, region: &str) -> Result<Territory> {
+    let limits = geosource::outlines::limits(region);
+    ensure!(
+        !limits.is_empty(),
+        "{region} is not a part of the world map; give its outline with --poly"
+    );
+    let codes = geosource::registry::region(region).map_or(&[][..], |r| r.iso);
+    let codes = codes.iter().map(|c| (*c).to_owned()).collect();
+    write_territory(m, dir, limits.to_vec(), codes)
+}
+
+fn write_territory(
+    m: &mut Manifest,
+    dir: &Path,
+    limits: Vec<Polygon>,
+    countries: Vec<String>,
+) -> Result<Territory> {
+    let t = territory::build(&dir.join("features.jgf"), limits, countries)?;
     let tmp = tempfile::tempdir_in(dir)?;
     let new = tmp.path().join(territory::FILE);
     std::fs::write(&new, t.to_json()?)?;
