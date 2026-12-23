@@ -15,7 +15,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
-use std::io::{BufRead, BufReader, BufWriter, Read, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -23,6 +23,8 @@ use std::sync::Arc;
 const MAX_LINE: u64 = 8_000_000;
 const MAX_FILE: u64 = 4_000_000_000;
 const MAX_TILE: usize = 5_000_000;
+/// Of the last line: a few numbers and digests.
+const MAX_END: u64 = 1 << 16;
 /// Far above what a source can reach; keeps the numbers of hostile files away.
 const MAX_VERSION: u64 = 1 << 31;
 
@@ -45,7 +47,7 @@ struct Tile {
     data: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(PartialEq, Serialize, Deserialize)]
 struct End {
     /// Objects or tiles.
     put: u64,
@@ -296,36 +298,42 @@ impl Core {
         if !allow_older && current.as_ref().is_some_and(|c| head.fetched < c.fetched) {
             return Err(Error::Older);
         }
-        if head.base.is_some() && current.is_none() {
-            return Err(Error::WrongBase);
-        }
+        let from = match head.base {
+            Some(b) => {
+                let end = last_line(reader)?;
+                let from = Start::find(b, &area(d), &end, current.as_ref(), &all);
+                Some((from.ok_or(Error::WrongBase)?, end))
+            }
+            None => None,
+        };
         let newest = all.first().map_or(0, |v| v.version);
         // The number of the package if it is free: then a server and its hub
         // speak about the same versions.
         let n = head.version.max(newest + 1);
-        let whole = head.base.is_none();
         let mut stage = if look && !items.exists() {
             Items::stage_in_memory()?
         } else {
-            items.stage(current.as_ref().map(|c| c.version), newest, n, whole)?
+            let from = from.as_ref().map(|(s, _)| s.version());
+            items.stage(current.as_ref().map(|c| c.version), newest, n, from)?
         };
-        let end = self.read_lines(head, reader, &mut stage)?;
-        let (changes, objects, digest) = stage.finish()?;
-        if let (Some(_), Some(c)) = (head.base, &current) {
-            let fits = match &end.base_digest {
-                Some(b) => *b == c.digest,
-                None => head.base == Some(c.version) && c.area == Some(area(d)),
-            };
-            if !fits {
-                return Err(Error::WrongBase);
-            }
+        let ready = matches!(from, Some((Start::Result(_), _)));
+        let end = self.read_lines(head, reader, &mut stage, ready)?;
+        if from.is_some_and(|(_, e)| e != end) {
+            return Err(bad("it changes while it is read"));
         }
+        let (changes, objects, digest) = stage.finish()?;
         if end.digest.as_ref().is_some_and(|e| *e != digest) {
             return Err(bad("the content is not what it says"));
         }
-        let known = |v: &&Stored| v.version == head.version && v.digest == digest;
-        let (how, version) = match (&current, all.iter().find(known)) {
-            (Some(c), _) if c.digest == digest && head.version <= newest => (How::Same, c.version),
+        // Under the number of the package if there is one: content that is
+        // here already must not push old versions out as a new one.
+        let same = |v: &&Stored| v.digest == digest && head.version <= newest;
+        let known = all
+            .iter()
+            .filter(same)
+            .max_by_key(|v| (v.version == head.version, v.version));
+        let (how, version) = match (&current, known) {
+            (Some(c), _) if same(&c) => (How::Same, c.version),
             (_, Some(v)) => (How::Known, v.version),
             _ => (How::New, n),
         };
@@ -345,6 +353,8 @@ impl Core {
         head: &LayerHead,
         reader: &mut BufReader<File>,
         stage: &mut Stage,
+        // The stage has the result already: the lines only have to agree.
+        ready: bool,
     ) -> Result<End> {
         let d = &head.definition;
         // The clock of a closed network may be behind.
@@ -377,7 +387,10 @@ impl Core {
                     if !ids.insert(short(&id)) {
                         return Err(bad("an id twice"));
                     }
-                    if !stage.delete(&id)? {
+                    if ready && stage.has(&id)? {
+                        return Err(bad("the content is not what it says"));
+                    }
+                    if !ready && !stage.delete(&id)? {
                         return Err(Error::WrongBase);
                     }
                     del += 1;
@@ -396,7 +409,11 @@ impl Core {
             if !ids.insert(short(&item.id)) {
                 return Err(bad("an id twice"));
             }
-            stage.put(&item)?;
+            if !ready {
+                stage.put(&item)?;
+            } else if !stage.holds(&item)? {
+                return Err(bad("the content is not what it says"));
+            }
             put += 1;
             if put > quality::MAX_OBJECTS as u64 {
                 return Err(bad("too many objects"));
@@ -405,9 +422,52 @@ impl Core {
     }
 }
 
+/// What of ours the differences in a file start from.
+enum Start {
+    /// The version they were made from.
+    Base(u64),
+    /// It is gone, but what they lead to is here.
+    Result(u64),
+}
+
+impl Start {
+    /// Any version that is kept will do, not only the installed one: one
+    /// source of a package may have been rolled back, and the others not. The
+    /// content decides, for numbers mean different things in different places.
+    fn find(
+        base: u64,
+        area: &str,
+        end: &End,
+        current: Option<&Stored>,
+        all: &[Stored],
+    ) -> Option<Self> {
+        let find = |f: &dyn Fn(&Stored) -> bool| {
+            let v = current.into_iter().chain(all).find(|v| f(v))?;
+            Some(v.version)
+        };
+        // Only a number: the installed version, or the result must be checked.
+        let numbered = |v: &Stored| {
+            let known = end.digest.is_some() || current.is_some_and(|c| c.version == v.version);
+            v.version == base && v.area.as_deref() == Some(area) && known
+        };
+        let from = match &end.base_digest {
+            Some(b) => find(&|v| v.digest == *b),
+            None => find(&numbered),
+        };
+        let result = || find(&|v| end.digest.as_ref() == Some(&v.digest));
+        from.map(Self::Base).or_else(|| result().map(Self::Result))
+    }
+
+    fn version(&self) -> u64 {
+        match self {
+            Self::Base(v) | Self::Result(v) => *v,
+        }
+    }
+}
+
 enum How {
     New,
-    /// The number and the content of a version we already have.
+    /// A version we already have, but another one is installed.
     Known,
     /// What is installed.
     Same,
@@ -458,6 +518,28 @@ fn read_line(r: &mut BufReader<File>, line: &mut Vec<u8>) -> Result<u64> {
         }));
     }
     Ok(n)
+}
+
+/// The end of the file, which says what the differences are from; the reader
+/// stays where it was.
+fn last_line(r: &mut BufReader<File>) -> Result<End> {
+    let at = r.stream_position().context("layer file")?;
+    let len = r.seek(SeekFrom::End(0)).context("layer file")?;
+    let from = len.saturating_sub(MAX_END).max(at);
+    r.seek(SeekFrom::Start(from)).context("layer file")?;
+    let mut tail = Vec::new();
+    r.take(MAX_END)
+        .read_to_end(&mut tail)
+        .context("layer file")?;
+    r.seek(SeekFrom::Start(at)).context("layer file")?;
+    if tail.pop() != Some(b'\n') {
+        return Err(bad("it is cut"));
+    }
+    let line = tail.rsplit(|b| *b == b'\n').next().unwrap_or_default();
+    match serde_json::from_slice(line) {
+        Ok(Line::End(end)) => Ok(end),
+        _ => Err(bad("a wrong end")),
+    }
 }
 
 fn open(path: &Path) -> Result<(LayerHead, BufReader<File>)> {

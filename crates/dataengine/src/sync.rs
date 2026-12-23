@@ -679,7 +679,7 @@ impl Core {
             .read(|c| Ok((central::current(c, id)?, central::versions(c, id)?)))?;
         let newest = all.first().map_or(0, |v| v.version);
         let n = newest + 1;
-        let mut stage = items.stage(current.as_ref().map(|c| c.version), newest, n, true)?;
+        let mut stage = items.stage(current.as_ref().map(|c| c.version), newest, n, None)?;
         for o in &new.objects {
             stage.put(&Item::object(o))?;
         }

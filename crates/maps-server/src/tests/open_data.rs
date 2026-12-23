@@ -449,6 +449,10 @@ impl Office {
 
     /// New data of the layer: `n` points, the first of them named `mark`.
     fn collect(&self, n: usize, mark: &str) {
+        self.collect_of("wells", n, mark);
+    }
+
+    fn collect_of(&self, id: &str, n: usize, mark: &str) {
         let features: Vec<_> = (0..n)
             .map(|i| {
                 let noise = blake3::hash(format!("{i}").as_bytes()).to_hex();
@@ -461,13 +465,17 @@ impl Office {
         let file = self.dir.path().join("wells.geojson");
         let all = json!({"type": "FeatureCollection", "features": features});
         std::fs::write(&file, all.to_string()).unwrap();
-        let r = self.hub.engine.import_file("wells", Format::Geojson, &file);
+        let r = self.hub.engine.import_file(id, Format::Geojson, &file);
         assert_eq!(r.unwrap().state, dataengine::RunState::Done);
     }
 
     fn pack(&self, version: &str, base: Option<&str>) -> PathBuf {
+        self.pack_of(&["wells"], version, base)
+    }
+
+    fn pack_of(&self, layers: &[&str], version: &str, base: Option<&str>) -> PathBuf {
         let p = Pack {
-            layers: vec!["wells".into()],
+            layers: layers.iter().map(|l| (*l).into()).collect(),
             themes: vec![],
             id: "live".into(),
             version: Some(version.into()),
@@ -576,6 +584,127 @@ async fn an_update_of_layers_needs_its_base() {
         (&json!("local"), &json!(there.fetched)),
         "{l}"
     );
+}
+
+/// One of three sources goes back, and the same package is installed again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_of_layers_after_a_rollback_of_one() {
+    const ALL: [&str; 3] = ["wells", "mines", "wards"];
+    let (office, one, two, repo) = blocking(|| {
+        let o = Office::new();
+        for id in &ALL[1..] {
+            let mut d = o.hub.engine.source("wells").unwrap().definition;
+            d.id = (*id).into();
+            o.hub.engine.add(d).unwrap();
+        }
+        for id in ALL {
+            o.collect_of(id, 50, "first");
+        }
+        let one = o.pack_of(&ALL, "1", None);
+        std::thread::sleep(Duration::from_millis(1100));
+        // Nothing new of the wards.
+        o.collect_of("wells", 49, "second");
+        o.collect_of("mines", 48, "second");
+        let two = o.pack_of(&ALL, "2", Some("1"));
+        let repo = o.dir.path().join("repo");
+        publish::publish(&o.hub.packages(), &repo, &o.key, 5).unwrap();
+        (o, one, two, repo)
+    })
+    .await;
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(l, serve::router(repo)).await.unwrap() });
+    let s = server(|_, c| {
+        office.trusted_by(c);
+        c.updates_url = Some(format!("http://127.0.0.1:{port}"));
+    })
+    .await;
+    let mut c = s.org("owner").await;
+    let (one, two) = (carry(&one, &s), carry(&two, &s));
+    let offered = async |c: &mut Client| {
+        let u = c.get(&format!("{DATA}/updates")).await.json();
+        let all = u["packages"].as_array().unwrap();
+        let e = all.iter().find(|e| e["version"] == "2");
+        e.unwrap_or_else(|| panic!("{u}"))["state"].clone()
+    };
+    assert_eq!(offered(&mut c).await, "needs_base");
+    assert_eq!(install(&mut c, &one).await, done());
+    assert_eq!(offered(&mut c).await, "downloaded");
+    assert_eq!(install(&mut c, &two).await, done());
+    assert_eq!(offered(&mut c).await, "installed");
+    let r = c
+        .post("/api/v1/sources/wells/rollback", json!({"version": 1}))
+        .await;
+    assert_eq!(r.status, 200, "{r:?}");
+
+    assert_eq!(offered(&mut c).await, "downloaded");
+    let p = preview(&mut c, &two).await;
+    assert_eq!(
+        (&p["installable"], &p["error"], &p["older"]),
+        (&json!(true), &Value::Null, &json!(false)),
+        "{p}"
+    );
+    let line = |l: &Value| {
+        let of = [
+            "source",
+            "installed",
+            "added",
+            "changed",
+            "removed",
+            "error",
+        ];
+        of.map(|k| l[k].clone())
+    };
+    let layers: Vec<_> = p["layers"].as_array().unwrap().iter().map(line).collect();
+    let mut want = [
+        [
+            json!("wells"),
+            json!(1),
+            json!(0),
+            json!(1),
+            json!(1),
+            Value::Null,
+        ],
+        [
+            json!("mines"),
+            json!(2),
+            json!(0),
+            json!(0),
+            json!(0),
+            Value::Null,
+        ],
+        [
+            json!("wards"),
+            json!(1),
+            json!(0),
+            json!(0),
+            json!(0),
+            Value::Null,
+        ],
+    ];
+    want.sort_by_key(|w| layers.iter().position(|l| l[0] == w[0]));
+    assert_eq!(layers, want);
+    // To look is not to install.
+    assert_eq!(state(&mut c, "wells").await["current"]["version"], 1);
+
+    assert_eq!(install(&mut c, &two).await, done());
+    for (id, version, objects) in [("wells", 2, 49), ("mines", 2, 48), ("wards", 1, 50)] {
+        let v = state(&mut c, id).await;
+        assert_eq!(
+            (&v["current"]["version"], &v["current"]["objects"]),
+            (&json!(version), &json!(objects)),
+            "{v}"
+        );
+    }
+    let h = c.get(&format!("{DATA}/history")).await.json();
+    let last = |id: &str| {
+        let mut all = h.as_array().unwrap().iter();
+        let l = all.find(|l| l["target"] == id).unwrap();
+        ["action", "previous", "version", "ok"].map(|k| l[k].clone())
+    };
+    let did = |a: &str, b: &str| [json!("install"), json!(a), json!(b), json!(true)];
+    assert_eq!(last("wells"), did("1", "2"));
+    assert_eq!(last("mines"), did("2", "2"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
