@@ -1,7 +1,8 @@
 //! Official statistics by territories: the values with what is counted from
 //! them, and the borders to show them in.
 
-use super::geo::{corrupted, unknown_dataset};
+use super::catalog::dataset;
+use super::geo::corrupted;
 use crate::App;
 use crate::auth::Principal;
 use crate::borders::{self, Border};
@@ -400,13 +401,7 @@ fn asked(
     if s.definition.statistics.is_none() || s.current.is_none() {
         return Err(ApiError::not_found());
     }
-    let d = match &q.dataset {
-        Some(id) => Some(app.catalog.get(id).ok_or_else(unknown_dataset)?),
-        None => {
-            let all = app.catalog.all();
-            all.into_iter().find(|d| d.features.is_some())
-        }
-    };
+    let d = dataset(app, q.dataset.as_deref())?;
     Ok((s, d))
 }
 

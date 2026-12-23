@@ -27,7 +27,7 @@ const MAX_LAYERS: usize = 12;
 const MAX_CATEGORIES: usize = 64;
 
 /// The dataset layers are made of: the named one or the most specific.
-fn dataset(app: &App, id: Option<&str>) -> ApiResult<Option<Arc<Dataset>>> {
+pub(super) fn dataset(app: &App, id: Option<&str>) -> ApiResult<Option<Arc<Dataset>>> {
     match id {
         Some(id) => app.catalog.get(id).ok_or_else(unknown_dataset).map(Some),
         None => {
