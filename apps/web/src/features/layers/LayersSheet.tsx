@@ -9,6 +9,7 @@ import { layerIcon } from '../../lib/icons';
 import { go, useNav } from '../../lib/nav';
 import { settings, useSettings } from '../../lib/settings';
 import { useStore } from '../../lib/store';
+import { markTitle } from '../../lib/thingName';
 import { cameraStore, mapState } from '../../map/controller';
 import { Failure, ListSkeleton } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
@@ -210,6 +211,7 @@ function Details({ layer: l, on, far }: { layer: CatalogLayer; on: boolean; far:
         {about && <p className="muted small">{about}</p>}
       </div>
       {base && <p className="muted small">{c.base}</p>}
+      {l.geometry === 'raster' && <p className="muted small">{c.coverage}</p>}
       {base && landHidden && l.classes.some((x) => x === 'forest' || x === 'park') && (
         <div className="theme__far">
           <span>{c.baseOff}</span>
@@ -306,16 +308,20 @@ function Visible({ layer: l }: { layer: CatalogLayer }) {
       )}
       {rows.length > 0 && (
         <ul className="list--bleed">
-          {rows.slice(0, all ? 100 : FIRST).map((r) => (
-            <li key={r.key}>
-              <button type="button" className="row" onClick={r.open}>
-                <span className="row__text">
-                  <span className="row__title">{r.n > 1 ? c.group(r.n) : r.name || nameOf(l.names, lang, l.id)}</span>
-                  {r.kind && l.categories.length > 1 && <span className="row__sub">{nameOf(kinds.get(r.kind) ?? {}, lang, '')}</span>}
-                </span>
-              </button>
-            </li>
-          ))}
+          {rows.slice(0, all ? 100 : FIRST).map((r) => {
+            const { title, original } = markTitle({ name: r.name, category: r.kind }, l, lang, t);
+            const kind = r.kind && l.categories.length > 1 && !original ? nameOf(kinds.get(r.kind) ?? {}, lang, '') : '';
+            return (
+              <li key={r.key}>
+                <button type="button" className="row" onClick={r.open}>
+                  <span className="row__text">
+                    <span className="row__title">{r.n > 1 ? c.group(r.n) : title || nameOf(l.names, lang, l.id)}</span>
+                    {r.n === 1 && (original || kind) && <span className="row__sub">{original || kind}</span>}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
       {!all && rows.length > FIRST && (

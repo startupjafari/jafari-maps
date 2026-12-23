@@ -3,6 +3,7 @@ import { ScrollText } from 'lucide-react';
 import { useState } from 'react';
 import { useT } from '../../i18n';
 import { api } from '../../lib/api';
+import { auditDetails } from '../../lib/auditDetails';
 import { useLoad } from '../../lib/data';
 import { explain } from '../../lib/errors';
 import { useFormat } from '../../lib/format';
@@ -33,10 +34,7 @@ export function AuditTab() {
   if (!data) return <TableSkeleton />;
   const rows = [...data, ...older];
   if (!rows.length) return <State icon={ScrollText} title={a.empty} />;
-  const details = (d: Record<string, unknown>) =>
-    Object.entries(d)
-      .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
-      .join(', ');
+  const details = (d: Record<string, unknown>) => auditDetails(d, { words: a, roles: t.auth.roles, bytes: f.bytes, date: f.date });
   return (
     <>
       <Note>{a.privacy}</Note>

@@ -171,6 +171,13 @@ export const reverse = (p: LngLat, lang: Language, dataset: string, limit: numbe
     (r) => r.hits,
   );
 
+const SETTLEMENTS = new Set(['city', 'town', 'village', 'hamlet']);
+/** At any distance. A server before 1.0 does not know the question and answers with what is around. */
+export const nearestSettlement = (p: LngLat, lang: Language, dataset: string, signal?: AbortSignal) =>
+  api<{ hits: Hit[] }>(`/reverse?${query({ lat: p[1].toFixed(6), lon: p[0].toFixed(6), lang, limit: 1, dataset, kind: 'settlement' })}`, { signal }).then(
+    (r) => r.hits.find((h) => SETTLEMENTS.has(h.class) && h.distance !== null) ?? null,
+  );
+
 export const getFeature = (dataset: string, id: string, lang: Language, signal?: AbortSignal) =>
   api<FeatureCard>(`/features/${encodeURIComponent(dataset)}/${encodeURIComponent(id)}?${query({ lang })}`, { signal });
 

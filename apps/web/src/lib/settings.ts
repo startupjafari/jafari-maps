@@ -11,6 +11,8 @@ export interface Settings {
   /** Applies where the dataset has terrain. */
   relief: Relief;
   recent: boolean;
+  /** Borders the data calls disputed: dashed instead of solid. */
+  disputedDashed: boolean;
 }
 
 export const LANGUAGES: readonly Language[] = ['kk', 'ru', 'en'];
@@ -33,6 +35,7 @@ const defaults = (): Settings => ({
   // Contours add lines and labels, and a raised surface costs the graphics card: both on request.
   relief: { shading: true, contours: false, surface: false },
   recent: true,
+  disputedDashed: false,
 });
 
 function restore(): Settings {
@@ -59,6 +62,7 @@ function restore(): Settings {
       surface: bool(r.surface, d.relief.surface),
     },
     recent: bool(s.recent, true),
+    disputedDashed: bool(s.disputedDashed, d.disputedDashed),
   };
 }
 

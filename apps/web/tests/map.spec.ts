@@ -336,6 +336,42 @@ test.describe('phone', () => {
   });
 });
 
+for (const width of [320, 390])
+  test.describe(`${width} px`, () => {
+    test.use({ viewport: { width, height: 844 }, hasTouch: true, isMobile: true });
+    test('the credit, the scale, the buttons and the sheet keep apart', async ({ page }) => {
+      await page.route('**/*.wasm', (r) => r.abort());
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      const bad: string[] = [];
+      for (const panel of ['', 'layers', 'route', 'view', 'about']) {
+        await page.goto(`/${ALMATY}${panel && `&p=${panel}`}`);
+        await page.reload();
+        await expect(page.locator('.credit a').first()).toBeVisible();
+        if (panel) await expect(sheet(page)).toBeVisible();
+        await page.waitForTimeout(400);
+        bad.push(
+          ...(await page.evaluate((panel) => {
+            const seen = ['.credit', '.scale', '.controls', '.quick', '#sheet', '.console'].flatMap((q) => {
+              const e = document.querySelector(q);
+              return e ? [{ q, r: e.getBoundingClientRect() }] : [];
+            });
+            const out = seen.flatMap((a, i) =>
+              seen
+                .slice(i + 1)
+                .filter((b) => a.r.right > b.r.left + 0.5 && b.r.right > a.r.left + 0.5 && a.r.bottom > b.r.top + 0.5 && b.r.bottom > a.r.top + 0.5)
+                .map((b) => `${panel}: ${a.q} / ${b.q}`),
+            );
+            // Names of the map must not shine through the credit.
+            const [, alpha] = getComputedStyle(document.querySelector('.credit')!).backgroundColor.match(/[,/]\s*([\d.]+)\)$/) ?? [];
+            if (getComputedStyle(document.querySelector('.credit')!).backgroundColor.startsWith('rgba') && Number(alpha) < 1) out.push('the credit is translucent');
+            return out;
+          }, panel)),
+        );
+      }
+      expect(bad).toEqual([]);
+    });
+  });
+
 test('a long list of results scrolls to its end without a button', async ({ page }) => {
   await page.goto(`/${ALMATY}&p=search&q=${encodeURIComponent('Банкомат')}`);
   const rows = sheet(page).locator('.list .row');

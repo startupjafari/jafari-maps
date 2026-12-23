@@ -25,7 +25,7 @@ import { useFormat } from './lib/format';
 import { useOnline } from './lib/media';
 import { usePhone } from './lib/media';
 import { go, listen, nav, useNav } from './lib/nav';
-import { loadSession, onSessionEnd, useSession } from './lib/session';
+import { loadSession, onSessionEnd, session, useSession } from './lib/session';
 import { useStore } from './lib/store';
 import { mapState, mount, type PinSpec, usePins } from './map/controller';
 import { useMe } from './map/me';
@@ -158,7 +158,15 @@ function Gate() {
   const t = useT();
   const { status, publicAccess, user, setup } = useSession((s) => s);
   const { list, current, error } = useStore(datasets, (s) => s);
-  if (status === 'offline' || error?.code === 'offline')
+  const offline = status === 'offline' || error?.code === 'offline';
+  useEffect(() => {
+    if (!offline) return;
+    // The connection is back: nobody has to press the button.
+    const again = () => (session.get().status === 'offline' ? void loadSession() : void loadDatasets(nav.get().dataset));
+    addEventListener('online', again);
+    return () => removeEventListener('online', again);
+  }, [offline]);
+  if (offline)
     return (
       <Center>
         <State
@@ -273,10 +281,11 @@ function Workspace() {
         <MapNotices />
         <div className="credit">
           <Position />
-          <ScaleBar />
+          {!phone && <ScaleBar />}
           <span className="credit__text">{dataset && <Credits dataset={dataset} onMap />}
             <LayerCredits /></span>
         </div>
+        {phone && <ScaleBar />}
         <MapControls />
         {phone && <Quick />}
         <MapThings />

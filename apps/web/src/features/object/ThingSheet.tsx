@@ -3,13 +3,14 @@ import { CameraOff, Copy, MapPinOff, RefreshCw, Route, Share2 } from 'lucide-rea
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLang, useT } from '../../i18n';
 import { unitName } from '../../i18n/units';
-import { ApiError } from '../../lib/api';
+import { ApiError, nearestSettlement } from '../../lib/api';
 import { getSnapshot, getThing, nameOf, type ThingCard, type ThingProp, webLink } from '../../lib/catalog';
-import { useLoad } from '../../lib/data';
+import { can, useDataset, useLoad } from '../../lib/data';
 import { useFormat } from '../../lib/format';
 import { exact, isDay, relative } from '../../lib/freshness';
 import { formatCoords } from '../../lib/geo';
 import type { Thing } from '../../lib/nav';
+import { thingTitle } from '../../lib/thingName';
 import { copy, share } from '../../lib/share';
 import { type PinSpec, reveal, useMap, usePins } from '../../map/controller';
 import { SourceLine, StatusTag, useNow } from '../layers/Fresh';
@@ -25,6 +26,7 @@ export default function ThingSheet({ thing, onClose }: { thing: Thing; onClose()
   const c = t.catalog;
   const lang = useLang();
   const map = useMap();
+  const f = useFormat();
   const id = `${thing.source}/${thing.id}`;
   useEffect(followCatalog, []);
   const layer = useCatalog((s) => s.catalog?.layers.find((l) => l.source?.id === thing.source && l.origin === 'source'));
@@ -43,7 +45,8 @@ export default function ThingSheet({ thing, onClose }: { thing: Thing; onClose()
 
   const kind = card?.category ? nameOf(card.category.names, lang, '') : '';
   const theme = layer ? nameOf(layer.names, lang, '') : '';
-  const name = (card && nameOf(card.names, lang, '')) || kind || theme || thing.id;
+  const own = card && thingTitle(card, layer, lang, t, (v) => f.number(v, 1));
+  const name = own?.title || kind || theme || thing.id;
   const under = [theme !== name && theme, kind !== name && kind].filter(Boolean).join(', ');
   usePins(useMemo((): PinSpec[] => (card ? [{ key: id, position: card.position, label: name, kind: 'pin' }] : []), [card, id, name]));
 
@@ -75,7 +78,7 @@ export default function ThingSheet({ thing, onClose }: { thing: Thing; onClose()
         <SaveButton position={card.position} name={name} />
       </div>
       {card.snapshot && <Snapshot thing={thing} name={name} />}
-      <Facts card={card} />
+      <Facts card={card} original={own?.original} near={!!own?.original || !nameOf(card.names, lang, '')} />
       {card.source && (
         <div className="pad stack stack--tight">
           <SourceLine source={card.source} />
@@ -100,6 +103,22 @@ const Row = ({ label, children }: { label: string; children: ReactNode }) => (
   </div>
 );
 
+/** Our own measurement, and it says so. Without an answer there is no line: nothing is guessed. */
+function Near({ card }: { card: ThingCard }) {
+  const c = useT().catalog.near;
+  const lang = useLang();
+  const f = useFormat();
+  const d = useDataset();
+  const { data } = useLoad(d && can(d, 'search') ? `${d.id} ${d.version} ${lang} ${card.position}` : null, (s) => nearestSettlement(card.position, lang, d!.id, s));
+  if (!d || !data || data.distance === null) return null;
+  return (
+    <Row label={c.label}>
+      {c.of(data.name, f.distance(data.distance))}
+      <span className="cap muted small">{c.hint(d.names?.[lang] ?? d.id)}</span>
+    </Row>
+  );
+}
+
 /** What another source says of the same event: apart, with its own name and licence. */
 function Also({ card }: { card: ThingCard }) {
   const t = useT();
@@ -116,7 +135,7 @@ function Also({ card }: { card: ThingCard }) {
   );
 }
 
-function Facts({ card, flush = false }: { card: ThingCard; flush?: boolean }) {
+function Facts({ card, original = '', near = false, flush = false }: { card: ThingCard; original?: string; near?: boolean; flush?: boolean }) {
   const t = useT();
   const c = t.catalog;
   const lang = useLang();
@@ -127,6 +146,13 @@ function Facts({ card, flush = false }: { card: ThingCard; flush?: boolean }) {
   const fetched = card.time?.fetched ?? null;
   return (
     <dl className={flush ? 'facts facts--flush' : 'facts'}>
+      {original && (
+        <Row label={c.original}>
+          {/* The words of the source are in its own language. */}
+          <span lang={card.names[lang] ? lang : card.names.en ? 'en' : undefined}>{original}</span>
+        </Row>
+      )}
+      {near && <Near card={card} />}
       {observed !== null && (
         <Row label={{ observation: c.thing.observed, forecast: c.thing.forecast, reference: c.thing.reference }[kind]}>
           {exact(observed, lang)}

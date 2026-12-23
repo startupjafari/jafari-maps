@@ -1452,19 +1452,38 @@ button.row:hover,
     border-radius: 2px;
     background: var(--jf-control-border);
   }
-  /* A full sheet stops 56 px below the top, so the credit is never covered. */
+  /* A full sheet stops 56 px below the top, so the credit is never covered. Words of the map do not shine through it. */
   .credit {
     top: 0;
     bottom: auto;
     right: auto;
     left: 0;
-    gap: 10px;
+    max-width: 100%;
     padding: calc(4px + env(safe-area-inset-top)) 10px 4px;
     border-radius: 0 0 var(--jf-radius-md) 0;
+    background: var(--jf-surface);
     line-height: 16px;
+  }
+  /* Over the sheet, opposite to the buttons. */
+  .stage > .scale {
+    position: absolute;
+    z-index: 2;
+    bottom: calc(min(var(--jm-sheet-h, 0px), 60%) + 12px);
+    left: 12px;
+    padding: 2px 6px 5px;
+    border-radius: var(--jf-radius-sm);
+    background: color-mix(in srgb, var(--jf-surface) 88%, transparent);
+    font-size: var(--jm-text-caption);
+    line-height: 16px;
+    pointer-events: none;
   }
   .position {
     display: none;
+  }
+  /* What it says stays above an open sheet. */
+  .veil,
+  .stage__state {
+    bottom: min(var(--jm-sheet-h, 0px), 60%);
   }
   .controls {
     top: auto;
@@ -1477,12 +1496,6 @@ button.row:hover,
   }
   .fact {
     grid-template-columns: 104px minmax(0, 1fr);
-  }
-}
-/* The credits are owed, the scale is not: on the narrowest phones they need its place. */
-@media (max-width: 340px) {
-  .scale {
-    display: none;
   }
 }
 /* A phone on its side: every pixel of height counts. */

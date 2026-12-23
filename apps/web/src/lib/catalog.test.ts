@@ -4,6 +4,7 @@ import ru from '../i18n/ru';
 import { isBase, layerParam, nameOf, ownClasses, readCatalog, readMarks, readThing } from './catalog';
 import { datasetDate } from './data';
 import { exact, isDay, relative, timeOf } from './freshness';
+import { markTitle, thingTitle } from './thingName';
 
 const plain = (s: string) => s.replace(/\u00a0/g, ' ');
 
@@ -65,5 +66,30 @@ describe('freshness', () => {
   it('reads the day of the map from its version', () => {
     expect(new Date(datasetDate('261221-platform')!).getDate()).toBe(21);
     expect([datasetDate('269921'), datasetDate('v2'), datasetDate(undefined), datasetDate('2612211')]).toEqual([null, null, null, null]);
+  });
+});
+
+describe('titles of earthquakes', () => {
+  const [quakes, air] = readCatalog({
+    layers: [
+      { id: 'emsc', same_event: 'earthquakes', categories: [{ id: 'm0', names: { ru: 'Менее 3' } }, { id: 'm4', names: { ru: '4–4,9' } }] },
+      { id: 'air', categories: [] },
+    ],
+  }).layers;
+  const card = (magnitude: unknown) => readThing({ id: '1', position: [70, 45], names: { en: 'EASTERN UZBEKISTAN' }, props: [{ id: 'magnitude', value: magnitude }] })!;
+  const digits = (v: number) => v.toLocaleString('ru', { maximumFractionDigits: 1 });
+  it('are ours, and the words of the source stay apart', () => {
+    expect(thingTitle(card(4.62), quakes, 'ru', ru, digits)).toEqual({ title: 'Землетрясение 4,6', original: 'EASTERN UZBEKISTAN' });
+    expect(thingTitle(card(-0.3), undefined, 'en', en, String).title).toBe('Earthquake \u22120.3');
+    // An unknown magnitude is not made up.
+    expect(thingTitle(card(null), quakes, 'ru', ru, digits).title).toBe('Землетрясение');
+  });
+  it('leave other things alone', () => {
+    expect(thingTitle(card(4), air, 'ru', ru, digits)).toEqual({ title: 'EASTERN UZBEKISTAN', original: '' });
+    expect(markTitle({ name: 'Almaty Intl', category: null }, air!, 'ru', ru)).toEqual({ title: 'Almaty Intl', original: '' });
+  });
+  it('of marks give the class, not a number', () => {
+    expect(markTitle({ name: 'X', category: 'm0' }, quakes!, 'ru', ru)).toEqual({ title: 'Землетрясение, магнитуда менее 3', original: 'X' });
+    expect(markTitle({ name: 'X', category: 'm9' }, quakes!, 'ru', ru).title).toBe('Землетрясение');
   });
 });
