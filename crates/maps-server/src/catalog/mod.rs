@@ -11,7 +11,7 @@ pub mod marks;
 pub mod same;
 pub mod table;
 
-use crate::data::{Dataset, FeatureSet, Source};
+use crate::data::{Dataset, Source};
 use crate::store::Theme;
 use dataengine::definition::{Definition, Names, Readiness, Shape};
 use dataengine::{Engine, SourceState, Status};
@@ -272,7 +272,6 @@ pub fn matching(index: &LayerIndex, words: &[String]) -> geoformat::Result<Match
 }
 
 pub fn map_marks(
-    set: &FeatureSet,
     index: &LayerIndex,
     view: &View,
     ask: &Ask,
@@ -337,7 +336,7 @@ pub fn map_marks(
     drawn.truncate(MAX_SHAPES);
     let order: Vec<usize> = drawn.iter().map(|d| d.1).collect();
     let (mut out, mut room) = (Vec::new(), MAX_VERTICES);
-    index.shapes(&set.file, &order, w.zoom, |n, g| {
+    index.shapes(&order, w.zoom, |n, g| {
         let Some((d, vertices)) = draw(g, w) else {
             return true;
         };
