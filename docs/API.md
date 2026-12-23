@@ -312,7 +312,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 |---|---|
 | `GET /api/v1/sources` | все источники: `SourceState` и `access`; с `--no-sources` — `[]` |
 | `POST /api/v1/sources` | `{definition}` → `201`; источник создаётся выключенным |
-| `PATCH /api/v1/sources/{id}` | любые из `{enabled, every, access, definition}`; `every` — секунды. У встроенного описание не меняется: `409 builtin` |
+| `PATCH /api/v1/sources/{id}` | любые из `{enabled, every, area, access, definition}`; `every` — секунды; `area` — рамка `[запад, юг, восток, север]` внутри `bbox` описания, `null` — рамка описания. У встроенного описание не меняется: `409 builtin` |
 | `DELETE /api/v1/sources/{id}` | `204`, вместе с данными; встроенный — `409 builtin` |
 | `PUT /api/v1/sources/{id}/key`, `DELETE …/key` | `{key}` → `204`; прочитать ключ нельзя, видно только `has_key` |
 | `POST /api/v1/sources/test` | `{id}` или `{definition}` → отчёт: `ok`, `error`, образцы, `fields` для сопоставления; ничего не сохраняет |
@@ -339,7 +339,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
   вроде `Authorization` в `headers` — `400 secret_in_source`. При смене узлов в описании сохранённый ключ стирается; проверить черновик с другими
   узлами, пока ключ сохранён, нельзя.
 - **Отклонённая версия** (прогон `rejected`) не действует, но видна в `/versions`; принять её — `rollback` на неё.
-- **Импорт**: `format` — `geojson`, `csv`, `kml`, `gpx`, `xml`, `json`, `geoparquet`. Столбцы CSV узнаются по обычным именам (`lon`, `lat`, `name`, `адрес`, …), для
+- **Импорт**: `format` — `geojson`, `csv`, `kml`, `gpx`, `xml`, `json`, `geoparquet`, `shapefile` (ZIP), `geopackage`; `.kmz` — это `kml`. Столбцы CSV узнаются по обычным именам (`lon`, `lat`, `name`, `адрес`, …), для
   остального есть `mapping` — JSON сопоставления. `source=<id>` вместо `name` и лицензии загружает новую версию существующего источника без
   `request` (ответ `200`). Выгрузка и пакеты разрешены только лицензиям из короткого списка открытых; для прочих измените описание.
   Из файла ничего не взято — `400 invalid_file`, источник не создаётся.

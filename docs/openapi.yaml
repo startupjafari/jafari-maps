@@ -1376,7 +1376,7 @@ paths:
       security:
         - session: []
       parameters:
-        - { name: format, in: query, required: true, schema: { type: string, enum: [geojson, csv, kml, gpx, xml, json, geoparquet] } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [geojson, csv, kml, gpx, xml, json, geoparquet, shapefile, geopackage] } }
         - { name: name, in: query, description: Обязательно для нового источника., schema: { type: string } }
         - { name: license, in: query, description: 'SPDX или LicenseRef-…; обязательно для нового источника.', schema: { type: string } }
         - { name: attribution, in: query, description: Обязательно для нового источника., schema: { type: string } }
@@ -2060,6 +2060,13 @@ components:
             min_zoom: { type: integer }
             max_zoom: { type: integer }
             bbox: { $ref: '#/components/schemas/Box' }
+            detail:
+              description: 'Часть рамки, для которой есть и более глубокие масштабы.'
+              type: [object, 'null']
+              required: [bbox, max_zoom]
+              properties:
+                bbox: { $ref: '#/components/schemas/Box' }
+                max_zoom: { type: integer }
         legend:
           type: array
           items:
@@ -2517,6 +2524,9 @@ components:
       properties:
         enabled: { type: boolean }
         every: { type: integer, description: Секунды; не меньше at_least источника. }
+        area:
+          description: 'Рамка данных внутри bbox описания; null — вернуть рамку описания. Данные приходят со следующим обновлением.'
+          oneOf: [{ $ref: '#/components/schemas/Box' }, { type: 'null' }]
         access: { $ref: '#/components/schemas/LayerAccessOrAll' }
         definition: { $ref: '#/components/schemas/SourceDefinition' }
     SourceKey: { type: object, additionalProperties: false, required: [key], properties: { key: { type: string, minLength: 1, maxLength: 2048, writeOnly: true } } }
@@ -2559,6 +2569,9 @@ components:
         hides_builtin: { type: boolean, description: 'Свой источник занял id встроенного; встроенный появится, когда свой удалят.' }
         enabled: { type: boolean }
         every: { type: integer }
+        area:
+          description: 'Рамка, заданная администратором; в definition.bbox она уже учтена.'
+          oneOf: [{ $ref: '#/components/schemas/Box' }, { type: 'null' }]
         has_key: { type: boolean }
         status: { $ref: '#/components/schemas/LayerStatus' }
         blocked: { type: [string, 'null'], enum: [air_gapped, needs_key, needs_contact, needs_agreement, unavailable, license_forbids, null] }
