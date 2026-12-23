@@ -119,6 +119,7 @@ export function useMarkLoader() {
         const q = (filters[l.id] ?? '').trim();
         byFilter.set(q, [...(byFilter.get(q) ?? []), l]);
       }
+      let partial = false;
       Promise.all(
         [...byFilter].map(async ([q, group]) => {
           const apart = [...new Set(group.flatMap(besides))].filter((l) => !group.includes(l));
@@ -131,7 +132,8 @@ export function useMarkLoader() {
           const next = { ...marksStore.get().shown };
           for (const l of group) {
             const marks = { ...(found[l.id] ?? NO_MARKS), grid: { zoom: view.zoom, among } };
-            cache.put(keyOf(l), area, marks);
+            if (marks.partial) partial = true;
+            else cache.put(keyOf(l), area, marks);
             next[l.id] = marks;
           }
           marksStore.set({ shown: next });
@@ -139,7 +141,9 @@ export function useMarkLoader() {
       ).then(
         () => {
           if (running.current === mine) running.current = null;
-          if (!ctl.signal.aborted) marksStore.set({ loading: false, error: null });
+          if (ctl.signal.aborted) return;
+          marksStore.set({ loading: false, error: null });
+          if (partial) retry.current = setTimeout(run, 4000);
         },
         (e: unknown) => {
           if (running.current === mine) running.current = null;

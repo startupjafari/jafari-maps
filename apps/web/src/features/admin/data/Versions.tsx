@@ -6,9 +6,9 @@ import { can, datasets, loadDatasets, useDataset } from '../../../lib/data';
 import { activate, type DatasetVersion, deleteVersion } from '../../../lib/datacenter';
 import { explain } from '../../../lib/errors';
 import { useFormat } from '../../../lib/format';
-import { go } from '../../../lib/nav';
 import { sourceName } from '../../../lib/sources';
 import { useStore } from '../../../lib/store';
+import { openDataset } from '../../world/open';
 import { Table } from '../Table';
 import { type Contents, ContentsDialog, ExportDialog } from './dialogs';
 import { nameOf } from './parts';
@@ -55,10 +55,7 @@ export function Versions({ list, onChange, onVerify, onJob }: { list: readonly D
                 shown &&
                 can(shown, 'tiles') && (
                   <Button
-                    onClick={() => {
-                      datasets.set({ current: shown });
-                      go({ admin: null, dataset: shown.id, camera: null });
-                    }}
+                    onClick={() => openDataset(shown)}
                   >
                     {t.admin.data.open}
                   </Button>
