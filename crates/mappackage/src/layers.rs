@@ -16,6 +16,9 @@ use std::path::{Path, PathBuf};
 
 /// Raise it when layer files start to need a newer reader.
 const PLATFORM: &str = "0.3.0";
+/// Of layer files with statistics, schema 2: no program released before this
+/// one reads them.
+const PLATFORM_2: &str = env!("CARGO_PKG_VERSION");
 const MAX_LAYERS: usize = 500;
 /// The first line of a layer file: a description of a source.
 const MAX_HEAD: u64 = 1 << 20;
@@ -220,7 +223,8 @@ pub fn secret(definition: &Value) -> Option<String> {
 }
 
 /// Compares the first line of a layer file with what is said about it.
-fn check_head(path: &Path, l: &LayerRecord) -> Result<(), String> {
+/// The schema of the file, if it is the right one.
+fn check_head(path: &Path, l: &LayerRecord) -> Result<u64, String> {
     let mut line = Vec::new();
     File::open(path)
         .and_then(|f| BufReader::new(f.take(MAX_HEAD)).read_until(b'\n', &mut line))
@@ -231,9 +235,8 @@ fn check_head(path: &Path, l: &LayerRecord) -> Result<(), String> {
     }
     let head: Value = serde_json::from_slice(&line).map_err(|e| bad(&e.to_string()))?;
     let d = &head["definition"];
-    if head["schema"] != 1 {
-        return Err(bad("another format of the layer"));
-    }
+    let schema = head["schema"].as_u64().filter(|s| (1..=2).contains(s));
+    let schema = schema.ok_or_else(|| bad("another format of the layer"))?;
     if d["id"] != l.source.as_str()
         || head["version"] != l.version
         || head["base"].as_u64() != l.base
@@ -248,7 +251,7 @@ fn check_head(path: &Path, l: &LayerRecord) -> Result<(), String> {
     if let Some(what) = secret(d) {
         return Err(bad(&format!("the description contains a secret: {what}")));
     }
-    Ok(())
+    Ok(schema)
 }
 
 /// Packs files of the data engine. `files` are pairs of a source and a path,
@@ -270,13 +273,16 @@ pub fn create_layers(
     }
     let mut paths: BTreeMap<String, PathBuf> = BTreeMap::new();
     let mut packed: BTreeMap<String, FileRecord> = BTreeMap::new();
+    let mut platform = PLATFORM;
     for l in records {
         go(c)?;
         let (_, path) = files
             .iter()
             .find(|(s, _)| *s == l.source)
             .ok_or_else(|| dataset(format!("there is no file of {:?}", l.source)))?;
-        check_head(path, l).map_err(dataset)?;
+        if check_head(path, l).map_err(dataset)? > 1 {
+            platform = PLATFORM_2;
+        }
         let mut h = blake3::Hasher::new();
         let bytes = File::open(path)
             .and_then(|mut f| std::io::copy(&mut f, &mut h))
@@ -291,7 +297,7 @@ pub fn create_layers(
         version: meta.version.clone(),
         base: meta.base.clone(),
         names: meta.names.clone(),
-        platform: PLATFORM.into(),
+        platform: platform.into(),
         packed: manifest::now(),
         obtained: records.iter().map(|l| l.fetched).max().and_then(time),
         region: meta.region.clone(),
