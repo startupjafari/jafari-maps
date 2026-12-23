@@ -51,6 +51,7 @@ impl World {
         let o = PackOptions {
             files: None,
             base: base.map(|b| self.set("a", b)),
+            plain: false,
         };
         create(&self.set("a", version), &out, &self.key, &o, &()).unwrap();
         out
@@ -170,6 +171,7 @@ fn a_choice_of_files() {
     let mut o = PackOptions {
         files: Some(vec!["tiles.jgf".into()]),
         base: None,
+        plain: false,
     };
     create(&dir, &out, &w.key, &o, &()).unwrap();
     let i = w.install(&out).unwrap();
@@ -760,9 +762,9 @@ fn altered_layers() {
         open(&p);
     }
     // The next format, honestly signed.
-    let x = [&good[..8], &3u32.to_le_bytes(), &good[12..]].concat();
+    let x = [&good[..8], &4u32.to_le_bytes(), &good[12..]].concat();
     fs::write(&p, x).unwrap();
-    assert!(matches!(open(&p), Error::Format(3)));
+    assert!(matches!(open(&p), Error::Format(4)));
     // A signed map does not become layers by a change of the number.
     w.dataset("1", &[("a.jgf", b"x")]);
     let mut map = fs::read(w.pack("1", None)).unwrap();
@@ -902,4 +904,323 @@ fn no_secrets_and_no_forbidden_data_in_packages() {
     )
     .unwrap_err();
     assert!(!out.exists());
+}
+
+// ----------------------------------------------------------- differences --
+
+/// Features in compressed blocks. With `more`, one object is added for every
+/// 4000, so all the others move.
+fn features(path: &Path, n: u64, more: bool, level: i32) {
+    use geoformat::features::{FeatureWriter, encode_block, write_boxes};
+    use geoformat::{ContainerWriter, FileKind, codec};
+    let one = |id: u64| {
+        let r = noise(id, 60);
+        let c = |i: usize| i32::from_le_bytes([r[i], r[i + 1], r[i + 2], 0]);
+        geocore::Feature {
+            id: geocore::FeatureId(id),
+            class: geocore::Class(u16::from(r[0] % 9)),
+            geometry: geocore::Geometry::Lines(vec![
+                (0..12)
+                    .map(|i| geocore::Coord::new(c(i * 3), c(i * 3 + 1)))
+                    .collect(),
+            ]),
+            attrs: [("name", format!("street {}", id % 977).as_str())]
+                .into_iter()
+                .collect(),
+        }
+    };
+    let mut list: Vec<geocore::Feature> = (0..n).map(one).collect();
+    if more {
+        for i in 0..n / 4000 {
+            list.insert(i as usize * 4000 + 7, one(1_000_000 + i));
+        }
+    }
+    let mut w = ContainerWriter::create(path, FileKind::Features).unwrap();
+    let mut fw = FeatureWriter::new(&mut w).unwrap();
+    for b in list.chunks(1000) {
+        let (bbox, _) = FeatureWriter::prepare(&b[..1]).unwrap();
+        fw.push((bbox, codec::compress(&encode_block(b), level).unwrap()))
+            .unwrap();
+    }
+    let boxes = fw.finish().unwrap();
+    write_boxes(&mut w, &boxes).unwrap();
+    w.finish().unwrap();
+}
+
+impl World {
+    /// Versions 1 and 2 of a map with moved features.
+    fn moved(&self, level: i32) -> PathBuf {
+        for (v, more) in [("1", false), ("2", true)] {
+            let dir = self.dataset(v, &[("tiles.jgf", b"same")]);
+            features(&dir.join("features.jgf"), 16_000, more, level);
+            let mut m = manifest::read(&dir).unwrap();
+            manifest::add_files(&mut m, &dir, &["features.jgf"]).unwrap();
+            manifest::write(&dir, &m).unwrap();
+        }
+        self.set("a", "2")
+    }
+
+    fn update(&self, name: &str, plain: bool) -> PathBuf {
+        let out = self.dir.path().join(name);
+        let o = PackOptions {
+            files: None,
+            base: Some(self.set("a", "1")),
+            plain,
+        };
+        create(&self.set("a", "2"), &out, &self.key, &o, &()).unwrap();
+        out
+    }
+}
+
+fn format_of(p: &Path) -> u8 {
+    fs::read(p).unwrap()[8]
+}
+
+#[test]
+fn moved_objects_do_not_fill_an_update() {
+    let w = World::new();
+    let dir = w.moved(geoformat::codec::LEVEL);
+    let (p, plain) = (w.update("u.jmp", false), w.update("plain.jmp", true));
+    let full = w.pack("2", None);
+    let size = |p: &Path| fs::metadata(p).unwrap().len();
+    assert!(size(&p) * 10 < size(&full), "{} {}", size(&p), size(&full));
+    assert!(size(&plain) * 2 > size(&full), "the test shows nothing");
+    // Older programs refuse 3 by its number and read the rest.
+    assert_eq!([&p, &plain, &full].map(|p| format_of(p)), [3, 1, 1]);
+
+    w.install(&w.pack("1", None)).unwrap();
+    for p in [&p, &plain] {
+        let i = w.install(p).unwrap();
+        assert_eq!(
+            manifest::verify(&i.path).unwrap(),
+            manifest::read(&dir).unwrap()
+        );
+        fs::remove_dir_all(&i.path).unwrap();
+    }
+
+    // Pauses, a half of a block, holes.
+    let id = inspect(&p, &w.trust).unwrap().id;
+    let staged = w.b().join("staging").join(&id);
+    let mut last = 0;
+    for at in [300_000, 900_000] {
+        let c = StopAt(at, Run::Pause, AtomicU64::new(0));
+        let e = install(&p, &w.b(), &w.trust, &c).unwrap_err();
+        assert!(matches!(e, Error::Paused), "{e}");
+        let part = staged.join("features.jgf.part");
+        let len = fs::metadata(&part).unwrap().len();
+        assert!(len > last, "{len} after {last}");
+        last = len;
+        let f = fs::OpenOptions::new().write(true).open(&part).unwrap();
+        f.set_len(len - 10).unwrap();
+        if at > 300_000 {
+            f.write_all_at(&[0; 5000], 100).unwrap();
+        }
+    }
+    let i = w.install(&p).unwrap();
+    manifest::verify(&i.path).unwrap();
+    fs::remove_dir_all(&i.path).unwrap();
+    let c = StopAt(300_000, Run::Cancel, AtomicU64::new(0));
+    install(&p, &w.b(), &w.trust, &c).unwrap_err();
+    assert!(!staged.exists() && !i.path.exists());
+
+    // Damage of the base is not taken for damage of the package, and back.
+    let one = w.set("b", "1").join("features.jgf");
+    let good = fs::read(&one).unwrap();
+    for at in (200..good.len()).step_by(good.len() / 5) {
+        let mut bad = good.clone();
+        bad[at] ^= 1;
+        fs::write(&one, &bad).unwrap();
+        match w.install(&p) {
+            // Not everything of the base is needed.
+            Ok(i) => fs::remove_dir_all(manifest::verify(&i.path).map(|_| i.path).unwrap()),
+            Err(Error::WrongBase(_)) => Ok(()),
+            Err(e) => panic!("{e}"),
+        }
+        .unwrap();
+    }
+    fs::write(&one, &good).unwrap();
+    let (bytes, data) = (fs::read(&p).unwrap(), Package::open(&p).unwrap().data);
+    for at in (data as usize..bytes.len()).step_by(bytes.len() / 7) {
+        let mut bad = bytes.clone();
+        bad[at] ^= 1;
+        fs::write(&p, &bad).unwrap();
+        // Not to continue after the damaged place.
+        discard(&w.b(), &id).unwrap();
+        let e = w.install(&p).unwrap_err();
+        assert!(matches!(e, Error::Damaged(_)), "{e}");
+    }
+    assert!(!w.set("b", "2").exists());
+}
+
+/// Frames that our compressor does not make are carried by their bytes.
+#[test]
+fn frames_of_another_compressor() {
+    let w = World::new();
+    w.moved(3);
+    let p = w.update("u.jmp", false);
+    let table = Package::open(&p).unwrap().table;
+    assert!(
+        (table.blocks.iter()).any(|b| matches!(b.place, Place::Patch { .. })),
+        "the test shows nothing"
+    );
+    w.install(&w.pack("1", None)).unwrap();
+    manifest::verify(&w.install(&p).unwrap().path).unwrap();
+}
+
+/// The update with its first difference changed, signed again.
+fn repatched(w: &World, p: &Path, change: impl Fn(&mut Vec<u8>, &mut Table, usize)) -> PathBuf {
+    let x = Package::open(p).unwrap();
+    let mut data = fs::read(p).unwrap()[x.data as usize..].to_vec();
+    let mut t = x.table.clone();
+    let i = (t.blocks.iter())
+        .position(|b| matches!(b.place, Place::Patch { bytes, .. } if bytes > 1000))
+        .unwrap();
+    let Place::Patch { offset, bytes } = t.blocks[i].place else {
+        unreachable!()
+    };
+    let own = offset as usize..offset as usize + bytes as usize;
+    let mut patch = data[own.clone()].to_vec();
+    change(&mut patch, &mut t, i);
+    t.blocks[i].hash = *blake3::hash(&patch).as_bytes();
+    let more = patch.len() as i64 - i64::from(bytes);
+    t.blocks[i].place = Place::Patch {
+        offset,
+        bytes: patch.len() as u32,
+    };
+    for b in &mut t.blocks[i + 1..] {
+        if let Place::Patch { offset, .. } | Place::Package { offset, .. } = &mut b.place {
+            *offset = offset.checked_add_signed(more).unwrap();
+        }
+    }
+    data.splice(own, patch);
+    let json = serde_json::to_vec(x.map().unwrap()).unwrap();
+    let mut b = encode_head(format::UPDATE, &json, &t.encode(), &w.key).unwrap();
+    b.extend(data);
+    let p = w.dir.path().join("changed.jmp");
+    fs::write(&p, b).unwrap();
+    p
+}
+
+/// As if this program had another version of the compressor.
+#[test]
+fn a_compressor_that_makes_other_bytes() {
+    let w = World::new();
+    w.moved(geoformat::codec::LEVEL);
+    let p = w.update("u.jmp", false);
+    w.install(&w.pack("1", None)).unwrap();
+    let other = repatched(&w, &p, |patch, _, _| {
+        // The level of the first frame.
+        let mut c = geocore::varint::Cursor::new(&patch[64..]);
+        for _ in 0..c.varint().unwrap() * 4 {
+            c.varint().unwrap();
+        }
+        c.varint().unwrap();
+        while {
+            c.varint().unwrap();
+            c.varint().unwrap() == 0
+        } {}
+        let at = patch.len() - c.remaining();
+        assert_eq!(i32::from(patch[at]), geoformat::codec::LEVEL);
+        patch[at] = 1;
+    });
+    let e = w.install(&other).unwrap_err();
+    assert!(
+        matches!(e, Error::Rebuild) && e.code() == "cannot_rebuild",
+        "{e}"
+    );
+    // Nothing is left, the base works, and the way round is open.
+    assert_eq!(fs::read_dir(w.b().join("staging")).unwrap().count(), 1);
+    assert!(!w.set("b", "2").exists());
+    manifest::verify(&w.set("b", "1")).unwrap();
+    manifest::verify(&w.install(&w.update("plain.jmp", true)).unwrap().path).unwrap();
+}
+
+/// If this fails after an update of zstd, updates of format 3 made by older
+/// programs cannot be installed by this one, and the other way round. Say so
+/// in the release notes; `cannot_rebuild` and `--plain` are the way round.
+#[test]
+fn the_compressor_is_the_same() {
+    let raw: Vec<u8> = (0..60_000u32)
+        .flat_map(|i| ((i * i) % 10_007 / 3).to_le_bytes())
+        .chain(noise(1, 50_000))
+        .collect();
+    let hash = |level| {
+        let z = zstd::bulk::compress(&raw, level).unwrap();
+        blake3::hash(&z).to_hex()[..16].to_owned()
+    };
+    assert_eq!(
+        [hash(geoformat::codec::LEVEL), hash(19)],
+        ["9e96b4a9fbc6a11a", "e6a03e9f08962168"]
+    );
+}
+
+#[test]
+fn hostile_differences() {
+    use geocore::varint::put;
+    let w = World::new();
+    w.moved(geoformat::codec::LEVEL);
+    let p = w.update("u.jmp", false);
+    w.install(&w.pack("1", None)).unwrap();
+    let base = fs::read(w.set("b", "1").join("features.jgf")).unwrap();
+    // One piece of the base, one part, and what is inside.
+    let forged = |piece: [u64; 4], part: [u64; 3], inside: &[u8]| {
+        let bad = repatched(&w, &p, |patch, _, _| {
+            let mut o = patch[..32].to_vec();
+            o.extend(blake3::hash(&base[..100]).as_bytes());
+            put(&mut o, 1);
+            piece.iter().for_each(|&v| put(&mut o, v));
+            put(&mut o, 1);
+            part[..if part[1] > 0 { 3 } else { 2 }]
+                .iter()
+                .for_each(|&v| put(&mut o, v));
+            o.extend(inside);
+            *patch = o;
+        });
+        let e = w.install(&bad).unwrap_err();
+        assert!(!w.set("b", "2").exists());
+        e.code()
+    };
+    let ok = [0, 0, 100, 0];
+    let bomb = zstd::bulk::compress(&vec![0; 64 << 20], 19).unwrap();
+    for (piece, part) in [
+        ([9, 0, 100, 0], [1000, 0, 0]),
+        ([0, u64::MAX, 100, 0], [1000, 0, 0]),
+        ([0, base.len() as u64, 1, 0], [1000, 0, 0]),
+        ([0, 0, 0, 0], [1000, 0, 0]),
+        ([0, 0, u64::MAX, 0], [1000, 0, 0]),
+        ([0, 0, 100, 1 << 40], [1000, 0, 0]),
+        (ok, [u64::MAX, 0, 0]),
+        (ok, [0, 9 << 20, 15]),
+        (ok, [0, 1000, 99]),
+        // Right limits, a frame that is larger than it says.
+        (ok, [1000, 0, 0]),
+        (ok, [0, 1000, 15]),
+        (ok, [1000, 0, 0]),
+    ] {
+        assert_eq!(forged(piece, part, &bomb), "package_damaged");
+    }
+    // Honest, but not the file; and another base.
+    let z = zstd::bulk::compress(&[7; 1000], 3).unwrap();
+    assert_eq!(forged(ok, [1000, 0, 0], &z), "cannot_rebuild");
+    assert_eq!(forged([0, 1, 100, 0], [1000, 0, 0], &z), "wrong_base");
+    // The bytes of the base are checked, but they are no frame.
+    assert_eq!(forged([0, 0, 100, 1000], [1000, 0, 0], &z), "wrong_base");
+
+    for change in [
+        |t: &mut Table, i: usize| t.blocks[i].raw = u32::MAX,
+        |t: &mut Table, i: usize| t.blocks[i].raw = 0,
+        |t: &mut Table, i: usize| t.blocks[i].raw += 1,
+    ] {
+        let bad = repatched(&w, &p, |_, t, i| change(t, i));
+        assert_eq!(w.install(&bad).unwrap_err().code(), "package_damaged");
+    }
+    // A difference in a package of format 1.
+    let x = Package::open(&p).unwrap();
+    let data = fs::read(&p).unwrap()[x.data as usize..].to_vec();
+    let e = w
+        .install(&w.forge(x.map().unwrap(), &x.table, &data))
+        .unwrap_err();
+    assert_eq!(e.code(), "package_damaged");
+    // And what was not changed is accepted.
+    w.install(&repatched(&w, &p, |_, _, _| ())).unwrap();
 }

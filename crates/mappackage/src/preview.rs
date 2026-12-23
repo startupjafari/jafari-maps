@@ -22,7 +22,7 @@ pub struct FileChange {
     /// Size after the installation; of a removed file, its size now.
     pub bytes: u64,
     /// How much of it comes from the package, unpacked; the rest is taken
-    /// from the base.
+    /// from the base. Of a difference, its size in the package.
     pub new_bytes: u64,
 }
 
@@ -79,8 +79,11 @@ pub fn preview(package: &Path, data: &Path, trust: &TrustStore) -> Result<MapPre
         let new_bytes = refs
             .iter()
             .map(|&r| &p.table.blocks[r as usize])
-            .filter(|b| matches!(b.place, Place::Package { .. }))
-            .map(|b| u64::from(b.raw))
+            .map(|b| match b.place {
+                Place::Package { .. } => u64::from(b.raw),
+                Place::Patch { bytes, .. } => u64::from(bytes.min(b.raw)),
+                Place::Base { .. } => 0,
+            })
             .sum();
         files.push(FileChange {
             name: name.clone(),

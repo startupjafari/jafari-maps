@@ -349,6 +349,7 @@ pub fn pack_map(
     let options = PackOptions {
         files: o.files.clone(),
         base,
+        plain: false,
     };
     let about = About {
         region: o.region.clone(),

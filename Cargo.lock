@@ -1727,6 +1727,8 @@ dependencies = [
  "blake3",
  "chrono",
  "geobuild",
+ "geocore",
+ "geoformat",
  "geosource",
  "rayon",
  "ring",
