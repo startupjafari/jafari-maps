@@ -5,7 +5,7 @@
 use crate::camera::{FAR, View, World};
 use crate::cluster::{self, ALONE, Clustering, Node};
 use crate::icons::Icon;
-use crate::labels::{Labels, Quad};
+use crate::labels::{Cover, Labels, Quad};
 use crate::text::Sprite;
 use crate::triangulate::{Pt, subdivide, triangulate};
 use bytemuck::{Pod, Zeroable};
@@ -534,16 +534,24 @@ impl Overlays {
         }
     }
 
-    /// Rectangles of the points large enough to hide a word.
-    pub fn covered(&self, view: &View) -> Vec<[f32; 4]> {
+    /// Points large enough to hide a word.
+    pub fn covered(&self, view: &View) -> Vec<Cover> {
         let shown = self
             .entries
             .iter()
             .filter(|e| e.overlay.kind == OverlayKind::Points && e.opacity > 0.3);
         shown
-            .flat_map(|e| e.marks(view).map(|m| (m.at, m.r + e.overlay.outline)))
-            .filter(|(_, r)| *r >= 6.0)
-            .map(|([x, y], r)| [x - r, y - r, x + r, y + r])
+            .flat_map(|e| {
+                e.marks(view).map(|m| {
+                    let ([x, y], r) = (m.at, m.r + e.overlay.outline);
+                    Cover {
+                        rect: [x - r, y - r, x + r, y + r],
+                        // Plain points lie below the labels.
+                        above: m.node.is_group() || e.icon(&m).is_some(),
+                    }
+                })
+            })
+            .filter(|c| c.rect[2] - c.rect[0] >= 12.0)
             .collect()
     }
 

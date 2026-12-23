@@ -71,7 +71,7 @@ enum Side {
     Above,
 }
 
-type Rect = [f32; 4];
+pub type Rect = [f32; 4];
 
 /// Screen index of taken rectangles.
 struct Grid {
@@ -101,6 +101,25 @@ impl Grid {
             false
         });
     }
+
+    /// Taken rectangles that may touch `r`; one of them may come twice.
+    fn near(&self, r: &Rect) -> Vec<Rect> {
+        let mut out = Vec::new();
+        Self::each(r, |c| {
+            out.extend(self.cells.get(&c).into_iter().flatten().copied());
+            false
+        });
+        out.retain(|o| crosses(o, r));
+        out
+    }
+}
+
+/// A mark of an overlay on the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cover {
+    pub rect: Rect,
+    /// Drawn over the labels: a word under it cannot be read.
+    pub above: bool,
 }
 
 fn crosses(a: &Rect, b: &Rect) -> bool {
@@ -116,6 +135,8 @@ enum Anchor {
         corner: World,
         unit: f64,
         at: f32,
+        /// `at` as the line itself gives it, before marks pushed the name.
+        home: f32,
     },
 }
 
@@ -174,8 +195,8 @@ pub struct Scene<'a> {
     pub view: &'a View,
     pub look: &'a Look,
     pub language: Language,
-    /// Rectangles of marks of overlays, which lie over the labels.
-    pub marks: &'a [Rect],
+    /// Marks of overlays: names step out of them or stay away.
+    pub marks: &'a [Cover],
 }
 
 #[derive(Default)]
@@ -194,6 +215,10 @@ const FADE_MS: f32 = 200.0;
 const MARGIN: f32 = 80.0;
 /// A name farther from its dot does not look like the name of it.
 const MAX_PUSH: f32 = 24.0;
+/// A step of a street name along its street, away from a mark.
+const SLIDE: f32 = 70.0;
+/// Sharper bends make a name hard to read, cosine.
+const STRAIGHT: f32 = 0.86;
 
 fn hash(parts: &[&[u8]]) -> u64 {
     // FNV-1a: stable between runs, good enough for identity of labels.
@@ -232,8 +257,18 @@ impl Label {
             Kind::Icon(_) => PLATE / 2.0 + 4.0,
             Kind::Bare(_) => 9.0,
             Kind::Dot => 7.0 + self.push,
-            _ => 0.0,
+            Kind::Text => self.push,
+            Kind::Shield => 0.0,
         }
+    }
+
+    /// Names that give the reader the way about: they are better half covered
+    /// than absent. Others under a mark are only noise around it.
+    fn vital(&self) -> bool {
+        matches!(
+            self.class,
+            Class::COUNTRY | Class::REGION | Class::CITY | Class::TOWN
+        )
     }
 
     fn size(&self, zoom: f32) -> f32 {
@@ -279,8 +314,8 @@ impl Label {
                         _ => m[3] - r[1],
                     })
                     .fold(0.0, f32::max);
-                if step == 0.0 {
-                    if free(r) && best.is_none_or(|b| self.push < b.0) {
+                if step == 0.0 || side == Side::Center {
+                    if step == 0.0 && free(r) && best.is_none_or(|b| self.push < b.0) {
                         best = Some((self.push, side));
                     }
                     break;
@@ -515,9 +550,13 @@ impl Labels {
     pub fn place(&mut self, scene: &Scene, tiles: &[(Piece, &[Arc<LabelSource>])]) {
         let view = scene.view;
         let zoom = view.camera.zoom as f32;
-        let mut old: HashMap<u64, (f32, Side)> = HashMap::new();
+        let mut old: HashMap<u64, (f32, Side, f32)> = HashMap::new();
         for l in &self.labels {
-            old.insert(l.key, (l.opacity, l.side));
+            let slide = match l.anchor {
+                Anchor::Line { at, home, .. } => at - home,
+                Anchor::Point(_) => 0.0,
+            };
+            old.insert(l.key, (l.opacity, l.side, slide));
         }
         let mut list: Vec<Label> = Vec::new();
         for (piece, sources) in tiles {
@@ -532,6 +571,19 @@ impl Labels {
         let mut grid = Grid {
             cells: HashMap::new(),
         };
+        // Marks near a name to step out of, and those that hide what is below.
+        let mut marks = Grid {
+            cells: HashMap::new(),
+        };
+        let mut over = Grid {
+            cells: HashMap::new(),
+        };
+        for m in scene.marks {
+            marks.take(m.rect);
+            if m.above {
+                over.take(m.rect);
+            }
+        }
         let mut used: HashMap<u64, Vec<[f32; 2]>> = HashMap::new();
         let mut keys = std::collections::HashSet::new();
         let (w, h) = (view.viewport.width as f32, view.viewport.height as f32);
@@ -541,6 +593,8 @@ impl Labels {
                 continue;
             }
             let size = l.size(zoom);
+            let vital = l.vital();
+            let mut slid = None;
             let accepted = match &l.anchor {
                 Anchor::Point(world) => {
                     let Some(p) = view.project_local(view.local(*world)) else {
@@ -582,33 +636,50 @@ impl Labels {
                     if icon.is_some_and(|r| !grid.free(&r)) || view.hidden(view.local(*world)) {
                         continue;
                     }
+                    // The mark tells more than the place under it.
+                    let bare = l.icon_rect().is_none_or(|r| over.free(&shift(r, -2.0)));
+                    if !vital && !bare {
+                        continue;
+                    }
                     let sides: &[Side] = match l.kind {
                         Kind::Icon(_) => &[Side::Right, Side::Left, Side::Below],
                         Kind::Bare(_) => &[Side::Below, Side::Right, Side::Left],
                         Kind::Dot => &[Side::Right, Side::Left, Side::Above, Side::Below],
+                        Kind::Text if l.class.layer() == Some(Layer::Place) => {
+                            &[Side::Center, Side::Above, Side::Below]
+                        }
                         _ => &[Side::Center],
                     };
                     // The side of the last time comes first: labels do not jump.
                     let last = old.get(&l.key).map(|o| o.1).filter(|s| sides.contains(s));
-                    let aside = if l.kind == Kind::Dot && !l.lines.is_empty() {
+                    let steps = matches!(l.kind, Kind::Dot | Kind::Text) && sides.len() > 1;
+                    let aside = if steps && !l.lines.is_empty() {
                         // Marks near the name, relative to the dot.
                         let near = shift([-300.0, -80.0, 300.0, 80.0], 0.0);
-                        let marks: Vec<Rect> = scene
-                            .marks
-                            .iter()
-                            .filter(|m| crosses(m, &near))
+                        let marks: Vec<Rect> = marks
+                            .near(&near)
+                            .into_iter()
                             .map(|m| [m[0] - at[0], m[1] - at[1], m[2] - at[0], m[3] - at[1]])
                             .collect();
-                        l.step_aside(last.iter().chain(sides), size, &marks, |r| {
-                            grid.free(&shift(r, pad))
-                        })
+                        // A name without a dot stands on its place if it can.
+                        let first = (l.kind == Kind::Text).then_some(&Side::Center);
+                        let order = first.into_iter().chain(&last).chain(sides);
+                        l.step_aside(order, size, &marks, |r| grid.free(&shift(r, pad)))
                     } else {
                         None
                     };
                     let fit = aside.or_else(|| {
-                        let mut all = last.iter().chain(sides);
+                        // Only the usual places of a name are left.
+                        let usual = match l.kind {
+                            Kind::Text => &sides[..1],
+                            _ => sides,
+                        };
+                        let mut all = last.iter().filter(|s| usual.contains(s)).chain(usual);
                         let free = |s: &&Side| {
-                            !l.lines.is_empty() && grid.free(&shift(l.text_rect(**s, size), pad))
+                            let r = l.text_rect(**s, size);
+                            !l.lines.is_empty()
+                                && grid.free(&shift(r, pad))
+                                && (vital || over.free(&shift(r, 0.0)))
                         };
                         all.find(free).copied()
                     });
@@ -635,15 +706,38 @@ impl Labels {
                     corner,
                     unit,
                     at,
+                    home,
                 } => {
                     let text = &l.lines[0];
-                    let Some(a) = lay_along(view, source, *corner, *unit, *at, text, size) else {
+                    let lay = |at| lay_along(view, source, *corner, *unit, at, text, size);
+                    let box_of = |g: &([f32; 2], [f32; 2])| {
+                        let r = size * 0.62 + 1.5;
+                        [g.0[0] - r, g.0[1] - r, g.0[0] + r, g.0[1] + r]
+                    };
+                    let bare = |a: &Along| a.glyphs.iter().all(|g| over.free(&box_of(g)));
+                    let mut found = lay(*at);
+                    if !scene.marks.is_empty() {
+                        // Along the street the name slides out from under a
+                        // mark; where it stood the last time comes first.
+                        let step = SLIDE / (*unit * view.world_size) as f32;
+                        let was = old.get(&l.key).map_or(0.0, |o| o.2);
+                        let tries = [was, 0.0, step, -step, 2.0 * step, -2.0 * step];
+                        let free = tries.into_iter().find_map(|d| {
+                            let a = lay(home + d).filter(|a| a.bend >= STRAIGHT && bare(a))?;
+                            Some((home + d, a))
+                        });
+                        found = free.map(|(at, a)| {
+                            slid = Some(at);
+                            a
+                        });
+                    }
+                    let Some(a) = found else {
                         continue;
                     };
                     let Some(m) = a.glyphs.get(a.glyphs.len() / 2) else {
                         continue;
                     };
-                    if a.bend < 0.86
+                    if a.bend < STRAIGHT
                         || m.0[0] < -MARGIN
                         || m.0[1] < -MARGIN
                         || m.0[0] > w + MARGIN
@@ -655,12 +749,7 @@ impl Labels {
                     if used.get(&l.text).is_some_and(|v| v.iter().any(near)) {
                         continue;
                     }
-                    let r = size * 0.62 + 1.5;
-                    let rects: Vec<Rect> = a
-                        .glyphs
-                        .iter()
-                        .map(|g| [g.0[0] - r, g.0[1] - r, g.0[0] + r, g.0[1] + r])
-                        .collect();
+                    let rects: Vec<Rect> = a.glyphs.iter().map(box_of).collect();
                     if !rects.iter().all(|r| grid.free(r)) || view.hidden(a.foot) {
                         continue;
                     }
@@ -670,6 +759,9 @@ impl Labels {
                 }
             };
             if accepted {
+                if let (Some(to), Anchor::Line { at, .. }) = (slid, &mut l.anchor) {
+                    *at = to;
+                }
                 keys.insert(l.key);
                 l.opacity = old.get(&l.key).map_or(0.0, |o| o.0);
                 l.shown = true;
@@ -951,6 +1043,7 @@ impl Labels {
                 corner,
                 unit,
                 at: d,
+                home: d,
             };
             out.push(label(
                 key,
@@ -1049,6 +1142,7 @@ impl Labels {
                     corner,
                     unit,
                     at,
+                    ..
                 } => {
                     let Some(a) = lay_along(view, source, *corner, *unit, *at, &l.lines[0], size)
                     else {
@@ -1332,12 +1426,13 @@ mod tests {
         let town = [source(1, Class::CITY, "Алматы", vec![[2048, 2048]])];
         let v = view(6.0, 0.0);
         let name = |marks: &[Rect]| {
+            let marks: Vec<Cover> = marks.iter().map(|&r| over(r)).collect();
             let mut l = Labels::default();
             let scene = Scene {
                 view: &v,
                 look: &Look::default(),
                 language: Language::Ru,
-                marks,
+                marks: &marks,
             };
             l.place(&scene, &[(piece(), &town)]);
             l.fade(0.0, true);
@@ -1359,6 +1454,77 @@ mod tests {
         assert!(!crosses(&name(&[right]), &right));
         // Everything is covered: the name does not disappear.
         assert_eq!(name(&[[0.0, 0.0, 800.0, 600.0]]), usual);
+    }
+
+    fn over(rect: Rect) -> Cover {
+        Cover { rect, above: true }
+    }
+
+    /// Rectangles of the first label under these marks.
+    fn under(v: &View, s: &Arc<LabelSource>, marks: &[Cover]) -> Option<Vec<Rect>> {
+        let mut l = Labels::default();
+        let look = Look::default();
+        let scene = Scene {
+            view: v,
+            look: &look,
+            language: Language::Ru,
+            marks,
+        };
+        l.place(&scene, &[(piece(), std::slice::from_ref(s))]);
+        l.fade(0.0, true);
+        l.emit(&scene, true);
+        l.visible().next().map(|l| l.2.to_vec())
+    }
+
+    #[test]
+    fn suburbs_move_aside_or_leave() {
+        let v = view(12.0, 0.0);
+        let s = source(1, Class::SUBURB, "Алатауский район", vec![[2048, 2048]]);
+        let usual = under(&v, &s, &[]).unwrap()[0];
+        // A small sign on the name: it stands next to it.
+        let sign = [390.0, 292.0, 410.0, 308.0];
+        let moved = under(&v, &s, &[over(sign)]).unwrap()[0];
+        assert!(!crosses(&moved, &sign), "{moved:?}");
+        assert!((moved[1] - usual[1]).abs() < 40.0, "{moved:?}");
+        // A large group leaves no room near its place.
+        let group = over([300.0, 200.0, 500.0, 400.0]);
+        assert_eq!(under(&v, &s, &[group]), None);
+        // A plain point lies below the name and hides nothing.
+        let below = Cover {
+            above: false,
+            ..group
+        };
+        assert_eq!(under(&v, &s, &[below]).unwrap()[0], usual);
+        // A town is never left without its name.
+        let town = source(1, Class::TOWN, "Талгар", vec![[2048, 2048]]);
+        assert!(under(&v, &town, &[group]).is_some());
+    }
+
+    #[test]
+    fn a_place_under_a_group_keeps_quiet() {
+        let v = view(17.5, 0.0);
+        let s = source(1, Class::HOSPITAL, "Больница", vec![[2048, 2048]]);
+        assert!(under(&v, &s, &[]).is_some());
+        assert_eq!(under(&v, &s, &[over([380.0, 280.0, 420.0, 320.0])]), None);
+        // Elsewhere the group is no trouble.
+        assert!(under(&v, &s, &[over([100.0, 100.0, 140.0, 140.0])]).is_some());
+    }
+
+    #[test]
+    fn street_names_slide_out_from_under_marks() {
+        let v = view(13.5, 0.0);
+        let s = source(1, Class::PRIMARY, "улица", vec![[2040, 2048], [2056, 2048]]);
+        let usual = under(&v, &s, &[]).unwrap();
+        let mark = [
+            usual[0][0] - 4.0,
+            280.0,
+            usual[usual.len() - 1][2] + 4.0,
+            320.0,
+        ];
+        let moved = under(&v, &s, &[over(mark)]).unwrap();
+        assert!(moved.iter().all(|r| !crosses(r, &mark)), "{moved:?}");
+        // The whole street is covered.
+        assert_eq!(under(&v, &s, &[over([0.0, 200.0, 800.0, 400.0])]), None);
     }
 
     #[test]
