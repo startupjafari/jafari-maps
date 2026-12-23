@@ -2,8 +2,11 @@
 //! compression would save: `feature_size <features.jgf> [every nth block]`.
 
 use geocore::varint::Cursor;
+use geocore::{Attrs, Class, Feature, FeatureId, Geometry};
 use geoformat::codec;
-use geoformat::features::{BLOBS, FeatureFile, encode_block};
+use geoformat::features::{
+    BLOBS, FeatureFile, decode_blob, decode_block, encode_blob, encode_block,
+};
 
 const COLUMNS: [&str; 7] = ["strings", "ids", "classes", "shape", "lon", "lat", "attrs"];
 
@@ -36,7 +39,10 @@ fn main() {
             i += 1;
             if i % step == 0 {
                 stored += b.len();
-                raw.push(codec::decompress(b)?);
+                raw.push(match b {
+                    [0, ..] => encode_block(&decode_blob(b)?),
+                    _ => codec::decompress(b)?,
+                });
             }
             Ok(())
         })
@@ -60,6 +66,45 @@ fn main() {
         println!("{name:8} {plain:>10} {zip:>10}");
     }
     println!("columns apart: {total}");
+    let t = std::time::Instant::now();
+    let blocks: Vec<_> = raw.iter().map(|r| decode_block(r).unwrap()).collect();
+    println!("read version 1: {:.1?}", t.elapsed());
+    let t = std::time::Instant::now();
+    let new: Vec<_> = blocks.iter().map(|b| encode_blob(b).unwrap()).collect();
+    println!(
+        "version 2: {} in {:.1?}",
+        new.iter().map(Vec::len).sum::<usize>(),
+        t.elapsed()
+    );
+    let t = std::time::Instant::now();
+    for (b, z) in blocks.iter().zip(&new) {
+        assert!(*b == decode_blob(z).unwrap());
+    }
+    println!("read version 2: {:.1?}", t.elapsed());
+    for (name, want) in [("points", 0), ("lines", 1), ("areas", 2), ("houses", 3)] {
+        let kind = |f: &Feature| match &f.geometry {
+            Geometry::Points(_) => 0,
+            Geometry::Lines(_) => 1,
+            _ if f.class != Class::BUILDING => 2,
+            _ => 3,
+        };
+        let (mut n, mut points, mut size) = (0, 0, 0);
+        for b in &blocks {
+            let list: Vec<Feature> = b
+                .iter()
+                .filter(|f| kind(f) == want)
+                .map(|f| Feature {
+                    id: FeatureId(0),
+                    attrs: Attrs::default(),
+                    ..f.clone()
+                })
+                .collect();
+            n += list.len();
+            points += list.iter().map(|f| count(&f.geometry)).sum::<usize>();
+            size += encode_blob(&list).unwrap().len();
+        }
+        println!("{name:8} {n:>8} features {points:>8} points {size:>8} bytes");
+    }
     // Neighbouring blocks together.
     let all: Vec<_> = (0..file.block_count().unwrap() / 4 / step)
         .map(|i| {
@@ -70,9 +115,23 @@ fn main() {
                 .chunks(2048)
                 .map(|c| codec::compress(&encode_block(c), 19).unwrap().len())
                 .sum();
-            (parts, codec::compress(&encode_block(&list), 19).unwrap().len())
+            (
+                parts,
+                codec::compress(&encode_block(&list), 19).unwrap().len(),
+            )
         })
         .collect();
     let (a, b) = all.iter().fold((0, 0), |s, v| (s.0 + v.0, s.1 + v.1));
     println!("blocks of 2048: {a}, of 8192: {b}");
+}
+
+fn count(g: &Geometry) -> usize {
+    match g {
+        Geometry::Points(p) => p.len(),
+        Geometry::Lines(l) => l.iter().map(Vec::len).sum(),
+        Geometry::Polygons(l) => l
+            .iter()
+            .map(|p| p.outer.len() + p.holes.iter().map(Vec::len).sum::<usize>())
+            .sum(),
+    }
 }

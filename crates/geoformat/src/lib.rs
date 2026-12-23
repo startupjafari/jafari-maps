@@ -6,6 +6,7 @@ mod compact;
 pub mod container;
 mod entropy;
 pub mod features;
+mod points;
 pub mod raster;
 pub mod tile;
 
