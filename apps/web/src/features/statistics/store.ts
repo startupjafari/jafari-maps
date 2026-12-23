@@ -1,0 +1,59 @@
+import { useMemo } from 'react';
+import { useLang, useT } from '../../i18n';
+import { unitName } from '../../i18n/units';
+import type { ApiError } from '../../lib/api';
+import type { CatalogLayer } from '../../lib/catalog';
+import { useFormat } from '../../lib/format';
+import { refine, nav, useNav } from '../../lib/nav';
+import { useTheme } from '../../lib/settings';
+import { type Borders, choiceOf, colors, type Indicator, type Picked, picked, rank, type Statistics } from '../../lib/statistics';
+import { createStore, useStore } from '../../lib/store';
+
+interface State {
+  /** The layer the data is of. */
+  layer: string | null;
+  data: Statistics | null;
+  borders: Borders | null;
+  error: ApiError | null;
+  bordersError: ApiError | null;
+}
+const NOTHING: State = { layer: null, data: null, borders: null, error: null, bordersError: null };
+/** Filled by the layer on the map, read by the sheet. */
+export const statsStore = createStore<State>(NOTHING);
+export const useStats = () => useStore(statsStore, (s) => s);
+export const forget = () => statsStore.set(NOTHING);
+
+let again = () => {};
+export const setRetry = (f: () => void) => void (again = f);
+export const retryStats = () => again();
+
+/** What is chosen, counted once for the map, the legend and the list. */
+export function useView(layer: CatalogLayer | undefined) {
+  const { data } = useStats();
+  const choice = useNav((n) => (layer ? n.layers[layer.id] : undefined));
+  const theme = useTheme();
+  return useMemo(() => {
+    const p = data && picked(data, choice);
+    if (!data || !p) return null;
+    const r = rank(data, p);
+    return { ...p, ...r, colors: colors(r.classes.length, theme), data };
+  }, [data, choice, theme]);
+}
+export type View = NonNullable<ReturnType<typeof useView>>;
+
+export function pick(layer: CatalogLayer, p: Picked) {
+  refine({ layers: { ...nav.get().layers, [layer.id]: choiceOf(p) } });
+}
+
+export function useValue() {
+  const t = useT();
+  const lang = useLang();
+  const f = useFormat();
+  const number = (i: Indicator, v: number) => f.number(v, i.decimals);
+  return {
+    number,
+    unit: (i: Indicator) => unitName(i.unit, lang),
+    full: (i: Indicator, v: number) => `${number(i, v)}\u00A0${unitName(i.unit, lang)}`,
+    period: (i: Indicator, year: number) => t.stats.period[i.period](year),
+  };
+}

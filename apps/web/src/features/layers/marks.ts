@@ -74,7 +74,7 @@ export function useMarkLoader() {
     };
   }, [map]);
 
-  const wanted = (list ?? []).filter((l) => !isBase(l) && l.geometry !== 'raster' && isOn(l, choices)).slice(0, MAX_LAYERS);
+  const wanted = (list ?? []).filter((l) => !isBase(l) && !l.statistics && l.geometry !== 'raster' && isOn(l, choices)).slice(0, MAX_LAYERS);
   // Layers that are not shown from here take no place.
   const among = Math.max(1, wanted.filter((l) => view && view.zoom >= Math.floor(l.minZoom)).length);
   const lookOf = (l: CatalogLayer) => [l.id, l.version, choices[l.id], (filters[l.id] ?? '').trim()];

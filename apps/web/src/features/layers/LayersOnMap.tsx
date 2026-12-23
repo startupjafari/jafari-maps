@@ -5,6 +5,7 @@ import { type CatalogLayer, type LayerMarks, imageUrl, isBase, nameOf } from '..
 import { useNav } from '../../lib/nav';
 import { useMap, useMapClick, useMapColors, useOverlay } from '../../map/controller';
 import { classOpacity, draw, type Drawn } from './draw';
+import { StatisticsOnMap } from '../statistics/StatisticsOnMap';
 import { useMarkLoader, useMarks } from './marks';
 import { openMark, openObject } from './pick';
 import { spread } from './spread';
@@ -73,9 +74,12 @@ export function LayersOnMap() {
 
   return list
     .filter((l) => !isBase(l) && isOn(l, choices))
-    .map((l) =>
-      l.geometry === 'raster' ? <PictureOnMap key={l.id} layer={l} opacity={opacityOf(l, opacities)} /> : <MarksOnMap key={l.id} layer={l} marks={shown[l.id]} at={places[l.id]} opacity={opacityOf(l, opacities)} />,
-    );
+    .map((l) => {
+      const look = { layer: l, opacity: opacityOf(l, opacities) };
+      if (l.statistics) return <StatisticsOnMap key={l.id} {...look} />;
+      if (l.geometry === 'raster') return <PictureOnMap key={l.id} {...look} />;
+      return <MarksOnMap key={l.id} {...look} marks={shown[l.id]} at={places[l.id]} />;
+    });
 }
 
 const NOWHERE = {};
@@ -152,7 +156,7 @@ function useClasses(map: JafariMap | null, wanted: Record<string, number>) {
 }
 
 /** Marks have no labels: the name of the one under the mouse. A finger opens the card at once. */
-function useHoverName(map: JafariMap | null, nameAt: (p: [number, number]) => string | null) {
+export function useHoverName(map: JafariMap | null, nameAt: (p: [number, number]) => string | null, any = () => onMap.size > 0) {
   const fn = useRef(nameAt);
   fn.current = nameAt;
   useEffect(() => {
@@ -170,7 +174,7 @@ function useHoverName(map: JafariMap | null, nameAt: (p: [number, number]) => st
     };
     const move = (e: PointerEvent) => {
       hide();
-      if (e.pointerType !== 'mouse' || e.buttons || !onMap.size) return;
+      if (e.pointerType !== 'mouse' || e.buttons || !any()) return;
       timer = setTimeout(() => {
         // Another thing lies over the map here: a pin or a button.
         if (!(e.target instanceof Element) || e.target.closest('.pin')) return;
