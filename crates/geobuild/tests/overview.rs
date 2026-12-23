@@ -104,6 +104,13 @@ fn the_overview_neither_floods_nor_repeats_the_data() {
                 area(&lake),
                 &[("name", "Көл")],
             ),
+            feature(
+                SourceKind::Node,
+                4,
+                Class::CITY,
+                Geometry::Points(vec![at(52.5, 50.0)]),
+                &[("name", "Capital"), ("capital", "yes")],
+            ),
             // Just outside the border, as extracts have it.
             feature(
                 SourceKind::Node,
@@ -207,11 +214,9 @@ fn the_overview_neither_floods_nor_repeats_the_data() {
         all.filter(|f| f.class == Class::CITY).count()
     };
     for z in 0..=10 {
-        assert_eq!(
-            cities(z, 72.0, 50.0),
-            usize::from((4..=9).contains(&z)),
-            "{z}"
-        );
+        // The capital of the data is on the map before them, in the same tile.
+        let seen = usize::from((3..=9).contains(&z));
+        assert_eq!(cities(z, 72.0, 50.0), seen, "{z}");
     }
     assert_eq!((cities(8, 48.1, 50.0), cities(8, 60.0, 50.0)), (0, 0));
     // One line across the western border, and the far border is there.

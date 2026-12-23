@@ -243,6 +243,12 @@ fn first_zoom(f: &Feature, survey: &Survey, max: u8) -> u8 {
             .attrs
             .get("min_zoom")
             .and_then(|v| v.parse().ok())
+            // As early as the cities of the neighbours come from the overview.
+            .or_else(|| {
+                let first = f.attrs.get("capital") == Some("yes")
+                    || population(&f.attrs).is_some_and(|p| p >= 500_000);
+                (first && f.class == Class::CITY).then_some(3)
+            })
             .unwrap_or(base),
         // Lakes appear when large enough, whatever the zoom.
         Class::LAKE | Class::RESERVOIR => 2,
