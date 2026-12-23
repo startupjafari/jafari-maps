@@ -3,8 +3,8 @@
 //! Blocks are self-contained. Features should be written in Hilbert order of
 //! their position: then a block covers a small area and box queries are cheap.
 
-use crate::FileKind;
 #[cfg(feature = "native")]
+use crate::FileKind;
 use crate::points::{Kind, Part};
 use crate::{Container, Error, Result, codec};
 use geocore::varint::{self, Corrupt, Cursor};
