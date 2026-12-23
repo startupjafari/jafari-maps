@@ -6,7 +6,8 @@ ROOT=$PWD
 
 # ---------------------------------------------------------------- настройки --
 VARS=(DEPLOY_STATE_DIR DEPLOY_BIND DEPLOY_PORT_SERVER DEPLOY_PORT_WEB
-  DEPLOY_REGION DEPLOY_PRIVATE DEPLOY_SKIP_BUILD DEPLOY_JOBS)
+  DEPLOY_REGION DEPLOY_PRIVATE DEPLOY_MODE DEPLOY_SKIP_BUILD DEPLOY_JOBS
+  DEPLOY_SIGN_KEY DEPLOY_IMAGE_TAG)
 load_settings() {
   local v line
   declare -A given=()
@@ -21,10 +22,15 @@ load_settings() {
   for v in "${!given[@]}"; do printf -v "$v" '%s' "${given[$v]}"; done
   : "${DEPLOY_STATE_DIR:=.deploy}" "${DEPLOY_BIND:=127.0.0.1}"
   : "${DEPLOY_PORT_SERVER:=9200}" "${DEPLOY_PORT_WEB:=9210}" "${DEPLOY_REGION:=kazakhstan}"
-  : "${DEPLOY_PRIVATE:=0}" "${DEPLOY_SKIP_BUILD:=0}" "${DEPLOY_JOBS:=}"
+  : "${DEPLOY_MODE:=on-premise}" "${DEPLOY_PRIVATE:=0}" "${DEPLOY_SKIP_BUILD:=0}" "${DEPLOY_JOBS:=}"
   [[ $DEPLOY_STATE_DIR = /* ]] || DEPLOY_STATE_DIR=$ROOT/$DEPLOY_STATE_DIR
   [[ $DEPLOY_STATE_DIR =~ ^/[^/]+/[^/]+ ]] || die "DEPLOY_STATE_DIR слишком близко к корню: $DEPLOY_STATE_DIR"
   [[ $DEPLOY_REGION =~ ^[a-z][a-z0-9-]*$ ]] || die "DEPLOY_REGION: недопустимое имя"
+  [[ $DEPLOY_MODE =~ ^(online|on-premise|air-gapped)$ ]] || die "DEPLOY_MODE: online, on-premise или air-gapped"
+  export JMAPS_MODE=$DEPLOY_MODE
+  VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+  : "${DEPLOY_SIGN_KEY:=$DEPLOY_STATE_DIR/release.key}" "${DEPLOY_IMAGE_TAG:=$VERSION}"
+  [[ $DEPLOY_IMAGE_TAG =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || die "DEPLOY_IMAGE_TAG: недопустимое имя"
   PIDS=$DEPLOY_STATE_DIR/pids LOGS=$DEPLOY_STATE_DIR/logs DATA=$DEPLOY_STATE_DIR/data
   JMAPS=$ROOT/target/release/jmaps
   if [[ -n $DEPLOY_JOBS ]]; then export CARGO_BUILD_JOBS=$DEPLOY_JOBS; fi
@@ -107,6 +113,9 @@ Jafari Maps — ./deploy.sh <команда>
   test                    проверки проекта, как в CI
   data [list|fetch|build|verify]
                           данные карты региона DEPLOY_REGION; build — скачанное → карта
+  package <действие>      пакеты карты .jmp: keygen, trust, create, inspect, install
+  bundle [--no-image] [--map пакет.jmp]...
+                          собрать подписанную поставку для сервера без интернета
   reset [server|data] [--yes]
                           server — учётные записи и места; data — собранные карты
   switch <ref> | -        сменить ветку или тег и поднять заново
@@ -204,6 +213,105 @@ cmd_data() {
   if [[ $DEPLOY_SKIP_BUILD != 1 || ! -x $JMAPS ]]; then build_jmaps; fi
   if [[ $what = list ]]; then "$JMAPS" --data "$DATA" list; else "$JMAPS" --data "$DATA" "$what" "$DEPLOY_REGION" "$@"; fi
 }
+cmd_package() {
+  if [[ $DEPLOY_SKIP_BUILD != 1 || ! -x $JMAPS ]]; then build_jmaps; fi
+  JMAPS_STATE=$DATA/server "$JMAPS" --data "$DATA" package "$@"
+}
+
+# ------------------------------------------------------------------ поставка --
+IMAGE_CONTAINER='' BUNDLE_TMP=''
+bundle_cleanup() {
+  if [[ -n $IMAGE_CONTAINER ]]; then docker rm -f "$IMAGE_CONTAINER" >/dev/null 2>&1 || true; fi
+  if [[ -n $BUNDLE_TMP ]]; then rm -rf -- "$BUNDLE_TMP"; fi
+}
+cmd_bundle() {
+  local image=1 maps=() m arch name dir out debian=() tag=jafari-maps:$DEPLOY_IMAGE_TAG
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --no-image) image=0 ;;
+      --map) [[ -f ${2:-} ]] || usage_error "--map: нужен файл пакета"; maps+=("$2"); shift ;;
+      *) usage_error "bundle [--no-image] [--map пакет.jmp]..." ;;
+    esac
+    shift
+  done
+  arch=$(uname -m)
+  name=jafari-maps-$VERSION-linux-$arch
+  out=$DEPLOY_STATE_DIR/bundles
+  # Прежнюю могли уже отдать: её не заменяем.
+  [[ ! -e $out/$name && ! -e $out/$name.tar.gz ]] || die "поставка $out/$name уже есть: уберите её"
+  mkdir -p "$out"
+  BUNDLE_TMP=$(mktemp -d "$out/.new-XXXXXX")
+  trap bundle_cleanup EXIT
+  dir=$BUNDLE_TMP/$name
+  mkdir -p "$dir"/{bin,web,docs,licenses}
+  # Время файлов — время коммита: одинаковое содержимое даёт одинаковый архив.
+  SOURCE_DATE_EPOCH=$(git log -1 --format=%ct); export SOURCE_DATE_EPOCH
+
+  if [[ $image = 1 ]]; then
+    command -v docker >/dev/null || die "нет docker: поставка без образа — bundle --no-image"
+    if [[ $DEPLOY_SKIP_BUILD != 1 ]]; then
+      docker build -f deployments/docker/Dockerfile --build-arg "VERSION=$VERSION" \
+        ${DEPLOY_JOBS:+--build-arg "CARGO_BUILD_JOBS=$DEPLOY_JOBS"} -t "$tag" .
+    fi
+    docker image inspect "$tag" >/dev/null 2>&1 || die "нет образа $tag"
+    # Программа та же, что в образе: одна сборка, одна проверка.
+    IMAGE_CONTAINER=$(docker create "$tag")
+    docker cp -q "$IMAGE_CONTAINER:/usr/local/bin/jmaps" "$dir/bin/jmaps"
+    docker cp -q "$IMAGE_CONTAINER:/usr/share/jafari-maps/web/." "$dir/web"
+    docker rm "$IMAGE_CONTAINER" >/dev/null; IMAGE_CONTAINER=''
+    debian=("$BUNDLE_TMP/debian")
+    docker run --rm --network none --entrypoint dpkg-query "$tag" \
+      -W -f '${Package}\t${Version}\t${Architecture}\n' >"${debian[0]}"
+    mkdir "$dir/image"
+    docker save "$tag" | gzip -n >"$dir/image/jafari-maps.tar.gz"
+  else
+    if [[ $DEPLOY_SKIP_BUILD != 1 ]]; then cmd_build; fi
+    [[ -x $JMAPS && -f apps/web/dist/index.html ]] || die "нет сборки: ./deploy.sh build"
+    cp "$JMAPS" "$dir/bin/jmaps"
+    cp -R apps/web/dist/. "$dir/web"
+  fi
+  "$dir/bin/jmaps" --version | grep -qF " $VERSION" || die "программа не той версии, что исходники"
+
+  cp deployments/install.sh "$dir/install.sh"
+  cp -R deployments/{systemd,kubernetes,monitoring} "$dir"
+  mkdir "$dir/compose"
+  cp deployments/docker/compose*.yml "$dir/compose"
+  # На сервере образ загружают, а не собирают.
+  sed -i '/^    build:$/,/^      dockerfile:/d' "$dir/compose/compose.yml"
+  printf 'MAPS_VERSION=%s\n' "$DEPLOY_IMAGE_TAG" >"$dir/compose/.env"
+  sed -i "s/^    newTag: .*/    newTag: \"$DEPLOY_IMAGE_TAG\"/" "$dir"/kubernetes/{server,install-map}/kustomization.yaml
+  cp README.md CHANGELOG.md docs/*.md docs/openapi.yaml "$dir/docs"
+  cp LICENSE NOTICE packages/maps-sdk/Inter-OFL.txt "$dir/licenses"
+  (use_rust; use_node; python3 deployments/sbom.py "$dir/licenses" "${debian[@]}")
+  printf '%s\n' "$VERSION" >"$dir/VERSION"
+  printf '%s\n' "$arch" >"$dir/ARCH"
+  { git rev-parse HEAD; if [[ -n $(git status --porcelain) ]]; then echo "и незакоммиченные изменения"; fi; } >"$dir/COMMIT"
+  if [[ ${#maps[@]} -gt 0 ]]; then mkdir "$dir/maps"; fi
+  for m in "${maps[@]}"; do
+    "$dir/bin/jmaps" package inspect "$m" >/dev/null || die "это не пакет карты: $m"
+    cp "$m" "$dir/maps"
+  done
+
+  if [[ ! -f $DEPLOY_SIGN_KEY ]]; then
+    say "Ключа издателя нет, создаю: $DEPLOY_SIGN_KEY"
+    "$dir/bin/jmaps" package keygen --name "jafari-maps-release" "$DEPLOY_SIGN_KEY"
+  fi
+  cp "$DEPLOY_SIGN_KEY.pub" "$dir/release.pub"
+  chmod -R u=rwX,go=rX "$dir"
+  chmod 0755 "$dir/install.sh" "$dir/bin/jmaps"
+  (cd "$dir" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) >"$BUNDLE_TMP/sums"
+  install -m 0644 "$BUNDLE_TMP/sums" "$dir/SHA256SUMS"
+  "$dir/bin/jmaps" package sign --key "$DEPLOY_SIGN_KEY" "$dir/SHA256SUMS" >/dev/null
+  "$dir/install.sh" verify --key "$DEPLOY_SIGN_KEY.pub"
+
+  tar -C "$BUNDLE_TMP" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" \
+    -cf - "$name" | gzip -n >"$BUNDLE_TMP/$name.tar.gz"
+  mv "$dir" "$out/$name"
+  mv "$BUNDLE_TMP/$name.tar.gz" "$out/$name.tar.gz"
+  say "Поставка: $out/$name.tar.gz ($(du -h "$out/$name.tar.gz" | cut -f1)), тот же каталог рядом"
+  say "Отпечаток ключа издателя передайте на сервер другим путём:"
+  "$out/$name/bin/jmaps" package trust --state-dir "$BUNDLE_TMP" "$DEPLOY_SIGN_KEY.pub"
+}
 cmd_reset() {
   local what=server yes=0 a answer
   for a in "$@"; do
@@ -240,16 +348,16 @@ cmd_test() {
   build_sdk
   pnpm -r --if-present typecheck
   pnpm -r --if-present test
-  if command -v shellcheck >/dev/null; then shellcheck deploy.sh; else say "shellcheck не установлен — проверка пропущена"; fi
+  if command -v shellcheck >/dev/null; then shellcheck deploy.sh deployments/install.sh; else say "shellcheck не установлен — проверка пропущена"; fi
 }
 
 load_settings
 command=${1:-help}; shift || true
 case $command in
   help | -h | --help) cmd_help ;;
-  doctor | up | down | status | logs | build | test | data | reset | switch | config) "cmd_$command" "$@" ;;
+  doctor | up | down | status | logs | build | test | data | package | bundle | reset | switch | config) "cmd_$command" "$@" ;;
   restart) c=$(component "$@"); cmd_down "$c"; cmd_up "$c" ;;
   seed | unseed) usage_error "$command: демо-данных у Maps нет — карта строится из настоящих данных OSM." ;;
-  server) usage_error "server: установка на удалённый сервер ещё не сделана, см. docs/ROADMAP.md." ;;
+  server) usage_error "server: установки по ssh нет. Соберите поставку (bundle) и установите её на сервере: docs/INSTALL.md." ;;
   *) cmd_help >&2; exit 2 ;;
 esac

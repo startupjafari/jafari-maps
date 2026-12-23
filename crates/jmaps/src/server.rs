@@ -1,7 +1,7 @@
 //! Running the server and maintaining its database.
 
 use anyhow::{Context, Result, bail};
-use maps_server::{Tls, backup};
+use maps_server::{LdapConfig, Mode, Tls, backup};
 use std::io::IsTerminal;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -45,6 +45,15 @@ pub struct Serve {
     /// Start faster: compare sizes of data files, not their checksums.
     #[arg(long, env = "JMAPS_SKIP_VERIFY")]
     skip_verify: bool,
+    /// Let administrators of the first organization install, switch, export
+    /// and delete map data in the browser. The data directory must be
+    /// writable.
+    #[arg(long, env = "JMAPS_MANAGE_DATA")]
+    manage_data: bool,
+    /// Sign-in through LDAP or Active Directory: a TOML or JSON file, see
+    /// docs/SECURITY.md.
+    #[arg(long, env = "JMAPS_LDAP_CONFIG", value_name = "FILE")]
+    ldap_config: Option<PathBuf>,
     #[arg(long, env = "JMAPS_LOG_JSON")]
     log_json: bool,
 }
@@ -97,7 +106,7 @@ fn given(values: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-pub fn serve(data: PathBuf, s: Serve) -> Result<()> {
+pub fn serve(data: PathBuf, mode: Mode, s: Serve) -> Result<()> {
     let filter = tracing_subscriber::EnvFilter::try_from_env("JMAPS_LOG")
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
     let log = tracing_subscriber::fmt()
@@ -110,6 +119,7 @@ pub fn serve(data: PathBuf, s: Serve) -> Result<()> {
         log.init();
     }
     let mut c = maps_server::Config::new(data, s.state.state_dir);
+    c.mode = mode; // `--mode` belongs to the whole program, see main.rs.
     c.listen = s.listen;
     c.web_dir = s.web.filter(|p| !p.as_os_str().is_empty());
     c.public_access = !s.private;
@@ -128,6 +138,12 @@ pub fn serve(data: PathBuf, s: Serve) -> Result<()> {
         .or_else(|| std::env::var("JMAPS_METRICS_TOKEN").ok())
         .filter(|t| !t.is_empty());
     c.verify_data = !s.skip_verify;
+    c.manage_data = s.manage_data;
+    c.ldap = s
+        .ldap_config
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| LdapConfig::read(&p))
+        .transpose()?;
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?

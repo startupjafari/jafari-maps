@@ -1,8 +1,10 @@
 //! Datasets: download, build, check.
 
 use anyhow::{Context, Result, bail, ensure};
+use clap::ValueEnum;
 use geobuild::manifest::{self, Manifest, SourceRecord};
 use geosource::fetch::{self, FetchError};
+use geosource::overture;
 use geosource::pbf::PbfFile;
 use geosource::registry;
 use std::path::{Path, PathBuf};
@@ -10,7 +12,10 @@ use std::sync::Mutex;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Part {
+    /// The map of OpenStreetMap, kept in `cache/`.
     Features,
+    /// Merges it with the other downloaded sources; runs with `features`.
+    Fusion,
     Tiles,
     Search,
     /// Heights; built only if they were downloaded.
@@ -20,8 +25,9 @@ pub enum Part {
 }
 
 impl Part {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Features,
+        Self::Fusion,
         Self::Tiles,
         Self::Search,
         Self::Terrain,
@@ -30,7 +36,7 @@ impl Part {
 
     const fn file(self) -> &'static str {
         match self {
-            Self::Features => "features.jgf",
+            Self::Features | Self::Fusion => "features.jgf",
             Self::Tiles => "tiles.jgf",
             Self::Search => "search.jgf",
             Self::Terrain => manifest::TERRAIN,
@@ -65,14 +71,84 @@ pub fn regions() -> Result<()> {
     Ok(())
 }
 
-pub fn fetch(data: &Path, region: &str, terrain: bool, confirm_mb: Option<u64>) -> Result<()> {
+/// What `jmaps fetch` can bring besides the map itself.
+#[derive(clap::Args)]
+pub struct Fetch {
+    pub region: String,
+    /// Download the heights of the country (Copernicus DEM, gigabytes)
+    /// instead of its map.
+    #[arg(long, conflicts_with = "source")]
+    pub terrain: bool,
+    /// Download one more source for the region instead of its map.
+    #[arg(long, value_enum)]
+    pub source: Option<Extra>,
+    /// Which data of Overture Maps to take. Buildings are large, more than a
+    /// gigabyte for Kazakhstan; addresses do not cover every country.
+    #[arg(long, value_enum, value_delimiter = ',', default_value = "place")]
+    pub kinds: Vec<OvertureKind>,
+    /// Accept a download of up to this many megabytes. Larger plans than
+    /// 100 MB are refused without it.
+    #[arg(long, value_name = "MB")]
+    pub confirm_mb: Option<u64>,
+}
+
+/// Sources that are merged with the map or shown next to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Extra {
+    Overture,
+    Openaddresses,
+    Geonames,
+}
+
+impl Extra {
+    pub const fn source(self) -> &'static registry::Source {
+        match self {
+            Self::Overture => &registry::OVERTURE,
+            Self::Openaddresses => &registry::OPENADDRESSES,
+            Self::Geonames => &registry::GEONAMES,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum OvertureKind {
+    Place,
+    Address,
+    Building,
+}
+
+impl From<OvertureKind> for overture::Kind {
+    fn from(k: OvertureKind) -> Self {
+        match k {
+            OvertureKind::Place => Self::Place,
+            OvertureKind::Address => Self::Address,
+            OvertureKind::Building => Self::Building,
+        }
+    }
+}
+
+pub fn fetch(data: &Path, o: &Fetch) -> Result<()> {
     let client = fetch::Client::default();
-    let region = known(region)?;
-    let confirmed = confirm_mb.map(|m| m.saturating_mul(1_000_000));
+    let region = known(&o.region)?;
+    let confirmed = o.confirm_mb.map(|m| m.saturating_mul(1_000_000));
+    match o.source {
+        Some(Extra::Overture) => return fetch_overture(&client, region, data, &o.kinds, confirmed),
+        Some(Extra::Geonames) => {
+            let plan = fetch::plan_geonames(&client, region)?;
+            return transfer(&client, &plan, data, confirmed);
+        }
+        Some(Extra::Openaddresses) => bail!(
+            "OpenAddresses gives its files only to registered users, and each file has terms \
+             of its own. Download the file in a browser, find its license, then run \
+             `jmaps import {} --source openaddresses --version <YYMMDD> --license <SPDX> <file>`",
+            region.id
+        ),
+        None => {}
+    }
     // The outline of the country in it decides which heights are needed.
     let earth = fetch::plan_natural_earth();
     transfer(&client, &earth, data, confirmed)?;
-    if !terrain {
+    if !o.terrain {
         let plan = fetch::plan_region(&client, region)?;
         return transfer(&client, &plan, data, confirmed);
     }
@@ -82,6 +158,109 @@ pub fn fetch(data: &Path, region: &str, terrain: bool, confirm_mb: Option<u64>) 
         println!("{missing} more have no data at the source: open sea, or not released");
     }
     transfer(&client, &plan, data, confirmed)
+}
+
+fn fetch_overture(
+    client: &fetch::Client,
+    region: &registry::Region,
+    data: &Path,
+    kinds: &[OvertureKind],
+    confirmed: Option<u64>,
+) -> Result<()> {
+    // Its outline of the country says which parts of the release to take.
+    let earth = fetch::plan_natural_earth();
+    transfer(client, &earth, data, confirmed)?;
+    let area = geosource::cells::boxes_of(region, &earth.dir(data))?;
+    let release = overture::fetch::latest(client)?;
+    let mut slices = Vec::new();
+    for k in kinds {
+        let slice = overture::fetch::plan(client, &release, (*k).into(), &area)?;
+        println!(
+            "Overture Maps {release}, {}: {} records near {}, {:.1} MB",
+            slice.kind.name(),
+            slice.rows,
+            region.id,
+            slice.bytes as f64 / 1e6
+        );
+        slices.push(slice);
+    }
+    // One question for all of them, not one for each.
+    let bytes: u64 = slices.iter().map(|s| s.bytes).sum();
+    if bytes > fetch::FREE_LIMIT && confirmed.is_none_or(|c| c < bytes) {
+        bail!(
+            "this download needs a confirmation: add --confirm-mb {}",
+            bytes.div_ceil(1_000_000)
+        );
+    }
+    for slice in slices.iter().filter(|s| s.rows > 0) {
+        let progress = percent(slice.bytes);
+        let dir =
+            overture::fetch::download(client, slice, region.id, data, Some(bytes), &progress)?;
+        println!("  {}", dir.display());
+    }
+    Ok(())
+}
+
+/// Files of a source that were brought here by hand.
+#[derive(clap::Args)]
+pub struct Import {
+    pub region: String,
+    #[arg(long, value_enum)]
+    pub source: Extra,
+    /// Version of the data: the release of Overture, or the date as YYMMDD.
+    #[arg(long)]
+    pub version: String,
+    /// SPDX identifier of the license of the files. Needed for OpenAddresses,
+    /// where every file has its own.
+    #[arg(long)]
+    pub license: Option<String>,
+    #[arg(required = true)]
+    pub files: Vec<PathBuf>,
+}
+
+pub fn import(data: &Path, o: &Import) -> Result<()> {
+    let region = known(&o.region)?;
+    let source = o.source.source();
+    let license = match (&o.license, source.license) {
+        (Some(l), registry::PER_FILE) => {
+            registry::terms(l)
+                .with_context(|| format!("license {l:?} is not one we have read and accepted"))?
+                .license
+        }
+        (None, registry::PER_FILE) => bail!(
+            "the files of {} have different licenses: name this one with --license. \
+             A file without a clear license cannot be used",
+            source.name
+        ),
+        (Some(l), own) if l != own => bail!("{} is under {own}, not {l}", source.name),
+        (_, own) => own,
+    };
+    geofusion::sources::check(source, region, &o.files)?;
+    let dir = fetch::import(
+        data,
+        source,
+        region.id,
+        plain(&o.version)?,
+        license,
+        &o.files,
+    )?;
+    println!("{}: {license}\n  {}", source.name, dir.display());
+    Ok(())
+}
+
+/// Prints how far a transfer is. Large ones take hours: a line for every
+/// percent then, else for every ten.
+fn percent(bytes: u64) -> impl Fn(u64, u64) + Sync {
+    let parts = if bytes > 1_000_000_000 { 100 } else { 10 };
+    let last = Mutex::new(0);
+    move |done: u64, all: u64| {
+        let part = done * parts / all.max(1);
+        let mut l = last.lock().unwrap_or_else(|e| e.into_inner());
+        if part > *l {
+            *l = part;
+            eprintln!("  {}%", part * 100 / parts);
+        }
+    }
 }
 
 fn transfer(
@@ -101,21 +280,7 @@ fn transfer(
     if !plan.source.notice.is_empty() {
         println!("  {}", plan.source.notice);
     }
-    let last = Mutex::new(0);
-    // Large plans take hours: a line for every percent.
-    let parts = if plan.bytes() > 1_000_000_000 {
-        100
-    } else {
-        10
-    };
-    let progress = |done: u64, all: u64| {
-        let part = done * parts / all.max(1);
-        let mut l = last.lock().unwrap_or_else(|e| e.into_inner());
-        if part > *l {
-            *l = part;
-            eprintln!("  {}%", part * 100 / parts);
-        }
-    };
+    let progress = percent(plan.bytes());
     match fetch::download(client, plan, data, confirmed, &progress) {
         Ok(dir) => println!("  {}", dir.display()),
         Err(FetchError::NeedsConfirmation { bytes }) => bail!(
@@ -146,22 +311,207 @@ fn pbf_path(data: &Path, region: &str, version: &str) -> PathBuf {
         .join(format!("{region}-{version}.osm.pbf"))
 }
 
-pub fn build(
+#[derive(clap::Args)]
+pub struct Build {
+    pub region: String,
+    /// Version of the source files; the newest downloaded by default.
+    #[arg(long)]
+    pub version: Option<String>,
+    /// Name of the version to build, when it is not that of the source files.
+    /// Other versions are not touched.
+    #[arg(long = "as", value_name = "NAME")]
+    pub name: Option<String>,
+    /// Rebuild only these parts; the others must exist already.
+    #[arg(long, value_enum, value_delimiter = ',')]
+    pub only: Vec<Part>,
+    /// Leave out these parts.
+    #[arg(long, value_enum, value_delimiter = ',', conflicts_with = "only")]
+    pub skip: Vec<Part>,
+    /// Do not use these sources even if they are downloaded.
+    #[arg(long, value_enum, value_delimiter = ',')]
+    pub without: Vec<Extra>,
+    /// Do not make the built version the current one.
+    #[arg(long)]
+    pub no_activate: bool,
+    #[arg(long, default_value_t = 14, value_parser = clap::value_parser!(u8).range(6..=16))]
+    pub max_zoom: u8,
+}
+
+impl Build {
+    fn wants(&self, p: Part) -> bool {
+        // Merging needs the map, and a new map has to be merged.
+        let one = |list: &[Part]| {
+            list.contains(&p)
+                || p == Part::Fusion && list.contains(&Part::Features)
+                || p == Part::Features && list.contains(&Part::Fusion)
+        };
+        (self.only.is_empty() || one(&self.only)) && !one(&self.skip)
+    }
+}
+
+/// Version of the map that a dataset was built from.
+fn map_version(m: &Manifest) -> Option<&str> {
+    let osm = m.sources.iter().find(|s| s.id == registry::OSM.id)?;
+    Some(&osm.version)
+}
+
+fn blake3_of(path: &Path) -> Result<String> {
+    let mut h = blake3::Hasher::new();
+    let mut f = std::fs::File::open(path).with_context(|| format!("{}", path.display()))?;
+    std::io::copy(&mut f, &mut h)?;
+    Ok(h.finalize().to_hex().to_string())
+}
+
+/// The same file under another name, without a copy where possible. Finished
+/// files are only replaced, never written to, so they can be shared.
+fn share(from: &Path, to: &Path) -> Result<()> {
+    let tmp = tempfile::tempdir_in(to.parent().context("no parent directory")?)?;
+    let new = tmp.path().join("file");
+    if std::fs::hard_link(from, &new).is_err() {
+        std::fs::copy(from, &new)?;
+    }
+    std::fs::rename(&new, to)?;
+    Ok(())
+}
+
+/// The map alone, from the cache unless `again` or made from another file or
+/// by another version of this program.
+fn osm_features(
     data: &Path,
     region: &str,
-    version: Option<String>,
-    only: &[Part],
-    max_zoom: u8,
-) -> Result<()> {
-    let known = known(region)?;
-    let version = match version {
-        Some(v) => plain(&v)?.to_owned(),
-        None => newest_source(data, region)?,
+    record: &SourceRecord,
+    pbf: &Path,
+    again: bool,
+    progress: geobuild::Progress,
+) -> Result<PathBuf> {
+    let dir = data.join("cache/osm").join(region);
+    std::fs::create_dir_all(&dir)?;
+    let out = dir.join(format!("{}.jgf", record.version));
+    let key = format!("{}:{}", env!("CARGO_PKG_VERSION"), blake3_of(pbf)?);
+    let kept = || {
+        let f = geoformat::features::FeatureFile::open(&out).ok()?;
+        let meta = f.container().section(geoformat::features::TAG_META).ok()?;
+        let meta: serde_json::Value = serde_json::from_slice(&meta).ok()?;
+        (meta["key"] == key.as_str()).then_some(())
     };
-    let pbf = pbf_path(data, region, &version);
+    if !again && kept().is_some() {
+        println!("map: taken from {}", out.display());
+        return Ok(out);
+    }
+    let meta = serde_json::json!({
+        "id": region, "version": record.version, "sources": [record], "key": key,
+    });
+    geobuild::build_features(pbf, &out, &meta.to_string(), progress)?;
+    Ok(out)
+}
+
+/// What [`fusion`] made besides the feature file.
+#[derive(Default)]
+struct Fused {
+    files: Vec<String>,
+    /// Sources whose data is in the feature file.
+    merged: Vec<SourceRecord>,
+    /// Sources with layers of their own.
+    layers: Vec<SourceRecord>,
+}
+
+fn layer_files(id: &str) -> [String; 2] {
+    [format!("extra-{id}.jgf"), format!("search-{id}.jgf")]
+}
+
+fn fusion(
+    data: &Path,
+    dir: &Path,
+    osm: &Path,
+    m: &Manifest,
+    without: &[Extra],
+    progress: geobuild::Progress,
+) -> Result<Fused> {
+    let region = known(&m.id)?;
+    let mut inputs = Vec::new();
+    for extra in Extra::value_variants() {
+        let source = extra.source();
+        if without.contains(extra) {
+            continue;
+        }
+        let Some((version, from)) = fetch::downloaded(data, source, region.id) else {
+            continue;
+        };
+        let i = geofusion::sources::normalise(data, source, region, &version, &from, progress)
+            .with_context(|| format!("{} {version}", source.name))?;
+        inputs.push(i);
+    }
+    let mut out = Fused::default();
+    let features = dir.join(Part::Features.file());
+    if inputs.is_empty() {
+        share(osm, &features)?;
+        return Ok(out);
+    }
+    let (merged, layers): (Vec<_>, Vec<_>) = inputs.into_iter().partition(|i| i.mergeable);
+    let record = |i: &geofusion::Input| SourceRecord {
+        license: i.license.clone(),
+        ..SourceRecord::new(i.source, &i.version, None)
+    };
+    out.merged = merged.iter().map(record).collect();
+    out.layers = layers.iter().map(record).collect();
+    let mut sources = m.sources[..1].to_vec();
+    sources.extend(out.merged.iter().cloned());
+    let meta = Manifest {
+        sources,
+        ..m.clone()
+    }
+    .meta();
+    let mut report = geofusion::fuse(osm, &merged, &features, &meta, progress)?;
+    for i in &layers {
+        let [layer, search] = layer_files(i.source.id);
+        share(&i.path, &dir.join(&layer))?;
+        let meta = Manifest {
+            sources: vec![record(i)],
+            ..m.clone()
+        }
+        .meta();
+        geosearch::build(&dir.join(&layer), &dir.join(&search), &meta, progress)?;
+        report.add_layer(i, &layer);
+        out.files.extend([layer, search]);
+    }
+    let text = serde_json::to_vec_pretty(&report)?;
+    let tmp = tempfile::tempdir_in(dir)?;
+    let new = tmp.path().join(geofusion::REPORT);
+    std::fs::write(&new, &text)?;
+    std::fs::rename(&new, dir.join(geofusion::REPORT))?;
+    out.files.push(geofusion::REPORT.into());
+    for s in &report.sources {
+        for (kind, n) in &s.kinds {
+            println!(
+                "  {} {}, {kind:?}: {} read, {} the map had, {} added, {} objects completed",
+                s.id, s.version, n.read, n.matched, n.added, n.enriched
+            );
+        }
+    }
+    Ok(out)
+}
+
+pub fn build(data: &Path, o: &Build) -> Result<()> {
+    let (region, max_zoom) = (o.region.as_str(), o.max_zoom);
+    let known = known(region)?;
+    let wanted = |p| o.wants(p);
+    let name = o.name.as_deref().map(plain).transpose()?;
+    // A part of a finished dataset is made again from the same map.
+    let same = || {
+        let m = manifest::read(&region_dir(data, region).ok()?.join(name?)).ok()?;
+        (!o.only.is_empty()).then(|| map_version(&m).map(str::to_owned))?
+    };
+    let from = match &o.version {
+        Some(v) => plain(v)?.to_owned(),
+        None => match same() {
+            Some(v) => v,
+            None => newest_source(data, region)?,
+        },
+    };
+    let version = name.unwrap_or(&from).to_owned();
+    let pbf = pbf_path(data, region, &from);
     let dir = region_dir(data, region)?.join(&version);
     std::fs::create_dir_all(&dir)?;
-    let wanted = |p| only.is_empty() || only.contains(&p);
 
     let earth = fetch::plan_natural_earth();
     let header = PbfFile::open(&pbf)
@@ -181,7 +531,7 @@ pub fn build(
         max_zoom,
         created: manifest::now(),
         sources: vec![
-            SourceRecord::new(&registry::OSM, &version, Some(&header)),
+            SourceRecord::new(&registry::OSM, &from, Some(&header)),
             SourceRecord::new(earth.source, &earth.version, None),
         ],
         files: Default::default(),
@@ -191,8 +541,28 @@ pub fn build(
     let old = manifest::read(&dir).ok();
     let dem = registry::COPERNICUS_DEM;
     let mut heights: Option<SourceRecord> = None;
+    let extras = Extra::value_variants().iter().map(|e| e.source().id);
+    let extras: Vec<&str> = extras.collect();
+    let mut fused = Fused::default();
     if let Some(old) = &old {
+        ensure!(
+            wanted(Part::Features) || map_version(old) == Some(&from),
+            "{version} was built from another version of the map: rebuild it whole"
+        );
         m.files.clone_from(&old.files);
+        for s in old
+            .sources
+            .iter()
+            .filter(|s| extras.contains(&s.id.as_str()))
+        {
+            let layer = old.files.contains_key(&layer_files(&s.id)[0]);
+            let to = if layer {
+                &mut fused.layers
+            } else {
+                &mut fused.merged
+            };
+            to.push(s.clone());
+        }
         if !wanted(Part::Tiles) {
             m.max_zoom = old.max_zoom;
         }
@@ -200,12 +570,7 @@ pub fn build(
             heights = old.sources.iter().find(|s| s.id == dem.id).cloned();
         }
     }
-    let osm_meta = Manifest {
-        sources: m.sources[..1].to_vec(),
-        ..m.clone()
-    }
-    .meta();
-
+    let mut osm = PathBuf::new();
     let features = dir.join(Part::Features.file());
     for part in Part::ALL.into_iter().filter(|p| wanted(*p)) {
         let out = dir.join(part.file());
@@ -216,7 +581,7 @@ pub fn build(
         if part == Part::Terrain {
             source = fetch::downloaded(data, &dem, region);
             let newest = source.as_ref().map(|s| s.0.as_str());
-            if only.is_empty() {
+            if o.only.is_empty() {
                 let current = |h: &SourceRecord| newest.is_none_or(|n| n == h.version);
                 if heights.as_ref().is_some_and(current) {
                     println!("{}: kept", part.file());
@@ -244,25 +609,56 @@ pub fn build(
                 step.clone_into(&mut l);
             }
         };
-        eprintln!("{}", part.file());
+        eprintln!(
+            "{}",
+            if part == Part::Features {
+                "map"
+            } else {
+                part.file()
+            }
+        );
+        // Data and terms of the sources that are in the feature file.
+        let with_merged = |last: &[SourceRecord], fused: &Fused| {
+            let mut sources = m.sources[..1].to_vec();
+            sources.extend(fused.merged.iter().cloned());
+            sources.extend(last.iter().cloned());
+            let of = Manifest {
+                sources,
+                ..m.clone()
+            };
+            of.meta()
+        };
         match part {
             Part::Features => {
-                geobuild::build_features(&pbf, &out, &osm_meta, &progress)?;
+                let again = o.only.contains(&Part::Features);
+                osm = osm_features(data, region, &m.sources[0], &pbf, again, &progress)?;
+                println!("map: {:.0} s", started.elapsed().as_secs_f64());
+                continue;
+            }
+            Part::Fusion => {
+                fused = fusion(data, &dir, &osm, &m, &o.without, &progress)?;
+                // Layers of an earlier build of this version.
+                let layers: Vec<String> = extras.iter().flat_map(|e| layer_files(e)).collect();
+                m.files
+                    .retain(|f, _| f != geofusion::REPORT && !layers.contains(f));
+                let files: Vec<&str> = fused.files.iter().map(String::as_str).collect();
+                manifest::add_files(&mut m, &dir, &files)?;
             }
             Part::Tiles => {
                 let tmp = tempfile::tempdir_in(&dir)?;
                 let world = tmp.path().join("world.jgf");
-                geobuild::world::build(&earth.dir(data), &world, &m.meta(), &progress)
+                let meta = with_merged(&m.sources[1..], &fused);
+                geobuild::world::build(&earth.dir(data), &world, &meta, &progress)
                     .with_context(|| format!("run `jmaps fetch {region}` first"))?;
                 let opts = geobuild::TileOptions {
                     max_zoom,
                     world: Some(world),
-                    meta: m.meta(),
+                    meta,
                 };
                 geobuild::build_tiles(&features, &out, &opts, &progress)?;
             }
             Part::Search => {
-                geosearch::build(&features, &out, &osm_meta, &progress)?;
+                geosearch::build(&features, &out, &with_merged(&[], &fused), &progress)?;
             }
             Part::Terrain => {
                 let (from, dir) = source.with_context(|| {
@@ -305,11 +701,53 @@ pub fn build(
     if wanted(Part::Terrain) && !wanted(Part::Routing) && m.files.contains_key("graph.jgf") {
         println!("routes use the heights after `jmaps build {region} --only routing`");
     }
+    m.sources.extend(fused.merged);
+    m.sources.extend(fused.layers);
     m.sources.extend(heights);
     m.bbox = manifest::data_bbox(&features)?;
     manifest::write(&dir, &m)?;
-    manifest::set_current(&region_dir(data, region)?, &version)?;
-    println!("{region} {version} is current");
+    if o.no_activate {
+        println!("{region} {version} is built; `jmaps use {region} {version}` makes it current");
+    } else {
+        manifest::set_current(&region_dir(data, region)?, &version)?;
+        println!("{region} {version} is current");
+    }
+    Ok(())
+}
+
+/// Shows what changed on the map between two versions.
+pub fn diff(data: &Path, region: &str, a: &str, b: &str, json: bool) -> Result<()> {
+    let file = |v: &str| -> Result<PathBuf> {
+        let dir = region_dir(data, region)?.join(plain(v)?);
+        manifest::read(&dir).with_context(|| format!("no version {v} of {region}"))?;
+        Ok(dir.join(Part::Features.file()))
+    };
+    let d = geofusion::diff::diff(&file(a)?, &file(b)?, 10)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&d)?);
+        return Ok(());
+    }
+    let line = |name: &str, c: &geofusion::diff::Change| {
+        println!(
+            "{name:24} {:>10} {:>10} {:>10}",
+            c.added, c.removed, c.changed
+        );
+    };
+    println!(
+        "{:24} {:>10} {:>10} {:>10}",
+        "", "added", "removed", "changed"
+    );
+    line("all", &d.total);
+    println!("by source");
+    d.sources.iter().for_each(|(k, c)| line(k, c));
+    println!("by class");
+    d.classes.iter().for_each(|(k, c)| line(k, c));
+    println!("examples");
+    for e in &d.examples {
+        let name = e.name.as_deref().unwrap_or("");
+        println!("  {:8} {} {} {name}", e.change, e.id, e.class);
+    }
+    println!("{} objects are the same", d.same);
     Ok(())
 }
 
@@ -360,8 +798,9 @@ pub fn verify(data: &Path, region: &str, version: Option<String>) -> Result<()> 
     let m = manifest::verify(&dir)?;
     // The sums prove that the bytes are the built ones; opening proves that
     // this program can use them.
-    if m.files.contains_key(Part::Search.file()) {
-        geosearch::SearchIndex::open(&dir.join(Part::Search.file()))?.verify()?;
+    let index = |f: &&String| f.starts_with("search-") || *f == Part::Search.file();
+    for f in m.files.keys().filter(index) {
+        geosearch::SearchIndex::open(&dir.join(f))?.verify()?;
     }
     if m.files.contains_key(Part::Terrain.file()) {
         geobuild::terrain::verify(&dir.join(Part::Terrain.file()))?;
@@ -383,5 +822,26 @@ mod tests {
             assert!(plain(bad).is_err(), "{bad:?}");
         }
         assert!(plain("north-america").is_ok());
+    }
+
+    #[test]
+    fn a_new_map_is_always_merged_again() {
+        let build = |only: &[Part], skip: &[Part]| Build {
+            region: "kazakhstan".into(),
+            version: None,
+            name: None,
+            only: only.to_vec(),
+            skip: skip.to_vec(),
+            without: Vec::new(),
+            no_activate: true,
+            max_zoom: 14,
+        };
+        for one in [Part::Features, Part::Fusion] {
+            let b = build(&[one], &[]);
+            assert!(b.wants(Part::Features) && b.wants(Part::Fusion));
+            assert!(!b.wants(Part::Tiles));
+        }
+        let b = build(&[], &[Part::Routing]);
+        assert!(b.wants(Part::Search) && !b.wants(Part::Routing));
     }
 }

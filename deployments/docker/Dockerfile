@@ -2,18 +2,25 @@
 #
 # Jafari Maps: the server, the web application and the `jmaps` tool.
 #
-#   docker build -f deployments/docker/Dockerfile -t jafari-maps:0.1.0 .
+#   docker build -f deployments/docker/Dockerfile -t jafari-maps:0.2.0 .
 #
 # Map data is not in the image: it is built separately, is much larger and has
 # its own license (ODbL). Mount it at /var/lib/jafari-maps/data.
 
 FROM node:24-trixie-slim AS node
 
-FROM rust:1.100-trixie AS build
+FROM rust:1.100-trixie AS tools
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack && corepack enable pnpm
-ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=1
+# The compiler of the image, not one more copy of it with the components for
+# development that rust-toolchain.toml asks for.
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=1 RUSTUP_TOOLCHAIN=$RUST_VERSION
+RUN rustup target add wasm32-unknown-unknown
+
+FROM tools AS build
+# Fewer compilers at once for a small machine; as many as there are cores without it.
+ARG CARGO_BUILD_JOBS
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
@@ -23,10 +30,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && cp target/release/jmaps /usr/local/bin/jmaps \
  && pnpm install --frozen-lockfile --store-dir /pnpm-store \
  && pnpm --filter @jafari/maps build \
- && pnpm --filter ./apps/web build
+ && pnpm --filter ./apps/web build \
+ && SOURCE_DATE_EPOCH=0 npm_config_store_dir=/pnpm-store python3 deployments/sbom.py /sbom
 
 FROM debian:trixie-slim
-ARG VERSION=0.1.0
+ARG VERSION=0.2.0
 LABEL org.opencontainers.image.title="Jafari Maps" \
       org.opencontainers.image.description="Self-hosted maps, search and routing" \
       org.opencontainers.image.version="${VERSION}" \
@@ -37,6 +45,7 @@ RUN groupadd --gid 10001 jafari \
  && install -d -o 10001 -g 10001 -m 0700 /var/lib/jafari-maps/state
 COPY --from=build /usr/local/bin/jmaps /usr/local/bin/jmaps
 COPY --from=build /src/apps/web/dist /usr/share/jafari-maps/web
+COPY --from=build /sbom/THIRD-PARTY-LICENSES.txt /usr/share/doc/jafari-maps/
 COPY LICENSE NOTICE packages/maps-sdk/Inter-OFL.txt /usr/share/doc/jafari-maps/
 
 # Numeric, so Kubernetes can verify runAsNonRoot.

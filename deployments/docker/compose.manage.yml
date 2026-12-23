@@ -1,0 +1,12 @@
+# Map Data Center: the first organization's administrators install, check
+# and switch maps in the browser. The data becomes writable for the server,
+# so MAPS_DATA must belong to uid 10001: the server does not start otherwise.
+# Keep datasets/, packages/ and staging/ in it on one file system: finished
+# files are moved, not copied.
+#   docker compose -f compose.yml -f compose.manage.yml up -d
+services:
+  server:
+    environment:
+      JMAPS_MANAGE_DATA: "true"
+    volumes:
+      - ${MAPS_DATA:?set MAPS_DATA to the directory with datasets/}:/var/lib/jafari-maps/data:rw

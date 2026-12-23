@@ -1,0 +1,15 @@
+# Installs a map from a package that lies in the data volume, /packages:
+#   kubectl -n jafari-maps apply -k deployments/kubernetes/install-map
+# Put the public key of whoever signs your packages into trusted.pub first.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: jafari-maps
+resources:
+  - job.yaml
+images:
+  - name: jafari-maps
+    newTag: 0.2.0
+configMapGenerator:
+  - name: jafari-maps-trust
+    files:
+      - trusted.pub

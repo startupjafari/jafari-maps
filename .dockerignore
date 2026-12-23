@@ -5,7 +5,10 @@ target
 **/dist
 deploy.env
 *.log
-.env
+**/.env
 .claude
 *.osm.pbf
 *.jgf
+state
+**/*.key
+**/*.jmp

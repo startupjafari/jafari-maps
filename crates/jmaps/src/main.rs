@@ -1,9 +1,11 @@
 //! `jmaps`: downloads sources, builds and checks datasets, runs the server.
 
 mod data;
+mod package;
 mod server;
 
 use clap::{Parser, Subcommand};
+use maps_server::Mode;
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -12,8 +14,23 @@ struct Cli {
     /// Directory with `sources/` and `datasets/`.
     #[arg(long, global = true, env = "JMAPS_DATA", default_value = "data")]
     data: PathBuf,
+    /// Where this installation is: online, on-premise or air-gapped. In
+    /// air-gapped mode nothing here opens a connection to the internet.
+    #[arg(long, global = true, env = "JMAPS_MODE", default_value = "on-premise")]
+    mode: Mode,
     #[command(subcommand)]
     command: Command,
+}
+
+/// Every command that downloads calls this first, before it makes a client.
+fn may_connect(mode: Mode) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        mode != Mode::AirGapped,
+        "this installation is air-gapped (JMAPS_MODE): nothing is downloaded here. \
+         Build the map where there is internet and bring it as a package: \
+         `jmaps package create` there, `jmaps package install` here"
+    );
+    Ok(())
 }
 
 #[derive(Subcommand)]
@@ -21,28 +38,18 @@ enum Command {
     /// List regions that can be downloaded.
     Regions,
     /// Download the newest source files of a region.
-    Fetch {
-        region: String,
-        /// Download the heights of the country (Copernicus DEM, gigabytes)
-        /// instead of its map.
-        #[arg(long)]
-        terrain: bool,
-        /// Accept a download of up to this many megabytes. Larger plans than
-        /// 100 MB are refused without it.
-        #[arg(long, value_name = "MB")]
-        confirm_mb: Option<u64>,
-    },
+    Fetch(data::Fetch),
+    /// Take files of a source that were downloaded elsewhere.
+    Import(data::Import),
     /// Build a dataset from downloaded files and make it current.
-    Build {
+    Build(data::Build),
+    /// Show what changed on the map between two built versions.
+    Diff {
         region: String,
-        /// Version of the source files; the newest downloaded by default.
+        old: String,
+        new: String,
         #[arg(long)]
-        version: Option<String>,
-        /// Rebuild only these parts; the others must exist already.
-        #[arg(long, value_enum, value_delimiter = ',')]
-        only: Vec<data::Part>,
-        #[arg(long, default_value_t = 14, value_parser = clap::value_parser!(u8).range(6..=16))]
-        max_zoom: u8,
+        json: bool,
     },
     /// List built datasets.
     List,
@@ -54,6 +61,9 @@ enum Command {
     },
     /// Switch a region to another built version; a running server follows.
     Use { region: String, version: String },
+    /// Signed map packages (.jmp): to carry maps and updates between servers.
+    #[command(subcommand)]
+    Package(package::Package),
     /// Run the server.
     Serve(server::Serve),
     /// Maintain the server's own database.
@@ -65,23 +75,25 @@ fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Command::Regions => data::regions(),
-        Command::Fetch {
+        Command::Fetch(o) => {
+            may_connect(cli.mode)?;
+            data::fetch(&cli.data, &o)
+        }
+        Command::Import(o) => data::import(&cli.data, &o),
+        Command::Build(o) => data::build(&cli.data, &o),
+        Command::Diff {
             region,
-            terrain,
-            confirm_mb,
-        } => data::fetch(&cli.data, &region, terrain, confirm_mb),
-        Command::Build {
-            region,
-            version,
-            only,
-            max_zoom,
-        } => data::build(&cli.data, &region, version, &only, max_zoom),
+            old,
+            new,
+            json,
+        } => data::diff(&cli.data, &region, &old, &new, json),
         Command::List => data::list(&cli.data),
         Command::Verify { region, version } => data::verify(&cli.data, &region, version),
         Command::Use { region, version } => {
             geobuild::manifest::set_current(&data::region_dir(&cli.data, &region)?, &version)
         }
-        Command::Serve(s) => server::serve(cli.data, s),
+        Command::Package(p) => package::run(&cli.data, p),
+        Command::Serve(s) => server::serve(cli.data, cli.mode, s),
         Command::State(s) => server::state(cli.data, s),
     }
 }

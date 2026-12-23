@@ -1,0 +1,118 @@
+# One replica: the state is an SQLite database with one owner. The server
+# refuses to start on a state directory that is in use.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: jafari-maps
+  labels: &labels
+    app.kubernetes.io/name: jafari-maps
+    app.kubernetes.io/component: server
+spec:
+  replicas: 1
+  serviceName: jafari-maps
+  selector:
+    matchLabels: *labels
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      serviceAccountName: jafari-maps
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: server
+          image: jafari-maps
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 9200
+          envFrom:
+            - configMapRef:
+                name: jafari-maps
+          env:
+            - name: JMAPS_METRICS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: jafari-maps
+                  key: metrics-token
+                  optional: true
+          # At the start the checksums of the whole map are compared.
+          startupProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 4Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/jafari-maps/data
+              readOnly: true
+            - name: state
+              mountPath: /var/lib/jafari-maps/state
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: jafari-maps-data
+  volumeClaimTemplates:
+    - metadata:
+        name: state
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 2Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jafari-maps-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      # Two versions of Kazakhstan and a package; see docs/INSTALL.md.
+      storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jafari-maps
+  labels:
+    app.kubernetes.io/name: jafari-maps
+spec:
+  selector:
+    app.kubernetes.io/name: jafari-maps
+    app.kubernetes.io/component: server
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# No rights at all: the server does not talk to Kubernetes.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: jafari-maps
+automountServiceAccountToken: false

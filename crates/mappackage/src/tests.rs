@@ -1,0 +1,497 @@
+use crate::chunk::tests::noise;
+use crate::format::{Base, Description, Package, Place, Table, encode_head};
+use crate::*;
+use geobuild::manifest::{self, Manifest, SourceRecord};
+use geosource::registry;
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::{FileExt, MetadataExt};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+struct World {
+    dir: tempfile::TempDir,
+    key: SigningKey,
+    trust: TrustStore,
+}
+
+impl World {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let key = SigningKey::generate(&dir.path().join("k")).unwrap();
+        let mut trust = TrustStore::open(&dir.path().join("trust")).unwrap();
+        trust.add("office", key.public()).unwrap();
+        Self { dir, key, trust }
+    }
+
+    /// Two "servers": packages are made in `a` and installed in `b`.
+    fn set(&self, side: &str, version: &str) -> PathBuf {
+        self.dir
+            .path()
+            .join(side)
+            .join("datasets/kazakhstan")
+            .join(version)
+    }
+
+    fn dataset(&self, version: &str, files: &[(&str, &[u8])]) -> PathBuf {
+        let dir = self.set("a", version);
+        fs::create_dir_all(&dir).unwrap();
+        for (n, b) in files {
+            fs::write(dir.join(n), b).unwrap();
+        }
+        let mut m = empty(version);
+        let names: Vec<&str> = files.iter().map(|f| f.0).collect();
+        manifest::add_files(&mut m, &dir, &names).unwrap();
+        manifest::write(&dir, &m).unwrap();
+        dir
+    }
+
+    fn pack(&self, version: &str, base: Option<&str>) -> PathBuf {
+        let out = self.dir.path().join(format!("{version}.jmp"));
+        let o = PackOptions {
+            files: None,
+            base: base.map(|b| self.set("a", b)),
+        };
+        create(&self.set("a", version), &out, &self.key, &o, &()).unwrap();
+        out
+    }
+
+    fn b(&self) -> PathBuf {
+        self.dir.path().join("b")
+    }
+
+    fn install(&self, p: &Path) -> Result<Installed> {
+        install(p, &self.b(), &self.trust, &())
+    }
+
+    /// Nothing at all may appear on the disk for a package that is refused.
+    fn refused(&self, p: &Path) -> Error {
+        let e = self.install(p).unwrap_err();
+        assert!(!self.b().exists(), "{e}: something was written");
+        e
+    }
+
+    /// A package signed with our key around any description and table.
+    fn forge(&self, d: &Description, t: &Table, data: &[u8]) -> PathBuf {
+        let json = serde_json::to_vec(d).unwrap();
+        let mut b = encode_head(&json, &t.encode(), &self.key).unwrap();
+        b.extend(data);
+        let p = self.dir.path().join("forged.jmp");
+        fs::write(&p, b).unwrap();
+        p
+    }
+}
+
+fn empty(version: &str) -> Manifest {
+    Manifest {
+        schema: manifest::SCHEMA,
+        id: "kazakhstan".into(),
+        version: version.into(),
+        names: BTreeMap::new(),
+        bbox: [46.4, 40.5, 87.3, 55.5],
+        min_zoom: 0,
+        max_zoom: 14,
+        created: manifest::now(),
+        sources: vec![SourceRecord::new(&registry::OSM, "261221", None)],
+        files: BTreeMap::new(),
+    }
+}
+
+/// Asks to stop after so many bytes.
+struct StopAt(u64, Run, AtomicU64);
+
+impl Control for StopAt {
+    fn progress(&self, done: u64, total: u64) {
+        assert!(done <= total, "{done} of {total}");
+        self.2.store(done, Relaxed);
+    }
+    fn state(&self) -> Run {
+        if self.2.load(Relaxed) >= self.0 {
+            self.1
+        } else {
+            Run::Go
+        }
+    }
+}
+
+#[test]
+fn round_trip() {
+    let w = World::new();
+    let text = b"the same words again and again ".repeat(40_000);
+    let dir = w.dataset(
+        "1",
+        &[
+            ("tiles.jgf", &noise(1, 3 << 20)),
+            ("graph.jgf", &text),
+            ("empty.jgf", b""),
+        ],
+    );
+    let p = w.pack("1", None);
+    let info = inspect(&p, &w.trust).unwrap();
+    assert_eq!(info.trusted_by.as_deref(), Some("office"));
+    assert_eq!((info.needs, info.files.len()), (None, 3));
+    assert!(info.bytes < info.unpacked - text.len() as u64 / 2);
+    let none = TrustStore::default();
+    assert_eq!(inspect(&p, &none).unwrap().trusted_by, None);
+
+    let i = w.install(&p).unwrap();
+    assert!(!i.already);
+    assert_eq!(
+        manifest::verify(&i.path).unwrap(),
+        manifest::read(&dir).unwrap()
+    );
+    // Not switched on, nothing left behind, and a repeat is harmless.
+    assert!(!w.b().join("datasets/kazakhstan/current").exists());
+    assert_eq!(fs::read_dir(w.b().join("staging")).unwrap().count(), 1);
+    assert!(w.install(&p).unwrap().already);
+    // The package is not replaced either.
+    let again = create(&dir, &p, &w.key, &PackOptions::default(), &());
+    assert!(matches!(again, Err(Error::Exists(_))));
+}
+
+#[test]
+fn another_dataset_under_the_same_name_is_refused() {
+    let w = World::new();
+    w.dataset("1", &[("tiles.jgf", b"one")]);
+    let p = w.pack("1", None);
+    w.install(&p).unwrap();
+    fs::remove_file(&p).unwrap();
+    w.dataset("1", &[("tiles.jgf", b"two")]);
+    let e = w.install(&w.pack("1", None)).unwrap_err();
+    assert!(matches!(e, Error::Exists(_)), "{e}");
+    assert_eq!(fs::read(w.set("b", "1").join("tiles.jgf")).unwrap(), b"one");
+}
+
+#[test]
+fn a_choice_of_files() {
+    let w = World::new();
+    let dir = w.dataset("1", &[("tiles.jgf", b"tiles"), ("graph.jgf", b"graph")]);
+    let out = w.dir.path().join("x.jmp");
+    let mut o = PackOptions {
+        files: Some(vec!["tiles.jgf".into()]),
+        base: None,
+    };
+    create(&dir, &out, &w.key, &o, &()).unwrap();
+    let i = w.install(&out).unwrap();
+    assert_eq!(manifest::verify(&i.path).unwrap().files.len(), 1);
+    assert!(!i.path.join("graph.jgf").exists());
+    o.files = Some(vec!["../k".into()]);
+    let out = w.dir.path().join("y.jmp");
+    assert!(create(&dir, &out, &w.key, &o, &()).is_err());
+    assert!(!out.exists());
+}
+
+#[test]
+fn an_update_has_only_the_changes() {
+    let w = World::new();
+    let old = noise(1, 6 << 20);
+    let mut new = old.clone();
+    new.splice(2_000_000..2_000_100, noise(2, 5000));
+    let same = noise(3, 2 << 20);
+    w.dataset("1", &[("tiles.jgf", &old), ("features.jgf", &same)]);
+    let dir = w.dataset("2", &[("tiles.jgf", &new), ("features.jgf", &same)]);
+    let full = w.pack("1", None);
+    let p = w.pack("2", Some("1"));
+    let info = inspect(&p, &w.trust).unwrap();
+    assert_eq!(info.needs.as_deref(), Some("1"));
+    assert!(info.bytes < 700_000, "{}", info.bytes);
+
+    let e = w.install(&p).unwrap_err();
+    assert!(matches!(&e, Error::NeedsBase(v) if v == "1"), "{e}");
+    let one = w.install(&full).unwrap();
+    let two = w.install(&p).unwrap();
+    assert_eq!(
+        manifest::verify(&two.path).unwrap(),
+        manifest::read(&dir).unwrap()
+    );
+    // An equal file takes no space twice.
+    let ino = |d: &Path| fs::metadata(d.join("features.jgf")).unwrap().ino();
+    assert_eq!(ino(&one.path), ino(&two.path));
+}
+
+#[test]
+fn a_damaged_or_other_base_is_noticed() {
+    let w = World::new();
+    let old = noise(1, 2 << 20);
+    let new = [&old[..], b"more"].concat();
+    w.dataset("1", &[("tiles.jgf", &old), ("features.jgf", b"same")]);
+    w.dataset("2", &[("tiles.jgf", &new), ("features.jgf", b"same")]);
+    let full = w.pack("1", None);
+    let p = w.pack("2", Some("1"));
+    let one = w.install(&full).unwrap().path;
+    for name in ["tiles.jgf", "features.jgf"] {
+        let good = fs::read(one.join(name)).unwrap();
+        let mut bad = good.clone();
+        bad[1] ^= 1;
+        fs::write(one.join(name), &bad).unwrap();
+        let e = w.install(&p).unwrap_err();
+        assert!(matches!(e, Error::WrongBase(_)), "{e}");
+        assert!(!w.set("b", "2").exists());
+        fs::write(one.join(name), &good).unwrap();
+    }
+    w.install(&p).unwrap();
+}
+
+#[test]
+fn pauses_continue_and_cancel_cleans_up() {
+    let w = World::new();
+    let dir = w.dataset(
+        "1",
+        &[("a.jgf", &noise(1, 3 << 20)), ("b.jgf", &noise(2, 5 << 20))],
+    );
+    let p = w.pack("1", None);
+    let id = inspect(&p, &w.trust).unwrap().id;
+    let staged = w.b().join("staging").join(&id);
+    let mut last = 0;
+    for at in [1 << 20, 4 << 20, 6 << 20] {
+        let c = StopAt(at, Run::Pause, AtomicU64::new(0));
+        let e = install(&p, &w.b(), &w.trust, &c).unwrap_err();
+        assert!(matches!(e, Error::Paused), "{e}");
+        let size: u64 = fs::read_dir(&staged)
+            .unwrap()
+            .map(|f| f.unwrap().metadata().unwrap().len())
+            .sum();
+        assert!(size > last, "{size} after {last}");
+        last = size;
+        assert!(!w.set("b", "1").exists());
+    }
+    // A killed process may leave half a block, and a power failure — holes.
+    let part = staged.join("b.jgf.part");
+    let len = fs::metadata(&part).unwrap().len();
+    let f = fs::OpenOptions::new().write(true).open(&part).unwrap();
+    f.set_len(len - 1000).unwrap();
+    f.write_all_at(&[0; 5000], 100).unwrap();
+    fs::write(staged.join("a.jgf"), b"spoiled").unwrap();
+    let c = StopAt(u64::MAX, Run::Go, AtomicU64::new(0));
+    let i = install(&p, &w.b(), &w.trust, &c).unwrap();
+    assert_eq!(
+        manifest::verify(&i.path).unwrap(),
+        manifest::read(&dir).unwrap()
+    );
+    assert!(!staged.exists());
+
+    fs::remove_dir_all(&i.path).unwrap();
+    let c = StopAt(1 << 20, Run::Cancel, AtomicU64::new(0));
+    let e = install(&p, &w.b(), &w.trust, &c).unwrap_err();
+    assert!(matches!(e, Error::Cancelled), "{e}");
+    assert!(!staged.exists() && !i.path.exists());
+
+    let c = StopAt(1 << 20, Run::Pause, AtomicU64::new(0));
+    install(&p, &w.b(), &w.trust, &c).unwrap_err();
+    assert!(staged.exists());
+    assert!(discard(&w.b(), "../datasets").is_err());
+    discard(&w.b(), &id).unwrap();
+    assert!(!staged.exists());
+
+    let out = w.dir.path().join("c.jmp");
+    for run in [Run::Pause, Run::Cancel] {
+        let c = StopAt(9 << 20, run, AtomicU64::new(0));
+        create(&dir, &out, &w.key, &PackOptions::default(), &c).unwrap_err();
+        assert!(!out.exists());
+    }
+}
+
+#[test]
+fn one_installation_at_a_time() {
+    let w = World::new();
+    w.dataset("1", &[("a.jgf", b"data")]);
+    let p = w.pack("1", None);
+    fs::create_dir_all(w.b().join("staging")).unwrap();
+    let f = fs::File::create(w.b().join("staging/lock")).unwrap();
+    f.lock().unwrap();
+    assert!(matches!(w.install(&p), Err(Error::Busy)));
+    drop(f);
+    w.install(&p).unwrap();
+}
+
+#[test]
+fn unknown_and_altered_signatures() {
+    let w = World::new();
+    w.dataset("1", &[("a.jgf", &noise(1, 100_000))]);
+    let p = w.pack("1", None);
+    let good = fs::read(&p).unwrap();
+    let head = Package::open(&p).unwrap().data as usize;
+
+    let none = TrustStore::default();
+    let e = install(&p, &w.b(), &none, &()).unwrap_err();
+    assert!(matches!(e, Error::Untrusted(_)) && !w.b().exists(), "{e}");
+
+    // Any change of any byte before the blocks.
+    for i in 0..head {
+        let mut bad = good.clone();
+        bad[i] ^= 0x10;
+        fs::write(&p, &bad).unwrap();
+        w.refused(&p);
+    }
+    // The trusted key with somebody else's signature.
+    let other = SigningKey::generate(&w.dir.path().join("k2")).unwrap();
+    let json = serde_json::to_vec(&Description::new(empty("1"), None)).unwrap();
+    let mut b = encode_head(&json, &Table::default().encode(), &other).unwrap();
+    b[84..116].copy_from_slice(&w.key.public().0);
+    fs::write(&p, &b).unwrap();
+    assert!(matches!(w.refused(&p), Error::BadSignature));
+
+    // Every length, and a tail.
+    for n in (0..good.len()).step_by(97).chain([good.len() - 1]) {
+        fs::write(&p, &good[..n]).unwrap();
+        w.refused(&p);
+    }
+    fs::write(&p, [&good[..], b"x"].concat()).unwrap();
+    assert!(matches!(w.refused(&p), Error::Damaged(_)));
+    fs::write(&p, [&good[..], &good[..]].concat()).unwrap();
+    w.refused(&p);
+}
+
+#[test]
+fn altered_blocks_never_become_a_dataset() {
+    let w = World::new();
+    w.dataset(
+        "1",
+        &[("a.jgf", &noise(1, 400_000)), ("b.jgf", &[7; 90_000])],
+    );
+    let p = w.pack("1", None);
+    let good = fs::read(&p).unwrap();
+    let data = Package::open(&p).unwrap().data as usize;
+    for i in (data..good.len()).step_by(20_011).chain([good.len() - 1]) {
+        let mut bad = good.clone();
+        bad[i] ^= 1;
+        fs::write(&p, &bad).unwrap();
+        let e = w.install(&p).unwrap_err();
+        assert!(matches!(e, Error::Damaged(_)), "{e}");
+        assert!(!w.set("b", "1").exists());
+    }
+    // The good one continues from what was accepted.
+    fs::write(&p, &good).unwrap();
+    manifest::verify(&w.install(&p).unwrap().path).unwrap();
+}
+
+/// Even the owner of a trusted key cannot make us write elsewhere.
+#[test]
+fn hostile_descriptions() {
+    let w = World::new();
+    w.dataset("1", &[("a.jgf", &noise(1, 100_000))]);
+    let p = Package::open(&w.pack("1", None)).unwrap();
+    let data = fs::read(w.dir.path().join("1.jmp")).unwrap()[p.data as usize..].to_vec();
+    let file = p.description.manifest.files["a.jgf"].clone();
+    let refused = |change: &dyn Fn(&mut Description, &mut Table)| {
+        let (mut d, mut t) = (p.description.clone(), p.table.clone());
+        change(&mut d, &mut t);
+        w.refused(&w.forge(&d, &t, &data)).to_string()
+    };
+    for bad in [
+        "../x",
+        "/etc/x",
+        "..",
+        ".x",
+        "a/b",
+        "",
+        "a\0b",
+        "manifest.json",
+        "a.part",
+    ] {
+        refused(&|d, _| d.manifest.files = [(bad.into(), file.clone())].into());
+    }
+    // The server does not show names over 64 characters.
+    let long = "x".repeat(65);
+    refused(&|d, _| d.manifest.version = long.clone());
+    refused(&|d, _| d.manifest.id = long.clone());
+    for bad in ["../2", "", ".", "a/b", "current", &"x".repeat(300)] {
+        refused(&|d, _| d.manifest.version = bad.into());
+        if bad != "current" {
+            refused(&|d, _| d.manifest.id = bad.into());
+        }
+        refused(&|d, _| {
+            d.base = Some(Base {
+                version: bad.into(),
+                files: BTreeMap::new(),
+                same: BTreeMap::new(),
+            })
+        });
+    }
+    // Sizes: too large for the blocks, overflowing, too small.
+    for bytes in [u64::MAX, file.bytes + 1, file.bytes - 1, 0] {
+        refused(&|d, _| d.manifest.files.get_mut("a.jgf").unwrap().bytes = bytes);
+    }
+    refused(&|d, _| {
+        let mut f = file.clone();
+        f.bytes = u64::MAX;
+        d.manifest.files.insert("b.jgf".into(), f);
+    });
+    refused(&|d, _| d.manifest.sources[0].license = "none".into());
+    refused(&|d, _| d.manifest.sources[0].id = "unknown".into());
+    refused(&|_, t| t.refs[0] = 1000);
+    refused(&|_, t| t.refs.push(0));
+    refused(&|_, t| t.blocks[0].raw = u32::MAX);
+    refused(&|_, t| t.blocks[0].raw = 0);
+    refused(&|_, t| {
+        t.blocks[0].place = Place::Package {
+            offset: 5,
+            bytes: 9,
+        }
+    });
+    refused(&|_, t| t.blocks[0].place = Place::Base { file: 0, offset: 0 });
+    refused(&|_, t| {
+        t.blocks[0].place = Place::Base {
+            file: 7,
+            offset: u64::MAX,
+        }
+    });
+    let e = refused(&|d, _| d.platform = "99.0.0".into());
+    assert!(e.contains("99.0.0"), "{e}");
+    refused(&|d, _| d.platform = "new".into());
+    // And what was not changed is accepted, so the refusals mean something.
+    w.install(&w.forge(&p.description, &p.table, &data))
+        .unwrap();
+}
+
+/// A small block that unpacks to much more than it says, and a package that
+/// honestly says that it is larger than any disk.
+#[test]
+fn bombs() {
+    let w = World::new();
+    w.dataset("1", &[("a.jgf", &[0; 60_000])]);
+    let p = Package::open(&w.pack("1", None)).unwrap();
+    let bomb = zstd::bulk::compress(&vec![0; 64 << 20], 19).unwrap();
+    let (mut d, mut t) = (p.description.clone(), Table::default());
+    t.blocks.push(crate::format::Block {
+        hash: *blake3::hash(&bomb).as_bytes(),
+        raw: 60_000,
+        place: Place::Package {
+            offset: 0,
+            bytes: bomb.len() as u32,
+        },
+    });
+    t.refs = vec![0];
+    let e = w.install(&w.forge(&d, &t, &bomb)).unwrap_err();
+    assert!(
+        matches!(&e, Error::Damaged(t) if t.contains("compression")),
+        "{e}"
+    );
+    let staged = w.b().join("staging");
+    for e in fs::read_dir(staged).unwrap() {
+        let e = e.unwrap().path();
+        if e.is_dir() {
+            for f in fs::read_dir(e).unwrap() {
+                assert!(f.unwrap().metadata().unwrap().len() <= 60_000);
+            }
+        }
+    }
+
+    // 4 bytes of the table for every 64 KiB: 2 million of them are 128 GiB,
+    // and as many files as it takes.
+    t.blocks[0].raw = 64 << 10;
+    let one = 2_000_000u64 * (64 << 10);
+    let files = 15;
+    t.refs = vec![0; 2_000_000 * files];
+    for i in 0..files {
+        let mut f = d.manifest.files["a.jgf"].clone();
+        f.bytes = one;
+        d.manifest.files.insert(format!("b{i:02}.jgf"), f);
+    }
+    d.manifest.files.remove("a.jgf");
+    let e = w.install(&w.forge(&d, &t, &bomb)).unwrap_err();
+    assert!(
+        matches!(e, Error::NoSpace { need, .. } if need > one * 15),
+        "{e}"
+    );
+}

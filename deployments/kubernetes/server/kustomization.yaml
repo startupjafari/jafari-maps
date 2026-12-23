@@ -1,0 +1,21 @@
+# kubectl apply -k deployments/kubernetes/server
+# Put the image into your registry and set its name here; see docs/INSTALL.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: jafari-maps
+resources:
+  - namespace.yaml
+  - server.yaml
+  - network.yaml
+images:
+  - name: jafari-maps
+    newTag: 0.2.0
+configMapGenerator:
+  - name: jafari-maps
+    literals:
+      - JMAPS_MODE=air-gapped
+      # The address in the browser; without it signing in behind an Ingress
+      # with TLS does not work.
+      - JMAPS_PUBLIC_URL=
+      # Addresses of the Ingress controller.
+      - JMAPS_TRUSTED_PROXIES=
