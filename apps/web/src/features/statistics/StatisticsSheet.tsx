@@ -328,7 +328,7 @@ function Beside({ indicator: i, value, country }: { indicator: Indicator; value:
   const v = useValue();
   const c = compared(i, value, country);
   if (!c || country === null) return <>{s.noCountry}</>;
-  const percent = (x: number) => `${f.number(x, x < 10 ? 1 : 0)}\u00A0%`;
+  const percent = (x: number) => `${f.number(x, x < 1 ? 2 : x < 10 ? 1 : 0)}\u00A0%`;
   const points = c.is === 'points' ? `${f.number(Math.abs(c.points), i.decimals)}\u00A0${s.points}` : '';
   const text = c.is === 'share' ? s.share(percent(c.percent)) : c.is === 'same' ? s.same : c.is === 'points' ? (c.points > 0 ? s.more(points) : s.less(points)) : s[c.is](percent(c.percent));
   return (

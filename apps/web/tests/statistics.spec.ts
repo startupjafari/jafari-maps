@@ -67,7 +67,7 @@ test('a layer of statistics colours the map and says everything in words', async
   await expect(sheet(page)).toContainText('По стране: 2,5');
   await expect(sheet(page)).toContainText('Границы и площади: © OpenStreetMap contributors');
   const rows = sheet(page).locator('.stat-row');
-  await expect(rows).toHaveText([/^1Восточная область8$/, /^2Западная область2$/, /Северная область.*нет данных/]);
+  await expect(rows).toHaveText([/^1Восточная область8,0$/, /^2Западная область2,0$/, /Северная область.*нет данных/]);
 
   // Another indicator, year and level live in the address.
   await sheet(page).getByRole('combobox', { name: 'Показатель' }).click();

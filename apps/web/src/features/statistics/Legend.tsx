@@ -11,7 +11,8 @@ export function Legend({ view, missing }: { view: View; missing: number }) {
       {view.classes
         .map((c, i) => (
           <span key={i}>
-            <i style={{ background: view.colors[i] }} aria-hidden />
+            {/* As pale as on the map. */}
+            <i style={{ background: `color-mix(in srgb, ${view.colors[i]} ${view.opacity * 100}%, transparent)` }} aria-hidden />
             <span className="jm-num">{c.min === c.max ? n(c.min) : t.stats.class(n(c.min), n(c.max))}</span>
           </span>
         ))

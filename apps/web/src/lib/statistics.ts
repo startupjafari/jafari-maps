@@ -81,7 +81,10 @@ export function readStatistics(v: unknown): Statistics {
     return [{ code: text(u.code), level, parent: text(u.parent) || null, names: names(u.names), at: u.at, area: number(u.area), values }];
   });
   const map = isObject(o.map) ? o.map : {};
-  return { indicators, units, fetched: timeOf(isObject(o.source) ? o.source.fetched : null), borders: list(map.sources).map((s) => text(s.attribution)).filter(Boolean).join(', ') };
+  // The dataset has other sources too; its administrative borders are those of OpenStreetMap.
+  const said = list(map.sources).map((s) => text(s.attribution)).filter(Boolean);
+  const osm = said.filter((s) => /openstreetmap/i.test(s));
+  return { indicators, units, fetched: timeOf(isObject(o.source) ? o.source.fetched : null), borders: (osm.length ? osm : said).join(', ') };
 }
 
 /** Polygons by the code of the territory. */
