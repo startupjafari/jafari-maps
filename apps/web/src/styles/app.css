@@ -112,6 +112,7 @@ code {
   display: flex;
   align-items: center;
   gap: 14px;
+  max-width: calc(100% - 2 * var(--gap));
   padding: 4px 10px;
   border-radius: var(--jf-radius-md);
   background: color-mix(in srgb, var(--jf-surface) 88%, transparent);
