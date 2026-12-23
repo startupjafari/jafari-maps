@@ -56,14 +56,14 @@ interface Handlers {
 }
 
 /** Loads the engine and creates the map. Returns the teardown. */
-export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Handlers): () => void {
+export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Handlers, home: Bounds = dataset.bbox): () => void {
   let gone = false;
   let map: JafariMap | null = null;
   const off: (() => void)[] = [];
   const s = settings.get();
   const start = nav.get().camera;
   // Searches ask for the centre before the engine is there, or when it never will be.
-  const [west, south, east, north] = dataset.bbox;
+  const [west, south, east, north] = home;
   cameraStore.set(start ? { ...cameraStore.get(), ...start } : { center: [(west + east) / 2, (south + north) / 2], zoom: Math.log2(360 / (east - west)), bearing: 0, pitch: 0 });
   (async () => {
     const { createMap } = await import('@jafari/maps');
@@ -80,7 +80,7 @@ export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Ha
     });
     if (gone) return m.destroy();
     map = m;
-    if (!start) m.fitBounds(dataset.bbox, { padding: framing(32) });
+    if (!start) m.fitBounds(home, { padding: framing(32) });
     m.setBuildings3d(s.buildings3d);
     if (s.projection === 'globe') m.setProjection('globe');
     for (const [g, on] of Object.entries(s.groups)) if (!on) m.setGroupVisible(g as keyof typeof s.groups, false);

@@ -1,11 +1,13 @@
 import { sources, updates } from './admin.kk';
 import { num, plural } from './plural';
+import { worldDict } from './world';
 import type { Dict } from './ru';
 
 /** Kazakh keeps the noun singular after a number. */
 const n = (v: number, other: string) => plural('kk', v, { other });
 
 const kk: Dict = {
+  world: worldDict.kk,
   app: { name: 'Jafari Maps', close: 'Жабу', back: 'Артқа', cancel: 'Бас тарту', save: 'Сақтау', delete: 'Жою', edit: 'Өзгерту', retry: 'Қайталау', more: 'Тағы көрсету', undo: 'Қайтару', copy: 'Көшіру', copied: 'Көшірілді', copyFailed: 'Браузер көшіруге рұқсат бермеді', loading: 'Жүктелуде…', optional: 'міндетті емес', panel: 'Жұмыс парағы', expand: 'Парақты жаю', collapse: 'Парақты жию', map: 'Карта', skip: 'Іздеуге өту' },
   units: { m: 'м', km: 'км', m2: 'м²', ha: 'га', km2: 'км²', min: 'мин', h: 'сағ', d: 'тәу', kb: 'КБ', mb: 'МБ', gb: 'ГБ', tb: 'ТБ', t: 'т' },
   modes: { label: 'Құралдар', route: 'Бағыт', layers: 'Қабаттар', places: 'Орындар', measure: 'Өлшеу', view: 'Көрініс', about: 'Карта туралы' },

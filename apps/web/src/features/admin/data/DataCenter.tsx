@@ -5,7 +5,9 @@ import { type DataStatus, getHistory, getJobs, getPackages, getUpdates, getUploa
 import { explain } from '../../../lib/errors';
 import { useFormat } from '../../../lib/format';
 import { anyName, getSources, isRaster } from '../../../lib/sources';
+import { useWorld } from '../../../lib/world';
 import { Failure } from '../../search/SearchSheet';
+import { Countries } from '../../world/Countries';
 import { TableSkeleton } from '../Table';
 import { History } from './History';
 import { jobPart, Jobs } from './Jobs';
@@ -35,6 +37,7 @@ export function DataCenter({ status }: { status: Live<DataStatus> & { data: Data
   const uploads = useLive(getUploads);
   const jobs = useLive(getJobs, pace);
   const s = status.data;
+  const info = useWorld();
   /** History and the repository speak of ids: here is what they are called. */
   const name = (id: string) => {
     const set = s.datasets.find((x) => x.id === id);
@@ -111,6 +114,12 @@ export function DataCenter({ status }: { status: Live<DataStatus> & { data: Data
           }}
         />
       </section>
+      {info && (
+        <section className="block" aria-labelledby="dc-world">
+          <h2 id="dc-world">{t.world.countries}</h2>
+          <Countries info={info} />
+        </section>
+      )}
       <section className="block" aria-labelledby="dc-layers">
         <h2 id="dc-layers">{u.layers}</h2>
         {layers.data ? <Layers list={layers.data} /> : layers.error ? <Failure error={layers.error} retry={() => void layers.reload()} /> : <TableSkeleton />}
