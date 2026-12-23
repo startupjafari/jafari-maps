@@ -874,6 +874,13 @@ button.row:hover,
   padding: 11px 0;
   overflow-wrap: anywhere;
 }
+/* Text only, no buttons: closer rows keep the whole sheet in sight. */
+.facts--flush .fact {
+  grid-template-columns: 96px minmax(0, 1fr);
+}
+.facts--flush .fact dd {
+  padding: 8px 0;
+}
 .fact dd.fact__copy {
   display: flex;
   align-items: center;
@@ -1268,10 +1275,12 @@ button.row:hover,
     clip-path: inset(50%);
   }
 }
-@media (max-width: 1259px) {
+@media (max-width: 1359px) {
   .credit__free {
     display: none;
   }
+}
+@media (max-width: 1259px) {
   .modes > .mode {
     flex-direction: column;
     justify-content: center;
