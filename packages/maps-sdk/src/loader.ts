@@ -19,6 +19,8 @@ export interface Preparer {
 export class BadTile extends Error {}
 
 const PARALLEL = 10;
+/** Added to the zoom of a job of `WorkerPool`: an image file instead of a tile. */
+export const PICTURE = 96;
 
 interface Attempt {
   failures: number;
@@ -48,6 +50,7 @@ export class TileLoader {
     private readonly sink: TileSink,
     private readonly request: typeof fetch = (...a) => fetch(...a),
     private readonly clock: () => number = () => performance.now(),
+    private readonly parallel = PARALLEL,
   ) {}
 
   /** `wanted` is z, x, y, … with the most important tile first. */
@@ -85,7 +88,7 @@ export class TileLoader {
     clearTimeout(this.timer);
     const now = this.clock();
     let next = Infinity;
-    for (let i = 0; i < this.wanted.length && this.active.size < PARALLEL; i += 3) {
+    for (let i = 0; i < this.wanted.length && this.active.size < this.parallel; i += 3) {
       const [z, x, y] = [this.wanted[i]!, this.wanted[i + 1]!, this.wanted[i + 2]!];
       const key = `${z}/${x}/${y}`;
       if (this.active.has(key) || this.settled.has(key)) continue;

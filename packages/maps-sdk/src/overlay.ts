@@ -14,6 +14,8 @@ export interface FlatOverlay {
   outline: number;
   order: number;
   /** Radius, deepest zoom, fewest points, then the colour of the number. */
+  /** Looks of single parts; lists are empty or complete. */
+  style: { counts: Uint32Array; colors: Uint8Array; widths: Float32Array; icons: Uint8Array; names: string[]; ink: Float32Array } | null;
   cluster: { radius: number; maxZoom: number; minPoints: number; textColor: Float32Array } | null;
 }
 
@@ -42,15 +44,56 @@ export function flatten(o: Overlay): FlatOverlay {
     parts: Uint32Array.from(parts, (p) => p.length),
     polygons: Uint32Array.from(polygons, (p) => p.length),
     color: parseColor(o.color, o.opacity),
-    width: o.type === 'fill' ? 0 : (o.width ?? (o.type === 'line' ? 4 : 10)),
+    width: o.type === 'fill' ? 0 : (o.width ?? (o.type === 'line' ? 4 : o.icons ? 22 : 10)),
     outlineColor: o.outline ? parseColor(o.outline.color, o.opacity) : new Float32Array(4),
     outline: o.outline?.width ?? 0,
     order: Math.round(o.order ?? 0),
-    cluster: o.type === 'points' && o.cluster ? grouping(o.cluster === true ? {} : o.cluster) : null,
+    style: styling(o, o.type === 'points' ? o.coordinates.length : o.type === 'line' ? parts.length : polygons.length),
+    cluster: o.type === 'points' && o.cluster ? grouping(o.cluster === true ? {} : o.cluster, o.textColor) : null,
   };
 }
 
-function grouping(c: ClusterOptions): NonNullable<FlatOverlay['cluster']> {
+/** Layers of thousands of points come anew with every move of the map: few colours and names repeat many times. */
+function styling(o: Overlay, n: number): FlatOverlay['style'] {
+  const p = o.type === 'points' ? o : null;
+  if (!o.colors && !p?.counts && !p?.widths && !p?.icons) return null;
+  const list = <T>(name: string, v: readonly T[] | undefined): readonly T[] => {
+    if (v && v.length !== n) throw new TypeError(`${name} has ${v.length} entries for ${n}`);
+    return v ?? [];
+  };
+  const number = (name: string, low: number, high: number) => (v: number) => {
+    if (!(v >= low && v <= high)) throw new TypeError(`An entry of ${name} is not a number from ${low} to ${high}`);
+    return v;
+  };
+  const known = new Map<string, Uint8Array>();
+  const colors = new Uint8Array(list('colors', o.colors).length * 4);
+  o.colors?.forEach((text, i) => {
+    let c = known.get(text);
+    if (!c) known.set(text, (c = Uint8Array.from(parseColor(text, o.opacity), (v) => Math.round(v * 255))));
+    colors.set(c, i * 4);
+  });
+  const names: string[] = [];
+  const places = new Map<string, number>([['', 0]]);
+  const icons = Uint8Array.from(list('icons', p?.icons), (name) => {
+    let at = places.get(name);
+    if (at === undefined) {
+      // More than 255 different names cannot all be known ones.
+      at = names.length < 255 ? names.push(name) : 0;
+      places.set(name, at);
+    }
+    return at;
+  });
+  return {
+    counts: Uint32Array.from(list('counts', p?.counts), number('counts', 0, 0xffffffff)),
+    colors,
+    widths: Float32Array.from(list('widths', p?.widths), number('widths', 0, 512)),
+    icons,
+    names,
+    ink: parseColor(p?.textColor ?? '#ffffff', o.opacity),
+  };
+}
+
+function grouping(c: ClusterOptions, ink = '#ffffff'): NonNullable<FlatOverlay['cluster']> {
   const within = (name: string, v: number, low: number, high: number) => {
     if (!(v >= low && v <= high)) throw new TypeError(`cluster.${name} must be between ${low} and ${high}`);
     return v;
@@ -59,6 +102,6 @@ function grouping(c: ClusterOptions): NonNullable<FlatOverlay['cluster']> {
     radius: within('radius', c.radius ?? 48, 1, 512),
     maxZoom: Math.floor(within('maxZoom', c.maxZoom ?? 16, 0, 22)),
     minPoints: Math.ceil(within('minPoints', c.minPoints ?? 2, 2, 1000)),
-    textColor: parseColor(c.textColor ?? '#ffffff'),
+    textColor: parseColor(c.textColor ?? ink),
   };
 }

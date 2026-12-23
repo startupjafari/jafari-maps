@@ -1,6 +1,6 @@
 {
   "name": "@jafari/maps",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Jafari Maps SDK: interactive vector maps drawn by Jafari Map Engine",
   "private": true,
   "type": "module",

@@ -14,6 +14,8 @@ pub mod icons;
 pub mod labels;
 pub mod overlay;
 pub mod pick;
+#[cfg(feature = "render")]
+pub mod picture;
 pub mod prepare;
 #[cfg(feature = "render")]
 pub mod relief;

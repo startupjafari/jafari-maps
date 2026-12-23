@@ -1,5 +1,5 @@
 //! CPU time of preparing tiles and frames on real data.
-//! map_bench TILES.jgf [TERRAIN.jgf]
+//! map_bench TILES.jgf [TERRAIN.jgf | marks [none|plain|icons|groups]]
 
 use geocore::{Coord, TileId, WorldPoint};
 use geoformat::{Container, FileKind, tile};
@@ -106,13 +106,99 @@ fn relief(tiles: &Container, terrain: &Container) {
     }
 }
 
+/// 12 layers of 2000 marks, all of them on the screen, replaced as after every
+/// move of the map.
+fn marks(tiles: &Container) {
+    use mapengine::icons::Icon;
+    use mapengine::overlay::{Overlay, OverlayKind, Styles};
+    println!("12 layers of 2000 marks, CPU side, 1440x900");
+    let mut b = common::Bench::new([1440, 900], 1.0);
+    let mut c = Camera {
+        center: World::from_lnglat(71.43, 51.13),
+        zoom: 11.0,
+        bearing: 0.0,
+        pitch: 0.0,
+    };
+    b.engine.jump(c);
+    b.settle(tiles);
+    b.finish();
+    let unit = 1.0 / (512.0 * c.zoom.exp2());
+    let middle = c.center;
+    let set = |b: &mut common::Bench, layer: u32, kind: &str| {
+        let at = |i: u32| {
+            let k = i * 12 + layer;
+            World {
+                x: middle.x + (f64::from(k % 200) * 7.0 - 700.0) * unit,
+                y: middle.y + (f64::from(k / 200) * 7.0 - 420.0) * unit,
+            }
+        };
+        let points = Overlay {
+            kind: OverlayKind::Points,
+            parts: vec![(0..2000).map(at).collect()],
+            polygons: vec![],
+            color: [0.2, 0.4, 0.9, 1.0],
+            width: 22.0,
+            outline_color: [1.0; 4],
+            outline: 1.5,
+            order: 0,
+        };
+        let id = layer.to_string();
+        b.engine.set_overlay(&id, Some(points));
+        let styles = Styles {
+            counts: match kind {
+                "groups" => (0..2000).map(|i| 2 + i % 300).collect(),
+                _ => vec![],
+            },
+            icons: match kind {
+                "plain" => vec![],
+                _ => (0..2000)
+                    .map(|i| Some(Icon::ALL[i % Icon::ALL.len()]))
+                    .collect(),
+            },
+            colors: vec![[0.2, 0.6, 0.4, 1.0]; 2000],
+            widths: vec![],
+            ink: [1.0; 4],
+        };
+        b.engine.style_overlay(&id, styles);
+    };
+    let only = std::env::args().nth(3);
+    for kind in ["none", "plain", "icons", "groups"] {
+        if only.as_deref().is_some_and(|o| o != kind) {
+            continue;
+        }
+        let (mut still, mut fresh) = (vec![], vec![]);
+        for i in 0..32 {
+            let t = Instant::now();
+            if kind != "none" && i % 2 == 0 {
+                (0..12).for_each(|l| set(&mut b, l, kind));
+            }
+            let setting = t.elapsed().as_secs_f64() * 1e3;
+            c.center.x += 0.5 * unit;
+            b.engine.ease(c, b.now, 1000.0);
+            let t = Instant::now();
+            b.frame(16.6);
+            still.push(t.elapsed().as_secs_f64() * 1e3);
+            if i % 2 == 0 {
+                fresh.push(setting);
+            }
+            b.finish();
+        }
+        line(&format!("  frame, {kind}"), still);
+        line("    all layers replaced", fresh);
+    }
+}
+
 fn main() {
     let path = std::env::args().nth(1).expect("TILES.jgf");
     let file = Container::open(path.as_ref(), FileKind::Tiles).expect("tiles.jgf");
+    if std::env::args().nth(2).as_deref() == Some("marks") {
+        return marks(&file);
+    }
     if let Some(t) = std::env::args().nth(2) {
         let t = Container::open(t.as_ref(), FileKind::Raster).expect("terrain.jgf");
         return relief(&file, &t);
     }
+    marks(&file);
     let blobs = file.blobs(tile::BLOBS).expect("tiles");
     let cities = [("Алматы", 76.945, 43.24), ("Астана", 71.43, 51.13)];
     for z in [5u8, 8, 11, 14] {

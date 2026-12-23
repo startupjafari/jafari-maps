@@ -7,14 +7,15 @@ use crate::camera::{Camera, Ground, Padding, Projection, View, Viewport, World, 
 use crate::cluster::Clustering;
 use crate::cover::{Coverage, Piece, Placement, WORLD_ZOOM, cover, resolve};
 use crate::labels::{Labels, Language, Scene};
-use crate::overlay::{Built, Overlay, Overlays, Touched};
+use crate::overlay::{Built, Marks, Overlay, Overlays, Styles, Touched};
 use crate::pick::{self, Picked};
+use crate::picture::{Picture, Pictures};
 use crate::prepare::{LabelSource, Prepared, prepare_blob};
 use crate::relief::{self, Relief, Store};
 use crate::render::{Frame, GpuTile, ReliefFrame, Renderer};
 use crate::style::{self, Group, Look, Palette, Row, Theme};
 use crate::terrain::{Terrain, prepare_terrain};
-use geocore::{FeatureId, TileId};
+use geocore::{Class, FeatureId, TileId};
 use geoformat::tile::Tile;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -53,6 +54,9 @@ const FOLLOW: f64 = 120.0;
 /// Smallest distance of the eye from the ground, in camera distances.
 const CLEARANCE: f64 = 0.07;
 
+/// Pictures may take this part of the budget, on top of it.
+const PICTURE_SHARE: usize = 4;
+
 pub struct Engine {
     camera: Camera,
     viewport: Viewport,
@@ -82,6 +86,8 @@ pub struct Engine {
 
     overlays: Overlays,
     built: Option<Built>,
+    marks: Marks,
+    pictures: Pictures,
 
     relief: Relief,
     terrain: Option<Store>,
@@ -131,6 +137,8 @@ impl Engine {
             place_again: true,
             overlays: Overlays::default(),
             built: None,
+            marks: Marks::default(),
+            pictures: Pictures::default(),
             relief: Relief::default(),
             terrain: None,
             contours: HashMap::new(),
@@ -427,6 +435,12 @@ impl Engine {
         self.restyled();
     }
 
+    /// Multiplies the opacity of the group; 0 also hides labels and answers.
+    pub fn set_class_opacity(&mut self, class: Class, opacity: f32) {
+        self.look.set_class_alpha(class, opacity);
+        self.restyled();
+    }
+
     /// Colours of the application instead of those of a theme.
     pub fn set_palette(&mut self, t: Theme, p: Palette) {
         self.look.palettes[t as usize] = p;
@@ -455,20 +469,75 @@ impl Engine {
         self.reduced_motion = on;
     }
 
+    /// Marks have changed: names of towns have to step out of them.
+    fn names_give_way(&mut self) {
+        self.place_again |= self.labels.count() > 0;
+    }
+
     pub fn set_overlay(&mut self, id: &str, o: Option<Overlay>) {
+        if o.as_ref()
+            .is_none_or(|o| o.kind == crate::overlay::OverlayKind::Points)
+        {
+            self.names_give_way();
+        }
         self.overlays.set(id, o);
         self.dirty = true;
     }
 
-    /// Groups crowded points of an overlay that is already there.
+    /// Looks of single parts of an overlay that is already there.
+    pub fn style_overlay(&mut self, id: &str, s: Styles) {
+        self.overlays.style(id, s);
+        self.names_give_way();
+        self.dirty = true;
+    }
+
+    /// Groups crowded points of an overlay that is already there; comes last.
     pub fn cluster_overlay(&mut self, id: &str, c: Clustering) {
         self.overlays.cluster(id, c);
+        self.names_give_way();
         self.dirty = true;
     }
 
     pub fn set_overlay_opacity(&mut self, id: &str, opacity: f32) {
         self.overlays.set_opacity(id, opacity);
+        self.names_give_way();
+        if self.pictures.set_opacity(id, opacity) {
+            self.edition += 1;
+        }
         self.dirty = true;
+    }
+
+    // ---------------------------------------------------------- pictures --
+
+    /// `fresh`: the tiles have other contents than before.
+    pub fn set_picture(&mut self, id: &str, p: Option<Picture>, fresh: bool) {
+        self.pictures.set(id, p, fresh);
+        self.edition += 1;
+        self.dirty = true;
+    }
+
+    /// Drops what is left from before the last change of a layer.
+    pub fn expire_picture(&mut self, id: &str) {
+        self.pictures.expire(id);
+        self.edition += 1;
+        self.dirty = true;
+    }
+
+    /// Tiles of a layer to load, the most important first.
+    pub fn picture_wanted(&self, id: &str) -> &[TileId] {
+        self.pictures.wanted(id)
+    }
+
+    /// A square of RGBA with straight alpha; `None`: nothing here. False when
+    /// the picture has a wrong size.
+    pub fn picture_ready(&mut self, id: &str, tile: TileId, rgba: Option<Vec<u8>>) -> bool {
+        let given = rgba.is_some();
+        let gpu = rgba.and_then(|p| self.renderer.upload_picture(p));
+        let good = gpu.is_some() == given;
+        self.pictures.arrived(id, tile, gpu, self.frame);
+        self.edition += 1;
+        self.dirty = true;
+        good
     }
 
     /// Points and groups of overlays near a place on the screen.
@@ -811,7 +880,7 @@ impl Engine {
                 }
             })
             .sum();
-        tiles + self.terrain_bytes() + self.renderer.shared_bytes()
+        tiles + self.terrain_bytes() + self.pictures.bytes() + self.renderer.shared_bytes()
     }
 
     /// Terrain textures on the GPU.
@@ -897,19 +966,28 @@ impl Engine {
             }
         }
         self.evict();
+        let shown_pictures = self
+            .pictures
+            .update(&view, self.frame, self.budget / PICTURE_SHARE);
 
         let moved = self.placed_view != Some(self.camera);
         let waiting =
             (self.place_again || moved) && now - self.placed_at < PLACE_EVERY && self.moving();
+        let placing = (self.place_again || moved)
+            && now - self.placed_at
+                >= PLACE_EVERY.min(if self.moving() { PLACE_EVERY } else { 60.0 });
+        let marks = if placing {
+            self.overlays.covered(&view)
+        } else {
+            Vec::new()
+        };
         let scene = Scene {
             view: &view,
             look: &self.look,
             language: self.language,
+            marks: &marks,
         };
-        if (self.place_again || moved)
-            && now - self.placed_at
-                >= PLACE_EVERY.min(if self.moving() { PLACE_EVERY } else { 60.0 })
-        {
+        if placing {
             let sources: Vec<(Piece, &[Arc<LabelSource>])> = pieces
                 .iter()
                 .map(|p| (p, &self.tiles))
@@ -933,17 +1011,14 @@ impl Engine {
             || self.placed_view != Some(self.camera);
 
         let still = !self.moving() && !moved;
-        let (mut points, mut groups) = (Vec::new(), Vec::new());
         let mut quads = self.labels.emit(&scene, still);
         for attempt in 0..2 {
             if attempt > 0 {
                 quads = self.labels.emit(&scene, still);
             }
-            points.clear();
-            groups.clear();
-            let labels = &mut self.labels;
+            self.marks.clear();
             self.overlays
-                .points(&view, labels, &mut points, &mut groups);
+                .points(&view, &mut self.labels, &mut self.marks);
             // Sprites found before a restart are stale: lay out again.
             if !std::mem::take(&mut self.labels.atlas.restarted) {
                 break;
@@ -1001,8 +1076,8 @@ impl Engine {
             growth,
             overlay: self.built.as_ref().filter(|b| !b.steps.is_empty()),
             quads: &quads,
-            points: &points,
-            groups: &groups,
+            sheets: self.pictures.sheets(&shown_pictures),
+            marks: &self.marks,
         };
         self.renderer.draw(&frame, target, size);
     }
@@ -1047,6 +1122,7 @@ impl Engine {
             && self.wanted.is_empty()
             && self.terrain_wanted.is_empty()
             && self.contours_wanted.is_empty()
+            && self.pictures.complete()
     }
 
     // ----------------------------------------------------------- queries --
@@ -1088,7 +1164,7 @@ impl Engine {
             }
         }
         let mut seen = std::collections::HashSet::new();
-        out.retain(|p| seen.insert((p.id, p.class)));
+        out.retain(|p| self.look.class_alpha(p.class) > 0.0 && seen.insert((p.id, p.class)));
         out
     }
 

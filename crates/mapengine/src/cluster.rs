@@ -20,7 +20,7 @@ pub struct Clustering {
 pub struct Node {
     pub at: World,
     pub count: u32,
-    /// Index of the point; for a group, of its first point.
+    /// Index of the point or ready group; otherwise of the first point.
     pub index: u32,
     pub from: u8,
     pub to: u8,
@@ -30,21 +30,27 @@ pub struct Node {
 }
 
 /// Shown at every zoom from its own `from`.
-const ALONE: u8 = u8::MAX;
+pub const ALONE: u8 = u8::MAX;
 
 impl Node {
     pub fn is_group(&self) -> bool {
         self.count > 1
     }
+
+    /// Made here, not given by the application.
+    pub fn is_made(&self) -> bool {
+        self.is_group() && self.to != ALONE
+    }
 }
 
-pub fn build(points: &[World], c: &Clustering) -> Vec<Node> {
+/// `counts` tells how many objects each point already stands for; empty: one.
+pub fn build(points: &[World], counts: &[u32], c: &Clustering) -> Vec<Node> {
     let mut nodes: Vec<Node> = points
         .iter()
         .zip(0..)
         .map(|(&at, index)| Node {
             at,
-            count: 1,
+            count: counts.get(index as usize).map_or(1, |n| (*n).max(1)),
             index,
             from: 0,
             to: ALONE,
@@ -201,7 +207,7 @@ mod tests {
     #[test]
     fn every_point_is_counted_once_at_every_zoom() {
         let points = cloud(3000);
-        let nodes = build(&points, &C);
+        let nodes = build(&points, &[], &C);
         let mut before = 0;
         for z in 0..=17 {
             let now = shown(&nodes, if z == 17 { ALONE } else { z });
@@ -222,7 +228,7 @@ mod tests {
     fn groups_leave_no_neighbours_of_the_first_point() {
         let points = cloud(400);
         let one = Clustering { max_zoom: 6, ..C };
-        let nodes = build(&points, &one);
+        let nodes = build(&points, &[], &one);
         let r = 48.0 / (512.0 * 64.0);
         let mut free = vec![true; points.len()];
         let mut want = Vec::new();
@@ -250,14 +256,14 @@ mod tests {
     #[test]
     fn equal_points_and_small_groups() {
         let at = World { x: 0.5, y: 0.5 };
-        let same = build(&[at; 4], &C);
+        let same = build(&[at; 4], &[], &C);
         let top = shown(&same, 16);
         assert_eq!((top.len(), top[0].count, top[0].index), (1, 4, 0));
         assert_eq!(shown(&same, level(17.0, &C)).len(), 4);
         // Too few for a group.
         let few = Clustering { min_points: 5, ..C };
-        assert_eq!(shown(&build(&[at; 4], &few), 3).len(), 4);
-        assert!(build(&[], &C).is_empty());
+        assert_eq!(shown(&build(&[at; 4], &[], &few), 3).len(), 4);
+        assert!(build(&[], &[], &C).is_empty());
         assert_eq!(level(16.99, &C), 16);
         assert_eq!(level(-3.0, &C), 0);
     }

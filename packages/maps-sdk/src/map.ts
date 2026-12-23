@@ -1,11 +1,13 @@
 import { type Backend, type Engine, choose, createEngine, standIn } from './engine.js';
 import { Gestures } from './gestures.js';
 import { TileLoader, WorkerPool } from './loader.js';
+import { checkClasses } from './names.js';
 import { type FlatOverlay, flatten } from './overlay.js';
+import { type FlatPicture, PictureLoader, checkPicture, sameTiles } from './picture.js';
 import { type FlatPalette, flattenPalettes } from './palette.js';
 import { Sharpness } from './quality.js';
 import type {
-  Bounds, Camera, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, Marker, MarkerOptions, Overlay, OverlayHit,
+  Bounds, Camera, ImageOverlay, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, Marker, MarkerOptions, Overlay, OverlayHit,
   Padding, Palette, PickedFeature, Projection, Relief, Theme,
 } from './types.js';
 
@@ -28,6 +30,8 @@ interface Look {
   padding: Required<Padding>;
   overlays: Map<string, FlatOverlay>;
   overlayOpacity: Map<string, number>;
+  classes: Map<string, number>;
+  pictures: Map<string, FlatPicture>;
 }
 
 export async function createMap(options: MapOptions): Promise<JafariMap> {
@@ -70,6 +74,8 @@ class WebMap implements JafariMap {
   private engine!: Engine;
   private backend: Backend = 'webgl2';
   private loader!: TileLoader;
+  private pool!: WorkerPool;
+  private readonly pictures = new Map<string, PictureLoader>();
   private gestures: Gestures | null = null;
   private readonly off = new AbortController();
   private observer: ResizeObserver | null = null;
@@ -114,6 +120,8 @@ class WebMap implements JafariMap {
       padding: full(0),
       overlays: new Map(),
       overlayOpacity: new Map(),
+      classes: new Map(),
+      pictures: new Map(),
     };
     const quality = o.quality ?? 'auto';
     if (!['auto', 'high', 'low'].includes(quality)) throw new TypeError(`Unknown quality: ${quality}`);
@@ -165,6 +173,7 @@ class WebMap implements JafariMap {
     const api = `${baseUrl.replace(/\/+$/, '')}/api/v1`;
     const data = `${encodeURIComponent(dataset.id)}/${encodeURIComponent(dataset.version)}`;
     const deepest = dataset.terrain?.max_zoom ?? 0;
+    this.pool = new WorkerPool(deepest);
     this.loader = new TileLoader(
       (zoom, x, y) => {
         const z = zoom & 31;
@@ -174,7 +183,7 @@ class WebMap implements JafariMap {
         return `${api}/terrain/${data}/${z - up}/${x >> up}/${y >> up}`;
       },
       apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
-      new WorkerPool(deepest),
+      this.pool,
       {
         ready: (z, x, y, prepared, blob) => {
           try {
@@ -190,7 +199,10 @@ class WebMap implements JafariMap {
         error: (e) => this.emit('error', e),
       },
     );
-    addEventListener('online', () => this.loader.retryNow(), { signal: this.off.signal });
+    addEventListener('online', () => {
+      this.loader.retryNow();
+      for (const p of this.pictures.values()) p.retryNow();
+    }, { signal: this.off.signal });
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(this.o.container);
     this.watchRatio();
@@ -248,6 +260,8 @@ class WebMap implements JafariMap {
       engine.jump(c.center[0], c.center[1], c.zoom, c.bearing, c.pitch);
     }
     for (const [id, o] of l.overlays) this.pushOverlay(engine, id, o);
+    for (const [name, v] of l.classes) engine.set_class_opacity([name], v);
+    for (const [id, p] of l.pictures) this.pushPicture(engine, id, p, true);
     for (const [id, v] of l.overlayOpacity) engine.set_overlay_opacity(id, v);
     return engine;
   }
@@ -285,6 +299,7 @@ class WebMap implements JafariMap {
       this.engine = engine;
       // Tiles come back from the HTTP cache.
       this.loader.update(new Uint32Array());
+      for (const p of this.pictures.values()) p.update(new Uint32Array());
       this.recovering = false;
       this.wake();
     } catch (e) {
@@ -332,6 +347,7 @@ class WebMap implements JafariMap {
         this.wasIdle = false;
       }
       this.loader.update(this.engine.wanted());
+      for (const [id, p] of this.pictures) p.update(this.engine.picture_wanted(id));
     } catch (e) {
       console.error('Jafari Map Engine failed', e);
       return this.lost(String(e));
@@ -405,18 +421,27 @@ class WebMap implements JafariMap {
   private hoverMoved(at: Point | null): void {
     this.hoverAt = at;
     clearTimeout(this.hoverTimer);
-    if (!at) return this.setHover(null);
+    if (!at) {
+      this.point(false);
+      return this.setHover(null);
+    }
     // Rests for a moment, so that crossing the map costs nothing.
     this.hoverTimer = setTimeout(() => {
       if (this.dead || this.recovering || this.moving || !this.hoverAt) return;
       this.setHover(this.queryFeatures(this.hoverAt, 2)[0] ?? null);
+      const [top] = this.queryOverlays(this.hoverAt, 2);
+      if (top?.type === 'point' || top?.type === 'cluster') this.point(true);
+      else this.point(this.hovered?.layer === 'poi' || this.hovered?.layer === 'place');
     }, 40);
+  }
+
+  private point(on: boolean): void {
+    if (this.o.interactive !== false) this.box.style.cursor = on ? 'pointer' : 'grab';
   }
 
   private setHover(f: PickedFeature | null): void {
     if (f?.id === this.hovered?.id && f?.class === this.hovered?.class) return;
     this.hovered = f;
-    if (this.o.interactive !== false) this.box.style.cursor = f && (f.layer === 'poi' || f.layer === 'place') ? 'pointer' : 'grab';
     this.emit('hover', f);
   }
 
@@ -527,6 +552,16 @@ class WebMap implements JafariMap {
     this.set((e) => e.set_opacity(group, v));
   }
 
+  setClassOpacity(classes: readonly string[], opacity: number): void {
+    const names = checkClasses(classes);
+    const v = share(opacity);
+    for (const n of names) {
+      if (v < 1) this.look.classes.set(n, v);
+      else this.look.classes.delete(n);
+    }
+    this.set((e) => e.set_class_opacity(names, v));
+  }
+
   setPalette(p: Partial<Record<Theme, Palette>> | null): void {
     this.look.palettes = flattenPalettes(p);
     this.set((e) => this.pushPalettes(e));
@@ -573,7 +608,7 @@ class WebMap implements JafariMap {
   setOverlay(id: string, o: Overlay | null): void {
     if (!o) {
       this.look.overlays.delete(id);
-      this.look.overlayOpacity.delete(id);
+      if (!this.look.pictures.has(id)) this.look.overlayOpacity.delete(id);
       this.set((e) => e.remove_overlay(id));
       return;
     }
@@ -584,12 +619,53 @@ class WebMap implements JafariMap {
 
   private pushOverlay(e: Engine, id: string, o: FlatOverlay): void {
     e.set_overlay(id, o.kind, o.coords, o.parts, o.polygons, o.color, o.width, o.outlineColor, o.outline, o.order);
+    const s = o.style;
+    if (s) e.style_overlay(id, s.counts, s.colors, s.widths, s.icons, s.names, s.ink);
     if (o.cluster) e.cluster_overlay(id, o.cluster.radius, o.cluster.maxZoom, o.cluster.minPoints, o.cluster.textColor);
+  }
+
+  setImageOverlay(id: string, o: ImageOverlay | null): void {
+    const old = this.look.pictures.get(id);
+    const next = o && checkPicture(o, this.o.baseUrl);
+    if (this.dead || (!old && !next)) return;
+    if (next && old && sameTiles(old, next)) {
+      this.look.pictures.set(id, { ...old, opacity: next.opacity, order: next.order });
+      return this.set((e) => this.pushPicture(e, id, next, false));
+    }
+    this.pictures.get(id)?.close();
+    this.pictures.delete(id);
+    if (!next) {
+      this.look.pictures.delete(id);
+      if (!this.look.overlays.has(id)) this.look.overlayOpacity.delete(id);
+      return this.set((e) => e.remove_picture(id));
+    }
+    this.look.pictures.set(id, next);
+    const { apiKey } = this.o;
+    const loader = new PictureLoader(next, apiKey ? { Authorization: `Bearer ${apiKey}` } : {}, this.pool, {
+      tile: (z, x, y, rgba) => {
+        try {
+          this.engine.picture_ready(id, z, x, y, rgba);
+        } catch (e) {
+          return this.lost(String(e));
+        }
+        this.wake();
+      },
+      error: (e) => this.emit('error', e),
+      late: old ? () => this.set((e) => e.expire_picture(id)) : null,
+    });
+    this.pictures.set(id, loader);
+    this.set((e) => this.pushPicture(e, id, next, true));
+  }
+
+  private pushPicture(e: Engine, id: string, p: FlatPicture, fresh: boolean): void {
+    e.set_picture(id, p.bounds, p.minZoom, p.maxZoom, p.opacity, p.order, fresh);
+    const v = this.look.overlayOpacity.get(id);
+    if (v !== undefined) e.set_overlay_opacity(id, v);
   }
 
   setOverlayOpacity(id: string, opacity: number): void {
     const v = share(opacity);
-    if (!this.look.overlays.has(id)) return;
+    if (!this.look.overlays.has(id) && !this.look.pictures.has(id)) return;
     this.look.overlayOpacity.set(id, v);
     this.set((e) => e.set_overlay_opacity(id, v));
   }
@@ -598,17 +674,16 @@ class WebMap implements JafariMap {
     finite(...point, radius);
     const v = this.engine.query_overlays(point[0], point[1], radius);
     const out: OverlayHit[] = [];
-    for (let i = 0; i + 9 < v.length; i += 10) {
-      const [count, index, zoom, lng, lat, w, s, e, n] = v.slice(i + 1, i + 10) as [number, number, number, number, number, number, number, number, number];
-      const group = count > 1;
+    for (let i = 0; i + 10 < v.length; i += 11) {
+      const [kind, count, index, zoom, lng, lat, w, s, e, n] = v.slice(i + 1, i + 11) as [number, number, number, number, number, number, number, number, number, number];
       out.push({
         overlay: v[i] as string,
-        type: group ? 'cluster' : 'point',
-        index: group ? null : index,
+        type: kind === 0 ? 'line' : kind === 1 ? 'area' : count > 1 ? 'cluster' : 'point',
+        index: index < 0 ? null : index,
         count,
         position: [lng, lat],
         bounds: [w, s, e, n],
-        zoom: group ? zoom : null,
+        zoom: zoom < 0 ? null : zoom,
       });
     }
     return out;
@@ -696,6 +771,8 @@ class WebMap implements JafariMap {
     this.off.abort();
     this.observer?.disconnect();
     this.gestures?.close();
+    for (const p of this.pictures.values()) p.close();
+    this.pictures.clear();
     this.loader?.close();
     for (const m of [...this.markers]) m.remove();
     this.box.remove();

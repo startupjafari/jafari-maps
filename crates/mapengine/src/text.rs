@@ -279,7 +279,9 @@ mod tests {
             }
         }
         assert!(!a.restarted);
-        while a.allocate([40, 40]).is_some() {}
+        for side in (4..60).rev() {
+            while a.allocate([side, side]).is_some() {}
+        }
         a.sprite(&f, Symbol::Glyph(0, 501));
         assert!(a.restarted);
     }

@@ -60,7 +60,28 @@ map.setOverlayOpacity('shops', 0.6);
 map.setOverlay('shops', null); // убрать
 ```
 
-Группы считает движок. Линии и области — `type: 'line'` и `'fill'`, свои элементы HTML — `map.addMarker`.
+`queryOverlays` находит и линии, и области: проверяйте `type`. Группы считает движок. Линии и области — `type: 'line'` и `'fill'`, свои элементы HTML — `map.addMarker`.
+
+Готовые отметки сервера и растровые слои:
+
+```ts
+map.setOverlay('banks', {
+  type: 'points',
+  coordinates: marks.map((m) => m.at),
+  counts: marks.map((m) => m.n), // больше 1 — круг с числом
+  colors: marks.map((m) => m.color),
+  icons: marks.map(() => 'bank'), // OVERLAY_ICONS или имя класса карты; '' — без значка
+  color: '#1f8296',
+  outline: { color: '#ffffff', width: 2 },
+});
+
+map.setImageOverlay('rain', {
+  url: (z, x, y) => `/api/v1/sources/rain/images/3/${z}/${x}/${y}`, // только тот же сервер
+  minZoom: 3, maxZoom: 6, bounds: [46, 40, 88, 56], opacity: 0.6,
+});
+
+map.setClassOpacity(['river', 'lake'], 0.3); // имена — CLASS_NAMES; 0 — скрыть, 1 — вернуть
+```
 
 ## Цвета, прозрачность, слабые устройства
 

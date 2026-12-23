@@ -8,7 +8,7 @@ use crate::cover::{Piece, local_rect};
 use crate::icons::Icon;
 use crate::prepare::LabelSource;
 use crate::style::{self, Group, LabelStyle, Look, SCENE, Surface, Weight};
-use crate::text::{ATLAS, Atlas, EM, Fonts, Shaped, Symbol, wrap};
+use crate::text::{ATLAS, Atlas, EM, Fonts, Shaped, Sprite, Symbol, wrap};
 use bytemuck::{Pod, Zeroable};
 use geocore::{Class, Layer};
 use std::collections::HashMap;
@@ -38,6 +38,23 @@ pub struct Quad {
     /// Glyph: field range in CSS pixels, halo width (0 = the glyph itself), 0.
     /// Box: corner radius, edge width, 1.
     pub shape: [f32; 3],
+}
+
+impl Quad {
+    /// An icon of `side` pixels around `at`.
+    pub fn icon(sp: &Sprite, at: [f32; 2], side: f32, color: [u8; 4]) -> Self {
+        let k = side / EM;
+        let half = [2, 3].map(|i| f32::from(sp.rect[i]) * k / 2.0);
+        Self {
+            center: [0, 1].map(|i| at[i] + (sp.offset[i] - 0.5) * side + half[i]),
+            half,
+            turn: [1.0, 0.0],
+            uv: sp.rect,
+            color,
+            edge: [0; 4],
+            shape: [2.0 * crate::sdf::SPREAD * k, 0.0, 0.0],
+        }
+    }
 }
 
 fn bytes(c: [f32; 4], alpha: f32) -> [u8; 4] {
@@ -86,6 +103,10 @@ impl Grid {
     }
 }
 
+fn crosses(a: &Rect, b: &Rect) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
 enum Anchor {
     Point(World),
     /// Along a line: tile corner, world units per tile unit, distance from
@@ -109,6 +130,8 @@ struct Label {
     lines: Vec<Arc<Shaped>>,
     anchor: Anchor,
     side: Side,
+    /// Farther from the dot than usual, to step out of a mark that covers it.
+    push: f32,
     /// Only the icon found room.
     icon_only: bool,
     kind: Kind,
@@ -151,6 +174,8 @@ pub struct Scene<'a> {
     pub view: &'a View,
     pub look: &'a Look,
     pub language: Language,
+    /// Rectangles of marks of overlays, which lie over the labels.
+    pub marks: &'a [Rect],
 }
 
 #[derive(Default)]
@@ -167,6 +192,8 @@ const PLATE: f32 = 18.0;
 const FADE_MS: f32 = 200.0;
 /// Labels may start this far outside the screen, so they do not pop in.
 const MARGIN: f32 = 80.0;
+/// A name farther from its dot does not look like the name of it.
+const MAX_PUSH: f32 = 24.0;
 
 fn hash(parts: &[&[u8]]) -> u64 {
     // FNV-1a: stable between runs, good enough for identity of labels.
@@ -204,7 +231,7 @@ impl Label {
         match self.kind {
             Kind::Icon(_) => PLATE / 2.0 + 4.0,
             Kind::Bare(_) => 9.0,
-            Kind::Dot => 7.0,
+            Kind::Dot => 7.0 + self.push,
             _ => 0.0,
         }
     }
@@ -225,6 +252,47 @@ impl Label {
             Side::Below => [-w / 2.0, g, w / 2.0, g + 2.0 * h],
             Side::Above => [-w / 2.0, -g - 2.0 * h, w / 2.0, -g],
         }
+    }
+
+    /// The side where no mark covers the name, with the least step away from
+    /// the dot. `None` where there is no such side: the name stays covered.
+    fn step_aside<'a>(
+        &mut self,
+        sides: impl Iterator<Item = &'a Side>,
+        size: f32,
+        marks: &[Rect],
+        free: impl Fn(Rect) -> bool,
+    ) -> Option<Side> {
+        let mut best: Option<(f32, Side)> = None;
+        for &side in sides {
+            self.push = 0.0;
+            // Past one mark there may be another.
+            for _ in 0..3 {
+                let r = self.text_rect(side, size);
+                let step = marks
+                    .iter()
+                    .filter(|m| crosses(m, &r))
+                    .map(|m| match side {
+                        Side::Right => m[2] - r[0],
+                        Side::Left => r[2] - m[0],
+                        Side::Above => r[3] - m[1],
+                        _ => m[3] - r[1],
+                    })
+                    .fold(0.0, f32::max);
+                if step == 0.0 {
+                    if free(r) && best.is_none_or(|b| self.push < b.0) {
+                        best = Some((self.push, side));
+                    }
+                    break;
+                }
+                self.push += step + 0.5;
+                if self.push > MAX_PUSH {
+                    break;
+                }
+            }
+        }
+        self.push = best.map_or(0.0, |b| b.0);
+        best.map(|b| b.1)
     }
 
     fn icon_rect(&self) -> Option<Rect> {
@@ -522,13 +590,32 @@ impl Labels {
                     };
                     // The side of the last time comes first: labels do not jump.
                     let last = old.get(&l.key).map(|o| o.1).filter(|s| sides.contains(s));
-                    let fit = last.iter().chain(sides).find(|s| {
-                        !l.lines.is_empty() && grid.free(&shift(l.text_rect(**s, size), pad))
+                    let aside = if l.kind == Kind::Dot && !l.lines.is_empty() {
+                        // Marks near the name, relative to the dot.
+                        let near = shift([-300.0, -80.0, 300.0, 80.0], 0.0);
+                        let marks: Vec<Rect> = scene
+                            .marks
+                            .iter()
+                            .filter(|m| crosses(m, &near))
+                            .map(|m| [m[0] - at[0], m[1] - at[1], m[2] - at[0], m[3] - at[1]])
+                            .collect();
+                        l.step_aside(last.iter().chain(sides), size, &marks, |r| {
+                            grid.free(&shift(r, pad))
+                        })
+                    } else {
+                        None
+                    };
+                    let fit = aside.or_else(|| {
+                        let mut all = last.iter().chain(sides);
+                        let free = |s: &&Side| {
+                            !l.lines.is_empty() && grid.free(&shift(l.text_rect(**s, size), pad))
+                        };
+                        all.find(free).copied()
                     });
                     match fit {
                         Some(s) => {
-                            l.side = *s;
-                            grid.take(shift(l.text_rect(*s, size), pad));
+                            l.side = s;
+                            grid.take(shift(l.text_rect(s, size), pad));
                         }
                         None if matches!(l.kind, Kind::Icon(_))
                             && (l.lines.is_empty() || zoom > l.style.min_zoom + 0.7) =>
@@ -613,6 +700,7 @@ impl Labels {
             return;
         };
         let on = scene.look.has(style.group)
+            && scene.look.class_alpha(class) > 0.0
             && (scene.look.has(Group::Labels) || style.icon.is_some())
             && (class != Class::HOUSE_NUMBER || scene.look.has(Group::Buildings));
         if !on || s.points.is_empty() {
@@ -647,6 +735,7 @@ impl Labels {
             lines,
             anchor,
             side: Side::Center,
+            push: 0.0,
             icon_only: false,
             kind,
             order,
@@ -913,7 +1002,7 @@ impl Labels {
             }
             let size = l.size(zoom);
             let ink = scene.look.label(l.style);
-            let group = scene.look.alpha(l.style.group);
+            let group = scene.look.alpha(l.style.group) * scene.look.class_alpha(l.class);
             let mut glyph = |s: Symbol,
                              pen: [f32; 2],
                              turn: [f32; 2],
@@ -1102,6 +1191,10 @@ impl Labels {
         out
     }
 
+    pub fn icon(&mut self, i: Icon) -> Sprite {
+        self.atlas.sprite(&self.fonts, Symbol::Icon(i))
+    }
+
     /// A number of an overlay, in the middle of `at`.
     pub fn number(
         &mut self,
@@ -1227,10 +1320,45 @@ mod tests {
             view: v,
             look: &Look::default(),
             language,
+            marks: &[],
         };
         l.place(&scene, &[(piece(), s)]);
         l.fade(0.0, true);
         l.emit(&scene, true)
+    }
+
+    #[test]
+    fn names_of_towns_step_out_of_marks() {
+        let town = [source(1, Class::CITY, "Алматы", vec![[2048, 2048]])];
+        let v = view(6.0, 0.0);
+        let name = |marks: &[Rect]| {
+            let mut l = Labels::default();
+            let scene = Scene {
+                view: &v,
+                look: &Look::default(),
+                language: Language::Ru,
+                marks,
+            };
+            l.place(&scene, &[(piece(), &town)]);
+            l.fade(0.0, true);
+            l.emit(&scene, true);
+            // The dot, then the text.
+            l.visible().next().unwrap().2[1]
+        };
+        let usual = name(&[]);
+        assert!(usual[0] > 400.0);
+        // On the dot itself, as the airport of the town.
+        let on = [388.0, 288.0, 412.0, 312.0];
+        let moved = name(&[on]);
+        assert!(
+            !crosses(&moved, &on) && moved[0] < usual[0] + MAX_PUSH,
+            "{moved:?}"
+        );
+        // On the right: the name goes elsewhere.
+        let right = [410.0, 280.0, 470.0, 320.0];
+        assert!(!crosses(&name(&[right]), &right));
+        // Everything is covered: the name does not disappear.
+        assert_eq!(name(&[[0.0, 0.0, 800.0, 600.0]]), usual);
     }
 
     #[test]

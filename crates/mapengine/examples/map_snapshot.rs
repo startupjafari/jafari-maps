@@ -4,13 +4,17 @@
 //!          [lang=ru] [size=1280x800] [ratio=1] [globe] [route]
 //!          [terrain=TERRAIN.jgf] [shading] [contours] [surface]
 //!          [color=CLASS:RRGGBB]… [buildings=OPACITY] [points]
+//!          [marks] [icons] [picture] [class=NAME:OPACITY]…
 
 use geoformat::{Container, FileKind};
 use mapengine::camera::{Camera, Projection, World};
 use mapengine::cluster::Clustering;
+use mapengine::cover::Coverage;
 use mapengine::engine::Engine;
+use mapengine::icons::Icon;
 use mapengine::labels::Language;
-use mapengine::overlay::{Overlay, OverlayKind};
+use mapengine::overlay::{Overlay, OverlayKind, Styles};
+use mapengine::picture::Picture;
 use mapengine::relief::Relief;
 use mapengine::style::{Group, Palette, Part, Theme};
 
@@ -48,6 +52,78 @@ fn crowd(e: &mut Engine, c: World) {
     e.cluster_overlay("crowd", groups);
 }
 
+/// `n` points on a grid of `step` pixels around the centre.
+fn grid(c: Camera, n: usize, step: f64) -> Vec<World> {
+    let side = (n as f64).sqrt().ceil();
+    let unit = step / (512.0 * c.zoom.exp2());
+    let at = |i: usize| {
+        let (x, y) = ((i as f64) % side, (i as f64 / side).floor());
+        World {
+            x: c.center.x + (x - side / 2.0 + 0.5) * unit,
+            y: c.center.y + (y - side / 2.0 + 0.5) * unit,
+        }
+    };
+    (0..n).map(at).collect()
+}
+
+/// Points with signs; with `all` every sign there is, otherwise a mixture.
+fn marks(e: &mut Engine, c: Camera, all: bool) {
+    let n = if all { Icon::ALL.len() } else { 49 };
+    let hues = [0x2f6fd0, 0xc2702a, 0x2c8a62, 0xcf4650, 0x6d51c9, 0x1f8296];
+    let color = |i: usize| {
+        let [r, g, b] = mapengine::style::rgb(hues[i % hues.len()]);
+        [r, g, b, 1.0]
+    };
+    let ready = |i: usize| !all && i.is_multiple_of(5);
+    let points = Overlay {
+        kind: OverlayKind::Points,
+        parts: vec![grid(c, n, if all { 64.0 } else { 90.0 })],
+        polygons: vec![],
+        color: color(0),
+        width: if all { 40.0 } else { 24.0 },
+        outline_color: [1.0; 4],
+        outline: 2.0,
+        order: 0,
+    };
+    e.set_overlay("marks", Some(points));
+    let styles = Styles {
+        counts: (0..n as u32)
+            .map(|i| if ready(i as usize) { i * i + 7 } else { 1 })
+            .collect(),
+        colors: (0..n).map(color).collect(),
+        widths: vec![],
+        icons: Icon::ALL
+            .iter()
+            .cycle()
+            .take(n)
+            .copied()
+            .map(Some)
+            .collect(),
+        ink: [1.0; 4],
+    };
+    e.style_overlay("marks", styles);
+}
+
+/// A made-up field of colours: only to look at the drawing.
+fn field(t: geocore::TileId) -> Vec<u8> {
+    let n = f64::from(1u32 << t.z);
+    let mut out = Vec::with_capacity(256 * 256 * 4);
+    for y in 0..256 {
+        for x in 0..256 {
+            let u = (f64::from(t.x) + f64::from(x) / 256.0) / n * 400.0;
+            let v = (f64::from(t.y) + f64::from(y) / 256.0) / n * 400.0;
+            let k = ((u.sin() + (v * 1.3).cos() + (u * 0.4 + v).sin()) / 3.0).max(0.0);
+            out.extend([
+                40,
+                (200.0 * k) as u8 + 40,
+                230,
+                (k * 400.0).min(220.0) as u8,
+            ]);
+        }
+    }
+    out
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 5 {
@@ -65,6 +141,7 @@ fn main() {
     let mut setup: Vec<Setup> = Vec::new();
     let (mut relief, mut terrain) = (Relief::default(), None);
     let mut palette = Palette::default();
+    let mut pictures = false;
     for a in &args[5..] {
         match a.split_once('=').unwrap_or((a, "")) {
             ("terrain", v) => {
@@ -93,6 +170,15 @@ fn main() {
                 let c = camera.center;
                 setup.push(Box::new(move |e| crowd(e, c)));
             }
+            ("marks", _) => setup.push(Box::new(move |e| marks(e, camera, false))),
+            ("icons", _) => setup.push(Box::new(move |e| marks(e, camera, true))),
+            ("class", v) => {
+                let (name, v) = v.split_once(':').expect("NAME:OPACITY");
+                let class = geocore::Class::by_name(name).expect("a known class");
+                let v = num(v) as f32;
+                setup.push(Box::new(move |e| e.set_class_opacity(class, v)));
+            }
+            ("picture", _) => pictures = true,
             ("theme", v) => {
                 let t = if v == "light" {
                     Theme::Light
@@ -177,6 +263,26 @@ fn main() {
             bench.settle_relief(Some(&file), t);
         }
         None => bench.settle(&file),
+    }
+    if pictures {
+        let [w, s, e, n] = common::KAZAKHSTAN;
+        let p = Picture {
+            data: Coverage {
+                min: World::from_lnglat(w, n),
+                max: World::from_lnglat(e, s),
+                min_zoom: 2,
+                max_zoom: 7,
+            },
+            opacity: 0.7,
+            order: 0,
+        };
+        bench.engine.set_picture("field", Some(p), true);
+        while !bench.engine.idle() {
+            bench.frame(100.0);
+            for t in bench.engine.picture_wanted("field").to_vec() {
+                bench.engine.picture_ready("field", t, Some(field(t)));
+            }
+        }
     }
     let px = bench.picture();
     common::write_png(args[1].as_ref(), px, bench.pixels());

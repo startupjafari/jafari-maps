@@ -49,10 +49,11 @@ struct Row {
 struct Draw {
     offset: vec2f,
     scale: f32,
-    pad: f32,
+    // Of a picture.
+    opacity: f32,
     clip: vec4f,
-    // Place of the tile corner in the terrain tile, share of it per tile
-    // unit, drop of the skirt; negative when there is no terrain tile.
+    // Place of the tile corner in the terrain tile or picture, share of it
+    // per tile unit, drop of the skirt; negative when there is no terrain tile.
     relief: vec4f,
 }
 
@@ -68,6 +69,7 @@ const FAR: f32 = 5.0;
 @group(0) @binding(3) var atlas: texture_2d<f32>;
 @group(0) @binding(4) var smooth_sampler: sampler;
 @group(1) @binding(0) var slopes: texture_2d<f32>;
+@group(1) @binding(0) var picture: texture_2d<f32>;
 @group(1) @binding(1) var heights: texture_2d<f32>;
 @group(2) @binding(0) var flat_layers: texture_2d_array<f32>;
 
@@ -218,6 +220,8 @@ fn line(i: u32, a_unit: vec2f, b_unit: vec2f, row_flags: vec2u, start: f32, casi
     let row = rows[min(row_flags.x, ROWS - 1u)];
     var color = row.ink;
     var width = row.size.x;
+    // A gap without dashes marks a translucent class, see style.rs.
+    let whole = row.size.z <= 0.0 && row.size.w > 0.0;
     if casing {
         color = row.casing;
         width += 2.0 * row.size.y;
@@ -248,7 +252,7 @@ fn line(i: u32, a_unit: vec2f, b_unit: vec2f, row_flags: vec2u, start: f32, casi
     out.at = vec4f(along, across, at.clip.w, at.facing);
     out.color = vec4f(color.rgb, color.a * thin);
     out.size = vec4f(len, half, select(row.size.zw, vec2f(0.0), casing));
-    out.flags = row_flags.y;
+    out.flags = row_flags.y | select(0u, 32768u, whole);
     out.start = start * draw.scale;
     out.mark = vec4f(mix(color.rgb, row.casing.rgb, 1.0), select(0.0, 1.0, !casing));
     return out;
@@ -294,6 +298,10 @@ fn fs_line(in: LineOut) -> @location(0) vec4f {
         let s = in.start + clamp(in.at.x, 0.0, len);
         let m = s - floor(s / period) * period;
         alpha *= clamp((in.size.z / 2.0 - abs(m - in.size.z / 2.0)) / gx + 0.5, 0.0, 1.0);
+    }
+    // Pieces of a translucent line must not cover their joint twice.
+    if (in.flags & 32768u) != 0u && (in.at.x < 0.0 || in.at.x >= len) {
+        discard;
     }
     var rgb = in.color.rgb;
     // Chevrons on one-way streets.
@@ -472,6 +480,32 @@ fn fs_shade(in: ShadeOut) -> @location(0) vec4f {
         alpha *= 1.0 - smoothstep(FAR * 0.55, FAR * 0.98, in.depth.x / g.eye.w) * (1.0 - g.globe.x);
     }
     return vec4f(ink.rgb, alpha);
+}
+
+// --------------------------------------------------------------- pictures --
+
+struct PictureOut {
+    @builtin(position) clip: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) depth: vec2f,
+}
+
+@vertex
+fn vs_picture(@location(0) pos: vec4i) -> PictureOut {
+    // The grid may be cut at the bounds of the layer without a seam.
+    let p = clamp(vec2f(pos.xy), draw.clip.xy, draw.clip.zw);
+    let at = place(draw.offset + p * draw.scale, 0.0);
+    return PictureOut(at.clip, draw.relief.xy + p * draw.relief.z, vec2f(at.clip.w, at.facing));
+}
+
+@fragment
+fn fs_picture(in: PictureOut) -> @location(0) vec4f {
+    // Colours are stored multiplied by their opacity.
+    let c = textureSampleLevel(picture, smooth_sampler, in.uv, 0.0);
+    if in.depth.y < 0.0 || c.a <= 0.0 {
+        discard;
+    }
+    return vec4f(haze(c.rgb / c.a, in.depth.x), c.a * draw.opacity);
 }
 
 // Height above the sea at a place in the terrain tile.

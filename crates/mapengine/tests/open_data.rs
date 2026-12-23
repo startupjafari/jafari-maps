@@ -1,0 +1,369 @@
+//! Pictures, ready marks and opacity of classes, checked on real frames.
+
+use geocore::{Class, FeatureId, Layer, SourceKind, TileId};
+use geoformat::tile::{Tile, TileFeature, TileGeom, TileLayer};
+use mapengine::camera::{Camera, Projection, World};
+use mapengine::cover::Coverage;
+use mapengine::overlay::{Overlay, OverlayKind, Styles};
+use mapengine::picture::Picture;
+use mapengine::prepare::prepare;
+use mapengine::style::{SCENE, Theme};
+
+mod common;
+use common::Bench;
+
+const SIDE: usize = 400;
+
+fn at(px: &[u8], x: usize, y: usize) -> [u8; 3] {
+    let i = (y * SIDE + x) * 4;
+    [px[i], px[i + 1], px[i + 2]]
+}
+
+fn close(a: [u8; 3], b: [u8; 3]) -> bool {
+    a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 3)
+}
+
+fn land() -> [u8; 3] {
+    let c = SCENE.land[0];
+    [16, 8, 0].map(|s| (c >> s) as u8)
+}
+
+fn camera(zoom: f64) -> Camera {
+    Camera {
+        center: World::from_lnglat(68.0, 48.0),
+        zoom,
+        bearing: 0.0,
+        pitch: 0.0,
+    }
+}
+
+fn plain(rgba: [u8; 4]) -> Vec<u8> {
+    rgba.repeat(256 * 256)
+}
+
+fn picture(min_zoom: u8, max_zoom: u8) -> Picture {
+    Picture {
+        data: Coverage {
+            min: World::from_lnglat(60.0, 55.0),
+            max: World::from_lnglat(76.0, 40.0),
+            min_zoom,
+            max_zoom,
+        },
+        opacity: 1.0,
+        order: 0,
+    }
+}
+
+/// Draws until nothing is missing; `answer` gives picture tiles of `id`.
+fn settle(b: &mut Bench, id: &str, mut answer: impl FnMut(TileId) -> Option<Vec<u8>>) -> usize {
+    let mut asked = 0;
+    for _ in 0..60 {
+        b.frame(100.0);
+        for t in b.engine.wanted().to_vec() {
+            b.engine.tile_empty(t);
+        }
+        for t in b.engine.picture_wanted(id).to_vec() {
+            asked += 1;
+            assert!(b.engine.picture_ready(id, t, answer(t)));
+        }
+        if b.engine.idle() {
+            return asked;
+        }
+    }
+    panic!("the map never settles");
+}
+
+const RED: [u8; 4] = [255, 0, 0, 255];
+const GREEN: [u8; 4] = [0, 255, 0, 255];
+
+#[test]
+fn a_picture_fills_its_bounds_and_nothing_else() {
+    for (projection, zoom, pitch) in [
+        (Projection::Mercator, 3.4, 0.0),
+        (Projection::Mercator, 3.2, 55.0),
+        (Projection::Globe, 3.0, 0.0),
+        (Projection::Mercator, 0.0, 0.0),
+    ] {
+        let mut b = Bench::new([400, 400], 1.0);
+        b.engine.set_projection(projection);
+        b.engine.jump(Camera {
+            pitch,
+            ..camera(zoom)
+        });
+        // The first zoom is deeper than a view of the world needs.
+        b.engine.set_picture("rain", Some(picture(1, 5)), true);
+        settle(&mut b, "rain", |_| Some(plain(RED)));
+        let px = b.picture();
+        let view = b.engine.view();
+        let see = |lng, lat| {
+            let p = view.project(World::from_lnglat(lng, lat)).unwrap();
+            at(&px, p[0] as usize, p[1] as usize)
+        };
+        for (lng, lat) in [(61.0, 48.0), (75.0, 48.0), (68.0, 43.5), (68.0, 52.0)] {
+            assert_eq!(see(lng, lat), [255, 0, 0], "{projection:?} {pitch}");
+        }
+        assert_ne!(see(57.0, 48.0), [255, 0, 0], "{projection:?} {pitch}");
+        assert_ne!(see(79.0, 48.0), [255, 0, 0], "{projection:?} {pitch}");
+    }
+}
+
+#[test]
+fn deep_zooms_stretch_the_last_tile() {
+    let mut b = Bench::new([400, 400], 1.0);
+    b.engine.jump(camera(18.0));
+    b.engine.set_picture("p", Some(picture(3, 6)), true);
+    // The left half of a tile is red; its middle is where the camera is.
+    let id = TileId { z: 6, x: 44, y: 22 };
+    let world = World {
+        x: (f64::from(id.x) + 0.5) / 64.0,
+        y: (f64::from(id.y) + 0.5) / 64.0,
+    };
+    b.engine.jump(Camera {
+        center: world,
+        ..camera(18.0)
+    });
+    let half: Vec<u8> = (0..256 * 256)
+        .flat_map(|i| if i % 256 < 128 { RED } else { GREEN })
+        .collect();
+    let mut seen = Vec::new();
+    settle(&mut b, "p", |t| {
+        seen.push(t);
+        Some(half.clone())
+    });
+    assert!(
+        seen.iter().all(|t| t.z <= 6) && seen.contains(&id),
+        "{seen:?}"
+    );
+    // One texel is 8192 pixels wide: only its colour in the middle is known.
+    let c = at(&b.picture(), 200, 200);
+    assert!(c[0].abs_diff(128) < 4 && c[1].abs_diff(128) < 4, "{c:?}");
+    // The layer is not asked for when the whole world is seen at once.
+    b.engine.set_picture("p", Some(picture(9, 12)), true);
+    b.engine.jump(camera(4.0));
+    assert_eq!(settle(&mut b, "p", |_| None), 0);
+}
+
+#[test]
+fn others_stand_in_for_missing_tiles() {
+    let mut b = Bench::new([400, 400], 1.0);
+    b.engine.jump(camera(4.0));
+    b.engine.set_picture("p", Some(picture(2, 8)), true);
+    settle(&mut b, "p", |_| Some(plain(RED)));
+    let middle = |b: &Bench| at(&b.picture(), 200, 200);
+    for zoom in [5.0, 6.0, 3.0, 2.0] {
+        b.engine.jump(camera(zoom));
+        b.frame(16.0);
+        assert!(!b.engine.picture_wanted("p").is_empty(), "{zoom}");
+        assert_eq!(middle(&b), [255, 0, 0], "{zoom}");
+    }
+    // Known to be empty is not the same as missing.
+    b.engine.jump(camera(5.0));
+    settle(&mut b, "p", |_| None);
+    assert_eq!(middle(&b), land());
+}
+
+#[test]
+fn new_contents_replace_old_ones_without_a_gap() {
+    let mut b = Bench::new([400, 400], 1.0);
+    b.engine.jump(camera(4.0));
+    b.engine.set_picture("p", Some(picture(2, 8)), true);
+    settle(&mut b, "p", |_| Some(plain(RED)));
+    // Opacity alone asks for nothing.
+    let mut p = picture(2, 8);
+    p.opacity = 0.5;
+    b.engine.set_picture("p", Some(p), false);
+    assert_eq!(settle(&mut b, "p", |_| None), 0);
+    let half = land().map(|v| v / 2);
+    let c = at(&b.picture(), 200, 200);
+    assert!(close(c, [half[0] + 128, half[1], half[2]]), "{c:?}");
+    b.engine.set_picture("p", Some(picture(2, 8)), true);
+    b.frame(16.0);
+    assert_eq!(at(&b.picture(), 200, 200), [255, 0, 0]);
+    let mut old = Bench::new([400, 400], 1.0);
+    std::mem::swap(&mut old, &mut b);
+    // Nothing came: what is old must go.
+    old.engine.expire_picture("p");
+    old.frame(16.0);
+    assert_eq!(at(&old.picture(), 200, 200), land());
+    settle(&mut old, "p", |_| Some(plain(GREEN)));
+    assert_eq!(at(&old.picture(), 200, 200), [0, 255, 0]);
+    // A tile of a layer that is gone changes nothing.
+    old.engine.set_picture("p", None, false);
+    let t = TileId { z: 5, x: 22, y: 11 };
+    assert!(old.engine.picture_ready("p", t, Some(plain(RED))));
+    old.frame(16.0);
+    assert_eq!(at(&old.picture(), 200, 200), land());
+}
+
+#[test]
+fn transparent_pixels_leave_no_rim_and_bad_sizes_are_refused() {
+    let mut b = Bench::new([400, 400], 1.0);
+    b.engine.jump(camera(4.9));
+    b.engine.set_theme(Theme::Light);
+    b.engine.set_picture("p", Some(picture(0, 0)), true);
+    // White next to transparent black, stretched 16 times.
+    let stripes: Vec<u8> = (0..256 * 256)
+        .flat_map(|i| if i % 2 == 0 { [255; 4] } else { [0; 4] })
+        .collect();
+    settle(&mut b, "p", |_| Some(stripes.clone()));
+    let px = b.picture();
+    let darkest = (100..300).map(|x| at(&px, x, 200)[0]).min().unwrap();
+    assert!(darkest >= (SCENE.land[1] >> 16) as u8, "{darkest}");
+    let t = TileId { z: 0, x: 0, y: 0 };
+    for bad in [vec![0; 12], vec![1; 4 * 1025 * 1025], vec![1, 2, 3]] {
+        assert!(!b.engine.picture_ready("p", t, Some(bad)));
+    }
+}
+
+#[test]
+fn pictures_leave_when_memory_is_short() {
+    let mut b = Bench::new([400, 400], 1.0);
+    b.engine.jump(camera(5.0));
+    b.engine.set_picture("p", Some(picture(2, 9)), true);
+    settle(&mut b, "p", |_| Some(plain(RED)));
+    let full = b.engine.gpu_bytes();
+    b.engine.budget = 1;
+    b.engine.jump(Camera {
+        center: World::from_lnglat(10.0, 10.0),
+        ..camera(5.0)
+    });
+    b.frame(16.0);
+    b.frame(16.0);
+    assert!(b.engine.gpu_bytes() + 256 * 1024 < full);
+    assert!(b.engine.picture_wanted("p").is_empty(), "out of its bounds");
+}
+
+fn points(coords: Vec<World>) -> Overlay {
+    Overlay {
+        kind: OverlayKind::Points,
+        parts: vec![coords],
+        polygons: vec![],
+        color: [0.0, 0.0, 1.0, 1.0],
+        width: 40.0,
+        outline_color: [1.0; 4],
+        outline: 0.0,
+        order: 0,
+    }
+}
+
+#[test]
+fn marks_have_their_own_colours_sizes_and_signs() {
+    use mapengine::icons::Icon;
+    let mut b = Bench::new([400, 400], 1.0);
+    b.engine.jump(camera(10.0));
+    let c = camera(10.0).center;
+    let step = 100.0 / (512.0 * 1024.0);
+    let place = |i: f64| World {
+        x: c.x + step * i,
+        ..c
+    };
+    let list = vec![place(-1.0), place(0.0), place(1.0)];
+    b.engine.set_overlay("m", Some(points(list.clone())));
+    b.engine.style_overlay(
+        "m",
+        Styles {
+            counts: vec![1, 1, 55],
+            colors: vec![
+                [1.0, 0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0, 1.0],
+            ],
+            widths: vec![40.0, 80.0, 40.0],
+            icons: vec![None, Some(Icon::Dot), None],
+            ink: [1.0; 4],
+        },
+    );
+    settle(&mut b, "", |_| None);
+    let px = b.picture();
+    assert_eq!(at(&px, 100, 200), [255, 0, 0]);
+    assert_eq!(at(&px, 200, 235), [0, 255, 0], "twice as large");
+    assert_eq!(at(&px, 200, 200), [255, 255, 255], "the sign");
+    let ink = |y| (285..316).filter(|x| at(&px, *x, y)[0] > 200).count();
+    let white: usize = (190..210).map(ink).sum();
+    assert!(white > 10, "the number: {white}");
+    // Replacing the layer needs one frame and shows no other one.
+    b.engine.set_overlay("m", Some(points(list)));
+    assert!(b.engine.needs_frame());
+    b.frame(16.0);
+    assert_eq!(at(&b.picture(), 100, 200), [0, 0, 255]);
+    assert!(!b.engine.needs_frame());
+}
+
+const ID: TileId = TileId {
+    z: 14,
+    x: 11692,
+    y: 6011,
+};
+
+/// A river with many joints, and a lake on the right.
+fn water() -> Tile {
+    let feature = |i, class, geom, points| TileFeature {
+        id: FeatureId::new(SourceKind::Way, i),
+        class,
+        geom,
+        parts: vec![points],
+        attrs: vec![],
+    };
+    let bends = (0..60).map(|i| [500 + i * 25, 2048 + (i % 2) * 6]);
+    Tile {
+        layers: vec![
+            TileLayer {
+                layer: Layer::Waterway,
+                features: vec![feature(1, Class::RIVER, TileGeom::Line, bends.collect())],
+            },
+            TileLayer {
+                layer: Layer::Water,
+                features: vec![feature(
+                    2,
+                    Class::LAKE,
+                    TileGeom::Polygon,
+                    vec![[3000, 0], [4000, 0], [4000, 4000], [3000, 4000]],
+                )],
+            },
+        ],
+    }
+}
+
+#[test]
+fn hidden_classes_are_not_drawn_and_not_found() {
+    let mut b = Bench::new([400, 400], 1.0);
+    let n = f64::from(1u32 << 14);
+    b.engine.jump(Camera {
+        center: World {
+            x: (f64::from(ID.x) + 0.5) / n,
+            y: (f64::from(ID.y) + 0.5) / n,
+        },
+        ..camera(14.0)
+    });
+    b.frame(16.0);
+    let blob = water().to_blob().unwrap();
+    b.engine.tile_ready(ID, prepare(14, &water()), blob);
+    settle(&mut b, "", |_| None);
+    let (river, lake) = ([100usize, 200usize], [350usize, 100usize]);
+    let found = |b: &mut Bench, p: [usize; 2]| {
+        let q = b.engine.query(p.map(|v| v as f64), 2.0);
+        q.first().map(|f| f.class)
+    };
+    let px = b.picture();
+    let solid = at(&px, river[0], river[1]);
+    assert_ne!(solid, land());
+    assert_eq!(found(&mut b, river), Some(Class::RIVER));
+    b.engine.set_class_opacity(Class::RIVER, 0.5);
+    b.engine.set_class_opacity(Class::LAKE, 0.0);
+    // Answers follow at once, before the next frame.
+    assert_eq!(found(&mut b, lake), None);
+    settle(&mut b, "", |_| None);
+    let px = b.picture();
+    assert_eq!(at(&px, lake[0], lake[1]), land());
+    let mean = [0, 1, 2].map(|i| ((u16::from(solid[i]) + u16::from(land()[i])) / 2) as u8);
+    // Joints are not covered twice.
+    let row: Vec<[u8; 3]> = (80..185).map(|x| at(&px, x, river[1])).collect();
+    let far = row.iter().filter(|c| !close(**c, mean)).count();
+    assert!(far <= row.len() / 20, "{far} differ from {mean:?}: {row:?}");
+    assert_eq!(found(&mut b, river), Some(Class::RIVER));
+    b.engine.set_class_opacity(Class::RIVER, 0.0);
+    assert_eq!(found(&mut b, river), None);
+    b.engine.set_class_opacity(Class::LAKE, 1.0);
+    settle(&mut b, "", |_| None);
+    assert_eq!(found(&mut b, lake), Some(Class::LAKE));
+}

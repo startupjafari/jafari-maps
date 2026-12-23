@@ -1,7 +1,7 @@
 // Decodes and prepares tiles away from the main thread.
 interface Job {
   id: number;
-  /** Zoom plus 32 × kind, as the engine names tiles. */
+  /** Zoom plus 32 × kind, as the engine names tiles; kind 3 is an image file. */
   zoom: number;
   x: number;
   y: number;
@@ -27,7 +27,30 @@ const scope = self as unknown as {
   postMessage(message: unknown, transfer?: Transferable[]): void;
 };
 
+/** Pixels of an image file; the engine takes squares only. */
+async function picture(blob: ArrayBuffer): Promise<Uint8Array> {
+  const image = await createImageBitmap(new Blob([blob]), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+  try {
+    const { width, height } = image;
+    if (width !== height || width > 1024) throw new Error(`a picture of ${width} × ${height}`);
+    const pen = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true })!;
+    pen.drawImage(image, 0, 0);
+    return new Uint8Array(pen.getImageData(0, 0, width, height).data.buffer);
+  } finally {
+    image.close();
+  }
+}
+
 scope.onmessage = async ({ data: { id, zoom, x, y, source, blob } }) => {
+  if (zoom >> 5 === 3) {
+    try {
+      const prepared = await picture(blob);
+      scope.postMessage({ id, prepared, blob }, [prepared.buffer as ArrayBuffer, blob]);
+    } catch (e) {
+      scope.postMessage({ id, error: String(e) });
+    }
+    return;
+  }
   let glue: Glue;
   try {
     glue = await ready;

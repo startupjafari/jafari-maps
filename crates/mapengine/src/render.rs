@@ -4,7 +4,7 @@
 use crate::camera::View;
 use crate::cover::{Piece, Placement, Reach, local_rect};
 use crate::labels::{Quad, Quads};
-use crate::overlay::{AreaVertex, Built, Step, Stroke};
+use crate::overlay::{AreaVertex, Built, Marks, Step, Stroke};
 use crate::prepare::{
     FILL_WATER, FillVertex, LINE_BUILDING, LINE_ROAD, LINE_TUNNEL, LineInstance, MeshVertex,
     Prepared, Range,
@@ -49,7 +49,8 @@ struct Globals {
 struct DrawData {
     offset: [f32; 2],
     scale: f32,
-    pad: f32,
+    /// Of a picture.
+    opacity: f32,
     clip: [f32; 4],
     relief: [f32; 4],
 }
@@ -69,6 +70,23 @@ pub struct GpuTerrain {
     slopes: wgpu::Texture,
     group: wgpu::BindGroup,
     pub bytes: usize,
+}
+
+/// Texture of one tile of a picture layer.
+pub struct GpuPicture {
+    group: wgpu::BindGroup,
+    pub bytes: usize,
+}
+
+/// A part of such a tile at its place on the map.
+pub struct Sheet<'a> {
+    pub place: Placement,
+    /// Visible part of the place, tile units.
+    pub clip: [f32; 4],
+    pub gpu: &'a GpuPicture,
+    /// Corner in the texture (0..=1) and share of it per tile unit.
+    pub window: [f32; 3],
+    pub opacity: f32,
 }
 
 /// A buffer that grows and is rewritten every frame.
@@ -117,6 +135,7 @@ struct Layers {
     mesh: Solid,
     user_area: wgpu::RenderPipeline,
     stroke: wgpu::RenderPipeline,
+    picture: wgpu::RenderPipeline,
 }
 
 /// Buildings. Translucent ones are drawn twice, first only into the depth:
@@ -130,13 +149,16 @@ struct Solid {
 struct Shading {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
-    /// Square grids of [`GRIDS`] cells; the last one has a skirt.
-    vertices: wgpu::Buffer,
-    indices: wgpu::Buffer,
-    ranges: [std::ops::Range<u32>; 3],
     /// Stands in for textures that a tile does not have.
     blank: wgpu::TextureView,
     nothing: wgpu::BindGroup,
+}
+
+/// Square grids of [`GRIDS`] cells; the last one has a skirt.
+struct Grids {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    ranges: [std::ops::Range<u32>; 3],
 }
 
 /// What the raised surface needs. The flat map is first drawn from above into
@@ -178,7 +200,10 @@ pub struct Renderer {
     back: wgpu::RenderPipeline,
     layers: Layers,
     quad: wgpu::RenderPipeline,
+    grids: OnceCell<Grids>,
     shading: OnceCell<Shading>,
+    /// One texture for the fragment shader.
+    picture_layout: wgpu::BindGroupLayout,
     raised: Option<Raised>,
     layout: wgpu::BindGroupLayout,
     group: wgpu::BindGroup,
@@ -202,11 +227,11 @@ pub struct Frame<'a> {
     pub pieces: Vec<(Piece, &'a GpuTile)>,
     /// 0 = flat buildings, 1 = full height.
     pub growth: f32,
+    /// Above land and water, the lowest first.
+    pub sheets: Vec<Sheet<'a>>,
     pub overlay: Option<&'a Built>,
     pub quads: &'a Quads,
-    pub points: &'a [Quad],
-    /// Above everything.
-    pub groups: &'a [Quad],
+    pub marks: &'a Marks,
     pub relief: Option<ReliefFrame<'a>>,
 }
 
@@ -332,7 +357,8 @@ impl Maker<'_> {
             })
     }
 
-    fn layers(&self) -> Layers {
+    fn layers(&self, picture: &wgpu::BindGroupLayout) -> Layers {
+        let with_picture = [self.layouts[0], Some(picture)];
         let line_attributes = wgpu::vertex_attr_array![0 => Sint16x4, 1 => Uint16x2, 2 => Float32];
         let line_buffer = Some((size_of::<LineInstance>(), true, &line_attributes[..]));
         Layers {
@@ -373,6 +399,11 @@ impl Maker<'_> {
                 )),
                 false,
             ),
+            picture: Maker {
+                layouts: &with_picture,
+                ..*self
+            }
+            .make("vs_picture", "fs_picture", GRID, false),
         }
     }
 }
@@ -505,6 +536,7 @@ impl Renderer {
                 },
             ],
         });
+        let picture_layout = texture_layout(&device, &[(true, false)]);
         let maker = Maker {
             device: &device,
             shader: &shader,
@@ -550,7 +582,7 @@ impl Renderer {
         let vertex = wgpu::BufferUsages::VERTEX;
         Self {
             back: maker.make("vs_back", "fs_back", None, false),
-            layers: maker.layers(),
+            layers: maker.layers(&picture_layout),
             quad: maker.make(
                 "vs_quad",
                 "fs_quad",
@@ -561,7 +593,9 @@ impl Renderer {
                 )),
                 false,
             ),
+            grids: OnceCell::new(),
             shading: OnceCell::new(),
+            picture_layout,
             raised: None,
             group: Self::group(&device, &layout, &globals, &rows, &draws.buffer, &atlas),
             layout,
@@ -661,6 +695,48 @@ impl Renderer {
         }
     }
 
+    fn grids(&self) -> &Grids {
+        self.grids.get_or_init(|| {
+            let (vertices, indices, ranges) = grids();
+            let make = |usage, contents| {
+                self.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("grid"),
+                        contents,
+                        usage,
+                    })
+            };
+            Grids {
+                vertices: make(wgpu::BufferUsages::VERTEX, bytemuck::cast_slice(&vertices)),
+                indices: make(wgpu::BufferUsages::INDEX, bytemuck::cast_slice(&indices)),
+                ranges,
+            }
+        })
+    }
+
+    /// A square of `rgba`, straight alpha; `None` when the size is wrong.
+    pub fn upload_picture(&self, mut rgba: Vec<u8>) -> Option<GpuPicture> {
+        let side = (rgba.len() / 4).isqrt();
+        if !(1..=1024).contains(&side) || side * side * 4 != rgba.len() {
+            return None;
+        }
+        // Filtering mixes colours by their weight only when they carry it:
+        // transparent pixels would leave dark rims.
+        for p in rgba.as_chunks_mut::<4>().0 {
+            let a = u16::from(p[3]);
+            for v in &mut p[..3] {
+                *v = ((u16::from(*v) * a + 127) / 255) as u8;
+            }
+        }
+        let t = self.texture([side as u32; 2], wgpu::TextureFormat::Rgba8Unorm);
+        self.write(&t, [0; 2], [side; 2], &rgba);
+        let view = t.create_view(&Default::default());
+        Some(GpuPicture {
+            group: view_group(&self.device, &self.picture_layout, &[&view]),
+            bytes: rgba.len(),
+        })
+    }
+
     fn shading(&self) -> &Shading {
         self.shading.get_or_init(|| {
             let layout = texture_layout(&self.device, &[(true, false), (false, false)]);
@@ -673,15 +749,6 @@ impl Renderer {
                 layouts: &[Some(&self.layout), Some(&layout)],
             }
             .make("vs_shade", "fs_shade", GRID, false);
-            let (vertices, indices, ranges) = grids();
-            let make = |usage, contents| {
-                self.device
-                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("grid"),
-                        contents,
-                        usage,
-                    })
-            };
             let blank = |format| {
                 self.texture([1, 1], format)
                     .create_view(&Default::default())
@@ -690,11 +757,8 @@ impl Renderer {
             let blank = blank(wgpu::TextureFormat::R32Float);
             Shading {
                 nothing: view_group(&self.device, &layout, &[&level, &blank]),
-                vertices: make(wgpu::BufferUsages::VERTEX, bytemuck::cast_slice(&vertices)),
-                indices: make(wgpu::BufferUsages::INDEX, bytemuck::cast_slice(&indices)),
                 layout,
                 pipeline,
-                ranges,
                 blank,
             }
         })
@@ -840,7 +904,7 @@ impl Renderer {
             t.size[0] as usize * t.size[1] as usize * 4 * (SLICES + 4)
         });
         let grid = self
-            .shading
+            .grids
             .get()
             .map_or(0, |s| s.vertices.size() + s.indices.size());
         t + slices
@@ -935,7 +999,12 @@ impl Renderer {
                 if look.theme == Theme::Dark { 1.0 } else { 0.15 },
                 0.0,
             ]),
-            cap: style::row_of(Class::OCEAN).map_or([0.0; 4], |i| f.rows[usize::from(i)].ink),
+            cap: {
+                let sea =
+                    style::row_of(Class::OCEAN).map_or([0.0; 4], |i| f.rows[usize::from(i)].ink);
+                let land = look.scene(Surface::Land, SCENE.land);
+                [0, 1, 2, 3].map(|i| land[i] + (sea[i] - land[i]) * sea[3])
+            },
         }
     }
 
@@ -1002,11 +1071,8 @@ impl Renderer {
         if let Some(r) = &f.relief {
             let contours = overlay + 1;
             if let (Some(pipeline), true) = (shade, r.shade > 0.0) {
-                let s = self.shading();
-                let grid = s.ranges[usize::from(f.view.globe > 0.0)].clone();
+                let grid = self.set_grid(pass, f);
                 pass.set_pipeline(pipeline);
-                pass.set_vertex_buffer(0, s.vertices.slice(..));
-                pass.set_index_buffer(s.indices.slice(..), wgpu::IndexFormat::Uint32);
                 for (i, plot) in r.plots.iter().enumerate() {
                     if let Some(t) = plot.tile
                         && shown(plot.place)
@@ -1024,6 +1090,18 @@ impl Renderer {
         }
         lines(pass, 0, false);
         fills(pass, FILL_WATER..=FILL_WATER + 1);
+        if !f.sheets.is_empty() {
+            let first = Self::first_sheet(f);
+            let grid = self.set_grid(pass, f);
+            pass.set_pipeline(&p.picture);
+            for (i, s) in f.sheets.iter().enumerate() {
+                if shown(s.place) {
+                    pass.set_bind_group(0, group, &slot(first + i));
+                    pass.set_bind_group(1, &s.gpu.group, &[]);
+                    pass.draw_indexed(grid.clone(), 0, 0..1);
+                }
+            }
+        }
         let flat = f.growth <= 0.0;
         for key in keys.into_iter().filter(|k| *k > 0) {
             if key == LINE_BUILDING {
@@ -1041,6 +1119,20 @@ impl Renderer {
         }
     }
 
+    /// Cells of a tile that lies on the ground: more where that is bent.
+    fn set_grid(&self, pass: &mut wgpu::RenderPass, f: &Frame) -> std::ops::Range<u32> {
+        let g = self.grids();
+        pass.set_vertex_buffer(0, g.vertices.slice(..));
+        pass.set_index_buffer(g.indices.slice(..), wgpu::IndexFormat::Uint32);
+        g.ranges[usize::from(f.view.globe > 0.0)].clone()
+    }
+
+    /// Slot of the first sheet: after everything of [`Self::slots`] before.
+    fn first_sheet(f: &Frame) -> usize {
+        let relief = f.relief.as_ref();
+        f.pieces.len() + 1 + relief.map_or(0, |r| r.contours.len() + r.plots.len())
+    }
+
     fn meshes(
         &self,
         pass: &mut wgpu::RenderPass,
@@ -1050,7 +1142,12 @@ impl Renderer {
         shown: &dyn Fn(Placement) -> bool,
         raised: bool,
     ) {
-        if f.growth > 0.0 && f.look.alpha(Group::Buildings) < 1.0 {
+        let clear = |c| f.look.class_alpha(c) < 1.0;
+        if f.growth > 0.0
+            && (f.look.alpha(Group::Buildings) < 1.0
+                || clear(Class::BUILDING)
+                || clear(Class::BUILDING_PART))
+        {
             self.mesh_pass(pass, f, &solid.depth, group, shown, raised);
         }
         self.mesh_pass(pass, f, &solid.color, group, shown, raised);
@@ -1123,7 +1220,7 @@ impl Renderer {
             DrawData {
                 offset: o.map(|v| v as f32),
                 scale: (side / 4096.0) as f32,
-                pad: 0.0,
+                opacity: 1.0,
                 clip,
                 relief: window(plot, side),
             }
@@ -1138,7 +1235,7 @@ impl Renderer {
         slots.push(f.overlay.map_or(DrawData::zeroed(), |b| DrawData {
             offset: f.view.local(b.anchor).map(|v| v as f32),
             scale: (f.view.camera.zoom - b.zoom).exp2() as f32,
-            pad: 0.0,
+            opacity: 1.0,
             clip: [f32::MIN, f32::MIN, f32::MAX, f32::MAX],
             relief: [0.0; 4],
         }));
@@ -1147,6 +1244,14 @@ impl Renderer {
             let whole = [0.0, 0.0, 4096.0, 4096.0];
             slots.extend(r.plots.iter().map(|p| data(p.place, whole, Some(p))));
         }
+        slots.extend(f.sheets.iter().map(|s| {
+            let [x, y, share] = s.window;
+            DrawData {
+                opacity: s.opacity,
+                relief: [x, y, share, 0.0],
+                ..data(s.place, s.clip, None)
+            }
+        }));
         slots
     }
 
@@ -1186,7 +1291,10 @@ impl Renderer {
         }
 
         let q = f.quads;
-        let parts = [f.points, &q.plates, &q.halos, &q.glyphs, f.groups];
+        let m = f.marks;
+        let parts: [&[Quad]; 6] = [
+            &m.points, &q.plates, &q.halos, &q.glyphs, &m.signs, &m.groups,
+        ];
         let all: Vec<Quad> = parts.concat();
         self.quads
             .write(&self.device, &self.queue, bytemuck::cast_slice(&all));
@@ -1272,17 +1380,17 @@ impl Renderer {
         relief: &ReliefFrame,
     ) {
         let Some(t) = &r.target else { return };
-        let s = self.shading();
+        let (s, g) = (self.shading(), self.grids());
         pass.set_pipeline(&r.ground);
-        pass.set_vertex_buffer(0, s.vertices.slice(..));
-        pass.set_index_buffer(s.indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.set_vertex_buffer(0, g.vertices.slice(..));
+        pass.set_index_buffer(g.indices.slice(..), wgpu::IndexFormat::Uint32);
         pass.set_bind_group(2, &t.group, &[]);
         let first = f.pieces.len() + 1 + relief.contours.len();
         for (i, plot) in relief.plots.iter().enumerate() {
             let textures = plot.tile.map_or(&s.nothing, |t| &t.group);
             pass.set_bind_group(0, &self.group, &[(first + i) as u32 * self.draw_stride]);
             pass.set_bind_group(1, textures, &[]);
-            pass.draw_indexed(s.ranges[2].clone(), 0, 0..1);
+            pass.draw_indexed(g.ranges[2].clone(), 0, 0..1);
         }
     }
 
@@ -1369,7 +1477,7 @@ impl Renderer {
                 })
             });
             self.raised = Some(Raised {
-                layers: maker(4, false, &[main]).layers(),
+                layers: maker(4, false, &[main]).layers(&self.picture_layout),
                 shade: maker(4, false, &[main, Some(textures)])
                     .make("vs_shade", "fs_shade", GRID, false),
                 ground: maker(self.samples, true, &[main, Some(textures), Some(&layout)]).make(

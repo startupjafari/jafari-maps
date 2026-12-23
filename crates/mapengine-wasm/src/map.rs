@@ -1,12 +1,14 @@
 use super::error;
 use geocore::schema::CLASSES;
-use geocore::{FeatureId, SourceKind, TileId};
+use geocore::{Class, FeatureId, SourceKind, TileId};
 use mapengine::camera::{Camera, Padding, Projection, Viewport, World};
 use mapengine::cluster::Clustering;
 use mapengine::cover::Coverage;
 use mapengine::engine::Engine;
+use mapengine::icons::Icon;
 use mapengine::labels::Language;
-use mapengine::overlay::{Overlay, OverlayKind};
+use mapengine::overlay::{Overlay, OverlayKind, Styles};
+use mapengine::picture::Picture;
 use mapengine::prepare::Prepared;
 use mapengine::relief::Relief;
 use mapengine::render::Renderer;
@@ -443,6 +445,15 @@ impl Map {
         Ok(())
     }
 
+    /// Classes by their names; the map stays as it is when one is unknown.
+    pub fn set_class_opacity(&mut self, names: Vec<String>, opacity: f32) -> Result<(), JsError> {
+        let classes: Option<Vec<Class>> = names.iter().map(|n| Class::by_name(n)).collect();
+        for c in classes.ok_or_else(|| error("unknown class"))? {
+            self.engine.set_class_opacity(c, opacity);
+        }
+        Ok(())
+    }
+
     /// Replaces all colours of one theme. `parts`: 0 colour, 1 outline,
     /// 2 label. The map stays as it is when a name is unknown.
     pub fn set_palette(
@@ -538,6 +549,99 @@ impl Map {
         Ok(())
     }
 
+    /// Looks of single points, lines or polygons of an overlay already set.
+    /// `colors` is RGBA; `icons` counts from 1 in `names`, 0 is no icon.
+    #[expect(clippy::too_many_arguments)]
+    pub fn style_overlay(
+        &mut self,
+        id: &str,
+        counts: Vec<u32>,
+        colors: &[u8],
+        widths: Vec<f32>,
+        icons: &[u8],
+        names: Vec<String>,
+        ink: &[f32],
+    ) -> Result<(), JsError> {
+        let ink = ink
+            .try_into()
+            .map_err(|_| error("a colour needs four numbers"))?;
+        let signs: Vec<Option<Icon>> = names.iter().map(|n| Icon::named(n)).collect();
+        let sign = |i: &u8| *signs.get(usize::from(*i).checked_sub(1)?)?;
+        let colors = colors.as_chunks::<4>().0.iter();
+        let styles = Styles {
+            counts,
+            colors: colors.map(|c| c.map(|v| f32::from(v) / 255.0)).collect(),
+            widths: widths.iter().map(|w| w.clamp(0.0, 512.0)).collect(),
+            icons: icons.iter().map(sign).collect(),
+            ink,
+        };
+        self.engine.style_overlay(id, styles);
+        Ok(())
+    }
+
+    // ---------------------------------------------------------- pictures --
+
+    /// `bbox` is west, south, east, north. `fresh`: other contents than before.
+    #[expect(clippy::too_many_arguments)]
+    pub fn set_picture(
+        &mut self,
+        id: &str,
+        bbox: &[f64],
+        min_zoom: u8,
+        max_zoom: u8,
+        opacity: f32,
+        order: i32,
+        fresh: bool,
+    ) -> Result<(), JsError> {
+        let &[w, s, e, n] = bbox else {
+            return Err(error("bbox needs four numbers"));
+        };
+        let p = Picture {
+            data: Coverage {
+                min: World::from_lnglat(w, n),
+                max: World::from_lnglat(e, s),
+                min_zoom: min_zoom.min(max_zoom),
+                max_zoom: max_zoom.min(geocore::mercator::MAX_ZOOM),
+            },
+            opacity,
+            order,
+        };
+        self.engine.set_picture(id, Some(p), fresh);
+        Ok(())
+    }
+
+    pub fn remove_picture(&mut self, id: &str) {
+        self.engine.set_picture(id, None, false);
+    }
+
+    pub fn expire_picture(&mut self, id: &str) {
+        self.engine.expire_picture(id);
+    }
+
+    /// z, x, y of the tiles to load, the most important first.
+    pub fn picture_wanted(&self, id: &str) -> Vec<u32> {
+        let list = self.engine.picture_wanted(id).iter();
+        list.flat_map(|t| [u32::from(t.z), t.x, t.y]).collect()
+    }
+
+    /// `rgba` is a square, straight alpha; empty: nothing here.
+    pub fn picture_ready(
+        &mut self,
+        id: &str,
+        z: u32,
+        x: u32,
+        y: u32,
+        rgba: Vec<u8>,
+    ) -> Result<(), JsError> {
+        let (_, tile) = tile(z, x, y).ok_or_else(|| error("no such tile"))?;
+        let rgba = (!rgba.is_empty()).then_some(rgba);
+        if self.engine.picture_ready(id, tile, rgba) {
+            Ok(())
+        } else {
+            Err(error("a picture is not a square of up to 1024 pixels"))
+        }
+    }
+
     pub fn remove_overlay(&mut self, id: &str) {
         self.engine.set_overlay(id, None);
     }
@@ -570,8 +674,8 @@ impl Map {
 
     // ----------------------------------------------------------- queries --
 
-    /// Overlay id, count, index, zoom where a group falls apart (0 for a
-    /// point), lng, lat, west, south, east, north for every hit.
+    /// Overlay id, kind (as in `set_overlay`), count, index (-1 for a group
+    /// made here), zoom where such a group falls apart (otherwise -1), lng, lat, west, south, east, north for every hit.
     pub fn query_overlays(&self, x: f64, y: f64, radius: f64) -> js_sys::Array {
         let out = js_sys::Array::new();
         for t in self.engine.overlays_at([x, y], radius) {
@@ -579,9 +683,10 @@ impl Map {
                 (t.at.to_lnglat(), t.min.to_lnglat(), t.max.to_lnglat());
             out.push(&t.overlay.into());
             for v in [
+                f64::from(t.kind as u8),
                 f64::from(t.count),
-                f64::from(t.index),
-                f64::from(t.splits.unwrap_or(0)),
+                t.index.map_or(-1.0, f64::from),
+                t.splits.map_or(-1.0, f64::from),
                 lng,
                 lat,
                 w,

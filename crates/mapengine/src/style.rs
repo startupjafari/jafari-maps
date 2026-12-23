@@ -44,6 +44,8 @@ pub struct Look {
     pub opacity: [f32; 5],
     /// Colours of the application, one set per theme.
     pub palettes: [Palette; 2],
+    /// Opacity of single classes other than 1; there are few of them.
+    pub classes: Vec<(Class, f32)>,
 }
 
 impl Default for Look {
@@ -53,6 +55,7 @@ impl Default for Look {
             visible: Visible([true; 5]),
             opacity: [1.0; 5],
             palettes: Default::default(),
+            classes: Vec::new(),
         }
     }
 }
@@ -64,6 +67,19 @@ impl Look {
 
     pub fn alpha(&self, g: Group) -> f32 {
         self.opacity[g as usize]
+    }
+
+    pub fn class_alpha(&self, class: Class) -> f32 {
+        let own = self.classes.iter().find(|c| c.0 == class);
+        own.map_or(1.0, |c| c.1)
+    }
+
+    /// 1 forgets the class.
+    pub fn set_class_alpha(&mut self, class: Class, alpha: f32) {
+        self.classes.retain(|c| c.0 != class);
+        if alpha < 1.0 {
+            self.classes.push((class, alpha.max(0.0)));
+        }
     }
 
     fn find(&self, name: Name, part: Part) -> Option<u32> {
@@ -757,6 +773,9 @@ pub fn at(stops: Stops, zoom: f32) -> f32 {
     a * (b / a).powf((zoom - z0) / (z1 - z0))
 }
 
+/// Gap of a line without dashes: its pieces must not overlap at the joints.
+const TRANSLUCENT: f32 = 1.0;
+
 /// The whole table for one zoom.
 pub fn rows(look: &Look, zoom: f32) -> Vec<Row> {
     let mut rows = vec![Row::default(); ROWS];
@@ -781,7 +800,7 @@ pub fn rows(look: &Look, zoom: f32) -> Vec<Row> {
         rows[usize::from(i)] = Row {
             ink: rgba(
                 look.class(f.class, Part::Color, f.ink),
-                fade * group.map_or(1.0, |g| look.alpha(g)),
+                fade * group.map_or(1.0, |g| look.alpha(g)) * look.class_alpha(f.class),
             ),
             ..Row::default()
         };
@@ -790,7 +809,8 @@ pub fn rows(look: &Look, zoom: f32) -> Vec<Row> {
         for c in [Class::BUILDING, Class::BUILDING_PART] {
             let r = &mut rows[usize::from(row_of(c).unwrap_or(0))];
             let edge = look.class(c, Part::Outline, BUILDING_OUTLINE);
-            r.casing = rgba(edge, ramp(14.5, 15.5, zoom) * look.alpha(Group::Buildings));
+            let alpha = look.alpha(Group::Buildings) * look.class_alpha(c);
+            r.casing = rgba(edge, ramp(14.5, 15.5, zoom) * alpha);
             r.size = [0.0, 0.45, 0.0, 0.0];
         }
     }
@@ -826,9 +846,18 @@ pub fn rows(look: &Look, zoom: f32) -> Vec<Row> {
             row.casing[3] = row.ink[3];
             row.size[1] = 0.8 * edge;
         }
-        if transit {
-            row.ink[3] *= look.alpha(Group::Transit);
-            row.casing[3] *= look.alpha(Group::Transit);
+        let own = look.class_alpha(l.class)
+            * if transit {
+                look.alpha(Group::Transit)
+            } else {
+                1.0
+            };
+        if own < 1.0 {
+            row.ink[3] *= own;
+            row.casing[3] *= own;
+            if row.size[2] == 0.0 {
+                row.size[3] = TRANSLUCENT;
+            }
         }
         rows[usize::from(i)] = row;
         if l.casing_zoom != NONE {
@@ -1432,6 +1461,30 @@ mod tests {
         assert_eq!(alpha(&l, Class::RAILWAY), 0.5);
         assert_eq!(alpha(&l, Class::LAND), 1.0);
         assert_eq!(alpha(&l, Class::PRIMARY), 1.0);
+    }
+
+    #[test]
+    fn classes_have_their_own_opacity() {
+        let mut l = look(Theme::Dark);
+        let before = rows(&l, 14.0);
+        l.set_class_alpha(Class::RIVER, 0.5);
+        l.set_class_alpha(Class::FOREST, 0.0);
+        l.opacity[Group::Landcover as usize] = 0.5;
+        l.set_class_alpha(Class::PARK, 0.5);
+        let after = rows(&l, 14.0);
+        let row = |c| usize::from(row_of(c).unwrap());
+        assert_eq!(
+            after[row(Class::RIVER)].ink[3],
+            before[row(Class::RIVER)].ink[3] * 0.5
+        );
+        assert_eq!(after[row(Class::FOREST)].ink[3], 0.0);
+        assert_eq!(after[row(Class::PARK)].ink[3], 0.25);
+        assert_eq!(after[row(Class::PRIMARY)], before[row(Class::PRIMARY)]);
+        l.opacity = [1.0; 5];
+        for c in [Class::RIVER, Class::FOREST, Class::PARK] {
+            l.set_class_alpha(c, 1.0);
+        }
+        assert_eq!(rows(&l, 14.0), before);
     }
 
     #[test]

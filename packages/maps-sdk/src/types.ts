@@ -1,3 +1,4 @@
+import type { ClassName, OverlayIcon } from './names.js';
 import type { PaletteName } from './palette.js';
 
 /** Longitude and latitude in degrees. */
@@ -117,17 +118,38 @@ export interface LineOverlay extends OverlayBase {
   coordinates: LngLat[] | LngLat[][];
   /** CSS pixels, default 4. */
   width?: number;
+  /** One for every line instead of `color`. */
+  colors?: readonly string[];
 }
 export interface FillOverlay extends OverlayBase {
   type: 'fill';
   /** A polygon: the outer ring, then holes; or a list of polygons. */
   coordinates: LngLat[][] | LngLat[][][];
+  /** One for every polygon instead of `color`; the outline stays common. */
+  colors?: readonly string[];
 }
 export interface PointsOverlay extends OverlayBase {
   type: 'points';
   coordinates: LngLat[];
-  /** Diameter in CSS pixels, default 10. */
+  /** Diameter in CSS pixels, default 10, with `icons` 22. */
   width?: number;
+  /**
+   * The lists below have one entry for every point; another length is a `TypeError`.
+   *
+   * Ready groups: 1 is a plain point, more is a disc with this number, drawn like the groups that `cluster` makes and at least as
+   * large as the number needs.
+   */
+  counts?: readonly number[];
+  colors?: readonly string[];
+  /** Diameters, for example by magnitude. */
+  widths?: readonly number[];
+  /**
+   * Signs inside the points: `OVERLAY_ICONS` or names of classes (`cafe`). `''` and unknown names are points without a sign, so are
+   * points under 12 pixels. Points with a sign lie above the labels of the map.
+   */
+  icons?: readonly (OverlayIcon | ClassName | (string & {}))[];
+  /** Colour of numbers and signs, default white. */
+  textColor?: string;
   /** Crowded points become one disc with their number, which falls apart as the map comes closer. */
   cluster?: boolean | ClusterOptions;
 }
@@ -138,24 +160,43 @@ export interface ClusterOptions {
   maxZoom?: number;
   /** Smaller groups stay points, 2..1000, default 2. */
   minPoints?: number;
-  /** Colour of the number, default white. The disc has the colour and the outline of the overlay. */
+  /** Colour of the number, default `textColor` of the overlay. The disc has the colour and the outline of the overlay. */
   textColor?: string;
 }
 export type Overlay = LineOverlay | FillOverlay | PointsOverlay;
 
-/** A point of an overlay, or a group of them, on the screen. */
+/**
+ * Pictures in tiles of the Mercator world (z/x/y as everywhere, 256 pixels), PNG, JPEG or WebP, from the server of the map. They lie
+ * above land, water and shaded slopes, and below roads, borders, buildings, labels and every overlay.
+ */
+export interface ImageOverlay {
+  /** Address of a tile, relative to `baseUrl` or absolute. Another origin than that of `baseUrl` is refused. 204 and 404: nothing here. */
+  url(z: number, x: number, y: number): string;
+  /** Zooms of the tiles, 0..22. Deeper the last one is stretched; the layer hides when the map is two zooms above the first one. */
+  minZoom: number;
+  maxZoom: number;
+  /** Nothing is asked for or drawn outside. */
+  bounds: Bounds;
+  /** 0..1, default 1. */
+  opacity?: number;
+  /** Among pictures: larger is above. Default 0. */
+  order?: number;
+}
+
+/** A part of an overlay on the screen. */
 export interface OverlayHit {
   /** Id given to `setOverlay`. */
   overlay: string;
-  type: 'point' | 'cluster';
-  /** Index in `coordinates`; `null` for a group. */
+  type: 'point' | 'cluster' | 'line' | 'area';
+  /** Number of the point, the line or the polygon in `coordinates`; also for a ready group of `counts`. `null` for a group that `cluster` made. */
   index: number | null;
-  /** Points in it; 1 for a point. */
+  /** Points in a group; otherwise 1. */
   count: number;
+  /** Of the point or the group; the nearest place of the line; the asked place in the area. */
   position: LngLat;
-  /** Box around the points, for `fitBounds`. */
+  /** Box around the points, the line or the polygon, for `fitBounds`. A ready group knows only its own place. */
   bounds: Bounds;
-  /** Zoom at which the group falls apart; `null` for a point. */
+  /** Zoom at which a group made by `cluster` falls apart, otherwise `null`. */
   zoom: number | null;
 }
 
@@ -247,10 +288,25 @@ export interface JafariMap {
    * The data is a surface model: roofs and tree tops count as ground.
    */
   elevation(p: LngLat): number | null;
+  /** The same id again replaces the overlay at once, without a frame in between, and keeps its place among those of the same `order`. */
   setOverlay(id: string, o: Overlay | null): void;
-  /** 0..1, multiplied by `opacity` of the overlay. Cheap: nothing is computed again. Kept until the overlay is removed. */
+  /**
+   * Shows pictures below the overlays; their ids are separate from those of `setOverlay`. Called again with the same addresses it only
+   * changes `opacity` and `order`; with other ones the old pictures stay until the new ones are here, at most two seconds.
+   */
+  setImageOverlay(id: string, o: ImageOverlay | null): void;
+  /**
+   * 0..1 for classes of the map (`CLASS_NAMES`: `river`, `forest`, `cafe`, …), multiplied by the opacity of their group. At 0 a class is
+   * not drawn, has no labels and is not found by `queryFeatures`. Classes not named keep theirs. Throws a `TypeError` for an unknown
+   * name and then changes nothing.
+   */
+  setClassOpacity(classes: readonly string[], opacity: number): void;
+  /**
+   * 0..1, multiplied by `opacity` of the overlay, also of an image overlay with this id. Cheap: nothing is computed again. Kept until
+   * the overlay is removed.
+   */
   setOverlayOpacity(id: string, opacity: number): void;
-  /** Points and groups of `points` overlays near a place of the container, topmost first. */
+  /** Parts of overlays near a place of the container, topmost first: groups, points, then lines and areas. */
   queryOverlays(point: [number, number], radius?: number): OverlayHit[];
   addMarker(o: MarkerOptions): Marker;
   /** Returns a function that removes the listener. */

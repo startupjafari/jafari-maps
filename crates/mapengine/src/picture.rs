@@ -1,0 +1,344 @@
+//! Layers of ready pictures (weather, aerial images) in tiles of the Mercator
+//! world: which ones a view needs and what stands in for the missing ones.
+
+use crate::camera::{View, World};
+use crate::cover::{Coverage, Placement, cover, local_rect};
+use crate::render::{GpuPicture, Sheet};
+use geocore::TileId;
+use geocore::mercator::MAX_ZOOM;
+use std::collections::HashMap;
+
+/// What the application says about a layer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Picture {
+    /// Bounds and zooms of the tiles, 256 pixels each.
+    pub data: Coverage,
+    pub opacity: f32,
+    pub order: i32,
+}
+
+enum Slot {
+    Ready {
+        gpu: GpuPicture,
+        used: u64,
+        /// From before the layer changed: shown until its successor comes.
+        stale: bool,
+    },
+    /// Nothing here, or a damaged file.
+    Empty,
+}
+
+struct Layer {
+    id: String,
+    picture: Picture,
+    /// Multiplies the opacity.
+    share: f32,
+    tiles: HashMap<TileId, Slot>,
+    wanted: Vec<TileId>,
+}
+
+/// Part of a loaded tile and the place it covers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Patch {
+    place: Placement,
+    source: TileId,
+}
+
+#[derive(Default)]
+pub struct Pictures {
+    layers: Vec<Layer>,
+}
+
+/// Tiles have 256 pixels, those of the map 512.
+const SHARPER: f64 = 1.0;
+/// A layer is hidden when its first zoom is this much too detailed.
+const SQUEEZE: f64 = 1.0;
+
+fn up(id: TileId, levels: u8) -> TileId {
+    TileId {
+        z: id.z - levels,
+        x: id.x >> levels,
+        y: id.y >> levels,
+    }
+}
+
+impl Layer {
+    fn ready(&self, id: TileId) -> bool {
+        matches!(self.tiles.get(&id), Some(Slot::Ready { .. }))
+    }
+
+    fn places(&self, view: &View) -> Vec<Placement> {
+        let zoom = view.camera.zoom + SHARPER;
+        if self.picture.opacity * self.share <= 0.0
+            || zoom.floor() < f64::from(self.picture.data.min_zoom) - SQUEEZE
+        {
+            return Vec::new();
+        }
+        let mut fine = view.clone();
+        fine.camera.zoom = zoom;
+        // Deeper than the data: a stretched tile is drawn in small parts,
+        // whose corners `f32` still holds exactly.
+        let deep = Coverage {
+            max_zoom: MAX_ZOOM,
+            ..self.picture.data
+        };
+        let mut list = cover(&fine, &deep);
+        list.retain(|p| deep.touches(p.id));
+        list
+    }
+
+    fn file(&self, id: TileId) -> TileId {
+        up(id, id.z.saturating_sub(self.picture.data.max_zoom))
+    }
+
+    fn update_wanted(&mut self, places: &[Placement]) {
+        let mut list: Vec<TileId> = Vec::new();
+        for p in places {
+            let id = self.file(p.id);
+            let known = match self.tiles.get(&id) {
+                Some(Slot::Ready { stale, .. }) => !stale,
+                Some(Slot::Empty) => true,
+                None => false,
+            };
+            if known || list.contains(&id) {
+                continue;
+            }
+            // With nothing at all to show here, a coarse tile comes first.
+            let least = self.picture.data.min_zoom;
+            if id.z >= least + 2 && !(0..=id.z - least).any(|n| self.ready(up(id, n))) {
+                let coarse = up(id, (id.z - least).min(3));
+                if !self.tiles.contains_key(&coarse) && !list.contains(&coarse) {
+                    list.insert(0, coarse);
+                }
+            }
+            list.push(id);
+        }
+        self.wanted = list;
+    }
+
+    /// Covers a place once: with its tile, with loaded finer ones, or with a
+    /// part of a coarser one.
+    fn patches(&self, place: Placement, deeper: u8, out: &mut Vec<Patch>) {
+        let first = self.file(place.id);
+        match self.tiles.get(&first) {
+            Some(Slot::Ready { .. }) => {
+                return out.push(Patch {
+                    place,
+                    source: first,
+                });
+            }
+            Some(Slot::Empty) => return,
+            None => {}
+        }
+        let finer = |id: TileId| {
+            let kids = id.children();
+            kids.iter().any(|k| self.ready(*k))
+                || deeper > 1
+                    && kids
+                        .iter()
+                        .any(|k| k.children().iter().any(|g| self.ready(*g)))
+        };
+        if deeper > 0 && first == place.id && first.z < self.picture.data.max_zoom && finer(first) {
+            for id in first.children() {
+                self.patches(Placement { id, ..place }, deeper - 1, out);
+            }
+            return;
+        }
+        let mut id = first;
+        while id.z > self.picture.data.min_zoom {
+            id = up(id, 1);
+            match self.tiles.get(&id) {
+                Some(Slot::Ready { .. }) => return out.push(Patch { place, source: id }),
+                Some(Slot::Empty) => return,
+                None => {}
+            }
+        }
+    }
+}
+
+impl Pictures {
+    fn find(&mut self, id: &str) -> Option<&mut Layer> {
+        self.layers.iter_mut().find(|l| l.id == id)
+    }
+
+    /// `fresh`: the tiles have other contents now. The loaded ones stay until
+    /// [`Pictures::expire`] if the new ones cover the same places.
+    pub fn set(&mut self, id: &str, picture: Option<Picture>, fresh: bool) {
+        let old = self.layers.iter().position(|l| l.id == id);
+        let old = old.map(|i| (i, self.layers.remove(i)));
+        let Some(picture) = picture else { return };
+        let (at, mut layer) = match old {
+            Some((i, l)) if l.picture.order == picture.order => (Some(i), l),
+            Some((_, l)) => (None, l),
+            None => {
+                let l = Layer {
+                    id: id.to_owned(),
+                    picture,
+                    share: 1.0,
+                    tiles: HashMap::new(),
+                    wanted: Vec::new(),
+                };
+                (None, l)
+            }
+        };
+        if layer.picture.data != picture.data {
+            layer.tiles.clear();
+        } else if fresh {
+            layer.tiles.retain(|_, s| match s {
+                Slot::Ready { stale, .. } => {
+                    *stale = true;
+                    true
+                }
+                Slot::Empty => false,
+            });
+        }
+        layer.picture = picture;
+        let at = at.unwrap_or_else(|| {
+            self.layers
+                .partition_point(|l| l.picture.order <= picture.order)
+        });
+        self.layers.insert(at, layer);
+    }
+
+    /// True when there is such a layer.
+    pub fn set_opacity(&mut self, id: &str, share: f32) -> bool {
+        self.find(id).map(|l| l.share = share).is_some()
+    }
+
+    /// Old contents must not pass for new ones when these do not come.
+    pub fn expire(&mut self, id: &str) {
+        if let Some(l) = self.find(id) {
+            l.tiles
+                .retain(|_, s| !matches!(s, Slot::Ready { stale: true, .. }));
+        }
+    }
+
+    /// `None`: nothing here. A tile of a layer that is gone is dropped.
+    pub fn arrived(&mut self, id: &str, tile: TileId, gpu: Option<GpuPicture>, frame: u64) {
+        if let Some(l) = self.find(id) {
+            l.wanted.retain(|w| *w != tile);
+            let slot = gpu.map_or(Slot::Empty, |gpu| Slot::Ready {
+                gpu,
+                used: frame,
+                stale: false,
+            });
+            l.tiles.insert(tile, slot);
+        }
+    }
+
+    pub fn wanted(&self, id: &str) -> &[TileId] {
+        let layer = self.layers.iter().find(|l| l.id == id);
+        layer.map_or(&[], |l| &l.wanted)
+    }
+
+    pub fn complete(&self) -> bool {
+        self.layers.iter().all(|l| l.wanted.is_empty())
+    }
+
+    pub fn bytes(&self) -> usize {
+        let slots = self.layers.iter().flat_map(|l| l.tiles.values());
+        slots
+            .map(|s| match s {
+                Slot::Ready { gpu, .. } => gpu.bytes,
+                Slot::Empty => 64,
+            })
+            .sum()
+    }
+
+    /// Chooses what to load and drops what was not seen for long.
+    pub fn update(&mut self, view: &View, frame: u64, budget: usize) -> Vec<Vec<Shown>> {
+        let mut all = Vec::with_capacity(self.layers.len());
+        for l in &mut self.layers {
+            let places = l.places(view);
+            l.update_wanted(&places);
+            let mut list = Vec::new();
+            for p in places {
+                l.patches(p, 2, &mut list);
+            }
+            for p in &list {
+                if let Some(Slot::Ready { used, .. }) = l.tiles.get_mut(&p.source) {
+                    *used = frame;
+                }
+            }
+            all.push(
+                list.into_iter()
+                    .map(|p| Shown(p, l.clip(view, p.place)))
+                    .collect(),
+            );
+        }
+        self.evict(frame, budget);
+        all
+    }
+
+    fn evict(&mut self, frame: u64, budget: usize) {
+        let mut total = self.bytes();
+        if total <= budget {
+            return;
+        }
+        let mut old: Vec<(u64, usize, TileId, usize)> = Vec::new();
+        for (i, l) in self.layers.iter().enumerate() {
+            for (id, s) in &l.tiles {
+                match s {
+                    Slot::Ready { gpu, used, .. } if *used < frame => {
+                        old.push((*used, i, *id, gpu.bytes));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        old.sort_unstable();
+        for (_, i, id, bytes) in old {
+            if total <= budget {
+                break;
+            }
+            total -= bytes;
+            self.layers[i].tiles.remove(&id);
+        }
+    }
+
+    /// What to draw, the lowest first; `shown` is from [`Pictures::update`].
+    pub fn sheets(&self, shown: &[Vec<Shown>]) -> Vec<Sheet<'_>> {
+        let mut out = Vec::new();
+        for (l, list) in self.layers.iter().zip(shown) {
+            for Shown(p, clip) in list {
+                let Some(Slot::Ready { gpu, .. }) = l.tiles.get(&p.source) else {
+                    continue;
+                };
+                let d = p.place.id.z - p.source.z;
+                let share = 1.0 / f64::from(1u32 << d);
+                let m = (1u32 << d) - 1;
+                out.push(Sheet {
+                    place: p.place,
+                    clip: *clip,
+                    gpu,
+                    window: [
+                        f64::from(p.place.id.x & m) * share,
+                        f64::from(p.place.id.y & m) * share,
+                        share / 4096.0,
+                    ]
+                    .map(|v| v as f32),
+                    opacity: (l.picture.opacity * l.share).clamp(0.0, 1.0),
+                });
+            }
+        }
+        out
+    }
+}
+
+/// A patch and the part of its place inside the bounds of the layer.
+pub struct Shown(Patch, [f32; 4]);
+
+impl Layer {
+    fn clip(&self, view: &View, p: Placement) -> [f32; 4] {
+        let (o, side) = local_rect(view, p);
+        let corner = |w: World| {
+            [
+                (w.x + f64::from(p.wrap) - view.camera.center.x) * view.world_size,
+                (w.y - view.camera.center.y) * view.world_size,
+            ]
+        };
+        let (a, b) = (corner(self.picture.data.min), corner(self.picture.data.max));
+        let unit = |v: f64, i: usize| ((v - o[i]) / side * 4096.0).clamp(0.0, 4096.0) as f32;
+        [unit(a[0], 0), unit(a[1], 1), unit(b[0], 0), unit(b[1], 1)]
+    }
+}

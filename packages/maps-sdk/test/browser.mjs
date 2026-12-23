@@ -7,6 +7,7 @@ import { existsSync, globSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { crc32, deflateSync } from 'node:zlib';
 import { chromium } from 'playwright-core';
 
 const pkg = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -16,7 +17,7 @@ const shots = process.argv[3];
 const tiles = process.env.JMAPS_TILES ?? globSync(join(repo, '.deploy/data/datasets/kazakhstan/*/tiles.jgf'))[0];
 const serve = join(repo, 'target/release/examples/map_serve');
 if (!tiles || !existsSync(serve)) throw new Error('set JMAPS_TILES and run: cargo build --release -p mapengine --example map_serve');
-const port = 9246;
+const port = Number(process.env.JMAPS_PORT ?? 9246);
 const terrain = process.env.JMAPS_TERRAIN ?? join(repo, '.deploy/data/samples/terrain-almaty.jgf');
 const server = spawn(serve, [tiles, pkg, String(port), ...(existsSync(terrain) ? [terrain] : [])], { stdio: ['ignore', 'pipe', 'inherit'] });
 await new Promise((ok, fail) => (server.stdout.once('data', ok), server.once('exit', () => fail(new Error('the tile server stopped')))));
@@ -52,6 +53,24 @@ const camera = (page) => page.evaluate(() => window.map.camera());
 const events = (page, name) => page.evaluate((n) => window.events.filter((e) => e[0] === n).map((e) => e[1]), name);
 const shot = (page, name) => shots && page.screenshot({ path: join(shots, `${backend}-${name}.png`) });
 const near = (a, b, d, what) => assert.ok(Math.abs(a - b) <= d, `${what}: ${a} is not ${b}`);
+
+/** A PNG of one colour. */
+function png(rgba, side = 256) {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(side, 0);
+  head.writeUInt32BE(side, 4);
+  head.set([8, 6], 8);
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array(side).fill(rgba).flat())]);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.concat(Array(side).fill(row)))), chunk('IEND', Buffer.alloc(0))]);
+}
 
 async function check(name, f) {
   const t = performance.now();
@@ -302,6 +321,98 @@ try {
   await check('destroy leaves nothing behind', async () => {
     await page.evaluate(() => map.destroy());
     assert.equal(await page.evaluate(() => document.getElementById('map').childElementCount), 0);
+    await page.close();
+  });
+  await check('ready marks, lines, areas and hidden classes', async () => {
+    page = await open('zoom=15&lng=76.945&lat=43.238&theme=light');
+    const found = await page.evaluate(() => {
+      const c = map.camera().center;
+      const at = (x, y) => [c[0] + x * 0.004, c[1] + y * 0.003];
+      map.setOverlay('area', { type: 'fill', coordinates: [[[at(-2, -2), at(-1, -2), at(-1, -1), at(-2, -1)]], [[at(1, -2), at(2, -2), at(2, -1), at(1, -1)]]], color: '#fff', colors: ['#e0404080', '#40a04080'], outline: { color: '#333', width: 1 } });
+      map.setOverlay('roads', { type: 'line', coordinates: [[at(-2, 1.5), at(2, 1.5)], [at(-2, 2), at(2, 2)]], color: '#fff', colors: ['#d03030', '#30a030'], width: 6 });
+      const icons = ['school', 'cafe', 'plug', '', 'no such sign'];
+      const set = () => map.setOverlay('marks', { type: 'points', coordinates: icons.map((_, i) => at(i - 2, 0)), color: '#3563e9', colors: ['#6d51c9', '#c2702a', '#2c8a62', '#1f8296', '#cf4650'], widths: [28, 28, 28, 28, 44], counts: [1, 1, 1, 1, 1234], icons, outline: { color: '#fff', width: 2 } });
+      set();
+      // Again and again while the camera moves.
+      map.easeTo({ zoom: 15.2 }, 300);
+      const timer = setInterval(set, 16);
+      setTimeout(() => clearInterval(timer), 400);
+      const q = (x, y) => map.queryOverlays(map.project(at(x, y)), 3)[0];
+      return { mark: q(-2, 0), group: q(2, 0), line: q(0.3, 2), area: q(1.5, -1.5), none: q(0, -1.5) ?? null };
+    });
+    assert.deepEqual([found.mark.type, found.mark.index, found.mark.count, found.mark.zoom], ['point', 0, 1, null]);
+    assert.deepEqual([found.group.type, found.group.index, found.group.count, found.group.zoom], ['cluster', 4, 1234, null]);
+    assert.deepEqual([found.line.overlay, found.line.type, found.line.index], ['roads', 'line', 1]);
+    assert.deepEqual([found.area.overlay, found.area.type, found.area.index, found.none], ['area', 'area', 1, null]);
+    await page.waitForTimeout(700);
+    await clear(page);
+    await page.evaluate(() => map.setOverlay('last', { type: 'points', coordinates: [[76.945, 43.24]], color: '#000' }));
+    await idle(page);
+    const mark = await page.evaluate(() => map.project(map.queryOverlays(map.project([76.945, 43.238]), 3)[0].position));
+    await page.mouse.move(mark[0], mark[1], { steps: 2 });
+    await page.waitForFunction(() => document.querySelector('[role=region]').style.cursor === 'pointer');
+    await shot(page, 'marks');
+    const classes = await page.evaluate(() => {
+      const all = () => new Set(Array.from({ length: 700 }, (_, i) => map.queryFeatures([(i % 35) * 28, Math.floor(i / 35) * 34], 3)).flat().map((f) => f.class));
+      const before = all();
+      map.setClassOpacity(['building', 'residential_road'], 0);
+      let threw = 0;
+      for (const bad of [['woods'], ['river', 'sky']]) try { map.setClassOpacity(bad, 0.5); } catch (e) { threw += e instanceof TypeError; }
+      const after = all();
+      return { before: before.has('building') && before.has('residential_road'), after: after.has('building') || after.has('residential_road'), threw };
+    });
+    assert.deepEqual(classes, { before: true, after: false, threw: 2 });
+    await page.close();
+  });
+  await check('pictures from the server: new versions, gaps, a lost device, and the end', async () => {
+    const page = await browser.newPage({ viewport: { width: 800, height: 500 } });
+    page.on('pageerror', (e) => errors.push(String(e)));
+    const asked = [];
+    await page.route('**/api/v1/sources/**', async (r) => {
+      const [, version, z, x, y] = /images\/(\w+)\/(\d+)\/(\d+)\/(\d+)$/.exec(r.request().url());
+      asked.push({ version, z: +z });
+      if (version === 'slow') await new Promise((ok) => setTimeout(ok, 1500));
+      if ((+x + +y) % 4 === 0) return r.fulfill({ status: 204, body: '' }).catch(() => {});
+      const body = version === 'bad' ? Buffer.from('not a picture') : png(version === '1' ? [220, 30, 30, 160] : [30, 60, 220, 160]);
+      await r.fulfill({ status: 200, contentType: 'image/png', body }).catch(() => {});
+    });
+    await page.goto(`http://127.0.0.1:${port}/test/page.html?backend=${backend}&zoom=4&lng=67&lat=48&theme=light`);
+    await page.waitForFunction(() => window.map || window.failure, null, { timeout: 60_000 });
+    await idle(page);
+    const show = (version, more = {}) => page.evaluate(([v, o]) => map.setImageOverlay('rain', { url: (z, x, y) => `/api/v1/sources/rain/images/${v}/${z}/${x}/${y}`, minZoom: 2, maxZoom: 5, bounds: [46.4, 40.5, 87.4, 55.5], ...o }), [version, more]);
+    await clear(page);
+    await show('1');
+    await idle(page);
+    assert.ok(asked.length > 0 && asked.every((a) => a.z >= 2 && a.z <= 5), JSON.stringify(asked));
+    await shot(page, 'picture');
+    const before = asked.length;
+    await clear(page);
+    await show('1', { opacity: 0.5 });
+    await idle(page);
+    assert.equal(asked.length, before, 'opacity asks for nothing');
+    await clear(page);
+    await show('2', { opacity: 1 });
+    await idle(page);
+    await page.evaluate(() => map.setProjection('globe'));
+    await page.waitForTimeout(500);
+    await shot(page, 'picture-globe');
+    assert.deepEqual((await events(page, 'error')).map((e) => e.code), []);
+    await clear(page);
+    await show('bad');
+    await page.waitForFunction(() => window.events.some((e) => e[0] === 'error' && e[1].code === 'tile'));
+    assert.equal(await page.evaluate(() => { try { map.setImageOverlay('x', { url: () => 'https://elsewhere.org/a.png', minZoom: 0, maxZoom: 1, bounds: [0, 0, 1, 1] }); } catch (e) { return e instanceof TypeError; } }), true);
+    await clear(page);
+    await show('2');
+    if (backend === 'webgl2') {
+      await page.evaluate(() => document.querySelector('canvas').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
+      await page.waitForFunction(() => window.events.some((e) => e[0] === 'error' && e[1].code === 'gpu'));
+    }
+    await idle(page);
+    await shot(page, 'picture-again');
+    await show('slow');
+    await page.waitForTimeout(100);
+    await page.evaluate(() => map.destroy());
+    await page.waitForTimeout(1700);
     await page.close();
   });
   await check('damaged and missing tiles do not break the map', async () => {

@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { BadTile, TileLoader } from '../dist/loader.js';
 import { MapsApiError, createClient } from '../dist/client.js';
 import { flatten, parseColor } from '../dist/overlay.js';
+import { CLASS_NAMES, OVERLAY_ICONS, checkClasses } from '../dist/names.js';
+import { PictureLoader, checkPicture, sameTiles } from '../dist/picture.js';
 import { PALETTE_NAMES, flattenPalettes } from '../dist/palette.js';
 import { Sharpness } from '../dist/quality.js';
 
@@ -120,6 +122,77 @@ test('groups of points: options are checked', () => {
   assert.deepEqual(points(true).cluster, { radius: 48, maxZoom: 16, minPoints: 2, textColor: new Float32Array([1, 1, 1, 1]) });
   assert.equal(points({ radius: 20, textColor: '#000' }).cluster.radius, 20);
   for (const bad of [{ radius: 0 }, { radius: NaN }, { maxZoom: 40 }, { minPoints: 1 }, { textColor: 'red' }]) assert.throws(() => points(bad), TypeError);
+});
+
+test('looks of single points: lists are complete and names repeat', () => {
+  const coordinates = [[71, 51], [72, 51], [73, 51]];
+  const make = (more) => flatten({ type: 'points', color: '#fff', coordinates, ...more });
+  assert.equal(make({}).style, null);
+  assert.equal(make({}).width, 10);
+  const s = make({ counts: [1, 5, 1], colors: ['#f00', '#0f0', '#f00'], widths: [4, 8, 12.5], icons: ['cafe', '', 'cafe'], opacity: 0.5 });
+  assert.equal(s.width, 22);
+  assert.deepEqual([...s.style.counts], [1, 5, 1]);
+  assert.deepEqual([...s.style.colors], [255, 0, 0, 128, 0, 255, 0, 128, 255, 0, 0, 128]);
+  assert.deepEqual([...s.style.widths], [4, 8, 12.5]);
+  assert.deepEqual([[...s.style.icons], s.style.names], [[1, 0, 1], ['cafe']]);
+  assert.deepEqual([...make({ counts: [1, 2, 3], textColor: '#000', cluster: true }).cluster.textColor], [0, 0, 0, 1]);
+  const many = flatten({ type: 'points', color: '#fff', coordinates: Array(400).fill([0, 0]), icons: Array.from({ length: 400 }, (_, i) => `n${i}`) });
+  assert.equal(many.style.icons[399], 0);
+  for (const bad of [{ counts: [1] }, { counts: [1, -1, 1] }, { counts: [1, NaN, 1] }, { widths: [1, 2, 900] }, { colors: ['red', '#fff', '#fff'] }, { icons: [] }])
+    assert.throws(() => make(bad), TypeError, JSON.stringify(bad));
+  const ring = [[0, 0], [1, 0], [1, 1]];
+  assert.equal(flatten({ type: 'fill', color: '#000', coordinates: [[ring, ring], [ring]], colors: ['#fff', '#000'] }).style.colors.length, 8);
+  assert.equal(flatten({ type: 'line', color: '#000', coordinates: [ring, ring], colors: ['#fff', '#000'] }).style.colors.length, 8);
+  assert.throws(() => flatten({ type: 'line', color: '#000', coordinates: ring, colors: ['#fff', '#000'] }), TypeError);
+});
+
+test('names of classes and signs', () => {
+  assert.ok(CLASS_NAMES.includes('river') && CLASS_NAMES.includes('cafe') && !CLASS_NAMES.includes('sky'));
+  assert.ok(OVERLAY_ICONS.includes('plug') && new Set(OVERLAY_ICONS).size === OVERLAY_ICONS.length);
+  assert.deepEqual(checkClasses(['river', 'lake']), ['river', 'lake']);
+  for (const bad of [['river', 'woods'], ['halo'], 'river', ['constructor']]) assert.throws(() => checkClasses(bad), TypeError);
+});
+
+const image = (more) => ({ url: (z, x, y) => `api/v1/i/1/${z}/${x}/${y}`, minZoom: 3, maxZoom: 6, bounds: [46, 40, 87, 55], ...more });
+
+test('pictures: options are checked and only the own server is asked', () => {
+  const page = 'https://app.example.kz/admin/';
+  assert.equal(checkPicture(image(), 'https://maps.example.kz/', page).url(3, 1, 2), 'https://maps.example.kz/api/v1/i/1/3/1/2');
+  assert.equal(checkPicture(image({ url: () => '/x' }), '', page).url(3, 1, 2), 'https://app.example.kz/x');
+  const bad = [{ url: () => 'https://elsewhere.org/1' }, { url: () => '//elsewhere.org/1' }, { url: 'x' }, { minZoom: 7 }, { maxZoom: 23 }, { minZoom: 1.5 }, { bounds: [87, 40, 46, 55] }, { bounds: [1, 2, NaN, 3] }, { opacity: NaN }];
+  for (const b of bad) assert.throws(() => checkPicture(image(b), 'https://maps.example.kz', page), TypeError, JSON.stringify(b));
+  const make = (more) => checkPicture(image(more), 'https://maps.example.kz', page);
+  assert.ok(sameTiles(make(), make({ opacity: 0.2, order: 4 })));
+  assert.ok(!sameTiles(make(), make({ url: (z, x, y) => `api/v1/i/2/${z}/${x}/${y}` })));
+  assert.ok(!sameTiles(make(), make({ maxZoom: 7 })));
+});
+
+test('pictures: tiles, gaps, damage, and silence after the layer is gone', async () => {
+  const log = [];
+  const files = { 'http://m/api/v1/i/1/3/0/0': body(1), 'http://m/api/v1/i/1/3/1/0': new Response(null, { status: 404 }), 'http://m/api/v1/i/1/3/2/0': body(9) };
+  const seen = [];
+  const request = (url, o) => {
+    seen.push(o.headers.Authorization);
+    return files[url] ? Promise.resolve(files[url]) : new Promise((_, no) => o.signal.addEventListener('abort', () => (log.push('abort'), no(new DOMException('', 'AbortError')))));
+  };
+  const pool = {
+    prepare: async (z, blob) => {
+      assert.equal(z, 99);
+      if (new Uint8Array(blob)[0] === 9) throw new BadTile('bad');
+      return { prepared: new Uint8Array(4), blob };
+    },
+    close: () => log.push('closed'),
+  };
+  const sink = { tile: (z, x, y, rgba) => log.push([x, rgba.length]), error: (e) => log.push(e.code), late: null };
+  const loader = new PictureLoader(checkPicture(image(), 'http://m', 'http://m/'), { Authorization: 'k' }, pool, sink, request);
+  loader.update(Uint32Array.from([3, 0, 0, 3, 1, 0, 3, 2, 0, 3, 3, 0]));
+  await tick();
+  assert.deepEqual(log.map(String).toSorted(), ['0,4', '1,0', '2,0', 'tile']);
+  assert.ok(seen.every((k) => k === 'k'));
+  log.length = 0;
+  loader.close();
+  await tick();
+  assert.deepEqual(log, ['abort'], 'the shared workers stay');
 });
 
 test('a palette is checked as a whole', () => {
