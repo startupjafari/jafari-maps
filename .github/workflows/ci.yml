@@ -4,12 +4,14 @@ on:
   push:
     branches: [main, develop]
   pull_request:
+  # The same checks before a release.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -57,20 +59,23 @@ jobs:
       - uses: actions/checkout@v4
       - uses: EmbarkStudios/cargo-deny-action@v2
       - run: shellcheck deploy.sh deployments/*.sh
+      - run: deployments/release-check.sh
       - name: Compose files
         run: |
           cd deployments/docker
           export MAPS_DATA=/srv MAPS_LDAP=/srv MAPS_LDAP_HOST=dc.example.kz
+          # shellcheck disable=SC2086 # several words on purpose
           for more in "" "-f compose.airgap.yml" "-f compose.manage.yml" "-f compose.ldap.yml" "-f compose.ca.yml" \
             "-f compose.airgap.yml -f compose.ldap.yml -f compose.airgap-ldap.yml"; do
             docker compose -f compose.yml $more config -q
           done
           HUB_DIR=/srv HUB_KEY=/srv/package.key docker compose -f compose.hub.yml config -q
           HUB_DIR=/srv HUB_KEY=/srv/package.key HUB_TLS=/srv/tls docker compose -f compose.hub.yml -f compose.hub-tls.yml config -q
+          HUB_DIR=/srv HUB_KEY=/srv/package.key HUB_TLS=/srv/tls docker compose -f compose.hub.yml -f compose.hub-tls.yml -f compose.hub-tokens.yml config -q
       - name: Kubernetes manifests against the published schemas
         run: |
           printf 'ci AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n' >deployments/kubernetes/install-map/trusted.pub
-          for d in server manage-data on-premise hub hub-tls install-map; do
+          for d in server manage-data on-premise hub hub-tls hub-tokens install-map; do
             kubectl kustomize "deployments/kubernetes/$d" | docker run --rm -i ghcr.io/yannh/kubeconform:v0.7.0 -strict -summary
           done
           rm deployments/kubernetes/install-map/trusted.pub
