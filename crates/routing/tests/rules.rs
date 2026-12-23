@@ -226,6 +226,9 @@ fn start_and_finish_on_one_segment() {
         }
         let r = b.route(p, &[(600.0, 0.0), (600.0, 0.0)]);
         assert!(r.distance < 0.1 && r.geometry.len() >= 2);
+        let mut same = b.request(p, &[(600.0, 0.0), (600.0, 0.0)]);
+        same.alternatives = 2;
+        assert_eq!(b.router.route(&same).expect("route").routes.len(), 1);
     }
     // On a one-way street the finish behind needs a trip around the block.
     let b = ladder("highway=residential oneway=yes", "highway=residential").build();

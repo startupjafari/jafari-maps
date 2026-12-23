@@ -157,9 +157,10 @@ impl Search<'_> {
             return Ok(Vec::new());
         };
         let best = self.path(space, state, cost)?;
+        let moves = moves(space, state);
         let shared = [
-            shared(&space.forward, state),
-            shared(&space.backward, state),
+            shared(&space.forward, &moves, false),
+            shared(&space.backward, &moves, true),
         ];
         let limit = (f64::from(cost) * STRETCH) as u32;
         let (fwd, bwd) = (&space.forward, &space.backward);
@@ -240,14 +241,32 @@ fn hop(from: u32, to: u32, s: &Step) -> Hop {
     }
 }
 
-/// By label: the cost of the part shared with the way to `state`.
-fn shared(labels: &Labels, state: u32) -> Vec<u32> {
-    let mut on = HashSet::new();
-    let mut at = labels.find(state).unwrap_or(NONE);
-    while at != NONE {
-        on.insert(at);
-        at = labels.get(at).parent;
+/// Moves of the best way, which goes through `state`. Its ends are moves from
+/// and to nowhere.
+fn moves(space: &Space, state: u32) -> HashSet<(u32, u32)> {
+    let mut out = HashSet::new();
+    for (labels, back) in [(&space.forward, false), (&space.backward, true)] {
+        let mut at = labels.find(state).unwrap_or(NONE);
+        while at != NONE {
+            out.insert(own(labels, at, back));
+            at = labels.get(at).parent;
+        }
     }
+    out
+}
+
+/// The last move of a label in the direction of travel.
+fn own(labels: &Labels, i: u32, back: bool) -> (u32, u32) {
+    let l = labels.get(i);
+    let p = match l.parent {
+        NONE => NONE,
+        p => labels.get(p).node,
+    };
+    if back { (l.node, p) } else { (p, l.node) }
+}
+
+/// By label: the cost of the part of its way that the best way has too.
+fn shared(labels: &Labels, best: &HashSet<(u32, u32)>, back: bool) -> Vec<u32> {
     let all = labels.all();
     let mut order: Vec<u32> = (0..all.len() as u32).collect();
     // On foot some moves cost nothing.
@@ -255,13 +274,12 @@ fn shared(labels: &Labels, state: u32) -> Vec<u32> {
     let mut out = vec![0; all.len()];
     for i in order {
         let l = all[i as usize];
-        out[i as usize] = if on.contains(&i) {
-            l.dist
-        } else if l.parent == NONE {
-            0
-        } else {
-            out[l.parent as usize]
+        let (before, common) = match l.parent {
+            NONE => (0, 0),
+            p => (all[p as usize].dist, out[p as usize]),
         };
+        let mine = best.contains(&own(labels, i, back));
+        out[i as usize] = common + if mine { l.dist - before } else { 0 };
     }
     out
 }

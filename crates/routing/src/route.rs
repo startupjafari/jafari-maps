@@ -858,6 +858,8 @@ impl Engine<'_> {
         let (mut starts, mut goals) = (Vec::new(), Vec::new());
         let mut direct: Option<(u32, Piece)> = None;
         let same = |d: &u32| to.contains(d) && a.along(*d) <= b.along(*d);
+        // Along one road there is nothing to choose from.
+        let more = if from.iter().any(same) { 0 } else { more };
         let paths = if self.profile == FOOT {
             for &d in from {
                 let s = self.view.seg(d)?;
