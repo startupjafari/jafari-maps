@@ -63,7 +63,7 @@ impl Reference {
 
     /// Keys that some trucks cannot reach directly.
     pub fn limited(&self) -> Vec<u32> {
-        let arcs = self.base.arcs.items.iter().filter(|a| a.limit != 0);
+        let arcs = self.base.arcs.items().filter(|a| a.limit != 0);
         let mut keys: Vec<u32> = arcs.map(|a| a.segment).collect();
         keys.sort_unstable();
         keys.dedup();

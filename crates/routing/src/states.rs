@@ -24,20 +24,23 @@ pub struct BaseArc {
     pub limit: u32,
 }
 
-/// Compressed rows: `items[first[i]..first[i + 1]]`.
+/// Rows of numbers. Large parts are not joined: that would take twice the
+/// memory for a moment.
 pub struct Rows<T> {
-    pub first: Vec<u32>,
-    pub items: Vec<T>,
+    count: usize,
+    /// Ends of the rows, items of the rows.
+    parts: Vec<(Vec<u32>, Vec<T>)>,
 }
+
+const PART: usize = 1 << 14;
 
 impl<T: Copy + Send + Sync> Rows<T> {
     pub fn build(n: usize, row: impl Fn(u32, &mut Vec<T>) + Sync) -> Self {
-        const CHUNK: usize = 1 << 14;
-        let parts: Vec<(Vec<u32>, Vec<T>)> = (0..n.div_ceil(CHUNK))
+        let parts = (0..n.div_ceil(PART))
             .into_par_iter()
             .map(|c| {
-                let (mut ends, mut items) = (Vec::with_capacity(CHUNK), Vec::new());
-                for i in c * CHUNK..((c + 1) * CHUNK).min(n) {
+                let (mut ends, mut items) = (Vec::with_capacity(PART), Vec::new());
+                for i in c * PART..((c + 1) * PART).min(n) {
                     row(i as u32, &mut items);
                     ends.push(items.len() as u32);
                 }
@@ -45,23 +48,22 @@ impl<T: Copy + Send + Sync> Rows<T> {
                 (ends, items)
             })
             .collect();
-        let mut first = Vec::with_capacity(n + 1);
-        first.push(0);
-        let mut items = Vec::with_capacity(parts.iter().map(|p| p.1.len()).sum());
-        for (ends, part) in parts {
-            let base = items.len() as u32;
-            first.extend(ends.iter().map(|e| e + base));
-            items.extend_from_slice(&part);
-        }
-        Self { first, items }
+        Self { count: n, parts }
     }
 
     pub fn count(&self) -> usize {
-        self.first.len() - 1
+        self.count
     }
 
     pub fn row(&self, i: u32) -> &[T] {
-        &self.items[self.first[i as usize] as usize..self.first[i as usize + 1] as usize]
+        let (ends, items) = &self.parts[i as usize / PART];
+        let at = i as usize % PART;
+        let start = if at == 0 { 0 } else { ends[at - 1] };
+        &items[start as usize..ends[at] as usize]
+    }
+
+    pub fn items(&self) -> impl Iterator<Item = &T> {
+        self.parts.iter().flat_map(|p| &p.1)
     }
 }
 
@@ -394,80 +396,82 @@ fn by_junction(net: &Network) -> Base {
 // -------------------------------------------------------------- components --
 
 /// Strongly connected parts at least this big belong to the real network.
-const LARGE: usize = 500;
+const LARGE: u32 = 500;
 
 /// `(can reach a large component, can be reached from one)` per vertex.
 fn connected(g: &Rows<u32>) -> Vec<(bool, bool)> {
     let n = g.count();
-    let mut component = vec![NONE; n];
-    let mut low = vec![0u32; n];
-    let mut order = vec![NONE; n];
+    // Strong components with one number per vertex and an explicit call stack:
+    // D. Pearce, A Space-Efficient Algorithm for Finding Strongly Connected
+    // Components, IPL 116, 2016. First the order of visits, 0: not yet;
+    // finished components count down from the top.
+    const TOP: u32 = u32::MAX;
+    let mut mark = vec![0u32; n];
     let mut stack = Vec::new();
-    let mut calls: Vec<(u32, u32)> = Vec::new();
-    let mut time = 0;
-    let mut sizes: Vec<usize> = Vec::new();
-    // Tarjan's algorithm with an explicit call stack.
+    // Vertex, next arc, is it still the root of its component.
+    let mut calls: Vec<(u32, u32, bool)> = Vec::new();
+    let mut time = 1;
+    let mut sizes: Vec<u32> = Vec::new();
+    // By component, in reverse topological order.
+    let mut members: Vec<u32> = Vec::with_capacity(n);
     for root in 0..n as u32 {
-        if order[root as usize] != NONE {
+        if mark[root as usize] != 0 {
             continue;
         }
-        calls.push((root, 0));
-        while let Some((v, i)) = calls.pop() {
+        calls.push((root, 0, true));
+        while let Some((v, i, mut own)) = calls.pop() {
             let vi = v as usize;
+            let row = g.row(v);
             if i == 0 {
-                order[vi] = time;
-                low[vi] = time;
+                mark[vi] = time;
                 time += 1;
-                stack.push(v);
+            } else {
+                let w = mark[row[i as usize - 1] as usize];
+                if w < mark[vi] {
+                    (mark[vi], own) = (w, false);
+                }
             }
-            if let Some(&w) = g.row(v).get(i as usize) {
-                calls.push((v, i + 1));
-                if order[w as usize] == NONE {
-                    calls.push((w, 0));
-                } else if component[w as usize] == NONE {
-                    low[vi] = low[vi].min(order[w as usize]);
+            if let Some(&w) = row.get(i as usize) {
+                calls.push((v, i + 1, own));
+                if mark[w as usize] == 0 {
+                    calls.push((w, 0, true));
                 }
                 continue;
             }
-            if low[vi] == order[vi] {
-                let mut size = 0;
-                while let Some(w) = stack.pop() {
-                    component[w as usize] = sizes.len() as u32;
-                    size += 1;
-                    if w == v {
-                        break;
-                    }
-                }
-                sizes.push(size);
+            if !own {
+                stack.push(v);
+                continue;
             }
-            if let Some(&(parent, _)) = calls.last() {
-                low[parent as usize] = low[parent as usize].min(low[vi]);
+            let id = TOP - sizes.len() as u32;
+            let before = members.len();
+            while let Some(w) = stack.pop_if(|w| mark[*w as usize] >= mark[vi]) {
+                mark[w as usize] = id;
+                members.push(w);
             }
+            mark[vi] = id;
+            members.push(v);
+            sizes.push((members.len() - before) as u32);
+            time -= sizes[sizes.len() - 1];
         }
     }
+    drop((stack, calls));
+    let component = |v: u32| (TOP - mark[v as usize]) as usize;
     let large = sizes.iter().copied().max().unwrap_or(0).min(LARGE);
     let mut reach: Vec<bool> = sizes.iter().map(|s| *s >= large).collect();
     let mut reached = reach.clone();
-    // Components come out in reverse topological order.
-    let mut members: Vec<u32> = (0..n as u32).collect();
-    members.sort_unstable_by_key(|v| component[*v as usize]);
     for &v in &members {
-        let c = component[v as usize] as usize;
-        reach[c] = reach[c]
-            || g.row(v)
-                .iter()
-                .any(|w| reach[component[*w as usize] as usize]);
+        let c = component(v);
+        reach[c] = reach[c] || g.row(v).iter().any(|w| reach[component(*w)]);
     }
     for &v in members.iter().rev() {
-        if reached[component[v as usize] as usize] {
+        if reached[component(v)] {
             for w in g.row(v) {
-                reached[component[*w as usize] as usize] = true;
+                reached[component(*w)] = true;
             }
         }
     }
-    component
-        .iter()
-        .map(|c| (reach[*c as usize], reached[*c as usize]))
+    (0..n as u32)
+        .map(|v| (reach[component(v)], reached[component(v)]))
         .collect()
 }
 

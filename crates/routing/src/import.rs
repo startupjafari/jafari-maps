@@ -633,6 +633,7 @@ pub fn read(
     net.leaves = leaves;
 
     // Geometry, lengths and bearings.
+    progress("shapes", 0.0);
     let in_town = settlements(&pieces, &ways, &refs, &coords);
     net.segs.reserve_exact(pieces.len());
     net.heads.reserve_exact(pieces.len());
@@ -731,7 +732,7 @@ pub fn read(
     drop(number);
     names.arrange(&mut net);
 
-    // Adjacency.
+    progress("adjacency", 0.0);
     let mut index = vec![0u32; net.nodes.len() + 1];
     let used = |s: &&Seg| s.flags & flag::UNUSED == 0;
     for s in net.segs.iter().filter(used) {
@@ -803,6 +804,7 @@ pub fn read(
             net.forbidden[i].push(f);
         }
     }
+    progress("zones", 0.0);
     crate::states::enclose(&mut net);
     match terrain {
         Some(path) => {
