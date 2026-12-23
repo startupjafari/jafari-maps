@@ -559,11 +559,16 @@ fn asked(v: u64, q: &Query, now: i64) -> Result<(String, Vec<Value>)> {
             return Err(Error::Invalid("bbox".into()));
         }
         args.extend(b.map(Value::Real));
-        // The tree keeps rounded numbers: it finds, the columns decide.
-        format!(
-            "FROM boxes b CROSS JOIN items o ON o.row = b.row
-             WHERE b.w <= ?5 AND b.e >= ?3 AND b.s <= ?6 AND b.n >= ?4 AND {IN_BOX} AND {visible}"
-        )
+        // The tree keeps rounded numbers: it finds, the columns decide. For
+        // a large part of the world reading in order is faster than finding.
+        if b[2] - b[0] > 120.0 {
+            format!("FROM items o WHERE {IN_BOX} AND {visible}")
+        } else {
+            format!(
+                "FROM boxes b CROSS JOIN items o ON o.row = b.row
+                 WHERE b.w <= ?5 AND b.e >= ?3 AND b.s <= ?6 AND b.n >= ?4 AND {IN_BOX} AND {visible}"
+            )
+        }
     } else {
         format!("FROM items o WHERE {visible}")
     };
@@ -632,7 +637,8 @@ pub fn query(c: &Connection, v: u64, q: &Query, now: i64) -> Result<(Vec<Object>
 pub fn places(c: &Connection, v: u64, q: &Query, now: i64) -> Result<Vec<Place>> {
     let (from, args) = asked(v, q, now)?;
     let words = Words::of(q);
-    let sql = format!("SELECT o.names, o.row, o.id, o.w, o.s, o.e, o.n {from}");
+    let names = if words.0.is_empty() { "''" } else { "o.names" };
+    let sql = format!("SELECT {names}, o.row, o.id, o.w, o.s, o.e, o.n {from}");
     let mut stmt = c.prepare(&sql)?;
     let mut rows = stmt.query(params_from_iter(args))?;
     let mut out = Vec::new();
