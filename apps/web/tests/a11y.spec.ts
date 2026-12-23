@@ -9,6 +9,7 @@ const SCREENS: Record<string, string> = {
   here: `${AT}&here=43.2389,76.9455`,
   route: `${AT}&p=route&via=43.2380,76.9450;43.2600,76.9280`,
   measure: `${AT}&p=measure`,
+  layers: `${AT}&p=layers&l=education`,
   places: `${AT}&p=places`,
   view: `${AT}&p=view`,
   about: `${AT}&p=about`,

@@ -8,7 +8,7 @@ export interface Live<T> {
   reload(): Promise<void>;
 }
 
-/** Keeps the last answer on the screen and, while `every` is set, asks again and again.
+/** Keeps the last answer on the screen and, while `every` is set and the page is in sight, asks again and again.
  *  The next request starts only after the previous one has ended. */
 export function useLive<T>(load: (signal: AbortSignal) => Promise<T>, every: (data: T | undefined) => number | null = () => null): Live<T> {
   const [state, setState] = useState<{ data: T | undefined; error: ApiError | null }>({ data: undefined, error: null });
@@ -34,8 +34,15 @@ export function useLive<T>(load: (signal: AbortSignal) => Promise<T>, every: (da
     // A new state object comes with every answer, so this rearms itself.
     const ms = state.error ? 5000 : fn.current.every(state.data);
     if (ms === null || (state.error && state.data === undefined)) return;
-    const timer = setTimeout(() => void reload(), ms);
-    return () => clearTimeout(timer);
+    const ask = () => {
+      if (document.hidden) addEventListener('visibilitychange', ask, { once: true });
+      else void reload();
+    };
+    const timer = setTimeout(ask, ms);
+    return () => {
+      clearTimeout(timer);
+      removeEventListener('visibilitychange', ask);
+    };
   }, [state, reload]);
   return { ...state, reload };
 }

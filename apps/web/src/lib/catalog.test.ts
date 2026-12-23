@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import en from '../i18n/en';
+import ru from '../i18n/ru';
+import { isBase, layerParam, ownClasses, readCatalog, readMarks, readThing } from './catalog';
+import { datasetDate } from './data';
+import { exact, relative, timeOf } from './freshness';
+
+const plain = (s: string) => s.replace(/\u00a0/g, ' ');
+
+describe('the catalogue', () => {
+  it('survives an answer it does not know', () => {
+    expect(readCatalog(null)).toEqual({ preparing: false, groups: [], layers: [] });
+    const { layers } = readCatalog({ layers: [{ id: 'quakes', status: 'exploded', geometry: 'cube', color: 'red', time: { kind: 'x', observed: 'never' }, categories: 7 }, { id: '../x' }, 5] });
+    expect(layers).toHaveLength(1);
+    expect(layers[0]).toMatchObject({ id: 'quakes', status: 'local', geometry: 'point', color: '#6ca8ff', categories: [], count: null, time: { kind: 'reference', observed: null } });
+  });
+  it('knows every status and both ways to write a time', () => {
+    for (const status of ['current', 'local', 'stale', 'unavailable', 'empty']) expect(readCatalog({ layers: [{ id: 'a', status }] }).layers[0]!.status).toBe(status);
+    expect(timeOf('2026-12-23T09:00:00Z')).toBe(timeOf(Date.UTC(2026, 11, 23, 9) / 1000));
+    expect([timeOf(null), timeOf(''), timeOf('soon')]).toEqual([null, null, null]);
+  });
+  it('tells parts of the map from marks, and does not hide what is not its own', () => {
+    const [water, food, roads] = readCatalog({
+      layers: [
+        { id: 'water', origin: 'map', geometry: 'area', classes: ['lake'] },
+        { id: 'food', origin: 'map', geometry: 'point', classes: ['cafe', 'poi_other'] },
+        { id: 'roadworks', origin: 'map', geometry: 'line' },
+      ],
+    }).layers;
+    expect([water, food, roads].map((l) => isBase(l!))).toEqual([true, false, false]);
+    expect(ownClasses(food!)).toEqual(['cafe']);
+  });
+  it('drops links that are not links and marks that are nowhere', () => {
+    expect(readThing({ id: '1', position: [70, 45], page: 'javascript:alert(1)', props: [{ id: 'x', value: null }, { id: 'y', value: 0 }] })).toMatchObject({ page: null, props: [{ id: 'y', value: 0 }] });
+    expect(readThing({ id: '1' })).toBeNull();
+    const a = readMarks({ layers: { a: { marks: [{ at: [70, 45], n: 1, id: 'n1' }, { at: [700, 45] }, { at: null }], shapes: [{ type: 'line', coordinates: [[[1, 2], [3, 4]]], id: 's' }, { type: 'area', coordinates: [[1, 2]] }] } } }).a!;
+    expect(a.marks).toHaveLength(1);
+    expect(a.shapes).toMatchObject([{ id: 's', areas: [] }]);
+    expect(a.total).toBe(2);
+  });
+  it('asks for subcategories as the server reads them', () => {
+    expect([layerParam('education', ['school', 'college']), layerParam('banks', true)]).toEqual(['education:school+college', 'banks']);
+  });
+});
+
+describe('freshness', () => {
+  const now = Date.UTC(2026, 11, 23, 12);
+  const MIN = 60_000;
+  const say = (ms: number) => plain(relative(ms, ru, 'ru', now));
+  it('says how long ago, and how soon for a forecast', () => {
+    expect([10_000, 5 * MIN, 21 * MIN, 59.6 * MIN, 47 * 60 * MIN, 49 * 60 * MIN].map((d) => say(now - d))).toEqual(['только что', '5 минут назад', '21 минуту назад', '1 час назад', '47 часов назад', '2 дня назад']);
+    expect(say(now + 3 * 60 * MIN)).toBe('через 3 часа');
+    expect(plain(relative(now - MIN, en, 'en', now))).toBe('1 minute ago');
+  });
+  it('gives the date when it was long ago, and an hour only where there is one', () => {
+    expect(say(now - 400 * 1440 * MIN)).toMatch(/2025/);
+    expect(exact(Date.UTC(2026, 11, 21), 'ru')).not.toMatch(/:/);
+    expect(exact(now, 'ru')).toMatch(/:/);
+  });
+  it('reads the day of the map from its version', () => {
+    expect(new Date(datasetDate('261221-platform')!).getDate()).toBe(21);
+    expect([datasetDate('269921'), datasetDate('v2'), datasetDate(undefined), datasetDate('2612211')]).toEqual([null, null, null, null]);
+  });
+});

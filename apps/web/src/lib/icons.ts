@@ -3,6 +3,7 @@ import {
   Banknote, Beer, BookOpen, Building, Building2, Bus, Camera, PlugZap, Toilet, Church, Clapperboard, Coffee, Cross, Crosshair,
   Drama, Dumbbell, Flame, Fuel, GraduationCap, Hospital, House, Hotel, Landmark, Mail, MapPin, Mountain, Plane, Route, School,
   Shield, ShoppingBag, ShoppingCart, SquareParking, Store, Tent, TrainFront, Trees, Utensils, Waves, Wrench, Droplet, MoonStar, Pill,
+  Activity, Cloud, CloudRain, CloudSun, Construction, Gauge, Info, Radio, Snowflake, Sun, Thermometer, TriangleAlert, Truck, Video, Wind, Satellite, Database, ChartColumn, Map as MapIcon,
 } from 'lucide-react';
 
 const BY_CLASS: Record<string, LucideIcon> = {
@@ -22,3 +23,22 @@ const ROADS =
   /^(motorway|trunk|primary|secondary|tertiary|unclassified|residential_road|living_street|service|track|pedestrian|footway|cycleway|path|steps)/;
 
 export const classIcon = (c: string): LucideIcon => BY_CLASS[c] ?? (ROADS.test(c) ? Route : MapPin);
+
+/** An icon of a layer: the lucide name from the catalogue → the picture here and the sign on the map (`OVERLAY_ICONS` of the SDK). */
+const BY_NAME: Record<string, readonly [LucideIcon, string]> = {
+  'graduation-cap': [GraduationCap, 'cap'], school: [School, 'school'], hospital: [Hospital, 'hospital'], landmark: [Landmark, 'columns'],
+  banknote: [Banknote, 'bank'], pill: [Pill, 'pill'], 'shopping-cart': [ShoppingCart, 'cart'], 'shopping-bag': [ShoppingBag, 'bag'],
+  utensils: [Utensils, 'food'], coffee: [Coffee, 'cup'], 'building-2': [Building2, 'building'], building: [Building, 'building'], fuel: [Fuel, 'fuel'],
+  'plug-zap': [PlugZap, 'plug'], 'square-parking': [SquareParking, 'parking'], 'bus-front': [Bus, 'bus'], bus: [Bus, 'bus'],
+  'train-front': [TrainFront, 'train'], plane: [Plane, 'plane'], construction: [Construction, 'cone'], 'bed-double': [Hotel, 'bed'], hotel: [Hotel, 'bed'],
+  dumbbell: [Dumbbell, 'ball'], camera: [Camera, 'camera'], video: [Video, 'camera'], trees: [Trees, 'tree'], 'tree-pine': [Trees, 'tree'],
+  waves: [Waves, 'wave'], droplet: [Droplet, 'water'], activity: [Activity, 'quake'], flame: [Flame, 'fire'], wind: [Wind, 'wind'], sun: [Sun, 'sun'],
+  cloud: [Cloud, 'cloud'], 'cloud-sun': [CloudSun, 'cloud'], 'cloud-rain': [CloudRain, 'rain'], snowflake: [Snowflake, 'snow'],
+  thermometer: [Thermometer, 'thermometer'], gauge: [Gauge, 'sensor'], radio: [Radio, 'sensor'], truck: [Truck, 'truck'], wrench: [Wrench, 'wrench'],
+  'triangle-alert': [TriangleAlert, 'warning'], info: [Info, 'info'], shield: [Shield, 'shield'], mountain: [Mountain, 'mountain'], tent: [Tent, 'tent'],
+  store: [Store, 'cart'], 'map-pin': [MapPin, 'dot'], satellite: [Satellite, 'dot'], database: [Database, 'dot'], 'chart-column': [ChartColumn, 'dot'], map: [MapIcon, 'dot'],
+  route: [Route, 'dot'],
+};
+/** Names of signs and of classes of the map are understood as well. */
+export const layerIcon = (name: string): LucideIcon => (Object.hasOwn(BY_NAME, name) ? BY_NAME[name]![0] : (Object.values(BY_NAME).find((x) => x[1] === name)?.[0] ?? classIcon(name)));
+export const layerSign = (name: string): string => (Object.hasOwn(BY_NAME, name) ? BY_NAME[name]![1] : Object.values(BY_NAME).some((x) => x[1] === name) ? name : 'dot');

@@ -1,14 +1,20 @@
 import { Note, Skeleton, toast } from '@jafari/maps-ui';
-import { useCallback, useEffect, useRef } from 'react';
-import { useT } from '../../../i18n';
-import { type DataStatus, getJobs, getPackages, getUploads, isLive, type Job, startJob } from '../../../lib/datacenter';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLang, useT } from '../../../i18n';
+import { type DataStatus, getHistory, getJobs, getPackages, getUpdates, getUploads, isLive, type Job, startJob } from '../../../lib/datacenter';
 import { explain } from '../../../lib/errors';
 import { useFormat } from '../../../lib/format';
+import { anyName, getSources, isRaster } from '../../../lib/sources';
 import { Failure } from '../../search/SearchSheet';
 import { TableSkeleton } from '../Table';
+import { History } from './History';
 import { jobPart, Jobs } from './Jobs';
+import { Layers } from './Layers';
 import { Packages } from './Packages';
 import { problem } from './parts';
+import { PreviewDialog } from './PreviewDialog';
+import { Repository } from './Repository';
+import { Trust } from './Trust';
 import { useFinished } from './uploads';
 import { type Live, useLive } from './useLive';
 import { Versions } from './Versions';
@@ -19,14 +25,25 @@ const pace = (jobs: Job[] | undefined) => (jobs?.some(isLive) ? 1000 : 15_000);
 export function DataCenter({ status }: { status: Live<DataStatus> & { data: DataStatus } }) {
   const t = useT();
   const d = t.admin.center;
+  const lang = useLang();
+  const u = t.admin.updates;
   const packages = useLive(getPackages);
+  const layers = useLive(getSources);
+  const updates = useLive(getUpdates);
+  const history = useLive(getHistory);
+  const [preview, setPreview] = useState<string | null>(null);
   const uploads = useLive(getUploads);
   const jobs = useLive(getJobs, pace);
   const s = status.data;
+  /** History and the repository speak of ids: here is what they are called. */
+  const name = (id: string) => {
+    const set = s.datasets.find((x) => x.id === id);
+    return anyName(layers.data?.find((x) => x.definition.id === id)?.definition.names ?? set?.names, lang, id);
+  };
 
   const refresh = useCallback(async () => {
-    await Promise.all([status.reload(), packages.reload(), uploads.reload()]);
-  }, [status.reload, packages.reload, uploads.reload]);
+    await Promise.all([status, packages, uploads, layers, updates, history].map((x) => x.reload()));
+  }, [status.reload, packages.reload, uploads.reload, layers.reload, updates.reload, history.reload]);
 
   // A finished upload is a new package.
   const finished = useFinished();
@@ -49,7 +66,7 @@ export function DataCenter({ status }: { status: Live<DataStatus> & { data: Data
       return (old ? isLive(old) || old.state === 'paused' : true) && ['done', 'failed', 'cancelled'].includes(j.state);
     });
     for (const j of ended)
-      if (j.state === 'done') toast({ install: d.doneInstall, verify: d.doneVerify, export: d.doneExport }[j.kind](j.target));
+      if (j.state === 'done') toast({ install: d.doneInstall, verify: d.doneVerify, export: d.doneExport, download: u.doneDownload }[j.kind](j.target));
       else if (j.state === 'failed') toast(`${d.failedJob(j.target)}. ${problem(t, j.error)}`, { tone: 'error' });
     if (ended.length) void refresh();
   }, [jobs.data]);
@@ -68,6 +85,16 @@ export function DataCenter({ status }: { status: Live<DataStatus> & { data: Data
           <Note tone="warning">{stale.code === 'offline' ? d.stale : explain(stale).title}</Note>
         </div>
       )}
+      <section className="block" aria-labelledby="dc-updates">
+        <h2 id="dc-updates">{u.available}</h2>
+        {updates.data ? (
+          <Repository updates={updates.data} mode={s.mode} name={name} jobs={jobs.data ?? []} onCheck={updates.reload} onJob={begun} onPreview={setPreview} />
+        ) : updates.error ? (
+          <Failure error={updates.error} retry={() => void updates.reload()} />
+        ) : (
+          <TableSkeleton />
+        )}
+      </section>
       <section className="block" aria-labelledby="dc-datasets">
         <h2 id="dc-datasets">{d.datasets}</h2>
         <Versions
@@ -84,10 +111,14 @@ export function DataCenter({ status }: { status: Live<DataStatus> & { data: Data
           }}
         />
       </section>
+      <section className="block" aria-labelledby="dc-layers">
+        <h2 id="dc-layers">{u.layers}</h2>
+        {layers.data ? <Layers list={layers.data} /> : layers.error ? <Failure error={layers.error} retry={() => void layers.reload()} /> : <TableSkeleton />}
+      </section>
       <section className="block" aria-labelledby="dc-packages">
         <h2 id="dc-packages">{d.packages}</h2>
         {packages.data ? (
-          <Packages packages={packages.data} uploads={uploads.data ?? []} installed={s.datasets} free={s.disk.free} onChange={refresh} onJob={begun} />
+          <Packages packages={packages.data} uploads={uploads.data ?? []} installed={s.datasets} free={s.disk.free} onChange={refresh} onPreview={setPreview} />
         ) : packages.error ? (
           <Failure error={packages.error} retry={() => void packages.reload()} />
         ) : (
@@ -104,6 +135,25 @@ export function DataCenter({ status }: { status: Live<DataStatus> & { data: Data
           <TableSkeleton />
         )}
       </section>
+      <section className="block" aria-labelledby="dc-history">
+        <h2 id="dc-history">{u.history}</h2>
+        {history.data ? <History list={history.data} name={name} /> : history.error ? <Failure error={history.error} retry={() => void history.reload()} /> : <TableSkeleton />}
+      </section>
+      <section className="block" aria-labelledby="dc-trust">
+        <h2 id="dc-trust">{u.trust}</h2>
+        <Trust keys={s.trusted_keys} onChange={refresh} />
+      </section>
+      {preview && (
+        <PreviewDialog
+          file={preview}
+          tiles={(id) => !!layers.data?.some((x) => x.definition.id === id && isRaster(x))}
+          onClose={() => setPreview(null)}
+          onStarted={() => {
+            setPreview(null);
+            begun();
+          }}
+        />
+      )}
     </>
   );
 }

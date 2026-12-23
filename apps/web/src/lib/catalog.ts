@@ -1,0 +1,289 @@
+import type { Bounds, Language, LngLat } from '@jafari/maps';
+import { api } from './api';
+import { timeOf } from './freshness';
+import type { LayerChoice, Thing } from './nav';
+import { isLngLat, isObject } from './storage';
+
+/** The catalogue of thematic layers: docs/P1_OPEN_DATA.md, sections 3 and 8. */
+export type Names = Partial<Record<Language, string>>;
+export const STATUSES = ['current', 'local', 'stale', 'unavailable', 'empty'] as const;
+export type Status = (typeof STATUSES)[number];
+export type DataKind = 'observation' | 'forecast' | 'reference';
+
+export interface LayerSource {
+  id: string;
+  name: string;
+  license: string;
+  attribution: string;
+  url: string;
+  notice?: string;
+}
+export interface LayerTime {
+  kind: DataKind;
+  /** Milliseconds. */
+  observed: number | null;
+  fetched: number | null;
+}
+export interface LayerCategory {
+  id: string;
+  names: Names;
+  count: number | null;
+  color: string | null;
+}
+export interface LegendEntry {
+  color: string;
+  names: Names;
+}
+export interface CatalogLayer {
+  id: string;
+  group: string;
+  names: Names;
+  origin: 'map' | 'source';
+  geometry: 'point' | 'line' | 'area' | 'raster';
+  color: string;
+  icon: string;
+  minZoom: number;
+  count: number | null;
+  /** Changes together with the objects. */
+  version: string;
+  classes: string[];
+  categories: LayerCategory[];
+  source: LayerSource | null;
+  time: LayerTime | null;
+  status: Status;
+  raster: { version: string; minZoom: number; maxZoom: number; bbox: Bounds } | null;
+  legend: LegendEntry[];
+  /** What the data is and is not, in the words of the description of the source. */
+  about: Names;
+  /** Data that cannot be had now, and why. There is nothing to switch on. */
+  closed: { by: 'needs_agreement' | 'unavailable'; reason: Names } | null;
+}
+export interface Catalog {
+  groups: { id: string; names: Names }[];
+  layers: CatalogLayer[];
+  /** The server is still counting the objects of the map: the list is not complete. */
+  preparing: boolean;
+}
+
+/** Rivers, lakes, forests and parks are drawn by the map: such a layer changes how they look and asks for nothing. */
+export const isBase = (l: Pick<CatalogLayer, 'origin' | 'geometry'>) => l.origin === 'map' && l.geometry === 'area';
+/** Classes that stand for many unlike things: a layer that takes some of them has no right to hide the rest. */
+const MIXED = new Set(['poi_other', 'office', 'pitch', 'sand', 'cemetery']);
+export const ownClasses = (l: CatalogLayer) => l.classes.filter((c) => !MIXED.has(c));
+export const nameOf = (names: Names, lang: Language, or: string) => names[lang] || names.ru || names.en || names.kk || or;
+
+const HEX = /^#[0-9a-f]{6}$/i;
+const hex = (v: unknown) => (typeof v === 'string' && HEX.test(v) ? v : null);
+const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter(isObject) : []);
+const text = (v: unknown, or = '') => (typeof v === 'string' ? v : or);
+const number = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const names = (v: unknown): Names =>
+  isObject(v) ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => ['kk', 'ru', 'en'].includes(e[0]) && typeof e[1] === 'string')) : {};
+const oneOf = <T extends string>(v: unknown, all: readonly T[], or: T) => all.find((x) => x === v) ?? or;
+export const isBounds = (v: unknown): v is Bounds => Array.isArray(v) && v.length === 4 && v.every(Number.isFinite);
+/** Only links that lead to a page: the text comes from the description of a source. */
+export const webLink = (v: unknown): string | null => (typeof v === 'string' && /^https?:\/\//i.test(v) ? v : null);
+
+function source(v: unknown): LayerSource | null {
+  if (!isObject(v) || !v.id) return null;
+  const id = text(v.id);
+  const name = text(v.name) || id;
+  return { id, name, license: text(v.license), attribution: text(v.attribution) || name, url: webLink(v.url) ?? '', notice: text(v.notice) || undefined };
+}
+const time = (v: unknown): LayerTime | null =>
+  isObject(v) ? { kind: oneOf(v.kind, ['observation', 'forecast', 'reference'], 'reference'), observed: timeOf(v.observed), fetched: timeOf(v.fetched) } : null;
+
+function layer(l: Record<string, unknown>): CatalogLayer {
+  const raster = isObject(l.raster) && isBounds(l.raster.bbox) ? l.raster : null;
+  const t = time(l.time);
+  const count = number(l.count);
+  return {
+    id: text(l.id),
+    group: text(l.group),
+    names: names(l.names),
+    origin: oneOf(l.origin, ['map', 'source'], 'source'),
+    geometry: oneOf(l.geometry, ['point', 'line', 'area', 'raster'], 'point'),
+    color: hex(l.color) ?? '#6ca8ff',
+    icon: text(l.icon),
+    minZoom: number(l.min_zoom) ?? 0,
+    count,
+    version: String(l.version ?? `${t?.observed ?? ''}/${count ?? ''}`),
+    classes: Array.isArray(l.classes) ? l.classes.filter((c) => typeof c === 'string') : [],
+    categories: list(l.categories).map((c) => ({ id: text(c.id), names: names(c.names), count: number(c.count), color: hex(c.color) })),
+    source: source(l.source),
+    time: t,
+    status: oneOf(l.status, STATUSES, 'local'),
+    raster: raster && { version: String(raster.version ?? ''), minZoom: number(raster.min_zoom) ?? 0, maxZoom: number(raster.max_zoom) ?? 0, bbox: raster.bbox as Bounds },
+    legend: list(l.legend).flatMap((e) => (hex(e.color) ? [{ color: hex(e.color)!, names: names(e.names) }] : [])),
+    about: names(l.about),
+    closed: l.readiness === 'needs_agreement' || l.readiness === 'unavailable' ? { by: l.readiness, reason: names(l.reason) } : null,
+  };
+}
+
+/** The server is ours but may be newer: a value we do not know is replaced, a layer without a usable id is left out. */
+export function readCatalog(v: unknown): Catalog {
+  const o = isObject(v) ? v : {};
+  return {
+    preparing: o.preparing === true,
+    groups: list(o.groups).map((g) => ({ id: text(g.id), names: names(g.names) })),
+    layers: list(o.layers)
+      .filter((l) => /^[a-z0-9][a-z0-9_-]{0,63}$/.test(text(l.id)))
+      .map(layer),
+  };
+}
+
+export const getCatalog = (dataset: string, signal?: AbortSignal) => api<unknown>(`/catalog?${new URLSearchParams({ dataset })}`, { signal }).then(readCatalog);
+
+export interface Mark {
+  at: LngLat;
+  /** Objects here: more than one is a group. */
+  n: number;
+  id: string | null;
+  name: string;
+  category: string | null;
+  color: string | null;
+  size: number | null;
+  bounds: Bounds | null;
+}
+export interface MapShape {
+  id: string;
+  name: string;
+  category: string | null;
+  color: string | null;
+  lines: LngLat[][];
+  areas: LngLat[][][];
+}
+export interface LayerMarks {
+  /** Objects in the asked window. */
+  total: number;
+  truncated: boolean;
+  marks: Mark[];
+  shapes: MapShape[];
+  /** The grid the groups were made on, as it was asked for. */
+  grid?: { zoom: number; among: number };
+}
+export const NO_MARKS: LayerMarks = { total: 0, truncated: false, marks: [], shapes: [] };
+
+const isLine = (v: unknown): v is LngLat[] => Array.isArray(v) && v.length > 1 && v.every(isLngLat);
+const isLines = (v: unknown): v is LngLat[][] => Array.isArray(v) && v.length > 0 && v.every(isLine);
+const isAreas = (v: unknown): v is LngLat[][][] => Array.isArray(v) && v.length > 0 && v.every(isLines);
+
+/** `line` is a MultiLineString and `area` a MultiPolygon, as in GeoJSON. */
+function shape(s: Record<string, unknown>): MapShape[] {
+  const c = s.coordinates;
+  const common = { id: text(s.id), name: text(s.name), category: text(s.category) || null, color: hex(s.color) };
+  if (s.type === 'line' && isLines(c)) return [{ ...common, lines: c, areas: [] }];
+  if (s.type === 'area' && isAreas(c)) return [{ ...common, lines: [], areas: c }];
+  return [];
+}
+
+export function readMarks(v: unknown): Record<string, LayerMarks> {
+  const layers = isObject(v) && isObject(v.layers) ? v.layers : {};
+  return Object.fromEntries(
+    Object.entries(layers).map(([id, l]) => {
+      const o = isObject(l) ? l : {};
+      const marks = list(o.marks).flatMap((m): Mark[] => {
+        if (!isLngLat(m.at)) return [];
+        const n = Math.max(1, Math.trunc(number(m.n) ?? 1));
+        return [{ at: m.at, n, id: text(m.id) || null, name: text(m.name), category: text(m.category) || null, color: hex(m.color), size: number(m.size), bounds: isBounds(m.bounds) ? m.bounds : null }];
+      });
+      const shapes = list(o.shapes).flatMap(shape);
+      return [id, { total: number(o.total) ?? marks.reduce((s, m) => s + m.n, shapes.length), truncated: o.truncated === true, marks, shapes }];
+    }),
+  );
+}
+
+/** `education:school+college`, as the server reads it. */
+export const layerParam = (id: string, choice: LayerChoice) => (typeof choice === 'object' ? `${id}:${choice.join('+')}` : id);
+
+export interface MarksRequest {
+  dataset: string;
+  layers: string[];
+  bbox: Bounds;
+  zoom: number;
+  /** How many layers are on the map: with several of them groups are larger. */
+  among: number;
+  q: string;
+  lang: Language;
+}
+export const getMarks = (p: MarksRequest, signal?: AbortSignal) =>
+  api<unknown>(
+    `/catalog/objects?${new URLSearchParams({
+      dataset: p.dataset,
+      layers: p.layers.join(','),
+      bbox: p.bbox.map((v) => +v.toFixed(5)).join(','),
+      zoom: String(p.zoom),
+      among: String(p.among),
+      lang: p.lang,
+      ...(p.q ? { q: p.q } : {}),
+    })}`,
+    { signal },
+  ).then(readMarks);
+
+export interface ThingProp {
+  id: string;
+  names: Names;
+  unit: string | null;
+  value: string | number | boolean;
+}
+export interface ThingCard {
+  id: string;
+  layer: string;
+  names: Names;
+  category: { id: string; names: Names } | null;
+  position: LngLat;
+  bbox: Bounds | null;
+  observed: number | null;
+  until: number | null;
+  props: ThingProp[];
+  source: LayerSource | null;
+  time: LayerTime | null;
+  status: Status;
+  /** The camera gives a picture. */
+  snapshot: boolean;
+  page: string | null;
+}
+
+export function readThing(v: unknown): ThingCard | null {
+  if (!isObject(v) || !isLngLat(v.position)) return null;
+  const c = isObject(v.category) ? v.category : null;
+  const page = webLink(v.page);
+  return {
+    id: text(v.id),
+    layer: text(v.layer),
+    names: names(v.names),
+    category: c && { id: text(c.id), names: names(c.names) },
+    position: v.position,
+    bbox: isBounds(v.bbox) ? v.bbox : null,
+    observed: timeOf(v.observed),
+    until: timeOf(v.until),
+    props: list(v.props).flatMap((p): ThingProp[] => {
+      const value = p.value;
+      // The page of the owner has its own line.
+      if ((typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') || value === '' || (page && value === page)) return [];
+      return [{ id: text(p.id), names: names(p.names), unit: text(p.unit) || null, value }];
+    }),
+    source: source(v.source),
+    time: time(v.time),
+    status: oneOf(v.status, STATUSES, 'local'),
+    snapshot: v.snapshot === true,
+    page,
+  };
+}
+
+const thingPath = (o: Thing) => `/sources/${encodeURIComponent(o.source)}/objects/${encodeURIComponent(o.id)}`;
+export const getThing = (o: Thing, lang: Language, signal?: AbortSignal) => api<unknown>(`${thingPath(o)}?${new URLSearchParams({ lang })}`, { signal }).then(readThing);
+
+/** Fetched, not put into `src`: only so the time of the picture and its failure are known. */
+export async function getSnapshot(o: Thing, signal?: AbortSignal): Promise<{ blob: Blob; received: number | null }> {
+  const res = await fetch(`/api/v1${thingPath(o)}/snapshot`, { signal, credentials: 'same-origin' });
+  const blob = await res.blob();
+  if (!res.ok || !/^image\/(jpeg|png|webp)/.test(blob.type)) throw new Error(`snapshot: ${res.status}`);
+  const at = Date.parse(res.headers.get('last-modified') ?? '');
+  return { blob, received: Number.isFinite(at) ? at : null };
+}
+
+export const imageUrl = (l: CatalogLayer) => {
+  const base = `/api/v1/sources/${encodeURIComponent(l.source?.id ?? l.id)}/images/${encodeURIComponent(l.raster?.version ?? '')}`;
+  return (z: number, x: number, y: number) => `${base}/${z}/${x}/${y}`;
+};

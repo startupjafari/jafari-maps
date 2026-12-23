@@ -2,8 +2,16 @@ import type { Camera, LngLat } from '@jafari/maps';
 import type { Avoid, Profile, Vehicle } from './api';
 import { createStore, useStore } from './store';
 
-export type Panel = 'search' | 'object' | 'here' | 'route' | 'measure' | 'places' | 'view' | 'about';
-export type AdminTab = 'data' | 'users' | 'keys' | 'audit';
+export type Panel = 'search' | 'object' | 'thing' | 'here' | 'route' | 'layers' | 'measure' | 'places' | 'view' | 'about';
+export type AdminTab = 'updates' | 'sources' | 'users' | 'keys' | 'audit';
+
+export interface Thing {
+  source: string;
+  id: string;
+}
+/** `true`: on, whole; a list: on, only these subcategories; `false`: a part of the map itself is hidden. */
+export type LayerChoice = boolean | readonly string[];
+export type LayerChoices = Readonly<Record<string, LayerChoice>>;
 
 export interface Nav {
   dataset: string | null;
@@ -11,6 +19,10 @@ export interface Nav {
   panel: Panel | null;
   q: string;
   object: string | null;
+  /** An object of a data source: not one of the map itself. */
+  thing: Thing | null;
+  /** Thematic layers the user has switched, by id. */
+  layers: LayerChoices;
   here: LngLat | null;
   profile: Profile;
   /** At least two entries; null is a point not chosen yet. */
@@ -20,13 +32,17 @@ export interface Nav {
   vehicle: Vehicle;
   alt: number;
   admin: AdminTab | null;
+  /** The data source opened in the administration. */
+  source: string | null;
 }
 
-const PANELS: readonly Panel[] = ['search', 'object', 'here', 'route', 'measure', 'places', 'view', 'about'];
+const PANELS: readonly Panel[] = ['search', 'object', 'thing', 'here', 'route', 'layers', 'measure', 'places', 'view', 'about'];
 const PROFILES: readonly Profile[] = ['car', 'truck', 'foot', 'bicycle'];
 const AVOID: readonly Avoid[] = ['motorway', 'unpaved', 'ferry'];
-const ADMIN: readonly AdminTab[] = ['data', 'users', 'keys', 'audit'];
+const ADMIN: readonly AdminTab[] = ['updates', 'sources', 'users', 'keys', 'audit'];
 export const MAX_POINTS = 25;
+/** As many as the server answers for at once. */
+export const MAX_LAYERS = 12;
 /** The most the router accepts, metres and tonnes (routing::vehicle). */
 export const VEHICLE_MAX = { height: 20, width: 20, length: 200, weight: 600, axle_load: 600 } as const;
 export type Size = keyof typeof VEHICLE_MAX;
@@ -38,6 +54,8 @@ export const EMPTY: Nav = {
   panel: null,
   q: '',
   object: null,
+  thing: null,
+  layers: {},
   here: null,
   profile: 'car',
   via: [null, null],
@@ -45,6 +63,7 @@ export const EMPTY: Nav = {
   vehicle: {},
   alt: 0,
   admin: null,
+  source: null,
 };
 
 const point = (s: string | undefined): LngLat | null => {
@@ -54,6 +73,32 @@ const point = (s: string | undefined): LngLat | null => {
   return Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90 ? p : null;
 };
 const text = (p: LngLat, d = 5) => `${+p[1].toFixed(d)},${+p[0].toFixed(d)}`;
+
+const LAYER_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+/** `l=education:school.college,banks,-water`: a colon before subcategories, a minus before a hidden part of the map. */
+export function parseLayers(value: string): LayerChoices {
+  const out: Record<string, LayerChoice> = {};
+  let on = 0;
+  for (const item of value.slice(0, 4000).split(',')) {
+    const hidden = item.startsWith('-');
+    const [id = '', kinds] = (hidden ? item.slice(1) : item).split(':');
+    if (!LAYER_ID.test(id) || Object.hasOwn(out, id)) continue;
+    if (hidden) {
+      if (Object.keys(out).length < 64) out[id] = false;
+      continue;
+    }
+    if (on === MAX_LAYERS) continue;
+    on += 1;
+    const list = [...new Set((kinds ?? '').split('.').filter((k) => LAYER_ID.test(k)))].slice(0, 100);
+    out[id] = list.length ? list : true;
+  }
+  return out;
+}
+export const layersText = (l: LayerChoices) =>
+  Object.entries(l)
+    .map(([id, c]) => (c === false ? `-${id}` : c === true ? id : `${id}:${c.join('.')}`))
+    .join(',');
 
 /** The state lives in the fragment, not in the query: a fragment is never sent
  *  to the server, so coordinates cannot end up in anybody's access log. */
@@ -73,6 +118,10 @@ export function parse(hash: string): Nav {
   }
   const id = p.get('o');
   if (id && /^[nwro]\d{1,20}$/.test(id)) nav.object = id;
+  const [from = '', ...rest] = (p.get('so') ?? '').split('/');
+  const what = rest.join('/');
+  if (LAYER_ID.test(from) && what && what.length <= 300) nav.thing = { source: from, id: what };
+  nav.layers = parseLayers(p.get('l') ?? '');
   nav.here = point(p.get('here') ?? undefined);
   nav.dataset = p.get('d')?.slice(0, 64) || null;
   nav.q = (p.get('q') ?? '').slice(0, 200);
@@ -89,27 +138,33 @@ export function parse(hash: string): Nav {
   nav.alt = Math.min(9, Math.max(0, Math.trunc(Number(p.get('alt'))) || 0));
   const via = (p.get('via') ?? '').split(';').slice(0, MAX_POINTS).map(point);
   if (via.length >= 2) nav.via = via;
-  nav.admin = ADMIN.find((x) => x === p.get('admin')) ?? null;
+  // `data` is what the updates were called before 0.3.
+  nav.admin = p.get('admin') === 'data' ? 'updates' : (ADMIN.find((x) => x === p.get('admin')) ?? null);
+  const source = p.get('src');
+  if (nav.admin === 'sources' && source && /^[a-z0-9-]{1,64}$/.test(source)) nav.source = source;
   const panel = PANELS.find((x) => x === p.get('p')) ?? null;
   // A panel without its subject cannot be shown; a subject without a panel opens it.
-  if (panel === 'object' || panel === 'here') nav.panel = nav[panel] ? panel : null;
-  else nav.panel = panel ?? (nav.object ? 'object' : nav.here ? 'here' : nav.via.some(Boolean) ? 'route' : nav.q ? 'search' : null);
+  if (panel === 'object' || panel === 'here' || panel === 'thing') nav.panel = nav[panel] ? panel : null;
+  else nav.panel = panel ?? (nav.object ? 'object' : nav.thing ? 'thing' : nav.here ? 'here' : nav.via.some(Boolean) ? 'route' : nav.q ? 'search' : null);
   return nav;
 }
 
 export function serialize(n: Nav): string {
   const out: string[] = [];
-  const add = (k: string, v: string | number) => out.push(`${k}=${encodeURIComponent(v).replace(/%2C/g, ',').replace(/%3B/g, ';')}`);
+  const add = (k: string, v: string | number) => out.push(`${k}=${encodeURIComponent(v).replace(/%2C/g, ',').replace(/%3B/g, ';').replace(/%3A/g, ':').replace(/%2F/g, '/')}`);
   if (n.camera) {
     const { center, zoom, bearing, pitch } = n.camera;
     const tilt = Math.round(bearing) % 360 || Math.round(pitch) ? `,${Math.round(bearing) % 360},${Math.round(pitch)}` : '';
     add('at', `${text(center)},${+zoom.toFixed(2)}${tilt}`);
   }
   if (n.dataset) add('d', n.dataset);
+  if (Object.keys(n.layers).length) add('l', layersText(n.layers));
   if (n.admin) add('admin', n.admin);
+  if (n.admin === 'sources' && n.source) add('src', n.source);
   if (n.panel) add('p', n.panel);
   if (n.q && (n.panel === 'search' || n.panel === 'object')) add('q', n.q);
   if (n.object && n.panel === 'object') add('o', n.object);
+  if (n.thing && n.panel === 'thing') add('so', `${n.thing.source}/${n.thing.id}`);
   if (n.here && n.panel === 'here') add('here', text(n.here, 6));
   if (n.panel === 'route') {
     if (n.profile !== 'car') add('by', n.profile);
@@ -155,11 +210,16 @@ export function listen(restored: (n: Nav, prev: Nav) => void) {
     const prev = nav.get();
     depth = history.state?.jm ?? 0;
     const next = parse(location.hash);
+    // "Back" returns to the previous task on the same map: layers switched since then stay.
+    // An address typed or pasted by hand has no state and is taken as it is.
+    const kept = history.state?.jm !== undefined;
+    if (kept) next.layers = prev.layers;
     // The address omits what the open panel does not need; keep it in memory.
     if (next.panel !== 'route') Object.assign(next, { via: prev.via, profile: prev.profile, avoid: prev.avoid, vehicle: prev.vehicle, alt: prev.alt });
     if (next.panel !== 'search' && next.panel !== 'object') next.q = prev.q;
     next.dataset ??= prev.dataset;
     nav.set(next);
+    if (kept) history.replaceState({ jm: depth }, '', url(nav.get()));
     restored(nav.get(), prev);
   };
   addEventListener('popstate', onPop);

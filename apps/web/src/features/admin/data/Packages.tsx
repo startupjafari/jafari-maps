@@ -2,7 +2,7 @@ import { Button, ConfirmDialog, IconButton, Note, toast } from '@jafari/maps-ui'
 import { FileText, FileUp, Pause, Play, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useLang, useT } from '../../../i18n';
-import { type DatasetVersion, deletePackage, deleteUpload, type PackageFile, startJob, type Upload } from '../../../lib/datacenter';
+import { type DatasetVersion, deletePackage, deleteUpload, type PackageFile, type Upload } from '../../../lib/datacenter';
 import { explain } from '../../../lib/errors';
 import { useFormat } from '../../../lib/format';
 import { Table } from '../Table';
@@ -18,10 +18,10 @@ interface Props {
   installed: readonly DatasetVersion[];
   free: number;
   onChange(): Promise<void>;
-  onJob(): void;
+  onPreview(file: string): void;
 }
 
-export function Packages({ packages, uploads, installed, free, onChange, onJob }: Props) {
+export function Packages({ packages, uploads, installed, free, onChange, onPreview }: Props) {
   const t = useT();
   const f = useFormat();
   const lang = useLang();
@@ -32,7 +32,6 @@ export function Packages({ packages, uploads, installed, free, onChange, onJob }
   const [problems, setProblems] = useState<string[]>([]);
   const [contents, setContents] = useState<Contents | null>(null);
   const [remove, setRemove] = useState<PackageFile | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
 
   const take = (files: File[]) => {
     const bad: string[] = [];
@@ -148,7 +147,7 @@ export function Packages({ packages, uploads, installed, free, onChange, onJob }
                 <>
                   {p.info && (
                     <b className="line">
-                      {nameOf(p.info.names, lang, p.info.dataset)} {p.info.version}
+                      {p.info.kind === 'layers' ? t.admin.updates.kindLayers : `${nameOf(p.info.names, lang, p.info.dataset)} ${p.info.version}`}
                     </b>
                   )}
                   <code>{p.file}</code>
@@ -162,6 +161,12 @@ export function Packages({ packages, uploads, installed, free, onChange, onJob }
               cell: (p) =>
                 !p.info ? (
                   '—'
+                ) : p.info.kind === 'layers' ? (
+                  p.info.layers?.some((l) => l.base !== null) ? (
+                    t.admin.updates.partial
+                  ) : (
+                    d.full
+                  )
                 ) : !p.info.needs ? (
                   d.full
                 ) : (
@@ -180,25 +185,16 @@ export function Packages({ packages, uploads, installed, free, onChange, onJob }
           ]}
           actions={(p) => {
             const i = p.info;
-            const done = !!i && has(i.dataset, i.version);
+            const map = i?.kind !== 'layers';
+            const done = !!i && map && has(i.dataset, i.version);
             return (
               <>
                 <Button
-                  loading={busy === p.file}
-                  disabled={!i || done || !i.trusted_by || (!!i.needs && !has(i.dataset, i.needs))}
-                  aria-label={`${done ? d.installed : d.install}: ${p.file}`}
-                  onClick={async () => {
-                    setBusy(p.file);
-                    try {
-                      await startJob({ kind: 'install', file: p.file });
-                      onJob();
-                    } catch (e) {
-                      toast(explain(e).title, { tone: 'error' });
-                    }
-                    setBusy(null);
-                  }}
+                  disabled={!i || done || !i.trusted_by || (map && !!i.needs && !has(i.dataset, i.needs))}
+                  aria-label={`${done ? d.installed : t.admin.updates.review}: ${p.file}`}
+                  onClick={() => onPreview(p.file)}
                 >
-                  {done ? d.installed : d.install}
+                  {done ? d.installed : t.admin.updates.review}
                 </Button>
                 <IconButton
                   label={`${d.contents}: ${p.file}`}
@@ -207,7 +203,7 @@ export function Packages({ packages, uploads, installed, free, onChange, onJob }
                   onClick={() =>
                     i &&
                     setContents({
-                      title: `${nameOf(i.names, lang, i.dataset)} ${i.version}`,
+                      title: map ? `${nameOf(i.names, lang, i.dataset)} ${i.version}` : p.file,
                       files: i.files,
                       sources: i.sources,
                       signature: { by: i.trusted_by, fingerprint: i.signer },

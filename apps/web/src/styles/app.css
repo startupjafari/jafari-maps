@@ -1310,6 +1310,15 @@ button.row:hover,
     display: none;
   }
 }
+@media (max-width: 779px) {
+  /* Six tools and the search field need the place more; a phone has no mark either. */
+  .console__mark {
+    display: none;
+  }
+  .modes > .mode {
+    padding: 0 2px;
+  }
+}
 
 /* The sheet on the right lies over the column of the zoom buttons. They do not move aside:
    they wait hidden and come back in place. */
@@ -1362,7 +1371,8 @@ button.row:hover,
   .modes {
     display: grid;
     grid-auto-flow: column;
-    grid-auto-columns: 1fr;
+    /* By the length of the word: six equal parts would cut the longest ones. */
+    grid-auto-columns: minmax(44px, auto);
   }
   .tools > .console__mark {
     display: none;
@@ -1535,5 +1545,209 @@ button.row:hover,
   .trip {
     top: calc(102px + env(safe-area-inset-top));
     bottom: auto;
+  }
+}
+
+/* Thematic layers */
+.themes > h3 {
+  padding: 14px var(--jm-gutter) 4px;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-small);
+  font-weight: 600;
+}
+.themes + .themes {
+  margin-top: 6px;
+  border-top: 1px solid var(--jf-border);
+}
+.themes__fold {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 18px 6px var(--jm-gutter);
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-small);
+  font-weight: 600;
+}
+.themes__fold:hover {
+  background: var(--jf-surface-hover);
+}
+.themes__fold:focus-visible {
+  outline-offset: -2px;
+}
+.themes__fold[aria-expanded='true'] > svg {
+  rotate: 180deg;
+}
+.closed {
+  display: grid;
+  gap: 14px;
+  padding: 4px var(--jm-gutter) 14px;
+}
+.closed > li {
+  display: flex;
+  gap: 12px;
+}
+.closed > li > svg {
+  flex: none;
+  color: var(--jf-text-secondary);
+}
+.theme__head {
+  display: flex;
+  align-items: center;
+  padding-right: 6px;
+}
+.theme__switch {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 52px;
+  padding: 6px 8px 6px var(--jm-gutter);
+}
+.theme__head:has(> button.theme__switch:enabled):hover {
+  background: var(--jf-surface-hover);
+}
+.theme__switch:focus-visible {
+  outline-offset: -2px;
+}
+.theme__icon {
+  display: grid;
+  flex: none;
+}
+/* The colour of the marks on the map, brought closer to the text so that it reads on the surface. */
+.theme__icon > svg {
+  color: color-mix(in oklab, currentColor 78%, var(--jf-text));
+}
+.theme__text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+.theme__name {
+  font-weight: 550;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.theme__sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-small);
+}
+.theme__sub:empty {
+  display: none;
+}
+.theme__switch:disabled .jm-switch__track {
+  opacity: 0.5;
+}
+.theme__switch[aria-checked='true'] .jm-switch__track {
+  border-color: var(--jf-brand);
+  background: var(--jf-brand);
+}
+.theme__switch[aria-checked='true'] .jm-switch__track::before {
+  translate: 16px 0;
+  background: var(--jf-brand-fg);
+}
+.theme__more > svg {
+  transition: rotate var(--jf-duration-fast);
+}
+.theme__more[aria-expanded='true'] > svg {
+  rotate: 180deg;
+}
+.theme__far {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-small);
+}
+.theme > .theme__far {
+  padding: 0 6px 4px calc(var(--jm-gutter) + 32px);
+}
+.theme__far > .jm-btn {
+  flex: none;
+  padding-inline: 10px;
+}
+.theme__more-body {
+  display: grid;
+  gap: 14px;
+  padding: 10px var(--jm-gutter) 16px;
+  border-block: 1px solid var(--jf-border);
+  background: var(--jf-bg-subtle);
+}
+.theme__more-body h4 {
+  font-size: var(--jm-text-small);
+  font-weight: 600;
+}
+.theme__more-body .jm-input,
+.theme__more-body .tile {
+  background: var(--jf-surface);
+}
+.theme__more-body .tile[aria-checked='true'] {
+  background: var(--jf-accent-soft);
+}
+.tile__dot,
+.legend i {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--jf-border-strong);
+  border-radius: 50%;
+}
+.legend {
+  display: grid;
+  gap: 6px;
+  font-size: var(--jm-text-small);
+}
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.kinds > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-top: 1px solid var(--jf-border);
+  font-size: var(--jm-text-small);
+}
+.kinds > div:first-child {
+  border-top: 0;
+}
+.kinds dd {
+  color: var(--jf-text-secondary);
+}
+.wrap {
+  overflow-wrap: anywhere;
+}
+.snapshot > img {
+  display: block;
+  width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+  border-radius: var(--jf-radius-md);
+  background: var(--jf-bg-subtle);
+}
+.snapshot > figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+@media (forced-colors: active) {
+  .theme__switch[aria-checked='true'] .jm-switch__track {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme__more > svg {
+    transition: none;
   }
 }

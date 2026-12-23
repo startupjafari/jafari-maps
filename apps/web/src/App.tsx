@@ -7,6 +7,8 @@ import { Boundary } from './features/Boundary';
 import { Console, MapControls, Position, ScaleBar } from './features/console/Console';
 import { Quick } from './features/console/Quick';
 import { Credits } from './features/DatasetFacts';
+import { LayerCredits } from './features/layers/LayerCredits';
+import { LayersOnMap } from './features/layers/LayersOnMap';
 import { MeasureOverlay } from './features/measure/MeasureOverlay';
 import { HereSheet } from './features/object/HereSheet';
 import { ObjectSheet } from './features/object/ObjectSheet';
@@ -32,12 +34,16 @@ const Admin = lazy(() => import('./features/admin/Admin'));
 /** Loaded on demand and, once the map is up, ahead of demand (see Workspace). */
 const chunks = {
   route: () => import('./features/route/RouteSheet'),
+  layers: () => import('./features/layers/LayersSheet'),
+  thing: () => import('./features/object/ThingSheet'),
   places: () => import('./features/places/PlacesSheet'),
   measure: () => import('./features/measure/MeasureSheet'),
   view: () => import('./features/view/ViewSheet'),
   about: () => import('./features/about/AboutSheet'),
 };
 const RouteSheet = lazy(chunks.route);
+const LayersSheet = lazy(chunks.layers);
+const ThingSheet = lazy(chunks.thing);
 const PlacesSheet = lazy(chunks.places);
 const MeasureSheet = lazy(chunks.measure);
 const ViewSheet = lazy(chunks.view);
@@ -142,7 +148,7 @@ function Boot() {
 
 function closePanel() {
   const { panel } = nav.get();
-  go({ panel: null, object: null, here: null });
+  go({ panel: null, object: null, thing: null, here: null });
   // Focus must not fall to the page body with the sheet it was in.
   (document.getElementById(`mode-${panel}`) ?? document.querySelector<HTMLElement>('#map [tabindex]'))?.focus({ preventScroll: true });
 }
@@ -226,7 +232,7 @@ function Workspace() {
       click(e) {
         const f = subject(e);
         if (f) go({ panel: 'object', object: f.id, q: '' });
-        else if (['object', 'here'].includes(nav.get().panel ?? '')) closePanel();
+        else if (['object', 'thing', 'here'].includes(nav.get().panel ?? '')) closePanel();
       },
       contextmenu(e) {
         e.originalEvent.preventDefault();
@@ -268,7 +274,8 @@ function Workspace() {
         <div className="credit">
           <Position />
           <ScaleBar />
-          <span className="credit__text">{dataset && <Credits dataset={dataset} onMap />}</span>
+          <span className="credit__text">{dataset && <Credits dataset={dataset} onMap />}
+            <LayerCredits /></span>
         </div>
         <MapControls />
         {phone && <Quick />}
@@ -338,6 +345,7 @@ function MapThings() {
   );
   return (
     <>
+      <LayersOnMap />
       <PlacesOnMap quiet={panel === 'measure'} />
       <MeasureOverlay editable={panel === 'measure'} />
       {going && (
@@ -350,18 +358,22 @@ function MapThings() {
 }
 
 function ActiveSheet() {
-  const { panel, object, here } = useNav((n) => n);
+  const { panel, object, thing, here } = useNav((n) => n);
   switch (panel) {
     case 'search':
       return <SearchSheet onClose={closePanel} />;
     case 'object':
       return object && <ObjectSheet id={object} onClose={closePanel} />;
+    case 'thing':
+      return thing && <ThingSheet thing={thing} onClose={closePanel} />;
     case 'here':
       return here && <HereSheet point={here} onClose={closePanel} />;
     case 'route':
       return <RouteSheet onClose={closePanel} />;
     case 'measure':
       return <MeasureSheet onClose={closePanel} />;
+    case 'layers':
+      return <LayersSheet onClose={closePanel} />;
     case 'places':
       return <PlacesSheet onClose={closePanel} />;
     case 'view':

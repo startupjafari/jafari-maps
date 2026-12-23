@@ -163,7 +163,7 @@ test('Data Center: check, export, switching and back, deletion', async ({ page, 
   test.skip(!DATASET || !OTHER, 'needs DATASET and OTHER_VERSION');
   test.setTimeout(600_000);
   await signIn(page);
-  await page.goto('/#admin=data');
+  await page.goto('/#admin=updates');
   const sets = block(page, 'Наборы на сервере');
   const jobs = block(page, 'Задания');
   const packages = block(page, 'Пакеты');
@@ -195,7 +195,12 @@ test('Data Center: check, export, switching and back, deletion', async ({ page, 
   await expect(row(OTHER!)).toHaveCount(0);
 
   // The deleted version comes back from the package, with the part that was packed.
-  await pack.getByRole('button', { name: /^Установить/ }).click();
+  await pack.getByRole('button', { name: /^Просмотреть/ }).click();
+  await expect(dialog(page)).toContainText('Что изменится');
+  // Older than the version that is open: that takes a word of its own.
+  const older = dialog(page).getByRole('switch', { name: 'Всё равно установить старую версию' });
+  if (await older.isVisible()) await older.click();
+  await dialog(page).getByRole('button', { name: 'Установить' }).click();
   await expect(row(OTHER!)).toBeVisible({ timeout: 300_000 });
   await row(OTHER!).getByRole('button', { name: /^Удалить/ }).click();
   await dialog(page).getByRole('button', { name: 'Удалить' }).click();
@@ -211,7 +216,7 @@ test('Data Center: a file is uploaded, the page is closed half-way, the rest fol
   test.skip(!path, 'needs PACKAGE: a .jmp file over 12 MB signed with a key the server does not know');
   test.setTimeout(600_000);
   await signIn(page);
-  await page.goto('/#admin=data');
+  await page.goto('/#admin=updates');
   const packages = block(page, 'Пакеты');
   let parts = 0;
   const offsets: string[] = [];
@@ -229,7 +234,7 @@ test('Data Center: a file is uploaded, the page is closed half-way, the rest fol
   expect(offsets[0]).toBe(String(8 * 1024 * 1024));
   const pack = packages.getByRole('row').filter({ hasText: path!.split('/').at(-1)! });
   await expect(pack).toContainText('Неизвестная подпись');
-  await expect(pack.getByRole('button', { name: /^Установить/ })).toBeDisabled();
+  await expect(pack.getByRole('button', { name: /^Просмотреть/ })).toBeDisabled();
   await pack.getByRole('button', { name: /^Удалить/ }).click();
   await dialog(page).getByRole('button', { name: 'Удалить' }).click();
   await expect(pack).toHaveCount(0);

@@ -22,6 +22,28 @@ describe('links', () => {
   it('keep the route out of the address when it is not open', () => {
     expect(serialize({ ...EMPTY, panel: 'view', via: [[1, 2], [3, 4]] })).toBe('#p=view');
   });
+  it('open a data source in the administration, and the updates by their old name', () => {
+    expect(round({ admin: 'sources', source: 'usgs-earthquakes' })).toMatchObject({ admin: 'sources', source: 'usgs-earthquakes' });
+    expect(parse('#admin=users&src=usgs').source).toBeNull();
+    expect(parse('#admin=sources&src=../x').source).toBeNull();
+    expect(parse('#admin=data').admin).toBe('updates');
+  });
+  it('carry layers with their subcategories, and what is hidden of the map', () => {
+    const layers = { education: ['school', 'college'], banks: true, water: false } as const;
+    expect(serialize({ ...EMPTY, panel: 'layers', layers })).toBe('#l=education:school.college,banks,-water&p=layers');
+    expect(round({ layers }).layers).toEqual(layers);
+    expect(round({ layers, panel: 'route' }).layers).toEqual(layers);
+  });
+  it('take no more layers than the server answers for, and no nonsense', () => {
+    expect(Object.keys(parse(`#l=${Array.from({ length: 40 }, (_, i) => `l${i}`).join(',')}`).layers)).toHaveLength(12);
+    expect(parse('#l=,,a:,b:../x,<c>,__proto__,a,-,-d:e').layers).toEqual({ a: true, b: true, d: false });
+  });
+  it('open an object of a source whatever its id is', () => {
+    const thing = { source: 'usgs-earthquakes', id: 'us/7000 абв&x=1' };
+    expect(round({ panel: 'thing', thing })).toMatchObject({ panel: 'thing', thing });
+    expect(parse('#so=usgs/us7000').panel).toBe('thing');
+    expect(parse('#p=thing&so=usgs').panel).toBeNull();
+  });
   it('open the panel of a subject given without one', () => {
     expect(parse('#o=n42').panel).toBe('object');
     expect(parse('#via=43.2,76.9;43.3,77').panel).toBe('route');

@@ -9,8 +9,8 @@ const jmp = (name: string, bytes: number) => ({ name, mimeType: 'application/oct
 
 async function open(page: Page, fake: Fake) {
   await fake.install(page);
-  await page.goto('/#admin=data');
-  await expect(page.getByRole('region', { name: 'Наборы данных' })).toBeVisible();
+  await page.goto('/#admin=updates');
+  await expect(page.getByRole('region', { name: 'Обновления', exact: true })).toBeVisible();
 }
 
 test('without the right to manage: says what to do, keeps the list', async ({ page }) => {
@@ -63,7 +63,9 @@ test('a package: upload over a bad connection, installation, switching', async (
 
   const row = packages.getByRole('row').filter({ hasText: 'kazakhstan-270105.jmp' });
   await expect(row).toContainText('Jafari Maps');
-  await row.getByRole('button', { name: /^Установить/ }).click();
+  await row.getByRole('button', { name: /^Просмотреть/ }).click();
+  await expect(dialog(page)).toContainText('Подписан: Jafari Maps');
+  await dialog(page).getByRole('button', { name: 'Установить' }).click();
   const jobs = block(page, 'Задания');
   const bar = jobs.getByRole('progressbar', { name: /Установка/ });
   await expect(bar).toHaveAttribute('aria-valuenow', /^[2-8]0$/);
@@ -99,7 +101,7 @@ test('packages that cannot be installed say why', async ({ page }) => {
   await expect(row('broken.jmp')).toContainText('Пакет изменили после подписи');
   await expect(row('stranger.jmp')).toContainText('Неизвестная подпись');
   await expect(row('update.jmp')).toContainText('Сначала установите версию 270101');
-  for (const s of ['broken.jmp', 'stranger.jmp', 'update.jmp']) await expect(row(s).getByRole('button', { name: /^Установить/ })).toBeDisabled();
+  for (const s of ['broken.jmp', 'stranger.jmp', 'update.jmp']) await expect(row(s).getByRole('button', { name: /^Просмотреть/ })).toBeDisabled();
   await expect(packages.getByText('jmaps package trust')).toBeVisible();
   await expect(block(page, 'Задания')).toContainText('Не хватает места на диске');
 
@@ -167,7 +169,7 @@ for (const locale of ['kk-KZ', 'en-GB'])
     fake.addPackage('stranger.jmp', { info: { trusted_by: null } });
     fake.jobs = [{ id: 'j', kind: 'install', target: 'p.jmp', state: 'failed', done: 42, total: 100, error: 'dataset_rejected', created: '2026-12-23T08:00:00Z' }];
     await fake.install(page);
-    await page.goto('/#admin=data');
+    await page.goto('/#admin=updates');
     await expect(page.locator('.progress')).toHaveCount(1);
     await expect(page.locator('.admin')).not.toContainText('Наборы');
     await look(page, `dc-${locale}`);
@@ -183,7 +185,7 @@ test('administration is a window over the map', async ({ page }) => {
   const menu = async () => {
     await page.locator('#account').click();
     await page.locator('#account-menu').getByRole('button', { name: 'Управление' }).click();
-    await expect(win.getByRole('region', { name: 'Наборы данных' })).toBeVisible();
+    await expect(win.getByRole('region', { name: 'Обновления', exact: true })).toBeVisible();
   };
   await menu();
   await expect(page.locator('#map')).toBeVisible();
@@ -191,7 +193,7 @@ test('administration is a window over the map', async ({ page }) => {
   await win.getByRole('button', { name: 'Журнал' }).click();
   await expect(win.getByRole('region', { name: 'Журнал' })).toBeVisible();
   expect(await win.boundingBox()).toEqual(box);
-  await win.getByRole('button', { name: 'Наборы данных' }).click();
+  await win.getByRole('button', { name: 'Обновления', exact: true }).click();
 
   // Escape takes away the upper window only.
   await win.getByRole('button', { name: /^Удалить.*261101/ }).click();

@@ -1,5 +1,5 @@
 import { IconButton, Mark, toast } from '@jafari/maps-ui';
-import { Bookmark, Info, LocateFixed, Minus, Navigation2, Plus, Route, Ruler, SlidersHorizontal, type LucideIcon } from 'lucide-react';
+import { Bookmark, Info, Layers, LocateFixed, Minus, Navigation2, Plus, Route, Ruler, SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import { type CSSProperties, useState } from 'react';
 import { useLang, useT, t as dict } from '../../i18n';
 import { num } from '../../i18n/plural';
@@ -15,8 +15,9 @@ import { holdCamera } from '../route/follow';
 import { Quick } from './Quick';
 import { SearchField } from '../search/SearchField';
 
-const MODES: readonly { id: 'route' | 'places' | 'measure' | 'view' | 'about'; icon: LucideIcon }[] = [
+const MODES: readonly { id: 'route' | 'layers' | 'places' | 'measure' | 'view' | 'about'; icon: LucideIcon }[] = [
   { id: 'route', icon: Route },
+  { id: 'layers', icon: Layers },
   { id: 'places', icon: Bookmark },
   { id: 'measure', icon: Ruler },
   { id: 'view', icon: SlidersHorizontal },

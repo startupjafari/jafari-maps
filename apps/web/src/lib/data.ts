@@ -55,6 +55,15 @@ export const datasets = createStore<DatasetsState>({ list: null, current: null, 
 export const useDataset = () => useStore(datasets, (s) => s.current);
 export const can = (d: DatasetInfo | null, c: Capability) => !!d?.capabilities?.includes(c);
 
+/** Versions are named by the day of their data, `261221`; another name says nothing about time. */
+export function datasetDate(version: string | undefined): number | null {
+  const m = /^(\d{2})(\d{2})(\d{2})(?!\d)/.exec(version ?? '');
+  if (!m) return null;
+  const [y, month, day] = [2000 + Number(m[1]), Number(m[2]), Number(m[3])];
+  const d = new Date(y, month - 1, day);
+  return d.getMonth() === month - 1 && d.getDate() === day ? d.getTime() : null;
+}
+
 /** Travel modes of the road graph. An older server does not name them, and an older graph has these three. */
 export const profilesOf = (d: DatasetInfo | null): readonly Profile[] => {
   const named = (d as { profiles?: unknown } | null)?.profiles;

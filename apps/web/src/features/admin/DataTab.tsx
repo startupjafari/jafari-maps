@@ -48,7 +48,7 @@ function Opened() {
         <State icon={Database} title={d.empty} text={d.emptyText} />
       ) : (
         <Table
-          label={t.admin.tabs.data}
+          label={t.admin.tabs.updates}
           rows={list}
           rowKey={(r) => `${r.id}-${r.version}`}
           columns={[

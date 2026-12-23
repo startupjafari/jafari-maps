@@ -50,7 +50,7 @@ test('no screen asks anyone but its own server', async ({ browser, baseURL }) =>
 
   const hashes = [
     `${AT}&p=search`, `${AT}&p=search&q=${encodeURIComponent('аптека')}`, `${AT}&here=43.2389,76.9455`, `${AT}&p=route&via=43.2380,76.9450;43.2600,76.9280`,
-    `${AT}&p=measure`, `${AT}&p=places`, `${AT}&p=view`, `${AT}&p=about`, '#admin=data', '#admin=users', '#admin=keys', '#admin=audit',
+    `${AT}&p=measure`, `${AT}&p=layers&l=education,roadworks`, `${AT}&p=places`, `${AT}&p=view`, `${AT}&p=about`, '#admin=updates', '#admin=sources', '#admin=users', '#admin=keys', '#admin=audit',
   ];
   for (const h of hashes) {
     await page.evaluate((x) => (location.hash = x), h);

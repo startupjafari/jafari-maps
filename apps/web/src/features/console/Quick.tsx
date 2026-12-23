@@ -83,7 +83,7 @@ function Account({ user }: { user: User }) {
           </span>
         </p>
         {isAdmin(user) && (
-          <Button icon={ShieldCheck} block onClick={() => (close(), go({ admin: 'data' }))}>
+          <Button icon={ShieldCheck} block onClick={() => (close(), go({ admin: 'updates' }))}>
             {t.menu.admin}
           </Button>
         )}

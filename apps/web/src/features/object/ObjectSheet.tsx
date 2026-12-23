@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { t as dict, useLang, useT } from '../../i18n';
 import { className } from '../../i18n/classes';
 import { ApiError, type FeatureCard, getFeature, reverse } from '../../lib/api';
-import { can, useDataset, useLoad } from '../../lib/data';
+import { can, datasetDate, useDataset, useLoad } from '../../lib/data';
 import { explain } from '../../lib/errors';
 import { useFormat } from '../../lib/format';
 import { formatCoords } from '../../lib/geo';
@@ -177,6 +177,7 @@ function Facts({ data }: { data: FeatureCard }) {
   // The card knows only the address tags of the object itself, in the local language.
   // The search index also takes them from the building around it, and translates.
   const dataset = useDataset();
+  const asOf = datasetDate(dataset?.version);
   const near = useLoad(can(dataset, 'search') ? `${dataset!.id} ${data.id} ${lang}` : null, (s) => reverse(data.position, lang, dataset!.id, 20, s));
   /** The source of an added field: `source:phone=overture`. */
   const from = (...keys: string[]) => keys.map((k) => a[k] && a[`source:${k}`]).find(Boolean) || undefined;
@@ -234,6 +235,7 @@ function Facts({ data }: { data: FeatureCard }) {
           <span className="jm-num">{coords}</span>
         </Fact>
         {a.source && <Source attrs={a} />}
+        {asOf !== null && <Fact label={t.catalog.thing.mapData}>{t.catalog.thing.mapAsOf(f.date(asOf))}</Fact>}
       </dl>
       {!a.source && (
         <div className="pad">

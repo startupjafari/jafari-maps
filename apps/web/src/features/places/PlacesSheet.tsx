@@ -15,7 +15,7 @@ import { Failure } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { AccessDialog } from './AccessDialog';
 import { fail, fitLayer, MB, openFiles, layerOpened } from './actions';
-import { deleteLayer, ensureData, isShown, type LayerStyle, loadLayers, setShown, styled, updateLayer, useLayers, type UserLayer } from './layers';
+import { deleteLayer, ensureData, isShown, type LayerStyle, loadLayers, setAccess, setShown, styled, updateLayer, useLayers, type UserLayer } from './layers';
 import { colorOf, type ColorKey, COLORS, loadPlaces, moveToAccount, type Place, removePlace, updatePlace, usePlaces } from './store';
 
 export default function PlacesSheet({ onClose }: { onClose(): void }) {
@@ -258,7 +258,7 @@ function LayerList() {
         </p>
       </div>
       {dialog?.kind === 'style' && <StyleDialog layer={dialog.layer} onClose={() => setDialog(null)} />}
-      {dialog?.kind === 'access' && <AccessDialog layer={dialog.layer} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'access' && <AccessDialog name={dialog.layer.name} access={dialog.layer.access} save={(access) => setAccess(dialog.layer, access!)} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'export' && <ExportDialog layer={dialog.layer} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'delete' && (
         <ConfirmDialog

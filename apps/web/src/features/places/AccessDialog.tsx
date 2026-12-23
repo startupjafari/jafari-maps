@@ -6,16 +6,28 @@ import { useLoad } from '../../lib/data';
 import { explain } from '../../lib/errors';
 import { isAdmin, type User, useSession } from '../../lib/session';
 import { fail } from './actions';
-import { type LayerAccess, setAccess, type UserLayer } from './layers';
+import type { LayerAccess } from './layers';
 
 const RANK = { viewer: 0, editor: 1, admin: 2, owner: 3 } as const;
 
-export function AccessDialog({ layer, onClose }: { layer: UserLayer; onClose(): void }) {
+interface Props {
+  /** Whose access it is. */
+  name: string;
+  /** Null: seen by everyone who sees the map. */
+  access: LayerAccess | null | undefined;
+  /** Offers to open it to everyone who sees the map; then `save` may get null. */
+  everyone?: boolean;
+  save(access: LayerAccess | null): Promise<unknown>;
+  onClose(): void;
+}
+type Choice = LayerAccess['role'] | 'everyone';
+
+export function AccessDialog({ name, access, everyone, save, onClose }: Props) {
   const t = useT();
   const a = t.layers.access;
   const me = useSession((s) => s.user)!;
-  const [role, setRole] = useState<LayerAccess['role']>(layer.access?.role ?? 'viewer');
-  const [users, setUsers] = useState<string[] | null>(layer.access?.users ?? null);
+  const [role, setRole] = useState<Choice>(access?.role ?? (everyone ? 'everyone' : 'viewer'));
+  const [users, setUsers] = useState<string[] | null>(access?.users ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The list of people is for administrators; an editor sees how many there are.
@@ -24,10 +36,11 @@ export function AccessDialog({ layer, onClose }: { layer: UserLayer; onClose(): 
   // Nobody can shut themselves out by a role: the choice ends at one's own.
   const roles = (['viewer', 'editor', 'admin'] as const).filter((r) => RANK[r] <= RANK[me.role]);
   // Those the role lets in; owners see everything anyway.
-  const eligible = people.data?.filter((u) => u.role !== 'owner' && !u.disabled && RANK[u.role] >= RANK[role]) ?? [];
-  const chosen = users && people.data ? users.filter((id) => eligible.some((u) => u.id === id)) : users;
+  const eligible = people.data?.filter((u) => role !== 'everyone' && u.role !== 'owner' && !u.disabled && RANK[u.role] >= RANK[role]) ?? [];
+  const listed = role === 'everyone' ? null : users;
+  const chosen = listed && people.data ? listed.filter((id) => eligible.some((u) => u.id === id)) : listed;
   return (
-    <Dialog title={`${a.title}: ${layer.name}`} closeLabel={t.app.close} onClose={onClose}>
+    <Dialog title={`${a.title}: ${name}`} closeLabel={t.app.close} onClose={onClose}>
       <form
         className="stack"
         onSubmit={async (e) => {
@@ -35,7 +48,7 @@ export function AccessDialog({ layer, onClose }: { layer: UserLayer; onClose(): 
           if (chosen && !chosen.length) return setError(a.nobody);
           setBusy(true);
           try {
-            await setAccess(layer, { role, users: chosen });
+            await save(role === 'everyone' ? null : { role, users: chosen });
             toast(a.saved);
             onClose();
           } catch (err) {
@@ -44,20 +57,30 @@ export function AccessDialog({ layer, onClose }: { layer: UserLayer; onClose(): 
           }
         }}
       >
-        <Select<LayerAccess['role']> label={a.title} value={role} options={roles.map((r) => ({ value: r, label: a.role[r] }))} onChange={setRole} />
+        <Select<Choice>
+          label={a.title}
+          value={role}
+          options={[...(everyone ? [{ value: 'everyone' as const, label: t.admin.sources.everyone }] : []), ...roles.map((r) => ({ value: r, label: a.role[r] }))]}
+          onChange={setRole}
+        />
+        {role === 'everyone' && access && (
+          <div role="status">
+            <Note tone="warning">{t.admin.sources.publicHint}</Note>
+          </div>
+        )}
         {!admin && users && <Note>{a.listed(users.length)}</Note>}
-        {admin && (
+        {admin && role !== 'everyone' && (
           <Switch
             label={a.only}
             hint={a.onlyHint}
             checked={!!users}
             onChange={(on) => {
               setError(null);
-              setUsers(on ? (layer.access?.users ?? (me.role === 'owner' ? [] : [me.id])) : null);
+              setUsers(on ? (access?.users ?? (me.role === 'owner' ? [] : [me.id])) : null);
             }}
           />
         )}
-        {admin && users && (
+        {admin && listed && (
           <div role="group" aria-label={a.people}>
             {people.error ? (
               <p className="jm-field__error">{explain(people.error).title}</p>
@@ -69,12 +92,12 @@ export function AccessDialog({ layer, onClose }: { layer: UserLayer; onClose(): 
                   key={u.id}
                   label={u.name}
                   hint={`${u.login}, ${t.auth.roles[u.role]}`}
-                  checked={users.includes(u.id)}
+                  checked={listed.includes(u.id)}
                   // The server refuses an access without the one who sets it.
-                  disabled={u.id === me.id && users.includes(u.id)}
+                  disabled={u.id === me.id && listed.includes(u.id)}
                   onChange={(on) => {
                     setError(null);
-                    setUsers(on ? [...users, u.id] : users.filter((x) => x !== u.id));
+                    setUsers(on ? [...listed, u.id] : listed.filter((x) => x !== u.id));
                   }}
                 />
               ))

@@ -1,5 +1,5 @@
 import { Button, Dialog, State } from '@jafari/maps-ui';
-import { Database, KeyRound, LogIn, ScrollText, ShieldAlert, Users } from 'lucide-react';
+import { KeyRound, LogIn, PackageCheck, Radio, ScrollText, ShieldAlert, Users } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { useT } from '../../i18n';
 import { type AdminTab, go, nav } from '../../lib/nav';
@@ -8,11 +8,13 @@ import { openAuth } from '../auth/store';
 import { AuditTab } from './AuditTab';
 import { DataTab } from './DataTab';
 import { KeysTab } from './KeysTab';
+import { SourcesTab } from './sources/SourcesTab';
 import { UsersTab } from './UsersTab';
 import './admin.css';
 
 const TABS = [
-  { id: 'data', icon: Database, body: DataTab },
+  { id: 'updates', icon: PackageCheck, body: DataTab },
+  { id: 'sources', icon: Radio, body: SourcesTab },
   { id: 'users', icon: Users, body: UsersTab },
   { id: 'keys', icon: KeyRound, body: KeysTab },
   { id: 'audit', icon: ScrollText, body: AuditTab },
@@ -41,12 +43,12 @@ export default function Admin({ tab }: { tab: AdminTab }) {
     <Dialog
       title={t.admin.title}
       closeLabel={t.app.close}
-      onClose={() => go({ admin: null })}
+      onClose={() => go({ admin: null, source: null })}
       wide
       bar={
         <nav ref={strip} className="admin__tabs" aria-label={t.admin.title}>
           {TABS.map(({ id, icon: Icon }) => (
-            <button key={id} type="button" className="admin__tab" aria-current={id === tab ? 'page' : undefined} onClick={() => go({ admin: id })}>
+            <button key={id} type="button" className="admin__tab" aria-current={id === tab ? 'page' : undefined} onClick={() => go({ admin: id, source: null })}>
               <Icon size={18} aria-hidden />
               {t.admin.tabs[id]}
             </button>

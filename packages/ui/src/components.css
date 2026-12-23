@@ -599,3 +599,54 @@ textarea.jm-input {
     outline-offset: -2px;
   }
 }
+
+/* State of data and a slider */
+.jm-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--jf-text-secondary);
+  font-weight: 550;
+  white-space: nowrap;
+}
+.jm-status::before {
+  content: '';
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--jf-control-border);
+}
+.jm-status[data-tone='success'] {
+  color: var(--jf-success-text);
+}
+.jm-status[data-tone='success']::before {
+  background: var(--jf-success);
+}
+.jm-status[data-tone='warning'] {
+  color: var(--jf-warning-text);
+}
+.jm-status[data-tone='warning']::before {
+  background: var(--jf-warning);
+}
+.jm-status[data-tone='danger'] {
+  color: var(--jf-danger-text);
+}
+.jm-status[data-tone='danger']::before {
+  background: var(--jf-danger);
+}
+.jm-range {
+  width: 100%;
+  height: var(--jm-target);
+  margin: 0;
+  accent-color: var(--jf-brand);
+  cursor: pointer;
+}
+.jm-range__label {
+  display: flex;
+  justify-content: space-between;
+}
+.jm-range__value {
+  color: var(--jf-text-secondary);
+  font-weight: 400;
+}

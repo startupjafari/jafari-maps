@@ -1,0 +1,200 @@
+import type { JafariMap, LngLat, MapPointerEvent, OverlayHit } from '@jafari/maps';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLang, useT } from '../../i18n';
+import { type CatalogLayer, type LayerMarks, imageUrl, isBase, nameOf } from '../../lib/catalog';
+import { useNav } from '../../lib/nav';
+import { useMap, useMapClick, useMapColors, useOverlay } from '../../map/controller';
+import { classOpacity, draw, type Drawn } from './draw';
+import { useMarkLoader, useMarks } from './marks';
+import { openMark, openObject } from './pick';
+import { spread } from './spread';
+import { followCatalog, isOn, opacityOf, useCatalog, useOpacities } from './store';
+
+interface Shown {
+  layer: CatalogLayer;
+  marks: LayerMarks;
+  drawn: Drawn;
+}
+/** What each overlay of ours shows now, for the pointer. */
+const onMap = new Map<string, Shown>();
+const PARTS = ['areas', 'edges', 'lines', 'points0', 'points1'] as const;
+const overlayId = (id: string, part: (typeof PARTS)[number]) => `cat/${id}/${part}`;
+
+interface Found {
+  name: string;
+  open(): void;
+  /** Points lie over everything; lines and areas give way to the places of the map. */
+  above: boolean;
+}
+
+function find(hits: readonly OverlayHit[], lang: 'kk' | 'ru' | 'en', group: (n: number) => string): Found | null {
+  for (const h of hits) {
+    const [ours, id = '', part] = h.overlay.split('/');
+    const s = ours === 'cat' ? onMap.get(id) : undefined;
+    if (!s || h.index === null) continue;
+    const title = nameOf(s.layer.names, lang, s.layer.id);
+    if (part?.startsWith('points')) {
+      const m = s.marks.marks[s.drawn.points[Number(part.slice(6))]?.of[h.index] ?? -1];
+      if (m) return { name: m.n > 1 ? `${title}. ${group(m.n)}` : m.name || title, open: () => openMark(s.layer, m), above: true };
+    } else {
+      const i = part === 'lines' ? s.drawn.lineOf[h.index] : part === 'areas' ? s.drawn.areaOf[h.index] : undefined;
+      const x = i === undefined ? undefined : s.marks.shapes[i];
+      if (x?.id) return { name: x.name || title, open: () => openObject(s.layer, x.id), above: false };
+    }
+  }
+  return null;
+}
+
+/** Thematic layers on the map, whatever sheet is open. */
+export function LayersOnMap() {
+  const map = useMap();
+  const t = useT();
+  const lang = useLang();
+  const choices = useNav((n) => n.layers);
+  const active = Object.keys(choices).length > 0;
+  useEffect(() => (active ? followCatalog() : undefined), [active]);
+  useMarkLoader();
+  const catalog = useCatalog((s) => s.catalog);
+  const shown = useMarks((s) => s.shown);
+  const opacities = useOpacities();
+  const list = catalog?.layers ?? [];
+  const places = usePlaces(shown);
+  useClasses(map, classOpacity(list, choices, shown, (l) => opacityOf(l, opacities)));
+
+  const at = (e: MapPointerEvent, radius: number) => (map ? find(map.queryOverlays(e.point, radius), lang, t.catalog.group) : null);
+  useMapClick((e) => {
+    const touch = e.originalEvent instanceof PointerEvent && e.originalEvent.pointerType === 'touch';
+    const found = at(e, touch ? 12 : 4);
+    if (!found || (!found.above && e.features.some((f) => f.layer === 'poi' || f.layer === 'place'))) return false;
+    found.open();
+    return true;
+  });
+  useHoverName(map, (p) => (map ? (find(map.queryOverlays(p, 3), lang, t.catalog.group)?.name ?? null) : null));
+
+  return list
+    .filter((l) => !isBase(l) && isOn(l, choices))
+    .map((l) =>
+      l.geometry === 'raster' ? <PictureOnMap key={l.id} layer={l} opacity={opacityOf(l, opacities)} /> : <MarksOnMap key={l.id} layer={l} marks={shown[l.id]} at={places[l.id]} opacity={opacityOf(l, opacities)} />,
+    );
+}
+
+const NOWHERE = {};
+/** Marks of all layers on one grid are laid out together. */
+function usePlaces(shown: Readonly<Record<string, LayerMarks>>): Record<string, LngLat[]> {
+  return useMemo(() => {
+    const grids = new Map<string, string[]>();
+    for (const [id, m] of Object.entries(shown)) if (m.grid) grids.set(JSON.stringify(m.grid), [...(grids.get(JSON.stringify(m.grid)) ?? []), id]);
+    if (!grids.size) return NOWHERE;
+    const out: Record<string, LngLat[]> = {};
+    for (const ids of grids.values()) {
+      ids.sort();
+      const at = spread(ids.map((id) => shown[id]!.marks), shown[ids[0]!]!.grid!);
+      ids.forEach((id, i) => (out[id] = at[i]!));
+    }
+    return out;
+  }, [shown]);
+}
+
+function MarksOnMap({ layer, marks, at, opacity }: { layer: CatalogLayer; marks: LayerMarks | undefined; at: LngLat[] | undefined; opacity: number }) {
+  const map = useMap();
+  const { casing } = useMapColors();
+  // The catalogue comes anew every minute; the drawing changes with the objects only.
+  const look = JSON.stringify([layer.color, layer.icon, layer.categories.map((c) => c.color)]);
+  const drawn = useMemo(() => (marks ? draw(layer, marks, casing, at) : null), [look, marks, at, casing]);
+  useOverlay(overlayId(layer.id, 'areas'), drawn?.areas ?? null);
+  useOverlay(overlayId(layer.id, 'edges'), drawn?.edges ?? null);
+  useOverlay(overlayId(layer.id, 'lines'), drawn?.lines ?? null);
+  useOverlay(overlayId(layer.id, 'points0'), drawn?.points[0]?.overlay ?? null);
+  useOverlay(overlayId(layer.id, 'points1'), drawn?.points[1]?.overlay ?? null);
+  useEffect(() => {
+    const has = { areas: drawn?.areas, edges: drawn?.edges, lines: drawn?.lines, points0: drawn?.points[0], points1: drawn?.points[1] };
+    for (const part of PARTS) if (has[part]) map?.setOverlayOpacity(overlayId(layer.id, part), opacity);
+  }, [map, layer.id, drawn, opacity]);
+  useEffect(() => {
+    if (drawn && marks) onMap.set(layer.id, { layer, marks, drawn });
+    return () => void onMap.delete(layer.id);
+  }, [layer, marks, drawn]);
+  return null;
+}
+
+function PictureOnMap({ layer, opacity }: { layer: CatalogLayer; opacity: number }) {
+  const map = useMap();
+  const r = layer.raster;
+  const id = `cat/${layer.id}`;
+  useEffect(() => {
+    if (r) map?.setImageOverlay(id, { url: imageUrl(layer), minZoom: r.minZoom, maxZoom: r.maxZoom, bounds: r.bbox, opacity });
+    // Another version has other addresses.
+  }, [map, id, r?.version, opacity]);
+  useEffect(() => () => map?.setImageOverlay(id, null), [map, id]);
+  return null;
+}
+
+let classNames: Set<string> | null = null;
+/** Tells the map only what has changed. */
+function useClasses(map: JafariMap | null, wanted: Record<string, number>) {
+  const told = useRef<{ map: JafariMap | null; values: Record<string, number> }>({ map: null, values: {} });
+  const key = JSON.stringify(wanted);
+  const [round, again] = useState(0);
+  useEffect(() => {
+    // The library itself, which is loaded apart from the page, knows the names; an unknown one would be an error.
+    if (map && !classNames) void import('@jafari/maps').then((m) => ((classNames = new Set<string>(m.CLASS_NAMES)), again((n) => n + 1)));
+    if (!map || !classNames) return;
+    const known = classNames;
+    const old = told.current.map === map ? told.current.values : {};
+    const byValue = new Map<number, string[]>();
+    for (const c of new Set([...Object.keys(old), ...Object.keys(wanted)])) {
+      const v = wanted[c] ?? 1;
+      if ((old[c] ?? 1) !== v && known.has(c)) byValue.set(v, [...(byValue.get(v) ?? []), c]);
+    }
+    for (const [v, classes] of byValue) map.setClassOpacity(classes, v);
+    told.current = { map, values: wanted };
+  }, [map, key, round]);
+}
+
+/** Marks have no labels: the name of the one under the mouse. A finger opens the card at once. */
+function useHoverName(map: JafariMap | null, nameAt: (p: [number, number]) => string | null) {
+  const fn = useRef(nameAt);
+  fn.current = nameAt;
+  useEffect(() => {
+    const el = document.getElementById('map');
+    if (!map || !el) return;
+    const tip = document.createElement('div');
+    tip.className = 'jm-tip';
+    tip.popover = 'manual';
+    tip.setAttribute('aria-hidden', 'true');
+    el.append(tip);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const hide = () => {
+      clearTimeout(timer);
+      if (tip.matches(':popover-open')) tip.hidePopover();
+    };
+    const move = (e: PointerEvent) => {
+      hide();
+      if (e.pointerType !== 'mouse' || e.buttons || !onMap.size) return;
+      timer = setTimeout(() => {
+        // Another thing lies over the map here: a pin or a button.
+        if (!(e.target instanceof Element) || e.target.closest('.pin')) return;
+        const box = el.getBoundingClientRect();
+        const name = fn.current([e.clientX - box.left, e.clientY - box.top]);
+        if (!name) return;
+        tip.textContent = name.length > 80 ? `${name.slice(0, 79)}…` : name;
+        tip.showPopover();
+        const r = tip.getBoundingClientRect();
+        tip.style.left = `${Math.max(8, Math.min(innerWidth - r.width - 8, e.clientX - r.width / 2))}px`;
+        tip.style.top = `${e.clientY - r.height - 18 > 4 ? e.clientY - r.height - 18 : e.clientY + 18}px`;
+      }, 90);
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerdown', hide);
+    el.addEventListener('pointerleave', hide);
+    const off = map.on('move', hide);
+    return () => {
+      hide();
+      off();
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerdown', hide);
+      el.removeEventListener('pointerleave', hide);
+      tip.remove();
+    };
+  }, [map]);
+}

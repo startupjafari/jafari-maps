@@ -45,6 +45,9 @@ export function explain(e: unknown): { title: string; text?: string } {
   // The Data Center: the same words for a refusal and for a failed job.
   const known: Record<string, string> = t().admin.center.problems;
   if (known[e.code]) return { title: known[e.code]! };
+  // The Data Engine and the updates: a refusal, or the code of the last run.
+  const more: Record<string, string> = { ...t().admin.sources.problems, ...t().admin.updates.problems };
+  if (more[e.code]) return { title: more[e.code]!.replace(/\.$/, '') };
   if (e.status === 401) return { title: d.unauthorized };
   if (e.status === 403) return { title: d.forbidden };
   if (e.status === 413) return { title: d.too_large };

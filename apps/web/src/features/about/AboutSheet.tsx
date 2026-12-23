@@ -7,6 +7,7 @@ import { useSession } from '../../lib/session';
 import { settings, useSettings } from '../../lib/settings';
 import { useStore } from '../../lib/store';
 import { DatasetFacts, TerrainCredit } from '../DatasetFacts';
+import { LayerSources } from '../layers/LayerCredits';
 import { Sheet } from '../Sheet';
 import { creditAsked } from './store';
 
@@ -21,8 +22,8 @@ export default function AboutSheet({ onClose }: { onClose(): void }) {
   const asked = useStore(creditAsked, (s) => s.asked);
   useEffect(() => {
     if (!asked) return;
-    document.getElementById('terrain-credit')?.scrollIntoView({ block: 'start' });
-    creditAsked.set({ asked: false });
+    document.getElementById(asked)?.scrollIntoView({ block: 'start' });
+    creditAsked.set({ asked: null });
   }, [asked]);
   return (
     <Sheet id="about" title={t.menu.title} heading={
@@ -40,6 +41,7 @@ export default function AboutSheet({ onClose }: { onClose(): void }) {
         </div>
       )}
       {dataset?.terrain && <TerrainCredit dataset={dataset} />}
+      <LayerSources />
       {phone ? (
         <div className="section">
           <h3>{t.here.title}</h3>

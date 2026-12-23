@@ -34,7 +34,7 @@ interface SheetProps {
 export function Sheet({ id, title, heading, actions, children, snap: initial = 'half', reversed, focus = true, mapFirst, onBack, onClose }: SheetProps) {
   const t = useT();
   const phone = usePhone();
-  const side = useNav((n) => (n.panel === 'search' || n.panel === 'object' || n.panel === 'here' ? 'right' : 'left'));
+  const side = useNav((n) => (n.panel === 'search' || n.panel === 'object' || n.panel === 'thing' || n.panel === 'here' ? 'right' : 'left'));
   const ref = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
