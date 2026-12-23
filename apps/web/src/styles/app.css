@@ -804,6 +804,50 @@ button.row:hover,
   color: var(--jf-brand-text);
 }
 
+.secret {
+  padding: 12px;
+  border: 1px solid var(--jf-border-strong);
+  border-radius: var(--jf-radius-md);
+  background: var(--jf-bg-subtle);
+  color: var(--jf-text);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.copyline {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.copyline > .secret {
+  flex: 1;
+}
+.codes {
+  display: grid;
+  /* A code is copied by hand: it must not break in the middle. */
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 6px 16px;
+}
+.codes code {
+  color: var(--jf-text);
+}
+.qr {
+  justify-self: center;
+  width: min(232px, 100%);
+  border-radius: var(--jf-radius-md);
+}
+
+.vehicle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 8px;
+}
+/* On the line of the inputs, under a label it does not have. */
+.vehicle__hazmat {
+  display: grid;
+  align-content: start;
+  padding-top: 25px;
+}
+
 /* Facts */
 .facts {
   padding: 4px var(--jm-gutter);
@@ -1435,5 +1479,53 @@ button.row:hover,
   .pin > span {
     transition: none;
     animation: none;
+  }
+}
+
+/* A trip under way */
+.ahead {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 14px;
+  align-items: center;
+}
+.ahead > svg {
+  grid-row: span 2;
+  color: var(--jf-brand-text);
+}
+.ahead > strong {
+  font-size: 1.75rem;
+  font-weight: 650;
+  line-height: 1.15;
+}
+.ahead > p {
+  grid-column: 2;
+  overflow-wrap: anywhere;
+}
+/* Off the route the old advice is not for here. */
+.ahead[data-stale] > svg,
+.ahead[data-stale] > strong {
+  color: var(--jf-text-secondary);
+}
+.trip {
+  position: absolute;
+  z-index: 3;
+  bottom: var(--gap);
+  left: var(--gap);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--jf-border);
+  border-radius: var(--jf-radius-md);
+  background: var(--jf-surface);
+  color: var(--jf-brand-text);
+  font-weight: 600;
+}
+@media (max-width: 719px) {
+  .trip {
+    top: calc(102px + env(safe-area-inset-top));
+    bottom: auto;
   }
 }

@@ -1,15 +1,34 @@
 import type { DatasetInfo } from '@jafari/maps';
-import { Button, Note, State } from '@jafari/maps-ui';
-import { Database } from 'lucide-react';
+import { Button, State } from '@jafari/maps-ui';
+import { Database, Lock } from 'lucide-react';
 import { useLang, useT } from '../../i18n';
 import { can, CAPABILITIES, datasets, loadDatasets, useDataset } from '../../lib/data';
+import { getStatus } from '../../lib/datacenter';
 import { go } from '../../lib/nav';
 import { useStore } from '../../lib/store';
 import { Credits, datasetName } from '../DatasetFacts';
 import { Failure } from '../search/SearchSheet';
+import { CenterSkeleton, DataCenter } from './data/DataCenter';
+import { useLive } from './data/useLive';
 import { Table, TableSkeleton } from './Table';
 
+/** With the rights to manage data this is the Data Center, otherwise the list of what is open. */
 export function DataTab() {
+  const t = useT();
+  const status = useLive(getStatus);
+  const { data, error, reload } = status;
+  if (data?.manageable) return <DataCenter status={{ ...status, data }} />;
+  if (error && error.code !== 'data_locked') return <Failure error={error} retry={() => void reload()} />;
+  if (!data && !error) return <CenterSkeleton />;
+  return (
+    <>
+      <State icon={Lock} title={t.admin.center.locked} text={t.admin.center.lockedText} />
+      <Opened />
+    </>
+  );
+}
+
+function Opened() {
   const t = useT();
   const lang = useLang();
   const d = t.admin.data;
@@ -25,7 +44,6 @@ export function DataTab() {
   );
   return (
     <>
-      <Note>{d.cli}</Note>
       {!list.length ? (
         <State icon={Database} title={d.empty} text={d.emptyText} />
       ) : (

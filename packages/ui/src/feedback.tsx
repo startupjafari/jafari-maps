@@ -10,10 +10,12 @@ interface DialogProps {
   children: ReactNode;
   /** alertdialog for questions that must be answered. */
   alert?: boolean;
+  /** Only a button inside closes it: for what is shown once and must be kept. */
+  locked?: boolean;
 }
 
 /** Modal on the native <dialog>: focus trap, inert page and Escape come from the browser. */
-export function Dialog({ title, closeLabel, onClose, children, alert }: DialogProps) {
+export function Dialog({ title, closeLabel, onClose, children, alert, locked }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => {
@@ -33,11 +35,13 @@ export function Dialog({ title, closeLabel, onClose, children, alert }: DialogPr
       aria-labelledby={id}
       onCancel={(e) => {
         e.preventDefault();
-        onClose();
+        if (!locked) onClose();
       }}
+      // Chrome lets a second Escape through even when the first was refused.
+      onClose={(e) => locked && e.currentTarget.isConnected && e.currentTarget.showModal()}
       onKeyDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => {
-        if (e.target !== e.currentTarget) return;
+        if (locked || e.target !== e.currentTarget) return;
         const r = e.currentTarget.getBoundingClientRect();
         if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) onClose();
       }}
@@ -46,7 +50,7 @@ export function Dialog({ title, closeLabel, onClose, children, alert }: DialogPr
         <h2 id={id} className="jm-dialog__title">
           {title}
         </h2>
-        <IconButton label={closeLabel} icon={X} onClick={onClose} />
+        {!locked && <IconButton label={closeLabel} icon={X} onClick={onClose} />}
       </div>
       <div className="jm-dialog__body">{children}</div>
     </dialog>
@@ -61,9 +65,11 @@ interface ConfirmProps {
   /** May be async: the button shows progress and the dialog stays until it settles. */
   onConfirm(): void | Promise<void>;
   onClose(): void;
+  /** The action can be undone: no red button. */
+  safe?: boolean;
 }
 
-export function ConfirmDialog({ title, text, confirm, cancel, onConfirm, onClose }: ConfirmProps) {
+export function ConfirmDialog({ title, text, confirm, cancel, onConfirm, onClose, safe }: ConfirmProps) {
   const [busy, setBusy] = useState(false);
   return (
     <Dialog title={title} closeLabel={cancel} onClose={onClose} alert>
@@ -73,7 +79,7 @@ export function ConfirmDialog({ title, text, confirm, cancel, onConfirm, onClose
           {cancel}
         </Button>
         <Button
-          variant="danger"
+          variant={safe ? 'primary' : 'danger'}
           loading={busy}
           onClick={async () => {
             setBusy(true);

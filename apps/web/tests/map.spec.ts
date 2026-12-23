@@ -132,7 +132,7 @@ test('builds, reorders and restores a route', async ({ page }) => {
 test('says honestly that there is no route', async ({ page }) => {
   // Outside the country, over the Caspian and China.
   await ready(page, '#p=route&via=43.238,76.945;41,87.2');
-  await expect(sheet(page).getByText(/Маршрут не найден|Точка вне набора данных/)).toBeVisible();
+  await expect(sheet(page).getByText(/Маршрут не найден|Точка вне набора данных/).first()).toBeVisible();
 });
 
 test('answers "what is here" on right click', async ({ page }) => {

@@ -131,6 +131,8 @@ const NAMES: Record<string, readonly [kk: string, ru: string, en: string]> = {
   drinking_water: ['Ауызсу', 'Питьевая вода', 'Drinking water'],
   camp: ['Лагерь', 'Лагерь', 'Campsite'],
   poi_other: ['Орын', 'Место', 'Place'],
+  coordinate: ['Координат бойынша нүкте', 'Точка по координатам', 'Point at coordinates'],
+  postcode: ['Пошта индексі', 'Почтовый индекс', 'Postcode'],
   house_number: ['Мекенжай', 'Адрес', 'Address'],
 };
 const INDEX: Record<Language, 0 | 1 | 2> = { kk: 0, ru: 1, en: 2 };

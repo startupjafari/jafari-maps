@@ -11,6 +11,7 @@ import { usePhone } from '../../lib/media';
 import { useStore } from '../../lib/store';
 import { cameraStore, fly, useMap } from '../../map/controller';
 import { locate, useMe } from '../../map/me';
+import { holdCamera } from '../route/follow';
 import { Quick } from './Quick';
 import { SearchField } from '../search/SearchField';
 
@@ -159,7 +160,10 @@ function LocateButton() {
         setBusy(false);
         if (!p) return;
         if (dataset && !inBounds(p, dataset.bbox)) toast(dict().geolocation.outside);
-        else if (map) fly(p, Math.max(15, map.camera().zoom));
+        else if (map) {
+          fly(p, Math.max(15, map.camera().zoom));
+          holdCamera(true);
+        }
       }}
     />
   );

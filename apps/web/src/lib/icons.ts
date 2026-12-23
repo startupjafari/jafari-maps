@@ -1,11 +1,12 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  Banknote, Beer, BookOpen, Building, Building2, Bus, Camera, PlugZap, Toilet, Church, Clapperboard, Coffee, Cross,
+  Banknote, Beer, BookOpen, Building, Building2, Bus, Camera, PlugZap, Toilet, Church, Clapperboard, Coffee, Cross, Crosshair,
   Drama, Dumbbell, Flame, Fuel, GraduationCap, Hospital, House, Hotel, Landmark, Mail, MapPin, Mountain, Plane, Route, School,
   Shield, ShoppingBag, ShoppingCart, SquareParking, Store, Tent, TrainFront, Trees, Utensils, Waves, Wrench, Droplet, MoonStar, Pill,
 } from 'lucide-react';
 
 const BY_CLASS: Record<string, LucideIcon> = {
+  coordinate: Crosshair, postcode: Mail,
   food: Utensils, cafe: Coffee, bar: Beer, shop: Store, supermarket: ShoppingCart, mall: ShoppingBag, market: ShoppingBag, pharmacy: Pill,
   hospital: Hospital, clinic: Cross, school: School, kindergarten: School, university: GraduationCap, library: BookOpen, bank: Landmark,
   atm: Banknote, post: Mail, government: Landmark, police: Shield, fire_station: Flame, embassy: Landmark, office: Building2, hotel: Hotel,

@@ -37,4 +37,4 @@ export const reorder = <T>(list: readonly T[], from: number, to: number): T[] =>
   return next;
 };
 
-export const resetRoute = () => refine({ via: EMPTY.via, avoid: EMPTY.avoid, alt: 0 });
+export const resetRoute = () => refine({ via: EMPTY.via, avoid: EMPTY.avoid, vehicle: EMPTY.vehicle, alt: 0 });

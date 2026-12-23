@@ -18,6 +18,12 @@ const done = () => searchUi.set({ typing: false, active: -1 });
 export function openHit(hit: Hit, keepQuery: string) {
   done();
   remember(keepQuery || hit.name);
+  // Not objects: there is no card behind them, only what is around. The id
+  // of a postcode is one of the houses that use it.
+  if (hit.class === 'coordinate' || hit.class === 'postcode') {
+    go({ panel: 'here', here: hit.position });
+    return reveal(hit.position, { force: true, zoom: hit.class === 'postcode' ? 14 : 16 });
+  }
   go({ panel: 'object', object: hit.id, q: keepQuery });
   reveal(hit.position, { bbox: hit.bbox, force: true, zoom: 16 });
 }

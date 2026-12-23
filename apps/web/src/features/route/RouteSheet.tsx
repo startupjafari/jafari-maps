@@ -1,13 +1,14 @@
 import type { LngLat, Overlay } from '@jafari/maps';
 import { Button, IconButton, Note, Segmented, Skeleton, State } from '@jafari/maps-ui';
 import {
-  ArrowUp, ArrowUpDown, Bike, Car, CornerUpLeft, CornerUpRight, Download, Flag, Footprints, type LucideIcon, Merge, MoveUpLeft, MoveUpRight,
-  Plus, RefreshCw, RotateCcw, RouteOff, Trash2, Undo2,
+  ArrowUp, ArrowUpDown, Bike, Car, Clock, CornerUpLeft, CornerUpRight, Download, Flag, Footprints, type LucideIcon, Merge, MoveUpLeft, MoveUpRight, Navigation,
+  Plus, RefreshCw, RotateCcw, RouteOff, Trash2, Truck, Undo2,
 } from 'lucide-react';
 import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLang, useT } from '../../i18n';
-import { ApiError, type Avoid, getRoute, type Route, type Step } from '../../lib/api';
-import { can, useDataset, useLoad } from '../../lib/data';
+import { ApiError, type Avoid, getRoute, type Profile, type Route, type Step } from '../../lib/api';
+import { can, profilesOf, useDataset, useLoad } from '../../lib/data';
+import { explain } from '../../lib/errors';
 import { useFormat } from '../../lib/format';
 import { formatCoords } from '../../lib/geo';
 import { writeGeoFile } from '../../lib/geofiles';
@@ -18,10 +19,14 @@ import { Failure } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { ToggleTile } from '../ToggleTile';
 import { Elevation } from './Elevation';
+import { start, useTrip } from './follow';
+import { Guide } from './Guide';
 import { PointField } from './PointField';
+import { VehicleForm } from './VehicleForm';
 import { letter, reorder, resetRoute, setLabel, setPoints, useLabels } from './store';
 
 const AVOID: readonly Avoid[] = ['motorway', 'unpaved', 'ferry'];
+const PROFILE_ICONS: Record<Profile, LucideIcon> = { car: Car, truck: Truck, foot: Footprints, bicycle: Bike };
 const NO_ROUTE = new Set(['no_route', 'point_too_far', 'outside_coverage']);
 
 /** The trip the map has already shown: opening the panel again must not move it. */
@@ -30,6 +35,8 @@ let fitted = '';
 export default function RouteSheet({ onClose }: { onClose(): void }) {
   const t = useT();
   const dataset = useDataset();
+  const going = useTrip((x) => x !== null);
+  if (going) return <Guide onClose={onClose} />;
   if (dataset && !can(dataset, 'routing'))
     return (
       <Sheet id="route-off" title={t.route.title} onClose={onClose}>
@@ -46,7 +53,11 @@ function Planner({ onClose }: { onClose(): void }) {
   const map = useMap();
   const colors = useMapColors();
   const f = useFormat();
-  const { via, profile, avoid, alt } = useNav((n) => n);
+  const { via, profile, avoid, vehicle, alt } = useNav((n) => n);
+  const profiles = profilesOf(dataset);
+  // A link may name a mode this dataset does not have.
+  const known = profiles.includes(profile);
+  const truck = profile === 'truck';
   const labelOf = useLabels();
   const [target, setTarget] = useState<number | null>(null);
   const [step, setStep] = useState<Step | null>(null);
@@ -54,11 +65,11 @@ function Planner({ onClose }: { onClose(): void }) {
   const ready = points.length >= 2 && points.length === via.length;
 
   const { data, error, loading, reload } = useLoad(
-    ready && dataset ? JSON.stringify([dataset.id, dataset.version, lang, profile, points, avoid]) : null,
-    (s) => getRoute({ profile, points, alternatives: points.length === 2 ? 2 : 0, lang, avoid }, dataset!.id, s),
+    ready && known && dataset ? JSON.stringify([dataset.id, dataset.version, lang, profile, points, avoid, truck && vehicle]) : null,
+    (s) => getRoute({ profile, points, alternatives: points.length === 2 ? 2 : 0, lang, avoid, ...(truck && { vehicle }) }, dataset!.id, s),
     { keep: true, delay: 60 },
   );
-  const routes = ready && !error ? (data?.routes ?? []) : [];
+  const routes = ready && known && !error ? (data?.routes ?? []) : [];
   const chosen = routes[Math.min(alt, routes.length - 1)] ?? null;
   const nameOf = (i: number) => {
     const p = via[i];
@@ -151,10 +162,13 @@ function Planner({ onClose }: { onClose(): void }) {
       id="route"
       title={t.route.title}
       heading={
-        chosen && (
+        // The answer is below the form and may be off the screen, so its gist is told here too.
+        chosen ? (
           <p className="jm-num" aria-live="polite">
             <b>{f.duration(chosen.duration)}</b>, {f.distance(chosen.distance)}
           </p>
+        ) : (
+          ready && !loading && error && <p className="muted">{NO_ROUTE.has(error.code) ? t.route.none : error.code === 'timeout' ? t.route.slow : explain(error).title}</p>
         )
       }
       onClose={onClose}
@@ -171,11 +185,7 @@ function Planner({ onClose }: { onClose(): void }) {
           label={t.route.profile}
           value={profile}
           onChange={(p) => refine({ profile: p, alt: 0 })}
-          options={[
-            { value: 'car', label: t.route.car, icon: Car },
-            { value: 'foot', label: t.route.foot, icon: Footprints },
-            { value: 'bicycle', label: t.route.bicycle, icon: Bike },
-          ]}
+          options={profiles.map((p) => ({ value: p, label: t.route[p], icon: PROFILE_ICONS[p] }))}
         />
       </div>
       <div className="section">
@@ -205,8 +215,11 @@ function Planner({ onClose }: { onClose(): void }) {
           {t.route.add}
         </Button>
       </div>
+      {truck && known && <VehicleForm value={vehicle} rejected={error?.code === 'bad_vehicle'} />}
       <AvoidList value={avoid} foot={profile === 'foot'} />
-      {!ready ? (
+      {!known ? (
+        <State icon={RouteOff} title={t.route.noProfile} text={t.route.noProfileText} />
+      ) : !ready ? (
         <div className="section">
           <p className="muted hint">{t.route.emptyText}</p>
         </div>
@@ -215,8 +228,10 @@ function Planner({ onClose }: { onClose(): void }) {
           <State
             icon={RouteOff}
             title={error.code === 'outside_coverage' ? t.errors.outside : t.route.none}
-            text={error.code === 'outside_coverage' ? undefined : t.route.noneText}
+            text={error.code === 'outside_coverage' ? undefined : truck ? t.route.noneTruckText : t.route.noneText}
           />
+        ) : error.code === 'timeout' ? (
+          <State icon={Clock} tone="error" title={t.route.slow} text={t.route.slowText} action={<Button onClick={reload}>{t.app.retry}</Button>} />
         ) : (
           <Failure error={error} retry={reload} />
         )
@@ -230,7 +245,25 @@ function Planner({ onClose }: { onClose(): void }) {
         <div aria-busy={loading} className="routes">
           <Options routes={routes} chosen={chosen} />
           <div className="pad stack">
-            <Note>{profile === 'car' ? t.route.noTraffic : chosen.relief ? t.route.reliefFoot : t.route.noReliefFoot}</Note>
+            <Button
+              variant="primary"
+              icon={Navigation}
+              block
+              disabled={loading || !isSecureContext || !navigator.geolocation}
+              onClick={() =>
+                start(
+                  { dataset: dataset!.id, profile, avoid, ...(truck && { vehicle }) },
+                  chosen,
+                  points.map((position, i) => ({ position, letter: letter(i), name: nameOf(i) })),
+                )
+              }
+            >
+              {profile === 'foot' ? t.follow.walk : t.follow.drive}
+            </Button>
+            {!isSecureContext ? <Note tone="warning">{t.follow.insecure}</Note> : !navigator.geolocation && <Note tone="warning">{t.follow.noDevice}</Note>}
+          </div>
+          <div className="pad stack">
+            <Note>{truck ? `${t.route.noTrafficTruck}. ${t.route.vehicle.caution}` : profile === 'car' ? t.route.noTraffic : chosen.relief ? t.route.reliefFoot : t.route.noReliefFoot}</Note>
             {data?.waypoints.map((w, i) => w.distance > 60 && <OffRoad key={i} index={i} metres={w.distance} />)}
           </div>
           {chosen.elevation && <Elevation profile={chosen.elevation} geometry={chosen.geometry} />}

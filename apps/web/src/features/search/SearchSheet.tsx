@@ -136,9 +136,19 @@ function OptionBody({ option: o }: { option: Option }) {
 }
 
 export function HitBody({ hit }: { hit: Hit }) {
+  const t = useT();
   const lang = useLang();
   const f = useFormat();
   const kind = className(hit.class, lang);
+  if (hit.class === 'coordinate')
+    return (
+      <RowBody
+        icon={classIcon(hit.class)}
+        title={formatCoords(hit.position)}
+        text={[kind, hit.address && t.search.near(hit.address)].filter(Boolean).join(', ')}
+        side={hit.distance !== null ? f.distance(hit.distance) : undefined}
+      />
+    );
   const detail = [kind.toLowerCase() !== hit.name.toLowerCase() && kind, hit.address !== hit.name && hit.address].filter(Boolean).join(', ');
   return <RowBody icon={classIcon(hit.class)} title={hit.name || kind} text={detail} side={hit.distance !== null ? f.distance(hit.distance) : undefined} />;
 }

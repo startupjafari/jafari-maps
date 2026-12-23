@@ -157,6 +157,15 @@ export function fly(p: LngLat, zoom: number) {
   map.flyTo({ center: centreFor(p, zoom, map.camera().bearing, shift()), zoom });
 }
 
+/** The same without the arc of a flight: for a position that comes every second. */
+export function glide(p: LngLat, zoom?: number) {
+  const { map } = mapState.get();
+  if (!map) return;
+  const c = map.camera();
+  const z = zoom ?? c.zoom;
+  map.easeTo({ center: centreFor(p, z, c.bearing, shift()), zoom: z }, 700);
+}
+
 /** What the middle of the free part shows. */
 export function freeCentre(): LngLat {
   const { map } = mapState.get();

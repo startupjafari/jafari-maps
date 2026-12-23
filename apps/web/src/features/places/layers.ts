@@ -2,7 +2,7 @@ import type { FillOverlay, LineOverlay, LngLat, PointsOverlay } from '@jafari/ma
 import { api } from '../../lib/api';
 import { dbAll, dbDelete, dbPut } from '../../lib/db';
 import { type FeatureCollection, FileError, LIMITS, parseGeoFile } from '../../lib/geofiles';
-import { session } from '../../lib/session';
+import { type Role, session } from '../../lib/session';
 import { isObject, load, save } from '../../lib/storage';
 import { createStore, useStore } from '../../lib/store';
 import { COLORS } from './store';
@@ -15,6 +15,11 @@ export interface LayerStyle {
   width: number;
   opacity: number;
 }
+/** Who sees a layer of the organization: those with the role, and of them only the listed ones if there is a list. Owners see everything. */
+export interface LayerAccess {
+  role: Exclude<Role, 'owner'>;
+  users: string[] | null;
+}
 export interface UserLayer {
   id: string;
   name: string;
@@ -23,6 +28,8 @@ export interface UserLayer {
   /** Null until a shared layer is first needed. */
   data: FeatureCollection | null;
   created: number;
+  /** Absent for a layer of this browser: it is seen here and nowhere else. */
+  access?: LayerAccess;
 }
 
 interface State {
@@ -75,8 +82,9 @@ interface RemoteInfo {
   name: string;
   features: number;
   created: string;
+  access?: LayerAccess;
 }
-const fromInfo = (i: RemoteInfo): UserLayer => ({ id: i.id, name: i.name, count: i.features, created: Date.parse(i.created), style: DEFAULT, data: null });
+const fromInfo = (i: RemoteInfo): UserLayer => ({ id: i.id, name: i.name, count: i.features, created: Date.parse(i.created), style: DEFAULT, data: null, access: i.access });
 
 export async function loadLayers() {
   const { user, status } = session.get();
@@ -126,7 +134,7 @@ export async function addLayer(name: string, data: FeatureCollection, style?: La
   let layer: UserLayer;
   if (layers.get().remote) {
     const made = await api<RemoteInfo>('/layers', { method: 'POST', body: { ...styled(data, draft.style), name: draft.name } });
-    layer = { ...draft, id: made.id, created: Date.parse(made.created) };
+    layer = { ...draft, id: made.id, created: Date.parse(made.created), access: made.access };
   } else {
     layer = { ...draft, id: crypto.randomUUID(), created: Date.now() };
     await dbPut(layer);
@@ -140,6 +148,12 @@ export async function updateLayer(next: UserLayer & { data: FeatureCollection })
   if (layers.get().remote) await api(`/layers/${next.id}`, { method: 'PUT', body: { ...styled(next.data, next.style), name: next.name } });
   else await dbPut(next);
   replace(next);
+}
+
+export async function setAccess(l: UserLayer, access: LayerAccess) {
+  const made = await api<RemoteInfo>(`/layers/${l.id}`, { method: 'PATCH', body: { access } });
+  const now = layers.get().items?.find((x) => x.id === l.id);
+  if (now) replace({ ...now, access: made.access ?? access });
 }
 
 export async function deleteLayer(id: string) {

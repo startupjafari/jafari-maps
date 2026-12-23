@@ -1,6 +1,6 @@
 import type { DatasetInfo, LngLat } from '@jafari/maps';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, getDatasets, getElevations, isAbort } from './api';
+import { ApiError, getDatasets, getElevations, isAbort, type Profile } from './api';
 import { createStore, useStore } from './store';
 
 export interface Loaded<T> {
@@ -54,6 +54,12 @@ interface DatasetsState {
 export const datasets = createStore<DatasetsState>({ list: null, current: null, error: null });
 export const useDataset = () => useStore(datasets, (s) => s.current);
 export const can = (d: DatasetInfo | null, c: Capability) => !!d?.capabilities?.includes(c);
+
+/** Travel modes of the road graph. An older server does not name them, and an older graph has these three. */
+export const profilesOf = (d: DatasetInfo | null): readonly Profile[] => {
+  const named = (d as { profiles?: unknown } | null)?.profiles;
+  return Array.isArray(named) ? (['car', 'truck', 'foot', 'bicycle'] as const).filter((p) => named.includes(p)) : ['car', 'foot', 'bicycle'];
+};
 
 /** Metres above sea level by the terrain model. `null`: unknown, as is a failed request, since
  *  the height only adds to a card that is complete without it. */

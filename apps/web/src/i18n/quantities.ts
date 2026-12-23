@@ -27,6 +27,12 @@ export const makeFormat = (l: Language, u: Dict['units']) => ({
     const d = Math.floor(h / 24);
     return h % 24 ? `${d}${NB}${u.d} ${h % 24}${NB}${u.h}` : `${d}${NB}${u.d}`;
   },
+  /** Units of 1024, as file managers count. */
+  bytes(v: number): string {
+    const kb = Math.max(v, 0) / 1024;
+    const [size, unit] = kb < 1000 ? [kb, u.kb] : kb < 1000 * 1024 ? [kb / 1024, u.mb] : kb < 1000 * 1024 ** 2 ? [kb / 1024 ** 2, u.gb] : [kb / 1024 ** 3, u.tb];
+    return `${num(l, size, size < 9.95 && unit !== u.kb ? 1 : 0)}${NB}${unit}`;
+  },
   number: (v: number, digits = 0) => num(l, v, digits),
   date: (v: string | number, time = false) => date(l, v, time),
 });

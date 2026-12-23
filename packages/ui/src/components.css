@@ -192,6 +192,9 @@ textarea.jm-input {
 .jm-input:focus-visible {
   outline-offset: -1px;
 }
+.jm-input:disabled {
+  opacity: 0.6;
+}
 .jm-input[aria-invalid='true'] {
   border-color: var(--jf-danger);
 }
@@ -349,6 +352,17 @@ textarea.jm-input {
 .jm-seg__item[aria-checked='true'] {
   background: var(--jf-accent-soft);
   color: var(--jf-brand-soft-text);
+}
+
+/* Four do not fit even in a wider one. */
+@container (max-width: 460px) {
+  .jm-seg__item:nth-last-child(n + 4),
+  .jm-seg__item:nth-last-child(n + 4) ~ .jm-seg__item {
+    flex-direction: column;
+    gap: 3px;
+    min-height: 52px;
+    font-size: var(--jm-text-caption);
+  }
 }
 
 /* Colour choice */

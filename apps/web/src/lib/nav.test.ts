@@ -12,6 +12,13 @@ describe('links', () => {
     expect(round({ panel: 'here', here: [76.9, 43.2] }).here).toEqual([76.9, 43.2]);
     expect(round({ panel: 'search', q: 'кафе & бар' }).q).toBe('кафе & бар');
   });
+  it('carry the truck, and drop sizes no truck has', () => {
+    const vehicle = { height: 3.8, weight: 12, hazmat: true };
+    expect(serialize({ ...EMPTY, panel: 'route', profile: 'truck', vehicle })).toBe('#p=route&by=truck&truck=3.8,,,12,,1');
+    expect(round({ panel: 'route', profile: 'truck', vehicle }).vehicle).toEqual(vehicle);
+    expect(serialize({ ...EMPTY, panel: 'route', vehicle })).toBe('#p=route');
+    expect(parse('#by=truck&truck=99,-1,x,40').vehicle).toEqual({ weight: 40 });
+  });
   it('keep the route out of the address when it is not open', () => {
     expect(serialize({ ...EMPTY, panel: 'view', via: [[1, 2], [3, 4]] })).toBe('#p=view');
   });

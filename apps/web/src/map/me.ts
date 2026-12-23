@@ -4,13 +4,16 @@ import { t } from '../i18n';
 import { createStore, useStore } from '../lib/store';
 
 /** The position is asked for only when a button is pressed, is kept in memory
- *  and is never sent anywhere except as a point of a route the user asks for. */
+ *  and is never sent anywhere except as a point of a route the user asks for
+ *  or, on the way, as the start of a new one. */
 interface Me {
   position: LngLat | null;
   accuracy: number;
 }
 const me = createStore<Me>({ position: null, accuracy: 0 });
 export const useMe = <R>(select: (s: Me) => R) => useStore(me, select);
+
+export const setMe = (position: LngLat, accuracy: number) => me.set({ position, accuracy });
 
 export function locate(): Promise<LngLat | null> {
   const d = t().geolocation;

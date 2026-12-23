@@ -1,4 +1,4 @@
-import { Button, ConfirmDialog, Dialog, PasswordField, Select, Switch, TextField, toast } from '@jafari/maps-ui';
+import { Button, ConfirmDialog, Dialog, Note, PasswordField, Select, Switch, TextField, toast } from '@jafari/maps-ui';
 import { Pencil, Trash2, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { t as dict, useT } from '../../i18n';
@@ -49,6 +49,8 @@ export function UsersTab() {
               <>
                 <b>{r.name}</b> {r.id === me.id && <span className="muted">({u.you})</span>}
                 {r.disabled && <span className="tag tag--danger">{u.disabled}</span>}
+                {r.origin === 'ldap' && <span className="tag tag--accent">{u.ldap}</span>}
+                {r.totp && <span className="tag tag--accent">{u.totp}</span>}
               </>
             ),
           },
@@ -101,7 +103,8 @@ function UserDialog({ user, onClose, onSaved }: { user: Row | null; onClose(): v
   const t = useT();
   const u = t.admin.users;
   const me = useSession((s) => s.user)!;
-  const [f, setF] = useState({ login: '', name: user?.name ?? '', role: user?.role ?? ('viewer' as Role), password: '', disabled: user?.disabled ?? false });
+  const [f, setF] = useState({ login: '', name: user?.name ?? '', role: user?.role ?? ('viewer' as Role), password: '', disabled: user?.disabled ?? false, totp: user?.totp ?? false });
+  const ldap = user?.origin === 'ldap';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const roles: Role[] = me.role === 'owner' ? ['viewer', 'editor', 'admin', 'owner'] : ['viewer', 'editor'];
@@ -123,6 +126,7 @@ function UserDialog({ user, onClose, onSaved }: { user: Row | null; onClose(): v
                 ...(f.role !== user.role && { role: f.role }),
                 ...(f.disabled !== user.disabled && { disabled: f.disabled }),
                 ...(f.password && { password: f.password }),
+                ...(user.totp && !f.totp && { totp: false }),
               };
               if (Object.keys(body).length) await api(`/users/${user.id}`, { method: 'PATCH', body });
             } else await api('/users', { method: 'POST', body: { login: f.login.trim(), name: f.name.trim(), role: f.role, password: f.password } });
@@ -133,7 +137,8 @@ function UserDialog({ user, onClose, onSaved }: { user: Row | null; onClose(): v
           }
         }}
       >
-        <TextField label={u.name} value={f.name} required maxLength={100} onChange={(e) => setF({ ...f, name: e.target.value })} />
+        {ldap && <Note>{u.ldapNote}</Note>}
+        <TextField label={u.name} value={f.name} required disabled={ldap} maxLength={100} onChange={(e) => setF({ ...f, name: e.target.value })} />
         {!user && (
           <TextField
             label={u.login}
@@ -147,22 +152,26 @@ function UserDialog({ user, onClose, onSaved }: { user: Row | null; onClose(): v
             onChange={(e) => setF({ ...f, login: e.target.value })}
           />
         )}
-        {user?.id !== me.id && (
+        {user?.id !== me.id && !ldap && (
           <div className="stack stack--tight">
             <Select label={u.role} value={f.role} options={roles.map((r) => ({ value: r, label: t.auth.roles[r] }))} onChange={(role) => setF({ ...f, role })} />
             <p className="jm-field__hint">{u.roleHint[f.role]}</p>
           </div>
         )}
-        <PasswordField
-          label={user ? u.reset : u.password}
-          hint={user ? `${t.auth.passwordHint}, ${t.app.optional}` : t.auth.passwordHint}
-          showLabel={t.auth.show}
-          hideLabel={t.auth.hide}
-          autoComplete="new-password"
-          required={!user}
-          value={f.password}
-          onChange={(e) => setF({ ...f, password: e.target.value })}
-        />
+        {!ldap && user?.id === me.id && <Note>{u.ownPassword}</Note>}
+        {!ldap && user?.id !== me.id && (
+          <PasswordField
+            label={user ? u.reset : u.password}
+            hint={user ? `${t.auth.passwordHint}, ${t.app.optional}` : t.auth.passwordHint}
+            showLabel={t.auth.show}
+            hideLabel={t.auth.hide}
+            autoComplete="new-password"
+            required={!user}
+            value={f.password}
+            onChange={(e) => setF({ ...f, password: e.target.value })}
+          />
+        )}
+        {user?.totp && user.id !== me.id && <Switch label={u.totpLabel} hint={u.totpHint} checked={f.totp} onChange={(totp) => setF({ ...f, totp })} />}
         {user && user.id !== me.id && <Switch label={u.disabled} checked={f.disabled} onChange={(disabled) => setF({ ...f, disabled })} />}
         {error && (
           <p className="jm-field__error" role="alert">

@@ -9,6 +9,8 @@ export interface Hit {
   bbox: Bounds | null;
   distance: number | null;
   score: number;
+  /** The independent index that knows the place; absent for the main one. */
+  source?: string | null;
 }
 export interface FeatureCard {
   id: string;
@@ -20,7 +22,16 @@ export interface FeatureCard {
   address: string | null;
   attrs: Record<string, string>;
 }
-export type Profile = 'car' | 'foot' | 'bicycle';
+export type Profile = 'car' | 'truck' | 'foot' | 'bicycle';
+/** Metres and tonnes. What is missing is taken from a typical truck (docs/ROUTING.md). */
+export interface Vehicle {
+  height?: number;
+  width?: number;
+  length?: number;
+  weight?: number;
+  axle_load?: number;
+  hazmat?: boolean;
+}
 export type Avoid = 'motorway' | 'unpaved' | 'ferry';
 export interface Step {
   maneuver: 'depart' | 'arrive' | 'turn' | 'continue' | 'roundabout' | 'merge' | 'ramp' | 'uturn';
@@ -65,6 +76,10 @@ export interface RouteRequest {
   alternatives: number;
   lang: Language;
   avoid: Avoid[];
+  /** Only with the profile `truck`. */
+  vehicle?: Vehicle;
+  /** Direction of movement: a new route does not begin with a turn back when there is a way on. */
+  depart_bearing?: number;
 }
 
 export class ApiError extends Error {
@@ -83,6 +98,7 @@ export const isAbort = (e: unknown) => e instanceof DOMException && e.name === '
 
 interface Options {
   method?: string;
+  /** A Blob goes as it is, anything else as JSON. */
   body?: unknown;
   signal?: AbortSignal;
 }
@@ -99,8 +115,8 @@ export async function api<T>(path: string, { method = 'GET', body, signal }: Opt
       method,
       signal,
       credentials: 'same-origin',
-      headers: body === undefined ? undefined : { 'content-type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined ? undefined : { 'content-type': body instanceof Blob ? 'application/octet-stream' : 'application/json' },
+      body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body),
     });
   } catch (e) {
     if (isAbort(e)) throw e;

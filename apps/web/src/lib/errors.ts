@@ -27,7 +27,24 @@ export function explain(e: unknown): { title: string; text?: string } {
       return { title: d.quota };
     case 'invalid_password':
       return { title: t().auth.weak };
+    case 'managed_by_directory':
+      return { title: d.directory, text: d.directoryText };
+    case 'use_password_change':
+      return { title: t().admin.users.ownPassword };
+    case 'directory_unavailable':
+      return { title: d.directoryDown, text: d.serverText };
+    case 'totp_enabled':
+      return { title: d.totpOn };
+    case 'totp_disabled':
+      return { title: d.totpOff };
+    case 'bad_vehicle':
+      return { title: t().route.badVehicle, text: t().route.badVehicleText };
+    case 'no_profile':
+      return { title: t().route.noProfile, text: t().route.noProfileText };
   }
+  // The Data Center: the same words for a refusal and for a failed job.
+  const known: Record<string, string> = t().admin.center.problems;
+  if (known[e.code]) return { title: known[e.code]! };
   if (e.status === 401) return { title: d.unauthorized };
   if (e.status === 403) return { title: d.forbidden };
   if (e.status === 413) return { title: d.too_large };

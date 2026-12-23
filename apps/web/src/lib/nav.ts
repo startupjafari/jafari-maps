@@ -1,5 +1,5 @@
 import type { Camera, LngLat } from '@jafari/maps';
-import type { Avoid, Profile } from './api';
+import type { Avoid, Profile, Vehicle } from './api';
 import { createStore, useStore } from './store';
 
 export type Panel = 'search' | 'object' | 'here' | 'route' | 'measure' | 'places' | 'view' | 'about';
@@ -16,15 +16,21 @@ export interface Nav {
   /** At least two entries; null is a point not chosen yet. */
   via: (LngLat | null)[];
   avoid: Avoid[];
+  /** Only what differs from the typical truck. */
+  vehicle: Vehicle;
   alt: number;
   admin: AdminTab | null;
 }
 
 const PANELS: readonly Panel[] = ['search', 'object', 'here', 'route', 'measure', 'places', 'view', 'about'];
-const PROFILES: readonly Profile[] = ['car', 'foot', 'bicycle'];
+const PROFILES: readonly Profile[] = ['car', 'truck', 'foot', 'bicycle'];
 const AVOID: readonly Avoid[] = ['motorway', 'unpaved', 'ferry'];
 const ADMIN: readonly AdminTab[] = ['data', 'users', 'keys', 'audit'];
 export const MAX_POINTS = 25;
+/** The most the router accepts, metres and tonnes (routing::vehicle). */
+export const VEHICLE_MAX = { height: 20, width: 20, length: 200, weight: 600, axle_load: 600 } as const;
+export type Size = keyof typeof VEHICLE_MAX;
+export const SIZES = Object.keys(VEHICLE_MAX) as Size[];
 
 export const EMPTY: Nav = {
   dataset: null,
@@ -36,6 +42,7 @@ export const EMPTY: Nav = {
   profile: 'car',
   via: [null, null],
   avoid: [],
+  vehicle: {},
   alt: 0,
   admin: null,
 };
@@ -71,6 +78,14 @@ export function parse(hash: string): Nav {
   nav.q = (p.get('q') ?? '').slice(0, 200);
   nav.profile = PROFILES.find((x) => x === p.get('by')) ?? 'car';
   nav.avoid = AVOID.filter((x) => p.get('no')?.split(',').includes(x));
+  // `truck=height,width,length,weight,axle_load,hazmat`; an empty place is a typical value.
+  const truck = (p.get('truck') ?? '').split(',');
+  nav.vehicle = {};
+  SIZES.forEach((k, i) => {
+    const v = Number(truck[i]);
+    if (truck[i] && v > 0 && v <= VEHICLE_MAX[k]) nav.vehicle[k] = v;
+  });
+  if (truck[5] === '1') nav.vehicle.hazmat = true;
   nav.alt = Math.min(9, Math.max(0, Math.trunc(Number(p.get('alt'))) || 0));
   const via = (p.get('via') ?? '').split(';').slice(0, MAX_POINTS).map(point);
   if (via.length >= 2) nav.via = via;
@@ -100,6 +115,7 @@ export function serialize(n: Nav): string {
     if (n.profile !== 'car') add('by', n.profile);
     if (n.via.some(Boolean) || n.via.length > 2) add('via', n.via.map((p) => (p ? text(p) : '')).join(';'));
     if (n.avoid.length) add('no', n.avoid.join(','));
+    if (n.profile === 'truck' && Object.keys(n.vehicle).length) add('truck', [...SIZES.map((k) => n.vehicle[k] ?? ''), n.vehicle.hazmat ? 1 : ''].join(',').replace(/,+$/, ''));
     if (n.alt) add('alt', n.alt);
   }
   return out.length ? `#${out.join('&')}` : '';
@@ -140,7 +156,7 @@ export function listen(restored: (n: Nav, prev: Nav) => void) {
     depth = history.state?.jm ?? 0;
     const next = parse(location.hash);
     // The address omits what the open panel does not need; keep it in memory.
-    if (next.panel !== 'route') Object.assign(next, { via: prev.via, profile: prev.profile, avoid: prev.avoid, alt: prev.alt });
+    if (next.panel !== 'route') Object.assign(next, { via: prev.via, profile: prev.profile, avoid: prev.avoid, vehicle: prev.vehicle, alt: prev.alt });
     if (next.panel !== 'search' && next.panel !== 'object') next.q = prev.q;
     next.dataset ??= prev.dataset;
     nav.set(next);

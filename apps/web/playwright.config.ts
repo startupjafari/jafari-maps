@@ -13,6 +13,8 @@ export default defineConfig({
   expect: { timeout: 30_000 },
   reporter: 'list',
   use: {
+    // Otherwise a missing button waits for the whole test.
+    actionTimeout: 30_000,
     baseURL: process.env.BASE_URL ?? 'http://127.0.0.1:9210',
     locale: 'ru-RU',
     colorScheme: 'dark',

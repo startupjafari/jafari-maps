@@ -14,6 +14,7 @@ export default function AboutSheet({ onClose }: { onClose(): void }) {
   const t = useT();
   const phone = usePhone();
   const serverVersion = useSession((s) => s.serverVersion);
+  const mode = useSession((s) => s.mode);
   const recent = useSettings((s) => s.recent);
   const dataset = useDataset();
   // Runs after the sheet has put its scroll at the top.
@@ -24,7 +25,14 @@ export default function AboutSheet({ onClose }: { onClose(): void }) {
     creditAsked.set({ asked: false });
   }, [asked]);
   return (
-    <Sheet id="about" title={t.menu.title} heading={serverVersion && <p className="muted">Jafari Maps. {t.menu.version(serverVersion)}</p>} onClose={onClose}>
+    <Sheet id="about" title={t.menu.title} heading={
+        serverVersion && (
+          <p className="muted">
+            Jafari Maps. {t.menu.version(serverVersion)}
+            {mode && <span className="cap">{`${t.mode.title}: ${t.mode[mode].toLocaleLowerCase()}`}</span>}
+          </p>
+        )
+      } onClose={onClose}>
       {dataset && (
         <div className="section">
           <h3>{t.data.title}</h3>

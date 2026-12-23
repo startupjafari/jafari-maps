@@ -12,6 +12,7 @@ import { formatCoords } from '../../lib/geo';
 import { clock, DATASET_UTC_OFFSET, openNow, parseHours } from '../../lib/hours';
 import { back, useNav } from '../../lib/nav';
 import { copy, share } from '../../lib/share';
+import { sourceName, sourceUrl } from '../../lib/sources';
 import { type PinSpec, reveal, useMap, usePins } from '../../map/controller';
 import { addPlace, placeAt, removePlace, usePlaces } from '../places/store';
 import { routeWith } from '../route/store';
@@ -119,17 +120,26 @@ export function SaveButton({ position, name }: { position: LngLat; name: string 
   );
 }
 
-function Fact({ label, children, copyText, copyLabel }: { label: string; children: ReactNode; copyText?: string; copyLabel?: string }) {
+/** `from`: the value was added to the object from another source. */
+function Fact({ label, children, copyText, copyLabel, from }: { label: string; children: ReactNode; copyText?: string; copyLabel?: string; from?: string }) {
+  const t = useT();
+  const note = from && <span className="cap muted small">{t.object.fromSource(sourceName(from))}</span>;
   return (
     <div className="fact">
       <dt>{label}</dt>
       {copyText ? (
         <dd className="fact__copy">
-          <span>{children}</span>
+          <span>
+            {children}
+            {note}
+          </span>
           <IconButton label={copyLabel ?? label} icon={Copy} size={18} onClick={() => void copy(copyText)} />
         </dd>
       ) : (
-        <dd>{children}</dd>
+        <dd>
+          {children}
+          {note}
+        </dd>
       )}
     </div>
   );
@@ -168,6 +178,8 @@ function Facts({ data }: { data: FeatureCard }) {
   // The search index also takes them from the building around it, and translates.
   const dataset = useDataset();
   const near = useLoad(can(dataset, 'search') ? `${dataset!.id} ${data.id} ${lang}` : null, (s) => reverse(data.position, lang, dataset!.id, 20, s));
+  /** The source of an added field: `source:phone=overture`. */
+  const from = (...keys: string[]) => keys.map((k) => a[k] && a[`source:${k}`]).find(Boolean) || undefined;
   const hit = near.data?.find((h) => h.id === data.id);
   const address = hit ? [hit.name !== data.name && /\d/.test(hit.name) && hit.name, hit.address].filter(Boolean).join(', ') || data.address : data.address;
   return (
@@ -184,9 +196,9 @@ function Facts({ data }: { data: FeatureCard }) {
             </Fact>
           )
         )}
-        {a.opening_hours && <Hours raw={a.opening_hours} />}
+        {a.opening_hours && <Hours raw={a.opening_hours} from={from('opening_hours')} />}
         {phones.length > 0 && (
-          <Fact label={o.phone}>
+          <Fact label={o.phone} from={from('phone', 'contact:phone', 'contact:mobile')}>
             {phones.map((p) => (
               <a key={p} className="link jm-num" href={`tel:${p.replace(/[^\d+]/g, '')}`}>
                 {p}
@@ -195,41 +207,68 @@ function Facts({ data }: { data: FeatureCard }) {
           </Fact>
         )}
         {site && (
-          <Fact label={o.website}>
+          <Fact label={o.website} from={from('website', 'contact:website')}>
             <a className="link" href={site.href} target="_blank" rel="noopener noreferrer nofollow">
               {site.hostname.replace(/^www\./, '')}
             </a>
           </Fact>
         )}
         {email && (
-          <Fact label={o.email}>
+          <Fact label={o.email} from={from('email', 'contact:email')}>
             <a className="link" href={`mailto:${email}`}>
               {email}
             </a>
           </Fact>
         )}
-        {population > 0 && <Fact label={o.population}>{o.people(population)}</Fact>}
+        {population > 0 && <Fact label={o.population} from={from('population')}>{o.people(population)}</Fact>}
         {/* A surveyed height beats the model, and two numbers would only raise questions. */}
-        {ele !== null ? <Fact label={o.elevation}>{`${f.number(ele)}\u00A0${t.units.m}`}</Fact> : <ElevationFact point={data.position} />}
-        {height !== null && <Fact label={o.height}>{`${f.number(height, 1)}\u00A0${t.units.m}`}</Fact>}
-        {a['building:levels'] && <Fact label={o.levels}>{a['building:levels']}</Fact>}
+        {ele !== null ? <Fact label={o.elevation} from={from('ele')}>{`${f.number(ele)}\u00A0${t.units.m}`}</Fact> : <ElevationFact point={data.position} />}
+        {height !== null && <Fact label={o.height} from={from('height')}>{`${f.number(height, 1)}\u00A0${t.units.m}`}</Fact>}
+        {a['building:levels'] && <Fact label={o.levels} from={from('building:levels')}>{a['building:levels']}</Fact>}
         {a.cuisine && <Fact label={o.cuisine}>{split(a.cuisine).join(', ').replace(/_/g, ' ')}</Fact>}
-        {a.brand && a.brand !== data.name && <Fact label={o.brand}>{a.brand}</Fact>}
-        {a.operator && a.operator !== data.name && <Fact label={o.operator}>{a.operator}</Fact>}
+        {a.brand && a.brand !== data.name && <Fact label={o.brand} from={from('brand')}>{a.brand}</Fact>}
+        {a.operator && a.operator !== data.name && <Fact label={o.operator} from={from('operator')}>{a.operator}</Fact>}
         {a.ref && <Fact label={o.ref}>{a.ref}</Fact>}
         {others.length > 0 && <Fact label={o.otherNames}>{others.join(', ')}</Fact>}
         <Fact label={o.coords} copyText={coords} copyLabel={o.copyCoords}>
           <span className="jm-num">{coords}</span>
         </Fact>
+        {a.source && <Source attrs={a} />}
       </dl>
-      <div className="pad">
-        <Note>{o.unverified}</Note>
-      </div>
+      {!a.source && (
+        <div className="pad">
+          <Note>{o.unverified}</Note>
+        </div>
+      )}
     </>
   );
 }
 
-function Hours({ raw }: { raw: string }) {
+function Source({ attrs: a }: { attrs: Record<string, string> }) {
+  const t = useT();
+  const f = useFormat();
+  const url = sourceUrl(useDataset(), a.source!);
+  const confidence = Number(a['source:confidence']);
+  return (
+    <Fact label={t.object.source}>
+      {url ? (
+        <a className="link" href={url} target="_blank" rel="noopener noreferrer">
+          {sourceName(a.source!)}
+        </a>
+      ) : (
+        sourceName(a.source!)
+      )}
+      {confidence > 0 && confidence <= 1 && <span className="cap muted small">{t.object.confidence(`${f.number(Math.round(confidence * 100))}\u00A0%`)}</span>}
+      {a['source:id'] && (
+        <span className="cap muted small">
+          {t.object.sourceId}: {a['source:id']}
+        </span>
+      )}
+    </Fact>
+  );
+}
+
+function Hours({ raw, from }: { raw: string; from?: string }) {
   const t = useT();
   const o = t.object;
   const dataset = useDataset();
@@ -237,12 +276,22 @@ function Hours({ raw }: { raw: string }) {
   const week = useMemo(() => parseHours(raw), [raw]);
   const offset = dataset ? DATASET_UTC_OFFSET[dataset.id] : undefined;
   // The schedule is not in a form we can read exactly: show it as it is written.
-  if (!week) return <Fact label={o.hours}>{raw}</Fact>;
+  if (!week)
+    return (
+      <Fact label={o.hours} from={from}>
+        {raw}
+      </Fact>
+    );
   const now = offset === undefined ? null : openNow(week, offset, new Date());
   const spans = (day: (typeof week)[number]) =>
     !day.length ? o.dayOff : day.some(([a, b]) => b - a >= 1440) ? o.allDay : day.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(', ');
   const always = week.every((d) => d.some(([a, b]) => b - a >= 1440));
-  if (always) return <Fact label={o.hours}>{o.allDay}</Fact>;
+  if (always)
+    return (
+      <Fact label={o.hours} from={from}>
+        {o.allDay}
+      </Fact>
+    );
   return (
     <div className="fact">
       <dt>{o.hours}</dt>
@@ -273,6 +322,7 @@ function Hours({ raw }: { raw: string }) {
             </tbody>
           </table>
         )}
+        {from && <span className="cap muted small">{o.fromSource(sourceName(from))}</span>}
       </dd>
     </div>
   );
