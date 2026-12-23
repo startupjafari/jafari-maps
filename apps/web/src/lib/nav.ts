@@ -204,24 +204,31 @@ export function back(fallback: Partial<Nav>) {
   else refine(fallback);
 }
 
-/** `restored` runs when the user moved through history or edited the address. */
-export function listen(restored: (n: Nav, prev: Nav) => void) {
-  const onPop = () => {
-    const prev = nav.get();
-    depth = history.state?.jm ?? 0;
-    const next = parse(location.hash);
-    // "Back" returns to the previous task on the same map: layers switched since then stay.
-    // An address typed or pasted by hand has no state and is taken as it is.
-    const kept = history.state?.jm !== undefined;
-    if (kept) next.layers = prev.layers;
-    // The address omits what the open panel does not need; keep it in memory.
-    if (next.panel !== 'route') Object.assign(next, { via: prev.via, profile: prev.profile, avoid: prev.avoid, vehicle: prev.vehicle, alt: prev.alt });
-    if (next.panel !== 'search' && next.panel !== 'object') next.q = prev.q;
-    next.dataset ??= prev.dataset;
-    nav.set(next);
-    if (kept) history.replaceState({ jm: depth }, '', url(nav.get()));
-    restored(nav.get(), prev);
+let restored: ((n: Nav, prev: Nav) => void) | null = null;
+
+function onPop() {
+  const prev = nav.get();
+  depth = history.state?.jm ?? 0;
+  const next = parse(location.hash);
+  // "Back" returns to the previous task on the same map: layers switched since then stay.
+  // An address typed or pasted by hand has no state and is taken as it is.
+  const kept = history.state?.jm !== undefined;
+  if (kept) next.layers = prev.layers;
+  // The address omits what the open panel does not need; keep it in memory.
+  if (next.panel !== 'route') Object.assign(next, { via: prev.via, profile: prev.profile, avoid: prev.avoid, vehicle: prev.vehicle, alt: prev.alt });
+  if (next.panel !== 'search' && next.panel !== 'object') next.q = prev.q;
+  next.dataset ??= prev.dataset;
+  nav.set(next);
+  if (kept) history.replaceState({ jm: depth }, '', url(nav.get()));
+  restored?.(nav.get(), prev);
+}
+// From the first moment, not from the first render: an address changed in between would be lost.
+addEventListener('popstate', onPop);
+
+/** `then` runs when the user moved through history or edited the address. */
+export function listen(then: (n: Nav, prev: Nav) => void) {
+  restored = then;
+  return () => {
+    restored = null;
   };
-  addEventListener('popstate', onPop);
-  return () => removeEventListener('popstate', onPop);
 }

@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY, type Nav, parse, serialize } from './nav';
+import { EMPTY, type Nav, nav, parse, serialize } from './nav';
 
 const round = (n: Partial<Nav>) => parse(serialize({ ...EMPTY, ...n }));
 
 describe('links', () => {
+  it('follow the address before anything is rendered', () => {
+    history.replaceState(null, '', '#p=view');
+    dispatchEvent(new PopStateEvent('popstate'));
+    expect(nav.get().panel).toBe('view');
+    history.replaceState(null, '', location.pathname);
+    dispatchEvent(new PopStateEvent('popstate'));
+    expect(nav.get().panel).toBeNull();
+  });
   it('restore camera, object and route', () => {
     const camera = { center: [76.8897, 43.2389] as [number, number], zoom: 14.25, bearing: 30, pitch: 45 };
     expect(round({ camera, panel: 'object', object: 'w123' })).toMatchObject({ camera, panel: 'object', object: 'w123' });

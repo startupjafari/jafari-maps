@@ -37,7 +37,7 @@ test('the list: true sums, shelves, search and state', async ({ page }) => {
   await expect(row(page, 'Погода на аэродромах')).toBeVisible();
   await expect(page.locator('.table tbody tr')).toHaveCount(1);
   await page.getByLabel('Найти источник').fill('');
-  await page.getByRole('combobox', { name: 'Состояние' }).click();
+  await unfold(page.getByRole('combobox', { name: 'Состояние' }));
   await page.getByRole('option', { name: 'С ошибкой' }).click();
   await expect(page.locator('.table tbody tr')).toHaveCount(1);
   await page.getByLabel('Найти источник').fill('zzz');
