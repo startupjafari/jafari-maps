@@ -5,7 +5,6 @@ use crate::cut;
 use crate::format::{Seg, flag, node};
 use crate::gates;
 use crate::heights::{self, TerrainStats};
-use crate::pages::ROWS;
 use crate::tags::{self, WayAttr};
 use crate::truck;
 use crate::vehicle::Limits;
@@ -29,13 +28,14 @@ pub struct Network {
     /// See `format::pack_points`.
     pub geom: Vec<u8>,
     pub name_index: Vec<u32>,
+    /// By cell of the second level: how many names there were before it.
+    pub name_starts: Vec<u32>,
     pub names: Vec<u8>,
     /// Compass bearing when leaving each end of a segment (`from`, `to`), as
     /// it is stored: in 1/256 of a turn.
     pub heads: Vec<[u8; 2]>,
     /// The first junction and the first segment of every smallest cell, and
-    /// where the last one ends. Both begin a page: the numbers left over are
-    /// not used, which keeps the others in place when a road is added.
+    /// where the last one ends.
     pub leaves: Vec<[u32; 2]>,
     /// See [`cut::Cells::starts`].
     pub starts: [Vec<u32>; cut::LEVELS - 1],
@@ -283,23 +283,10 @@ fn restriction(tags: Tags, members: &[(MemberKind, i64, &str)], out: &mut Vec<Ra
 /// A stretch of a way between two junctions.
 #[derive(Clone, Copy)]
 struct Piece {
-    /// [`Piece::HOLE`]: no segment has this number.
     way: u32,
     /// Range in `refs`, both ends included.
     first: u32,
     last: u32,
-}
-
-impl Piece {
-    const HOLE: Self = Self {
-        way: u32::MAX,
-        first: 0,
-        last: 0,
-    };
-
-    fn is_hole(self) -> bool {
-        self.way == u32::MAX
-    }
 }
 
 /// Ways, their tags and points. Equal sets of attributes are kept once.
@@ -564,7 +551,7 @@ pub fn read(
         cut::cut(&places, edges.collect(), sizes)
     };
     let mut leaves: Vec<[u32; 2]> = Vec::with_capacity(cells.sizes.len() + 1);
-    let mut leaf_of = vec![0u32; order.len() + cells.sizes.len() * ROWS];
+    let mut leaf_of = vec![0u32; order.len()];
     let mut net = Network {
         limits: vec![Limits::NONE],
         conditions_skipped: skipped,
@@ -596,11 +583,6 @@ pub fn read(
                 net.node_flags[v as usize] |= node::PASSAGE;
             }
         }
-        // Unused numbers up to the next page.
-        let last = net.nodes[net.nodes.len() - 1];
-        net.nodes
-            .resize(net.nodes.len().next_multiple_of(ROWS), last);
-        net.node_flags.resize(net.nodes.len(), node::UNUSED);
     }
     leaves.push([net.nodes.len() as u32, 0]);
     net.starts = cells.starts;
@@ -619,17 +601,11 @@ pub fn read(
         .collect();
     drop(leaf_of);
     keys.par_sort_unstable();
-    let mut slots: Vec<Piece> = Vec::with_capacity(keys.len() + leaves.len() * ROWS / 2);
-    let mut keys = keys.into_iter().peekable();
-    for leaf in 0..leaves.len() as u32 {
-        slots.resize(slots.len().next_multiple_of(ROWS), Piece::HOLE);
-        leaves[leaf as usize][1] = slots.len() as u32;
-        while let Some((_, i)) = keys.next_if(|k| k.0 >> 45 == u64::from(leaf)) {
-            slots.push(pieces[i as usize]);
-        }
+    for (l, leaf) in leaves.iter_mut().zip(0..) {
+        l[1] = keys.partition_point(|k| k.0 >> 45 < leaf) as u32;
     }
+    let pieces: Vec<Piece> = (keys.par_iter()).map(|k| pieces[k.1 as usize]).collect();
     drop(keys);
-    let pieces = slots;
     net.leaves = leaves;
 
     // Geometry, lengths and bearings.
@@ -637,29 +613,13 @@ pub fn read(
     let in_town = settlements(&pieces, &ways, &refs, &coords);
     net.segs.reserve_exact(pieces.len());
     net.heads.reserve_exact(pieces.len());
-    let mut leaf = 0;
     for chunk in pieces.chunks(1 << 16) {
         let shapes: Vec<Shape> = (chunk.par_iter())
             .map(|p| shape(p, &refs, &coords))
             .collect();
         for (p, s) in chunk.iter().zip(shapes) {
-            while net.leaves[leaf + 1][1] as usize <= net.segs.len() {
-                leaf += 1;
-            }
             let geom = u32::try_from(net.geom.len())?;
             anyhow::ensure!(geom < 1 << 31, "too many road points for one graph");
-            if p.is_hole() {
-                let n = net.leaves[leaf][0];
-                net.segs.push(Seg {
-                    from: n,
-                    to: n,
-                    geom: geom << 1,
-                    flags: flag::UNUSED,
-                    ..Seg::default()
-                });
-                net.heads.push([0; 2]);
-                continue;
-            }
             let a = ways.attr(p.way);
             let mid = coords[refs[((p.first + p.last) / 2) as usize] as usize];
             let in_town = in_town.contains(&cell(mid));
@@ -734,8 +694,7 @@ pub fn read(
 
     progress("adjacency", 0.0);
     let mut index = vec![0u32; net.nodes.len() + 1];
-    let used = |s: &&Seg| s.flags & flag::UNUSED == 0;
-    for s in net.segs.iter().filter(used) {
+    for s in &net.segs {
         index[s.from as usize + 1] += 1;
         index[s.to as usize + 1] += 1;
     }
@@ -744,7 +703,7 @@ pub fn read(
     }
     let mut fill = index.clone();
     net.adj = vec![0; index[index.len() - 1] as usize];
-    for (i, s) in net.segs.iter().enumerate().filter(|(_, s)| used(s)) {
+    for (i, s) in net.segs.iter().enumerate() {
         for (n, d) in [(s.from, 0), (s.to, 1)] {
             let at = &mut fill[n as usize];
             net.adj[*at as usize] = i as u32 * 2 + d;
@@ -757,7 +716,7 @@ pub fn read(
     let used: HashSet<u32> = way_of.values().copied().collect();
     let mut segs_of: HashMap<u32, Vec<u32>> = HashMap::new();
     for (i, p) in pieces.iter().enumerate() {
-        if !p.is_hole() && used.contains(&p.way) {
+        if used.contains(&p.way) {
             segs_of.entry(p.way).or_default().push(i as u32);
         }
     }
@@ -832,9 +791,6 @@ struct Shape {
 }
 
 fn shape(p: &Piece, refs: &[u32], coords: &[Coord]) -> Shape {
-    if p.is_hole() {
-        return Shape::default();
-    }
     let line: Vec<Coord> = refs[p.first as usize..=p.last as usize]
         .iter()
         .map(|r| coords[*r as usize])
@@ -882,7 +838,7 @@ fn settlements(
 ) -> HashSet<(i32, i32)> {
     use crate::format::class;
     let mut metres: HashMap<(i32, i32), f32> = HashMap::new();
-    for p in pieces.iter().filter(|p| !p.is_hole()) {
+    for p in pieces {
         let c = ways.attr(p.way).class;
         if c == class::RESIDENTIAL || c == class::LIVING_STREET {
             let line = &refs[p.first as usize..=p.last as usize];
@@ -1060,7 +1016,20 @@ impl Names {
         let mut number = vec![0u32; self.index.len()];
         net.name_index = vec![0];
         net.names = vec![0; 5];
-        for s in net.segs.iter_mut().filter(|s| s.name != 0) {
+        let large = |net: &Network, i: usize| {
+            let leaf = net.starts[0].get(i).map(|l| *l as usize);
+            leaf.map(|l| net.leaves[l][1] as usize)
+        };
+        let mut next = 0;
+        for i in 0..net.segs.len() {
+            while large(net, next) == Some(i) {
+                net.name_starts.push(net.name_index.len() as u32);
+                next += 1;
+            }
+            let s = &mut net.segs[i];
+            if s.name == 0 {
+                continue;
+            }
             let old = s.name as usize;
             if number[old] == 0 {
                 number[old] = net.name_index.len() as u32;

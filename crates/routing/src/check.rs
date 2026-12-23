@@ -1,6 +1,7 @@
 //! An independent answer to compare with: plain Dijkstra on the graph made
 //! straight from the network. Not part of the API; used by tests and `examples/verify.rs`.
 
+use crate::build::Numbering;
 use crate::cancel::Cancel;
 use crate::format::{NONE, STATE_MASK};
 use crate::import::{self, Network};
@@ -37,6 +38,8 @@ impl Roads {
 
 pub struct Reference {
     base: Base,
+    /// What the file calls the keys.
+    keys: Vec<u32>,
 }
 
 /// Shortest costs from one key to everything.
@@ -49,22 +52,34 @@ pub struct Tree {
 
 impl Reference {
     pub fn new(roads: &Roads, profile: Profile) -> Self {
+        let of = Numbering::new(&roads.0);
+        let base = states::build(&roads.0, profile as usize);
+        let keys = (0..base.map.len() as u32).map(|k| match profile {
+            Profile::Foot => of.nodes.file(k),
+            _ => of.directed(k),
+        });
         Self {
-            base: states::build(&roads.0, profile as usize),
+            keys: keys.collect(),
+            base,
         }
+    }
+
+    fn own(&self, key: u32) -> u32 {
+        self.keys.binary_search(&key).expect("a key of this graph") as u32
     }
 
     /// Keys are directed segments, or junctions on foot.
     pub fn keys(&self) -> Vec<u32> {
         (0..self.base.map.len() as u32)
             .filter(|k| self.base.map[*k as usize] != NONE)
+            .map(|k| self.keys[k as usize])
             .collect()
     }
 
     /// Keys that some trucks cannot reach directly.
     pub fn limited(&self) -> Vec<u32> {
         let arcs = self.base.arcs.items().filter(|a| a.limit != 0);
-        let mut keys: Vec<u32> = arcs.map(|a| a.segment).collect();
+        let mut keys: Vec<u32> = arcs.map(|a| self.keys[a.segment as usize]).collect();
         keys.sort_unstable();
         keys.dedup();
         keys
@@ -76,7 +91,7 @@ impl Reference {
         let fits = |limit: u32| {
             load.is_some_and(|v| self.base.limits[limit as usize].lets(&v)) || limit == 0
         };
-        let start = self.base.map[key as usize] & STATE_MASK;
+        let start = self.base.map[self.own(key) as usize] & STATE_MASK;
         let mut t = Tree {
             dist: vec![u32::MAX; self.base.arcs.count()],
             cycle: u32::MAX,
@@ -107,6 +122,7 @@ impl Reference {
 
     /// Cost of reaching a key after leaving the start of the tree.
     pub fn cost(&self, t: &Tree, key: u32) -> Option<u32> {
+        let key = self.own(key);
         let first = self.base.map[key as usize];
         let from = self.base.extra.partition_point(|e| e[0] < key);
         let more = self.base.extra[from..]

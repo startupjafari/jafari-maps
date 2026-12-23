@@ -15,7 +15,7 @@
 
 use crate::format::{Damaged, NONE, phase};
 use crate::heap::Labels;
-use crate::pages::{Bits, ROWS, bits};
+use crate::pages::{Bits, GROUP, Pages, ROWS, bits};
 use crate::query::Halt;
 use crate::roads::{Roads, Step, phase_of};
 use crate::vehicle::Limits;
@@ -24,11 +24,11 @@ use rayon::prelude::*;
 /// Numbers of the cells of a junction.
 #[derive(Clone, Copy)]
 pub struct Map<'a> {
-    /// First junction and segment of every smallest cell; one more at the end.
-    pub leaves: &'a [[u32; 2]],
-    /// The smallest cell by the number of a page of junctions.
-    pub pages: &'a [u32],
-    /// By level from the second one: the cell of every smallest cell.
+    /// The number of a smallest cell is that of its first page of junctions.
+    /// For every page: how many of its cell are before it.
+    pub pages: &'a [u8],
+    /// By level from the second one: the cell by the group of pages. Cells of
+    /// the second level begin at a group.
     pub up: [&'a [u32]; crate::cut::LEVELS - 1],
 }
 
@@ -39,14 +39,15 @@ impl Map<'_> {
 
     pub fn count(&self, level: usize) -> usize {
         match level {
-            1 => self.leaves.len() - 1,
+            1 => self.pages.len(),
             l => self.up[l - 2].last().map_or(0, |c| *c as usize + 1),
         }
     }
 
     pub fn leaf(&self, junction: u32) -> Result<u32, Damaged> {
         let i = junction as usize / ROWS;
-        self.pages.get(i).copied().ok_or(Damaged)
+        let before = self.pages.get(i).copied().ok_or(Damaged)?;
+        (i as u32).checked_sub(before.into()).ok_or(Damaged)
     }
 
     /// Levels are counted from 1.
@@ -55,17 +56,35 @@ impl Map<'_> {
             return Ok(leaf);
         }
         self.up[level - 2]
-            .get(leaf as usize)
+            .get(leaf as usize / (GROUP / ROWS))
             .copied()
             .ok_or(Damaged)
+    }
+
+    /// Junctions of a smallest cell; some numbers may not be used.
+    fn junctions(&self, leaf: u32) -> std::ops::Range<u32> {
+        let after = &self.pages[leaf as usize + 1..];
+        let more = after.iter().take_while(|b| **b > 0).count();
+        leaf * ROWS as u32..(leaf + 1 + more as u32) * ROWS as u32
+    }
+
+    /// Is there a smallest cell of this number?
+    fn is_leaf(&self, roads: &Roads, page: u32) -> bool {
+        self.pages[page as usize] == 0 && roads.view.node(page * ROWS as u32).is_ok()
     }
 }
 
 /// Costs of the cells of one level and profile: where each begins, and all.
 #[derive(Clone, Copy)]
 pub struct Level<'a> {
-    pub index: &'a [u32],
+    pub index: Index<'a>,
     pub data: &'a [u8],
+}
+
+#[derive(Clone, Copy)]
+pub enum Index<'a> {
+    Plain(&'a [u32]),
+    Paged(Pages<'a>),
 }
 
 const HEAD: usize = 16;
@@ -261,7 +280,11 @@ type Via = u32;
 impl<'a> Net<'a> {
     pub fn cell(&self, level: usize, cell: u32) -> Result<Cell<'a>, Damaged> {
         let l = self.levels.get(level - 1).ok_or(Damaged)?;
-        let at = *l.index.get(cell as usize).ok_or(Damaged)?;
+        let at = match l.index {
+            Index::Plain(v) => v.get(cell as usize).copied(),
+            Index::Paged(p) => p.first(cell as usize),
+        };
+        let at = at.ok_or(Damaged)?;
         Cell::new(l.data.get(at as usize * 4..).ok_or(Damaged)?)
     }
 
@@ -538,7 +561,7 @@ pub struct Built {
 impl Built {
     pub fn level(&self) -> Level<'_> {
         Level {
-            index: &self.index,
+            index: Index::Plain(&self.index),
             data: &self.data,
         }
     }
@@ -591,8 +614,7 @@ fn borders(net: &Net, level: usize, cell: u32, children: &[u32]) -> Result<[Vec<
             lists[0] = kept;
         }
     } else {
-        let [a, z] = [cell as usize, cell as usize + 1].map(|i| net.map.leaves[i][0]);
-        for n in a..z {
+        for n in net.map.junctions(cell) {
             if v.node(n).is_err() {
                 continue; // The number is not used.
             }
@@ -793,7 +815,10 @@ pub fn build(
     // Children of every cell are neighbours.
     let mut children: Vec<Vec<u32>> = vec![Vec::new(); if level > 1 { count } else { 0 }];
     if level > 1 {
-        for leaf in 0..net.map.leaves.len() as u32 - 1 {
+        for leaf in 0..net.map.pages.len() as u32 {
+            if !net.map.is_leaf(&net.roads, leaf) {
+                continue;
+            }
             let c = &mut children[net.map.up(leaf, level)? as usize];
             let own = net.map.up(leaf, level - 1)?;
             if c.last() != Some(&own) {
@@ -809,13 +834,17 @@ pub fn build(
         let done: Vec<_> = (start..(start + BATCH).min(count))
             .into_par_iter()
             .map_init(Labels::default, |labels, c| {
+                if level == 1 && !net.map.is_leaf(&net.roads, c as u32) {
+                    return Ok(None);
+                }
                 let own = children.get(c).map_or(&[][..], |v| v);
                 let usual = usual.map(|u| (&fits[..], u));
-                compute(net, labels, (level, c as u32), own, limits, usual)
+                compute(net, labels, (level, c as u32), own, limits, usual).map(Some)
             })
-            .collect();
+            .collect::<Result<_, Damaged>>()?;
         for r in done {
-            let (sides, cases) = r?;
+            out.index.push(u32::try_from(out.data.len() / 4)?);
+            let Some((sides, cases)) = r else { continue };
             anyhow::ensure!(
                 sides.iter().all(|s| s.len() < 1 << 16),
                 "too many roads leave a cell"
@@ -829,7 +858,6 @@ pub fn build(
                     })
                 })
                 .collect();
-            out.index.push(u32::try_from(out.data.len() / 4)?);
             encode(&sides, &cases, &numbers, &mut out.data);
         }
     }

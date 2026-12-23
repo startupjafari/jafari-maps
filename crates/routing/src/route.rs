@@ -384,16 +384,16 @@ impl Router {
             Some(v) if v == u64::from(format::SCHEMA_PACKED) => {
                 file.has(format::tag::ATTRS)
                     && file.has(format::tag::LIMITS)
-                    && !file.has(format::tag::LEAVES)
+                    && !file.has(format::tag::CELLS)
             }
-            Some(v) if v == u64::from(format::SCHEMA_CELLS) => file.has(format::tag::LEAVES),
+            Some(v) if v == u64::from(format::SCHEMA_CELLS) => file.has(format::tag::CELLS),
             _ => false,
         };
         if !known {
             return Err(geoformat::Error::Invalid("unknown version of the routing graph").into());
         }
         let mut rules = Vec::new();
-        if file.has(format::tag::LEAVES) {
+        if file.has(format::tag::CELLS) {
             for p in Profile::ALL {
                 rules.push(format::rules(&file, p as usize)?);
             }

@@ -4,6 +4,10 @@
 //! the farthest apart in one of four directions ("inertial flow": A. Schild,
 //! C. Sommer, On Balanced Separators in Road Networks, SEA 2015). Rivers,
 //! railways and empty land are found without knowing about them.
+//!
+//! The quarters end at round coordinates, so a few new streets do not move
+//! them, and a cut depends only on the roads near it: most cells of the next
+//! edition of a map are the same.
 
 use rayon::prelude::*;
 
@@ -20,8 +24,9 @@ pub const SIZES: Sizes = Sizes {
     growth: 16,
 };
 pub const LEVELS: usize = 6;
-/// This part of the junctions on each side is never cut apart.
-const SIDE: f64 = 0.25;
+/// Between these parts of the junctions on each side is the line behind which
+/// nothing is cut apart.
+const SIDE: [f64; 2] = [0.2, 0.3];
 
 const NONE: u32 = u32::MAX;
 
@@ -283,13 +288,23 @@ impl Flow<'_> {
     }
 }
 
+/// The roundest number above `a` and not above `b`.
+fn roundest(a: i64, b: i64) -> i64 {
+    (0..62)
+        .rev()
+        .map(|k| b >> k << k)
+        .find(|v| *v > a)
+        .unwrap_or(b)
+}
+
 /// Which junctions go to the first side.
 fn bisect(g: &Part, places: &[[i32; 2]]) -> Vec<bool> {
     let n = g.nodes.len();
     let twins = g.twins();
     let middle = places[g.nodes[n / 2] as usize][1];
-    let narrow = (f64::from(middle) / 1e7).to_radians().cos();
-    let quarter = ((n as f64 * SIDE) as usize).clamp(1, n / 2);
+    let narrow = (f64::from(middle) / 1e7).round().to_radians().cos();
+    let part = |p: f64| ((n as f64 * p) as usize).clamp(1, n / 2) - 1;
+    let parts = SIDE.map(part);
     let mut flow = Flow {
         g,
         twins: &twins,
@@ -315,13 +330,18 @@ fn bisect(g: &Part, places: &[[i32; 2]]) -> Vec<bool> {
             .collect();
         flow.used.fill(0);
         flow.kind.fill(0);
-        along.select_nth_unstable(quarter - 1);
-        for (_, v) in &along[..quarter] {
-            flow.kind[*v as usize] = 1;
+        let mut at = |i: usize| along.select_nth_unstable(i).1.0;
+        let low = roundest(at(parts[0]) - 1, at(parts[1]));
+        let high = roundest(at(n - 1 - parts[1]) - 1, at(n - 1 - parts[0]));
+        if low >= high {
+            continue; // Too many of them in one place.
         }
-        along.select_nth_unstable(n - quarter);
-        for (_, v) in &along[n - quarter..] {
-            flow.kind[*v as usize] = 2;
+        for (d, v) in &along {
+            flow.kind[*v as usize] = match d {
+                d if *d <= low => 1,
+                d if *d >= high => 2,
+                _ => 0,
+            };
         }
         drop(along);
         // An equal cut may still be a better balanced one.

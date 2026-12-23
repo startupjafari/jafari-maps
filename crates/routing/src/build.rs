@@ -4,12 +4,11 @@ use crate::cells::{self, Built, Net};
 use crate::cost::{PROFILES, TRUCK};
 use crate::cut;
 use crate::format::{
-    self, Attr, PAGE_COLUMNS, SCHEMA_CELLS, Seg, TREE, TURN, View, flag, node, snap_bit, tag,
-    tree_levels,
+    self, Attr, PAGE_COLUMNS, SCHEMA_CELLS, Seg, TREE, TURN, View, snap_bit, tag, tree_levels,
 };
 use crate::heights::TerrainStats;
 use crate::import::{self, Network};
-use crate::pages;
+use crate::pages::{self, GROUP, Numbers, ROWS};
 use crate::roads::Roads;
 use crate::states;
 use crate::vehicle::{Limits, Vehicle};
@@ -72,8 +71,8 @@ pub fn build_with(
     let start = std::time::Instant::now();
     let mut net = import::read(pbf, terrain, sizes, &|s, f| progress(s, f * 0.4))?;
     let mut stats = Stats {
-        junctions: count(&net.node_flags, |f| f & node::UNUSED == 0),
-        segments: count(&net.segs, used),
+        junctions: net.nodes.len(),
+        segments: net.segs.len(),
         cells: net.leaves.len() - 1,
         road_km: net.segs.iter().map(|s| s.metres()).sum::<f64>() / 1000.0,
         restrictions: net.restrictions,
@@ -118,12 +117,46 @@ pub fn build_with(
     Ok(stats)
 }
 
-fn count<T>(list: &[T], f: impl Fn(&T) -> bool) -> usize {
-    list.iter().filter(|v| f(v)).count()
+/// Numbers in the file, see [`Numbers`].
+pub struct Numbering {
+    pub nodes: Numbers,
+    pub segs: Numbers,
+    /// Lists of the roads at junctions, names.
+    adj: Numbers,
+    names: Numbers,
 }
 
-fn used(s: &Seg) -> bool {
-    s.flags & flag::UNUSED == 0
+impl Numbering {
+    pub fn new(net: &Network) -> Self {
+        let large: Vec<usize> = net.starts[0].iter().map(|l| *l as usize).collect();
+        let leaves = |k: usize| {
+            let large = &large;
+            let pairs = net.leaves.windows(2).enumerate();
+            pairs.map(move |(i, w)| {
+                let first = large.binary_search(&i).is_ok();
+                (w[1][k] - w[0][k], if first { GROUP } else { ROWS })
+            })
+        };
+        let parts = |first: Vec<u32>, end: usize, step: usize| {
+            let ends = first[1..].iter().copied().chain([end as u32]);
+            Numbers::new(first.iter().zip(ends).map(|(a, z)| (z - a, step)))
+        };
+        let adj = large
+            .iter()
+            .map(|l| net.adj_index[net.leaves[*l][0] as usize]);
+        let mut names = net.name_starts.clone();
+        names[0] = 0;
+        Self {
+            nodes: Numbers::new(leaves(0)),
+            segs: Numbers::new(leaves(1)),
+            adj: parts(adj.collect(), net.adj.len(), GROUP),
+            names: parts(names, net.name_index.len(), ROWS),
+        }
+    }
+
+    pub fn directed(&self, d: u32) -> u32 {
+        self.segs.file(d / 2) << 1 | d & 1
+    }
 }
 
 /// Everything about the roads; searches over the cells then run on a file
@@ -157,64 +190,93 @@ fn write_roads(
         own.raw(t, data)?;
         Ok(())
     };
-    let nodes = net.nodes.iter().zip(&net.node_flags).map(|(c, f)| {
-        let [x, y] = c.map(|v| v as u32 ^ TURN);
-        (f & node::UNUSED == 0).then_some([x, y, u32::from(*f)])
+    let of = Numbering::new(net);
+    anyhow::ensure!(
+        of.segs.total().max(of.nodes.total()) < 1 << 28,
+        "too many road segments for one graph"
+    );
+    let nodes = of.nodes.rows().map(|i| {
+        i.map(|i| {
+            let i = i as usize;
+            let [x, y] = net.nodes[i].map(|v| v as u32 ^ TURN);
+            let first = net.adj_index[i];
+            let roads = net.adj_index[i + 1] - first;
+            [
+                x,
+                y,
+                u32::from(net.node_flags[i]),
+                of.adj.file(first),
+                roads,
+            ]
+        })
     });
-    raw(tag::NODES, &pages::pack_rows(nodes)?)?;
+    raw(tag::NODES, &pages::pack(nodes)?)?;
+    let adj = (of.adj.rows()).map(|i| i.map(|i| [of.directed(net.adj[i as usize])]));
+    raw(tag::ADJ, &pages::pack(adj)?)?;
     net.node_flags = Vec::new();
-    let column = |v: &[u32]| pages::pack_rows(v.iter().map(|v| Some([*v])));
-    raw(tag::ADJ_INDEX, &column(&net.adj_index)?)?;
-    raw(tag::ADJ, &column(&net.adj)?)?;
     net.adj = Vec::new();
-    net.adj_index = Vec::new();
-    raw(tag::TREE, &pages::pack(&tree(net))?)?;
+    raw(tag::TREE, &pages::pack(tree(net, &of).into_iter())?)?;
     raw(tag::GEOM, &net.geom)?;
     net.geom = Vec::new();
-    let (segs, attrs, sets) = records(net, &snap)?;
+    let (segs, attrs, sets) = records(net, &of, &snap)?;
     raw(tag::SEGS, &segs)?;
     drop(segs);
     raw(tag::ATTRS, bytemuck::cast_slice(&attrs))?;
     raw(tag::SNAP_SETS, bytemuck::cast_slice(&sets))?;
-    raw(tag::HEADS, bytemuck::cast_slice(&net.heads))?;
+    let heads = |i: u32| net.heads[i as usize];
+    let heads = (of.segs.rows()).map(|i| i.map(|i| [u16::from_le_bytes(heads(i)).into()]));
+    raw(tag::HEADS, &pages::pack(heads)?)?;
     if slopes {
-        let rows =
-            (net.grades.iter().zip(&net.segs)).map(|(g, s)| used(s).then_some(g.map(u32::from)));
-        raw(tag::GRADES, &pages::pack_rows(rows)?)?;
+        let rows = (of.segs.rows()).map(|i| i.map(|i| net.grades[i as usize].map(u32::from)));
+        raw(tag::GRADES, &pages::pack(rows)?)?;
     }
-    raw(tag::NAME_INDEX, bytemuck::cast_slice(&net.name_index))?;
+    let names = (of.names.rows()).map(|i| i.map(|i| [net.name_index[i as usize]]));
+    raw(tag::NAME_INDEX, &pages::pack(names)?)?;
     raw(tag::NAMES, &net.names)?;
     for profile in 0..PROFILES {
         let list: Vec<u32> = (net.forbidden(profile).iter())
-            .flat_map(|f| std::iter::once(f.len() as u32).chain(f.iter().copied()))
+            .flat_map(|f| {
+                let list = f.iter().map(|d| of.directed(*d));
+                std::iter::once(f.len() as u32).chain(list)
+            })
             .collect();
         raw(tag::rules(profile), bytemuck::cast_slice(&list))?;
     }
-    for (t, map) in [(tag::THROUGH, &net.through), (tag::PASSAGE, &net.passage)] {
-        let mut list: Vec<[u32; 2]> = map.iter().map(|(k, v)| [*k, *v]).collect();
+    let through = net.through.iter().map(|(d, l)| [of.directed(*d), *l]);
+    let passage = net.passage.iter().map(|(n, l)| [of.nodes.file(*n), *l]);
+    for (t, mut list) in [
+        (tag::THROUGH, through.collect::<Vec<_>>()),
+        (tag::PASSAGE, passage.collect()),
+    ] {
         list.sort_unstable();
         raw(t, bytemuck::cast_slice(&list))?;
     }
-    let gates: Vec<u32> = net.gates.iter().map(|g| g.0).collect();
+    let gates: Vec<u32> = net.gates.iter().map(|g| of.segs.file(g.0)).collect();
     let nodes: Vec<[i64; 2]> = net.gates.iter().map(|g| g.1).collect();
     raw(tag::GATES, bytemuck::cast_slice(&gates))?;
     raw(tag::GATE_NODES, bytemuck::cast_slice(&nodes))?;
-    raw(tag::LEAVES, bytemuck::cast_slice(&net.leaves))?;
-    let mut leaf_of = Vec::new();
-    for (w, leaf) in net.leaves.windows(2).zip(0u32..) {
-        leaf_of.resize(w[1][0] as usize / pages::ROWS, leaf);
+    // Cells by pages and groups of junctions.
+    let mut pages = vec![0u8; of.nodes.total() as usize / ROWS];
+    for w in net.leaves.windows(2) {
+        let first = of.nodes.file(w[0][0]) as usize / ROWS;
+        let count = (w[1][0] - w[0][0]) as usize;
+        for i in 1..count.div_ceil(ROWS) {
+            pages[first + i] = u8::try_from(i)?;
+        }
     }
-    raw(tag::LEAF_OF, bytemuck::cast_slice(&leaf_of))?;
+    raw(tag::CELLS, &pages)?;
+    let groups = pages.len().div_ceil(GROUP / ROWS);
     for (i, starts) in net.starts.iter().enumerate() {
         // A level of a single cell is of no use.
         if starts.len() < 2 {
             break;
         }
-        let mut up = Vec::with_capacity(net.leaves.len());
-        for (cell, w) in (0u32..).zip(starts.iter().skip(1)) {
-            up.resize(*w as usize, cell);
+        let mut up = Vec::with_capacity(groups);
+        for (cell, leaf) in (0u32..).zip(&starts[1..]) {
+            let first = of.nodes.file(net.leaves[*leaf as usize][0]);
+            up.resize(first as usize / GROUP, cell);
         }
-        up.resize(net.leaves.len() - 1, starts.len() as u32 - 1);
+        up.resize(groups, starts.len() as u32 - 1);
         raw(tag::parents(i + 2), bytemuck::cast_slice(&up))?;
     }
     own.finish()?;
@@ -266,7 +328,13 @@ fn write_costs(
         }
         let mut bytes = Vec::new();
         for (l, level) in levels.iter().zip(1..) {
-            w.array(tag::costs(profile, level, b'I'), &l.index)?;
+            let index = tag::costs(profile, level, b'I');
+            if level == 1 {
+                let rows = l.index.iter().map(|v| Some([*v]));
+                w.raw(index, &pages::pack(rows)?)?;
+            } else {
+                w.array(index, &l.index)?;
+            }
             w.raw(tag::costs(profile, level, b'D'), &l.data)?;
             bytes.push(l.index.len() * 4 + l.data.len());
         }
@@ -281,7 +349,11 @@ fn write_costs(
 
 /// Segments as they are stored. Attributes come in a few thousand
 /// combinations, so they are kept apart, the most frequent first.
-fn records(net: &Network, snap: &[u16]) -> anyhow::Result<(Vec<u8>, Vec<Attr>, Vec<u16>)> {
+fn records(
+    net: &Network,
+    of: &Numbering,
+    snap: &[u16],
+) -> anyhow::Result<(Vec<u8>, Vec<Attr>, Vec<u16>)> {
     let attr = |s: &Seg| Attr {
         flags: s.flags,
         limit: s.limit,
@@ -289,31 +361,31 @@ fn records(net: &Network, snap: &[u16]) -> anyhow::Result<(Vec<u8>, Vec<Attr>, V
         class: s.class,
         ..Attr::default()
     };
-    let real = || net.segs.iter().zip(snap).filter(|(s, _)| used(s));
-    let (attrs, numbers) = frequent(real().map(|(s, _)| attr(s)));
-    let (sets, set_numbers) = frequent(real().map(|(_, b)| *b));
+    let (attrs, numbers) = frequent(net.segs.iter().map(attr));
+    let (sets, set_numbers) = frequent(snap.iter().copied());
     let mut name = 0;
-    let rows = net.segs.iter().zip(snap).map(|(s, bits)| {
-        if !used(s) {
-            return None;
-        }
+    let rows = of.segs.rows().map(|i| {
+        let i = i? as usize;
+        let s = &net.segs[i];
         if s.name != 0 {
-            name = s.name;
+            name = of.names.file(s.name);
         }
         Some([
-            s.from,
-            s.to,
+            of.nodes.file(s.from),
+            of.nodes.file(s.to),
             s.geom,
             s.len_cm,
             name << 1 | u32::from(s.name != 0),
             numbers[&attr(s)],
-            set_numbers[bits],
+            set_numbers[&snap[i]],
         ])
     });
-    Ok((pages::pack_rows::<PAGE_COLUMNS>(rows)?, attrs, sets))
+    Ok((pages::pack::<PAGE_COLUMNS>(rows)?, attrs, sets))
 }
 
-/// Different values, the most frequent first, and their numbers.
+/// Different values, the more frequent ones first, and their numbers. Values
+/// of about the same frequency are in the order of their bytes: a small change
+/// of the map should not give new numbers to everything.
 fn frequent<T: Copy + Eq + std::hash::Hash + bytemuck::Pod>(
     all: impl Iterator<Item = T>,
 ) -> (Vec<T>, HashMap<T, u32>) {
@@ -324,7 +396,9 @@ fn frequent<T: Copy + Eq + std::hash::Hash + bytemuck::Pod>(
     let mut list: Vec<(usize, T)> = seen.into_iter().map(|(v, n)| (n, v)).collect();
     // The numbers must not depend on the hash table.
     list.sort_unstable_by(|a, b| {
-        (b.0.cmp(&a.0)).then_with(|| bytemuck::bytes_of(&a.1).cmp(bytemuck::bytes_of(&b.1)))
+        let rank = |n: usize| n.ilog2() / 2;
+        (rank(b.0).cmp(&rank(a.0)))
+            .then_with(|| bytemuck::bytes_of(&a.1).cmp(bytemuck::bytes_of(&b.1)))
     });
     let list: Vec<T> = list.into_iter().map(|v| v.1).collect();
     let numbers = list.iter().copied().zip(0..).collect();
@@ -333,7 +407,7 @@ fn frequent<T: Copy + Eq + std::hash::Hash + bytemuck::Pod>(
 
 /// Boxes of the segment tree, leaves first. Segments are already in Hilbert
 /// order, so each run of [`TREE`] of them makes a compact leaf.
-fn tree(net: &Network) -> Vec<Option<[u32; 4]>> {
+fn tree(net: &Network, of: &Numbering) -> Vec<Option<[u32; 4]>> {
     let join = |a: &mut [i32; 4], b: [i32; 4]| {
         *a = [
             a[0].min(b[0]),
@@ -343,29 +417,20 @@ fn tree(net: &Network) -> Vec<Option<[u32; 4]>> {
         ];
     };
     const EMPTY: [i32; 4] = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
-    let mut out: Vec<[i32; 4]> = net
-        .segs
-        .chunks(TREE)
-        .map(|segs| {
-            let (mut b, mut line) = (EMPTY, Vec::<Coord>::new());
-            for s in segs.iter().filter(|s| used(s)) {
-                // The points were written just now, they cannot be damaged.
-                let _ = net.points(s, &mut line);
-                for p in &line {
-                    join(&mut b, [p.lon, p.lat, p.lon, p.lat]);
-                }
-            }
-            b
-        })
-        .collect();
-    // Numbers that are not used: any small box will do.
-    for i in 1..out.len() {
-        if out[i] == EMPTY {
-            out[i] = out[i - 1];
+    let total = of.segs.total() as usize;
+    let levels = tree_levels(total);
+    let mut out = vec![EMPTY; levels[0]];
+    let mut line = Vec::new();
+    for (i, d) in of.segs.rows().enumerate() {
+        let Some(d) = d else { continue };
+        // The points were written just now, they cannot be damaged.
+        let _ = net.points(&net.segs[d as usize], &mut line);
+        for p in &line {
+            join(&mut out[i / TREE], [p.lon, p.lat, p.lon, p.lat]);
         }
     }
     let mut from = 0;
-    for _ in 1..tree_levels(net.segs.len()).len() {
+    for _ in &levels[1..] {
         let to = out.len();
         for i in (from..to).step_by(TREE) {
             let mut b = EMPTY;
@@ -376,9 +441,22 @@ fn tree(net: &Network) -> Vec<Option<[u32; 4]>> {
         }
         from = to;
     }
+    // Numbers that are not used: only the last ones of a page may be empty.
+    for page in out.chunks_mut(ROWS) {
+        let count = page.iter().rposition(|b| *b != EMPTY).map_or(0, |i| i + 1);
+        let some = page.iter().copied().find(|b| *b != EMPTY);
+        let mut last = some.unwrap_or(EMPTY);
+        for b in &mut page[..count] {
+            if *b == EMPTY {
+                *b = last;
+            }
+            last = *b;
+        }
+    }
     let turn = |v: i32| v as u32 ^ TURN;
     let size = |a: i32, b: i32| b.wrapping_sub(a) as u32;
+    let row = |b: &[i32; 4]| [turn(b[0]), turn(b[1]), size(b[0], b[2]), size(b[1], b[3])];
     (out.iter())
-        .map(|b| Some([turn(b[0]), turn(b[1]), size(b[0], b[2]), size(b[1], b[3])]))
+        .map(|b| (*b != EMPTY).then(|| row(b)))
         .collect()
 }

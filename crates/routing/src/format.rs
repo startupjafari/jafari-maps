@@ -1,9 +1,9 @@
 //! Layout of `graph.jgf`. Described in `docs/ROUTING.md`; numbers here are
 //! part of the file format.
 
-use crate::cells::{Level, Map};
+use crate::cells::{Index, Level, Map};
 use crate::cost::{FOOT, TRUCK};
-use crate::pages::Pages;
+use crate::pages::{self, Pages};
 use crate::roads::Rules;
 use crate::table::Table;
 use crate::vehicle::Limits;
@@ -60,8 +60,6 @@ pub mod flag {
     const RESTRICTED_TRUCK: u32 = 1 << 10;
     /// Some trucks may come here only to an address.
     pub const THROUGH: u32 = 1 << 11;
-    /// No segment has this number; only while building.
-    pub const UNUSED: u32 = 1 << 31;
 
     pub fn restricted(profile: usize) -> u32 {
         if profile == super::TRUCK {
@@ -90,8 +88,6 @@ pub mod node {
     pub const RULE: u16 = 1 << 12;
     /// Not every truck passes what stands here.
     pub const PASSAGE: u16 = 1 << 13;
-    /// No junction has this number.
-    pub const UNUSED: u16 = 1 << 15;
 
     pub fn block(profile: usize) -> u16 {
         [BLOCK_CAR, BLOCK_FOOT, BLOCK_BIKE, BLOCK_TRUCK][profile]
@@ -341,10 +337,8 @@ pub mod tag {
     /// Schema 4. Junctions with their flags in pages, segments in pages with
     /// the list of `SNAP` bits.
     pub const SNAP_SETS: [u8; 4] = *b"SNPS";
-    /// Cells: first junction and segment of the smallest ones; the smallest
-    /// by page of junctions.
-    pub const LEAVES: [u8; 4] = *b"CELL";
-    pub const LEAF_OF: [u8; 4] = *b"CELP";
+    /// The cells, see `cells::Map`.
+    pub const CELLS: [u8; 4] = *b"CELL";
     pub const fn parents(level: usize) -> [u8; 4] {
         [b'C', b'E', b'L', b'0' + level as u8]
     }
@@ -595,7 +589,8 @@ impl<'a> Hierarchy<'a> {
 #[derive(Clone, Copy)]
 enum Nodes<'a> {
     Plain(&'a [[i32; 2]], &'a [u16]),
-    /// Places with the upper bit turned, flags.
+    /// Places with the upper bit turned, flags, and in `NOUT` the first of
+    /// the roads and how many there are.
     Paged(Pages<'a>),
 }
 
@@ -604,6 +599,14 @@ enum Snaps<'a> {
     Plain(&'a [u16]),
     /// In the table of segments.
     Sets,
+}
+
+/// Bearings when leaving each end, in 1/256 of a turn.
+#[derive(Clone, Copy)]
+enum Heads<'a> {
+    Plain(&'a [[u8; 2]]),
+    /// Both in one number.
+    Paged(Pages<'a>),
 }
 
 /// Time factors for slopes.
@@ -679,12 +682,11 @@ pub struct View<'a> {
     /// What the numbers in `Seg::limit` and `Arc::limit` mean.
     pub limits: &'a [Limits],
     geom: &'a [u8],
-    /// Bearings when leaving each end, in 1/256 of a turn.
-    heads: &'a [[u8; 2]],
+    heads: Heads<'a>,
     snap: Snaps<'a>,
     grades: Grades<'a>,
     tree: Boxes<'a>,
-    name_index: &'a [u32],
+    name_index: Column<'a>,
     names: &'a [u8],
 }
 
@@ -695,15 +697,15 @@ impl<'a> View<'a> {
             let p = Pages::new(c.raw(t)?, n);
             p.ok_or(geoformat::Error::Invalid("a table of the graph is damaged"))
         };
-        let paged = c.has(tag::LEAVES);
+        let paged = c.has(tag::CELLS);
         let v = Self {
             nodes: if paged {
-                Nodes::Paged(table(tag::NODES, 3)?)
+                Nodes::Paged(table(tag::NODES, 5)?)
             } else {
                 Nodes::Plain(c.array(tag::NODES)?, c.array(tag::NODE_FLAGS)?)
             },
             adj_index: if paged {
-                Column::Paged(table(tag::ADJ_INDEX, 1)?)
+                Column::Plain(&[]) // With the junctions.
             } else {
                 Column::Plain(c.array(tag::ADJ_INDEX)?)
             },
@@ -730,7 +732,11 @@ impl<'a> View<'a> {
                 &[]
             },
             geom: c.raw(tag::GEOM)?,
-            heads: c.array(tag::HEADS)?,
+            heads: if paged {
+                Heads::Paged(table(tag::HEADS, 1)?)
+            } else {
+                Heads::Plain(c.array(tag::HEADS)?)
+            },
             snap: if paged {
                 Snaps::Sets
             } else {
@@ -748,14 +754,20 @@ impl<'a> View<'a> {
             } else {
                 Boxes::Plain(c.array(tag::TREE)?)
             },
-            name_index: c.array(tag::NAME_INDEX)?,
+            name_index: if paged {
+                Column::Paged(table(tag::NAME_INDEX, 1)?)
+            } else {
+                Column::Plain(c.array(tag::NAME_INDEX)?)
+            },
             names: c.raw(tag::NAMES)?,
         };
         let n = v.segs.len();
-        let sizes = v.adj_index.len() == v.junctions() + 1
-            && v.heads.len() == n
+        let sizes = match v.heads {
+            Heads::Plain(h) => h.len(),
+            Heads::Paged(h) => h.len(),
+        } == n
             && match v.nodes {
-                Nodes::Plain(n, f) => n.len() == f.len(),
+                Nodes::Plain(n, f) => n.len() == f.len() && v.adj_index.len() == n.len() + 1,
                 Nodes::Paged(_) => true,
             }
             && match v.snap {
@@ -775,14 +787,6 @@ impl<'a> View<'a> {
             return Err(geoformat::Error::Invalid("graph sections do not match"));
         }
         Ok(v)
-    }
-
-    /// Numbers of junctions; some may not be used.
-    pub fn junctions(&self) -> usize {
-        match self.nodes {
-            Nodes::Plain(n, _) => n.len(),
-            Nodes::Paged(t) => t.len(),
-        }
     }
 
     pub fn flags(&self, n: u32) -> Result<u16, Damaged> {
@@ -822,8 +826,9 @@ impl<'a> View<'a> {
         ))
     }
 
-    /// A box of the segment tree: west, south, east, north.
-    pub fn tree_box(&self, i: usize) -> Result<[i32; 4], Damaged> {
+    /// A box of the segment tree: west, south, east, north. `None`: nothing
+    /// is there.
+    pub fn tree_box(&self, i: usize) -> Option<[i32; 4]> {
         match self.tree {
             Boxes::Plain(t) => t.get(i).copied(),
             Boxes::Paged(t) => t.row::<4>(i).map(|r| {
@@ -832,7 +837,6 @@ impl<'a> View<'a> {
                 [low[0], low[1], high[0], high[1]]
             }),
         }
-        .ok_or(Damaged)
     }
 
     pub fn seg(&self, directed: u32) -> Result<Seg, Damaged> {
@@ -862,9 +866,11 @@ impl<'a> View<'a> {
     /// Directed segments leaving a junction.
     pub fn leaving(&self, n: u32) -> Result<impl Iterator<Item = u32> + use<'a>, Damaged> {
         let i = n as usize;
-        let (Some(a), Some(b)) = (self.adj_index.get(i), self.adj_index.get(i + 1)) else {
-            return Err(Damaged);
+        let ends = match self.nodes {
+            Nodes::Plain(..) => self.adj_index.get(i).zip(self.adj_index.get(i + 1)),
+            Nodes::Paged(t) => t.row::<5>(i).map(|r| (r[3], r[3].wrapping_add(r[4]))),
         };
+        let (a, b) = ends.ok_or(Damaged)?;
         // More roads than any place has: the file is damaged.
         if a > b || b as usize > self.adj.len() || b - a > 1 << 12 {
             return Err(Damaged);
@@ -876,8 +882,13 @@ impl<'a> View<'a> {
     /// Clockwise turn angle in `[-180, 180)`, within about a degree.
     pub fn angle(&self, a: u32, b: u32) -> Result<f64, Damaged> {
         let head = |d: u32, end: u32| -> Result<f64, Damaged> {
-            let h = self.heads.get(d as usize / 2).ok_or(Damaged)?;
-            Ok(f64::from(h[((d ^ end) & 1) as usize]) * 360.0 / 256.0)
+            let i = d as usize / 2;
+            let h = match self.heads {
+                Heads::Plain(h) => h.get(i).copied(),
+                Heads::Paged(h) => h.first(i).map(|h| [h as u8, (h >> 8) as u8]),
+            };
+            let h = h.ok_or(Damaged)?[((d ^ end) & 1) as usize];
+            Ok(f64::from(h) * 360.0 / 256.0)
         };
         Ok(crate::import::normalize(head(b, 0)? - head(a, 1)? - 180.0))
     }
@@ -921,7 +932,7 @@ impl<'a> View<'a> {
         if id == 0 {
             return Ok(out);
         }
-        let at = *self.name_index.get(id as usize).ok_or(Damaged)?;
+        let at = self.name_index.get(id as usize).ok_or(Damaged)?;
         let mut c = Cursor::new(self.names.get(at as usize..).ok_or(Damaged)?);
         for s in &mut out {
             *s = c.str().map_err(|_| Damaged)?;
@@ -979,11 +990,10 @@ pub fn hierarchy<'a>(c: &'a Container, profile: usize) -> geoformat::Result<Hier
 /// The cells of a file of schema 4.
 pub fn cells(c: &Container) -> geoformat::Result<Map<'_>> {
     let mut map = Map {
-        leaves: c.array(tag::LEAVES)?,
-        pages: c.array(tag::LEAF_OF)?,
+        pages: c.array(tag::CELLS)?,
         up: [&[]; crate::cut::LEVELS - 1],
     };
-    let count = map.leaves.len().saturating_sub(1);
+    let count = map.pages.len().div_ceil(pages::GROUP / pages::ROWS);
     for (i, up) in map.up.iter_mut().enumerate() {
         if !c.has(tag::parents(i + 2)) {
             break;
@@ -1003,8 +1013,14 @@ pub fn cells(c: &Container) -> geoformat::Result<Map<'_>> {
 pub fn costs(c: &Container, profile: usize, levels: usize) -> geoformat::Result<Vec<Level<'_>>> {
     (1..=levels)
         .map(|l| {
+            let index = tag::costs(profile, l, b'I');
             Ok(Level {
-                index: c.array(tag::costs(profile, l, b'I'))?,
+                index: if l == 1 {
+                    let pages = Pages::new(c.raw(index)?, 1);
+                    Index::Paged(pages.ok_or(geoformat::Error::Invalid("costs of cells"))?)
+                } else {
+                    Index::Plain(c.array(index)?)
+                },
                 data: c.raw(tag::costs(profile, l, b'D'))?,
             })
         })

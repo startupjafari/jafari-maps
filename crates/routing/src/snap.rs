@@ -105,7 +105,10 @@ pub fn nearest(
             }
         } else {
             for c in i * TREE..((i + 1) * TREE).min(levels[level - 1]) {
-                let d = plane.to_box(&v.tree_box(starts[level - 1] + c)?);
+                let Some(b) = v.tree_box(starts[level - 1] + c) else {
+                    continue;
+                };
+                let d = plane.to_box(&b);
                 if d <= best.as_ref().map_or(limit, |b| b.distance) {
                     queue.push((Reverse(Metres(d)), level - 1, c));
                 }
