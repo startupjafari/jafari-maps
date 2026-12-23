@@ -15,6 +15,7 @@ pub use sqlite::SqliteStore;
 use crate::totp::Code;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use zeroize::Zeroizing;
 
 /// Ordered: a later role includes the earlier ones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -606,6 +607,11 @@ pub trait Store: Send + Sync {
     /// Small facts of the server itself, not secret.
     fn fact(&self, key: &str) -> Result<Option<String>>;
     fn fact_set(&self, key: &str, value: &str) -> Result<()>;
+    /// The token shown to the repository of updates at `url`, encrypted. It
+    /// belongs to that address: another one does not get it.
+    fn updates_token(&self, url: &str) -> Result<Option<Zeroizing<String>>>;
+    /// `None` forgets it, and so does every change those of other addresses.
+    fn updates_token_set(&self, url: &str, token: Option<&str>, e: AuditEvent) -> Result<()>;
 
     /// All jobs, oldest first.
     fn jobs(&self) -> Result<Vec<Job>>;

@@ -889,6 +889,109 @@ async fn updates_over_https_with_an_authority_of_ones_own() {
     }
 }
 
+/// The hub wants a token. The server keeps it encrypted, for that address.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_for_the_repository_is_kept_like_the_keys_of_sources() {
+    use datahub::access::{self, Gate};
+    let (office, repo) = blocking(|| {
+        let o = Office::new();
+        o.collect(300, "first");
+        o.pack("1", None);
+        let repo = o.dir.path().join("repo");
+        publish::publish(&o.hub.packages(), &repo, &o.key, 5).unwrap();
+        (o, repo)
+    })
+    .await;
+    let tokens = office.dir.path().join("tokens");
+    let token = access::create(&tokens, "server").unwrap();
+    let gate = Gate::open(tokens, true).unwrap();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let app = serve::guarded(repo, gate);
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let s = server(|_, c| {
+        office.trusted_by(c);
+        c.updates_url = Some(url.clone());
+    })
+    .await;
+    let mut c = s.org("owner").await;
+    let (updates, place) = (format!("{DATA}/updates"), format!("{DATA}/updates/token"));
+    let u = c.get(&updates).await.json();
+    assert_eq!(
+        (&u["error"], &u["token"]),
+        (&json!("token_needed"), &json!(false))
+    );
+    for bad in ["", "two words", "жетон"] {
+        let r = c.json("PUT", &place, json!({ "token": bad })).await;
+        assert_eq!(r.status, 400, "{r:?}");
+    }
+    let body = json!({ "token": "jmh_wrong" });
+    assert_eq!(c.json("PUT", &place, body).await.status, 204);
+    let u = c.get(&updates).await.json();
+    assert_eq!(
+        (&u["error"], &u["token"]),
+        (&json!("token_refused"), &json!(true))
+    );
+    let body = json!({ "token": token.as_str() });
+    assert_eq!(
+        s.client().json("PUT", &place, body.clone()).await.status,
+        401
+    );
+    assert_eq!(c.json("PUT", &place, body).await.status, 204);
+    let r = c.get(&updates).await;
+    assert!(!format!("{r:?}").contains(token.as_str()));
+    let u = r.json();
+    assert_eq!(
+        (&u["error"], &u["token"]),
+        (&Value::Null, &json!(true)),
+        "{u}"
+    );
+    let file = u["packages"][0]["file"].as_str().unwrap().to_owned();
+    let last = job(&mut c, json!({"kind": "download", "package": file})).await;
+    assert_eq!(last["state"], "done", "{last}");
+    let log = format!("{:?}", c.get("/api/v1/audit").await);
+    assert!(
+        log.contains("updates.token") && !log.contains("jmh_"),
+        "{log}"
+    );
+
+    // Neither the files nor another address have it; a new key reads it.
+    let state = s.config.state_dir.clone();
+    s.handle.shutdown().await;
+    for f in std::fs::read_dir(&state).unwrap() {
+        let f = f.unwrap().path();
+        if f.is_file() {
+            let bytes = std::fs::read(&f).unwrap();
+            let found = bytes.windows(token.len()).any(|w| w == token.as_bytes());
+            assert!(!found, "{}", f.display());
+        }
+    }
+    crate::backup::rotate_keys(&s.config, true).unwrap();
+    let ring = || crate::crypto::Keyring::load(&s.config.key_source(), false).unwrap();
+    let open = || crate::store::SqliteStore::open(&s.config.database(), ring()).unwrap();
+    let db = open();
+    use crate::store::Store;
+    db.verify().unwrap();
+    assert_eq!(db.updates_token(&url).unwrap(), Some(token));
+    assert!(db.updates_token("https://other.example").unwrap().is_none());
+    drop(db);
+    crate::backup::updates_token(&s.config, "https://other.example", Some("abc")).unwrap();
+    assert!(crate::backup::updates_token(&s.config, &url, Some("a b")).is_err());
+    let db = open();
+    assert!(
+        db.updates_token(&url).unwrap().is_none(),
+        "one address at a time"
+    );
+    drop(db);
+    crate::backup::updates_token(&s.config, &url, None).unwrap();
+    assert!(
+        open()
+            .updates_token("https://other.example")
+            .unwrap()
+            .is_none()
+    );
+}
+
 /// A source is read, packages are installed and people look, all at once.
 #[tokio::test(flavor = "multi_thread")]
 async fn reading_while_everything_changes() {

@@ -181,6 +181,13 @@ pub fn routes() -> Vec<Route> {
             updates::preview,
         ),
         route(GET, "/api/v1/data/updates", data, updates::updates),
+        route(PUT, "/api/v1/data/updates/token", data, updates::token_set),
+        route(
+            DELETE,
+            "/api/v1/data/updates/token",
+            data,
+            updates::token_delete,
+        ),
         route(GET, "/api/v1/data/history", look, updates::history),
         route(POST, "/api/v1/data/trust", trust, updates::trust_add),
         route(

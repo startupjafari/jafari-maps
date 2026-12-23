@@ -259,7 +259,8 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `POST /api/v1/data/datasets/{id}/{version}/activate` | `204`, когда версия уже отдаётся |
 | `DELETE /api/v1/data/datasets/{id}/{version}` | `204`; действующую — `409 dataset_active` |
 | `GET /api/v1/data/packages/{file}/preview` | что изменит установка; ничего не устанавливает |
-| `GET /api/v1/data/updates` | что предлагает хранилище `--updates-url` |
+| `GET /api/v1/data/updates` | что предлагает хранилище `--updates-url`; `token` — введён ли для него токен |
+| `PUT /api/v1/data/updates/token` | `{token}` → `204`; прочитать его нельзя. `DELETE` — забыть |
 | `GET /api/v1/data/history` | последние 200 установок, переключений, откатов и удалений, и неудачные тоже |
 | `POST /api/v1/data/trust` | **только владелец**: `{key, password, name?, dry_run?}` → `201 {name, fingerprint}` |
 | `DELETE /api/v1/data/trust/{fingerprint}` | **только владелец**: `{password}` → `204` |

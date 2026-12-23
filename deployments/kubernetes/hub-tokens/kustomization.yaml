@@ -1,0 +1,35 @@
+# Data Hub that gives the repository only to those with a token, over HTTPS.
+# Tokens are made where the program is at hand, and the cluster gets the file
+# with their hashes:
+#   jmaps-hub token --tokens tokens create almaty
+#   kubectl -n jafari-maps-hub create secret generic jafari-maps-hub-tokens --from-file=tokens
+#   kubectl apply -k deployments/kubernetes/hub-tokens
+# To revoke one: `jmaps-hub token --tokens tokens revoke almaty`, then replace
+# the secret. The program sees it without a restart, in about a minute.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../hub-tls
+patches:
+  - patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: jafari-maps-hub
+        namespace: jafari-maps-hub
+      spec:
+        template:
+          spec:
+            containers:
+              - name: repository
+                env:
+                  - { name: JMAPS_HUB_TOKENS, value: /run/tokens/tokens }
+                volumeMounts:
+                  - name: tokens
+                    mountPath: /run/tokens
+                    readOnly: true
+            volumes:
+              - name: tokens
+                secret:
+                  secretName: jafari-maps-hub-tokens
+                  defaultMode: 0440

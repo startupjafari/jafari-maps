@@ -3,6 +3,7 @@
 use crate::publish;
 use crate::secrets::KeyFile;
 use anyhow::{Context, Result, bail, ensure};
+use clitext::tr;
 use dataengine::{Definition, Engine, Mode, Patch, RunState, SourceState, net};
 use mappackage::{
     About, Changes, Control, LayerRecord, LayersMeta, PackOptions, PackageInfo, PackageKind,
@@ -14,8 +15,19 @@ use std::sync::Arc;
 /// Versions of every source: the bases that updates can be made from.
 const KEEP: u32 = 10;
 
-/// The error of [`Hub::pack`] with a base when there is nothing to pack.
-pub const NOTHING_NEW: &str = "nothing is newer than the base";
+/// Nothing changed since the package that an update is asked for.
+#[derive(Debug)]
+pub struct NothingNew;
+
+impl std::fmt::Display for NothingNew {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&tr!(
+            kk: "алдыңғы пакеттен бері ештеңе өзгерген жоқ", ru: "с прошлого пакета ничего не изменилось",
+            en: "nothing is newer than the base"))
+    }
+}
+
+impl std::error::Error for NothingNew {}
 
 pub struct Hub {
     pub dir: PathBuf,
@@ -36,7 +48,11 @@ impl Hub {
         })
         .map_err(|e| match e {
             dataengine::Error::Busy => {
-                anyhow::anyhow!("another jmaps-hub works with {}", dir.display())
+                let dir = dir.display();
+                anyhow::anyhow!(tr!(
+                    kk: "{dir} қалтасымен басқа jmaps-hub жұмыс істеп тұр",
+                    ru: "с каталогом {dir} работает другой jmaps-hub",
+                    en: "another jmaps-hub works with {dir}"))
             }
             e => e.into(),
         })?;
@@ -57,13 +73,17 @@ impl Hub {
         for id in ids {
             ensure!(
                 all.iter().any(|s| s.definition.id == *id),
-                "there is no source {id:?}: see `jmaps-hub sources list`"
+                tr!(
+                    kk: "{id:?} дереккөзі жоқ: `jmaps-hub sources list` қараңыз",
+                    ru: "нет источника {id:?}: список — `jmaps-hub sources list`",
+                    en: "there is no source {id:?}: see `jmaps-hub sources list`")
             );
         }
         for t in themes {
             ensure!(
                 all.iter().any(|s| s.definition.theme == *t),
-                "no source has the theme {t:?}"
+                tr!(kk: "{t:?} тақырыбы бар дереккөз жоқ", ru: "нет источников с темой {t:?}",
+                    en: "no source has the theme {t:?}")
             );
         }
         let chosen = |s: &SourceState| {
@@ -152,14 +172,18 @@ impl Hub {
             let Some((_, i, _)) = all.into_iter().find(|(_, i, _)| {
                 i.kind == PackageKind::Layers && i.dataset == id && i.version == base
             }) else {
-                bail!("there is no package {id} {base} here and no file {base:?}");
+                bail!(tr!(
+                    kk: "мұнда {id} {base} пакеті де, {base:?} файлы да жоқ",
+                    ru: "здесь нет ни пакета {id} {base}, ни файла {base:?}",
+                    en: "there is no package {id} {base} here and no file {base:?}"));
             };
             i
         };
+        let own = &i.dataset;
         ensure!(
-            i.kind == PackageKind::Layers && i.dataset == id,
-            "the base is a package of {}, not of {id}",
-            i.dataset
+            i.kind == PackageKind::Layers && own == id,
+            tr!(kk: "негізгі пакет {id} емес, {own} сериясынан", ru: "основа — пакет серии {own}, а не {id}",
+                en: "the base is a package of {own}, not of {id}")
         );
         Ok(i)
     }
@@ -178,26 +202,28 @@ impl Hub {
             let list = self.choose(&o.layers, &o.themes)?;
             for s in &list {
                 let d = &s.definition;
+                let (id, license, url) = (&d.id, &d.license.id, &d.license.url);
                 ensure!(
                     d.license.redistribute,
-                    "{} may not be packed: its license ({}, {}) does not let us pass the data on. \
-                     Each server has to load it itself",
-                    d.id,
-                    d.license.id,
-                    d.license.url
+                    tr!(
+                        kk: "{id} қапталмайды: лицензиясы ({license}, {url}) деректерді таратуға рұқсат бермейді. Әр сервер оны өзі жүктеуі керек",
+                        ru: "{id} упаковывать нельзя: лицензия ({license}, {url}) не разрешает передавать данные дальше. Каждый сервер должен загружать их сам",
+                        en: "{id} may not be packed: its license ({license}, {url}) does not let us pass the data on. Each server has to load it itself")
                 );
                 ensure!(
                     s.current.is_some(),
-                    "{} has no data yet: `jmaps-hub sync --source {}`",
-                    d.id,
-                    d.id
+                    tr!(
+                        kk: "{id} дерегі әлі жоқ: `jmaps-hub sync --source {id}`",
+                        ru: "у {id} ещё нет данных: `jmaps-hub sync --source {id}`",
+                        en: "{id} has no data yet: `jmaps-hub sync --source {id}`")
                 );
             }
             list
         };
         ensure!(
             !list.is_empty(),
-            "there is no data to pack: `jmaps-hub sync`"
+            tr!(kk: "қаптайтын дерек жоқ: `jmaps-hub sync`", ru: "упаковывать нечего: `jmaps-hub sync`",
+                en: "there is no data to pack: `jmaps-hub sync`")
         );
         let version = match &o.version {
             Some(v) => v.clone(),
@@ -205,11 +231,16 @@ impl Hub {
         };
         let base = o.base.as_ref().map(|b| self.base(&o.id, b)).transpose()?;
         if let Some(b) = &base {
-            ensure!(b.version != version, "the base has the same version");
             ensure!(
-                b.bbox == o.bbox,
-                "the base covers another area: {:?}",
-                b.bbox
+                b.version != version,
+                tr!(kk: "негізгі пакеттің нұсқасы дәл осындай", ru: "у основы та же версия",
+                    en: "the base has the same version")
+            );
+            let area = b.bbox;
+            ensure!(
+                area == o.bbox,
+                tr!(kk: "негізгі пакет басқа аумақты қамтиды: {area:?}", ru: "основа охватывает другую территорию: {area:?}",
+                    en: "the base covers another area: {area:?}")
             );
         }
 
@@ -275,7 +306,7 @@ impl Hub {
                     .find(|h| h.source == l.source)
                     .is_none_or(|h| (h.version, h.fetched) != (l.version, l.fetched))
             };
-            ensure!(records.iter().any(news), "{NOTHING_NEW}");
+            ensure!(records.iter().any(news), NothingNew);
         }
         let from = base.as_ref().map(|b| b.version.as_str());
         let out = place(&self.dir, &o.out, &o.id, &version, from)?;
@@ -331,9 +362,7 @@ pub fn pack_map(
     let region = dataset(data, &o.dataset)?;
     let version = match &o.version {
         Some(v) => word(v)?.to_owned(),
-        None => {
-            current(&region).with_context(|| format!("{} has no current version", o.dataset))?
-        }
+        None => current(&region).with_context(|| no_current(&o.dataset))?,
     };
     let set = region.join(&version);
     let base = match &o.base {
@@ -341,7 +370,11 @@ pub fn pack_map(
         None => None,
     };
     let out = place(dir, &o.out, &o.dataset, &version, o.base.as_deref())?;
-    ensure!(!out.exists(), "{} exists already", out.display());
+    let path = out.display();
+    ensure!(
+        !out.exists(),
+        tr!(kk: "{path} бар", ru: "{path} уже есть", en: "{path} exists already")
+    );
     let changes = match &base {
         Some(b) => count(b, &set)?,
         None => None,
@@ -430,13 +463,18 @@ fn word(name: &str) -> Result<&str> {
     let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
     ensure!(
         !name.is_empty() && !name.starts_with('.') && name.chars().all(ok),
-        "bad name {name:?}"
+        tr!(kk: "{name:?} атауы жарамайды", ru: "недопустимое имя {name:?}", en: "bad name {name:?}")
     );
     Ok(name)
 }
 
 pub fn dataset(data: &Path, id: &str) -> Result<PathBuf> {
     Ok(data.join("datasets").join(word(id)?))
+}
+
+pub fn no_current(map: &str) -> String {
+    tr!(kk: "{map} үшін қолданыстағы нұсқа жоқ", ru: "у {map} нет действующей версии",
+        en: "{map} has no current version")
 }
 
 /// The version of a map in use.

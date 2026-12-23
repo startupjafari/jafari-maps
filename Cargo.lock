@@ -491,6 +491,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
+name = "clitext"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "dataengine",
+ "geosource",
+ "mappackage",
+]
+
+[[package]]
 name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -706,6 +717,7 @@ dependencies = [
  "blake3",
  "chacha20poly1305",
  "clap",
+ "clitext",
  "dataengine",
  "geobuild",
  "geocore",
@@ -1456,6 +1468,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "clap",
+ "clitext",
  "dataengine",
  "geobuild",
  "geoformat",

@@ -1,0 +1,14 @@
+# The repository only for those with a token, over HTTPS:
+#   docker compose -f compose.hub.yml run --rm --no-deps hub token create almaty
+#   HUB_TLS=… HUB_DIR=… HUB_KEY=… docker compose -f compose.hub.yml \
+#     -f compose.hub-tls.yml -f compose.hub-tokens.yml up -d
+# The token is printed once; the directory of the hub keeps only its hash. It
+# is mounted whole, so a token that is revoked stops working without a restart:
+#   … run --rm --no-deps hub token revoke almaty
+services:
+  repository:
+    environment:
+      # Named, so that without the file the repository stays closed.
+      JMAPS_HUB_TOKENS: /var/lib/jafari-maps/hub/access/tokens
+    volumes:
+      - ${HUB_DIR:?set HUB_DIR to a directory of uid 10001}/access:/var/lib/jafari-maps/hub/access:ro

@@ -2,6 +2,7 @@
 //! publishes the packages. [`repo`] is the other side: how a server reads
 //! what is published. See `docs/DATA_HUB.md`.
 
+pub mod access;
 pub mod hub;
 pub mod listen;
 pub mod publish;

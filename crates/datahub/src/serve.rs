@@ -1,11 +1,13 @@
 //! A plain read-only server of a published repository. It gives out the
 //! catalogue, its signature and the packages named there, and nothing else.
 
+use crate::access::{Gate, guard};
 use crate::repo::{CATALOG, Catalog, PACKAGES, SIGNATURE};
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{Path as Param, State};
+use axum::extract::{Path as Param, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use hyper::body::{Bytes, Frame, SizeHint};
@@ -148,8 +150,25 @@ async fn send(path: &Path, kind: &'static str, method: &Method, h: &HeaderMap) -
     r.body(Body::new(part)).unwrap_or_default()
 }
 
+/// The same for those who have a token, if the gate asks for one.
+pub fn guarded(dir: PathBuf, gate: Arc<Gate>) -> Router {
+    let ask = move |r: Request, next: Next| guard(gate.clone(), r, next);
+    files(dir)
+        .layer(axum::middleware::from_fn(ask))
+        .merge(health())
+}
+
 /// The files of a repository; `/healthz` says that the process is alive.
 pub fn router(dir: PathBuf) -> Router {
+    files(dir).merge(health())
+}
+
+/// Tells nothing about the data, so it needs no token.
+fn health() -> Router {
+    Router::new().route("/healthz", get(|| async { "ok\n" }))
+}
+
+fn files(dir: PathBuf) -> Router {
     let dir = Arc::new(dir);
     let fixed = |name: &'static str, kind: &'static str| {
         get(
@@ -173,7 +192,6 @@ pub fn router(dir: PathBuf) -> Router {
         send(&path, "application/octet-stream", &m, &h).await
     };
     Router::new()
-        .route("/healthz", get(|| async { "ok\n" }))
         .route(
             &format!("/{CATALOG}"),
             fixed(CATALOG, "application/json; charset=utf-8"),

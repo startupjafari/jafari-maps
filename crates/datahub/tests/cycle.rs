@@ -142,6 +142,10 @@ impl Server {
 }
 
 fn start(dir: PathBuf) -> SocketAddr {
+    start_with(serve::router(dir))
+}
+
+fn start_with(app: axum::Router) -> SocketAddr {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -151,7 +155,7 @@ fn start(dir: PathBuf) -> SocketAddr {
         rt.block_on(async {
             let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             tx.send(l.local_addr().unwrap()).unwrap();
-            axum::serve(l, serve::router(dir)).await.unwrap();
+            axum::serve(l, app).await.unwrap();
         });
     });
     rx.recv().unwrap()
@@ -244,7 +248,7 @@ fn from_a_file_to_an_isolated_server_and_back() {
     let (_, one) = h.pack(&pack("1", None), &key, &()).unwrap();
     assert_eq!((one.layers[0].objects, one.layers[0].base), (9000, None));
     let e = h.pack(&pack("2", Some("1")), &key, &()).unwrap_err();
-    assert_eq!(e.to_string(), datahub::hub::NOTHING_NEW);
+    assert!(e.is::<datahub::hub::NothingNew>(), "{e}");
     let c1 = publish::publish(&packages, &repo_dir, &key, 5).unwrap();
     assert_eq!(c1.packages.len(), 1);
 
@@ -495,4 +499,105 @@ fn the_server_gives_only_what_is_published() {
     assert_eq!(r.0, 416);
     let more = "Range: bytes=100-\r\nIf-Range: \"other\"\r\n";
     assert_eq!(ask("GET", "/packages/kz-4.jmp", more).0, 200);
+}
+
+/// Answers every request as told and keeps what was asked.
+fn answering(answer: impl Fn(&str) -> String + Send + 'static) -> (SocketAddr, Asked) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let asked = Asked::default();
+    let seen = asked.clone();
+    std::thread::spawn(move || {
+        for c in l.incoming() {
+            let (mut c, mut head) = (c.unwrap(), Vec::new());
+            while !head.ends_with(b"\r\n\r\n") {
+                let mut b = [0];
+                if c.read_exact(&mut b).is_err() {
+                    break;
+                }
+                head.push(b[0]);
+            }
+            let head = String::from_utf8(head).unwrap().to_lowercase();
+            let _ = c.write_all(answer(&head).as_bytes());
+            seen.lock().unwrap().push(head);
+        }
+    });
+    (addr, asked)
+}
+
+type Asked = Arc<std::sync::Mutex<Vec<String>>>;
+
+#[test]
+fn a_closed_repository_is_read_with_a_token() {
+    use datahub::access::{self, Gate};
+    use zeroize::Zeroizing;
+    let tmp = tempfile::tempdir().unwrap();
+    let t = tmp.path();
+    let key = SigningKey::generate(&t.join("key")).unwrap();
+    let h = hub(&t.join("hub"));
+    h.engine.add(definition("wells", true)).unwrap();
+    h.engine
+        .import_file("wells", Format::Geojson, &points(t, 300, "first"))
+        .unwrap();
+    h.pack(&pack("1", None), &key, &()).unwrap();
+    let repo_dir = t.join("hub/repo");
+    publish::publish(&h.packages(), &repo_dir, &key, 5).unwrap();
+    let tokens = t.join("hub").join(access::FILE);
+    let token = access::create(&tokens, "office").unwrap();
+    let gate = Gate::open(tokens.clone(), false).unwrap();
+    let url = format!("http://{}", start_with(serve::guarded(repo_dir, gate)));
+
+    let s = Server::new(&t.join("server"), &key);
+    let ask = |url: &str, token: Option<&str>| {
+        let token = token.map(|t| Zeroizing::new(t.to_owned()));
+        let repo = Repo::new(url, loopback()).with_token(token);
+        match repo.catalog(&s.trust, None) {
+            Ok(c) => Ok((repo, c)),
+            Err(e) => {
+                assert!(!format!("{e:?} {e}").contains("jmh_"));
+                Err(e.code().into_owned())
+            }
+        }
+    };
+    assert_eq!(ask(&url, None).err().unwrap(), "token_needed");
+    assert_eq!(ask(&url, Some("jmh_x")).err().unwrap(), "token_refused");
+    let (repo, c) = ask(&url, Some(&token)).unwrap();
+    let entry = &c.catalog.packages[0];
+    let file = repo.download(entry, &t.join("down"), &()).unwrap();
+    s.install(&file, false).unwrap();
+    assert_eq!(s.count(), 300);
+    // Taken back while it is in use; what the process is alive for is not.
+    assert!(access::revoke(&tokens, "office").unwrap());
+    let e = repo.download(entry, &t.join("again"), &()).unwrap_err();
+    assert_eq!(e.code(), "token_refused");
+    let alive = dataengine::net::Get {
+        url: format!("{url}/healthz"),
+        internal: true,
+        ..Default::default()
+    };
+    let client = dataengine::net::Client::new(loopback());
+    assert_eq!(client.get(&alive).unwrap().bytes, b"ok\n");
+
+    // Another server on the same machine is another server.
+    let (to, stranger) = answering(|_| "HTTP/1.1 404 X\r\ncontent-length: 0\r\n\r\n".into());
+    let (from, first) = answering(move |head| {
+        let path = head.split(' ').nth(1).unwrap();
+        format!("HTTP/1.1 302 X\r\nlocation: http://{to}{path}\r\ncontent-length: 0\r\n\r\n")
+    });
+    let e = ask(&format!("http://{from}"), Some(&token)).err().unwrap();
+    assert_eq!(e, "http_404");
+    let sent = format!("authorization: bearer {}", token.to_lowercase());
+    assert!(first.lock().unwrap()[0].contains(&sent));
+    let stranger = stranger.lock().unwrap();
+    assert!(!stranger.is_empty() && stranger.iter().all(|h| !h.contains("authorization")));
+
+    // Over plain http nothing is sent, not even a request.
+    for open in [
+        "http://10.0.0.1/hub",
+        "http://localhost:1/",
+        "http://127.evil.example/",
+        "http://[::2]/",
+    ] {
+        assert_eq!(ask(open, Some(&token)).err().unwrap(), "token_needs_https");
+    }
 }

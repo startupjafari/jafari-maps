@@ -6,6 +6,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
+use clitext::tr;
 use std::io::Write;
 use std::path::PathBuf;
 use zeroize::Zeroizing;
@@ -28,23 +29,31 @@ impl KeyFile {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            let path = self.0.display();
             let mode = std::fs::metadata(&self.0)?.permissions().mode();
             ensure!(
                 mode & 0o077 == 0,
-                "{} is readable by other users: chmod 600 it",
-                self.0.display()
+                tr!(
+                    kk: "{path} файлын басқа пайдаланушылар оқи алады: chmod 600 орындаңыз",
+                    ru: "{path} могут прочесть другие пользователи: выполните chmod 600",
+                    en: "{path} is readable by other users: chmod 600 it")
             );
         }
         let raw = Zeroizing::new(
             STANDARD
                 .decode(text.trim())
                 .ok()
-                .with_context(|| format!("{} is not a key", self.0.display()))?,
+                .with_context(|| self.not_a_key())?,
         );
         let key = <[u8; 32]>::try_from(raw.as_slice())
             .ok()
-            .with_context(|| format!("{} is not a key", self.0.display()))?;
+            .with_context(|| self.not_a_key())?;
         Ok(Some(Zeroizing::new(key)))
+    }
+
+    fn not_a_key(&self) -> String {
+        let path = self.0.display();
+        tr!(kk: "{path} кілт емес", ru: "{path} — не ключ", en: "{path} is not a key")
     }
 
     fn create(&self) -> anyhow::Result<Zeroizing<[u8; 32]>> {
@@ -84,9 +93,10 @@ impl dataengine::Secrets for KeyFile {
             sealed.len() > NONCE && sealed[0] == FORMAT,
             "not a sealed value"
         );
-        let key = self
-            .read()?
-            .with_context(|| format!("{} is missing", self.0.display()))?;
+        let key = self.read()?.with_context(|| {
+            let path = self.0.display();
+            tr!(kk: "{path} жоқ", ru: "нет файла {path}", en: "{path} is missing")
+        })?;
         let mut nonce = [0; NONCE];
         nonce.copy_from_slice(&sealed[1..=NONCE]);
         let payload = Payload {
