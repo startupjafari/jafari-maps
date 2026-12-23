@@ -171,14 +171,17 @@ stop() {
 }
 ready() {
   local listen host port line path=/readyz
-  listen=$(setting JMAPS_LISTEN)
-  if [[ $HUB = 1 ]]; then listen=$(setting JMAPS_HUB_LISTEN) path=/healthz; fi
+  local cert
+  listen=$(setting JMAPS_LISTEN) cert=$(setting JMAPS_TLS_CERT)
+  if [[ $HUB = 1 ]]; then
+    listen=$(setting JMAPS_HUB_LISTEN) path=/healthz cert=$(setting JMAPS_HUB_TLS_CERT)
+  fi
   port=${listen##*:} host=${listen%:*}
   case $host in 0.0.0.0) host=127.0.0.1 ;; '[::]') host=::1 ;; '['*) host=${host:1:-1} ;; esac
-  if [[ -n $(setting JMAPS_TLS_CERT) ]]; then
+  if [[ -n $cert ]]; then
     # Без curl TLS не проверить; тогда довольствуемся открытым портом.
     if ! command -v curl >/dev/null; then (exec 3<>"/dev/tcp/$host/$port") 2>/dev/null; return; fi
-    curl -fsk -o /dev/null --max-time 3 "https://$listen/readyz"
+    curl -fsk -o /dev/null --max-time 3 "https://$listen$path"
     return
   fi
   line=$( (exec 3<>"/dev/tcp/$host/$port" && printf 'GET %s HTTP/1.0\r\n\r\n' "$path" >&3 &&
@@ -284,7 +287,16 @@ cmd_install() {
     return
   fi
 
-  if [[ -n $old && $HUB = 1 ]]; then stop; fi
+  if [[ -n $old && $HUB = 1 ]]; then
+    # Программа с такими настройками не запустится: лучше сказать до остановки прежней.
+    case $(setting JMAPS_HUB_LISTEN) in
+      '' | 127.* | '[::1]:'*) ;;
+      *) [[ -n $(setting JMAPS_HUB_TLS_CERT) || $(setting JMAPS_HUB_INSECURE) = true ]] ||
+        die "репозиторий открыт в сеть без шифрования: задайте в $SETTINGS JMAPS_HUB_TLS_CERT и JMAPS_HUB_TLS_KEY
+или, понимая это, JMAPS_HUB_INSECURE=true. Работает прежняя версия" ;;
+    esac
+    stop
+  fi
   if [[ -n $old && $HUB = 0 && -f $(setting JMAPS_STATE)/maps.db ]]; then
     stop
     backup=$BACKUPS/before-$release-$(date -u +%Y%m%dT%H%M%SZ)

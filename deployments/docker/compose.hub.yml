@@ -3,6 +3,7 @@
 #   install -d -o 10001 -g 10001 -m 0700 /srv/hub /srv/hub/repo
 #   HUB_DIR=/srv/hub HUB_KEY=/etc/jafari-maps/package.key \
 #     docker compose -f compose.hub.yml up -d
+# Servers on other machines: add HTTPS with `-f compose.hub-tls.yml`.
 # HUB_KEY signs the packages: owner 10001, mode 0600, others are refused. Commands by hand,
 # with the schedule stopped (one process works with the database):
 #   docker compose -f compose.hub.yml stop hub
@@ -38,6 +39,11 @@ services:
   repository:
     <<: *hub
     command: [serve]
+    environment:
+      # Without TLS the program wants to be told that it may listen on more
+      # than the machine itself. In here that is the network of the container;
+      # who reaches it is decided by HUB_BIND, by default only this machine.
+      JMAPS_HUB_INSECURE: "true"
     ports: ["${HUB_BIND:-127.0.0.1}:${HUB_PORT:-9240}:9240"]
     volumes:
       - ${HUB_DIR:?set HUB_DIR to a directory of uid 10001}/repo:/var/lib/jafari-maps/hub/repo:ro
