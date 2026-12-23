@@ -13,11 +13,14 @@
 ## Карта
 
 ```ts
-import { createMap } from '@jafari/maps';
+import { createClient, createMap } from '@jafari/maps';
 
+const baseUrl = 'http://maps.local:9200';
+const sets = await createClient({ baseUrl }).datasets();
 const map = await createMap({
   container: document.getElementById('map')!, // у элемента должны быть размеры
-  baseUrl: 'http://maps.local:9200',
+  baseUrl,
+  dataset: sets.find((d) => d.composite) ?? sets[0]!, // карта мира, если она есть на сервере, иначе первый набор
   theme: 'light',
   language: 'kk',
 });
@@ -32,8 +35,10 @@ map.destroy();
 ```html
 <div id="map" style="height: 100vh"></div>
 <script type="module">
-  import { createMap } from '/maps/index.js'; // каталог dist
-  await createMap({ container: document.getElementById('map'), baseUrl: 'http://maps.local:9200' });
+  import { createClient, createMap } from '/maps/index.js'; // каталог dist
+  const baseUrl = 'http://maps.local:9200';
+  const sets = await createClient({ baseUrl }).datasets();
+  await createMap({ container: document.getElementById('map'), baseUrl, dataset: sets.find((d) => d.composite) ?? sets[0] });
 </script>
 ```
 
@@ -119,6 +124,10 @@ const { routes } = await api.route({
 
 const [height] = await api.elevation({ points: [[77.08, 43.05]] }); // null, если данных нет
 ```
+
+Набор `world` — обзорная карта мира и все установленные страны вместе. Поиск по нему говорит в `dataset`, из какой страны находка, маршрут
+через границу перечисляет `crossings`, а карточке нужно место, где объект найден: `api.feature({ dataset: 'world', id, near: hit.position })`.
+Правила — в `docs/WORLD.md`.
 
 Отмена и ошибки:
 

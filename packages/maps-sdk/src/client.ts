@@ -15,10 +15,14 @@ export interface SearchHit {
   score: number;
   /** Id of the source when the hit is not from the main data. */
   source?: string;
+  /** Id of the country's dataset, only in answers of the dataset `world`. */
+  dataset?: string;
 }
 
 export interface FeatureCard {
   id: string;
+  /** Id of the country's dataset, only in answers of the dataset `world`. */
+  dataset?: string;
   class: string;
   name: string | null;
   names: Record<string, string>;
