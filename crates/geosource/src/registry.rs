@@ -1,6 +1,9 @@
 //! Known sources with their licenses. A source that is not listed here cannot
 //! be downloaded or built from: unclear rights are a reason to refuse.
 
+#[path = "regions.rs"]
+mod regions;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Source {
     pub id: &'static str,
@@ -174,136 +177,78 @@ pub struct Region {
     pub origin: Origin,
     /// Code (`ADM0_A3`) of the outline in Natural Earth, for single countries.
     pub country: Option<&'static str>,
+    /// Codes (ISO 3166-1) of the countries inside, the main ones first. Empty
+    /// for continents and the planet, which are not parts of the world map.
+    pub iso: &'static [&'static str],
+    /// First part of the address on the Geofabrik server.
+    pub continent: &'static str,
+    /// Size of the extract when the list was made, for estimates.
+    pub kilobytes: u32,
 }
 
-const fn geofabrik(id: &'static str, path: &'static str, names: [&'static str; 3]) -> Region {
+const fn continent(id: &'static str, names: [&'static str; 3]) -> Region {
     Region {
         id,
         names,
-        origin: Origin::Geofabrik(path),
+        origin: Origin::Geofabrik(id),
         country: None,
+        iso: &[],
+        continent: id,
+        kilobytes: 0,
     }
 }
 
-impl Region {
-    const fn country(self, code: &'static str) -> Self {
-        Self {
-            country: Some(code),
-            ..self
-        }
-    }
-}
-
-/// Regions with names in all interface languages. Paths were checked against
-/// the index of the Geofabrik server.
-pub const REGIONS: &[Region] = &[
-    geofabrik(
-        "kazakhstan",
-        "asia/kazakhstan",
-        ["Қазақстан", "Казахстан", "Kazakhstan"],
-    )
-    .country("KAZ"),
-    geofabrik(
-        "kyrgyzstan",
-        "asia/kyrgyzstan",
-        ["Қырғызстан", "Кыргызстан", "Kyrgyzstan"],
-    )
-    .country("KGZ"),
-    geofabrik(
-        "uzbekistan",
-        "asia/uzbekistan",
-        ["Өзбекстан", "Узбекистан", "Uzbekistan"],
-    )
-    .country("UZB"),
-    geofabrik(
-        "tajikistan",
-        "asia/tajikistan",
-        ["Тәжікстан", "Таджикистан", "Tajikistan"],
-    )
-    .country("TJK"),
-    geofabrik(
-        "turkmenistan",
-        "asia/turkmenistan",
-        ["Түрікменстан", "Туркменистан", "Turkmenistan"],
-    )
-    .country("TKM"),
-    geofabrik("russia", "russia", ["Ресей", "Россия", "Russia"]).country("RUS"),
-    geofabrik(
-        "belarus",
-        "europe/belarus",
-        ["Беларусь", "Беларусь", "Belarus"],
-    )
-    .country("BLR"),
-    geofabrik("armenia", "asia/armenia", ["Армения", "Армения", "Armenia"]).country("ARM"),
-    geofabrik(
-        "azerbaijan",
-        "asia/azerbaijan",
-        ["Әзербайжан", "Азербайджан", "Azerbaijan"],
-    )
-    .country("AZE"),
-    geofabrik(
-        "moldova",
-        "europe/moldova",
-        ["Молдова", "Молдова", "Moldova"],
-    )
-    .country("MDA"),
-    geofabrik(
-        "mongolia",
-        "asia/mongolia",
-        ["Моңғолия", "Монголия", "Mongolia"],
-    )
-    .country("MNG"),
-    geofabrik("monaco", "europe/monaco", ["Монако", "Монако", "Monaco"]).country("MCO"),
-    geofabrik("asia", "asia", ["Азия", "Азия", "Asia"]),
-    geofabrik("europe", "europe", ["Еуропа", "Европа", "Europe"]),
-    geofabrik("africa", "africa", ["Африка", "Африка", "Africa"]),
-    geofabrik(
-        "north-america",
+/// Extracts larger than a country.
+const WHOLES: &[Region] = &[
+    continent("asia", ["Азия", "Азия", "Asia"]),
+    continent("europe", ["Еуропа", "Европа", "Europe"]),
+    continent("africa", ["Африка", "Африка", "Africa"]),
+    continent(
         "north-america",
         ["Солтүстік Америка", "Северная Америка", "North America"],
     ),
-    geofabrik(
-        "south-america",
+    continent(
         "south-america",
         ["Оңтүстік Америка", "Южная Америка", "South America"],
     ),
     Region {
-        id: "planet",
-        names: ["Бүкіл әлем", "Весь мир", "World"],
         origin: Origin::Planet,
-        country: None,
+        ..continent("planet", ["Бүкіл әлем", "Весь мир", "World"])
     },
 ];
 
+/// The regions that together make the world, each part of it once.
+pub const COUNTRIES: &[Region] = regions::COUNTRIES;
+
+/// Everything that can be downloaded.
+pub fn regions() -> impl Iterator<Item = &'static Region> {
+    COUNTRIES.iter().chain(WHOLES)
+}
+
 /// Two-letter code of a country (ISO 3166-1) by its code in Natural Earth.
 pub fn iso2(country: &str) -> Option<&'static str> {
-    Some(match country {
-        "KAZ" => "KZ",
-        "KGZ" => "KG",
-        "UZB" => "UZ",
-        "TJK" => "TJ",
-        "TKM" => "TM",
-        "RUS" => "RU",
-        "BLR" => "BY",
-        "ARM" => "AM",
-        "AZE" => "AZ",
-        "MDA" => "MD",
-        "MNG" => "MN",
-        "MCO" => "MC",
-        _ => return None,
-    })
+    let r = COUNTRIES.iter().find(|r| r.country == Some(country))?;
+    r.iso.first().copied()
 }
 
 pub fn region(id: &str) -> Option<&'static Region> {
-    REGIONS.iter().find(|r| r.id == id)
+    regions().find(|r| r.id == id)
 }
 
 impl Region {
+    /// Name of the source file without the date: not always that of the region.
+    pub fn file_stem(&self) -> &'static str {
+        match self.origin {
+            Origin::Geofabrik(path) => path.rsplit('/').next().unwrap_or(path),
+            Origin::Planet => "planet",
+        }
+    }
+
     /// Address of the newest file; the server redirects to a dated one.
     pub fn latest_url(&self) -> String {
         match self.origin {
             Origin::Geofabrik(path) => {
-                let name = path.rsplit('/').next().unwrap_or(path);
+                let name = self.file_stem();
                 format!("https://download.geofabrik.de/{path}/{name}-latest.osm.pbf")
             }
             Origin::Planet => "https://planet.openstreetmap.org/pbf/planet-latest.osm.pbf".into(),
@@ -368,8 +313,9 @@ mod tests {
             assert!(s.url.starts_with("https://"));
             assert!(SOURCES[..i].iter().all(|o| o.id != s.id));
         }
-        for (i, r) in REGIONS.iter().enumerate() {
-            assert!(REGIONS[..i].iter().all(|o| o.id != r.id));
+        let all: Vec<_> = regions().collect();
+        for (i, r) in all.iter().enumerate() {
+            assert!(all[..i].iter().all(|o| o.id != r.id));
             assert!(r.names.iter().all(|n| !n.is_empty()));
             assert!(r.country.is_none_or(|c| iso2(c).is_some()));
         }
@@ -382,5 +328,33 @@ mod tests {
             region("kazakhstan").unwrap().latest_url(),
             "https://download.geofabrik.de/asia/kazakhstan/kazakhstan-latest.osm.pbf"
         );
+    }
+
+    #[test]
+    fn the_world_has_every_country_once() {
+        assert_eq!(COUNTRIES.len(), 202);
+        // The members of the United Nations and the two observers, from
+        // https://www.un.org/en/about-us/member-states (24.12.2026).
+        let members = "AF AL DZ AD AO AG AR AM AU AT AZ BS BH BD BB BY BE BZ BJ BT BO BA BW BR BN \
+            BG BF BI CV KH CM CA CF TD CL CN CO KM CG CR CI HR CU CY CZ KP CD DK DJ DM DO EC EG SV \
+            GQ ER EE SZ ET FJ FI FR GA GM GE DE GH GR GD GT GN GW GY HT HN HU IS IN ID IR IQ IE IL \
+            IT JM JP JO KZ KE KI KW KG LA LV LB LS LR LY LI LT LU MG MW MY MV ML MT MH MR MU MX FM \
+            MD MC MN ME MA MZ MM NA NR NP NL NZ NI NE NG MK NO OM PK PW PA PG PY PE PH PL PT QA KR \
+            RO RU RW KN LC VC WS SM ST SA SN RS SC SL SG SK SI SB SO ZA SS ES LK SD SR SE CH SY TJ \
+            TZ TH TL TG TO TT TN TR TM TV UG UA AE GB US UY UZ VU VE VN YE ZM ZW VA PS";
+        let members: Vec<&str> = members.split_whitespace().collect();
+        assert_eq!(members.len(), 195);
+        for code in members {
+            let main = COUNTRIES.iter().filter(|r| r.iso.contains(&code)).count();
+            // Spain and France also have regions far away from them.
+            let known = if ["ES", "FR"].contains(&code) { 2 } else { 1 };
+            assert_eq!(main, known, "{code}");
+        }
+        for r in COUNTRIES {
+            assert!(!crate::outlines::limits(r.id).is_empty(), "{}", r.id);
+            assert!(r.kilobytes > 0);
+        }
+        assert_eq!(region("caribbean").unwrap().file_stem(), "central-america");
+        assert_eq!(iso2("KAZ"), Some("KZ"));
     }
 }
