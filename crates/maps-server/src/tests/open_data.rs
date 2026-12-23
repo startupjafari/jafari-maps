@@ -707,6 +707,59 @@ async fn a_download_goes_on_where_it_was_broken() {
     assert_eq!(state(&mut c, "wells").await["current"]["objects"], 9000);
 }
 
+/// The hub has a certificate of the authority of the organization, which the
+/// system does not know.
+#[tokio::test(flavor = "multi_thread")]
+async fn updates_over_https_with_an_authority_of_ones_own() {
+    let (office, repo) = blocking(|| {
+        let o = Office::new();
+        o.collect(300, "first");
+        o.pack("1", None);
+        let repo = o.dir.path().join("repo");
+        publish::publish(&o.hub.packages(), &repo, &o.key, 5).unwrap();
+        (o, repo)
+    })
+    .await;
+    let own = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+    let tls = datahub::listen::Tls {
+        cert: office.dir.path().join("tls.crt"),
+        key: office.dir.path().join("tls.key"),
+    };
+    std::fs::write(&tls.cert, own.cert.pem()).unwrap();
+    std::fs::write(&tls.key, own.signing_key.serialize_pem()).unwrap();
+    let certs = datahub::listen::CertStore::open(tls.clone()).unwrap();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("https://{}", l.local_addr().unwrap());
+    tokio::spawn(datahub::listen::run(
+        l,
+        Some(certs),
+        serve::router(repo),
+        Default::default(),
+        std::future::pending(),
+    ));
+    for trusted in [false, true] {
+        let s = server(|_, c| {
+            office.trusted_by(c);
+            c.updates_url = Some(url.clone());
+            c.internal_ca = trusted.then(|| dataengine::net::Ca::read(&tls.cert).unwrap());
+        })
+        .await;
+        let mut c = s.org("owner").await;
+        let u = c.get(&format!("{DATA}/updates")).await.json();
+        if !trusted {
+            assert_eq!(u["error"], "certificate_untrusted", "{u}");
+            assert_eq!(u["packages"], json!([]));
+            continue;
+        }
+        assert_eq!(u["packages"][0]["state"], "new", "{u}");
+        let file = u["packages"][0]["file"].as_str().unwrap().to_owned();
+        let last = job(&mut c, json!({"kind": "download", "package": file})).await;
+        assert_eq!(last["state"], "done", "{last}");
+        assert_eq!(install(&mut c, &file).await, done());
+        assert_eq!(state(&mut c, "wells").await["current"]["objects"], 300);
+    }
+}
+
 /// A source is read, packages are installed and people look, all at once.
 #[tokio::test(flavor = "multi_thread")]
 async fn reading_while_everything_changes() {

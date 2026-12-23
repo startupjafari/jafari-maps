@@ -3,6 +3,7 @@
 //! what is published. See `docs/DATA_HUB.md`.
 
 pub mod hub;
+pub mod listen;
 pub mod publish;
 pub mod region;
 pub mod repo;

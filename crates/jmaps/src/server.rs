@@ -60,6 +60,10 @@ pub struct Serve {
         value_name = "CIDR"
     )]
     internal_net: Vec<String>,
+    /// PEM file with the certificate authority of the organization: trusted,
+    /// beside those of the system, for https to addresses of --internal-net.
+    #[arg(long, env = "JMAPS_INTERNAL_CA", value_name = "FILE")]
+    internal_ca: Option<PathBuf>,
     /// Agreed HTTP proxy for requests to the outside: http://proxy:3128
     #[arg(long, env = "JMAPS_GATEWAY", value_name = "URL")]
     gateway: Option<String>,
@@ -170,6 +174,11 @@ pub fn serve(data: PathBuf, mode: Mode, s: Serve) -> Result<()> {
         .iter()
         .map(|p| p.parse().map_err(anyhow::Error::msg))
         .collect::<Result<_>>()?;
+    c.internal_ca = s
+        .internal_ca
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| dataengine::net::Ca::read(&p))
+        .transpose()?;
     let one = |v: Option<String>| given(v.into_iter().collect()).pop();
     c.gateway = one(s.gateway);
     c.contact = one(s.contact);
