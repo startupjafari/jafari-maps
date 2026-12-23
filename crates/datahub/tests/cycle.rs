@@ -115,9 +115,11 @@ impl Server {
         let mut i = Installed::default();
         for s in self.engine.sources().unwrap() {
             if let Some(v) = s.current {
+                let kept = self.engine.versions(&s.definition.id).unwrap();
                 let state = LayerState {
                     version: v.version,
                     fetched: v.fetched,
+                    kept: kept.iter().map(|v| v.version).collect(),
                 };
                 i.layers.insert(s.definition.id, state);
             }

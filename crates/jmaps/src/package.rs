@@ -307,7 +307,7 @@ fn install_layers(
     });
     let info = u.info.clone();
     u.remove()?;
-    let (previews, _) = r.map_err(|e| match e {
+    let (previews, runs) = r.map_err(|e| match e {
         dataengine::Error::Older => anyhow::anyhow!("{e}: --allow-older installs it anyway"),
         dataengine::Error::WrongBase => anyhow::anyhow!(
             "{e}: install the package it follows ({}) or a whole one",
@@ -316,10 +316,14 @@ fn install_layers(
         e => e.into(),
     })?;
     println!("{} {} installed", info.dataset, info.version);
-    for (head, c) in previews {
+    for ((head, c), run) in previews.iter().zip(runs) {
         println!(
             "  {:28} version {}: +{} ~{} -{}",
-            head.definition.id, head.version, c.added, c.changed, c.removed
+            head.definition.id,
+            run.version.unwrap_or(head.version),
+            c.added,
+            c.changed,
+            c.removed
         );
     }
     Ok(())

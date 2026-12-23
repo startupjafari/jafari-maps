@@ -74,7 +74,7 @@ fn a_crash_in_the_middle_is_not_seen() {
     let before = all(&e, "a");
     // Everything written, the pointer not moved: the power went off here.
     let items = e.core.items("a");
-    let mut s = items.stage(Some(1), 1, 2, true).unwrap();
+    let mut s = items.stage(Some(1), 1, 2, None).unwrap();
     let o = point("new", 70.0, 45.0);
     s.put(&store::items::Item::object(&o)).unwrap();
     s.finish().unwrap();
@@ -216,7 +216,7 @@ fn reading_goes_on_while_a_version_is_written() {
     }
     // While somebody holds the write transaction.
     let items = e.core.items("a");
-    let s = items.stage(Some(15), 15, 16, true).unwrap();
+    let s = items.stage(Some(15), 15, 16, None).unwrap();
     assert_eq!(all(&e, "a").len(), 2000);
     drop(s);
     stop.store(true, SeqCst);

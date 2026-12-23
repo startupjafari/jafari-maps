@@ -374,10 +374,13 @@ pub struct MapState {
     pub time: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct LayerState {
     pub version: u64,
     pub fetched: i64,
+    /// All versions it keeps, also newer than the installed one after a
+    /// rollback: an update can start from each.
+    pub kept: BTreeSet<u64>,
 }
 
 /// How to come to the newest version of a map or of a series of layers.
@@ -490,14 +493,18 @@ impl State {
             Self::Layers(have) => {
                 for l in &e.layers {
                     let had = have.get(&l.source);
-                    if (l.base.is_some() && had.map(|h| h.version) != l.base)
+                    let has = |v: u64| had.is_some_and(|h| h.version == v || h.kept.contains(&v));
+                    if l.base.is_some_and(|b| !has(b) && !has(l.version))
                         || had.is_some_and(|h| l.fetched < h.fetched)
                     {
                         return None;
                     }
+                    let mut kept = had.map(|h| h.kept.clone()).unwrap_or_default();
+                    kept.extend([l.version].into_iter().chain(had.map(|h| h.version)));
                     let now = LayerState {
                         version: l.version,
                         fetched: l.fetched,
+                        kept,
                     };
                     have.insert(l.source.clone(), now);
                 }
@@ -624,6 +631,7 @@ mod tests {
                 let l = LayerState {
                     version: v,
                     fetched: v as i64,
+                    kept: versions.iter().map(|v| v.parse().unwrap()).collect(),
                 };
                 i.layers.insert("s".into(), l);
             }
@@ -669,6 +677,23 @@ mod tests {
         ]);
         let up = updates(&c, &here(k, &["12"]));
         assert_eq!(up[0].packages[0].file, "x-13.jmp");
+        // One of two sources was rolled back: the package fits both again.
+        let mut e = entry(k, "13", Some("12"), 10);
+        let other = LayerRecord {
+            source: "t".into(),
+            ..e.layers[0].clone()
+        };
+        e.layers.push(other);
+        let c = catalog(vec![e, entry(k, "13", None, 125)]);
+        let mut i = here(k, &["13", "12"]);
+        let mut t = i.layers["s"].clone();
+        (t.version, t.fetched) = (13, 13);
+        i.layers.insert("t".into(), t.clone());
+        assert_eq!(updates(&c, &i)[0].packages[0].file, "x-13-from-12.jmp");
+        t.kept.clear();
+        t.version = 11;
+        i.layers.insert("t".into(), t);
+        assert_eq!(updates(&c, &i)[0].packages[0].file, "x-13.jmp");
         // No way at all.
         let c = catalog(vec![entry(k, "13", Some("10"), 10)]);
         let up = updates(&c, &here(k, &["12"]));

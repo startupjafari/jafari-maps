@@ -178,12 +178,19 @@ impl Items {
         Ok(floor(&c)?)
     }
 
-    /// Starts version `n`. `newest` is the last one written, `current` the
-    /// installed one: they differ after a rollback.
-    pub fn stage(&self, current: Option<u64>, newest: u64, n: u64, whole: bool) -> Result<Stage> {
+    /// Starts version `n`: from nothing, or from the content of version `from`.
+    /// `newest` is the last one written, `current` the installed one: they
+    /// differ after a rollback, and `from` may be another one still.
+    pub fn stage(
+        &self,
+        current: Option<u64>,
+        newest: u64,
+        n: u64,
+        from: Option<u64>,
+    ) -> Result<Stage> {
         let c = prepare(&self.path, STEPS)?;
         clean(&c, newest as i64)?;
-        Stage::begin(c, current, newest, n, whole)
+        Stage::begin(c, current, newest, n, from)
     }
 
     /// The first version of a source without a file, only to look at it.
@@ -192,7 +199,7 @@ impl Items {
         for s in STEPS {
             c.execute_batch(s)?;
         }
-        Stage::begin(c, None, 0, 1, true)
+        Stage::begin(c, None, 0, 1, None)
     }
 
     pub fn exists(&self) -> bool {
@@ -264,17 +271,17 @@ impl Stage {
         current: Option<u64>,
         newest: u64,
         n: u64,
-        whole: bool,
+        from: Option<u64>,
     ) -> Result<Self> {
         c.execute_batch("BEGIN IMMEDIATE")?;
         let n = i64::try_from(n).map_err(|_| Error::Invalid("version".into()))?;
-        // Differences are from the installed version, the file continues the
-        // newest one: bring its state back first.
-        if !whole && let Some(cur) = current.filter(|c| *c != newest) {
-            let cur = cur as i64;
+        // The file continues the newest version, the differences may be from
+        // another one: bring its state back first.
+        if let Some(from) = from.filter(|f| *f != newest) {
+            let from = from as i64;
             c.execute(
                 "UPDATE items SET till = ?2 WHERE till = ?3 AND since > ?1",
-                [cur, n, OPEN],
+                [from, n, OPEN],
             )?;
             let top: i64 =
                 c.query_row("SELECT coalesce(max(row), 0) FROM items", [], |r| r.get(0))?;
@@ -282,7 +289,7 @@ impl Stage {
                 "INSERT INTO items (id, since, till, hash, category, until, w, s, e, n, names, body)
                  SELECT id, ?2, ?3, hash, category, until, w, s, e, n, names, body FROM items
                  WHERE since <= ?1 AND till > ?1 AND till < ?3",
-                [cur, n, OPEN],
+                [from, n, OPEN],
             )?;
             c.execute(
                 "INSERT INTO boxes SELECT row, w, e, s, n FROM items WHERE row > ?1",
@@ -293,7 +300,7 @@ impl Stage {
             c,
             current,
             n,
-            seen: whole.then(HashSet::new),
+            seen: from.is_none().then(HashSet::new),
         })
     }
 
@@ -332,6 +339,24 @@ impl Stage {
             s.insert(row);
         }
         Ok(())
+    }
+
+    /// Whether there is an object with this id.
+    pub fn has(&self, id: &str) -> Result<bool> {
+        Ok(self.hash(id)?.is_some())
+    }
+
+    /// Whether this very object is there.
+    pub fn holds(&self, i: &Item) -> Result<bool> {
+        Ok(self.hash(&i.id)? == Some(i.hash()))
+    }
+
+    fn hash(&self, id: &str) -> Result<Option<[u8; 32]>> {
+        Ok(self
+            .c
+            .prepare_cached("SELECT hash FROM items WHERE id = ?1 AND till = ?2")?
+            .query_row(params![id, OPEN], |r| r.get(0))
+            .optional()?)
     }
 
     /// `false`: there is no such object.

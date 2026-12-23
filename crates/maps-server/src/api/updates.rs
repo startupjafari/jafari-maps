@@ -139,7 +139,18 @@ impl App {
             s.current.as_ref()
         };
         let newest = |l: &LayerRecord| current(l).is_some_and(|v| v.fetched >= l.fetched);
-        let fits = |l: &LayerRecord| l.base.is_none() || current(l).map(|v| v.version) == l.base;
+        // Not only the installed version: after a rollback of one source its
+        // package can be installed again. By numbers, so it is a hint; the
+        // content is compared when the package is here.
+        let kept = |l: &LayerRecord| {
+            let of = |e: &Arc<dataengine::Engine>| e.versions(&l.source).unwrap_or_default();
+            let all = self.engine().map(of).unwrap_or_default();
+            all.iter()
+                .any(|v| Some(v.version) == l.base || v.version == l.version)
+        };
+        let fits = |l: &LayerRecord| {
+            l.base.is_none() || current(l).map(|v| v.version) == l.base || kept(l)
+        };
         let (installed, ready) = match e.kind {
             PackageKind::Map => (on_disk(&e.version), e.base.as_deref().is_none_or(on_disk)),
             PackageKind::Layers => (e.layers.iter().all(newest), e.layers.iter().all(fits)),
