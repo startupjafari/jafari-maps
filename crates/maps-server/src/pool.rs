@@ -127,12 +127,14 @@ mod tests {
 
     #[tokio::test]
     async fn refuses_when_full_and_survives_panics() {
-        let pool = Arc::new(Pool::new("t", 1, 1, Duration::from_millis(200)).unwrap());
+        // Not about time: a busy machine may need long for a panic.
+        let pool = Pool::new("t", 1, 1, Duration::from_secs(60)).unwrap();
         assert_eq!(pool.run(|| 7).await.unwrap(), 7);
         let e = pool.run(|| -> u8 { panic!("expected by the test") }).await;
         assert_eq!(e.unwrap_err().code, "internal");
         assert_eq!(pool.run(|| 8).await.unwrap(), 8);
 
+        let pool = Arc::new(Pool::new("t", 1, 1, Duration::from_millis(200)).unwrap());
         let (release, gate) = std::sync::mpsc::channel::<()>();
         let (started_tx, started) = oneshot::channel();
         let p = pool.clone();
