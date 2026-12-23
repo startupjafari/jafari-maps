@@ -4,6 +4,7 @@ mod address;
 mod transport;
 mod trust;
 
+use crate::time;
 use address::Url;
 use std::collections::HashMap;
 use std::fmt;
@@ -640,8 +641,7 @@ fn retry_after(v: &str) -> Option<Duration> {
     let secs = match v.parse::<u64>() {
         Ok(s) => s,
         Err(_) => {
-            let at = chrono::DateTime::parse_from_rfc2822(v).ok()?;
-            let left = at.timestamp() - chrono::Utc::now().timestamp();
+            let left = time::rfc2822(v)? - jiff::Timestamp::now().as_second();
             u64::try_from(left).unwrap_or(0)
         }
     };

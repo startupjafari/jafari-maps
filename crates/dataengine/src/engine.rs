@@ -69,7 +69,7 @@ impl Entry {
 }
 
 pub fn system_clock() -> i64 {
-    chrono::Utc::now().timestamp()
+    jiff::Timestamp::now().as_second()
 }
 
 fn builtin() -> BTreeMap<String, Definition> {

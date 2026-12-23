@@ -177,10 +177,14 @@ fn record(row: &Row, own: Option<&str>) -> (Value, Geo) {
 }
 
 fn time(seconds: i64, nanos: u32) -> Value {
-    let t = chrono::DateTime::from_timestamp(seconds, nanos);
-    t.map_or(Value::Null, |t| {
-        Value::String(t.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true))
-    })
+    let digits = match nanos {
+        0 => 0,
+        n if n % 1_000_000 == 0 => 3,
+        n if n % 1_000 == 0 => 6,
+        _ => 9,
+    };
+    let t = jiff::Timestamp::new(seconds, nanos as i32);
+    t.map_or(Value::Null, |t| Value::String(format!("{t:.digits$}")))
 }
 
 fn value(f: &Field) -> Value {

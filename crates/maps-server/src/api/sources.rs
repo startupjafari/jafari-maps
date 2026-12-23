@@ -1018,7 +1018,7 @@ pub async fn snapshot(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, max-age=10"),
     );
-    let at = chrono::Utc::now().format("%a, %d %b %Y %H:%M:%S GMT");
+    let at = jiff::Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S GMT");
     if let Ok(v) = HeaderValue::from_str(&at.to_string()) {
         h.insert(header::LAST_MODIFIED, v);
     }

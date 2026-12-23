@@ -199,8 +199,7 @@ pub fn create_with(
 
 /// Seconds since 1970 as RFC 3339.
 pub fn time(seconds: i64) -> Option<String> {
-    let t = chrono::DateTime::from_timestamp(seconds, 0)?;
-    let t = t.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let t = jiff::Timestamp::from_second(seconds).ok()?.to_string();
     format::is_time(&t).then_some(t)
 }
 

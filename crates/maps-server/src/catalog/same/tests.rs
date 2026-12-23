@@ -33,9 +33,9 @@ fn real(source: &str) -> Vec<Object> {
     let rows = PAIRS.lines().skip(1).map(|l| l.split(',').collect());
     let own = rows.filter(|r: &Vec<&str>| r[0] == source);
     own.map(|r| {
-        let time = chrono::DateTime::parse_from_rfc3339(r[2]).unwrap();
+        let time = r[2].parse::<jiff::Timestamp>().unwrap();
         let n = |i: usize| r[i].parse::<f64>().unwrap();
-        quake(r[1], time.timestamp(), [n(3), n(4)], n(6))
+        quake(r[1], time.as_second(), [n(3), n(4)], n(6))
     })
     .collect()
 }

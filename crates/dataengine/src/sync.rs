@@ -166,8 +166,8 @@ impl Job<'_> {
 
     fn url(&self, template: &str) -> String {
         let [w, s, e, n] = self.d.bbox;
-        let since = chrono::DateTime::from_timestamp(self.now - self.window(), 0)
-            .map(|t| t.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+        let since = jiff::Timestamp::from_second(self.now - self.window())
+            .map(|t| t.to_string())
             .unwrap_or_default();
         let mut u = template
             .replace("{west}", &w.to_string())

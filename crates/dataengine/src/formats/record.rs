@@ -4,6 +4,7 @@ use super::geometry::{self, Geo};
 use super::{FormatError, Limits, Read, Record};
 use crate::definition::Mapping;
 use crate::model::{Object, Shape};
+use crate::time;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
@@ -210,45 +211,16 @@ fn sane(t: i64) -> Option<i64> {
 
 /// A moment in the given format; without a zone it is UTC.
 pub fn parse_time(s: &str, format: Option<&str>) -> Option<i64> {
-    use chrono::{DateTime, NaiveDate, NaiveDateTime};
     let s = s.trim();
     let unix = |scale: f64| Some((parse_number(s)? / scale).floor() as i64);
-    let by = |p: &str| {
-        if let Ok(t) = DateTime::parse_from_str(s, p) {
-            return Some(t.timestamp());
-        }
-        if let Ok(t) = NaiveDateTime::parse_from_str(s, p) {
-            return Some(t.and_utc().timestamp());
-        }
-        let day = NaiveDate::parse_from_str(s, p).ok()?;
-        Some(day.and_hms_opt(0, 0, 0)?.and_utc().timestamp())
-    };
-    let iso = || {
-        if let Ok(t) = DateTime::parse_from_rfc3339(s) {
-            return Some(t.timestamp());
-        }
-        [
-            "%Y-%m-%dT%H:%M:%S%.f%#z",
-            "%Y-%m-%dT%H:%M%#z",
-            "%Y-%m-%dT%H:%M:%S%.f",
-            "%Y-%m-%dT%H:%M",
-            "%Y-%m-%d %H:%M:%S%.f%#z",
-            "%Y-%m-%d %H:%M:%S%.f",
-            "%Y-%m-%d %H:%M",
-            "%Y-%m-%d",
-            "%Y-%m-%dZ",
-        ]
-        .iter()
-        .find_map(|p| by(p))
-    };
     let t = match format {
         Some("unix") => unix(1.0),
         Some("unix_ms") => unix(1000.0),
-        Some("rfc3339") => iso(),
-        Some("rfc2822") => DateTime::parse_from_rfc2822(s).ok().map(|t| t.timestamp()),
-        Some(p) => by(p),
-        None => iso()
-            .or_else(|| DateTime::parse_from_rfc2822(s).ok().map(|t| t.timestamp()))
+        Some("rfc3339") => time::iso(s),
+        Some("rfc2822") => time::rfc2822(s),
+        Some(p) => time::pattern(s, p),
+        None => time::iso(s)
+            .or_else(|| time::rfc2822(s))
             .or_else(|| match parse_number(s)? {
                 n if n.abs() > 1e11 => unix(1000.0),
                 n if n.abs() > 1e8 => unix(1.0),

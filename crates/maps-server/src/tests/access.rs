@@ -541,9 +541,9 @@ async fn api_keys_are_limited_in_every_way() {
         "other keys are not affected"
     );
 
-    let soon = chrono::Utc::now() + Duration::from_secs(2);
+    let soon = jiff::Timestamp::now() + Duration::from_secs(2);
     let mut brief = s
-        .key(&mut owner, json!({"expires_at": soon.to_rfc3339()}))
+        .key(&mut owner, json!({"expires_at": soon.to_string()}))
         .await;
     assert_eq!(brief.get(list).await.status, 200);
     tokio::time::sleep(Duration::from_millis(2100)).await;

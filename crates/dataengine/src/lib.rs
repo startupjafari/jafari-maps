@@ -15,6 +15,7 @@ mod quality;
 mod status;
 mod store;
 mod sync;
+mod time;
 #[cfg(test)]
 mod testing;
 #[cfg(test)]

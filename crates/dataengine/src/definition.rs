@@ -211,7 +211,8 @@ pub struct Mapping {
     pub category_values: BTreeMap<String, String>,
     /// Paths; two are joined with a space (a date and a time).
     pub observed: Vec<String>,
-    /// `rfc3339`, `unix`, `unix_ms`, or a `chrono` pattern; UTC unless it has a zone.
+    /// `rfc3339`, `unix`, `unix_ms`, or a pattern of `strftime` like
+    /// `%d.%m.%Y %H:%M`, see [`crate::time`]; UTC unless it has a zone.
     pub observed_format: Option<String>,
     /// After this time the object is gone.
     pub until: Option<String>,

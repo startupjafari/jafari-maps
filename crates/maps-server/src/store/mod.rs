@@ -622,7 +622,17 @@ pub trait Store: Send + Sync {
     fn snapshot(&self, to: &Path) -> Result<()>;
 }
 
+/// What somebody has shown to get a session.
+#[derive(Clone, Default)]
+pub struct Proof {
+    /// The stored hash that the password was compared with; `None` when it
+    /// was not checked here.
+    pub password: Option<String>,
+    /// A code of the second factor.
+    pub factor: bool,
+}
+
 /// Seconds since the Unix epoch.
 pub fn now() -> i64 {
-    chrono::Utc::now().timestamp()
+    jiff::Timestamp::now().as_second()
 }

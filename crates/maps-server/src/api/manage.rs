@@ -194,7 +194,7 @@ pub struct NewKey {
     #[serde(default)]
     allowed_origins: Vec<String>,
     #[serde(default)]
-    expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    expires_at: Option<jiff::Timestamp>,
 }
 
 pub async fn key_create(

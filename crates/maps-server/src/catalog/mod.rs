@@ -579,8 +579,8 @@ fn map_layer(
     let classes = view.classes.iter().filter_map(|c| c.0.info());
     let osm = d.manifest.sources.iter().find(|s| s.id == "osm");
     let observed = osm.and_then(|s| s.timestamp);
-    let created = chrono::DateTime::parse_from_rfc3339(&d.manifest.created);
-    let fetched = created.ok().map(|t| t.timestamp());
+    let created = d.manifest.created.parse::<jiff::Timestamp>();
+    let fetched = created.ok().map(|t| t.as_second());
     let stale = observed
         .or(fetched)
         .is_some_and(|t| now - t > MAP_FRESH_FOR);
