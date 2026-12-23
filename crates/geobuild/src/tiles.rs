@@ -56,6 +56,16 @@ pub fn build_tiles(
     opts: &TileOptions,
     progress: Progress,
 ) -> Result<Stats> {
+    build(features, out, opts, LARGE_MAP, progress)
+}
+
+fn build(
+    features: &Path,
+    out: &Path,
+    opts: &TileOptions,
+    large: u64,
+    progress: Progress,
+) -> Result<Stats> {
     ensure!(
         (WORLD_ZOOMS..=16).contains(&opts.max_zoom),
         "max_zoom must be between {WORLD_ZOOMS} and 16"
@@ -78,7 +88,7 @@ pub fn build_tiles(
         zooms: BTreeMap::new(),
         sea: opts.sparse_sea.then(Sea::default),
     };
-    let passes = passes(std::fs::metadata(features)?.len(), opts.max_zoom);
+    let passes = passes(std::fs::metadata(features)?.len() >= large, opts.max_zoom);
     let share = 0.9 / passes.len() as f32;
     for (i, zooms) in passes.into_iter().enumerate() {
         let from = 0.1 + share * i as f32;
@@ -107,13 +117,13 @@ pub fn build_tiles(
 /// Zooms that are cut and written together. Pieces of all zooms of a large
 /// country would take many times the space of the result while they are
 /// sorted; the two highest zooms are most of them.
-fn passes(features: u64, max: u8) -> Vec<RangeInclusive<u8>> {
-    let large = features >= LARGE_MAP && max >= 3;
-    let first = if large { max - 2 } else { max };
+fn passes(large: bool, max: u8) -> Vec<RangeInclusive<u8>> {
+    let first = if large && max >= 3 { max - 2 } else { max };
     let alone = (first + 1..=max).map(|z| z..=z);
     std::iter::once(0..=first).chain(alone).collect()
 }
 
+/// Size of a feature file.
 const LARGE_MAP: u64 = 300 << 20;
 
 /// Cuts everything into tiles of the zooms of `cutter`.
@@ -1133,6 +1143,57 @@ mod tests {
         assert_eq!(join(parts, true).len(), 4);
         let ring = vec![vec![[0, 0], [5, 0], [5, 5]], vec![[5, 5], [0, 5], [0, 0]]];
         assert_eq!(join(ring, false).len(), 1);
+    }
+
+    #[test]
+    fn a_large_map_in_passes_is_the_same_file() {
+        use geocore::{Feature, FeatureId, SourceKind};
+        use geoformat::features::{FeatureWriter, write_boxes};
+        let dir = tempfile::tempdir().unwrap();
+        let path = |n: &str| dir.path().join(n);
+        let at = |x: f64, y: f64| Coord::from_degrees(76.0 + x, 43.0 + y);
+        let area = |s: f64, class: Class| {
+            let ring = vec![at(0.0, 0.0), at(s, 0.0), at(s, s), at(0.0, s)];
+            let outer = Polygon {
+                outer: ring,
+                holes: vec![],
+            };
+            (class, Geometry::Polygons(vec![outer]))
+        };
+        let list: Vec<Feature> = [
+            area(0.3, Class::LAKE),
+            area(0.8, Class::FOREST),
+            area(0.0004, Class::BUILDING),
+            (
+                Class::PRIMARY,
+                Geometry::Lines(vec![vec![at(-0.2, 0.1), at(0.1, 0.13), at(0.5, 0.4)]]),
+            ),
+            (Class::CITY, Geometry::Points(vec![at(0.1, 0.1)])),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (class, geometry))| Feature {
+            id: FeatureId::new(SourceKind::Way, i as u64 + 1),
+            class,
+            geometry,
+            attrs: [("name", "Аты")].into_iter().collect(),
+        })
+        .collect();
+        let mut w = ContainerWriter::create(&path("f"), FileKind::Features).unwrap();
+        let mut fw = FeatureWriter::new(&mut w).unwrap();
+        fw.push(FeatureWriter::prepare(&list).unwrap()).unwrap();
+        let boxes = fw.finish().unwrap();
+        write_boxes(&mut w, &boxes).unwrap();
+        w.finish().unwrap();
+
+        let opts = TileOptions::default();
+        for (name, large) in [("one", u64::MAX), ("three", 0)] {
+            build(&path("f"), &path(name), &opts, large, &|_, _| {}).unwrap();
+        }
+        let [one, three] = ["one", "three"].map(|n| std::fs::read(path(n)).unwrap());
+        assert!(one.len() > 1000 && one == three);
+        assert_eq!(passes(true, 14), [0..=12, 13..=13, 14..=14]);
+        assert_eq!(passes(false, 14), [0..=14]);
     }
 
     #[test]
