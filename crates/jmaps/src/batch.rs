@@ -48,6 +48,10 @@ pub struct Choice {
     /// At most this many batches in one run.
     #[arg(long)]
     pub batches: Option<usize>,
+    /// Begin with the large countries: while the disk is empty there is room
+    /// for their temporary files.
+    #[arg(long)]
+    pub large_first: bool,
     /// Build routes too; they are the largest part.
     #[arg(long)]
     pub with_routes: bool,
@@ -185,9 +189,9 @@ struct Rates {
 
 /// Measured on Kazakhstan, see `docs/DATASETS.md`.
 const MEASURED: Rates = Rates {
-    map: 1.80,
+    map: 1.65,
     routes: 2.31,
-    temporary: 3.0,
+    temporary: 1.5,
 };
 
 /// Once enough is built here, its sizes say more than ours.
@@ -252,6 +256,9 @@ fn choose(o: &Choice) -> Result<Vec<&'static Region>> {
         .filter(|r| o.up_to_mb.is_none_or(|m| source_bytes(r) <= m * 1_000_000))
         .collect();
     list.sort_by_key(|r| (r.kilobytes, r.id));
+    if o.large_first {
+        list.reverse();
+    }
     Ok(list)
 }
 
@@ -332,15 +339,13 @@ fn plan(data: &Path, o: &Choice) -> Result<()> {
             );
         }
     }
-    let largest = all
-        .iter()
-        .take(taken)
-        .flatten()
-        .map(|r| source_bytes(r))
-        .max();
-    let largest = largest.unwrap_or(0);
-    // The last country is the largest: its peak comes on top of the others.
-    let peak = sum - rates.result(largest, o.with_routes) + rates.peak(largest, o.with_routes);
+    // Results of the countries before, and all that one country needs.
+    let (mut before, mut peak) = (0, 0);
+    for r in all.iter().take(taken).flatten() {
+        let source = source_bytes(r);
+        peak = peak.max(before + rates.peak(source, o.with_routes));
+        before += rates.result(source, o.with_routes);
+    }
     let sources: u64 = all
         .iter()
         .take(taken)
@@ -724,6 +729,7 @@ mod tests {
             up_to_mb: None,
             batch_mb: 5000,
             batches: None,
+            large_first: false,
             with_routes: false,
             reserve: vec![],
         }
@@ -753,6 +759,11 @@ mod tests {
             let sum: u64 = b.iter().map(|r| source_bytes(r)).sum();
             assert!(sum <= 5_000_000_000 || b.len() == 1);
         }
+        let turned = Choice {
+            large_first: true,
+            ..choice()
+        };
+        assert_eq!(choose(&turned).unwrap()[0].id, "canada");
         let few = Choice {
             only: vec!["malta".into(), "monaco".into()],
             skip: vec!["malta".into()],
