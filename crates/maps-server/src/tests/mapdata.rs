@@ -446,6 +446,11 @@ async fn search_reverse_and_routes() {
         )
         .await;
     assert_eq!(r.code(), "bad_request");
+    let misspelt = json!({"profile": "truck", "points": [a, b], "vehicel": {"height": 4.5}});
+    assert_eq!(
+        c.post("/api/v1/route", misspelt).await.code(),
+        "bad_request"
+    );
 }
 
 /// Sources that may not be merged stay in files of their own.
@@ -592,4 +597,86 @@ fn ladder(n: i64) -> Map {
         }
     }
     map
+}
+
+/// The card tells the address by the same rule and in the same language as
+/// `/reverse`: with the town and with the names of the index.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_has_the_address_of_reverse() {
+    let s = TestServer::with(|d, _| {
+        let data = d.join("data");
+        let dir = build(&data, "kz", "1");
+        let line = |id, at: [(i32, i32); 2], street: &str, translated: &str| Feature {
+            id: FeatureId::new(SourceKind::Way, id),
+            class: Class::RESIDENTIAL_ROAD,
+            geometry: Geometry::Lines(vec![at.map(|(x, y)| Coord::new(x, y)).to_vec()]),
+            attrs: [
+                ("name", street.to_owned()),
+                ("name:en", translated.to_owned()),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let point = |id, class, x, y, attrs: &[(&str, &str)]| Feature {
+            id: FeatureId::new(SourceKind::Node, id),
+            class,
+            geometry: Geometry::Points(vec![Coord::new(x, y)]),
+            attrs: attrs.iter().map(|(k, v)| (*k, (*v).to_owned())).collect(),
+        };
+        let town = [
+            ("name", "Алматы"),
+            ("name:en", "Almaty"),
+            ("population", "2000000"),
+        ];
+        let house = [("addr:street", "улица Абая"), ("addr:housenumber", "10")];
+        let (x, y) = (769_000_000, 432_000_000);
+        write_feature_file(
+            &dir.join("features.jgf"),
+            vec![
+                point(1, Class::CITY, x, y, &town),
+                point(2, Class::BUILDING, x + 1000, y + 1000, &house),
+                line(
+                    3,
+                    [(x - 9000, y), (x + 9000, y)],
+                    "улица Абая",
+                    "Abay Street",
+                ),
+            ],
+        );
+        geosearch::build(
+            &dir.join("features.jgf"),
+            &dir.join("search.jgf"),
+            "{}",
+            &|_, _| (),
+        )
+        .unwrap();
+        write_manifest(&dir, "kz", "1");
+        activate(&data, "kz", "1");
+    })
+    .await;
+    let mut c = s.client();
+    for (lang, address) in [
+        ("ru", "улица Абая 10, Алматы"),
+        ("en", "Abay Street 10, Almaty"),
+    ] {
+        let card = c
+            .get(&format!("/api/v1/features/kz/n2?lang={lang}"))
+            .await
+            .json();
+        assert_eq!(card["address"], address);
+        let r = c
+            .get(&format!(
+                "/api/v1/reverse?lat=43.2001&lon=76.9001&lang={lang}"
+            ))
+            .await
+            .json();
+        let hit = &r["hits"][0];
+        let (name, town) = (
+            hit["name"].as_str().unwrap(),
+            hit["address"].as_str().unwrap(),
+        );
+        assert_eq!(format!("{name}, {town}"), address, "{r}");
+    }
+    let street = c.get("/api/v1/features/kz/w3?lang=en").await.json();
+    assert_eq!(street["address"], "Almaty");
 }

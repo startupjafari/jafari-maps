@@ -105,7 +105,7 @@ impl SearchIndex {
 }
 
 /// The settlement of a point, else the smallest known unit.
-fn settlement(v: &View, at: Coord) -> Option<u32> {
+pub(crate) fn settlement(v: &View, at: Coord) -> Option<u32> {
     let mut areas: Vec<_> = v.areas.at(at).map(|h| (h.level, h.doc)).collect();
     areas.sort_unstable_by(|a, b| b.cmp(a));
     let around = areas

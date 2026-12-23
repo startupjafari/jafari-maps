@@ -29,6 +29,7 @@ pub enum Avoid {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)] // As in `Vehicle`: a misspelt limit must not pass unnoticed.
 pub struct RouteRequest {
     pub profile: Profile,
     /// `[longitude, latitude]`.

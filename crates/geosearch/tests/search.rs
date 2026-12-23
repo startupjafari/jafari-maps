@@ -3,7 +3,7 @@
 use geocore::{Attrs, Class, Coord, Feature, FeatureId, Geometry, Polygon, SourceKind};
 use geoformat::features::{FeatureWriter, TAG_META, write_boxes};
 use geoformat::{ContainerWriter, FileKind};
-use geosearch::{Hit, SearchIndex, SearchQuery};
+use geosearch::{Federated, Hit, Located, SearchIndex, SearchQuery};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -619,6 +619,77 @@ fn reverse_gives_house_street_and_town() {
         ("coordinate", [LON, LAT])
     );
     assert!(h.len() > 1);
+}
+
+fn address_of(id: FeatureId, x: f64, y: f64, half: f64, tags: [Option<&str>; 2]) -> [String; 3] {
+    let f = Federated::new(vec![(String::new(), index())]);
+    let of = Located {
+        id,
+        at: at(x, y),
+        bbox: square(x, y, half).bbox(),
+        name: tags[0],
+        street: tags[1],
+    };
+    ["ru", "kk", "en"].map(|l| f.address(&of, l).unwrap().unwrap_or_default())
+}
+
+#[test]
+fn a_known_object_has_the_address_of_reverse() {
+    use SourceKind::{Node, Way};
+    let of = |kind, id| FeatureId::new(kind, id);
+    assert_eq!(
+        address_of(of(Way, 201), -240.0, 30.0, 10.0, [None; 2]),
+        [
+            "проспект Абая 10, Западный район, Алматы",
+            "Абай даңғылы 10, Батыс ауданы, Алматы",
+            "Abay Avenue 10, West District, Almaty"
+        ]
+    );
+    // Without tags of its own, from the building around it.
+    let pharmacy = address_of(of(Node, 300), -240.0, 30.0, 0.0, [Some("Садыхан"), None]);
+    assert_eq!(pharmacy[2], "Abay Avenue 10, West District, Almaty");
+    let hits = index().reverse(at(-240.0, 30.0), "en", 5).unwrap();
+    assert!(
+        hits.iter()
+            .any(|h| h.id == "n300" && h.address == pharmacy[2])
+    );
+    // The street of its tags is not on the map: said as it is written there.
+    assert_eq!(
+        address_of(
+            of(Way, 212),
+            5000.0,
+            5000.0,
+            10.0,
+            [None, Some("улица Незнакомая 7")]
+        )[2],
+        "улица Незнакомая 7, Almaty"
+    );
+}
+
+#[test]
+fn an_object_without_an_address_has_its_place() {
+    use SourceKind::{Node, Relation, Way};
+    let of = |kind, id| FeatureId::new(kind, id);
+    let shed = address_of(of(Way, 999), -3000.0, 100.0, 10.0, [None; 2]);
+    assert_eq!(shed[2], "West District, Almaty");
+    // It crosses the border of the district, then that of the city.
+    let line = address_of(of(Way, 998), 0.0, 100.0, 2000.0, [None; 2]);
+    assert_eq!(line[2], "Almaty");
+    let line = address_of(of(Way, 997), 60_000.0, 100.0, 40_000.0, [None; 2]);
+    assert_eq!(line[2], "Almaty Region");
+    let line = address_of(of(Way, 996), 0.0, 100.0, 300_000.0, [None; 2]);
+    assert_eq!(line[2], "");
+    // A town is not in itself, also when its outline was asked for.
+    let village = address_of(of(Node, 11), 60_000.0, 0.0, 0.0, [None; 2]);
+    assert_eq!(village[0], "Алматинская область");
+    let village = address_of(
+        of(Relation, 77),
+        60_000.0,
+        0.0,
+        900.0,
+        [Some("Акбулак"), None],
+    );
+    assert_eq!(village[0], "Алматинская область");
 }
 
 #[test]

@@ -161,7 +161,14 @@ pub async fn feature(
                 let found = index
                     .find(&set.file, id)
                     .map_err(|e| corrupted(&d, name, e))?;
-                if let Some(card) = features::card(&found, &lang) {
+                if let Some(mut card) = features::card(&found, &lang) {
+                    if let Some(index) = &d.search
+                        && let Some(line) = index
+                            .address(&card.located(), &lang)
+                            .map_err(|e| corrupted(&d, "search.jgf", e))?
+                    {
+                        card.address = Some(line);
+                    }
                     return Ok(Json(card));
                 }
             }
@@ -356,6 +363,7 @@ pub struct DatasetParam {
 const MAX_HEIGHTS: usize = 512;
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ElevationRequest {
     points: Vec<[f64; 2]>,
 }

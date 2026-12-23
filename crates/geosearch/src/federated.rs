@@ -5,6 +5,7 @@
 //! the same place is recognised by name and position and answered from the
 //! main index, even when only the layer knows the name that was asked for.
 
+use crate::address::{self, Located};
 use crate::api::{Hit, SearchQuery};
 use crate::format::Record;
 use crate::index::{Answer, SearchIndex, View, What, is_settlement, lang_index, metres};
@@ -158,6 +159,21 @@ impl Federated {
             body.extend(place);
         }
         Ok(body.into_iter().map(|a| a.hit).collect())
+    }
+
+    /// The address line of an object that is known by its id: the same that
+    /// `reverse` gives for it, else the settlement or unit it lies in.
+    pub fn address(&self, of: &Located, lang: &str) -> Result<Option<String>> {
+        let lang = lang_index(lang);
+        for (_, index) in &self.list {
+            if let Some(line) = address::of_document(&index.view()?, of, lang)? {
+                return Ok(Some(line));
+            }
+        }
+        match self.list.first() {
+            Some((_, main)) => address::of_place(&main.view()?, of, lang),
+            None => Ok(None),
+        }
     }
 
     /// The place of `a` (from index number `n`) as an earlier index has it.
