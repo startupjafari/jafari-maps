@@ -229,6 +229,9 @@ pub struct Mapping {
     /// After this time the object is gone.
     pub until: Option<String>,
     pub props: Vec<Prop>,
+    /// What stands in `props` where nothing is known: `-99`, `None`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
     /// Records are kept only if all match: path → allowed values.
     pub only: BTreeMap<String, Vec<String>>,
     /// Records of the same place at different times: only the newest stays.

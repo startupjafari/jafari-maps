@@ -38,6 +38,7 @@ at_least = "1h"
 
 [mapping]
 name = { en = "properties.name" }
+missing = ["None"]
 category = "properties.slip_type"
 category_values = { Reverse = "reverse", Normal = "normal", Dextral = "strike", Sinistral = "strike", Strike-Slip = "strike", Reverse-Dextral = "reverse", Reverse-Sinistral = "reverse", Reverse-Strike-Slip = "reverse", Dextral-Reverse = "strike", Sinistral-Reverse = "strike", Dextral-Normal = "strike", Sinistral-Normal = "strike", Normal-Dextral = "normal", Normal-Sinistral = "normal", Normal-Strike-Slip = "normal", Subduction_Thrust = "reverse", "Blind Thrust" = "reverse", Dextral_Transform = "strike", Sinistral_Transform = "strike", Dextral-Oblique = "strike", Syncline = "other", Spreading_Ridge = "normal", Anticline = "other" }
 

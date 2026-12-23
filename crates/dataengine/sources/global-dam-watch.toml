@@ -43,6 +43,7 @@ at_least = "1h"
 records = "GDW_barriers_v1_0"
 id = "GDW_ID"
 name = { en = "DAM_NAME" }
+missing = ["-99", "None"]
 
 [[mapping.props]]
 id = "reservoir"

@@ -15,9 +15,9 @@ ru = "Цунами в истории (NOAA)"
 en = "Tsunamis in history (NOAA)"
 
 [about]
-kk = "Цунами көздері б.з.д. 2000 жылдан бері. Кейбір ескі оқиғалар күмәнді: сенімділік 0-ден (қате жазба) 4-ке (анық цунами) дейін."
-ru = "Источники цунами с 2000 года до н. э. Часть старых событий сомнительна: достоверность от 0 (ошибка записи) до 4 (точно было)."
-en = "Sources of tsunamis since 2000 BC. Some old events are doubtful: validity from 0 (erroneous entry) to 4 (definite)."
+kk = "Цунами көздері б.з.д. 2000 жылдан бері. Кейбір ескі оқиғалар күмәнді: сенімділік 1-ден (өте күмәнді) 4-ке (анық цунами) дейін."
+ru = "Источники цунами с 2000 года до н. э. Часть старых событий сомнительна: достоверность от 1 (очень сомнительно) до 4 (точно было); ошибочные записи не показаны."
+en = "Sources of tsunamis since 2000 BC. Some old events are doubtful: validity from 1 (very doubtful) to 4 (definite); erroneous entries are left out."
 
 [license]
 id = "LicenseRef-NOAA-public-domain"
@@ -43,6 +43,8 @@ id = "id"
 name = { en = "locationName" }
 lon = "longitude"
 lat = "latitude"
+# -1 is an erroneous entry, 0 not a tsunami.
+only = { eventValidity = ["1", "2", "3", "4"] }
 
 [[mapping.props]]
 id = "year"
@@ -58,7 +60,7 @@ names = { kk = "Судың ең үлкен биіктігі", ru = "Наибол
 [[mapping.props]]
 id = "validity"
 path = "eventValidity"
-names = { kk = "Сенімділігі, 0–4", ru = "Достоверность, 0–4", en = "Validity, 0–4" }
+names = { kk = "Сенімділігі, 1–4", ru = "Достоверность, 1–4", en = "Validity, 1–4" }
 
 [[mapping.props]]
 id = "deaths"

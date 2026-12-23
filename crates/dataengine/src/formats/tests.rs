@@ -406,6 +406,39 @@ fn csv_as_it_comes() {
     assert_eq!(r.records[0].object.names["und"], "A");
 }
 
+/// Tables write -99 where they know nothing.
+#[test]
+fn what_is_not_known_is_not_shown() {
+    let map = m(r#"lon = "x"
+        lat = "y"
+        missing = ["-99", "-"]
+        [[props]]
+        id = "h"
+        path = "h"
+        unit = "m"
+        names = { en = "Height" }
+        [[props]]
+        id = "t"
+        path = "t"
+        names = { en = "Till" }"#);
+    let body = r#"[{"x":1,"y":2,"h":-99,"t":"-"},{"x":1,"y":3,"h":"-99","t":"1990"},
+        {"x":1,"y":4,"h":-99.0,"t":-9}]"#;
+    let r = ok(Format::Json, body, &map);
+    let props: Vec<_> = r
+        .records
+        .iter()
+        .map(|r| serde_json::json!(r.object.props))
+        .collect();
+    assert_eq!(
+        props,
+        [
+            serde_json::json!({}),
+            serde_json::json!({"t": "1990"}),
+            serde_json::json!({"t": -9})
+        ]
+    );
+}
+
 #[test]
 fn mapping_of_values() {
     let mut map = m(r#"lat_lon = "at"

@@ -41,6 +41,8 @@ at_least = "1h"
 name = { en = "ShortName" }
 lon = "Longitude"
 lat = "Latitude"
+# A star: still there.
+missing = ["-", "*"]
 
 [[mapping.props]]
 id = "site"

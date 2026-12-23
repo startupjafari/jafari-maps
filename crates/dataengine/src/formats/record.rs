@@ -449,7 +449,15 @@ impl<'a> Mapper<'a> {
         };
         let mut props = BTreeMap::new();
         for p in &self.props {
-            if let Some(v) = p.path.find(r, kind).and_then(|v| p.value(v)) {
+            // -99 of a table may come as -99.0.
+            let known = |v: &&Value| {
+                !self.mapping.missing.iter().any(|m| {
+                    let n = m.parse::<f64>().ok();
+                    text(v).is_some_and(|t| t == *m) || n.is_some_and(|n| number(v) == Some(n))
+                })
+            };
+            let found = p.path.find(r, kind).filter(known);
+            if let Some(v) = found.and_then(|v| p.value(v)) {
                 props.insert(p.id.clone(), v);
             }
         }

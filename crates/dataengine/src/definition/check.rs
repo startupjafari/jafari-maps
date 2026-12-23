@@ -370,6 +370,9 @@ impl Definition {
         if m.props.len() > 64 {
             return Err("mapping: more than 64 props".into());
         }
+        if m.missing.len() > 16 || m.missing.iter().any(|v| v.len() > 64) {
+            return Err("mapping: missing has more than 16 values or a long one".into());
+        }
         let mut ids = BTreeSet::new();
         for p in &m.props {
             if !slug(&p.id, 64) || !ids.insert(&p.id) {
