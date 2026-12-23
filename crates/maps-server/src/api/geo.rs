@@ -263,7 +263,7 @@ pub async fn search(
         ),
         None => None,
     };
-    let limit = p.limit.unwrap_or(10).clamp(1, 50);
+    let limit = p.limit.unwrap_or(10).clamp(1, geosearch::MAX_HITS);
     let query = SearchQuery {
         q,
         lang: lang(p.lang)?,

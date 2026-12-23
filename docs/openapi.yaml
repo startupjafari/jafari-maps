@@ -1174,7 +1174,7 @@ components:
     Lon: { name: lon, in: query, description: Только вместе с lat., schema: { type: number, minimum: -180, maximum: 180 } }
     LatRequired: { name: lat, in: query, required: true, schema: { type: number, minimum: -90, maximum: 90 } }
     LonRequired: { name: lon, in: query, required: true, schema: { type: number, minimum: -180, maximum: 180 } }
-    SearchLimit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
+    SearchLimit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 10 } }
     ReverseLimit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 20, default: 1 } }
     Bbox: { name: bbox, in: query, description: 'запад,юг,восток,север', schema: { type: string }, example: '76,43,77,44' }
     PackageFile: { name: file, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-][A-Za-z0-9._-]*[.]jmp$' }, example: kazakhstan-261221.jmp }

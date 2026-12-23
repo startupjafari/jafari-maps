@@ -21,7 +21,10 @@ const MAX_CHARS: usize = 160;
 const MAX_WORDS: usize = 12;
 /// Postings read for the whole query.
 const MAX_POSTINGS: usize = 200_000;
-/// Documents compared word by word.
+/// The longest list a search returns.
+pub const MAX_HITS: usize = 200;
+/// Documents compared word by word; three for every hit of a long list, as
+/// repeated ones are dropped.
 const REFINE: usize = 240;
 /// Automaton nodes per query.
 const FUZZY_NODES: u32 = 60_000;
@@ -99,12 +102,12 @@ impl SearchIndex {
 
     pub(crate) fn answers(&self, q: &SearchQuery) -> Result<Vec<Answer>> {
         let v = self.view()?;
-        let limit = q.limit.unwrap_or(10).clamp(1, 50);
+        let limit = q.limit.unwrap_or(10).clamp(1, MAX_HITS);
         let from = q.from();
         let lang = lang_index(&q.lang);
         let text: String = q.q.chars().take(MAX_CHARS).collect();
         if let Some(c) = self.coordinate(&text)? {
-            return self.at_coordinate(&v, c, lang, limit, from);
+            return self.at_coordinate(&v, c, lang, limit.min(50), from);
         }
         let area = q.bbox.map(|b| BBox {
             min: Coord::from_degrees(b[0], b[1]),
@@ -692,9 +695,10 @@ fn run(v: &View, q: &Query, limit: usize) -> Result<Vec<Answer>> {
         }
         scored.push((s, n as u32));
     }
-    if scored.len() > REFINE {
-        scored.select_nth_unstable_by(REFINE, |a, b| b.0.total_cmp(&a.0));
-        scored.truncate(REFINE);
+    let refined = REFINE.max(limit * 3);
+    if scored.len() > refined {
+        scored.select_nth_unstable_by(refined, |a, b| b.0.total_cmp(&a.0));
+        scored.truncate(refined);
     }
     scored.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
 

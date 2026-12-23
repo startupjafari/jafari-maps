@@ -20,7 +20,7 @@ const FLAGS: Record<Language, string> = { kk: kz, ru, en: gb };
 export function Quick() {
   const t = useT();
   const lang = useLang();
-  const { user, setup } = useSession((s) => s);
+  const { user, setup, status } = useSession((s) => s);
   return (
     <div className="quick">
       <Select<Language>
@@ -33,7 +33,8 @@ export function Quick() {
       {user ? (
         <Account user={user} />
       ) : (
-        <button type="button" id="account" className="mode" onClick={openAuth} data-tip={setup ? t.auth.setup : t.menu.signIn}>
+        // Until the session is known, someone signed in would be asked to sign in again.
+        <button type="button" id="account" className="mode" disabled={status === 'loading'} onClick={openAuth} data-tip={setup ? t.auth.setup : t.menu.signIn}>
           <LogIn size={20} aria-hidden />
           <span>{setup ? t.auth.setup : t.menu.signIn}</span>
         </button>

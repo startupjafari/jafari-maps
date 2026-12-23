@@ -446,7 +446,8 @@ textarea.jm-input {
 }
 .jm-dialog--wide > .jm-dialog__body {
   flex: 1;
-  align-content: start;
+  /* The content is at least as high as the window: an empty state stands in the middle. */
+  align-content: stretch;
   min-height: 0;
   padding: 20px 20px calc(20px + env(safe-area-inset-bottom));
   overflow: auto;
@@ -478,7 +479,10 @@ textarea.jm-input {
 }
 .jm-state {
   display: grid;
-  justify-items: start;
+  align-content: center;
+  justify-items: center;
+  text-align: center;
+  text-wrap: balance;
   gap: 6px;
   padding: 20px var(--jm-gutter);
 }

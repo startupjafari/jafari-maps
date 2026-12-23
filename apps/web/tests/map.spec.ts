@@ -335,3 +335,16 @@ test.describe('phone', () => {
     await expect(sheet(page)).toBeHidden();
   });
 });
+
+test('a long list of results scrolls to its end without a button', async ({ page }) => {
+  await page.goto(`/${ALMATY}&p=search&q=${encodeURIComponent('Банкомат')}`);
+  const rows = sheet(page).locator('.list .row');
+  await expect.poll(() => rows.count()).toBeGreaterThan(100);
+  await expect(sheet(page).getByRole('button', { name: 'Показать ещё' })).toHaveCount(0);
+  const ids = await rows.allInnerTexts();
+  await expect(sheet(page).locator('.sheet__title')).toContainText(ids.length === 200 ? 'Показаны первые 200' : String(ids.length));
+  await expect(rows.last()).not.toBeInViewport();
+  await sheet(page).locator('.sheet__body').hover();
+  await page.mouse.wheel(0, 60_000);
+  await expect(rows.last()).toBeInViewport();
+});

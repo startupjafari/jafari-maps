@@ -128,7 +128,7 @@ export interface SearchParams {
   near?: LngLat;
   /** Only hits inside. */
   bbox?: Bounds;
-  /** 1 to 50, default 10. */
+  /** 1 to 200, default 10. */
   limit?: number;
   dataset?: string;
 }

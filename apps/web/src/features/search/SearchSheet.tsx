@@ -189,23 +189,18 @@ export function Failure({ error, retry }: { error: unknown; retry?(): void }) {
   return <State icon={WifiOff} tone="error" title={title} text={text} action={retry && <Button onClick={retry}>{t.app.retry}</Button>} />;
 }
 
-const PAGE = 12;
 /** The most the server returns; the dictionaries name it as well. */
-const LIMIT = 50;
+const LIMIT = 200;
 
 function Results({ q, onClose }: { q: string; onClose(): void }) {
   const t = useT();
   const map = useMap();
   const area = useSearchUi((s) => s.area);
-  const [shown, setShown] = useState(PAGE);
   const [hover, setHover] = useState<string | null>(null);
   const [moved, setMoved] = useState(false);
   const { data: hits, error, loading, reload } = usePlaceSearch(q, { limit: LIMIT, bbox: area });
 
-  useEffect(() => {
-    setShown(PAGE);
-    setMoved(false);
-  }, [q, area]);
+  useEffect(() => setMoved(false), [q, area]);
   useEffect(() => {
     if (hits?.length) remember(q);
     // A search without an area may find everything elsewhere: show the best of it.
@@ -245,6 +240,30 @@ function Results({ q, onClose }: { q: string; onClose(): void }) {
     ),
   );
 
+  // A long list: it is not drawn anew when the pointer goes over it.
+  const rows = useMemo(
+    () => (
+      <ul className="list">
+        {hits?.map((h) => (
+          <li key={h.id}>
+            <button
+              type="button"
+              className="row"
+              onClick={() => openHit(h, q)}
+              onPointerEnter={(e) => e.pointerType === 'mouse' && setHover(h.id)}
+              onPointerLeave={() => setHover(null)}
+              onFocus={() => setHover(h.id)}
+              onBlur={() => setHover(null)}
+            >
+              <HitBody hit={h} />
+            </button>
+          </li>
+        ))}
+      </ul>
+    ),
+    [hits, q],
+  );
+
   return (
     <Sheet
       id={`results-${q}`}
@@ -273,32 +292,7 @@ function Results({ q, onClose }: { q: string; onClose(): void }) {
           action={area && <Button onClick={() => searchUi.set({ area: null })}>{t.search.everywhere}</Button>}
         />
       ) : (
-        <>
-          <ul className="list">
-            {hits.slice(0, shown).map((h) => (
-              <li key={h.id}>
-                <button
-                  type="button"
-                  className="row"
-                  onClick={() => openHit(h, q)}
-                  onPointerEnter={(e) => e.pointerType === 'mouse' && setHover(h.id)}
-                  onPointerLeave={() => setHover(null)}
-                  onFocus={() => setHover(h.id)}
-                  onBlur={() => setHover(null)}
-                >
-                  <HitBody hit={h} />
-                </button>
-              </li>
-            ))}
-          </ul>
-          {hits.length > shown && (
-            <div className="pad">
-              <Button block onClick={() => setShown(shown + PAGE)}>
-                {t.app.more}
-              </Button>
-            </div>
-          )}
-        </>
+        rows
       )}
     </Sheet>
   );

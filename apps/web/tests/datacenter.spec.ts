@@ -215,3 +215,23 @@ test('administration is a window over the map', async ({ page }) => {
   await win.getByRole('button', { name: 'Закрыть' }).click();
   await expect(win).toHaveCount(0);
 });
+
+test('nothing to show stands in the middle of the window', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const fake = new Fake();
+  await fake.install(page);
+  await page.route('**/api/v1/keys', (r) => r.fulfill({ json: [] }));
+  await page.route('**/api/v1/audit*', (r) => r.fulfill({ json: [] }));
+  for (const [tab, text] of [['keys', 'Ключей пока нет'], ['audit', 'Записей пока нет']] as const) {
+    await page.goto('about:blank');
+    await page.goto(`/#admin=${tab}`);
+    const state = page.locator('.admin > .jm-state');
+    await expect(state).toContainText(text);
+    const [body, icon, title] = await Promise.all([page.locator('.jm-dialog--wide > .jm-dialog__body'), state.locator('svg'), state.locator('.jm-state__title')].map(async (l) => (await l.boundingBox())!));
+    const middle = body!.x + body!.width / 2;
+    expect(icon!.x + icon!.width / 2).toBeCloseTo(middle, -1);
+    expect(title!.x + title!.width / 2).toBeCloseTo(middle, -1);
+    expect(Math.abs(title!.y - (body!.y + body!.height / 2)), 'height').toBeLessThan(70);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/empty-${tab}.png` });
+  }
+});

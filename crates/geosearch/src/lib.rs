@@ -18,3 +18,4 @@ pub use api::{Hit, SearchQuery, SearchResponse};
 pub use build::{Stats, build};
 pub use federated::Federated;
 pub use index::SearchIndex;
+pub use query::MAX_HITS;

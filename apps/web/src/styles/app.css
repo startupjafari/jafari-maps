@@ -563,10 +563,6 @@ button.pin {
   scrollbar-width: thin;
   scrollbar-color: var(--jf-control-border) transparent;
 }
-.sheet[data-side='left'] .sheet__body > .jm-state {
-  justify-items: center;
-  text-align: center;
-}
 .sheet__body--up {
   display: flex;
   flex-direction: column-reverse;
@@ -667,10 +663,7 @@ button.pin {
   text-wrap: pretty;
 }
 .half > .jm-state {
-  align-content: center;
-  justify-items: center;
   padding-block: 8px;
-  text-align: center;
 }
 .half__foot {
   display: grid;

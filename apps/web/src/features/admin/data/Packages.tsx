@@ -134,7 +134,7 @@ export function Packages({ packages, uploads, installed, free, onChange, onJob }
         </ul>
       )}
       {!packages.length ? (
-        <p className="muted">{d.noPackages}</p>
+        <p className="muted empty">{d.noPackages}</p>
       ) : (
         <Table
           label={d.packages}

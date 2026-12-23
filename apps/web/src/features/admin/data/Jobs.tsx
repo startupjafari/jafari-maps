@@ -18,7 +18,7 @@ export function Jobs({ jobs, onChange }: { jobs: readonly Job[]; onChange(): Pro
   const d = t.admin.center;
   const [busy, setBusy] = useState<string | null>(null);
   const [all, setAll] = useState(false);
-  if (!jobs.length) return <p className="muted">{d.noJobs}</p>;
+  if (!jobs.length) return <p className="muted empty">{d.noJobs}</p>;
   const steer = async (j: Job, what: 'pause' | 'resume' | 'cancel') => {
     setBusy(j.id);
     try {

@@ -8,6 +8,7 @@
 use crate::api::{Hit, SearchQuery};
 use crate::format::Record;
 use crate::index::{Answer, SearchIndex, View, What, is_settlement, lang_index, metres};
+use crate::query::MAX_HITS;
 use crate::reverse::{self, around};
 use crate::text::{self, HouseNumber, Name};
 use geocore::varint::Cursor;
@@ -51,7 +52,7 @@ impl Federated {
     }
 
     pub fn search(&self, q: &SearchQuery) -> Result<Vec<Hit>> {
-        let limit = q.limit.unwrap_or(10).clamp(1, 50);
+        let limit = q.limit.unwrap_or(10).clamp(1, MAX_HITS);
         let Some((main, layers)) = self.list.split_first() else {
             return Ok(Vec::new());
         };

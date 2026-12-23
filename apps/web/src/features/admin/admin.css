@@ -1,10 +1,18 @@
 .admin {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 16px;
   min-width: 0;
 }
+.admin > * {
+  flex-shrink: 0;
+}
 .admin > .jm-btn {
-  justify-self: center;
+  align-self: center;
+}
+/* Nothing to show: in the middle of the window */
+.admin > .jm-state {
+  flex-grow: 1;
 }
 .admin__tabs {
   display: flex;
@@ -115,6 +123,10 @@
 .block h2 {
   font-size: 1.0625rem;
   font-weight: 650;
+}
+.block > .empty {
+  padding-block: 12px;
+  text-align: center;
 }
 .block > .jm-state {
   padding-inline: 0;
