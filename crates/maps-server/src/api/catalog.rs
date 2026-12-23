@@ -7,7 +7,7 @@ use crate::catalog::index::LayerIndex;
 use crate::catalog::marks::Window;
 use crate::catalog::table::LAYERS;
 use crate::catalog::{self, Ask, LANGS, Marks, View};
-use crate::data::{Dataset, FeatureSet};
+use crate::data::Dataset;
 use crate::error::{ApiError, ApiResult, Query};
 use crate::store::{Theme, now};
 use crate::web::none_match;
@@ -35,7 +35,7 @@ fn dataset(app: &App, id: Option<&str>) -> ApiResult<Option<Arc<Dataset>>> {
 }
 
 enum Ready<'a> {
-    Yes(&'a FeatureSet, &'a LayerIndex),
+    Yes(&'a LayerIndex),
     /// It is being built.
     Soon,
     /// There are no features, or they could not be indexed.
@@ -48,7 +48,7 @@ fn ready(d: Option<&Dataset>) -> Ready<'_> {
         Some(f) => match f.layers() {
             None => Ready::Soon,
             Some(None) => Ready::Never,
-            Some(Some(i)) => Ready::Yes(f, i),
+            Some(Some(i)) => Ready::Yes(i),
         },
     }
 }
@@ -77,7 +77,7 @@ pub async fn catalog(
                 .map(|t| &**t)
                 .collect();
             match (ready(d.as_deref()), &d) {
-                (Ready::Yes(_, index), Some(d)) => {
+                (Ready::Yes(index), Some(d)) => {
                     layers = catalog::map_layers(d, index, &over_map, now())
                         .map_err(|e| corrupted(d, "layer index", e))?;
                 }
@@ -238,8 +238,8 @@ pub async fn objects(
                         }
                     }
                     None => {
-                        let (set, index, d) = match (&state, &d) {
-                            (Ready::Yes(set, index), Some(d)) => (set, index, d),
+                        let (index, d) = match (&state, &d) {
+                            (Ready::Yes(index), Some(d)) => (index, d),
                             (Ready::Soon, _) => {
                                 waiting = true;
                                 continue;
@@ -251,12 +251,12 @@ pub async fn objects(
                             (None, Some(l)) => View::builtin(l, index),
                             (None, None) => continue,
                         };
-                        let damaged = |e| corrupted(d, "features.jgf", e);
+                        let damaged = |e| corrupted(d, "layer index", e);
                         if names.is_none() {
                             names = Some(catalog::matching(index, &words).map_err(damaged)?);
                         }
                         let names = names.as_ref().unwrap_or(&None);
-                        catalog::map_marks(set, index, &view, &ask, names).map_err(damaged)?
+                        catalog::map_marks(index, &view, &ask, names).map_err(damaged)?
                     }
                 };
                 out.insert(id.clone(), marks);

@@ -399,6 +399,39 @@ async fn marks_search_and_shapes() {
     assert_eq!(get(&r, "parks")["shapes"], json!([]));
 }
 
+/// Blocks of the feature file hold thousands of objects: reading them for the
+/// shapes of a window took a quarter of a second when it was seen first.
+#[tokio::test(flavor = "multi_thread")]
+async fn shapes_do_not_need_the_feature_file() {
+    use std::os::unix::fs::FileExt;
+    let s = server(false).await;
+    let mut c = s.client();
+    let near = "71.38,51.09,71.46,51.13";
+    // Waits for the index; there are no shapes at this zoom.
+    c.get(&url("parks", KZ, 6.0, "")).await.json();
+    let path = s.config.data_dir.join("datasets/kz/1/features.jgf");
+    let sections = {
+        let f = geoformat::Container::open(&path, geoformat::FileKind::Features).unwrap();
+        f.raw(*b"FTRD").unwrap().len()
+    };
+    // The blocks come first. The server has the same file mapped.
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    file.write_all_at(&vec![0; sections], 64).unwrap();
+    let blocks = geoformat::features::FeatureFile::open(&path).unwrap();
+    assert!(blocks.block(0).is_err(), "the blocks are gone");
+    for zoom in [11.0, 13.0, 18.0] {
+        let r = c.get(&url("parks", near, zoom, "")).await;
+        assert_eq!(r.status, 200, "{zoom}: {r:?}");
+        let shapes = &r.json()["layers"]["parks"]["shapes"];
+        assert_eq!(shapes[0]["id"], "w6", "{zoom}");
+        assert_eq!(
+            shapes[0]["coordinates"][0][0].as_array().unwrap().len(),
+            5,
+            "{zoom}"
+        );
+    }
+}
+
 /// Moving the map does not regroup what stays in sight.
 #[tokio::test(flavor = "multi_thread")]
 async fn groups_do_not_depend_on_the_window() {
