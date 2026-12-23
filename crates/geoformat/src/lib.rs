@@ -4,6 +4,7 @@
 pub mod codec;
 pub mod container;
 pub mod features;
+pub mod raster;
 pub mod tile;
 
 pub use container::{BlobReader, Container, FileKind};
