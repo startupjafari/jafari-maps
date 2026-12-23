@@ -69,6 +69,9 @@ describe('a new source', () => {
     expect(formatOf('https://x.kz/a.GeoJSON?key=1')).toBe('geojson');
     expect(formatOf('https://x.kz/ows?SERVICE=WFS&request=GetFeature')).toBe('wfs');
     expect(formatOf('https://x.kz/data.parquet')).toBe('geoparquet');
+    expect(formatOf('Плотины.zip')).toBe('shapefile');
+    expect(formatOf('a.gpkg')).toBe('geopackage');
+    expect(formatOf('a.KMZ')).toBe('kml');
     expect(formatOf('https://x.kz/feed')).toBeNull();
   });
   it('guesses the fields, but not from words that only look like coordinates', () => {

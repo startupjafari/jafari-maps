@@ -121,10 +121,17 @@ function PictureOnMap({ layer, opacity }: { layer: CatalogLayer; opacity: number
   const map = useMap();
   const r = layer.raster;
   const id = `cat/${layer.id}`;
+  // A part of the picture is there closer than the rest: outside it has nothing at those zooms.
+  const closer = useMarks((s) => {
+    const v = s.view?.bbox;
+    const b = r?.detail?.bbox;
+    return !!v && !!b && v[0] >= b[0] && v[1] >= b[1] && v[2] <= b[2] && v[3] <= b[3];
+  });
   useEffect(() => {
-    if (r) map?.setImageOverlay(id, { url: imageUrl(layer), minZoom: r.minZoom, maxZoom: r.maxZoom, bounds: r.bbox, opacity });
+    const part = closer ? r?.detail : null;
+    if (r) map?.setImageOverlay(id, { url: imageUrl(layer), minZoom: r.minZoom, maxZoom: part?.maxZoom ?? r.maxZoom, bounds: part?.bbox ?? r.bbox, opacity });
     // Another version has other addresses.
-  }, [map, id, r?.version, opacity]);
+  }, [map, id, r?.version, closer, opacity]);
   useEffect(() => () => map?.setImageOverlay(id, null), [map, id]);
   return null;
 }

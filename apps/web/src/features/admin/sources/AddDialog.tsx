@@ -98,7 +98,7 @@ export function ImportDialog({ target, onClose, onDone }: { target?: SourceState
             ref={input}
             type="file"
             hidden
-            accept=".geojson,.json,.csv,.kml,.gpx,.xml,.parquet,.geoparquet"
+            accept=".geojson,.json,.csv,.tsv,.kml,.kmz,.gpx,.xml,.parquet,.geoparquet,.zip,.gpkg"
             onChange={(e) => {
               const picked = e.target.files?.[0];
               e.target.value = '';
