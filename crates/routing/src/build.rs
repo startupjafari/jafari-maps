@@ -4,8 +4,8 @@ use crate::cells::{self, Built, Net};
 use crate::cost::{PROFILES, TRUCK};
 use crate::cut;
 use crate::format::{
-    self, Attr, PAGE_COLUMNS, SCHEMA_CELLS, Seg, TREE, TURN, View, coarse, flag, node, snap_bit,
-    tag, tree_levels,
+    self, Attr, PAGE_COLUMNS, SCHEMA_CELLS, Seg, TREE, TURN, View, flag, node, snap_bit, tag,
+    tree_levels,
 };
 use crate::heights::TerrainStats;
 use crate::import::{self, Network};
@@ -13,7 +13,6 @@ use crate::pages;
 use crate::roads::Roads;
 use crate::states;
 use crate::vehicle::{Limits, Vehicle};
-use geocore::varint::{self, Cursor};
 use geocore::{BBox, Coord};
 use geoformat::{Container, ContainerWriter, FileKind};
 use serde::Serialize;
@@ -158,36 +157,30 @@ fn write_roads(
         own.raw(t, data)?;
         Ok(())
     };
-    let nodes: Vec<_> = (net.nodes.iter().zip(&net.node_flags))
-        .map(|(c, f)| {
-            let [x, y] = c.map(|v| v as u32 ^ TURN);
-            (f & node::UNUSED == 0).then_some([x, y, u32::from(*f)])
-        })
-        .collect();
-    raw(tag::NODES, &pages::pack(&nodes)?)?;
-    drop(nodes);
+    let nodes = net.nodes.iter().zip(&net.node_flags).map(|(c, f)| {
+        let [x, y] = c.map(|v| v as u32 ^ TURN);
+        (f & node::UNUSED == 0).then_some([x, y, u32::from(*f)])
+    });
+    raw(tag::NODES, &pages::pack_rows(nodes)?)?;
     net.node_flags = Vec::new();
-    let column = |v: &[u32]| pages::pack(&v.iter().map(|v| Some([*v])).collect::<Vec<_>>());
+    let column = |v: &[u32]| pages::pack_rows(v.iter().map(|v| Some([*v])));
     raw(tag::ADJ_INDEX, &column(&net.adj_index)?)?;
     raw(tag::ADJ, &column(&net.adj)?)?;
     net.adj = Vec::new();
     net.adj_index = Vec::new();
     raw(tag::TREE, &pages::pack(&tree(net))?)?;
-    let (geom, places) = shapes(net)?;
-    raw(tag::GEOM, &geom)?;
-    drop(geom);
+    raw(tag::GEOM, &net.geom)?;
     net.geom = Vec::new();
-    let (segs, attrs, sets) = records(net, &places, &snap);
-    raw(tag::SEGS, &pages::pack(&segs)?)?;
+    let (segs, attrs, sets) = records(net, &snap)?;
+    raw(tag::SEGS, &segs)?;
     drop(segs);
     raw(tag::ATTRS, bytemuck::cast_slice(&attrs))?;
     raw(tag::SNAP_SETS, bytemuck::cast_slice(&sets))?;
     raw(tag::HEADS, bytemuck::cast_slice(&net.heads))?;
     if slopes {
-        let rows: Vec<_> = (net.grades.iter().zip(&net.segs))
-            .map(|(g, s)| used(s).then_some(g.map(u32::from)))
-            .collect();
-        raw(tag::GRADES, &pages::pack(&rows)?)?;
+        let rows =
+            (net.grades.iter().zip(&net.segs)).map(|(g, s)| used(s).then_some(g.map(u32::from)));
+        raw(tag::GRADES, &pages::pack_rows(rows)?)?;
     }
     raw(tag::NAME_INDEX, bytemuck::cast_slice(&net.name_index))?;
     raw(tag::NAMES, &net.names)?;
@@ -202,6 +195,10 @@ fn write_roads(
         list.sort_unstable();
         raw(t, bytemuck::cast_slice(&list))?;
     }
+    let gates: Vec<u32> = net.gates.iter().map(|g| g.0).collect();
+    let nodes: Vec<[i64; 2]> = net.gates.iter().map(|g| g.1).collect();
+    raw(tag::GATES, bytemuck::cast_slice(&gates))?;
+    raw(tag::GATE_NODES, bytemuck::cast_slice(&nodes))?;
     raw(tag::LEAVES, bytemuck::cast_slice(&net.leaves))?;
     let mut leaf_of = Vec::new();
     for (w, leaf) in net.leaves.windows(2).zip(0u32..) {
@@ -282,51 +279,9 @@ fn write_costs(
     Ok(limits)
 }
 
-/// Inner points of all segments, see `View::points`, and their places.
-fn shapes(net: &Network) -> anyhow::Result<(Vec<u8>, Vec<u32>)> {
-    let mut out = Vec::new();
-    let mut places = Vec::with_capacity(net.segs.len());
-    let mut deltas = Vec::new();
-    for s in &net.segs {
-        anyhow::ensure!(out.len() < 1 << 31, "too many road points for one graph");
-        let at = (out.len() as u32) << 1;
-        if s.geom == 0 {
-            places.push(at);
-            continue;
-        }
-        places.push(at | 1);
-        let mut c = Cursor::new(&net.geom[s.geom as usize * 4..]);
-        let n = c.count()?;
-        let mut p = net.nodes[s.from as usize];
-        let mut last = p.map(coarse);
-        deltas.clear();
-        for _ in 0..n {
-            for k in 0..2 {
-                p[k] += c.signed()? as i32;
-                let v = coarse(p[k]);
-                let d = v - last[k];
-                deltas.push((d << 1 ^ d >> 31) as u32);
-                last[k] = v;
-            }
-        }
-        let width = 32 - deltas.iter().fold(0, |a, d| a | d).leading_zeros();
-        varint::put(&mut out, n as u64);
-        out.push(width as u8);
-        let mut bits = pages::Bits::new(&mut out);
-        for d in &deltas {
-            bits.put(*d, width);
-        }
-        bits.finish();
-    }
-    out.extend_from_slice(&[0; 8]);
-    Ok((out, places))
-}
-
-type Row = Option<[u32; PAGE_COLUMNS]>;
-
 /// Segments as they are stored. Attributes come in a few thousand
 /// combinations, so they are kept apart, the most frequent first.
-fn records(net: &Network, places: &[u32], snap: &[u16]) -> (Vec<Row>, Vec<Attr>, Vec<u16>) {
+fn records(net: &Network, snap: &[u16]) -> anyhow::Result<(Vec<u8>, Vec<Attr>, Vec<u16>)> {
     let attr = |s: &Seg| Attr {
         flags: s.flags,
         limit: s.limit,
@@ -338,29 +293,24 @@ fn records(net: &Network, places: &[u32], snap: &[u16]) -> (Vec<Row>, Vec<Attr>,
     let (attrs, numbers) = frequent(real().map(|(s, _)| attr(s)));
     let (sets, set_numbers) = frequent(real().map(|(_, b)| *b));
     let mut name = 0;
-    let rows = net
-        .segs
-        .iter()
-        .zip(places)
-        .zip(snap)
-        .map(|((s, geom), bits)| {
-            if !used(s) {
-                return None;
-            }
-            if s.name != 0 {
-                name = s.name;
-            }
-            Some([
-                s.from,
-                s.to,
-                *geom,
-                s.len_cm,
-                name << 1 | u32::from(s.name != 0),
-                numbers[&attr(s)],
-                set_numbers[bits],
-            ])
-        });
-    (rows.collect(), attrs, sets)
+    let rows = net.segs.iter().zip(snap).map(|(s, bits)| {
+        if !used(s) {
+            return None;
+        }
+        if s.name != 0 {
+            name = s.name;
+        }
+        Some([
+            s.from,
+            s.to,
+            s.geom,
+            s.len_cm,
+            name << 1 | u32::from(s.name != 0),
+            numbers[&attr(s)],
+            set_numbers[bits],
+        ])
+    });
+    Ok((pages::pack_rows::<PAGE_COLUMNS>(rows)?, attrs, sets))
 }
 
 /// Different values, the most frequent first, and their numbers.
@@ -397,21 +347,12 @@ fn tree(net: &Network) -> Vec<Option<[u32; 4]>> {
         .segs
         .chunks(TREE)
         .map(|segs| {
-            let mut b = EMPTY;
+            let (mut b, mut line) = (EMPTY, Vec::<Coord>::new());
             for s in segs.iter().filter(|s| used(s)) {
-                let [x, y] = net.nodes[s.from as usize];
-                let mut p = [x, y];
-                join(&mut b, [x, y, x, y]);
-                let [x, y] = net.nodes[s.to as usize];
-                join(&mut b, [x, y, x, y]);
-                if s.geom != 0 {
-                    let mut c = Cursor::new(&net.geom[s.geom as usize * 4..]);
-                    for _ in 0..c.count().unwrap_or(0) {
-                        for v in &mut p {
-                            *v += c.signed().unwrap_or(0) as i32;
-                        }
-                        join(&mut b, [p[0], p[1], p[0], p[1]]);
-                    }
+                // The points were written just now, they cannot be damaged.
+                let _ = net.points(s, &mut line);
+                for p in &line {
+                    join(&mut b, [p.lon, p.lat, p.lon, p.lat]);
                 }
             }
             b

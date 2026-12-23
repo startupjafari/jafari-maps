@@ -10,6 +10,7 @@ pub mod check;
 mod cost;
 mod cut;
 mod format;
+mod gates;
 mod guide;
 mod heap;
 mod heights;
@@ -31,6 +32,7 @@ mod vehicle;
 
 pub use build::{ProfileStats, Stats, build};
 pub use cancel::Cancel;
+pub use gates::Gate;
 pub use heights::TerrainStats;
 pub use phrases::Lang;
 pub use route::{

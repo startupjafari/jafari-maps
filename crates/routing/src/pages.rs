@@ -103,12 +103,24 @@ impl<'a> Pages<'a> {
     }
 }
 
-/// Rows without a value may only be the last ones of a page.
 pub fn pack<const N: usize>(rows: &[Option<[u32; N]>]) -> anyhow::Result<Vec<u8>> {
+    pack_rows(rows.iter().copied())
+}
+
+/// Rows without a value may only be the last ones of a page.
+pub fn pack_rows<const N: usize>(
+    mut rows: impl Iterator<Item = Option<[u32; N]>>,
+) -> anyhow::Result<Vec<u8>> {
     const { assert!(N <= COLUMNS) };
-    let mut ends = Vec::with_capacity(rows.len().div_ceil(ROWS));
-    let mut data: Vec<u8> = Vec::new();
-    for page in rows.chunks(ROWS) {
+    let (mut ends, mut data) = (Vec::new(), Vec::<u8>::new());
+    let (mut page, mut total) = (Vec::with_capacity(ROWS), 0u32);
+    loop {
+        page.clear();
+        page.extend(rows.by_ref().take(ROWS));
+        if page.is_empty() {
+            break;
+        }
+        total += page.len() as u32;
         let count = page.iter().take_while(|r| r.is_some()).count();
         debug_assert!(page[count..].iter().all(Option::is_none));
         data.push(count as u8);
@@ -142,7 +154,7 @@ pub fn pack<const N: usize>(rows: &[Option<[u32; N]>]) -> anyhow::Result<Vec<u8>
         bits.finish();
         ends.extend_from_slice(&u32::try_from(data.len())?.to_le_bytes());
     }
-    let head = [(rows.len() as u32).to_le_bytes(), (N as u32).to_le_bytes()].concat();
+    let head = [total.to_le_bytes(), (N as u32).to_le_bytes()].concat();
     Ok([&head, &ends, &data, &[0u8; 8][..]].concat())
 }
 

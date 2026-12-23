@@ -9,9 +9,7 @@ use crate::table::Table;
 use crate::vehicle::Limits;
 use bytemuck::{Pod, Zeroable};
 use geocore::Coord;
-#[cfg(test)]
-use geocore::varint;
-use geocore::varint::Cursor;
+use geocore::varint::{self, Cursor};
 use geoformat::Container;
 
 /// Version of the sections below, stored in `META`.
@@ -357,6 +355,10 @@ pub mod tag {
     /// Trucks: limits by directed segment and by junction.
     pub const THROUGH: [u8; 4] = *b"THRU";
     pub const PASSAGE: [u8; 4] = *b"PASS";
+    /// Segments that pass a border line, and the numbers their ends have in
+    /// OpenStreetMap, `[i64; 2]` each.
+    pub const GATES: [u8; 4] = *b"GATE";
+    pub const GATE_NODES: [u8; 4] = *b"GATN";
     /// Costs over the cells of a level: `I` — where they begin, `D` — costs.
     pub const fn costs(profile: usize, level: usize, part: u8) -> [u8; 4] {
         [b'0' + profile as u8, b'L', b'0' + level as u8, part]
@@ -628,6 +630,44 @@ pub fn coarse(v: i32) -> i32 {
     (v + FINE / 2).div_euclid(FINE)
 }
 
+/// Inner points of a segment that begins at the first point: their number,
+/// `varint`; width in bits, a byte; then the differences in [`FINE`] units,
+/// east and north in turn. 8 bytes must follow the last ones.
+pub fn pack_points(line: &[Coord], out: &mut Vec<u8>) {
+    let small = line.iter().map(|c| [coarse(c.lon), coarse(c.lat)]);
+    let deltas: Vec<u32> = (small.clone().skip(1).zip(small))
+        .flat_map(|(b, a)| [b[0] - a[0], b[1] - a[1]])
+        .map(|d| (d << 1 ^ d >> 31) as u32)
+        .collect();
+    let width = 32 - deltas.iter().fold(0, |a, d| a | d).leading_zeros();
+    varint::put(out, line.len() as u64 - 1);
+    out.push(width as u8);
+    let mut bits = crate::pages::Bits::new(out);
+    for d in &deltas {
+        bits.put(*d, width);
+    }
+    bits.finish();
+}
+
+pub fn unpack_points(raw: &[u8], first: Coord, out: &mut Vec<Coord>) -> Result<(), Damaged> {
+    let mut c = Cursor::new(raw);
+    let n = c.varint().map_err(|_| Damaged)? as usize;
+    let width = u32::from(c.u8().map_err(|_| Damaged)?);
+    let rest = c.take(c.remaining()).map_err(|_| Damaged)?;
+    if n > 1 << 16 || width > 32 {
+        return Err(Damaged);
+    }
+    let mut p = [coarse(first.lon), coarse(first.lat)];
+    for i in 0..n {
+        for (k, v) in p.iter_mut().enumerate() {
+            let d = crate::pages::bits(rest, width, i * 2 + k).ok_or(Damaged)?;
+            *v = v.wrapping_add((d >> 1) as i32 ^ -((d & 1) as i32));
+        }
+        out.push(Coord::new(p[0].wrapping_mul(FINE), p[1].wrapping_mul(FINE)));
+    }
+    Ok(())
+}
+
 /// Borrowed view of the mapped file. Indexes are checked on every access: a
 /// damaged file must be an error, and reading all of it on open is too slow.
 #[derive(Clone, Copy)]
@@ -851,7 +891,7 @@ impl<'a> View<'a> {
         if let Segs::Paged(..) = self.segs {
             if s.geom & 1 != 0 {
                 let at = (s.geom >> 1) as usize;
-                self.inner(self.geom.get(at..).ok_or(Damaged)?, p, out)?;
+                unpack_points(self.geom.get(at..).ok_or(Damaged)?, p, out)?;
             }
         } else if s.geom != 0 {
             let raw = self.geom.get(s.geom as usize * 4..).ok_or(Damaged)?;
@@ -872,27 +912,6 @@ impl<'a> View<'a> {
             }
         }
         out.push(self.node(s.to)?);
-        Ok(())
-    }
-
-    /// Inner points: their number, `varint`; width in bits, a byte; then the
-    /// differences in [`FINE`] units, east and north in turn.
-    fn inner(&self, raw: &[u8], first: Coord, out: &mut Vec<Coord>) -> Result<(), Damaged> {
-        let mut c = Cursor::new(raw);
-        let n = c.varint().map_err(|_| Damaged)? as usize;
-        let width = u32::from(c.u8().map_err(|_| Damaged)?);
-        let rest = c.take(c.remaining()).map_err(|_| Damaged)?;
-        if n > 1 << 16 || width > 32 {
-            return Err(Damaged);
-        }
-        let mut p = [coarse(first.lon), coarse(first.lat)];
-        for i in 0..n {
-            for (k, v) in p.iter_mut().enumerate() {
-                let d = crate::pages::bits(rest, width, i * 2 + k).ok_or(Damaged)?;
-                *v = v.wrapping_add((d >> 1) as i32 ^ -((d & 1) as i32));
-            }
-            out.push(Coord::new(p[0].wrapping_mul(FINE), p[1].wrapping_mul(FINE)));
-        }
         Ok(())
     }
 
