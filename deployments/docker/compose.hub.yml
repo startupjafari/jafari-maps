@@ -1,0 +1,53 @@
+# Data Hub: the machine with the internet that prepares signed packages. Not
+# an addition to compose.yml but a stack of its own:
+#   install -d -o 10001 -g 10001 -m 0700 /srv/hub /srv/hub/repo
+#   HUB_DIR=/srv/hub HUB_KEY=/etc/jafari-maps/package.key \
+#     docker compose -f compose.hub.yml up -d
+# HUB_KEY signs the packages: owner 10001, mode 0600, others are refused. Commands by hand,
+# with the schedule stopped (one process works with the database):
+#   docker compose -f compose.hub.yml stop hub
+#   docker compose -f compose.hub.yml run --rm hub sources list
+name: jafari-maps-hub
+x-hub: &hub
+  image: jafari-maps:${MAPS_VERSION:-0.3.0}
+  entrypoint: [/usr/local/bin/jmaps-hub]
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+services:
+  # Schedule: sync, pack, publish. The only one with the key and the way out.
+  hub:
+    <<: *hub
+    # HUB_ARGS: what to pack, for example `--maps kazakhstan`; see run --help.
+    command: run ${HUB_ARGS:-}
+    healthcheck: { disable: true }
+    environment:
+      JMAPS_PACKAGE_KEY: /run/package.key
+      JMAPS_GATEWAY: ${HUB_PROXY:-}
+      JMAPS_CONTACT: ${HUB_CONTACT:-}
+      JMAPS_INTERNAL_NET: ${HUB_INTERNAL_NET:-}
+    volumes:
+      - ${HUB_DIR:?set HUB_DIR to a directory of uid 10001}:/var/lib/jafari-maps/hub
+      - ${HUB_KEY:?set HUB_KEY to the file with the signing key}:/run/package.key:ro
+      # Maps for pack-map, optional: a directory with datasets/.
+      - ${MAPS_DATA:-data}:/var/lib/jafari-maps/data:ro
+    networks: [out]
+
+  # The repository for the servers: it sees only the published files.
+  repository:
+    <<: *hub
+    command: [serve]
+    ports: ["${HUB_BIND:-127.0.0.1}:${HUB_PORT:-9240}:9240"]
+    volumes:
+      - ${HUB_DIR:?set HUB_DIR to a directory of uid 10001}/repo:/var/lib/jafari-maps/hub/repo:ro
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9240 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q ' 200'"]
+      interval: 10s
+      timeout: 3s
+    networks: [office]
+networks:
+  out:
+  office:
+volumes:
+  data:

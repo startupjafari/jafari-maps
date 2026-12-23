@@ -31,6 +31,8 @@ spec:
 #       ports:
 #         - port: 636
 # ---
+# The same for sources inside the organization (JMAPS_INTERNAL_NET) and for a
+# repository of updates: their addresses and ports, nothing wider.
 # Narrow `from` to your Ingress controller and Prometheus.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

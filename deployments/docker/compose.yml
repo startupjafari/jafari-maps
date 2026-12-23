@@ -6,11 +6,12 @@
 #   compose.airgap.yml  a network without a way out
 #   compose.manage.yml  Map Data Center: maps are installed from the browser
 #   compose.ldap.yml    signing in through LDAP or Active Directory
+# Data Hub, on another machine: compose.hub.yml, by itself.
 # A copy of the state: docker compose -f … --profile backup run --rm backup
 name: jafari-maps
 services:
   server:
-    image: jafari-maps:${MAPS_VERSION:-0.2.0}
+    image: jafari-maps:${MAPS_VERSION:-0.3.0}
     build:
       context: ../..
       dockerfile: deployments/docker/Dockerfile
@@ -24,6 +25,11 @@ services:
       JMAPS_PUBLIC_URL: ${MAPS_PUBLIC_URL:-http://127.0.0.1:${MAPS_PORT:-9200}}
       JMAPS_TRUSTED_PROXIES: ${MAPS_TRUSTED_PROXIES:-}
       JMAPS_METRICS_TOKEN: ${MAPS_METRICS_TOKEN:-}
+      # Sources and updates, docs/INSTALL.md. Empty means not used.
+      JMAPS_INTERNAL_NET: ${MAPS_INTERNAL_NET:-}
+      JMAPS_GATEWAY: ${MAPS_PROXY:-}
+      JMAPS_CONTACT: ${MAPS_CONTACT:-}
+      JMAPS_UPDATES_URL: ${MAPS_UPDATES_URL:-}
     ports: ["${MAPS_BIND:-127.0.0.1}:${MAPS_PORT:-9200}:9200"]
     volumes:
       - ${MAPS_DATA:?set MAPS_DATA to the directory with datasets/}:/var/lib/jafari-maps/data:ro
@@ -31,7 +37,7 @@ services:
 
   # The key (master.key) is not in the copy: keep it separately.
   backup:
-    image: jafari-maps:${MAPS_VERSION:-0.2.0}
+    image: jafari-maps:${MAPS_VERSION:-0.3.0}
     profiles: [backup]
     network_mode: none
     read_only: true

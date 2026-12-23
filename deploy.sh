@@ -6,7 +6,9 @@ ROOT=$PWD
 
 # ---------------------------------------------------------------- настройки --
 VARS=(DEPLOY_STATE_DIR DEPLOY_BIND DEPLOY_PORT_SERVER DEPLOY_PORT_WEB
-  DEPLOY_REGION DEPLOY_PRIVATE DEPLOY_MODE DEPLOY_SKIP_BUILD DEPLOY_JOBS
+  DEPLOY_PORT_HUB DEPLOY_REGION DEPLOY_PRIVATE DEPLOY_MODE DEPLOY_MANAGE
+  DEPLOY_INTERNAL_NET DEPLOY_GATEWAY DEPLOY_CONTACT DEPLOY_UPDATES_URL
+  DEPLOY_SKIP_BUILD DEPLOY_JOBS
   DEPLOY_SIGN_KEY DEPLOY_IMAGE_TAG)
 load_settings() {
   local v line
@@ -23,6 +25,8 @@ load_settings() {
   : "${DEPLOY_STATE_DIR:=.deploy}" "${DEPLOY_BIND:=127.0.0.1}"
   : "${DEPLOY_PORT_SERVER:=9200}" "${DEPLOY_PORT_WEB:=9210}" "${DEPLOY_REGION:=kazakhstan}"
   : "${DEPLOY_MODE:=on-premise}" "${DEPLOY_PRIVATE:=0}" "${DEPLOY_SKIP_BUILD:=0}" "${DEPLOY_JOBS:=}"
+  : "${DEPLOY_PORT_HUB:=9240}" "${DEPLOY_MANAGE:=0}" "${DEPLOY_INTERNAL_NET:=}"
+  : "${DEPLOY_GATEWAY:=}" "${DEPLOY_CONTACT:=}" "${DEPLOY_UPDATES_URL:=}"
   [[ $DEPLOY_STATE_DIR = /* ]] || DEPLOY_STATE_DIR=$ROOT/$DEPLOY_STATE_DIR
   [[ $DEPLOY_STATE_DIR =~ ^/[^/]+/[^/]+ ]] || die "DEPLOY_STATE_DIR слишком близко к корню: $DEPLOY_STATE_DIR"
   [[ $DEPLOY_REGION =~ ^[a-z][a-z0-9-]*$ ]] || die "DEPLOY_REGION: недопустимое имя"
@@ -32,7 +36,8 @@ load_settings() {
   : "${DEPLOY_SIGN_KEY:=$DEPLOY_STATE_DIR/release.key}" "${DEPLOY_IMAGE_TAG:=$VERSION}"
   [[ $DEPLOY_IMAGE_TAG =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || die "DEPLOY_IMAGE_TAG: недопустимое имя"
   PIDS=$DEPLOY_STATE_DIR/pids LOGS=$DEPLOY_STATE_DIR/logs DATA=$DEPLOY_STATE_DIR/data
-  JMAPS=$ROOT/target/release/jmaps
+  HUB=$DEPLOY_STATE_DIR/hub
+  JMAPS=$ROOT/target/release/jmaps JMAPS_HUB=$ROOT/target/release/jmaps-hub
   if [[ -n $DEPLOY_JOBS ]]; then export CARGO_BUILD_JOBS=$DEPLOY_JOBS; fi
 }
 
@@ -59,11 +64,11 @@ use_node() {
 }
 component() {
   case ${1:-server} in
-    server | web) echo "${1:-server}" ;;
-    *) usage_error "Неизвестный компонент: $1. Есть server и web." ;;
+    server | web | hub) echo "${1:-server}" ;;
+    *) usage_error "Неизвестный компонент: $1. Есть server, web и hub." ;;
   esac
 }
-port_of() { if [[ $1 = server ]]; then echo "$DEPLOY_PORT_SERVER"; else echo "$DEPLOY_PORT_WEB"; fi; }
+port_of() { local v=DEPLOY_PORT_${1^^}; echo "${!v}"; }
 url_of() {
   local host=$DEPLOY_BIND
   if [[ $host = 0.0.0.0 ]]; then host=127.0.0.1; fi
@@ -113,19 +118,31 @@ Jafari Maps — ./deploy.sh <команда>
   test                    проверки проекта, как в CI
   data [list|fetch|build|verify]
                           данные карты региона DEPLOY_REGION; build — скачанное → карта
+  sources [действие]      источники открытых данных в Hub: list, check, add…
+  hub <команда>...        Data Hub: sync, import, pack, pack-map, publish, run; hub --help
+                          каталог — .deploy/hub, подпись — ключом DEPLOY_SIGN_KEY
   package <действие>      пакеты карты .jmp: keygen, trust, create, inspect, install
   bundle [--no-image] [--map пакет.jmp]...
                           собрать подписанную поставку для сервера без интернета
-  reset [server|data] [--yes]
-                          server — учётные записи и места; data — собранные карты
+  reset [server|data|hub] [--yes]
+                          server — учётные записи и места; data — собранные карты;
+                          hub — данные, пакеты и репозиторий Data Hub
   switch <ref> | -        сменить ветку или тег и поднять заново
   config                  действующие настройки
 
-Компоненты: server — API и собранный Web; web — dev-сервер интерфейса с горячей заменой.
+Компоненты: server — API и собранный Web; web — dev-сервер интерфейса с горячей заменой;
+hub — раздача репозитория пакетов, который собрал Data Hub.
 Настройки: deploy.env.example.
 T
 }
-cmd_config() { local v; for v in "${VARS[@]}"; do printf '%s=%s\n' "$v" "${!v}"; done; }
+cmd_config() {
+  local v x
+  for v in "${VARS[@]}"; do
+    x=${!v}
+    if [[ $v = DEPLOY_GATEWAY && $x = *@* ]]; then x=${x%%://*}://…@${x##*@}; fi
+    printf '%s=%s\n' "$v" "$x"
+  done
+}
 
 cmd_doctor() {
   local bad=0 c p
@@ -134,7 +151,7 @@ cmd_doctor() {
   if (use_rust) 2>/dev/null; then ok Rust; else no Rust "установите rustup"; fi
   if (use_node) 2>/dev/null; then ok "Node $(<.nvmrc) и pnpm"; else no "Node $(<.nvmrc) и pnpm" "nvm install $(<.nvmrc)"; fi
   for c in curl jq ss cc setsid; do if command -v "$c" >/dev/null; then ok "$c"; else no "$c" "не установлен"; fi; done
-  for c in server web; do
+  for c in server web hub; do
     p=$(port_of "$c")
     if pid_of "$c" >/dev/null; then ok "порт $p ($c) — наш"
     elif port_busy "$p"; then no "порт $p ($c)" "занят: смените DEPLOY_PORT_${c^^}"
@@ -146,8 +163,9 @@ cmd_doctor() {
 }
 
 build_jmaps() { use_rust; cargo build --release --locked -p jmaps; }
+build_hub() { use_rust; cargo build --release --locked -p datahub; }
 build_sdk() { use_rust; use_node; pnpm install --frozen-lockfile; pnpm --filter @jafari/maps build; }
-cmd_build() { build_jmaps; build_sdk; pnpm --filter ./apps/web build; }
+cmd_build() { build_jmaps; build_hub; build_sdk; pnpm --filter ./apps/web build; }
 
 wait_url() { # имя адрес
   for _ in {1..120}; do
@@ -167,6 +185,13 @@ cmd_up() {
     launch web env MAPS_API="$(url_of server)" pnpm --filter ./apps/web exec vite \
       --host "$DEPLOY_BIND" --port "$DEPLOY_PORT_WEB" --strictPort
     wait_url web "$(url_of web)/"
+  elif [[ $c = hub ]]; then
+    if [[ $DEPLOY_SKIP_BUILD != 1 ]]; then build_hub; fi
+    [[ -x $JMAPS_HUB ]] || die "нет сборки: ./deploy.sh build"
+    [[ -f $HUB/repo/catalog.json ]] ||
+      die "репозитория ещё нет: ./deploy.sh hub sync, затем hub pack и hub publish (docs/INSTALL.md)"
+    launch hub "$JMAPS_HUB" --dir "$HUB" serve --listen "$DEPLOY_BIND:$DEPLOY_PORT_HUB"
+    wait_url hub "$(url_of hub)/healthz"
   else
     if [[ $DEPLOY_SKIP_BUILD != 1 ]]; then cmd_build; fi
     [[ -x $JMAPS && -f apps/web/dist/index.html ]] || die "нет сборки: ./deploy.sh build"
@@ -175,6 +200,12 @@ cmd_up() {
     local args=(--listen "$DEPLOY_BIND:$DEPLOY_PORT_SERVER" --state-dir "$DATA/server"
       --web "$ROOT/apps/web/dist" --trusted-origin "$(url_of web)")
     if [[ $DEPLOY_PRIVATE = 1 ]]; then args+=(--private); fi
+    if [[ $DEPLOY_MANAGE = 1 ]]; then args+=(--manage-data); fi
+    if [[ -n $DEPLOY_INTERNAL_NET ]]; then args+=(--internal-net "$DEPLOY_INTERNAL_NET"); fi
+    # Не аргументом: в адресе прокси бывает пароль, а аргументы видны всем.
+    if [[ -n $DEPLOY_GATEWAY ]]; then export JMAPS_GATEWAY=$DEPLOY_GATEWAY; fi
+    if [[ -n $DEPLOY_CONTACT ]]; then args+=(--contact "$DEPLOY_CONTACT"); fi
+    if [[ -n $DEPLOY_UPDATES_URL ]]; then args+=(--updates-url "$DEPLOY_UPDATES_URL"); fi
     launch server "$JMAPS" --data "$DATA" serve "${args[@]}"
     wait_url server "$(url_of server)/readyz"
     # Одноразовый ключ первого входа сервер пишет только в свой журнал.
@@ -183,12 +214,12 @@ cmd_up() {
   print_status || true
 }
 cmd_down() {
-  if [[ $# -gt 0 ]]; then local c; c=$(component "$1"); stop_one "$c"; else stop_one web; stop_one server; fi
+  if [[ $# -gt 0 ]]; then local c; c=$(component "$1"); stop_one "$c"; else stop_one web; stop_one server; stop_one hub; fi
 }
 print_status() {
   local c path rc=0
-  for c in server web; do
-    path=/; if [[ $c = server ]]; then path=/readyz; fi
+  for c in server web hub; do
+    case $c in server) path=/readyz ;; web) path=/ ;; hub) path=/healthz ;; esac
     if ! pid_of "$c" >/dev/null; then
       say "$c  остановлен"
       if [[ $c = server ]]; then rc=1; fi
@@ -217,6 +248,18 @@ cmd_package() {
   if [[ $DEPLOY_SKIP_BUILD != 1 || ! -x $JMAPS ]]; then build_jmaps; fi
   JMAPS_STATE=$DATA/server "$JMAPS" --data "$DATA" package "$@"
 }
+cmd_hub() {
+  local env=(JMAPS_DATA="$DATA")
+  if [[ $DEPLOY_SKIP_BUILD != 1 || ! -x $JMAPS_HUB ]]; then build_hub; fi
+  # Каталог закрытый: в нём ключи источников.
+  (umask 077; mkdir -p "$HUB")
+  # Ключ называем, только если он есть: иначе программа ответила бы про чужой файл.
+  if [[ -f $DEPLOY_SIGN_KEY ]]; then env+=(JMAPS_PACKAGE_KEY="$DEPLOY_SIGN_KEY"); fi
+  export JMAPS_GATEWAY=$DEPLOY_GATEWAY
+  env+=(JMAPS_CONTACT="$DEPLOY_CONTACT" JMAPS_INTERNAL_NET="$DEPLOY_INTERNAL_NET")
+  env "${env[@]}" "$JMAPS_HUB" --dir "$HUB" "$@"
+}
+cmd_sources() { cmd_hub sources "${@:-list}"; }
 
 # ------------------------------------------------------------------ поставка --
 IMAGE_CONTAINER='' BUNDLE_TMP=''
@@ -257,6 +300,7 @@ cmd_bundle() {
     # Программа та же, что в образе: одна сборка, одна проверка.
     IMAGE_CONTAINER=$(docker create "$tag")
     docker cp -q "$IMAGE_CONTAINER:/usr/local/bin/jmaps" "$dir/bin/jmaps"
+    docker cp -q "$IMAGE_CONTAINER:/usr/local/bin/jmaps-hub" "$dir/bin/jmaps-hub"
     docker cp -q "$IMAGE_CONTAINER:/usr/share/jafari-maps/web/." "$dir/web"
     docker rm "$IMAGE_CONTAINER" >/dev/null; IMAGE_CONTAINER=''
     debian=("$BUNDLE_TMP/debian")
@@ -266,20 +310,23 @@ cmd_bundle() {
     docker save "$tag" | gzip -n >"$dir/image/jafari-maps.tar.gz"
   else
     if [[ $DEPLOY_SKIP_BUILD != 1 ]]; then cmd_build; fi
-    [[ -x $JMAPS && -f apps/web/dist/index.html ]] || die "нет сборки: ./deploy.sh build"
-    cp "$JMAPS" "$dir/bin/jmaps"
+    [[ -x $JMAPS && -x $JMAPS_HUB && -f apps/web/dist/index.html ]] || die "нет сборки: ./deploy.sh build"
+    cp "$JMAPS" "$JMAPS_HUB" "$dir/bin"
     cp -R apps/web/dist/. "$dir/web"
   fi
-  "$dir/bin/jmaps" --version | grep -qF " $VERSION" || die "программа не той версии, что исходники"
+  for m in jmaps jmaps-hub; do
+    "$dir/bin/$m" --version | grep -qF " $VERSION" || die "$m не той версии, что исходники"
+  done
 
   cp deployments/install.sh "$dir/install.sh"
   cp -R deployments/{systemd,kubernetes,monitoring} "$dir"
   mkdir "$dir/compose"
   cp deployments/docker/compose*.yml "$dir/compose"
-  # На сервере образ загружают, а не собирают.
-  sed -i '/^    build:$/,/^      dockerfile:/d' "$dir/compose/compose.yml"
+  # На сервере образ загружают из поставки: ни сборки, ни обращений к реестру.
+  sed -i -e '/^    build:$/,/^      dockerfile:/d' \
+    -e 's/^\( *\)image: jafari-maps:.*/&\n\1pull_policy: never/' "$dir"/compose/compose{,.hub}.yml
   printf 'MAPS_VERSION=%s\n' "$DEPLOY_IMAGE_TAG" >"$dir/compose/.env"
-  sed -i "s/^    newTag: .*/    newTag: \"$DEPLOY_IMAGE_TAG\"/" "$dir"/kubernetes/{server,install-map}/kustomization.yaml
+  sed -i "s/^    newTag: .*/    newTag: \"$DEPLOY_IMAGE_TAG\"/" "$dir"/kubernetes/{server,install-map,hub}/kustomization.yaml
   cp README.md CHANGELOG.md docs/*.md docs/openapi.yaml "$dir/docs"
   cp LICENSE NOTICE packages/maps-sdk/Inter-OFL.txt "$dir/licenses"
   (use_rust; use_node; python3 deployments/sbom.py "$dir/licenses" "${debian[@]}")
@@ -298,7 +345,7 @@ cmd_bundle() {
   fi
   cp "$DEPLOY_SIGN_KEY.pub" "$dir/release.pub"
   chmod -R u=rwX,go=rX "$dir"
-  chmod 0755 "$dir/install.sh" "$dir/bin/jmaps"
+  chmod 0755 "$dir/install.sh" "$dir"/bin/*
   (cd "$dir" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) >"$BUNDLE_TMP/sums"
   install -m 0644 "$BUNDLE_TMP/sums" "$dir/SHA256SUMS"
   "$dir/bin/jmaps" package sign --key "$DEPLOY_SIGN_KEY" "$dir/SHA256SUMS" >/dev/null
@@ -315,15 +362,17 @@ cmd_bundle() {
 cmd_reset() {
   local what=server yes=0 a answer
   for a in "$@"; do
-    case $a in --yes) yes=1 ;; server | data) what=$a ;; *) usage_error "reset [server|data] [--yes]" ;; esac
+    case $a in --yes) yes=1 ;; server | data | hub) what=$a ;; *) usage_error "reset [server|data|hub] [--yes]" ;; esac
   done
   if [[ $what = data ]]; then say "Будут удалены собранные карты: $DATA/datasets (скачанные источники останутся)."
+  elif [[ $what = hub ]]; then say "Будут удалены данные источников, их ключи, пакеты и репозиторий: $HUB"
   else say "Будут удалены учётные записи, ключи, места и слои: $DATA/server"; fi
   if [[ $yes = 0 ]]; then
     [[ -t 0 ]] || usage_error "Нужно подтверждение: добавьте --yes"
     read -rp "Продолжить? [y/N] " answer
     [[ $answer = [yYдД]* ]] || { say Отменено; return; }
   fi
+  if [[ $what = hub ]]; then stop_one hub; rm -rf -- "${HUB:?}"; say Готово; return; fi
   stop_one server
   if [[ $what = data ]]; then rm -rf -- "${DATA:?}/datasets"; else rm -rf -- "${DATA:?}/server"; fi
   say Готово
@@ -348,14 +397,16 @@ cmd_test() {
   build_sdk
   pnpm -r --if-present typecheck
   pnpm -r --if-present test
-  if command -v shellcheck >/dev/null; then shellcheck deploy.sh deployments/install.sh; else say "shellcheck не установлен — проверка пропущена"; fi
+  cmd_sources check
+  if command -v cargo-deny >/dev/null; then cargo deny --locked check; else say "cargo-deny не установлен — проверка пропущена"; fi
+  if command -v shellcheck >/dev/null; then shellcheck deploy.sh deployments/*.sh; else say "shellcheck не установлен — проверка пропущена"; fi
 }
 
 load_settings
 command=${1:-help}; shift || true
 case $command in
   help | -h | --help) cmd_help ;;
-  doctor | up | down | status | logs | build | test | data | package | bundle | reset | switch | config) "cmd_$command" "$@" ;;
+  doctor | up | down | status | logs | build | test | data | package | hub | sources | bundle | reset | switch | config) "cmd_$command" "$@" ;;
   restart) c=$(component "$@"); cmd_down "$c"; cmd_up "$c" ;;
   seed | unseed) usage_error "$command: демо-данных у Maps нет — карта строится из настоящих данных OSM." ;;
   server) usage_error "server: установки по ssh нет. Соберите поставку (bundle) и установите её на сервере: docs/INSTALL.md." ;;

@@ -12,3 +12,4 @@ dist/
 *.key
 !crates/maps-server/src/tests/fixtures/**
 *.jmp
+test-results/

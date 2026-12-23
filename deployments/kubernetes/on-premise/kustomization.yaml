@@ -1,0 +1,30 @@
+# The server inside an organization: Map Data Center, updates from your own
+# repository, sources from your own networks or through your gateway.
+#   kubectl apply -k deployments/kubernetes/on-premise
+# Set the addresses here and the same ones in network.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: jafari-maps
+resources:
+  - ../manage-data
+  - network.yaml
+configMapGenerator:
+  - name: jafari-maps
+    behavior: merge
+    literals:
+      - JMAPS_MODE=on-premise
+      # Networks with sources and updates of the organization: 10.20.0.0/16
+      - JMAPS_INTERNAL_NET=
+      # The repository of a Data Hub: http://10.20.0.7:9240
+      - JMAPS_UPDATES_URL=
+      # The proxy to the internet, if there is one: http://10.20.0.5:3128
+      - JMAPS_GATEWAY=
+      # For sources that ask who is calling.
+      - JMAPS_CONTACT=
+patches:
+  # From a registry of your own, see `images` in ../server.
+  - target: { kind: StatefulSet, name: jafari-maps }
+    patch: |
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent

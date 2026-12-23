@@ -26,7 +26,8 @@ spec:
       containers:
         - name: install
           image: jafari-maps
-          imagePullPolicy: IfNotPresent
+          # From the delivery, loaded on the node; with your own registry: IfNotPresent.
+          imagePullPolicy: Never
           args:
             - package
             - install

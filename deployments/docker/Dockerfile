@@ -1,8 +1,11 @@
 # syntax=docker/dockerfile:1.7
 #
-# Jafari Maps: the server, the web application and the `jmaps` tool.
+# Jafari Maps: the server, the web application, the `jmaps` tool and Data Hub.
 #
-#   docker build -f deployments/docker/Dockerfile -t jafari-maps:0.2.0 .
+#   docker build -f deployments/docker/Dockerfile -t jafari-maps:0.3.0 .
+#
+# The image starts the server. Data Hub is the other program in it:
+#   docker run --entrypoint jmaps-hub jafari-maps:0.3.0 --help
 #
 # Map data is not in the image: it is built separately, is much larger and has
 # its own license (ODbL). Mount it at /var/lib/jafari-maps/data.
@@ -26,15 +29,15 @@ COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     --mount=type=cache,target=/pnpm-store \
-    cargo build --release --locked -p jmaps \
- && cp target/release/jmaps /usr/local/bin/jmaps \
+    cargo build --release --locked -p jmaps -p datahub \
+ && cp target/release/jmaps target/release/jmaps-hub /usr/local/bin/ \
  && pnpm install --frozen-lockfile --store-dir /pnpm-store \
  && pnpm --filter @jafari/maps build \
  && pnpm --filter ./apps/web build \
  && SOURCE_DATE_EPOCH=0 npm_config_store_dir=/pnpm-store python3 deployments/sbom.py /sbom
 
 FROM debian:trixie-slim
-ARG VERSION=0.2.0
+ARG VERSION=0.3.0
 LABEL org.opencontainers.image.title="Jafari Maps" \
       org.opencontainers.image.description="Self-hosted maps, search and routing" \
       org.opencontainers.image.version="${VERSION}" \
@@ -42,8 +45,8 @@ LABEL org.opencontainers.image.title="Jafari Maps" \
 RUN groupadd --gid 10001 jafari \
  && useradd --uid 10001 --gid 10001 --no-log-init --shell /usr/sbin/nologin --no-create-home jafari \
  && install -d -o 10001 -g 10001 -m 0755 /var/lib/jafari-maps /var/lib/jafari-maps/data \
- && install -d -o 10001 -g 10001 -m 0700 /var/lib/jafari-maps/state
-COPY --from=build /usr/local/bin/jmaps /usr/local/bin/jmaps
+ && install -d -o 10001 -g 10001 -m 0700 /var/lib/jafari-maps/state /var/lib/jafari-maps/hub
+COPY --from=build /usr/local/bin/jmaps /usr/local/bin/jmaps-hub /usr/local/bin/
 COPY --from=build /src/apps/web/dist /usr/share/jafari-maps/web
 COPY --from=build /sbom/THIRD-PARTY-LICENSES.txt /usr/share/doc/jafari-maps/
 COPY LICENSE NOTICE packages/maps-sdk/Inter-OFL.txt /usr/share/doc/jafari-maps/
@@ -54,6 +57,8 @@ ENV JMAPS_DATA=/var/lib/jafari-maps/data \
     JMAPS_STATE=/var/lib/jafari-maps/state \
     JMAPS_WEB=/usr/share/jafari-maps/web \
     JMAPS_LISTEN=0.0.0.0:9200 \
+    JMAPS_HUB_DIR=/var/lib/jafari-maps/hub \
+    JMAPS_HUB_LISTEN=0.0.0.0:9240 \
     JMAPS_LOG_JSON=true
 VOLUME ["/var/lib/jafari-maps/state"]
 EXPOSE 9200

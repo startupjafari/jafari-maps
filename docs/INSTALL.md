@@ -1,7 +1,8 @@
 # Установка и эксплуатация
 
 Программа и карты поставляются отдельно: **поставка** (каталог или архив из `./deploy.sh bundle`) ставит сервер, **пакеты
-карты** (`.jmp`, [PACKAGES.md](PACKAGES.md)) привозят данные. Обе вещи подписаны, обеим интернет не нужен.
+карты и слоёв** (`.jmp`, [PACKAGES.md](PACKAGES.md)) привозят данные. Обе вещи подписаны, обеим интернет не нужен. Пакеты готовит
+отдельная программа — **Data Hub** (`jmaps-hub`, [DATA_HUB.md](DATA_HUB.md)); она есть в той же поставке.
 
 ## Какой режим выбрать
 
@@ -10,10 +11,64 @@
 | `JMAPS_MODE` | `online` | `on-premise` (по умолчанию) | `air-gapped` |
 | Где стоит | сервер с доступом в интернет | внутренняя сеть, интернет есть у администратора | сеть без интернета |
 | Откуда карта | `jmaps fetch` и `build` на месте или пакет | пакет или сборка на месте | только пакет |
+| Открытые источники (землетрясения, погода…) | сервер берёт сам: встроенные без ключа включены | выключены; администратор включает, выход — через шлюз | только пакетами слоёв |
+| Внутренние источники организации | из сетей `JMAPS_INTERNAL_NET` | то же | то же |
+| Репозиторий обновлений `JMAPS_UPDATES_URL` | любой | любой | только адрес из `JMAPS_INTERNAL_NET` |
+| Шлюз `JMAPS_GATEWAY` | можно | можно | сервер не запустится |
 | `jmaps fetch` | да | да | отказ до открытия соединения |
 | LDAP | любой адрес | любой адрес | только частные адреса |
 
-Код один. Сервер не обращается в интернет **ни в одном** режиме: веб-приложение, шрифты и карта раздаются с него самого.
+Код один. Веб-приложение, шрифты и карта во всех режимах раздаются с самого сервера. Наружу он обращается только за данными
+источников, по расписанию и без сведений о пользователях; `JMAPS_NO_SOURCES=true` отключает и это. В `air-gapped` исходящих
+соединений нет, кроме внутренних адресов, которые вы назвали сами, и каталога LDAP.
+
+### Online
+
+```
+JMAPS_MODE=online
+JMAPS_MANAGE_DATA=true                    # Центр обновлений и управление источниками в браузере
+JMAPS_CONTACT=maps@example.kz             # без контакта источники, которые его требуют, не работают; адрес уходит им
+```
+
+### On-premise: шлюз и внутренний репозиторий
+
+Интернет есть у одной машины — Data Hub (раздел 4), сервер видит только её. Если нужны источники прямо из интернета, выход
+даёт прокси организации — на нём же и список разрешённых узлов:
+
+```
+JMAPS_MODE=on-premise
+JMAPS_MANAGE_DATA=true
+JMAPS_INTERNAL_NET=10.20.0.7/32,10.20.8.0/24   # репозиторий; камеры, датчики, свои API
+JMAPS_UPDATES_URL=http://10.20.0.7:9240   # Data Hub
+JMAPS_GATEWAY=http://10.20.0.5:3128       # необязательно
+```
+
+- `JMAPS_INTERNAL_NET` — самая узкая сеть, лучше отдельные узлы (`10.20.0.7/32`): только этот список отделяет источники от
+  остальных внутренних служб.
+- Через шлюз сервер не видит, куда на самом деле ушло соединение, поэтому частные сети и адреса метаданных облака обязан закрыть
+  сам шлюз.
+- Репозиторий по `http` годится только внутри доверенной сети; за её пределами поставьте перед Data Hub веб-сервер с TLS.
+
+### Air-gapped
+
+```
+JMAPS_MODE=air-gapped
+JMAPS_MANAGE_DATA=true
+#JMAPS_INTERNAL_NET=10.20.0.0/16          # только если внутри есть свои источники или репозиторий
+```
+
+**DNS.** Если в `JMAPS_INTERNAL_NET` что-то есть, имя внутреннего источника или репозитория спрашивают у системного DNS, а само
+имя — это уже сведения. DNS-сервер изолированной сети не должен пересылать запросы наружу; надёжнее указывать адреса или `/etc/hosts`.
+
+Пакеты приезжают на носителе (раздел 5). Запрет выхода поставьте и снаружи программы — правилом экрана или systemd. Второе
+разрешает службе только названные адреса, в обе стороны, поэтому перечислите сети пользователей:
+
+```ini
+# systemctl edit jafari-maps
+[Service]
+IPAddressDeny=any
+IPAddressAllow=localhost 10.0.0.0/8
+```
 
 ## Требования
 
@@ -45,7 +100,7 @@
 
 | | |
 |---|---|
-| `bin/jmaps`, `web/` | программа и веб-приложение (те же, что в образе) |
+| `bin/jmaps`, `bin/jmaps-hub`, `web/` | сервер и утилита, Data Hub, веб-приложение (те же, что в образе) |
 | `image/` | образ контейнера для `docker load` |
 | `install.sh`, `systemd/` | установка на Linux |
 | `compose/`, `kubernetes/`, `monitoring/` | Docker Compose, Kubernetes, правила Prometheus |
@@ -112,7 +167,86 @@ maps package install /tmp/kz.jmp --activate   # файл должен быть �
 
 **Сборка на месте** (Online, On-Premise): `maps fetch kazakhstan`, затем `maps build kazakhstan`; см. [DATASETS.md](DATASETS.md).
 
-## 4. Обновить, откатить, удалить программу
+## 4. Data Hub на отдельной машине
+
+Data Hub получает открытые данные, собирает подписанные пакеты и раздаёт их репозиторием. Ему нужны интернет и ключ подписи, поэтому
+он живёт отдельно от сервера карт: установщик откажет поставить их рядом.
+
+```sh
+sudo ./install.sh install --hub --key ~/release.key.pub
+sudo -u jafari-maps /opt/jafari-maps/current/bin/jmaps package keygen --name "Data Hub" /var/lib/jafari-maps/package.key
+sudo install -o jafari-maps -g jafari-maps -m 0600 /var/lib/jafari-maps/package.key /etc/jafari-maps/package.key
+sudo rm /var/lib/jafari-maps/package.key      # .pub рядом — раздать серверам
+sudo systemctl restart jafari-maps-hub jafari-maps-hub-serve
+```
+
+| | |
+|---|---|
+| `jafari-maps-hub` | расписание: получить → упаковать → опубликовать; что именно — `HUB_ARGS` в `hub.env`. Без `/etc/jafari-maps/package.key` не запускается |
+| `jafari-maps-hub-serve` | раздача репозитория, `JMAPS_HUB_LISTEN` (127.0.0.1:9240). Ключа подписи и ключей источников не видит |
+| `/etc/jafari-maps/hub.env` | шлюз, контакт, адрес, внутренние сети |
+| `/var/lib/jafari-maps/hub` | `engine/` — данные, `packages/` — готовые пакеты, `repo/` — репозиторий, `hub.key` — шифрует ключи источников |
+
+Каталог репозитория подписан, поэтому `repo/` можно раздавать любым веб-сервером или скопировать на внутренний узел без Data Hub.
+Сам Data Hub отдаёт его по HTTP: подмену покажет подпись, но читать его может любой, кто достанет
+до порта. За пределами доверенной сети — только за веб-сервером с HTTPS.
+
+В контейнере — свой файл Compose, от сервера не зависит:
+
+```sh
+install -d -o 10001 -g 10001 -m 0700 /srv/hub /srv/hub/repo
+HUB_DIR=/srv/hub HUB_KEY=/etc/jafari-maps/package.key HUB_BIND=10.20.0.7 docker compose -f compose.hub.yml up -d
+```
+
+Ключ принадлежит пользователю 10001, режим 0600: доступный другим программа не примет. Из исходников то же делает `deploy.sh`:
+`./deploy.sh hub …` (каталог `.deploy/hub`), раздача — `./deploy.sh up hub`.
+
+## 5. Полный цикл: от источника до сервера без сети и обратно
+
+На машине Data Hub:
+
+```sh
+alias hub='sudo -u jafari-maps env JMAPS_HUB_DIR=/var/lib/jafari-maps/hub JMAPS_DATA=/var/lib/jafari-maps/data JMAPS_PACKAGE_KEY=/etc/jafari-maps/package.key /opt/jafari-maps/current/bin/jmaps-hub'
+hub sources list                                            # что есть и что готово к работе
+hub sync --source usgs-earthquakes                          # 1. получить (без ключей — все включённые)
+hub pack --layers usgs-earthquakes --id quakes --version 1  # 2. упаковать и подписать; id — серия, по ней находят обновления
+hub pack --layers usgs-earthquakes --id quakes --version 2 --base 1   # позже: только отличия от версии 1
+hub pack-map kazakhstan                                     # карта, собранная jmaps build в JMAPS_DATA
+hub publish                                                 # 3. положить в репозиторий repo/
+hub verify                                                  # подписи, суммы и содержимое репозитория
+```
+
+С каталогом Data Hub работает один процесс: на время ручных `sync`, `import` и `pack` остановите расписание —
+`sudo systemctl stop jafari-maps-hub`. Раздаче это не мешает.
+
+Из внутренних файлов — без интернета и на Data Hub: `hub sources add my.toml`, `hub import <источник> <файл> --format geojson`.
+
+**Перенести** (только air-gapped). Носитель — недоверенный: всё, что на нём, проверяется подписью.
+
+```sh
+sudo cp /var/lib/jafari-maps/hub/packages/quakes-1.jmp /media/usb/ && sync
+```
+
+**Проверить и установить** на сервере. Ключ Data Hub один раз заносит администратор узла, отпечаток сверяют по другому каналу:
+
+```sh
+maps package trust /media/usb/hub.key.pub
+maps package inspect /media/usb/quakes-1.jmp                # чей, что внутри, за какую дату; ничего не меняет
+```
+
+Дальше в браузере: «Управление» → «Обновления» → загрузить файл → предварительный просмотр → установить. Вместо загрузки файл можно положить в
+`/var/lib/jafari-maps/data/packages`. Установленный пакет слоёв виден сразу; карта — после включения версии.
+
+On-premise вместо носителя — `JMAPS_UPDATES_URL`: Центр обновлений сам показывает, что новее установленного, и загружает по кнопке.
+
+**Откатить.** Слои — в карточке источника, вернуть прежнюю версию; карта — включить прежнюю версию набора (`maps use kazakhstan <версия>`).
+Более старый пакет поверх нового сервер не поставит, пока администратор не разрешит это явно; и то и другое попадает в журнал
+аудита. Ошибка на любом шаге оставляет прежние данные.
+
+Весь этот цикл в контейнере без сети повторяет `deployments/test-install.sh <поставка> .deploy/release.key rust:1.100-trixie
+.deploy/data/datasets/<регион>/<версия>`: он же проверяет по счётчикам ядра, что никто не пытался выйти наружу.
+
+## 6. Обновить, откатить, удалить программу
 
 ```sh
 sudo ./install.sh install                                    # из каталога новой поставки; ключ уже известен
@@ -126,18 +260,30 @@ sudo /opt/jafari-maps/current/install.sh uninstall --purge --yes   # удали�
 Обновление останавливает сервер, делает копию состояния **прежней** программой, переключает версию и ждёт ответа. Не ответила
 — возвращает прежнюю версию вместе с состоянием. Повторный запуск ничего не меняет.
 
+**С 0.2.0.** Команда та же. Настройки остаются, новые переменные — в `/opt/jafari-maps/current/systemd/maps.env`, перенесите нужные.
+Карты и пакеты формата 1 работают без переделки. Проверьте три вещи:
+
+- `JMAPS_MODE=online` теперь включает встроенные источники без ключа, то есть исходящие запросы. Не нужны — `JMAPS_NO_SOURCES=true`.
+- Kubernetes: `imagePullPolicy` в `server` и `install-map` стал `Never` — образ загружают на узлы из поставки. Со своим реестром
+  берите `kubernetes/on-premise` или верните `IfNotPresent`.
+- Новая версия меняет базу, поэтому откат на 0.2.0 — только `rollback --restore-state`: простой `rollback` откажет.
+
 `rollback` без ключа проверяет, читает ли прежняя программа нынешнюю базу. Если новая версия её изменила, потребуется
 `--restore-state`: вернётся копия, сделанная перед обновлением, а учётные записи, места и слои, появившиеся после него, останутся
 только в отложенной базе рядом (`state/`).
 
-## 5. Копии и ключи
+## 7. Копии и ключи
 
 - Копия состояния: таймер `jafari-maps-backup.timer` каждую ночь, хранятся 14; вручную — `install.sh backup --keep N`. Копии перед
   обновлениями не удаляются сами. Держите копии и на другом узле: диск у сервера один.
+- В копии: база (учётные записи, места, слои, темы, журнал аудита) и `engine/` — источники, их настройки и данные установленных
+  слоёв. Не входят: `master.key`, `package.key`, доверенные ключи `trust/`, карты, пакеты, `/etc/jafari-maps`.
 - **`master.key` в копию не входит.** Сохраните его один раз отдельно: без него места и слои из копии не прочесть. После смены
   ключа (`jmaps state rotate-keys`) сохраните новый.
 - Восстановление: остановить службу, `maps state restore /var/backups/jafari-maps/<копия>`, запустить.
 - Карты копировать незачем: храните пакеты `.jmp`.
+- На машине Data Hub сохраните `package.key` и `hub/hub.key`; остальное он получит заново. Только номера версий начнутся сначала, и
+  следующий пакет слоёв должен быть полным.
 - Ключ подписи пакетов (`package.key`) и ключ издателя — тайна. Утёк — создайте новый, раздайте `.pub`, а прежний уберите на каждом
   сервере: `maps package trust --remove <имя>`. Отзыва по сети нет.
 
@@ -147,7 +293,7 @@ sudo /opt/jafari-maps/current/install.sh uninstall --purge --yes   # удали�
 | пакетов, `*.key` | там же или на сервере Data Center | раздать новый `.pub` | чужая карта под вашим именем |
 | состояния, `master.key` | на сервере | места и слои не прочитать | вместе с базой — чтение мест и слоёв |
 
-## 6. TLS с внутренним центром сертификации
+## 8. TLS с внутренним центром сертификации
 
 Публичный центр (Let's Encrypt) без интернета недоступен. Если у организации есть свой — возьмите сертификат у него. Если нет:
 
@@ -173,13 +319,13 @@ JMAPS_TLS_KEY=/etc/jafari-maps/tls.key
 За обратным прокси с TLS вместо этого задайте `JMAPS_PUBLIC_URL=https://maps.example.kz` и `JMAPS_TRUSTED_PROXIES` — адрес прокси.
 Прокси обязан передавать `Host` и `X-Forwarded-For`; подробности — в [SECURITY.md](SECURITY.md).
 
-## 7. Вход через LDAP или Active Directory
+## 9. Вход через LDAP или Active Directory
 
 Файл настроек и его поля описаны в [SECURITY.md](SECURITY.md). Положите его, сертификат центра и файл пароля в `/etc/jafari-maps`
-(`root:jafari-maps`, 0640) и укажите `JMAPS_LDAP_CONFIG=/etc/jafari-maps/ldap.toml`. Это единственное исходящее соединение сервера; в
-режиме `air-gapped` каталог обязан иметь частный адрес. Сетевому экрану узла достаточно одного правила — до порта каталога.
+(`root:jafari-maps`, 0640) и укажите `JMAPS_LDAP_CONFIG=/etc/jafari-maps/ldap.toml`. В
+режиме `air-gapped` каталог обязан иметь частный адрес. Сетевому экрану узла для этого достаточно одного правила — до порта каталога.
 
-## 8. Docker Compose
+## 10. Docker Compose
 
 ```sh
 ./install.sh verify --key ~/release.key.pub
@@ -194,8 +340,12 @@ MAPS_DATA=/srv/maps docker compose up -d
 |---|---|
 | `-f compose.yml -f compose.airgap.yml` | сеть без выхода наружу (`internal`) |
 | `-f compose.yml -f compose.manage.yml` | каталог карт изменяемый, управление из браузера; `MAPS_DATA` принадлежит пользователю 10001 |
+| `-f compose.hub.yml` (отдельно) | Data Hub, раздел 4 |
 | `-f compose.yml -f compose.ldap.yml` | вход через LDAP; `MAPS_LDAP` — каталог с `ldap.toml` |
 | `--profile backup run --rm backup` | копия состояния в том `backups`; хранятся 14 (`MAPS_BACKUPS_KEEP`) |
+
+Образы — только из поставки: `pull_policy: never`, к реестрам Compose не обращается. Источники и обновления — переменные
+`MAPS_INTERNAL_NET`, `MAPS_PROXY`, `MAPS_CONTACT`, `MAPS_UPDATES_URL`; их смысл — в начале документа.
 
 **Air-gapped.** Docker не публикует порты сети `internal`. С самого узла сервер доступен по адресу `172.31.92.2:9200`
 (`MAPS_ADDRESS`), люди приходят через обратный прокси на узле. `docker compose` передаёт `MAPS_PUBLIC_URL` — задайте адрес прокси.
@@ -223,34 +373,46 @@ TLS остаётся сквозным: имя и сертификат катал
 
 ```sh
 docker run --rm --network none -v /srv/maps:/var/lib/jafari-maps/data -v jafari-maps_state:/var/lib/jafari-maps/state \
-  -v /media/kz:/in:ro jafari-maps:0.2.0 package trust /in/office.key.pub
+  -v /media/kz:/in:ro jafari-maps:0.3.0 package trust /in/office.key.pub
 docker run --rm --network none -v /srv/maps:/var/lib/jafari-maps/data -v jafari-maps_state:/var/lib/jafari-maps/state \
-  -v /media/kz:/in:ro jafari-maps:0.2.0 package install --activate /in/kz.jmp
+  -v /media/kz:/in:ro jafari-maps:0.3.0 package install --activate /in/kz.jmp
 ```
 
 Копия по расписанию — `cron` на узле: `20 3 * * * cd /opt/maps/compose && docker compose --profile backup run --rm backup`.
 
-## 9. Kubernetes
+## 11. Kubernetes
 
 **В кластере не запускалось.** Манифесты сверены с опубликованными схемами Kubernetes 1.34 и собираются `kubectl kustomize`.
 
+| `kubectl apply -k` | |
+|---|---|
+| `kubernetes/server` | air-gapped: исходящее закрыто целиком, образ — только загруженный на узел |
+| `kubernetes/manage-data` | то же и Центр обновлений |
+| `kubernetes/on-premise` | Центр обновлений, свой реестр; исходящее — только частные адреса (443, 3128, 9240) и DNS кластера |
+| `kubernetes/hub` | Data Hub в кластере с интернетом: расписание и раздача в одном поде, ключ подписи виден только первому |
+| `kubernetes/install-map` | задание: установить карту из пакета |
+
+Air-gapped без реестра — загрузите образ на каждый узел: `gunzip -c image/jafari-maps.tar.gz | ctr -n k8s.io images import -`.
+Со своим реестром (`on-premise`, `hub`):
+
 ```sh
-docker load -i image/jafari-maps.tar.gz && docker tag jafari-maps:0.2.0 registry.local/jafari-maps:0.2.0
-docker push registry.local/jafari-maps:0.2.0
+docker load -i image/jafari-maps.tar.gz && docker tag jafari-maps:0.3.0 registry.local/jafari-maps:0.3.0
+docker push registry.local/jafari-maps:0.3.0
 # kubernetes/server/kustomization.yaml и install-map/kustomization.yaml: images → newName: registry.local/jafari-maps
-kubectl apply -k kubernetes/server           # или kubernetes/manage-data — с управлением картами из браузера
+kubectl apply -k kubernetes/on-premise       # адреса репозитория и шлюза — в его kustomization.yaml и network.yaml
 ```
 
 - Один экземпляр (`StatefulSet`, `replicas: 1`): состояние — база SQLite с одним владельцем.
-- `NetworkPolicy` запрещает все исходящие соединения, включая DNS. Действует только при сетевом модуле, который их исполняет
-  (Calico, Cilium). Для LDAP в `server/network.yaml` есть готовое исключение на один адрес: раскомментируйте. Входящие сузьте до своего Ingress.
+- В `server` и `manage-data` `NetworkPolicy` запрещает все исходящие соединения, включая DNS. Действует только при сетевом модуле, который их исполняет
+  (Calico, Cilium). Для LDAP в `server/network.yaml` есть готовое исключение на один адрес: раскомментируйте; внутренние
+  источники открываются так же. Входящие сузьте до своего Ingress.
 - Пространство имён — уровня `restricted`: без root, без прав, корневая файловая система только для чтения, без доступа к API кластера.
 - Карта: положите пакет в том `jafari-maps-data` как `packages/map.jmp`, открытый ключ — в `install-map/trusted.pub`, затем
   `kubectl apply -k kubernetes/install-map`. Том `ReadWriteOnce`: задание должно попасть на тот же узел, что и сервер.
 - `datasets`, `packages` и `staging` лежат в одном томе; не делите его на несколько.
 - Токен метрик — необязательный секрет `jafari-maps`, ключ `metrics-token`.
 
-## 10. Наблюдение
+## 12. Наблюдение
 
 - `/healthz` — процесс жив, `/readyz` — карта открыта и сервер отвечает.
 - `/metrics` — Prometheus. С того же узла — без токена, с другого — `JMAPS_METRICS_TOKEN`. Пример опроса и правила — `monitoring/`: сервер
@@ -268,4 +430,8 @@ kubectl apply -k kubernetes/server           # или kubernetes/manage-data —
 | `signed with an unknown key` | пакет карты от издателя, которому сервер не доверяет: `package trust` |
 | `this is an update for version …` | дополнение к версии, которой нет: нужен полный пакет |
 | `air-gapped … nothing is downloaded here` | `fetch` в этом режиме запрещён: привезите пакет |
+| «здесь уже установлен сервер карт» | Data Hub ставят на другую машину или в свой `--root` |
+| сервер не запускается: `air-gapped` и шлюз или репозиторий | уберите `JMAPS_GATEWAY`; адрес репозитория впишите в `JMAPS_INTERNAL_NET` |
+| `jafari-maps-hub` не запускается, `ConditionPathExists` | нет `/etc/jafari-maps/package.key` |
+| `ErrImageNeverPull` | образ не загружен на этот узел Kubernetes |
 | программа не запускается, `GLIBC_… not found` | система старше сборки: используйте контейнер |

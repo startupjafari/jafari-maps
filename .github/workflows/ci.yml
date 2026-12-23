@@ -29,6 +29,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
+      - name: Definitions of the sources of open data, without a network
+        run: cargo run --locked -p datahub -- --dir "$RUNNER_TEMP/hub" sources check
 
   web:
     name: SDK and Web
@@ -63,10 +65,11 @@ jobs:
             "-f compose.airgap.yml -f compose.ldap.yml -f compose.airgap-ldap.yml"; do
             docker compose -f compose.yml $more config -q
           done
+          HUB_DIR=/srv HUB_KEY=/srv/package.key docker compose -f compose.hub.yml config -q
       - name: Kubernetes manifests against the published schemas
         run: |
           printf 'ci AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n' >deployments/kubernetes/install-map/trusted.pub
-          for d in server manage-data install-map; do
+          for d in server manage-data on-premise hub install-map; do
             kubectl kustomize "deployments/kubernetes/$d" | docker run --rm -i ghcr.io/yannh/kubeconform:v0.7.0 -strict -summary
           done
           rm deployments/kubernetes/install-map/trusted.pub
@@ -91,7 +94,13 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: ./deploy.sh bundle
-      - run: docker run --rm "jafari-maps:$(./deploy.sh config | sed -n 's/^DEPLOY_IMAGE_TAG=//p')" --version
+      - name: Both programs start in the image without a network
+        run: |
+          tag=jafari-maps:$(./deploy.sh config | sed -n 's/^DEPLOY_IMAGE_TAG=//p')
+          docker run --rm --network none "$tag" --version
+          docker run --rm --network none --entrypoint jmaps-hub "$tag" --version
+      # Without a map: it is not in the repository. With one, the whole work in
+      # isolation is checked: docs/INSTALL.md.
       - run: >
           deployments/test-install.sh .deploy/bundles/jafari-maps-*-linux-x86_64
           .deploy/release.key rust:1.100-trixie

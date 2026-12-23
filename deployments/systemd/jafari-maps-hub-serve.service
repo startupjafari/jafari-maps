@@ -1,0 +1,44 @@
+# Gives the published repository to the servers of the organization. Reads
+# only; any other web server does as well: the catalog is signed.
+[Unit]
+Description=Jafari Data Hub: repository of packages
+Documentation=file:/opt/jafari-maps/current/docs/INSTALL.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=jafari-maps
+Group=jafari-maps
+EnvironmentFile=/etc/jafari-maps/hub.env
+UnsetEnvironment=JMAPS_PACKAGE_KEY JMAPS_GATEWAY
+ExecStart=/opt/jafari-maps/current/bin/jmaps-hub serve
+Restart=on-failure
+RestartSec=2
+UMask=0077
+
+InaccessiblePaths=-/etc/jafari-maps/package.key -/var/lib/jafari-maps/hub/hub.key -/var/lib/jafari-maps/hub/engine
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectProc=invisible
+ProtectClock=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

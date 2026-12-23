@@ -25,6 +25,8 @@ Jafari Maps — ./install.sh <команда> [ключи]
   --fingerprint X      его отпечаток, сверенный с издателем по другому каналу
 Дальше ключ хранится в установке, и обновления сверяются с ним.
 
+  --hub                эта машина — Data Hub (готовит пакеты), а не сервер карт;
+                       указывается при первой установке и дальше помнится
   --root КАТАЛОГ       установить целиком в этот каталог: без прав root и без systemd
   --no-start           не запускать службу
 T
@@ -32,7 +34,7 @@ T
 
 # ----------------------------------------------------------------- параметры --
 command=${1:-help}; shift || true
-ROOT='' KEY='' FINGERPRINT='' START=1 RESTORE=0 PURGE=0 YES=0 KEEP=14
+ROOT='' KEY='' FINGERPRINT='' START=1 RESTORE=0 PURGE=0 YES=0 KEEP=14 HUB=0
 while [[ $# -gt 0 ]]; do
   case $1 in
     --root | --key | --fingerprint | --keep) [[ $# -ge 2 ]] || die "после $1 нужно значение" ;;&
@@ -44,6 +46,7 @@ while [[ $# -gt 0 ]]; do
     --restore-state) RESTORE=1 ;;
     --purge) PURGE=1 ;;
     --yes) YES=1 ;;
+    --hub) HUB=1 ;;
     *) usage >&2; exit 2 ;;
   esac
   shift
@@ -64,9 +67,20 @@ VAR=$ROOT/var/lib/jafari-maps
 BACKUPS=$ROOT/var/backups/jafari-maps
 UNITS=$ROOT/etc/systemd/system
 OWNER=jafari-maps
+SETTINGS=$ETC/maps.env SERVICES=(jafari-maps) TIMERS=(jafari-maps-backup.timer)
+if [[ -f $ETC/hub.env ]]; then HUB=1; fi
+if [[ $HUB = 1 ]]; then
+  [[ ! -f $ETC/maps.env ]] || die "здесь уже установлен сервер карт: Data Hub ставят на другую машину или в свой --root"
+  SETTINGS=$ETC/hub.env SERVICES=(jafari-maps-hub jafari-maps-hub-serve) TIMERS=()
+fi
 
 need_root() {
   if [[ -z $ROOT && $EUID != 0 ]]; then die "нужны права root (или --root КАТАЛОГ для установки без них)"; fi
+}
+running() { # хоть одна из служб
+  local s
+  for s in "${SERVICES[@]}"; do if systemctl is-active --quiet "$s"; then return 0; fi; done
+  return 1
 }
 managed() { [[ -z $ROOT && -d /run/systemd/system ]] && command -v systemctl >/dev/null; }
 # Программа всегда работает от своего пользователя, даже когда скрипт — от root.
@@ -80,7 +94,7 @@ point() { # ссылка цель — одним переименованием
   mv -T "$APP/.$1.new" "$APP/$1"
 }
 setting() { # значение из файла настроек, как его прочитает systemd
-  sed -n "s/^$1=//p" "$ETC/maps.env" | tail -n 1
+  sed -n "s/^$1=//p" "$SETTINGS" | tail -n 1
 }
 
 # ------------------------------------------------------------------ проверка --
@@ -146,16 +160,20 @@ cmd_verify() {
 
 # ----------------------------------------------------------------- состояние --
 in_use() { # держит ли каталог состояния работающий сервер
-  local lock; lock=$(setting JMAPS_STATE)/server.lock
+  local lock
+  if [[ $HUB = 1 ]]; then return 1; fi
+  lock=$(setting JMAPS_STATE)/server.lock
   [[ -f $lock ]] && ! flock -n "$lock" true
 }
 stop() {
-  if managed && systemctl is-active --quiet jafari-maps; then systemctl stop jafari-maps; fi
+  if managed && running; then systemctl stop "${SERVICES[@]}"; fi
   if in_use; then die "сервер ещё работает: остановите его и повторите"; fi
 }
 ready() {
-  local listen host port line
-  listen=$(setting JMAPS_LISTEN) port=${listen##*:} host=${listen%:*}
+  local listen host port line path=/readyz
+  listen=$(setting JMAPS_LISTEN)
+  if [[ $HUB = 1 ]]; then listen=$(setting JMAPS_HUB_LISTEN) path=/healthz; fi
+  port=${listen##*:} host=${listen%:*}
   case $host in 0.0.0.0) host=127.0.0.1 ;; '[::]') host=::1 ;; '['*) host=${host:1:-1} ;; esac
   if [[ -n $(setting JMAPS_TLS_CERT) ]]; then
     # Без curl TLS не проверить; тогда довольствуемся открытым портом.
@@ -163,20 +181,20 @@ ready() {
     curl -fsk -o /dev/null --max-time 3 "https://$listen/readyz"
     return
   fi
-  line=$( (exec 3<>"/dev/tcp/$host/$port" && printf 'GET /readyz HTTP/1.0\r\n\r\n' >&3 &&
+  line=$( (exec 3<>"/dev/tcp/$host/$port" && printf 'GET %s HTTP/1.0\r\n\r\n' "$path" >&3 &&
     timeout 3 head -n 1 <&3) 2>/dev/null) || return 1
   [[ $line = *' 200'* ]]
 }
 start() { # 0 — отвечает или запускать нечем
   if [[ $START = 0 ]]; then return; fi
   if ! managed; then say "systemd здесь нет, запуск: $APP/current/install.sh run"; return; fi
-  systemctl enable --quiet jafari-maps jafari-maps-backup.timer
-  systemctl restart jafari-maps
-  systemctl start jafari-maps-backup.timer
+  systemctl enable --quiet "${SERVICES[@]}" "${TIMERS[@]}"
+  systemctl restart "${SERVICES[@]}"
+  if [[ ${#TIMERS[@]} -gt 0 ]]; then systemctl start "${TIMERS[@]}"; fi
   # Сервер сверяет суммы всей карты, прежде чем ответить.
   for _ in {1..240}; do
-    if ready; then say "Сервер работает: $(setting JMAPS_LISTEN)"; return; fi
-    systemctl is-active --quiet jafari-maps || break
+    if ready; then say "Работает: $(setting JMAPS_LISTEN)$(setting JMAPS_HUB_LISTEN)"; return; fi
+    running || break
     sleep 0.5
   done
   return 1
@@ -189,7 +207,9 @@ copy_state() { # куда — программой, которая сейчас 
 units() {
   local f
   mkdir -p "$UNITS"
-  for f in "$1"/systemd/jafari-maps*; do
+  for f in "$1"/systemd/jafari-maps*.{service,timer}; do
+    # Юниты Hub — только на его машине, и наоборот.
+    if [[ $f = */jafari-maps-hub* ]]; then [[ $HUB = 1 ]] || continue; else [[ $HUB = 0 ]] || continue; fi
     sed "s#/opt/jafari-maps#$APP#g; s#/etc/jafari-maps#$ETC#g
       s#/var/lib/jafari-maps#$VAR#g; s#/var/backups/jafari-maps#$BACKUPS#g" "$f" >"$UNITS/.new"
     chmod 0644 "$UNITS/.new"
@@ -219,14 +239,16 @@ cmd_install() {
   own "$VAR" "$BACKUPS"
   # Внутри $VAR хозяин — служба: взломанная, она подложила бы ссылку на чужой каталог.
   # Поэтому root здесь ничего не создаёт и по ссылкам не ходит.
-  for f in data data/datasets data/packages state; do
+  local dirs=(data data/datasets data/packages state) private=state
+  if [[ $HUB = 1 ]]; then dirs=(hub data data/datasets) private=hub; fi
+  for f in "${dirs[@]}"; do
     as_owner mkdir -p "$VAR/$f" 2>/dev/null || true
     [[ -d $VAR/$f ]] || die "нет каталога $VAR/$f, и служба не может его создать"
     if [[ -z $ROOT && $EUID = 0 && $(realpath "$VAR/$f") = "$VAR/$f" ]]; then
       chown -h "$OWNER:$OWNER" "$VAR/$f"
     fi
   done
-  as_owner chmod 0700 "$VAR/state"
+  as_owner chmod 0700 "$VAR/$private"
 
   if [[ ! -d $APP/releases/$release ]]; then
     tmp=$(mktemp -d "$APP/releases/.new-XXXXXX")
@@ -238,31 +260,32 @@ cmd_install() {
     (cd "$tmp" && sha256sum --check --strict --quiet --ignore-missing <<<"$VERIFIED") ||
       die "файлы изменились во время установки"
     chmod -R u=rwX,go=rX "$tmp"
-    chmod 0755 "$tmp/bin/jmaps" "$tmp/install.sh"
+    chmod 0755 "$tmp"/bin/* "$tmp/install.sh"
     "$tmp/bin/jmaps" --version >/dev/null ||
       die "программа не запускается на этой системе: нужны Linux $(<"$HERE/ARCH") и glibc не старше сборки, см. docs/INSTALL.md"
     mv -T "$tmp" "$APP/releases/$release"
     trap - EXIT
   fi
   printf '%s\n' "$key" >"$ETC/release.pub"
-  if [[ ! -f $ETC/maps.env ]]; then
+  if [[ ! -f $SETTINGS ]]; then
     sed "s#/opt/jafari-maps#$APP#g; s#/etc/jafari-maps#$ETC#g; s#/var/lib/jafari-maps#$VAR#g" \
-      "$HERE/systemd/maps.env" >"$ETC/maps.env"
+      "$HERE/systemd/${SETTINGS##*/}" >"$SETTINGS"
     # В настройках может появиться токен.
-    chmod 0640 "$ETC/maps.env"
+    chmod 0640 "$SETTINGS"
   fi
   if [[ -z $ROOT ]]; then chgrp -R "$OWNER" "$ETC"; fi
 
   if [[ $old = "releases/$release" ]]; then
     units "$APP/current"
     say "Версия $release уже установлена"
-    if [[ $START = 1 ]] && managed && ! systemctl is-active --quiet jafari-maps; then
-      start || die "сервер не отвечает: journalctl -u jafari-maps"
+    if [[ $START = 1 ]] && managed && ! running; then
+      start || die "не отвечает: journalctl -u ${SERVICES[0]}"
     fi
     return
   fi
 
-  if [[ -n $old && -f $(setting JMAPS_STATE)/maps.db ]]; then
+  if [[ -n $old && $HUB = 1 ]]; then stop; fi
+  if [[ -n $old && $HUB = 0 && -f $(setting JMAPS_STATE)/maps.db ]]; then
     stop
     backup=$BACKUPS/before-$release-$(date -u +%Y%m%dT%H%M%SZ)
     copy_state "$backup" || die "копия состояния не сделана, обновление отменено"
@@ -275,8 +298,8 @@ cmd_install() {
   point current "releases/$release"
   units "$APP/current"
   if ! start; then
-    if managed; then journalctl -u jafari-maps -n 20 --no-pager >&2 || true; fi
-    [[ -n $old ]] || die "сервер не отвечает: journalctl -u jafari-maps"
+    if managed; then journalctl -u "${SERVICES[-1]}" -n 20 --no-pager >&2 || true; fi
+    [[ -n $old ]] || die "не отвечает: journalctl -u ${SERVICES[-1]}"
     say "Новая версия не отвечает — возвращаю прежнюю"
     # Новой ещё никто не пользовался: вернуть состояние из копии безопасно.
     if [[ -n $backup ]]; then RESTORE=1; fi
@@ -284,7 +307,9 @@ cmd_install() {
     die "обновление отменено, работает прежняя версия"
   fi
   say "Установлено: $release"
-  if [[ -z $old ]]; then
+  if [[ -z $old && $HUB = 1 ]]; then
+    say "Настройки — $SETTINGS; ключ подписи и расписание — $APP/current/docs/INSTALL.md"
+  elif [[ -z $old ]]; then
     say "Карты устанавливаются отдельно: jmaps package install, см. $APP/current/docs/INSTALL.md"
   fi
 }
@@ -294,12 +319,16 @@ cmd_rollback() {
   now=$(release_of current) to=$(release_of previous)
   [[ -n $to && -d $APP/$to ]] || die "предыдущей версии нет"
   if [[ -f $APP/previous.backup ]]; then backup=$(<"$APP/previous.backup"); fi
+  if [[ $HUB = 1 ]]; then
+    [[ $RESTORE = 0 ]] || die "у Data Hub копии состояния нет: данные источников он получает заново"
+    [[ -x $APP/$to/bin/jmaps-hub ]] || die "в предыдущей версии нет Data Hub"
+  fi
   state=$(setting JMAPS_STATE)
   stop
   if [[ $RESTORE = 1 ]]; then
     [[ -n $backup && -d $backup ]] || die "копии состояния для этой версии нет"
     as_owner env JMAPS_STATE="$state" "$APP/$to/bin/jmaps" state restore "$backup"
-  elif [[ -f $state/maps.db ]] &&
+  elif [[ $HUB = 0 && -f $state/maps.db ]] &&
     ! as_owner env JMAPS_STATE="$state" "$APP/$to/bin/jmaps" state verify-audit >/dev/null; then
     start || true
     die "прежняя версия не читает нынешнее состояние. Вернуть и его: rollback --restore-state
@@ -309,7 +338,7 @@ cmd_rollback() {
   : >"$APP/previous.backup"
   point current "$to"
   units "$APP/current"
-  start || die "сервер не отвечает: journalctl -u jafari-maps"
+  start || die "не отвечает: journalctl -u ${SERVICES[-1]}"
   say "Действует ${to#releases/}"
 }
 cmd_status() {
@@ -317,10 +346,18 @@ cmd_status() {
   [[ -n $now ]] || { say "не установлено"; return 1; }
   say "версия      ${now#releases/}"
   say "предыдущая  $(release_of previous | sed 's#^releases/##')"
-  if ready; then say "сервер      работает  $(setting JMAPS_LISTEN)"; else say "сервер      не отвечает"; return 1; fi
+  local what='сервер    ' rc=0 f
+  if [[ $HUB = 1 ]]; then what='раздача   '; fi
+  if ready; then say "$what  работает  $(setting JMAPS_LISTEN)$(setting JMAPS_HUB_LISTEN)"; else say "$what  не отвечает"; rc=1; fi
+  if [[ $HUB = 1 ]] && managed; then
+    if systemctl is-active --quiet jafari-maps-hub; then say "расписание  работает"
+    else say "расписание  остановлено: journalctl -u jafari-maps-hub"; rc=1; fi
+  fi
+  return $rc
 }
 cmd_backup() {
   [[ -n $(release_of current) ]] || die "не установлено"
+  [[ $HUB = 0 ]] || die "для Data Hub храните ключ подписи и $VAR/hub/hub.key, остальное он получит заново"
   local out; out=$BACKUPS/$(date -u +%Y%m%dT%H%M%SZ)
   copy_state "$out"
   say "$out"
@@ -331,22 +368,25 @@ cmd_backup() {
 cmd_run() {
   [[ -n $(release_of current) ]] || die "не установлено"
   set -a
-  # shellcheck disable=SC1091
-  . "$ETC/maps.env"
+  # shellcheck disable=SC1090
+  . "$SETTINGS"
   set +a
+  local program=jmaps
+  if [[ $HUB = 1 ]]; then program=jmaps-hub; fi # раздача; расписание — jmaps-hub run
   if [[ -z $ROOT && $EUID = 0 ]]; then
-    exec setpriv --reuid "$OWNER" --regid "$OWNER" --init-groups "$APP/current/bin/jmaps" serve
+    exec setpriv --reuid "$OWNER" --regid "$OWNER" --init-groups "$APP/current/bin/$program" serve
   fi
-  exec "$APP/current/bin/jmaps" serve
+  exec "$APP/current/bin/$program" serve
 }
 cmd_uninstall() {
   need_root
   if [[ $PURGE = 1 && $YES = 0 ]]; then
     die "--purge удалит карты, учётные записи, ключи и копии: $VAR, $BACKUPS, $ETC. Подтвердите: --yes"
   fi
-  if [[ -f $ETC/maps.env ]]; then stop; fi
-  if managed; then systemctl disable --quiet --now jafari-maps-backup.timer jafari-maps 2>/dev/null || true; fi
-  rm -f -- "$UNITS"/jafari-maps.service "$UNITS"/jafari-maps-backup.{service,timer}
+  if [[ -f $SETTINGS ]]; then stop; fi
+  if managed; then systemctl disable --quiet --now "${TIMERS[@]}" "${SERVICES[@]}" 2>/dev/null || true; fi
+  rm -f -- "$UNITS"/jafari-maps.service "$UNITS"/jafari-maps-backup.{service,timer} \
+    "$UNITS"/jafari-maps-hub{,-serve}.service
   if managed; then systemctl daemon-reload; fi
   rm -rf -- "${APP:?}"
   if [[ $PURGE = 1 ]]; then

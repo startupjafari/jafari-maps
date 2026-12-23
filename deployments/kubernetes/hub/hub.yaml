@@ -1,0 +1,140 @@
+# One pod with two containers, not a CronJob beside a web server: both use one
+# volume, and `jmaps-hub run` keeps the schedule itself. Only the first one has
+# the signing key.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jafari-maps-hub
+  labels: &labels
+    app.kubernetes.io/name: jafari-maps
+    app.kubernetes.io/component: hub
+spec:
+  replicas: 1
+  # The old pod must release the volume and the database first.
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: *labels
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      serviceAccountName: jafari-maps-hub
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      # The program refuses a key that others may read, and a secret mounted for
+      # a group is just that: a copy in memory has the right mode.
+      initContainers:
+        - name: key
+          image: jafari-maps
+          imagePullPolicy: IfNotPresent
+          command: [install, -m, "0600", /secret/package.key, /run/key/package.key]
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          securityContext: &closed
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: secret
+              mountPath: /secret
+              readOnly: true
+            - name: key
+              mountPath: /run/key
+      containers:
+        - name: hub
+          image: jafari-maps
+          imagePullPolicy: IfNotPresent
+          command: [/usr/local/bin/jmaps-hub]
+          args: [run]
+          envFrom:
+            - configMapRef:
+                name: jafari-maps-hub
+          env:
+            - name: JMAPS_PACKAGE_KEY
+              value: /run/key/package.key
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 2Gi }
+          securityContext: *closed
+          volumeMounts:
+            - name: hub
+              mountPath: /var/lib/jafari-maps/hub
+            - name: key
+              mountPath: /run/key
+              readOnly: true
+        - name: repository
+          image: jafari-maps
+          imagePullPolicy: IfNotPresent
+          command: [/usr/local/bin/jmaps-hub]
+          args: [serve]
+          ports:
+            - name: http
+              containerPort: 9240
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 512Mi }
+          securityContext: *closed
+          volumeMounts:
+            - name: hub
+              mountPath: /var/lib/jafari-maps/hub/repo
+              subPath: repo
+              readOnly: true
+      volumes:
+        - name: hub
+          persistentVolumeClaim:
+            claimName: jafari-maps-hub
+        - name: secret
+          secret:
+            secretName: jafari-maps-hub
+            defaultMode: 0440
+        - name: key
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jafari-maps-hub
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jafari-maps-hub
+  labels:
+    app.kubernetes.io/name: jafari-maps
+spec:
+  selector:
+    app.kubernetes.io/name: jafari-maps
+    app.kubernetes.io/component: hub
+  ports:
+    - name: http
+      port: 9240
+      targetPort: http
+---
+# No rights at all: the hub does not talk to Kubernetes.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: jafari-maps-hub
+automountServiceAccountToken: false
