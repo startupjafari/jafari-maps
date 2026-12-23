@@ -76,17 +76,22 @@ pub trait Control: Sync { fn progress(&self, done: u64, total: u64); fn state(&s
 `GET /auth/status` получает `mode`, `ldap: bool`.
 
 **Второй фактор (TOTP, RFC 6238).** `POST /auth/login` принимает `totp` (код или запасной код). Нужен, но не передан — `401 totp_required`;
-неверный — `401 totp_invalid`. `POST /auth/totp/begin {password}` → `{secret, uri}`; `POST /auth/totp/confirm {code}` → `{recovery_codes: [10]}`;
+неверный — `401 totp_invalid` (у уже вошедшего — `400`). `POST /auth/totp/begin {password}` → `{secret, uri}`; `POST /auth/totp/confirm {code}` → `{recovery_codes: [10]}`;
 `POST /auth/totp/disable {password, code}` → 204. `GET /auth/me` и список пользователей получают `totp: bool`, `origin: "local"|"ldap"`.
-`PATCH /users/{id} {totp: false}` — сброс администратором. Повтор использованного кода отклоняется.
+`PATCH /users/{id} {totp: false}` — сброс администратором, но не себе (`403`). Свой пароль
+меняется только через `/auth/password`, в `PATCH` — `409 use_password_change`. Повтор использованного кода отклоняется.
 
 **LDAP / Active Directory.** Файл `--ldap-config` (TOML или JSON): адрес, STARTTLS/LDAPS, свой CA, учётная запись поиска, база, фильтр, группы →
 роли. Пароль локально не хранится. Без TLS — отказ, кроме явного `insecure = true`. Локальные записи работают и без LDAP.
+Имя, роль и пароль таких людей ведёт каталог: `409 managed_by_directory`. Каталог недоступен — при входе обычный `401 invalid_credentials`, при
+подтверждении своего пароля — `503 directory_unavailable`.
 
 **Доступ к слоям.** У слоя `access: {role: "viewer"|"editor"|"admin", users: [id] | null}`; по умолчанию `{viewer, null}`. Недоступный слой
-неотличим от несуществующего.
+неотличим от несуществующего. Меняется через `PATCH /layers/{id} {access}` или вместе с содержимым (`POST`, `PUT`; `PUT` без `access` его не
+трогает). Владелец видит все слои; ключ API — редактор при `layers:write`, иначе наблюдатель, и слоёв со списком людей не видит.
 
 **Data Center.** Только admin **первой** организации сервера (наборы общие для всех) и при `--manage-data`; иначе `403 data_locked`.
+`GET /data/status` ему доступен и без ключа, с `manageable: false`.
 
 | Запрос | |
 |---|---|
@@ -94,13 +99,14 @@ pub trait Control: Sync { fn progress(&self, done: u64, total: u64); fn state(&s
 | `GET /data/packages` | файлы `<data>/packages/*.jmp`: `[{file, bytes, info: PackageInfo \| null, error: код \| null}]` |
 | `DELETE /data/packages/{file}` | 204 |
 | `POST /data/uploads` `{file, bytes}` | `201 {id, file, bytes, offset}`; `GET` — список; `DELETE /data/uploads/{id}` |
-| `PUT /data/uploads/{id}?offset=` | тело — кусок до 8 МиБ → `{offset}`; неверный `offset` — `409` с действительным; последний кусок публикует файл |
+| `PUT /data/uploads/{id}?offset=` | тело — кусок до 8 МиБ → `{offset}`; неверный `offset` — `409 wrong_offset` с действительным; последний кусок публикует файл |
 | `POST /data/jobs` | `{kind: "install", file}` · `{kind: "verify", dataset, version}` · `{kind: "export", dataset, version, files?, base?}` → `202 Job` |
 | `GET /data/jobs`, `POST /data/jobs/{id}/{pause\|resume\|cancel}` | `Job = {id, kind, target, state: "queued"\|"running"\|"paused"\|"done"\|"failed"\|"cancelled", done, total, error, created}` |
-| `POST /data/datasets/{id}/{version}/activate` | 204 |
+| `POST /data/datasets/{id}/{version}/activate` | 204; повреждённая — `409 dataset_rejected`, прежняя остаётся |
 | `DELETE /data/datasets/{id}/{version}` | 204; действующую — `409 dataset_active` |
 
-Одновременно идёт одно задание. После перезапуска незаконченная установка — `paused`. Всё это попадает в аудит.
+Одновременно идёт одно задание. После перезапуска все незаконченные — `paused`; установка продолжается, проверка и экспорт
+начинаются заново. Ещё отказы: `409 in_use`, `job_state`, `file_exists`; `507 no_space`. Всё это попадает в аудит.
 Экспорт подписывается ключом сервера `<state>/package.key`; нет ключа — `409 no_signing_key`.
 
 ## 7. Кто за что отвечает

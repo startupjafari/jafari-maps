@@ -28,6 +28,8 @@ PBF ──► geobuild ──► features.jgf ──► geobuild (тайлы) �
 | `crates/geoformat` | контейнер `.jgf`, кодеки объектов и тайлов |
 | `crates/geosource` | загрузка источников, лицензии, чтение PBF |
 | `crates/geobuild` | OSM → `features.jgf` → `tiles.jgf` |
+| `crates/geofusion` | слияние OSM с другими источниками, см. [GEOFUSION.md](GEOFUSION.md) |
+| `crates/mappackage` | пакеты карт, см. [PACKAGES.md](PACKAGES.md) |
 | `crates/routing` | граф дорог, маршруты, манёвры |
 | `crates/geosearch` | индекс, поиск, геокодирование |
 | `crates/mapengine` | движок отображения (wgpu), без привязки к платформе |
@@ -108,8 +110,9 @@ impl SearchIndex { pub fn open(&Path) -> Result<Self>; pub fn search(&self, &Sea
 { "id": "w123", "class": "cafe", "name": "…", "address": "ул. Абая 10, Алматы", "position": [76.9, 43.2],
   "bbox": [w, s, e, n] /* или null */, "distance": 120.5 /* или null */, "score": 0.93 }
 // RouteRequest
-{ "profile": "car | foot | bicycle", "points": [[lon,lat], …] /* 2..25 */, "alternatives": 2, "lang": "ru",
-  "avoid": ["motorway","unpaved","ferry"], "depart_bearing": null }
+{ "profile": "car | foot | bicycle | truck", "points": [[lon,lat], …] /* 2..25 */, "alternatives": 2, "lang": "ru",
+  "avoid": ["motorway","unpaved","ferry"], "depart_bearing": null,
+  "vehicle": null /* только truck, см. P0_PLATFORM.md */ }
 // RouteResponse
 { "routes": [{ "distance": 1234.5, "duration": 321.0, "geometry": [[lon,lat], …], "bbox": [w,s,e,n],
    "legs": [{ "distance":…, "duration":…, "steps": [{ "maneuver": "depart|arrive|turn|continue|roundabout|merge|ramp|uturn",
