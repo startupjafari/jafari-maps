@@ -1,11 +1,13 @@
 //! Measures the catalogue of layers on a real dataset over HTTP.
 //!
 //! ```text
-//! cargo run --release -p maps-server --example catalog_load -- .deploy/data kazakhstan [port]
+//! cargo run --release -p maps-server --example catalog_load -- .deploy/data kazakhstan [port] [cold]
 //! ```
 //!
 //! Prints the layers with their counts, then for each window the first
-//! answer and the median and the worst of the next ones.
+//! answer and the median and the worst of the next ones. With `cold` the
+//! index of layers, a file of this very program, is dropped from memory
+//! before every answer; other files and programs are left alone.
 
 use anyhow::{Context, ensure};
 use std::path::PathBuf;
@@ -27,11 +29,38 @@ async fn get(addr: std::net::SocketAddr, path: &str) -> anyhow::Result<(u16, Vec
     Ok((status, all.split_off(head)))
 }
 
+fn read_from_disk() -> anyhow::Result<u64> {
+    let io = std::fs::read_to_string("/proc/self/io")?;
+    let line = io.lines().find_map(|l| l.strip_prefix("read_bytes: "));
+    Ok(line.context("no read_bytes")?.parse()?)
+}
+
+/// Drops the pages of a file that this program has mapped.
+fn evict(path: &std::path::Path) -> anyhow::Result<()> {
+    use rustix::{fs, mm};
+    let maps = std::fs::read_to_string("/proc/self/maps")?;
+    for l in maps
+        .lines()
+        .filter(|l| l.ends_with(&*path.to_string_lossy()))
+    {
+        let range = l.split(' ').next().context("no range")?;
+        let (a, b) = range.split_once('-').context("no range")?;
+        let (a, b) = (usize::from_str_radix(a, 16)?, usize::from_str_radix(b, 16)?);
+        // SAFETY: a shared mapping of a file that nobody writes to: its pages
+        // are read again from the file at the next use.
+        unsafe { mm::madvise(a as *mut _, b - a, mm::Advice::LinuxDontNeed)? };
+    }
+    let file = std::fs::File::open(path)?;
+    fs::fadvise(&file, 0, None, fs::Advice::DontNeed)?;
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
     let data = PathBuf::from(args.next().context("usage: <data dir> <dataset> [port]")?);
     let id = args.next().context("which dataset?")?;
     let port: u16 = args.next().map_or(Ok(9250), |p| p.parse())?;
+    let cold = args.next().is_some_and(|a| a == "cold");
     let state = std::env::temp_dir().join(format!("jmaps-catalog-load-{}", std::process::id()));
     let mut config = maps_server::Config::new(&data, &state);
     config.listen = ([127, 0, 0, 1], port).into();
@@ -39,12 +68,12 @@ fn main() -> anyhow::Result<()> {
     config.sources = false;
     config.limits.ip_per_min = 0;
     let run = tokio::runtime::Runtime::new()?;
-    let result = run.block_on(measure(config, &id));
+    let result = run.block_on(measure(config, &id, cold));
     std::fs::remove_dir_all(&state)?;
     result
 }
 
-async fn measure(config: maps_server::Config, id: &str) -> anyhow::Result<()> {
+async fn measure(config: maps_server::Config, id: &str, cold: bool) -> anyhow::Result<()> {
     let state = config.state_dir.clone();
     let start = Instant::now();
     let server = maps_server::start(config).await?;
@@ -61,6 +90,12 @@ async fn measure(config: maps_server::Config, id: &str) -> anyhow::Result<()> {
         ensure!(start.elapsed() < Duration::from_secs(600), "never ready");
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
+    let mut indexes = Vec::new();
+    for e in std::fs::read_dir(state.join("index"))?.flatten() {
+        if e.file_name().to_string_lossy().ends_with(".layers.idx") {
+            indexes.push(e.path());
+        }
+    }
     println!("ready after {:.1} s", start.elapsed().as_secs_f64());
     for e in std::fs::read_dir(state.join("index"))?.flatten() {
         println!("{:>12} {}", e.metadata()?.len(), e.file_name().display());
@@ -92,23 +127,32 @@ async fn measure(config: maps_server::Config, id: &str) -> anyhow::Result<()> {
             let path = format!(
                 "/api/v1/catalog/objects?dataset={id}&layers={layers}&bbox={bbox}&zoom={zoom}"
             );
-            let (mut times, mut size) = (Vec::new(), 0);
+            let (mut times, mut size, mut disk) = (Vec::new(), 0, 0);
             for _ in 0..21 {
+                if cold {
+                    indexes.iter().try_for_each(|p| evict(p))?;
+                }
+                let before = read_from_disk()?;
                 let t = Instant::now();
                 let (status, body) = get(addr, &path).await?;
                 times.push(t.elapsed().as_secs_f64() * 1e3);
                 ensure!(status == 200, "{path}: {status}");
                 size = body.len();
+                disk = disk.max(read_from_disk()? - before);
             }
             let first = times.remove(0);
             times.sort_by(f64::total_cmp);
             println!(
-                "{name:14} {layers:44} first {first:6.1} ms, median {:5.1}, worst {:5.1}, {} KB",
+                "{name:14} {layers:44} first {first:6.1} ms, median {:5.1}, worst {:5.1}, {} KB, from disk {} KB",
                 times[times.len() / 2],
                 times[times.len() - 1],
-                size / 1024
+                size / 1024,
+                disk / 1024
             );
         }
+    }
+    if cold {
+        indexes.iter().try_for_each(|p| evict(p))?;
     }
     let t = Instant::now();
     get(addr, &catalog).await?;

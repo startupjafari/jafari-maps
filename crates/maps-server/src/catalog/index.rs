@@ -8,6 +8,10 @@
 //! one apart: exact, and simplified for [`OVERVIEW_ZOOM`]. In the feature file
 //! it is inside blocks of thousands of objects with all their attributes, and
 //! the shapes of one window are in hundreds of such blocks.
+//!
+//! Everything about an object lies in the order of the objects, so one window
+//! is a few pieces of the file: when the system has dropped it from memory,
+//! little is read from the disk.
 
 use super::marks::{shows, simplify, stretch, tolerance};
 use super::table::{drawn, indexed};
@@ -23,11 +27,13 @@ use geoformat::{Container, ContainerWriter, FileKind};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::Path;
 
-/// 2: exact geometry is in the index.
-const SCHEMA: u32 = 2;
+/// 2: exact geometry is in the index. 3: boxes, shapes and names lie in the
+/// order of the objects.
+const SCHEMA: u32 = 3;
 const META: [u8; 4] = *b"LMET";
 const IDS: [u8; 4] = *b"LIDS";
 const AT: [u8; 4] = *b"LPOS";
@@ -267,11 +273,9 @@ fn build(path: &Path, file: &FeatureFile) -> anyhow::Result<()> {
     let mut sources: HashMap<String, BTreeSet<u16>> = HashMap::new();
     let (mut entries, mut extents) = (Vec::<Entry>::new(), Vec::<WorldBox>::new());
     let (mut rough, mut rough_at) = (Vec::new(), vec![0u32]);
-    let mut w = ContainerWriter::create(path, FileKind::Features)?;
-    // Too much to hold: it goes to the disk part after part, and offsets
-    // count from the first.
-    let mut exact = w.blobs(EXACT)?;
-    let (mut part, mut parts, mut written) = (Vec::new(), 0, 0);
+    // Too much to hold: it waits on the disk until the order is known.
+    let mut waiting = tempfile::tempfile_in(path.parent().context("no directory")?)?;
+    let (mut part, mut written) = (Vec::new(), 0);
     let mut exact_at = vec![0u64];
     for block in 0..file.block_count()? {
         for f in file.block(block)? {
@@ -294,8 +298,8 @@ fn build(path: &Path, file: &FeatureFile) -> anyhow::Result<()> {
                 write_exact(&f.geometry, &mut part);
                 exact_at.push(written + part.len() as u64);
                 if part.len() >= PART {
-                    exact.push(parts, &part)?;
-                    (parts, written) = (parts + 1, written + part.len() as u64);
+                    waiting.write_all(&part)?;
+                    written += part.len() as u64;
                     part.clear();
                 }
                 rough_at.push(u32::try_from(rough.len()).context("too much geometry")?);
@@ -321,13 +325,29 @@ fn build(path: &Path, file: &FeatureFile) -> anyhow::Result<()> {
             });
         }
     }
-    if !part.is_empty() {
-        exact.push(parts, &part)?;
-    }
-    exact.finish()?;
+    waiting.write_all(&part)?;
     join_twins(&mut entries);
     drop_repeated(&mut entries);
     entries.sort_unstable_by_key(|e| (e.class, e.curve, e.id));
+
+    let mut w = ContainerWriter::create(path, FileKind::Features)?;
+    let shapes = renumber(entries.iter_mut().map(|e| &mut e.extent), extents.len());
+    let extents: Vec<WorldBox> = shapes.iter().map(|i| extents[*i as usize]).collect();
+    exact_at = write_ordered(&mut w, &mut waiting, &exact_at, &shapes)?;
+    let (all, mut at) = (std::mem::take(&mut rough), vec![0u32]);
+    for i in &shapes {
+        let i = *i as usize;
+        rough.extend_from_slice(&all[rough_at[i] as usize..rough_at[i + 1] as usize]);
+        at.push(u32::try_from(rough.len()).context("too much geometry")?);
+    }
+    (rough_at, _) = (at, all);
+    // The text without a name stays the first.
+    let mut unnamed = 0;
+    let numbers = std::iter::once(&mut unnamed).chain(entries.iter_mut().map(|e| &mut e.name));
+    let texts: Vec<&str> = renumber(numbers, texts.1.len())
+        .iter()
+        .map(|i| texts.1[*i as usize].as_str())
+        .collect();
 
     let mut classes: Vec<(u16, u32)> = Vec::new();
     for (i, e) in entries.iter().enumerate() {
@@ -349,7 +369,7 @@ fn build(path: &Path, file: &FeatureFile) -> anyhow::Result<()> {
     };
     let mut offsets = vec![0u32];
     let mut text = Vec::new();
-    for t in &texts.1 {
+    for t in texts {
         text.extend_from_slice(t.as_bytes());
         offsets.push(u32::try_from(text.len()).context("too many names")?);
     }
@@ -371,6 +391,55 @@ fn build(path: &Path, file: &FeatureFile) -> anyhow::Result<()> {
     w.raw(TEXT, &text)?;
     w.finish()?;
     Ok(())
+}
+
+/// Gives numbers in the order of the first use and returns the old ones in that
+/// order; [`NONE`] stays, and what nobody uses is gone.
+fn renumber<'a>(used: impl Iterator<Item = &'a mut u32>, count: usize) -> Vec<u32> {
+    let mut new = vec![NONE; count];
+    let mut old = Vec::new();
+    for n in used {
+        let Some(to) = new.get_mut(*n as usize) else {
+            continue;
+        };
+        if *to == NONE {
+            *to = old.len() as u32;
+            old.push(*n);
+        }
+        *n = *to;
+    }
+    old
+}
+
+/// Copies the waiting shapes in this order, part after part; returns the new
+/// offsets, which count from the first part.
+fn write_ordered(
+    w: &mut ContainerWriter,
+    from: &mut std::fs::File,
+    at: &[u64],
+    order: &[u32],
+) -> anyhow::Result<Vec<u64>> {
+    let mut out = w.blobs(EXACT)?;
+    let (mut part, mut parts, mut offsets, mut end) = (Vec::new(), 0, vec![0], 0);
+    for i in order {
+        let (start, stop) = (at[*i as usize], at[*i as usize + 1]);
+        let old = part.len();
+        part.resize(old + usize::try_from(stop - start)?, 0);
+        from.seek(SeekFrom::Start(start))?;
+        from.read_exact(&mut part[old..])?;
+        end += stop - start;
+        offsets.push(end);
+        if part.len() >= PART {
+            out.push(parts, &part)?;
+            parts += 1;
+            part.clear();
+        }
+    }
+    if !part.is_empty() {
+        out.push(parts, &part)?;
+    }
+    out.finish()?;
+    Ok(offsets)
 }
 
 /// A park with a name is an area and a point with one id. The point is what
@@ -684,6 +753,13 @@ mod tests {
     }
 
     #[test]
+    fn numbers_follow_the_first_use() {
+        let mut used = [4, NONE, 1, 4, 0, 1];
+        assert_eq!(renumber(used.iter_mut(), 5), [4, 1, 0]);
+        assert_eq!(used, [0, NONE, 1, 0, 2, 1]);
+    }
+
+    #[test]
     fn an_index_of_another_version_is_built_again() {
         let dir = tempfile::tempdir().unwrap();
         // More than one part of exact geometry.
@@ -728,6 +804,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(seen, features.len());
+        // Neighbours of one class lie together in the file.
+        assert!(c.extent.is_sorted() && c.extent[0] == 0);
         let made = std::fs::metadata(&at).unwrap().modified().unwrap();
         LayerIndex::open_or_build(&at, &file).unwrap();
         let now = std::fs::metadata(&at).unwrap().modified().unwrap();
