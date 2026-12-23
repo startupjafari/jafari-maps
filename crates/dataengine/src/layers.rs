@@ -61,6 +61,12 @@ struct End {
     base_digest: Option<String>,
 }
 
+/// 2 has `statistics`, which programs before 0.4.0 do not know: they answer
+/// that the file is newer than they are.
+fn schema(d: &Definition) -> u32 {
+    if d.statistics.is_some() { 2 } else { 1 }
+}
+
 fn bad(what: &str) -> Error {
     Error::Invalid(format!("layer file: {what}"))
 }
@@ -112,7 +118,7 @@ impl Core {
             return Err(Error::WrongBase);
         }
         let head = LayerHead {
-            schema: 1,
+            schema: schema(&e.definition),
             version: current.version,
             base,
             observed: current.observed,
@@ -553,7 +559,7 @@ fn open(path: &Path) -> Result<(LayerHead, BufReader<File>)> {
     }
     // First alone: a newer file may have another head.
     let s: Schema = serde_json::from_slice(&line).map_err(|_| bad("a wrong head"))?;
-    if s.schema != 1 {
+    if !(1..=2).contains(&s.schema) {
         return Err(bad("made by a newer program"));
     }
     let head: LayerHead = serde_json::from_slice(&line).map_err(|_| bad("a wrong head"))?;
@@ -561,6 +567,7 @@ fn open(path: &Path) -> Result<(LayerHead, BufReader<File>)> {
     d.check(false).map_err(|e| bad(&e))?;
     let times = 0..1i64 << 40;
     let fits = d.has_data()
+        && head.schema == schema(d)
         && (1..MAX_VERSION).contains(&head.version)
         && head.base.is_none_or(|b| (1..=head.version).contains(&b))
         && times.contains(&head.fetched)

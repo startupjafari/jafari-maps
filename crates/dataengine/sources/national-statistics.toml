@@ -1,6 +1,6 @@
-# Checked 2026-12-23: docs/SOURCES.md
+# Checked 2026-12-24: docs/SOURCES.md
 id = "national-statistics"
-readiness = "unavailable"
+readiness = "ready"
 group = "other"
 theme = "statistics"
 color = "#5f3dc4"
@@ -10,14 +10,14 @@ kind = "reference"
 bbox = [46.0, 40.0, 88.0, 56.0]
 
 [names]
-kk = "Ұлттық статистика бюросы (stat.gov.kz)"
-ru = "Бюро национальной статистики (stat.gov.kz)"
-en = "Bureau of National Statistics (stat.gov.kz)"
+kk = "Ресми статистика (Ұлттық статистика бюросы)"
+ru = "Официальная статистика (Бюро национальной статистики)"
+en = "Official statistics (Bureau of National Statistics)"
 
-[reason]
-kk = "Шарттары еркін, бірақ қаралған беттерде координаттары бар объектілер де, құжатталған API да табылмады: деректер — өңірлер бойынша кестелер."
-ru = "Условия свободные, но на просмотренных страницах нет ни объектов с координатами, ни документированного API: данные — таблицы по регионам."
-en = "The terms are free, but the pages looked at have neither objects with coordinates nor a documented API: the data is tables by region."
+[about]
+kk = "Өңірлер, республикалық маңызы бар қалалар және бар болса аудандар бойынша көрсеткіштер. Мән аумақтың қазіргі шекарасына жатпаса немесе Бюро оны бермесе, «дерек жоқ» деп көрсетіледі."
+ru = "Показатели по областям, городам республиканского значения и, где есть, районам. Если значение относится не к нынешним границам или Бюро его не даёт, показано «нет данных»."
+en = "Figures for regions, cities of republican significance and, where there are any, districts. A value that is not of the present borders, or that the Bureau does not give, is shown as no data."
 
 [license]
 id = "LicenseRef-stat-gov-kz"
@@ -27,8 +27,317 @@ store = true
 redistribute = true
 commercial = true
 
-# Not used: there is nothing to download.
+# Most tables change once a year; an unchanged one is not sent again.
 [schedule]
-every = "30d"
-fresh_for = "30d"
+every = "7d"
+fresh_for = "45d"
 at_least = "1d"
+
+[request]
+format = "xlsx"
+max_bytes = 20000000
+urls = [
+  "https://stat.gov.kz/api/iblock/element/6584/file/ru/", # population
+  "https://stat.gov.kz/api/iblock/element/474232/file/ru/", # birth_rate
+  "https://stat.gov.kz/api/iblock/element/474250/file/ru/", # death_rate
+  "https://stat.gov.kz/api/iblock/element/102790/file/ru/", # unemployment
+  "https://stat.gov.kz/api/iblock/element/472667/file/ru/", # median_wage
+  "https://stat.gov.kz/api/iblock/element/5923/file/ru/", # grp
+  "https://stat.gov.kz/api/iblock/element/437116/file/ru/", # poverty
+  "https://stat.gov.kz/api/iblock/element/4289/file/ru/", # housing
+  "https://stat.gov.kz/api/iblock/element/3692/file/ru/", # hospital_beds
+  "https://stat.gov.kz/api/iblock/element/3690/file/ru/", # doctors
+  "https://stat.gov.kz/api/iblock/element/474251/file/ru/", # schools
+  "https://stat.gov.kz/api/iblock/element/474301/file/ru/", # grain_area
+  "https://stat.gov.kz/api/iblock/element/509310/file/ru/", # milk
+]
+
+[[categories]]
+id = "country"
+names = { kk = "Ел", ru = "Страна", en = "Country" }
+
+[[categories]]
+id = "region"
+names = { kk = "Облыс", ru = "Область", en = "Region" }
+
+[[categories]]
+id = "city"
+names = { kk = "Республикалық маңызы бар қала", ru = "Город республиканского значения", en = "City of republican significance" }
+
+[[categories]]
+id = "district"
+names = { kk = "Аудан немесе қалалық әкімдік", ru = "Район или городская администрация", en = "District or city administration" }
+
+[[mapping.props]]
+id = "population"
+path = ""
+unit = "people"
+names = { kk = "Халық саны", ru = "Численность населения", en = "Population" }
+
+[[mapping.props]]
+id = "birth_rate"
+path = ""
+unit = "per_1000"
+names = { kk = "Туудың жалпы коэффициенті", ru = "Общий коэффициент рождаемости", en = "Crude birth rate" }
+
+[[mapping.props]]
+id = "death_rate"
+path = ""
+unit = "per_1000"
+names = { kk = "Өлім-жітімнің жалпы коэффициенті", ru = "Общий коэффициент смертности", en = "Crude death rate" }
+
+[[mapping.props]]
+id = "unemployment"
+path = ""
+unit = "%"
+names = { kk = "Жұмыссыздық деңгейі", ru = "Уровень безработицы", en = "Unemployment rate" }
+
+[[mapping.props]]
+id = "median_wage"
+path = ""
+unit = "KZT"
+names = { kk = "Медианалық жалақы", ru = "Медианная заработная плата", en = "Median wage" }
+
+[[mapping.props]]
+id = "grp"
+path = ""
+unit = "mln_KZT"
+names = { kk = "Жалпы өңірлік өнім", ru = "Валовой региональный продукт", en = "Gross regional product" }
+
+[[mapping.props]]
+id = "poverty"
+path = ""
+unit = "%"
+names = { kk = "Табысы күнкөріс минимумынан төмен халықтың үлесі", ru = "Доля населения с доходами ниже прожиточного минимума", en = "People with an income below the subsistence minimum" }
+
+[[mapping.props]]
+id = "housing"
+path = ""
+unit = "m2"
+scale = 1000.0
+names = { kk = "Пайдалануға берілген тұрғын үйлер", ru = "Введено в эксплуатацию жилья", en = "Housing completed" }
+
+[[mapping.props]]
+id = "hospital_beds"
+path = ""
+unit = "beds"
+names = { kk = "Аурухана төсектері", ru = "Больничные койки", en = "Hospital beds" }
+
+[[mapping.props]]
+id = "doctors"
+path = ""
+unit = "people"
+names = { kk = "Дәрігерлер", ru = "Врачи всех специальностей", en = "Doctors" }
+
+[[mapping.props]]
+id = "schools"
+path = ""
+unit = "schools"
+names = { kk = "Жалпы білім беретін мектептер", ru = "Общеобразовательные школы", en = "Schools" }
+
+[[mapping.props]]
+id = "grain_area"
+path = ""
+unit = "ha"
+names = { kk = "Дәнді және бұршақты дақылдардың жиналған алқабы", ru = "Убранная площадь зерновых и бобовых", en = "Harvested area of cereals and legumes" }
+
+[[mapping.props]]
+id = "milk"
+path = ""
+unit = "t"
+scale = 1000.0
+names = { kk = "Сүт өндірісі", ru = "Производство молока", en = "Milk production" }
+
+[[statistics.tables]]
+id = "population"
+page = "https://stat.gov.kz/ru/open-data/demography/474249/"
+sheet = "по районам"
+layout = "years"
+under = "Всего"
+from = 2009
+period = "start"
+decimals = 0
+total = true
+about = { kk = "Бюро 2009 жылдан бергі деректерді 2022 жылы құрылған өңірлерді ескере отырып қайта есептеген.", ru = "Бюро пересчитало данные с 2009 года с учётом областей, образованных в 2022 году.", en = "The Bureau recounted the data since 2009 for the regions formed in 2022." }
+
+[[statistics.tables]]
+id = "birth_rate"
+page = "https://stat.gov.kz/ru/open-data/demography/474232/"
+sheet = "Общий коэффициент рождаемости"
+layout = "years"
+under = "Всего"
+from = 2015
+period = "year"
+decimals = 2
+about = { kk = "1000 адамға шаққандағы туғандар, азаматтық хал актілерін тіркеу күні бойынша.", ru = "Родившиеся на 1000 человек, по дате регистрации актов о рождении.", en = "Births per 1,000 people, by the date of registration." }
+
+[[statistics.tables]]
+id = "death_rate"
+page = "https://stat.gov.kz/ru/open-data/demography/474250/"
+sheet = "Общий коэффициент смертности"
+layout = "years"
+under = "Все население"
+from = 2015
+period = "year"
+decimals = 2
+about = { kk = "1000 адамға шаққандағы қайтыс болғандар.", ru = "Умершие на 1000 человек.", en = "Deaths per 1,000 people." }
+
+[[statistics.tables]]
+id = "unemployment"
+page = "https://stat.gov.kz/ru/industries/labor-and-income/stat-empt-unempl/dynamic-tables/"
+sheet = "Показатель"
+layout = "years"
+under = "всего"
+from = 2001
+period = "year"
+decimals = 1
+about = { kk = "Халықтың жұмыспен қамтылуын іріктемелі зерттеу қорытындылары бойынша.", ru = "По итогам выборочного обследования занятости населения.", en = "From the sample survey of employment." }
+
+[[statistics.tables]]
+id = "median_wage"
+page = "https://stat.gov.kz/ru/industries/labor-and-income/stat-wags/dynamic-tables/"
+sheet = "Лист1"
+layout = "across"
+row = "Всего"
+from = 2021
+period = "unknown"
+decimals = 0
+about = { kk = "Кәсіпкерлікпен айналысатын шағын кәсіпорындарсыз. Ел бойынша мән мен жылдың қай кезеңі екені кестеде көрсетілмеген.", ru = "Без учёта малых предприятий, занимающихся предпринимательской деятельностью. Значения по стране в таблице нет, период внутри года не указан.", en = "Without small businesses. The table has no value for the country and does not say which part of the year it is." }
+
+[[statistics.tables]]
+id = "grp"
+page = "https://stat.gov.kz/ru/industries/economy/national-accounts/dynamic-tables/"
+sheet = "2008-2026"
+layout = "years"
+from = 2008
+period = "year"
+decimals = 0
+total = true
+about = { kk = "Сол жылдың нарықтық бағаларымен.", ru = "В рыночных ценах своего года.", en = "In market prices of its year." }
+
+[[statistics.tables]]
+id = "poverty"
+page = "https://stat.gov.kz/ru/industries/labor-and-income/stat-life/dynamic-tables/"
+sheet = "Показатель"
+layout = "years"
+from = 2001
+period = "year"
+decimals = 1
+about = { kk = "2022 жылғы өңірлер мен аудандардың бөлінуіне дейінгі мәндер көрсетілмейді: олар басқа шекараларға жатады.", ru = "Значения до разделения областей и районов 2022 года не показаны: они относятся к другим границам.", en = "Values from before the regions and districts were divided in 2022 are left out: they belong to other borders." }
+
+[[statistics.tables]]
+id = "housing"
+page = "https://stat.gov.kz/ru/industries/business-statistics/stat-inno-build/dynamic-tables/"
+sheet = "показатель"
+layout = "years"
+from = 2003
+period = "year"
+decimals = 0
+total = true
+about = { kk = "Тұрғын ғимараттардың жалпы ауданы.", ru = "Общая площадь жилых зданий.", en = "Total floor area of residential buildings." }
+
+[[statistics.tables]]
+id = "hospital_beds"
+page = "https://stat.gov.kz/ru/open-data/stat-medicine/474263/"
+sheet = "Показатель"
+layout = "years"
+from = 2003
+period = "end"
+decimals = 0
+total = true
+about = { kk = "2022 жылғы өңірлер мен аудандардың бөлінуіне дейінгі мәндер көрсетілмейді: олар басқа шекараларға жатады.", ru = "Значения до разделения областей и районов 2022 года не показаны: они относятся к другим границам.", en = "Values from before the regions and districts were divided in 2022 are left out: they belong to other borders." }
+
+[[statistics.tables]]
+id = "doctors"
+page = "https://stat.gov.kz/ru/open-data/stat-medicine/474264/"
+sheet = "Показатель"
+layout = "years"
+from = 2003
+period = "end"
+decimals = 0
+total = true
+about = { kk = "Жыл соңындағы тізімдік саны.", ru = "Списочная численность на конец года.", en = "On the payroll at the end of the year." }
+
+[[statistics.tables]]
+id = "schools"
+page = "https://stat.gov.kz/ru/open-data/stat-edu-science-inno/474251/"
+sheet = "по формам собственности"
+layout = "list"
+under = "Число школ"
+from = 2016
+period = "school"
+decimals = 0
+total = true
+about = { kk = "Оқу жылының басына, меншіктің барлық нысандары.", ru = "На начало учебного года, все формы собственности.", en = "At the beginning of the school year, of every form of ownership." }
+
+[[statistics.tables]]
+id = "grain_area"
+page = "https://stat.gov.kz/ru/open-data/agriculture-and-land-use/474301/"
+sheet = "Показатель по районам"
+layout = "years"
+from = 2015
+period = "year"
+decimals = 0
+total = true
+about = { kk = "Күрішті қоса алғанда.", ru = "Включая рис.", en = "Including rice." }
+
+[[statistics.tables]]
+id = "milk"
+page = "https://stat.gov.kz/ru/open-data/agriculture-and-land-use/509310/"
+sheet = "Произ молока по обл и район"
+layout = "years"
+from = 2022
+period = "year"
+decimals = 0
+total = true
+about = { kk = "Барлық түрі. Бюро 2022 жылдан бергі деректерді арнайы қайта қарады, сондықтан бұрынғы жылдармен салыстыруға болмайды — олар көрсетілмейді.", ru = "Все виды. Бюро специально пересмотрело данные с 2022 года, с прежними годами они не сравнимы — те не показаны.", en = "All kinds. The Bureau made a special revision of the data since 2022; earlier years cannot be compared and are left out." }
+
+[[statistics.derived]]
+id = "density"
+of = "population"
+per = "area"
+times = 1.0
+decimals = 2
+unit = "per_km2"
+names = { kk = "Халық тығыздығы", ru = "Плотность населения", en = "Population density" }
+about = { kk = "Халық саны ÷ аумақ. Аумақ картадағы OpenStreetMap шекаралары бойынша есептелген; өңірдің ауданы — аудандарының қосындысы.", ru = "Численность населения ÷ площадь. Площадь посчитана по границам OpenStreetMap на карте; у области это сумма её районов.", en = "Population ÷ area. The area is measured inside the OpenStreetMap borders of the map; of a region it is the sum of its districts." }
+
+[[statistics.derived]]
+id = "grp_per_person"
+of = "grp"
+per = "people_on_average"
+times = 1000000.0
+decimals = 0
+unit = "KZT"
+names = { kk = "Жан басына шаққандағы ЖӨӨ", ru = "ВРП на душу населения", en = "GRP per person" }
+about = { kk = "ЖӨӨ ÷ халықтың жыл басы мен соңындағы орташа саны.", ru = "ВРП ÷ среднее население на начало и конец года.", en = "GRP ÷ the mean of the population at both ends of the year." }
+
+[[statistics.derived]]
+id = "housing_per_1000"
+of = "housing"
+per = "people_on_average"
+times = 1000.0
+decimals = 0
+unit = "m2_per_1000"
+names = { kk = "1000 адамға берілген тұрғын үй", ru = "Введено жилья на 1000 человек", en = "Housing completed per 1,000 people" }
+about = { kk = "Пайдалануға берілген аудан × 1000 ÷ халықтың жыл басы мен соңындағы орташа саны.", ru = "Введённая площадь × 1000 ÷ среднее население на начало и конец года.", en = "Completed area × 1,000 ÷ the mean of the population at both ends of the year." }
+
+[[statistics.derived]]
+id = "beds_per_10000"
+of = "hospital_beds"
+per = "people_at_end"
+times = 10000.0
+decimals = 1
+unit = "per_10000"
+names = { kk = "10 000 адамға төсек", ru = "Больничные койки на 10 000 человек", en = "Hospital beds per 10,000 people" }
+about = { kk = "Төсектер × 10 000 ÷ жыл соңындағы халық саны.", ru = "Койки × 10 000 ÷ население на конец года.", en = "Beds × 10,000 ÷ the population at the end of the year." }
+
+[[statistics.derived]]
+id = "doctors_per_10000"
+of = "doctors"
+per = "people_at_end"
+times = 10000.0
+decimals = 1
+unit = "per_10000"
+names = { kk = "10 000 адамға дәрігер", ru = "Врачи на 10 000 человек", en = "Doctors per 10,000 people" }
+about = { kk = "Дәрігерлер × 10 000 ÷ жыл соңындағы халық саны.", ru = "Врачи × 10 000 ÷ население на конец года.", en = "Doctors × 10,000 ÷ the population at the end of the year." }

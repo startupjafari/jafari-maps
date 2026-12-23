@@ -156,6 +156,7 @@ fn records(
         Format::Wfs if is_json(data) => json::features(data, list, limits, each),
         Format::Wfs => wfs::records(data, limits, each),
         Format::Wms => Err(FormatError::Mapping("WMS has no records".into())),
+        Format::Xlsx => Err(FormatError::Mapping("XLSX is for statistics".into())),
     }
 }
 

@@ -210,6 +210,60 @@ impl SameEvent {
     }
 }
 
+impl Statistics {
+    fn check(&self, d: &Definition, all: bool) -> Check {
+        let bad = |what: &str| Err(format!("statistics: {what}"));
+        let r = d.request.as_ref().filter(|r| r.format == Format::Xlsx);
+        let steady = |r: &&Request| r.paging.is_none() && !r.urls.iter().any(|u| u.contains('{'));
+        let Some(r) = r.filter(steady) else {
+            return bad("only for fixed addresses of the format xlsx");
+        };
+        if r.urls.len() != self.tables.len() || self.derived.len() > 32 {
+            return bad("a table for each address");
+        }
+        if d.shape != Shape::Area || d.kind != Kind::Reference {
+            return bad("the shape is area and the kind is reference");
+        }
+        let mut ids = BTreeSet::from(["kato", "year"]);
+        for t in &self.tables {
+            let id = &t.id;
+            if !ids.insert(id) || !d.mapping.props.iter().any(|p| p.id == *id) {
+                return bad(&format!("a repeated table or one without a prop: {id:.64}"));
+            }
+            text("sheet", &t.sheet, 100)?;
+            if !t.page.is_empty() {
+                url(&t.page, false)?;
+            }
+            for s in t.under.iter().chain(&t.row) {
+                text("under, row", s, 300)?;
+            }
+            let fits = match t.layout {
+                Layout::Years => true,
+                Layout::Across => t.row.is_some(),
+                Layout::List => t.under.is_some(),
+            };
+            if !fits || !(1900..2100).contains(&t.from) || t.decimals > 6 {
+                return bad(&format!("a wrong table {id:.64}"));
+            }
+            names("about", &t.about, 2000, false, all)?;
+        }
+        for n in &self.derived {
+            let table = |id: &str| self.tables.iter().any(|t| t.id == id);
+            let people = n.per == Per::Area || table("population");
+            if !slug(&n.id, 64) || !ids.insert(&n.id) || !table(&n.of) || !people {
+                return bad(&format!("a wrong number {:.64}", n.id));
+            }
+            if !(n.times.is_finite() && n.times > 0.0) || n.decimals > 6 {
+                return bad("times");
+            }
+            text("unit", &n.unit, 40)?;
+            names("names", &n.names, 200, true, all)?;
+            names("about", &n.about, 2000, true, all)?;
+        }
+        Ok(())
+    }
+}
+
 impl Definition {
     pub fn builtin(name: &str, toml: &str) -> Check<Self> {
         let d: Self = toml::from_str(toml).map_err(|e| e.to_string())?;
@@ -310,6 +364,15 @@ impl Definition {
         }
         if let Some(s) = &self.same_event {
             s.check(&self.mapping, self.shape)?;
+        }
+        if let Some(s) = &self.statistics {
+            s.check(self, all)?;
+        } else if self
+            .request
+            .as_ref()
+            .is_some_and(|r| r.format == Format::Xlsx)
+        {
+            return Err("xlsx: only for tables of statistics".into());
         }
 
         let time = |what: &str, s: &str| match seconds(s) {

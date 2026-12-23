@@ -41,6 +41,8 @@ pub enum Format {
     Geoparquet,
     Wfs,
     Wms,
+    /// Only with [`Definition::statistics`].
+    Xlsx,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +102,103 @@ pub struct Definition {
     /// Other sources report the same events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub same_event: Option<SameEvent>,
+    /// The objects are values of territories by years.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub statistics: Option<Statistics>,
+}
+
+/// Official statistics: what the tables have and what is counted from it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Statistics {
+    /// One for each address of the request, in the same order.
+    pub tables: Vec<Table>,
+    #[serde(default)]
+    pub derived: Vec<Derived>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Table {
+    /// Id of the prop the values go to; the prop has the names and the unit.
+    pub id: String,
+    /// Page of the source for people.
+    pub page: String,
+    pub sheet: String,
+    pub layout: Layout,
+    /// Text over or right under the years to take; of a list, the column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub under: Option<String>,
+    /// The row to take, for the layout `across`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<String>,
+    /// Years before are not taken.
+    pub from: u16,
+    pub period: Period,
+    /// After the point, to show.
+    #[serde(default)]
+    pub decimals: u8,
+    /// The regions together are the country; otherwise it is between them.
+    #[serde(default)]
+    pub total: bool,
+    /// What people have to know about the numbers.
+    #[serde(default, skip_serializing_if = "Names::is_empty")]
+    pub about: Names,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Layout {
+    /// Territories go down, years go right.
+    Years,
+    /// Territories go right, each with its years.
+    Across,
+    /// A territory and a year in every row.
+    List,
+}
+
+/// What the year of a value means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Period {
+    /// On 1 January.
+    Start,
+    /// The whole year.
+    Year,
+    /// On 31 December.
+    End,
+    /// The beginning of the school year.
+    School,
+    /// The table does not say which part of the year.
+    Unknown,
+}
+
+/// Counted by us, not by the source: `of × times ÷ per`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Derived {
+    pub id: String,
+    pub names: Names,
+    pub unit: String,
+    /// Id of a table.
+    pub of: String,
+    pub per: Per,
+    pub times: f64,
+    #[serde(default)]
+    pub decimals: u8,
+    /// The formula in words.
+    pub about: Names,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Per {
+    /// Square kilometres inside the border on the map.
+    Area,
+    /// People on 1 January of the next year; the table `population`.
+    PeopleAtEnd,
+    /// The mean of both ends of the year.
+    PeopleOnAverage,
 }
 
 /// Sources of one `group` may each have a record of one event. The records

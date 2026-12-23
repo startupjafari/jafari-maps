@@ -1754,6 +1754,7 @@ dependencies = [
  "chrono",
  "dataengine",
  "datahub",
+ "flate2",
  "geobuild",
  "geocore",
  "geoformat",
