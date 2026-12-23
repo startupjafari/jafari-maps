@@ -2,7 +2,7 @@ import type { Camera, LngLat } from '@jafari/maps';
 import type { Avoid, Profile } from './api';
 import { createStore, useStore } from './store';
 
-export type Panel = 'search' | 'object' | 'here' | 'route' | 'measure' | 'places' | 'view' | 'menu';
+export type Panel = 'search' | 'object' | 'here' | 'route' | 'measure' | 'places' | 'view' | 'about';
 export type AdminTab = 'data' | 'users' | 'keys' | 'audit';
 
 export interface Nav {
@@ -20,7 +20,7 @@ export interface Nav {
   admin: AdminTab | null;
 }
 
-const PANELS: readonly Panel[] = ['search', 'object', 'here', 'route', 'measure', 'places', 'view', 'menu'];
+const PANELS: readonly Panel[] = ['search', 'object', 'here', 'route', 'measure', 'places', 'view', 'about'];
 const PROFILES: readonly Profile[] = ['car', 'foot', 'bicycle'];
 const AVOID: readonly Avoid[] = ['motorway', 'unpaved', 'ferry'];
 const ADMIN: readonly AdminTab[] = ['data', 'users', 'keys', 'audit'];

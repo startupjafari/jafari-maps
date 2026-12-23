@@ -11,10 +11,11 @@ const AT = '#at=43.2389,76.9455,14';
 const [first, second, viewer] = [randomUUID(), randomUUID(), randomUUID()];
 const sheet = (p: Page) => p.locator('#sheet');
 const dialog = (p: Page) => p.locator('dialog');
+const account = (p: Page) => p.locator('#account-menu');
 
 async function signIn(page: Page, login: string, password: string) {
-  await page.goto(`/${AT}&p=menu`);
-  await sheet(page).getByRole('button', { name: 'Войти' }).click();
+  await page.goto(`/${AT}`);
+  await page.locator('#account').click();
   await dialog(page).getByLabel('Логин').fill(login);
   await dialog(page).getByLabel('Пароль', { exact: true }).fill(password);
   await dialog(page).getByRole('button', { name: 'Войти' }).click();
@@ -25,8 +26,7 @@ test('first run: creates the owner', async ({ page }) => {
   // A place saved before there was an account.
   await page.goto(`/${AT}&here=43.2389,76.9455`);
   await sheet(page).getByRole('button', { name: 'В избранное' }).click();
-  await page.locator('#mode-menu').click();
-  await sheet(page).getByRole('button', { name: 'Первый запуск' }).click();
+  await page.getByRole('button', { name: 'Первый запуск' }).click();
   await dialog(page).getByLabel('Код первого запуска').fill('wrong-token');
   await dialog(page).getByLabel('Организация').fill('Jafari');
   await dialog(page).getByLabel('Имя').fill('Владелец карты');
@@ -37,7 +37,11 @@ test('first run: creates the owner', async ({ page }) => {
   await expect(dialog(page).getByText('Код не подходит')).toBeVisible();
   await dialog(page).getByLabel('Код первого запуска').fill(token!);
   await create.click();
-  await expect(sheet(page).getByText('Владелец, Jafari')).toBeVisible();
+  await page.locator('#account').click();
+  await expect(account(page).getByText('Владелец, Jafari')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(account(page)).toBeHidden();
+  await expect(sheet(page)).toBeVisible();
 
   await page.locator('#mode-places').click();
   await sheet(page).getByRole('button', { name: /Перенести в учётную запись 1 место/ }).click();
@@ -47,7 +51,8 @@ test('first run: creates the owner', async ({ page }) => {
 
 test('owner: password, places on the server, layers', async ({ page, browser }) => {
   await signIn(page, 'owner', first);
-  await sheet(page).getByRole('button', { name: 'Сменить пароль' }).click();
+  await page.locator('#account').click();
+  await account(page).getByRole('button', { name: 'Сменить пароль' }).click();
   await dialog(page).getByLabel('Текущий пароль').fill('not the password');
   await dialog(page).getByLabel('Новый пароль').fill(second);
   await dialog(page).getByRole('button', { name: 'Сохранить' }).click();
@@ -57,7 +62,6 @@ test('owner: password, places on the server, layers', async ({ page, browser }) 
   await expect(dialog(page)).toBeHidden();
 
   await page.locator('#mode-places').click();
-  await sheet(page).getByRole('radio', { name: 'Слои' }).click();
   await page.locator('input[type=file]').setInputFiles({
     name: 'Участок.geojson',
     mimeType: 'application/geo+json',
@@ -70,14 +74,14 @@ test('owner: password, places on the server, layers', async ({ page, browser }) 
   await signIn(other, 'owner', second);
   await other.locator('#mode-places').click();
   await expect(sheet(other).locator('.item')).toHaveCount(1);
-  await sheet(other).getByRole('radio', { name: 'Слои' }).click();
   await expect(sheet(other).locator('.layer')).toHaveCount(1);
   await other.context().close();
 });
 
 test('owner manages users and keys; the audit shows it', async ({ page, browser }) => {
   await signIn(page, 'owner', second);
-  await sheet(page).getByRole('button', { name: 'Управление' }).click();
+  await page.locator('#account').click();
+  await account(page).getByRole('button', { name: 'Управление' }).click();
   await expect(page.getByRole('heading', { name: 'Наборы данных' })).toBeVisible();
   await expect(page.locator('.admin')).toContainText('Казахстан');
 
@@ -110,7 +114,9 @@ test('owner manages users and keys; the audit shows it', async ({ page, browser 
 
   const reader = await (await browser.newContext({ locale: 'ru-RU' })).newPage();
   await signIn(reader, 'reader', viewer);
-  await expect(sheet(reader).getByRole('button', { name: 'Управление' })).toBeHidden();
+  await reader.locator('#account').click();
+  await expect(account(reader).getByRole('button', { name: 'Выйти' })).toBeVisible();
+  await expect(account(reader).getByRole('button', { name: 'Управление' })).toBeHidden();
   await reader.goto('/#admin=users');
   await expect(reader.getByText('Раздел для администраторов')).toBeVisible();
   await reader.context().close();

@@ -4,7 +4,8 @@ import { DatabaseZap, FileUp, MonitorX, WifiOff } from 'lucide-react';
 import { type DragEvent, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { openAuth, useAuthOpen } from './features/auth/store';
 import { Boundary } from './features/Boundary';
-import { CompassButton, Console, LocateButton, ScaleBar } from './features/console/Console';
+import { Console, MapControls, Position, ScaleBar } from './features/console/Console';
+import { Quick } from './features/console/Quick';
 import { Credits } from './features/DatasetFacts';
 import { MeasureOverlay } from './features/measure/MeasureOverlay';
 import { HereSheet } from './features/object/HereSheet';
@@ -19,6 +20,7 @@ import { datasets, loadDatasets, useDataset } from './lib/data';
 import { explain } from './lib/errors';
 import { useFormat } from './lib/format';
 import { useOnline } from './lib/media';
+import { usePhone } from './lib/media';
 import { go, listen, nav, useNav } from './lib/nav';
 import { loadSession, onSessionEnd, useSession } from './lib/session';
 import { useStore } from './lib/store';
@@ -32,13 +34,13 @@ const chunks = {
   places: () => import('./features/places/PlacesSheet'),
   measure: () => import('./features/measure/MeasureSheet'),
   view: () => import('./features/view/ViewSheet'),
-  menu: () => import('./features/menu/MenuSheet'),
+  about: () => import('./features/about/AboutSheet'),
 };
 const RouteSheet = lazy(chunks.route);
 const PlacesSheet = lazy(chunks.places);
 const MeasureSheet = lazy(chunks.measure);
 const ViewSheet = lazy(chunks.view);
-const MenuSheet = lazy(chunks.menu);
+const AboutSheet = lazy(chunks.about);
 const AuthDialog = lazy(() => import('./features/auth/AuthForm').then((m) => ({ default: m.AuthDialog })));
 const AuthForm = lazy(() => import('./features/auth/AuthForm').then((m) => ({ default: m.AuthForm })));
 
@@ -119,7 +121,7 @@ function Boot() {
       if (e.key === '/' && !typing && !nav.get().admin) {
         e.preventDefault();
         focusSearch();
-      } else if (e.key === 'Escape' && !document.querySelector('dialog[open]') && nav.get().panel) closePanel();
+      } else if (e.key === 'Escape' && !document.querySelector('dialog[open], [popover=auto]:popover-open') && nav.get().panel) closePanel();
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
@@ -212,6 +214,7 @@ function Center({ children }: { children: React.ReactNode }) {
 function Workspace() {
   const t = useT();
   const dataset = useDataset();
+  const phone = usePhone();
   const panel = useNav((n) => n.panel);
   const container = useRef<HTMLDivElement>(null);
   const [dropping, setDropping] = useState(false);
@@ -255,20 +258,18 @@ function Workspace() {
       <a className="skip" href={`#${SEARCH_ID}`} onClick={(e) => (e.preventDefault(), focusSearch())}>
         {t.app.skip}
       </a>
+      <Console />
       <main className="stage" {...drag}>
         <h1 className="jm-sr">{t.app.name}</h1>
         <div id="map" ref={container} className="map" />
         <MapNotices />
         <div className="credit">
-          <span className="credit__scale">
-            <ScaleBar />
-          </span>
-          {dataset && <Credits dataset={dataset} />}
+          <Position />
+          <ScaleBar />
+          <span className="credit__text">{dataset && <Credits dataset={dataset} />}</span>
         </div>
-        <div className="float">
-          <CompassButton hideNorth />
-          <LocateButton />
-        </div>
+        <MapControls />
+        {phone && <Quick />}
         <MapThings />
         <Boundary key={panel} sheet>
           <Suspense>
@@ -282,7 +283,6 @@ function Workspace() {
           </div>
         )}
       </main>
-      <Console />
     </>
   );
 }
@@ -358,8 +358,8 @@ function ActiveSheet() {
       return <PlacesSheet onClose={closePanel} />;
     case 'view':
       return <ViewSheet onClose={closePanel} />;
-    case 'menu':
-      return <MenuSheet onClose={closePanel} />;
+    case 'about':
+      return <AboutSheet onClose={closePanel} />;
     default:
       return null;
   }

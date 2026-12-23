@@ -1,7 +1,12 @@
 /* Composition. Phone rules sit in one block at the end. */
 :root {
-  --console-h: calc(60px + env(safe-area-inset-bottom));
-  --sheet-w: 400px;
+  /* Islands: distance from the edges, height, and where the sheets under them begin. */
+  --gap: 12px;
+  --island-h: 60px;
+  --dock: calc(var(--island-h) + var(--gap) + 8px);
+  --sheet-w: 388px;
+  --search-w: 442px;
+  --jm-toast-bottom: 48px;
 }
 html,
 body,
@@ -15,7 +20,10 @@ body,
   inset: 0 0 auto;
   height: var(--jm-vh, 100dvh);
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+}
+.app > .stage {
+  grid-area: 1 / 1 / -1 / -1;
 }
 .muted {
   color: var(--jf-text-secondary);
@@ -99,10 +107,13 @@ code {
 .credit {
   position: absolute;
   z-index: 2;
-  left: 0;
-  bottom: 0;
-  padding: 3px 10px;
-  border-top-right-radius: var(--jf-radius-md);
+  right: var(--gap);
+  bottom: calc(var(--gap) + env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 4px 10px;
+  border-radius: var(--jf-radius-md);
   background: color-mix(in srgb, var(--jf-surface) 88%, transparent);
   color: var(--jf-text-secondary);
   font-size: var(--jm-text-caption);
@@ -114,10 +125,6 @@ code {
 }
 .credit a:hover {
   text-decoration: underline;
-}
-.credit__scale,
-.float {
-  display: none;
 }
 .veil {
   position: absolute;
@@ -145,7 +152,7 @@ code {
 .notice {
   position: absolute;
   z-index: 3;
-  top: 12px;
+  top: var(--dock);
   left: 12px;
   max-width: min(420px, calc(100% - 24px));
   border-radius: var(--jf-radius-md);
@@ -256,40 +263,114 @@ button.pin {
   box-shadow: 0 0 0 1px #0b1220;
 }
 
-/* Console */
-.console {
-  position: relative;
-  z-index: 10;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) var(--sheet-w);
-  align-items: stretch;
-  height: var(--console-h);
-  padding-bottom: env(safe-area-inset-bottom);
-  border-top: 1px solid var(--jf-border);
+/* Islands */
+.tools,
+.search,
+.controls__group {
+  border: 1px solid var(--jf-border-strong);
+  border-radius: var(--jf-radius-xl);
   background: var(--jf-surface);
+  box-shadow: var(--jf-shadow-md);
+  pointer-events: auto;
+}
+.console {
+  z-index: 10;
+  grid-area: 1 / 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--gap);
+  padding: var(--gap) var(--gap) 0;
+  /* The map between the islands stays in reach. */
+  pointer-events: none;
 }
 .console__mark {
   display: grid;
   place-items: center;
-  width: 60px;
+  width: 52px;
+  margin-right: 4px;
+  border-right: 1px solid var(--jf-border);
   color: var(--jf-brand-text);
+}
+.tools {
+  display: flex;
+  flex: none;
+  height: var(--island-h);
+  padding: 6px;
 }
 .modes {
   display: flex;
   align-items: stretch;
+  gap: 2px;
+}
+/* Language and account */
+.quick {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+}
+.tools > .quick {
+  margin-left: 4px;
+  padding-left: 4px;
+  border-left: 1px solid var(--jf-border);
+}
+.quick .jm-select {
+  height: 100%;
+  padding: 0 10px;
+  border-color: transparent;
+  border-radius: var(--jf-radius-lg);
+  background: none;
+  font-size: inherit;
+  font-weight: 550;
+}
+.quick .jm-select:hover,
+.quick .jm-select[aria-expanded='true'] {
+  background: var(--jf-surface-hover);
+}
+.quick .mode {
+  min-width: 44px;
+  justify-content: center;
+}
+.quick .mode > span {
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.account {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--jf-border-strong);
+  border-radius: var(--jf-radius-xl);
+  background: var(--jf-surface);
+  color: var(--jf-text);
+  box-shadow: var(--jf-shadow-lg);
+}
+.account:popover-open {
+  display: grid;
+  gap: 8px;
+}
+.account > p {
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
 }
 .mode {
   position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 14px;
+  padding: 0 12px;
+  border-radius: var(--jf-radius-lg);
   color: var(--jf-text-secondary);
   font-weight: 550;
   white-space: nowrap;
-  transition: color var(--jf-duration-fast);
+  transition:
+    background-color var(--jf-duration-fast),
+    color var(--jf-duration-fast);
 }
 .mode:hover {
+  background: var(--jf-surface-hover);
   color: var(--jf-text);
 }
 .mode[aria-expanded='true'] {
@@ -299,28 +380,35 @@ button.pin {
 .mode:focus-visible {
   outline-offset: -3px;
 }
-.instruments {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 20px;
-  min-width: 0;
-  padding: 0 12px;
-  color: var(--jf-text-secondary);
+.controls {
+  position: absolute;
+  z-index: 4;
+  top: 50%;
+  right: var(--gap);
+  display: grid;
+  gap: 8px;
+  translate: 0 -50%;
 }
-.instruments__keys {
-  display: flex;
-  align-items: center;
+.controls__group {
+  display: grid;
+  justify-items: center;
+  overflow: clip;
+}
+.controls .jm-iconbtn {
+  color: var(--jf-text);
+}
+.controls .jm-iconbtn[aria-pressed='true'] {
+  color: var(--jf-brand-text);
+}
+.controls .jm-iconbtn:focus-visible {
+  outline-offset: -3px;
 }
 .zoom {
-  min-width: 34px;
-  text-align: center;
-  font-size: var(--jm-text-small);
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-caption);
+  line-height: 18px;
 }
 .position {
-  overflow: hidden;
-  font-size: var(--jm-text-small);
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .compass > svg {
@@ -331,9 +419,8 @@ button.pin {
   gap: 3px;
   justify-items: center;
   flex: none;
-  min-width: 96px;
   font-size: var(--jm-text-caption);
-  line-height: 14px;
+  line-height: 12px;
 }
 .scale > i {
   height: 6px;
@@ -345,8 +432,10 @@ button.pin {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: 0 1 var(--search-w);
+  min-width: 0;
+  height: var(--island-h);
   padding: 0 4px 0 16px;
-  border-left: 1px solid var(--jf-border);
   color: var(--jf-text-secondary);
 }
 .search > svg,
@@ -371,36 +460,53 @@ button.pin {
   opacity: 1;
 }
 .search:focus-within {
-  box-shadow: inset 0 0 0 2px var(--jf-brand);
+  border-color: var(--jf-brand);
+  box-shadow:
+    inset 0 0 0 1px var(--jf-brand),
+    var(--jf-shadow-md);
 }
 .search:has(.jm-iconbtn:focus-visible) {
-  box-shadow: none;
+  border-color: var(--jf-border-strong);
+  box-shadow: var(--jf-shadow-md);
 }
 .search > kbd {
   margin-right: 12px;
 }
 
-/* Sheet: stands on the console, over the search field, grows upwards */
+/* Sheet: an island under the tools or the search field, grows downwards */
 .sheet {
   position: absolute;
   z-index: 5;
-  right: 0;
-  bottom: 0;
+  top: var(--dock);
+  left: var(--gap);
   display: flex;
   flex-direction: column;
   width: var(--sheet-w);
   max-width: 100%;
-  max-height: calc(100% - 12px);
-  border: solid var(--jf-border);
-  border-width: 1px 0 0 1px;
-  border-top-left-radius: var(--jf-radius-xl);
+  /* The credit below stays in sight. */
+  max-height: calc(100% - var(--dock) - var(--gap) - 36px - env(safe-area-inset-bottom));
+  overflow: clip;
+  border: 1px solid var(--jf-border-strong);
+  border-radius: var(--jf-radius-xl);
   background: var(--jf-surface);
+  box-shadow: var(--jf-shadow-md);
   animation: sheet-in var(--jf-duration-base) var(--jf-ease-standard);
+}
+/* The tools use the whole height: nothing in them waits below the edge. */
+.sheet[data-side='left'] {
+  bottom: calc(var(--gap) + env(safe-area-inset-bottom));
+  max-height: none;
+}
+/* Exactly as wide as the field above it, except where the field gets too narrow to read a list. */
+.sheet[data-side='right'] {
+  right: var(--gap);
+  left: auto;
+  width: max(var(--field-w, var(--search-w)), 320px);
 }
 @keyframes sheet-in {
   from {
     opacity: 0;
-    translate: 0 16px;
+    translate: 0 var(--sheet-from, -12px);
   }
 }
 .sheet__head {
@@ -439,6 +545,12 @@ button.pin {
   padding-bottom: 8px;
   overflow: hidden auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--jf-control-border) transparent;
+}
+.sheet[data-side='left'] .sheet__body > .jm-state {
+  justify-items: center;
+  text-align: center;
 }
 .sheet__body--up {
   display: flex;
@@ -446,11 +558,104 @@ button.pin {
 }
 .section {
   display: grid;
-  gap: 8px;
-  padding: 12px var(--jm-gutter);
+  gap: 10px;
+  padding: 14px var(--jm-gutter);
 }
-.section > .jm-btn {
+.sheet[data-side='left'] .section + .section {
+  border-top: 1px solid var(--jf-border);
+}
+.section > .jm-btn:not(.jm-btn--block) {
   justify-self: start;
+}
+/* Two equal columns of actions or choices */
+.tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.tiles > .jm-btn {
+  min-width: 0;
+  padding: 6px 10px;
+  font-size: var(--jm-text-small);
+  line-height: 1.25;
+  white-space: normal;
+}
+.tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--jf-border-strong);
+  border-radius: var(--jf-radius-md);
+  font-size: var(--jm-text-small);
+  font-weight: 550;
+  line-height: 1.25;
+  text-align: center;
+}
+.tiles > .tile:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+.hint {
+  text-align: center;
+  text-wrap: balance;
+}
+.tile > svg {
+  flex: none;
+}
+.tile:hover:not(:disabled) {
+  background: var(--jf-surface-hover);
+}
+.tile[aria-checked='true'] {
+  border-color: var(--jf-brand);
+  background: var(--jf-accent-soft);
+  color: var(--jf-brand-soft-text);
+}
+.tile:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+/* Saved places and layers share the panel equally; each list scrolls by itself */
+.halves {
+  display: grid;
+  grid-template-rows: repeat(2, minmax(250px, 1fr));
+  height: 100%;
+}
+.half {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.half + .half {
+  border-top: 1px solid var(--jf-border);
+}
+.half > h3 {
+  flex: none;
+  padding: 14px var(--jm-gutter) 4px;
+  font-size: var(--jm-text-small);
+  font-weight: 600;
+}
+.half > .list,
+.half > .jm-state {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+}
+.half .jm-state__text {
+  text-wrap: pretty;
+}
+.half > .jm-state {
+  align-content: center;
+  justify-items: center;
+  padding-block: 8px;
+  text-align: center;
+}
+.half__foot {
+  display: grid;
+  flex: none;
+  gap: 8px;
+  padding: 8px var(--jm-gutter) 14px;
 }
 .section h3,
 .section__head h3 {
@@ -810,9 +1015,6 @@ button.row:hover,
   line-height: 1.2;
   letter-spacing: -0.02em;
 }
-.segments {
-  padding: 4px var(--jm-gutter);
-}
 .segments li {
   display: flex;
   justify-content: space-between;
@@ -898,105 +1100,131 @@ button.row:hover,
   padding: 0;
 }
 
-/* Wide console loses the least needed instrument first */
-@media (max-width: 1559px) {
-  .position {
-    display: none;
+/* When the islands come close, the least needed goes first */
+@media (max-width: 1479px) {
+  .quick .jm-select > span,
+  .quick .mode > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@media (max-width: 1259px) {
+  .modes > .mode {
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    min-width: 62px;
+    padding: 0 6px;
+    font-size: var(--jm-text-caption);
   }
 }
 @media (max-width: 1139px) {
   :root {
     --sheet-w: 340px;
+    --search-w: 394px;
   }
-}
-@media (max-width: 1399px) {
-  .console__mark {
-    width: 52px;
-  }
-  .mode {
-    flex-direction: column;
-    justify-content: center;
-    gap: 3px;
-    min-width: 58px;
-    padding: 0 6px;
-    font-size: var(--jm-text-caption);
-  }
-  .instruments {
-    gap: 8px;
-    padding: 0 6px;
-  }
-}
-@media (max-width: 1059px) {
-  .instruments > .scale {
-    display: none;
-  }
-}
-@media (max-width: 959px) {
-  .zoom {
-    display: none;
-  }
-  .console__mark {
-    display: none;
-  }
-  .search > kbd {
-    display: none;
+  /* The credit reaches under the tools. */
+  .sheet[data-side='left'] {
+    bottom: calc(var(--gap) + 36px + env(safe-area-inset-bottom));
   }
 }
 @media (max-width: 859px) {
   :root {
     --sheet-w: 320px;
+    --search-w: 300px;
   }
-  .mode {
-    min-width: 52px;
+  .console__mark {
+    width: 40px;
+    margin-right: 0;
   }
-}
-/* Narrower than the sheet above it, or the buttons do not fit. */
-@media (min-width: 720px) and (max-width: 819px) {
-  .console {
-    grid-template-columns: auto minmax(0, 1fr) 236px;
+  .modes > .mode {
+    min-width: 44px;
+    padding: 0 4px;
+  }
+  .search > kbd {
+    display: none;
   }
 }
 
+/* The sheet on the right lies over the column of the zoom buttons. They do not move aside:
+   they wait hidden and come back in place. */
+@media (min-width: 720px) {
+  .stage:has(> .sheet[data-side='right']) > .controls {
+    visibility: hidden;
+  }
+}
 @media (max-width: 719px) {
   :root {
     --sheet-w: 100%;
-    --console-h: calc(112px + env(safe-area-inset-bottom));
+    --jm-toast-bottom: 124px;
+  }
+  .app {
+    grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  }
+  .app > .stage {
+    grid-area: 1 / 1;
   }
   .console {
+    grid-area: 2 / 1;
+    display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 56px 55px;
-  }
-  .instruments {
-    display: none;
+    align-items: stretch;
+    gap: 0;
+    padding: 0 0 env(safe-area-inset-bottom);
+    border-top: 1px solid var(--jf-border);
+    background: var(--jf-surface);
+    pointer-events: auto;
   }
   .search {
     grid-row: 1;
+    height: auto;
     margin: 5px 12px;
     padding-left: 12px;
-    border: 1px solid var(--jf-control-border);
+    border-color: var(--jf-control-border);
     border-radius: var(--jf-radius-lg);
     background: var(--jf-bg-subtle);
+    box-shadow: none;
+  }
+  .tools {
+    display: grid;
+    height: auto;
+    padding: 0 4px;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
   }
   .modes {
     display: grid;
     grid-auto-flow: column;
     grid-auto-columns: 1fr;
-    padding: 0 4px;
   }
-  .modes > .console__mark {
+  .tools > .console__mark {
     display: none;
   }
-  .mode {
+  /* Its own island over the map; a full sheet covers it. */
+  .quick {
+    position: absolute;
+    z-index: 3;
+    top: calc(48px + env(safe-area-inset-top));
+    right: 12px;
+    height: 46px;
+    border: 1px solid var(--jf-border-strong);
+    border-radius: var(--jf-radius-xl);
+    background: var(--jf-surface);
+    box-shadow: var(--jf-shadow-md);
+  }
+  .modes > .mode {
     min-width: 0;
     padding: 0 2px;
   }
-  .mode > span {
+  .modes > .mode > span {
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  .mode[aria-expanded='true'] {
-    border-radius: var(--jf-radius-lg);
   }
   /* The keyboard is open: the tools would only take room from the results. */
   .console:has(#search-input:focus) {
@@ -1004,12 +1232,23 @@ button.row:hover,
     height: auto;
     padding-bottom: 4px;
   }
-  .console:has(#search-input:focus) .modes {
+  .console:has(#search-input:focus) .tools {
     display: none;
   }
-  .sheet {
+  .halves {
+    grid-template-rows: auto auto;
+    height: auto;
+  }
+  .sheet,
+  .sheet[data-side] {
+    --sheet-from: 16px;
+    top: auto;
+    right: 0;
+    bottom: 0;
     left: 0;
     width: 100%;
+    max-height: calc(100% - 12px);
+    border-color: var(--jf-border);
     border-width: 1px 0 0;
     border-radius: var(--jf-radius-xl) var(--jf-radius-xl) 0 0;
     transition: max-height var(--jf-duration-base) var(--jf-ease-standard);
@@ -1043,38 +1282,24 @@ button.row:hover,
   .credit {
     top: 0;
     bottom: auto;
-    display: flex;
-    align-items: center;
+    right: auto;
+    left: 0;
     gap: 10px;
     padding: calc(4px + env(safe-area-inset-top)) 10px 4px;
     border-radius: 0 0 var(--jf-radius-md) 0;
+    line-height: 16px;
   }
-  .credit__scale {
-    display: block;
+  .position {
+    display: none;
   }
-  .credit .scale {
-    min-width: 0;
-    line-height: 12px;
-  }
-  .float {
-    position: absolute;
-    z-index: 4;
+  .controls {
+    top: auto;
     right: 12px;
     bottom: calc(min(var(--jm-sheet-h, 0px), 60%) + 12px);
-    display: grid;
-    gap: 8px;
-  }
-  .float .jm-iconbtn {
-    border: 1px solid var(--jf-border-strong);
-    border-radius: var(--jf-radius-lg);
-    background: var(--jf-surface);
-    color: var(--jf-text);
-  }
-  .float .jm-iconbtn[aria-pressed='true'] {
-    color: var(--jf-brand-text);
+    translate: none;
   }
   .notice {
-    top: calc(40px + env(safe-area-inset-top));
+    top: calc(102px + env(safe-area-inset-top));
   }
   .fact {
     grid-template-columns: 104px minmax(0, 1fr);
@@ -1083,7 +1308,8 @@ button.row:hover,
 /* A phone on its side: every pixel of height counts. */
 @media (max-height: 480px) and (min-width: 720px) {
   :root {
-    --console-h: calc(52px + env(safe-area-inset-bottom));
+    --gap: 8px;
+    --island-h: 52px;
   }
 }
 

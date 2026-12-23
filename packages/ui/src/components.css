@@ -236,6 +236,18 @@ textarea.jm-input {
   border-radius: var(--jf-radius-md);
   cursor: pointer;
 }
+.jm-option > span {
+  flex: 1;
+  min-width: 0;
+}
+.jm-option__image {
+  flex: none;
+  width: 24px;
+  height: 18px;
+  border-radius: 3px;
+  /* A white stripe must not melt into a white field. */
+  box-shadow: 0 0 0 1px var(--jf-border-strong);
+}
 .jm-option[data-active] {
   background: var(--jf-surface-hover);
 }

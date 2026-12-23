@@ -11,7 +11,7 @@ const SCREENS: Record<string, string> = {
   measure: `${AT}&p=measure`,
   places: `${AT}&p=places`,
   view: `${AT}&p=view`,
-  menu: `${AT}&p=menu`,
+  about: `${AT}&p=about`,
   admin: '#admin=users',
 };
 

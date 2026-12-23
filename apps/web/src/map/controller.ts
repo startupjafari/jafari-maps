@@ -10,7 +10,8 @@ import type {
   Padding,
 } from '@jafari/maps';
 import { useEffect, useMemo, useRef } from 'react';
-import { inBounds } from '../lib/geo';
+import { centreFor, inBounds } from '../lib/geo';
+import { isPhone } from '../lib/media';
 import { nav, refine } from '../lib/nav';
 import { resolvedTheme, settings, useTheme } from '../lib/settings';
 import { createStore, useStore } from '../lib/store';
@@ -42,10 +43,11 @@ export function useMapClick(handler: ClickHandler | null) {
   }, [on]);
 }
 
-let padding: Padding = {};
-export function setPadding(p: Padding) {
-  padding = p;
-  mapState.get().map?.setPadding(p);
+/** What the open sheet covers. The map itself stays where it is when a sheet opens or closes;
+ *  only moves that must show something (`fly`, `framing`, `reveal`) go to the free part. */
+let covered: Required<Padding> = { top: 0, right: 0, bottom: 0, left: 0 };
+export function setCovered(p: Padding) {
+  covered = { top: 0, right: 0, bottom: 0, left: 0, ...p };
 }
 
 interface Handlers {
@@ -78,8 +80,7 @@ export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Ha
     });
     if (gone) return m.destroy();
     map = m;
-    m.setPadding(padding);
-    if (!start) m.fitBounds(dataset.bbox);
+    if (!start) m.fitBounds(dataset.bbox, { padding: framing(32) });
     m.setBuildings3d(s.buildings3d);
     if (s.projection === 'globe') m.setProjection('globe');
     for (const [g, on] of Object.entries(s.groups)) if (!on) m.setGroupVisible(g as keyof typeof s.groups, false);
@@ -121,16 +122,47 @@ export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Ha
   };
 }
 
+/** Height of the islands over the upper edge; on a phone they are below the map. */
+const dock = () => (isPhone() ? 0 : 76);
+
 /** Is the point on the part of the map that no panel covers? */
 function visible(map: JafariMap, p: LngLat, area: DOMRect): boolean {
   const [x, y] = map.project(p);
   const m = 48;
   return (
-    x > (padding.left ?? 0) + m &&
-    x < area.width - (padding.right ?? 0) - m &&
-    y > (padding.top ?? 0) + m &&
-    y < area.height - (padding.bottom ?? 0) - m
+    x > covered.left + m &&
+    x < area.width - covered.right - m &&
+    y > covered.top + dock() + m &&
+    y < area.height - covered.bottom - m
   );
+}
+
+/** Room around what must be seen whole: clear of the sheet, the islands and the zoom buttons. */
+export const framing = (p: number) => ({
+  top: covered.top + p + dock(),
+  left: covered.left + p,
+  // A sheet on the right lies over the buttons.
+  right: covered.right + p + (isPhone() || covered.right ? 0 : 56),
+  bottom: covered.bottom + p,
+});
+
+/** The middle of what the sheet leaves free, from the middle of the map, px. */
+const shift = () => [(covered.left - covered.right) / 2, (covered.top - covered.bottom) / 2] as const;
+
+/** Flies so that the point stands in the middle of the free part. */
+export function fly(p: LngLat, zoom: number) {
+  const { map } = mapState.get();
+  if (!map) return;
+  map.flyTo({ center: centreFor(p, zoom, map.camera().bearing, shift()), zoom });
+}
+
+/** What the middle of the free part shows. */
+export function freeCentre(): LngLat {
+  const { map } = mapState.get();
+  const a = mapArea();
+  const [dx, dy] = shift();
+  const p = map?.unproject([a.width / 2 + dx, a.height / 2 + dy]);
+  return p?.every(Number.isFinite) ? p : cameraStore.get().center;
 }
 
 export const mapArea = () => document.getElementById('map')?.getBoundingClientRect() ?? new DOMRect(0, 0, innerWidth, innerHeight);
@@ -142,9 +174,13 @@ export function reveal(p: LngLat, o: { zoom?: number; bbox?: Bounds | null; forc
   const c = map.camera();
   // While the map moves, what is on the screen now says nothing about where it stops.
   if (!o.force && !map.isMoving() && c.zoom >= Math.min(o.zoom ?? 0, 13) && visible(map, p, mapArea())) return;
+  // Only hidden by the sheet: slide it out, the scale is the user's.
+  const [x, y] = map.project(p);
+  const a = mapArea();
+  if (!o.force && !map.isMoving() && c.zoom >= 13 && x >= 0 && y >= 0 && x <= a.width && y <= a.height) return fly(p, c.zoom);
   const b = o.bbox;
-  if (b && (b[2] - b[0] > 0.02 || b[3] - b[1] > 0.02)) map.fitBounds(b, { padding: 32, maxZoom: 16 });
-  else map.flyTo({ center: p, zoom: Math.max(c.zoom, o.zoom ?? 16) });
+  if (b && (b[2] - b[0] > 0.02 || b[3] - b[1] > 0.02)) map.fitBounds(b, { padding: framing(32), maxZoom: 16 });
+  else fly(p, Math.max(c.zoom, o.zoom ?? 16));
 }
 
 /** Bounds of what the user sees, without the covered part. */
@@ -152,7 +188,7 @@ export function viewBounds(): Bounds | null {
   const { map } = mapState.get();
   if (!map) return null;
   const a = mapArea();
-  const [l, t, r, b] = [padding.left ?? 0, padding.top ?? 0, a.width - (padding.right ?? 0), a.height - (padding.bottom ?? 0)];
+  const [l, t, r, b] = [covered.left, covered.top + dock(), a.width - covered.right, a.height - covered.bottom];
   const pts = ([[l, t], [r, t], [r, b], [l, b]] as [number, number][]).map((p) => map.unproject(p)).filter((p) => p.every(Number.isFinite));
   if (pts.length < 4) return null;
   const xs = pts.map((p) => p[0]);

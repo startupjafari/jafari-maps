@@ -1,6 +1,6 @@
-import { Button, ConfirmDialog, Dialog, IconButton, Note, Segmented, Select, Skeleton, State, Swatches, TextField } from '@jafari/maps-ui';
+import { Button, ConfirmDialog, Dialog, IconButton, Note, Select, Skeleton, State, Swatches, TextField } from '@jafari/maps-ui';
 import { Bookmark, Download, Eye, EyeOff, FileUp, Layers, LogIn, Maximize, Pencil, SlidersHorizontal, Trash2 } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useT } from '../../i18n';
 import { explain } from '../../lib/errors';
 import { formatCoords } from '../../lib/geo';
@@ -13,27 +13,30 @@ import { reveal } from '../../map/controller';
 import { openAuth } from '../auth/store';
 import { Failure } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
-import { fail, fitLayer, MB, openFiles, placesTab } from './actions';
+import { fail, fitLayer, MB, openFiles, layerOpened } from './actions';
 import { deleteLayer, ensureData, isShown, type LayerStyle, loadLayers, setShown, styled, updateLayer, useLayers, type UserLayer } from './layers';
 import { colorOf, type ColorKey, COLORS, loadPlaces, moveToAccount, type Place, removePlace, updatePlace, usePlaces } from './store';
 
 export default function PlacesSheet({ onClose }: { onClose(): void }) {
   const t = useT();
-  const which = useStore(placesTab, (s) => s.tab);
+  const layers = useRef<HTMLElement>(null);
+  const opened = useStore(layerOpened, (s) => s.at);
+  // On a phone the halves are one under the other: show where the file went.
+  useEffect(() => {
+    if (opened) layers.current?.scrollIntoView({ block: 'nearest' });
+  }, [opened]);
   return (
     <Sheet id="places" title={t.places.title} onClose={onClose}>
-      <div className="pad">
-        <Segmented
-          label={t.places.kind}
-          value={which}
-          onChange={(v) => placesTab.set({ tab: v })}
-          options={[
-            { value: 'places', label: t.places.tab, icon: Bookmark },
-            { value: 'layers', label: t.places.layers, icon: Layers },
-          ]}
-        />
+      <div className="halves">
+        <section className="half" aria-labelledby="places-saved">
+          <h3 id="places-saved">{t.places.tab}</h3>
+          <Places />
+        </section>
+        <section ref={layers} className="half" aria-labelledby="places-layers">
+          <h3 id="places-layers">{t.places.layers}</h3>
+          <LayerList />
+        </section>
       </div>
-      {which === 'places' ? <Places /> : <LayerList />}
     </Sheet>
   );
 }
@@ -89,11 +92,11 @@ function Places() {
         </ul>
       )}
       {!remote && (
-        <div className="pad stack">
-          <Note>{t.places.local}</Note>
-          <Button icon={LogIn} onClick={openAuth}>
+        <div className="half__foot">
+          <Button icon={LogIn} block onClick={openAuth}>
             {t.places.signIn}
           </Button>
+          <p className="muted small">{t.places.local}</p>
         </div>
       )}
       {editing && <EditPlace place={editing} onClose={() => setEditing(null)} />}
@@ -189,26 +192,6 @@ function LayerList() {
   if (!items) return <Loading />;
   return (
     <>
-      {may && (
-        <div className="pad stack">
-          <Button icon={FileUp} block onClick={() => file.current?.click()}>
-            {t.layers.import}
-          </Button>
-          <input
-            ref={file}
-            type="file"
-            hidden
-            multiple
-            accept=".geojson,.json,.gpx,.kml,application/geo+json,application/gpx+xml,application/vnd.google-earth.kml+xml"
-            onChange={(e) => {
-              const files = [...(e.target.files ?? [])];
-              e.target.value = '';
-              void openFiles(files);
-            }}
-          />
-          <p className="muted small">{t.layers.importHint(MB)}</p>
-        </div>
-      )}
       {!items.length ? (
         <State icon={Layers} title={t.layers.empty} text={may ? t.layers.emptyText : undefined} />
       ) : (
@@ -245,8 +228,29 @@ function LayerList() {
           })}
         </ul>
       )}
-      <div className="pad">
-        <Note>{remote ? t.layers.remote : t.layers.local}</Note>
+      <div className="half__foot">
+        {may && (
+          <>
+            <Button icon={FileUp} block onClick={() => file.current?.click()}>
+              {t.layers.import}
+            </Button>
+            <input
+              ref={file}
+              type="file"
+              hidden
+              multiple
+              accept=".geojson,.json,.gpx,.kml,application/geo+json,application/gpx+xml,application/vnd.google-earth.kml+xml"
+              onChange={(e) => {
+                const files = [...(e.target.files ?? [])];
+                e.target.value = '';
+                void openFiles(files);
+              }}
+            />
+          </>
+        )}
+        <p className="muted small">
+          {may && t.layers.importHint(MB)} {remote ? t.layers.remote : t.layers.local}
+        </p>
       </div>
       {dialog?.kind === 'style' && <StyleDialog layer={dialog.layer} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'export' && <ExportDialog layer={dialog.layer} onClose={() => setDialog(null)} />}

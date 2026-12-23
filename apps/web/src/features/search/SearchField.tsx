@@ -1,7 +1,8 @@
 import { IconButton } from '@jafari/maps-ui';
 import { Search, X } from 'lucide-react';
-import { type KeyboardEvent, useEffect, useRef } from 'react';
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef } from 'react';
 import { useT } from '../../i18n';
+import { isPhone } from '../../lib/media';
 import { go, nav, useNav } from '../../lib/nav';
 import { searchUi, useSearchUi } from './store';
 import { useOptions } from './options';
@@ -13,6 +14,14 @@ export const focusSearch = () => document.getElementById(SEARCH_ID)?.focus();
 export function SearchField() {
   const t = useT();
   const ref = useRef<HTMLInputElement>(null);
+  const field = useRef<HTMLDivElement>(null);
+  // The sheet below takes the width the field really got beside the tools.
+  useLayoutEffect(() => {
+    const el = field.current!;
+    const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--field-w', `${el.offsetWidth}px`));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const { text, typing, active } = useSearchUi((s) => s);
   const q = useNav((n) => n.q);
   const panel = useNav((n) => n.panel);
@@ -35,12 +44,13 @@ export function SearchField() {
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
-    // The first option is the nearest to the field, so Up walks away from it.
+    // The first option is the nearest to the field: above it on a phone, below it elsewhere.
+    const away = isPhone() ? 'ArrowUp' : 'ArrowDown';
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
       if (!open) searchUi.set({ typing: true });
       const n = options.length;
-      if (n) searchUi.set({ active: ((active + (e.key === 'ArrowUp' ? 1 : -1) + n + 1) % (n + 1)) });
+      if (n) searchUi.set({ active: ((active + (e.key === away ? 1 : -1) + n + 1) % (n + 1)) });
       if (n && searchUi.get().active === n) searchUi.set({ active: -1 });
     } else if (e.key === 'Enter') {
       e.preventDefault();
@@ -58,6 +68,7 @@ export function SearchField() {
 
   return (
     <div
+      ref={field}
       className="search"
       role="search"
       onBlur={(e) => {

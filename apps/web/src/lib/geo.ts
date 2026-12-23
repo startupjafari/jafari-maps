@@ -139,3 +139,12 @@ export function parseCoords(text: string): LngLat | null {
   const lon = num(m[5]!, m[4] ?? m[6], 'W');
   return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? [lon, lat] : null;
 }
+
+/** The camera centre that puts `p` at `[dx, dy]` px from the middle of the map (Mercator, map turned by `bearing`). */
+export function centreFor(p: LngLat, zoom: number, bearing: number, [dx, dy]: readonly [number, number]): LngLat {
+  const world = 512 * 2 ** zoom;
+  const a = (bearing * Math.PI) / 180;
+  const x = (p[0] + 180) / 360 - (dx * Math.cos(a) - dy * Math.sin(a)) / world;
+  const y = 0.5 - Math.asinh(Math.tan((p[1] * Math.PI) / 180)) / (2 * Math.PI) - (dx * Math.sin(a) + dy * Math.cos(a)) / world;
+  return [((((x * 360) % 360) + 360) % 360) - 180, (Math.atan(Math.sinh((0.5 - y) * 2 * Math.PI)) * 180) / Math.PI];
+}

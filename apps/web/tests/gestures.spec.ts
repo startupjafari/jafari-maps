@@ -61,8 +61,8 @@ test('the globe and the tilt are drawn', async ({ page }) => {
   await sheet(page).getByRole('radio', { name: 'Глобус' }).click();
   await page.waitForTimeout(3000);
   expect((await page.locator('#map canvas').screenshot()).equals(flat)).toBe(false);
-  await sheet(page).getByRole('button', { name: 'Наклонить карту' }).click();
-  await expect(sheet(page).getByRole('button', { name: 'Вид сверху' })).toBeVisible();
+  await sheet(page).getByRole('radio', { name: 'Под углом' }).click();
+  await expect(sheet(page).getByRole('radio', { name: 'Под углом' })).toBeChecked();
 });
 
 test.describe('touch', () => {

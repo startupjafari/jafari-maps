@@ -1,4 +1,4 @@
-import { Button, IconButton, Note, Segmented, State, toast } from '@jafari/maps-ui';
+import { Button, Note, Segmented, toast } from '@jafari/maps-ui';
 import { Crosshair, Layers, Pentagon, Ruler, Trash2, Undo2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useT } from '../../i18n';
@@ -7,7 +7,7 @@ import { useFormat } from '../../lib/format';
 import { distance, lineLength, ringArea, selfIntersects } from '../../lib/geo';
 import { go } from '../../lib/nav';
 import { canEditLayers, useSession } from '../../lib/session';
-import { cameraStore, useMapClick } from '../../map/controller';
+import { freeCentre, useMapClick } from '../../map/controller';
 import { addLayer } from '../places/layers';
 import { Sheet } from '../Sheet';
 import { measure, useMeasure } from './store';
@@ -43,16 +43,11 @@ export default function MeasureSheet({ onClose }: { onClose(): void }) {
     }
   };
 
+  const ready = points.length > 1 && !crossing;
   return (
-    <Sheet id="measure" title={t.measure.title} onClose={onClose} snap="half" actions={
-      points.length > 0 && (
-        <>
-          <IconButton label={t.measure.undo} icon={Undo2} onClick={() => measure.set({ points: points.slice(0, -1) })} />
-          <IconButton label={t.measure.clear} icon={Trash2} onClick={() => measure.set({ points: [] })} />
-        </>
-      )
-    }>
-      <div className="pad stack">
+    <Sheet id="measure" title={t.measure.title} onClose={onClose} snap="half">
+      <div className="section">
+        <h3>{t.measure.kind}</h3>
         <Segmented
           label={t.measure.kind}
           value={kind}
@@ -62,54 +57,58 @@ export default function MeasureSheet({ onClose }: { onClose(): void }) {
             { value: 'area', label: t.measure.area, icon: Pentagon },
           ]}
         />
-        {points.length > 1 && (
-          <div className="figure" aria-live="polite">
-            {kind === 'area' ? (
-              <>
-                <strong className="jm-num">{closed && !crossing ? f.area(ringArea(points)) : '—'}</strong>
-                {closed ? (
-                  <span className="muted jm-num">
-                    {t.measure.perimeter} {f.length(length)}
-                  </span>
-                ) : (
-                  <span className="muted">{t.measure.needMore}</span>
-                )}
-              </>
-            ) : (
-              <strong className="jm-num">{f.length(length)}</strong>
-            )}
-          </div>
-        )}
-        {crossing && <Note tone="warning">{t.measure.crossing}</Note>}
       </div>
-      {points.length < 2 && <State icon={Crosshair} title={t.measure.start} text={t.measure.startText} />}
-      <div className="pad actions">
-        <Button icon={Crosshair} onClick={() => add(cameraStore.get().center)}>
-          {t.measure.atCenter}
-        </Button>
-        {points.length > 1 && !crossing && editor && (
-          <Button icon={Layers} loading={busy} onClick={save}>
+      <div className="section">
+        <h3>{kind === 'area' ? t.measure.area : t.measure.distance}</h3>
+        <div className="figure" aria-live="polite">
+          {kind === 'area' ? (
+            <>
+              <strong className="jm-num">{crossing ? '—' : f.area(closed ? ringArea(points) : 0)}</strong>
+              <span className="muted jm-num">{closed ? `${t.measure.perimeter} ${f.length(length)}` : points.length ? t.measure.needMore : t.measure.startText}</span>
+            </>
+          ) : (
+            <>
+              <strong className="jm-num">{f.length(length)}</strong>
+              {points.length < 2 && <span className="muted">{t.measure.startText}</span>}
+            </>
+          )}
+        </div>
+        {crossing && <Note tone="warning">{t.measure.crossing}</Note>}
+        <div className="tiles">
+          <Button icon={Crosshair} onClick={() => add(freeCentre())}>
+            {t.measure.atCenter}
+          </Button>
+          <Button icon={Layers} loading={busy} disabled={!ready || !editor} onClick={save}>
             {t.measure.saveLayer}
           </Button>
-        )}
+          <Button icon={Undo2} disabled={!points.length} onClick={() => measure.set({ points: points.slice(0, -1) })}>
+            {t.measure.undo}
+          </Button>
+          <Button icon={Trash2} disabled={!points.length} onClick={() => measure.set({ points: [] })}>
+            {t.measure.clear}
+          </Button>
+        </div>
       </div>
       {points.length > 2 && (
-        <ol className="segments jm-num">
-          {points.slice(1).map((p, i) => (
-            <li key={i}>
-              <span className="muted">{t.measure.segment(i + 1, i + 2)}</span>
-              <span>{f.length(distance(points[i]!, p))}</span>
-            </li>
-          ))}
-          {closed && (
-            <li>
-              <span className="muted">{t.measure.segment(points.length, 1)}</span>
-              <span>{f.length(distance(points.at(-1)!, points[0]!))}</span>
-            </li>
-          )}
-        </ol>
+        <div className="section">
+          <h3>{t.measure.segments}</h3>
+          <ol className="segments jm-num">
+            {points.slice(1).map((p, i) => (
+              <li key={i}>
+                <span className="muted">{t.measure.segment(i + 1, i + 2)}</span>
+                <span>{f.length(distance(points[i]!, p))}</span>
+              </li>
+            ))}
+            {closed && (
+              <li>
+                <span className="muted">{t.measure.segment(points.length, 1)}</span>
+                <span>{f.length(distance(points.at(-1)!, points[0]!))}</span>
+              </li>
+            )}
+          </ol>
+        </div>
       )}
-      <div className="pad">
+      <div className="section">
         <Note>{t.measure.geodesic}</Note>
       </div>
     </Sheet>

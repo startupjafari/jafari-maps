@@ -5,11 +5,12 @@ import { boundsOf } from '../../lib/geo';
 import { eachPoint, FileError, LIMITS } from '../../lib/geofiles';
 import { go } from '../../lib/nav';
 import { createStore } from '../../lib/store';
-import { mapState } from '../../map/controller';
+import { framing, mapState } from '../../map/controller';
 import { importFile, type UserLayer } from './layers';
 
 export const MB = LIMITS.bytes / 1024 / 1024;
-export const placesTab = createStore<{ tab: 'places' | 'layers' }>({ tab: 'places' });
+/** When a file was last opened as a layer: the panel shows its half then. */
+export const layerOpened = createStore<{ at: number }>({ at: 0 });
 
 export const fail = (e: unknown) => {
   const p = dict().layers.problems;
@@ -21,7 +22,7 @@ export async function openFiles(files: Iterable<File>) {
     try {
       const l = await importFile(file);
       fitLayer(l);
-      placesTab.set({ tab: 'layers' });
+      layerOpened.set({ at: Date.now() });
       go({ panel: 'places' });
     } catch (e) {
       fail(e);
@@ -29,5 +30,5 @@ export async function openFiles(files: Iterable<File>) {
 }
 export const fitLayer = (l: UserLayer) => {
   const b = l.data && boundsOf(eachPoint(l.data));
-  if (b) mapState.get().map?.fitBounds(b, { padding: 48, maxZoom: 17 });
+  if (b) mapState.get().map?.fitBounds(b, { padding: framing(48), maxZoom: 17 });
 };

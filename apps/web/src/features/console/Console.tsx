@@ -1,5 +1,5 @@
 import { IconButton, Mark, toast } from '@jafari/maps-ui';
-import { Bookmark, LocateFixed, Menu, Minus, Navigation2, Plus, Route, Ruler, SlidersHorizontal, type LucideIcon } from 'lucide-react';
+import { Bookmark, Info, LocateFixed, Minus, Navigation2, Plus, Route, Ruler, SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import { type CSSProperties, useState } from 'react';
 import { useLang, useT, t as dict } from '../../i18n';
 import { num } from '../../i18n/plural';
@@ -7,31 +7,35 @@ import { useDataset } from '../../lib/data';
 import { useFormat } from '../../lib/format';
 import { formatCoords, inBounds, scaleBar } from '../../lib/geo';
 import { go, type Panel, useNav } from '../../lib/nav';
+import { usePhone } from '../../lib/media';
 import { useStore } from '../../lib/store';
-import { cameraStore, useMap } from '../../map/controller';
+import { cameraStore, fly, useMap } from '../../map/controller';
 import { locate, useMe } from '../../map/me';
+import { Quick } from './Quick';
 import { SearchField } from '../search/SearchField';
 
-const MODES: readonly { id: 'route' | 'places' | 'measure' | 'view' | 'menu'; icon: LucideIcon }[] = [
+const MODES: readonly { id: 'route' | 'places' | 'measure' | 'view' | 'about'; icon: LucideIcon }[] = [
   { id: 'route', icon: Route },
   { id: 'places', icon: Bookmark },
   { id: 'measure', icon: Ruler },
   { id: 'view', icon: SlidersHorizontal },
-  { id: 'menu', icon: Menu },
+  { id: 'about', icon: Info },
 ];
 
-/** The one solid strip at the bottom: tools, instruments, search. Everything
- *  the user operates is here, so nothing has to float over the map. */
+/** Two islands at the top: the mark with the tools, and the search field.
+ *  On a phone they join into one strip at the bottom. */
 export function Console() {
   const t = useT();
   const panel = useNav((n) => n.panel);
+  const phone = usePhone();
   return (
     <footer className="console">
-      <nav className="modes" aria-label={t.modes.label}>
+      <div className="tools">
         <span className="console__mark">
-          <Mark size={26} />
+          <Mark size={28} />
           <span className="jm-sr">{t.app.name}</span>
         </span>
+        <nav className="modes" aria-label={t.modes.label}>
         {MODES.map(({ id, icon: Icon }) => (
           <button
             key={id}
@@ -46,26 +50,32 @@ export function Console() {
             <span>{t.modes[id]}</span>
           </button>
         ))}
-      </nav>
-      <Instruments />
+        </nav>
+        {!phone && <Quick />}
+      </div>
       <SearchField />
     </footer>
   );
 }
 
-function Instruments() {
+/** At the middle of the right edge, whatever is open. Fingers zoom by themselves,
+ *  so a phone keeps only the compass and the position. */
+export function MapControls() {
   const t = useT();
   const map = useMap();
+  const phone = usePhone();
   return (
-    <div className="instruments">
-      <Position />
-      <ScaleBar />
-      <div className="instruments__keys">
-        <CompassButton />
+    <div className="controls">
+      {!phone && (
+        <div className="controls__group">
+          <IconButton label={t.map.zoomIn} icon={Plus} disabled={!map} onClick={() => map?.easeTo({ zoom: map.camera().zoom + 1 }, 200)} />
+          <Zoom />
+          <IconButton label={t.map.zoomOut} icon={Minus} disabled={!map} onClick={() => map?.easeTo({ zoom: map.camera().zoom - 1 }, 200)} />
+        </div>
+      )}
+      <div className="controls__group">
+        <CompassButton hideNorth={phone} />
         <LocateButton />
-        <IconButton label={t.map.zoomOut} icon={Minus} disabled={!map} onClick={() => map?.easeTo({ zoom: map.camera().zoom - 1 }, 200)} />
-        <Zoom />
-        <IconButton label={t.map.zoomIn} icon={Plus} disabled={!map} onClick={() => map?.easeTo({ zoom: map.camera().zoom + 1 }, 200)} />
       </div>
     </div>
   );
@@ -83,7 +93,7 @@ function Zoom() {
   );
 }
 
-function Position() {
+export function Position() {
   const t = useT();
   const text = useStore(cameraStore, (c) => formatCoords(c.center, c.zoom > 14 ? 5 : c.zoom > 8 ? 3 : 2));
   return (
@@ -111,7 +121,7 @@ export function ScaleBar() {
   );
 }
 
-export function CompassButton({ hideNorth }: { hideNorth?: boolean }) {
+function CompassButton({ hideNorth }: { hideNorth?: boolean }) {
   const t = useT();
   const map = useMap();
   const pose = useStore(cameraStore, (c) => `${Math.round(c.bearing)} ${Math.round(c.pitch)}`);
@@ -130,7 +140,7 @@ export function CompassButton({ hideNorth }: { hideNorth?: boolean }) {
   );
 }
 
-export function LocateButton() {
+function LocateButton() {
   const t = useT();
   const map = useMap();
   const on = useMe((s) => s.position !== null);
@@ -149,7 +159,7 @@ export function LocateButton() {
         setBusy(false);
         if (!p) return;
         if (dataset && !inBounds(p, dataset.bbox)) toast(dict().geolocation.outside);
-        else map?.flyTo({ center: p, zoom: Math.max(15, map.camera().zoom) });
+        else if (map) fly(p, Math.max(15, map.camera().zoom));
       }}
     />
   );

@@ -121,7 +121,7 @@ test('builds, reorders and restores a route', async ({ page }) => {
   await expect(sheet(page).getByText('Время рассчитано по средней скорости')).toBeVisible();
 
   await sheet(page).getByRole('button', { name: 'Добавить точку' }).click();
-  await page.locator('#map canvas').click({ position: { x: 300, y: 300 } });
+  await page.locator('#map canvas').click({ position: { x: 600, y: 300 } });
   await expect(page.locator('.pin--pin')).toHaveCount(3);
   const url = page.url();
   await page.goto('about:blank');
@@ -146,7 +146,7 @@ test('answers "what is here" on right click', async ({ page }) => {
 
 test('measures distance and area', async ({ page }) => {
   await ready(page, `${ALMATY}&p=measure`);
-  for (const [x, y] of [[300, 300], [600, 300], [600, 600], [300, 600]] as const) {
+  for (const [x, y] of [[500, 300], [800, 300], [800, 600], [500, 600]] as const) {
     await page.locator('#map canvas').click({ position: { x, y } });
     // Slower than a double click, which zooms.
     await page.waitForTimeout(400);
@@ -175,7 +175,6 @@ test('keeps places in the browser and says so', async ({ page }) => {
 
 test('imports, restyles and exports a layer', async ({ page }) => {
   await ready(page, `${ALMATY}&p=places`);
-  await sheet(page).getByRole('radio', { name: 'Слои' }).click();
   const gpx = '<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><name>T</name><trkseg><trkpt lat="43.23" lon="76.92"/><trkpt lat="43.25" lon="76.96"/></trkseg></trk></gpx>';
   const input = page.locator('input[type=file]');
   await input.setInputFiles({ name: 'Прогулка.gpx', mimeType: 'application/gpx+xml', buffer: Buffer.from(gpx) });
@@ -188,13 +187,13 @@ test('imports, restyles and exports a layer', async ({ page }) => {
   const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('dialog').getByRole('button', { name: 'Скачать' }).click()]);
   expect(file.suggestedFilename()).toBe('Прогулка.kml');
   await page.reload();
-  await sheet(page).getByRole('radio', { name: 'Слои' }).click();
   await expect(sheet(page).locator('.layer')).toHaveCount(1);
 });
 
 test('switches language and theme without a reload', async ({ page }) => {
-  await ready(page, `${ALMATY}&p=menu`);
-  await sheet(page).getByRole('radio', { name: 'Қазақша' }).click();
+  await ready(page);
+  await page.getByRole('combobox', { name: 'Язык' }).click();
+  await page.getByRole('option', { name: 'Қазақша' }).click();
   await expect(page.locator('#mode-route')).toHaveText('Бағыт');
   await expect(page.locator('html')).toHaveAttribute('lang', 'kk');
   await page.locator('#mode-view').click();
@@ -216,27 +215,36 @@ test('reports a lost connection and recovers', async ({ page, context }) => {
   await expect(page.locator('#option-0')).toBeVisible();
 });
 
-for (const locale of ['ru-RU', 'kk-KZ', 'en-US'])
-  test.describe(locale, () => {
+for (const [locale, panel] of [['ru-RU', 'view'], ['kk-KZ', 'view'], ['en-US', 'view'], ['kk-KZ', 'places'], ['kk-KZ', 'search']] as const)
+  test.describe(`${locale} ${panel}`, () => {
     test.use({ locale });
-    test('nothing in the console overlaps at any width', async ({ page }) => {
+    test('islands never overlap at any width', async ({ page }) => {
       // Layout only: without the engine a resize does not wait for a drawn frame.
       await page.route('**/*.wasm', (r) => r.abort());
-      await page.goto(`/${ALMATY}`);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.goto(`/${ALMATY}&p=${panel}`);
       await expect(page.locator('html')).toHaveAttribute('lang', locale.slice(0, 2));
-      await expect(page.locator('#mode-menu')).toBeVisible();
+      await expect(page.locator('#mode-about')).toBeVisible();
+      await expect(sheet(page)).toBeVisible();
       const bad: string[] = [];
       for (let width = 720; width <= 1920; width += 20) {
         await page.setViewportSize({ width, height: 800 });
         bad.push(
-          ...(await page.evaluate(() => {
-            const seen = [...document.querySelectorAll('.console .mode, .instruments > *, .instruments button, .search')]
+          ...(await page.evaluate(async () => {
+            // The sheet learns the new width of the field with the next frame.
+            for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+            const seen = [...document.querySelectorAll('.console__mark, .mode, .quick .jm-select, .search, .controls, .credit, .sheet')]
               .map((e) => ({ e, r: e.getBoundingClientRect() }))
-              .filter((x) => x.r.width > 0);
+              .filter((x) => x.r.width > 0 && x.e.checkVisibility({ visibilityProperty: true }));
+            const zoom = document.querySelector('.controls')!.getBoundingClientRect();
+            if (Math.abs(innerWidth - zoom.right - 12) > 0.5 || Math.abs(zoom.top + zoom.height / 2 - document.querySelector('.stage')!.clientHeight / 2) > 1) return [`${innerWidth}: the zoom buttons moved to ${zoom.right}, ${zoom.top + zoom.height / 2}`];
+            const right = document.querySelector('.sheet[data-side=right]')?.getBoundingClientRect();
+            const field = document.querySelector('.search')!.getBoundingClientRect();
+            if (right && field.width >= 320 && Math.abs(right.left - field.left) + Math.abs(right.right - field.right) > 1) return [`${innerWidth}: the sheet is ${right.width} wide, the field ${field.width}`];
             return seen.flatMap((a, i) =>
               seen
                 .slice(i + 1)
-                .filter((b) => !a.e.contains(b.e) && a.r.right > b.r.left + 0.5 && b.r.right > a.r.left + 0.5)
+                .filter((b) => a.r.right > b.r.left + 0.5 && b.r.right > a.r.left + 0.5 && a.r.bottom > b.r.top + 0.5 && b.r.bottom > a.r.top + 0.5)
                 .map((b) => `${innerWidth}: ${a.e.className} / ${b.e.className}`),
             );
           })),
@@ -246,13 +254,67 @@ for (const locale of ['ru-RU', 'kk-KZ', 'en-US'])
     });
   });
 
+test('every tool uses the whole height and shows everything at once', async ({ page }) => {
+  await page.route('**/*.wasm', (r) => r.abort());
+  await page.setViewportSize({ width: 1440, height: 930 });
+  await page.goto(`/${ALMATY}`);
+  for (const id of ['route', 'places', 'measure', 'view', 'about']) {
+    await page.locator(`#mode-${id}`).click();
+    await expect(page.locator(`#mode-${id}`)).toHaveAttribute('aria-expanded', 'true');
+    await expect(sheet(page).locator('h3').first()).toBeVisible();
+    await expect(page.locator('.jm-skeleton')).toHaveCount(0);
+    await expect.poll(async () => (await sheet(page).boundingBox())!.y, { message: id }).toBe(80);
+    const box = (await sheet(page).boundingBox())!;
+    expect(box.y + box.height, id).toBeCloseTo(930 - 12, 0);
+    expect(await page.locator('.sheet__body').evaluate((e) => e.scrollHeight - e.clientHeight), id).toBeLessThanOrEqual(0);
+  }
+});
+
+test('the map stays still when panels open and close', async ({ page }) => {
+  // A saved place is drawn as a marker: it shows where the map really is.
+  await ready(page, `${ALMATY}&here=43.2389,76.9455`);
+  await sheet(page).getByRole('button', { name: 'В избранное' }).click();
+  await sheet(page).getByRole('button', { name: 'Закрыть' }).click();
+  const pin = page.locator('.pin--place');
+  await expect(pin).toHaveCount(1);
+  const centre = () => page.locator('.position').textContent();
+  const [at0, pin0] = [await centre(), await pin.boundingBox()];
+  let compared = 0;
+  for (const id of ['route', 'places', 'measure', 'view', 'about', 'about', 'search']) {
+    if (id === 'search') await field(page).click();
+    else await page.locator(`#mode-${id}`).click();
+    await page.waitForTimeout(700);
+    expect(await centre(), id).toBe(at0);
+    // Some tools put the saved places away while they work.
+    if (await pin.count()) {
+      expect(await pin.boundingBox(), id).toEqual(pin0);
+      compared++;
+    }
+  }
+  expect(compared).toBeGreaterThan(2);
+});
+
+test('a point off the screen comes to the middle of the free part, also on a turned map', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await ready(page, '#at=43.2380,76.9450,15,40&here=43.3000,77.0500');
+  const pin = page.locator('.pin--pin');
+  const box = (await sheet(page).boundingBox())!;
+  await expect
+    .poll(async () => {
+      const p = (await pin.boundingBox())!;
+      return Math.hypot(p.x + p.width / 2 - box.x / 2, p.y + p.height - page.viewportSize()!.height / 2);
+    }, { timeout: 60_000 })
+    .toBeLessThan(6);
+});
+
 test.describe('phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   test('drags the sheet between its stops and closes it', async ({ page }) => {
-    await ready(page, `${ALMATY}&p=menu`);
+    await ready(page, `${ALMATY}&p=about`);
     const top = async () => (await sheet(page).boundingBox())!.y;
     await page.waitForTimeout(500);
     const half = await top();
+    expect((await field(page).boundingBox())!.height).toBeGreaterThanOrEqual(42);
     const drag = async (dy: number) => {
       const y = (await top()) + 40;
       await page.mouse.move(120, y);

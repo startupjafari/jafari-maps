@@ -4,6 +4,8 @@ import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState
 export interface SelectOption<T extends string> {
   value: T;
   label: string;
+  /** A small picture before the label, such as a flag. */
+  image?: string;
 }
 
 interface SelectProps<T extends string> {
@@ -46,8 +48,10 @@ export function Select<T extends string>({ label, value, options, onChange, bare
     const h = Math.min(320, ul.scrollHeight + 2);
     const below = innerHeight - r.bottom - 8;
     const up = below < h && r.top > below;
-    ul.style.left = `${r.left}px`;
-    ul.style.width = `${r.width}px`;
+    // A compact field may be narrower than its choices.
+    const w = Math.max(r.width, Math.min(176, innerWidth - 16));
+    ul.style.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
+    ul.style.width = `${w}px`;
     ul.style.maxHeight = `${Math.min(320, (up ? r.top : innerHeight - r.bottom) - 12)}px`;
     ul.style.top = up ? 'auto' : `${r.bottom + 4}px`;
     ul.style.bottom = up ? `${innerHeight - r.top + 4}px` : 'auto';
@@ -119,6 +123,7 @@ export function Select<T extends string>({ label, value, options, onChange, bare
         onClick={() => (open ? setOpen(false) : show())}
         onKeyDown={onKeyDown}
       >
+        {options[index]?.image && <img src={options[index].image} alt="" className="jm-option__image" />}
         <span>{options[index]?.label ?? '—'}</span>
         <ChevronDown size={18} aria-hidden />
       </button>
@@ -135,7 +140,8 @@ export function Select<T extends string>({ label, value, options, onChange, bare
               onPointerMove={() => setActive(i)}
               onClick={() => pick(i)}
             >
-              {o.label}
+              {o.image && <img src={o.image} alt="" className="jm-option__image" />}
+              <span>{o.label}</span>
               {o.value === value && <Check size={18} aria-hidden />}
             </li>
           ))}

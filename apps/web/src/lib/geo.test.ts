@@ -1,6 +1,6 @@
 import type { LngLat } from '@jafari/maps';
 import { describe, expect, it } from 'vitest';
-import { densify, distance, formatCoords, parseCoords, ringArea, scaleBar, selfIntersects } from './geo';
+import { centreFor, densify, distance, formatCoords, parseCoords, ringArea, scaleBar, selfIntersects } from './geo';
 
 describe('geodesy', () => {
   it('matches the published Vincenty example, like geocore', () => {
@@ -58,4 +58,17 @@ describe('coordinates typed into the search field', () => {
   ])('%s', (text, p) => expect(parseCoords(text)).toEqual(p));
   it.each(['Абая 10, 12', '10, 12', '95.5, 76.1', '43.2', '', 'кафе'])('leaves "%s" to the search', (text) => expect(parseCoords(text)).toBeNull());
   it('round-trips with what we show', () => expect(parseCoords(formatCoords([76.88971, 43.23889]))).toEqual([76.88971, 43.23889]));
+});
+
+describe('centreFor', () => {
+  it('is the point itself without a shift', () => {
+    const [x, y] = centreFor([76.9, 43.2], 14, 30, [0, 0]);
+    expect(x).toBeCloseTo(76.9, 9);
+    expect(y).toBeCloseTo(43.2, 9);
+  });
+  it('moves the centre against the shift', () => {
+    // 256 px of a world of 512: half a turn.
+    expect(centreFor([90, 0], 0, 0, [128, 0])[0]).toBeCloseTo(0, 9);
+    expect(centreFor([0, 0], 2, 0, [0, 100])[1]).toBeGreaterThan(0);
+  });
 });

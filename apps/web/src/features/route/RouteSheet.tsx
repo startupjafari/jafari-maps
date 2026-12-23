@@ -1,8 +1,8 @@
 import type { LngLat, Overlay } from '@jafari/maps';
-import { Button, IconButton, Note, Segmented, Skeleton, State, Switch } from '@jafari/maps-ui';
+import { Button, IconButton, Note, Segmented, Skeleton, State } from '@jafari/maps-ui';
 import {
-  ArrowUp, ArrowUpDown, Bike, Car, ChevronDown, CornerUpLeft, CornerUpRight, Download, Flag, Footprints, type LucideIcon, Merge, MoveUpLeft, MoveUpRight,
-  Plus, RefreshCw, RotateCcw, Route as RouteIcon, RouteOff, Trash2, Undo2,
+  ArrowUp, ArrowUpDown, Bike, Car, Check, CornerUpLeft, CornerUpRight, Download, Flag, Footprints, type LucideIcon, Merge, MoveUpLeft, MoveUpRight,
+  Plus, RefreshCw, RotateCcw, RouteOff, Trash2, Undo2,
 } from 'lucide-react';
 import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLang, useT } from '../../i18n';
@@ -13,7 +13,7 @@ import { formatCoords } from '../../lib/geo';
 import { writeGeoFile } from '../../lib/geofiles';
 import { MAX_POINTS, refine, useNav } from '../../lib/nav';
 import { download } from '../../lib/share';
-import { inView, type PinSpec, useMap, useMapClick, useMapColors, useOverlay, usePins } from '../../map/controller';
+import { fly, framing, inView, type PinSpec, useMap, useMapClick, useMapColors, useOverlay, usePins } from '../../map/controller';
 import { Failure } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { PointField } from './PointField';
@@ -21,6 +21,9 @@ import { letter, reorder, resetRoute, setLabel, setPoints, useLabels } from './s
 
 const AVOID: readonly Avoid[] = ['motorway', 'unpaved', 'ferry'];
 const NO_ROUTE = new Set(['no_route', 'point_too_far', 'outside_coverage']);
+
+/** The trip the map has already shown: opening the panel again must not move it. */
+let fitted = '';
 
 export default function RouteSheet({ onClose }: { onClose(): void }) {
   const t = useT();
@@ -66,15 +69,14 @@ function Planner({ onClose }: { onClose(): void }) {
   };
 
   // Show a new trip whole, but leave the map alone while points are dragged in view.
-  const fitted = useRef('');
   useEffect(() => {
     if (!map || !chosen) return;
     const key = JSON.stringify(points);
-    if (fitted.current === key) return;
-    const first = fitted.current === '';
-    fitted.current = key;
+    if (fitted === key) return;
+    const first = !fitted;
+    fitted = key;
     const [w, s, e, n] = chosen.bbox;
-    if (first || !inView([w, s]) || !inView([e, n])) map.fitBounds(chosen.bbox, { padding: { top: 72, right: 48, bottom: 48, left: 48 }, maxZoom: 17 });
+    if (first || !inView([w, s]) || !inView([e, n])) map.fitBounds(chosen.bbox, { padding: framing(56), maxZoom: 17 });
   });
   useEffect(() => setStep(null), [chosen]);
 
@@ -161,7 +163,8 @@ function Planner({ onClose }: { onClose(): void }) {
         </>
       }
     >
-      <div className="pad stack">
+      <div className="section">
+        <h3>{t.route.profile}</h3>
         <Segmented
           label={t.route.profile}
           value={profile}
@@ -172,6 +175,9 @@ function Planner({ onClose }: { onClose(): void }) {
             { value: 'bicycle', label: t.route.bicycle, icon: Bike },
           ]}
         />
+      </div>
+      <div className="section">
+        <h3>{t.route.points}</h3>
         <ol ref={list} className="vias">
           {via.map((p, i) => (
             <PointField
@@ -193,15 +199,15 @@ function Planner({ onClose }: { onClose(): void }) {
         <p className="jm-sr" aria-live="polite">
           {say && t.route.moved(letter(say.from), say.to + 1)}
         </p>
-        {via.length < MAX_POINTS && points.length === via.length && (
-          <Button variant="ghost" icon={Plus} className="flush" onClick={() => setPoints([...via, null])}>
-            {t.route.add}
-          </Button>
-        )}
-        <AvoidList value={avoid} foot={profile === 'foot'} />
+        <Button icon={Plus} block disabled={via.length >= MAX_POINTS || points.length < via.length} onClick={() => setPoints([...via, null])}>
+          {t.route.add}
+        </Button>
       </div>
+      <AvoidList value={avoid} foot={profile === 'foot'} />
       {!ready ? (
-        <State icon={RouteIcon} title={points.length ? t.route.pick : t.route.empty} text={t.route.emptyText} />
+        <div className="section">
+          <p className="muted hint">{t.route.emptyText}</p>
+        </div>
       ) : error ? (
         error instanceof ApiError && NO_ROUTE.has(error.code) ? (
           <State
@@ -257,26 +263,29 @@ function OffRoad({ index, metres }: { index: number; metres: number }) {
 
 function AvoidList({ value, foot }: { value: Avoid[]; foot: boolean }) {
   const t = useT();
-  const [open, setOpen] = useState(value.length > 0);
-  const list = foot ? AVOID.filter((a) => a !== 'motorway') : AVOID;
   return (
-    <div>
-      <button type="button" className="disclosure" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span>
-          {t.route.avoid}
-          {value.length > 0 && <span className="muted">: {value.map((v) => t.route[v].toLowerCase()).join(', ')}</span>}
-        </span>
-        <ChevronDown size={18} aria-hidden />
-      </button>
-      {open &&
-        list.map((a) => (
-          <Switch
-            key={a}
-            label={t.route[a]}
-            checked={value.includes(a)}
-            onChange={(on) => refine({ avoid: on ? [...value, a] : value.filter((x) => x !== a), alt: 0 })}
-          />
-        ))}
+    <div className="section">
+      <h3>{t.route.avoid}</h3>
+      <div className="tiles" role="group" aria-label={t.route.avoid}>
+        {AVOID.map((a) => {
+          const on = value.includes(a);
+          return (
+            <button
+              key={a}
+              type="button"
+              role="switch"
+              className="tile"
+              aria-checked={on}
+              // Nobody walks along a motorway anyway.
+              disabled={foot && a === 'motorway'}
+              onClick={() => refine({ avoid: on ? value.filter((x) => x !== a) : [...value, a], alt: 0 })}
+            >
+              {t.route[a]}
+              {on && <Check size={16} aria-hidden />}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -338,7 +347,7 @@ function Steps({ route, active, names, onStep }: { route: Route; active: Step | 
             variant="ghost"
             onClick={() => {
               onStep(null);
-              map?.fitBounds(route.bbox, { padding: 48 });
+              map?.fitBounds(route.bbox, { padding: framing(56) });
             }}
           >
             {t.route.overview}
@@ -366,7 +375,7 @@ function Steps({ route, active, names, onStep }: { route: Route; active: Step | 
                     aria-current={s === active ? 'step' : undefined}
                     onClick={() => {
                       onStep(s);
-                      map?.flyTo({ center: s.position, zoom: Math.max(16, map.camera().zoom) });
+                      if (map) fly(s.position, Math.max(16, map.camera().zoom));
                     }}
                   >
                     <Icon size={20} aria-hidden />

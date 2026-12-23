@@ -4,7 +4,9 @@
   "private": true,
   "description": "Jafari Maps Web",
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
@@ -15,6 +17,7 @@
   "dependencies": {
     "@jafari/maps": "workspace:*",
     "@jafari/maps-ui": "workspace:*",
+    "flag-icons": "^7.9.0",
     "lucide-react": "1.66.0",
     "react": "19.2.9",
     "react-dom": "19.2.9"

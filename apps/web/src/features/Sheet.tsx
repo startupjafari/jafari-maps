@@ -3,7 +3,8 @@ import { ArrowLeft, X } from 'lucide-react';
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useT } from '../i18n';
 import { usePhone } from '../lib/media';
-import { setPadding } from '../map/controller';
+import { useNav } from '../lib/nav';
+import { setCovered } from '../map/controller';
 
 type Snap = 'peek' | 'half' | 'full';
 const SNAPS: readonly Snap[] = ['peek', 'half', 'full'];
@@ -18,7 +19,7 @@ interface SheetProps {
   actions?: ReactNode;
   children: ReactNode;
   snap?: Snap;
-  /** Results nearest to the field below them come first, growing upwards. */
+  /** On a phone the field is below: the results nearest to it come first. */
   reversed?: boolean;
   /** Take focus when opened (not while the user is typing in the search field). */
   focus?: boolean;
@@ -28,11 +29,12 @@ interface SheetProps {
   onClose(): void;
 }
 
-/** The one working surface. It stands on the console and grows upwards: beside
- *  the map on wide screens, over it on phones, where its height is dragged. */
+/** The one working surface. On wide screens it hangs under what opened it, the tools
+ *  on the left or the search on the right; on phones it stands on the lower strip, where its height is dragged. */
 export function Sheet({ id, title, heading, actions, children, snap: initial = 'half', reversed, focus = true, mapFirst, onBack, onClose }: SheetProps) {
   const t = useT();
   const phone = usePhone();
+  const side = useNav((n) => (n.panel === 'search' || n.panel === 'object' || n.panel === 'here' ? 'right' : 'left'));
   const ref = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -49,7 +51,7 @@ export function Sheet({ id, title, heading, actions, children, snap: initial = '
     if (focus) titleRef.current?.focus({ preventScroll: true });
   }, [id, focus]);
 
-  // The map keeps its centre in the part of the screen the sheet leaves free.
+  // The map does not move for the sheet; what is shown next goes to the free part.
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -57,7 +59,7 @@ export function Sheet({ id, title, heading, actions, children, snap: initial = '
       const r = el.getBoundingClientRect();
       const root = document.documentElement.style;
       root.setProperty('--jm-sheet-h', `${phone ? r.height : 0}px`);
-      setPadding(phone ? { bottom: Math.min(r.height, innerHeight * 0.55) } : { right: r.width });
+      setCovered(phone ? { bottom: Math.min(r.height, innerHeight * 0.55) } : side === 'right' ? { right: innerWidth - r.left } : { left: r.right });
     };
     const ro = new ResizeObserver(measure);
     ro.observe(el);
@@ -65,9 +67,9 @@ export function Sheet({ id, title, heading, actions, children, snap: initial = '
     return () => {
       ro.disconnect();
       document.documentElement.style.setProperty('--jm-sheet-h', '0px');
-      setPadding({});
+      setCovered({});
     };
-  }, [phone]);
+  }, [phone, side]);
 
   const limit = () => (ref.current?.parentElement?.clientHeight ?? innerHeight) - 56;
   const heightOf = (s: Snap) => (s === 'peek' ? PEEK : s === 'half' ? Math.round(limit() * 0.52) : limit());
@@ -111,6 +113,7 @@ export function Sheet({ id, title, heading, actions, children, snap: initial = '
       id="sheet"
       className="sheet"
       aria-label={title}
+      data-side={side}
       data-snap={snap}
       data-dragging={drag !== null || undefined}
       style={phone ? { maxHeight: drag ?? heightOf(snap) } : undefined}
@@ -135,7 +138,7 @@ export function Sheet({ id, title, heading, actions, children, snap: initial = '
         {actions}
         <IconButton label={t.app.close} hint={phone ? undefined : 'Esc'} icon={X} onClick={onClose} />
       </header>
-      <div ref={scroller} className={reversed ? 'sheet__body sheet__body--up' : 'sheet__body'}>
+      <div ref={scroller} className={reversed && phone ? 'sheet__body sheet__body--up' : 'sheet__body'}>
         {children}
       </div>
     </section>

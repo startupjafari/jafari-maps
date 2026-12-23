@@ -11,7 +11,7 @@ import { boundsOf, formatCoords } from '../../lib/geo';
 import { classIcon } from '../../lib/icons';
 import { back, useNav } from '../../lib/nav';
 import { usePhone } from '../../lib/media';
-import { type PinSpec, usePins, useMap, viewBounds, inView } from '../../map/controller';
+import { type PinSpec, usePins, useMap, viewBounds, inView, framing } from '../../map/controller';
 import { Sheet } from '../Sheet';
 import { type Option, openHit, submitQuery, useOptions } from './options';
 import { forget, remember, searchUi, useSearchUi } from './store';
@@ -30,6 +30,9 @@ const CATEGORIES: readonly { key: keyof ReturnType<typeof useT>['categories']; i
   { key: 'parking', icon: SquareParking, q: { kk: 'Автотұрақ', ru: 'Парковка', en: 'Parking' } },
   { key: 'attraction', icon: Landmark, q: { kk: 'Көрікті жер', ru: 'Достопримечательность', en: 'Attraction' } },
 ];
+
+/** The search the map has already moved for: opening the panel again must not move it. */
+let framed = '';
 
 export function SearchSheet({ onClose }: { onClose(): void }) {
   const t = useT();
@@ -58,16 +61,27 @@ function Suggestions() {
   const lang = useLang();
   const { options, loading, error, reload } = useOptions();
   const { text, active } = useSearchUi((s) => s);
+  const phone = usePhone();
   const empty = text.trim().length < 2;
   useEffect(() => {
     if (active >= 0) document.getElementById(`option-${active}`)?.scrollIntoView({ block: 'nearest' });
   }, [active]);
 
   if (error) return <Failure error={error} retry={reload} />;
+  const recent = empty && options.length > 0 && (
+    <div className="section section--head">
+      <h3>{t.search.recent}</h3>
+      <Button variant="ghost" onClick={forget}>
+        {t.search.clearRecent}
+      </Button>
+      <p className="muted">{t.search.recentNote}</p>
+    </div>
+  );
   return (
     <>
-      {/* Column-reverse: the first item is at the bottom, next to the field. */}
-      <ul id="search-options" role="listbox" aria-label={t.search.results} className="list list--up" onPointerDown={(e) => e.preventDefault()}>
+      {!phone && recent}
+      {/* On a phone the order is reversed: the first item is at the bottom, next to the field. */}
+      <ul id="search-options" role="listbox" aria-label={t.search.results} className={phone ? 'list list--up' : 'list'} onPointerDown={(e) => e.preventDefault()}>
         {options.map((o, i) => (
           <li
             key={o.key}
@@ -88,15 +102,7 @@ function Suggestions() {
       </ul>
       {!options.length && loading && <ListSkeleton rows={4} />}
       {!options.length && !loading && !empty && <State icon={SearchX} title={t.search.none} text={t.search.noneText} />}
-      {empty && options.length > 0 && (
-        <div className="section section--head">
-          <h3>{t.search.recent}</h3>
-          <Button variant="ghost" onClick={forget}>
-            {t.search.clearRecent}
-          </Button>
-          <p className="muted">{t.search.recentNote}</p>
-        </div>
-      )}
+      {phone && recent}
       {empty && (
         <div className="section">
           <h3>{t.search.categories}</h3>
@@ -193,12 +199,13 @@ function Results({ q, onClose }: { q: string; onClose(): void }) {
   useEffect(() => {
     if (hits?.length) remember(q);
     // A search without an area may find everything elsewhere: show the best of it.
-    if (!hits?.length || !map || area) return;
+    if (!hits?.length || !map || area || framed === q) return;
+    framed = q;
     if (!hits.slice(0, 5).some((h) => inView(h.position))) {
       const near = hits[0]!.position;
       const close = hits.filter((h) => Math.abs(h.position[0] - near[0]) < 0.3 && Math.abs(h.position[1] - near[1]) < 0.2);
       const b = boundsOf(close.map((h) => h.position));
-      if (b) map.fitBounds(b, { padding: 56, maxZoom: 16 });
+      if (b) map.fitBounds(b, { padding: framing(56), maxZoom: 16 });
     }
   }, [hits, map, area, q]);
   useEffect(() => {
