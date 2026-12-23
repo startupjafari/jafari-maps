@@ -106,12 +106,12 @@ fn lands(dir: &Path) -> Result<Lands> {
     let mut out = Lands::default();
     for (row, shape) in list.into_iter().enumerate() {
         let Shape::Rings(r) = shape else { continue };
-        let parts = rings::nest(r).into_iter().filter_map(|p| {
+        let parts = rings::nest(r).into_iter().map(|p| {
             let small = |r: &Vec<Coord>| territory::simplify(r, Lands::TOLERANCE);
-            Some(Polygon {
+            Polygon {
                 outer: small(&p.outer).unwrap_or(p.outer),
                 holes: p.holes.iter().filter_map(small).collect(),
-            })
+            }
         });
         let names: BTreeMap<_, _> = names(&table, row, true).into_iter().collect();
         out.lands.push(Land {

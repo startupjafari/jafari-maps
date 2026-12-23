@@ -604,7 +604,15 @@ impl Build<'_> {
             // Part of the outline is missing, usually beyond the edge of the
             // extract. Borders would be wrong; of other areas we keep closed
             // outer rings, but a hole that lost its outer ring is not land.
-            if classify::border(&tags).is_some() {
+            if let Some((hit, level)) = classify::border(&tags) {
+                // An extract may lack one way of the border of its own
+                // country, or its islands: the lines that are here are true,
+                // only an area cannot be made of them.
+                if level == 2 && group.len() * 2 > rel.ways as usize {
+                    let id = FeatureId::new(SourceKind::Relation, rel.id as u64);
+                    sink.put(id, hit, &tags, Geometry::Lines(ways), false);
+                    return Ok(());
+                }
                 sink.counts.drop("border cut by the extract");
                 return Ok(());
             }
