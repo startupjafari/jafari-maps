@@ -46,7 +46,7 @@ impl Part {
 }
 
 /// Names become directories: nothing but plain words is accepted.
-fn plain(name: &str) -> Result<&str> {
+pub fn plain(name: &str) -> Result<&str> {
     let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
     ensure!(
         !name.is_empty() && !name.starts_with('.') && name.chars().all(ok),
@@ -56,6 +56,10 @@ fn plain(name: &str) -> Result<&str> {
 }
 
 pub fn region_dir(data: &Path, region: &str) -> Result<PathBuf> {
+    ensure!(
+        region != geobuild::territory::WORLD,
+        "the world is made of the other datasets and has no directory"
+    );
     Ok(data.join("datasets").join(plain(region)?))
 }
 

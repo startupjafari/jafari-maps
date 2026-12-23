@@ -3,6 +3,7 @@
 mod data;
 mod package;
 mod server;
+mod world;
 
 use clap::{Parser, Subcommand};
 use maps_server::Mode;
@@ -43,6 +44,13 @@ enum Command {
     Import(data::Import),
     /// Build a dataset from downloaded files and make it current.
     Build(data::Build),
+    /// Say which part of the world a built dataset answers for.
+    Territory(world::Outline),
+    /// Build the overview of the world that lies under all countries.
+    Base {
+        #[arg(long)]
+        version: Option<String>,
+    },
     /// Show what changed on the map between two built versions.
     Diff {
         region: String,
@@ -81,6 +89,8 @@ fn main() -> anyhow::Result<()> {
         }
         Command::Import(o) => data::import(&cli.data, &o),
         Command::Build(o) => data::build(&cli.data, &o),
+        Command::Territory(o) => world::territory(&cli.data, &o),
+        Command::Base { version } => world::base(&cli.data, version.as_deref()),
         Command::Diff {
             region,
             old,

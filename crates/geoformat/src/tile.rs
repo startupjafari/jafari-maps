@@ -70,6 +70,10 @@ pub mod keys {
     pub const HOUSE: &str = "hn";
     /// Elevation in metres (Int).
     pub const ELEVATION: &str = "ele";
+    /// ISO 3166-1 alpha-2 of the countries on both sides of a border, only in
+    /// the overview of the world (Str).
+    pub const LEFT: &str = "l";
+    pub const RIGHT: &str = "r";
 }
 
 #[derive(Clone, Debug, PartialEq)]

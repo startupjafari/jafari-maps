@@ -347,6 +347,14 @@ fn line_attrs(f: &Feature, z: u8, max: u8) -> Vec<(String, Value)> {
     let a = &f.attrs;
     let on = |k: &str| a.get(k).is_some_and(|v| v != "no");
     let layer = f.class.layer();
+    if layer == Some(Layer::Boundary) {
+        for key in [keys::LEFT, keys::RIGHT] {
+            if let Some(v) = a.get(key) {
+                out.push((key.into(), Value::Str(v.into())));
+            }
+        }
+        return out;
+    }
     if layer != Some(Layer::Rail) {
         let from = match (layer, f.class) {
             (Some(Layer::Waterway), Class::RIVER) => 8,
@@ -811,7 +819,7 @@ fn combine(list: Vec<TileFeature>) -> Vec<TileFeature> {
     out
 }
 
-fn order(layer: Layer, list: &mut [TileFeature]) {
+pub(crate) fn order(layer: Layer, list: &mut [TileFeature]) {
     list.sort_by_cached_key(|f| {
         let level = f.int(keys::LEVEL).unwrap_or(0);
         let rank = f.int(keys::RANK).unwrap_or(0);

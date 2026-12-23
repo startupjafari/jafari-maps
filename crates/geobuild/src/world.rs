@@ -6,8 +6,11 @@ use crate::{Progress, Stats, add, features, rings};
 use anyhow::{Context, Result};
 use geocore::{Attrs, Class, Coord, Feature, FeatureId, Geometry, SourceKind};
 use geoformat::features::{self as format, FeatureWriter};
+use geoformat::tile::keys;
 use geoformat::{ContainerWriter, FileKind};
+use geosource::registry;
 use geosource::shapefile::{Shape, Table, shapes, unzip};
+use std::collections::HashMap;
 use std::path::Path;
 
 /// Archives that [`build`] expects in its input directory.
@@ -23,9 +26,44 @@ fn id(table: usize, row: usize) -> FeatureId {
     FeatureId::new(SourceKind::Other, (table as u64) << 32 | row as u64)
 }
 
+/// Highest zoom of [`build_base`]: Natural Earth is drawn for 1:10 000 000.
+pub const BASE_ZOOM: u8 = 9;
+
 /// Converts the archives in `dir` to a feature file for
 /// [`crate::TileOptions::world`].
 pub fn build(dir: &Path, out: &Path, meta: &str, progress: Progress) -> Result<Stats> {
+    convert(dir, out, meta, false, progress)
+}
+
+/// Makes the overview a map of its own, `features.jgf` and `tiles.jgf` in
+/// `out`: what is seen where no country is installed, see `docs/WORLD.md`.
+pub fn build_base(dir: &Path, out: &Path, meta: &str, progress: Progress) -> Result<Stats> {
+    let features = out.join("features.jgf");
+    convert(dir, &features, meta, true, progress)?;
+    let opts = crate::TileOptions {
+        max_zoom: BASE_ZOOM,
+        world: None,
+        meta: meta.into(),
+    };
+    crate::build_tiles(&features, &out.join("tiles.jgf"), &opts, progress)
+}
+
+/// ISO 3166-1 alpha-2 by the code of Natural Earth.
+type Codes = HashMap<String, String>;
+
+fn codes(dir: &Path) -> Result<Codes> {
+    let path = dir.join(FILES[3]);
+    let zip = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    let table = Table::parse(&unzip(&zip, ".dbf")?)?;
+    Ok((0..table.len())
+        .filter_map(|row| Some((table.get(row, "adm0_a3")?, table.get(row, "iso_a2_eh")?)))
+        .filter(|(_, iso)| iso.len() == 2 && iso.bytes().all(|b| b.is_ascii_uppercase()))
+        .collect())
+}
+
+/// `alone`: a map of its own and not a backdrop for one country.
+fn convert(dir: &Path, out: &Path, meta: &str, alone: bool, progress: Progress) -> Result<Stats> {
+    let codes = codes(dir)?;
     let start = std::time::Instant::now();
     let tmp = out.parent().context("output directory")?;
     std::fs::create_dir_all(tmp)?;
@@ -40,7 +78,8 @@ pub fn build(dir: &Path, out: &Path, meta: &str, progress: Progress) -> Result<S
         anyhow::ensure!(list.len() == table.len(), "{name}: shapes without rows");
         sorter.with(|w| {
             for (row, shape) in list.into_iter().enumerate() {
-                let Some((class, geometry, attrs)) = feature(n, &table, row, shape) else {
+                let Some((class, geometry, attrs)) = feature(n, &table, row, shape, &codes, alone)
+                else {
                     add(&mut stats.dropped, "not used on the map", 1);
                     continue;
                 };
@@ -78,6 +117,8 @@ fn feature(
     table: &Table,
     row: usize,
     shape: Shape,
+    codes: &Codes,
+    alone: bool,
 ) -> Option<(Class, Geometry, Attrs)> {
     let get = |f: &str| table.get(row, f);
     let mut attrs = Attrs::default();
@@ -108,6 +149,12 @@ fn feature(
             // Both sides, to leave out borders known from a better source.
             set("left", get("adm0_left"));
             set("right", get("adm0_right"));
+            // They mark a border as a coarse one, whose countries may have
+            // brought a better one.
+            let code = |f: &str| get(f).and_then(|a3| codes.get(&a3).cloned());
+            let or_unknown = |c: Option<String>| Some(c.unwrap_or_else(|| "-".into()));
+            set(keys::LEFT, or_unknown(code("adm0_a3_l")));
+            set(keys::RIGHT, or_unknown(code("adm0_a3_r")));
             (Class::COUNTRY_BORDER, Geometry::Lines(l))
         }
         (3, _) => {
@@ -124,11 +171,21 @@ fn feature(
             }
             set("name", get("name_en").or_else(|| get("name")));
             set("name:ru", get("name_ru"));
+            if alone {
+                let known = |r: &&registry::Region| r.country == get("adm0_a3").as_deref();
+                let known = registry::REGIONS.iter().find(known);
+                set("name:kk", known.map(|r| r.names[0].to_owned()));
+            }
             let people = num("pop_est").filter(|v| *v > 0.0);
             set("population", people.map(|v| format!("{v:.0}")));
             // Their zooms count tiles of 256 pixels, ours 512.
             let zoom = (num("min_label")? - 1.0).max(1.0).floor();
-            if zoom > f64::from(crate::tiles::WORLD_ZOOMS) {
+            let last = if alone {
+                BASE_ZOOM
+            } else {
+                crate::tiles::WORLD_ZOOMS
+            };
+            if zoom > f64::from(last) {
                 return None;
             }
             set("min_zoom", Some(format!("{zoom:.0}")));
