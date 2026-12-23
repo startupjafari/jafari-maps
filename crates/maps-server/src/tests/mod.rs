@@ -18,6 +18,7 @@ mod osm;
 mod sources;
 mod terrain;
 mod updates;
+mod world;
 
 pub use client::{Client, Reply};
 

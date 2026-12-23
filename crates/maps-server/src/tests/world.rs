@@ -1,0 +1,500 @@
+//! Two neighbours and the overview as one map.
+
+use super::mapdata::{activate, publish_roads, write_feature_file, write_manifest};
+use super::osm::Map;
+use super::*;
+use geobuild::territory::{BASE, Country, Territory};
+use geocore::{
+    Class, Coord, Feature, FeatureId, Geometry, Layer, Polygon, SourceKind, TileId, geodesy,
+};
+use geoformat::tile::{BLOBS, Tile, TileFeature, TileGeom, TileLayer, Value as Attr};
+use geoformat::{ContainerWriter, FileKind};
+use std::path::PathBuf;
+
+/// Metres east of the origin of the hand-made roads.
+const BORDER: f64 = 2000.0;
+
+fn square(w: f64, s: f64, e: f64, n: f64) -> Polygon {
+    let c = Coord::from_degrees;
+    Polygon {
+        outer: vec![c(w, s), c(e, s), c(e, n), c(w, n)],
+        holes: vec![],
+    }
+}
+
+fn place(id: u64, class: Class, name: &str, lon: f64, lat: f64) -> Feature {
+    Feature {
+        id: FeatureId::new(SourceKind::Node, id),
+        class,
+        geometry: Geometry::Points(vec![Coord::from_degrees(lon, lat)]),
+        attrs: [("name", name), ("population", "500000")]
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .into_iter()
+            .collect(),
+    }
+}
+
+/// One feature that fills every tile up to zoom 6: a park, or the sea.
+fn write_tiles(path: &Path, class: Class, name: &str) {
+    let mut w = ContainerWriter::create(path, FileKind::Tiles).unwrap();
+    let mut b = w.blobs(BLOBS).unwrap();
+    let mut all: Vec<TileId> = (0..=6u8)
+        .flat_map(|z| (0..1u32 << z).flat_map(move |x| (0..1u32 << z).map(move |y| (z, x, y))))
+        .map(|(z, x, y)| TileId { z, x, y })
+        .collect();
+    all.sort_by_key(|t| t.key());
+    let tile = Tile {
+        layers: vec![TileLayer {
+            layer: class.layer().unwrap(),
+            features: vec![TileFeature {
+                id: FeatureId::new(SourceKind::Way, 1),
+                class,
+                geom: TileGeom::Polygon,
+                parts: vec![vec![[-128, -128], [4224, -128], [4224, 4224], [-128, 4224]]],
+                attrs: vec![("name".into(), Attr::Str(name.into()))],
+            }],
+        }],
+    };
+    let blob = tile.to_blob().unwrap();
+    for t in all {
+        b.push(t.key(), &blob).unwrap();
+    }
+    b.finish().unwrap();
+    w.finish().unwrap();
+}
+
+/// A road from west to east; every country has 1 km of its neighbour's.
+fn roads(from: f64, to: f64, checkpoint: bool) -> Map {
+    let mut map = Map::default();
+    let mut refs = Vec::new();
+    for i in 0..=((to - from) / 500.0) as i64 {
+        let x = from + 500.0 * i as f64;
+        let id = 100 + (x / 500.0) as i64;
+        let guard = checkpoint && x == BORDER + 500.0;
+        let tags = if guard { "barrier=border~control" } else { "" };
+        map.node(id, x, 0.0, tags);
+        refs.push(id);
+    }
+    map.way(7, &refs, "highway=primary name=Long_road");
+    map
+}
+
+struct Side {
+    id: &'static str,
+    code: &'static str,
+    names: Value,
+    limits: Polygon,
+    own: Polygon,
+    from: f64,
+    to: f64,
+    features: Vec<Feature>,
+}
+
+fn sides() -> [Side; 2] {
+    let line = Map::default().position(BORDER, 0.0)[0];
+    [
+        Side {
+            id: "west",
+            code: "KZ",
+            names: json!({"kk": "Батыс", "ru": "Запад", "en": "West"}),
+            limits: square(60.0, 40.0, line + 0.05, 50.0),
+            own: square(60.0, 40.0, line, 50.0),
+            from: -4000.0,
+            to: BORDER + 1000.0,
+            features: vec![
+                place(1, Class::CITY, "Алматы", 76.9, 43.25),
+                place(2, Class::CAFE, "Кафе Бишкек", 76.901, 43.251),
+                // Of the neighbour, in the strip both have.
+                place(3, Class::CAFE, "Пограничное", line + 0.01, 43.25),
+            ],
+        },
+        Side {
+            id: "east",
+            code: "KG",
+            names: json!({"kk": "Шығыс", "ru": "Восток", "en": "East"}),
+            limits: square(line - 0.05, 40.0, 90.0, 50.0),
+            own: square(line, 40.0, 90.0, 50.0),
+            from: BORDER - 1000.0,
+            to: 8000.0,
+            features: vec![
+                place(3, Class::CAFE, "Пограничное", line + 0.01, 43.25),
+                place(4, Class::CITY, "Бишкек", 85.0, 43.25),
+                place(5, Class::CAFE, "Чайхана Манас", 85.1, 43.25),
+            ],
+        },
+    ]
+}
+
+fn edit(dir: &Path, change: impl FnOnce(&mut Value)) {
+    let m = dir.join("manifest.json");
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&m).unwrap()).unwrap();
+    change(&mut v);
+    std::fs::write(&m, v.to_string()).unwrap();
+}
+
+fn publish_side(data: &Path, s: &Side, version: &str, checkpoint: bool) -> PathBuf {
+    let map = roads(s.from, s.to, checkpoint);
+    let dir = publish_roads(data, s.id, version, &map);
+    write_feature_file(&dir.join("features.jgf"), s.features.clone());
+    finish(&dir, Class::PARK, s.id, version);
+    let own = Country {
+        id: FeatureId::new(SourceKind::Relation, 1 + s.code.as_bytes()[1] as u64),
+        area: geodesy::ring_area(&s.own.outer),
+        polygons: vec![s.own.clone()],
+    };
+    let t = Territory {
+        countries: vec![s.code.into()],
+        limits: vec![s.limits.clone()],
+        own: vec![own],
+    };
+    std::fs::write(dir.join("territory.json"), t.to_json().unwrap()).unwrap();
+    write_manifest(&dir, s.id, version);
+    let b = &s.limits.outer;
+    let (a, c) = (b[0], b[2]);
+    edit(&dir, |v| {
+        v["names"] = s.names.clone();
+        v["bbox"] = json!([a.lon_deg(), a.lat_deg(), c.lon_deg(), c.lat_deg()]);
+        v["max_zoom"] = json!(6);
+    });
+    dir
+}
+
+fn finish(dir: &Path, class: Class, id: &str, version: &str) {
+    let (features, search) = (dir.join("features.jgf"), dir.join("search.jgf"));
+    geosearch::build(&features, &search, "{}", &|_, _| ()).unwrap();
+    write_tiles(&dir.join("tiles.jgf"), class, id);
+    write_manifest(dir, id, version);
+}
+
+fn publish_base(data: &Path) {
+    let dir = data.join("datasets").join(BASE).join("1");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_feature_file(
+        &dir.join("features.jgf"),
+        vec![
+            place(10, Class::CITY, "Бишкек", 85.01, 43.25),
+            place(11, Class::CITY, "Париж", 2.35, 48.85),
+        ],
+    );
+    finish(&dir, Class::OCEAN, BASE, "1");
+    edit(&dir, |v| {
+        v["bbox"] = json!([-180, -85, 180, 85]);
+        v["max_zoom"] = json!(6);
+        v["sources"] = json!([{"id": "naturalearth", "version": "5", "license": "PDDL-1.0",
+            "attribution": "Natural Earth", "url": "https://www.naturalearthdata.com/"}]);
+    });
+    activate(data, BASE, "1");
+}
+
+async fn server(checkpoint: bool) -> TestServer {
+    TestServer::with(|d, _| {
+        let data = d.join("data");
+        for s in sides() {
+            publish_side(&data, &s, "1", checkpoint);
+        }
+        publish_base(&data);
+    })
+    .await
+}
+
+fn path(version: &str, t: (u8, u32, u32)) -> String {
+    format!("/api/v1/tiles/world/{version}/{}/{}/{}", t.0, t.1, t.2)
+}
+
+fn names_in(blob: &[u8], layer: Layer) -> Vec<String> {
+    let t = Tile::from_blob(blob).unwrap();
+    let all = t.layer(layer).map_or(&[][..], |l| &l.features);
+    let mut out: Vec<String> = all
+        .iter()
+        .filter_map(|f| f.str("name").map(str::to_owned))
+        .collect();
+    out.sort();
+    out
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_map_of_several_countries() {
+    let s = server(false).await;
+    let mut c = s.client();
+    let list = c.get("/api/v1/datasets").await.json();
+    let ids: Vec<_> = list.as_array().unwrap().iter().map(|d| &d["id"]).collect();
+    assert_eq!(ids.len(), 3, "the overview is not a map to choose");
+    let world = &list[2];
+    assert_eq!(
+        (&world["id"], &world["composite"]),
+        (&json!("world"), &json!(true))
+    );
+    assert!(list[0].get("composite").is_none());
+    assert_eq!(
+        world["capabilities"],
+        json!(["tiles", "search", "routing", "features"])
+    );
+    assert_eq!(world["attribution"].as_array().unwrap().len(), 2);
+    let version = world["version"].as_str().unwrap().to_owned();
+
+    // Inside a country its own bytes, with its own tag.
+    let inside = TileId::from_point_at(65.0, 45.0, 6);
+    let own = c
+        .get(&format!("/api/v1/tiles/west/1/6/{}/{}", inside.1, inside.2))
+        .await;
+    let r = c.get(&path(&version, inside)).await;
+    assert_eq!((r.status, &r.body), (200, &own.body));
+    assert_eq!(r.header("etag"), own.header("etag"));
+    // Where they meet: both, and no sea where a country is.
+    let meet = TileId::from_point_at(76.92, 43.25, 6);
+    let r = c.get(&path(&version, meet)).await;
+    assert_eq!(r.status, 200);
+    assert_eq!(names_in(&r.body, Layer::Land), ["east", "west"]);
+    let tag = r.header("etag").to_owned();
+    let again = s
+        .client()
+        .header("if-none-match", &tag)
+        .get(&path(&version, meet))
+        .await;
+    assert_eq!((again.status, again.body.len()), (304, 0));
+    // Nobody's: the overview.
+    let sea = TileId::from_point_at(-30.0, 0.0, 6);
+    let r = c.get(&path(&version, sea)).await;
+    assert_eq!(names_in(&r.body, Layer::Water), [BASE]);
+    assert_eq!(c.get(&path(&version, (7, 0, 0))).await.status, 404);
+    assert_eq!(
+        c.get(&path("w1", (0, 0, 0))).await.code(),
+        "unknown_version"
+    );
+
+    let w = c.get("/api/v1/world").await.json();
+    assert_eq!(w["members"][0]["id"], "east");
+    assert_eq!(w["members"][1]["countries"], json!(["KZ"]));
+    assert!(w["members"][1]["bytes"].as_u64().unwrap() > 1000);
+    assert_eq!(w["base"]["id"], BASE);
+    let missing = w["missing"].as_array().unwrap();
+    assert!(missing.iter().any(|m| m["id"] == "kyrgyzstan"));
+    for (lon, dataset) in [(65, json!("west")), (85, json!("east")), (-30, json!(null))] {
+        let r = c.get(&format!("/api/v1/world/at?lat=43&lon={lon}")).await;
+        assert_eq!(r.json()["dataset"], dataset);
+    }
+
+    // A country goes: another version. Pages of the last one get the tiles
+    // of today, and those it had no part in keep their tags.
+    let data = s.config.data_dir.clone();
+    let west = c.get(&path(&version, inside)).await;
+    std::fs::remove_file(data.join("datasets/east/current")).unwrap();
+    s.handle.reload().await;
+    let list = c.get("/api/v1/datasets").await.json();
+    let new = list[1]["version"].as_str().unwrap();
+    assert_ne!(new, version);
+    let old = c.get(&path(&version, meet)).await;
+    assert_eq!(old.header("cache-control"), "no-cache");
+    let r = c.get(&path(new, meet)).await;
+    assert_eq!((old.status, &old.body), (200, &r.body));
+    assert_eq!(names_in(&r.body, Layer::Land), ["west"]);
+    assert_eq!(names_in(&r.body, Layer::Water), [BASE]);
+    assert_ne!(r.header("etag"), tag);
+    let r = c.get(&path(new, inside)).await;
+    assert_eq!(r.header("etag"), west.header("etag"));
+
+    // Without the overview there is no world.
+    std::fs::remove_file(data.join("datasets").join(BASE).join("current")).unwrap();
+    s.handle.reload().await;
+    assert_eq!(c.get("/api/v1/world").await.code(), "unknown_dataset");
+    let list = c.get("/api/v1/datasets").await.json();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+}
+
+trait At {
+    fn from_point_at(lon: f64, lat: f64, z: u8) -> (u8, u32, u32);
+}
+
+impl At for TileId {
+    fn from_point_at(lon: f64, lat: f64, z: u8) -> (u8, u32, u32) {
+        let p = geocore::mercator::WorldPoint::from_coord(Coord::from_degrees(lon, lat));
+        (z, p.x >> (32 - z), p.y >> (32 - z))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn search_in_all_countries() {
+    let s = server(false).await;
+    let mut c = s.client();
+    let mut find = async |q: &str| {
+        let q = q.replace(' ', "%20");
+        let r = c
+            .get(&format!(
+                "/api/v1/search?dataset=world&lat=43.25&lon=76.0&q={q}"
+            ))
+            .await;
+        assert_eq!(r.status, 200, "{r:?}");
+        r.json()["hits"].as_array().unwrap().clone()
+    };
+    // A town far away, although a cafe here has its name.
+    let hits = find("Бишкек").await;
+    let city = hits.iter().find(|h| h["class"] == "city").unwrap();
+    assert_eq!(
+        (&city["dataset"], &city["id"]),
+        (&json!("east"), &json!("n4"))
+    );
+    assert!(hits.iter().any(|h| h["id"] == "n2"), "{hits:?}");
+    // Only the overview knows it.
+    let hits = find("Париж").await;
+    assert_eq!(
+        (&hits[0]["dataset"], &hits[0]["id"]),
+        (&json!(BASE), &json!("n11"))
+    );
+    // What nobody near knows is found in the others.
+    let hits = find("Чайхана Манас").await;
+    assert_eq!(hits[0]["dataset"], "east");
+    // The strip both have.
+    let hits = find("Пограничное").await;
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0]["dataset"], "east");
+    let hits = find("43.25, 85.1").await;
+    assert_eq!(
+        (&hits[0]["id"], &hits[0]["dataset"]),
+        (&json!("o0"), &json!("east"))
+    );
+    // The other order of the numbers is where a country is.
+    let hits = find("76.95, 43.25").await;
+    assert_eq!(hits[0]["position"], json!([76.95, 43.25]));
+
+    let r = c
+        .get("/api/v1/reverse?dataset=world&lat=43.25&lon=85.1")
+        .await
+        .json();
+    assert_eq!(
+        (&r["hits"][0]["id"], &r["hits"][0]["dataset"]),
+        (&json!("n5"), &json!("east"))
+    );
+
+    let card = c
+        .get("/api/v1/features/world/n5?lat=43.25&lon=85.1")
+        .await
+        .json();
+    assert_eq!(
+        (&card["dataset"], &card["class"]),
+        (&json!("east"), &json!("cafe"))
+    );
+    let card = c.get("/api/v1/features/world/n1").await.json();
+    assert_eq!(card["dataset"], "west");
+    assert_eq!(c.get("/api/v1/features/world/n999").await.status, 404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn layers_of_all_countries() {
+    let s = server(false).await;
+    let mut c = s.client();
+    let marks = "/api/v1/catalog/objects?dataset=world&layers=food&bbox=60,42,89,44&zoom=17";
+    let r = loop {
+        let r = c.get(marks).await;
+        if r.status != 503 {
+            break r;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!(r.status, 200, "{r:?}");
+    let food = &r.json()["layers"]["food"];
+    // Three cafes; the one both countries have is counted once.
+    assert_eq!(food["total"], 3, "{food}");
+    assert_eq!(food["marks"].as_array().unwrap().len(), 3);
+    let l = c.get("/api/v1/catalog?dataset=world").await.json();
+    let layers = l["layers"].as_array().unwrap();
+    let food = layers.iter().filter(|l| l["id"] == "food");
+    assert_eq!(food.count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn routes_over_a_border() {
+    for checkpoint in [false, true] {
+        let s = server(checkpoint).await;
+        let mut c = s.client();
+        let at = |x: f64| Map::default().position(x, 0.0);
+        let body = |points: Value| json!({"profile": "car", "points": points, "lang": "ru"});
+        let route = "/api/v1/route?dataset=world";
+        let r = c.post(route, body(json!([at(0.0), at(6000.0)]))).await;
+        assert_eq!(r.status, 200, "{r:?}");
+        let r = r.json();
+        let one = &r["routes"][0];
+        let metres = one["distance"].as_f64().unwrap();
+        assert!((metres - 6000.0).abs() < 10.0, "{metres}");
+        let line = one["geometry"].as_array().unwrap();
+        let steps = one["legs"][0]["steps"].as_array().unwrap();
+        let kinds: Vec<_> = steps
+            .iter()
+            .map(|s| s["maneuver"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["depart", "continue", "arrive"]);
+        assert_eq!(
+            steps[1]["instruction"],
+            "Пересеките границу: Запад → Восток"
+        );
+        let border = steps[1]["geometry_index"].as_u64().unwrap() as usize;
+        assert_eq!(line[border], steps[1]["position"]);
+        assert_eq!(steps[2]["geometry_index"], line.len() - 1);
+        let parts: f64 = steps.iter().map(|s| s["distance"].as_f64().unwrap()).sum();
+        assert!((parts - metres).abs() < 1.0);
+        let crossing = &r["crossings"][0];
+        assert_eq!(
+            (&crossing["from"], &crossing["to"]),
+            (&json!("west"), &json!("east"))
+        );
+        assert_eq!(crossing["checkpoint"], checkpoint);
+        assert_eq!(r["waypoints"].as_array().unwrap().len(), 2);
+
+        // There and back, with a stop.
+        let r = c
+            .post(route, body(json!([at(0.0), at(4000.0), at(-1000.0)])))
+            .await
+            .json();
+        assert_eq!(r["routes"][0]["legs"].as_array().unwrap().len(), 2);
+        assert_eq!(r["crossings"].as_array().unwrap().len(), 2);
+        assert_eq!(r["crossings"][1]["leg"], 1);
+        assert_eq!(r["waypoints"].as_array().unwrap().len(), 3);
+
+        // Inside a country nothing is different.
+        let points = json!([at(-3000.0), at(500.0)]);
+        let a = c.post(route, body(points.clone())).await.json();
+        let b = c
+            .post("/api/v1/route?dataset=west", body(points))
+            .await
+            .json();
+        assert_eq!(a, b);
+
+        let r = c.post(route, body(json!([at(0.0), [2.35, 48.85]]))).await;
+        assert_eq!((r.status, r.code().as_str()), (404, "no_routing_data"));
+        let r = c.post(route, body(json!([at(0.0), [89.0, 49.0]]))).await;
+        assert_eq!((r.status, r.code().as_str()), (404, "point_too_far"));
+    }
+}
+
+/// A start reads files that were checked before only when they have changed.
+#[tokio::test(flavor = "multi_thread")]
+async fn checked_files_are_not_read_again() {
+    let s = server(false).await;
+    let state = s.config.state_dir.join("checked.json");
+    let read = || -> Value { serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap() };
+    let before = read();
+    assert_eq!(before.as_object().unwrap().len(), 3 + 2 * 5);
+    let TestServer {
+        dir,
+        config,
+        handle,
+    } = s;
+    handle.shutdown().await;
+    // Damage that leaves the length: found because the times differ.
+    let file = config.data_dir.join("datasets/east/1/tiles.jgf");
+    let mut b = std::fs::read(&file).unwrap();
+    let middle = b.len() / 2;
+    b[middle] ^= 1;
+    std::fs::write(&file, b).unwrap();
+    let handle = start(config.clone()).await.unwrap();
+    handle.reload().await;
+    let mut c = Client::new(handle.addr());
+    let list = c.get("/api/v1/datasets").await.json();
+    let east = list.as_array().unwrap().iter().find(|d| d["id"] == "east");
+    let capabilities = east.unwrap()["capabilities"].to_string();
+    assert!(!capabilities.contains("tiles"), "{capabilities}");
+    let after = read();
+    assert_eq!(after["west/1/tiles.jgf"], before["west/1/tiles.jgf"]);
+    assert!(after.get("east/1/tiles.jgf").is_none());
+    handle.shutdown().await;
+    drop(dir);
+}

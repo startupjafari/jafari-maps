@@ -4,18 +4,22 @@
 //! version never disturbs it; the old files are unmapped after the last user.
 
 use crate::catalog::index::LayerIndex;
+use crate::checked::Checked;
 use crate::features::FeatureIndex;
 use crate::store::AuditEvent;
 use crate::terrain::{TerrainInfo, TerrainSet};
+use crate::world::{self, World};
 use anyhow::{Context, bail, ensure};
 use bytes::Bytes;
+use geobuild::territory::{self, Territory};
 use geocore::{BBox, Coord, TileId};
 use geoformat::features::FeatureFile;
 use geoformat::{BlobReader, Container, FileKind};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Manifest {
@@ -69,7 +73,7 @@ pub struct Attribution {
     url: String,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum Capability {
     Tiles,
@@ -83,17 +87,20 @@ pub enum Capability {
 /// The public description of a dataset.
 #[derive(Debug, Serialize)]
 pub struct DatasetInfo<'a> {
-    id: &'a str,
-    version: &'a str,
-    names: &'a BTreeMap<String, String>,
-    bbox: [f64; 4],
-    min_zoom: u8,
-    max_zoom: u8,
-    attribution: Vec<Attribution>,
-    capabilities: Vec<Capability>,
-    terrain: Option<TerrainInfo>,
+    pub id: &'a str,
+    pub version: &'a str,
+    pub names: &'a BTreeMap<String, String>,
+    pub bbox: [f64; 4],
+    pub min_zoom: u8,
+    pub max_zoom: u8,
+    pub attribution: Vec<Attribution>,
+    pub capabilities: Vec<Capability>,
+    pub terrain: Option<TerrainInfo>,
     /// Ways of travelling the road graph has.
-    profiles: Vec<routing::Profile>,
+    pub profiles: Vec<routing::Profile>,
+    /// Made of all datasets that have a territory, see [`crate::world`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub composite: bool,
 }
 
 self_cell::self_cell!(
@@ -191,8 +198,13 @@ pub struct Dataset {
     pub search: Option<geosearch::Federated>,
     pub router: Option<routing::Router>,
     pub terrain: Option<TerrainSet>,
+    /// The part of the world it answers for; without it the dataset is a map
+    /// of its own only.
+    pub territory: Option<Arc<Territory>>,
     /// Changes when the version or its manifest does.
     signature: blake3::Hash,
+    /// Its indexes are made when somebody needs them.
+    on_demand: AtomicBool,
 }
 
 impl Dataset {
@@ -208,7 +220,9 @@ impl Dataset {
                 attribution.push(a);
             }
         }
-        let indexed = self.features.as_ref().is_some_and(|f| f.index().is_some());
+        let later = self.on_demand.load(Ordering::Relaxed);
+        let ready = |f: &FeatureSet| f.index().is_some() || later && f.index.get().is_none();
+        let indexed = self.features.as_ref().is_some_and(ready);
         let have = [
             (Capability::Tiles, self.tiles.is_some()),
             (Capability::Search, self.search.is_some()),
@@ -233,7 +247,13 @@ impl Dataset {
                 .router
                 .as_ref()
                 .map_or_else(Vec::new, routing::Router::profiles),
+            composite: false,
         }
+    }
+
+    /// Its indexes are made only when somebody asks for them.
+    pub fn on_demand(&self) -> bool {
+        self.on_demand.load(Ordering::Relaxed)
     }
 
     pub fn signature(&self) -> &blake3::Hash {
@@ -316,10 +336,14 @@ fn parse_manifest(id: &str, version: &str, text: &str) -> anyhow::Result<Manifes
 }
 
 /// Compares the file with the manifest before anything in it is trusted.
-fn check_file(path: &Path, want: &FileEntry, full: bool) -> anyhow::Result<()> {
+fn check_file(path: &Path, want: &FileEntry, checked: Option<&Checked>) -> anyhow::Result<()> {
     let have = std::fs::metadata(path)?.len();
     ensure!(have == want.bytes, "{have} bytes instead of {}", want.bytes);
-    if full {
+    if let Some(checked) = checked
+        && !checked.has(path, &want.blake3)
+    {
+        checked.forget(path);
+        let before = Checked::look(path)?;
         let mut h = blake3::Hasher::new();
         h.update_reader(std::fs::File::open(path)?)?;
         ensure!(
@@ -329,6 +353,7 @@ fn check_file(path: &Path, want: &FileEntry, full: bool) -> anyhow::Result<()> {
                 .eq_ignore_ascii_case(&want.blake3),
             "the BLAKE3 sum differs"
         );
+        checked.add(path, &want.blake3, &before);
     }
     Ok(())
 }
@@ -339,14 +364,19 @@ fn layer_of<'a>(file: &'a str, prefix: &str) -> Option<&'a str> {
     plain(s, 64).then_some(s)
 }
 
-fn load(path: &Path, m: Manifest, signature: blake3::Hash, full: bool) -> anyhow::Result<Loaded> {
+fn load(
+    path: &Path,
+    m: Manifest,
+    signature: blake3::Hash,
+    checked: Option<&Checked>,
+) -> anyhow::Result<Loaded> {
     let mut broken = Vec::new();
     let mut open = |name: &str, f: &mut dyn FnMut(&Path, &str) -> anyhow::Result<()>| {
         let Some(entry) = m.files.get(name) else {
             return;
         };
         let p = path.join(name);
-        if let Err(e) = check_file(&p, entry, full).and_then(|()| f(&p, &entry.blake3)) {
+        if let Err(e) = check_file(&p, entry, checked).and_then(|()| f(&p, &entry.blake3)) {
             broken.push((name.to_owned(), format!("{e:#}")));
         }
     };
@@ -395,8 +425,15 @@ fn load(path: &Path, m: Manifest, signature: blake3::Hash, full: bool) -> anyhow
         terrain = Some(TerrainSet::open(p, sum)?);
         Ok(())
     });
+    let mut place = None;
+    open(territory::FILE, &mut |p, _| {
+        place = Some(Arc::new(Territory::read(p)?));
+        Ok(())
+    });
     let [w, s, e, n] = m.bbox;
     let dataset = Dataset {
+        territory: place,
+        on_demand: AtomicBool::new(false),
         bbox: BBox {
             min: Coord::from_degrees(w, s),
             max: Coord::from_degrees(e, n),
@@ -413,6 +450,23 @@ fn load(path: &Path, m: Manifest, signature: blake3::Hash, full: bool) -> anyhow
     Ok(Loaded { dataset, broken })
 }
 
+/// Files of the indexes of a feature file.
+fn index_names(d: &Dataset, file: &str) -> Vec<String> {
+    let Some(sum) = d.manifest.files.get(file).map(|f| &f.blake3) else {
+        return Vec::new();
+    };
+    // The sum comes from the manifest and is not trusted as a file name.
+    if sum.len() != 64 || !safe_name(sum) {
+        return Vec::new();
+    }
+    let sum = sum.to_ascii_lowercase();
+    let mut out = vec![format!("{sum}.idx")];
+    if file == "features.jgf" {
+        out.push(format!("{sum}.layers.idx"));
+    }
+    out
+}
+
 #[derive(Default, Clone)]
 struct Slot {
     current: Option<Arc<Dataset>>,
@@ -422,14 +476,28 @@ struct Slot {
     rejected: Option<blake3::Hash>,
 }
 
+/// With more datasets than this their indexes are made on demand: they cost
+/// a minute and a hundred megabytes for a large country.
+const INDEXED_AT_ONCE: usize = 8;
+
+#[derive(Default)]
+struct Wanted {
+    list: Vec<Arc<Dataset>>,
+    working: bool,
+}
+
 pub struct Catalog {
     dir: PathBuf,
     index_dir: PathBuf,
-    verify: bool,
+    /// `None`: the sums are not looked at.
+    checked: Option<Checked>,
+    world: RwLock<Option<Arc<World>>>,
+    /// Indexes somebody waits for.
+    wanted: Mutex<Wanted>,
     slots: RwLock<BTreeMap<String, Slot>>,
     /// One refresh at a time.
-    refreshing: std::sync::Mutex<()>,
-    scanned: std::sync::atomic::AtomicBool,
+    refreshing: Mutex<()>,
+    scanned: AtomicBool,
 }
 
 impl Catalog {
@@ -437,28 +505,67 @@ impl Catalog {
         Self {
             dir: data_dir.join("datasets"),
             index_dir: state_dir.join("index"),
-            verify,
+            checked: verify.then(|| Checked::open(state_dir.join("checked.json"))),
+            world: RwLock::default(),
+            wanted: Mutex::default(),
             slots: RwLock::default(),
-            refreshing: std::sync::Mutex::default(),
-            scanned: std::sync::atomic::AtomicBool::new(false),
+            refreshing: Mutex::default(),
+            scanned: AtomicBool::new(false),
         }
     }
 
     /// Whether the first scan is over.
     pub fn scanned(&self) -> bool {
-        self.scanned.load(std::sync::atomic::Ordering::Acquire)
+        self.scanned.load(Ordering::Acquire)
     }
 
     fn read(&self) -> std::sync::RwLockReadGuard<'_, BTreeMap<String, Slot>> {
         self.slots.read().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Current versions, smallest area first.
+    /// The map of everything, if the overview of the world is installed.
+    pub fn world(&self) -> Option<Arc<World>> {
+        let w = self.world.read().unwrap_or_else(|e| e.into_inner());
+        w.clone()
+    }
+
+    /// Puts the world together anew if its datasets are not the same.
+    fn update_world(&self) {
+        let (base, members) = {
+            let slots = self.read();
+            let base = slots.get(territory::BASE).and_then(|s| s.current.clone());
+            let members: Vec<_> = slots
+                .iter()
+                .filter(|(id, _)| *id != territory::BASE)
+                .filter_map(|(_, s)| s.current.clone())
+                .filter(|d| d.territory.is_some())
+                .collect();
+            (base, members)
+        };
+        let old = self.world();
+        let new = match (base, &old) {
+            (Some(b), Some(w)) if w.is_of(&b, &members) => return,
+            (None, None) => return,
+            (b, _) => b.map(|b| Arc::new(World::new(b, members))),
+        };
+        if let Some(w) = &new {
+            tracing::info!(
+                countries = w.members.len(),
+                version = w.version,
+                "the world has changed"
+            );
+        }
+        *self.world.write().unwrap_or_else(|e| e.into_inner()) = new;
+    }
+
+    /// Current versions, smallest area first. The overview of the world is
+    /// not a map to choose and only found by its name.
     pub fn all(&self) -> Vec<Arc<Dataset>> {
         let mut v: Vec<_> = self
             .read()
-            .values()
-            .filter_map(|s| s.current.clone())
+            .iter()
+            .filter(|(id, _)| !world::hidden(id))
+            .filter_map(|(_, s)| s.current.clone())
             .collect();
         v.sort_by(|a, b| a.area().total_cmp(&b.area()));
         v
@@ -551,14 +658,33 @@ impl Catalog {
                 return events; // keep what is open
             }
         };
+        let mut late = Vec::new();
         for entry in entries {
             let Ok(id) = entry.file_name().into_string() else {
                 continue;
             };
+            if id == territory::WORLD {
+                tracing::warn!("datasets/world is not read: this name means all datasets together");
+                continue;
+            }
             if safe_name(&id) && entry.path().join("current").is_file() {
-                self.refresh_one(&id, &entry.path(), &mut events);
+                if self.quick(&entry.path()) {
+                    self.refresh_one(&id, &entry.path(), &mut events);
+                } else {
+                    late.push((id.clone(), entry.path()));
+                }
                 seen.push(id);
             }
+        }
+        // Reading a large country for the first time takes a while: the
+        // others are shown meanwhile.
+        if !self.read().is_empty() && !late.is_empty() {
+            self.update_world();
+            self.finish_scan();
+        }
+        for (id, path) in late {
+            self.refresh_one(&id, &path, &mut events);
+            self.update_world();
         }
         let mut slots = self.slots.write().unwrap_or_else(|e| e.into_inner());
         slots.retain(|id, slot| {
@@ -574,14 +700,121 @@ impl Catalog {
             keep
         });
         drop(slots);
+        self.update_world();
         self.finish_scan();
+        self.recheck(&mut events);
+        if let Some(c) = &self.checked {
+            c.save(self.files().into_iter());
+        }
         self.build_indexes();
         events
     }
 
+    /// Whether opening the current version needs no reading of its files.
+    fn quick(&self, dir: &Path) -> bool {
+        let Some(checked) = &self.checked else {
+            return true;
+        };
+        // What cannot be read is refused at once.
+        current(dir).map_or(true, |(_, path, text)| {
+            serde_json::from_str::<Manifest>(&text).map_or(true, |m| {
+                let mut files = m.files.iter();
+                files.all(|(n, f)| !plain(n, 100) || checked.has(&path.join(n), &f.blake3))
+            })
+        })
+    }
+
+    /// Files of all datasets in use.
+    fn files(&self) -> Vec<PathBuf> {
+        let slots = self.read();
+        let all = slots.values().flat_map(|s| [&s.current, &s.previous]);
+        all.flatten()
+            .flat_map(|d| {
+                let dir = self.dir.join(&d.manifest.id).join(&d.manifest.version);
+                d.manifest.files.keys().map(move |n| dir.join(n))
+            })
+            .collect()
+    }
+
+    /// Reads one file again whose last check was long ago. A damaged one is
+    /// not used any more.
+    fn recheck(&self, events: &mut Vec<AuditEvent>) {
+        let Some(checked) = &self.checked else { return };
+        let Some(path) = checked.due(self.files().into_iter()) else {
+            return;
+        };
+        checked.forget(&path);
+        let slots = self.read().clone();
+        let owner = slots.values().filter_map(|s| s.current.as_ref()).find(|d| {
+            path.parent() == Some(&self.dir.join(&d.manifest.id).join(&d.manifest.version))
+        });
+        let (Some(d), Some(name)) = (owner, path.file_name().and_then(|n| n.to_str())) else {
+            return;
+        };
+        let Some(want) = d.manifest.files.get(name) else {
+            return;
+        };
+        let Err(e) = check_file(&path, want, Some(checked)) else {
+            return;
+        };
+        let id = &d.manifest.id;
+        tracing::error!(dataset = id, file = name, error = %format!("{e:#}"), "a data file is damaged");
+        events.push(
+            AuditEvent::system("dataset.damaged")
+                .target(id)
+                .details(serde_json::json!({ "version": d.manifest.version, "file": name })),
+        );
+        // Opened again without the damaged file.
+        let mut slots = self.slots.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(s) = slots.get_mut(id) {
+            s.current = None;
+        }
+        drop(slots);
+        self.refresh_one(id, &self.dir.join(id), events);
+        self.update_world();
+    }
+
+    /// Asks for the indexes of a dataset to be made in the background.
+    pub fn want(self: &Arc<Self>, d: &Arc<Dataset>) {
+        let mut w = self.wanted.lock().unwrap_or_else(|e| e.into_inner());
+        if !w.list.iter().any(|x| Arc::ptr_eq(x, d)) {
+            w.list.push(d.clone());
+        }
+        if std::mem::replace(&mut w.working, true) {
+            return;
+        }
+        drop(w);
+        let this = self.clone();
+        let made = std::thread::Builder::new()
+            .name("index".into())
+            .spawn(move || {
+                loop {
+                    let next = {
+                        let mut w = this.wanted.lock().unwrap_or_else(|e| e.into_inner());
+                        w.working = !w.list.is_empty();
+                        // It stays in the list while it is being made.
+                        match w.list.first() {
+                            Some(d) => d.clone(),
+                            None => return,
+                        }
+                    };
+                    let work = std::panic::AssertUnwindSafe(|| this.index(&next));
+                    if std::panic::catch_unwind(work).is_err() {
+                        tracing::error!(dataset = next.manifest.id, "indexing has failed");
+                    }
+                    let mut w = this.wanted.lock().unwrap_or_else(|e| e.into_inner());
+                    w.list.retain(|d| !Arc::ptr_eq(d, &next));
+                }
+            });
+        if let Err(e) = made {
+            tracing::error!(error = %e, "no thread for the indexes");
+            let mut w = self.wanted.lock().unwrap_or_else(|e| e.into_inner());
+            *w = Wanted::default();
+        }
+    }
+
     fn finish_scan(&self) {
-        self.scanned
-            .store(true, std::sync::atomic::Ordering::Release);
+        self.scanned.store(true, Ordering::Release);
     }
 
     fn refresh_one(&self, id: &str, dir: &Path, events: &mut Vec<AuditEvent>) {
@@ -605,7 +838,7 @@ impl Catalog {
                 Ok(m) => m,
                 Err(e) => return Ok(Some((signature, version, Err(e)))),
             };
-            let loaded = load(&path, m, signature, self.verify);
+            let loaded = load(&path, m, signature, self.checked.as_ref());
             anyhow::Ok(Some((signature, version, loaded)))
         })();
         let (signature, version, loaded) = match attempt {
@@ -635,7 +868,11 @@ impl Catalog {
         });
         let slot = match result {
             Ok(l) => {
-                if from.is_some() {
+                let had = |d: &Arc<Dataset>| {
+                    let f = d.features.as_ref();
+                    f.is_none_or(|f| f.index.get().is_some())
+                };
+                if old.current.as_ref().is_some_and(had) {
                     // Nothing that works now may stop working for a while.
                     self.index(&l.dataset);
                 }
@@ -692,14 +929,10 @@ impl Catalog {
     }
 
     fn index_file(&self, d: &Dataset, file: &str, f: &FeatureSet) -> Vec<String> {
-        let Some(sum) = d.manifest.files.get(file).map(|f| &f.blake3) else {
-            return Vec::new();
+        let names = index_names(d, file);
+        let Some(name) = names.first() else {
+            return names;
         };
-        let name = format!("{}.idx", sum.to_ascii_lowercase());
-        // The sum comes from the manifest and is not trusted as a file name.
-        if sum.len() != 64 || !safe_name(sum) {
-            return Vec::new();
-        }
         let failed = |e: &anyhow::Error| {
             tracing::error!(
                 dataset = d.manifest.id,
@@ -709,24 +942,34 @@ impl Catalog {
             );
         };
         f.index.get_or_init(|| {
-            FeatureIndex::open_or_build(&self.index_dir.join(&name), &f.file)
+            FeatureIndex::open_or_build(&self.index_dir.join(name), &f.file)
                 .inspect_err(failed)
                 .ok()
         });
-        if file != "features.jgf" {
-            return vec![name];
+        if let Some(layers) = names.get(1) {
+            f.layers.get_or_init(|| {
+                LayerIndex::open_or_build(&self.index_dir.join(layers), &f.file)
+                    .inspect_err(failed)
+                    .ok()
+            });
         }
-        let layers = format!("{}.layers.idx", sum.to_ascii_lowercase());
-        f.layers.get_or_init(|| {
-            LayerIndex::open_or_build(&self.index_dir.join(&layers), &f.file)
-                .inspect_err(failed)
-                .ok()
-        });
-        vec![name, layers]
+        names
     }
 
     fn build_indexes(&self) {
-        let used: Vec<String> = self.all().iter().flat_map(|d| self.index(d)).collect();
+        let mut all = self.all();
+        all.extend(self.get(territory::BASE));
+        let used: Vec<String> = if all.len() <= INDEXED_AT_ONCE {
+            all.iter().flat_map(|d| self.index(d)).collect()
+        } else {
+            let names = |d: &Arc<Dataset>| {
+                d.on_demand.store(true, Ordering::Relaxed);
+                let layers = d.extras.iter().map(|(n, _)| n.as_str());
+                let files = std::iter::once("features.jgf").chain(layers);
+                files.flat_map(|f| index_names(d, f)).collect::<Vec<_>>()
+            };
+            all.iter().flat_map(names).collect()
+        };
         // Indexes of versions that are gone; open mappings stay valid.
         for e in std::fs::read_dir(&self.index_dir)
             .into_iter()

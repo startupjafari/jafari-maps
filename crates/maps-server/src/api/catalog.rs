@@ -1,6 +1,7 @@
 //! The catalogue of layers and the marks of the layers in a window.
 
 use super::geo::{corrupted, lang, parse_bbox, unknown_dataset};
+use super::world::whole;
 use crate::App;
 use crate::auth::Principal;
 use crate::catalog::index::LayerIndex;
@@ -13,11 +14,14 @@ use crate::error::{ApiError, ApiResult, Query};
 use crate::shown::Shown;
 use crate::store::{Theme, now};
 use crate::web::none_match;
+use crate::world::World;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use dataengine::SourceState;
+use geocore::mercator::WorldPoint;
+use geocore::{BBox, Coord};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -26,14 +30,65 @@ use std::sync::Arc;
 const MAX_LAYERS: usize = 12;
 const MAX_CATEGORIES: usize = 64;
 
-/// The dataset layers are made of: the named one or the most specific.
-fn dataset(app: &App, id: Option<&str>) -> ApiResult<Option<Arc<Dataset>>> {
-    match id {
-        Some(id) => app.catalog.get(id).ok_or_else(unknown_dataset).map(Some),
+/// Datasets asked to get ready by one request.
+const WANTED: usize = 4;
+
+/// What the layers of the map are made of.
+struct Maps {
+    list: Vec<Arc<Dataset>>,
+    world: Option<Arc<World>>,
+}
+
+/// The named dataset or the most specific; in the world, those in the box.
+fn maps(app: &App, id: Option<&str>, area: Option<[f64; 4]>) -> ApiResult<Maps> {
+    if let Some(w) = whole(app, id)? {
+        let list = match area {
+            None => w.members.clone(),
+            Some([west, south, east, north]) => {
+                let area = BBox {
+                    min: Coord::from_degrees(west, south),
+                    max: Coord::from_degrees(east, north),
+                };
+                let mut sets = w.partition.sets_in(&area);
+                let middle = w.partition.owner(area.center());
+                sets.sort_by_key(|n| (Some(*n) != middle, *n));
+                sets.into_iter().map(|n| w.members[n].clone()).collect()
+            }
+        };
+        return Ok(Maps {
+            list: list.into_iter().filter(|d| d.features.is_some()).collect(),
+            world: Some(w),
+        });
+    }
+    let one = match id {
+        Some(id) => Some(app.catalog.get(id).ok_or_else(unknown_dataset)?),
         None => {
             let all = app.catalog.all();
-            Ok(all.into_iter().find(|d| d.features.is_some()))
+            all.into_iter().find(|d| d.features.is_some())
         }
+    };
+    Ok(Maps {
+        list: one.into_iter().collect(),
+        world: None,
+    })
+}
+
+impl Maps {
+    fn ready(&self) -> impl Iterator<Item = (&Arc<Dataset>, &LayerIndex)> {
+        self.list.iter().filter_map(|d| match ready(d) {
+            Ready::Yes(i) => Some((d, i)),
+            _ => None,
+        })
+    }
+
+    /// How many are not ready yet; they are asked to be.
+    fn wait(&self, app: &App, most: usize) -> usize {
+        let soon = self.list.iter().filter(|d| matches!(ready(d), Ready::Soon));
+        let soon: Vec<_> = soon.collect();
+        for d in soon.iter().filter(|d| d.on_demand()).take(most) {
+            app.catalog.want(d);
+        }
+        soon.len()
     }
 }
 
@@ -45,8 +100,8 @@ enum Ready<'a> {
     Never,
 }
 
-fn ready(d: Option<&Dataset>) -> Ready<'_> {
-    match d.and_then(|d| d.features.as_ref()) {
+fn ready(d: &Dataset) -> Ready<'_> {
+    match &d.features {
         None => Ready::Never,
         Some(f) => match f.layers() {
             None => Ready::Soon,
@@ -66,27 +121,30 @@ pub async fn catalog(
     Extension(p): Extension<Principal>,
     Query(q): Query<CatalogParams>,
 ) -> ApiResult<Json<Value>> {
-    let d = dataset(&app, q.dataset.as_deref())?;
+    let maps = maps(&app, q.dataset.as_deref(), None)?;
     let shared = app.clone();
     app.search_pool
         .run(move || {
             let shown = shared.shown(&p)?;
             let mut layers = Vec::new();
-            let mut preparing = false;
             let over_map: Vec<&Theme> = shown
                 .themes
                 .iter()
                 .filter(|t| t.source.is_none())
                 .map(|t| &**t)
                 .collect();
-            match (ready(d.as_deref()), &d) {
-                (Ready::Yes(index), Some(d)) => {
-                    layers = catalog::map_layers(d, index, &over_map, now())
-                        .map_err(|e| corrupted(d, "layer index", e))?;
-                }
-                (Ready::Soon, _) => preparing = true,
-                _ => {}
+            let now = now();
+            let mut counted = 0;
+            for (d, index) in maps.ready() {
+                let own = catalog::map_layers(d, index, &over_map, now)
+                    .map_err(|e| corrupted(d, "layer index", e))?;
+                catalog::add_layers(&mut layers, own);
+                counted += 1;
             }
+            // One is enough to know the layers.
+            let waiting = maps.wait(&shared, usize::from(counted == 0));
+            let some_later = maps.list.iter().any(|d| d.on_demand());
+            let preparing = waiting > 0 && (counted == 0 || !some_later);
             for s in shown.sources.iter().filter(|s| catalog::listed(s)) {
                 layers.push(catalog::source_layer(s, None));
                 let over = |t: &&Arc<Theme>| t.source.as_ref() == Some(&s.definition.id);
@@ -94,11 +152,16 @@ pub async fn catalog(
                     layers.push(catalog::source_layer(s, Some(t)));
                 }
             }
-            Ok(Json(json!({
+            let mut out = json!({
                 "groups": catalog::groups(&layers),
                 "layers": layers,
                 "preparing": preparing,
-            })))
+            });
+            if waiting > 0 && !preparing {
+                // The numbers of objects are those of some countries only.
+                out["counted"] = json!([counted, maps.list.len()]);
+            }
+            Ok(Json(out))
         })
         .await?
 }
@@ -282,7 +345,7 @@ pub async fn objects(
     }
     let lang = lang(q.lang)?;
     let lang = LANGS.iter().position(|l| *l == lang).unwrap_or(1);
-    let d = dataset(&app, q.dataset.as_deref())?;
+    let maps = maps(&app, q.dataset.as_deref(), Some(bbox))?;
     let among = q.among.unwrap_or(asked.len());
     if !(1..=MAX_LAYERS).contains(&among) {
         return Err(ApiError::bad_request("among is 1 to 12"));
@@ -297,10 +360,20 @@ pub async fn objects(
     // only with the dataset. Everything else is answered anew.
     let builtin = |id: &str| LAYERS.iter().find(|l| l.id == id);
     let same_for_all = asked.iter().all(|l| builtin(&l.0).is_some());
-    let etag = match (&d, ready(d.as_deref())) {
-        (Some(d), Ready::Yes(..)) if same_for_all => {
+    let waiting = match asked.iter().any(|l| builtin(&l.0).is_some()) {
+        true => maps.wait(&app, WANTED),
+        // Themes are not looked up yet: they may be of the map.
+        false => maps.wait(&app, 1),
+    };
+    let etag = match maps.list.is_empty() {
+        false if same_for_all && waiting == 0 => {
             let mut h = blake3::Hasher::new();
-            h.update(d.signature().as_bytes());
+            if let Some(w) = &maps.world {
+                h.update(w.version.as_bytes());
+            }
+            for d in &maps.list {
+                h.update(d.signature().as_bytes());
+            }
             let program = env!("CARGO_PKG_VERSION");
             let rest = (
                 program,
@@ -324,10 +397,12 @@ pub async fn objects(
         .search_pool
         .run_with(move |cancel| {
             let shown = shared.shown(&p)?;
-            let state = ready(d.as_deref());
-            let mut names = None;
+            let ready: Vec<_> = maps.ready().collect();
+            let several = maps.list.len() > 1;
+            // The words are looked for once for all layers.
+            let mut names: Option<Vec<catalog::Matching>> = None;
             let mut out: BTreeMap<String, Marks> = BTreeMap::new();
-            let mut waiting = false;
+            let mut missing = false;
             let together = match Together::of(&shared, &shown, &asked, &words, &with) {
                 Ok(t) => t,
                 // Removed a moment ago.
@@ -376,30 +451,49 @@ pub async fn objects(
                         }
                     }
                     None => {
-                        let (index, d) = match (&state, &d) {
-                            (Ready::Yes(index), Some(d)) => (index, d),
-                            (Ready::Soon, _) => {
-                                waiting = true;
-                                continue;
-                            }
-                            _ => continue,
-                        };
-                        let view = match (theme, builtin(id)) {
-                            (Some(t), _) => View::theme(t, index),
-                            (None, Some(l)) => View::builtin(l, index),
-                            (None, None) => continue,
-                        };
-                        let damaged = |e| corrupted(d, "layer index", e);
-                        if names.is_none() {
-                            names = Some(catalog::matching(index, &words).map_err(damaged)?);
+                        if ready.is_empty() {
+                            missing |= waiting > 0;
+                            continue;
                         }
-                        let names = names.as_ref().unwrap_or(&None);
-                        catalog::map_marks(index, &view, &ask, names).map_err(damaged)?
+                        if names.is_none() {
+                            let all = ready.iter().map(|(d, index)| {
+                                catalog::matching(index, &words)
+                                    .map_err(|e| corrupted(d, "layer index", e))
+                            });
+                            names = Some(all.collect::<ApiResult<_>>()?);
+                        }
+                        let mut parts = Vec::new();
+                        for ((d, index), names) in ready.iter().zip(names.iter().flatten()) {
+                            let view = match (theme, builtin(id)) {
+                                (Some(t), _) => View::theme(t, index),
+                                (None, Some(l)) => View::builtin(l, index),
+                                (None, None) => continue,
+                            };
+                            let own = maps.world.as_deref().filter(|_| several);
+                            let own = own.map(|w| {
+                                let id = &d.manifest.id;
+                                let me = w.members.iter().position(|m| m.manifest.id == *id);
+                                let own =
+                                    move |p: WorldPoint| w.partition.owner(p.to_coord()) == me;
+                                Box::new(own) as Box<dyn Fn(WorldPoint) -> bool>
+                            });
+                            parts.push(catalog::Part {
+                                index,
+                                view,
+                                names,
+                                own,
+                            });
+                        }
+                        if parts.is_empty() {
+                            continue;
+                        }
+                        catalog::map_marks(&parts, &ask)
+                            .map_err(|e| corrupted(ready[0].0, "layer index", e))?
                     }
                 };
                 out.insert(id.clone(), marks);
             }
-            if waiting && out.is_empty() {
+            if missing && out.is_empty() {
                 return Err(ApiError::new(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "preparing",
@@ -407,7 +501,12 @@ pub async fn objects(
                 )
                 .retry(5));
             }
-            serde_json::to_vec(&json!({ "layers": out })).map_err(ApiError::internal)
+            let mut answer = json!({ "layers": out });
+            if waiting > 0 && !missing {
+                // Some countries in the window are not ready yet.
+                answer["partial"] = json!(true);
+            }
+            serde_json::to_vec(&answer).map_err(ApiError::internal)
         })
         .await??;
     let json = HeaderValue::from_static("application/json");

@@ -1,7 +1,9 @@
 //! The table of routes: what exists, who may call it, what answers.
 
 use crate::App;
-use crate::api::{account, catalog, data_center, geo, manage, personal, sources, system, updates};
+use crate::api::{
+    account, catalog, data_center, geo, manage, personal, sources, system, updates, world,
+};
 use crate::auth::{Access, guard};
 use crate::store::{Role, Scope};
 use axum::Router;
@@ -95,6 +97,8 @@ pub fn routes() -> Vec<Route> {
             account::totp_disable,
         ),
         route(GET, "/api/v1/datasets", map(None, false), geo::datasets),
+        route(GET, "/api/v1/world", map(None, false), world::world),
+        route(GET, "/api/v1/world/at", map(None, false), world::at),
         route(
             GET,
             "/api/v1/tiles/{dataset}/{version}/{z}/{x}/{y}",

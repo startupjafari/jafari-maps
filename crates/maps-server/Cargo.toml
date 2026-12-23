@@ -15,6 +15,7 @@ geobuild.workspace = true
 geocore.workspace = true
 geoformat.workspace = true
 geosearch.workspace = true
+geosource.workspace = true
 mappackage.workspace = true
 routing.workspace = true
 anyhow.workspace = true

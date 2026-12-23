@@ -14,7 +14,7 @@ mod reverse;
 mod table;
 mod text;
 
-pub use api::{Hit, SearchQuery, SearchResponse};
+pub use api::{Hit, SearchQuery, SearchResponse, Written, parse_coordinates};
 pub use build::{Stats, build};
 pub use federated::Federated;
 pub use index::SearchIndex;

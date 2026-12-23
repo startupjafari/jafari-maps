@@ -271,10 +271,15 @@ impl Partition {
 
     /// Sets with data in a box, in no special order.
     pub fn sets_in(&self, b: &BBox) -> Vec<usize> {
-        let (nw, se) = (
+        let (mut nw, mut se) = (
             world(Coord::new(b.min.lon, b.max.lat)),
             world(Coord::new(b.max.lon, b.min.lat)),
         );
+        for i in 0..2 {
+            // The box of a straight road is a line.
+            nw[i] -= 1.0;
+            se[i] += 1.0;
+        }
         let near = |r: &[World; 2]| (0..2).all(|i| r[0][i] <= se[i] && r[1][i] >= nw[i]);
         (0..self.limits.len())
             .filter(|&n| {
@@ -378,9 +383,15 @@ impl Partition {
     }
 
     /// Puts a tile together. `parts` are the tiles of the owners, in their
-    /// order: `None` where a set has no tile. `base` is the overview.
-    pub fn merge(&self, seam: &Seam, parts: Vec<Option<Tile>>, base: Tile) -> Tile {
+    /// order: `None` where a set has no tile. `base` is the overview. With
+    /// `one_sea` the sea is taken whole from it: at small scales it is the
+    /// same everywhere, and cutting it by every country is slow.
+    pub fn merge(&self, seam: &Seam, parts: Vec<Option<Tile>>, base: Tile, one_sea: bool) -> Tile {
         let mut layers: BTreeMap<u8, Vec<TileFeature>> = BTreeMap::new();
+        if one_sea {
+            let sea = ocean(&base).layers.into_iter().flat_map(|l| l.features);
+            layers.insert(Layer::Water as u8, sea.collect());
+        }
         let mut borders: Vec<TileFeature> = Vec::new();
         for (n, part) in parts.into_iter().enumerate() {
             let area = Area::new(&seam.areas[n]);
@@ -409,7 +420,9 @@ impl Partition {
                     continue;
                 }
                 let list = layers.entry(l.layer as u8).or_default();
-                list.extend(l.features.iter().filter_map(|f| area.cut(l.layer, f)));
+                let own = l.features.iter();
+                let own = own.filter(|f| !(one_sea && f.class == Class::OCEAN));
+                list.extend(own.filter_map(|f| area.cut(l.layer, f)));
             }
         }
         for l in base.layers.iter().filter(|l| l.layer == Layer::Boundary) {
@@ -444,6 +457,11 @@ impl Partition {
         }
         base.layers.retain(|l| !l.features.is_empty());
         base
+    }
+
+    /// Codes of the countries whose borders are known better.
+    pub fn codes(&self) -> impl Iterator<Item = &str> {
+        self.codes.iter().map(String::as_str)
     }
 
     /// Does [`Partition::overview`] change this tile?
@@ -924,6 +942,29 @@ mod tests {
     }
 
     #[test]
+    fn sets_along_a_straight_road() {
+        let a = set(
+            "AA",
+            &[(1, square(0.0, 0.0, 10.0, 10.0))],
+            square(0.0, 0.0, 10.1, 10.0),
+        );
+        let b = set(
+            "BB",
+            &[(2, square(10.0, 0.0, 20.0, 10.0))],
+            square(9.9, 0.0, 20.0, 10.0),
+        );
+        let p = Partition::new(&[("a", &a), ("b", &b)]);
+        let along = |w: f64, e: f64| BBox {
+            min: Coord::from_degrees(w, 5.0),
+            max: Coord::from_degrees(e, 5.0),
+        };
+        assert_eq!(p.sets_in(&along(9.0, 11.0)).len(), 2);
+        assert_eq!(p.sets_in(&along(8.0, 9.0)), [0]);
+        assert_eq!(p.sets_in(&along(5.0, 5.0)), [0]);
+        assert!(p.sets_in(&along(30.0, 31.0)).is_empty());
+    }
+
+    #[test]
     fn a_place_has_one_owner() {
         let t = sets();
         let p = partition(&t);
@@ -1054,6 +1095,7 @@ mod tests {
             &seam,
             vec![Some(content(0)), Some(content(3))],
             Tile::default(),
+            false,
         );
         let area = |layer| -> i64 {
             let l = m.layer(layer).unwrap();
@@ -1152,7 +1194,7 @@ mod tests {
             panic!("the end of the limits");
         };
         assert_eq!(seam.owners, [Some(0), None]);
-        let m = p.merge(&seam, vec![None, None], base);
+        let m = p.merge(&seam, vec![None, None], base, false);
         let water = &m.layer(Layer::Water).unwrap().features;
         let sum: i64 = water
             .iter()
