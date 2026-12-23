@@ -68,6 +68,29 @@ test('a repository that cannot be trusted says so', async ({ page }) => {
   await expect(block(page, 'Доступные обновления').getByRole('alert')).toContainText('старее того, что сервер уже видел');
 });
 
+test('a closed repository asks for a token and takes it', async ({ page }) => {
+  const fake = new Fake();
+  fake.mode = 'on-premise';
+  fake.updates = REPO({ error: 'token_needed', packages: [], token: false });
+  await open(page, fake);
+  const updates = block(page, 'Доступные обновления');
+  await expect(updates.getByRole('alert')).toContainText('нужен токен');
+  await updates.getByRole('button', { name: 'Ввести токен' }).click();
+  await dialog(page).getByLabel('Токен чтения', { exact: true }).fill(' jmh_abc ');
+  await look(page, 'upd-token');
+  await dialog(page).getByRole('button', { name: 'Сохранить' }).click();
+  await expect(updates).toContainText('хранится зашифрованным');
+  expect(fake.token).toBe('jmh_abc');
+  await expect(updates.getByRole('alert')).toHaveCount(0);
+  await look(page, 'upd-token-set');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await look(page, 'upd-token-set');
+  await updates.getByRole('button', { name: 'Удалить токен' }).click();
+  await dialog(page).getByRole('button', { name: 'Удалить' }).click();
+  await expect(updates).toContainText('не введён');
+  expect(fake.token).toBeNull();
+});
+
 test('an older package needs a deliberate yes', async ({ page }) => {
   const fake = new Fake();
   addLayers(fake, 'old.jmp', { installable: false, older: true, error: 'older', layers: [layer({ incoming: 7, older: true })] });

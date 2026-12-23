@@ -114,6 +114,8 @@ export interface Updates {
   url?: string | null;
   checked?: string | null;
   error?: string | null;
+  /** Whether a token is kept for it; the token itself is never told. */
+  token?: boolean;
   packages?: RepoPackage[];
 }
 export interface HistoryEntry {
@@ -182,6 +184,8 @@ export const deleteVersion = (id: string, version: string) => api<void>(`/data/d
 
 export const getPreview = (file: string, signal?: AbortSignal) => api<Preview>(`/data/packages/${at(file)}/preview`, { signal });
 export const getUpdates = (signal?: AbortSignal) => api<Updates>('/data/updates', { signal });
+export const putUpdatesToken = (token: string) => api<void>('/data/updates/token', { method: 'PUT', body: { token } });
+export const deleteUpdatesToken = () => api<void>('/data/updates/token', { method: 'DELETE' });
 export const getHistory = (signal?: AbortSignal) => api<HistoryEntry[]>('/data/history', { signal });
 /** Reads the key and tells its fingerprint; nothing is trusted yet. */
 export const readKey = (key: string, name?: string) => api<TrustedKey>('/data/trust', { method: 'POST', body: { key, ...(name && { name }), dry_run: true } });
