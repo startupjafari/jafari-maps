@@ -14,6 +14,9 @@ const TERRAIN_SHORT = 'Copernicus DEM © DLR, Airbus';
 const isTerrain = (a: { text: string }) => /copernicus/i.test(a.text);
 /** Public domain: a credit is a courtesy and gives way where the line is short. */
 const isFree = (a: { url: string }) => /naturalearthdata\.com/.test(a.url);
+/** Only searched, never drawn: named in "About" and on the card of each of its objects. */
+const isNotDrawn = (a: { url: string }) => /geonames\.org/.test(a.url);
+const onMapText = (text: string) => text.replace(/^Overture Maps Foundation$/, 'Overture Maps');
 
 /** Credits are links to the licence, as ODbL and the OSMF ask. On the map the terrain is
  *  credited in short, and the link leads to the full notice in "About". */
@@ -21,7 +24,7 @@ export function Credits({ dataset, onMap, terrain = true }: { dataset: DatasetIn
   const list = (dataset.attribution ?? []).filter((a) => !isTerrain(a));
   if (dataset.terrain && terrain) list.push({ text: TERRAIN_SHORT, url: dataset.attribution?.find(isTerrain)?.url ?? '' });
   return list.map((a, i) => (
-    <span key={a.text} className={onMap && dataset.terrain && isFree(a) ? 'credit__free' : undefined}>
+    <span key={a.text} className={onMap && ((dataset.terrain && isFree(a)) || isNotDrawn(a)) ? 'credit__free' : undefined}>
       {i > 0 && ', '}
       {onMap && isTerrain(a) ? (
         <a href="#p=about" onClick={(e) => (e.preventDefault(), openTerrainCredit())}>
@@ -29,7 +32,7 @@ export function Credits({ dataset, onMap, terrain = true }: { dataset: DatasetIn
         </a>
       ) : (
         <a href={/^https?:/.test(a.url) ? a.url : undefined} target="_blank" rel="noopener noreferrer">
-          {a.text}
+          {onMap ? onMapText(a.text) : a.text}
         </a>
       )}
     </span>

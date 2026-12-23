@@ -1465,6 +1465,12 @@ button.row:hover,
     grid-template-columns: 104px minmax(0, 1fr);
   }
 }
+/* The credits are owed, the scale is not: on the narrowest phones they need its place. */
+@media (max-width: 340px) {
+  .scale {
+    display: none;
+  }
+}
 /* A phone on its side: every pixel of height counts. */
 @media (max-height: 480px) and (min-width: 720px) {
   :root {

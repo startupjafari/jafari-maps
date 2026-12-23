@@ -181,6 +181,9 @@ for (const width of [320, 360, 390, 430])
       await bare(page, ALMATY);
       const credit = page.locator('.credit');
       for (const name of ['© OpenStreetMap contributors', 'Copernicus DEM © DLR, Airbus']) await expect(credit.getByRole('link', { name })).toBeInViewport({ ratio: 1 });
+      // Every source whose data is drawn stays named, however narrow the phone.
+      const drawn = await (await page.request.get('/api/v1/datasets')).json();
+      if (JSON.stringify(drawn).includes('Overture')) await expect(credit.getByRole('link', { name: 'Overture Maps' })).toBeInViewport({ ratio: 1 });
       const box = (await credit.boundingBox())!;
       expect(box.height).toBeLessThanOrEqual(40);
       expect(box.y + box.height).toBeLessThanOrEqual((await page.locator('.quick').boundingBox())!.y);
