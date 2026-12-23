@@ -33,3 +33,7 @@ export const date = (l: Language, iso: string | number, time = false) => {
       }),
   ).format(d);
 };
+
+/** "24 Dec, 17:00": without the year, for times of these days. */
+export const dayTime = (l: Language, ms: number) =>
+  memo(`t${l}`, () => new Intl.DateTimeFormat(l === 'kk' ? 'ru' : l, { day: 'numeric', month: l === 'kk' ? '2-digit' : 'short', hour: '2-digit', minute: '2-digit' })).format(ms);

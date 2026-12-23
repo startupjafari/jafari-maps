@@ -25,6 +25,13 @@ export interface LayerTime {
   /** Milliseconds. */
   observed: number | null;
   fetched: number | null;
+  /** Of a model: when its run began. */
+  issued?: number | null;
+}
+/** A time a model has a picture for; a sum also has the beginning of its interval. */
+export interface ModelTime {
+  at: number;
+  since: number | null;
 }
 export interface LayerCategory {
   id: string;
@@ -53,7 +60,7 @@ export interface CatalogLayer {
   source: LayerSource | null;
   time: LayerTime | null;
   status: Status;
-  raster: { version: string; minZoom: number; maxZoom: number; bbox: Bounds } | null;
+  raster: { version: string; minZoom: number; maxZoom: number; bbox: Bounds; layer: string | null; times: ModelTime[] } | null;
   legend: LegendEntry[];
   /** What the data is and is not, in the words of the description of the source. */
   about: Names;
@@ -95,7 +102,11 @@ function source(v: unknown): LayerSource | null {
   return { id, name, names: names(v.names), license: text(v.license), attribution: text(v.attribution) || name, url: webLink(v.url) ?? '', notice: text(v.notice) || undefined };
 }
 const time = (v: unknown): LayerTime | null =>
-  isObject(v) ? { kind: oneOf(v.kind, ['observation', 'forecast', 'reference'], 'reference'), observed: timeOf(v.observed), fetched: timeOf(v.fetched) } : null;
+  isObject(v) ? { kind: oneOf(v.kind, ['observation', 'forecast', 'reference'], 'reference'), observed: timeOf(v.observed), fetched: timeOf(v.fetched), issued: timeOf(v.issued) } : null;
+const modelTimes = (v: unknown): ModelTime[] =>
+  list(v)
+    .flatMap((x) => (timeOf(x.at) === null ? [] : [{ at: timeOf(x.at)!, since: timeOf(x.since) }]))
+    .sort((a, b) => a.at - b.at);
 
 function layer(l: Record<string, unknown>): CatalogLayer {
   const raster = isObject(l.raster) && isBounds(l.raster.bbox) ? l.raster : null;
@@ -117,7 +128,7 @@ function layer(l: Record<string, unknown>): CatalogLayer {
     source: source(l.source),
     time: t,
     status: oneOf(l.status, STATUSES, 'local'),
-    raster: raster && { version: String(raster.version ?? ''), minZoom: number(raster.min_zoom) ?? 0, maxZoom: number(raster.max_zoom) ?? 0, bbox: raster.bbox as Bounds },
+    raster: raster && { version: String(raster.version ?? ''), minZoom: number(raster.min_zoom) ?? 0, maxZoom: number(raster.max_zoom) ?? 0, bbox: raster.bbox as Bounds, layer: text(raster.layer) || null, times: modelTimes(raster.times) },
     legend: list(l.legend).flatMap((e) => (hex(e.color) ? [{ color: hex(e.color)!, names: names(e.names) }] : [])),
     about: names(l.about),
     closed: l.readiness === 'needs_agreement' || l.readiness === 'unavailable' ? { by: l.readiness, reason: names(l.reason) } : null,
@@ -236,6 +247,8 @@ export interface ThingProp {
   names: Names;
   unit: string | null;
   value: string | number | boolean;
+  /** The value in words, with its unit: it is a code itself. */
+  texts: Names;
 }
 export interface ThingCard {
   id: string;
@@ -274,7 +287,7 @@ export function readThing(v: unknown): ThingCard | null {
       const value = p.value;
       // The page of the owner has its own line.
       if ((typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') || value === '' || (page && value === page)) return [];
-      return [{ id: text(p.id), names: names(p.names), unit: text(p.unit) || null, value }];
+      return [{ id: text(p.id), names: names(p.names), unit: text(p.unit) || null, value, texts: names(p.texts) }];
     }),
     source: source(v.source),
     time: time(v.time),
@@ -297,7 +310,50 @@ export async function getSnapshot(o: Thing, signal?: AbortSignal): Promise<{ blo
   return { blob, received: Number.isFinite(at) ? at : null };
 }
 
-export const imageUrl = (l: CatalogLayer) => {
+/** The chosen time while the model has it, otherwise the first that is not over; an old forecast has only its last. */
+export function timeFor(times: readonly ModelTime[], at: number | null, now: number): ModelTime | null {
+  return times.find((t) => t.at === at) ?? times.find((t) => t.at >= now) ?? times.at(-1) ?? null;
+}
+
+export interface PointValue {
+  value: number;
+  /** Where the wind blows from, degrees. */
+  from: number | null;
+  since: number | null;
+}
+export interface PointForecast {
+  names: Names;
+  issued: number | null;
+  status: Status;
+  fields: { id: string; names: Names; unit: string }[];
+  times: { at: number; values: Record<string, PointValue> }[];
+  source: LayerSource | null;
+}
+
+export function readForecast(v: unknown): PointForecast {
+  const o = isObject(v) ? v : {};
+  const values = (x: unknown) =>
+    Object.fromEntries(
+      Object.entries(isObject(x) ? x : {}).flatMap(([id, f]): [string, PointValue][] => {
+        const value = isObject(f) ? number(f.value) : null;
+        return isObject(f) && value !== null ? [[id, { value, from: number(f.from), since: timeOf(f.since) }]] : [];
+      }),
+    );
+  return {
+    names: names(o.names),
+    issued: timeOf(o.issued),
+    status: oneOf(o.status, STATUSES, 'local'),
+    fields: list(o.fields).map((f) => ({ id: text(f.id), names: names(f.names), unit: text(f.unit) })),
+    times: list(o.times).flatMap((x) => (timeOf(x.at) === null ? [] : [{ at: timeOf(x.at)!, values: values(x.values) }])),
+    source: source(o.source),
+  };
+}
+export const getForecast = (id: string, [lon, lat]: LngLat, signal?: AbortSignal) =>
+  api<unknown>(`/sources/${encodeURIComponent(id)}/forecast?${new URLSearchParams({ lon: lon.toFixed(4), lat: lat.toFixed(4) })}`, { signal }).then(readForecast);
+
+/** `at` is one of the times of the layer, for those of a model. */
+export const imageUrl = (l: CatalogLayer, at: number | null = null) => {
   const base = `/api/v1/sources/${encodeURIComponent(l.source?.id ?? l.id)}/images/${encodeURIComponent(l.raster?.version ?? '')}`;
-  return (z: number, x: number, y: number) => `${base}/${z}/${x}/${y}`;
+  const which = at !== null && l.raster?.layer ? `?${new URLSearchParams({ layer: l.raster.layer, time: new Date(at).toISOString() })}` : '';
+  return (z: number, x: number, y: number) => `${base}/${z}/${x}/${y}${which}`;
 };

@@ -85,6 +85,9 @@ test('a mark opens its card, a group comes apart', async ({ page }) => {
   await expect(sheet(page).getByRole('heading', { name: 'Сильный толчок' })).toBeVisible();
   await expect(sheet(page)).toContainText('Землетрясения, Сильные');
   await expect(sheet(page)).toContainText(/Глубина\s*12,5\sкм/);
+  // A code of the source is told in words.
+  await expect(sheet(page)).toContainText('рассеянная облачность');
+  await expect(sheet(page)).not.toContainText('SCT040');
   await expect(sheet(page)).toContainText(/12\sминут назад/);
   await expect(sheet(page)).toContainText('Сейсмическая служба');
   await expect(sheet(page).getByRole('link', { name: 'CC-BY-4.0' })).toHaveAttribute('href', 'https://example.org/licence');

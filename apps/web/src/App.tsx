@@ -7,11 +7,13 @@ import { Boundary } from './features/Boundary';
 import { Console, MapControls, Position, ScaleBar } from './features/console/Console';
 import { Quick } from './features/console/Quick';
 import { Credits } from './features/DatasetFacts';
+import { ForecastBar } from './features/forecast/ForecastBar';
 import { LayerCredits } from './features/layers/LayerCredits';
 import { LayersOnMap } from './features/layers/LayersOnMap';
 import { MeasureOverlay } from './features/measure/MeasureOverlay';
 import { HereSheet } from './features/object/HereSheet';
 import { ObjectSheet } from './features/object/ObjectSheet';
+import { OPENS } from './features/object/subject';
 import { openFiles } from './features/places/actions';
 import { PlacesOnMap } from './features/places/PlacesOnMap';
 import { useTrip } from './features/route/follow';
@@ -52,8 +54,6 @@ const TripOnMap = lazy(() => import('./features/route/Guide').then((m) => ({ def
 const AuthDialog = lazy(() => import('./features/auth/AuthForm').then((m) => ({ default: m.AuthDialog })));
 const AuthForm = lazy(() => import('./features/auth/AuthForm').then((m) => ({ default: m.AuthForm })));
 
-/** What a click may open. Roads and land are context, not subjects. */
-const OPENS = new Set(['poi', 'place', 'building', 'address', 'aeroway']);
 const subject = (e: MapPointerEvent): PickedFeature | undefined => e.features.find((f) => OPENS.has(f.layer) && /^[nwro]\d+$/.test(f.id));
 
 export function App() {
@@ -271,6 +271,7 @@ function Workspace() {
         <h1 className="jm-sr">{t.app.name}</h1>
         <div id="map" ref={container} className="map" />
         <MapNotices />
+        <ForecastBar />
         <div className="credit">
           <Position />
           <ScaleBar />

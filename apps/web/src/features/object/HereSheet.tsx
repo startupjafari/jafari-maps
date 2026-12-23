@@ -9,6 +9,7 @@ import { formatCoords } from '../../lib/geo';
 import { go, useNav } from '../../lib/nav';
 import { copy, share } from '../../lib/share';
 import { type PinSpec, reveal, useMap, usePins } from '../../map/controller';
+import { PointForecasts } from '../forecast/PointForecast';
 import { routeWith } from '../route/store';
 import { Failure, HitBody, ListSkeleton } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
@@ -56,6 +57,7 @@ export function HereSheet({ point, onClose }: { point: LngLat; onClose(): void }
           <ElevationFact point={point} />
         </dl>
       )}
+      <PointForecasts point={point} />
       {searchable && (
         <div className="section">
           <h3>{t.here.nearby}</h3>

@@ -1,6 +1,7 @@
 import { Status, type StatusTone } from '@jafari/maps-ui';
 import { useSyncExternalStore } from 'react';
 import { useLang, useT } from '../../i18n';
+import { date } from '../../i18n/plural';
 import { type LayerSource, type LayerTime, nameOf, type Status as Name } from '../../lib/catalog';
 import { exact, isDay, relative } from '../../lib/freshness';
 
@@ -31,7 +32,9 @@ export function Fresh({ time }: { time: LayerTime | null }) {
   const c = t.catalog;
   const word = { observation: c.observed, forecast: c.forecast, reference: c.reference }[time.kind];
   const parts = [
-    time.observed !== null && word(time.kind === 'reference' || isDay(time.observed) ? exact(time.observed, lang) : `${exact(time.observed, lang)} (${relative(time.observed, t, lang)})`),
+    // The run of a model is neither an observation nor the time it is for.
+    time.issued != null && t.forecast.issued(`${date(lang, time.issued, true)} (${relative(time.issued, t, lang)})`),
+    time.issued == null && time.observed !== null && word(time.kind === 'reference' || isDay(time.observed) ? exact(time.observed, lang) : `${exact(time.observed, lang)} (${relative(time.observed, t, lang)})`),
     time.fetched !== null && c.fetched(relative(time.fetched, t, lang)),
   ].filter(Boolean);
   const line = parts.join(', ');
