@@ -186,6 +186,30 @@ impl Request {
     }
 }
 
+impl SameEvent {
+    fn check(&self, m: &Mapping, shape: Shape) -> Check {
+        if !slug(&self.group, 48) {
+            return Err("same_event: group: only a-z, 0-9, - and _".into());
+        }
+        if shape != Shape::Point {
+            return Err("same_event: only for points".into());
+        }
+        if !(1..=3600).contains(&self.within_seconds) {
+            return Err("same_event: within_seconds: from 1 to 3600".into());
+        }
+        let km = self.within_km;
+        if !(km > 0.0 && km <= 500.0) {
+            return Err("same_event: within_km: up to 500".into());
+        }
+        for (prop, by) in &self.within {
+            if !m.props.iter().any(|p| p.id == *prop) || !by.is_finite() || *by < 0.0 {
+                return Err(format!("same_event: within: {prop:.64}"));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Definition {
     pub fn builtin(name: &str, toml: &str) -> Check<Self> {
         let d: Self = toml::from_str(toml).map_err(|e| e.to_string())?;
@@ -268,6 +292,24 @@ impl Definition {
             .is_some_and(|m| !(0.0..=10_000.0).contains(&m))
         {
             return Err("dedupe_metres: from 0 to 10000".into());
+        }
+
+        if let Some(p) = &self.page {
+            let rest = p.replacen("{id}", "", 1);
+            if rest.len() == p.len() || !rest.starts_with("https://") {
+                return Err("page: an https address with one {id}".into());
+            }
+            url(&rest, false).map_err(|_| "page: a wrong address")?;
+            if rest.contains('{')
+                || !p
+                    .split_once("{id}")
+                    .is_some_and(|(b, _)| host(b) == host(p))
+            {
+                return Err("page: {id} only after the host".into());
+            }
+        }
+        if let Some(s) = &self.same_event {
+            s.check(&self.mapping, self.shape)?;
         }
 
         let time = |what: &str, s: &str| match seconds(s) {
@@ -381,6 +423,54 @@ mod tests {
         let d = definition("own");
         d.check(false).unwrap();
         assert!(d.check(true).is_err());
+    }
+
+    #[test]
+    fn the_same_event_in_other_sources() {
+        let mut d = definition("own");
+        // Descriptions made before are read, and new ones without it look as before.
+        let old = serde_json::to_value(&d).unwrap();
+        assert!(old.get("same_event").is_none() && old.get("page").is_none());
+        assert_eq!(serde_json::from_value::<Definition>(old).unwrap(), d);
+
+        let prop = d.mapping.props.first().map(|p| p.id.clone());
+        let same = SameEvent {
+            group: "quakes".into(),
+            rank: 1,
+            within_seconds: 10,
+            within_km: 100.0,
+            within: prop.into_iter().map(|p| (p, 1.5)).collect(),
+        };
+        d.same_event = Some(same.clone());
+        d.page = Some("https://example.org/e?id={id}&x=1".into());
+        d.check(false).unwrap();
+        let change: &[fn(&mut SameEvent)] = &[
+            |s| s.group.clear(),
+            |s| s.within_seconds = 0,
+            |s| s.within_seconds = 86400,
+            |s| s.within_km = f64::NAN,
+            |s| s.within_km = 0.0,
+            |s| s.within = [("nothing".to_owned(), 1.0)].into(),
+        ];
+        for (n, f) in change.iter().enumerate() {
+            let mut s = same.clone();
+            f(&mut s);
+            d.same_event = Some(s);
+            assert!(d.check(false).is_err(), "{n}");
+        }
+        d.same_event = None;
+        for bad in [
+            "https://example.org/",
+            "http://example.org/{id}",
+            "https://{id}.example.org/",
+            "https://example.org/{id}/{id}",
+            "https://example.org/{id}/{key}",
+            "https://a@example.org/{id}",
+            "javascript:{id}",
+        ] {
+            d.page = Some(bad.into());
+            assert!(d.check(false).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -6,6 +6,7 @@
 |---|---|---|
 | `usgs_earthquakes.geojson` | `earthquake.usgs.gov/fdsnws/event/1/query`, рамка 46–88° в. д., 40–56° с. ш., 30 дней | ничего |
 | `emsc_earthquakes.geojson` | `www.seismicportal.eu/fdsnws/event/1/query?format=json`, та же рамка, 30 дней | первые 30 событий из 83, отступы; `metadata.count` исправлен. © EMSC-CSEM, CC BY 4.0 |
+| `earthquake_pairs.csv` | оба API выше, 23.11–23.12.2026, рамка 20–100° в. д., 25–56° с. ш. | только столбцы для сопоставления; все 76 событий USGS, а из 4254 ЕМСЦ — 160 не дальше 30 минут и 300 км от них. © EMSC-CSEM, CC BY 4.0; U.S. Geological Survey |
 | `firms_noaa20.csv`, `firms_noaa21.csv` | `firms.modaps.eosdis.nasa.gov/data/active_fire/…/*_Russia_Asia_24h.csv` | первые 5 строк файла (вне Казахстана или у границы) и строки в рамке 46,4–87,4 / 40,5–55,5 |
 | `firms_modis.csv` | то же, MODIS C6.1: другие столбцы (`brightness`, уверенность числом) | первые 5 строк; в рамке за сутки не было ничего |
 | `firms_snpp_empty.csv` | то же, Suomi NPP: сервер отдал только заголовок | ничего |

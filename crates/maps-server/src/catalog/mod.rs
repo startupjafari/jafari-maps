@@ -8,6 +8,7 @@
 
 pub mod index;
 pub mod marks;
+pub mod same;
 pub mod table;
 
 use crate::data::{Dataset, FeatureSet, Source};
@@ -245,8 +246,19 @@ pub struct Marks {
     total: u64,
     /// There are more than could be sent.
     truncated: bool,
+    /// Events in the window that another layer on the map already shows:
+    /// they are not in `total`.
+    #[serde(skip_serializing_if = "nothing")]
+    repeated: u64,
+    /// The same in the whole layer.
+    #[serde(skip_serializing_if = "nothing")]
+    pub repeated_all: u64,
     marks: Vec<Mark>,
     shapes: Vec<Drawing>,
+}
+
+fn nothing(n: &u64) -> bool {
+    *n == 0
 }
 
 /// Names of the dataset that match, computed once for all layers.
@@ -349,6 +361,7 @@ pub fn map_marks(
         truncated,
         marks,
         shapes: out,
+        ..Marks::default()
     })
 }
 
@@ -396,24 +409,31 @@ fn geometry_of(s: &dataengine::Shape) -> Geometry {
     }
 }
 
-/// `only` is the selection of a theme.
+/// The asked categories of a theme that shows `only` some; an empty list means
+/// all. `None`: nothing is left.
+pub fn chosen(only: &[String], asked: &[String]) -> Option<Vec<String>> {
+    match (only, asked) {
+        ([], asked) => Some(asked.to_vec()),
+        (only, []) => Some(only.to_vec()),
+        (only, asked) => {
+            let both: Vec<_> = asked.iter().filter(|c| only.contains(c)).cloned().collect();
+            (!both.is_empty()).then_some(both)
+        }
+    }
+}
+
+/// `only` is the selection of a theme; `repeats` tells the objects that
+/// another layer on the map shows.
 pub fn source_marks(
     engine: &Engine,
     d: &Definition,
     only: &[String],
     ask: &Ask,
+    repeats: impl Fn(&str) -> bool,
 ) -> dataengine::Result<Marks> {
     let w = ask.window;
-    let categories: Vec<String> = match (only, ask.categories) {
-        ([], asked) => asked.to_vec(),
-        (only, []) => only.to_vec(),
-        (only, asked) => {
-            let both: Vec<_> = asked.iter().filter(|c| only.contains(c)).cloned().collect();
-            if both.is_empty() {
-                return Ok(Marks::default()); // an empty list would mean all
-            }
-            both
-        }
+    let Some(categories) = chosen(only, ask.categories) else {
+        return Ok(Marks::default());
     };
     let (objects, found) = engine.query(
         &d.id,
@@ -425,7 +445,7 @@ pub fn source_marks(
         },
     )?;
     let mut truncated = found > objects.len() as u64;
-    let mut total = 0;
+    let (mut total, mut repeated) = (0, 0);
     let mut grouper = Grouper::new(w);
     let (mut shapes, mut room) = (Vec::new(), MAX_VERTICES);
     let look = |category: &Option<String>| {
@@ -442,6 +462,10 @@ pub fn source_marks(
         let at = WorldPoint::from_coord(at);
         let b = index::world_box(&g.bbox());
         let inside = intersects(&b, &w.exact);
+        if repeats(&o.id) {
+            repeated += u64::from(inside);
+            continue;
+        }
         total += u64::from(inside);
         if matches!(g, Geometry::Points(_)) || !marks::shows(&b, w.zoom) {
             if intersects(&w.cells, &[at.x, at.y, at.x, at.y]) {
@@ -483,6 +507,8 @@ pub fn source_marks(
             total
         },
         truncated: truncated || more,
+        repeated,
+        repeated_all: 0,
         marks: marks.collect(),
         shapes,
     })
@@ -665,6 +691,8 @@ pub fn source_layer(s: &SourceState, theme: Option<&Theme>) -> Value {
             "fresh_for": s.fresh_for,
         })),
         "status": s.status,
+        // Layers with the same word may have records of the same events.
+        "same_event": same::group(s),
         "version": current.map(|c| c.version.to_string()),
         "raster": match (&d.raster, current) {
             (Some(r), Some(c)) if d.shape == Shape::Raster => json!({

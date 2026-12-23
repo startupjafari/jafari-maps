@@ -635,6 +635,8 @@ fn imported(q: &Import, file: &[u8]) -> ApiResult<Definition> {
         internal: false,
         dedupe_metres: None,
         min_zoom: 0,
+        page: None,
+        same_event: None,
     })
 }
 
@@ -868,6 +870,60 @@ pub struct Language {
     lang: Option<String>,
 }
 
+/// What one source says about an object.
+fn record(s: &SourceState, o: &Object, lang: &str) -> Value {
+    let d = &s.definition;
+    let category = o.category.as_ref().map(|c| {
+        let known = d.categories.iter().find(|x| x.id == *c);
+        json!({
+            "id": c,
+            "names": known.map(|x| x.names.clone()).unwrap_or_default(),
+            "color": known.and_then(|x| x.color.clone()),
+        })
+    });
+    let props: Vec<Value> = shown_props(d, o)
+        .map(|(p, v)| json!({ "id": p.id, "names": p.names, "unit": p.unit, "value": v }))
+        .collect();
+    let page = shown_props(d, o)
+        .filter(|(p, _)| p.id == "url" || p.id == "page")
+        .find_map(|(_, v)| v.as_str().filter(|v| v.starts_with("https://")))
+        .map(str::to_owned)
+        .or_else(|| page(d, &o.id));
+    let b = bounds(&o.geometry);
+    let (l, v) = (&d.license, s.current.as_ref());
+    json!({
+        "id": o.id, "layer": d.id, "names": o.names, "category": category,
+        "geometry": o.geometry, "position": position(&o.geometry, b),
+        "bbox": (!matches!(o.geometry, Shape::Point(_))).then_some(b),
+        "observed": o.observed.map(time), "until": o.until.map(time),
+        "props": props, "page": page,
+        "snapshot": d.theme == "cameras" && o.props.contains_key(SNAPSHOT),
+        "source": {
+            "id": d.id, "name": in_language(&d.names, lang), "names": d.names, "license": l.id,
+            "attribution": l.attribution, "url": l.url, "notice": l.notice,
+        },
+        "time": {
+            "kind": d.kind, "observed": v.and_then(|v| v.observed).map(time),
+            "fetched": v.map(|v| time(v.fetched)), "fresh_for": s.fresh_for,
+        },
+        "status": s.status,
+    })
+}
+
+/// Made of the description; an address inside the organization is not told.
+fn page(d: &Definition, id: &str) -> Option<String> {
+    let template = d.page.as_ref().filter(|_| !d.internal)?;
+    let mut safe = String::with_capacity(id.len());
+    for b in id.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            safe.push(char::from(b));
+        } else {
+            safe.push_str(&format!("%{b:02X}"));
+        }
+    }
+    Some(template.replacen("{id}", &safe, 1))
+}
+
 pub async fn object(
     State(app): State<Arc<App>>,
     Extension(p): Extension<Principal>,
@@ -876,42 +932,26 @@ pub async fn object(
 ) -> ApiResult<Json<Value>> {
     blocking(&app, move |app| {
         let s = app.shown_source(&id, &p)?;
-        let o = app.engine()?.object(&id, &object)?;
-        let d = &s.definition;
-        let category = o.category.as_ref().map(|c| {
-            let known = d.categories.iter().find(|x| x.id == *c);
-            json!({
-                "id": c,
-                "names": known.map(|x| x.names.clone()).unwrap_or_default(),
-                "color": known.and_then(|x| x.color.clone()),
-            })
-        });
-        let props: Vec<Value> = shown_props(d, &o)
-            .map(|(p, v)| json!({ "id": p.id, "names": p.names, "unit": p.unit, "value": v }))
-            .collect();
-        let page = shown_props(d, &o)
-            .filter(|(p, _)| p.id == "url" || p.id == "page")
-            .find_map(|(_, v)| v.as_str().filter(|v| v.starts_with("https://")));
-        let b = bounds(&o.geometry);
+        let engine = app.engine()?;
+        let o = engine.object(&id, &object)?;
         let lang = q.lang.as_deref().unwrap_or("ru");
-        let (l, v) = (&d.license, s.current.as_ref());
-        Ok(Json(json!({
-            "id": o.id, "layer": d.id, "names": o.names, "category": category,
-            "geometry": o.geometry, "position": position(&o.geometry, b),
-            "bbox": (!matches!(o.geometry, Shape::Point(_))).then_some(b),
-            "observed": o.observed.map(time), "until": o.until.map(time),
-            "props": props, "page": page,
-            "snapshot": d.theme == "cameras" && o.props.contains_key(SNAPSHOT),
-            "source": {
-                "id": d.id, "name": in_language(&d.names, lang), "license": l.id,
-                "attribution": l.attribution, "url": l.url, "notice": l.notice,
-            },
-            "time": {
-                "kind": d.kind, "observed": v.and_then(|v| v.observed).map(time),
-                "fetched": v.map(|v| time(v.fetched)), "fresh_for": s.fresh_for,
-            },
-            "status": s.status,
-        })))
+        let mut card = record(&s, &o, lang);
+        // The same event in other sources: beside, each with its license.
+        let mut also = Vec::new();
+        let shown = app.shown(&p)?.sources;
+        if let Some(same) = app.same.get(engine, &shown, &s)? {
+            for m in same.others(&id, &o.id) {
+                let other = shown.iter().find(|s| s.definition.id == m.source);
+                match (other, engine.object(&m.source, &m.id)) {
+                    (Some(s), Ok(o)) => also.push(record(s, &o, lang)),
+                    // Gone a moment ago.
+                    (None, _) | (_, Err(Error::NotFound)) => {}
+                    (_, Err(e)) => return Err(e.into()),
+                }
+            }
+        }
+        card["also"] = json!(also);
+        Ok(Json(card))
     })
     .await
 }

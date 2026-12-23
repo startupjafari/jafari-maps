@@ -1,0 +1,283 @@
+//! One event in several sources: one mark on the map.
+//!
+//! The catalogues of earthquakes have different licenses, so their records are
+//! kept, packed and exported apart. Only what is shown is put together: the
+//! record of the source with the lowest rank stands on the map, the others are
+//! told in its card. Nothing is averaged. Which records are of one event is
+//! decided over the whole versions of the sources, so it does not depend on a
+//! window or a zoom, and without the internet as well as with it. When there is
+//! any doubt, every record stays a mark of its own: see [`Same::of`].
+
+use super::listed;
+use dataengine::definition::SameEvent;
+use dataengine::{Engine, Object, Query, Shape, SourceState};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+/// Comparisons of two records: catalogues of earthquakes need some thousands.
+/// A description that puts everything into one second gets no pairs at all.
+const MAX_WORK: usize = 5_000_000;
+const KEEP: usize = 8;
+
+/// A record of one source in an event.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Member {
+    pub source: String,
+    pub id: String,
+    category: Option<String>,
+    until: Option<i64>,
+}
+
+/// The events of one group that several sources have.
+#[derive(Default, Debug)]
+pub struct Same {
+    /// The one that stands on the map first.
+    events: Vec<Vec<Member>>,
+    /// Source → id → event.
+    of: HashMap<String, HashMap<String, usize>>,
+}
+
+/// A layer that is on the map: which records of a source it shows.
+pub struct Peer {
+    pub source: String,
+    /// Empty: all.
+    pub categories: Vec<String>,
+    /// The ids found by the filter by name; `None`: there is no filter.
+    pub found: Option<HashSet<String>>,
+}
+
+impl Peer {
+    fn shows(&self, m: &Member, now: i64) -> bool {
+        self.source == m.source
+            && m.until.is_none_or(|t| t > now)
+            && (self.categories.is_empty()
+                || m.category
+                    .as_ref()
+                    .is_some_and(|c| self.categories.contains(c)))
+            && self.found.as_ref().is_none_or(|f| f.contains(&m.id))
+    }
+}
+
+struct Record<'a> {
+    source: usize,
+    object: &'a Object,
+    time: i64,
+    at: [f64; 2],
+}
+
+fn kilometres(a: [f64; 2], b: [f64; 2]) -> f64 {
+    let [ax, ay, bx, by] = [a[0], a[1], b[0], b[1]].map(f64::to_radians);
+    let h = ((by - ay) / 2.0).sin().powi(2) + ay.cos() * by.cos() * ((bx - ax) / 2.0).sin().powi(2);
+    2.0 * 6371.0088 * h.sqrt().min(1.0).asin()
+}
+
+/// Both rules have to be kept; a number that one record does not have is a doubt.
+fn agree(a: (&SameEvent, &Record), b: (&SameEvent, &Record)) -> bool {
+    let near = [a.0, b.0].iter().all(|r| {
+        a.1.time.abs_diff(b.1.time) <= r.within_seconds.into()
+            && kilometres(a.1.at, b.1.at) <= r.within_km
+    });
+    near && [a.0, b.0].iter().flat_map(|r| &r.within).all(|(p, by)| {
+        let value = |r: &Record| r.object.props.get(p)?.as_f64();
+        match (value(a.1), value(b.1)) {
+            // 4.4 and 2.9 are 1.5 apart, whatever the binary fractions say.
+            (Some(x), Some(y)) => (x - y).abs() <= by + 1e-9,
+            _ => false,
+        }
+    })
+}
+
+impl Same {
+    /// Records that agree are joined. What is joined is one event only if
+    /// every source has one record in it and each agrees with each: an
+    /// aftershock a few seconds later makes it doubtful whose record is whose,
+    /// and then all of them stay apart.
+    pub fn of(sources: &[(&str, &SameEvent, &[Object])]) -> Self {
+        let mut all: Vec<Record> = Vec::new();
+        for (source, (_, _, objects)) in sources.iter().enumerate() {
+            all.extend(objects.iter().filter_map(|object| match object.geometry {
+                Shape::Point(at) => Some(Record {
+                    source,
+                    object,
+                    time: object.observed?,
+                    at,
+                }),
+                _ => None,
+            }));
+        }
+        all.sort_by(|a, b| (a.time, a.source, &a.object.id).cmp(&(b.time, b.source, &b.object.id)));
+        let longest = sources.iter().map(|s| s.1.within_seconds).max();
+        let longest = u64::from(longest.unwrap_or(0));
+        let mut joined: Vec<usize> = (0..all.len()).collect();
+        fn root(joined: &mut [usize], mut i: usize) -> usize {
+            while joined[i] != i {
+                joined[i] = joined[joined[i]];
+                i = joined[i];
+            }
+            i
+        }
+        let mut pairs = Vec::new();
+        let mut work = 0;
+        for (i, a) in all.iter().enumerate() {
+            for (j, b) in all.iter().enumerate().skip(i + 1) {
+                if a.time.abs_diff(b.time) > longest {
+                    break;
+                }
+                work += 1;
+                if work > MAX_WORK {
+                    tracing::warn!(
+                        sources = ?sources.iter().map(|s| s.0).collect::<Vec<_>>(),
+                        "too many records at the same time: the same events are not looked for"
+                    );
+                    return Self::default();
+                }
+                if a.source != b.source && agree((sources[a.source].1, a), (sources[b.source].1, b))
+                {
+                    let (x, y) = (root(&mut joined, i), root(&mut joined, j));
+                    joined[x.max(y)] = x.min(y);
+                    pairs.push(i);
+                }
+            }
+        }
+        let mut groups: BTreeMap<usize, (Vec<usize>, usize)> = BTreeMap::new();
+        for i in pairs {
+            groups.entry(root(&mut joined, i)).or_default().1 += 1;
+        }
+        for i in 0..all.len() {
+            if let Some(g) = groups.get_mut(&root(&mut joined, i)) {
+                g.0.push(i);
+            }
+        }
+        let mut out = Self::default();
+        for (mut records, pairs) in groups.into_values() {
+            let n = records.len();
+            let from: HashSet<usize> = records.iter().map(|i| all[*i].source).collect();
+            if from.len() != n || pairs != n * (n - 1) / 2 {
+                continue;
+            }
+            records.sort_by_key(|i| (sources[all[*i].source].1.rank, sources[all[*i].source].0));
+            let members = records.iter().map(|i| {
+                let r = &all[*i];
+                Member {
+                    source: sources[r.source].0.to_owned(),
+                    id: r.object.id.clone(),
+                    category: r.object.category.clone(),
+                    until: r.object.until,
+                }
+            });
+            let members: Vec<Member> = members.collect();
+            for m in &members {
+                let ids = out.of.entry(m.source.clone()).or_default();
+                ids.insert(m.id.clone(), out.events.len());
+            }
+            out.events.push(members);
+        }
+        out
+    }
+
+    fn event(&self, source: &str, id: &str) -> Option<&[Member]> {
+        Some(&self.events[*self.of.get(source)?.get(id)?])
+    }
+
+    /// The other records of the event, in their order.
+    pub fn others<'a>(&'a self, source: &'a str, id: &str) -> impl Iterator<Item = &'a Member> {
+        let all = self.event(source, id).unwrap_or_default();
+        all.iter().filter(move |m| m.source != source)
+    }
+
+    /// Whether a layer that is on the map shows the event by a record that
+    /// goes before this one. What is filtered out there is shown here: an
+    /// event is never lost.
+    pub fn repeats(&self, source: &str, id: &str, on_map: &[Peer], now: i64) -> bool {
+        let all = self.event(source, id).unwrap_or_default();
+        all.iter()
+            .take_while(|m| m.source != source)
+            .any(|m| on_map.iter().any(|p| p.shows(m, now)))
+    }
+
+    /// How many records of a layer are left to the others.
+    pub fn repeated(&self, layer: &Peer, on_map: &[Peer], now: i64) -> u64 {
+        let own = self.events.iter().flatten();
+        own.filter(|m| layer.shows(m, now) && self.repeats(&m.source, &m.id, on_map, now))
+            .count() as u64
+    }
+}
+
+/// By what they are made of: people see different sources.
+#[derive(Default)]
+pub struct Cache(Mutex<Vec<(String, Arc<Same>)>>);
+
+/// Name of the group a source is in, when its records can be compared.
+pub fn group(s: &SourceState) -> Option<&str> {
+    let rule = s.definition.same_event.as_ref()?;
+    (listed(s) && s.current.is_some()).then_some(rule.group.as_str())
+}
+
+fn key(s: &SourceState) -> String {
+    let v = s.current.as_ref();
+    let v = v.map(|v| (v.version, v.created, v.objects));
+    format!("{:?}", (&s.definition.id, &s.definition.same_event, v))
+}
+
+impl Cache {
+    /// The events of the group of `source` among the sources somebody may
+    /// see. `None`: there is nothing to compare with. Blocking.
+    pub fn get(
+        &self,
+        engine: &Engine,
+        shown: &[Arc<SourceState>],
+        source: &SourceState,
+    ) -> dataengine::Result<Option<Arc<Same>>> {
+        let Some(name) = group(source) else {
+            return Ok(None);
+        };
+        let mut all: Vec<&SourceState> = shown.iter().map(|s| &**s).collect();
+        all.retain(|s| group(s) == Some(name));
+        all.sort_by_key(|s| &s.definition.id);
+        if all.len() < 2 {
+            return Ok(None);
+        }
+        let keys: Vec<String> = all.iter().map(|s| key(s)).collect();
+        let whole = keys.join("\n");
+        let lock = || self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, s)) = lock().iter().find(|c| c.0 == whole) {
+            return Ok(Some(s.clone()));
+        }
+        let mut objects = Vec::new();
+        for s in &all {
+            let everything = Query {
+                limit: usize::MAX,
+                ..Query::default()
+            };
+            objects.push(engine.query(&s.definition.id, &everything)?.0);
+        }
+        let of: Vec<_> = all
+            .iter()
+            .zip(&objects)
+            .filter_map(|(s, o)| {
+                let d = &s.definition;
+                Some((d.id.as_str(), d.same_event.as_ref()?, o.as_slice()))
+            })
+            .collect();
+        let same = Arc::new(Same::of(&of));
+        // A new version may have come while they were read: good for this
+        // answer, but not to be kept under the old name.
+        let still = |(s, k): (&&SourceState, &String)| {
+            let now = engine.source(&s.definition.id);
+            now.is_ok_and(|now| key(&now) == *k)
+        };
+        if !all.iter().zip(&keys).all(still) {
+            return Ok(Some(same));
+        }
+        let mut kept = lock();
+        kept.retain(|c| c.0 != whole);
+        kept.push((whole, same.clone()));
+        if kept.len() > KEEP {
+            kept.remove(0);
+        }
+        Ok(Some(same))
+    }
+}
+
+#[cfg(test)]
+mod tests;

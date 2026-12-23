@@ -59,6 +59,8 @@ struct App {
     engine: Option<Arc<dataengine::Engine>>,
     /// What the layers of sources look like now, for a moment.
     shown: shown::Cache,
+    /// Which records of several sources are of one event.
+    same: catalog::same::Cache,
     heights: terrain::HeightCache,
     cache: AuthCache,
     origins: Origins,
@@ -240,6 +242,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         catalog,
         engine,
         shown: Default::default(),
+        same: Default::default(),
         heights: terrain::HeightCache::new(l.height_cache_bytes),
         cache: AuthCache::default(),
         origins,
