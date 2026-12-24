@@ -268,7 +268,7 @@ impl Finder {
             };
             let next = start + f.blob.end;
             let end = at + next as u64 == self.len;
-            if f.data && (end || buf.get(next..).is_some_and(|b| is_blob(b))) {
+            if f.data && (end || buf.get(next..).is_some_and(is_blob)) {
                 return Ok(Some(at + start as u64));
             }
         }

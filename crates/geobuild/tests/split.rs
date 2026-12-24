@@ -285,7 +285,7 @@ fn every_region_has_whole_ways_and_areas_and_nothing_else() {
     thread_local!(static CALLS: Cell<u32> = const { Cell::new(0) });
     let broken = options("broken", &|_| {
         CALLS.set(CALLS.get() + 1);
-        anyhow::ensure!(CALLS.get() % 4 != 0, "a break");
+        anyhow::ensure!(!CALLS.get().is_multiple_of(4), "a break");
         Ok(())
     });
     let mut breaks = 0;

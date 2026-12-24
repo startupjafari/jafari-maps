@@ -1,6 +1,10 @@
 //! Compares extracts cut by `jmaps world split --poly` with what a simple
 //! program finds that holds everything in memory.
 //!
+//! The place of a member that is not in the source is unknown to both; the
+//! split takes the neighbour's by id. A relation too many is accepted only if
+//! it has such a member, or a relation like that; their number is shown.
+//!
 //! `split_check <source.osm.pbf> <directory of .poly> <directory of extracts>`
 
 use anyhow::{Context, Result, ensure};
@@ -29,6 +33,21 @@ fn main() -> Result<()> {
         })
         .collect();
     names.sort();
+    let mut there: [Vec<i64>; 3] = Default::default();
+    source.for_each_ordered(Want::ALL, |b| {
+        there[0].extend(b.nodes.iter().map(|n| n.id));
+        there[1].extend(b.ways.iter().map(|w| w.id));
+        there[2].extend(b.relations.iter().map(|r| r.id));
+        Ok(())
+    })?;
+    let absent = |m: &geosource::pbf::Member| {
+        let ids = match m.kind {
+            MemberKind::Node => &there[0],
+            MemberKind::Way => &there[1],
+            MemberKind::Relation => return false,
+        };
+        ids.binary_search(&m.id).is_err()
+    };
     for name in names {
         let text = std::fs::read_to_string(Path::new(polys).join(format!("{name}.poly")))?;
         let outline = parse_poly(&text)?;
@@ -104,19 +123,9 @@ fn main() -> Result<()> {
         )?;
         let mut nodes = inside;
         nodes.extend(needed);
-        let there: HashSet<i64> = source
-            .map_reduce(
-                Want::NODES,
-                Vec::new,
-                |mut v: Vec<i64>, b| {
-                    v.extend(b.nodes.iter().map(|n| n.id).filter(|n| nodes.contains(n)));
-                    v
-                },
-                join,
-            )?
-            .into_iter()
-            .collect();
-        let missing = nodes.len() - there.len();
+        let before = nodes.len();
+        nodes.retain(|n| there[0].binary_search(n).is_ok());
+        let missing = before - nodes.len();
 
         let file = std::fs::read_dir(extracts)?
             .filter_map(|e| Some(e.ok()?.path()))
@@ -133,8 +142,28 @@ fn main() -> Result<()> {
             Ok(())
         })?;
         let ways: HashSet<i64> = ways.into_iter().collect();
+        let mut unknown = relations.clone();
+        loop {
+            let before = unknown.len();
+            source.for_each_ordered(Want::RELATIONS, |b| {
+                for r in &b.relations {
+                    let of = |m: &geosource::pbf::Member| {
+                        absent(m) || m.kind == MemberKind::Relation && unknown.contains(&m.id)
+                    };
+                    if b.members(r).iter().any(of) {
+                        unknown.insert(r.id);
+                    }
+                }
+                Ok(())
+            })?;
+            if unknown.len() == before {
+                break;
+            }
+        }
+        let extra = got[2].iter().filter(|r| !relations.contains(r)).count();
+        got[2].retain(|r| relations.contains(r) || !unknown.contains(r));
         for (kind, got, want) in [
-            ("nodes", &got[0], &there),
+            ("nodes", &got[0], &nodes),
             ("ways", &got[1], &ways),
             ("relations", &got[2], &relations),
         ] {
@@ -152,7 +181,7 @@ fn main() -> Result<()> {
         }
         println!(
             "{name}: the same {} nodes ({missing} are not in the source), {} ways, {} relations, \
-             {areas} whole areas",
+             {areas} whole areas; {extra} more relations with members that are not in the source",
             got[0].len(),
             got[1].len(),
             got[2].len()
