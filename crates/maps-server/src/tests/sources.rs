@@ -936,3 +936,84 @@ async fn pictures_of_a_source_are_closed_too() {
     let r = guest.get("/api/v1/sources/photo/images/1/3/5/2").await;
     assert_eq!(code(&r), refusal(404, "not_found"));
 }
+
+/// What is read of sources is paid for by its size, and apart from the search.
+#[tokio::test(flavor = "multi_thread")]
+async fn large_sources_are_paid_for() {
+    let site = Site::new().await;
+    let all: Vec<Value> = (0..20_000)
+        .map(|i| {
+            json!({"id": format!("o{i}"), "v": 1, "name": "x",
+            "lon": 50.0 + f64::from(i % 200) * 0.1, "lat": 41.0 + f64::from(i / 200) * 0.1})
+        })
+        .collect();
+    site.put("/list", json!({ "list": all }).to_string());
+    let s = server(|_, c| c.limits.user_heavy_per_min = 6).await; // a burst of 1
+    let mut c = s.org("owner").await;
+    add(&mut c, &definition("wells", &site.url("/list"))).await;
+    assert_eq!(sync(&mut c, "wells").await["state"], "done");
+    let objects = |bbox: &str| format!("/api/v1/catalog/objects?layers=wells&zoom=5&bbox={bbox}");
+    let small = objects("50,41,50.5,41.3");
+    // A map that is dragged: many small windows cost next to nothing.
+    for _ in 0..40 {
+        assert_eq!(c.get(&small).await.status, 200);
+    }
+    // A fifth of a request each; one comes back in ten seconds.
+    let mut n = 0;
+    let r = loop {
+        let r = c.get(&objects("46,40,88,56")).await;
+        if r.status != 200 {
+            break r;
+        }
+        assert_eq!(r.json()["layers"]["wells"]["total"], 20_000);
+        n += 1;
+        assert!(n < 40);
+    };
+    assert!(n >= 5, "{n}");
+    assert_eq!(code(&r), refusal(429, "rate_limited"));
+    assert!(!r.header("retry-after").is_empty());
+    // The layers of the map and the search are not concerned.
+    let r = c
+        .get("/api/v1/catalog/objects?layers=food&zoom=5&bbox=50,41,51,42")
+        .await;
+    assert_eq!(r.status, 200, "{r:?}");
+    assert_ne!(c.get("/api/v1/search?q=x").await.status, 429);
+    let mut other = s.user(&mut c, "other", "editor").await;
+    let words = format!("{small}&q=nothing");
+    // Words are looked for in all objects, also where none is found.
+    for n in 0.. {
+        assert!(n < 40);
+        if other.get(&words).await.status == 429 {
+            assert!(n >= 5, "{n}");
+            break;
+        }
+    }
+}
+
+/// Sources that keep their threads busy do not keep those of the search.
+#[tokio::test(flavor = "multi_thread")]
+async fn sources_have_threads_of_their_own() {
+    let site = Site::new().await;
+    site.put("/list", records(3, 1, json!({})));
+    let s = server(|_, c| c.limits.search_timeout = Duration::from_secs(1)).await;
+    let mut c = s.org("owner").await;
+    add(&mut c, &definition("wells", &site.url("/list"))).await;
+    assert_eq!(sync(&mut c, "wells").await["state"], "done");
+    let app = s.handle.app.clone();
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let gate = Arc::new(std::sync::Mutex::new(gate));
+    for _ in 0..4 {
+        let (app, gate) = (app.clone(), gate.clone());
+        tokio::spawn(async move {
+            let wait = move || drop(gate.lock().map(|g| g.recv()));
+            app.source_pool.run(wait).await
+        });
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let path = "/api/v1/catalog/objects?zoom=5&bbox=70,41,80,45&layers=";
+    let r = c.get(&format!("{path}wells")).await;
+    assert_eq!(code(&r), refusal(503, "timeout"));
+    assert_eq!(c.get(&format!("{path}food")).await.status, 200);
+    assert_eq!(c.get("/api/v1/catalog").await.status, 200);
+    drop(release);
+}

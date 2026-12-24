@@ -76,6 +76,10 @@ struct App {
     started: i64,
     search_pool: Pool,
     route_pool: Pool,
+    /// Reads external sources: a large one must not hold the search.
+    source_pool: Pool,
+    /// Draws pictures of models.
+    picture_pool: Pool,
     /// Puts tiles of the world together.
     tile_pool: Pool,
     hash_permits: Arc<Semaphore>,
@@ -281,6 +285,13 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         metrics: Arc::default(),
         started: store::now(),
         search_pool: Pool::new("search", l.search_threads, l.search_queue, l.search_timeout)?,
+        source_pool: Pool::new(
+            "sources",
+            (cores / 2).clamp(1, 4),
+            l.search_queue,
+            l.search_timeout,
+        )?,
+        picture_pool: Pool::new("pictures", (cores / 2).clamp(1, 4), 512, l.route_timeout)?,
         world_tiles: Arc::new(world::tiles::TileCache::new(config.state_dir.join("world"))),
         tile_pool: Pool::new("tiles", (cores / 2).clamp(1, 4), 512, l.route_timeout)?,
         route_pool: Pool::new("route", l.route_threads, l.route_queue, l.route_timeout)?,
