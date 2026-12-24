@@ -1,4 +1,4 @@
-import { Button, ConfirmDialog, Dialog, Note, Select, Switch, toast } from '@jafari/maps-ui';
+import { Button, ConfirmDialog, Dialog, Note, Select, Switch, TextField, toast } from '@jafari/maps-ui';
 import { ArrowLeft, Check, Download, FileUp, KeyRound, Pencil, PlugZap, RefreshCw, Trash2, Users, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useLang, useT } from '../../../i18n';

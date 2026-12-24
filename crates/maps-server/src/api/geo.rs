@@ -433,6 +433,8 @@ pub struct ReverseParams {
     lang: Option<String>,
     limit: Option<usize>,
     dataset: Option<String>,
+    /// `settlement`: only the nearest city, town or village, however far.
+    kind: Option<String>,
 }
 
 pub async fn reverse(
@@ -442,8 +444,13 @@ pub async fn reverse(
     let at = point(Some(p.lat), Some(p.lon))?.ok_or_else(ApiError::not_found)?;
     let lang = lang(p.lang)?;
     let limit = p.limit.unwrap_or(1).clamp(1, 20);
+    let settlement = match p.kind.as_deref() {
+        None => false,
+        Some("settlement") => true,
+        Some(_) => return Err(ApiError::bad_request("kind is settlement or absent")),
+    };
     if let Some(w) = world::whole(&app, p.dataset.as_deref())? {
-        return world::reverse(&app, w, at, lang, limit).await;
+        return world::reverse(&app, w, at, lang, limit, settlement).await;
     }
     let (mut list, inside) = candidates(
         &app,
@@ -452,10 +459,29 @@ pub async fn reverse(
         searchable,
         "no_search_data",
     )?;
-    // Unlike a search, what is near a point cannot be in another dataset.
-    list.truncate(inside);
+    // Unlike a search, what is near a point cannot be in another dataset. A
+    // point beyond the border still has a nearest town of the dataset.
+    if !settlement {
+        list.truncate(inside);
+    }
     app.search_pool
         .run(move || {
+            if settlement {
+                let mut best: Option<geosearch::Hit> = None;
+                for d in &list {
+                    let Some(index) = &d.search else { continue };
+                    let hit = index
+                        .nearest_settlement(at, &lang)
+                        .map_err(|e| corrupted(d, "search.jgf", e))?;
+                    if let Some(h) = hit
+                        && best.as_ref().is_none_or(|b| h.distance < b.distance)
+                    {
+                        best = Some(h);
+                    }
+                }
+                let hits: Vec<_> = best.into_iter().collect();
+                return Ok(Json(hits.into()));
+            }
             for d in &list {
                 let Some(index) = &d.search else { continue };
                 let hits = index

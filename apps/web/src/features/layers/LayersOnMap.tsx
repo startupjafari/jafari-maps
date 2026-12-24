@@ -1,8 +1,10 @@
 import type { JafariMap, LngLat, MapPointerEvent, OverlayHit } from '@jafari/maps';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLang, useT } from '../../i18n';
+import type { Dict } from '../../i18n/ru';
 import { type CatalogLayer, type LayerMarks, imageUrl, isBase, nameOf } from '../../lib/catalog';
 import { go, useNav } from '../../lib/nav';
+import { markTitle } from '../../lib/thingName';
 import { useMap, useMapClick, useMapColors, useOverlay } from '../../map/controller';
 import { useForecasts, useForecastTime } from '../forecast/store';
 import { OPENS } from '../object/subject';
@@ -30,7 +32,7 @@ interface Found {
   above: boolean;
 }
 
-function find(hits: readonly OverlayHit[], lang: 'kk' | 'ru' | 'en', group: (n: number) => string): Found | null {
+function find(hits: readonly OverlayHit[], lang: 'kk' | 'ru' | 'en', t: Dict): Found | null {
   for (const h of hits) {
     const [ours, id = '', part] = h.overlay.split('/');
     const s = ours === 'cat' ? onMap.get(id) : undefined;
@@ -38,7 +40,7 @@ function find(hits: readonly OverlayHit[], lang: 'kk' | 'ru' | 'en', group: (n: 
     const title = nameOf(s.layer.names, lang, s.layer.id);
     if (part?.startsWith('points')) {
       const m = s.marks.marks[s.drawn.points[Number(part.slice(6))]?.of[h.index] ?? -1];
-      if (m) return { name: m.n > 1 ? `${title}. ${group(m.n)}` : m.name || title, open: () => openMark(s.layer, m), above: true };
+      if (m) return { name: m.n > 1 ? `${title}. ${t.catalog.group(m.n)}` : markTitle(m, s.layer, lang, t).title || title, open: () => openMark(s.layer, m), above: true };
     } else {
       const i = part === 'lines' ? s.drawn.lineOf[h.index] : part === 'areas' ? s.drawn.areaOf[h.index] : undefined;
       const x = i === undefined ? undefined : s.marks.shapes[i];
@@ -65,7 +67,7 @@ export function LayersOnMap() {
   const forecast = useForecasts().length > 0;
   useClasses(map, classOpacity(list, choices, shown, (l) => opacityOf(l, opacities)));
 
-  const at = (e: MapPointerEvent, radius: number) => (map ? find(map.queryOverlays(e.point, radius), lang, t.catalog.group) : null);
+  const at = (e: MapPointerEvent, radius: number) => (map ? find(map.queryOverlays(e.point, radius), lang, t) : null);
   useMapClick((e) => {
     const touch = e.originalEvent instanceof PointerEvent && e.originalEvent.pointerType === 'touch';
     const found = at(e, touch ? 12 : 4);
@@ -78,7 +80,7 @@ export function LayersOnMap() {
     found.open();
     return true;
   });
-  useHoverName(map, (p) => (map ? (find(map.queryOverlays(p, 3), lang, t.catalog.group)?.name ?? null) : null));
+  useHoverName(map, (p) => (map ? (find(map.queryOverlays(p, 3), lang, t)?.name ?? null) : null));
 
   return list
     .filter((l) => !isBase(l) && isOn(l, choices))

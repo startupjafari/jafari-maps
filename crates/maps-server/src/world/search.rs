@@ -279,6 +279,84 @@ impl World {
         }
         Ok(Found::default())
     }
+
+    /// The settlement whose centre is nearest, of any country.
+    pub fn nearest_settlement(&self, c: Coord, lang: &str) -> Result<Found> {
+        // The overview knows only cities, but no country further away than
+        // its nearest one has to be asked.
+        let far = self.settlement_of(None, c, lang)?;
+        let around = |metres: f64| {
+            let lat = (metres / 111_000.0).min(90.0);
+            let lon = lat / c.lat_deg().to_radians().cos().max(0.01);
+            BBox {
+                min: Coord::from_degrees(
+                    (c.lon_deg() - lon).max(-180.0),
+                    (c.lat_deg() - lat).max(-90.0),
+                ),
+                max: Coord::from_degrees(
+                    (c.lon_deg() + lon).min(180.0),
+                    (c.lat_deg() + lat).min(90.0),
+                ),
+            }
+        };
+        let mut asked = HashSet::new();
+        let mut best: Option<(f64, bool, usize, Hit)> = None;
+        // Those here first: what they know makes the circle small.
+        for here in [true, false] {
+            let sets = if here {
+                self.partition.sets_at(c)
+            } else {
+                // Cities of the overview are some kilometres off.
+                let known = best.as_ref().map(|b| b.0);
+                let limit = known.or(far.as_ref().and_then(|h| h.distance).map(|d| d + 20_000.0));
+                match limit {
+                    Some(m) => self.partition.sets_in(&around(m)),
+                    None => (0..self.members.len()).collect(),
+                }
+            };
+            for n in sets {
+                if !asked.insert(n) {
+                    continue;
+                }
+                let Some(h) = self.settlement_of(Some(n), c, lang)? else {
+                    continue;
+                };
+                let Some(d) = h.distance else { continue };
+                // Of a village in the strip both have its own country speaks.
+                let guest = self.owner_of(&h) != Some(n);
+                if best.as_ref().is_none_or(|b| (d, guest) < (b.0, b.1)) {
+                    best = Some((d, guest, n, h));
+                }
+            }
+        }
+        // A country knows its own cities better than the overview.
+        let far = far.filter(|h| self.owner_of(h).is_none());
+        let hit = match (best, far) {
+            (Some(b), Some(f)) if f.distance.is_some_and(|d| d < b.0) => Some(self.placed(None, f)),
+            (Some(b), _) => Some(self.placed(Some(b.2), b.3)),
+            (None, Some(f)) => Some(self.placed(None, f)),
+            (None, None) => None,
+        };
+        Ok(Found {
+            hits: hit.into_iter().collect(),
+            partial: false,
+        })
+    }
+
+    fn owner_of(&self, h: &Hit) -> Option<usize> {
+        let [lon, lat] = h.position;
+        self.partition.owner(Coord::from_degrees(lon, lat))
+    }
+
+    fn settlement_of(&self, n: Option<usize>, c: Coord, lang: &str) -> Result<Option<Hit>> {
+        let d = n.map_or(&self.base, |n| &self.members[n]);
+        let Some(index) = &d.search else {
+            return Ok(None);
+        };
+        index
+            .nearest_settlement(c, lang)
+            .map_err(super::tiles::damage(d))
+    }
 }
 
 #[cfg(test)]

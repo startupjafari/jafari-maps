@@ -167,8 +167,10 @@ test('keeps places in the browser and says so', async ({ page }) => {
   await expect(sheet(page).locator('.item')).toHaveCount(1);
   await page.reload();
   await expect(sheet(page).locator('.item')).toHaveCount(1);
-  await sheet(page).getByRole('button', { name: /^Удалить/ }).click();
+  await sheet(page).getByRole('button', { name: /^Удалить/ }).press('Enter');
   await expect(sheet(page).locator('.item')).toHaveCount(0);
+  // The button went away with its row: the keyboard is still in the sheet.
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('#sheet'))).toBe(true);
   await page.getByRole('button', { name: 'Вернуть', exact: true }).click();
   await expect(sheet(page).locator('.item')).toHaveCount(1);
 });
@@ -188,6 +190,32 @@ test('imports, restyles and exports a layer', async ({ page }) => {
   expect(file.suggestedFilename()).toBe('Прогулка.kml');
   await page.reload();
   await expect(sheet(page).locator('.layer')).toHaveCount(1);
+  await sheet(page).locator('.layer').getByRole('button', { name: 'Удалить' }).press('Enter');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Удалить' }).press('Enter');
+  await expect(sheet(page).locator('.layer')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('#sheet'))).toBe(true);
+});
+
+test('two points of an area are not saved as a line', async ({ page }) => {
+  await ready(page, `${ALMATY}&p=measure`);
+  const save = sheet(page).getByRole('button', { name: 'Сохранить слой' });
+  for (let i = 0; i < 2; i++) await sheet(page).getByRole('button', { name: 'Точка в центре' }).click();
+  await expect(save).toBeEnabled();
+  await sheet(page).getByRole('radio', { name: 'Площадь' }).click();
+  await expect(save).toBeDisabled();
+});
+
+test('a slow server: what is awaited is said, the interface answers at once', async ({ page }) => {
+  await page.route('**/api/v1/search?*', async (r) => {
+    await new Promise((f) => setTimeout(f, 2500));
+    await r.continue().catch(() => {});
+  });
+  await ready(page, ALMATY);
+  await field(page).fill('аптека');
+  await expect(sheet(page).getByRole('status', { name: 'Загрузка' })).toBeVisible({ timeout: 2000 });
+  // A new word does not wait for the old answer.
+  await field(page).fill('абая');
+  await expect(sheet(page).getByRole('option').first()).toContainText(/абая/i);
 });
 
 test('switches language and theme without a reload', async ({ page }) => {
@@ -272,6 +300,19 @@ test('every tool uses the whole height and shows everything at once', async ({ p
   }
 });
 
+test('the credit and the scale stay in sight beside the tools', async ({ page }) => {
+  for (const width of [1140, 1280, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    await ready(page, `${ALMATY}&p=layers`);
+    await expect.poll(async () => (await sheet(page).boundingBox())!.y).toBe(80);
+    const tools = (await sheet(page).boundingBox())!;
+    const credit = (await page.locator('.credit').boundingBox())!;
+    const apart = credit.x >= tools.x + tools.width || credit.y >= tools.y + tools.height;
+    expect(apart, String(width)).toBe(true);
+    expect(credit.y + credit.height, String(width)).toBeLessThanOrEqual(900);
+  }
+});
+
 test('the map stays still when panels open and close', async ({ page }) => {
   // A saved place is drawn as a marker: it shows where the map really is.
   await ready(page, `${ALMATY}&here=43.2389,76.9455`);
@@ -337,6 +378,42 @@ test.describe('phone', () => {
     await expect(sheet(page)).toBeHidden();
   });
 });
+
+for (const width of [320, 390])
+  test.describe(`${width} px`, () => {
+    test.use({ viewport: { width, height: 844 }, hasTouch: true, isMobile: true });
+    test('the credit, the scale, the buttons and the sheet keep apart', async ({ page }) => {
+      await page.route('**/*.wasm', (r) => r.abort());
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      const bad: string[] = [];
+      for (const panel of ['', 'layers', 'route', 'view', 'about']) {
+        await page.goto(`/${ALMATY}${panel && `&p=${panel}`}`);
+        await page.reload();
+        await expect(page.locator('.credit a').first()).toBeVisible();
+        if (panel) await expect(sheet(page)).toBeVisible();
+        await page.waitForTimeout(400);
+        bad.push(
+          ...(await page.evaluate((panel) => {
+            const seen = ['.credit', '.scale', '.controls', '.quick', '#sheet', '.console'].flatMap((q) => {
+              const e = document.querySelector(q);
+              return e ? [{ q, r: e.getBoundingClientRect() }] : [];
+            });
+            const out = seen.flatMap((a, i) =>
+              seen
+                .slice(i + 1)
+                .filter((b) => a.r.right > b.r.left + 0.5 && b.r.right > a.r.left + 0.5 && a.r.bottom > b.r.top + 0.5 && b.r.bottom > a.r.top + 0.5)
+                .map((b) => `${panel}: ${a.q} / ${b.q}`),
+            );
+            // Names of the map must not shine through the credit.
+            const [, alpha] = getComputedStyle(document.querySelector('.credit')!).backgroundColor.match(/[,/]\s*([\d.]+)\)$/) ?? [];
+            if (getComputedStyle(document.querySelector('.credit')!).backgroundColor.startsWith('rgba') && Number(alpha) < 1) out.push('the credit is translucent');
+            return out;
+          }, panel)),
+        );
+      }
+      expect(bad).toEqual([]);
+    });
+  });
 
 test('a long list of results scrolls to its end without a button', async ({ page }) => {
   await page.goto(`/${ALMATY}&p=search&q=${encodeURIComponent('Банкомат')}`);

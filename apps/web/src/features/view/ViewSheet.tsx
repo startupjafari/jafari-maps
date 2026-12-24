@@ -90,6 +90,15 @@ export default function ViewSheet({ onClose }: { onClose(): void }) {
               map?.setBuildings3d(on);
             }}
           />
+          <ToggleTile
+            label={t.view.disputed}
+            hint={t.view.disputedHint}
+            checked={s.disputedDashed}
+            onChange={(on) => {
+              set({ disputedDashed: on });
+              map?.setDisputedBorders(on ? 'dashed' : 'solid');
+            }}
+          />
         </div>
       </div>
       {dataset?.terrain && (

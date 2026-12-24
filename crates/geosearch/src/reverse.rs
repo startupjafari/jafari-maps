@@ -4,10 +4,12 @@
 use crate::api::Hit;
 use crate::area::point_segment;
 use crate::format::*;
-use crate::index::{Answer, SearchIndex, View, is_settlement, lang_index};
+use crate::index::{Answer, SearchIndex, View, is_settlement, lang_index, metres};
 use geocore::varint::Cursor;
 use geocore::{Class, Coord};
 use geoformat::Result;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 
 /// How far an object may be and still describe the point, metres.
 const HOUSE_REACH: f64 = 150.0;
@@ -50,6 +52,37 @@ impl SearchIndex {
     pub fn reverse(&self, at: Coord, lang: &str, limit: usize) -> Result<Vec<Hit>> {
         let list = self.reverse_in(&self.view()?, at, lang_index(lang), limit.clamp(1, 50))?;
         Ok(list.into_iter().map(|a| a.hit).collect())
+    }
+
+    /// The settlement whose centre is nearest, however far it is.
+    pub fn nearest_settlement(&self, at: Coord, lang: &str) -> Result<Option<Hit>> {
+        self.nearest_settlement_of(at, lang, |_| true)
+    }
+
+    /// The nearest settlement that suits.
+    pub(crate) fn nearest_settlement_of(
+        &self,
+        at: Coord,
+        lang: &str,
+        suits: impl Fn(&Hit) -> bool,
+    ) -> Result<Option<Hit>> {
+        let v = self.view()?;
+        // Millimetres have an order, unlike floats.
+        let mut near: BinaryHeap<_> = v
+            .places
+            .iter()
+            .map(|p| {
+                let d = metres(at, Coord::new(p.lon, p.lat));
+                Reverse(((d * 1000.0) as u64, p.doc))
+            })
+            .collect();
+        while let Some(Reverse((_, doc))) = near.pop() {
+            let hit = v.hit(doc, lang_index(lang), Some(at), 0.3)?;
+            if suits(&hit) {
+                return Ok(Some(hit));
+            }
+        }
+        Ok(None)
     }
 
     pub(crate) fn reverse_in(

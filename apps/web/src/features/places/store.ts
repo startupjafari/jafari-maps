@@ -2,6 +2,7 @@ import type { LngLat } from '@jafari/maps';
 import { toast } from '@jafari/maps-ui';
 import { api } from '../../lib/api';
 import { explain } from '../../lib/errors';
+import { newId } from '../../lib/id';
 import { session } from '../../lib/session';
 import { isLngLat, isObject, load, save } from '../../lib/storage';
 import { createStore, useStore } from '../../lib/store';
@@ -75,7 +76,7 @@ type Draft = Omit<Place, 'id'>;
 
 export async function addPlace(d: Draft): Promise<void> {
   const { remote, items } = places.get();
-  if (!remote) return commitLocal([{ ...d, id: crypto.randomUUID() }, ...(items ?? [])]);
+  if (!remote) return commitLocal([{ ...d, id: newId() }, ...(items ?? [])]);
   const made = clean(await api<unknown>('/places', { method: 'POST', body: d }));
   if (made) places.set({ items: [made, ...(places.get().items ?? [])] });
 }

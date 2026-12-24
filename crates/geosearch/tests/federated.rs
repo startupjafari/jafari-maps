@@ -260,6 +260,41 @@ fn reverse_joins_both() {
     let hits = f.reverse(at(90_100.0, 0.0), "ru", 3).unwrap();
     assert_eq!(ids(&hits), ["o3"]);
     assert_eq!(f.reverse(at(300.0, 30.0), "ru", 1).unwrap().len(), 1);
+    let hamlet = f.nearest_settlement(at(80_000.0, 0.0), "ru").unwrap();
+    assert_eq!(hamlet.unwrap().id, "o3");
+    let town = f.nearest_settlement(at(300.0, 30.0), "ru").unwrap();
+    assert_eq!(town.unwrap().source, None);
+}
+
+#[test]
+fn a_hamlet_only_the_gazetteer_knows_is_not_the_nearest_settlement() {
+    use SourceKind::Other;
+    let layer = || {
+        index(&[
+            node(
+                Other,
+                1,
+                Class::HAMLET,
+                80_000.0,
+                0.0,
+                &[("name", "Talgarsky")],
+            ),
+            node(Other, 2, Class::VILLAGE, 90_000.0, 0.0, &[("name", "Село")]),
+        ])
+    };
+    let nearest = |source: &str| {
+        let f = Federated::new(vec![
+            (String::new(), main_index()),
+            (source.into(), layer()),
+        ]);
+        f.nearest_settlement(at(80_000.0, 0.0), "ru")
+            .unwrap()
+            .unwrap()
+            .name
+    };
+    assert_eq!(nearest("geonames"), "Село");
+    // A layer of the organisation is taken at its word.
+    assert_eq!(nearest("villages"), "Talgarsky");
 }
 
 #[test]

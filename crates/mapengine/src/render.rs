@@ -53,6 +53,7 @@ struct DrawData {
     opacity: f32,
     clip: [f32; 4],
     relief: [f32; 4],
+    bounds: [f32; 4],
 }
 
 /// Buffers of one tile.
@@ -87,6 +88,10 @@ pub struct Sheet<'a> {
     /// Corner in the texture (0..=1) and share of it per tile unit.
     pub window: [f32; 3],
     pub opacity: f32,
+    /// Bounds of the layer, tile units of the place.
+    pub bounds: [f32; 4],
+    /// Width of the soft edge along them, tile units.
+    pub edge: f32,
 }
 
 /// A buffer that grows and is rewritten every frame.
@@ -1223,6 +1228,7 @@ impl Renderer {
                 opacity: 1.0,
                 clip,
                 relief: window(plot, side),
+                bounds: [0.0; 4],
             }
         };
         let relief = f.relief.as_ref();
@@ -1238,6 +1244,7 @@ impl Renderer {
             opacity: 1.0,
             clip: [f32::MIN, f32::MIN, f32::MAX, f32::MAX],
             relief: [0.0; 4],
+            bounds: [0.0; 4],
         }));
         if let Some(r) = relief {
             slots.extend(r.contours.iter().map(|(p, _)| data(p.place, p.clip, None)));
@@ -1248,7 +1255,8 @@ impl Renderer {
             let [x, y, share] = s.window;
             DrawData {
                 opacity: s.opacity,
-                relief: [x, y, share, 0.0],
+                relief: [x, y, share, 1.0 / s.edge],
+                bounds: s.bounds,
                 ..data(s.place, s.clip, None)
             }
         }));

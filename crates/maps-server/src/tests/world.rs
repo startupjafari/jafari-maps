@@ -373,6 +373,29 @@ async fn search_in_all_countries() {
         (&json!("n5"), &json!("east"))
     );
 
+    // The nearest town is that of the country it is in, whoever is asked
+    // first; where no country is, the overview knows.
+    for (lon, lat, dataset, id) in [
+        (85.1, 43.25, "east", "n4"),
+        (70.0, 43.25, "west", "n1"),
+        (82.0, 43.25, "east", "n4"),
+        (91.0, 43.25, "east", "n4"),
+        (3.0, 48.0, BASE, "n11"),
+    ] {
+        let r = c
+            .get(&format!(
+                "/api/v1/reverse?dataset=world&kind=settlement&lat={lat}&lon={lon}"
+            ))
+            .await
+            .json();
+        let hit = &r["hits"][0];
+        assert_eq!(
+            (&hit["dataset"], &hit["id"]),
+            (&json!(dataset), &json!(id)),
+            "{lon} {lat}: {r}"
+        );
+    }
+
     let card = c
         .get("/api/v1/features/world/n5?lat=43.25&lon=85.1")
         .await

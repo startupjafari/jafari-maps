@@ -417,6 +417,14 @@ async fn search_reverse_and_routes() {
     assert!(!r["hits"].as_array().unwrap().is_empty() && r["hits"].as_array().unwrap().len() <= 2);
     let r = c.get("/api/v1/reverse?lat=10&lon=10").await;
     assert_eq!((r.status, r.json()), (200, json!({"hits": []})));
+    // Out of the dataset there is still a nearest settlement of it, if any.
+    let r = c.get("/api/v1/reverse?lat=39&lon=76&kind=settlement").await;
+    assert_eq!(r.status, 200, "{r:?}");
+    for h in r.json()["hits"].as_array().unwrap() {
+        assert!(h["distance"].as_f64().unwrap() > 100_000.0, "{h}");
+    }
+    let r = c.get("/api/v1/reverse?lat=43&lon=76&kind=lake").await;
+    assert_eq!((r.status, r.code().as_str()), (400, "bad_request"));
 
     let map = Map::default();
     let (a, b) = (map.position(0.0, 0.0), map.position(500.0, 500.0));
@@ -493,6 +501,21 @@ async fn separate_sources_are_searched_and_shown_together() {
         (&r["hits"][0]["id"], &r["hits"][0]["source"]),
         (&json!("o1518980"), &json!("geonames")),
         "{r}"
+    );
+    // The nearest settlement is given at any distance, also from another
+    // index and from outside the dataset.
+    let r = c
+        .get("/api/v1/reverse?lat=39&lon=76&lang=kk&kind=settlement")
+        .await
+        .json();
+    let h = &r["hits"][0];
+    assert_eq!(
+        (&h["name"], &h["class"]),
+        (&json!("Ушқоңыр"), &json!("village"))
+    );
+    assert!(
+        (455_000.0..460_000.0).contains(&h["distance"].as_f64().unwrap()),
+        "{h}"
     );
     let r = c.get("/api/v1/search?q=Cafe%204999&lang=en").await.json();
     assert_eq!(r["hits"][0]["id"], "n34993");

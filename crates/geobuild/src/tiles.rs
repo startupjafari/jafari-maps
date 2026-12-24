@@ -458,6 +458,9 @@ fn line_attrs(f: &Feature, z: u8, max: u8) -> Vec<(String, Value)> {
                 out.push((key.into(), Value::Str(v.into())));
             }
         }
+        if on("disputed") {
+            out.push((keys::DISPUTED.into(), Value::Int(1)));
+        }
         return out;
     }
     if layer != Some(Layer::Rail) {

@@ -101,6 +101,33 @@ test('a mark opens its card, a group comes apart', async ({ page }) => {
   await expect(page).toHaveURL(/at=43\.24\d*,76\.95\d*,1[5-8]/);
 });
 
+test('an earthquake has a title in the language of the reader, a distance that is ours and the words of the source', async ({ page }) => {
+  const fake = new FakeLayers();
+  fake.layers.find((l) => l.id === 'quakes')!.same_event = 'earthquakes';
+  await fake.install(page);
+  let asked = '';
+  let hits: object[] = [{ id: 'n1', class: 'village', name: 'Бесағаш', address: null, position: [77, 43.3], bbox: null, distance: 8123, score: 1 }];
+  await page.route('**/api/v1/reverse?*', (r) => ((asked = r.request().url()), r.fulfill({ json: { hits } })));
+  await page.goto(`/${AT}&l=quakes`);
+  await ready(page);
+  await expect.poll(() => fake.objects.length).toBe(1);
+  await page.waitForTimeout(700);
+  const box = (await page.locator('#map').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.locator('#map > .jm-tip')).toHaveText('Землетрясение, магнитуда сильные');
+  await page.goto(`/${AT}&l=quakes&so=quakes/us/7000`);
+  await expect(sheet(page).getByRole('heading', { level: 2 })).toHaveText(/^Землетрясение \d/);
+  await expect(sheet(page)).toContainText(/Название в источнике\s*Сильный толчок/);
+  await expect(sheet(page)).toContainText(/Ближайший населённый пункт\s*Бесағаш, 8,1\sкм\s*Расчёт Jafari Maps/);
+  expect(asked).toContain('kind=settlement');
+  // An older server does not know the question: a shop next door is not a settlement.
+  hits = [{ ...hits[0], class: 'shop' }];
+  await page.reload();
+  await expect(sheet(page)).toContainText('Название в источнике');
+  await page.waitForTimeout(500);
+  await expect(sheet(page)).not.toContainText('Ближайший населённый пункт');
+});
+
 test('the state of the data is said in words, a forecast is called a forecast', async ({ page }) => {
   await new FakeLayers().install(page);
   await page.goto(`/${AT}&p=layers`);

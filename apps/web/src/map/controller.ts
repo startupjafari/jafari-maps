@@ -82,6 +82,7 @@ export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Ha
     map = m;
     if (!start) m.fitBounds(home, { padding: framing(32) });
     m.setBuildings3d(s.buildings3d);
+    if (s.disputedDashed) m.setDisputedBorders('dashed');
     if (s.projection === 'globe') m.setProjection('globe');
     for (const [g, on] of Object.entries(s.groups)) if (!on) m.setGroupVisible(g as keyof typeof s.groups, false);
     if (dataset.terrain) m.setRelief(s.relief);

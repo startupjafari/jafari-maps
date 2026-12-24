@@ -687,9 +687,13 @@ pub fn prepare(zoom: u8, tile: &Tile) -> Prepared {
                 Layer::Water if polygon => b.fill(FILL_WATER, f),
                 Layer::Aeroway if polygon => b.fill(FILL_AEROWAY, f),
                 Layer::Waterway | Layer::Aeroway | Layer::Boundary => {
-                    let Some(row) = style::row_of(f.class) else {
+                    let Some(mut row) = style::row_of(f.class) else {
                         continue;
                     };
+                    // Borders have no tunnels: the second row is for these.
+                    if l.layer == Layer::Boundary && f.int(keys::DISPUTED) == Some(1) {
+                        row += TUNNEL;
+                    }
                     let key = match l.layer {
                         Layer::Waterway => LINE_WATERWAY,
                         Layer::Aeroway => LINE_AEROWAY,

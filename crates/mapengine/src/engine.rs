@@ -458,6 +458,13 @@ impl Engine {
         self.dirty = true;
     }
 
+    /// Borders that the data marks as disputed: dashed or, as at the start,
+    /// like any other.
+    pub fn set_disputed_dashed(&mut self, on: bool) {
+        self.look.disputed_dashed = on;
+        self.dirty = true;
+    }
+
     pub fn set_projection(&mut self, p: Projection) {
         self.projection = p;
         self.dirty = true;
@@ -469,9 +476,10 @@ impl Engine {
         self.reduced_motion = on;
     }
 
-    /// Marks have changed: names of towns have to step out of them.
+    /// Marks have changed: names have to step out of them, and those they hid
+    /// may come back.
     fn names_give_way(&mut self) {
-        self.place_again |= self.labels.count() > 0;
+        self.place_again |= self.tiles.values().any(|s| matches!(s, Slot::Ready(_)));
     }
 
     pub fn set_overlay(&mut self, id: &str, o: Option<Overlay>) {

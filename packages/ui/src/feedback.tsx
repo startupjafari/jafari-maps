@@ -18,6 +18,8 @@ interface DialogProps {
   bar?: ReactNode;
 }
 
+const FOCUSABLE = 'button:not(:disabled), a[href], input:not(:disabled), [tabindex]';
+
 /** Modal on the native <dialog>: focus trap, inert page and Escape come from the browser. */
 export function Dialog({ title, closeLabel, onClose, children, alert, locked, wide, bar }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -25,10 +27,15 @@ export function Dialog({ title, closeLabel, onClose, children, alert, locked, wi
   useEffect(() => {
     const d = ref.current;
     const back = document.activeElement;
+    // What was around it: the dialog may have deleted the row it was opened from.
+    const around: Element[] = [];
+    for (let e = back?.parentElement; e && e !== document.body; e = e.parentElement) around.push(e);
     if (d && !d.open) d.showModal();
     return () => {
       d?.close();
-      if (back instanceof HTMLElement && back.isConnected) back.focus();
+      if (back instanceof HTMLElement && back.isConnected) return back.focus();
+      const near = around.find((e) => e.isConnected && e.querySelector(FOCUSABLE));
+      near?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
     };
   }, []);
   return (

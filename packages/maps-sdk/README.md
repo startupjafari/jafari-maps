@@ -97,6 +97,7 @@ map.setPalette({
 });
 map.setPalette(null); // цвета Jafari Maps
 map.setGroupOpacity('buildings', 0.5); // poi, buildings, labels, transit, landcover
+map.setDisputedBorders('dashed'); // как их отмечает источник; сначала 'solid'
 ```
 
 Имена — в `PALETTE_NAMES`. Опечатка в имени или цвете — `TypeError`, карта остаётся прежней.
