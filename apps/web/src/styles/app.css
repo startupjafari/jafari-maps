@@ -1330,6 +1330,12 @@ button.row:hover,
   }
 }
 @media (max-width: 859px) {
+  /* The room goes to the credit. */
+  .position {
+    display: none;
+  }
+}
+@media (max-width: 859px) {
   :root {
     --sheet-w: 320px;
     --search-w: 300px;

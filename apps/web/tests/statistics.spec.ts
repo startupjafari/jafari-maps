@@ -6,7 +6,11 @@ import { FakeLayers } from './fake-layers';
 const AT = '#at=43.24,76.94,9';
 const names = (ru: string) => ({ ru, kk: ru, en: ru });
 const sheet = (p: Page) => p.locator('#sheet');
-const ready = (p: Page) => expect(p.getByText('Готовим карту')).toBeHidden({ timeout: 90_000 });
+const ready = async (p: Page) => {
+  // The veil comes together with the map: before that it is "hidden" as well.
+  await expect(p.locator('#map')).toBeAttached({ timeout: 30_000 });
+  await expect(p.getByText('Готовим карту')).toBeHidden({ timeout: 90_000 });
+};
 const LAYER = {
   id: 'stat', group: 'other', names: names('Официальная статистика'), origin: 'source', geometry: 'area', statistics: true, color: '#5f3dc4', icon: 'chart-column', min_zoom: 0, count: 12, version: '1', classes: [],
   categories: [{ id: 'region', names: names('Область'), count: 4, color: null }, { id: 'district', names: names('Район'), count: 1, color: null }],
@@ -79,6 +83,23 @@ test('a layer of statistics colours the map and says everything in words', async
   await expect(rows).toHaveText([/Первый районЗападная область50/]);
   await expect(sheet(page)).toContainText('Это количество, а не доля');
   expect(asked, 'the values and the borders once').toEqual(['/api/v1/statistics/stat', '/api/v1/statistics/stat/borders']);
+});
+
+test('a territory under the mouse says its name and value', async ({ page }) => {
+  await open(page, `${AT}&l=stat`);
+  await expect(page.locator('.stat-key')).toBeVisible();
+  const box = (await page.locator('#map').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2 + 40);
+  await expect(page.locator('#map > .jm-tip', { hasText: /область: \d/ })).toBeVisible({ timeout: 10_000 });
+});
+
+test('a list of choices outlives a scroll that does not move it', async ({ page }) => {
+  await open(page, `${AT}&l=stat&p=stats`);
+  await sheet(page).getByRole('combobox', { name: 'Показатель' }).click();
+  // As the event of an earlier scroll that comes a frame late.
+  await page.evaluate(() => document.querySelector('.sheet__body')!.dispatchEvent(new Event('scroll')));
+  await page.getByRole('option', { name: 'Население' }).click({ timeout: 5000 });
+  await expect(page).toHaveURL(/population/);
 });
 
 test('a territory is opened from the list and from the map, and compared with the country', async ({ page }) => {

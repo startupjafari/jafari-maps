@@ -1,6 +1,8 @@
 /* The platform functions against a real server, nothing invented. Needs a server started for the
  * test with an own copy of the data (not the one of account.spec.ts): PLATFORM_TOKEN is its one-time token, DATASET the version that is
- * open, OTHER_VERSION another one on its disk that may be DELETED at the end. Without them: skipped. */
+ * open, OTHER_VERSION another one on its disk that may be DELETED at the end. Without them: skipped.
+ * For the Data Center the server signs packages and accepts its own: `jmaps package keygen --name Server STATE/package.key`,
+ * then `jmaps package trust --state-dir STATE STATE/package.key.pub`. PACKAGE is signed with another key. */
 import { createHmac } from 'node:crypto';
 import { expect, type Page, test } from '@playwright/test';
 

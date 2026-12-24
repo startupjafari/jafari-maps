@@ -22,3 +22,14 @@ export const useOnline = () =>
     },
     () => navigator.onLine,
   );
+
+/** How many letters may follow the names every map has, so that the credit keeps to one line, and to two on a phone. */
+export const creditRoom = (width: number) => (width < 720 ? (width < 360 ? 12 : 24) : Math.min(64, Math.floor((width - (width < 860 ? 620 : 710)) / 6.5)));
+export const useCreditRoom = () =>
+  useSyncExternalStore(
+    (f) => {
+      addEventListener('resize', f);
+      return () => removeEventListener('resize', f);
+    },
+    () => creditRoom(innerWidth),
+  );

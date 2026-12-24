@@ -91,7 +91,7 @@ export function StatisticsOnMap({ layer, opacity }: { layer: CatalogLayer; opaci
     go({ panel: 'stats', area: u.code });
     return true;
   });
-  useHoverName(map, nameAt, () => !!drawn?.fill);
+  useHoverName(map, nameAt, () => !!drawn?.fill, drawn);
 
   const panel = useNav((n) => n.panel);
   if (panel === 'stats' || !view) return null;

@@ -80,7 +80,7 @@ export function LayersOnMap() {
     found.open();
     return true;
   });
-  useHoverName(map, (p) => (map ? (find(map.queryOverlays(p, 3), lang, t)?.name ?? null) : null));
+  useHoverName(map, (p) => (map ? (find(map.queryOverlays(p, 3), lang, t)?.name ?? null) : null), undefined, shown);
 
   return list
     .filter((l) => !isBase(l) && isOn(l, choices))
@@ -173,10 +173,22 @@ function useClasses(map: JafariMap | null, wanted: Record<string, number>) {
   }, [map, key, round]);
 }
 
+/** Where the mouse is, even before there is a map: a mouse that rests on the veil is on the map when the veil goes. */
+let resting: PointerEvent | null = null;
+addEventListener('pointermove', (e) => void (resting = e), { capture: true, passive: true });
+// A press opens what is there: its name is not needed any more.
+addEventListener('pointerdown', () => void (resting = null), true);
+document.documentElement.addEventListener('pointerleave', () => void (resting = null));
+
 /** Marks have no labels: the name of the one under the mouse. A finger opens the card at once. */
-export function useHoverName(map: JafariMap | null, nameAt: (p: [number, number]) => string | null, any = () => onMap.size > 0) {
+export function useHoverName(map: JafariMap | null, nameAt: (p: [number, number]) => string | null, any = () => onMap.size > 0, drawn?: unknown) {
   const fn = useRef(nameAt);
   fn.current = nameAt;
+  const some = useRef(any);
+  some.current = any;
+  const look = useRef(() => {});
+  // What has just come may lie under a mouse that already rests. The overlays are drawn by effects of the children, which run first.
+  useEffect(() => look.current(), [drawn]);
   useEffect(() => {
     const el = document.getElementById('map');
     if (!map || !el) return;
@@ -192,10 +204,11 @@ export function useHoverName(map: JafariMap | null, nameAt: (p: [number, number]
     };
     const move = (e: PointerEvent) => {
       hide();
-      if (e.pointerType !== 'mouse' || e.buttons || !any()) return;
+      if (e.pointerType !== 'mouse' || e.buttons || !some.current()) return;
       timer = setTimeout(() => {
-        // Another thing lies over the map here: a pin or a button.
-        if (!(e.target instanceof Element) || e.target.closest('.pin')) return;
+        // Another thing may lie over the map here by now: a pin, a button, the veil of a map that is not drawn yet.
+        const top = document.elementFromPoint(e.clientX, e.clientY);
+        if (!top || !el.contains(top) || top.closest('.pin')) return;
         const box = el.getBoundingClientRect();
         const name = fn.current([e.clientX - box.left, e.clientY - box.top]);
         if (!name) return;
@@ -209,10 +222,14 @@ export function useHoverName(map: JafariMap | null, nameAt: (p: [number, number]
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerdown', hide);
     el.addEventListener('pointerleave', hide);
-    const off = map.on('move', hide);
+    look.current = () => {
+      if (resting && !tip.matches(':popover-open')) move(resting);
+    };
+    const off = [map.on('move', hide), map.on('moveend', () => look.current()), map.on('load', () => look.current())];
     return () => {
+      look.current = () => {};
       hide();
-      off();
+      for (const f of off) f();
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerdown', hide);
       el.removeEventListener('pointerleave', hide);
