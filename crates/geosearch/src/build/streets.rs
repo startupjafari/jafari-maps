@@ -48,7 +48,10 @@ const STREET_GAP: f64 = 700.0;
 const ROAD_GAP: f64 = 20_000.0;
 const WATER_GAP: f64 = 15_000.0;
 
-fn metres(a: Coord, b: Coord) -> f64 {
+/// How far from a house its street or village may be, metres.
+pub const FARTHEST: f64 = 4_000.0;
+
+pub fn metres(a: Coord, b: Coord) -> f64 {
     let k = a.lat_deg().to_radians().cos();
     let dx = (f64::from(a.lon) - f64::from(b.lon)) * k;
     let dy = f64::from(a.lat) - f64::from(b.lat);
@@ -56,7 +59,7 @@ fn metres(a: Coord, b: Coord) -> f64 {
 }
 
 /// Distance between boxes, metres; zero when they touch.
-fn gap(a: &BBox, b: &BBox) -> f64 {
+pub fn gap(a: &BBox, b: &BBox) -> f64 {
     let axis = |al: i32, ah: i32, bl: i32, bh: i32| {
         (i64::from(bl) - i64::from(ah))
             .max(i64::from(al) - i64::from(bh))
@@ -431,19 +434,16 @@ impl Builder {
         town: u32,
         streets: Option<&Streets>,
     ) -> u32 {
-        let Some(candidates) = self.by_content.get(content) else {
-            return NONE;
-        };
         let road_kinds = kinds & Kind::STREETS;
         let mut best = (f64::MAX, NONE);
-        for &c in candidates {
+        for &c in self.namesakes(content, at) {
             let d = self.doc(c);
             let is_place = d.class.layer() == Some(Layer::Place);
             // Houses stand by streets, blocks and villages, not by regions.
             let limit = match d.class {
                 Class::REGION | Class::DISTRICT | Class::COUNTRY | Class::PEAK => continue,
                 Class::CITY | Class::TOWN if d.names.is_empty() => continue,
-                _ if is_place => 4_000.0,
+                _ if is_place => FARTHEST,
                 _ if d.parent == town => 2_500.0,
                 _ => 600.0,
             };

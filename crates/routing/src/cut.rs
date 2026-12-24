@@ -160,7 +160,9 @@ impl Part {
     }
 }
 
-/// Maximum flow between two sets, one unit per road (E. Dinic).
+/// Maximum flow between two sets, one unit per road. Which flow is found does
+/// not matter: the cuts nearest to the source and to the sink are the same for
+/// all of them (L. Ford, D. Fulkerson).
 struct Flow<'a> {
     g: &'a Part,
     twins: &'a [u32],
@@ -168,7 +170,10 @@ struct Flow<'a> {
     used: Vec<i8>,
     /// 1 — source, 2 — sink.
     kind: Vec<u8>,
-    level: Vec<u32>,
+    /// Steps to the sink while nothing is used.
+    ahead: Vec<u32>,
+    /// Was the junction reached in this round?
+    seen: Vec<bool>,
     next: Vec<u32>,
     queue: Vec<u32>,
 }
@@ -178,40 +183,34 @@ impl Flow<'_> {
         self.used[arc] < 1
     }
 
-    /// Distances from the source; is the sink still reached?
-    fn reach(&mut self) -> bool {
-        self.level.fill(NONE);
+    fn look_ahead(&mut self) {
+        self.ahead.fill(NONE);
         self.queue.clear();
         for v in 0..self.kind.len() as u32 {
-            if self.kind[v as usize] == 1 {
-                self.level[v as usize] = 0;
+            if self.kind[v as usize] == 2 {
+                self.ahead[v as usize] = 0;
                 self.queue.push(v);
             }
         }
-        let (mut i, mut last) = (0, NONE);
-        while i < self.queue.len() {
-            let v = self.queue[i];
+        let mut i = 0;
+        while let Some(&v) = self.queue.get(i) {
             i += 1;
-            let d = self.level[v as usize] + 1;
-            if d > last {
-                break;
-            }
+            let d = self.ahead[v as usize] + 1;
             for a in self.g.arcs(v) {
-                let u = self.g.to[a] as usize;
-                if self.level[u] == NONE && self.free(a) {
-                    self.level[u] = d;
-                    if self.kind[u] == 2 {
-                        last = d;
-                    } else {
-                        self.queue.push(u as u32);
+                let u = self.g.to[a];
+                if self.ahead[u as usize] == NONE {
+                    self.ahead[u as usize] = d;
+                    if self.kind[u as usize] == 0 {
+                        self.queue.push(u);
                     }
                 }
             }
         }
-        last != NONE
     }
 
-    /// One more path along the distances.
+    /// One more path to the sink, straight ahead where that is possible.
+    /// Junctions that were seen in this round lead nowhere or are on a path,
+    /// so a round looks at every road once.
     fn push(&mut self, from: u32, path: &mut Vec<u32>) -> bool {
         path.clear();
         let mut v = from;
@@ -220,41 +219,55 @@ impl Flow<'_> {
                 for &a in &*path {
                     self.used[a as usize] += 1;
                     self.used[self.twins[a as usize] as usize] -= 1;
+                    // Another path may pass here.
+                    let u = self.g.to[a as usize] as usize;
+                    (self.seen[u], self.next[u]) = (false, 0);
                 }
                 return true;
             }
-            let end = self.g.first[v as usize + 1];
-            let i = &mut self.next[v as usize];
+            // First the roads that lead nearer to the sink, then the others.
+            let arcs = self.g.arcs(v);
+            let count = arcs.len() as u32;
+            let mut i = self.next[v as usize];
             let mut found = None;
-            while *i < end {
-                let a = *i as usize;
-                let u = self.g.to[a];
-                if self.used[a] < 1 && self.level[u as usize] == self.level[v as usize] + 1 {
+            while i < count * 2 {
+                let a = arcs.start + (i % count) as usize;
+                let u = self.g.to[a] as usize;
+                i += 1;
+                let nearer = self.ahead[u] < self.ahead[v as usize];
+                if !self.seen[u] && nearer == (i <= count) && self.used[a] < 1 {
                     found = Some((a, u));
                     break;
                 }
-                *i += 1;
             }
+            self.next[v as usize] = i;
             match found {
                 Some((a, u)) => {
+                    // Several paths may end in the same place.
+                    self.seen[u] = self.kind[u] != 2;
                     path.push(a as u32);
-                    v = u;
+                    v = u as u32;
                 }
                 None => {
                     let Some(a) = path.pop() else { return false };
                     v = self.g.to[self.twins[a as usize] as usize];
-                    self.next[v as usize] += 1;
                 }
             }
         }
     }
 
-    /// The size of the cut, `None` when it is not below `limit`.
+    /// The size of the cut, `None` when it is not below `limit`. After it
+    /// `seen` is the side of the source of the cut nearest to it.
     fn run(&mut self, limit: usize) -> Option<usize> {
+        self.look_ahead();
         let mut total = 0;
         let mut path = Vec::new();
-        while self.reach() {
-            self.next.copy_from_slice(&self.g.first[..self.kind.len()]);
+        loop {
+            let before = total;
+            for (s, k) in self.seen.iter_mut().zip(&self.kind) {
+                *s = *k == 1;
+            }
+            self.next.fill(0);
             for v in 0..self.kind.len() as u32 {
                 if self.kind[v as usize] == 1 {
                     while self.push(v, &mut path) {
@@ -265,8 +278,10 @@ impl Flow<'_> {
                     }
                 }
             }
+            if total == before {
+                return Some(total);
+            }
         }
-        Some(total)
     }
 
     /// Junctions on the side of the sink of the cut nearest to it.
@@ -310,7 +325,8 @@ fn bisect(g: &Part, places: &[[i32; 2]]) -> Vec<bool> {
         twins: &twins,
         used: vec![0; g.to.len()],
         kind: vec![0; n],
-        level: vec![0; n],
+        ahead: vec![0; n],
+        seen: vec![false; n],
         next: vec![0; n],
         queue: Vec::new(),
     };
@@ -347,7 +363,7 @@ fn bisect(g: &Part, places: &[[i32; 2]]) -> Vec<bool> {
         // An equal cut may still be a better balanced one.
         let limit = best.as_ref().map_or(usize::MAX, |b| b.0 + 1);
         let Some(cut) = flow.run(limit) else { continue };
-        let near: Vec<bool> = flow.level.iter().map(|l| *l != NONE).collect();
+        let near = flow.seen.clone();
         let far: Vec<bool> = flow.behind().iter().map(|s| !s).collect();
         for side in [near, far] {
             let size = side.iter().filter(|s| **s).count();
@@ -448,5 +464,100 @@ mod tests {
         let edges = (0..500).flat_map(|i| [[i, i + 1], [i + 1, i], [i, i]]);
         let c = cut(&places, edges.collect(), SIZES);
         assert_eq!(c.order.len(), 1000);
+    }
+
+    /// One path after another by the shortest way, as in a textbook.
+    fn plain(g: &Part, twins: &[u32], kind: &[u8]) -> (usize, Vec<bool>, Vec<bool>) {
+        let mut used = vec![0i8; g.to.len()];
+        let mut total = 0;
+        let spread = |used: &[i8], from: u8| {
+            let mut by: Vec<Option<usize>> = vec![None; kind.len()];
+            let mut seen: Vec<bool> = kind.iter().map(|k| *k == from).collect();
+            let mut queue: Vec<usize> = (0..kind.len()).filter(|v| seen[*v]).collect();
+            let mut i = 0;
+            while i < queue.len() {
+                for a in g.arcs(queue[i] as u32) {
+                    let u = g.to[a] as usize;
+                    let arc = if from == 1 { a } else { twins[a] as usize };
+                    if !seen[u] && used[arc] < 1 {
+                        (seen[u], by[u]) = (true, Some(a));
+                        queue.push(u);
+                    }
+                }
+                i += 1;
+            }
+            (seen, by)
+        };
+        loop {
+            let (seen, by) = spread(&used, 1);
+            let Some(mut v) = (0..kind.len()).find(|v| kind[*v] == 2 && seen[*v]) else {
+                return (total, seen, spread(&used, 2).0);
+            };
+            while let Some(a) = by[v] {
+                used[a] += 1;
+                used[twins[a] as usize] -= 1;
+                v = g.to[twins[a] as usize] as usize;
+            }
+            total += 1;
+        }
+    }
+
+    #[test]
+    fn cuts_are_the_smallest_ones_nearest_to_both_ends() {
+        let mut x = 1u64;
+        let mut random = |n: u32| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % u64::from(n)) as u32
+        };
+        for round in 0..300 {
+            let n = 10 + random(120);
+            // Streets of a town with holes, and a few roads across it.
+            let wide = 3 + random(8);
+            let mut edges = Vec::new();
+            for v in 0..n {
+                for u in [v + 1, v + wide] {
+                    if u < n && random(5) > 0 {
+                        edges.push([v, u]);
+                    }
+                }
+                if random(12) == 0 {
+                    let u = random(n);
+                    edges.push([v.min(u), v.max(u)]);
+                }
+            }
+            edges.retain(|e| e[0] != e[1]);
+            edges.sort_unstable();
+            let g = Part::new((0..n).collect(), &edges);
+            let twins = g.twins();
+            let kind: Vec<u8> = (0..n)
+                .map(|v| match v {
+                    v if v < n / 4 => 1,
+                    v if v >= n - n / 4 => 2,
+                    _ => 0,
+                })
+                .collect();
+            let size = n as usize;
+            let mut flow = Flow {
+                g: &g,
+                twins: &twins,
+                used: vec![0; g.to.len()],
+                kind: kind.clone(),
+                ahead: vec![0; size],
+                seen: vec![false; size],
+                next: vec![0; size],
+                queue: Vec::new(),
+            };
+            let (total, near, far) = plain(&g, &twins, &kind);
+            assert_eq!(flow.run(usize::MAX), Some(total), "{round}");
+            assert_eq!(flow.seen, near, "{round}");
+            assert_eq!(flow.behind(), far, "{round}");
+            flow.used.fill(0);
+            assert_eq!(flow.run(total + 1), Some(total));
+            flow.used.fill(0);
+            let none = (total == 0).then_some(0);
+            assert_eq!(flow.run(total), none);
+        }
     }
 }

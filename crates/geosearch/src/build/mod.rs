@@ -89,10 +89,13 @@ pub fn build(
     progress("streets", 0.0);
     let mut streets = b.add_streets(&mut src);
     progress("addresses", 0.0);
+    b.sort_by_cell();
     let houses = b.match_houses(&src, &streets);
+    // Now with the streets that only addresses know.
+    b.sort_by_cell();
     b.add_objects(&mut src, &houses)?;
     // Only for finding the street of an address.
-    b.by_content = HashMap::new();
+    (b.by_content, b.by_cell) = (HashMap::new(), HashMap::new());
     streets.forget_points();
     b.stats.houses = houses.iter().filter(|h| **h != NONE).count() as u64;
     b.docs.par_iter_mut().for_each(drop_known_spellings);
@@ -107,17 +110,39 @@ struct Builder {
     docs: Vec<Draft>,
     areas: AreaBuilder,
     /// Areas whose box touches a coarse cell.
-    area_cells: HashMap<(i32, i32), Vec<u32>>,
+    area_cells: Cells<u32>,
     places: Vec<Place>,
     /// Documents with a border of their own.
     bordered: HashSet<u32>,
     /// Streets, places and suburbs by the own words of their names.
     by_content: HashMap<String, Vec<u32>>,
+    /// The same for names that many have, by coarse cell, see [`reach`].
+    by_cell: HashMap<String, Cells<u32>>,
+    /// [`Builder::places`] that may claim a point of a coarse cell.
+    near: Cells<Place>,
     stats: Stats,
 }
 
 /// Coarse cell of the area lookup, 0.1 degree.
 const AREA_CELL: i32 = 1_000_000;
+
+/// What a coarse cell has, in the order of the whole list.
+type Cells<T> = HashMap<(i32, i32), Vec<T>>;
+
+/// Coarse cells from which something may be nearer than so many metres.
+fn reach(b: &BBox, metres: f64) -> impl Iterator<Item = (i32, i32)> + use<> {
+    const WORLD: f64 = 1_800_000_000.0;
+    let high = metres / METRES + 10.0;
+    let lat = f64::from(b.min.lat.unsigned_abs().max(b.max.lat.unsigned_abs()));
+    // The distance on the plane is measured at one of the two latitudes.
+    let k = ((lat + high) / 1e7).min(90.0).to_radians().cos();
+    let wide = high / k.max(1e-6);
+    let low = |v: i32, d: f64| ((f64::from(v) - d).max(-WORLD) as i32).div_euclid(AREA_CELL);
+    let top = |v: i32, d: f64| ((f64::from(v) + d).min(WORLD) as i32).div_euclid(AREA_CELL);
+    let (x0, x1) = (low(b.min.lon, wide), top(b.max.lon, wide));
+    let (y0, y1) = (low(b.min.lat, high), top(b.max.lat, high));
+    (x0..=x1).flat_map(move |x| (y0..=y1).map(move |y| (x, y)))
+}
 
 fn grid(c: Coord, step: i32) -> (i32, i32) {
     (c.lon.div_euclid(step), c.lat.div_euclid(step))
@@ -166,7 +191,10 @@ impl Builder {
             .iter()
             .find(|a| is_settlement(self.doc(a.1).class))
             .map(|a| a.1);
-        settlement_at(&self.places, p, town, &|d| self.bordered.contains(&d))
+        let near = self.near.get(&grid(p, AREA_CELL));
+        settlement_at(near.map_or(&[], |n| n), p, town, &|d| {
+            self.bordered.contains(&d)
+        })
     }
 
     /// Parent and zone of something that stands at `p`.
@@ -351,6 +379,12 @@ impl Builder {
             }
         }
         self.places.sort_by_key(|p| (p.lat, p.lon));
+        for p in &self.places {
+            let at = Coord::new(p.lon, p.lat);
+            for cell in reach(&BBox { min: at, max: at }, p.radius.into()) {
+                self.near.entry(cell).or_default().push(*p);
+            }
+        }
         self.stats.areas = self.areas.heads.len() as u64;
         // Parents: areas first, since zones look at the parents of areas.
         for i in 0..self.docs.len() as u32 {
@@ -399,6 +433,40 @@ impl Builder {
         for k in keys {
             self.by_content.entry(k).or_default().push(i);
         }
+    }
+
+    /// In a large country thousands of streets have the same name: only those
+    /// near a house are worth a look.
+    fn sort_by_cell(&mut self) {
+        const MANY: usize = 16;
+        let many = self.by_content.iter().filter(|c| c.1.len() > MANY);
+        self.by_cell = many
+            .map(|(content, docs)| {
+                let mut cells: Cells<u32> = HashMap::new();
+                for &i in docs {
+                    let d = self.doc(i);
+                    let point = BBox {
+                        min: d.at,
+                        max: d.at,
+                    };
+                    let place = d.class.layer() == Some(Layer::Place);
+                    let b = d.bbox.filter(|_| !place).unwrap_or(point);
+                    for cell in reach(&b, streets::FARTHEST) {
+                        cells.entry(cell).or_default().push(i);
+                    }
+                }
+                (content.clone(), cells)
+            })
+            .collect();
+    }
+
+    /// Documents with this name that may be near a point, in their order.
+    fn namesakes(&self, content: &str, at: Coord) -> &[u32] {
+        let list = match self.by_cell.get(content) {
+            Some(cells) => cells.get(&grid(at, AREA_CELL)),
+            None => self.by_content.get(content),
+        };
+        list.map_or(&[], |l| l)
     }
 
     /// Organisations, parks, lakes, named buildings.
@@ -641,4 +709,48 @@ fn object_rank(o: &Signs) -> f64 {
         0.0
     };
     unit(base + known + fame + if o.named { 0.0 } else { -0.05 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whatever_is_near_reaches_the_cell_of_a_point() {
+        let mut x = 88_172_645_463_325_252u64;
+        let mut random = |low: i64, high: i64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (low + (x % (high - low + 1) as u64) as i64) as i32
+        };
+        let mut near = 0;
+        for i in 0..20_000 {
+            let lat = [0, 480_000_000, -430_000_000, 699_900_000, 890_000_000][i % 5];
+            let lon = [0, 100_000_000, 1_799_000_000, -1_799_000_000][i % 4];
+            let mut corner = |c: Coord, d: i64| {
+                let lat = random(i64::from(c.lat) - d, i64::from(c.lat) + d);
+                let lon = random(i64::from(c.lon) - d, i64::from(c.lon) + d);
+                Coord::new(lon.clamp(-1_800_000_000, 1_800_000_000), lat)
+            };
+            let a = corner(Coord::new(lon, lat), 900_000);
+            let b = BBox::of([a, corner(a, 2_000_000)]);
+            let p = corner(a, 3_000_000);
+            let point = |c: Coord| BBox { min: c, max: c };
+            for (b, far) in [
+                (b, streets::gap(&b, &point(p))),
+                (point(a), streets::metres(a, p)),
+                (point(a), streets::metres(p, a)),
+            ] {
+                for limit in [1_500.0, streets::FARTHEST, MAX_RADIUS] {
+                    if far <= limit {
+                        near += 1;
+                        let cell = grid(p, AREA_CELL);
+                        assert!(reach(&b, limit).any(|c| c == cell), "{b:?} {p:?} {far}");
+                    }
+                }
+            }
+        }
+        assert!(near > 5_000, "{near}");
+    }
 }
