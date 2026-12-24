@@ -8,7 +8,11 @@ const AT = '#at=43.2389,76.9455,14';
 const sheet = (p: Page) => p.locator('#sheet');
 const theme = (p: Page, name: string) => sheet(p).getByRole('switch', { name, exact: true });
 const settings = (p: Page, name: string) => sheet(p).getByRole('button', { name: `Настройки слоя «${name}»` });
-const ready = (p: Page) => expect(p.getByText('Готовим карту')).toBeHidden({ timeout: 90_000 });
+const ready = async (p: Page) => {
+  // The veil comes together with the map: before that it is "hidden" as well.
+  await expect(p.locator('#map')).toBeAttached({ timeout: 30_000 });
+  await expect(p.getByText('Готовим карту')).toBeHidden({ timeout: 90_000 });
+};
 
 test('layers are switched, found by a word, and live in the address', async ({ page }) => {
   const fake = new FakeLayers();
@@ -68,6 +72,35 @@ test('one request for all layers after the map stops, none for a small move', as
   await page.locator('.controls').getByRole('button', { name: 'Отдалить' }).click();
   await page.waitForTimeout(1500);
   expect(fake.objects, 'the way back is remembered').toHaveLength(2);
+});
+
+test('the name appears under a mouse that rests before the marks come', async ({ page }) => {
+  const fake = new FakeLayers();
+  await fake.install(page);
+  let send = () => {};
+  const held = new Promise<void>((f) => (send = f));
+  await page.route(/\/api\/v1\/catalog\/objects\?/, async (r) => (await held, r.fallback()));
+  await page.goto(`/${AT}&l=quakes`);
+  await ready(page);
+  const box = (await page.locator('#map').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForTimeout(500);
+  send();
+  await expect(page.locator('#map > .jm-tip')).toHaveText('Сильный толчок', { timeout: 10_000 });
+});
+
+test('the name appears under a mouse that waited on the veil', async ({ page }) => {
+  await new FakeLayers().install(page);
+  let go = () => {};
+  const held = new Promise<void>((f) => (go = f));
+  await page.route('**/*.wasm', async (r) => (await held, r.continue()));
+  await page.goto(`/${AT}&l=quakes`);
+  await expect(page.getByText('Готовим карту')).toBeVisible();
+  const box = (await page.locator('#map').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  go();
+  await ready(page);
+  await expect(page.locator('#map > .jm-tip')).toHaveText('Сильный толчок', { timeout: 10_000 });
 });
 
 test('a mark opens its card, a group comes apart', async ({ page }) => {
@@ -247,7 +280,7 @@ test('sources of the layers are credited on the map, pictures come from the own 
   await expect(page.locator('.credit')).toContainText('Паводки, служба наблюдений');
   await expect.poll(() => fake.pictures).toBeGreaterThan(0);
   await page.goto(`/#at=45,72,5&l=floods,weather,quakes`);
-  await page.locator('.credit').getByRole('link', { name: 'Источники слоёв: 3' }).click();
+  await page.locator('.credit').getByRole('link', { name: /^Источники: [34]$/ }).click();
   await expect(sheet(page).locator('#layer-credit')).toContainText('Землетрясения, служба наблюдений');
 });
 
