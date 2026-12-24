@@ -24,6 +24,8 @@ pub enum End {
     Done,
     /// The work saw [`Slot::halted`] and left nothing behind.
     Halted,
+    /// It could not be done now, and is to be tried after all others.
+    Again,
     /// Nothing else can be done either.
     Stop(anyhow::Error),
 }
@@ -177,7 +179,8 @@ pub fn drive<T: Clone + Send + Sync>(
             let mut work = running.remove(i).work;
             match end {
                 End::Done => {}
-                End::Halted if failed.is_some() => {}
+                End::Halted | End::Again if failed.is_some() => {}
+                End::Again => queue.push(work),
                 End::Halted => {
                     (host.later)(&work.item);
                     work.tries += 1;
@@ -348,6 +351,28 @@ mod tests {
         drive(works, &host(1, 3), &work(&seen)).unwrap();
         let s = seen.into_inner().unwrap();
         assert_eq!((s.order, s.most), (vec!["a", "b", "c"], 1));
+    }
+
+    #[test]
+    fn what_cannot_be_done_now_goes_to_the_end() {
+        for jobs in [1, 3] {
+            let order = Mutex::new(Vec::new());
+            let run = |w: &Work, _: &Slot| {
+                let mut o = order.lock().unwrap();
+                o.push(w.0);
+                let first = o.iter().filter(|n| **n == w.0).count() == 1;
+                if w.0 == "a" && first {
+                    End::Again
+                } else {
+                    End::Done
+                }
+            };
+            let works = vec![("a", 1, 1), ("b", 1, 1), ("c", 1, 1)];
+            drive(works, &host(jobs, 9), &run).unwrap();
+            let o = order.into_inner().unwrap();
+            assert_eq!((o.len(), o.iter().filter(|n| **n == "a").count()), (4, 2));
+            assert!(jobs > 1 || o == ["a", "b", "c", "a"]);
+        }
     }
 
     #[test]

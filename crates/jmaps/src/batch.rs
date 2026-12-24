@@ -15,6 +15,7 @@ use geobuild::coast::RULES;
 use geobuild::manifest::{self, Manifest};
 use geobuild::seas::Seas;
 use geosource::fetch;
+use geosource::patient::{self, Patient, patiently};
 use geosource::registry::{self, Region};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -712,6 +713,7 @@ fn go(data: &Path, o: &Run, repair: bool) -> Result<()> {
         sizes: batches.iter().map(Vec::len).collect(),
         fine: Mutex::new(0),
         failed: Mutex::new(Vec::new()),
+        again: Mutex::default(),
     };
     signals()?;
     let host = jobs::Host {
@@ -791,6 +793,8 @@ struct Going<'a> {
     sizes: Vec<usize>,
     fine: Mutex<usize>,
     failed: Mutex<Vec<&'static str>>,
+    /// How often a country had to wait for memory.
+    again: Mutex<BTreeMap<&'static str, u32>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -824,6 +828,15 @@ impl Going<'_> {
         } else {
             dir.join("last.log")
         }
+    }
+
+    /// Once more, or has it failed too often?
+    fn may_wait(&self, region: &'static str) -> bool {
+        const TIMES: u32 = 10;
+        let mut again = lock(&self.again);
+        let n = again.entry(region).or_default();
+        *n += 1;
+        *n < TIMES
     }
 
     fn one(&self, w: &Work, slot: &Slot) -> End {
@@ -864,6 +877,14 @@ impl Going<'_> {
         };
         if result.is_err() {
             clear(data, region, copied.filter(|_| !o.keep_sources));
+        }
+        if let Err(Stop::Region(why)) = &result
+            && is_passing(why)
+            && self.may_wait(region.id)
+        {
+            let id = region.id;
+            say!(kk: "{id}: жүйеде бір сәт жад болмады, кезектің соңына қойылды", ru: "{id}: у системы на миг не нашлось памяти, страна ушла в конец очереди", en: "{id}: the system had no memory for a moment, moved to the end of the queue");
+            return Ok(End::Again);
         }
         e.time = manifest::now();
         for r in &o.choice.reserve {
@@ -1044,7 +1065,10 @@ fn bring(
 fn proven(at: &At, region: &Region, e: &mut Entry, dir: &Path) -> Result<(), Stop> {
     let check = ["verify", region.id, "--version", &e.version].map(str::to_owned);
     child(at, &check, &mut 0)?;
-    let seas = seas(at.data, region.id, dir)?;
+    let seas = match e.seas.take() {
+        Some(s) => s,
+        None => seas(at.data, region.id, dir)?,
+    };
     warn(region.id, &seas);
     (e.seas, e.sea) = (Some(seas), RULES);
     e.files = sizes(&manifest::read(dir)?);
@@ -1079,7 +1103,7 @@ fn country(
     let started = Instant::now();
     let (file, version) = extract(o, region)?;
     e.version = version;
-    e.source_bytes = file.metadata()?.len();
+    e.source_bytes = patiently(|| file.metadata())?.len();
     let old = done(data, region.id);
     let here = old.as_ref() == Some(&e.version);
     if here && lack(data, region, &o.choice).is_none() {
@@ -1145,6 +1169,12 @@ fn country(
     Ok(true)
 }
 
+/// Did a country fail only because the system had no memory for a moment, see
+/// [`patient`]? Also in the words of a child.
+fn is_passing(why: &anyhow::Error) -> bool {
+    format!("{why:#}").contains("(os error 12)")
+}
+
 /// Finished countries with a shore whose sea was made by older rules.
 fn old_seas(data: &Path) -> Result<Vec<&'static str>> {
     let mut rules: BTreeMap<String, u32> = BTreeMap::new();
@@ -1185,7 +1215,7 @@ fn mend(
             en: "the map was built from the extract {version}, here is {newest}"))));
     }
     e.version = version;
-    e.source_bytes = file.metadata()?.len();
+    e.source_bytes = patiently(|| file.metadata())?.len();
     let home = region_dir(data, region.id)?;
     let dir = home.join(&e.version);
     let name = format!("{}-sea", e.version);
@@ -1198,7 +1228,11 @@ fn mend(
 
     let started = Instant::now();
     std::fs::create_dir(&new)?;
-    std::fs::copy(dir.join(manifest::FILE), new.join(manifest::FILE))?;
+    copy(
+        &dir.join(manifest::FILE),
+        &new.join(manifest::FILE),
+        at.slot,
+    )?;
     let parts = "features,fusion,tiles";
     let build = ["build", region.id, "--version", &e.version, "--as", &name];
     let build = build
@@ -1208,6 +1242,9 @@ fn mend(
     let result = child(at, &build, &mut e.memory).and_then(|()| {
         let mut m = manifest::read(&new)?;
         m.version.clone_from(&e.version);
+        // Here and not where the old map is: that may be on another disk, and
+        // files that are mapped cannot be read again.
+        e.seas = Some(seas(data, region.id, &new)?);
         replace(&new, &dir, &m, at.slot)
     });
     std::fs::remove_dir_all(&new)?;
@@ -1235,26 +1272,17 @@ fn replace(from: &Path, to: &Path, m: &Manifest, slot: &Slot) -> Result<(), Stop
         files.push(f);
     }
     for f in files {
-        std::fs::rename(part(f), to.join(f))?;
+        patiently(|| std::fs::rename(part(f), to.join(f)))?;
     }
     Ok(manifest::write(to, m)?)
 }
 
 fn copy(from: &Path, to: &Path, slot: &Slot) -> Result<(), Stop> {
-    let mut from = File::open(from)?;
-    let mut to = File::create(to)?;
-    // In large pieces: disks of Windows are slow with small ones.
-    let mut buf = vec![0; 8 << 20];
-    loop {
-        if slot.halted() {
-            return Err(Stop::Halted);
-        }
-        match std::io::Read::read(&mut from, &mut buf)? {
-            0 => break,
-            n => to.write_all(&buf[..n])?,
-        }
-    }
-    Ok(to.sync_all()?)
+    let mut from = patient::open(from)?;
+    let mut to = Patient::new(patiently(|| File::create(to))?);
+    patient::copy(&mut from, &mut to, &|| slot.halted())?
+        .map(|_| ())
+        .ok_or(Stop::Halted)
 }
 
 fn overview(data: &Path) -> Result<geobuild::coast::Prior> {
@@ -1376,7 +1404,7 @@ fn settle(dir: &Path, store: &Path, region: &str, version: &str, slot: &Slot) ->
             std::fs::remove_dir_all(old)?;
         }
     }
-    std::fs::create_dir_all(&part)?;
+    patiently(|| std::fs::create_dir_all(&part))?;
     for f in std::fs::read_dir(dir)? {
         let f = f?;
         if let Err(e) = copy(&f.path(), &part.join(f.file_name()), slot) {
@@ -1385,7 +1413,7 @@ fn settle(dir: &Path, store: &Path, region: &str, version: &str, slot: &Slot) ->
         }
     }
     manifest::verify(&part).with_context(|| part.display().to_string())?;
-    std::fs::rename(&part, &to)?;
+    patiently(|| std::fs::rename(&part, &to))?;
     std::fs::remove_dir_all(dir)?;
     Ok(link(&to, dir)?)
 }
@@ -1489,8 +1517,8 @@ fn resident(c: &Child) -> u64 {
 /// The newest extract of a region among files somebody brought.
 fn extract_in(dir: &Path, region: &Region) -> Result<(PathBuf, String)> {
     let mut found = Vec::new();
-    for e in std::fs::read_dir(dir).with_context(|| format!("{}", dir.display()))? {
-        let e = e?;
+    let list = patiently(|| std::fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>());
+    for e in list.with_context(|| format!("{}", dir.display()))? {
         let name = e.file_name();
         let version = name
             .to_str()
@@ -1514,8 +1542,9 @@ fn extract_in(dir: &Path, region: &Region) -> Result<(PathBuf, String)> {
 fn check_md5(file: &Path) -> Result<()> {
     let mut name = file.as_os_str().to_owned();
     name.push(".md5");
-    let Ok(text) = std::fs::read_to_string(&name) else {
-        return Ok(());
+    let text = match patiently(|| std::fs::read_to_string(&name)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        text => text?,
     };
     let want = text.split_whitespace().next().unwrap_or_default();
     let have = fetch::md5_of(file)?;
@@ -1844,6 +1873,15 @@ mod tests {
             assert!(matches!(r, Err(Stop::Halted)));
         });
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_moment_without_memory_is_no_failure() {
+        let why = |code| anyhow::Error::from(std::io::Error::from_raw_os_error(code));
+        assert!(is_passing(&why(12).context("reading")));
+        assert!(!is_passing(&why(28)));
+        let child = "build: exit status: 1: Cannot allocate memory (os error 12)";
+        assert!(is_passing(&anyhow::anyhow!(child)));
     }
 
     #[test]

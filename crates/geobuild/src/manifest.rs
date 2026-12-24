@@ -136,7 +136,8 @@ pub fn add_files(manifest: &mut Manifest, dir: &Path, names: &[&str]) -> Result<
 
 fn record(path: &Path) -> Result<FileRecord> {
     let mut h = blake3::Hasher::new();
-    let file = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let file =
+        geosource::patient::open(path).with_context(|| format!("opening {}", path.display()))?;
     let bytes = std::io::copy(
         &mut std::io::BufReader::with_capacity(1 << 20, file),
         &mut h,

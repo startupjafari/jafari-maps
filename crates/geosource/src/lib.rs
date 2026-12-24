@@ -8,6 +8,7 @@ pub mod geotiff;
 pub mod openaddresses;
 pub mod outlines;
 pub mod overture;
+pub mod patient;
 pub mod pbf;
 pub mod registry;
 pub mod shapefile;
