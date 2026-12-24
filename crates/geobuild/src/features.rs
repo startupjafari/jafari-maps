@@ -838,6 +838,9 @@ fn ocean(group: &[Record], relations: &Relations, own: &Own, sink: &mut Sink) ->
     if report.broken > 0 {
         *sink.counts.dropped.entry("broken coastline").or_default() += report.broken;
     }
+    if report.stray > 0 {
+        *sink.counts.dropped.entry("coastline inland").or_default() += report.stray;
+    }
     Ok(())
 }
 
