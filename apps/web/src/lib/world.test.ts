@@ -1,5 +1,6 @@
 import type { Camera, DatasetInfo } from '@jafari/maps';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { worldDict } from '../i18n/world';
 import { datasets, loadDatasets } from './data';
 import { createStore } from './store';
 import { followRegion, ownerOf, world } from './world';
@@ -49,6 +50,11 @@ it('works as before without a world', async () => {
   await loadDatasets('kazakhstan');
   expect(datasets.get()).toMatchObject({ current: kz, home: null });
   expect(asked).toEqual(['/api/v1/datasets']);
+});
+
+it('counts countries once', () => {
+  expect(worldDict.ru.installed(4).replace(/\s/g, ' ')).toBe('Установлено: 4 страны');
+  expect(worldDict.ru.installed(21).replace(/\s/g, ' ')).toBe('Установлено: 21 страна');
 });
 
 it('knows whose object it is', () => {

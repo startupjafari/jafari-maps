@@ -27,6 +27,7 @@ pub struct World {
     ground: blake3::Hash,
     /// Roads out of every member, found when a route needs them.
     exits: Vec<OnceLock<Vec<route::Exit>>>,
+    known: tiles::Known,
 }
 
 impl World {
@@ -50,6 +51,7 @@ impl World {
         }
         Self {
             version: format!("w{}", &h.finalize().to_hex()[..16]),
+            known: Default::default(),
             exits: members.iter().map(|_| OnceLock::new()).collect(),
             base,
             members,
