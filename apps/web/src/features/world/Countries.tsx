@@ -1,9 +1,10 @@
+import { Button, Select } from '@jafari/maps-ui';
 import { useMemo } from 'react';
 import { useLang, useT } from '../../i18n';
 import { can, CAPABILITIES } from '../../lib/data';
 import { useFormat } from '../../lib/format';
 import { sourceName } from '../../lib/sources';
-import { nameIn, type WorldInfo, type WorldMember } from '../../lib/world';
+import { nameIn, useRegion, type WorldInfo, type WorldMember } from '../../lib/world';
 
 /** What the one map is made of: every country with its date, size and licences, and what is not there. */
 export function Countries({ info, onGo }: { info: WorldInfo; onGo?(m: WorldMember): void }) {
@@ -11,6 +12,7 @@ export function Countries({ info, onGo }: { info: WorldInfo; onGo?(m: WorldMembe
   const w = t.world;
   const lang = useLang();
   const f = useFormat();
+  const region = useRegion();
   const { members, missing } = useMemo(() => {
     const by = (a: { id: string; names?: WorldMember['names'] }, b: typeof a) => nameIn(a.names, lang, a.id).localeCompare(nameIn(b.names, lang, b.id), lang);
     return { members: [...info.members].sort(by), missing: [...info.missing].sort(by) };
@@ -21,6 +23,17 @@ export function Countries({ info, onGo }: { info: WorldInfo; onGo?(m: WorldMembe
       <p className="muted small">
         {members.length ? `${w.installed(members.length)}. ${w.size}: ${f.bytes(total)}.` : w.none}
       </p>
+      {onGo && members.length > 1 && (
+        <Select
+          label={w.country}
+          value={region?.dataset ?? ''}
+          options={[...(region?.dataset ? [] : [{ value: '', label: w.choose }]), ...members.map((m) => ({ value: m.id, label: nameIn(m.names, lang, m.id) }))]}
+          onChange={(id) => {
+            const m = members.find((x) => x.id === id);
+            if (m) onGo(m);
+          }}
+        />
+      )}
       <ul className="countries">
         {[...members, info.base].map((m) => (
           <li key={m.id}>
@@ -53,9 +66,7 @@ export function Countries({ info, onGo }: { info: WorldInfo; onGo?(m: WorldMembe
                 </div>
               </dl>
               {onGo && m !== info.base && (
-                <button type="button" className="link" onClick={() => onGo(m)}>
-                  {w.country}
-                </button>
+                <Button onClick={() => onGo(m)}>{w.country}</Button>
               )}
             </details>
           </li>

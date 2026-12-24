@@ -132,7 +132,7 @@ test('builds, reorders and restores a route', async ({ page }) => {
 test('says honestly that there is no route', async ({ page }) => {
   // Outside the country, over the Caspian and China.
   await ready(page, '#p=route&via=43.238,76.945;41,87.2');
-  await expect(sheet(page).getByText(/Маршрут не найден|Точка вне набора данных/).first()).toBeVisible();
+  await expect(sheet(page).getByText(/Маршрут не найден|Точка вне набора данных|Страна точки не установлена/).first()).toBeVisible();
 });
 
 test('answers "what is here" on right click', async ({ page }) => {
@@ -266,6 +266,8 @@ test('every tool uses the whole height and shows everything at once', async ({ p
     await expect.poll(async () => (await sheet(page).boundingBox())!.y, { message: id }).toBe(80);
     const box = (await sheet(page).boundingBox())!;
     expect(box.y + box.height, id).toBeCloseTo(930 - 12, 0);
+    // On the map of the world it has the list of countries, and that may be long.
+    if (id === 'about' && (await sheet(page).locator('.countries').count())) continue;
     expect(await page.locator('.sheet__body').evaluate((e) => e.scrollHeight - e.clientHeight), id).toBeLessThanOrEqual(0);
   }
 });

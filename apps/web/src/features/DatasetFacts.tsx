@@ -23,8 +23,11 @@ const onMapText = (text: string) => text.replace(/^Overture Maps Foundation$/, '
 export function Credits({ dataset, onMap, terrain = true }: { dataset: DatasetInfo; onMap?: boolean; terrain?: boolean }) {
   const list = (dataset.attribution ?? []).filter((a) => !isTerrain(a));
   if (dataset.terrain && terrain) list.push({ text: TERRAIN_SHORT, url: dataset.attribution?.find(isTerrain)?.url ?? '' });
+  const gives = (a: { url: string }) => !!onMap && ((!!dataset.terrain && isFree(a)) || isNotDrawn(a));
+  // Those that give way are last: the line must not begin with the comma after them.
+  list.sort((a, b) => Number(gives(a)) - Number(gives(b)));
   return list.map((a, i) => (
-    <span key={a.text} className={onMap && ((dataset.terrain && isFree(a)) || isNotDrawn(a)) ? 'credit__free' : undefined}>
+    <span key={a.text} className={gives(a) ? 'credit__free' : undefined}>
       {i > 0 && ', '}
       {onMap && isTerrain(a) ? (
         <a href="#p=about" onClick={(e) => (e.preventDefault(), openTerrainCredit())}>
