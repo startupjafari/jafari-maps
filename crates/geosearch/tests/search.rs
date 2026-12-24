@@ -270,26 +270,35 @@ fn world() -> World {
     w
 }
 
+/// The index of these objects.
+fn build(list: &[Feature]) -> (geosearch::Stats, Vec<u8>) {
+    let dir = tempfile::tempdir().unwrap();
+    let features: PathBuf = dir.path().join("features.jgf");
+    let mut file = ContainerWriter::create(&features, FileKind::Features).unwrap();
+    file.section(TAG_META, b"{}").unwrap();
+    let mut w = FeatureWriter::new(&mut file).unwrap();
+    for block in list.chunks(7) {
+        w.push(FeatureWriter::prepare(block).unwrap()).unwrap();
+    }
+    let boxes = w.finish().unwrap();
+    write_boxes(&mut file, &boxes).unwrap();
+    file.finish().unwrap();
+    let out = dir.path().join("search.jgf");
+    let stats = geosearch::build(&features, &out, r#"{"id":"test"}"#, &|_, _| {}).unwrap();
+    // Nothing is left beside the result.
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    let bytes = std::fs::read(out).unwrap();
+    (stats, bytes)
+}
+
 fn index_bytes() -> &'static [u8] {
     static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
     BYTES.get_or_init(|| {
-        let dir = tempfile::tempdir().unwrap();
-        let features: PathBuf = dir.path().join("features.jgf");
-        let mut file = ContainerWriter::create(&features, FileKind::Features).unwrap();
-        file.section(TAG_META, b"{}").unwrap();
-        let mut w = FeatureWriter::new(&mut file).unwrap();
-        for block in world().list.chunks(7) {
-            w.push(FeatureWriter::prepare(block).unwrap()).unwrap();
-        }
-        let boxes = w.finish().unwrap();
-        write_boxes(&mut file, &boxes).unwrap();
-        file.finish().unwrap();
-        let out = dir.path().join("search.jgf");
-        let stats = geosearch::build(&features, &out, r#"{"id":"test"}"#, &|_, _| {}).unwrap();
+        let (stats, bytes) = build(&world().list);
         assert_eq!(stats.houses, 12);
         assert_eq!(stats.postcodes, 2);
         assert_eq!(stats.houses_without_road, 1);
-        std::fs::read(out).unwrap()
+        bytes
     })
 }
 
@@ -472,6 +481,72 @@ fn names_in_other_languages_are_found_but_not_shown() {
         assert_eq!((h.id.as_str(), h.name.as_str()), ("n12", "Караозек"), "{q}");
     }
     assert!(ask("prefixword", "ru").is_empty());
+}
+
+/// Whole names, their beginnings and what is typed without marks.
+#[test]
+fn names_of_other_countries() {
+    let names: [(&str, &[&str]); 14] = [
+        ("Győr", &["Győr", "gyor", "győ"]),
+        ("Şişli", &["Şişli", "Sisli", "sisl", "şiş"]),
+        ("Čačak", &["Čačak", "Cacak", "caca"]),
+        ("Łódź", &["Łódź", "lodz", "łód"]),
+        ("Þingvellir", &["Þingvellir", "thingvellir", "þing"]),
+        ("Thành phố Đà Nẵng", &["Đà Nẵng", "da nang"]),
+        ("東京都", &["東京都", "東京", "東"]),
+        ("新宿区", &["新宿区", "新宿"]),
+        ("เชียงใหม่", &["เชียงใหม่", "เชียงให", "เชียง"]),
+        ("الإسكندرية", &["الإسكندرية", "الاسكندرية", "الاسكن"]),
+        ("ירושלים", &["ירושלים", "ירוש"]),
+        ("दिल्ली", &["दिल्ली", "दिल"]),
+        ("Θεσσαλονίκη", &["Θεσσαλονίκη", "θεσσαλονικη", "ΘΕΣΣΑ"]),
+        ("ქუთაისი", &["ქუთაისი", "ქუთა"]),
+    ];
+    let mut w = World { list: Vec::new() };
+    for (i, (name, _)) in names.iter().enumerate() {
+        let i = i as u64;
+        let x = i as f64 * 30_000.0;
+        w.node(i + 1, Class::TOWN, x, 0.0, &[("name", name)]);
+    }
+    let index = SearchIndex::from_bytes(&build(&w.list).1).unwrap();
+    for (i, (_, queries)) in names.iter().enumerate() {
+        for q in *queries {
+            let q = SearchQuery {
+                q: (*q).into(),
+                ..Default::default()
+            };
+            let hits = index.search(&q).unwrap();
+            let id = hits.first().map(|h| h.id.clone());
+            assert_eq!(id, Some(format!("n{}", i + 1)), "{}", q.q);
+        }
+    }
+}
+
+/// A country with islands beyond the 180th meridian stands on its mainland,
+/// not in the middle of a box around the globe.
+#[test]
+fn a_country_on_both_sides_of_the_date_line() {
+    let square = |lon: f64, lat: f64, half: f64| Polygon {
+        outer: [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+            .map(|(x, y)| Coord::from_degrees(lon + x * half, lat + y * half))
+            .to_vec(),
+        holes: vec![],
+    };
+    let mut w = World { list: Vec::new() };
+    w.add(
+        SourceKind::Relation,
+        1,
+        Class::COUNTRY_BORDER,
+        Geometry::Polygons(vec![square(-179.0, -16.0, 1.0), square(177.0, -18.0, 3.0)]),
+        &[("name", "Fiji"), ("admin_level", "2")],
+    );
+    let index = SearchIndex::from_bytes(&build(&w.list).1).unwrap();
+    let q = SearchQuery {
+        q: "Fiji".into(),
+        ..Default::default()
+    };
+    let [lon, lat] = index.search(&q).unwrap()[0].position;
+    assert!((lon - 177.0).abs() < 1.0 && (lat + 18.0).abs() < 1.0);
 }
 
 #[test]

@@ -9,13 +9,15 @@ const STEP: u64 = 16;
 pub struct TableWriter {
     pub offsets: Vec<u64>,
     pub data: Vec<u8>,
+    /// Bytes of records that are no longer in `data`.
+    pub start: u64,
     count: u64,
 }
 
 impl TableWriter {
     pub fn push(&mut self, record: &[u8]) {
         if self.count.is_multiple_of(STEP) {
-            self.offsets.push(self.data.len() as u64);
+            self.offsets.push(self.start + self.data.len() as u64);
         }
         self.count += 1;
         varint::put_bytes(&mut self.data, record);

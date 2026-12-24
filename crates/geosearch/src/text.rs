@@ -180,10 +180,38 @@ pub fn normalize(s: &str) -> String {
             'ό' | 'Ό' => out.push('ο'),
             'ύ' | 'Ύ' => out.push('υ'),
             'ώ' | 'Ώ' => out.push('ω'),
+            'ϊ' | 'ΐ' | 'Ϊ' => out.push('ι'),
+            'ϋ' | 'ΰ' | 'Ϋ' => out.push('υ'),
+            c if is_mark(c) => {}
+            c if !c.is_ascii() && digit(c).is_some() => out.extend(digit(c)),
             _ => out.extend(c.to_lowercase().map(|c| if c == 'ё' { 'е' } else { c })),
         }
     }
     out
+}
+
+/// Signs inside words that are not letters to Unicode and would cut a word in
+/// two: Hebrew points, Thai and Lao tones, signs of Indian scripts for a
+/// consonant without a vowel and for borrowed sounds.
+fn is_mark(c: char) -> bool {
+    matches!(c,
+        '\u{591}'..='\u{5bd}' | '\u{5bf}'..='\u{5c2}' | '\u{5c4}'..='\u{5c7}' | '\u{5f3}' | '\u{5f4}'
+        | '\u{e47}'..='\u{e4e}' | '\u{ec8}'..='\u{ecd}'
+        | '\u{93c}' | '\u{94d}' | '\u{9bc}' | '\u{9cd}' | '\u{a3c}' | '\u{a4d}' | '\u{abc}' | '\u{acd}'
+        | '\u{b3c}' | '\u{b4d}' | '\u{bcd}' | '\u{c4d}' | '\u{cbc}' | '\u{ccd}' | '\u{d4d}' | '\u{dca}'
+        | '\u{1037}' | '\u{1039}' | '\u{103a}' | '\u{17c9}'..='\u{17d3}')
+}
+
+/// The digit that a decimal digit of another script stands for.
+fn digit(c: char) -> Option<char> {
+    const ZEROS: [u32; 14] = [
+        0x660, 0x6f0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xe50, 0x1040,
+        0x17e0,
+    ];
+    let d = ZEROS
+        .iter()
+        .find_map(|z| (c as u32).checked_sub(*z).filter(|d| *d < 10))?;
+    char::from_digit(d, 10)
 }
 
 /// A postcode in the form the index keeps it, "a05 e6k3" as "A05E6K3";
@@ -337,7 +365,11 @@ pub fn key(word: &str) -> String {
         } else if two('y', 'e') || two('й', 'е') {
             (2, "e")
         } else {
-            (1, letter(c[i], rest.get(1).copied(), new_kazakh))
+            let next = rest.get(1).map(|c| match plain(*c) {
+                Some(p) => char::from(p.as_bytes()[0]),
+                None => *c,
+            });
+            (1, letter(c[i], next, new_kazakh))
         };
         if s.is_empty() && !c[i].is_ascii_alphanumeric() && !matches!(c[i], 'ь' | 'ъ') {
             // Another script: keep the character itself.
@@ -427,8 +459,78 @@ fn letter(c: char, next: Option<char>, new_kazakh: bool) -> &'static str {
         'ß' => "s",
         'ю' => "iu",
         'я' => "ia",
-        _ => "",
+        // One letter with two codes, a comma or a cedilla below.
+        'ș' => "w",
+        _ => match plain(c) {
+            Some(p) if p.len() > 1 => p,
+            Some(p) => letter(char::from(p.as_bytes()[0]), next, new_kazakh),
+            None => "",
+        },
     }
+}
+
+/// Latin letters with marks and joined ones by what people type for them.
+const PLAIN: &[(&str, &str)] = &[
+    ("a", "àáâãäåāăąǎǟǡǻȁȃȧḁạảấầẩẫậắằẳẵặə"),
+    ("ae", "æǽǣ"),
+    ("b", "ƀḃḅḇɓ"),
+    ("c", "çćĉċčḉ"),
+    ("d", "ðďđḋḍḏḑḓɖɗ"),
+    ("e", "èéêëēĕėęěȅȇȩḕḗḙḛḝẹẻẽếềểễệɛ"),
+    ("f", "ḟ"),
+    ("g", "ĝğġģǧǵḡ"),
+    ("h", "ĥħȟḣḥḧḩḫẖ"),
+    ("i", "ìíîïĩīĭįıǐȉȋḭḯỉịɨ"),
+    ("ij", "ĳ"),
+    ("j", "ĵǰ"),
+    ("k", "ķĸƙǩḱḳḵ"),
+    ("l", "ĺļľŀłḷḹḻḽ"),
+    ("m", "ḿṁṃ"),
+    ("n", "ñńņňŋǹṅṇṉṋ"),
+    ("o", "òóôõöøōŏőơǒǫǭǿȍȏȫȭȯȱṍṏṑṓọỏốồổỗộớờởỡợɔ"),
+    ("oe", "œ"),
+    ("p", "ṕṗ"),
+    ("r", "ŕŗřȑȓṙṛṝṟ"),
+    ("s", "śŝşšșṡṣṥṧṩ"),
+    ("ss", "ß"),
+    ("t", "ţťŧțṫṭṯṱẗ"),
+    ("th", "þ"),
+    ("u", "ùúûüũūŭůűųưǔǖǘǚǜȕȗṳṵṷṹṻụủứừửữựʉ"),
+    ("v", "ṽṿ"),
+    ("w", "ŵẁẃẅẇẉẘ"),
+    ("x", "ẋẍ"),
+    ("y", "ýÿŷƴȳẏẙỳỵỷỹ"),
+    ("z", "źżžẑẓẕ"),
+];
+
+fn plain(c: char) -> Option<&'static str> {
+    use std::collections::HashMap;
+    use std::sync::LazyLock;
+    static MAP: LazyLock<HashMap<char, &'static str>> = LazyLock::new(|| {
+        let all = PLAIN.iter();
+        all.flat_map(|(p, l)| l.chars().map(move |c| (c, *p)))
+            .collect()
+    });
+    // Everything else is decided without the table: most text is Cyrillic.
+    let latin = matches!(c as u32, 0xdf..=0x24f | 0x253..=0x289 | 0x1e00..=0x1eff);
+    latin.then(|| MAP.get(&c).copied()).flatten()
+}
+
+/// The key of a normalised word typed without marks on Latin letters, if it
+/// differs from [`key`]: «Şişli» is `wiwli` by its sound, but "Sisli" on a
+/// keyboard that has no ş. Not a [`stem`] yet.
+pub fn plain_key(word: &str) -> Option<String> {
+    if !word.contains(|c| plain(c).is_some()) {
+        return None;
+    }
+    let mut bare = String::with_capacity(word.len());
+    for c in word.chars() {
+        match plain(c) {
+            Some(p) => bare.push_str(p),
+            None => bare.push(c),
+        }
+    }
+    Some(key(&bare)).filter(|k| *k != key(word))
 }
 
 /// The name split into its own words and address roles.
@@ -699,6 +801,81 @@ mod tests {
         }
         // й written as и + combining breve.
         assert_eq!(normalize("Абаи\u{306}"), "абай");
+    }
+
+    #[test]
+    fn latin_letters_with_marks() {
+        for group in [
+            &["Győr", "Gyor", "GYŐR", "Gyo\u{30b}r"][..],
+            &["Fertőrákos", "Fertorakos"],
+            &["Częstochowa", "Czestochowa"],
+            &["Łódź", "Lodz"],
+            &["Gdańsk", "Gdansk"],
+            &["Kraków", "Krakow"],
+            &["Świętochłowice", "Swietochlowice"],
+            &["Žďár", "Zdar"],
+            &["Ústí", "Usti"],
+            &["Brașov", "Braşov"],
+            &["Bistrița", "Bistriţa", "Bistrita"],
+            &["Đà Nẵng", "Da Nang"],
+            &["Huế", "Hue"],
+            &["Thủ Đức", "Thu Duc"],
+            &["Ørsted", "Orsted"],
+            &["Århus", "Aarhus"],
+            &["Ærø", "Aero"],
+            &["Þingvellir", "Thingvellir"],
+            &["Ísafjörður", "Isafjordur"],
+            &["Straße", "Strasse"],
+            &["Ħamrun", "Hamrun"],
+            &["Ŵern", "Wern"],
+            &["Jūrmala", "Jurmala"],
+            &["Ķegums", "Kegums"],
+            &["Cēsis", "Cesis"],
+            &["Klaipėda", "Klaipeda"],
+            &["Põlva", "Polva"],
+            &["Cévennes", "Cevennes"],
+            &["Gəncə", "Ganca"],
+        ] {
+            for s in group {
+                assert_eq!(keys(s), keys(group[0]), "{s}");
+            }
+        }
+        // By sound and as typed on another keyboard.
+        for (name, typed) in [
+            ("Şişli", "Sisli"),
+            ("Čačak", "Cacak"),
+            ("Šiauliai", "Siauliai"),
+            ("Timișoara", "Timisoara"),
+            ("Besançon", "Besancon"),
+        ] {
+            let bare = plain_key(&normalize(name)).map(stem);
+            assert_eq!(bare.as_deref(), Some(keys(typed).as_str()), "{name}");
+        }
+        for same in ["Алматы", "Қарағанды", "Almaty", "Gdańsk", "Ürjar"] {
+            assert_eq!(plain_key(&normalize(same)), None, "{same}");
+        }
+        // Nothing of another script turns into Latin.
+        assert_eq!(keys("Αθήνα"), "αθηνα");
+        assert_eq!(normalize("ΰΐ"), "υι");
+    }
+
+    #[test]
+    fn words_of_other_scripts_stay_whole() {
+        for (s, n) in [
+            ("東京都", 1),
+            ("เชียงใหม่", 1),
+            ("दिल्ली", 1),
+            ("יְרוּשָׁלַיִם", 1),
+            ("القاهرة", 1),
+            ("ঢাকা", 1),
+            ("Νέα Σμύρνη", 2),
+        ] {
+            assert_eq!(tokenize(s).len(), n, "{s}");
+        }
+        // Without the signs that many leave out.
+        assert_eq!(keys("יְרוּשָׁלַיִם"), keys("ירושלים"));
+        assert_eq!(HouseNumber::parse("٢٣"), HouseNumber::parse("23"));
+        assert_eq!(HouseNumber::parse("१२/२"), HouseNumber::parse("12/2"));
     }
 
     #[test]

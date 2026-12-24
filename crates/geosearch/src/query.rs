@@ -795,6 +795,12 @@ fn compare(w: &Word, n: &Token) -> f32 {
     if w.t.key == n.key {
         return if w.open { 0.91 } else { 0.94 };
     }
+    let bare = text::plain_key(&n.norm);
+    if let Some(b) = &bare
+        && (*b == w.raw || w.open && b.starts_with(&w.raw))
+    {
+        return 0.8 + 0.12 * w.raw.len() as f32 / b.len() as f32;
+    }
     if w.open && raw.starts_with(&w.raw) {
         return 0.8 + 0.12 * w.raw.len() as f32 / raw.len() as f32;
     }

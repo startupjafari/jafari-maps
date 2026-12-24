@@ -1051,8 +1051,10 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "geobuild",
  "geocore",
  "geoformat",
+ "memmap2",
  "rayon",
  "serde",
  "serde_json",
