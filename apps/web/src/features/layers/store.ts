@@ -126,7 +126,7 @@ const isShares = (v: unknown): v is Record<string, number> => isObject(v) && Obj
 const looks = createStore<{ opacity: Readonly<Record<string, number>> }>({ opacity: load('layerOpacity', isShares, {}) });
 export const useOpacities = () => useStore(looks, (s) => s.opacity);
 /** A picture covers the map under it, a point does not. */
-export const opacityOf = (l: CatalogLayer, all: Readonly<Record<string, number>>) => all[l.id] ?? (l.geometry === 'raster' ? 0.7 : 1);
+export const opacityOf = (l: CatalogLayer, all: Readonly<Record<string, number>>) => all[l.id] ?? (l.geometry === 'raster' ? 0.7 : l.statistics ? 0.8 : 1);
 export function setOpacity(id: string, v: number) {
   const opacity = { ...looks.get().opacity, [id]: v };
   looks.set({ opacity });

@@ -623,6 +623,66 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/statistics/{source}:
+    get:
+      tags: [map]
+      operationId: statistics
+      summary: Официальная статистика по территориям
+      description: Показатели источника, у которого в каталоге statistics = true, и рассчитанные из них. null — данных нет, это не ноль.
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/StatisticsSource'
+        - $ref: '#/components/parameters/DatasetQuery'
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Statistics' }
+        '304': { description: Не изменилось }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/statistics/{source}/borders:
+    get:
+      tags: [map]
+      operationId: statisticsBorders
+      summary: Границы территорий для картограммы
+      description: Упрощены до 200 м; у соседей общая линия. id — код КАТО. Пусто, если в наборе границ нет.
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/StatisticsSource'
+        - $ref: '#/components/parameters/DatasetQuery'
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TerritoryBorders' }
+        '304': { description: Не изменилось }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/route:
     post:
       tags: [routing]
@@ -2188,6 +2248,7 @@ components:
           example: [{ layer: usgs-earthquakes, categories: [m4, m5] }]
     NameFilter: { name: q, in: query, description: 'Слова, которые все есть в одном из названий объекта.', schema: { type: string, maxLength: 200 } }
     PackageFile: { name: file, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-][A-Za-z0-9._-]*[.]jmp$' }, example: kazakhstan-261221.jmp }
+    StatisticsSource: { name: source, in: path, required: true, description: Идентификатор источника., schema: { type: string } }
     SourceObjectId: { name: object, in: path, required: true, schema: { type: string } }
     SourceVersionNumber: { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
     Offset: { name: offset, in: query, required: true, description: Сколько байт уже принято., schema: { type: integer, minimum: 0 } }
@@ -2381,6 +2442,77 @@ components:
         layers: { type: array, items: { $ref: '#/components/schemas/CatalogLayer' } }
         preparing: { type: boolean, description: 'Индекс карты ещё строится, её слоёв пока нет.' }
         counted: { type: array, description: 'Только для world: по скольким странам из скольких посчитаны объекты.', minItems: 2, maxItems: 2, items: { type: integer } }
+    Statistics:
+      type: object
+      required: [source, map, indicators, units]
+      properties:
+        source:
+          type: object
+          required: [id, names, about, license, attribution, url, version, fetched]
+          properties:
+            id: { type: string }
+            names: { $ref: '#/components/schemas/Texts' }
+            about: { $ref: '#/components/schemas/Texts' }
+            license: { type: string }
+            attribution: { type: string, description: 'Подпись, которую обязательно показать.' }
+            url: { type: string }
+            version: { type: [integer, 'null'] }
+            fetched: { type: [string, 'null'], format: date-time }
+        map:
+          type: [object, 'null']
+          description: Набор, по границам которого посчитаны площади.
+          required: [dataset, version, sources]
+          properties:
+            dataset: { type: string }
+            version: { type: string }
+            sources: { type: array, items: { type: object } }
+        indicators:
+          type: array
+          items:
+            type: object
+            required: [id, names, unit, decimals, period, about, page, total, derived, years, levels]
+            properties:
+              id: { type: string }
+              names: { $ref: '#/components/schemas/Texts' }
+              unit: { type: [string, 'null'] }
+              decimals: { type: integer }
+              period: { type: string, enum: [start, year, end, school, unknown], description: 'На начало года, за год, на конец года, учебный год с этого года, не указан Бюро.' }
+              about: { $ref: '#/components/schemas/Texts' }
+              page: { type: string, description: Страница таблицы у владельца данных. }
+              total: { type: boolean, description: 'Количество: складывается в итог по стране.' }
+              derived:
+                type: [object, 'null']
+                description: 'Расчётный показатель: of × times ÷ per. У самого источника — null.'
+                required: [of, per, times]
+                properties:
+                  of: { type: string }
+                  per: { type: string, enum: [area, people_at_end, people_on_average] }
+                  times: { type: number }
+              years: { type: array, items: { type: integer } }
+              levels: { type: array, items: { type: string, enum: [country, region, city, district] } }
+        units:
+          type: array
+          items:
+            type: object
+            required: [code, level, parent, names, at, object, area, values]
+            properties:
+              code: { type: string, description: Код КАТО. }
+              level: { type: string, enum: [country, region, city, district] }
+              parent: { type: [string, 'null'] }
+              names: { $ref: '#/components/schemas/Texts' }
+              at: { type: array, items: { type: number }, description: 'Точка внутри: долгота, широта.' }
+              object: { type: string, description: Граница как объект карты. }
+              area: { type: [number, 'null'], description: 'км²; у области — сумма её районов.' }
+              values:
+                type: object
+                description: 'По показателю — значения в порядке его years.'
+                additionalProperties: { type: array, items: { type: [number, 'null'] } }
+    TerritoryBorders:
+      type: object
+      required: [type, features]
+      properties:
+        type: { const: FeatureCollection }
+        features: { type: array, items: { type: object } }
     CatalogLayer:
       type: object
       required: [id, group, names, origin, geometry, color, icon, min_zoom, count, categories, source, time, status, version, raster, legend]
@@ -2432,6 +2564,7 @@ components:
         status: { type: string, enum: [current, local, stale, unavailable, empty] }
         version: { type: [string, 'null'], description: Меняется вместе с объектами слоя. }
         same_event: { type: [string, 'null'], description: 'Только у источников: в слоях с одним и тем же словом бывают записи об одних и тех же событиях.' }
+        statistics: { type: boolean, description: 'Значения по территориям: слой берут из /statistics/{source}, а не отметками.' }
         readiness: { type: string, enum: [needs_agreement, unavailable], description: Источник получить нельзя; причина — в reason. }
         reason: { $ref: '#/components/schemas/Texts' }
         raster:

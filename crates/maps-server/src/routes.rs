@@ -2,7 +2,8 @@
 
 use crate::App;
 use crate::api::{
-    account, catalog, data_center, geo, manage, personal, sources, system, updates, world,
+    account, catalog, data_center, geo, manage, personal, sources, statistics, system, updates,
+    world,
 };
 use crate::auth::{Access, guard};
 use crate::store::{Role, Scope};
@@ -118,6 +119,13 @@ pub fn routes() -> Vec<Route> {
         route(POST, "/api/v1/route", routing, geo::route),
         route(GET, "/api/v1/catalog", card, catalog::catalog),
         route(GET, "/api/v1/catalog/objects", card, catalog::objects),
+        route(GET, "/api/v1/statistics/{source}", card, statistics::values),
+        route(
+            GET,
+            "/api/v1/statistics/{source}/borders",
+            card,
+            statistics::borders,
+        ),
         route(GET, "/api/v1/users", admin, manage::users),
         route(POST, "/api/v1/users", admin, manage::user_create),
         route(PATCH, "/api/v1/users/{id}", admin, manage::user_update),

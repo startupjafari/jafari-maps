@@ -41,6 +41,7 @@ const chunks = {
   route: () => import('./features/route/RouteSheet'),
   layers: () => import('./features/layers/LayersSheet'),
   thing: () => import('./features/object/ThingSheet'),
+  stats: () => import('./features/statistics/StatisticsSheet'),
   places: () => import('./features/places/PlacesSheet'),
   measure: () => import('./features/measure/MeasureSheet'),
   view: () => import('./features/view/ViewSheet'),
@@ -49,6 +50,7 @@ const chunks = {
 const RouteSheet = lazy(chunks.route);
 const LayersSheet = lazy(chunks.layers);
 const ThingSheet = lazy(chunks.thing);
+const StatisticsSheet = lazy(chunks.stats);
 const PlacesSheet = lazy(chunks.places);
 const MeasureSheet = lazy(chunks.measure);
 const ViewSheet = lazy(chunks.view);
@@ -386,6 +388,8 @@ function ActiveSheet() {
       return <MeasureSheet onClose={closePanel} />;
     case 'layers':
       return <LayersSheet onClose={closePanel} />;
+    case 'stats':
+      return <StatisticsSheet onClose={closePanel} />;
     case 'places':
       return <PlacesSheet onClose={closePanel} />;
     case 'view':

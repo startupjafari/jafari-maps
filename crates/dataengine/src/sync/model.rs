@@ -28,10 +28,10 @@ type Index = HashMap<String, (u64, u64)>;
 /// Lines of JSON, as ECMWF writes them. Only fields of the surface.
 fn read_index(data: &[u8], run: i64, step: u16) -> Result<Index, Failure> {
     let bad = || Failure::new("bad_format");
-    let start = chrono::DateTime::from_timestamp(run, 0).ok_or_else(bad)?;
+    let start = crate::time::utc(run).ok_or_else(bad)?;
     let (date, hour) = (
-        start.format("%Y%m%d").to_string(),
-        start.format("%H%M").to_string(),
+        start.strftime("%Y%m%d").to_string(),
+        start.strftime("%H%M").to_string(),
     );
     let step = step.to_string();
     let mut out = Index::new();
@@ -64,10 +64,10 @@ fn read_index(data: &[u8], run: i64, step: u16) -> Result<Index, Failure> {
 impl Job<'_> {
     /// Address of a file of a run.
     fn file(&self, template: &str, run: i64, step: u16) -> String {
-        let t = chrono::DateTime::from_timestamp(run, 0).unwrap_or_default();
+        let t = crate::time::utc(run).unwrap_or_default();
         self.url(template)
-            .replace("{date}", &t.format("%Y%m%d").to_string())
-            .replace("{hour}", &t.format("%H").to_string())
+            .replace("{date}", &t.strftime("%Y%m%d").to_string())
+            .replace("{hour}", &t.strftime("%H").to_string())
             .replace("{step}", &step.to_string())
     }
 

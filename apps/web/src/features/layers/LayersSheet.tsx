@@ -1,5 +1,5 @@
 import { Button, IconButton, Note, Range, State } from '@jafari/maps-ui';
-import { ChevronDown, EyeOff, FolderOpen, Layers, SearchX } from 'lucide-react';
+import { ChartColumn, ChevronDown, EyeOff, FolderOpen, Layers, SearchX } from 'lucide-react';
 import { useDeferredValue, useEffect, useId, useMemo, useState } from 'react';
 import { useLang, useT } from '../../i18n';
 import { type CatalogLayer, isBase, type LayerMarks, nameOf } from '../../lib/catalog';
@@ -160,7 +160,7 @@ function Theme({ layer: l, on, open, onOpen }: { layer: CatalogLayer; on: boolea
               {name}
             </span>
             <span id={`${id}-n`} className="theme__sub">
-              {l.count !== null && l.geometry !== 'raster' && !(l.status === 'empty' && !l.count) && <span className="jm-num">{c.total(l.count)}</span>}
+              {l.count !== null && !l.statistics && l.geometry !== 'raster' && !(l.status === 'empty' && !l.count) && <span className="jm-num">{c.total(l.count)}</span>}
               {on && repeated > 0 && <span className="jm-num">{c.repeatedAll(repeated)}</span>}
               {l.time?.kind === 'forecast' && <span>{c.isForecast}</span>}
               {bad && <StatusTag status={l.status} />}
@@ -170,6 +170,13 @@ function Theme({ layer: l, on, open, onOpen }: { layer: CatalogLayer; on: boolea
         </button>
         <IconButton label={c.settings(name)} icon={ChevronDown} size={18} className="theme__more" aria-expanded={open} aria-controls={open ? `${id}-more` : undefined} onClick={onOpen} />
       </div>
+      {on && l.statistics && (
+        <div className="theme__far">
+          <Button variant="ghost" icon={ChartColumn} onClick={() => go({ panel: 'stats', area: null })}>
+            {t.stats.open}
+          </Button>
+        </div>
+      )}
       {on && far && (
         <div className="theme__far">
           <span>{c.closer}</span>
@@ -225,8 +232,8 @@ function Details({ layer: l, on, far }: { layer: CatalogLayer; on: boolean; far:
           </Button>
         </div>
       )}
-      {on && !base && l.geometry !== 'raster' && !far && <Visible layer={l} />}
-      {l.categories.length > 1 && (
+      {on && !base && !l.statistics && l.geometry !== 'raster' && !far && <Visible layer={l} />}
+      {l.categories.length > 1 && !l.statistics && (
         <div className="stack stack--tight">
           <h4>{c.kinds}</h4>
           {base ? (

@@ -66,6 +66,8 @@ export interface CatalogLayer {
   about: Names;
   /** Data that cannot be had now, and why. There is nothing to switch on. */
   closed: { by: 'needs_agreement' | 'unavailable'; reason: Names } | null;
+  /** Values by territories: not marks but a map of its own, features/statistics. */
+  statistics: boolean;
   /** Layers with the same word may have records of the same events: together they show an event once. */
   sameEvent: string | null;
 }
@@ -132,6 +134,7 @@ function layer(l: Record<string, unknown>): CatalogLayer {
     legend: list(l.legend).flatMap((e) => (hex(e.color) ? [{ color: hex(e.color)!, names: names(e.names) }] : [])),
     about: names(l.about),
     closed: l.readiness === 'needs_agreement' || l.readiness === 'unavailable' ? { by: l.readiness, reason: names(l.reason) } : null,
+    statistics: l.statistics === true,
     sameEvent: text(l.same_event) || null,
   };
 }

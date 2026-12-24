@@ -776,6 +776,8 @@ pub fn source_layer(s: &SourceState, theme: Option<&Theme>) -> Value {
         "status": s.status,
         // Layers with the same word may have records of the same events.
         "same_event": same::group(s),
+        // To be asked for as values by territories, not as marks.
+        "statistics": d.statistics.is_some(),
         "version": current.map(|c| c.version.to_string()),
         "raster": match (&d.raster, current) {
             (Some(r), Some(c)) if d.shape == Shape::Raster => json!({

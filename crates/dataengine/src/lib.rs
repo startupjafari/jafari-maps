@@ -13,6 +13,7 @@ mod layers;
 pub mod model;
 pub mod net;
 mod quality;
+pub mod statistics;
 mod status;
 mod store;
 mod sync;

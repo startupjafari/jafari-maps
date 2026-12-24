@@ -72,13 +72,17 @@ struct End {
     base_digest: Option<String>,
 }
 
+/// 2 has `statistics`, which programs before 0.4.0 do not know: they answer
+/// that the file is newer than they are.
 fn bad(what: &str) -> Error {
     Error::Invalid(format!("layer file: {what}"))
 }
 
 /// 2: what a program before 1.0 cannot read, so it says so.
 fn schema(d: &Definition) -> u32 {
-    let new = d.grid.is_some() || d.mapping.props.iter().any(|p| p.code.is_some());
+    let new = d.grid.is_some()
+        || d.statistics.is_some()
+        || d.mapping.props.iter().any(|p| p.code.is_some());
     1 + u32::from(new)
 }
 

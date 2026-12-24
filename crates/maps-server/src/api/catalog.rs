@@ -73,6 +73,24 @@ fn maps(app: &App, id: Option<&str>, area: Option<[f64; 4]>) -> ApiResult<Maps> 
     })
 }
 
+/// The dataset with the borders of a country: the named one or the most
+/// specific, in the world the member that is this country.
+pub(super) fn dataset(
+    app: &App,
+    id: Option<&str>,
+    country: &str,
+) -> ApiResult<Option<Arc<Dataset>>> {
+    let m = maps(app, id, None)?;
+    let of = |d: &Arc<Dataset>| {
+        let t = d.territory.as_ref();
+        t.is_some_and(|t| t.countries.iter().any(|c| c == country))
+    };
+    Ok(match m.world {
+        Some(_) => m.list.into_iter().find(of),
+        None => m.list.into_iter().next(),
+    })
+}
+
 impl Maps {
     fn ready(&self) -> impl Iterator<Item = (&Arc<Dataset>, &LayerIndex)> {
         self.list.iter().filter_map(|d| match ready(d) {

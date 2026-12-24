@@ -118,9 +118,9 @@ fn nothing_of_a_wrong_run_is_kept() {
     run(&e);
     b.pass(24 * HOUR);
     let next = RUN + 24 * HOUR;
-    let day = chrono::DateTime::from_timestamp(next, 0)
+    let day = crate::time::utc(next)
         .unwrap()
-        .format("%Y%m%d")
+        .strftime("%Y%m%d")
         .to_string();
     let url = |f: &str| format!("https://example.org/{day}/00/{f}");
     let damaged = |change: &dyn Fn(&mut Files)| {

@@ -101,6 +101,12 @@ fn seconds(t: &BrokenDownTime) -> Option<i64> {
     TimeZone::UTC.to_timestamp(at.ok()?).ok().map(whole)
 }
 
+/// Seconds since 1970 as a date and time in UTC, unless that is out of all bounds.
+pub(crate) fn utc(t: i64) -> Option<jiff::civil::DateTime> {
+    let t = Timestamp::from_second(t).ok()?;
+    Some(jiff::tz::Offset::UTC.to_datetime(t))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

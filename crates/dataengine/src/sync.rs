@@ -208,6 +208,14 @@ impl Job<'_> {
         Ok(self.core.fetch.get(get)?)
     }
 
+    /// Reads the answer of the address with this number.
+    fn read(&self, n: usize, bytes: &[u8]) -> Result<formats::Read, Failure> {
+        Ok(match self.d.statistics {
+            Some(_) => crate::statistics::read(self.d, n, bytes)?,
+            None => formats::read(self.r.format, bytes, &self.d.mapping)?,
+        })
+    }
+
     fn download(&self, old: Option<&str>) -> Result<Got, Failure> {
         if self.d.raster.is_some() {
             return self.pyramid();
@@ -238,7 +246,7 @@ impl Job<'_> {
                 replies.push(if r.not_modified {
                     None
                 } else {
-                    Some(formats::read(self.r.format, &r.bytes, &self.d.mapping)?)
+                    Some(self.read(i, &r.bytes)?)
                 });
                 // The parsed ones are, so all together have one limit.
                 let read = replies.iter().flatten().map(|r| r.records.len());
@@ -258,10 +266,13 @@ impl Job<'_> {
                         let mut r = self.fetch(&self.get(self.url(&self.r.urls[i]), None))?;
                         got.bytes += r.transferred;
                         fresh.urls[i] = (r.etag.take(), r.last_modified.take());
-                        formats::read(self.r.format, &r.bytes, &self.d.mapping)?
+                        self.read(i, &r.bytes)?
                     }
                 };
                 all.add(read, &mut got)?;
+            }
+            if self.d.statistics.is_some() {
+                all.records = crate::statistics::join(all.records);
             }
             if fresh.urls.iter().all(|u| u.0.is_some() || u.1.is_some()) {
                 got.validators = serde_json::to_string(&fresh).ok();
@@ -816,6 +827,12 @@ impl Core {
         if e.definition.shape == crate::definition::Shape::Raster {
             return Err(Error::Invalid("a raster source takes no files".into()));
         }
+        // One file is one table of many: a version of it would lose the others.
+        if e.definition.statistics.is_some() {
+            return Err(Error::Invalid(
+                "statistics take no files, only packages".into(),
+            ));
+        }
         let cancel = self.begin(id)?;
         let out = self.new_run(id, "file", RunState::Running).and_then(|run| {
             let mut r = blank(run, self.now());
@@ -963,7 +980,7 @@ impl Core {
         t.bytes = r.transferred;
         let seen = formats::inspect(job.r.format, &r.bytes, &d.mapping);
         (t.fields, t.records) = (seen.fields, seen.records);
-        let read = formats::read(job.r.format, &r.bytes, &d.mapping)?;
+        let read = job.read(0, &r.bytes)?;
         let mut got = Got::default();
         let mut all = Reader::default();
         all.add(read, &mut got)?;

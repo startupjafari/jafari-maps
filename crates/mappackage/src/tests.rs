@@ -742,6 +742,34 @@ fn layers_round_trip() {
     assert_eq!(e.code(), "wrong_kind");
 }
 
+/// Layer files with statistics are of schema 2: only programs that read them
+/// may take the package. Files of a later schema are not packed at all.
+#[test]
+fn layers_of_the_second_schema() {
+    let w = World::new();
+    let pack = |schema: u64| {
+        let (id, p) = layer(&w, &definition("stat"), None, b"{}\n");
+        let text = fs::read_to_string(&p).unwrap();
+        let (head, body) = text.split_once('\n').unwrap();
+        let mut head: serde_json::Value = serde_json::from_str(head).unwrap();
+        head["schema"] = schema.into();
+        fs::write(&p, format!("{head}\n{body}")).unwrap();
+        let out = w.dir.path().join(format!("{schema}.jmp"));
+        let records = [record("stat", None)];
+        create_layers(&[(id, p)], &records, &meta(), &out, &w.key, &()).map(|i| (i, out))
+    };
+    let (one, _) = pack(1).unwrap();
+    assert_eq!(one.platform, "0.3.0");
+    let (two, p) = pack(2).unwrap();
+    assert_eq!(two.platform, env!("CARGO_PKG_VERSION"));
+    let staging = w.b().join("staging");
+    unpack_layers(&p, &staging, &w.trust, &()).unwrap();
+    for schema in [0, 3] {
+        let e = pack(schema).err().unwrap().to_string();
+        assert!(e.contains("another format of the layer"), "{e}");
+    }
+}
+
 #[test]
 fn altered_layers() {
     let w = World::new();

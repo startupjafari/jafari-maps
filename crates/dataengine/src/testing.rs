@@ -199,9 +199,8 @@ pub fn raster(id: &str) -> Definition {
 /// A GRIB2 message as a model would send it: the whole world by 10°, from
 /// 180° E like the files of ECMWF, 16 bits, thousandths.
 pub fn grib(code: [u8; 3], run: i64, hours: u8, sum: bool, f: impl Fn(f64, f64) -> f64) -> Vec<u8> {
-    use chrono::{Datelike, Timelike};
     let time = |t: i64| {
-        let t = chrono::DateTime::from_timestamp(t, 0).unwrap();
+        let t = crate::time::utc(t).unwrap();
         let mut b = (t.year() as u16).to_be_bytes().to_vec();
         b.extend([t.month(), t.day(), t.hour(), t.minute(), t.second()].map(|v| v as u8));
         b
@@ -322,7 +321,7 @@ pub fn model(id: &str) -> Definition {
 /// Files of [`model`] of one run: `t` = latitude / 10 + step, rain grows in
 /// the east only, the wind is 3 to the east and 4 to the north.
 pub fn model_files(run: i64) -> std::collections::HashMap<String, Vec<u8>> {
-    let start = chrono::DateTime::from_timestamp(run, 0).unwrap();
+    let start = crate::time::utc(run).unwrap();
     let mut out = std::collections::HashMap::new();
     for step in [6u8, 12] {
         let h = f64::from(step);
@@ -342,7 +341,7 @@ pub fn model_files(run: i64) -> std::collections::HashMap<String, Vec<u8>> {
         ];
         let (mut index, mut file) = (String::new(), Vec::new());
         for (name, m) in all {
-            let (date, time) = (start.format("%Y%m%d"), start.format("%H%M"));
+            let (date, time) = (start.strftime("%Y%m%d"), start.strftime("%H%M"));
             index += &format!(
                 "{{\"domain\": \"g\", \"date\": \"{date}\", \"time\": \"{time}\", \"step\": \"{step}\", \"levtype\": \"sfc\", \"param\": \"{name}\", \"_offset\": {}, \"_length\": {}}}\n",
                 file.len(),
@@ -350,7 +349,7 @@ pub fn model_files(run: i64) -> std::collections::HashMap<String, Vec<u8>> {
             );
             file.extend(m);
         }
-        let at = start.format("https://example.org/%Y%m%d/%H/");
+        let at = start.strftime("https://example.org/%Y%m%d/%H/");
         out.insert(format!("{at}{step}.index"), index.into_bytes());
         out.insert(format!("{at}{step}.grib2"), file);
     }

@@ -1,0 +1,527 @@
+//! Official statistics by territories: the values with what is counted from
+//! them, and the borders to show them in.
+
+use super::catalog::dataset;
+use super::geo::corrupted;
+use crate::App;
+use crate::auth::Principal;
+use crate::borders::{self, Border};
+use crate::data::Dataset;
+use crate::error::{ApiError, ApiResult, Path, Query};
+use crate::web::{accepts, none_match};
+use axum::Extension;
+use axum::extract::State;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use bytes::Bytes;
+use dataengine::definition::{Definition, Derived, Per};
+use dataengine::statistics::regions::{ALL, Level};
+use dataengine::{Object, SourceState};
+use geocore::{Coord, Polygon};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write as _;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::Duration;
+
+/// Ready to be sent.
+struct Answer {
+    json: Bytes,
+    gzip: Bytes,
+    tag: String,
+}
+
+impl Answer {
+    fn new(v: &Value) -> ApiResult<Arc<Self>> {
+        let json = serde_json::to_vec(v).map_err(ApiError::internal)?;
+        let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(&json).map_err(ApiError::internal)?;
+        Ok(Arc::new(Self {
+            tag: format!("\"{}\"", &blake3::hash(&json).to_hex()[..32]),
+            gzip: z.finish().map_err(ApiError::internal)?.into(),
+            json: json.into(),
+        }))
+    }
+
+    /// To be asked again every time, so that the access is checked every time.
+    fn send(&self, headers: &HeaderMap) -> Response {
+        let packed = accepts(headers, "gzip");
+        let mut r = if none_match(headers, &self.tag) {
+            StatusCode::NOT_MODIFIED.into_response()
+        } else {
+            let body = if packed { &self.gzip } else { &self.json };
+            let mut r = body.clone().into_response();
+            let h = r.headers_mut();
+            let json = HeaderValue::from_static("application/json");
+            h.insert(header::CONTENT_TYPE, json);
+            if packed {
+                h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+            }
+            r
+        };
+        let h = r.headers_mut();
+        for (name, v) in [
+            (header::CACHE_CONTROL, "private, no-cache"),
+            (header::VARY, "Cookie, Authorization, Accept-Encoding"),
+        ] {
+            h.insert(name, HeaderValue::from_static(v));
+        }
+        if let Ok(v) = HeaderValue::from_str(&self.tag) {
+            h.insert(header::ETAG, v);
+        }
+        r
+    }
+}
+
+/// Territories on one dataset.
+struct Land {
+    signature: String,
+    /// In square kilometres, by the place in [`ALL`].
+    areas: Vec<Option<f64>>,
+    borders: Arc<Answer>,
+}
+
+#[derive(Default)]
+struct LandState {
+    ready: Option<Arc<Land>>,
+    /// Signature of the dataset that is being read.
+    running: Option<String>,
+    failed: Option<(String, String)>,
+}
+
+/// The last answers. The key of the values is the dataset, the source, its
+/// version and its description.
+#[derive(Default)]
+pub struct Cache {
+    land: Mutex<LandState>,
+    changed: Condvar,
+    values: Mutex<Option<(String, Arc<Answer>)>>,
+}
+
+/// So long a request waits for the borders before it is told to come again.
+const PATIENCE: Duration = Duration::from_secs(3);
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Of a region the sum of its districts: the border of a region on the shore
+/// goes through the sea, those of the districts do not.
+fn areas(borders: &[Border]) -> Vec<Option<f64>> {
+    let own: BTreeMap<u64, f64> = borders.iter().map(|b| (b.id, b.area / 1e6)).collect();
+    let mut out: Vec<Option<f64>> = ALL.iter().map(|r| own.get(&r.osm).copied()).collect();
+    for level in [Level::District, Level::Region] {
+        for (i, parent) in ALL.iter().enumerate() {
+            let parts: Vec<usize> = ALL
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.parent().is_some_and(|p| p.code == parent.code))
+                .map(|(n, _)| n)
+                .collect();
+            let of_this = parts.first().is_some_and(|n| match level {
+                Level::District => ALL[*n].level == Level::District,
+                _ => ALL[*n].level != Level::District,
+            });
+            if of_this {
+                // Without one of them the sum is not the area.
+                let sum: Option<f64> = parts.iter().map(|n| out[*n]).sum();
+                out[i] = sum.or(out[i]);
+            }
+        }
+    }
+    out
+}
+
+fn geojson(borders: &[Border]) -> Value {
+    // 10 m: the lines have no more after they were simplified.
+    let ring = |r: &Vec<Coord>| {
+        let at = |c: &Coord| json!([short(c.lon_deg()), short(c.lat_deg())]);
+        r.iter().chain(r.first()).map(at).collect::<Vec<_>>()
+    };
+    let polygon = |p: &Polygon| -> Vec<_> {
+        std::iter::once(&p.outer)
+            .chain(&p.holes)
+            .map(ring)
+            .collect()
+    };
+    let codes: BTreeMap<u64, usize> = ALL.iter().enumerate().map(|(i, r)| (r.osm, i)).collect();
+    let features = borders.iter().filter_map(|b| {
+        let r = &ALL[*codes.get(&b.id)?];
+        let shape: Vec<_> = b.shape.iter().map(polygon).collect();
+        Some(json!({
+            "type": "Feature",
+            "id": r.code,
+            "properties": { "level": r.level.id() },
+            "geometry": { "type": "MultiPolygon", "coordinates": shape },
+        }))
+    });
+    json!({ "type": "FeatureCollection", "features": features.collect::<Vec<_>>() })
+}
+
+fn short(v: f64) -> f64 {
+    (v * 1e4).round() / 1e4
+}
+
+fn preparing() -> ApiError {
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "preparing",
+        "the borders of the map are not ready",
+    )
+    .retry(2)
+}
+
+fn measure(d: Option<&Dataset>, signature: String) -> ApiResult<Land> {
+    let borders = match d.and_then(|d| Some((d, d.features.as_ref()?))) {
+        None => Vec::new(),
+        Some((d, f)) => {
+            let index = f.index().ok_or_else(preparing)?;
+            // The country is only needed as a sum.
+            let relations = ALL.iter().filter(|r| r.level != Level::Country);
+            borders::read(&f.file, index, relations.map(|r| r.osm))
+                .map_err(|e| corrupted(d, "features.jgf", e))?
+        }
+    };
+    Ok(Land {
+        areas: areas(&borders),
+        borders: Answer::new(&geojson(&borders))?,
+        signature,
+    })
+}
+
+/// The borders are read once for a version of the dataset, in a thread of
+/// their own: on a slow disk it takes longer than a request may.
+fn land(app: &Arc<App>, d: Option<&Arc<Dataset>>) -> ApiResult<Arc<Land>> {
+    let signature = d.map_or_else(String::new, |d| d.signature().to_hex().to_string());
+    let cache = &app.statistics;
+    let mut now = lock(&cache.land);
+    if let Some(l) = now.ready.as_ref().filter(|l| l.signature == signature) {
+        return Ok(l.clone());
+    }
+    if d.and_then(|d| d.features.as_ref())
+        .is_some_and(|f| f.index().is_none())
+    {
+        return Err(preparing());
+    }
+    if now.running.is_none() {
+        now.running = Some(signature.clone());
+        now.failed = None;
+        let (app, d, key) = (app.clone(), d.cloned(), signature.clone());
+        let work = move || {
+            let read = || measure(d.as_deref(), key.clone());
+            let done = catch_unwind(AssertUnwindSafe(read));
+            let mut now = lock(&app.statistics.land);
+            now.running = None;
+            match done {
+                Ok(Ok(l)) => now.ready = Some(Arc::new(l)),
+                Ok(Err(e)) => now.failed = Some((key, format!("{e:?}"))),
+                Err(_) => now.failed = Some((key, "the borders were not read".into())),
+            }
+            app.statistics.changed.notify_all();
+        };
+        let thread = std::thread::Builder::new().name("borders".into());
+        if let Err(e) = thread.spawn(work) {
+            now.running = None;
+            return Err(ApiError::internal(e));
+        }
+    }
+    let busy = |l: &mut LandState| l.running.as_ref() == Some(&signature);
+    let waited = cache.changed.wait_timeout_while(now, PATIENCE, busy);
+    let (now, _) = waited.unwrap_or_else(|e| e.into_inner());
+    if let Some(l) = now.ready.as_ref().filter(|l| l.signature == signature) {
+        return Ok(l.clone());
+    }
+    match &now.failed {
+        Some((of, why)) if *of == signature => Err(ApiError::internal(why)),
+        _ => Err(preparing()),
+    }
+}
+
+/// A value by territory and year.
+type Values = BTreeMap<(usize, i64), f64>;
+
+/// `None` where a part of the formula is missing: never a zero.
+fn derive(n: &Derived, of: &Values, people: &Values, areas: &[Option<f64>]) -> Values {
+    let count = |i: usize, y: i64| people.get(&(i, y)).copied();
+    let per = |i: usize, y: i64| match n.per {
+        Per::Area => areas.get(i).copied().flatten(),
+        Per::PeopleAtEnd => count(i, y + 1),
+        Per::PeopleOnAverage => Some((count(i, y)? + count(i, y + 1)?) / 2.0),
+    };
+    let one = |(&(i, y), v): (&(usize, i64), &f64)| {
+        let d = per(i, y).filter(|d| *d > 0.0)?;
+        // The rest is not in the numbers it is made of.
+        let v: f64 = format!("{:.5e}", v * n.times / d).parse().ok()?;
+        Some(((i, y), v))
+    };
+    of.iter().filter_map(one).collect()
+}
+
+fn indicator(d: &Definition, id: &str, v: &Values) -> Option<Value> {
+    let s = d.statistics.as_ref()?;
+    let years: BTreeSet<i64> = v.keys().map(|k| k.1).collect();
+    let levels: BTreeSet<&str> = v.keys().map(|k| ALL[k.0].level.id()).collect();
+    let mut out = if let Some(n) = s.derived.iter().find(|n| n.id == id) {
+        let of = s.tables.iter().position(|t| t.id == n.of)?;
+        let t = &s.tables[of];
+        json!({
+            "names": n.names, "unit": n.unit, "decimals": n.decimals, "period": t.period,
+            "about": n.about, "page": t.page, "total": false,
+            "derived": { "of": n.of, "per": n.per, "times": n.times },
+        })
+    } else {
+        let t = s.tables.iter().find(|t| t.id == id)?;
+        let p = d.mapping.props.iter().find(|p| p.id == id)?;
+        json!({
+            "names": p.names, "unit": p.unit, "decimals": t.decimals, "period": t.period,
+            "about": t.about, "page": t.page, "total": t.total, "derived": null,
+        })
+    };
+    out["id"] = json!(id);
+    out["years"] = json!(years);
+    out["levels"] = json!(levels);
+    Some(out)
+}
+
+fn collect(d: &Definition, objects: &[Object], areas: &[Option<f64>]) -> Vec<(String, Values)> {
+    let Some(s) = &d.statistics else {
+        return Vec::new();
+    };
+    let places: BTreeMap<&str, usize> = ALL.iter().enumerate().map(|(i, r)| (r.code, i)).collect();
+    let mut all: BTreeMap<&str, Values> = BTreeMap::new();
+    for o in objects {
+        let code = o.props.get("kato").and_then(Value::as_str);
+        let year = o.props.get("year").and_then(Value::as_i64);
+        // A newer table of territories may have what this one has not.
+        let (Some(&i), Some(year)) = (code.and_then(|c| places.get(c)), year) else {
+            continue;
+        };
+        for t in &s.tables {
+            if let Some(v) = o.props.get(&t.id).and_then(Value::as_f64) {
+                all.entry(&t.id).or_default().insert((i, year), v);
+            }
+        }
+    }
+    let none = Values::new();
+    let people = all.get("population").unwrap_or(&none);
+    let mut out = Vec::new();
+    for t in &s.tables {
+        let Some(own) = all.get(&*t.id) else { continue };
+        out.push((t.id.clone(), own.clone()));
+        for n in s.derived.iter().filter(|n| n.of == t.id) {
+            let v = derive(n, own, people, areas);
+            if !v.is_empty() {
+                out.push((n.id.clone(), v));
+            }
+        }
+    }
+    out
+}
+
+fn answer(
+    s: &SourceState,
+    objects: &[Object],
+    land: &Land,
+    d: Option<&Dataset>,
+) -> ApiResult<Value> {
+    let def = &s.definition;
+    let all = collect(def, objects, &land.areas);
+    let indicators: Vec<Value> = all
+        .iter()
+        .filter_map(|(id, v)| indicator(def, id, v))
+        .collect();
+    let years: Vec<Vec<i64>> = all
+        .iter()
+        .map(|(_, v)| {
+            let y: BTreeSet<i64> = v.keys().map(|k| k.1).collect();
+            y.into_iter().collect()
+        })
+        .collect();
+    let units: Vec<Value> = ALL
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let mut values = serde_json::Map::new();
+            for ((id, v), years) in all.iter().zip(&years) {
+                let own: Vec<_> = years.iter().map(|y| v.get(&(i, *y))).collect();
+                if own.iter().any(Option::is_some) {
+                    values.insert(id.clone(), json!(own));
+                }
+            }
+            json!({
+                "code": r.code,
+                "level": r.level.id(),
+                "parent": r.parent().map(|p| p.code),
+                "names": r.names,
+                "at": r.at,
+                "object": format!("r{}", r.osm),
+                "area": land.areas[i].map(|a| (a * 10.0).round() / 10.0),
+                "values": values,
+            })
+        })
+        .collect();
+    let v = s.current.as_ref();
+    Ok(json!({
+        "source": {
+            "id": def.id,
+            "names": def.names,
+            "about": def.about,
+            "license": def.license.id,
+            "attribution": def.license.attribution,
+            "url": def.license.url,
+            "version": v.map(|v| v.version),
+            "fetched": v.map(|v| super::time(v.fetched)),
+        },
+        // Whose borders and areas these are.
+        "map": d.map(|d| json!({
+            "dataset": d.manifest.id,
+            "version": d.manifest.version,
+            "sources": d.manifest.sources,
+        })),
+        "indicators": indicators,
+        "units": units,
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct Params {
+    dataset: Option<String>,
+}
+
+/// The source, if it has statistics and may be seen, and the dataset.
+fn asked(
+    app: &App,
+    p: &Principal,
+    source: &str,
+    q: &Params,
+) -> ApiResult<(Arc<SourceState>, Option<Arc<Dataset>>)> {
+    let s = app.shown_source(source, p)?;
+    if s.definition.statistics.is_none() || s.current.is_none() {
+        return Err(ApiError::not_found());
+    }
+    let d = dataset(app, q.dataset.as_deref(), "KZ")?;
+    Ok((s, d))
+}
+
+pub async fn values(
+    State(app): State<Arc<App>>,
+    Extension(p): Extension<Principal>,
+    Path(source): Path<String>,
+    Query(q): Query<Params>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let shared = app.clone();
+    app.search_pool
+        .run(move || {
+            let app = shared;
+            let (s, d) = asked(&app, &p, &source, &q)?;
+            let land = land(&app, d.as_ref())?;
+            let key = {
+                let of = (&land.signature, &s.definition, &s.current);
+                let text = serde_json::to_vec(&of).map_err(ApiError::internal)?;
+                blake3::hash(&text).to_hex().to_string()
+            };
+            let kept = lock(&app.statistics.values).clone();
+            if let Some((_, a)) = kept.filter(|k| k.0 == key) {
+                return Ok(a.send(&headers));
+            }
+            let all = dataengine::Query {
+                limit: usize::MAX,
+                ..Default::default()
+            };
+            let engine = app.engine()?;
+            let (objects, _) = engine.query(&source, &all).map_err(|e| match e {
+                dataengine::Error::NotFound => ApiError::not_found(),
+                e => ApiError::internal(e),
+            })?;
+            let a = Answer::new(&answer(&s, &objects, &land, d.as_deref())?)?;
+            *lock(&app.statistics.values) = Some((key, a.clone()));
+            Ok(a.send(&headers))
+        })
+        .await?
+}
+
+pub async fn borders(
+    State(app): State<Arc<App>>,
+    Extension(p): Extension<Principal>,
+    Path(source): Path<String>,
+    Query(q): Query<Params>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let shared = app.clone();
+    app.search_pool
+        .run(move || {
+            let (_, d) = asked(&shared, &p, &source, &q)?;
+            Ok(land(&shared, d.as_ref())?.borders.send(&headers))
+        })
+        .await?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn place(code: &str) -> usize {
+        ALL.iter().position(|r| r.code == code).unwrap()
+    }
+
+    #[test]
+    fn areas_of_regions_are_those_of_their_districts() {
+        let border = |r: &dataengine::statistics::regions::Region, km2: f64| Border {
+            id: r.osm,
+            area: km2 * 1e6,
+            shape: Vec::new(),
+        };
+        let mut all: Vec<Border> = ALL
+            .iter()
+            .filter(|r| r.level != Level::Country)
+            .map(|r| {
+                border(
+                    r,
+                    if r.level == Level::District {
+                        10.0
+                    } else {
+                        9999.0
+                    },
+                )
+            })
+            .collect();
+        let a = areas(&all);
+        let (atyrau, districts) = (place("230000000"), 8.0);
+        assert_eq!(a[atyrau], Some(10.0 * districts));
+        assert_eq!(a[0], Some(228.0 * 10.0));
+        // One district is not on the map: its region has its own border.
+        let gone = &ALL[place("231000000")];
+        all.retain(|b| b.id != gone.osm);
+        let a = areas(&all);
+        assert_eq!(a[atyrau], Some(9999.0));
+        assert_eq!(a[place("231000000")], None);
+        assert_eq!(areas(&[]), vec![None; ALL.len()]);
+    }
+
+    #[test]
+    fn what_is_counted() {
+        let n = |per, times| Derived {
+            id: "x".into(),
+            names: Default::default(),
+            unit: String::new(),
+            of: "y".into(),
+            per,
+            times,
+            decimals: 0,
+            about: Default::default(),
+        };
+        let of: Values = [((1, 2024), 300.0), ((1, 2025), 330.0), ((2, 2024), 5.0)].into();
+        let people: Values = [((1, 2024), 1000.0), ((1, 2025), 2000.0), ((2, 2025), 0.0)].into();
+        let areas = [None, Some(4.0), None];
+        let of_area = derive(&n(Per::Area, 1.0), &of, &people, &areas);
+        assert_eq!(of_area, [((1, 2024), 75.0), ((1, 2025), 82.5)].into());
+        let end = derive(&n(Per::PeopleAtEnd, 10_000.0), &of, &people, &areas);
+        // The population after 2025 is not known yet, that of the second is 0.
+        assert_eq!(end, [((1, 2024), 1500.0)].into());
+        let mean = derive(&n(Per::PeopleOnAverage, 1000.0), &of, &people, &areas);
+        assert_eq!(mean, [((1, 2024), 200.0)].into());
+    }
+}

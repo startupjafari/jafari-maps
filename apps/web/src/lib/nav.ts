@@ -2,7 +2,7 @@ import type { Camera, LngLat } from '@jafari/maps';
 import type { Avoid, Profile, Vehicle } from './api';
 import { createStore, useStore } from './store';
 
-export type Panel = 'search' | 'object' | 'thing' | 'here' | 'route' | 'layers' | 'measure' | 'places' | 'view' | 'about';
+export type Panel = 'search' | 'object' | 'thing' | 'here' | 'route' | 'layers' | 'measure' | 'places' | 'view' | 'about' | 'stats';
 export type AdminTab = 'updates' | 'sources' | 'users' | 'keys' | 'audit';
 
 export interface Thing {
@@ -23,6 +23,8 @@ export interface Nav {
   thing: Thing | null;
   /** Thematic layers the user has switched, by id. */
   layers: LayerChoices;
+  /** A territory of the official statistics, by its code. */
+  area: string | null;
   here: LngLat | null;
   profile: Profile;
   /** At least two entries; null is a point not chosen yet. */
@@ -36,7 +38,7 @@ export interface Nav {
   source: string | null;
 }
 
-const PANELS: readonly Panel[] = ['search', 'object', 'thing', 'here', 'route', 'layers', 'measure', 'places', 'view', 'about'];
+const PANELS: readonly Panel[] = ['search', 'object', 'thing', 'here', 'route', 'layers', 'measure', 'places', 'view', 'about', 'stats'];
 const PROFILES: readonly Profile[] = ['car', 'truck', 'foot', 'bicycle'];
 const AVOID: readonly Avoid[] = ['motorway', 'unpaved', 'ferry'];
 const ADMIN: readonly AdminTab[] = ['updates', 'sources', 'users', 'keys', 'audit'];
@@ -56,6 +58,7 @@ export const EMPTY: Nav = {
   object: null,
   thing: null,
   layers: {},
+  area: null,
   here: null,
   profile: 'car',
   via: [null, null],
@@ -122,6 +125,8 @@ export function parse(hash: string): Nav {
   const what = rest.join('/');
   if (LAYER_ID.test(from) && what && what.length <= 300) nav.thing = { source: from, id: what };
   nav.layers = parseLayers(p.get('l') ?? '');
+  const area = p.get('area');
+  if (area && /^\d{9}$/.test(area)) nav.area = area;
   nav.here = point(p.get('here') ?? undefined);
   nav.dataset = p.get('d')?.slice(0, 64) || null;
   nav.q = (p.get('q') ?? '').slice(0, 200);
@@ -165,6 +170,7 @@ export function serialize(n: Nav): string {
   if (n.q && (n.panel === 'search' || n.panel === 'object')) add('q', n.q);
   if (n.object && n.panel === 'object') add('o', n.object);
   if (n.thing && n.panel === 'thing') add('so', `${n.thing.source}/${n.thing.id}`);
+  if (n.area && n.panel === 'stats') add('area', n.area);
   if (n.here && n.panel === 'here') add('here', text(n.here, 6));
   if (n.panel === 'route') {
     if (n.profile !== 'car') add('by', n.profile);

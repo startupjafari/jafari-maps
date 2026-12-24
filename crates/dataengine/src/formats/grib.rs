@@ -90,10 +90,14 @@ fn signed(b: &[u8], at: usize, n: usize) -> Result<i64> {
 }
 
 fn time(b: &[u8], at: usize) -> Result<i64> {
-    let n = |i: usize, len: usize| int(b, at + i, len).map(|v| v as u32);
-    let day = chrono::NaiveDate::from_ymd_opt(n(0, 2)? as i32, n(2, 1)?, n(3, 1)?);
-    let t = day.and_then(|d| d.and_hms_opt(n(4, 1).ok()?, n(5, 1).ok()?, n(6, 1).ok()?));
-    Ok(t.ok_or(GribError::Damaged)?.and_utc().timestamp())
+    let year = i16::try_from(int(b, at, 2)?).map_err(|_| GribError::Damaged)?;
+    let mut n = [0i8; 5];
+    for (i, n) in n.iter_mut().enumerate() {
+        *n = i8::try_from(int(b, at + 2 + i, 1)?).map_err(|_| GribError::Damaged)?;
+    }
+    let t = jiff::civil::DateTime::new(year, n[0], n[1], n[2], n[3], n[4], 0)
+        .and_then(|t| jiff::tz::Offset::UTC.to_timestamp(t));
+    Ok(t.map_err(|_| GribError::Damaged)?.as_second())
 }
 
 /// Seconds of a number with its unit, table 4.4.

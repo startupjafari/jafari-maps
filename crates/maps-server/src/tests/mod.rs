@@ -17,6 +17,7 @@ mod openapi;
 #[path = "../../../routing/tests/common/mod.rs"]
 mod osm;
 mod sources;
+mod statistics;
 mod terrain;
 mod updates;
 mod world;

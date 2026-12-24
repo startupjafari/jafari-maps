@@ -7,6 +7,7 @@
 mod api;
 mod auth;
 pub mod backup;
+mod borders;
 mod catalog;
 mod checked;
 mod config;
@@ -63,6 +64,7 @@ struct App {
     shown: shown::Cache,
     /// Which records of several sources are of one event.
     same: catalog::same::Cache,
+    statistics: api::statistics::Cache,
     heights: terrain::HeightCache,
     /// Tiles where countries meet.
     world_tiles: Arc<world::tiles::TileCache>,
@@ -270,6 +272,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         engine,
         shown: Default::default(),
         same: Default::default(),
+        statistics: Default::default(),
         heights: terrain::HeightCache::new(l.height_cache_bytes),
         cache: AuthCache::default(),
         origins,
