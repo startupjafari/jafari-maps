@@ -97,7 +97,7 @@ pub fn build(
     b.stats.houses = houses.iter().filter(|h| **h != NONE).count() as u64;
     b.docs.par_iter_mut().for_each(drop_known_spellings);
     progress("write", 0.0);
-    b.write(out, meta, &mut src, &streets, &houses)?;
+    b.write(out, meta, &mut src, &streets, houses)?;
     progress("write", 1.0);
     Ok(b.stats)
 }

@@ -1,6 +1,6 @@
 //! Numbers the documents by importance and writes the sections.
 
-use super::read::{SORT, Source, postcode_of};
+use super::read::{Address, SORT, Source, postcode_of};
 use super::spill::SpillTable;
 use super::streets::{Streets, crossings};
 use super::*;
@@ -54,7 +54,7 @@ impl Builder {
         meta: &str,
         src: &mut Source,
         streets: &Streets,
-        houses: &[u32],
+        houses: Vec<u32>,
     ) -> anyhow::Result<()> {
         // Draft number to final number.
         let mut order: Vec<u32> = (0..self.docs.len() as u32)
@@ -109,46 +109,48 @@ impl Builder {
         w.array(AREA_BUCKETS, &self.areas.buckets)?;
         w.array(AREA_EDGES, &self.areas.edges)?;
 
-        // Houses: sorted by street, number, spelling.
-        let mut by_street: Vec<(u32, u32, u32)> = houses
-            .par_iter()
-            .enumerate()
-            .filter_map(|(i, &street)| {
-                let street = remap(street);
-                if street == NONE {
-                    return None;
-                }
-                let a = &src.addresses()[i];
-                let n = text::HouseNumber::parse(&src.strings[a.number as usize]);
-                Some((street, n.map_or(0, |n| n.lead), i as u32))
-            })
-            .collect();
-        by_street.par_sort_unstable_by(|a, b| {
-            let label = |i: u32| {
-                let a = &src.addresses()[i as usize];
-                // Outlines before points: they are the better place.
-                (&src.strings[a.number as usize], !a.outline(), a.id)
-            };
-            (a.0, a.1)
-                .cmp(&(b.0, b.1))
-                .then_with(|| label(a.2).cmp(&label(b.2)))
-        });
+        // Houses: sorted by street, number, spelling. On the way out each
+        // goes on to the reverse index.
+        let cells = Sorter::new(folder(out), SORT)?;
+        let sorter = Sorter::new(folder(out), SORT)?;
+        (src.addresses().par_chunks(1 << 12))
+            .zip(houses.par_chunks(1 << 12))
+            .try_for_each(|(addresses, streets)| {
+                sorter.with(|w| {
+                    for (a, street) in addresses.iter().zip(streets) {
+                        let street = remap(*street);
+                        if street != NONE {
+                            push_house(w, street, &src.strings[a.number as usize], a);
+                        }
+                    }
+                })
+            })?;
+        drop(houses);
         let mut house_table = SpillTable::new(folder(out))?;
         let mut house_list: HashMap<u32, u64> = HashMap::new();
-        for run in by_street.chunk_by(|a, b| a.0 == b.0) {
-            let mut list = Vec::with_capacity(run.len());
-            for (_, lead, i) in run {
-                let a = &src.addresses()[*i as usize];
-                list.push(House {
-                    lead: *lead,
-                    label: src.strings[a.number as usize].as_str().into(),
-                    id: a.id,
-                    at: a.at(),
-                });
+        let mut sorted = sorter.finish()?.peekable();
+        let mut run: Vec<Sorted> = Vec::new();
+        while let Some(r) = sorted.next().transpose()? {
+            let street = street_of(&r);
+            run.push(r);
+            if matches!(sorted.peek(), Some(Ok(next)) if street_of(next) == street) {
+                continue;
             }
-            house_list.insert(run[0].0, house_list.len() as u64);
+            let list: Vec<(House, [u8; 2])> = (run.iter())
+                .map(|r| read_house(r).context(DAMAGED))
+                .collect::<Result<_, _>>()?;
+            cells.with(|w| {
+                for ((h, half), index) in list.iter().zip(0..) {
+                    let (at, half) = (h.at, *half);
+                    What::House { index, at, half }.push(w, cell_key(cell_of(at)), street);
+                }
+            })?;
+            let list: Vec<House> = list.into_iter().map(|h| h.0).collect();
+            house_list.insert(street, house_list.len() as u64);
             house_table.push(&encode_houses(&list))?;
+            run.clear();
         }
+        drop(sorted);
         spilled(&mut w, HOUSES, house_table)?;
 
         let mut cross: Vec<(u32, u32, Coord)> = crossings(streets, &src.lines)
@@ -201,26 +203,7 @@ impl Builder {
         self.write_terms(&mut w, &order)?;
 
         // The reverse index.
-        let sorter = Sorter::new(folder(out), SORT)?;
-        let runs: Vec<_> = by_street.chunk_by(|a, b| a.0 == b.0).collect();
-        runs.par_chunks(1 << 10).try_for_each(|runs| {
-            sorter.with(|w| {
-                for run in runs {
-                    for (n, (street, _, i)) in run.iter().enumerate() {
-                        let a = &src.addresses()[*i as usize];
-                        let what = What::House {
-                            index: n as u32,
-                            at: a.at(),
-                            half: a.half,
-                        };
-                        what.push(w, cell_key(cell_of(a.at())), *street);
-                    }
-                }
-            })
-        })?;
-        drop(runs);
-        drop(by_street);
-        sorter.with(|w| {
+        cells.with(|w| {
             for (new, d) in hot.iter().enumerate() {
                 if Class(d.class).layer() == Some(Layer::Poi) {
                     What::Object.push(w, cell_key(cell_of(d.coord())), new as u32);
@@ -228,7 +211,7 @@ impl Builder {
             }
         })?;
         streets.list.par_chunks(1 << 10).try_for_each(|list| {
-            sorter.with(|w| {
+            cells.with(|w| {
                 for s in list {
                     let doc = remap(s.doc);
                     for line in streets.lines(s, &src.lines) {
@@ -237,24 +220,24 @@ impl Builder {
                 }
             })
         })?;
-        let mut cells = SpillTable::new(folder(out))?;
+        let mut cell_table = SpillTable::new(folder(out))?;
         let mut keys: Vec<u32> = Vec::new();
         let mut items: Vec<CellItem> = Vec::new();
-        for r in sorter.finish()? {
+        for r in cells.finish()? {
             let item = CellItem::read(&r?)?;
             if items.first().is_some_and(|i| i.cell != item.cell) {
                 keys.push(items[0].cell);
-                cells.push(&encode_cell(&items))?;
+                cell_table.push(&encode_cell(&items))?;
                 items.clear();
             }
             items.push(item);
         }
         if let Some(last) = items.first() {
             keys.push(last.cell);
-            cells.push(&encode_cell(&items))?;
+            cell_table.push(&encode_cell(&items))?;
         }
         w.array(CELL_KEYS, &keys)?;
-        spilled(&mut w, CELLS, cells)?;
+        spilled(&mut w, CELLS, cell_table)?;
         w.finish()?;
         self.stats.bytes = std::fs::metadata(out)?.len();
         Ok(())
@@ -440,6 +423,44 @@ impl What {
     }
 }
 
+const DAMAGED: &str = "a temporary file is damaged";
+
+/// The key and the bytes stand in the order of houses in a list: number,
+/// spelling, outlines before points (they are the better place), id.
+fn push_house(w: &mut Writer, street: u32, label: &str, a: &Address) {
+    let lead = text::HouseNumber::parse(label).map_or(0, |n| n.lead);
+    let mut data = label.as_bytes().to_vec();
+    // Less than any letter: «10» stands before «10А».
+    data.extend_from_slice(&[0, u8::from(!a.outline())]);
+    data.extend_from_slice(&a.id.to_be_bytes());
+    put_coord(&mut data, a.at());
+    data.extend_from_slice(&a.half);
+    w.push([u64::from(street) << 32 | u64::from(lead), 0], &data);
+}
+
+fn street_of(r: &Sorted) -> u32 {
+    (r.key[0] >> 32) as u32
+}
+
+fn read_house(r: &Sorted) -> Option<(House<'_>, [u8; 2])> {
+    let (rest, half) = r.data.split_last_chunk::<2>()?;
+    let (rest, at) = rest.split_last_chunk::<8>()?;
+    let (rest, id) = rest.split_last_chunk::<8>()?;
+    let label = std::str::from_utf8(rest.get(..rest.len().checked_sub(2)?)?).ok()?;
+    let house = House {
+        lead: r.key[0] as u32,
+        label: label.into(),
+        id: u64::from_be_bytes(*id),
+        at: read_coord(at)?,
+    };
+    Some((house, *half))
+}
+
+fn read_coord(b: &[u8]) -> Option<Coord> {
+    let v = |b: &[u8]| Some((u32::from_be_bytes(*b.first_chunk()?) ^ 1 << 31) as i32);
+    Some(Coord::new(v(b)?, v(b.get(4..)?)?))
+}
+
 /// Bytes in the order of the numbers.
 fn put_coord(out: &mut Vec<u8>, c: Coord) {
     for v in [c.lon, c.lat] {
@@ -449,15 +470,11 @@ fn put_coord(out: &mut Vec<u8>, c: Coord) {
 
 impl CellItem {
     fn read(r: &Sorted) -> anyhow::Result<Self> {
-        let coord = |b: &[u8]| {
-            let v = |b: &[u8]| Some((u32::from_be_bytes(*b.first_chunk()?) ^ 1 << 31) as i32);
-            Some(Coord::new(v(b)?, v(b.get(4..)?)?))
-        };
         let what = match r.key[1] >> 32 {
             0 => What::House {
                 index: r.key[1] as u32,
-                at: coord(&r.data).context("a temporary file is damaged")?,
-                half: *r.data.last_chunk().context("a temporary file is damaged")?,
+                at: read_coord(&r.data).context(DAMAGED)?,
+                half: *r.data.last_chunk().context(DAMAGED)?,
             },
             1 => What::Object,
             _ => What::Piece(
@@ -465,7 +482,7 @@ impl CellItem {
                     .as_chunks::<8>()
                     .0
                     .iter()
-                    .filter_map(|b| coord(b))
+                    .filter_map(|b| read_coord(b))
                     .collect(),
             ),
         };
