@@ -4,7 +4,8 @@
 # Before the first tag, in the settings of the repository:
 #   environment `release` with required reviewers and only tags v*;
 #   its secret JMAPS_RELEASE_KEY: the whole file made by `jmaps package keygen`;
-#   its variable JMAPS_RELEASE_PUB: the file .pub beside it.
+#   and a variable of the repository, not of the environment, as the check of
+#   the installation reads it too: JMAPS_RELEASE_PUB, the file .pub beside it.
 name: Release
 
 on:

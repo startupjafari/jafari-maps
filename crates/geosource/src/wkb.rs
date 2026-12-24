@@ -76,18 +76,23 @@ impl Reader<'_> {
 
     fn polygon(&mut self, ordinates: usize) -> Option<Polygon> {
         let n = self.count(4)?;
-        let mut rings = Vec::with_capacity(n);
+        let mut outer = None;
+        let mut holes = Vec::new();
         for _ in 0..n {
             let mut r = self.line(ordinates)?;
             if r.len() > 1 && r.first() == r.last() {
                 r.pop();
             }
-            rings.push(r);
+            if outer.is_none() {
+                outer = Some(r);
+            } else if !r.is_empty() {
+                // An empty hole is four bytes here and many more in memory.
+                holes.push(r);
+            }
         }
-        let mut rings = rings.into_iter();
         Some(Polygon {
-            outer: rings.next()?,
-            holes: rings.collect(),
+            outer: outer?,
+            holes,
         })
     }
 
@@ -97,7 +102,7 @@ impl Reader<'_> {
         mut read: impl FnMut(&mut Self, usize) -> Option<T>,
     ) -> Option<Vec<T>> {
         let n = self.count(5)?;
-        let mut out = Vec::with_capacity(n);
+        let mut out = Vec::with_capacity(n.min(1024));
         for _ in 0..n {
             let (k, ordinates) = self.head()?;
             if k != kind {
@@ -140,6 +145,18 @@ mod tests {
             out.extend(x.to_le_bytes());
             out.extend(y.to_le_bytes());
         }
+    }
+
+    #[test]
+    fn empty_holes_take_no_memory() {
+        let mut p = Vec::new();
+        put(&mut p, 3, &[100_001, 3]);
+        xy(&mut p, &[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]);
+        p.extend(vec![0; 4 * 100_000]);
+        let Some(Geometry::Polygons(p)) = parse(&p) else {
+            panic!()
+        };
+        assert_eq!((p[0].outer.len(), p[0].holes.capacity()), (3, 0));
     }
 
     #[test]
