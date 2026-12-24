@@ -6,6 +6,7 @@
 //! plan until the caller repeats its size as a confirmation.
 
 use crate::cells;
+use crate::patient;
 use crate::registry::{self, Region, Source};
 use md5::Md5;
 use serde::Serialize;
@@ -637,8 +638,8 @@ pub fn import(
         if !plain(name) {
             return Err(FetchError::Unknown("a safe file name"));
         }
-        let mut from = File::open(path)?;
-        check_space(&dir, from.metadata()?.len())?;
+        let mut from = patient::open(path)?;
+        check_space(&dir, from.get_ref().metadata()?.len())?;
         let part = dir.join(format!("{name}.part"));
         let mut to = OpenOptions::new()
             .read(true)
@@ -699,10 +700,10 @@ pub fn plan_geonames(client: &Client, region: &Region) -> Result<Plan> {
 
 /// MD5 of a file as the OSM mirrors write it.
 pub fn md5_of(path: &Path) -> Result<String> {
-    hash::<Md5>(&mut File::open(path)?)
+    hash::<Md5>(&mut patient::open(path)?)
 }
 
-fn hash<D: Digest>(file: &mut File) -> Result<String> {
+fn hash<D: Digest>(file: &mut impl Read) -> Result<String> {
     let mut h = D::new();
     let mut buf = vec![0; 1 << 20];
     loop {
