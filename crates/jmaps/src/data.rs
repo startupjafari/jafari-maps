@@ -189,9 +189,9 @@ pub fn fetch(data: &Path, o: &Fetch) -> Result<()> {
         }
         if region.origin == registry::Origin::Cut {
             bail!(tr!(
-                kk: "{id} — біз бөлген ел бөлігі, оны ешкім жарияламайды: ғаламшар файлынан `{split}` кесіп алады",
-                ru: "{id} — часть страны, которую делим мы, её никто не публикует: из файла планеты её вырезает `{split}`",
-                en: "{id} is a part of a country that only we divide so, nobody publishes it: `{split}` cuts it out of the planet file"));
+                kk: "{id} үзіндісін ешкім бөлек жарияламайды: оны ғаламшар файлынан `{split}` кесіп алады",
+                ru: "выгрузку {id} никто отдельно не публикует: её вырезает из файла планеты `{split}`",
+                en: "nobody publishes an extract of {id}: `{split}` cuts it out of the planet file"));
         }
         let url = region.latest_url();
         let command = format!("jmaps import {id} --source osm --version <YYMMDD> <file>");

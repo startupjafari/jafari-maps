@@ -1,23 +1,27 @@
 #!/usr/bin/env python3
 """Writes ../src/regions.rs and outlines.bin: the regions that make up the world.
 
-Usage: python3 regions.py <index.json> <sizes.json> <directory of .poly> <directory of CLDR>
+Usage: python3 regions.py <index.json> <sizes.json> <directory of .poly> <directory of CLDR> <countries.zip>
 
   index.json   https://download.geofabrik.de/index-v1-nogeom.json
   sizes.json   {id: [megabytes, ...]} from HEAD requests
   .poly        the outline next to every extract, `/` in ids written as `_`
   CLDR         main/{kk,ru,en}/territories.json of cldr-localenames-full 47.0.0
                as kk.json, ru.json, en.json (Unicode License v3)
+  countries    ne_10m_admin_0_countries.zip of Natural Earth 5.1.1 (public
+               domain): where the islands are that Geofabrik has nowhere
 
 Only the standard library. Run again when Geofabrik adds or splits extracts.
 """
 import json
 import struct
+import math
 import sys
+import zipfile
 import zlib
 
-index, sizes, polys, cldr = sys.argv[1:5]
-DATE = sys.argv[5] if len(sys.argv) > 5 else "2026-12-24"
+index, sizes, polys, cldr, countries = sys.argv[1:6]
+DATE = sys.argv[6] if len(sys.argv) > 6 else "2026-12-24"
 
 # Extracts that repeat others: groups of countries and parts of countries.
 REPEATS = {
@@ -36,6 +40,17 @@ MORE_MB = {
     "mayotte": 10.99, "bermuda": 2.05, "falklands": 5.59, "us/puerto-rico": 74.64,
 }
 CARIBBEAN = "TT BB LC AG KN DM GD VC KY TC VG VI AI MS SX MF BL AW CW BQ".split()
+# In no extract. Region, code of ISO 3166-1, code in Natural Earth and the
+# parts to take there, continent of UN M49. The outline is a box around each
+# island; what others have already is left out. Nobody tells their size.
+ISLANDS = [
+    ("bouvet-island", "BV", "NOR", lambda box: box[3] < 0, "south-america"),
+    ("south-georgia", "GS", "SGS", lambda box: True, "south-america"),
+    ("french-southern-territories", "TF", "ATF", lambda box: True, "africa"),
+    ("british-indian-ocean-territory", "IO", "IOT", lambda box: True, "africa"),
+    ("us-outlying-islands", "UM", "UMI", lambda box: True, "australia-oceania"),
+]
+AROUND = 0.35  # degrees of latitude, more than the 12 miles of a coastal sea
 # Too large to build at once: made of parts. Megabytes from the page
 # https://download.geofabrik.de/north-america/us/index.html, 2026-12-24.
 PARTS = {
@@ -189,6 +204,63 @@ for key in list(mb) + list(MORE) + list(whole):
     (divided if key in PARTS or key in CUTS else rows).append((key.split("/")[-1], path, top, codes + INSIDE.get(key, []), a3, name, size, key))
 rows.append(("caribbean", "central-america", "central-america", CARIBBEAN, None,
              named([NAMES["caribbean"]]), 798.06, "central-america"))
+
+
+def shapes():
+    """Boxes of the parts of every country, by ADM0_A3."""
+    with zipfile.ZipFile(countries) as z:
+        shp, dbf = (z.read(f"ne_10m_admin_0_countries.{e}") for e in ("shp", "dbf"))
+    n, head, size = struct.unpack("<IHH", dbf[4:12])
+    at, field = 1, None
+    for i in range(32, head - 1, 32):
+        if dbf[i:i + 11].rstrip(b"\0") == b"ADM0_A3":
+            field = (at, dbf[i + 16])
+        at += dbf[i + 16]
+    out, p = {}, 100
+    for k in range(n):
+        length = struct.unpack(">I", shp[p + 4:p + 8])[0] * 2
+        rec = shp[p + 8:p + 8 + length]
+        p += 8 + length
+        start = head + k * size + field[0]
+        key = dbf[start:start + field[1]].decode().strip()
+        count, total = struct.unpack("<II", rec[36:44])
+        parts = struct.unpack(f"<{count}I", rec[44:44 + 4 * count]) + (total,)
+        points = struct.unpack(f"<{2 * total}d", rec[44 + 4 * count:44 + 4 * count + 16 * total])
+        for a, b in zip(parts, parts[1:]):
+            x, y = points[2 * a:2 * b:2], points[2 * a + 1:2 * b:2]
+            out.setdefault(key, []).append([min(x), min(y), max(x), max(y)])
+    return out
+
+
+def inside(rings, p):
+    """Even-odd over all rings: holes count too."""
+    odd = False
+    for _, ring in rings:
+        for a, b in zip(ring[-1:] + ring[:-1], ring):
+            if (a[1] > p[1]) != (b[1] > p[1]):
+                odd ^= p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+    return odd
+
+
+known = [clipped(outline(r[7]), r[8]) if len(r) > 8 else outline(r[7]) for r in rows]
+parts = shapes()
+own = {}
+for rid, code, a3, wanted, top in ISLANDS:
+    boxes = []
+    for b in filter(wanted, parts[a3]):
+        centre = [(b[0] + b[2]) / 2 * 1e7, (b[1] + b[3]) / 2 * 1e7]
+        if any(inside(o, centre) for o in known):
+            continue
+        dx = AROUND / math.cos(math.radians(max(abs(b[1]), abs(b[3]))))
+        new = [b[0] - dx, b[1] - AROUND, b[2] + dx, b[3] + AROUND]
+        meets = lambda o: o[0] <= new[2] and new[0] <= o[2] and o[1] <= new[3] and new[1] <= o[3]
+        while hit := [o for o in boxes if meets(o)]:
+            boxes = [o for o in boxes if o not in hit]
+            new = [f(o[i] for o in hit + [new]) for i, f in enumerate((min, min, max, max))]
+        boxes.append(new)
+    corners = lambda b: [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])]
+    own[rid] = [(False, [tuple(round(v * 1e7) for v in c) for c in corners(b)]) for b in sorted(boxes)]
+    rows.append((rid, None, top, [code], a3 if a3 not in ("NOR", "UMI") else None, named([code]), 1, rid))
 rows.sort()
 assert len({r[0] for r in rows}) == len(rows)
 
@@ -235,7 +307,7 @@ zig = lambda v: varint(v << 1 if v >= 0 else (-v << 1) - 1)
 blob = bytearray(varint(len(rows)))
 for r in rows:
     body = bytearray()
-    rings = outline(r[7])
+    rings = own.get(r[0]) or outline(r[7])
     if len(r) > 8:
         rings = clipped(rings, r[8])
     body += varint(len(rings))

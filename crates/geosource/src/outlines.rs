@@ -103,6 +103,19 @@ mod tests {
         assert!(!has("russia-west", 60.6, 56.8) && has("russia-east", 60.6, 56.8));
         assert!(has("germany-north", 10.0, 53.5) && !has("germany-north", 11.5, 48.1));
         assert!(has("canada-north", -120.0, 65.0) && !has("canada-west", -120.0, 65.0));
+        // Islands that Geofabrik has in no extract, by Natural Earth.
+        for (id, lon, lat) in [
+            ("bouvet-island", 3.42, -54.42),
+            ("south-georgia", -36.5, -54.4),
+            ("french-southern-territories", 69.5, -49.3),
+            ("french-southern-territories", 51.77, -46.39),
+            ("british-indian-ocean-territory", 72.43, -7.3),
+            ("us-outlying-islands", -169.53, 16.73),
+        ] {
+            let box_of = |p: &Polygon| BBox::of(p.outer.iter().copied());
+            let at = Coord::from_degrees(lon, lat);
+            assert!(limits(id).iter().any(|p| box_of(p).contains(at)), "{id}");
+        }
         // The hole is Lesotho.
         assert!(limits("south-africa").iter().any(|p| !p.holes.is_empty()));
         assert!(limits("europe").is_empty() && limits("atlantis").is_empty());

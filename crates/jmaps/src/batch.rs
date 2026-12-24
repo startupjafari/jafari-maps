@@ -211,11 +211,11 @@ struct Rates {
     temporary: f64,
 }
 
-/// Measured on Kazakhstan, see `docs/DATASETS.md`.
+/// Measured on Kazakhstan, 24.12.2026, for extracts cut here; see `docs/DATASETS.md`.
 const MEASURED: Rates = Rates {
-    map: 1.65,
-    routes: 2.31,
-    temporary: 1.5,
+    map: 1.75,
+    routes: 0.31,
+    temporary: 1.6,
 };
 
 /// Extracts cut here have no authors, versions and times, so they are smaller

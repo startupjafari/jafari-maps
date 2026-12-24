@@ -180,8 +180,8 @@ pub fn source(id: &str) -> Option<&'static Source> {
 pub enum Origin {
     /// Path on the Geofabrik server, for example `asia/kazakhstan`.
     Geofabrik(&'static str),
-    /// Part of a country that is too large to build at once: nobody publishes
-    /// it, `jmaps world split` cuts it out of the planet.
+    /// Part of a country that is too large to build at once, or islands that
+    /// no extract has: `jmaps world split` cuts them out of the planet.
     Cut,
     /// The whole planet from openstreetmap.org.
     Planet,
@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn the_world_has_every_country_once() {
-        assert_eq!(COUNTRIES.len(), 213);
+        assert_eq!(COUNTRIES.len(), 218);
         // The members of the United Nations and the two observers, from
         // https://www.un.org/en/about-us/member-states (24.12.2026).
         let members = "AF AL DZ AD AO AG AR AM AU AT AZ BS BH BD BB BY BE BZ BJ BT BO BA BW BR BN \
@@ -393,6 +393,7 @@ mod tests {
         for whole in ["germany", "france", "russia", "canada"] {
             assert!(region(whole).is_some() && !COUNTRIES.iter().any(|r| r.id == whole));
         }
+        assert_eq!(iso2("ATF"), Some("TF"));
         assert_eq!(iso2("DEU"), Some("DE"));
         assert_eq!(iso2("KAZ"), Some("KZ"));
         assert_eq!(iso2("USA"), Some("US"));
