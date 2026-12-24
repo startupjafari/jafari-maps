@@ -112,29 +112,11 @@ fn claim(set: usize, polys: &[Polygon]) -> Claim {
 /// What reaches the edge of the world goes on past it: tiles are looked at
 /// with a frame, and past the 180th meridian nobody else begins.
 fn beyond(ring: &[World], axis: usize) -> Vec<World> {
-    let n = ring.len();
-    let edge = |p: &World| match p[axis] {
+    crate::clip::beyond(ring, axis, |v| match v {
         v if v <= 0.0 => Some(-SIDE),
         v if v >= SIDE - 1.0 => Some(2.0 * SIDE),
         _ => None,
-    };
-    let mut out = Vec::with_capacity(n);
-    for (i, p) in ring.iter().enumerate() {
-        let Some(to) = edge(p) else {
-            out.push(*p);
-            continue;
-        };
-        let along = |i: usize| edge(&ring[i % n]) == Some(to);
-        let mut moved = *p;
-        moved[axis] = to;
-        match (along(i + n - 1), along(i + 1)) {
-            (true, true) => out.push(moved),
-            (false, true) => out.extend([*p, moved]),
-            (true, false) => out.extend([moved, *p]),
-            (false, false) => out.push(*p),
-        }
-    }
-    out
+    })
 }
 
 /// Even-odd rule.

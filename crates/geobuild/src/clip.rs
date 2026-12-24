@@ -127,6 +127,29 @@ pub(crate) fn cut_line(line: &[P], axis: usize, at: f64, sign: f64, out: &mut Ve
     out.retain(|l| l.len() >= 2);
 }
 
+/// Stretches a ring along one axis: `edge` tells where a coordinate that lies
+/// on an edge goes. The rest of the ring keeps its place and its directions.
+pub(crate) fn beyond(ring: &[P], axis: usize, edge: impl Fn(f64) -> Option<f64>) -> Vec<P> {
+    let n = ring.len();
+    let mut out = Vec::with_capacity(n + 4);
+    for (i, p) in ring.iter().enumerate() {
+        let Some(to) = edge(p[axis]) else {
+            out.push(*p);
+            continue;
+        };
+        let along = |i: usize| edge(ring[i % n][axis]) == Some(to);
+        let mut moved = *p;
+        moved[axis] = to;
+        match (along(i + n - 1), along(i + 1)) {
+            (true, true) => out.push(moved),
+            (false, true) => out.extend([*p, moved]),
+            (true, false) => out.extend([moved, *p]),
+            (false, false) => out.push(*p),
+        }
+    }
+    out
+}
+
 fn cut(parts: &[Vec<P>], area: bool, r: &Range) -> Vec<Vec<P>> {
     let (lo, hi) = r.window();
     let mut parts: Vec<Vec<P>> = parts.to_vec();

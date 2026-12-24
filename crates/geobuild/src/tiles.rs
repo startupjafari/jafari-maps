@@ -15,7 +15,7 @@ use geocore::{
     geodesy, hilbert,
 };
 use geoformat::features::FeatureFile;
-use geoformat::tile::{self, EXTENT, Tile, TileFeature, TileGeom, TileLayer, Value, keys};
+use geoformat::tile::{self, BUFFER, EXTENT, Tile, TileFeature, TileGeom, TileLayer, Value, keys};
 use geoformat::{BlobWriter, ContainerWriter, FileKind};
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap};
@@ -804,10 +804,21 @@ impl Cutter<'_> {
             if !self.zooms.contains(&z) {
                 continue;
             }
+            // The world goes on past the 180th meridian: without the buffer a
+            // light line would be seen between its two edges.
+            let side = f64::from(EXTENT) * f64::from(1u32 << z);
+            let edge = |x: f64| match x {
+                x if x <= 0.0 => Some(-f64::from(BUFFER)),
+                x if x >= side => Some(side + f64::from(BUFFER)),
+                _ => None,
+            };
             for rings in &polys {
                 let parts = rings
                     .iter()
-                    .map(|r| r.iter().map(|v| float(grid(v.at, z))).collect())
+                    .map(|r| {
+                        let r: Vec<clip::P> = r.iter().map(|v| float(grid(v.at, z))).collect();
+                        clip::beyond(&r, 0, edge)
+                    })
                     .collect();
                 clip::split(parts, true, self.regions[z as usize], &mut |at, parts| {
                     let parts: Vec<_> = parts.iter().map(|p| local(at, p)).collect();
@@ -1260,6 +1271,61 @@ mod tests {
         for f in drawn {
             assert_eq!(f.parts.len(), 1);
             assert_eq!(f.str(keys::LEFT).is_some(), f.id == list[0].id);
+        }
+    }
+
+    /// A polygon that ends at the 180th meridian fills the buffer past it, at
+    /// every zoom and from both sides; one that ends before it does not.
+    #[test]
+    fn areas_go_on_past_the_edge_of_the_world() {
+        use geocore::{FeatureId, SourceKind};
+        use geoformat::features::{FeatureWriter, write_boxes};
+        let dir = tempfile::tempdir().unwrap();
+        let path = |n: &str| dir.path().join(n);
+        let area = |id, class, west: f64, east: f64| Feature {
+            id: FeatureId::new(SourceKind::Way, id),
+            class,
+            geometry: Geometry::Polygons(vec![Polygon {
+                outer: [(west, -18.0), (east, -18.0), (east, -16.0), (west, -16.0)]
+                    .map(|(x, y)| Coord::from_degrees(x, y))
+                    .to_vec(),
+                holes: vec![],
+            }]),
+            attrs: Attrs::default(),
+        };
+        let list = [
+            area(1, Class::OCEAN, 178.0, 180.0),
+            area(2, Class::OCEAN, -180.0, -178.0),
+            area(3, Class::FOREST, 179.0, 179.999),
+        ];
+        let mut w = ContainerWriter::create(&path("f"), FileKind::Features).unwrap();
+        let mut fw = FeatureWriter::new(&mut w).unwrap();
+        fw.push(FeatureWriter::prepare(&list).unwrap()).unwrap();
+        let boxes = fw.finish().unwrap();
+        write_boxes(&mut w, &boxes).unwrap();
+        w.finish().unwrap();
+        build_tiles(&path("f"), &path("t"), &TileOptions::default(), &|_, _| {}).unwrap();
+        let c = geoformat::Container::open(&path("t"), FileKind::Tiles).unwrap();
+        let blobs = c.blobs(geoformat::tile::BLOBS).unwrap();
+        for z in [5, 9, 14] {
+            for (lon, far) in [(180.0, EXTENT + BUFFER), (-180.0, -BUFFER)] {
+                let at = WorldPoint::from_coord(Coord::from_degrees(lon, -17.0));
+                let id = TileId::containing(at, z);
+                let tile = Tile::from_blob(blobs.get(id.key()).unwrap().unwrap()).unwrap();
+                let xs = |l: Layer| {
+                    let parts = tile
+                        .layer(l)
+                        .unwrap()
+                        .features
+                        .iter()
+                        .flat_map(|f| &f.parts);
+                    parts.flatten().map(|p| p[0]).collect::<Vec<_>>()
+                };
+                assert!(xs(Layer::Water).contains(&far), "{z} {lon}");
+                if z == 14 && lon > 0.0 {
+                    assert!(xs(Layer::Land).iter().all(|x| *x < EXTENT));
+                }
+            }
         }
     }
 
