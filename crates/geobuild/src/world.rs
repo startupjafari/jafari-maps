@@ -51,6 +51,9 @@ pub fn build_base(dir: &Path, out: &Path, meta: &str, progress: Progress) -> Res
         max_zoom: BASE_ZOOM,
         world: None,
         meta: meta.into(),
+        // Borders on land end at 141° E: New Zealand and Hawaii are beyond.
+        everywhere: true,
+        sparse_sea: true,
         ..Default::default()
     };
     lands(dir)?.write(&out.join(Lands::FILE))?;

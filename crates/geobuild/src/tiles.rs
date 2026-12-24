@@ -40,6 +40,8 @@ pub struct TileOptions {
     /// Leave out tiles below one of open sea, see [`Tile::is_open_sea`]: for
     /// parts of the world map, where the reader fills them in.
     pub sparse_sea: bool,
+    /// Make tiles of the whole world at every zoom, not only around the data.
+    pub everywhere: bool,
 }
 
 impl Default for TileOptions {
@@ -49,6 +51,7 @@ impl Default for TileOptions {
             world: None,
             meta: "{}".into(),
             sparse_sea: false,
+            everywhere: false,
         }
     }
 }
@@ -96,11 +99,14 @@ fn build(
     for (i, zooms) in passes.into_iter().enumerate() {
         let from = 0.1 + share * i as f32;
         let progress = |step: &str, f: f32| progress(step, from + share * f);
+        let bbox = if opts.everywhere {
+            BBox::EMPTY
+        } else {
+            survey.bbox
+        };
         let cutter = Cutter {
             max: opts.max_zoom,
-            regions: (0..=opts.max_zoom)
-                .map(|z| region(&survey.bbox, z))
-                .collect(),
+            regions: (0..=opts.max_zoom).map(|z| region(&bbox, z)).collect(),
             survey: &survey,
             zooms,
         };
@@ -278,7 +284,7 @@ pub fn is_built(b: &BBox, t: TileId) -> bool {
     (0..2).all(|i| r.min[i] <= at[i] && at[i] < r.max[i])
 }
 
-/// Tiles to build at a zoom: the world first, then the data with a margin
+/// Tiles to build at a zoom: the world first or for an empty box, then the data with a margin
 /// that shrinks as the map gets closer.
 fn region(b: &BBox, z: u8) -> Range {
     let n = 1i64 << z;
@@ -1229,6 +1235,10 @@ mod tests {
         w.finish().unwrap();
 
         let opts = TileOptions::default();
+        // The whole world, wherever the borders are.
+        let far = TileId::containing(WorldPoint::from_coord(at(0.7, 0.7)), 14);
+        let nowhere = BBox::of([at(-60.0, 0.0), at(-59.0, 1.0)]);
+        assert!(!is_built(&nowhere, far) && is_built(&BBox::EMPTY, far));
         for (name, large) in [("one", u64::MAX), ("three", 0)] {
             build(&path("f"), &path(name), &opts, large, &|_, _| {}).unwrap();
         }

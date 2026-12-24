@@ -245,3 +245,47 @@ fn the_overview_neither_floods_nor_repeats_the_data() {
         );
     }
 }
+
+/// Borders do not say how far a map of the world goes: far islands have
+/// tiles of their own at every zoom.
+#[test]
+fn a_map_of_the_world_is_made_everywhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |n: &str| dir.path().join(n);
+    let other = SourceKind::Other;
+    let mut list = vec![feature(
+        other,
+        1,
+        Class::LAKE,
+        area(&[
+            (174.0, -39.0),
+            (175.0, -39.0),
+            (175.0, -38.0),
+            (174.0, -38.0),
+        ]),
+        &[],
+    )];
+    list.extend((2..60).map(|i| {
+        let line = Geometry::Lines(vec![ring(&[(50.0, 40.0), (60.0, 45.0)])]);
+        feature(other, i, Class::COUNTRY_BORDER, line, &[])
+    }));
+    let mut w = ContainerWriter::create(&path("f"), FileKind::Features).unwrap();
+    let mut fw = FeatureWriter::new(&mut w).unwrap();
+    // The lake is in a block of its own, as things far apart are.
+    for part in [&list[..1], &list[1..]] {
+        fw.push(FeatureWriter::prepare(part).unwrap()).unwrap();
+    }
+    let boxes = fw.finish().unwrap();
+    write_boxes(&mut w, &boxes).unwrap();
+    w.finish().unwrap();
+    for everywhere in [false, true] {
+        let opts = TileOptions {
+            max_zoom: 9,
+            everywhere,
+            ..TileOptions::default()
+        };
+        build_tiles(&path("f"), &path("t"), &opts, &|_, _| {}).unwrap();
+        let (t, _) = tile(&path("t"), 9, at(174.5, -38.5));
+        assert_eq!(t.layer(Layer::Water).is_some(), everywhere);
+    }
+}
