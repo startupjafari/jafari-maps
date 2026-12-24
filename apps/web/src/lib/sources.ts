@@ -29,10 +29,10 @@ export type Names = Partial<Record<Language, string>>;
 export type Readiness = 'ready' | 'needs_key' | 'needs_agreement' | 'unavailable';
 export type SourceStatus = 'current' | 'local' | 'stale' | 'unavailable' | 'empty';
 export type SourceKind = 'observation' | 'forecast' | 'reference';
-export const FORMATS = ['json', 'geojson', 'csv', 'xml', 'kml', 'gpx', 'geoparquet', 'wfs', 'wms'] as const;
+export const FORMATS = ['json', 'geojson', 'csv', 'xml', 'kml', 'gpx', 'geoparquet', 'shapefile', 'geopackage', 'wfs', 'wms'] as const;
 export type SourceFormat = (typeof FORMATS)[number];
 /** A picture service has no objects to import, and WFS is a service too. */
-export const FILE_FORMATS = ['geojson', 'csv', 'kml', 'gpx', 'xml', 'json', 'geoparquet'] as const;
+export const FILE_FORMATS = ['geojson', 'csv', 'kml', 'gpx', 'xml', 'json', 'geoparquet', 'shapefile', 'geopackage'] as const;
 export const GROUPS = ['services', 'transport', 'nature', 'live', 'other'] as const;
 export type Group = (typeof GROUPS)[number];
 
@@ -83,7 +83,7 @@ export interface Definition {
   schedule: { every: string; fresh_for: string; at_least: string };
   bbox: [number, number, number, number];
   mapping?: Mapping;
-  raster?: { layer: string; style?: string; min_zoom: number; max_zoom: number } | null;
+  raster?: { layer: string; style?: string; min_zoom: number; max_zoom: number; detail?: { bbox: [number, number, number, number]; max_zoom: number } } | null;
   categories?: { id: string; names: Names; color?: string | null }[];
   internal?: boolean;
   [more: string]: unknown;
@@ -119,6 +119,8 @@ export interface SourceState {
   builtin: boolean;
   enabled: boolean;
   every: number;
+  /** Set here instead of the area of the description; that one is in `definition` as well. */
+  area?: Definition['bbox'] | null;
   has_key: boolean;
   status: SourceStatus;
   blocked: string | null;
@@ -190,7 +192,7 @@ export const getSources = (signal?: AbortSignal) => timed<SourceState[]>('/sourc
 export const getRuns = (id: string, signal?: AbortSignal) => timed<Run[]>(of(id, '/runs'), { signal });
 export const getVersions = (id: string, signal?: AbortSignal) => timed<SourceVersion[]>(of(id, '/versions'), { signal });
 export const addSource = (definition: Definition) => timed<SourceState>('/sources', { method: 'POST', body: { definition } });
-export const patchSource = (id: string, body: { enabled?: boolean; every?: number; access?: LayerAccess | null; definition?: Definition }) => timed<SourceState>(of(id), { method: 'PATCH', body });
+export const patchSource = (id: string, body: { enabled?: boolean; every?: number; area?: Definition['bbox'] | null; access?: LayerAccess | null; definition?: Definition }) => timed<SourceState>(of(id), { method: 'PATCH', body });
 export const deleteSource = (id: string) => api<void>(of(id), { method: 'DELETE' });
 export const putKey = (id: string, key: string) => api<void>(of(id, '/key'), { method: 'PUT', body: { key } });
 export const deleteKey = (id: string) => api<void>(of(id, '/key'), { method: 'DELETE' });
@@ -276,14 +278,16 @@ export function idFrom(address: string, taken: readonly string[]): string {
   }
 }
 
+/** A ZIP is most often a Shapefile; the others are what they are called. */
+const SHORT: Record<string, SourceFormat> = { parquet: 'geoparquet', gpkg: 'geopackage', zip: 'shapefile', kmz: 'kml', tsv: 'csv' };
 /** The format by the end of the address; the person can change it. */
 export function formatOf(address: string): SourceFormat | null {
   const s = address.toLowerCase();
   if (/service=wms/.test(s)) return 'wms';
   if (/service=wfs/.test(s)) return 'wfs';
   const path = s.split(/[?#]/)[0]!;
-  const end = /\.(geojson|json|csv|xml|kml|gpx|geoparquet|parquet)$/.exec(path)?.[1];
-  return end === 'parquet' ? 'geoparquet' : ((end as SourceFormat | undefined) ?? null);
+  const end = /\.(geojson|json|csv|tsv|xml|kml|kmz|gpx|geoparquet|parquet|gpkg|zip)$/.exec(path)?.[1];
+  return end ? (SHORT[end] ?? (end as SourceFormat)) : null;
 }
 
 /** Coordinates and names stand in the format itself. */
@@ -329,7 +333,7 @@ export function pointOf(g: SourceObject['geometry']): [number, number] | null {
 export const droppedList = (d: Record<string, number>) => Object.entries(d).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
 
 /** Formats that carry fields of their own to name and describe an object. KML, GPX and pictures do not. */
-export const hasFields = (f: SourceFormat) => needsMapping(f) || f === 'geojson' || f === 'wfs' || f === 'geoparquet';
+export const hasFields = (f: SourceFormat) => needsMapping(f) || f === 'geojson' || f === 'wfs' || f === 'geoparquet' || f === 'shapefile' || f === 'geopackage';
 
 /** How a time is written: a name of the Data Engine; null when it takes a pattern. */
 export function timeFormat(sample: string): 'rfc3339' | 'unix' | 'unix_ms' | null {

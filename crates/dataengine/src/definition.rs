@@ -28,6 +28,11 @@ pub enum Kind {
     Reference,
 }
 
+/// Whether an address changes with the time.
+pub(crate) fn moves(url: &str) -> bool {
+    url.contains("{since}") || url.contains("{day}")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Format {
@@ -39,6 +44,10 @@ pub enum Format {
     Kml,
     Gpx,
     Geoparquet,
+    /// A ZIP with one or more layers; `records` is the name of one.
+    Shapefile,
+    /// The same for tables of a GeoPackage.
+    Geopackage,
     Wfs,
     Wms,
     /// Fields of a model on a grid, see [`Grid`].
@@ -104,6 +113,9 @@ pub struct Definition {
     /// Page of an object on the site of the source, `https` with `{id}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<String>,
+    /// Large: a built-in source that runs only when the administrator wants it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
     /// Other sources report the same events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub same_event: Option<SameEvent>,
@@ -263,7 +275,8 @@ impl License {
 pub struct Request {
     pub format: Format,
     /// One or more addresses of the same format, results are joined.
-    /// `{west} {south} {east} {north}`, `{since}` (RFC 3339, now minus `window`), `{key}`.
+    /// `{west} {south} {east} {north}`, `{since}` (RFC 3339, now minus `window`),
+    /// `{day}` (its date, 2026-12-24), `{key}`.
     /// For `grib2` also `{date}` and `{hour}` of the model run and the `{step}` in hours.
     pub urls: Vec<String>,
     /// Length of `{since}`, for example `30d`.
@@ -338,6 +351,9 @@ pub struct Mapping {
     /// After this time the object is gone.
     pub until: Option<String>,
     pub props: Vec<Prop>,
+    /// What stands in `props` where nothing is known: `-99`, `None`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
     /// Records are kept only if all match: path → allowed values.
     pub only: BTreeMap<String, Vec<String>>,
     /// Records of the same place at different times: only the newest stays.
@@ -407,15 +423,26 @@ pub struct LegendEntry {
     pub names: Names,
 }
 
-/// A small pyramid of 256 pixel Mercator tiles, downloaded whole.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A small pyramid of 256 pixel Mercator tiles, downloaded whole: 1000 tiles
+/// at most, see [`crate::formats::wms::MAX_TILES`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Raster {
     pub layer: String,
     #[serde(default)]
     pub style: String,
     pub min_zoom: u8,
-    /// All zooms together: 400 tiles at most.
+    pub max_zoom: u8,
+    /// Deeper zooms of a part of the box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<Detail>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Detail {
+    pub bbox: [f64; 4],
+    /// Above that of the pyramid. Zooms the limit has no place for are left out.
     pub max_zoom: u8,
 }
 

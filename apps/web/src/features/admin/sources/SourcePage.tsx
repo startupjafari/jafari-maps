@@ -1,4 +1,4 @@
-import { Button, ConfirmDialog, Dialog, Note, PasswordField, Select, Switch, toast } from '@jafari/maps-ui';
+import { Button, ConfirmDialog, Dialog, Note, PasswordField, Select, Switch, TextField, toast } from '@jafari/maps-ui';
 import { ArrowLeft, Check, Download, FileUp, KeyRound, Pencil, PlugZap, RefreshCw, Trash2, Users, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useLang, useT } from '../../../i18n';
@@ -7,7 +7,7 @@ import { go } from '../../../lib/nav';
 import {
   anyName, cancelSource, deleteKey, deleteSource, exportUrl, getRuns, getVersions, hasFailed, intervals, isBusy, patchSource, putKey, rollbackSource,
   type Run, type SourceState, type SourceVersion, syncSource, testSource, type TestReport,
-  isRaster,
+  isRaster, readArea,
 } from '../../../lib/sources';
 import { AccessDialog } from '../../places/AccessDialog';
 import { Failure } from '../../search/SearchSheet';
@@ -27,6 +27,34 @@ interface Props {
   manageable: boolean;
   onChange(): Promise<void>;
   onBack(): void;
+}
+
+/** Which part of the world is kept. */
+function AreaField({ source: s, disabled, onSave }: { source: SourceState; disabled: boolean; onSave(area: SourceState['definition']['bbox'] | null): void }) {
+  const d = useT().admin.sources;
+  const now = s.area?.join(', ') ?? '';
+  const [text, setText] = useState(now);
+  const [error, setError] = useState<string>();
+  useEffect(() => setText(now), [now]);
+  return (
+    <form
+      className="settings__row"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const area = readArea(text);
+        if (text.trim() && !area) return setError(d.badArea);
+        setError(undefined);
+        onSave(area);
+      }}
+    >
+      <TextField label={d.areaOf} hint={d.areaHint} error={error} value={text} placeholder={s.definition.bbox.join(', ')} disabled={disabled} onChange={(e) => setText(e.target.value)} />
+      {text.trim() !== now && (
+        <Button type="submit" icon={Check} disabled={disabled}>
+          {d.change}
+        </Button>
+      )}
+    </form>
+  );
 }
 
 export function SourcePage({ source: s, taken, manageable, onChange, onBack }: Props) {
@@ -212,6 +240,7 @@ export function SourcePage({ source: s, taken, manageable, onChange, onBack }: P
                   </div>
                 </>
               )}
+              {remote && <AreaField source={s} disabled={!can || busy === 'area'} onSave={(area) => void act('area', () => patchSource(id, { area }), d.areaSaved)} />}
               {!s.access && !s.builtin && <Note tone="warning">{d.publicNow}</Note>}
               <div className="settings__line">
                 <span>

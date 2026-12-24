@@ -70,7 +70,7 @@ enum Command {
     Import {
         source: String,
         file: PathBuf,
-        /// geojson, csv, json, xml, kml, gpx, geoparquet
+        /// geojson, csv, json, xml, kml, gpx, geoparquet, shapefile, geopackage
         #[arg(long)]
         format: String,
     },

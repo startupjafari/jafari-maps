@@ -166,6 +166,32 @@ fn search_and_boxes() {
     assert_eq!((ids.len(), n), (3, 5)); // 12, 14, 16, 18, 20
     let (ids, n) = find(Query { limit: 0, ..boxed });
     assert_eq!((ids.len(), n), (0, 5));
+    // A small box is found and a wide one is read through: the same objects,
+    // and none of them has to be parsed to know where it is.
+    for bbox in [[60.105, 44.0, 60.205, 46.0], [-170.0, 44.0, 60.205, 46.0]] {
+        for text in [None, Some("объект 1".to_owned())] {
+            let q = Query {
+                bbox: Some(bbox),
+                text,
+                limit: 100,
+                ..Query::default()
+            };
+            let (mut objects, n) = e.query("a", &q).unwrap();
+            objects.sort_by(|a, b| a.id.cmp(&b.id));
+            let mut places = e.places("a", &q).unwrap();
+            places.sort_by(|a, b| a.id.cmp(&b.id));
+            assert!(n >= 9 && places.len() as u64 == n);
+            let read = e.objects_at("a", &places.iter().collect::<Vec<_>>());
+            let read: Vec<_> = read.unwrap().into_iter().flatten().collect();
+            assert_eq!(read, objects);
+            for (p, o) in places.iter().zip(&objects) {
+                let Shape::Point([x, y]) = o.geometry else {
+                    panic!()
+                };
+                assert_eq!((&*p.id, p.bounds), (&*o.id, [x, y, x, y]));
+            }
+        }
+    }
     let s = e.source("a").unwrap();
     assert_eq!(s.by_category["odd"], 50);
     assert!(s.bytes_on_disk > 0);

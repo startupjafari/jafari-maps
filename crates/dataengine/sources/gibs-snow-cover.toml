@@ -7,7 +7,7 @@ color = "#ef8b8b"
 icon = "snowflake"
 shape = "raster"
 kind = "observation"
-bbox = [46.0, 40.0, 88.0, 56.0]
+bbox = [-180.0, -90.0, 180.0, 90.0]
 
 [names]
 kk = "Қар жамылғысы, кешегі күн (NASA)"
@@ -31,7 +31,7 @@ notice = "We acknowledge the use of imagery provided by services from NASA's Glo
 [request]
 format = "wms"
 # The picture of today is not whole until the evening.
-urls = ["https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi?TIME={since}"]
+urls = ["https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_NOAA20_NDSI_Snow_Cover/default/{day}/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png"]
 window = "1d"
 max_bytes = 2000000
 
@@ -42,8 +42,10 @@ at_least = "6h"
 
 [raster]
 layer = "VIIRS_NOAA20_NDSI_Snow_Cover"
-min_zoom = 3
-max_zoom = 6
+min_zoom = 0
+max_zoom = 4
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 6 }
 
 [[legend]]
 color = "#eef08e"

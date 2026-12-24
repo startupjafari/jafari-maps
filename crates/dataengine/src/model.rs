@@ -96,6 +96,8 @@ pub struct SourceState {
     pub enabled: bool,
     /// Seconds between runs, as set by the administrator or the definition.
     pub every: u64,
+    /// Set by the administrator; `definition` has it already.
+    pub area: Option<[f64; 4]>,
     pub has_key: bool,
     pub status: Status,
     /// Why it cannot run now: `air_gapped`, `needs_key`, `needs_contact`,

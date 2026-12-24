@@ -108,7 +108,8 @@ fn url(u: &str, internal: bool) -> Check {
         let tail = &rest[at + 1..];
         let end = tail.find('}').ok_or("address: an unclosed {")?;
         let known = [
-            "west", "south", "east", "north", "since", "key", "z", "x", "y", "date", "hour", "step",
+            "west", "south", "east", "north", "since", "day", "key", "z", "x", "y", "date", "hour",
+            "step",
         ];
         if !known.contains(&&tail[..end]) {
             return Err(format!("address: unknown {{{}}}", &tail[..end]));
@@ -126,12 +127,12 @@ impl Request {
         for u in &self.urls {
             url(u, internal)?;
         }
-        let since = self.urls.iter().any(|u| u.contains("{since}"));
+        let since = self.urls.iter().any(|u| moves(u));
         match &self.window {
             Some(w) if seconds(w).is_none_or(|s| s == 0 || s > 10 * YEAR) => {
                 return Err("window: not a duration like 30d".into());
             }
-            None if since => return Err("window: needed for {since}".into()),
+            None if since => return Err("window: needed for {since} and {day}".into()),
             _ => {}
         }
         if self.headers.len() > 16 {
@@ -537,6 +538,9 @@ impl Definition {
         if m.props.len() > 64 {
             return Err("mapping: more than 64 props".into());
         }
+        if m.missing.len() > 16 || m.missing.iter().any(|v| v.len() > 64) {
+            return Err("mapping: missing has more than 16 values or a long one".into());
+        }
         let mut ids = BTreeSet::new();
         for p in &m.props {
             if !slug(&p.id, 64) || !ids.insert(&p.id) {
@@ -674,6 +678,7 @@ mod tests {
                     style: String::new(),
                     min_zoom: 0,
                     max_zoom: 12,
+                    detail: None,
                 });
             },
         ];

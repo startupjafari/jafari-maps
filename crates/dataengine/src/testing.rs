@@ -191,6 +191,7 @@ pub fn raster(id: &str) -> Definition {
         style: String::new(),
         min_zoom: 3,
         max_zoom: 4,
+        detail: None,
     });
     d.request.as_mut().unwrap().format = definition::Format::Wms;
     d

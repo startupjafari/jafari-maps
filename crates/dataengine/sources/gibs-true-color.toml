@@ -7,7 +7,7 @@ color = "#5c7cfa"
 icon = "satellite"
 shape = "raster"
 kind = "observation"
-bbox = [46.0, 40.0, 88.0, 56.0]
+bbox = [-180.0, -90.0, 180.0, 90.0]
 
 [names]
 kk = "Кешегі жерсерік суреті (NASA)"
@@ -30,7 +30,7 @@ notice = "We acknowledge the use of imagery provided by services from NASA's Glo
 
 [request]
 format = "wms"
-urls = ["https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi?format=image/jpeg&TIME={since}"]
+urls = ["https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_NOAA20_CorrectedReflectance_TrueColor/default/{day}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg"]
 window = "1d"
 max_bytes = 2000000
 
@@ -41,5 +41,7 @@ at_least = "6h"
 
 [raster]
 layer = "VIIRS_NOAA20_CorrectedReflectance_TrueColor"
-min_zoom = 3
-max_zoom = 7
+min_zoom = 0
+max_zoom = 4
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 7 }

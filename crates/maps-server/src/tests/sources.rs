@@ -466,6 +466,17 @@ async fn a_definition_reaches_only_what_is_allowed() {
         .json("PATCH", "/api/v1/sources/outside", json!({"enabled": true}))
         .await;
     assert_eq!(code(&r), refusal(409, "air_gapped"));
+    // A part of what the source has, never more.
+    let path = "/api/v1/sources/outside";
+    let area = json!([70.0, 42.0, 80.0, 45.0]);
+    let r = c.json("PATCH", path, json!({ "area": area })).await;
+    assert_eq!((r.status, &r.json()["area"]), (200, &area));
+    let r = c.json("PATCH", path, json!({"area": [0, 0, 80, 45]})).await;
+    assert_eq!(code(&r), refusal(400, "invalid_source"));
+    let r = c.json("PATCH", path, json!({"enabled": false})).await;
+    assert_eq!(r.json()["area"], area, "it stays");
+    let r = c.json("PATCH", path, json!({ "area": null })).await;
+    assert_eq!((r.status, &r.json()["area"]), (200, &Value::Null));
     let r = c
         .json(
             "PATCH",

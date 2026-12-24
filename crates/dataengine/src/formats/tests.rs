@@ -1,5 +1,5 @@
 use super::*;
-use crate::definition::{Definition, NumberClasses, Prop, Raster};
+use crate::definition::{Definition, Detail, NumberClasses, Prop, Raster};
 use crate::model::Shape;
 
 fn m(toml: &str) -> Mapping {
@@ -405,6 +405,39 @@ fn csv_as_it_comes() {
     let r = ok(Format::Csv, "Name,LAT,Lng\nA,43,77\n", &Mapping::default());
     assert_eq!(r.records[0].object.geometry, Shape::Point([77.0, 43.0]));
     assert_eq!(r.records[0].object.names["und"], "A");
+}
+
+/// Tables write -99 where they know nothing.
+#[test]
+fn what_is_not_known_is_not_shown() {
+    let map = m(r#"lon = "x"
+        lat = "y"
+        missing = ["-99", "-"]
+        [[props]]
+        id = "h"
+        path = "h"
+        unit = "m"
+        names = { en = "Height" }
+        [[props]]
+        id = "t"
+        path = "t"
+        names = { en = "Till" }"#);
+    let body = r#"[{"x":1,"y":2,"h":-99,"t":"-"},{"x":1,"y":3,"h":"-99","t":"1990"},
+        {"x":1,"y":4,"h":-99.0,"t":-9}]"#;
+    let r = ok(Format::Json, body, &map);
+    let props: Vec<_> = r
+        .records
+        .iter()
+        .map(|r| serde_json::json!(r.object.props))
+        .collect();
+    assert_eq!(
+        props,
+        [
+            serde_json::json!({}),
+            serde_json::json!({"t": "1990"}),
+            serde_json::json!({"t": -9})
+        ]
+    );
 }
 
 #[test]
@@ -939,6 +972,7 @@ fn wms_tiles() {
         style: String::new(),
         min_zoom: 3,
         max_zoom: 6,
+        detail: None,
     };
     let url = wms::tile_url(
         "https://e.org/ows?TIME=2026-12-22&layers=x",
@@ -984,6 +1018,32 @@ fn wms_tiles() {
     };
     assert!(wms::tiles(&deep, [46.0, 40.0, 88.0, 56.0]).is_err());
     assert!(wms::tiles(&raster, [f64::NAN, 0.0, 1.0, 1.0]).is_err());
+
+    let world = [-180.0, -90.0, 180.0, 90.0];
+    let with = |bbox, max_zoom| Raster {
+        min_zoom: 0,
+        max_zoom: 4,
+        detail: Some(Detail { bbox, max_zoom }),
+        ..raster.clone()
+    };
+    let r = with([46.0, 40.0, 88.0, 56.0], 7);
+    let list = wms::tiles(&r, world).unwrap();
+    assert!(
+        list.len() < 600 && list.contains(&(7, 91, 47)),
+        "{}",
+        list.len()
+    );
+    assert!(
+        list.iter()
+            .all(|t| t.0 < 5 || (18..=24).contains(&(t.1 >> (t.0 - 5))))
+    );
+    assert_eq!(wms::detail(&r, world).unwrap().max_zoom, 7);
+    // There is no place for the seventh zoom of half a world, nor for the fifth.
+    let r = with([0.0, 0.0, 180.0, 80.0], 7);
+    assert_eq!(wms::detail(&r, world).unwrap().max_zoom, 5);
+    assert_eq!(wms::detail(&with(world, 7), world), None);
+    assert_eq!(wms::tiles(&with(world, 7), world).unwrap().len(), 341);
+    assert!(wms::tiles(&with(world, 4), world).is_err());
 
     assert_eq!(wms::check_tile(&png(256, 256)).unwrap(), "image/png");
     assert_eq!(wms::picture(&png(640, 480)).unwrap().1, (640, 480));

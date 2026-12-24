@@ -1,0 +1,120 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "ourairports-airports"
+readiness = "ready"
+group = "transport"
+theme = "airports"
+color = "#1c7ed6"
+icon = "plane"
+shape = "point"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Әуежайлар мен ұшу алаңдары (OurAirports)"
+ru = "Аэропорты и посадочные площадки (OurAirports)"
+en = "Airports and airfields (OurAirports)"
+
+[about]
+kk = "Халықаралық каталог: ICAO және IATA кодтары, биіктігі, тұрақты рейстер, жабылған алаңдар. Каталогты ерікті авторлар жүргізеді. Аэронавигацияға арналмаған."
+ru = "Международный каталог: коды ICAO и IATA, высота, регулярные рейсы, закрытые площадки. Каталог ведут добровольцы. Не для аэронавигации."
+en = "International catalogue: ICAO and IATA codes, elevation, scheduled flights, closed fields. Kept by volunteers. Not for air navigation."
+
+[license]
+id = "LicenseRef-OurAirports-public-domain"
+attribution = "OurAirports"
+url = "https://ourairports.com/data/"
+store = true
+redistribute = true
+commercial = true
+notice = "No guarantee of accuracy or fitness for use. Not for air navigation."
+
+[request]
+format = "csv"
+urls = ["https://davidmegginson.github.io/ourairports-data/airports.csv"]
+
+[schedule]
+every = "7d"
+fresh_for = "60d"
+at_least = "12h"
+
+[mapping]
+id = "ident"
+name = { en = "name" }
+lon = "longitude_deg"
+lat = "latitude_deg"
+category = "type"
+category_values = { large_airport = "large", medium_airport = "medium", small_airport = "small", heliport = "heliport", seaplane_base = "seaplane", balloonport = "other", closed = "closed" }
+
+[[mapping.props]]
+id = "icao"
+path = "icao_code"
+names = { kk = "ICAO коды", ru = "Код ICAO", en = "ICAO code" }
+
+[[mapping.props]]
+id = "iata"
+path = "iata_code"
+names = { kk = "IATA коды", ru = "Код IATA", en = "IATA code" }
+
+[[mapping.props]]
+id = "elevation"
+path = "elevation_ft"
+unit = "m"
+scale = 0.3048
+names = { kk = "Биіктігі", ru = "Высота", en = "Elevation" }
+
+[[mapping.props]]
+id = "city"
+path = "municipality"
+names = { kk = "Елді мекен", ru = "Населённый пункт", en = "Municipality" }
+
+[[mapping.props]]
+id = "scheduled"
+path = "scheduled_service"
+names = { kk = "Тұрақты рейстер", ru = "Регулярные рейсы", en = "Scheduled flights" }
+
+[[mapping.props]]
+id = "country"
+path = "iso_country"
+names = { kk = "Ел", ru = "Страна", en = "Country" }
+
+[[categories]]
+id = "large"
+names = { kk = "Ірі әуежай", ru = "Крупный аэропорт", en = "Large airport" }
+color = "#1864ab"
+size = 18
+
+[[categories]]
+id = "medium"
+names = { kk = "Орташа әуежай", ru = "Средний аэропорт", en = "Medium airport" }
+color = "#1c7ed6"
+size = 14
+
+[[categories]]
+id = "small"
+names = { kk = "Шағын әуеайлақ", ru = "Малый аэродром", en = "Small airfield" }
+color = "#74c0fc"
+size = 10
+
+[[categories]]
+id = "heliport"
+names = { kk = "Тікұшақ алаңы", ru = "Вертолётная площадка", en = "Heliport" }
+color = "#7048e8"
+size = 9
+
+[[categories]]
+id = "seaplane"
+names = { kk = "Гидроәуеайлақ", ru = "Гидроаэродром", en = "Seaplane base" }
+color = "#15aabf"
+size = 9
+
+[[categories]]
+id = "closed"
+names = { kk = "Жабылған", ru = "Закрыт", en = "Closed" }
+color = "#868e96"
+size = 8
+
+[[categories]]
+id = "other"
+names = { kk = "Басқа", ru = "Другое", en = "Other" }
+color = "#adb5bd"
+size = 8

@@ -1,6 +1,6 @@
 //! The registry: which sources there are, their settings and state.
 
-use crate::definition::check::{host, seconds};
+use crate::definition::check::{self, host, seconds};
 use crate::definition::{Definition, Readiness, Shape};
 use crate::grid;
 use crate::model::{Run, SourceState, Version};
@@ -8,7 +8,7 @@ use crate::store::central::{self, Central, Source};
 use crate::store::items::{self, Items};
 use crate::store::{self, lock};
 use crate::sync::{Fetch, Scheduler};
-use crate::{Error, Geocoder, Mode, Options, Patch, Query, Result, Secrets};
+use crate::{Error, Geocoder, Mode, Options, Patch, Place, Query, Result, Secrets};
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::path::PathBuf;
@@ -87,6 +87,19 @@ fn builtin() -> BTreeMap<String, Definition> {
         }
     }
     out
+}
+
+/// The description with the area the administrator wants.
+fn within(mut d: Definition, area: Option<[f64; 4]>) -> Definition {
+    let Some(a) = area else { return d };
+    d.bbox = a;
+    if let Some(r) = &mut d.raster {
+        // All its zooms, as far as the limit allows, are for this area.
+        if let Some(x) = &mut r.detail {
+            x.bbox = a;
+        }
+    }
+    d
 }
 
 /// Settings nothing but another state of affairs can change.
@@ -179,6 +192,17 @@ impl Core {
     }
 
     pub fn entry(&self, id: &str) -> Result<Entry> {
+        let mut e = self.raw_entry(id)?;
+        e.definition = within(e.definition, e.row.area);
+        Ok(e)
+    }
+
+    /// Without the area of the administrator.
+    fn described(&self, id: &str) -> Result<Definition> {
+        Ok(self.raw_entry(id)?.definition)
+    }
+
+    fn raw_entry(&self, id: &str) -> Result<Entry> {
         let row = self.db.read(|c| central::source(c, id))?;
         // A newer program may bring a built-in source with the id of one that
         // is here already. That one stays as it is, with its data and access,
@@ -238,6 +262,7 @@ impl Core {
         e.row.enabled.unwrap_or_else(|| {
             e.builtin
                 && self.mode == Mode::Online
+                && !e.definition.optional
                 && e.definition.readiness == Readiness::Ready
                 && forbidden(&e.definition).is_none()
         })
@@ -282,6 +307,7 @@ impl Core {
             builtin,
             enabled,
             every,
+            area: e.row.area,
             has_key,
             status,
             blocked: blocked.map(Into::into),
@@ -396,8 +422,31 @@ impl Core {
                 )));
             }
         }
+        if let Some(Some(a)) = &p.area {
+            // The box of a description is what its source has, or the most its
+            // terms allow.
+            let most = match &p.definition {
+                Some(d) => d.bbox,
+                None => self.described(id)?.bbox,
+            };
+            let inside = a[0] >= most[0] && a[1] >= most[1] && a[2] <= most[2] && a[3] <= most[3];
+            if !check::bbox(a) || !inside {
+                return Err(Error::Invalid(format!(
+                    "area: west, south, east, north inside of {most:?}"
+                )));
+            }
+        }
+        let area = p.area.filter(|a| *a != e.row.area);
         self.db.write(|c| {
             self.ensure(c, id)?;
+            if let Some(a) = &area {
+                let a = a.map(|a| format!("{a:?}"));
+                c.execute(
+                    "UPDATE sources SET area = ?2, resized = 1, validators = NULL WHERE id = ?1",
+                    rusqlite::params![id, a],
+                )?;
+                forgive(c, id)?;
+            }
             c.execute(
                 "UPDATE sources SET enabled = coalesce(?2, enabled), every = coalesce(?3, every)
                  WHERE id = ?1",
@@ -417,7 +466,7 @@ impl Core {
             }
             Ok(())
         })?;
-        if p.definition.is_some() || p.enabled == Some(false) {
+        if p.definition.is_some() || p.enabled == Some(false) || area.is_some() {
             self.cancel(id)?;
         }
         self.changed();
@@ -501,6 +550,24 @@ impl Core {
         }
         let now = self.now();
         self.items(id).read(|c| items::query(c, v, q, now))
+    }
+
+    pub fn places(&self, id: &str, q: &Query) -> Result<Vec<Place>> {
+        let e = self.entry(id)?;
+        let Some(v) = e
+            .row
+            .current
+            .filter(|_| e.definition.shape != Shape::Raster)
+        else {
+            return Ok(Vec::new());
+        };
+        let now = self.now();
+        self.items(id).read(|c| items::places(c, v, q, now))
+    }
+
+    pub fn objects_at(&self, id: &str, places: &[&Place]) -> Result<Vec<Option<crate::Object>>> {
+        let rows: Vec<i64> = places.iter().map(|p| p.row).collect();
+        self.items(id).read(|c| items::at(c, &rows))
     }
 
     pub fn object(&self, id: &str, object: &str) -> Result<crate::Object> {

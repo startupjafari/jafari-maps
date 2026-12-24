@@ -1,0 +1,112 @@
+# Checked 2026-12-24: docs/SOURCES.md
+# A year before 1900 is not a time of ours: it is a property.
+id = "ncei-significant-earthquakes"
+readiness = "ready"
+group = "nature"
+theme = "geology"
+color = "#a61e4d"
+icon = "activity"
+shape = "point"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Тарихтағы күшті жер сілкіністері (NOAA)"
+ru = "Сильные землетрясения в истории (NOAA)"
+en = "Significant earthquakes in history (NOAA)"
+
+[about]
+kk = "Б.з.д. 2150 жылдан бергі қиратқан немесе адам өлімі болған жер сілкіністері. Ескі оқиғалардың орны, күші және құрбандары — тарихи дереккөздер бойынша баға."
+ru = "Землетрясения с разрушениями или жертвами с 2150 года до н. э. Место, сила и число жертв старых событий — оценка по историческим источникам."
+en = "Earthquakes with damage or deaths since 2150 BC. Place, strength and deaths of old events are estimates from historical records."
+
+[license]
+id = "LicenseRef-NOAA-public-domain"
+attribution = "NOAA National Centers for Environmental Information, Global Significant Earthquake Database, doi:10.7289/V5TD9V7K"
+url = "https://www.ncei.noaa.gov/privacy"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "json"
+urls = ["https://www.ngdc.noaa.gov/hazel/hazard-service/api/v1/earthquakes?itemsPerPage=200"]
+paging = { param = "page", first = 1, step = 1, max_pages = 100 }
+
+[schedule]
+every = "30d"
+fresh_for = "400d"
+at_least = "1h"
+
+[mapping]
+records = "items"
+id = "id"
+name = { en = "locationName" }
+lon = "longitude"
+lat = "latitude"
+classes = { path = "eqMagnitude", steps = [[0.0, "m0"], [6.0, "m6"], [7.0, "m7"], [8.0, "m8"]] }
+
+[[mapping.props]]
+id = "year"
+path = "year"
+names = { kk = "Жыл (теріс — б.з.д.)", ru = "Год (отрицательный — до н. э.)", en = "Year (negative: BC)" }
+
+[[mapping.props]]
+id = "month"
+path = "month"
+names = { kk = "Ай", ru = "Месяц", en = "Month" }
+
+[[mapping.props]]
+id = "day"
+path = "day"
+names = { kk = "Күн", ru = "День", en = "Day" }
+
+[[mapping.props]]
+id = "magnitude"
+path = "eqMagnitude"
+names = { kk = "Магнитуда", ru = "Магнитуда", en = "Magnitude" }
+
+[[mapping.props]]
+id = "intensity"
+path = "intensity"
+names = { kk = "Қарқындылығы, балл", ru = "Интенсивность, баллы", en = "Intensity" }
+
+[[mapping.props]]
+id = "depth"
+path = "eqDepth"
+unit = "km"
+names = { kk = "Тереңдігі", ru = "Глубина", en = "Depth" }
+
+[[mapping.props]]
+id = "deaths"
+path = "deathsTotal"
+names = { kk = "Қаза тапқандар", ru = "Погибшие", en = "Deaths" }
+
+[[mapping.props]]
+id = "country"
+path = "country"
+names = { kk = "Ел", ru = "Страна", en = "Country" }
+
+[[categories]]
+id = "m0"
+names = { kk = "Магнитудасы 6-дан төмен", ru = "Магнитуда ниже 6", en = "Magnitude below 6" }
+color = "#ffa94d"
+size = 9
+
+[[categories]]
+id = "m6"
+names = { kk = "6–6,9", ru = "6–6,9", en = "6–6.9" }
+color = "#f76707"
+size = 12
+
+[[categories]]
+id = "m7"
+names = { kk = "7–7,9", ru = "7–7,9", en = "7–7.9" }
+color = "#e03131"
+size = 16
+
+[[categories]]
+id = "m8"
+names = { kk = "8 және жоғары", ru = "8 и более", en = "8 and above" }
+color = "#5f0f40"
+size = 22

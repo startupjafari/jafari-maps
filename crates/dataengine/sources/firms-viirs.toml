@@ -29,6 +29,13 @@ kk = "Жылу ауытқулары (NASA FIRMS)"
 ru = "Тепловые аномалии (NASA FIRMS)"
 en = "Thermal anomalies (NASA FIRMS)"
 
+[same_event]
+group = "fires"
+rank = 1
+# The same pixel of the same pass.
+within_seconds = 60
+within_km = 0.05
+
 [request]
 format = "csv"
 urls = [

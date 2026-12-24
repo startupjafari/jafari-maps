@@ -1,0 +1,97 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "unesco-world-heritage"
+readiness = "ready"
+group = "other"
+theme = "heritage"
+color = "#b8860b"
+icon = "landmark"
+shape = "point"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+page = "https://whc.unesco.org/en/list/{id}"
+
+[names]
+kk = "Дүниежүзілік мұра нысандары (ЮНЕСКО)"
+ru = "Объекты всемирного наследия (ЮНЕСКО)"
+en = "World Heritage sites (UNESCO)"
+
+[about]
+kk = "ЮНЕСКО тізімі. Бірнеше бөліктен тұратын нысан бір нүктемен көрсетілген, ол бөліктердің ортасында болуы мүмкін."
+ru = "Список ЮНЕСКО. Объект из нескольких частей показан одной точкой, она может лежать между частями."
+en = "The list of UNESCO. A site of several parts is one point, which may lie between them."
+
+[license]
+id = "CC-BY-SA-4.0"
+attribution = "UNESCO"
+url = "https://data.unesco.org/explore/dataset/whc001/information/"
+store = true
+redistribute = true
+commercial = true
+notice = "UNESCO DataHub, World Heritage List"
+
+[request]
+format = "json"
+urls = ["https://data.unesco.org/api/explore/v2.1/catalog/datasets/whc001/exports/json?select=id_no,name_en,name_ru,category,date_inscribed,danger,area_hectares,criteria_txt,states_names,geo_point_2d"]
+
+[schedule]
+every = "30d"
+fresh_for = "400d"
+at_least = "1h"
+
+[mapping]
+id = "id_no"
+name = { ru = "name_ru", en = "name_en" }
+lon = "geo_point_2d.lon"
+lat = "geo_point_2d.lat"
+category = "category"
+category_values = { Cultural = "cultural", Natural = "natural", Mixed = "mixed" }
+
+[[mapping.props]]
+id = "since"
+path = "date_inscribed"
+names = { kk = "Тізімге енген жылы", ru = "Год включения", en = "Year of inscription" }
+
+[[mapping.props]]
+id = "area"
+path = "area_hectares"
+unit = "ha"
+names = { kk = "Ауданы", ru = "Площадь", en = "Area" }
+
+[[mapping.props]]
+id = "criteria"
+path = "criteria_txt"
+names = { kk = "Өлшемдер", ru = "Критерии", en = "Criteria" }
+
+[[mapping.props]]
+id = "danger"
+path = "danger"
+names = { kk = "Қауіп төнген", ru = "Под угрозой", en = "In danger" }
+
+[[mapping.props]]
+id = "country"
+path = "states_names"
+names = { kk = "Ел", ru = "Страна", en = "Country" }
+
+[[categories]]
+id = "cultural"
+names = { kk = "Мәдени", ru = "Культурный", en = "Cultural" }
+color = "#b8860b"
+size = 14
+
+[[categories]]
+id = "natural"
+names = { kk = "Табиғи", ru = "Природный", en = "Natural" }
+color = "#2f9e44"
+size = 14
+
+[[categories]]
+id = "mixed"
+names = { kk = "Аралас", ru = "Смешанный", en = "Mixed" }
+color = "#7048e8"
+size = 14
+
+[[categories]]
+id = "other"
+names = { kk = "Басқа", ru = "Другое", en = "Other" }
+color = "#868e96"
+size = 12

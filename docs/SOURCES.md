@@ -44,6 +44,42 @@
 | CLDR | названия стран и городов kk, внутри программы | работает | весь мир | Unicode-3.0 | да / да / да | нет |
 | Wikidata | GeoFusion, названия kk/ru/en | только импорт файла | не измерено | CC0 1.0 | да / да / да | нет |
 
+### Добавлены 24.12.2026
+
+Все работают без ключа и договора, условия всех разрешают хранить, распространять и использовать коммерчески. Весь мир, если не сказано
+иначе; рамку администратор сужает настройкой. «Выкл.» — встроен, но включается вручную: большой. Сколько занимает каждый — в разделе
+[Объёмы](#объёмы).
+
+| Источник | Описание | По Казахстану | Лицензия | Что нового против OSM |
+|---|---|---|---|---|
+| OurAirports, аэропорты | `ourairports-airports` | 215 | общественное достояние | коды ICAO/IATA, размер, высота, закрытые |
+| OurAirports, ВПП | `ourairports-runways` | 31 с координатами из 38 | общественное достояние | длина, покрытие, свет |
+| OurAirports, маяки | `ourairports-navaids` | 83 | общественное достояние | VOR, NDB, частоты |
+| WRI, электростанции | `wri-power-plants` | 33 | CC BY 4.0 | мощность, топливо; база не обновляется с 2021 года |
+| Climate TRACE | `climate-trace-industry` | 146 | CC BY 4.0 | выбросы CO₂-экв. по объектам, **оценка**, не отчётность |
+| Рудники и карьеры (Maus и др.) | `global-mining-areas`, выкл. | 656 | CC BY-SA 4.0 | контуры по снимкам 2019 года |
+| GEM, разломы | `gem-active-faults` | 172 в рамке | CC BY-SA 4.0 | в OSM нет |
+| PB2002, границы плит | `tectonic-plate-boundaries` | нет, ближайшие южнее | ODC-By 1.0 | в OSM нет |
+| GCAT, стартовые площадки и ракетные шахты | `gcat-launch-sites` | 89, с Байконуром | CC BY 4.0 | годы работы |
+| ЮНЕСКО, наследие | `unesco-world-heritage` | 7 | CC BY-SA 4.0 | критерии, год, состояние |
+| ЮНЕСКО, биосферные резерваты | `unesco-biosphere-reserves` | 15 | CC BY-SA 4.0 | в OSM не отмечены как резерваты |
+| NOAA NCEI, землетрясения | `ncei-significant-earthquakes` | 9 | общественное достояние США | история, жертвы |
+| NOAA NCEI, вулканы | `ncei-volcanoes` | нет | общественное достояние США | тип, последнее извержение |
+| NOAA NCEI, цунами | `ncei-tsunamis` | нет, на Каспии вне страны — 6 | общественное достояние США | история |
+| Global Dam Watch | `global-dam-watch`, выкл. | 141 | CC BY 4.0 | высота, объём, назначение |
+| HydroLAKES (LakeATLAS) | `hydrolakes-kazakhstan`, выкл. | 12 439, только Казахстан | CC BY 4.0 | глубина, объём |
+| Kontur, 22 км | `kontur-population-world` | да | CC BY 4.0 | население шестиугольниками |
+| Kontur, 400 м | `kontur-population-kazakhstan`, выкл. | 190 663, только Казахстан | CC BY 4.0 | то же, подробно |
+| RGI 7.0 | `rgi-glaciers-central-asia`, выкл. | Тянь-Шань и Джунгарский Алатау | CC BY 4.0 | контур и площадь на ~2000 год |
+| NASA FIRMS, весь мир | `firms-viirs-world` | да | открытые данные NASA | один спутник (NOAA-20) раз в 3 ч |
+| METAR, весь мир | `metar-world` | да | общественное достояние США | 5092 станции |
+| NASA GIBS | `gibs-precipitation`, `-aerosol`, `-land-temperature`, `-vegetation`, `-soil-moisture`, `-snow-mass`, `-night-lights`, `-observed-floods`, `-sea-temperature` | да | открытые данные NASA | картинки за последние дни |
+| Copernicus GWIS | `gwis-fire-danger` | да, **прогноз** | CC BY 4.0 | индекс FWI |
+| JRC, поверхностная вода | `jrc-surface-water` | да | Copernicus, без ограничений | сколько времени здесь была вода, 1984–2021 |
+| Hansen/UMD | `forest-loss` | да | CC BY 4.0 | потеря леса 2001–2024 |
+| ESA WorldCover | `esa-worldcover` | да | CC BY 4.0 | земной покров 2021 |
+| ISRIC SoilGrids | `soilgrids-carbon` | да | CC BY 4.0 | углерод в почве, **модель** |
+
 ## Что нужно от владельца
 
 1. **Бесплатные ключи** (вводятся в админке, хранятся зашифрованными): FIRMS `MAP_KEY` — <https://firms.modaps.eosdis.nasa.gov/api/area/>;
@@ -152,7 +188,8 @@ WMS `ows.globalfloods.eu/glofas-ows/ows.py`, слой `FloodSummary1_30` («Floo
 Это расчёт, а не наблюдение: всюду показаны слово «прогноз», время выпуска и время, на которое он дан; устаревшим он считается через 36 ч **от начала выпуска**.
 
 ### NASA GIBS — снег и снимок за вчера
-WMS `gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi`, слои `VIIRS_NOAA20_NDSI_Snow_Cover` (72 тайла) и `VIIRS_NOAA20_CorrectedReflectance_TrueColor` (232 тайла).
+Готовые тайлы WMTS `gibs.earthdata.nasa.gov/wmts/epsg3857/best/…` (24.12.2026 WMS отвечал внутренними ошибками на часть тайлов), слои
+`VIIRS_NOAA20_NDSI_Snow_Cover` и `VIIRS_NOAA20_CorrectedReflectance_TrueColor`.
 Берётся вчерашний день: сегодняшний заполняется по мере пролётов.
 Условия: <https://nasa-gibs.github.io/gibs-api-docs/> — «NASA promotes full and open sharing of data», просят указать благодарность. Под облаками и в темноте снега «нет» —
 это отсутствие данных. Цвета легенды сняты на глаз с официальной картинки легенды.
@@ -177,6 +214,95 @@ WMS `gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi`, слои `VIIRS_NOAA20_
 - **Чего нет.** Средней зарплаты в тенге по областям по постоянному адресу не нашлось, взята медианная; по стране её таблица не даёт, а за какую часть 2026 года число — не указывает.
 - **Расчётные показатели** (плотность, ВРП на душу, жильё на 1000, койки и врачи на 10 000) считает наш сервер, они так и подписаны; формула — в `about`.
   Площадь — по границам OpenStreetMap, это не официальная площадь Бюро; у области — сумма районов, потому что граница Атырауской и Мангистауской областей проходит по морю.
+
+### Условия источников, добавленных 24.12.2026
+
+- **OurAirports** — <https://ourairports.com/data/>: «All data is released to the Public Domain, and comes with no guarantee of accuracy or fitness for use». Не для навигации.
+- **WRI Global Power Plant Database** — CC BY 4.0, <https://github.com/wri/global-power-plant-database#license>.
+- **Climate TRACE** — <https://climatetrace.org/terms>, CC BY 4.0. Исключения в условиях (EDGAR, FAOSTAT, CEDS — итоги по странам) и сектор «Other manufacturing» не загружаются.
+- **Территории рудников** — CC BY-SA 4.0, <https://doi.org/10.1594/PANGAEA.942325>.
+- **GEM Global Active Faults** — CC BY-SA 4.0, <https://github.com/GEMScienceTools/gem-global-active-faults#license>.
+- **PB2002** — <https://github.com/fraxen/tectonicplates#license>: «made available under the Open Data Commons Attribution License».
+- **GCAT** (Дж. Макдауэлл) — CC BY 4.0, <https://planet4589.org/space/gcat/index.html>.
+- **ЮНЕСКО** — CC BY-SA 4.0 указана в описании наборов [whc001](https://data.unesco.org/explore/dataset/whc001/information/) и [mab001](https://data.unesco.org/explore/dataset/mab001/information/).
+- **NOAA NCEI** — <https://www.ncei.noaa.gov/privacy>: «NCEI data … are in the public domain»; в метаданных — «Access to this dataset is unrestricted».
+- **Global Dam Watch** — <https://www.globaldamwatch.org/database>: «distributed under a free CC BY license».
+- **HydroLAKES / LakeATLAS** — CC BY 4.0, <https://www.hydrosheds.org/hydroatlas>.
+- **Kontur Population** — CC BY, <https://data.humdata.org/dataset/kontur-population-dataset>. Это модель на основе GHSL, зданий и переписей, а не перепись.
+- **RGI 7.0** — <https://www.glims.org/rgi_user_guide/welcome.html>: «© RGI Consortium – CC BY 4.0». Взят регион 13 (Центральная Азия); Казахстанский Алтай — в регионе 10, его пока нет.
+- **GIBS** — те же условия NASA, что у снега и снимка выше.
+- **GWIS** — CC BY 4.0, <https://gwis.jrc.ec.europa.eu/about-gwis/data-license>.
+- **JRC Global Surface Water** — <https://global-surface-water.appspot.com/download>: «provided free of charge, without restriction of use».
+- **Hansen/UMD/Google/USGS/NASA** — CC BY 4.0, [страница загрузки](https://storage.googleapis.com/earthenginepartners-hansen/GFC-2024-v1.12/download.html).
+- **ESA WorldCover** — CC BY 4.0, <https://esa-worldcover.org/en/data-access>.
+- **SoilGrids** — CC BY 4.0, <https://docs.isric.org/globaldata/soilgrids/index.html>.
+
+CC BY-SA (GEM, рудники, ЮНЕСКО): изменённые данные распространяют под той же лицензией. Они хранятся отдельными слоями и ни с чем не сливаются.
+
+### Весь мир у прежних источников
+
+- **USGS** — весь мир от магнитуды 2,5, рамка Казахстана — все события.
+- **ЕМСЦ** — остаётся региональным: [условия](https://www.seismicportal.eu/terms.html) запрещают зеркалировать каталог целиком.
+- **Sensor.Community** — весь мир раз в 30 минут, 1,9 МБ на ответ.
+- **FIRMS** — `firms-viirs-world`: все три спутника давали бы около 35 МБ за раз и летом больше 500 тысяч точек, поэтому один и раз в 3 часа.
+  `firms-viirs` с тремя спутниками остаётся для Казахстана; одна и та же точка на карте не двоится.
+- **METAR** — API отдаёт не больше 400 записей, поэтому мир — из [файла-кэша](https://aviationweather.gov/data/api/) `metar-world`. Название станции там — только код ICAO.
+- **GIBS, GloFAS** — весь мир до масштаба 4, Казахстан — до 6–7.
+
+## Объёмы
+
+Замер 24.12.2026: каждый источник запрошен один раз, `cargo run -p dataengine --example live -- <каталог> [id…]`. Программа собрана с `opt-level = 2`, на машине шли
+другие сборки, поэтому время — оценка сверху; у тайлов оно почти целиком состоит из паузы между запросами. МБ — миллионы байт; «передано» — по сети, со сжатием.
+
+| Источник | Объектов | Передано, МБ | На диске, МБ | Время, с | Обновление |
+|---|---|---|---|---|---|
+| `climate-trace-industry` | 25 056 | 1,6 | 12,9 | 17,6 | 30 сут |
+| `emsc-earthquakes` | 82 | <0,1 | <0,1 | 0,9 | 15 мин |
+| `esa-worldcover` | 565 тайлов | 6,1 | 6,6 | 118,9 | 90 сут |
+| `firms-viirs` | 116 | 2,6 | <0,1 | 7,9 | 1 ч |
+| `firms-viirs-world` | 92 843 | 7,6 | 43,8 | 12,6 | 3 ч |
+| `forest-loss` | 565 тайлов | 5,9 | 6,3 | 191,8 | 90 сут |
+| `gcat-launch-sites` | 2 453 | 0,4 | 1,3 | 4,4 | 30 сут |
+| `gem-active-faults` | 13 677 | 2,5 | 10,6 | 4,4 | 90 сут |
+| `gibs-aerosol` | 405 тайлов | 6,2 | 6,6 | 191,5 | 24 ч |
+| `gibs-land-temperature` | 397 тайлов | 4,2 | 4,6 | 195,2 | 24 ч |
+| `gibs-night-lights` | 401 тайл | 3,0 | 3,4 | 185,9 | 24 ч |
+| `gibs-observed-floods` | 405 тайлов | 1,4 | 1,7 | 160,7 | 24 ч |
+| `gibs-precipitation` | 405 тайлов | 1,9 | 2,3 | 189,7 | 24 ч |
+| `gibs-sea-temperature` | 397 тайлов | 3,5 | 3,9 | 183,5 | 24 ч |
+| `gibs-snow-cover` | 401 тайл | 4,0 | 4,3 | 174,5 | 12 ч |
+| `gibs-snow-mass` | 405 тайлов | 1,5 | 1,8 | 155,1 | 24 ч |
+| `gibs-soil-moisture` | 405 тайлов | 2,6 | 2,9 | 152,2 | 24 ч |
+| `gibs-true-color` | 565 тайлов | 5,5 | 6,0 | 242,3 | 12 ч |
+| `gibs-vegetation` | 401 тайл | 4,0 | 4,3 | 152,1 | 24 ч |
+| `global-dam-watch` | 41 145 | 69,7 | 17,2 | 11,6 | 90 сут |
+| `global-mining-areas` | 44 929 | 24,7 | 43,3 | 5,2 | 90 сут |
+| `glofas-floods` | 405 тайлов | 0,1 | 0,2 | 126,3 | 12 ч |
+| `gwis-fire-danger` | 405 тайлов | 0,7 | 1,0 | 158,2 | 24 ч |
+| `hydrolakes-kazakhstan` | 12 439 | 31,4 | 5,5 | 14,5 | 90 сут |
+| `jrc-surface-water` | 441 тайлов | 2,2 | 2,6 | 194,2 | 90 сут |
+| `kontur-population-kazakhstan` | 190 663 | 16,1 | 101,4 | 9,9 | 90 сут |
+| `kontur-population-world` | 70 877 | 6,7 | 38,5 | 6,0 | 90 сут |
+| `metar-weather` | 41 | <0,1 | <0,1 | 1,7 | 30 мин |
+| `metar-world` | 5 142 | 0,4 | 3,1 | 0,7 | 30 мин |
+| `ncei-significant-earthquakes` | 6 637 | 0,4 | 3,0 | 35,1 | 30 сут |
+| `ncei-tsunamis` | 2 560 | 0,2 | 1,0 | 19,6 | 30 сут |
+| `ncei-volcanoes` | 1 612 | 0,1 | 0,7 | 8,5 | 90 сут |
+| `ourairports-airports` | 86 597 | 3,9 | 41,3 | 3,0 | 7 сут |
+| `ourairports-navaids` | 11 008 | 0,6 | 4,9 | 0,8 | 7 сут |
+| `ourairports-runways` | 18 822 | 1,4 | 9,0 | 1,5 | 7 сут |
+| `rgi-glaciers-central-asia` | 46 725 | 92,0 | 131,6 | 19,0 | 90 сут |
+| `sensor-community-air` | 9 099 | 1,9 | 3,5 | 1,9 | 30 мин |
+| `soilgrids-carbon` | 405 тайлов | 3,6 | 3,9 | 87,7 | 90 сут |
+| `tectonic-plate-boundaries` | 5 824 | 2,6 | 11,0 | 2,8 | 90 сут |
+| `unesco-biosphere-reserves` | 797 | <0,1 | 0,4 | 1,1 | 30 сут |
+| `unesco-world-heritage` | 1 271 | 0,1 | 0,9 | 1,2 | 30 сут |
+| `usgs-earthquakes` | 2 498 | 0,3 | 1,5 | 1,5 | 15 мин |
+| `wri-power-plants` | 34 936 | 1,9 | 18,1 | 2,2 | 90 сут |
+
+Всего 43 источника: 735 222 объекта и тайла, передано 325 МБ, на диске 567 МБ. Без пяти выключенных — 92 МБ и 268 МБ.
+Если обновлять всё по расписанию и без ответов 304, выходит до 314 МБ в сутки, из них `sensor-community-air` — 91, `firms-viirs-world` — 61.
+Память процесса — не больше 207 МБ на включённых источниках и 328 МБ на выключенных. Летом пожаров в несколько раз больше, чем зимой: `firms-viirs-world` вырастет.
 
 ## Нужен ключ
 
@@ -214,6 +340,48 @@ API v4: <https://data.egov.kz/pages/samples>; без ключа — `403 API key
 - **GTFS** — в каталоге Mobility Database (`feeds_v2.csv`) ни одной записи Казахстана. Есть исследовательский набор по автобусам Астаны за июль–сентябрь 2024
   (MDPI Data 10(8):119) — не расписание и не официальный; его лицензия не проверена.
 - **Минтранс, Комитет автодорог** — открыта только первая страница на gov.kz; открытых данных о дорогах отдельно от КазАвтоЖол не найдено.
+
+### Проверены 24.12.2026 и не взяты
+
+| Источник | Почему |
+|---|---|
+| WDPA (охраняемые территории мира) | своя лицензия: без коммерческого использования и передачи дальше |
+| GAR15, Planet (покрытие дорог) | только некоммерческое использование |
+| EUMETSAT EUMETView | из условий не понять, можно ли хранить и передавать; нужен вопрос владельцу |
+| GDACS через NASA EONET | казахстанские события в нём — от GDACS, разрешения нет |
+| PortWatch | условия МВФ |
+| IATI | лицензия у каждого издателя своя |
+| GBIF | лицензии смешаны по записям, часть некоммерческая |
+| GLIMS WFS | сказано только «цитировать»; вместо него — RGI 7.0 |
+| Метеориты NASA | лицензия не указана |
+| NOAA ISD | ограничения резолюции 40 ВМО |
+| Wikidata | сервис запросов просит контакт в User-Agent; вживую не проверялся |
+| Ramsar | сайт отвечает 403 автоматическим запросам; не обходили |
+| USGS MRDS, NGA World Port Index, kndc.kz | не отвечали (503) |
+| JRC GHSL | «unavailable until 4 January» |
+| GDO, засуха | сервис отвечает 400 на описанный запрос |
+| Оползни NASA | не ответил |
+| adsb.lol | 500 запросов в сутки и почти нет приёмников в Казахстане |
+| Safecast | по Казахстану только замеры 2019 года |
+| Healthsites, HOTOSM, COD-AB | сделаны из OSM или уже есть в карте |
+| GeoNuclearData | повторяет WRI и OSM |
+| GLIDE | по Казахстану 33 события без точного места |
+| ROR (научные организации) | координаты города, а не здания |
+| Macrostrat | цвета без легенды, непонятно, что показано |
+| WorldPop, GPW | растры GeoTIFF не читаем; население уже есть у Kontur |
+| DLR WSF | повторяет население и земной покров |
+| GEBCO | рельеф в карте уже есть |
+| NO₂ в GIBS | глобального слоя нет |
+| minerals.e-qazyna.kz (недропользование) | на странице нет разрешения хранить и передавать; нужен запрос владельцу |
+| ecogosfond.kz, qoldau.kz | открытой лицензии на странице нет |
+| ca-climate.org | «Все права защищены» |
+| cawater-info.net | лицензии на странице нет |
+| opendata.kz, geoportal.gharysh.kz, water.gov.kz, hydro.gov.kz, geology.gov.kz | не открылись |
+
+Казахстанские порталы проверены бегло: только первые страницы. Panoramax и citybikes не оценивались.
+
+**Больше 100 МБ, нужны согласие и место:** RiverATLAS Казахстана 124,7 МБ, BasinATLAS Казахстана 272 МБ (CC BY 4.0), покрытие дорог HeiGIT 270–686 МБ (ODbL),
+HydroLAKES всего мира около 800 МБ, Kontur всего мира 3 км — 188 МБ и 400 м — 2,6 ГБ, RGI всех регионов около 464 МБ.
 
 ## Уже в карте
 

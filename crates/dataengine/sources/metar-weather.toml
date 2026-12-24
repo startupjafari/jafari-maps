@@ -28,6 +28,13 @@ redistribute = true
 commercial = true
 notice = "Data of the NOAA/NWS Aviation Weather Center, converted for the map. Not an official product of the U.S. government; no endorsement by NOAA/NWS is implied."
 
+[same_event]
+group = "metar"
+rank = 1
+# The same report of the same station.
+within_seconds = 60
+within_km = 3.0
+
 [request]
 format = "geojson"
 # Order of the service: south, west, north, east.

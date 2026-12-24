@@ -1,0 +1,71 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "gibs-vegetation"
+readiness = "ready"
+group = "nature"
+theme = "vegetation"
+color = "#2f9e44"
+icon = "trees"
+shape = "raster"
+kind = "observation"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Өсімдік жамылғысы: NDVI, 8 күн (VIIRS)"
+ru = "Растительность: NDVI за 8 дней (VIIRS)"
+en = "Vegetation: NDVI of 8 days (VIIRS)"
+
+[about]
+kk = "Соңғы сегіз күндегі өсімдік индексі. Қыста қар астында мән төмен, бұл құрғақшылық белгісі емес."
+ru = "Индекс растительности за последние восемь дней. Зимой под снегом он низкий, и это не признак засухи."
+en = "Vegetation index of the last eight days. In winter it is low under snow, which is no sign of drought."
+
+[license]
+id = "LicenseRef-NASA-open-data"
+attribution = "NASA GIBS/EOSDIS"
+url = "https://www.earthdata.nasa.gov/learn/use-data/data-use-policy"
+store = true
+redistribute = true
+commercial = true
+notice = "We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Observing System Data and Information System (EOSDIS)."
+
+[request]
+format = "wms"
+urls = ["https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_NOAA20_NDVI_8Day/default/{day}/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png"]
+window = "3d"
+max_bytes = 2000000
+
+[schedule]
+every = "24h"
+fresh_for = "96h"
+at_least = "6h"
+
+[raster]
+layer = "VIIRS_NOAA20_NDVI_8Day"
+min_zoom = 0
+max_zoom = 4
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 6 }
+
+[[legend]]
+color = "#e0dad3"
+names = { kk = "0,06", ru = "0,06", en = "0.06" }
+
+[[legend]]
+color = "#b09278"
+names = { kk = "0,22", ru = "0,22", en = "0.22" }
+
+[[legend]]
+color = "#a4c63d"
+names = { kk = "0,35", ru = "0,35", en = "0.35" }
+
+[[legend]]
+color = "#529800"
+names = { kk = "0,51", ru = "0,51", en = "0.51" }
+
+[[legend]]
+color = "#1d7500"
+names = { kk = "0,70", ru = "0,70", en = "0.70" }
+
+[[legend]]
+color = "#003c00"
+names = { kk = "0,92", ru = "0,92", en = "0.92" }

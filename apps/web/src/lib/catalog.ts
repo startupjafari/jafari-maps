@@ -60,7 +60,7 @@ export interface CatalogLayer {
   source: LayerSource | null;
   time: LayerTime | null;
   status: Status;
-  raster: { version: string; minZoom: number; maxZoom: number; bbox: Bounds; layer: string | null; times: ModelTime[] } | null;
+  raster: { version: string; minZoom: number; maxZoom: number; bbox: Bounds; detail: { bbox: Bounds; maxZoom: number } | null; layer: string | null; times: ModelTime[] } | null;
   legend: LegendEntry[];
   /** What the data is and is not, in the words of the description of the source. */
   about: Names;
@@ -130,7 +130,7 @@ function layer(l: Record<string, unknown>): CatalogLayer {
     source: source(l.source),
     time: t,
     status: oneOf(l.status, STATUSES, 'local'),
-    raster: raster && { version: String(raster.version ?? ''), minZoom: number(raster.min_zoom) ?? 0, maxZoom: number(raster.max_zoom) ?? 0, bbox: raster.bbox as Bounds, layer: text(raster.layer) || null, times: modelTimes(raster.times) },
+    raster: raster && { version: String(raster.version ?? ''), minZoom: number(raster.min_zoom) ?? 0, maxZoom: number(raster.max_zoom) ?? 0, bbox: raster.bbox as Bounds, detail: isObject(raster.detail) && isBounds(raster.detail.bbox) ? { bbox: raster.detail.bbox, maxZoom: number(raster.detail.max_zoom) ?? 0 } : null, layer: text(raster.layer) || null, times: modelTimes(raster.times) },
     legend: list(l.legend).flatMap((e) => (hex(e.color) ? [{ color: hex(e.color)!, names: names(e.names) }] : [])),
     about: names(l.about),
     closed: l.readiness === 'needs_agreement' || l.readiness === 'unavailable' ? { by: l.readiness, reason: names(l.reason) } : null,

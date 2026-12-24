@@ -1,7 +1,10 @@
 //! Asks every source that needs no key once, over the real network, then takes
 //! the result to an air-gapped engine as layer files.
 //!
-//! `cargo run --release -p dataengine --example live -- <empty directory> [source [west,south,east,north]]`
+//! `cargo run --release -p dataengine --example live -- <empty directory> [id…] [west,south,east,north]`
+//!
+//! With names only those sources, also the large ones that are off at first;
+//! with a box one source for a part of the world.
 
 use dataengine::{Engine, Mode, Options, RunState, Secrets, net::Policy};
 use std::path::{Path, PathBuf};
@@ -31,6 +34,14 @@ fn open(dir: &Path, mode: Mode) -> anyhow::Result<Engine> {
     })?)
 }
 
+/// The most memory this process ever had, kB; Linux only.
+fn peak() -> u64 {
+    let s = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let line = s.lines().find_map(|l| l.strip_prefix("VmHWM:"));
+    line.and_then(|l| l.split_whitespace().next()?.parse().ok())
+        .unwrap_or(0)
+}
+
 fn main() -> anyhow::Result<()> {
     let dir = PathBuf::from(
         std::env::args()
@@ -40,21 +51,23 @@ fn main() -> anyhow::Result<()> {
     std::fs::create_dir_all(&dir)?;
     let engine = open(&dir.join("online"), Mode::Online)?;
     let mut files = Vec::new();
-    let mut wanted = std::env::args().nth(2);
+    let mut names: Vec<String> = std::env::args().skip(2).collect();
     // The same source for a part of the world.
-    if let (Some(id), Some(b)) = (&wanted, std::env::args().nth(3)) {
+    if let [id, b] = &names[..]
+        && b.contains(',')
+    {
         let b: Vec<f64> = b.split(',').map(str::parse).collect::<Result<_, _>>()?;
         let mut d = engine.source(id)?.definition;
         d.id = format!("{id}-part");
         d.bbox = b.try_into().map_err(|_| anyhow::anyhow!("a box?"))?;
-        wanted = Some(d.id.clone());
+        names = vec![d.id.clone()];
         engine.add(d)?;
     }
-    let chosen = |s: &dataengine::SourceState| match &wanted {
-        Some(id) => s.definition.id == *id,
-        None => s.enabled,
+    let wanted = |s: &dataengine::SourceState| match &names[..] {
+        [] => s.enabled,
+        names => names.contains(&s.definition.id),
     };
-    for s in engine.sources()?.into_iter().filter(chosen) {
+    for s in engine.sources()?.into_iter().filter(wanted) {
         let id = s.definition.id;
         let start = Instant::now();
         let r = match engine.sync(&id, "manual") {
@@ -66,7 +79,7 @@ fn main() -> anyhow::Result<()> {
         };
         let after = engine.source(&id)?;
         println!(
-            "{id}: {:?} {} in {:.1} s, {} bytes, {} read, dropped {:?}, {} objects {:?}, observed {:?}, {} on disk, {:?}",
+            "{id}: {:?} {} in {:.1} s, {} bytes, {} read, dropped {:?}, {} objects {:?}, observed {:?}, {} on disk, {:?}, memory at most {} MB",
             r.state,
             r.error.unwrap_or_default(),
             start.elapsed().as_secs_f64(),
@@ -78,6 +91,7 @@ fn main() -> anyhow::Result<()> {
             after.current.and_then(|v| v.observed),
             after.bytes_on_disk,
             after.status,
+            peak() / 1024,
         );
         if r.state == RunState::Done {
             let file = dir.join(format!("{id}.jsonl"));
