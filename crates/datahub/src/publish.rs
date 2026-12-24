@@ -2,6 +2,7 @@
 
 use crate::repo::{self, CATALOG, Catalog, Entry, PACKAGES, SCHEMA, SIGNATURE, Signed};
 use anyhow::{Context, Result, bail, ensure};
+use clitext::tr;
 use mappackage::{PackageInfo, SigningKey, TrustStore};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -85,7 +86,11 @@ fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
 /// ones disappear from the catalogue now, their files with the next issue, so
 /// that a download that has begun can end. `from` is cleaned the same way.
 pub fn publish(from: &Path, to: &Path, key: &SigningKey, keep: usize) -> Result<Catalog> {
-    ensure!(keep >= 1, "at least one version has to be kept");
+    ensure!(
+        keep >= 1,
+        tr!(kk: "кемінде бір нұсқа сақталуы керек", ru: "нужно хранить хотя бы одну версию",
+            en: "at least one version has to be kept")
+    );
     let store = to.join(PACKAGES);
     fs::create_dir_all(&store).with_context(|| store.display().to_string())?;
     let ours = key.public().fingerprint();
@@ -94,23 +99,29 @@ pub fn publish(from: &Path, to: &Path, key: &SigningKey, keep: usize) -> Result<
         .and_then(|t| serde_json::from_slice::<Catalog>(&t).ok());
     let issued = geobuild::manifest::now();
     if let Some(old) = &old {
+        let last = &old.issued;
         ensure!(
-            old.issued <= issued,
-            "the clock is wrong: the last catalogue was issued at {}, now it is {issued}",
-            old.issued
+            *last <= issued,
+            tr!(
+                kk: "сағат қате: соңғы каталог {last} уақытында шыққан, ал қазір {issued}",
+                ru: "часы идут неверно: прошлый каталог выпущен {last}, а сейчас {issued}",
+                en: "the clock is wrong: the last catalogue was issued at {last}, now it is {issued}")
         );
     }
 
     let mut list = packages(&store)?;
     for (name, i, path) in packages(from)? {
+        let signer = &i.signer;
         ensure!(
-            i.signer == ours,
-            "{name} is signed with another key: {}",
-            i.signer
+            *signer == ours,
+            tr!(kk: "{name} басқа кілтпен қол қойылған: {signer}", ru: "{name} подписан другим ключом: {signer}",
+                en: "{name} is signed with another key: {signer}")
         );
         match list.iter().find(|(n, _, _)| *n == name) {
             Some((_, have, _)) if have.id == i.id => {}
-            Some(_) => bail!("another {name} is published already"),
+            Some(_) => bail!(tr!(
+                kk: "басқа {name} жарияланып қойған", ru: "уже опубликован другой {name}",
+                en: "another {name} is published already")),
             None => list.push((name, i, path)),
         }
     }
@@ -182,16 +193,16 @@ pub fn verify(dir: &Path, trust: &TrustStore) -> Result<Signed> {
     for e in &signed.catalog.packages {
         let path = dir.join(PACKAGES).join(&e.file);
         let i = mappackage::inspect(&path, trust).with_context(|| e.file.clone())?;
+        let (file, signer) = (&e.file, &i.signer);
         ensure!(
             i.trusted_by.is_some(),
-            "{} is signed with an unknown key {}",
-            e.file,
-            i.signer
+            tr!(kk: "{file} белгісіз кілтпен қол қойылған: {signer}", ru: "{file} подписан неизвестным ключом {signer}",
+                en: "{file} is signed with an unknown key {signer}")
         );
         ensure!(
             *e == Entry::new(&e.file, hash(&path)?, i),
-            "{} is not the file of the catalogue",
-            e.file
+            tr!(kk: "{file} каталогтағы файл емес", ru: "{file} — не тот файл, что в каталоге",
+                en: "{file} is not the file of the catalogue")
         );
     }
     Ok(signed)

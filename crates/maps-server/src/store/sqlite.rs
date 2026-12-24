@@ -4,6 +4,8 @@ use super::*;
 use crate::crypto::{Keyring, random};
 use crate::totp::{self, Code};
 use anyhow::{Context, anyhow, bail};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, params};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -407,6 +409,14 @@ impl SqliteStore {
                 let sealed: Vec<u8> = r.get(2)?;
                 self.ring.open(&totp_context(&org, &id), &sealed)?;
             }
+            let mut s = c.prepare("SELECT key, value FROM facts")?;
+            let mut rows = s.query([])?;
+            while let Some(r) = rows.next()? {
+                let (key, sealed): (String, String) = (r.get(0)?, r.get(1)?);
+                if let Some(url) = key.strip_prefix(UPDATES_TOKEN) {
+                    open_fact(&self.ring, &token_context(url), &sealed)?;
+                }
+            }
             let mut s = c.prepare("SELECT org, id FROM layers")?;
             s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
                 .collect::<Result<Vec<_>, _>>()?
@@ -424,6 +434,7 @@ impl SqliteStore {
     /// Encrypts everything anew with the active key.
     pub fn reseal(&self) -> anyhow::Result<u64> {
         let mut n = 0;
+        let mut tokens_resealed = 0;
         let mut again = |tx: &Transaction, sql: &str, key: &str, ctx: String, old: Vec<u8>| {
             let raw = self.ring.open(&ctx, &old)?;
             let new = self.ring.seal(&ctx, &raw)?;
@@ -476,13 +487,26 @@ impl SqliteStore {
                     again(tx, &sql, &id, layer_context(&org, &id, part), old)?;
                 }
             }
+            let tokens = "SELECT key, value FROM facts WHERE substr(key, 1, length(?1)) = ?1";
+            let tokens: Vec<(String, String)> = tx
+                .prepare(tokens)?
+                .query_map([UPDATES_TOKEN], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            for (key, old) in tokens {
+                let context = token_context(&key[UPDATES_TOKEN.len()..]);
+                let raw = open_fact(&self.ring, &context, &old)?;
+                let new = seal_fact(&self.ring, &context, &raw)?;
+                let sql = "UPDATE facts SET value = ?1 WHERE key = ?2";
+                tx.execute(sql, [&new, &key])?;
+                tokens_resealed += 1;
+            }
             self.append(tx, &AuditEvent::system("keys.rotate"))
         })
         .map_err(|e| anyhow!("{e:#}"))?;
         let c = lock(&self.writer);
         // Remove pages with the old ciphertext from the file and the log.
         c.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
-        Ok(n)
+        Ok(n + tokens_resealed)
     }
 
     /// What must not come back with a backup: sessions, because some may have
@@ -548,6 +572,22 @@ fn place_context(org: &str, user: &str, id: &str) -> String {
 
 fn totp_context(org: &str, id: &str) -> String {
     format!("users/{org}/{id}/totp")
+}
+
+/// Facts that are not open: the token for the repository at an address.
+const UPDATES_TOKEN: &str = "updates.token ";
+
+fn token_context(url: &str) -> String {
+    format!("updates/token/{url}")
+}
+
+/// Values of facts are texts.
+fn seal_fact(ring: &Keyring, context: &str, plain: &[u8]) -> anyhow::Result<String> {
+    Ok(STANDARD.encode(ring.seal(context, plain)?))
+}
+
+fn open_fact(ring: &Keyring, context: &str, sealed: &str) -> anyhow::Result<Zeroizing<Vec<u8>>> {
+    ring.open(context, &STANDARD.decode(sealed)?)
 }
 
 /// A decrypted secret and the last step that was used.
@@ -1606,6 +1646,35 @@ impl Store for SqliteStore {
                 [key, value],
             )?;
             Ok(())
+        })
+    }
+
+    fn updates_token(&self, url: &str) -> Result<Option<Zeroizing<String>>> {
+        let Some(sealed) = self.fact(&format!("{UPDATES_TOKEN}{url}"))? else {
+            return Ok(None);
+        };
+        let raw = open_fact(&self.ring, &token_context(url), &sealed);
+        let raw = raw.context("the token of the repository")?;
+        let text = std::str::from_utf8(&raw).context("the token of the repository")?;
+        Ok(Some(Zeroizing::new(text.to_owned())))
+    }
+
+    fn updates_token_set(&self, url: &str, token: Option<&str>, e: AuditEvent) -> Result<()> {
+        let sealed = token
+            .map(|t| seal_fact(&self.ring, &token_context(url), t.as_bytes()))
+            .transpose()?;
+        self.write(|tx| {
+            tx.execute(
+                "DELETE FROM facts WHERE substr(key, 1, length(?1)) = ?1",
+                [UPDATES_TOKEN],
+            )?;
+            if let Some(v) = &sealed {
+                tx.execute(
+                    "INSERT INTO facts (key, value) VALUES (?1, ?2)",
+                    [&format!("{UPDATES_TOKEN}{url}"), v],
+                )?;
+            }
+            self.append(tx, &e)
         })
     }
 

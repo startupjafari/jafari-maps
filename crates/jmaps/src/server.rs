@@ -1,11 +1,13 @@
 //! Running the server and maintaining its database.
 
 use anyhow::{Context, Result, bail};
+use clitext::{say, tr};
 use maps_server::{LdapConfig, Mode, Tls, backup};
 use std::ffi::OsString;
 use std::io::IsTerminal;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use zeroize::Zeroizing;
 
 #[derive(clap::Args)]
 pub struct StateDir {
@@ -121,6 +123,18 @@ pub enum State {
         #[arg(long)]
         name: Option<String>,
     },
+    /// Keep the token for the repository of updates, made by `jmaps-hub token
+    /// create`. It is read from standard input and stored encrypted.
+    UpdatesToken {
+        #[command(flatten)]
+        state: StateDir,
+        /// The address the token is for, as the server has it.
+        #[arg(long, env = "JMAPS_UPDATES_URL", value_name = "URL")]
+        updates_url: String,
+        /// Forget the token instead.
+        #[arg(long)]
+        remove: bool,
+    },
     /// Check that the audit log was not altered.
     VerifyAudit {
         #[command(flatten)]
@@ -201,16 +215,24 @@ pub fn state(data: PathBuf, s: State) -> Result<()> {
         State::Backup { state, out } => {
             backup::backup(&config(state), &out)?;
             println!("{}", out.display());
-            println!("The encryption key is not in the backup: keep master.key separately.");
+            say!(
+                kk: "Шифрлау кілті көшірмеде жоқ: master.key файлын бөлек сақтаңыз.",
+                ru: "Ключа шифрования в копии нет: храните master.key отдельно.",
+                en: "The encryption key is not in the backup: keep master.key separately.");
         }
         State::Restore { state, from } => {
             if let Some(old) = backup::restore(&config(state), &from)? {
-                println!("the previous database is kept in {}", old.display());
+                let old = old.display();
+                say!(
+                    kk: "бұрынғы дерекқор {old} ішінде сақталды", ru: "прежняя база осталась в {old}",
+                    en: "the previous database is kept in {old}");
             }
         }
         State::RotateKeys { state, drop_old } => {
             let n = backup::rotate_keys(&config(state), drop_old)?;
-            println!("{n} records encrypted with the new key");
+            say!(
+                kk: "жаңа кілтпен шифрланған жазбалар: {n}", ru: "записей зашифровано новым ключом: {n}",
+                en: "{n} records encrypted with the new key");
         }
         State::CreateOrg {
             state,
@@ -219,16 +241,40 @@ pub fn state(data: PathBuf, s: State) -> Result<()> {
             name,
         } => {
             if std::io::stdin().is_terminal() {
-                bail!("give the password on standard input: it must not stay in the shell history");
+                bail!(tr!(
+                    kk: "құпиясөзді стандартты енгізу арқылы беріңіз: ол командалар тарихында қалмауы керек",
+                    ru: "передайте пароль через стандартный ввод: он не должен остаться в истории команд",
+                    en: "give the password on standard input: it must not stay in the shell history"));
             }
-            let password = std::io::read_to_string(std::io::stdin()).context("password")?;
+            let password = std::io::read_to_string(std::io::stdin())
+                .with_context(|| tr!(kk: "құпиясөз", ru: "пароль", en: "password"))?;
             let password = password.trim_end_matches(['\r', '\n']);
             let name = name.as_deref().unwrap_or(&login);
             let id = backup::create_org(&config(state), &organization, &login, name, password)?;
             println!("{id}");
         }
+        State::UpdatesToken {
+            state,
+            updates_url,
+            remove,
+        } => {
+            let token = if remove {
+                None
+            } else {
+                if std::io::stdin().is_terminal() {
+                    bail!(tr!(
+                        kk: "токенді стандартты енгізу арқылы беріңіз: ол командалар тарихында қалмауы керек",
+                        ru: "передайте токен через стандартный ввод: он не должен остаться в истории команд",
+                        en: "give the token on standard input: it must not stay in the shell history"));
+                }
+                Some(Zeroizing::new(std::io::read_to_string(std::io::stdin())?))
+            };
+            let token = token.as_ref().map(|t| t.trim());
+            backup::updates_token(&config(state), updates_url.trim(), token)?;
+        }
         State::VerifyAudit { state } => {
-            println!("{} entries, intact", backup::verify_audit(&config(state))?);
+            let n = backup::verify_audit(&config(state))?;
+            say!(kk: "{n} жазба, бүтін", ru: "записей {n}, журнал цел", en: "{n} entries, intact");
         }
     }
     Ok(())

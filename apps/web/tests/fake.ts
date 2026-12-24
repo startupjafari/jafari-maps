@@ -69,6 +69,7 @@ export class Fake {
   /** Answers of `POST /sources/test`, the last one stays. */
   reports: Json[] = [{ ok: true, error: null, millis: 412, bytes: 45_000, read: 130, dropped: {}, sample: [{ id: 'q1', geometry: { type: 'Point', coordinates: [76.9, 43.2] }, names: { ru: 'M 4.1' }, observed: at(NOW - 1200), props: { magnitude: 4.1 } }], fields: [], records: [] }];
   updates: Json = { configured: false };
+  token: string | null = null;
   history: Json[] = [];
   trusted: Json[] = [{ name: 'Jafari Maps', fingerprint: '3f9a 11c0 77de 0b52' }];
   previews: Record<string, Json> = {};
@@ -104,6 +105,11 @@ export class Fake {
       return r.fulfill({ json: this[path[0] as 'jobs' | 'uploads' | 'packages' | 'updates' | 'history'] });
     }
     if (path[0] === 'uploads') return this.#upload(r, method, path[1], Number(url.searchParams.get('offset')));
+    if (path[0] === 'updates') {
+      this.token = method === 'DELETE' ? null : (req.postDataJSON() as { token: string }).token;
+      this.updates = { ...this.updates, token: !!this.token, error: null };
+      return r.fulfill({ status: 204 });
+    }
     if (path[0] === 'trust') {
       const b = req.postDataJSON() as { key?: string; name?: string; password?: string; dry_run?: boolean };
       const key = { name: b.key?.split(' ')[1] ?? b.name, fingerprint: 'aa11 bb22 cc33 dd44' };

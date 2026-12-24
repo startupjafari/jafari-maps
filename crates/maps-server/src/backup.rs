@@ -365,6 +365,21 @@ pub fn create_org(
     Ok(a.org.id)
 }
 
+/// Keeps, or with `None` forgets, the token for the repository of updates at
+/// `url`; works beside a running server.
+pub fn updates_token(config: &Config, url: &str, token: Option<&str>) -> anyhow::Result<()> {
+    ensure!(
+        token.is_none_or(crate::api::updates::token_ok),
+        "a token is 1 to 2048 printable latin characters without spaces"
+    );
+    let action = match token {
+        Some(_) => "updates.token",
+        None => "updates.token.delete",
+    };
+    let e = AuditEvent::system(action).target(url);
+    Ok(open_existing(config)?.updates_token_set(url, token, e)?)
+}
+
 /// Checks the whole audit log; returns the number of entries.
 pub fn verify_audit(config: &Config) -> anyhow::Result<u64> {
     match open_existing(config)?.audit_verify()? {

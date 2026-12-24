@@ -23,6 +23,7 @@ maps-server = { path = "crates/maps-server" }
 mappackage = { path = "crates/mappackage" }
 dataengine = { path = "crates/dataengine" }
 datahub = { path = "crates/datahub" }
+clitext = { path = "crates/clitext" }
 
 anyhow = "1.0"
 thiserror = "2.0"

@@ -10,7 +10,7 @@ VARS=(DEPLOY_STATE_DIR DEPLOY_BIND DEPLOY_PORT_SERVER DEPLOY_PORT_WEB
   DEPLOY_INTERNAL_NET DEPLOY_GATEWAY DEPLOY_CONTACT DEPLOY_UPDATES_URL
   DEPLOY_INTERNAL_CA DEPLOY_HUB_TLS_CERT DEPLOY_HUB_TLS_KEY
   DEPLOY_SKIP_BUILD DEPLOY_JOBS
-  DEPLOY_SIGN_KEY DEPLOY_IMAGE_TAG)
+  DEPLOY_SIGN_KEY DEPLOY_IMAGE_TAG DEPLOY_HOST DEPLOY_SSH_CONFIG)
 load_settings() {
   local v line
   declare -A given=()
@@ -28,6 +28,7 @@ load_settings() {
   : "${DEPLOY_MODE:=on-premise}" "${DEPLOY_PRIVATE:=0}" "${DEPLOY_SKIP_BUILD:=0}" "${DEPLOY_JOBS:=}"
   : "${DEPLOY_PORT_HUB:=9240}" "${DEPLOY_MANAGE:=0}" "${DEPLOY_INTERNAL_NET:=}"
   : "${DEPLOY_GATEWAY:=}" "${DEPLOY_CONTACT:=}" "${DEPLOY_UPDATES_URL:=}"
+  : "${DEPLOY_HOST:=}" "${DEPLOY_SSH_CONFIG:=}"
   : "${DEPLOY_INTERNAL_CA:=}" "${DEPLOY_HUB_TLS_CERT:=}" "${DEPLOY_HUB_TLS_KEY:=}"
   [[ $DEPLOY_STATE_DIR = /* ]] || DEPLOY_STATE_DIR=$ROOT/$DEPLOY_STATE_DIR
   [[ $DEPLOY_STATE_DIR =~ ^/[^/]+/[^/]+ ]] || die "DEPLOY_STATE_DIR слишком близко к корню: $DEPLOY_STATE_DIR"
@@ -132,6 +133,13 @@ Jafari Maps — ./deploy.sh <команда>
   reset [server|data|hub] [--yes]
                           server — учётные записи и места; data — собранные карты;
                           hub — данные, пакеты и репозиторий Data Hub
+  server <действие> [--host user@сервер]
+                          установка по ssh; без явного хоста (--host или DEPLOY_HOST) не работает
+      install [версия] [--hub]   поставить собранную поставку (bundle); --hub — машина Data Hub
+      update [версия]            обновить; не ответит — вернётся прежняя версия
+      rollback [--restore-state] вернуть прежнюю версию, с ключом — и состояние до обновления
+      status | logs | down       что работает, журнал, остановить службы
+      backup                     копия состояния на самом сервере
   switch <ref> | -        сменить ветку или тег и поднять заново
   config                  действующие настройки
 
@@ -312,6 +320,9 @@ cmd_bundle() {
         ${DEPLOY_JOBS:+--build-arg "CARGO_BUILD_JOBS=$DEPLOY_JOBS"} -t "$tag" .
     fi
     docker image inspect "$tag" >/dev/null 2>&1 || die "нет образа $tag"
+    # Без них сервер не примет ни одного источника по https.
+    [[ $(docker run --rm --network none --entrypoint cat "$tag" /etc/ssl/certs/ca-certificates.crt | grep -c 'BEGIN CERT') -ge 50 ]] ||
+      die "в образе $tag нет корневых сертификатов"
     # Программа та же, что в образе: одна сборка, одна проверка.
     IMAGE_CONTAINER=$(docker create "$tag")
     docker cp -q "$IMAGE_CONTAINER:/usr/local/bin/jmaps" "$dir/bin/jmaps"
@@ -374,6 +385,116 @@ cmd_bundle() {
   say "Отпечаток ключа издателя передайте на сервер другим путём:"
   "$out/$name/bin/jmaps" package trust --state-dir "$BUNDLE_TMP" "$DEPLOY_SIGN_KEY.pub"
 }
+
+# ------------------------------------------------------------- сервер по ssh --
+SSH=() SUDO=() REMOTE_TMP='' LOCAL_TMP=''
+# Аргументы доходят до той стороны такими, какие есть.
+remote() { ssh "${SSH[@]}" -- "$DEPLOY_HOST" "$(printf '%q ' "$@")"; }
+server_cleanup() {
+  if [[ -n $LOCAL_TMP ]]; then rm -rf -- "$LOCAL_TMP"; fi
+  if [[ -n $REMOTE_TMP ]]; then remote rm -rf -- "$REMOTE_TMP" </dev/null >/dev/null 2>&1 || true; fi
+}
+server_send() { # установка или обновление: версия, ключи install.sh...
+  local version=${1#v} arch name archive sum rc=0 key=$DEPLOY_SIGN_KEY.pub; shift
+  [[ $version =~ ^[0-9A-Za-z.+-]+$ ]] || usage_error "непонятная версия: $version"
+  arch=$(remote uname -m)
+  [[ $arch =~ ^[a-z0-9_]+$ ]] || die "непонятный ответ сервера: $arch"
+  name=jafari-maps-$version-linux-$arch
+  archive=$DEPLOY_STATE_DIR/bundles/$name.tar.gz
+  [[ -f $archive ]] || die "нет поставки $archive: соберите её — ./deploy.sh bundle"
+  [[ -f $key ]] || die "нет открытого ключа издателя $key"
+  LOCAL_TMP=$(mktemp -d)
+  trap server_cleanup EXIT
+  say "Проверяю поставку $name"
+  tar -C "$LOCAL_TMP" -xzf "$archive"
+  "$LOCAL_TMP/$name/install.sh" verify --key "$key"
+  rm -rf -- "${LOCAL_TMP:?}/$name"
+  sum=$(sha256sum <"$archive") sum=${sum%% *}
+
+  REMOTE_TMP=$(remote mktemp -d /var/tmp/jafari-maps.XXXXXXXX)
+  if [[ ! $REMOTE_TMP =~ ^/var/tmp/jafari-maps\.[A-Za-z0-9]+$ ]]; then
+    REMOTE_TMP=''; die "сервер не создал временный каталог"
+  fi
+  say "Копирую на $DEPLOY_HOST ($(du -hL "$archive" | cut -f1))"
+  # shellcheck disable=SC2016 # раскрывает та сторона
+  remote sh -c 'umask 077; cat >"$1/bundle.tar.gz"' sh "$REMOTE_TMP" <"$archive" || die "копирование оборвалось"
+  # shellcheck disable=SC2016
+  remote sh -c 'cat >"$1/publisher.pub"' sh "$REMOTE_TMP" <"$key"
+  if [[ ${1:-} = --publisher ]]; then set -- --key "$REMOTE_TMP/publisher.pub" "${@:2}"; fi
+  # Дальше на сервере идёт install.sh из архива: он должен быть тем, что проверен здесь.
+  # Обрыв связи не должен застать службу остановленной: вывод — в файл, сигналы — мимо.
+  # shellcheck disable=SC2016
+  remote bash -c '
+    cd "$1" || exit 1
+    [[ $(sha256sum <bundle.tar.gz) = "$2  -" ]] || { echo "Ошибка: архив повреждён в пути" >&2; exit 1; }
+    tar -xzf bundle.tar.gz || exit 1
+    name=$3; shift 3
+    trap "" HUP PIPE INT
+    "$@" >log 2>&1 </dev/null
+    rc=$?
+    cat log
+    exit $rc' bash "$REMOTE_TMP" "$sum" "$name" \
+    "${SUDO[@]}" bash "$REMOTE_TMP/$name/install.sh" install "$@" </dev/null || rc=$?
+  if [[ $rc = 255 ]]; then
+    local left=$REMOTE_TMP
+    REMOTE_TMP=''
+    die "связь прервалась, установка на сервере идёт сама. Проверьте: ./deploy.sh server status
+Журнал и копия поставки остались там: $left"
+  fi
+  [[ $rc = 0 ]] || die "на $DEPLOY_HOST поставка не установлена"
+}
+cmd_server() {
+  local action='' args=() restore=() hub=() installed current=/opt/jafari-maps/current
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --host) [[ -n ${2:-} ]] || usage_error "после --host нужен адрес"; DEPLOY_HOST=$2; shift ;;
+      --hub) hub=(--hub) ;;
+      --restore-state) restore=(--restore-state) ;;
+      -*) usage_error "server: неизвестный ключ $1" ;;
+      *) if [[ -z $action ]]; then action=$1; else args+=("$1"); fi ;;
+    esac
+    shift
+  done
+  case $action in
+    install | update) [[ ${#args[@]} -le 1 ]] || usage_error "server $action [версия]" ;;
+    rollback | status | logs | down | backup) [[ ${#args[@]} = 0 ]] || usage_error "server $action: лишнее: ${args[*]}" ;;
+    *) usage_error "server install | update [версия] | rollback | status | logs | down | backup" ;;
+  esac
+  [[ ${#hub[@]} = 0 || $action = install ]] || usage_error "--hub указывают при установке"
+  [[ ${#restore[@]} = 0 || $action = rollback ]] || usage_error "--restore-state — только для rollback"
+  [[ -n $DEPLOY_HOST ]] || usage_error "server: не задан хост: --host user@сервер или DEPLOY_HOST"
+  [[ $DEPLOY_HOST =~ ^[A-Za-z0-9_][A-Za-z0-9_.@:-]*$ ]] || usage_error "server: недопустимый хост: $DEPLOY_HOST"
+  command -v ssh >/dev/null || die "нет ssh"
+  # Без вопросов: ключ хоста и вход проверяют заранее, обычным ssh.
+  SSH=(-T -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15)
+  if [[ -n $DEPLOY_SSH_CONFIG ]]; then SSH+=(-F "$DEPLOY_SSH_CONFIG"); fi
+
+  local uid
+  uid=$(remote id -u </dev/null) || die "нет входа на $DEPLOY_HOST: проверьте ssh $DEPLOY_HOST"
+  if [[ $uid != 0 ]]; then
+    SUDO=(sudo -n)
+    remote sudo -n true </dev/null >/dev/null 2>&1 || die "на $DEPLOY_HOST нужен root или sudo без пароля"
+  fi
+  installed=0
+  if remote test -x "$current/install.sh" </dev/null; then installed=1; fi
+  if [[ $action != install && $installed = 0 ]]; then
+    say "на $DEPLOY_HOST Jafari Maps не установлен"
+    return 1
+  fi
+  case $action in
+    install) server_send "${args[0]:-$VERSION}" --publisher "${hub[@]}" ;;
+    # Ключ не передаём: сервер сверяет поставку с тем, которому поверил при установке.
+    update) server_send "${args[0]:-$VERSION}" ;;
+    logs) remote "${SUDO[@]}" journalctl -u 'jafari-maps*' -n 100 -f; return ;;
+    down)
+      remote "${SUDO[@]}" systemctl stop 'jafari-maps*' </dev/null
+      say "остановлено; после перезагрузки сервера службы запустятся снова"
+      return ;;
+    *) remote "${SUDO[@]}" bash "$current/install.sh" "$action" "${restore[@]}" </dev/null; return ;;
+  esac
+  # Ответа уже дождался install.sh. У нового Data Hub расписание ещё стоит: нет ключа.
+  remote "${SUDO[@]}" bash "$current/install.sh" status </dev/null || true
+}
 cmd_reset() {
   local what=server yes=0 a answer
   for a in "$@"; do
@@ -414,6 +535,7 @@ cmd_test() {
   pnpm -r --if-present test
   cmd_sources check
   if command -v cargo-deny >/dev/null; then cargo deny --locked check; else say "cargo-deny не установлен — проверка пропущена"; fi
+  deployments/release-check.sh
   if command -v shellcheck >/dev/null; then shellcheck deploy.sh deployments/*.sh; else say "shellcheck не установлен — проверка пропущена"; fi
 }
 
@@ -421,9 +543,8 @@ load_settings
 command=${1:-help}; shift || true
 case $command in
   help | -h | --help) cmd_help ;;
-  doctor | up | down | status | logs | build | test | data | package | hub | sources | bundle | reset | switch | config) "cmd_$command" "$@" ;;
+  doctor | up | down | status | logs | build | test | data | package | hub | sources | bundle | server | reset | switch | config) "cmd_$command" "$@" ;;
   restart) c=$(component "$@"); cmd_down "$c"; cmd_up "$c" ;;
   seed | unseed) usage_error "$command: демо-данных у Maps нет — карта строится из настоящих данных OSM." ;;
-  server) usage_error "server: установки по ssh нет. Соберите поставку (bundle) и установите её на сервере: docs/INSTALL.md." ;;
   *) cmd_help >&2; exit 2 ;;
 esac

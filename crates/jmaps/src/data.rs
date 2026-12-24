@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::ValueEnum;
+use clitext::{say, tr};
 use geobuild::manifest::{self, Manifest, SourceRecord};
 use geosource::fetch::{self, FetchError};
 use geosource::overture;
@@ -50,7 +51,7 @@ pub fn plain(name: &str) -> Result<&str> {
     let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
     ensure!(
         !name.is_empty() && !name.starts_with('.') && name.chars().all(ok),
-        "bad name {name:?}"
+        tr!(kk: "{name:?} атауы жарамайды", ru: "недопустимое имя {name:?}", en: "bad name {name:?}")
     );
     Ok(name)
 }
@@ -64,8 +65,12 @@ pub fn region_dir(data: &Path, region: &str) -> Result<PathBuf> {
 }
 
 fn known(region: &str) -> Result<&'static registry::Region> {
-    registry::region(region)
-        .with_context(|| format!("unknown region {region:?}; see `jmaps regions`"))
+    registry::region(region).with_context(|| {
+        tr!(
+            kk: "{region:?} өңірі белгісіз; `jmaps regions` қараңыз",
+            ru: "неизвестный регион {region:?}; список — `jmaps regions`",
+            en: "unknown region {region:?}; see `jmaps regions`")
+    })
 }
 
 pub fn regions() -> Result<()> {
@@ -144,18 +149,26 @@ pub fn fetch(data: &Path, o: &Fetch) -> Result<()> {
             let plan = fetch::plan_geonames(&client, region)?;
             return transfer(&client, &plan, data, confirmed);
         }
-        Some(Extra::Openaddresses) => bail!(
-            "OpenAddresses gives its files only to registered users, and each file has terms \
-             of its own. Download the file in a browser, find its license, then run \
-             `jmaps import {} --source openaddresses --version <YYMMDD> --license <SPDX> <file>`",
-            region.id
-        ),
-        Some(Extra::Wikidata) => bail!(
-            "Wikidata wants programs to name a contact, so names are downloaded in a browser: \
-             ask query.wikidata.org the question in docs/GEOFUSION.md, save the answer as CSV, \
-             then run `jmaps import {} --source wikidata --version <YYMMDD> <file>`",
-            region.id
-        ),
+        Some(Extra::Openaddresses) => {
+            let command = format!(
+                "jmaps import {} --source openaddresses --version <YYMMDD> --license <SPDX> <file>",
+                region.id
+            );
+            bail!(tr!(
+                kk: "OpenAddresses файлдарын тек тіркелген пайдаланушыларға береді, әр файлдың өз шарттары бар. Файлды браузерде жүктеп, лицензиясын тауып, мынаны іске қосыңыз: `{command}`",
+                ru: "OpenAddresses отдаёт файлы только зарегистрированным, и у каждого файла свои условия. Скачайте файл в браузере, найдите его лицензию и выполните `{command}`",
+                en: "OpenAddresses gives its files only to registered users, and each file has terms of its own. Download the file in a browser, find its license, then run `{command}`"))
+        }
+        Some(Extra::Wikidata) => {
+            let command = format!(
+                "jmaps import {} --source wikidata --version <YYMMDD> <file>",
+                region.id
+            );
+            bail!(tr!(
+                kk: "Wikidata бағдарламалардан байланыс деректерін сұрайды, сондықтан атаулар браузерде жүктеледі: query.wikidata.org сайтына docs/GEOFUSION.md ішіндегі сұрауды беріп, жауабын CSV етіп сақтаңыз да, `{command}` іске қосыңыз",
+                ru: "Wikidata просит у программ контакт, поэтому названия скачивают в браузере: задайте query.wikidata.org запрос из docs/GEOFUSION.md, сохраните ответ в CSV и выполните `{command}`",
+                en: "Wikidata wants programs to name a contact, so names are downloaded in a browser: ask query.wikidata.org the question in docs/GEOFUSION.md, save the answer as CSV, then run `{command}`"))
+        }
         None => {}
     }
     // The outline of the country in it decides which heights are needed.
@@ -166,9 +179,13 @@ pub fn fetch(data: &Path, o: &Fetch) -> Result<()> {
         return transfer(&client, &plan, data, confirmed);
     }
     let (plan, missing) = fetch::plan_terrain(&client, region, &earth.dir(data))?;
-    println!("{} cells of one degree", plan.files.len());
+    let cells = plan.files.len();
+    say!(kk: "бір градустық ұяшықтар: {cells}", ru: "ячеек в один градус: {cells}", en: "{cells} cells of one degree");
     if missing > 0 {
-        println!("{missing} more have no data at the source: open sea, or not released");
+        say!(
+            kk: "тағы {missing} ұяшықта дереккөзде дерек жоқ: ашық теңіз немесе жарияланбаған",
+            ru: "ещё для {missing} у источника нет данных: открытое море или не опубликовано",
+            en: "{missing} more have no data at the source: open sea, or not released");
     }
     transfer(&client, &plan, data, confirmed)
 }
@@ -188,22 +205,18 @@ fn fetch_overture(
     let mut slices = Vec::new();
     for k in kinds {
         let slice = overture::fetch::plan(client, &release, (*k).into(), &area)?;
-        println!(
-            "Overture Maps {release}, {}: {} records near {}, {:.1} MB",
-            slice.kind.name(),
-            slice.rows,
-            region.id,
-            slice.bytes as f64 / 1e6
-        );
+        let (kind, rows, area) = (slice.kind.name(), slice.rows, region.id);
+        let size = slice.bytes as f64 / 1e6;
+        say!(
+            kk: "Overture Maps {release}, {kind}: {area} маңында {rows} жазба, {size:.1} МБ",
+            ru: "Overture Maps {release}, {kind}: записей рядом с {area} — {rows}, {size:.1} МБ",
+            en: "Overture Maps {release}, {kind}: {rows} records near {area}, {size:.1} MB");
         slices.push(slice);
     }
     // One question for all of them, not one for each.
     let bytes: u64 = slices.iter().map(|s| s.bytes).sum();
     if bytes > fetch::FREE_LIMIT && confirmed.is_none_or(|c| c < bytes) {
-        bail!(
-            "this download needs a confirmation: add --confirm-mb {}",
-            bytes.div_ceil(1_000_000)
-        );
+        return Err(FetchError::NeedsConfirmation { bytes }.into());
     }
     for slice in slices.iter().filter(|s| s.rows > 0) {
         let progress = percent(slice.bytes);
@@ -237,15 +250,27 @@ pub fn import(data: &Path, o: &Import) -> Result<()> {
     let license = match (&o.license, source.license) {
         (Some(l), registry::PER_FILE) => {
             registry::terms(l)
-                .with_context(|| format!("license {l:?} is not one we have read and accepted"))?
+                .with_context(|| {
+                    tr!(
+                    kk: "{l:?} лицензиясы біз оқып, қабылдағандардың арасында жоқ",
+                    ru: "лицензии {l:?} нет среди тех, что мы прочли и приняли",
+                    en: "license {l:?} is not one we have read and accepted")
+                })?
                 .license
         }
-        (None, registry::PER_FILE) => bail!(
-            "the files of {} have different licenses: name this one with --license. \
-             A file without a clear license cannot be used",
-            source.name
-        ),
-        (Some(l), own) if l != own => bail!("{} is under {own}, not {l}", source.name),
+        (None, registry::PER_FILE) => {
+            let name = source.name;
+            bail!(tr!(
+                kk: "{name} файлдарының лицензиялары әртүрлі: осы файлдікін --license арқылы көрсетіңіз. Лицензиясы анық емес файлды қолдануға болмайды",
+                ru: "у файлов {name} разные лицензии: назовите эту через --license. Файл без ясной лицензии использовать нельзя",
+                en: "the files of {name} have different licenses: name this one with --license. A file without a clear license cannot be used"))
+        }
+        (Some(l), own) if l != own => {
+            let name = source.name;
+            bail!(tr!(
+                kk: "{name} лицензиясы {l} емес, {own}", ru: "{name} — под лицензией {own}, а не {l}",
+                en: "{name} is under {own}, not {l}"))
+        }
         (_, own) => own,
     };
     geofusion::sources::check(source, region, &o.files)?;
@@ -283,25 +308,20 @@ fn transfer(
     confirmed: Option<u64>,
 ) -> Result<()> {
     println!(
-        "{} {} {}: {:.1} MB, {}",
+        "{} {} {}: {:.1} {}, {}",
         plan.source.name,
         plan.region,
         plan.version,
         plan.bytes() as f64 / 1e6,
+        tr!(kk: "МБ", ru: "МБ", en: "MB"),
         plan.source.license
     );
     if !plan.source.notice.is_empty() {
         println!("  {}", plan.source.notice);
     }
     let progress = percent(plan.bytes());
-    match fetch::download(client, plan, data, confirmed, &progress) {
-        Ok(dir) => println!("  {}", dir.display()),
-        Err(FetchError::NeedsConfirmation { bytes }) => bail!(
-            "this download needs a confirmation: add --confirm-mb {}",
-            bytes.div_ceil(1_000_000)
-        ),
-        Err(e) => return Err(e.into()),
-    }
+    let dir = fetch::download(client, plan, data, confirmed, &progress)?;
+    println!("  {}", dir.display());
     Ok(())
 }
 
@@ -309,12 +329,18 @@ fn transfer(
 fn newest_source(data: &Path, region: &str) -> Result<String> {
     let dir = data.join("sources/osm").join(region);
     let mut found: Vec<String> = std::fs::read_dir(&dir)
-        .with_context(|| format!("nothing is downloaded for {region}: run `jmaps fetch {region}`"))?
+        .with_context(|| {
+            tr!(
+            kk: "{region} үшін ештеңе жүктелмеген: `jmaps fetch {region}` іске қосыңыз",
+            ru: "для {region} ничего не загружено: выполните `jmaps fetch {region}`",
+            en: "nothing is downloaded for {region}: run `jmaps fetch {region}`")
+        })?
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
         .filter(|v| pbf_path(data, region, v).is_file())
         .collect();
     found.sort_unstable(); // Versions are dates, YYMMDD.
-    found.pop().context("no complete source file")
+    found.pop().with_context(|| tr!(
+        kk: "толық бастапқы файл жоқ", ru: "нет полного исходного файла", en: "no complete source file"))
 }
 
 fn pbf_path(data: &Path, region: &str, version: &str) -> PathBuf {
@@ -417,7 +443,8 @@ fn osm_features(
         (meta["key"] == key.as_str()).then_some(())
     };
     if !again && kept().is_some() {
-        println!("map: taken from {}", out.display());
+        let from = out.display();
+        say!(kk: "карта: {from} файлынан алынды", ru: "карта: взята из {from}", en: "map: taken from {from}");
         return Ok(out);
     }
     let meta = serde_json::json!({
@@ -537,10 +564,12 @@ fn fusion(
     out.files.push(geofusion::REPORT.into());
     for s in &report.sources {
         for (kind, n) in &s.kinds {
-            println!(
-                "  {} {}, {kind:?}: {} read, {} the map had, {} added, {} objects completed",
-                s.id, s.version, n.read, n.matched, n.added, n.enriched
-            );
+            let (id, version) = (&s.id, &s.version);
+            let (read, matched, added, enriched) = (n.read, n.matched, n.added, n.enriched);
+            say!(
+                kk: "  {id} {version}, {kind:?}: оқылды {read}, картада болғаны {matched}, қосылды {added}, толықтырылды {enriched}",
+                ru: "  {id} {version}, {kind:?}: прочитано {read}, уже было на карте {matched}, добавлено {added}, дополнено {enriched}",
+                en: "  {id} {version}, {kind:?}: {read} read, {matched} the map had, {added} added, {enriched} objects completed");
         }
     }
     Ok(out)
@@ -603,7 +632,10 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
     if let Some(old) = &old {
         ensure!(
             wanted(Part::Features) || map_version(old) == Some(&from),
-            "{version} was built from another version of the map: rebuild it whole"
+            tr!(
+                kk: "{version} картаның басқа нұсқасынан жиналған: оны толық қайта жинаңыз",
+                ru: "{version} собрана из другой версии карты: соберите её целиком",
+                en: "{version} was built from another version of the map: rebuild it whole")
         );
         m.files.clone_from(&old.files);
         for s in old
@@ -644,19 +676,24 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
             if o.only.is_empty() {
                 let current = |h: &SourceRecord| newest.is_none_or(|n| n == h.version);
                 if heights.as_ref().is_some_and(current) {
-                    println!("{}: kept", part.file());
+                    let file = part.file();
+                    say!(kk: "{file}: сол күйі қалды", ru: "{file}: оставлен прежний", en: "{file}: kept");
                     continue;
                 }
                 if let Some(record) =
                     manifest::reuse_terrain(&region_dir(data, region)?, &version, newest)?
                 {
-                    println!("{}: taken from another version", part.file());
+                    let file = part.file();
+                    say!(kk: "{file}: басқа нұсқадан алынды", ru: "{file}: взят из другой версии", en: "{file}: taken from another version");
                     manifest::add_files(&mut m, &dir, &[part.file()])?;
                     heights = Some(record);
                     continue;
                 }
                 if source.is_none() {
-                    println!("no heights: run `jmaps fetch {region} --terrain` to have them");
+                    say!(
+                        kk: "биіктіктер жоқ: керек болса, `jmaps fetch {region} --terrain` іске қосыңыз",
+                        ru: "высот нет: чтобы они были, выполните `jmaps fetch {region} --terrain`",
+                        en: "no heights: run `jmaps fetch {region} --terrain` to have them");
                     continue;
                 }
             }
@@ -672,9 +709,9 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
         eprintln!(
             "{}",
             if part == Part::Features {
-                "map"
+                tr!(kk: "карта", ru: "карта", en: "map")
             } else {
-                part.file()
+                part.file().into()
             }
         );
         // Data and terms of the sources that are in the feature file.
@@ -701,7 +738,8 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
                     own.as_ref(),
                     &progress,
                 )?;
-                println!("map: {:.0} s", started.elapsed().as_secs_f64());
+                let time = started.elapsed().as_secs_f64();
+                say!(kk: "карта: {time:.0} с", ru: "карта: {time:.0} с", en: "map: {time:.0} s");
                 continue;
             }
             Part::Fusion => {
@@ -726,11 +764,18 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
                     };
                     geobuild::build_tiles(&features, &out, &opts, &progress)?;
                     manifest::add_files(&mut m, &dir, &[part.file()])?;
-                    println!("{}: {:.0} s", part.file(), started.elapsed().as_secs_f64());
+                    let (file, time) = (part.file(), started.elapsed().as_secs_f64());
+                    say!(kk: "{file}: {time:.0} с", ru: "{file}: {time:.0} с", en: "{file}: {time:.0} s");
                     continue;
                 }
-                geobuild::world::build(&earth.dir(data), &world, &meta, &progress)
-                    .with_context(|| format!("run `jmaps fetch {region}` first"))?;
+                geobuild::world::build(&earth.dir(data), &world, &meta, &progress).with_context(
+                    || {
+                        tr!(
+                        kk: "алдымен `jmaps fetch {region}` іске қосыңыз",
+                        ru: "сначала выполните `jmaps fetch {region}`",
+                        en: "run `jmaps fetch {region}` first")
+                    },
+                )?;
                 let opts = geobuild::TileOptions {
                     max_zoom,
                     world: Some(world),
@@ -743,9 +788,10 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
                 geosearch::build(&features, &out, &with_merged(&[], &fused), &progress)?;
             }
             Part::Terrain => {
-                let (from, dir) = source.with_context(|| {
-                    format!("no complete heights: run `jmaps fetch {region} --terrain` first")
-                })?;
+                let (from, dir) = source.with_context(|| tr!(
+                    kk: "толық биіктіктер жоқ: алдымен `jmaps fetch {region} --terrain` іске қосыңыз",
+                    ru: "нет полных высот: сначала выполните `jmaps fetch {region} --terrain`",
+                    en: "no complete heights: run `jmaps fetch {region} --terrain` first"))?;
                 let record = SourceRecord::new(&dem, &from, None);
                 let meta = serde_json::json!({
                     "id": region, "version": from, "sources": [&record], "notice": dem.notice,
@@ -773,15 +819,17 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
             }
         }
         manifest::add_files(&mut m, &dir, &[part.file()])?;
-        println!(
-            "{}: {:.1} MB in {:.0} s",
-            part.file(),
-            std::fs::metadata(&out)?.len() as f64 / 1e6,
-            started.elapsed().as_secs_f64()
-        );
+        let (file, time) = (part.file(), started.elapsed().as_secs_f64());
+        let size = std::fs::metadata(&out)?.len() as f64 / 1e6;
+        say!(
+            kk: "{file}: {size:.1} МБ, {time:.0} с", ru: "{file}: {size:.1} МБ за {time:.0} с",
+            en: "{file}: {size:.1} MB in {time:.0} s");
     }
     if wanted(Part::Terrain) && !wanted(Part::Routing) && m.files.contains_key("graph.jgf") {
-        println!("routes use the heights after `jmaps build {region} --only routing`");
+        say!(
+            kk: "маршруттар биіктіктерді `jmaps build {region} --only routing` командасынан кейін ескереді",
+            ru: "маршруты учтут высоты после `jmaps build {region} --only routing`",
+            en: "routes use the heights after `jmaps build {region} --only routing`");
     }
     m.sources.extend(fused.merged);
     m.sources.extend(fused.layers);
@@ -792,10 +840,15 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
     }
     manifest::write(&dir, &m)?;
     if o.no_activate {
-        println!("{region} {version} is built; `jmaps use {region} {version}` makes it current");
+        say!(
+            kk: "{region} {version} жиналды; оны `jmaps use {region} {version}` қосады",
+            ru: "{region} {version} собрана; включить: `jmaps use {region} {version}`",
+            en: "{region} {version} is built; `jmaps use {region} {version}` makes it current");
     } else {
         manifest::set_current(&region_dir(data, region)?, &version)?;
-        println!("{region} {version} is current");
+        say!(
+            kk: "{region} {version} қолданыста", ru: "{region} {version} действует",
+            en: "{region} {version} is current");
     }
     Ok(())
 }
@@ -818,7 +871,11 @@ pub fn count_changes(old: &Path, new: &Path) -> Result<Option<mappackage::Change
 pub fn diff(data: &Path, region: &str, a: &str, b: &str, json: bool) -> Result<()> {
     let file = |v: &str| -> Result<PathBuf> {
         let dir = region_dir(data, region)?.join(plain(v)?);
-        manifest::read(&dir).with_context(|| format!("no version {v} of {region}"))?;
+        manifest::read(&dir).with_context(|| {
+            tr!(
+            kk: "{region} картасының {v} нұсқасы жоқ", ru: "у {region} нет версии {v}",
+            en: "no version {v} of {region}")
+        })?;
         Ok(dir.join(Part::Features.file()))
     };
     let d = geofusion::diff::diff(&file(a)?, &file(b)?, 10)?;
@@ -834,20 +891,30 @@ pub fn diff(data: &Path, region: &str, a: &str, b: &str, json: bool) -> Result<(
     };
     println!(
         "{:24} {:>10} {:>10} {:>10}",
-        "", "added", "removed", "changed"
+        "",
+        tr!(kk: "қосылды", ru: "добавлено", en: "added"),
+        tr!(kk: "жойылды", ru: "удалено", en: "removed"),
+        tr!(kk: "өзгерді", ru: "изменено", en: "changed")
     );
-    line("all", &d.total);
-    println!("by source");
+    line(&tr!(kk: "барлығы", ru: "всего", en: "all"), &d.total);
+    say!(kk: "дереккөздер бойынша", ru: "по источникам", en: "by source");
     d.sources.iter().for_each(|(k, c)| line(k, c));
-    println!("by class");
+    say!(kk: "кластар бойынша", ru: "по классам", en: "by class");
     d.classes.iter().for_each(|(k, c)| line(k, c));
-    println!("examples");
+    say!(kk: "мысалдар", ru: "примеры", en: "examples");
     for e in &d.examples {
         let name = e.name.as_deref().unwrap_or("");
         println!("  {:8} {} {} {name}", e.change, e.id, e.class);
     }
-    println!("{} objects are the same", d.same);
+    let same = d.same;
+    say!(kk: "өзгермеген нысандар: {same}", ru: "объектов без изменений: {same}", en: "{same} objects are the same");
     Ok(())
+}
+
+pub fn no_current(region: &str) -> String {
+    tr!(
+        kk: "{region} үшін қолданыстағы нұсқа жоқ", ru: "у {region} нет действующей версии",
+        en: "{region} has no current version")
 }
 
 fn current(dir: &Path) -> Option<String> {
@@ -858,7 +925,8 @@ fn current(dir: &Path) -> Option<String> {
 pub fn list(data: &Path) -> Result<()> {
     let root = data.join("datasets");
     if !root.exists() {
-        println!("no datasets in {}", root.display());
+        let root = root.display();
+        say!(kk: "{root} ішінде карта жоқ", ru: "в {root} карт нет", en: "no datasets in {root}");
         return Ok(());
     }
     for region in std::fs::read_dir(&root)? {
@@ -876,8 +944,9 @@ pub fn list(data: &Path) -> Result<()> {
             } else {
                 ' '
             };
+            let unit = tr!(kk: "МБ", ru: "МБ", en: "MB");
             println!(
-                "{mark} {} {} {mb:.0} MB: {}",
+                "{mark} {} {} {mb:.0} {unit}: {}",
                 m.id,
                 m.version,
                 files.join(", ")
@@ -891,7 +960,7 @@ pub fn verify(data: &Path, region: &str, version: Option<String>) -> Result<()> 
     let dir = region_dir(data, region)?;
     let version = match version {
         Some(v) => plain(&v)?.to_owned(),
-        None => current(&dir).with_context(|| format!("{region} has no current version"))?,
+        None => current(&dir).with_context(|| no_current(region))?,
     };
     let dir = dir.join(version);
     let m = manifest::verify(&dir)?;
@@ -907,7 +976,10 @@ pub fn verify(data: &Path, region: &str, version: Option<String>) -> Result<()> 
     if m.files.contains_key(Part::Routing.file()) {
         routing::Router::open(&dir.join(Part::Routing.file()))?.verify()?;
     }
-    println!("{} {}: {} files are intact", m.id, m.version, m.files.len());
+    let (id, version, n) = (&m.id, &m.version, m.files.len());
+    say!(
+        kk: "{id} {version}: {n} файл бүтін", ru: "{id} {version}: файлы целы, всего {n}",
+        en: "{id} {version}: {n} files are intact");
     Ok(())
 }
 

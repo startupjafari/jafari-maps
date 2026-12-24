@@ -7,14 +7,20 @@ use std::process::{Command, Output};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
-fn jmaps(dir: &Path, args: &[&str]) -> Output {
+/// In English and without the settings of who runs the tests.
+fn command(dir: &Path, args: &[&str]) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_jmaps"));
     for (k, _) in std::env::vars() {
-        if k.starts_with("JMAPS_") {
+        if k.starts_with("JMAPS_") || k.starts_with("LC_") || k == "LANG" {
             c.env_remove(k);
         }
     }
-    c.current_dir(dir).args(args).output().unwrap()
+    c.current_dir(dir).args(args);
+    c
+}
+
+fn jmaps(dir: &Path, args: &[&str]) -> Output {
+    command(dir, args).output().unwrap()
 }
 
 fn ok(dir: &Path, args: &[&str]) -> String {
@@ -28,6 +34,176 @@ fn fails(dir: &Path, args: &[&str]) -> String {
     let o = jmaps(dir, args);
     assert!(!o.status.success(), "{args:?} succeeded");
     String::from_utf8(o.stderr).unwrap()
+}
+
+/// Compose files and unit files have variables without a value.
+#[test]
+fn an_empty_variable_is_one_that_is_not_set() {
+    use std::io::{BufRead, BufReader};
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("data/datasets")).unwrap();
+    let args = [
+        "--data",
+        "data",
+        "serve",
+        "--state-dir",
+        "state",
+        "--listen",
+        "127.0.0.1:0",
+    ];
+    let mut c = command(dir.path(), &args);
+    for v in [
+        "TLS_CERT",
+        "TLS_KEY",
+        "LDAP_CONFIG",
+        "PRIVATE",
+        "MANAGE_DATA",
+        "MODE",
+        "WEB",
+        "PUBLIC_URL",
+        "TRUSTED_PROXIES",
+        "INTERNAL_NET",
+        "INTERNAL_CA",
+        "GATEWAY",
+        "CONTACT",
+        "UPDATES_URL",
+        "NO_SOURCES",
+        "METRICS_TOKEN",
+        "LOG",
+        "LOG_JSON",
+        "LANG",
+    ] {
+        c.env(format!("JMAPS_{v}"), "");
+    }
+    let mut child = c.stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let lines = BufReader::new(child.stderr.take().unwrap()).lines();
+    let mut seen = Vec::new();
+    let started = lines.map_while(Result::ok).any(|l| {
+        seen.push(l);
+        seen.last().unwrap().contains("listening")
+    });
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(started, "{seen:#?}");
+}
+
+#[test]
+fn three_languages_and_the_same_codes() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |env: &[(&str, &str)], args: &[&str]| {
+        let o = command(dir.path(), args)
+            .envs(env.iter().copied())
+            .output()
+            .unwrap();
+        let text = |b| String::from_utf8(b).unwrap();
+        (text(o.stdout), text(o.stderr))
+    };
+    std::fs::write(dir.path().join("x.jmp"), b"not a package").unwrap();
+    let inspect = ["package", "inspect", "x.jmp"];
+    let mut codes = Vec::new();
+    for (env, word) in [
+        (&[("LANG", "kk_KZ.UTF-8")][..], "Қате: "),
+        (&[("LANG", "ru_RU.UTF-8")], "Ошибка: "),
+        (&[("LANG", "de_DE.UTF-8")], "Error: "),
+        (&[], "Error: "),
+        // The nearer to the program, the stronger.
+        (
+            &[("LANG", "ru_RU.UTF-8"), ("LC_ALL", "kk_KZ.UTF-8")],
+            "Қате: ",
+        ),
+        (&[("LANG", "ru_RU.UTF-8"), ("JMAPS_LANG", "en")], "Error: "),
+    ] {
+        let (out, err) = run(env, &inspect);
+        assert!(out.is_empty() && err.starts_with(word), "{env:?}: {err}");
+        let code = err.trim().rsplit_once('[').expect("a code").1.to_owned();
+        codes.push(code);
+    }
+    assert!(codes.iter().all(|c| *c == codes[0]), "{codes:?}");
+    let (_, err) = run(
+        &[("JMAPS_LANG", "kk")],
+        &["--lang", "ru", "package", "inspect", "x.jmp"],
+    );
+    assert!(err.starts_with("Ошибка: "), "{err}");
+
+    let (help, _) = run(&[("JMAPS_LANG", "ru")], &["package", "install", "--help"]);
+    assert!(
+        help.contains("Использование: jmaps package install"),
+        "{help}"
+    );
+    let (help, _) = run(&[("JMAPS_LANG", "kk")], &["help", "package"]);
+    assert!(
+        help.contains("Командалар:") && !help.contains("Commands"),
+        "{help}"
+    );
+    let (_, err) = run(&[("JMAPS_LANG", "ru")], &["pakage"]);
+    assert!(err.starts_with("ошибка: нет команды «pakage»"), "{err}");
+
+    let path = dir.path();
+    dataset(path, "1", b"tiles");
+    ok(path, &["package", "keygen", "--name", "Отдел карт", "k"]);
+    ok(
+        path,
+        &[
+            "package",
+            "create",
+            "kazakhstan",
+            "--version",
+            "1",
+            "--key",
+            "k",
+            "--out",
+            "a.jmp",
+        ],
+    );
+    let json = |lang| {
+        run(
+            &[("JMAPS_LANG", lang)],
+            &["package", "inspect", "a.jmp", "--json"],
+        )
+        .0
+    };
+    assert!(json("en").starts_with('{') && json("en") == json("ru") && json("ru") == json("kk"));
+}
+
+/// The token goes in on the standard input and is nowhere to be read.
+#[test]
+fn a_token_for_updates_is_kept_encrypted() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let state = |more: &[&str], input: &str| {
+        let args = [&["state"], more, &["--state-dir", "state"]].concat();
+        let mut c = command(dir.path(), &args);
+        c.stdin(std::process::Stdio::piped());
+        let pipe = std::process::Stdio::piped;
+        let mut child = c.stdout(pipe()).stderr(pipe()).spawn().unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let o = child.wait_with_output().unwrap();
+        (o.status.success(), String::from_utf8(o.stderr).unwrap())
+    };
+    let (ok, err) = state(&["create-org", "Office", "owner"], "long enough password");
+    assert!(ok, "{err}");
+    let set = ["updates-token", "--updates-url", "https://hub.example"];
+    let (ok, err) = state(&set, "jmh_secret-of-the-hub\n");
+    assert!(ok, "{err}");
+    let (ok, err) = state(&set, "two words");
+    assert!(!ok && !err.contains("two words"), "{err}");
+    let mut files = 0;
+    for f in std::fs::read_dir(dir.path().join("state")).unwrap() {
+        let f = f.unwrap().path();
+        if f.is_file() {
+            let bytes = std::fs::read(&f).unwrap();
+            assert!(!bytes.windows(10).any(|w| w == b"jmh_secret"), "{f:?}");
+            files += 1;
+        }
+    }
+    assert!(files > 0);
+    let (ok, err) = state(&[&set[..], &["--remove"]].concat(), "");
+    assert!(ok, "{err}");
 }
 
 /// Every way out leads to our listener: it counts the attempts.

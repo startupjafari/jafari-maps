@@ -1,4 +1,4 @@
-import { Button, ConfirmDialog, Dialog, Note, PasswordField, Select, Switch, TextField, toast } from '@jafari/maps-ui';
+import { Button, ConfirmDialog, Dialog, Note, Select, Switch, toast } from '@jafari/maps-ui';
 import { ArrowLeft, Check, Download, FileUp, KeyRound, Pencil, PlugZap, RefreshCw, Trash2, Users, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useLang, useT } from '../../../i18n';
@@ -15,6 +15,7 @@ import { useLive } from '../data/useLive';
 import { reject } from '../data/Versions';
 import { Table, TableSkeleton } from '../Table';
 import { ImportDialog } from './AddDialog';
+import { KeyDialog } from './KeyDialog';
 import { amountOf, audience, droppedText, FormError, Link, nameOfSource, refused, sentence, sourceProblem, StateOf, themeName } from './parts';
 import { Report } from './Report';
 import { SourceForm } from './SourceForm';
@@ -339,8 +340,10 @@ export function SourcePage({ source: s, taken, manageable, onChange, onBack }: P
       )}
       {ask === 'key' && (
         <KeyDialog
-          id={id}
-          name={name}
+          title={`${d.key}: ${name}`}
+          label={d.key}
+          hint={d.keyHint}
+          onSave={(key) => putKey(id, key)}
           onClose={() => setAsk(null)}
           onSaved={() => {
             setAsk(null);
@@ -555,52 +558,5 @@ function Versions({ list, tiles, held, disabled, onRollback }: { list: readonly 
         )
       }
     />
-  );
-}
-
-function KeyDialog({ id, name, onClose, onSaved }: { id: string; name: string; onClose(): void; onSaved(): void }) {
-  const t = useT();
-  const d = t.admin.sources;
-  const [key, setKey] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  return (
-    <Dialog title={`${d.key}: ${name}`} closeLabel={t.app.close} onClose={onClose}>
-      <form
-        className="stack"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          setBusy(true);
-          setError(null);
-          try {
-            await putKey(id, key.trim());
-            onSaved();
-          } catch (x) {
-            setError(sentence(x));
-            setBusy(false);
-          }
-        }}
-      >
-        <PasswordField
-          label={d.key}
-          hint={d.keyHint}
-          showLabel={d.keyShow}
-          hideLabel={d.keyHide}
-          autoComplete="off"
-          spellCheck={false}
-          required
-          maxLength={4096}
-          value={key}
-          onChange={(e) => setKey(e.target.value)}
-        />
-        <FormError>{error}</FormError>
-        <div className="jm-dialog__foot">
-          <Button onClick={onClose}>{t.app.cancel}</Button>
-          <Button variant="primary" type="submit" loading={busy} disabled={!key.trim()}>
-            {t.app.save}
-          </Button>
-        </div>
-      </form>
-    </Dialog>
   );
 }

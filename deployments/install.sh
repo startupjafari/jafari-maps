@@ -334,6 +334,11 @@ cmd_rollback() {
   if [[ $HUB = 1 ]]; then
     [[ $RESTORE = 0 ]] || die "у Data Hub копии состояния нет: данные источников он получает заново"
     [[ -x $APP/$to/bin/jmaps-hub ]] || die "в предыдущей версии нет Data Hub"
+    # Молча открыть закрытый репозиторий нельзя.
+    if [[ -e $VAR/hub/access/tokens ]] && ! "$APP/$to/bin/jmaps-hub" token --help >/dev/null 2>&1; then
+      die "прежняя версия не знает токенов: репозиторий прочтёт любой, кто достанет до порта.
+Закройте порт сетевым экраном, уберите $VAR/hub/access/tokens и повторите"
+    fi
   fi
   state=$(setting JMAPS_STATE)
   stop

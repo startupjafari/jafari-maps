@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use zeroize::Zeroizing;
 
 pub const CATALOG: &str = "catalog.json";
 pub const SIGNATURE: &str = "catalog.json.sig";
@@ -33,6 +34,13 @@ pub enum RepoError {
     Catalog(String),
     #[error("the catalogue is older than one seen before: {issued} against {seen}")]
     Older { issued: String, seen: String },
+    #[error("the repository asks for a token")]
+    TokenNeeded,
+    #[error("the repository does not accept the token")]
+    TokenRefused,
+    /// Nothing was sent.
+    #[error("a token is not sent over plain http: the address of the repository has to be https")]
+    TokenNeedsHttps,
 }
 
 impl RepoError {
@@ -43,6 +51,9 @@ impl RepoError {
             Self::Package(e) => e.code().into(),
             Self::Catalog(_) => "bad_catalog".into(),
             Self::Older { .. } => "catalog_older".into(),
+            Self::TokenNeeded => "token_needed".into(),
+            Self::TokenRefused => "token_refused".into(),
+            Self::TokenNeedsHttps => "token_needs_https".into(),
         }
     }
 }
@@ -202,6 +213,22 @@ pub struct Repo {
     url: String,
     /// Whether it may be in the organization's own network.
     may_be_internal: bool,
+    token: Option<Zeroizing<String>>,
+}
+
+/// Whether a token may be sent there: encrypted, or without leaving the
+/// machine. A name may mean anything, so `localhost` does not count.
+fn may_carry_token(url: &str) -> bool {
+    let Ok(u) = url.parse::<axum::http::Uri>() else {
+        return false;
+    };
+    match u.scheme_str() {
+        Some("https") => true,
+        Some("http") => (u.host())
+            .and_then(|h| h.trim_matches(['[', ']']).parse::<std::net::IpAddr>().ok())
+            .is_some_and(|ip| ip.is_loopback()),
+        _ => false,
+    }
 }
 
 impl Repo {
@@ -211,6 +238,36 @@ impl Repo {
             may_be_internal: !policy.internal.is_empty(),
             client: Client::new(policy),
             url: url.trim_end_matches('/').into(),
+            token: None,
+        }
+    }
+
+    /// Shows the token of a reader, made by `jmaps-hub token create`. It goes
+    /// only to the server of the address: not over plain http, and not to
+    /// where a redirect leads.
+    pub fn with_token(mut self, token: Option<Zeroizing<String>>) -> Self {
+        self.token = token;
+        self
+    }
+
+    /// What every request of the repository has in it.
+    fn request(&self, path: &str) -> Result<Get> {
+        let bearer = |t: &Zeroizing<String>| Zeroizing::new(format!("Bearer {}", t.as_str()));
+        if self.token.is_some() && !may_carry_token(&self.url) {
+            return Err(RepoError::TokenNeedsHttps);
+        }
+        Ok(Get {
+            url: format!("{}/{path}", self.url),
+            key: (self.token.as_ref()).map(|t| ("authorization".into(), bearer(t))),
+            ..Get::default()
+        })
+    }
+
+    fn refused(&self, e: NetError) -> RepoError {
+        match (e, &self.token) {
+            (NetError::Http(401), None) => RepoError::TokenNeeded,
+            (NetError::Http(401), Some(_)) => RepoError::TokenRefused,
+            (e, _) => e.into(),
         }
     }
 
@@ -226,16 +283,14 @@ impl Repo {
         f(false)
     }
 
-    fn small(&self, name: &str, max_bytes: u64) -> Result<Vec<u8>, NetError> {
+    fn small(&self, name: &str, max_bytes: u64) -> Result<Vec<u8>> {
+        let mut get = self.request(name)?;
+        get.max_bytes = max_bytes;
         self.either(|internal| {
-            let get = Get {
-                url: format!("{}/{name}", self.url),
-                internal,
-                max_bytes,
-                ..Get::default()
-            };
+            get.internal = internal;
             self.client.get(&get).map(|r| r.bytes)
         })
+        .map_err(|e| self.refused(e))
     }
 
     /// Downloads and checks the catalogue, see [`check`].
@@ -292,14 +347,11 @@ impl Repo {
         steer(c)?;
         if have < e.bytes {
             let cancel = Arc::new(AtomicBool::new(false));
+            let mut get = self.request(&format!("{PACKAGES}/{}", e.file))?;
+            get.max_bytes = e.bytes;
+            get.cancel = Some(cancel.clone());
             let r = self.either(|internal| {
-                let get = Get {
-                    url: format!("{}/{PACKAGES}/{}", self.url, e.file),
-                    internal,
-                    max_bytes: e.bytes,
-                    cancel: Some(cancel.clone()),
-                    ..Get::default()
-                };
+                get.internal = internal;
                 self.client.download_with(&get, &mut file, have, &mut |n| {
                     c.progress(n.min(e.bytes), e.bytes);
                     if c.state() != Run::Go {
@@ -313,7 +365,7 @@ impl Repo {
             }
             // Its own answer to a request to stop is less exact than ours.
             steer(c)?;
-            r?;
+            r.map_err(|e| self.refused(e))?;
         }
         drop(file);
         if !matches(&part, e, c)? {

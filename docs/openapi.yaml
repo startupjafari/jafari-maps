@@ -1513,6 +1513,41 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/data/updates/token:
+    put:
+      tags: [data]
+      operationId: setUpdatesToken
+      summary: Сохранить токен чтения хранилища обновлений; прочитать его нельзя
+      x-role: admin
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdatesToken' }
+      responses:
+        '204':
+          description: Сохранён
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [data]
+      operationId: deleteUpdatesToken
+      summary: Удалить токен чтения хранилища обновлений
+      x-role: admin
+      security:
+        - session: []
+      responses:
+        '204':
+          description: Удалён
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/data/history:
     get:
       tags: [data]
@@ -3325,6 +3360,7 @@ components:
         url: { type: string }
         checked: { type: string, format: date-time }
         error: { type: [string, 'null'], example: timeout }
+        token: { type: boolean, description: Сохранён ли токен чтения для этого адреса. }
         packages:
           type: array
           items:
@@ -3348,6 +3384,12 @@ components:
               sources: { type: array, items: { $ref: '#/components/schemas/DataSource' } }
               platform: { type: string }
               state: { type: string, enum: [new, needs_base, downloaded, installed] }
+    UpdatesToken:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token: { type: string, writeOnly: true, minLength: 1, maxLength: 2048, description: Токен из `jmaps-hub token create`. Уходит только хранилищу обновлений и только по https. }
     HistoryEntry:
       type: object
       required: [id, time, actor, kind, action, target, version, previous, package, older, ok, error]
