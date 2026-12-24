@@ -256,6 +256,9 @@ pub struct Marks {
     /// The same in the whole layer.
     #[serde(skip_serializing_if = "nothing")]
     pub repeated_all: u64,
+    /// How many objects of a source were read for this.
+    #[serde(skip)]
+    pub read: u64,
     marks: Vec<Mark>,
     shapes: Vec<Drawing>,
 }
@@ -527,6 +530,7 @@ pub fn source_marks(
         },
     )?;
     // Such a source does not come from the network; a file may be one.
+    let read = places.len() as u64;
     let mut truncated = places.len() > SOURCE_LIMIT;
     places.truncate(SOURCE_LIMIT);
     let (mut total, mut repeated) = (0, 0);
@@ -606,6 +610,7 @@ pub fn source_marks(
         truncated: truncated || more,
         repeated,
         repeated_all: 0,
+        read,
         marks: marks.collect(),
         shapes,
     })

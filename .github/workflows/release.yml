@@ -34,51 +34,67 @@ jobs:
     needs: tag
     uses: ./.github/workflows/ci.yml
 
+  # Code of the dependencies runs here (cargo, pnpm, Docker), so there is no key.
   bundle:
-    name: Bundle, SBOM, checksums, signature
+    name: Bundle and SBOM, not signed
     runs-on: ubuntu-latest
     needs: checks
-    environment: release
     steps:
-      # Pinned: the key is in this job.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .nvmrc
       - run: pnpm install --frozen-lockfile
-      # Built before the key is here: no script of a dependency sees it.
-      - name: Image
-        run: |
-          version=${GITHUB_REF_NAME#v}
-          docker build -f deployments/docker/Dockerfile --build-arg "VERSION=$version" -t "jafari-maps:$version" .
-      - name: Bundle with the key of the publisher
+      - run: ./deploy.sh bundle --unsigned
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned
+          path: .deploy/bundles/*.unsigned.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  # The only job with the key. A fresh machine: scripts of this commit, bash,
+  # tar and openssl. Nothing is installed, and nothing of the bundle is run.
+  sign:
+    name: Checksums and signature
+    runs-on: ubuntu-latest
+    needs: bundle
+    environment: release
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unsigned
+          path: in
+      - name: Signature with the key of the publisher
         env:
           KEY: ${{ secrets.JMAPS_RELEASE_KEY }}
           PUB: ${{ vars.JMAPS_RELEASE_PUB }}
         run: |
           [[ -n $KEY && -n $PUB ]] || { echo "::error::JMAPS_RELEASE_KEY and JMAPS_RELEASE_PUB are not set"; exit 1; }
+          name=jafari-maps-${GITHUB_REF_NAME#v}-linux-x86_64
+          tar -xzf "in/$name.unsigned.tar.gz" "$name"
           key=$RUNNER_TEMP/release.key
           trap 'rm -f "$key"' EXIT
           (umask 077; printf '%s\n' "$KEY" >"$key")
           printf '%s\n' "$PUB" >"$key.pub"
           unset KEY
           # Verifies its work with the public key, so another secret does not pass.
-          DEPLOY_SIGN_KEY=$key DEPLOY_SKIP_BUILD=1 ./deploy.sh bundle
-      - name: Installation without a network
-        run: |
-          bundle=$PWD/.deploy/bundles/jafari-maps-${GITHUB_REF_NAME#v}-linux-x86_64
-          (umask 077; "$bundle/bin/jmaps" package keygen --name check "$RUNNER_TEMP/check.key")
-          deployments/test-install.sh "$bundle" "$RUNNER_TEMP/check.key" rust:1.100-trixie
+          deployments/sign-bundle.sh "$name" "$key"
       - name: What is attached to the release
         run: |
+          name=jafari-maps-${GITHUB_REF_NAME#v}-linux-x86_64
           mkdir out
-          cd .deploy/bundles
-          cp jafari-maps-*-linux-x86_64.tar.gz "$GITHUB_WORKSPACE/out"
-          cp jafari-maps-*-linux-x86_64/release.pub "$GITHUB_WORKSPACE/out"
-          for f in jafari-maps-*-linux-x86_64/licenses/*.json; do cp "$f" "$GITHUB_WORKSPACE/out"; done
-          cd "$GITHUB_WORKSPACE/out"
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" \
+            -cf - "$name" | gzip -n >"out/$name.tar.gz"
+          cp "$name/release.pub" "$name"/licenses/*.json out
+          cd out
           sha256sum -- * >"$RUNNER_TEMP/sums"
           mv "$RUNNER_TEMP/sums" SHA256SUMS
           ls -l
@@ -88,10 +104,33 @@ jobs:
           path: out/
           if-no-files-found: error
 
+  install:
+    name: Installation without a network
+    runs-on: ubuntu-latest
+    needs: sign
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release
+          path: out
+      - env:
+          PUB: ${{ vars.JMAPS_RELEASE_PUB }}
+        run: |
+          (cd out && sha256sum --check --strict SHA256SUMS)
+          name=jafari-maps-${GITHUB_REF_NAME#v}-linux-x86_64
+          tar -xzf "out/$name.tar.gz"
+          printf '%s\n' "$PUB" >"$RUNNER_TEMP/release.pub"
+          deployments/install.sh verify --bundle "$name" --key "$RUNNER_TEMP/release.pub"
+          (umask 077; "$name/bin/jmaps" package keygen --name check "$RUNNER_TEMP/check.key")
+          deployments/test-install.sh "$name" "$RUNNER_TEMP/check.key" rust:1.100-trixie
+
   draft:
     name: Draft of the release
     runs-on: ubuntu-latest
-    needs: bundle
+    needs: install
     permissions:
       contents: write
     steps:

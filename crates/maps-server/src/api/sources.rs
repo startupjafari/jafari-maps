@@ -1039,7 +1039,9 @@ pub async fn image(
     Path((id, version, z, x, y)): Path<(String, u64, u8, u32, u32)>,
     Query(q): Query<Picture>,
 ) -> ApiResult<Response> {
-    let (image, open) = blocking(&app, move |app| {
+    let shared = app.clone();
+    let work = move || {
+        let app = &*shared;
         let s = app.shown_source(&id, &p)?;
         let set = &app.layer_state()?.access;
         let open = effective(&s, set).is_none() && app.config.public_access;
@@ -1055,8 +1057,10 @@ pub async fn image(
         };
         let image = engine.field_image(&id, version, layer, at, (z, x, y))?;
         Ok((image, open))
-    })
-    .await?;
+    };
+    // Many at a time while the map moves: those nobody waits for any more are
+    // dropped in the queue.
+    let (image, open) = app.picture_pool.run(work).await??;
     let mut r = match image {
         Some((bytes, kind)) => ([(header::CONTENT_TYPE, kind)], bytes).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
@@ -1086,6 +1090,7 @@ pub struct Place {
 /// All that a model says about a place.
 pub async fn forecast(
     State(app): State<Arc<App>>,
+    Extension(ip): Extension<Ip>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
     Query(q): Query<Place>,
@@ -1094,8 +1099,13 @@ pub async fn forecast(
     if !fits {
         return Err(ApiError::bad_request("lon and lat are degrees"));
     }
-    blocking(&app, move |app| {
+    let toll = app.toll(&p, ip.0);
+    toll.open(&app)?;
+    let shared = app.clone();
+    let work = move || {
+        let app = &*shared;
         let s = app.shown_source(&id, &p)?;
+        toll.pay(app, 1.0);
         let f = app.engine()?.forecast(&id, [q.lon, q.lat])?;
         let (d, v) = (&s.definition, s.current.as_ref());
         let Some(g) = &d.grid else {
@@ -1134,8 +1144,8 @@ pub async fn forecast(
                 "attribution": l.attribution, "url": l.url, "notice": l.notice,
             },
         })))
-    })
-    .await
+    };
+    app.source_pool.run(work).await?
 }
 
 /// A frame of a camera. People cause a request to the outside here, but only

@@ -11,6 +11,7 @@ usage() {
 Jafari Maps — ./install.sh <команда> [ключи]
 
   verify               проверить подпись и суммы поставки, ничего не меняя
+       --bundle КАТАЛОГ   не этой, а другой: своим сценарием, ничего из неё не запуская
   install              установить или обновить; повторный запуск безопасен
   rollback             вернуть предыдущую версию программы
        --restore-state    и состояние из копии, сделанной перед обновлением
@@ -34,14 +35,15 @@ T
 
 # ----------------------------------------------------------------- параметры --
 command=${1:-help}; shift || true
-ROOT='' KEY='' FINGERPRINT='' START=1 RESTORE=0 PURGE=0 YES=0 KEEP=14 HUB=0
+ROOT='' KEY='' FINGERPRINT='' START=1 RESTORE=0 PURGE=0 YES=0 KEEP=14 HUB=0 BUNDLE=''
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --root | --key | --fingerprint | --keep) [[ $# -ge 2 ]] || die "после $1 нужно значение" ;;&
+    --root | --key | --fingerprint | --keep | --bundle) [[ $# -ge 2 ]] || die "после $1 нужно значение" ;;&
     --root) ROOT=$2; shift ;;
     --key) KEY=$2; shift ;;
     --fingerprint) FINGERPRINT=$2; shift ;;
     --keep) KEEP=$2; shift ;;
+    --bundle) BUNDLE=$2; shift ;;
     --no-start) START=0 ;;
     --restore-state) RESTORE=1 ;;
     --purge) PURGE=1 ;;
@@ -51,6 +53,12 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
+if [[ -n $BUNDLE ]]; then
+  # Устанавливает поставку только её собственный сценарий, уже проверенный.
+  [[ $command = verify ]] || die "--bundle — только для verify"
+  [[ -d $BUNDLE && ! -L $BUNDLE ]] || die "нет каталога поставки $BUNDLE"
+  HERE=$(cd "$BUNDLE" && pwd -P)
+fi
 [[ $KEEP =~ ^[1-9][0-9]{0,3}$ ]] || die "--keep: нужно число от 1"
 if [[ -n $ROOT ]]; then
   mkdir -p "$ROOT"

@@ -3,7 +3,7 @@
 use super::geo::{corrupted, lang, parse_bbox, unknown_dataset};
 use super::world::whole;
 use crate::App;
-use crate::auth::Principal;
+use crate::auth::{Ip, Principal};
 use crate::catalog::index::LayerIndex;
 use crate::catalog::marks::Window;
 use crate::catalog::same::{self, Peer, Same};
@@ -246,6 +246,10 @@ fn source_of<'a>(shown: &'a Shown, id: &'a str) -> Option<(&'a str, &'a [String]
     }
 }
 
+fn count(s: &SourceState) -> u64 {
+    s.current.as_ref().map_or(0, |v| v.objects)
+}
+
 /// What the layers on the map show of the events their sources share.
 #[derive(Default)]
 struct Together {
@@ -254,6 +258,8 @@ struct Together {
     own: BTreeMap<String, usize>,
     /// By source; only where another one on the map may have the same events.
     same: BTreeMap<String, Arc<Same>>,
+    /// Objects gone through for the words.
+    read: u64,
 }
 
 impl Together {
@@ -305,6 +311,7 @@ impl Together {
                         limit: usize::MAX,
                         ..Default::default()
                     };
+                    out.read += count(state);
                     let (objects, _) = engine.query(source, &q)?;
                     Some(objects.into_iter().map(|o| o.id).collect())
                 }
@@ -349,6 +356,7 @@ fn parse_layers(s: &str) -> Option<Vec<(String, Vec<String>)>> {
 
 pub async fn objects(
     State(app): State<Arc<App>>,
+    Extension(ip): Extension<Ip>,
     Extension(p): Extension<Principal>,
     Query(q): Query<ObjectParams>,
     headers: HeaderMap,
@@ -415,9 +423,20 @@ pub async fn objects(
     }
 
     let shared = app.clone();
-    let answer = app
-        .search_pool
+    // Sources are read apart from the map and the search, and paid for by
+    // what was read.
+    let toll = app.toll(&p, ip.0);
+    let pool = if same_for_all {
+        &app.search_pool
+    } else {
+        &app.source_pool
+    };
+    let answer = pool
         .run_with(move |cancel| {
+            // Not before the queue: what waits there may be more than is left.
+            if !same_for_all {
+                toll.open(&shared)?;
+            }
             let shown = shared.shown(&p)?;
             let ready: Vec<_> = maps.ready().collect();
             let several = maps.list.len() > 1;
@@ -431,6 +450,7 @@ pub async fn objects(
                 Err(dataengine::Error::NotFound) => Together::default(),
                 Err(e) => return Err(ApiError::internal(e)),
             };
+            toll.pay_objects(&shared, together.read);
             for (id, categories) in &asked {
                 if cancel.is_cancelled() {
                     return Err(ApiError::internal("nobody waits for the marks"));
@@ -462,6 +482,8 @@ pub async fn objects(
                             |o: &str| same.is_some_and(|s| s.repeats(source, o, all, now));
                         match catalog::source_marks(engine, &s.definition, only, &ask, repeats) {
                             Ok(mut m) => {
+                                let read = if words.is_empty() { m.read } else { count(s) };
+                                toll.pay_objects(&shared, read);
                                 if let (Some(s), Some(n)) = (same, together.own.get(id)) {
                                     m.repeated_all = s.repeated(&all[*n], all, now);
                                 }
