@@ -266,8 +266,8 @@ fn a_map_of_the_world_is_made_everywhere() {
         &[],
     )];
     list.extend((2..60).map(|i| {
-        let line = Geometry::Lines(vec![ring(&[(50.0, 40.0), (60.0, 45.0)])]);
-        feature(other, i, Class::COUNTRY_BORDER, line, &[])
+        let land = area(&[(50.0, 40.0), (60.0, 40.0), (60.0, 45.0)]);
+        feature(other, i, Class::COUNTRY_BORDER, land, &[])
     }));
     let mut w = ContainerWriter::create(&path("f"), FileKind::Features).unwrap();
     let mut fw = FeatureWriter::new(&mut w).unwrap();

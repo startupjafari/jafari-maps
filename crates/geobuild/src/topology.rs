@@ -275,7 +275,9 @@ impl Extent {
         for f in block {
             let b = f.geometry.bbox();
             own.union(&b);
-            if f.class == Class::COUNTRY_BORDER {
+            // Lines are what an extract has of a border that is not whole: they
+            // run along the south of Canada and say nothing of its north.
+            if f.class == Class::COUNTRY_BORDER && matches!(f.geometry, Geometry::Polygons(_)) {
                 self.country.get_or_insert(BBox::EMPTY).union(&b);
             }
         }
@@ -465,6 +467,46 @@ mod tests {
     }
     fn id(i: u64) -> FeatureId {
         FeatureId::new(SourceKind::Relation, i)
+    }
+
+    /// Settlements of the south must not hide the north of a country whose
+    /// border is there in part.
+    #[test]
+    fn only_a_whole_border_says_how_far_the_data_go() {
+        let at = Coord::from_degrees;
+        let feature = |class, geometry| Feature {
+            id: FeatureId::new(SourceKind::Way, 1),
+            class,
+            geometry,
+            attrs: geocore::Attrs::default(),
+        };
+        let south = [
+            at(-120.0, 49.0),
+            at(-100.0, 49.0),
+            at(-100.0, 53.0),
+            at(-120.0, 53.0),
+        ];
+        let towns = vec![feature(Class::CITY, Geometry::Points(vec![at(-114.0, 51.0)])); 99];
+        let north = [feature(
+            Class::TOWN,
+            Geometry::Points(vec![at(-114.0, 62.0)]),
+        )];
+        let part = Geometry::Lines(vec![south.to_vec()]);
+        let whole = Geometry::Polygons(vec![Polygon {
+            outer: south.to_vec(),
+            holes: vec![],
+        }]);
+        for (border, top) in [(part, 62.0), (whole, 53.0)] {
+            let mut e = Extent::default();
+            for block in [
+                &towns[..],
+                &north,
+                &[feature(Class::COUNTRY_BORDER, border)],
+            ] {
+                e.add(block);
+            }
+            assert_eq!(e.bbox().max.lat, at(0.0, top).lat);
+        }
     }
 
     #[test]
