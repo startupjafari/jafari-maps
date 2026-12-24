@@ -182,11 +182,13 @@ maps package install /tmp/kz.jmp --activate   # файл должен быть �
 выгрузки пакетов с этого сервера нужен его ключ: `maps package keygen --name server /var/lib/jafari-maps/state/package.key`.
 
 Каталог карт при этом должен быть доступен на запись, иначе сервер не запустится, а `datasets`, `packages` и `staging` — лежать на
-одной файловой системе: не выносите их на разные диски ни ссылками, ни монтированием. Скачать выгруженный пакет через API нельзя:
+одной файловой системе: не выносите их на разные диски ни ссылками, ни монтированием. Исключение — отдельные готовые
+версии, которые вынесла `maps world run --store`: службе нужен доступ к тому каталогу. Скачать выгруженный пакет через API нельзя:
 заберите его на самом сервере из `/var/lib/jafari-maps/data/packages`. Доверенные ключи тоже добавляет только администратор узла
 (`package trust`), после этого установка доступна из браузера.
 
-**Сборка на месте** (Online, On-Premise): `maps fetch kazakhstan`, затем `maps build kazakhstan`; см. [DATASETS.md](DATASETS.md).
+**Сборка на месте** (Online, On-Premise): `maps fetch kazakhstan` принесёт обзор мира и скажет, какой файл скачать; затем
+`maps import kazakhstan --source osm --version <ГГММДД> <файл>` и `maps build kazakhstan`; см. [DATASETS.md](DATASETS.md).
 
 ## 4. Data Hub на отдельной машине
 
