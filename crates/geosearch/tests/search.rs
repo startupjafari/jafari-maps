@@ -483,6 +483,33 @@ fn names_in_other_languages_are_found_but_not_shown() {
     assert!(ask("prefixword", "ru").is_empty());
 }
 
+/// A country with islands beyond the 180th meridian stands on its mainland,
+/// not in the middle of a box around the globe.
+#[test]
+fn a_country_on_both_sides_of_the_date_line() {
+    let square = |lon: f64, lat: f64, half: f64| Polygon {
+        outer: [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+            .map(|(x, y)| Coord::from_degrees(lon + x * half, lat + y * half))
+            .to_vec(),
+        holes: vec![],
+    };
+    let mut w = World { list: Vec::new() };
+    w.add(
+        SourceKind::Relation,
+        1,
+        Class::COUNTRY_BORDER,
+        Geometry::Polygons(vec![square(-179.0, -16.0, 1.0), square(177.0, -18.0, 3.0)]),
+        &[("name", "Fiji"), ("admin_level", "2")],
+    );
+    let index = SearchIndex::from_bytes(&build(&w.list).1).unwrap();
+    let q = SearchQuery {
+        q: "Fiji".into(),
+        ..Default::default()
+    };
+    let [lon, lat] = index.search(&q).unwrap()[0].position;
+    assert!((lon - 177.0).abs() < 1.0 && (lat + 18.0).abs() < 1.0);
+}
+
 #[test]
 fn a_kazakh_keyboard_on_the_digit_row() {
     // «қараөзек» with the Russian and with the English layout on.

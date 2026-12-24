@@ -469,6 +469,15 @@ fn inner_point(ps: &[Polygon], b: BBox) -> Coord {
         .map_or(c, |s| Coord::new(((s[0] + s[1]) / 2.0) as i32, c.lat))
 }
 
+/// A point inside the largest polygon. A country may have islands on the
+/// other side of the globe, and the middle of its box is then nowhere near.
+pub fn inside_largest(ps: &[Polygon]) -> Option<Coord> {
+    let area = |p: &&Polygon| geocore::geodesy::ring_area(&p.outer).abs();
+    let p = ps.iter().max_by(|a, b| area(a).total_cmp(&area(b)))?;
+    let b = BBox::of(p.outer.iter().copied());
+    (!b.is_empty()).then(|| inner_point(std::slice::from_ref(p), b))
+}
+
 fn number(a: &Attrs, key: &str) -> f64 {
     let digits: String = a
         .get(key)

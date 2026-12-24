@@ -294,7 +294,7 @@ impl Builder {
                     self.push(Draft {
                         id: b.id,
                         class,
-                        at: b.bbox.center(),
+                        at: read::inside_largest(&b.polygons).unwrap_or(b.bbox.center()),
                         bbox: None,
                         names: Packed::default(),
                         rank,
