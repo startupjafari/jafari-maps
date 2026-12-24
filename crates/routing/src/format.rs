@@ -1,22 +1,28 @@
 //! Layout of `graph.jgf`. Described in `docs/ROUTING.md`; numbers here are
 //! part of the file format.
 
+use crate::cells::{Index, Level, Map};
 use crate::cost::{FOOT, TRUCK};
+use crate::pages::{self, Pages};
+use crate::roads::Rules;
 use crate::table::Table;
 use crate::vehicle::Limits;
 use bytemuck::{Pod, Zeroable};
 use geocore::Coord;
 use geocore::varint::{self, Cursor};
 use geoformat::Container;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Version of the sections below, stored in `META`.
 pub const SCHEMA: u32 = 1;
 /// The same with slopes ([`tag::GRADES`]). A program that ignores them would
 /// answer wrongly, so it must refuse the file.
 pub const SCHEMA_TERRAIN: u32 = 2;
-/// Packed arcs, trucks, slopes when [`tag::GRADES`] is there. The only one
-/// that is written now; the first two are still read.
+/// Packed arcs, trucks, slopes when [`tag::GRADES`] is there.
 pub const SCHEMA_PACKED: u32 = 3;
+/// Numbers in pages, cells instead of a hierarchy. The only one that is
+/// written now; the others are still read.
+pub const SCHEMA_CELLS: u32 = 4;
 
 /// Road classes, from the most to the least important.
 pub mod class {
@@ -53,6 +59,8 @@ pub mod flag {
     /// On a bridge or in a tunnel; only in graphs with slopes.
     pub const STRUCTURE: u32 = 1 << 9;
     const RESTRICTED_TRUCK: u32 = 1 << 10;
+    /// Some trucks may come here only to an address.
+    pub const THROUGH: u32 = 1 << 11;
 
     pub fn restricted(profile: usize) -> u32 {
         if profile == super::TRUCK {
@@ -77,6 +85,10 @@ pub mod node {
     pub const BORDER: u16 = 1 << 9;
     pub const BLOCK_TRUCK: u16 = 1 << 10;
     pub const PRIVATE_TRUCK: u16 = 1 << 11;
+    /// Some turn here may be forbidden.
+    pub const RULE: u16 = 1 << 12;
+    /// Not every truck passes what stands here.
+    pub const PASSAGE: u16 = 1 << 13;
 
     pub fn block(profile: usize) -> u16 {
         [BLOCK_CAR, BLOCK_FOOT, BLOCK_BIKE, BLOCK_TRUCK][profile]
@@ -89,7 +101,8 @@ pub mod node {
 pub struct Seg {
     pub from: u32,
     pub to: u32,
-    /// Offset of the inner points in `GEOM`, in 4-byte units; 0 — none.
+    /// Offset of the inner points in `GEOM`, in 4-byte units; 0 — none. In
+    /// files with cells see [`PAGE_COLUMNS`].
     pub geom: u32,
     pub len_cm: u32,
     pub name: u32,
@@ -136,13 +149,22 @@ pub struct OldSeg {
 pub enum Segs<'a> {
     Old(&'a [OldSeg]),
     Packed(Table<'a>, &'a [Attr]),
+    /// With the lists that the last two columns are numbers in.
+    Paged(Pages<'a>, &'a [Attr], &'a [u16]),
 }
+
+/// Columns of the paged table of segments: `from`, `to`, place of the inner
+/// points, `len_cm`, name, number of the [`Attr`], number of the `SNAP` bits.
+/// The place and the name are doubled, and one is added if there is any: a
+/// segment without them keeps the last value and does not widen the column.
+pub const PAGE_COLUMNS: usize = 7;
 
 impl Segs<'_> {
     pub fn len(&self) -> usize {
         match self {
             Self::Old(s) => s.len(),
             Self::Packed(s, _) => s.len(),
+            Self::Paged(s, ..) => s.len(),
         }
     }
 
@@ -173,6 +195,21 @@ impl Segs<'_> {
                     geom: get(2)?,
                     len_cm: get(3)?,
                     name: get(4)?,
+                    flags: a.flags,
+                    speed: a.speed,
+                    class: a.class,
+                    limit: a.limit,
+                })
+            }
+            Self::Paged(list, attrs, _) => {
+                let [from, to, geom, len_cm, name, attr] = list.row(i).ok_or(Damaged)?;
+                let a = attrs.get(attr as usize).ok_or(Damaged)?;
+                Ok(Seg {
+                    from,
+                    to,
+                    geom,
+                    len_cm,
+                    name: if name & 1 == 0 { 0 } else { name >> 1 },
                     flags: a.flags,
                     speed: a.speed,
                     class: a.class,
@@ -298,6 +335,29 @@ pub mod tag {
     /// Schema 3: records shared by the segments, distinct truck limits.
     pub const ATTRS: [u8; 4] = *b"ATTR";
     pub const LIMITS: [u8; 4] = *b"LIMT";
+    /// Schema 4. Junctions with their flags in pages, segments in pages with
+    /// the list of `SNAP` bits.
+    pub const SNAP_SETS: [u8; 4] = *b"SNPS";
+    /// The cells, see `cells::Map`.
+    pub const CELLS: [u8; 4] = *b"CELL";
+    pub const fn parents(level: usize) -> [u8; 4] {
+        [b'C', b'E', b'L', b'0' + level as u8]
+    }
+    /// Forbidden sequences of directed segments: length, segments, ...
+    pub const fn rules(profile: usize) -> [u8; 4] {
+        [b'R', b'U', b'L', b'0' + profile as u8]
+    }
+    /// Trucks: limits by directed segment and by junction.
+    pub const THROUGH: [u8; 4] = *b"THRU";
+    pub const PASSAGE: [u8; 4] = *b"PASS";
+    /// Segments that pass a border line, and the numbers their ends have in
+    /// OpenStreetMap, `[i64; 2]` each.
+    pub const GATES: [u8; 4] = *b"GATE";
+    pub const GATE_NODES: [u8; 4] = *b"GATN";
+    /// Costs over the cells of a level: `I` — where they begin, `D` — costs.
+    pub const fn costs(profile: usize, level: usize, part: u8) -> [u8; 4] {
+        [b'0' + profile as u8, b'L', b'0' + level as u8, part]
+    }
     /// `part`: `M` key to state, `X` extra states. Schemas 1 and 2: `I` arc
     /// index, `A` arcs. Schema 3: `B` offsets of blocks, `D` packed arcs,
     /// `S` state to key (on foot only for the top), `T` size of the top.
@@ -315,6 +375,7 @@ pub struct Damaged;
 pub enum Column<'a> {
     Plain(&'a [u32]),
     Packed(Table<'a>),
+    Paged(Pages<'a>),
 }
 
 impl<'a> Column<'a> {
@@ -336,6 +397,7 @@ impl<'a> Column<'a> {
         match self {
             Self::Plain(v) => v.len(),
             Self::Packed(t) => t.len(),
+            Self::Paged(t) => t.len(),
         }
     }
 
@@ -344,19 +406,12 @@ impl<'a> Column<'a> {
         match self {
             Self::Plain(v) => v.get(i).copied(),
             Self::Packed(t) => t.get(i, 0),
+            Self::Paged(t) => t.first(i),
         }
     }
 }
 
-/// `phase << 30 | state` as it is packed: small numbers, 0 for [`NONE`].
-pub fn pack_state(v: u32) -> u32 {
-    if v == NONE {
-        0
-    } else {
-        ((v & STATE_MASK) << 2 | v >> PHASE_SHIFT) + 1
-    }
-}
-
+/// `phase << 30 | state` is packed as a small number, 0 for [`NONE`].
 fn unpack_state(v: u32) -> u32 {
     v.checked_sub(1)
         .map_or(NONE, |v| (v & 3) << PHASE_SHIFT | v >> 2)
@@ -516,7 +571,7 @@ impl<'a> Hierarchy<'a> {
     pub fn states(&self, key: u32) -> impl Iterator<Item = (u32, u32)> + 'a {
         let first = self.map.get(key as usize).map(|v| match self.map {
             Column::Plain(_) => v,
-            Column::Packed(_) => unpack_state(v),
+            _ => unpack_state(v),
         });
         let first = first.filter(|v| *v != NONE);
         let from = self.extra.partition_point(|e| e[0] < key);
@@ -531,38 +586,147 @@ impl<'a> Hierarchy<'a> {
     }
 }
 
+/// Junctions: places and flags.
+#[derive(Clone, Copy)]
+enum Nodes<'a> {
+    Plain(&'a [[i32; 2]], &'a [u16]),
+    /// Places with the upper bit turned, flags, and in `NOUT` the first of
+    /// the roads and how many there are.
+    Paged(Pages<'a>),
+}
+
+#[derive(Clone, Copy)]
+enum Snaps<'a> {
+    Plain(&'a [u16]),
+    /// In the table of segments.
+    Sets,
+}
+
+/// Bearings when leaving each end, in 1/256 of a turn.
+#[derive(Clone, Copy)]
+enum Heads<'a> {
+    Plain(&'a [[u8; 2]]),
+    /// Both in one number.
+    Paged(Pages<'a>),
+}
+
+/// Time factors for slopes.
+#[derive(Clone, Copy)]
+enum Grades<'a> {
+    None,
+    Plain(&'a [[u16; 4]]),
+    Paged(Pages<'a>),
+}
+
+#[derive(Clone, Copy)]
+enum Boxes<'a> {
+    Plain(&'a [[i32; 4]]),
+    /// The lower corner with the upper bits turned, the sizes.
+    Paged(Pages<'a>),
+}
+
+/// Signed numbers in the order of unsigned ones.
+pub const TURN: u32 = 1 << 31;
+/// Inner points of segments are kept in units of 1e-6 degree, 11 cm.
+pub const FINE: i32 = 10;
+
+pub fn coarse(v: i32) -> i32 {
+    (v + FINE / 2).div_euclid(FINE)
+}
+
+/// Inner points of a segment that begins at the first point: their number,
+/// `varint`; width in bits, a byte; then the differences in [`FINE`] units,
+/// east and north in turn. 8 bytes must follow the last ones.
+pub fn pack_points(line: &[Coord], out: &mut Vec<u8>) {
+    let small = line.iter().map(|c| [coarse(c.lon), coarse(c.lat)]);
+    let deltas: Vec<u32> = (small.clone().skip(1).zip(small))
+        .flat_map(|(b, a)| [b[0] - a[0], b[1] - a[1]])
+        .map(|d| (d << 1 ^ d >> 31) as u32)
+        .collect();
+    let width = 32 - deltas.iter().fold(0, |a, d| a | d).leading_zeros();
+    varint::put(out, line.len() as u64 - 1);
+    out.push(width as u8);
+    let mut bits = crate::pages::Bits::new(out);
+    for d in &deltas {
+        bits.put(*d, width);
+    }
+    bits.finish();
+}
+
+pub fn unpack_points(raw: &[u8], first: Coord, out: &mut Vec<Coord>) -> Result<(), Damaged> {
+    let mut c = Cursor::new(raw);
+    let n = c.varint().map_err(|_| Damaged)? as usize;
+    let width = u32::from(c.u8().map_err(|_| Damaged)?);
+    let rest = c.take(c.remaining()).map_err(|_| Damaged)?;
+    if n > 1 << 16 || width > 32 {
+        return Err(Damaged);
+    }
+    let mut p = [coarse(first.lon), coarse(first.lat)];
+    for i in 0..n {
+        for (k, v) in p.iter_mut().enumerate() {
+            let d = crate::pages::bits(rest, width, i * 2 + k).ok_or(Damaged)?;
+            *v = v.wrapping_add((d >> 1) as i32 ^ -((d & 1) as i32));
+        }
+        out.push(Coord::new(p[0].wrapping_mul(FINE), p[1].wrapping_mul(FINE)));
+    }
+    Ok(())
+}
+
 /// Borrowed view of the mapped file. Indexes are checked on every access: a
 /// damaged file must be an error, and reading all of it on open is too slow.
 #[derive(Clone, Copy)]
 pub struct View<'a> {
-    pub nodes: &'a [[i32; 2]],
-    pub node_flags: &'a [u16],
-    pub adj_index: &'a [u32],
-    pub adj: Column<'a>,
+    /// Every opened file has its own.
+    pub id: u64,
+    nodes: Nodes<'a>,
+    adj_index: Column<'a>,
+    adj: Column<'a>,
     pub segs: Segs<'a>,
     /// What the numbers in `Seg::limit` and `Arc::limit` mean.
     pub limits: &'a [Limits],
-    pub geom: &'a [u8],
-    /// Bearings when leaving each end, in 1/256 of a turn.
-    pub heads: &'a [[u8; 2]],
-    pub snap: &'a [u16],
-    /// Empty when the graph is built without heights.
-    pub grades: &'a [[u16; 4]],
-    pub tree: &'a [[i32; 4]],
-    pub name_index: &'a [u32],
-    pub names: &'a [u8],
+    geom: &'a [u8],
+    heads: Heads<'a>,
+    snap: Snaps<'a>,
+    grades: Grades<'a>,
+    tree: Boxes<'a>,
+    name_index: Column<'a>,
+    names: &'a [u8],
 }
 
 impl<'a> View<'a> {
     pub fn new(c: &'a Container) -> geoformat::Result<Self> {
+        let damaged = geoformat::Error::Invalid("a table of the graph is damaged");
+        let table = |t, n: usize| {
+            let p = Pages::new(c.raw(t)?, n);
+            p.ok_or(geoformat::Error::Invalid("a table of the graph is damaged"))
+        };
+        let paged = c.has(tag::CELLS);
+        static OPENED: AtomicU64 = AtomicU64::new(0);
         let v = Self {
-            nodes: c.array(tag::NODES)?,
-            node_flags: c.array(tag::NODE_FLAGS)?,
-            adj_index: c.array(tag::ADJ_INDEX)?,
-            adj: Column::open(c, tag::ADJ, c.has(tag::ATTRS))?,
-            segs: if c.has(tag::ATTRS) {
+            id: OPENED.fetch_add(1, Ordering::Relaxed),
+            nodes: if paged {
+                Nodes::Paged(table(tag::NODES, 5)?)
+            } else {
+                Nodes::Plain(c.array(tag::NODES)?, c.array(tag::NODE_FLAGS)?)
+            },
+            adj_index: if paged {
+                Column::Plain(&[]) // With the junctions.
+            } else {
+                Column::Plain(c.array(tag::ADJ_INDEX)?)
+            },
+            adj: if paged {
+                Column::Paged(table(tag::ADJ, 1)?)
+            } else {
+                Column::open(c, tag::ADJ, c.has(tag::ATTRS))?
+            },
+            segs: if paged {
+                Segs::Paged(
+                    table(tag::SEGS, PAGE_COLUMNS)?,
+                    c.array(tag::ATTRS)?,
+                    c.array(tag::SNAP_SETS)?,
+                )
+            } else if c.has(tag::ATTRS) {
                 let table = Table::new(c.raw(tag::SEGS)?, SEG_COLUMNS);
-                let damaged = geoformat::Error::Invalid("the table of segments is damaged");
                 Segs::Packed(table.ok_or(damaged)?, c.array(tag::ATTRS)?)
             } else {
                 Segs::Old(c.array(tag::SEGS)?)
@@ -573,27 +737,111 @@ impl<'a> View<'a> {
                 &[]
             },
             geom: c.raw(tag::GEOM)?,
-            heads: c.array(tag::HEADS)?,
-            snap: c.array(tag::SNAP)?,
-            grades: if c.has(tag::GRADES) {
-                c.array(tag::GRADES)?
+            heads: if paged {
+                Heads::Paged(table(tag::HEADS, 1)?)
             } else {
-                &[]
+                Heads::Plain(c.array(tag::HEADS)?)
             },
-            tree: c.array(tag::TREE)?,
-            name_index: c.array(tag::NAME_INDEX)?,
+            snap: if paged {
+                Snaps::Sets
+            } else {
+                Snaps::Plain(c.array(tag::SNAP)?)
+            },
+            grades: if !c.has(tag::GRADES) {
+                Grades::None
+            } else if paged {
+                Grades::Paged(table(tag::GRADES, 4)?)
+            } else {
+                Grades::Plain(c.array(tag::GRADES)?)
+            },
+            tree: if paged {
+                Boxes::Paged(table(tag::TREE, 4)?)
+            } else {
+                Boxes::Plain(c.array(tag::TREE)?)
+            },
+            name_index: if paged {
+                Column::Paged(table(tag::NAME_INDEX, 1)?)
+            } else {
+                Column::Plain(c.array(tag::NAME_INDEX)?)
+            },
             names: c.raw(tag::NAMES)?,
         };
-        let sizes = v.node_flags.len() == v.nodes.len()
-            && v.adj_index.len() == v.nodes.len() + 1
-            && v.heads.len() == v.segs.len()
-            && v.snap.len() == v.segs.len()
-            && (v.grades.len() == v.segs.len() || !c.has(tag::GRADES))
-            && v.tree.len() == tree_levels(v.segs.len()).iter().sum::<usize>();
+        let n = v.segs.len();
+        let sizes = match v.heads {
+            Heads::Plain(h) => h.len(),
+            Heads::Paged(h) => h.len(),
+        } == n
+            && match v.nodes {
+                Nodes::Plain(n, f) => n.len() == f.len() && v.adj_index.len() == n.len() + 1,
+                Nodes::Paged(_) => true,
+            }
+            && match v.snap {
+                Snaps::Plain(s) => s.len() == n,
+                Snaps::Sets => true,
+            }
+            && match v.grades {
+                Grades::Plain(g) => g.len() == n,
+                Grades::Paged(g) => g.len() == n,
+                Grades::None => true,
+            }
+            && match v.tree {
+                Boxes::Plain(t) => t.len(),
+                Boxes::Paged(t) => t.len(),
+            } == tree_levels(n).iter().sum::<usize>();
         if !sizes {
             return Err(geoformat::Error::Invalid("graph sections do not match"));
         }
         Ok(v)
+    }
+
+    pub fn flags(&self, n: u32) -> Result<u16, Damaged> {
+        match self.nodes {
+            Nodes::Plain(_, f) => f.get(n as usize).copied(),
+            Nodes::Paged(t) => t.row::<3>(n as usize).map(|r| r[2] as u16),
+        }
+        .ok_or(Damaged)
+    }
+
+    /// See [`snap_bit`]; nothing for numbers that are not used.
+    pub fn snap(&self, segment: u32) -> u16 {
+        let i = segment as usize;
+        match (self.snap, self.segs) {
+            (Snaps::Plain(s), _) => s.get(i).copied(),
+            (_, Segs::Paged(t, _, sets)) => t
+                .row::<PAGE_COLUMNS>(i)
+                .and_then(|r| sets.get(r[6] as usize).copied()),
+            _ => None,
+        }
+        .unwrap_or(0)
+    }
+
+    /// How much longer a directed segment takes because of its slopes.
+    pub fn grade(&self, directed: u32, profile: usize) -> Result<f64, Damaged> {
+        let i = directed as usize / 2;
+        let row = match self.grades {
+            Grades::None => return Ok(1.0),
+            _ if crate::cost::motor(profile) => return Ok(1.0),
+            Grades::Plain(g) => g.get(i).copied(),
+            Grades::Paged(t) => t.row::<4>(i).map(|r| r.map(|v| v as u16)),
+        };
+        Ok(crate::cost::grade(
+            &[row.ok_or(Damaged)?],
+            directed & 1,
+            profile,
+        ))
+    }
+
+    /// A box of the segment tree: west, south, east, north. `None`: nothing
+    /// is there.
+    pub fn tree_box(&self, i: usize) -> Option<[i32; 4]> {
+        match self.tree {
+            Boxes::Plain(t) => t.get(i).copied(),
+            Boxes::Paged(t) => t.row::<4>(i).map(|r| {
+                let low = [r[0], r[1]].map(|v| (v ^ TURN) as i32);
+                let high = [0, 1].map(|k| low[k].wrapping_add(r[k + 2] as i32));
+                [low[0], low[1], high[0], high[1]]
+            }),
+        }
     }
 
     pub fn seg(&self, directed: u32) -> Result<Seg, Damaged> {
@@ -602,39 +850,62 @@ impl<'a> View<'a> {
 
     /// Junctions where a directed segment begins and ends.
     pub fn ends(&self, directed: u32) -> Result<(u32, u32), Damaged> {
-        let s = self.seg(directed)?;
-        Ok(if directed & 1 == 0 {
-            (s.from, s.to)
+        let i = directed as usize / 2;
+        let (from, to) = if let Segs::Paged(t, ..) = self.segs {
+            t.row::<2>(i).map(|r| (r[0], r[1])).ok_or(Damaged)?
         } else {
-            (s.to, s.from)
+            let s = self.segs.get(i)?;
+            (s.from, s.to)
+        };
+        Ok(if directed & 1 == 0 {
+            (from, to)
+        } else {
+            (to, from)
         })
     }
 
     pub fn node(&self, n: u32) -> Result<Coord, Damaged> {
-        let c = self.nodes.get(n as usize).ok_or(Damaged)?;
-        Ok(Coord::new(c[0], c[1]))
+        match self.nodes {
+            Nodes::Plain(l, _) => l.get(n as usize).map(|c| Coord::new(c[0], c[1])),
+            Nodes::Paged(t) => t
+                .row::<2>(n as usize)
+                .map(|c| Coord::new((c[0] ^ TURN) as i32, (c[1] ^ TURN) as i32)),
+        }
+        .ok_or(Damaged)
     }
 
     /// Directed segments leaving a junction.
     pub fn leaving(&self, n: u32) -> Result<impl Iterator<Item = u32> + use<'a>, Damaged> {
         let i = n as usize;
-        let (Some(&a), Some(&b)) = (self.adj_index.get(i), self.adj_index.get(i + 1)) else {
-            return Err(Damaged);
+        let ends = match self.nodes {
+            Nodes::Plain(..) => self.adj_index.get(i).zip(self.adj_index.get(i + 1)),
+            Nodes::Paged(t) => t.row::<5>(i).map(|r| (r[3], r[3].wrapping_add(r[4]))),
         };
-        if a > b || b as usize > self.adj.len() {
+        let (a, b) = ends.ok_or(Damaged)?;
+        // More roads than any place has: the file is damaged.
+        if a > b || b as usize > self.adj.len() || b - a > 1 << 12 {
             return Err(Damaged);
         }
         let adj = self.adj;
         Ok((a as usize..b as usize).filter_map(move |i| adj.get(i)))
     }
 
+    /// Compass bearing when leaving the beginning of a directed segment, in
+    /// degrees, by 1/256 of a turn.
+    pub fn bearing(&self, d: u32) -> Result<f64, Damaged> {
+        let i = d as usize / 2;
+        let h = match self.heads {
+            Heads::Plain(h) => h.get(i).copied(),
+            Heads::Paged(h) => h.first(i).map(|h| [h as u8, (h >> 8) as u8]),
+        };
+        let h = h.ok_or(Damaged)?[(d & 1) as usize];
+        Ok(f64::from(h) * 360.0 / 256.0)
+    }
+
     /// Clockwise turn angle in `[-180, 180)`, within about a degree.
     pub fn angle(&self, a: u32, b: u32) -> Result<f64, Damaged> {
-        let head = |d: u32, end: u32| -> Result<f64, Damaged> {
-            let h = self.heads.get(d as usize / 2).ok_or(Damaged)?;
-            Ok(f64::from(h[((d ^ end) & 1) as usize]) * 360.0 / 256.0)
-        };
-        Ok(crate::import::normalize(head(b, 0)? - head(a, 1)? - 180.0))
+        let turn = self.bearing(b)? - self.bearing(a ^ 1)? - 180.0;
+        Ok(crate::import::normalize(turn))
     }
 
     /// All points of a segment in its own direction.
@@ -643,7 +914,12 @@ impl<'a> View<'a> {
         out.clear();
         let mut p = self.node(s.from)?;
         out.push(p);
-        if s.geom != 0 {
+        if let Segs::Paged(..) = self.segs {
+            if s.geom & 1 != 0 {
+                let at = (s.geom >> 1) as usize;
+                unpack_points(self.geom.get(at..).ok_or(Damaged)?, p, out)?;
+            }
+        } else if s.geom != 0 {
             let raw = self.geom.get(s.geom as usize * 4..).ok_or(Damaged)?;
             let mut c = Cursor::new(raw);
             let n = c.count().map_err(|_| Damaged)?;
@@ -671,7 +947,7 @@ impl<'a> View<'a> {
         if id == 0 {
             return Ok(out);
         }
-        let at = *self.name_index.get(id as usize).ok_or(Damaged)?;
+        let at = self.name_index.get(id as usize).ok_or(Damaged)?;
         let mut c = Cursor::new(self.names.get(at as usize..).ok_or(Damaged)?);
         for s in &mut out {
             *s = c.str().map_err(|_| Damaged)?;
@@ -726,7 +1002,64 @@ pub fn hierarchy<'a>(c: &'a Container, profile: usize) -> geoformat::Result<Hier
     })
 }
 
+/// The cells of a file of schema 4.
+pub fn cells(c: &Container) -> geoformat::Result<Map<'_>> {
+    let mut map = Map {
+        pages: c.array(tag::CELLS)?,
+        up: [&[]; crate::cut::LEVELS - 1],
+    };
+    let count = map.pages.len().div_ceil(pages::GROUP / pages::ROWS);
+    for (i, up) in map.up.iter_mut().enumerate() {
+        if !c.has(tag::parents(i + 2)) {
+            break;
+        }
+        *up = c.array(tag::parents(i + 2))?;
+        if up.len() != count {
+            return Err(geoformat::Error::Invalid("the cells do not match"));
+        }
+    }
+    if count == 0 {
+        return Err(geoformat::Error::Invalid("the cells do not match"));
+    }
+    Ok(map)
+}
+
+/// Costs over the cells for a profile, the smallest cells first.
+pub fn costs(c: &Container, profile: usize, levels: usize) -> geoformat::Result<Vec<Level<'_>>> {
+    (1..=levels)
+        .map(|l| {
+            let index = tag::costs(profile, l, b'I');
+            Ok(Level {
+                index: if l == 1 {
+                    let pages = Pages::new(c.raw(index)?, 1);
+                    Index::Paged(pages.ok_or(geoformat::Error::Invalid("costs of cells"))?)
+                } else {
+                    Index::Plain(c.array(index)?)
+                },
+                data: c.raw(tag::costs(profile, l, b'D'))?,
+            })
+        })
+        .collect()
+}
+
+pub fn rules(c: &Container, profile: usize) -> geoformat::Result<Rules> {
+    let mut list = Vec::new();
+    let mut rest: &[u32] = c.array(tag::rules(profile))?;
+    while let Some((n, r)) = rest.split_first() {
+        let (seq, r) = r
+            .split_at_checked(*n as usize)
+            .filter(|_| *n >= 2)
+            .ok_or(geoformat::Error::Invalid("turn restrictions"))?;
+        list.push(seq.to_vec());
+        rest = r;
+    }
+    let truck = profile == TRUCK;
+    let of = |t| if truck { c.array(t) } else { Ok(&[][..]) };
+    Ok(Rules::new(&list, of(tag::THROUGH)?, of(tag::PASSAGE)?))
+}
+
 /// Writes lists of arcs in the packed form, state after state.
+#[cfg(test)]
 #[derive(Default)]
 pub struct Packer {
     pub blocks: Vec<u32>,
@@ -735,6 +1068,7 @@ pub struct Packer {
     list: Vec<u8>,
 }
 
+#[cfg(test)]
 impl Packer {
     /// `segments`: original arcs carry their directed segment (on foot).
     /// Otherwise it follows from the state where the arc ends.

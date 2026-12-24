@@ -15,7 +15,6 @@ use crate::format::{Seg, flag};
 use crate::import::Network;
 use crate::slope::{Factors, LEVEL, STEPS};
 use anyhow::Context;
-use geocore::varint::Cursor;
 use geocore::{Coord, geodesy};
 use geoformat::raster::{self, HeightTile};
 use geoformat::{BlobReader, Container, FileKind};
@@ -110,11 +109,11 @@ impl<'a> Sampler<'a> {
 /// `[[aa, ab], [ab, bb]] · h = [fa, fb]`. Zeros: heights are not known.
 #[derive(Clone, Copy, Default)]
 struct Link {
-    aa: f64,
-    ab: f64,
-    bb: f64,
-    fa: f64,
-    fb: f64,
+    aa: f32,
+    ab: f32,
+    bb: f32,
+    fa: f32,
+    fb: f32,
 }
 
 #[derive(Default)]
@@ -133,26 +132,6 @@ fn structure(s: &Seg) -> bool {
     s.flags & flag::STRUCTURE != 0
 }
 
-fn points(net: &Network, s: &Seg, line: &mut Vec<Coord>) -> anyhow::Result<()> {
-    let node = |n: u32| {
-        let c = net.nodes[n as usize];
-        Coord::new(c[0], c[1])
-    };
-    line.clear();
-    let mut p = node(s.from);
-    line.push(p);
-    if s.geom != 0 {
-        let mut c = Cursor::new(&net.geom[s.geom as usize * 4..]);
-        for _ in 0..c.count()? {
-            let (x, y) = (c.signed()? as i32, c.signed()? as i32);
-            p = Coord::new(p.lon + x, p.lat + y);
-            line.push(p);
-        }
-    }
-    line.push(node(s.to));
-    Ok(())
-}
-
 impl Scratch {
     /// Raw heights at equal distances along a segment; `false` if any of
     /// them is unknown.
@@ -162,7 +141,7 @@ impl Scratch {
         s: &Seg,
         terrain: &mut Sampler<'_>,
     ) -> anyhow::Result<bool> {
-        points(net, s, &mut self.line)?;
+        net.points(s, &mut self.line)?;
         self.raw.clear();
         let n = (s.metres() / SAMPLE).ceil().max(1.0) as usize;
         let lengths: Vec<f64> = self
@@ -227,11 +206,11 @@ impl Scratch {
         let own = d / 2.0 + c - c * near;
         let inner = |v: Option<&f64>| c * v.copied().unwrap_or(0.0);
         Link {
-            aa: own,
-            ab: -c * far,
-            bb: own,
-            fa: d / 2.0 * self.raw[0] + inner(self.inner.first()),
-            fb: d / 2.0 * self.raw[n] + inner(self.inner.last()),
+            aa: own as f32,
+            ab: (-c * far) as f32,
+            bb: own as f32,
+            fa: (d / 2.0 * self.raw[0] + inner(self.inner.first())) as f32,
+            fb: (d / 2.0 * self.raw[n] + inner(self.inner.last())) as f32,
         }
     }
 
@@ -261,10 +240,11 @@ pub fn grades(net: &Network, terrain: &Path) -> anyhow::Result<(Vec<[u16; 4]>, T
         .with_context(|| format!("reading heights from {}", terrain.display()))?;
     // Neighbours on the map are neighbours in the list, so a few tiles per
     // thread are enough.
-    let links: Vec<Vec<Link>> = net
-        .segs
+    let mut links = vec![Link::default(); net.segs.len()];
+    net.segs
         .par_chunks(CHUNK)
-        .map(|segs| {
+        .zip(links.par_chunks_mut(CHUNK))
+        .try_for_each(|(segs, links)| {
             let mut sampler = Sampler::new(&terrain)?;
             let mut scratch = Scratch::default();
             let mut link = |s: &Seg| -> anyhow::Result<Link> {
@@ -272,7 +252,7 @@ pub fn grades(net: &Network, terrain: &Path) -> anyhow::Result<(Vec<[u16; 4]>, T
                     return Ok(Link::default());
                 }
                 if structure(s) {
-                    let c = SMOOTH * SMOOTH / s.metres().max(0.1);
+                    let c = (SMOOTH * SMOOTH / s.metres().max(0.1)) as f32;
                     return Ok(Link {
                         aa: c,
                         ab: -c,
@@ -287,18 +267,20 @@ pub fn grades(net: &Network, terrain: &Path) -> anyhow::Result<(Vec<[u16; 4]>, T
                     Link::default()
                 })
             };
-            segs.iter().map(&mut link).collect()
-        })
-        .collect::<anyhow::Result<_>>()?;
-    let links: Vec<Link> = links.concat();
+            for (s, l) in segs.iter().zip(links) {
+                *l = link(s)?;
+            }
+            anyhow::Ok(())
+        })?;
     let (heights, rounds) = solve(net, &links)?;
 
     let factors = Factors::new();
-    let grades: Vec<Vec<[u16; 4]>> = net
-        .segs
+    let mut grades = vec![[LEVEL; 4]; net.segs.len()];
+    net.segs
         .par_chunks(CHUNK)
         .zip(links.par_chunks(CHUNK))
-        .map(|(segs, links)| {
+        .zip(grades.par_chunks_mut(CHUNK))
+        .try_for_each(|((segs, links), grades)| {
             let mut sampler = Sampler::new(&terrain)?;
             let mut scratch = Scratch::default();
             let mut grade = |(s, l): (&Seg, &Link)| -> anyhow::Result<[u16; 4]> {
@@ -317,9 +299,11 @@ pub fn grades(net: &Network, terrain: &Path) -> anyhow::Result<(Vec<[u16; 4]>, T
                     factors.of(s, k / 2 + 1, k % 2, &scratch.slopes)
                 }))
             };
-            segs.iter().zip(links).map(&mut grade).collect()
-        })
-        .collect::<anyhow::Result<_>>()?;
+            for (sl, g) in segs.iter().zip(links).zip(grades) {
+                *g = grade(sl)?;
+            }
+            anyhow::Ok(())
+        })?;
     let on_land = |(s, l): (&Seg, &Link)| (l.aa != 0.0).then(|| s.metres());
     let stats = TerrainStats {
         known_km: net
@@ -334,7 +318,7 @@ pub fn grades(net: &Network, terrain: &Path) -> anyhow::Result<(Vec<[u16; 4]>, T
         rounds,
         seconds: start.elapsed().as_secs_f64(),
     };
-    Ok((grades.concat(), stats))
+    Ok((grades, stats))
 }
 
 /// Heights of the junctions and the number of iterations. Sums are taken in
@@ -360,18 +344,20 @@ fn solve(net: &Network, links: &[Link]) -> anyhow::Result<(Vec<f64>, usize)> {
         .into_par_iter()
         .map(|v| {
             around(v).fold((0.0, 0.0), |(k, f), (l, first, _)| {
-                if first {
-                    (k + l.aa, f + l.fa)
-                } else {
-                    (k + l.bb, f + l.fb)
-                }
+                let (a, b) = if first { (l.aa, l.fa) } else { (l.bb, l.fb) };
+                (k + f64::from(a), f + f64::from(b))
             })
         })
         .collect();
     let apply = |x: &[f64], out: &mut Vec<f64>| {
         (0..n)
             .into_par_iter()
-            .map(|v| own[v].0 * x[v] + around(v).map(|(l, _, u)| l.ab * x[u as usize]).sum::<f64>())
+            .map(|v| {
+                own[v].0 * x[v]
+                    + around(v)
+                        .map(|(l, _, u)| f64::from(l.ab) * x[u as usize])
+                        .sum::<f64>()
+            })
             .collect_into_vec(out);
     };
     // Conjugate gradients with the diagonal as preconditioner.

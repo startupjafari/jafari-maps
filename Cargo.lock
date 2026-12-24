@@ -1763,6 +1763,7 @@ dependencies = [
 name = "mappackage"
 version = "0.3.0"
 dependencies = [
+ "anyhow",
  "base64",
  "blake3",
  "geobuild",

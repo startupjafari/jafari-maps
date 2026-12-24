@@ -1,7 +1,7 @@
 //! Finding the road next to a point.
 
 use crate::cancel::Cancel;
-use crate::format::{Damaged, TREE, View, tree_levels};
+use crate::format::{TREE, View, tree_levels};
 use crate::query::Halt;
 use geocore::{Coord, geodesy};
 use std::cmp::Reverse;
@@ -105,8 +105,10 @@ pub fn nearest(
             }
         } else {
             for c in i * TREE..((i + 1) * TREE).min(levels[level - 1]) {
-                let b = v.tree.get(starts[level - 1] + c).ok_or(Damaged)?;
-                let d = plane.to_box(b);
+                let Some(b) = v.tree_box(starts[level - 1] + c) else {
+                    continue;
+                };
+                let d = plane.to_box(&b);
                 if d <= best.as_ref().map_or(limit, |b| b.distance) {
                     queue.push((Reverse(Metres(d)), level - 1, c));
                 }

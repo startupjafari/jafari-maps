@@ -8,6 +8,7 @@ dist/
 .claude/
 *.osm.pbf
 *.jgf
+!crates/routing/tests/data/*.jgf
 /state/
 *.key
 !crates/maps-server/src/tests/fixtures/**

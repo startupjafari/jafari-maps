@@ -48,7 +48,7 @@ const BIKE: [&str; 3] = ["bicycle", "vehicle", "access"];
 const FOOT: [&str; 2] = ["foot", "access"];
 
 /// Routing attributes of a way that do not depend on its surroundings.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct WayAttr {
     pub class: u8,
     pub flags: u32,

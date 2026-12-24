@@ -13,6 +13,18 @@ fn main() -> anyhow::Result<()> {
         .to_string(),
     };
     let terrain = args.next().map(std::path::PathBuf::from);
+    // Memory of the program itself; pages of the mapped source do not count.
+    let peak = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let seen = peak.clone();
+    std::thread::spawn(move || {
+        loop {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+            let line = status.lines().find(|l| l.starts_with("RssAnon:"));
+            let kb = line.and_then(|l| l.split_whitespace().nth(1)?.parse().ok());
+            seen.fetch_max(kb.unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    });
     let start = std::time::Instant::now();
     let last = Mutex::new((String::new(), 0));
     let stats = routing::build(
@@ -25,8 +37,9 @@ fn main() -> anyhow::Result<()> {
             let percent = (f * 100.0) as i32;
             if l.0 != stage || percent >= l.1 + 5 {
                 eprintln!(
-                    "{:7.1} s  {percent:3} %  {stage}",
-                    start.elapsed().as_secs_f64()
+                    "{:7.1} s  {percent:3} %  {:6} MB  {stage}",
+                    start.elapsed().as_secs_f64(),
+                    peak.swap(0, std::sync::atomic::Ordering::Relaxed) / 1024
                 );
                 *l = (stage.to_owned(), percent);
             }

@@ -2,11 +2,15 @@
 
 use crate::Profile;
 use crate::cancel::Cancel;
+use crate::cells::{Level, Map, Net};
 use crate::cost::{self, FOOT};
 use crate::format::{self, Damaged, Hierarchy, NONE, View, flag, phase, snap_bit};
 use crate::guide;
+use crate::over;
 use crate::phrases::Lang;
-use crate::query::{Halt, Path, Search, Seed, Space};
+use crate::query::{self, Halt, Path, Seed, Space};
+use crate::roads::Rules;
+use crate::roads::{Roads, phase_of};
 use crate::snap::{self, Snap};
 use crate::vehicle::{Load, Vehicle};
 use geocore::{Coord, geodesy};
@@ -302,6 +306,8 @@ impl Piece {
 pub struct Router {
     file: Container,
     meta: serde_json::Value,
+    /// By profile; empty for files with hierarchies.
+    rules: Vec<Rules>,
 }
 
 thread_local! {
@@ -311,11 +317,54 @@ thread_local! {
 pub(crate) struct Engine<'a> {
     pub view: View<'a>,
     pub profile: usize,
-    pub graph: Hierarchy<'a>,
+    pub graph: Graph<'a>,
     /// The truck; `None` for everyone else.
     load: Option<Load>,
     /// Whether it fits, by the number of limits.
     fits: Vec<bool>,
+}
+
+/// What the file has to search in.
+pub(crate) enum Graph<'a> {
+    Hierarchy(Hierarchy<'a>),
+    Cells {
+        rules: &'a Rules,
+        map: Map<'a>,
+        levels: Vec<Level<'a>>,
+    },
+}
+
+pub(crate) enum Search<'a> {
+    Hierarchy(query::Search<'a>),
+    Cells(over::Search<'a>),
+}
+
+impl Search<'_> {
+    pub fn shortest(
+        &self,
+        space: &mut Space,
+        from: &[Seed],
+        to: &[Seed],
+        cycle_at: Option<u32>,
+    ) -> Result<Option<Path>, Halt> {
+        match self {
+            Self::Hierarchy(s) => s.shortest(space, from, to, cycle_at),
+            Self::Cells(s) => s.shortest(space, from, to, cycle_at),
+        }
+    }
+
+    fn with_alternatives(
+        &self,
+        space: &mut Space,
+        from: &[Seed],
+        to: &[Seed],
+        more: usize,
+    ) -> Result<Vec<Path>, Halt> {
+        match self {
+            Self::Hierarchy(s) => s.with_alternatives(space, from, to, more),
+            Self::Cells(s) => s.with_alternatives(space, from, to, more),
+        }
+    }
 }
 
 impl Router {
@@ -334,14 +383,23 @@ impl Router {
             Some(v) if v == u64::from(format::SCHEMA) => !file.has(format::tag::GRADES),
             Some(v) if v == u64::from(format::SCHEMA_TERRAIN) => file.has(format::tag::GRADES),
             Some(v) if v == u64::from(format::SCHEMA_PACKED) => {
-                file.has(format::tag::ATTRS) && file.has(format::tag::LIMITS)
+                file.has(format::tag::ATTRS)
+                    && file.has(format::tag::LIMITS)
+                    && !file.has(format::tag::CELLS)
             }
+            Some(v) if v == u64::from(format::SCHEMA_CELLS) => file.has(format::tag::CELLS),
             _ => false,
         };
         if !known {
             return Err(geoformat::Error::Invalid("unknown version of the routing graph").into());
         }
-        let router = Self { file, meta };
+        let mut rules = Vec::new();
+        if file.has(format::tag::CELLS) {
+            for p in Profile::ALL {
+                rules.push(format::rules(&file, p as usize)?);
+            }
+        }
+        let router = Self { file, meta, rules };
         for p in router.profiles() {
             router.engine(p, None)?;
         }
@@ -356,7 +414,17 @@ impl Router {
     fn has(&self, p: Profile) -> bool {
         // The first three are in every graph; a file without one of them is
         // damaged and must not open.
-        p != Profile::Truck || self.file.has(format::tag::hierarchy(p as usize, b'M'))
+        p != Profile::Truck
+            || !self.rules.is_empty()
+            || self.file.has(format::tag::hierarchy(p as usize, b'M'))
+    }
+
+    pub(crate) fn view(&self) -> Result<View<'_>, RouteError> {
+        Ok(View::new(&self.file)?)
+    }
+
+    pub(crate) fn file(&self) -> &Container {
+        &self.file
     }
 
     /// What the file says about itself: source, bounds, statistics.
@@ -397,9 +465,20 @@ impl Router {
             }
             _ => None,
         };
+        let graph = match self.rules.get(profile as usize) {
+            Some(rules) => {
+                let map = format::cells(&self.file)?;
+                Graph::Cells {
+                    rules,
+                    map,
+                    levels: format::costs(&self.file, profile as usize, map.levels())?,
+                }
+            }
+            None => Graph::Hierarchy(format::hierarchy(&self.file, profile as usize)?),
+        };
         Ok(Engine {
             profile: profile as usize,
-            graph: format::hierarchy(&self.file, profile as usize)?,
+            graph,
             fits: load.map_or_else(Vec::new, |v| {
                 view.limits.iter().map(|l| l.lets(&v)).collect()
             }),
@@ -453,19 +532,54 @@ impl Router {
 
 impl Engine<'_> {
     pub(crate) fn search<'a>(&'a self, avoid: u32, cancel: &'a Cancel) -> Search<'a> {
-        Search {
-            graph: self.graph,
-            avoid,
-            by_junction: self.profile == FOOT,
-            fits: &self.fits,
-            view: self.view,
-            cancel,
+        match &self.graph {
+            Graph::Hierarchy(h) => Search::Hierarchy(query::Search {
+                graph: *h,
+                avoid,
+                by_junction: self.profile == FOOT,
+                fits: &self.fits,
+                view: self.view,
+                cancel,
+            }),
+            Graph::Cells { rules, map, levels } => Search::Cells(over::Search {
+                net: Net {
+                    roads: Roads {
+                        view: self.view,
+                        profile: self.profile,
+                        rules,
+                        avoid,
+                        fits: &self.fits,
+                    },
+                    map: *map,
+                    levels: levels.clone(),
+                    heavy: self.load.is_some_and(|l| l.is_usual_or_larger()),
+                },
+                cancel,
+            }),
+        }
+    }
+
+    /// States of a key with their phases, the starting one first.
+    pub(crate) fn states(&self, key: u32) -> Result<Vec<(u32, u32)>, Damaged> {
+        match &self.graph {
+            Graph::Hierarchy(h) => Ok(h.states(key).collect()),
+            Graph::Cells { rules, .. } => {
+                let roads = Roads {
+                    view: self.view,
+                    profile: self.profile,
+                    rules,
+                    avoid: 0,
+                    fits: &[],
+                };
+                let list = roads.states(key)?;
+                Ok(list.into_iter().map(|s| (phase_of(s), s)).collect())
+            }
         }
     }
 
     fn weight(&self, d: u32) -> Result<u32, Damaged> {
         let s = &self.view.seg(d)?;
-        let grade = cost::grade(self.view.grades, d, self.profile);
+        let grade = self.view.grade(d, self.profile)?;
         cost::weight(s, self.profile, (d & 1) as usize, grade).ok_or(Damaged)
     }
 
@@ -488,7 +602,7 @@ impl Engine<'_> {
     /// Directions in which a snapped point can be left (`end == 0`) or
     /// reached (`end == 1`).
     fn directions(&self, segment: u32, end: usize, islands: bool) -> Vec<u32> {
-        let bits = self.view.snap.get(segment as usize).copied().unwrap_or(0);
+        let bits = self.view.snap(segment);
         (0..2)
             .filter(|&dir| {
                 let connected = bits & snap_bit(self.profile, dir, end) != 0;
@@ -745,6 +859,8 @@ impl Engine<'_> {
         let (mut starts, mut goals) = (Vec::new(), Vec::new());
         let mut direct: Option<(u32, Piece)> = None;
         let same = |d: &u32| to.contains(d) && a.along(*d) <= b.along(*d);
+        // Along one road there is nothing to choose from.
+        let more = if from.iter().any(same) { 0 } else { more };
         let paths = if self.profile == FOOT {
             for &d in from {
                 let s = self.view.seg(d)?;
@@ -754,7 +870,7 @@ impl Engine<'_> {
                     phase::OPEN
                 };
                 let left = part(d, 1.0 - a.along(d))?;
-                for (p, state) in self.graph.states(self.view.ends(d)?.1) {
+                for (p, state) in self.states(self.view.ends(d)?.1)? {
                     if p == first {
                         starts.push((state, left, d));
                     }
@@ -774,7 +890,7 @@ impl Engine<'_> {
             for &d in to {
                 let closed = self.view.seg(d)?.restricted(FOOT);
                 let done = part(d, b.along(d))?;
-                for (p, state) in self.graph.states(self.view.ends(d)?.0) {
+                for (p, state) in self.states(self.view.ends(d)?.0)? {
                     if closed == (p != phase::OPEN) {
                         goals.push((state, done, d));
                     }
@@ -797,12 +913,12 @@ impl Engine<'_> {
                 shift = shift.max(part(d, 1.0 - b.along(d))?);
             }
             for &d in from {
-                let state = self.graph.states(d).next().ok_or(Damaged)?.1;
+                let state = self.states(d)?.first().ok_or(Damaged)?.1;
                 starts.push((state, part(d, 1.0 - a.along(d))?, d));
             }
             for &d in to {
                 let rest = shift - part(d, 1.0 - b.along(d))?;
-                goals.extend(self.graph.states(d).map(|(_, s)| (s, rest, d)));
+                goals.extend(self.states(d)?.into_iter().map(|(_, s)| (s, rest, d)));
             }
             if from.iter().any(|d| to.contains(d) && !same(d)) {
                 // The finish is behind the start on the same segment. That
@@ -864,7 +980,7 @@ impl Engine<'_> {
 
     fn seconds(&self, p: &Piece) -> Result<f64, Damaged> {
         let s = &self.view.seg(p.segment)?;
-        let grade = cost::grade(self.view.grades, p.segment, self.profile);
+        let grade = self.view.grade(p.segment, self.profile)?;
         let dir = (p.segment & 1) as usize;
         let whole = cost::duration(s, self.profile, dir, grade).ok_or(Damaged)?;
         // Private gates weigh more than they last.
@@ -879,7 +995,7 @@ impl Engine<'_> {
         }
         let (from, to) = self.view.ends(p.segment)?;
         let n = if self.profile == FOOT { to } else { from };
-        let flags = *self.view.node_flags.get(n as usize).ok_or(Damaged)?;
+        let flags = self.view.flags(n)?;
         Ok(cost::gate_weight(flags, self.profile))
     }
 
