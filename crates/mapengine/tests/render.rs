@@ -3,6 +3,7 @@
 use geocore::{Class, FeatureId, Layer, SourceKind, TileId};
 use geoformat::tile::{Tile, TileFeature, TileGeom, TileLayer, Value, keys};
 use mapengine::camera::{Camera, Projection, World};
+use mapengine::cover::Coverage;
 use mapengine::prepare::prepare;
 use mapengine::style::{SCENE, Theme};
 
@@ -316,4 +317,131 @@ fn translucent_lines_do_not_darken_at_joints() {
         body >> 16,
         "the joint is covered once"
     );
+}
+
+/// Every tile is water from edge to edge, so any other pixel is a hole.
+fn sea(camera: Camera, projection: Projection) -> Bench {
+    let world = Coverage {
+        min: World { x: 0.0, y: 0.0 },
+        max: World { x: 1.0, y: 1.0 },
+        min_zoom: 0,
+        max_zoom: 14,
+    };
+    let mut b = Bench::over([200, 120], 1.0, world);
+    b.engine.set_projection(projection);
+    b.engine.jump(camera);
+    fill(&mut b);
+    b
+}
+
+fn fill(b: &mut Bench) {
+    let mut water = sample();
+    water.layers.truncate(1);
+    water.layers[0].features[0].class = Class::OCEAN;
+    water.layers[0].features[0].parts =
+        vec![vec![[-128, -128], [4224, -128], [4224, 4224], [-128, 4224]]];
+    for _ in 0..50 {
+        b.frame(100.0);
+        for id in b.engine.wanted().to_vec() {
+            b.engine
+                .tile_ready(id, prepare(id.z, &water), water.to_blob().unwrap());
+        }
+        if b.engine.idle() {
+            return;
+        }
+    }
+    panic!("the map never settles");
+}
+
+/// Pixels that differ from the one in the corner.
+fn holes(b: &Bench) -> usize {
+    let px = b.picture();
+    px.chunks(4).filter(|p| *p != &px[..4]).count()
+}
+
+/// The edge between two tiles may fall on the centre of a pixel, and each of them may say it is not its own.
+#[test]
+fn no_line_between_tiles_wherever_their_edge_falls() {
+    let mut bad = Vec::new();
+    let mut b = sea(flat(), Projection::Mercator);
+    for zoom in 0..=16 {
+        for part in [0.0, 0.5] {
+            let zoom = f64::from(zoom) + part;
+            let size = 512.0 * f64::exp2(zoom);
+            // An edge of tiles of every zoom, and the one between two copies of the world.
+            for (name, edge) in [("180", 1.0), ("usual", 0.5), ("quarter", 0.75)] {
+                let mut n = 0;
+                for i in -20..=20 {
+                    let shift = 20.5 + f64::from(i) / 2048.0;
+                    b.engine.jump(Camera {
+                        center: World {
+                            x: edge - shift / size,
+                            y: 0.45,
+                        },
+                        zoom,
+                        bearing: 0.0,
+                        pitch: 0.0,
+                    });
+                    fill(&mut b);
+                    n += usize::from(holes(&b) > 0);
+                }
+                if n > 0 {
+                    bad.push((name, zoom, n));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+#[test]
+fn no_line_between_tiles_of_a_tilted_or_turned_map_and_of_the_globe() {
+    let mut bad = Vec::new();
+    for projection in [Projection::Mercator, Projection::Globe] {
+        let mut b = sea(flat(), projection);
+        for zoom in [2.0, 4.3, 6.0, 9.5, 13.0, 16.0] {
+            // The rim of the globe is not water.
+            if projection == Projection::Globe && zoom < 4.0 {
+                continue;
+            }
+            for (bearing, pitch) in [
+                (0.0, 0.0),
+                (0.0, 30.0),
+                (90.0, 0.0),
+                (90.0, 40.0),
+                (37.0, 0.0),
+                (45.0, 30.0),
+                (180.0, 20.0),
+            ] {
+                for edge in [1.0, 0.5] {
+                    let mut n = 0;
+                    for i in 0..16 {
+                        let shift = 0.5 + (f64::from(i) - 8.0) / 1024.0;
+                        b.engine.jump(Camera {
+                            center: World {
+                                x: edge - shift / (512.0 * f64::exp2(zoom)),
+                                y: 0.5 - 0.5 / (512.0 * f64::exp2(zoom)),
+                            },
+                            zoom,
+                            bearing,
+                            pitch,
+                        });
+                        fill(&mut b);
+                        n += holes(&b);
+                    }
+                    if n > 0 {
+                        bad.push((
+                            projection == Projection::Globe,
+                            zoom,
+                            bearing,
+                            pitch,
+                            edge,
+                            n,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
 }

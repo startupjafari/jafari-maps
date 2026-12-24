@@ -107,8 +107,13 @@ fn haze(color: vec3f, w: f32) -> vec3f {
 
 const NOWHERE = vec4f(2.0, 2.0, 2.0, 1.0);
 
-fn outside(p: vec2f) -> bool {
-    return p.x < draw.clip.x || p.y < draw.clip.y || p.x >= draw.clip.z || p.y >= draw.clip.w;
+// Tiles that meet on the centre of a pixel round their own places of it: both could say it belongs to the other, and
+// the background would show as a line. So a tile ends a small part of a pixel later than the next one begins.
+// A translucent colour laid twice shows as well: there the part is as small as the error of an exact rasterizer.
+// `pixel` is fwidth(p), which has to be taken before any branch.
+fn outside(p: vec2f, pixel: vec2f, opacity: f32) -> bool {
+    let end = draw.clip.zw + pixel * select(1.0 / 256.0, 1.0 / 16.0, opacity >= 1.0);
+    return p.x < draw.clip.x || p.y < draw.clip.y || p.x >= end.x || p.y >= end.y;
 }
 
 // ------------------------------------------------------------- background --
@@ -191,7 +196,8 @@ fn vs_user_area(@location(0) pos: vec2f, @location(1) color: vec4f) -> AreaOut {
 
 @fragment
 fn fs_area(in: AreaOut) -> @location(0) vec4f {
-    if outside(in.tile) || in.depth.y < 0.0 {
+    let pixel = fwidth(in.tile);
+    if outside(in.tile, pixel, in.color.a) || in.depth.y < 0.0 {
         discard;
     }
     return vec4f(haze(in.color.rgb, in.depth.x), in.color.a);
@@ -285,6 +291,7 @@ fn capsule(at: vec2f, len: f32) -> vec2f {
 
 @fragment
 fn fs_line(in: LineOut) -> @location(0) vec4f {
+    let pixel = fwidth(in.tile);
     let len = in.size.x;
     let half = in.size.y;
     let d = capsule(in.at.xy, len);
@@ -319,7 +326,7 @@ fn fs_line(in: LineOut) -> @location(0) vec4f {
         let ink = clamp((1.0 - e) / gx + 0.5, 0.0, 1.0) * clamp((arm - y) / gx + 0.5, 0.0, 1.0);
         rgb = mix(rgb, in.mark.rgb, ink * smoothstep(4.5, 6.0, half));
     }
-    if alpha <= 0.0 || outside(in.tile) || in.at.w < 0.0 {
+    if alpha <= 0.0 || outside(in.tile, pixel, in.color.a) || in.at.w < 0.0 {
         discard;
     }
     return vec4f(haze(rgb, in.at.z), in.color.a * alpha);
@@ -421,7 +428,8 @@ fn vs_mesh(@location(0) pos: vec2i, @location(1) height_row: vec2u, @location(2)
 
 @fragment
 fn fs_mesh(in: MeshOut) -> @location(0) vec4f {
-    if outside(in.tile) {
+    let pixel = fwidth(in.tile);
+    if outside(in.tile, pixel, in.color.a) {
         discard;
     }
     return vec4f(haze(in.color.rgb, in.depth), in.color.a);

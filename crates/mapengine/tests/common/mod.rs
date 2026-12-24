@@ -22,6 +22,18 @@ pub const KAZAKHSTAN: [f64; 4] = [46.4, 40.5, 87.4, 55.5];
 impl Bench {
     /// `css` is the size in CSS pixels.
     pub fn new(css: [u32; 2], ratio: f64) -> Self {
+        let [w, s, e, n] = KAZAKHSTAN;
+        let data = Coverage {
+            min: World::from_lnglat(w, n),
+            max: World::from_lnglat(e, s),
+            min_zoom: 0,
+            max_zoom: 14,
+        };
+        Self::over(css, ratio, data)
+    }
+
+    /// With other bounds of the data.
+    pub fn over(css: [u32; 2], ratio: f64, data: Coverage) -> Self {
         let size = css.map(|v| (f64::from(v) * ratio).round() as u32);
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
@@ -52,13 +64,6 @@ impl Bench {
             height: f64::from(css[1]),
             ratio,
             padding: Padding::default(),
-        };
-        let [w, s, e, n] = KAZAKHSTAN;
-        let data = Coverage {
-            min: World::from_lnglat(w, n),
-            max: World::from_lnglat(e, s),
-            min_zoom: 0,
-            max_zoom: 14,
         };
         let renderer = Renderer::new(device.clone(), queue.clone(), format, 4);
         Self {
