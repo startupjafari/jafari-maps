@@ -5,6 +5,7 @@ use super::World;
 use crate::data::Dataset;
 use bytes::Bytes;
 use geobuild::compose::{Cover, Seam, magnify};
+use geobuild::tiles::is_built;
 use geocore::{Class, Layer, TileId};
 use geoformat::raster::{HeightTile, SAMPLES};
 use geoformat::tile::Tile;
@@ -81,26 +82,53 @@ pub(super) fn damage(dataset: &Arc<Dataset>) -> impl Fn(geoformat::Error) -> Dam
     }
 }
 
-/// The tile of one dataset, from its deepest zoom if need be.
-fn part(d: &Arc<Dataset>, t: TileId) -> Result<Option<Tile>> {
+/// The tile of one dataset, from its deepest zoom if need be. Open sea is not
+/// written below open sea, see `docs/GEOFORMAT.md`: for a tile that is missing
+/// the nearest one above it tells what is there.
+fn part(d: &Arc<Dataset>, t: TileId) -> Result<Tile> {
     let Some(tiles) = &d.tiles else {
+        return Ok(Tile::default());
+    };
+    let above = |z: u8| TileId {
+        z,
+        x: t.x >> (t.z - z),
+        y: t.y >> (t.z - z),
+    };
+    let deepest = above(t.z.min(d.manifest.max_zoom));
+    let get = |id| -> Result<Option<Tile>> {
+        let blob = tiles.get(id).map_err(damage(d))?;
+        blob.map(|b| Tile::from_blob(&b))
+            .transpose()
+            .map_err(damage(d))
+    };
+    if let Some(tile) = get(deepest)? {
+        return Ok(if deepest == t {
+            tile
+        } else {
+            magnify(&tile, deepest, t)
+        });
+    }
+    for from in (0..deepest.z).rev().map(above) {
+        let Some(tile) = get(from)? else { continue };
+        return Ok(if tile.is_open_sea() {
+            Tile::open_sea()
+        } else if is_built(&d.bbox, deepest) {
+            Tile::default() // empty land
+        } else {
+            // Too far from its data to be built: the coast as it is above.
+            sea(magnify(&tile, from, t))
+        });
+    }
+    Ok(Tile::default())
+}
+
+/// What stands for a tile that a dataset does not have: open sea or nothing.
+pub fn missing(d: &Arc<Dataset>, t: TileId) -> Result<Option<Vec<u8>>> {
+    let tile = part(d, t)?;
+    if !tile.is_open_sea() {
         return Ok(None);
-    };
-    let up = t.z.saturating_sub(d.manifest.max_zoom);
-    let from = TileId {
-        z: t.z - up,
-        x: t.x >> up,
-        y: t.y >> up,
-    };
-    let Some(blob) = tiles.get(from).map_err(damage(d))? else {
-        return Ok(None);
-    };
-    let tile = Tile::from_blob(&blob).map_err(damage(d))?;
-    Ok(Some(if up == 0 {
-        tile
-    } else {
-        magnify(&tile, from, t)
-    }))
+    }
+    tile.to_blob().map(Some).map_err(damage(d))
 }
 
 impl World {
@@ -143,7 +171,7 @@ impl World {
                 },
             };
             if let Some(own) = own {
-                // A country without a tile at sea did not build it.
+                // Without one it may be open sea: see `part`.
                 if kind == Kind::Terrain || own.get(t).map_err(damage(d))?.is_some() {
                     return Ok((Source::Own(d.clone()), Answer::Own(n)));
                 }
@@ -159,7 +187,12 @@ impl World {
             Cover::One(o) => std::slice::from_ref(o),
             Cover::Seam(s) => &s.owners,
         };
-        for d in owners.iter().flatten().map(|n| &self.members[*n]) {
+        let mut parts: Vec<usize> = owners.iter().flatten().copied().collect();
+        if kind == Kind::Map && !matches!(cover, Cover::One(Some(_))) {
+            // They decide which borders of the overview are shown.
+            parts.extend(self.partition.sets_near(t));
+        }
+        for d in parts.iter().map(|n| &self.members[*n]) {
             h.update(d.manifest.id.as_bytes()).update(&[0]);
             h.update(d.signature().as_bytes());
         }
@@ -190,33 +223,43 @@ impl World {
     }
 
     fn make_map(&self, m: &Made, cover: &Cover) -> Result<Option<Vec<u8>>> {
-        let base = part(&self.base, m.tile)?.unwrap_or_default();
+        if let Cover::One(Some(n)) = cover {
+            return self.packed(&part(&self.members[*n], m.tile)?);
+        }
+        let base = part(&self.base, m.tile)?;
+        let drawn = || {
+            let load = |n: usize, id| part(&self.members[n], id);
+            self.partition.drawn(m.tile, &base, load)
+        };
         let tile = match cover {
-            Cover::One(None) => {
+            Cover::Seam(s) => {
+                let one = |o: &Option<usize>| match o {
+                    Some(n) => part(&self.members[*n], m.tile),
+                    None => Ok(Tile::default()),
+                };
+                let parts = s.owners.iter().map(one).collect::<Result<Vec<_>>>()?;
+                let drawn = drawn()?;
+                let one_sea = m.tile.z <= ONE_SEA;
+                self.partition
+                    .merge(m.tile, s, parts, base, &drawn, one_sea)
+            }
+            Cover::One(_) => {
                 if m.tile.z <= self.base.manifest.max_zoom && !self.partition.touches(&base) {
                     // Its own bytes: they need not be packed again.
                     let own = self.base.tiles.as_ref().map(|t| t.get(m.tile));
                     let own = own.transpose().map_err(damage(&self.base))?.flatten();
-                    return Ok(own.map(|b| b.to_vec()));
+                    if let Some(b) = own {
+                        return Ok(Some(b.to_vec()));
+                    }
                 }
-                self.partition.overview(base)
-            }
-            Cover::One(Some(n)) => match part(&self.members[*n], m.tile)? {
-                Some(t) => t,
-                None => sea(base),
-            },
-            Cover::Seam(s) => {
-                let parts = s
-                    .owners
-                    .iter()
-                    .map(|o| match o {
-                        Some(n) => part(&self.members[*n], m.tile),
-                        None => Ok(None),
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                self.partition.merge(s, parts, base, m.tile.z <= ONE_SEA)
+                let drawn = drawn()?;
+                self.partition.overview(m.tile, base, &drawn)
             }
         };
+        self.packed(&tile)
+    }
+
+    fn packed(&self, tile: &Tile) -> Result<Option<Vec<u8>>> {
         if tile.is_empty() {
             return Ok(None);
         }

@@ -13,7 +13,7 @@ use geocore::Coord;
 use std::sync::{Arc, OnceLock};
 
 /// Changes when tiles are put together in another way.
-const EDITION: u32 = 1;
+const EDITION: u32 = 2;
 
 pub struct World {
     pub base: Arc<Dataset>,
@@ -22,8 +22,7 @@ pub struct World {
     pub partition: Partition,
     /// Also the `{version}` in the addresses of its tiles.
     pub version: String,
-    /// Of what every tile may depend on: the overview and which countries
-    /// have borders of their own.
+    /// Of what every tile may depend on: the overview.
     ground: blake3::Hash,
     /// Roads out of every member, found when a route needs them.
     exits: Vec<OnceLock<Vec<route::Exit>>>,
@@ -41,9 +40,6 @@ impl World {
         let mut h = blake3::Hasher::new();
         h.update(&EDITION.to_le_bytes());
         h.update(base.signature().as_bytes());
-        for c in partition.codes() {
-            h.update(c.as_bytes());
-        }
         let ground = h.finalize();
         for d in &members {
             h.update(d.manifest.id.as_bytes()).update(&[0]);
@@ -161,6 +157,7 @@ impl World {
             terrain: self.terrain(),
             profiles,
             composite: true,
+            frame: None,
         }
     }
 }

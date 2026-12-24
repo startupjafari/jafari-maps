@@ -4,7 +4,7 @@
 use super::World;
 use crate::data::Dataset;
 use geobuild::territory::BASE;
-use geocore::{BBox, Coord, geodesy};
+use geocore::{BBox, Coord};
 use geosearch::{Hit, SearchQuery};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
@@ -81,17 +81,6 @@ fn search(d: &Arc<Dataset>, q: &SearchQuery) -> Result<Vec<Hit>> {
     index.search(q).map_err(super::tiles::damage(d))
 }
 
-/// A box that holds everything within so many metres.
-fn around(c: Coord, metres: f64) -> BBox {
-    let dy = metres / 110_574.0;
-    let dx = (dy / c.lat_deg().to_radians().cos().max(0.05)).min(180.0);
-    let (lon, lat) = (c.lon_deg(), c.lat_deg());
-    BBox {
-        min: Coord::from_degrees((lon - dx).max(-180.0), (lat - dy).max(-90.0)),
-        max: Coord::from_degrees((lon + dx).min(180.0), (lat + dy).min(90.0)),
-    }
-}
-
 fn at(h: &Hit) -> Coord {
     Coord::from_degrees(h.position[0], h.position[1])
 }
@@ -125,7 +114,7 @@ impl World {
             _ => None,
         };
         if let Some(c) = from {
-            for n in self.partition.sets_in(&around(c, NEAR)) {
+            for n in self.partition.sets_around(c, NEAR) {
                 a.ask(n)?;
             }
         }
@@ -167,10 +156,7 @@ impl World {
                 Some(b) => self.partition.sets_in(&b),
                 None => (0..self.members.len()).collect(),
             };
-            let far = |n: &usize| {
-                let b = self.members[*n].bbox;
-                from.map_or(0.0, |c| geodesy::distance(c, b.center()))
-            };
+            let far = |n: &usize| from.map_or(0.0, |c| self.partition.distance(*n, c));
             rest.sort_by(|a, b| far(a).total_cmp(&far(b)));
             for n in rest {
                 if Instant::now() > until {
@@ -285,20 +271,6 @@ impl World {
         // The overview knows only cities, but no country further away than
         // its nearest one has to be asked.
         let far = self.settlement_of(None, c, lang)?;
-        let around = |metres: f64| {
-            let lat = (metres / 111_000.0).min(90.0);
-            let lon = lat / c.lat_deg().to_radians().cos().max(0.01);
-            BBox {
-                min: Coord::from_degrees(
-                    (c.lon_deg() - lon).max(-180.0),
-                    (c.lat_deg() - lat).max(-90.0),
-                ),
-                max: Coord::from_degrees(
-                    (c.lon_deg() + lon).min(180.0),
-                    (c.lat_deg() + lat).min(90.0),
-                ),
-            }
-        };
         let mut asked = HashSet::new();
         let mut best: Option<(f64, bool, usize, Hit)> = None;
         // Those here first: what they know makes the circle small.
@@ -310,7 +282,7 @@ impl World {
                 let known = best.as_ref().map(|b| b.0);
                 let limit = known.or(far.as_ref().and_then(|h| h.distance).map(|d| d + 20_000.0));
                 match limit {
-                    Some(m) => self.partition.sets_in(&around(m)),
+                    Some(m) => self.partition.sets_around(c, m),
                     None => (0..self.members.len()).collect(),
                 }
             };

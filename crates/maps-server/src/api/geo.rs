@@ -202,13 +202,19 @@ fn serve_tile(
     let (tiles, _, content_type) = pick(&d)
         .filter(|(_, zooms, _)| zooms.contains(&z))
         .ok_or_else(ApiError::not_found)?;
-    let etag = tiles.etag(tile);
-    let bytes = if none_match(headers, &etag) {
-        None
-    } else {
-        // The file is mapped: this is a lookup in memory and no copy.
-        tiles.get(tile).map_err(|e| corrupted(&d, file, e))?
-    };
+    let mut etag = tiles.etag(tile);
+    // The file is mapped: this is a lookup in memory and no copy.
+    let mut bytes = tiles.get(tile).map_err(|e| corrupted(&d, file, e))?;
+    if bytes.is_none() && file == "tiles.jgf" {
+        // Damage above is told to who asks for that tile.
+        if let Ok(Some(b)) = crate::world::tiles::missing(&d, tile) {
+            etag = format!("\"{}\"", &blake3::hash(&b).to_hex()[..32]);
+            bytes = Some(b.into());
+        }
+    }
+    if none_match(headers, &etag) {
+        bytes = None;
+    }
     Ok(answer(app, headers, &etag, bytes, content_type))
 }
 

@@ -164,6 +164,33 @@ impl Territory {
         area(&self.limits)
     }
 
+    /// West and east of a territory on both sides of the 180th meridian, whose
+    /// box is all the way round the world: east is more than 180 then. `None`:
+    /// its box is good as it is.
+    pub fn over_180(&self) -> Option<[f64; 2]> {
+        let mut spans: Vec<[i32; 2]> = self
+            .limits
+            .iter()
+            .map(|p| BBox::of(p.outer.iter().copied()))
+            .map(|b| [b.min.lon, b.max.lon])
+            .collect();
+        spans.sort_unstable();
+        let mut end = spans.first()?[1];
+        // The widest part of the world without it: from where to where.
+        let mut gap = [0; 2];
+        for s in &spans[1..] {
+            if i64::from(s[0]) - i64::from(end) > i64::from(gap[1]) - i64::from(gap[0]) {
+                gap = [end, s[0]];
+            }
+            end = end.max(s[1]);
+        }
+        let outside = i64::from(spans[0][0]) - i64::from(end) + 3_600_000_000;
+        (i64::from(gap[1]) - i64::from(gap[0]) > outside).then(|| {
+            let degrees = |v: i32| f64::from(v) / geocore::coord::SCALE;
+            [degrees(gap[1]), degrees(gap[0]) + 360.0]
+        })
+    }
+
     pub fn bbox(&self) -> BBox {
         let own = self.own.iter().flat_map(|c| &c.polygons);
         let mut b = BBox::EMPTY;
