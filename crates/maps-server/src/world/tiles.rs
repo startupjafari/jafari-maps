@@ -41,7 +41,9 @@ pub enum Source {
 
 pub struct Made {
     tile: TileId,
-    cover: Cover,
+    /// `None`: it was found before, and is found again if the tile is gone
+    /// from the cache.
+    cover: Option<Cover>,
     kind: Kind,
     /// Of everything the tile is made of.
     key: blake3::Hash,
@@ -51,6 +53,17 @@ impl Made {
     pub fn etag(&self) -> String {
         format!("\"{}\"", &self.key.to_hex()[..32])
     }
+}
+
+/// What [`World::source`] has found: at small scales the borders of all
+/// countries are gone through for that, a tenth of a second and more.
+pub(super) type Known = Mutex<HashMap<(u8, u64), Answer>>;
+
+#[derive(Clone, Copy)]
+pub(super) enum Answer {
+    Own(usize),
+    Made(blake3::Hash),
+    Nothing,
 }
 
 /// What went wrong, and in which dataset.
@@ -93,6 +106,30 @@ fn part(d: &Arc<Dataset>, t: TileId) -> Result<Option<Tile>> {
 impl World {
     /// Cheap: nothing is decoded.
     pub fn source(&self, t: TileId, kind: Kind) -> Result<Source> {
+        if t.z > KEPT_ZOOM {
+            return Ok(self.find_source(t, kind)?.0);
+        }
+        let known = || self.known.lock().unwrap_or_else(|e| e.into_inner());
+        let place = (kind as u8, t.key());
+        let answer = known().get(&place).copied();
+        Ok(match answer {
+            Some(Answer::Own(n)) => Source::Own(self.members[n].clone()),
+            Some(Answer::Nothing) => Source::Nothing,
+            Some(Answer::Made(key)) => Source::Made(Made {
+                tile: t,
+                cover: None,
+                kind,
+                key,
+            }),
+            None => {
+                let (source, answer) = self.find_source(t, kind)?;
+                known().insert(place, answer);
+                source
+            }
+        })
+    }
+
+    fn find_source(&self, t: TileId, kind: Kind) -> Result<(Source, Answer)> {
         let cover = self.partition.cover(t);
         if let Cover::One(Some(n)) = cover {
             let d = &self.members[n];
@@ -102,18 +139,18 @@ impl World {
                 Kind::Map => None,
                 Kind::Terrain => match &d.terrain {
                     Some(h) if deep(h.info.max_zoom) => Some(&h.tiles),
-                    _ => return Ok(Source::Nothing),
+                    _ => return Ok((Source::Nothing, Answer::Nothing)),
                 },
             };
             if let Some(own) = own {
                 // A country without a tile at sea did not build it.
                 if kind == Kind::Terrain || own.get(t).map_err(damage(d))?.is_some() {
-                    return Ok(Source::Own(d.clone()));
+                    return Ok((Source::Own(d.clone()), Answer::Own(n)));
                 }
             }
         }
         if kind == Kind::Terrain && matches!(cover, Cover::One(None)) {
-            return Ok(Source::Nothing);
+            return Ok((Source::Nothing, Answer::Nothing));
         }
         let mut h = blake3::Hasher::new();
         h.update(&t.key().to_le_bytes()).update(&[kind as u8]);
@@ -126,25 +163,35 @@ impl World {
             h.update(d.manifest.id.as_bytes()).update(&[0]);
             h.update(d.signature().as_bytes());
         }
-        Ok(Source::Made(Made {
+        let key = h.finalize();
+        let made = Made {
             tile: t,
-            key: h.finalize(),
-            cover,
+            key,
+            cover: Some(cover),
             kind,
-        }))
+        };
+        Ok((Source::Made(made), Answer::Made(key)))
     }
 
     /// Slow: milliseconds, seconds for the whole world. `None`: it is empty.
     pub fn make(&self, m: &Made) -> Result<Option<Vec<u8>>> {
+        let again;
+        let cover = match &m.cover {
+            Some(c) => c,
+            None => {
+                again = self.partition.cover(m.tile);
+                &again
+            }
+        };
         match m.kind {
-            Kind::Map => self.make_map(m),
-            Kind::Terrain => self.make_terrain(m),
+            Kind::Map => self.make_map(m, cover),
+            Kind::Terrain => self.make_terrain(m, cover),
         }
     }
 
-    fn make_map(&self, m: &Made) -> Result<Option<Vec<u8>>> {
+    fn make_map(&self, m: &Made, cover: &Cover) -> Result<Option<Vec<u8>>> {
         let base = part(&self.base, m.tile)?.unwrap_or_default();
-        let tile = match &m.cover {
+        let tile = match cover {
             Cover::One(None) => {
                 if m.tile.z <= self.base.manifest.max_zoom && !self.partition.touches(&base) {
                     // Its own bytes: they need not be packed again.
@@ -176,8 +223,8 @@ impl World {
         tile.to_blob().map(Some).map_err(damage(&self.base))
     }
 
-    fn make_terrain(&self, m: &Made) -> Result<Option<Vec<u8>>> {
-        let Cover::Seam(Seam { owners, .. }) = &m.cover else {
+    fn make_terrain(&self, m: &Made, cover: &Cover) -> Result<Option<Vec<u8>>> {
+        let Cover::Seam(Seam { owners, .. }) = cover else {
             return Ok(None);
         };
         let mut heights: Option<Vec<f32>> = None;
