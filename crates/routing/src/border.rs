@@ -1,9 +1,9 @@
 //! Roads for those who join several graphs: which of them pass a line on the
 //! map, and where border checkpoints stand.
 
+use crate::Profile;
 use crate::format::{TREE, class, node, tree_levels};
 use crate::route::{RouteError, Router};
-use crate::{Profile, format};
 use geocore::{BBox, Coord};
 
 /// A road as [`Router::roads_in`] shows it.
@@ -48,7 +48,9 @@ impl Router {
             .map(|i| (levels.len() - 1, i))
             .collect();
         while let Some((level, i)) = stack.pop() {
-            let b = v.tree.get(starts[level] + i).ok_or(format::Damaged)?;
+            let Some(b) = v.tree_box(starts[level] + i) else {
+                continue;
+            };
             let b = BBox {
                 min: Coord::new(b[0], b[1]),
                 max: Coord::new(b[2], b[3]),
@@ -62,6 +64,10 @@ impl Router {
                 continue;
             }
             for s in i * TREE..((i + 1) * TREE).min(v.segs.len()) {
+                // Not a road for anybody, or a number that is not used.
+                if v.snap(s as u32) == 0 {
+                    continue;
+                }
                 let seg = v.segs.get(s)?;
                 v.points(s as u32, &mut line)?;
                 show(&Road {
@@ -77,10 +83,13 @@ impl Router {
     /// Junctions where the data show a border checkpoint.
     pub fn checkpoints(&self) -> Result<Vec<Coord>, RouteError> {
         let v = self.view()?;
-        let all = v.nodes.iter().zip(v.node_flags);
-        Ok(all
-            .filter(|(_, f)| **f & node::BORDER != 0)
-            .map(|(c, _)| Coord::new(c[0], c[1]))
-            .collect())
+        let mut out = Vec::new();
+        for n in 0..v.junctions() as u32 {
+            // Not all numbers are used.
+            if v.flags(n).is_ok_and(|f| f & node::BORDER != 0) {
+                out.push(v.node(n)?);
+            }
+        }
+        Ok(out)
     }
 }

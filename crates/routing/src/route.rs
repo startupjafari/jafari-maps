@@ -418,10 +418,6 @@ impl Router {
             || self.file.has(format::tag::hierarchy(p as usize, b'M'))
     }
 
-    pub(crate) fn view(&self) -> Result<View<'_>, RouteError> {
-        Ok(View::new(&self.file)?)
-    }
-
     pub(crate) fn file(&self) -> &Container {
         &self.file
     }
