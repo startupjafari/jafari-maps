@@ -128,7 +128,7 @@ impl Client {
             .https_only(https_only)
             .http_status_as_error(false)
             .tls_config(tls)
-            .user_agent("data-downloader/1.0")
+            .user_agent(concat!("jafari-maps/", env!("CARGO_PKG_VERSION")))
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_recv_response(Some(Duration::from_secs(60)))
             // A stalled connection ends here; the next one resumes.
@@ -695,6 +695,11 @@ pub fn plan_geonames(client: &Client, region: &Region) -> Result<Plan> {
         version,
         files,
     })
+}
+
+/// MD5 of a file as the OSM mirrors write it.
+pub fn md5_of(path: &Path) -> Result<String> {
+    hash::<Md5>(&mut File::open(path)?)
 }
 
 fn hash<D: Digest>(file: &mut File) -> Result<String> {

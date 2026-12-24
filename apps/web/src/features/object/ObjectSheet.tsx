@@ -13,20 +13,26 @@ import { clock, DATASET_UTC_OFFSET, openNow, parseHours } from '../../lib/hours'
 import { back, useNav } from '../../lib/nav';
 import { copy, share } from '../../lib/share';
 import { sourceName, sourceUrl } from '../../lib/sources';
-import { type PinSpec, reveal, useMap, usePins } from '../../map/controller';
+import { isWorld, ownerOf } from '../../lib/world';
+import { cameraStore, type PinSpec, reveal, useMap, usePins } from '../../map/controller';
 import { addPlace, placeAt, removePlace, usePlaces } from '../places/store';
 import { routeWith } from '../route/store';
 import { Failure } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { ElevationFact } from './ElevationFact';
+import { whereSeen } from './seen';
 
 export function ObjectSheet({ id, onClose }: { id: string; onClose(): void }) {
   const t = useT();
   const lang = useLang();
   const dataset = useDataset();
   const map = useMap();
+  const seenId = useRef('');
   const q = useNav((n) => n.q);
-  const { data, error, reload } = useLoad(dataset && `${dataset.id} ${dataset.version} ${id} ${lang}`, (s) => getFeature(dataset!.id, id, lang, s));
+  // The id alone does not tell the country; the object was seen here or found by the search.
+  const seen = useRef<LngLat>(cameraStore.get().center);
+  if (seenId.current !== id) [seenId.current, seen.current] = [id, whereSeen(id) ?? cameraStore.get().center];
+  const { data, error, reload } = useLoad(dataset && `${dataset.id} ${dataset.version} ${id} ${lang}`, (s) => getFeature(dataset!.id, id, lang, isWorld(dataset) ? seen.current : undefined, s));
 
   // Opened from a link: the camera may be elsewhere or absent.
   const shown = useRef<string | null>(null);
@@ -177,7 +183,7 @@ function Facts({ data }: { data: FeatureCard }) {
   // The card knows only the address tags of the object itself, in the local language.
   // The search index also takes them from the building around it, and translates.
   const dataset = useDataset();
-  const asOf = datasetDate(dataset?.version);
+  const asOf = datasetDate(ownerOf(dataset, data.dataset)?.version);
   const near = useLoad(can(dataset, 'search') ? `${dataset!.id} ${data.id} ${lang}` : null, (s) => reverse(data.position, lang, dataset!.id, 20, s));
   /** The source of an added field: `source:phone=overture`. */
   const from = (...keys: string[]) => keys.map((k) => a[k] && a[`source:${k}`]).find(Boolean) || undefined;
@@ -197,7 +203,7 @@ function Facts({ data }: { data: FeatureCard }) {
             </Fact>
           )
         )}
-        {a.opening_hours && <Hours raw={a.opening_hours} from={from('opening_hours')} />}
+        {a.opening_hours && <Hours raw={a.opening_hours} from={from('opening_hours')} of={data.dataset} />}
         {phones.length > 0 && (
           <Fact label={o.phone} from={from('phone', 'contact:phone', 'contact:mobile')}>
             {phones.map((p) => (
@@ -270,13 +276,13 @@ function Source({ attrs: a }: { attrs: Record<string, string> }) {
   );
 }
 
-function Hours({ raw, from }: { raw: string; from?: string }) {
+function Hours({ raw, from, of }: { raw: string; from?: string; of?: string }) {
   const t = useT();
   const o = t.object;
   const dataset = useDataset();
   const [open, setOpen] = useState(false);
   const week = useMemo(() => parseHours(raw), [raw]);
-  const offset = dataset ? DATASET_UTC_OFFSET[dataset.id] : undefined;
+  const offset = dataset ? DATASET_UTC_OFFSET[of ?? dataset.id] : undefined;
   // The schedule is not in a form we can read exactly: show it as it is written.
   if (!week)
     return (

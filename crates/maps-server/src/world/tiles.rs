@@ -1,0 +1,372 @@
+//! Tiles of the world. Those of one country are its own bytes; those where
+//! countries meet are put together once and kept.
+
+use super::World;
+use crate::data::Dataset;
+use bytes::Bytes;
+use geobuild::compose::{Cover, Seam, magnify};
+use geocore::{Class, Layer, TileId};
+use geoformat::raster::{HeightTile, SAMPLES};
+use geoformat::tile::Tile;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+/// Up to this zoom a tile may be made of very many countries: these are kept
+/// on the disk, and made before anybody asks.
+const KEPT_ZOOM: u8 = 7;
+const EARLY_ZOOM: u8 = 4;
+/// All countries show the same coarse sea up to this zoom.
+const ONE_SEA: u8 = geobuild::tiles::WORLD_ZOOMS;
+const MEMORY: usize = 64 << 20;
+const DISK: u64 = 256 << 20;
+/// Heights that are put together are written with this step, centimetres.
+const STEP: u16 = 30;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Map,
+    Terrain,
+}
+
+/// How a tile is answered.
+pub enum Source {
+    /// The bytes of one dataset as they are.
+    Own(Arc<Dataset>),
+    /// Has to be put together.
+    Made(Made),
+    /// Nobody has anything here.
+    Nothing,
+}
+
+pub struct Made {
+    tile: TileId,
+    cover: Cover,
+    kind: Kind,
+    /// Of everything the tile is made of.
+    key: blake3::Hash,
+}
+
+impl Made {
+    pub fn etag(&self) -> String {
+        format!("\"{}\"", &self.key.to_hex()[..32])
+    }
+}
+
+/// What went wrong, and in which dataset.
+pub struct Damage {
+    pub dataset: Arc<Dataset>,
+    pub error: geoformat::Error,
+}
+
+type Result<T> = std::result::Result<T, Damage>;
+
+pub(super) fn damage(dataset: &Arc<Dataset>) -> impl Fn(geoformat::Error) -> Damage + '_ {
+    move |error| Damage {
+        dataset: dataset.clone(),
+        error,
+    }
+}
+
+/// The tile of one dataset, from its deepest zoom if need be.
+fn part(d: &Arc<Dataset>, t: TileId) -> Result<Option<Tile>> {
+    let Some(tiles) = &d.tiles else {
+        return Ok(None);
+    };
+    let up = t.z.saturating_sub(d.manifest.max_zoom);
+    let from = TileId {
+        z: t.z - up,
+        x: t.x >> up,
+        y: t.y >> up,
+    };
+    let Some(blob) = tiles.get(from).map_err(damage(d))? else {
+        return Ok(None);
+    };
+    let tile = Tile::from_blob(&blob).map_err(damage(d))?;
+    Ok(Some(if up == 0 {
+        tile
+    } else {
+        magnify(&tile, from, t)
+    }))
+}
+
+impl World {
+    /// Cheap: nothing is decoded.
+    pub fn source(&self, t: TileId, kind: Kind) -> Result<Source> {
+        let cover = self.partition.cover(t);
+        if let Cover::One(Some(n)) = cover {
+            let d = &self.members[n];
+            let deep = |max: u8| t.z <= max;
+            let own = match kind {
+                Kind::Map if deep(d.manifest.max_zoom) => d.tiles.as_ref(),
+                Kind::Map => None,
+                Kind::Terrain => match &d.terrain {
+                    Some(h) if deep(h.info.max_zoom) => Some(&h.tiles),
+                    _ => return Ok(Source::Nothing),
+                },
+            };
+            if let Some(own) = own {
+                // A country without a tile at sea did not build it.
+                if kind == Kind::Terrain || own.get(t).map_err(damage(d))?.is_some() {
+                    return Ok(Source::Own(d.clone()));
+                }
+            }
+        }
+        if kind == Kind::Terrain && matches!(cover, Cover::One(None)) {
+            return Ok(Source::Nothing);
+        }
+        let mut h = blake3::Hasher::new();
+        h.update(&t.key().to_le_bytes()).update(&[kind as u8]);
+        h.update(self.ground.as_bytes());
+        let owners = match &cover {
+            Cover::One(o) => std::slice::from_ref(o),
+            Cover::Seam(s) => &s.owners,
+        };
+        for d in owners.iter().flatten().map(|n| &self.members[*n]) {
+            h.update(d.manifest.id.as_bytes()).update(&[0]);
+            h.update(d.signature().as_bytes());
+        }
+        Ok(Source::Made(Made {
+            tile: t,
+            key: h.finalize(),
+            cover,
+            kind,
+        }))
+    }
+
+    /// Slow: milliseconds, seconds for the whole world. `None`: it is empty.
+    pub fn make(&self, m: &Made) -> Result<Option<Vec<u8>>> {
+        match m.kind {
+            Kind::Map => self.make_map(m),
+            Kind::Terrain => self.make_terrain(m),
+        }
+    }
+
+    fn make_map(&self, m: &Made) -> Result<Option<Vec<u8>>> {
+        let base = part(&self.base, m.tile)?.unwrap_or_default();
+        let tile = match &m.cover {
+            Cover::One(None) => {
+                if m.tile.z <= self.base.manifest.max_zoom && !self.partition.touches(&base) {
+                    // Its own bytes: they need not be packed again.
+                    let own = self.base.tiles.as_ref().map(|t| t.get(m.tile));
+                    let own = own.transpose().map_err(damage(&self.base))?.flatten();
+                    return Ok(own.map(|b| b.to_vec()));
+                }
+                self.partition.overview(base)
+            }
+            Cover::One(Some(n)) => match part(&self.members[*n], m.tile)? {
+                Some(t) => t,
+                None => sea(base),
+            },
+            Cover::Seam(s) => {
+                let parts = s
+                    .owners
+                    .iter()
+                    .map(|o| match o {
+                        Some(n) => part(&self.members[*n], m.tile),
+                        None => Ok(None),
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                self.partition.merge(s, parts, base, m.tile.z <= ONE_SEA)
+            }
+        };
+        if tile.is_empty() {
+            return Ok(None);
+        }
+        tile.to_blob().map(Some).map_err(damage(&self.base))
+    }
+
+    fn make_terrain(&self, m: &Made) -> Result<Option<Vec<u8>>> {
+        let Cover::Seam(Seam { owners, .. }) = &m.cover else {
+            return Ok(None);
+        };
+        let mut heights: Option<Vec<f32>> = None;
+        for d in owners.iter().flatten().map(|n| &self.members[*n]) {
+            let Some(t) = d.terrain.as_ref().filter(|t| m.tile.z <= t.info.max_zoom) else {
+                continue;
+            };
+            let Some(blob) = t.tiles.get(m.tile).map_err(damage(d))? else {
+                continue;
+            };
+            let next = HeightTile::decode(&blob).map_err(damage(d))?;
+            match &mut heights {
+                None => heights = Some(next.heights().to_vec()),
+                // Neighbours have the same heights in the strip both cover.
+                Some(h) => {
+                    for (a, b) in h.iter_mut().zip(next.heights()) {
+                        if a.is_nan() {
+                            *a = *b;
+                        }
+                    }
+                }
+            }
+        }
+        debug_assert!(
+            heights
+                .as_ref()
+                .is_none_or(|h| h.len() == SAMPLES * SAMPLES)
+        );
+        let Some(tile) = heights
+            .and_then(HeightTile::new)
+            .filter(HeightTile::has_data)
+        else {
+            return Ok(None);
+        };
+        tile.encode(STEP, 3).map(Some).map_err(damage(&self.base))
+    }
+
+    /// Makes the tiles that take long, until `stop` says that the world has
+    /// changed.
+    pub fn prepare(&self, cache: &TileCache, stop: impl Fn() -> bool) {
+        for z in 0..=EARLY_ZOOM {
+            for (x, y) in (0..1u32 << z).flat_map(|x| (0..1u32 << z).map(move |y| (x, y))) {
+                if stop() {
+                    return;
+                }
+                let made = self.source(TileId { z, x, y }, Kind::Map);
+                // Damage is told to the one who asks for the tile.
+                if let Ok(Source::Made(m)) = made {
+                    let _ = cache.get(self, &m);
+                }
+            }
+        }
+    }
+}
+
+fn sea(mut base: Tile) -> Tile {
+    base.layers.retain(|l| l.layer == Layer::Water);
+    for l in &mut base.layers {
+        l.features.retain(|f| f.class == Class::OCEAN);
+    }
+    base.layers.retain(|l| !l.features.is_empty());
+    base
+}
+
+type Key = [u8; 32];
+
+#[derive(Default)]
+struct Memory {
+    map: HashMap<Key, (Option<Bytes>, u64)>,
+    bytes: usize,
+    clock: u64,
+}
+
+/// Tiles that were put together. Keys tell what they are made of, so nothing
+/// here can be out of date.
+pub struct TileCache {
+    memory: Mutex<Memory>,
+    dir: PathBuf,
+}
+
+/// What an entry costs besides its bytes.
+const ENTRY: usize = 96;
+
+impl TileCache {
+    pub fn new(dir: PathBuf) -> Self {
+        Self {
+            memory: Mutex::default(),
+            dir,
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Memory> {
+        self.memory.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `Some(None)`: known to be empty.
+    pub fn known(&self, m: &Made) -> Option<Option<Bytes>> {
+        let mut c = self.lock();
+        c.clock += 1;
+        let now = c.clock;
+        let (b, used) = c.map.get_mut(m.key.as_bytes())?;
+        *used = now;
+        Some(b.clone())
+    }
+
+    /// Blocking.
+    pub fn get(&self, w: &World, m: &Made) -> Result<Option<Bytes>> {
+        if let Some(b) = self.known(m) {
+            return Ok(b);
+        }
+        let kept = m.kind == Kind::Map && m.tile.z <= KEPT_ZOOM;
+        let path = self.dir.join(format!("{}.tile", m.key.to_hex()));
+        let found = kept.then(|| read(&path)).flatten();
+        let bytes = match found {
+            Some(b) => b,
+            None => {
+                let made = w.make(m)?.map(Bytes::from);
+                if kept && let Err(e) = write(&path, made.as_deref()) {
+                    tracing::warn!(error = %e, "a tile of the world cannot be kept");
+                }
+                made
+            }
+        };
+        let mut c = self.lock();
+        c.clock += 1;
+        let now = c.clock;
+        let size = |b: &Option<Bytes>| b.as_ref().map_or(0, Bytes::len) + ENTRY;
+        c.bytes += size(&bytes);
+        if let Some((old, _)) = c.map.insert(*m.key.as_bytes(), (bytes.clone(), now)) {
+            c.bytes -= size(&old);
+        }
+        if c.bytes > MEMORY {
+            // A quarter at once, so that this is rare.
+            let mut ages: Vec<(u64, Key)> = c.map.iter().map(|(k, v)| (v.1, *k)).collect();
+            ages.sort_unstable();
+            for (_, k) in ages {
+                if c.bytes <= MEMORY / 4 * 3 {
+                    break;
+                }
+                if let Some((old, _)) = c.map.remove(&k) {
+                    c.bytes -= size(&old);
+                }
+            }
+        }
+        Ok(bytes)
+    }
+
+    /// Removes the oldest files above the limit; blocking.
+    pub fn tidy(&self) {
+        let mut files: Vec<_> = std::fs::read_dir(&self.dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let m = e.metadata().ok()?;
+                Some((m.modified().ok()?, m.len(), e.path()))
+            })
+            .collect();
+        files.sort_unstable();
+        let mut sum: u64 = files.iter().map(|f| f.1).sum();
+        for (_, len, path) in files {
+            if sum <= DISK {
+                break;
+            }
+            if std::fs::remove_file(path).is_ok() {
+                sum -= len;
+            }
+        }
+    }
+}
+
+/// The sum stands before the content: a file may be half written.
+fn read(path: &std::path::Path) -> Option<Option<Bytes>> {
+    let raw = Bytes::from(std::fs::read(path).ok()?);
+    let (sum, body) = raw.split_first_chunk::<32>()?;
+    if blake3::hash(body) != *sum {
+        return None;
+    }
+    Some((raw.len() > 32).then(|| raw.slice(32..)))
+}
+
+fn write(path: &std::path::Path, body: Option<&[u8]>) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = path.parent().unwrap_or(path);
+    std::fs::create_dir_all(dir)?;
+    let body = body.unwrap_or_default();
+    let mut f = tempfile::NamedTempFile::new_in(dir)?;
+    f.write_all(blake3::hash(body).as_bytes())?;
+    f.write_all(body)?;
+    f.persist(path)?;
+    Ok(())
+}

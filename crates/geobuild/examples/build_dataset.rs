@@ -54,6 +54,7 @@ fn main() -> anyhow::Result<()> {
         max_zoom: m.max_zoom,
         world: Some(world),
         meta: m.meta(),
+        ..Default::default()
     };
     let stats = geobuild::build_tiles(&features, &dir.join("tiles.jgf"), &opts, &progress)?;
     println!("{}", serde_json::to_string_pretty(&stats)?);

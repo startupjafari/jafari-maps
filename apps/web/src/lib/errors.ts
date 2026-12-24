@@ -19,6 +19,10 @@ export function explain(e: unknown): { title: string; text?: string } {
       return { title: d.overloaded, text: d.serverText };
     case 'outside_coverage':
       return { title: d.outside };
+    case 'no_routing_data':
+      return { title: t().world.noRoads, text: t().world.noRoadsText };
+    case 'no_border_route':
+      return { title: t().world.noWay, text: t().world.noWayText };
     case 'login_taken':
       return { title: d.loginTaken };
     case 'last_owner':

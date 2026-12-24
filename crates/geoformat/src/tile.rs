@@ -70,6 +70,10 @@ pub mod keys {
     pub const HOUSE: &str = "hn";
     /// Elevation in metres (Int).
     pub const ELEVATION: &str = "ele";
+    /// ISO 3166-1 alpha-2 of the countries on both sides of a border, only in
+    /// the overview of the world (Str).
+    pub const LEFT: &str = "l";
+    pub const RIGHT: &str = "r";
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -121,6 +125,39 @@ pub fn signed_area(ring: &[[i32; 2]]) -> i64 {
 impl Tile {
     pub fn is_empty(&self) -> bool {
         self.layers.iter().all(|l| l.features.is_empty())
+    }
+
+    /// Nothing but the ocean, over the whole tile and its buffer.
+    pub fn open_sea() -> Self {
+        let (lo, hi) = (-BUFFER, EXTENT + BUFFER);
+        Self {
+            layers: vec![TileLayer {
+                layer: Layer::Water,
+                features: vec![TileFeature {
+                    id: FeatureId(0),
+                    class: Class::OCEAN,
+                    geom: TileGeom::Polygon,
+                    parts: vec![vec![[lo, lo], [hi, lo], [hi, hi], [lo, hi]]],
+                    attrs: Vec::new(),
+                }],
+            }],
+        }
+    }
+
+    /// Whether this is [`Tile::open_sea`]. Files made for the world map leave
+    /// out tiles below such a one: a tile that is missing there is open sea if
+    /// its nearest tile above is, and empty land if not.
+    pub fn is_open_sea(&self) -> bool {
+        let [layer] = &self.layers[..] else {
+            return false;
+        };
+        let full = |f: &TileFeature| {
+            let window = i64::from(EXTENT + 2 * BUFFER).pow(2) * 2;
+            let sum: i64 = f.parts.iter().map(|r| signed_area(r)).sum();
+            f.class == Class::OCEAN && f.attrs.is_empty() && sum == window
+        };
+        // Adjoining pieces of the sea are one feature with several parts.
+        matches!(&layer.features[..], [f] if f.geom == TileGeom::Polygon && full(f))
     }
 
     pub fn layer(&self, layer: Layer) -> Option<&TileLayer> {

@@ -12,12 +12,14 @@ import { LayersOnMap } from './features/layers/LayersOnMap';
 import { MeasureOverlay } from './features/measure/MeasureOverlay';
 import { HereSheet } from './features/object/HereSheet';
 import { ObjectSheet } from './features/object/ObjectSheet';
+import { sawAt } from './features/object/seen';
 import { openFiles } from './features/places/actions';
 import { PlacesOnMap } from './features/places/PlacesOnMap';
 import { useTrip } from './features/route/follow';
 import { OptionsProvider } from './features/search/options';
 import { focusSearch, SEARCH_ID } from './features/search/SearchField';
 import { SearchSheet } from './features/search/SearchSheet';
+import { RegionNotice } from './features/world/RegionNotice';
 import { t as dict, useHasDict, useT } from './i18n';
 import { datasets, loadDatasets, useDataset } from './lib/data';
 import { explain } from './lib/errors';
@@ -27,7 +29,8 @@ import { usePhone } from './lib/media';
 import { go, listen, nav, useNav } from './lib/nav';
 import { loadSession, onSessionEnd, useSession } from './lib/session';
 import { useStore } from './lib/store';
-import { mapState, mount, type PinSpec, usePins } from './map/controller';
+import { isWorld, world } from './lib/world';
+import { framing, mapState, mount, type PinSpec, usePins } from './map/controller';
 import { useMe } from './map/me';
 
 const Admin = lazy(() => import('./features/admin/Admin'));
@@ -113,7 +116,11 @@ function Boot() {
       if (n.camera && map && JSON.stringify(n.camera) !== JSON.stringify(prev.camera)) map.easeTo(n.camera, 300);
       const { list, current } = datasets.get();
       const d = n.dataset && n.dataset !== current?.id ? list?.find((x) => x.id === n.dataset) : null;
-      if (d) datasets.set({ current: d });
+      const country = isWorld(current) && world.get().info?.members.find((m) => m.id === d?.id);
+      if (country) {
+        // The map stays: the address only names a part of it.
+        if (n.dataset !== prev.dataset && !n.camera) map?.fitBounds(country.bbox, { padding: framing(32) });
+      } else if (d) datasets.set({ current: d, home: null });
     });
   }, []);
   // What the server lists depends on who asks.
@@ -231,14 +238,17 @@ function Workspace() {
     return mount(container.current, dataset, {
       click(e) {
         const f = subject(e);
-        if (f) go({ panel: 'object', object: f.id, q: '' });
+        if (f) {
+          sawAt(f.id, f.position ?? e.lngLat);
+          go({ panel: 'object', object: f.id, q: '' });
+        }
         else if (['object', 'thing', 'here'].includes(nav.get().panel ?? '')) closePanel();
       },
       contextmenu(e) {
         e.originalEvent.preventDefault();
         go({ panel: 'here', here: e.lngLat });
       },
-    });
+    }, datasets.get().home ?? undefined);
   }, [dataset]);
 
   const loaded = useStore(mapState, (s) => s.loaded);
@@ -319,6 +329,7 @@ function MapNotices() {
           </span>
         </div>
       )}
+      {online && loaded && <RegionNotice />}
       {!online && (
         <div className="notice" role="status">
           <Note tone="warning">

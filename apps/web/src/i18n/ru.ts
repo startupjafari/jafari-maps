@@ -1,9 +1,11 @@
 import { sources, updates } from './admin.ru';
 import { num, plural } from './plural';
+import { worldDict } from './world';
 
 const n = (v: number, one: string, few: string, many: string) => plural('ru', v, { one, few, many, other: few });
 
 const ru = {
+  world: worldDict.ru,
   app: { name: 'Jafari Maps', close: 'Закрыть', back: 'Назад', cancel: 'Отмена', save: 'Сохранить', delete: 'Удалить', edit: 'Изменить', retry: 'Повторить', more: 'Показать ещё', undo: 'Вернуть', copy: 'Копировать', copied: 'Скопировано', copyFailed: 'Браузер не разрешил копирование', loading: 'Загрузка…', optional: 'необязательно', panel: 'Рабочий лист', expand: 'Развернуть лист', collapse: 'Свернуть лист', map: 'Карта', skip: 'Перейти к поиску' },
   units: { m: 'м', km: 'км', m2: 'м²', ha: 'га', km2: 'км²', min: 'мин', h: 'ч', d: 'д', kb: 'КБ', mb: 'МБ', gb: 'ГБ', tb: 'ТБ', t: 'т' },
   modes: { label: 'Инструменты', route: 'Маршрут', layers: 'Слои', places: 'Места', measure: 'Измерить', view: 'Вид', about: 'О карте' },

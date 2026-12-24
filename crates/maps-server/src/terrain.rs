@@ -147,6 +147,29 @@ impl<'a> Sampler<'a> {
     }
 }
 
+/// Where heights come from.
+pub trait Ground {
+    fn height(&mut self, p: [f64; 2]) -> geoformat::Result<Option<f64>>;
+}
+
+impl Ground for Sampler<'_> {
+    fn height(&mut self, p: [f64; 2]) -> geoformat::Result<Option<f64>> {
+        Sampler::height(self, p)
+    }
+}
+
+/// Several files: the first that knows a height tells it.
+impl Ground for Vec<Sampler<'_>> {
+    fn height(&mut self, p: [f64; 2]) -> geoformat::Result<Option<f64>> {
+        for s in self {
+            if let Some(h) = s.height(p)? {
+                return Ok(Some(h));
+            }
+        }
+        Ok(None)
+    }
+}
+
 /// Points in the answer.
 const POINTS: usize = 200;
 /// Distance between the samples the climb is counted from, metres: that of
@@ -175,7 +198,7 @@ pub struct Elevation {
 /// (or the water) there and not the road, so the height goes straight from end
 /// to end. `None`: no height is known anywhere on the route.
 pub fn profile(
-    sampler: &mut Sampler,
+    sampler: &mut impl Ground,
     line: &[[f64; 2]],
     structures: &[(u32, u32)],
 ) -> geoformat::Result<Option<Elevation>> {

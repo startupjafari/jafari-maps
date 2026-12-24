@@ -82,7 +82,7 @@ fn cross(a: P, b: P, axis: usize, at: f64) -> P {
 
 /// Keeps the part of a ring on one side of `at`: `sign` 1 keeps smaller
 /// coordinates, -1 larger.
-fn cut_ring(ring: &[P], axis: usize, at: f64, sign: f64) -> Vec<P> {
+pub(crate) fn cut_ring(ring: &[P], axis: usize, at: f64, sign: f64) -> Vec<P> {
     let mut out = Vec::with_capacity(ring.len() + 4);
     let Some(mut a) = ring.last().copied() else {
         return out;
@@ -106,7 +106,7 @@ fn cut_ring(ring: &[P], axis: usize, at: f64, sign: f64) -> Vec<P> {
     out
 }
 
-fn cut_line(line: &[P], axis: usize, at: f64, sign: f64, out: &mut Vec<Vec<P>>) {
+pub(crate) fn cut_line(line: &[P], axis: usize, at: f64, sign: f64, out: &mut Vec<Vec<P>>) {
     let inside = |p: P| (at - p[axis]) * sign >= 0.0;
     let mut cur: Vec<P> = Vec::new();
     for (i, &b) in line.iter().enumerate() {

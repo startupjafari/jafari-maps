@@ -8,6 +8,7 @@ mod api;
 mod auth;
 pub mod backup;
 mod catalog;
+mod checked;
 mod config;
 mod crypto;
 mod data;
@@ -28,6 +29,7 @@ mod terrain;
 mod totp;
 mod uploads;
 mod web;
+mod world;
 
 pub use config::{Config, KeySource, Limits, Mode, Tls};
 pub use ldap::LdapConfig;
@@ -62,6 +64,8 @@ struct App {
     /// Which records of several sources are of one event.
     same: catalog::same::Cache,
     heights: terrain::HeightCache,
+    /// Tiles where countries meet.
+    world_tiles: Arc<world::tiles::TileCache>,
     cache: AuthCache,
     origins: Origins,
     limiter: RateLimiter,
@@ -70,6 +74,8 @@ struct App {
     started: i64,
     search_pool: Pool,
     route_pool: Pool,
+    /// Puts tiles of the world together.
+    tile_pool: Pool,
     hash_permits: Arc<Semaphore>,
     layer_permits: Arc<Semaphore>,
     /// Imports, exports and trials of sources.
@@ -90,10 +96,31 @@ struct App {
 impl App {
     /// Looks for new data and records what changed; blocking.
     fn refresh_data(&self) {
+        let before = self.catalog.world().map(|w| w.version.clone());
         for e in self.catalog.refresh() {
             if let Err(e) = self.store.audit(e) {
                 tracing::error!(error = %e, "cannot write the audit log");
             }
+        }
+        let Some(world) = self.catalog.world() else {
+            return;
+        };
+        if before.as_ref() == Some(&world.version) {
+            return;
+        }
+        let (catalog, cache) = (Arc::downgrade(&self.catalog), self.world_tiles.clone());
+        let work = std::thread::Builder::new().name("world".into());
+        let made = work.spawn(move || {
+            cache.tidy();
+            // The server is gone, or there is another world.
+            let old = || {
+                let now = catalog.upgrade().and_then(|c| c.world());
+                now.is_none_or(|w| w.version != world.version)
+            };
+            world.prepare(&cache, old);
+        });
+        if let Err(e) = made {
+            tracing::warn!(error = %e, "tiles of the world are not made in advance");
         }
     }
 }
@@ -251,6 +278,8 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         metrics: Arc::default(),
         started: store::now(),
         search_pool: Pool::new("search", l.search_threads, l.search_queue, l.search_timeout)?,
+        world_tiles: Arc::new(world::tiles::TileCache::new(config.state_dir.join("world"))),
+        tile_pool: Pool::new("tiles", (cores / 2).clamp(1, 4), 512, l.route_timeout)?,
         route_pool: Pool::new("route", l.route_threads, l.route_queue, l.route_timeout)?,
         hash_permits: Arc::new(Semaphore::new(cores.clamp(1, 4))),
         layer_permits: Arc::new(Semaphore::new(2)),

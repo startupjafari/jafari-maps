@@ -161,6 +161,30 @@ code {
   border-radius: var(--jf-radius-md);
   background: var(--jf-surface);
 }
+/* Countries of the world map: a line each, details on demand. */
+.countries {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.countries li {
+  border-bottom: 1px solid var(--jf-border);
+}
+.countries summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  padding: 10px 0;
+  cursor: pointer;
+}
+.countries details[open] {
+  padding-bottom: 10px;
+}
+.countries__missing summary {
+  padding: 10px 0;
+  cursor: pointer;
+}
 .drop {
   position: absolute;
   inset: 12px;

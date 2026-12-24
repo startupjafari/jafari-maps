@@ -15,10 +15,14 @@ export interface SearchHit {
   score: number;
   /** Id of the source when the hit is not from the main data. */
   source?: string;
+  /** Id of the country's dataset, only in answers of the dataset `world`. */
+  dataset?: string;
 }
 
 export interface FeatureCard {
   id: string;
+  /** Id of the country's dataset, only in answers of the dataset `world`. */
+  dataset?: string;
   class: string;
   name: string | null;
   names: Record<string, string>;
@@ -102,6 +106,18 @@ export interface RouteResponse {
   routes: Route[];
   /** `distance` is how far the road is from the point asked for, metres. */
   waypoints: { position: LngLat; distance: number; name: string | null }[];
+  /** Borders on the way, only in the dataset `world`. Whether a checkpoint is open is not known. */
+  crossings?: BorderCrossing[];
+}
+
+export interface BorderCrossing {
+  position: LngLat;
+  /** Ids of datasets. */
+  from: string;
+  to: string;
+  /** Whether a checkpoint is mapped on this road. */
+  checkpoint: boolean;
+  leg: number;
 }
 
 export interface ClientOptions {
@@ -146,7 +162,8 @@ export interface MapsClient {
   /** Also fit for suggestions while typing: cancel the request before the last one with `signal`. */
   search(p: SearchParams, o?: RequestOptions): Promise<SearchHit[]>;
   reverse(p: ReverseParams, o?: RequestOptions): Promise<SearchHit[]>;
-  feature(p: { dataset: string; id: string; lang?: Language }, o?: RequestOptions): Promise<FeatureCard>;
+  /** `near`: where the object was seen; in the dataset `world` it tells the country. */
+  feature(p: { dataset: string; id: string; lang?: Language; near?: LngLat }, o?: RequestOptions): Promise<FeatureCard>;
   route(p: RouteRequest & { dataset?: string }, o?: RequestOptions): Promise<RouteResponse>;
   /** Metres above sea level for 1 to 512 points, in their order; `null` where the height is not known. */
   elevation(p: { points: LngLat[]; dataset?: string }, o?: RequestOptions): Promise<(number | null)[]>;
@@ -221,7 +238,8 @@ export function createClient(options: ClientOptions): MapsClient {
       call<{ hits: SearchHit[] }>('/search', { q, lang, lon: near?.[0], lat: near?.[1], bbox: bbox?.join(','), limit, dataset }, o).then(hits),
     reverse: ({ at, lang, limit, dataset }, o) =>
       call<{ hits: SearchHit[] }>('/reverse', { lon: at[0], lat: at[1], lang, limit, dataset }, o).then(hits),
-    feature: ({ dataset, id, lang }, o) => call(`/features/${encodeURIComponent(dataset)}/${encodeURIComponent(id)}`, { lang }, o),
+    feature: ({ dataset, id, lang, near }, o) =>
+      call(`/features/${encodeURIComponent(dataset)}/${encodeURIComponent(id)}`, { lang, lon: near?.[0], lat: near?.[1] }, o),
     route: ({ dataset, ...request }, o) => call('/route', { dataset }, o, request),
     elevation: ({ points, dataset }, o) =>
       call<{ heights: (number | null)[] }>('/elevation', { dataset }, o, { points }).then((r) => r.heights),

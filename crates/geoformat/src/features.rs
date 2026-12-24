@@ -5,6 +5,7 @@
 
 #[cfg(feature = "native")]
 use crate::FileKind;
+use crate::points::{Kind, Part};
 use crate::{Container, Error, Result, codec};
 use geocore::varint::{self, Corrupt, Cursor};
 use geocore::{Attrs, BBox, Class, Coord, Feature, FeatureId, Geometry, Polygon};
@@ -30,22 +31,176 @@ impl<'a> Strings<'a> {
 
 /// Encodes a block, uncompressed.
 pub fn encode_block(features: &[Feature]) -> Vec<u8> {
+    let mut xs = Vec::new();
+    let mut ys = Vec::new();
+    let mut last = Coord::default();
+    encode_columns(features, |cols| {
+        for p in features.iter().flat_map(points_of) {
+            varint::put_signed(&mut xs, i64::from(p.lon) - i64::from(last.lon));
+            varint::put_signed(&mut ys, i64::from(p.lat) - i64::from(last.lat));
+            last = p;
+        }
+        cols.insert(3, xs);
+        cols.insert(4, ys);
+    })
+}
+
+/// All points of a feature in the order in which they are stored.
+fn points_of(f: &Feature) -> impl Iterator<Item = Coord> {
+    let runs: Vec<&[Coord]> = match &f.geometry {
+        Geometry::Points(p) => vec![p],
+        Geometry::Lines(l) => l.iter().map(Vec::as_slice).collect(),
+        Geometry::Polygons(l) => l
+            .iter()
+            .flat_map(|p| std::iter::once(&p.outer).chain(&p.holes))
+            .map(Vec::as_slice)
+            .collect(),
+    };
+    runs.into_iter().flatten().copied()
+}
+
+/// A block as it is stored: the points in a form of their own, see
+/// [`crate::points`], the rest compressed.
+#[cfg(feature = "native")]
+pub fn encode_blob(features: &[Feature]) -> Result<Vec<u8>> {
+    let mut points = Vec::new();
+    for p in features.iter().flat_map(points_of) {
+        points.push(p);
+        if points.len() > MAX_POINTS {
+            return codec::compress(&encode_block(features), codec::LEVEL);
+        }
+    }
+    let rest = codec::compress(&encode_columns(features, |_| {}), 19)?;
+    let shapes: Vec<Shape> = features.iter().map(Shape::of).collect();
+    let mut out = VERSION_2.to_vec();
+    varint::put_bytes(&mut out, &rest);
+    out.extend(crate::points::encode(&parts(&shapes), &points));
+    Ok(out)
+}
+
+pub fn decode_blob(blob: &[u8]) -> Result<Vec<Feature>> {
+    match blob {
+        [0, 2, rest @ ..] => {
+            let mut c = Cursor::new(rest);
+            let raw = codec::decompress(c.bytes()?)?;
+            decode_columns(&raw, |shapes, _| {
+                Ok(crate::points::decode(
+                    &parts(shapes),
+                    c.take(c.remaining())?,
+                )?)
+            })
+        }
+        [0, ..] => Err(Error::Invalid("block version")),
+        _ => decode_block(&codec::decompress(blob)?),
+    }
+}
+
+/// A version 1 block begins with its size, which is not zero.
+#[cfg(feature = "native")]
+const VERSION_2: [u8; 2] = [0, 2];
+/// In one block. A likely point costs next to nothing, so the length of the
+/// blob alone does not keep damaged data from filling the memory.
+pub(crate) const MAX_POINTS: usize = 1 << 24;
+
+/// What a geometry is made of.
+struct Shape {
+    class: u16,
+    /// 0 for points, 1 for lines, 2 for polygons.
+    kind: u8,
+    /// Points of each run; the outer ring of a polygon is followed by its
+    /// holes.
+    runs: Vec<usize>,
+    /// Holes of each polygon.
+    holes: Vec<usize>,
+}
+
+impl Shape {
+    #[cfg(feature = "native")]
+    fn of(f: &Feature) -> Self {
+        let (kind, runs, holes) = match &f.geometry {
+            Geometry::Points(p) => (0, vec![p.len()], vec![]),
+            Geometry::Lines(l) => (1, l.iter().map(Vec::len).collect(), vec![]),
+            Geometry::Polygons(l) => (
+                2,
+                l.iter()
+                    .flat_map(|p| std::iter::once(&p.outer).chain(&p.holes))
+                    .map(Vec::len)
+                    .collect(),
+                l.iter().map(|p| p.holes.len()).collect(),
+            ),
+        };
+        Self {
+            class: f.class.0,
+            kind,
+            runs,
+            holes,
+        }
+    }
+
+    fn read(class: u16, c: &mut Cursor) -> Result<Self> {
+        let kind = c.u8()?;
+        let mut runs = Vec::new();
+        let mut holes = Vec::new();
+        // More than there are bytes: nothing real.
+        let size = |c: &mut Cursor| -> Result<usize, Corrupt> {
+            usize::try_from(c.varint()?).map_err(|_| Corrupt("point count"))
+        };
+        match kind {
+            0 => runs.push(size(c)?),
+            1 => {
+                for _ in 0..c.count()? {
+                    runs.push(size(c)?);
+                }
+            }
+            2 => {
+                for _ in 0..c.count()? {
+                    let n = c.count()?;
+                    holes.push(n);
+                    for _ in 0..=n {
+                        runs.push(size(c)?);
+                    }
+                }
+            }
+            _ => return Err(Corrupt("geometry kind").into()),
+        }
+        Ok(Self {
+            class,
+            kind,
+            runs,
+            holes,
+        })
+    }
+}
+
+fn parts(shapes: &[Shape]) -> Vec<Part> {
+    let mut out = Vec::new();
+    for s in shapes {
+        let kind = match s.kind {
+            0 => Kind::Point,
+            1 => Kind::Line,
+            _ if s.class == Class::BUILDING.0 => Kind::Building,
+            _ => Kind::Area,
+        };
+        out.extend(s.runs.iter().enumerate().map(|(i, &len)| Part {
+            len,
+            kind,
+            first: i == 0,
+        }));
+    }
+    out
+}
+
+/// `more` adds columns between the shapes and the attributes.
+fn encode_columns(features: &[Feature], more: impl FnOnce(&mut Vec<Vec<u8>>)) -> Vec<u8> {
     let mut strings = Strings {
         map: Default::default(),
         list: Vec::new(),
     };
     // One column per kind of data: similar numbers together compress better.
-    let [mut ids, mut classes, mut shape, mut xs, mut ys, mut attrs] =
-        [const { Vec::<u8>::new() }; 6];
+    let [mut ids, mut classes, mut shape, mut attrs] = [const { Vec::<u8>::new() }; 4];
     let mut last_id = 0u64;
-    let mut last = Coord::default();
-    let mut put_points = |points: &[Coord], shape: &mut Vec<u8>| {
+    let put_points = |points: &[Coord], shape: &mut Vec<u8>| {
         varint::put(shape, points.len() as u64);
-        for p in points {
-            varint::put_signed(&mut xs, i64::from(p.lon) - i64::from(last.lon));
-            varint::put_signed(&mut ys, i64::from(p.lat) - i64::from(last.lat));
-            last = *p;
-        }
     };
     for f in features {
         varint::put_signed(&mut ids, f.id.0.wrapping_sub(last_id) as i64);
@@ -84,13 +239,42 @@ pub fn encode_block(features: &[Feature]) -> Vec<u8> {
         .list
         .iter()
         .for_each(|s| varint::put_bytes(&mut out, s.as_bytes()));
-    for col in [ids, classes, shape, xs, ys, attrs] {
+    let mut cols = vec![ids, classes, shape, attrs];
+    more(&mut cols);
+    for col in cols {
         varint::put_bytes(&mut out, &col);
     }
     out
 }
 
 pub fn decode_block(raw: &[u8]) -> Result<Vec<Feature>> {
+    decode_columns(raw, |shapes, c| {
+        let (mut xs, mut ys) = (Cursor::new(c.bytes()?), Cursor::new(c.bytes()?));
+        let mut out = Vec::new();
+        let mut last = Coord::default();
+        let step = |v: i32, d: i64| {
+            let v = i64::from(v).checked_add(d);
+            v.and_then(|v| i32::try_from(v).ok())
+                .ok_or(Corrupt("coordinate range"))
+        };
+        for n in shapes.iter().flat_map(|s| &s.runs) {
+            if *n > xs.remaining() {
+                return Err(Corrupt("point count").into());
+            }
+            for _ in 0..*n {
+                last = Coord::new(step(last.lon, xs.signed()?)?, step(last.lat, ys.signed()?)?);
+                out.push(last);
+            }
+        }
+        Ok(out)
+    })
+}
+
+/// `points` returns the points of all shapes; it may read more columns.
+fn decode_columns(
+    raw: &[u8],
+    points: impl FnOnce(&[Shape], &mut Cursor) -> Result<Vec<Coord>>,
+) -> Result<Vec<Feature>> {
     let mut c = Cursor::new(raw);
     let n = c.count()?;
     let ns = c.count()?;
@@ -100,56 +284,40 @@ pub fn decode_block(raw: &[u8]) -> Result<Vec<Feature>> {
     }
     let mut col = || c.bytes().map(Cursor::new);
     let (mut ids, mut classes, mut shape) = (col()?, col()?, col()?);
-    let (mut xs, mut ys, mut attrs) = (col()?, col()?, col()?);
-    let mut last_id = 0u64;
-    let mut last = Coord::default();
-    let mut points = |shape: &mut Cursor| -> Result<Vec<Coord>, Corrupt> {
-        let n = shape.varint()? as usize;
-        if n > xs.remaining() {
-            return Err(Corrupt("point count"));
-        }
-        let mut out = Vec::with_capacity(n);
-        for _ in 0..n {
-            let step = |v: i32, d: i64| {
-                i64::from(v)
-                    .checked_add(d)
-                    .and_then(|v| i32::try_from(v).ok())
-                    .ok_or(Corrupt("coordinate range"))
-            };
-            last = Coord::new(step(last.lon, xs.signed()?)?, step(last.lat, ys.signed()?)?);
-            out.push(last);
-        }
-        Ok(out)
-    };
-    let mut out = Vec::with_capacity(n);
+    let mut shapes = Vec::with_capacity(n);
     for _ in 0..n {
-        last_id = last_id.wrapping_add(ids.signed()? as u64);
         let class = u16::try_from(classes.varint()?).map_err(|_| Corrupt("class"))?;
-        let geometry = match shape.u8()? {
-            0 => Geometry::Points(points(&mut shape)?),
-            1 => {
-                let n = shape.count()?;
-                let mut lines = Vec::with_capacity(n);
-                for _ in 0..n {
-                    lines.push(points(&mut shape)?);
-                }
-                Geometry::Lines(lines)
-            }
-            2 => {
-                let n = shape.count()?;
-                let mut polys = Vec::with_capacity(n);
-                for _ in 0..n {
-                    let nh = shape.count()?;
-                    let outer = points(&mut shape)?;
-                    let mut holes = Vec::with_capacity(nh);
-                    for _ in 0..nh {
-                        holes.push(points(&mut shape)?);
-                    }
+        shapes.push(Shape::read(class, &mut shape)?);
+    }
+    let points = points(&shapes, &mut c)?;
+    let mut attrs = Cursor::new(c.bytes()?);
+    let mut points = &points[..];
+    let mut last_id = 0u64;
+    let mut out = Vec::with_capacity(n);
+    for s in &shapes {
+        last_id = last_id.wrapping_add(ids.signed()? as u64);
+        let mut runs = s.runs.iter();
+        let mut next = || -> Result<Vec<Coord>, Corrupt> {
+            let bad = Corrupt("point count");
+            let (run, rest) = runs
+                .next()
+                .and_then(|n| points.split_at_checked(*n))
+                .ok_or(bad)?;
+            points = rest;
+            Ok(run.to_vec())
+        };
+        let geometry = match s.kind {
+            0 => Geometry::Points(next()?),
+            1 => Geometry::Lines(s.runs.iter().map(|_| next()).collect::<Result<_, _>>()?),
+            _ => {
+                let mut polys = Vec::with_capacity(s.holes.len());
+                for &n in &s.holes {
+                    let outer = next()?;
+                    let holes = (0..n).map(|_| next()).collect::<Result<_, _>>()?;
                     polys.push(Polygon { outer, holes });
                 }
                 Geometry::Polygons(polys)
             }
-            _ => return Err(Corrupt("geometry kind").into()),
         };
         let mut a = Attrs::default();
         for _ in 0..attrs.count()? {
@@ -164,7 +332,7 @@ pub fn decode_block(raw: &[u8]) -> Result<Vec<Feature>> {
         }
         out.push(Feature {
             id: FeatureId(last_id),
-            class: Class(class),
+            class: Class(s.class),
             geometry,
             attrs: a,
         });
@@ -176,6 +344,7 @@ pub fn decode_block(raw: &[u8]) -> Result<Vec<Feature>> {
 pub struct FeatureWriter<'w> {
     blobs: crate::BlobWriter<'w>,
     boxes: Vec<[i32; 4]>,
+    compact: bool,
 }
 
 #[cfg(feature = "native")]
@@ -187,7 +356,27 @@ impl<'w> FeatureWriter<'w> {
         Ok(Self {
             blobs: file.blobs(BLOBS)?,
             boxes: Vec::new(),
+            compact: false,
         })
+    }
+
+    /// A file a fifth smaller. It takes longer to read, programs before 1.0
+    /// refuse it, and an update of it has every changed block as a whole.
+    pub fn compact(file: &'w mut crate::ContainerWriter) -> Result<Self> {
+        file.needs_version_2();
+        let mut w = Self::new(file)?;
+        w.compact = true;
+        Ok(w)
+    }
+
+    /// Compresses a block for this file; run this in parallel.
+    pub fn pack(&self, features: &[Feature]) -> Result<(BBox, Vec<u8>)> {
+        if !self.compact {
+            return Self::prepare(features);
+        }
+        let mut b = BBox::EMPTY;
+        features.iter().for_each(|f| b.union(&f.geometry.bbox()));
+        Ok((b, encode_blob(features)?))
     }
 
     /// Compresses a block for [`FeatureWriter::push`]; run this in parallel.
@@ -247,7 +436,7 @@ impl FeatureFile {
             .blobs(BLOBS)?
             .get(i as u64)?
             .ok_or(Error::Invalid("no such block"))?;
-        decode_block(&codec::decompress(blob)?)
+        decode_blob(blob)
     }
 
     /// Features whose bounding box intersects `area`.
@@ -322,6 +511,110 @@ mod tests {
                 bad[i] ^= 1 << bit;
                 let _ = decode_block(&bad);
             }
+        }
+    }
+
+    /// Houses along streets, some with common walls, and lines through them.
+    fn town() -> Vec<Feature> {
+        let mut out = samples();
+        for i in 0..300 {
+            let (x, y) = (769_000_000 + i % 20 * 2_600, 432_000_000 + i / 20 * 1_500);
+            let house = vec![
+                c(x, y),
+                c(x + 1_300, y + 90),
+                c(x + 1_210, y + 1_060),
+                c(x - 90, y + 970),
+            ];
+            let wall = vec![
+                house[1],
+                c(x + 2_600, y + 180),
+                c(x + 2_510, y + 1_150),
+                house[2],
+            ];
+            for (n, outer) in [house, wall].into_iter().enumerate() {
+                out.push(Feature {
+                    id: FeatureId::new(SourceKind::Way, (i * 2) as u64 + n as u64),
+                    class: Class::BUILDING,
+                    geometry: Geometry::Polygons(vec![Polygon {
+                        outer,
+                        holes: vec![],
+                    }]),
+                    attrs: Attrs::default(),
+                });
+            }
+        }
+        for g in [
+            Geometry::Lines(vec![vec![], vec![c(5, 5)], vec![c(5, 5), c(5, 5), c(5, 5)]]),
+            Geometry::Polygons(vec![Polygon {
+                outer: vec![c(7, 7); 6],
+                holes: vec![vec![]],
+            }]),
+            Geometry::Points(vec![c(i32::MIN, i32::MAX), c(i32::MAX, i32::MIN)]),
+        ] {
+            for class in [Class::BUILDING, Class::PRIMARY] {
+                out.push(Feature {
+                    id: FeatureId::new(SourceKind::Way, 1),
+                    class,
+                    geometry: g.clone(),
+                    attrs: Attrs::default(),
+                });
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn compact_blob_is_lossless_and_never_panics_on_damage() {
+        let list = town();
+        let blob = encode_blob(&list).unwrap();
+        assert!(decode_blob(&blob).unwrap() == list);
+        let plain = codec::compress(&encode_block(&list), codec::LEVEL).unwrap();
+        assert!(decode_blob(&plain).unwrap() == list);
+        let none = encode_blob(&[]).unwrap();
+        assert!(decode_blob(&none).unwrap().is_empty());
+        for i in 0..blob.len() {
+            // The last bytes may be guessed; the checksum of a blob is for them.
+            let cut = decode_blob(&blob[..i]);
+            assert!(cut.is_err() || i + 4 >= blob.len(), "cut at {i}");
+            let mut bad = blob.clone();
+            bad[i] ^= 1 << (i % 8);
+            let _ = decode_blob(&bad);
+        }
+        assert!(decode_blob(&[0, 3, 1]).is_err());
+    }
+
+    #[test]
+    fn a_few_bytes_do_not_become_a_huge_block() {
+        let mut shape = vec![0];
+        varint::put(&mut shape, MAX_POINTS as u64 + 1);
+        let mut raw = vec![1, 0];
+        for col in [&[0][..], &[1], &shape, &[0]] {
+            varint::put_bytes(&mut raw, col);
+        }
+        let mut blob = VERSION_2.to_vec();
+        varint::put_bytes(&mut blob, &codec::compress(&raw, 1).unwrap());
+        assert!(decode_blob(&blob).is_err());
+    }
+
+    #[test]
+    fn a_compact_file_says_that_it_is_newer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f.jgf");
+        for (compact, version) in [(false, 1), (true, 2)] {
+            let mut w = crate::ContainerWriter::create(&path, FileKind::Features).unwrap();
+            let mut fw = if compact {
+                FeatureWriter::compact(&mut w).unwrap()
+            } else {
+                FeatureWriter::new(&mut w).unwrap()
+            };
+            let block = fw.pack(&town()).unwrap();
+            fw.push(block).unwrap();
+            let boxes = fw.finish().unwrap();
+            write_boxes(&mut w, &boxes).unwrap();
+            w.finish().unwrap();
+            // What programs before 1.0 compare with the version they know.
+            assert_eq!(std::fs::read(&path).unwrap()[8..12], [version, 0, 0, 0]);
+            assert!(FeatureFile::open(&path).unwrap().block(0).unwrap() == town());
         }
     }
 

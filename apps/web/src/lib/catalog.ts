@@ -166,6 +166,8 @@ export interface LayerMarks {
   repeated?: number;
   repeatedAll?: number;
   marks: Mark[];
+  /** Some countries in view are still being prepared: ask again. */
+  partial?: boolean;
   shapes: MapShape[];
   /** The grid the groups were made on, as it was asked for. */
   grid?: { zoom: number; among: number };
@@ -187,6 +189,7 @@ function shape(s: Record<string, unknown>): MapShape[] {
 
 export function readMarks(v: unknown): Record<string, LayerMarks> {
   const layers = isObject(v) && isObject(v.layers) ? v.layers : {};
+  const partial = isObject(v) && v.partial === true;
   return Object.fromEntries(
     Object.entries(layers).map(([id, l]) => {
       const o = isObject(l) ? l : {};
@@ -196,7 +199,7 @@ export function readMarks(v: unknown): Record<string, LayerMarks> {
         return [{ at: m.at, n, id: text(m.id) || null, name: text(m.name), category: text(m.category) || null, color: hex(m.color), size: number(m.size), bounds: isBounds(m.bounds) ? m.bounds : null }];
       });
       const shapes = list(o.shapes).flatMap(shape);
-      return [id, { total: number(o.total) ?? marks.reduce((s, m) => s + m.n, shapes.length), truncated: o.truncated === true, repeated: number(o.repeated) ?? 0, repeatedAll: number(o.repeated_all) ?? 0, marks, shapes }];
+      return [id, { total: number(o.total) ?? marks.reduce((s, m) => s + m.n, shapes.length), truncated: o.truncated === true, repeated: number(o.repeated) ?? 0, repeatedAll: number(o.repeated_all) ?? 0, marks, shapes, ...(partial && { partial }) }];
     }),
   );
 }

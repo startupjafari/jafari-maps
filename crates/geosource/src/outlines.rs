@@ -1,0 +1,103 @@
+//! Outlines of the extracts: up to them a region has data. They come from the
+//! `.poly` files next to the extracts and are written by `data/regions.py`.
+
+use geocore::varint::{Corrupt, Cursor};
+use geocore::{BBox, Coord, Polygon};
+use std::io::Read;
+use std::sync::OnceLock;
+
+const FILE: &[u8] = include_bytes!("../data/outlines.bin");
+
+type List = Vec<(String, Vec<Polygon>)>;
+
+fn parse(raw: &[u8]) -> Result<List, Corrupt> {
+    let mut c = Cursor::new(raw);
+    let mut out = List::new();
+    for _ in 0..c.count()? {
+        let id = String::from_utf8_lossy(c.bytes()?).into_owned();
+        let mut c = Cursor::new(c.bytes()?);
+        let (mut polys, mut holes): (Vec<Polygon>, Vec<Vec<Coord>>) = Default::default();
+        for _ in 0..c.count()? {
+            let hole = c.varint()? == 1;
+            let points = c.count()?;
+            let mut ring = Vec::with_capacity(points);
+            let (mut lon, mut lat) = (0i64, 0i64);
+            for _ in 0..points {
+                lon += c.signed()?;
+                lat += c.signed()?;
+                ring.push(Coord::new(lon as i32, lat as i32));
+            }
+            if ring.first() == ring.last() {
+                ring.pop();
+            }
+            if hole {
+                holes.push(ring);
+            } else {
+                polys.push(Polygon {
+                    outer: ring,
+                    holes: Vec::new(),
+                });
+            }
+        }
+        for h in holes {
+            let b = BBox::of(h.iter().copied());
+            // A hole lies in the one part whose box holds it.
+            let around = |p: &&mut Polygon| {
+                let o = BBox::of(p.outer.iter().copied());
+                o.contains(b.min) && o.contains(b.max)
+            };
+            if let Some(p) = polys.iter_mut().find(around) {
+                p.holes.push(h);
+            }
+        }
+        out.push((id, polys));
+    }
+    Ok(out)
+}
+
+fn all() -> &'static List {
+    static ALL: OnceLock<List> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut raw = Vec::new();
+        flate2::read::ZlibDecoder::new(FILE)
+            .read_to_end(&mut raw)
+            .expect("the file is part of the program");
+        parse(&raw).expect("the file is part of the program")
+    })
+}
+
+/// Outline of the extract of a region; empty for regions that are not parts
+/// of the world map.
+pub fn limits(region: &str) -> &'static [Polygon] {
+    let found = all().iter().find(|(id, _)| id == region);
+    found.map_or(&[], |(_, p)| p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outlines_are_where_the_countries_are() {
+        let of = |id: &str| {
+            let mut b = BBox::EMPTY;
+            for p in limits(id) {
+                assert!(p.outer.len() >= 3);
+                b.union(&BBox::of(p.outer.iter().copied()));
+            }
+            b
+        };
+        let has = |id: &str, lon, lat| of(id).contains(Coord::from_degrees(lon, lat));
+        assert!(has("kazakhstan", 76.95, 43.25) && !has("kazakhstan", 37.6, 55.7));
+        assert!(has("caribbean", -59.55, 13.18) && has("new-zealand", -176.5, -44.0));
+        // The hole is Lesotho.
+        assert!(limits("south-africa").iter().any(|p| !p.holes.is_empty()));
+        assert!(limits("europe").is_empty() && limits("atlantis").is_empty());
+    }
+
+    #[test]
+    fn damaged_data_is_an_error() {
+        assert!(parse(&[5, 1, b'a', 200]).is_err());
+        assert!(parse(&[1, 1, b'a', 3, 1, 0, 9]).is_err());
+    }
+}

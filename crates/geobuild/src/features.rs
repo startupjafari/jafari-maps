@@ -1,6 +1,7 @@
 //! OSM PBF to `features.jgf`.
 
 use crate::classify::{self, Hit, Tags, get};
+use crate::coast::{self, Area, Prior};
 use crate::extsort::{Record, Sorter, Writer};
 use crate::nodes::{self, Lookup, Nodes};
 use crate::{Progress, Stats, add, rings};
@@ -8,15 +9,17 @@ use anyhow::{Context, Result};
 use geocore::varint::{self, Cursor};
 use geocore::{
     Attrs, BBox, Class, Coord, Feature, FeatureId, Geometry, Layer, Polygon, SourceKind,
-    WorldPoint, hilbert,
+    WorldPoint, geodesy, hilbert,
 };
 use geoformat::features::{self as format, FeatureWriter};
 use geoformat::{ContainerWriter, FileKind};
 use geosource::pbf::{MemberKind, PbfError, PbfFile, Want};
 use rayon::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Sort buffer of one thread.
 const BUFFER: usize = 48 << 20;
@@ -27,8 +30,36 @@ const LARGE: u32 = 1 << 22;
 /// Pieces of the coastline are collected under this relation index.
 const COAST: u32 = u32::MAX;
 
+/// What a part of the world map needs besides its extract.
+pub struct Own {
+    pub area: Area,
+    pub prior: Prior,
+}
+
 /// Reads `pbf` and writes the feature file. `meta` is JSON kept in the file.
 pub fn build_features(pbf: &Path, out: &Path, meta: &str, progress: Progress) -> Result<Stats> {
+    build(pbf, out, meta, None, progress)
+}
+
+/// [`build_features`] for a part of the world map: with the ocean along its
+/// coast, and without what the area leaves to others.
+pub fn build_own_features(
+    pbf: &Path,
+    out: &Path,
+    meta: &str,
+    own: &Own,
+    progress: Progress,
+) -> Result<Stats> {
+    build(pbf, out, meta, Some(own), progress)
+}
+
+fn build(
+    pbf: &Path,
+    out: &Path,
+    meta: &str,
+    own: Option<&Own>,
+    progress: Progress,
+) -> Result<Stats> {
     let start = std::time::Instant::now();
     let dir = out
         .parent()
@@ -49,6 +80,8 @@ pub fn build_features(pbf: &Path, out: &Path, meta: &str, progress: Progress) ->
         sorter: &sorter,
         stats: &stats,
         places: Places::default(),
+        own,
+        coasts: relations.list.iter().map(|_| AtomicU32::new(0)).collect(),
     };
     progress("points", 0.15);
     build.places = build.read_points(&src, &relations)?;
@@ -65,7 +98,11 @@ pub fn build_features(pbf: &Path, out: &Path, meta: &str, progress: Progress) ->
     };
     let mut file = ContainerWriter::create(out, FileKind::Features)?;
     file.section(format::TAG_META, meta.as_bytes())?;
-    let mut writer = FeatureWriter::new(&mut file)?;
+    let mut writer = match own {
+        // The whole world should fit on one disk.
+        Some(_) => FeatureWriter::compact(&mut file)?,
+        None => FeatureWriter::new(&mut file)?,
+    };
     write_blocks(sorter, &mut writer, |done| {
         progress("writing", 0.5 + 0.5 * done as f32 / total as f32);
     })?;
@@ -113,6 +150,7 @@ pub fn write_blocks(
             done += block.len();
             blocks.push(block);
         }
+        let packer = &*writer;
         let ready: Vec<_> = blocks
             .into_par_iter()
             .map(|b| {
@@ -120,7 +158,7 @@ pub fn write_blocks(
                 for r in b {
                     list.extend(format::decode_block(&r.data)?);
                 }
-                FeatureWriter::prepare(&list)
+                packer.pack(&list)
             })
             .collect();
         for b in ready {
@@ -163,16 +201,22 @@ fn read_nodes(src: &PbfFile, dir: &Path) -> Result<Nodes> {
 
 struct Relation {
     id: i64,
-    tags: Vec<(Box<str>, Box<str>)>,
+    /// Place in [`Relations::text`].
+    tags: Range<usize>,
     /// Distinct member ways.
     ways: u32,
     /// The outline of a sea: its coastline ways need no separate polygon.
     sea: bool,
+    /// The outline of any other water.
+    lake: bool,
 }
 
 #[derive(Default)]
 struct Relations {
     list: Vec<Relation>,
+    /// Tags of all relations, each string after its length: a large country
+    /// has millions, most of them short.
+    text: Vec<u8>,
     /// `(way, relation index, inner)`, sorted.
     members: Vec<(i64, u32, bool)>,
     /// Centres of administrative units: node to the highest level (smallest
@@ -217,21 +261,50 @@ impl Relations {
                     }
                 }
                 r.members.truncate(keep);
+                let mut hits = Vec::new();
+                classify::areas(&tags, &mut hits);
+                let water = |h: &Hit| h.0.layer() == Some(Layer::Water);
+                let sea = hits.iter().any(|h| h.0 == Class::OCEAN);
+                let text = r.text.len();
+                for (k, v) in &tags {
+                    varint::put_bytes(&mut r.text, k.as_bytes());
+                    varint::put_bytes(&mut r.text, v.as_bytes());
+                }
                 r.list.push(Relation {
                     id: rel.id,
-                    tags: tags.iter().map(|&(k, v)| (k.into(), v.into())).collect(),
+                    tags: text..r.text.len(),
                     ways: (keep - begin) as u32,
-                    sea: {
-                        let mut hits = Vec::new();
-                        classify::areas(&tags, &mut hits);
-                        hits.iter().any(|h| h.0 == Class::OCEAN)
-                    },
+                    sea,
+                    lake: !sea && hits.iter().any(water),
                 });
             }
             Ok(())
         })?;
+        r.members.shrink_to_fit();
         r.members.sort_unstable();
         Ok(r)
+    }
+
+    /// Ways of the coast that are no shore of the ocean: those of lakes with
+    /// nothing but coast around them. A bay that is an area of water has other
+    /// ways too, across its mouth, and without its shore the coast would end
+    /// there.
+    fn inland(&self, coast: &HashSet<i64>) -> HashSet<i64> {
+        let mut closed: Vec<bool> = self.list.iter().map(|r| r.lake).collect();
+        for m in &self.members {
+            closed[m.1 as usize] &= m.2 || coast.contains(&m.0);
+        }
+        let of_lake = |m: &&(i64, u32, bool)| closed[m.1 as usize] && coast.contains(&m.0);
+        self.members.iter().filter(of_lake).map(|m| m.0).collect()
+    }
+
+    fn tags(&self, rel: &Relation) -> Result<Vec<(&str, &str)>> {
+        let mut c = Cursor::new(&self.text[rel.tags.clone()]);
+        let mut out = Vec::new();
+        while !c.is_empty() {
+            out.push((c.str()?, c.str()?));
+        }
+        Ok(out)
     }
 
     fn of_way(&self, way: i64) -> &[(i64, u32, bool)] {
@@ -280,6 +353,9 @@ struct Build<'a> {
     sorter: &'a Sorter,
     stats: &'a Mutex<Stats>,
     places: Places,
+    own: Option<&'a Own>,
+    /// Coastlines among the ways of each relation.
+    coasts: Vec<AtomicU32>,
 }
 
 /// Counters of one batch, merged under the lock at its end.
@@ -306,6 +382,7 @@ impl Counts {
 }
 
 struct Sink<'a> {
+    own: Option<&'a Own>,
     out: &'a mut Writer,
     counts: &'a mut Counts,
 }
@@ -317,6 +394,11 @@ impl Sink<'_> {
     }
 
     fn put_with(&mut self, id: FeatureId, class: Class, attrs: Attrs, geometry: Geometry) {
+        let foreign = |o: &Own| o.area.is_foreign(&geometry.bbox());
+        if self.own.is_some_and(foreign) {
+            self.counts.drop("belongs to another region");
+            return;
+        }
         *self.counts.classes.entry(class).or_default() += 1;
         let f = Feature {
             id,
@@ -367,6 +449,7 @@ impl Build<'_> {
             let mut counts = Counts::default();
             self.sorter.with(|out| {
                 let mut sink = Sink {
+                    own: self.own,
                     out,
                     counts: &mut counts,
                 };
@@ -435,6 +518,7 @@ impl Build<'_> {
             let mut found: Vec<(u32, i64, bool, Vec<Coord>)> = Vec::new();
             self.sorter.with(|out| {
                 let mut sink = Sink {
+                    own: self.own,
                     out,
                     counts: &mut counts,
                 };
@@ -448,11 +532,16 @@ impl Build<'_> {
                     if !whole {
                         sink.counts.drop("way with missing nodes");
                     }
-                    if whole
-                        && b.way_tags(w).get("natural") == Some("coastline")
-                        && !used_by.iter().any(|m| relations.list[m.1 as usize].sea)
-                    {
-                        found.push((COAST, w.id, false, line.clone()));
+                    if whole && b.way_tags(w).get("natural") == Some("coastline") {
+                        for m in used_by {
+                            self.coasts[m.1 as usize].fetch_add(1, Ordering::Relaxed);
+                        }
+                        // The shore of a sea that is an area. In a part of the
+                        // world map the ocean is all seas; see `ocean`.
+                        let sea = |m: &(i64, u32, bool)| relations.list[m.1 as usize].sea;
+                        if self.own.is_some() || !used_by.iter().any(sea) {
+                            found.push((COAST, w.id, false, line.clone()));
+                        }
                     }
                     if whole {
                         found.extend(used_by.iter().map(|m| (m.1, w.id, m.2, line.clone())));
@@ -553,6 +642,7 @@ impl Build<'_> {
 
     fn build_relations(&self, relations: &Relations, pieces: Sorter) -> Result<()> {
         let mut merged = pieces.finish()?.peekable();
+        let mut shore = false;
         while merged.peek().is_some() {
             let (mut batch, mut bytes) = (Vec::new(), 0);
             while bytes < 32 << 20
@@ -565,6 +655,7 @@ impl Build<'_> {
                 {
                     group.push(r?);
                 }
+                shore |= rel == u64::from(COAST);
                 bytes += group.iter().map(|r| r.data.len()).sum::<usize>();
                 batch.push((rel as usize, group));
             }
@@ -572,23 +663,49 @@ impl Build<'_> {
                 let mut counts = Counts::default();
                 self.sorter.with(|out| {
                     let mut sink = Sink {
+                        own: self.own,
                         out,
                         counts: &mut counts,
                     };
                     match relations.list.get(rel) {
-                        Some(r) => self.relation(r, &group, &mut sink),
-                        None => coast(&group, &mut sink),
+                        Some(r) => {
+                            let coasts = self.coasts[rel].load(Ordering::Relaxed);
+                            self.relation(r, relations.tags(r)?, coasts, &group, &mut sink)
+                        }
+                        None => match self.own {
+                            Some(own) => ocean(&group, relations, own, &mut sink),
+                            None => coast(&group, &mut sink),
+                        },
                     }
                 })??;
                 counts.flush(self.stats);
                 anyhow::Ok(())
             })?;
         }
+        // An extract may have sea and no coast at all.
+        if let Some(own) = self.own.filter(|_| !shore) {
+            let mut counts = Counts::default();
+            self.sorter.with(|out| {
+                let mut sink = Sink {
+                    own: self.own,
+                    out,
+                    counts: &mut counts,
+                };
+                ocean(&[], relations, own, &mut sink)
+            })??;
+            counts.flush(self.stats);
+        }
         Ok(())
     }
 
-    fn relation(&self, rel: &Relation, group: &[Record], sink: &mut Sink) -> Result<()> {
-        let tags: Vec<_> = rel.tags.iter().map(|(k, v)| (&**k, &**v)).collect();
+    fn relation(
+        &self,
+        rel: &Relation,
+        tags: Vec<(&str, &str)>,
+        coasts: u32,
+        group: &[Record],
+        sink: &mut Sink,
+    ) -> Result<()> {
         let mut ways = Vec::with_capacity(group.len());
         let mut inner = Vec::new();
         for r in group {
@@ -604,18 +721,47 @@ impl Build<'_> {
             // Part of the outline is missing, usually beyond the edge of the
             // extract. Borders would be wrong; of other areas we keep closed
             // outer rings, but a hole that lost its outer ring is not land.
-            if classify::border(&tags).is_some() {
+            let border = classify::border(&tags);
+            let closed: usize = polys
+                .iter()
+                .flat_map(|p| std::iter::once(&p.outer).chain(&p.holes))
+                .map(Vec::len)
+                .sum();
+            let known: usize = ways.iter().map(Vec::len).sum();
+            // Parts overseas are in other extracts: the rest is whole.
+            let mainland = self.own.is_some() && closed * 2 >= known;
+            if let Some((hit, level)) = border.filter(|b| b.1 != 2 || !mainland) {
+                // An extract may lack one way of the border of its own
+                // country, or its islands: the lines that are here are true,
+                // only an area cannot be made of them.
+                if level == 2 && group.len() * 2 > rel.ways as usize {
+                    let id = FeatureId::new(SourceKind::Relation, rel.id as u64);
+                    sink.put(id, hit, &tags, Geometry::Lines(ways), false);
+                    return Ok(());
+                }
                 sink.counts.drop("border cut by the extract");
                 return Ok(());
             }
-            sink.counts
-                .drop("multipolygon with missing parts (closed rings kept)");
+            sink.counts.drop(match border {
+                Some(_) => "country with missing parts (closed rings kept)",
+                None => "multipolygon with missing parts (closed rings kept)",
+            });
             let mark = |r: &[Coord]| (r.iter().min().copied(), r.len());
-            let holes: std::collections::HashSet<_> =
-                rings::join(&inner).0.iter().map(|r| mark(r)).collect();
+            let holes: HashSet<_> = rings::join(&inner).0.iter().map(|r| mark(r)).collect();
             polys.retain(|p| !holes.contains(&mark(&p.outer)));
         }
         let id = FeatureId::new(SourceKind::Relation, rel.id as u64);
+        if self.own.is_some() && rel.sea && coasts * 2 >= rel.ways {
+            // The ocean is made of the coast; what is left is the name.
+            let whole = left == 0 && group.len() == rel.ways as usize;
+            if let Some(at) = rings::label_point(&polys).filter(|_| whole) {
+                let mut a = attrs((Class::OCEAN, "natural"), &tags, false);
+                let km2 = polys.iter().map(|p| geodesy::ring_area(&p.outer));
+                a.set("area", format!("{:.0}", km2.sum::<f64>() / 1e6));
+                sink.put_with(id, Class::OCEAN, a, Geometry::Points(vec![at]));
+            }
+            return Ok(());
+        }
         self.area(id, &tags, polys, sink);
         Ok(())
     }
@@ -634,7 +780,7 @@ fn coast(group: &[Record], sink: &mut Sink) -> Result<()> {
         sink.counts.drop("coastline cut by the extract");
     }
     // Joining may reverse a ring; the first edge tells the true direction.
-    let edges: std::collections::HashSet<(Coord, Coord)> = ways
+    let edges: HashSet<(Coord, Coord)> = ways
         .iter()
         .flat_map(|w| w.windows(2).map(|e| (e[0], e[1])))
         .collect();
@@ -655,6 +801,28 @@ fn coast(group: &[Record], sink: &mut Sink) -> Result<()> {
         // first way, so the number of the ring makes the id unique.
         let id = FeatureId::new(SourceKind::Other, first << 8 | i as u64 & 0xff);
         sink.put_with(id, Class::OCEAN, a, Geometry::Polygons(vec![p]));
+    }
+    Ok(())
+}
+
+/// The ocean in the area of a part of the world map, one object for a cell.
+fn ocean(group: &[Record], relations: &Relations, own: &Own, sink: &mut Sink) -> Result<()> {
+    let coast = group.iter().map(|r| r.key[1] as i64).collect();
+    let inland = relations.inland(&coast);
+    let mut ways = Vec::with_capacity(group.len());
+    for r in group {
+        if !inland.contains(&(r.key[1] as i64)) {
+            ways.push(get_line(&mut Cursor::new(&r.data[1..]))?);
+        }
+    }
+    let report = coast::build(&ways, &own.area, &own.prior, &mut |cell, polys| {
+        let a = [("kind", "natural=coastline")].into_iter().collect();
+        // Above the numbers of ways, which mark seas made the other way.
+        let id = FeatureId::new(SourceKind::Other, 1 << 48 | cell.key());
+        sink.put_with(id, Class::OCEAN, a, Geometry::Polygons(polys));
+    });
+    if report.broken > 0 {
+        *sink.counts.dropped.entry("broken coastline").or_default() += report.broken;
     }
     Ok(())
 }

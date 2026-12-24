@@ -2,6 +2,7 @@ import type { Bounds, LngLat } from '@jafari/maps';
 import type { CatalogLayer, MapShape, Mark } from '../../lib/catalog';
 import { boundsOf } from '../../lib/geo';
 import { go } from '../../lib/nav';
+import { sawAt } from '../object/seen';
 import { fly, framing, mapState } from '../../map/controller';
 
 /** Comes closer until the group falls apart; objects in one place cannot, so at least closer. */
@@ -16,12 +17,13 @@ export function openGroup(m: Pick<Mark, 'at' | 'bounds'>) {
 }
 
 /** Objects of the map have the card of the map, objects of a source their own. */
-export function openObject(l: CatalogLayer, id: string) {
+export function openObject(l: CatalogLayer, id: string, at?: LngLat) {
+  if (at) sawAt(id, at);
   if (l.origin === 'map') go({ panel: 'object', object: id, q: '' });
   else go({ panel: 'thing', thing: { source: l.source?.id ?? l.id, id } });
 }
 
-export const openMark = (l: CatalogLayer, m: Mark) => (m.n > 1 || !m.id ? openGroup(m) : openObject(l, m.id));
+export const openMark = (l: CatalogLayer, m: Mark) => (m.n > 1 || !m.id ? openGroup(m) : openObject(l, m.id, m.at));
 
 export const shapePoints = (s: MapShape): LngLat[] => [...s.lines.flat(), ...s.areas.flat(2)];
 export const shapeBounds = (s: MapShape): Bounds | null => boundsOf(shapePoints(s));

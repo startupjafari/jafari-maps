@@ -6,7 +6,8 @@ import { can, datasets, useDataset } from '../../lib/data';
 import { refine } from '../../lib/nav';
 import { type Settings, settings, useSettings } from '../../lib/settings';
 import { useStore } from '../../lib/store';
-import { cameraStore, mapState, useMap } from '../../map/controller';
+import { isWorld, nameIn, useRegion, useWorld } from '../../lib/world';
+import { cameraStore, framing, mapState, useMap } from '../../map/controller';
 import { Sheet } from '../Sheet';
 import { ToggleTile } from '../ToggleTile';
 
@@ -20,6 +21,8 @@ export default function ViewSheet({ onClose }: { onClose(): void }) {
   const s = useSettings((x) => x);
   const list = useStore(datasets, (d) => d.list);
   const dataset = useDataset();
+  const info = useWorld();
+  const region = useRegion();
   const tilted = useStore(cameraStore, (c) => c.pitch > 0);
   const usable = (list ?? []).filter((d) => can(d, 'tiles'));
   const set = (patch: Partial<Settings>) => settings.set(patch);
@@ -112,7 +115,23 @@ export default function ViewSheet({ onClose }: { onClose(): void }) {
           </div>
         </div>
       )}
-      {usable.length > 1 && dataset && (
+      {info && isWorld(dataset) && info.members.length > 0 && (
+        <div className="section">
+          <Select
+            label={t.world.country}
+            value={region?.dataset ?? ''}
+            options={[
+              ...(region?.dataset ? [] : [{ value: '', label: t.world.choose }]),
+              ...info.members.map((m) => ({ value: m.id, label: nameIn(m.names, lang, m.id) })).sort((a, b) => a.label.localeCompare(b.label, lang)),
+            ]}
+            onChange={(id) => {
+              const m = info.members.find((x) => x.id === id);
+              if (m) map?.fitBounds(m.bbox, { padding: framing(32) });
+            }}
+          />
+        </div>
+      )}
+      {usable.length > 1 && dataset && !isWorld(dataset) && (
         <div className="section">
           <Select
             label={t.view.dataset}
@@ -120,7 +139,7 @@ export default function ViewSheet({ onClose }: { onClose(): void }) {
             options={usable.map((d) => ({ value: d.id, label: d.names?.[lang] ?? d.id }))}
             onChange={(id) => {
               refine({ dataset: id, camera: null });
-              datasets.set({ current: usable.find((d) => d.id === id) ?? dataset });
+              datasets.set({ current: usable.find((d) => d.id === id) ?? dataset, home: null });
             }}
           />
         </div>

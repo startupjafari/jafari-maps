@@ -13,6 +13,8 @@ export interface Hit {
   source?: string | null;
 }
 export interface FeatureCard {
+  /** Whose object it is, in the world of several countries. */
+  dataset?: string;
   id: string;
   class: string;
   name: string | null;
@@ -69,6 +71,8 @@ export interface Route {
 export interface RouteResponse {
   routes: Route[];
   waypoints: { position: LngLat; distance: number; name: string | null }[];
+  /** Borders on the way, in the world of several countries. */
+  crossings?: { position: LngLat; from: string; to: string; checkpoint: boolean; leg: number }[];
 }
 export interface RouteRequest {
   profile: Profile;
@@ -152,8 +156,12 @@ export interface SearchParams {
   limit?: number;
   dataset: string;
 }
+const partial = new WeakSet<Hit[]>();
+/** Not every country of the world was asked in time. */
+export const isPartial = (hits: Hit[]) => partial.has(hits);
+
 export const search = (p: SearchParams, signal?: AbortSignal) =>
-  api<{ hits: Hit[] }>(
+  api<{ hits: Hit[]; partial?: boolean }>(
     `/search?${query({
       q: p.q,
       lang: p.lang,
@@ -164,15 +172,19 @@ export const search = (p: SearchParams, signal?: AbortSignal) =>
       dataset: p.dataset,
     })}`,
     { signal },
-  ).then((r) => r.hits);
+  ).then((r) => {
+    if (r.partial) partial.add(r.hits);
+    return r.hits;
+  });
 
 export const reverse = (p: LngLat, lang: Language, dataset: string, limit: number, signal?: AbortSignal) =>
   api<{ hits: Hit[] }>(`/reverse?${query({ lat: p[1].toFixed(6), lon: p[0].toFixed(6), lang, limit, dataset })}`, { signal }).then(
     (r) => r.hits,
   );
 
-export const getFeature = (dataset: string, id: string, lang: Language, signal?: AbortSignal) =>
-  api<FeatureCard>(`/features/${encodeURIComponent(dataset)}/${encodeURIComponent(id)}?${query({ lang })}`, { signal });
+/** `near`: where the object was seen; in the world of many countries it tells which to ask. */
+export const getFeature = (dataset: string, id: string, lang: Language, near?: LngLat, signal?: AbortSignal) =>
+  api<FeatureCard>(`/features/${encodeURIComponent(dataset)}/${encodeURIComponent(id)}?${query({ lang, lat: near?.[1].toFixed(5), lon: near?.[0].toFixed(5) })}`, { signal });
 
 export const getElevations = (points: LngLat[], dataset: string, signal?: AbortSignal) =>
   api<{ heights: (number | null)[] }>(`/elevation?${query({ dataset })}`, { method: 'POST', body: { points }, signal }).then((r) => r.heights);

@@ -1,0 +1,739 @@
+//! The ocean of one extract, from its `natural=coastline`.
+//!
+//! A coastline goes around the world, an extract has pieces of it. So the area
+//! is divided into cells: in a cell with a coast its pieces are closed along
+//! the edge, with the water on their right; a cell without one is sea or land
+//! as a whole, which the nearest coast tells or, far from any, Natural Earth.
+//! A cell where the coast has a gap is divided further, so an error in the
+//! source spoils a kilometre and not a sea.
+
+use crate::rings;
+use anyhow::{Context, Result};
+use geocore::{BBox, Coord, Polygon, TileId};
+use geosource::shapefile::{Shape, Table, shapes, unzip};
+use std::collections::HashMap;
+use std::path::Path;
+
+/// Cells with a coast are at least this small…
+const COAST_ZOOM: u8 = 10;
+/// …and never smaller than this.
+const LAST_ZOOM: u8 = 14;
+/// How far to look for a coast, in cells.
+const FAR: i64 = 64;
+
+type Edge = (Coord, Coord);
+
+// ------------------------------------------------------------------ prior --
+
+/// What Natural Earth knows about sea and land, on a grid of 0.1°.
+pub struct Prior(Vec<bool>);
+
+const COLUMNS: usize = 3600;
+const ROWS: usize = 1800;
+
+impl Prior {
+    /// `dir` has the archives of `geosource::fetch::plan_natural_earth`.
+    pub fn read(dir: &Path) -> Result<Self> {
+        let open = |name: &str| -> Result<(Vec<Shape>, Table)> {
+            let path = dir.join(name);
+            let zip =
+                std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+            Ok((
+                shapes(&unzip(&zip, ".shp")?)?,
+                Table::parse(&unzip(&zip, ".dbf")?)?,
+            ))
+        };
+        let rings = |s: Shape| match s {
+            Shape::Rings(r) => r,
+            _ => Vec::new(),
+        };
+        let sea: Vec<_> = open("ne_10m_ocean.zip")?
+            .0
+            .into_iter()
+            .flat_map(rings)
+            .collect();
+        // Its shore is a coastline in OSM.
+        let (list, table) = open("ne_10m_lakes.zip")?;
+        let caspian: Vec<_> = list
+            .into_iter()
+            .enumerate()
+            .filter(|(row, _)| table.get(*row, "name_en").as_deref() == Some("Caspian Sea"))
+            .flat_map(|(_, s)| rings(s))
+            .collect();
+        Ok(Self::new(&[sea, caspian]))
+    }
+
+    /// Bodies of water that do not overlap, each as rings of one polygon.
+    pub fn new(waters: &[Vec<Vec<Coord>>]) -> Self {
+        let mut grid = vec![false; COLUMNS * ROWS];
+        let place = |c: Coord| {
+            let x = (f64::from(c.lon) / 1e6 + 1800.0).clamp(0.0, COLUMNS as f64 - 0.001);
+            let y = (f64::from(c.lat) / 1e6 + 900.0).clamp(0.0, ROWS as f64 - 0.001);
+            (x, y)
+        };
+        for rings in waters {
+            let mut cuts: Vec<Vec<f64>> = vec![Vec::new(); ROWS];
+            for r in rings {
+                for (i, &b) in r.iter().enumerate() {
+                    let (p, q) = (place(r[(i + r.len() - 1) % r.len()]), place(b));
+                    let (lo, hi) = if p.1 < q.1 { (p, q) } else { (q, p) };
+                    for (row, cuts) in cuts.iter_mut().enumerate().skip(lo.1 as usize) {
+                        let y = row as f64 + 0.5;
+                        if y >= hi.1 {
+                            break;
+                        }
+                        if y >= lo.1 {
+                            cuts.push(lo.0 + (y - lo.1) / (hi.1 - lo.1) * (hi.0 - lo.0));
+                        }
+                    }
+                }
+            }
+            for (row, mut c) in cuts.into_iter().enumerate() {
+                c.sort_by(f64::total_cmp);
+                for [from, to] in c.as_chunks::<2>().0 {
+                    let (from, to) = ((from + 0.5) as usize, (to + 0.5) as usize);
+                    for v in &mut grid[row * COLUMNS + from..row * COLUMNS + to.min(COLUMNS)] {
+                        *v = true;
+                    }
+                }
+            }
+        }
+        Self(grid)
+    }
+
+    /// Is the point in the sea?
+    fn at(&self, c: Coord) -> bool {
+        let x = ((c.lon as i64 + 1_800_000_000) / 1_000_000).clamp(0, COLUMNS as i64 - 1);
+        let y = ((c.lat as i64 + 900_000_000) / 1_000_000).clamp(0, ROWS as i64 - 1);
+        self.0[y as usize * COLUMNS + x as usize]
+    }
+}
+
+// ------------------------------------------------------------------- area --
+
+/// Where an extract has data that is its own.
+#[derive(Default)]
+pub struct Area {
+    pub limits: Vec<Polygon>,
+    /// Parts that belong to other extracts, for an extract larger than its
+    /// region.
+    pub without: Vec<Polygon>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cover {
+    Out,
+    Cross,
+    In,
+}
+
+fn cover(polys: &[Polygon], b: &BBox) -> Cover {
+    let mut inside = false;
+    for p in polys {
+        for r in std::iter::once(&p.outer).chain(&p.holes) {
+            let crossed = |i: usize| touches(&(r[(i + r.len() - 1) % r.len()], r[i]), b);
+            if (0..r.len()).any(crossed) {
+                return Cover::Cross;
+            }
+        }
+        inside |= rings::contains(p, b.min);
+    }
+    if inside { Cover::In } else { Cover::Out }
+}
+
+impl Area {
+    fn cover(&self, b: &BBox) -> Cover {
+        match cover(&self.limits, b) {
+            Cover::Out => Cover::Out,
+            c => match cover(&self.without, b) {
+                Cover::In => Cover::Out,
+                Cover::Cross => Cover::Cross,
+                Cover::Out => c,
+            },
+        }
+    }
+
+    /// Whether objects in this box may be left to other extracts.
+    pub fn is_foreign(&self, b: &BBox) -> bool {
+        !self.without.is_empty() && cover(&self.without, b) == Cover::In
+    }
+}
+
+/// Does an edge meet a box? (Liang, Barsky, 1984)
+fn touches(e: &Edge, b: &BBox) -> bool {
+    clip(e, b).is_some()
+}
+
+/// The part of an edge in a box. Ends on the edge of the box lie exactly on it.
+fn clip(e: &Edge, b: &BBox) -> Option<Edge> {
+    if b.contains(e.0) && b.contains(e.1) {
+        return Some(*e);
+    }
+    let (p, q) = (
+        [i64::from(e.0.lon), i64::from(e.0.lat)],
+        [i64::from(e.1.lon), i64::from(e.1.lat)],
+    );
+    let lo = [i64::from(b.min.lon), i64::from(b.min.lat)];
+    let hi = [i64::from(b.max.lon), i64::from(b.max.lat)];
+    let (mut from, mut to) = ((0.0f64, None), (1.0f64, None));
+    for i in 0..2 {
+        let d = (q[i] - p[i]) as f64;
+        if d == 0.0 {
+            if p[i] < lo[i] || p[i] > hi[i] {
+                return None;
+            }
+            continue;
+        }
+        let (near, far) = if d > 0.0 {
+            (lo[i], hi[i])
+        } else {
+            (hi[i], lo[i])
+        };
+        let (t0, t1) = ((near - p[i]) as f64 / d, (far - p[i]) as f64 / d);
+        if t0 > from.0 {
+            from = (t0, Some((i, near)));
+        }
+        if t1 < to.0 {
+            to = (t1, Some((i, far)));
+        }
+    }
+    if from.0 > to.0 {
+        return None;
+    }
+    let point = |(t, edge): (f64, Option<(usize, i64)>), end: Coord| match edge {
+        None => end,
+        Some((axis, v)) => {
+            let mut c = [0, 1].map(|i| (p[i] as f64 + t * (q[i] - p[i]) as f64).round() as i64);
+            c[axis] = v;
+            let o = 1 - axis;
+            c[o] = c[o].clamp(lo[o], hi[o]);
+            Coord::new(c[0] as i32, c[1] as i32)
+        }
+    };
+    Some((point(from, e.0), point(to, e.1)))
+}
+
+// ------------------------------------------------------------------ cells --
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cell {
+    /// Nothing of ours.
+    Any,
+    Sea,
+    Land,
+    /// Written already.
+    Done,
+}
+
+/// What was found, for the statistics.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct Report {
+    /// Smallest cells where the coast is broken.
+    pub broken: u64,
+}
+
+struct Builder<'a> {
+    area: &'a Area,
+    prior: &'a Prior,
+    near: HashMap<(u32, u32), Vec<Edge>>,
+    report: Report,
+    emit: &'a mut dyn FnMut(TileId, Vec<Polygon>),
+}
+
+/// Calls `emit` with the sea in each cell. `ways` keep the water on their right.
+pub fn build(
+    ways: &[Vec<Coord>],
+    area: &Area,
+    prior: &Prior,
+    emit: &mut dyn FnMut(TileId, Vec<Polygon>),
+) -> Report {
+    let edges: Vec<Edge> = ways
+        .iter()
+        .flat_map(|w| w.windows(2).map(|e| (e[0], e[1])))
+        .filter(|e| e.0 != e.1)
+        .collect();
+    let mut near: HashMap<(u32, u32), Vec<Edge>> = HashMap::new();
+    for e in &edges {
+        // Long edges are rare; both ends find them well enough.
+        let (a, b) = (cell_of(e.0), cell_of(e.1));
+        near.entry(a).or_default().push(*e);
+        if b != a {
+            near.entry(b).or_default().push(*e);
+        }
+    }
+    let mut b = Builder {
+        area,
+        prior,
+        near,
+        report: Report::default(),
+        emit,
+    };
+    let root = TileId { z: 0, x: 0, y: 0 };
+    let cell = b.cell(root, edges, false);
+    b.put(root, cell);
+    b.report
+}
+
+fn cell_of(c: Coord) -> (u32, u32) {
+    let t = TileId::containing(geocore::WorldPoint::from_coord(c), COAST_ZOOM);
+    (t.x, t.y)
+}
+
+fn box_ring(b: &BBox) -> Vec<Coord> {
+    vec![
+        b.min,
+        Coord::new(b.max.lon, b.min.lat),
+        b.max,
+        Coord::new(b.min.lon, b.max.lat),
+    ]
+}
+
+impl Builder<'_> {
+    fn put(&mut self, id: TileId, cell: Cell) {
+        if cell == Cell::Sea {
+            let outer = box_ring(&id.bbox());
+            (self.emit)(
+                id,
+                vec![Polygon {
+                    outer,
+                    holes: Vec::new(),
+                }],
+            );
+        }
+    }
+
+    /// `edges` are those of the parent; `inside` tells that the parent is
+    /// ours as a whole.
+    fn cell(&mut self, id: TileId, mut edges: Vec<Edge>, inside: bool) -> Cell {
+        let b = id.bbox();
+        let inside = inside
+            || match self.area.cover(&b) {
+                Cover::Out => return Cell::Any,
+                c => c == Cover::In,
+            };
+        edges.retain(|e| touches(e, &b));
+        if edges.is_empty() && (inside || id.z == LAST_ZOOM) {
+            return self.uniform(b.center());
+        }
+        if !edges.is_empty() && id.z >= COAST_ZOOM {
+            if let Some(polys) = close(&edges, &b) {
+                if !polys.is_empty() {
+                    (self.emit)(id, polys);
+                }
+                return Cell::Done;
+            }
+            if id.z == LAST_ZOOM {
+                self.report.broken += 1;
+                return self.uniform(b.center());
+            }
+        }
+        let children = id.children();
+        let found = children.map(|c| self.cell(c, edges.clone(), inside));
+        let whole = |v: Cell| {
+            // What is not ours must not make a cell much larger.
+            let same = |c: &Cell| *c == v || (*c == Cell::Any && id.z >= COAST_ZOOM);
+            found.iter().all(same) && found.contains(&v)
+        };
+        if let Some(v) = [Cell::Any, Cell::Sea, Cell::Land]
+            .into_iter()
+            .find(|v| whole(*v))
+        {
+            return v;
+        }
+        for (id, cell) in children.into_iter().zip(found) {
+            self.put(id, cell);
+        }
+        Cell::Done
+    }
+
+    /// Sea or land, for a point in a cell without a coast.
+    fn uniform(&self, at: Coord) -> Cell {
+        // The overview has bays that are dry today and takes the ice shelves
+        // of Antarctica for sea, so it has the word only far from any coast.
+        let sea = self.right_of_nearest(at);
+        if sea.unwrap_or_else(|| self.prior.at(at)) {
+            Cell::Sea
+        } else {
+            Cell::Land
+        }
+    }
+
+    /// Is the point on the water side of the nearest coast?
+    fn right_of_nearest(&self, at: Coord) -> Option<bool> {
+        let k = at.lat_deg().to_radians().cos().max(0.01);
+        let flat = |c: Coord| {
+            [
+                (f64::from(c.lon) - f64::from(at.lon)) * k,
+                f64::from(c.lat) - f64::from(at.lat),
+            ]
+        };
+        let (x, y) = cell_of(at);
+        let mut best: Option<(f64, f64)> = None;
+        let mut last = FAR;
+        for r in 0..=FAR {
+            if r > last {
+                break;
+            }
+            for dx in -r..=r {
+                for dy in -r..=r {
+                    if dx.abs().max(dy.abs()) != r {
+                        continue;
+                    }
+                    let n = 1i64 << COAST_ZOOM;
+                    let key = ((i64::from(x) + dx).rem_euclid(n), i64::from(y) + dy);
+                    let Ok(row) = u32::try_from(key.1) else {
+                        continue;
+                    };
+                    for e in self.near.get(&(key.0 as u32, row)).into_iter().flatten() {
+                        let (a, b) = (flat(e.0), flat(e.1));
+                        let d = [b[0] - a[0], b[1] - a[1]];
+                        let len = d[0] * d[0] + d[1] * d[1];
+                        if len == 0.0 {
+                            continue;
+                        }
+                        let t = (-(a[0] * d[0] + a[1] * d[1]) / len).clamp(0.0, 1.0);
+                        let q = [a[0] + t * d[0], a[1] + t * d[1]];
+                        let far = q[0] * q[0] + q[1] * q[1];
+                        // At a common end of two edges the one that is seen
+                        // more from the side knows better.
+                        let side = (d[0] * a[1] - d[1] * a[0]) / (len * far.max(1e-9)).sqrt();
+                        let closer = |b: (f64, f64)| {
+                            far < b.0 * (1.0 - 1e-9)
+                                || (far <= b.0 * (1.0 + 1e-9) && side.abs() > b.1.abs())
+                        };
+                        if best.is_none_or(closer) {
+                            best = Some((far, side));
+                        }
+                    }
+                }
+            }
+            // Something in the corner of this ring may be farther than what
+            // is in the next ones.
+            if best.is_some() {
+                last = last.min(r * 3 / 2 + 1);
+            }
+        }
+        best.map(|b| b.1 > 0.0)
+    }
+}
+
+/// Position on the edge of a box, clockwise from the north-west corner.
+fn around(p: Coord, b: &BBox) -> Option<f64> {
+    let part = |v: i32, from: i32, to: i32| {
+        (f64::from(v) - f64::from(from)) / (f64::from(to) - f64::from(from))
+    };
+    Some(if p.lat == b.max.lat && p.lon < b.max.lon {
+        part(p.lon, b.min.lon, b.max.lon)
+    } else if p.lon == b.max.lon && p.lat > b.min.lat {
+        1.0 + part(p.lat, b.max.lat, b.min.lat)
+    } else if p.lat == b.min.lat && p.lon > b.min.lon {
+        2.0 + part(p.lon, b.max.lon, b.min.lon)
+    } else if p.lon == b.min.lon {
+        3.0 + part(p.lat, b.min.lat, b.max.lat)
+    } else {
+        return None;
+    })
+}
+
+/// The sea in a box whose coast is `edges`; `None` if the coast has gaps or
+/// contradicts itself.
+fn close(edges: &[Edge], b: &BBox) -> Option<Vec<Polygon>> {
+    let mut next: HashMap<Coord, Vec<Coord>> = HashMap::new();
+    let mut ends: HashMap<Coord, i32> = HashMap::new();
+    for e in edges {
+        let Some((p, q)) = clip(e, b).filter(|e| e.0 != e.1) else {
+            continue;
+        };
+        // An edge along the edge of the box parts nothing inside it.
+        let along = p.lon == q.lon && (p.lon == b.min.lon || p.lon == b.max.lon)
+            || p.lat == q.lat && (p.lat == b.min.lat || p.lat == b.max.lat);
+        if along {
+            continue;
+        }
+        next.entry(p).or_default().push(q);
+        *ends.entry(p).or_default() -= 1;
+        *ends.entry(q).or_default() += 1;
+    }
+    let mut chains: Vec<Vec<Coord>> = Vec::new();
+    let walk = |from: Coord, next: &mut HashMap<Coord, Vec<Coord>>| {
+        let mut line = vec![from];
+        let mut p = from;
+        while let Some(q) = next.get_mut(&p).and_then(Vec::pop) {
+            line.push(q);
+            p = q;
+        }
+        line
+    };
+    // Open chains first: they start where more leaves than arrives.
+    let mut starts: Vec<Coord> = Vec::new();
+    for (&p, &n) in &ends {
+        if n != 0 && around(p, b).is_none() {
+            return None; // a gap
+        }
+        starts.extend((n < 0).then_some(p));
+    }
+    starts.sort_unstable();
+    for p in starts {
+        for _ in 0..-ends[&p] {
+            chains.push(walk(p, &mut next));
+        }
+    }
+    let mut loops: Vec<Vec<Coord>> = Vec::new();
+    let mut rest: Vec<Coord> = next.keys().copied().collect();
+    rest.sort_unstable();
+    for p in rest {
+        while next.get(&p).is_some_and(|n| !n.is_empty()) {
+            let mut line = walk(p, &mut next);
+            if line.last() != line.first() {
+                return None;
+            }
+            line.pop();
+            rings::simple_loops(&line, &mut loops);
+        }
+    }
+    // Water has to be on the right of every loop: an island counter-clockwise.
+    let mut seas = Vec::new();
+    let mut lands = Vec::new();
+    for l in loops {
+        match rings::area2(&l) {
+            0 => {}
+            a if a > 0 => lands.push(l),
+            _ => seas.push(l),
+        }
+    }
+    if chains.is_empty() {
+        let largest = |l: &[Vec<Coord>]| l.iter().map(|r| rings::area2(r).abs()).max();
+        if largest(&lands) > largest(&seas) {
+            seas.push(box_ring(b));
+        }
+    } else {
+        // From where a chain leaves the box, along its edge to where the next
+        // one enters.
+        let mut events: Vec<(f64, bool, usize)> = Vec::new();
+        for (i, c) in chains.iter().enumerate() {
+            events.push((around(*c.first()?, b)?, true, i));
+            events.push((around(*c.last()?, b)?, false, i));
+        }
+        events.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let n = events.len();
+        let mut after = vec![(0usize, 0.0, 0.0); chains.len()];
+        for k in 0..n {
+            let (here, there) = (events[k], events[(k + 1) % n]);
+            if here.1 == there.1 {
+                return None;
+            }
+            if !here.1 {
+                after[here.2] = (there.2, here.0, there.0);
+            }
+        }
+        // Clockwise from the north-west; position 0 is the first.
+        let corners = [
+            Coord::new(b.min.lon, b.max.lat),
+            b.max,
+            Coord::new(b.max.lon, b.min.lat),
+            b.min,
+        ];
+        let mut used = vec![false; chains.len()];
+        for start in 0..chains.len() {
+            let (mut i, mut ring) = (start, Vec::new());
+            while !std::mem::replace(&mut used[i], true) {
+                ring.extend_from_slice(&chains[i]);
+                let (to, s, t) = after[i];
+                let t = if t < s { t + 4.0 } else { t };
+                let mut k = s.floor() + 1.0;
+                while k < t {
+                    ring.push(corners[k as usize % 4]);
+                    k += 1.0;
+                }
+                i = to;
+            }
+            if !ring.is_empty() {
+                ring.dedup();
+                rings::simple_loops(&ring, &mut seas);
+            }
+        }
+    }
+    let signs: std::collections::HashSet<Vec<Coord>> =
+        seas.iter().map(|r| normal(r.clone())).collect();
+    let polys = rings::nest(seas.into_iter().chain(lands).collect());
+    // Sea and land must alternate.
+    let ok = polys.iter().all(|p| {
+        signs.contains(&normal(p.outer.clone()))
+            && p.holes.iter().all(|h| !signs.contains(&normal(h.clone())))
+    });
+    ok.then_some(polys)
+}
+
+/// A ring without its starting point and direction.
+fn normal(mut r: Vec<Coord>) -> Vec<Coord> {
+    if rings::area2(&r) < 0 {
+        r.reverse();
+    }
+    let first = (0..r.len()).min_by_key(|&i| r[i]).unwrap_or(0);
+    r.rotate_left(first);
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(lon: f64, lat: f64) -> Coord {
+        Coord::from_degrees(lon, lat)
+    }
+
+    fn line(p: &[(f64, f64)]) -> Vec<Coord> {
+        p.iter().map(|&(x, y)| at(x, y)).collect()
+    }
+
+    fn square(w: f64, s: f64, e: f64, n: f64) -> Polygon {
+        Polygon {
+            outer: line(&[(w, s), (e, s), (e, n), (w, n)]),
+            holes: vec![],
+        }
+    }
+
+    struct Map(Vec<(TileId, Vec<Polygon>)>);
+
+    impl Map {
+        fn sea(&self, lon: f64, lat: f64) -> bool {
+            let p = at(lon, lat);
+            self.0
+                .iter()
+                .any(|(_, l)| l.iter().any(|x| rings::contains(x, p)))
+        }
+    }
+
+    fn map(ways: &[Vec<Coord>], area: &Area, prior: &Prior) -> (Map, Report) {
+        let mut out = Vec::new();
+        let r = build(ways, area, prior, &mut |id, p| out.push((id, p)));
+        (Map(out), r)
+    }
+
+    /// Land in the south, sea in the north of latitude 10.
+    fn north() -> Prior {
+        Prior::new(&[vec![line(&[
+            (-180.0, 10.0),
+            (180.0, 10.0),
+            (180.0, 80.0),
+            (-180.0, 80.0),
+        ])]])
+    }
+
+    fn area() -> Area {
+        Area {
+            limits: vec![square(20.0, 8.0, 24.0, 12.0)],
+            without: vec![],
+        }
+    }
+
+    #[test]
+    fn a_coast_that_leaves_the_extract_bounds_its_sea() {
+        // Water on the right: the coast runs to the west, with a bay.
+        let coast = line(&[
+            (25.0, 10.02),
+            (22.31, 10.01),
+            (22.3, 9.5),
+            (22.1, 9.5),
+            (22.09, 10.03),
+            (19.0, 10.01),
+        ]);
+        // Islands are counter-clockwise, and one has a pond of the sea.
+        let island = |x: f64, y: f64, r: f64| {
+            line(&[(x, y), (x + r, y), (x + r, y + r), (x, y + r), (x, y)])
+        };
+        let mut pond = island(21.05, 11.05, 0.1);
+        pond.reverse();
+        let ways = [
+            coast[..3].to_vec(),
+            coast[2..].to_vec(),
+            island(21.0, 11.0, 0.3),
+            pond,
+            island(23.001, 11.001, 0.002),
+        ];
+        let (m, r) = map(&ways, &area(), &north());
+        assert_eq!(r, Report::default());
+        for (lon, lat, sea) in [
+            (22.0, 10.5, true),
+            (22.2, 9.7, true), // the bay
+            (22.2, 9.4, false),
+            (21.5, 9.9, false),
+            (20.1, 8.1, false),
+            (23.9, 11.9, true),
+            (21.02, 11.02, false),
+            (21.1, 11.1, true),
+            (23.002, 11.002, false),
+            (23.01, 11.01, true),
+        ] {
+            assert_eq!(m.sea(lon, lat), sea, "{lon} {lat}");
+        }
+        // Open sea comes in large cells, and cells do not overlap.
+        assert!(m.0.iter().any(|(id, _)| id.z < COAST_ZOOM));
+        for (i, (a, _)) in m.0.iter().enumerate() {
+            for (b, _) in &m.0[..i] {
+                let z = a.z.min(b.z);
+                let up = |t: &TileId| (t.x >> (t.z - z), t.y >> (t.z - z));
+                assert_ne!(up(a), up(b));
+            }
+        }
+    }
+
+    #[test]
+    fn a_gap_in_the_coast_spoils_only_its_place() {
+        let ways = [
+            line(&[(25.0, 10.01), (22.001, 10.01)]),
+            line(&[(21.999, 10.01), (19.0, 10.01)]),
+        ];
+        let (m, r) = map(&ways, &area(), &north());
+        assert!((1..=4).contains(&r.broken), "{r:?}");
+        assert!(m.sea(22.0, 10.1) && !m.sea(22.0, 9.9));
+        assert!(m.sea(21.9, 10.02) && !m.sea(21.9, 10.0));
+    }
+
+    #[test]
+    fn without_a_coast_the_overview_decides() {
+        let far = Area {
+            limits: vec![square(20.0, 20.0, 21.0, 21.0)],
+            without: vec![],
+        };
+        assert!(map(&[], &far, &north()).0.sea(20.5, 20.5));
+        let inland = Area {
+            limits: vec![square(20.0, 0.0, 21.0, 1.0)],
+            without: vec![],
+        };
+        assert!(map(&[], &inland, &north()).0.0.is_empty());
+    }
+
+    #[test]
+    fn a_bay_that_fell_dry_is_land() {
+        // The overview still has the coast at 10, today it is at 11.2.
+        let ways = [line(&[(25.0, 11.2), (22.0, 11.2), (19.0, 11.2)])];
+        let (m, _) = map(&ways, &area(), &north());
+        assert!(m.sea(22.0, 11.3));
+        for lat in [8.1, 9.9, 10.1, 10.6, 11.1] {
+            assert!(!m.sea(21.0, lat) && !m.sea(23.9, lat), "{lat}");
+        }
+    }
+
+    #[test]
+    fn small_coasts_correct_a_coarse_overview() {
+        // The overview is 5 km off: the coast is at 9.95.
+        let ways = [line(&[(25.0, 9.95), (19.0, 9.95)])];
+        let (m, _) = map(&ways, &area(), &north());
+        assert!(m.sea(22.0, 9.96) && !m.sea(22.0, 9.94));
+        assert!(m.sea(20.001, 9.96) && !m.sea(23.999, 9.94));
+    }
+
+    #[test]
+    fn parts_of_other_extracts_are_left_to_them() {
+        let a = Area {
+            without: vec![square(22.0, 7.0, 25.0, 13.0)],
+            ..area()
+        };
+        let (m, _) = map(&[line(&[(25.0, 10.0), (19.0, 10.0)])], &a, &north());
+        assert!(m.sea(21.0, 11.0) && !m.sea(23.0, 11.0));
+        assert!(a.is_foreign(&BBox::of(line(&[(23.0, 9.0), (23.1, 9.1)]))));
+        assert!(!a.is_foreign(&BBox::of(line(&[(21.9, 9.0), (22.1, 9.1)]))));
+        assert!(!area().is_foreign(&BBox::of(line(&[(23.0, 9.0), (23.1, 9.1)]))));
+    }
+}

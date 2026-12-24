@@ -995,6 +995,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "zstd 0.13.6",
 ]
 
 [[package]]
@@ -1498,6 +1499,7 @@ dependencies = [
  "clap",
  "dataengine",
  "geobuild",
+ "geocore",
  "geoformat",
  "geofusion",
  "geosearch",
@@ -1505,6 +1507,8 @@ dependencies = [
  "mappackage",
  "maps-server",
  "routing",
+ "rustix",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
@@ -1798,6 +1802,7 @@ dependencies = [
  "geocore",
  "geoformat",
  "geosearch",
+ "geosource",
  "getrandom 0.4.4",
  "http-body-util",
  "hyper",

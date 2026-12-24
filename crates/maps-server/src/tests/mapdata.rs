@@ -59,7 +59,10 @@ pub fn write_manifest(dir: &Path, id: &str, version: &str) {
     let mut files = serde_json::Map::new();
     for e in std::fs::read_dir(dir).unwrap() {
         let p = e.unwrap().path();
-        if p.extension().is_some_and(|e| e == "jgf") {
+        if p.extension().is_some_and(|e| e == "jgf")
+            || p.ends_with("territory.json")
+            || p.ends_with("countries.json")
+        {
             let data = std::fs::read(&p).unwrap();
             files.insert(
                 p.file_name().unwrap().to_str().unwrap().into(),
@@ -113,7 +116,7 @@ pub fn publish_full(data: &Path, id: &str, version: &str) {
 }
 
 /// Everything a dataset may have, with these roads; returns its directory.
-fn publish_roads(data: &Path, id: &str, version: &str, map: &Map) -> std::path::PathBuf {
+pub fn publish_roads(data: &Path, id: &str, version: &str, map: &Map) -> std::path::PathBuf {
     let dir = build(data, id, version);
     geosearch::build(
         &dir.join("features.jgf"),

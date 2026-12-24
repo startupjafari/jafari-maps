@@ -5,7 +5,10 @@ use geocore::varint::Cursor;
 use std::borrow::Cow;
 
 pub const MAGIC: [u8; 8] = *b"JGEOFMT\0";
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
+/// Written unless a file has something that older programs cannot read.
+#[cfg(feature = "native")]
+const PLAIN_VERSION: u16 = 1;
 pub const HEADER_LEN: usize = 64;
 /// Sections start on this boundary, so arrays can be used in place.
 pub const ALIGN: usize = 64;
@@ -396,6 +399,7 @@ mod writer {
         out: BufWriter<tempfile::NamedTempFile>,
         target: PathBuf,
         kind: FileKind,
+        version: u16,
         pos: usize,
         sections: Vec<Section>,
     }
@@ -413,6 +417,7 @@ mod writer {
                 out,
                 target: target.to_owned(),
                 kind,
+                version: PLAIN_VERSION,
                 pos: HEADER_LEN,
                 sections: Vec::new(),
             })
@@ -471,6 +476,12 @@ mod writer {
             })
         }
 
+        /// The file needs a program that knows version 2; others say so
+        /// instead of finding it damaged.
+        pub(crate) fn needs_version_2(&mut self) {
+            self.version = 2;
+        }
+
         /// Writes the directory and publishes the file.
         pub fn finish(mut self) -> Result<()> {
             let mut dir = Vec::new();
@@ -485,7 +496,7 @@ mod writer {
             self.out.write_all(&dir)?;
             let mut h = Vec::with_capacity(HEADER_LEN);
             h.extend_from_slice(&MAGIC);
-            h.extend_from_slice(&u32::from(VERSION).to_le_bytes());
+            h.extend_from_slice(&u32::from(self.version).to_le_bytes());
             h.extend_from_slice(&self.kind.tag());
             h.extend_from_slice(&(self.pos as u64).to_le_bytes());
             h.extend_from_slice(&(dir.len() as u32).to_le_bytes());

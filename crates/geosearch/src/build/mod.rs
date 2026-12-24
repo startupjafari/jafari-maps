@@ -90,6 +90,7 @@ pub fn build(
     progress("addresses", 0.0);
     let houses = b.match_houses(&src, &streets);
     b.add_objects(&mut src, &houses);
+    src.rings = Vec::new();
     b.stats.houses = houses.iter().filter(|h| **h != NONE).count() as u64;
     b.docs
         .par_iter_mut()

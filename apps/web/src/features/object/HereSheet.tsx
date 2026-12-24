@@ -14,6 +14,7 @@ import { Failure, HitBody, ListSkeleton } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { ElevationFact } from './ElevationFact';
 import { SaveButton } from './ObjectSheet';
+import { sawAt } from './seen';
 
 export function HereSheet({ point, onClose }: { point: LngLat; onClose(): void }) {
   const t = useT();
@@ -69,7 +70,7 @@ export function HereSheet({ point, onClose }: { point: LngLat; onClose(): void }
             <ul className="list list--bleed">
               {data.map((h) => (
                 <li key={h.id}>
-                  <button type="button" className="row" onClick={() => go({ panel: 'object', object: h.id, q: '' })}>
+                  <button type="button" className="row" onClick={() => (sawAt(h.id, h.position), go({ panel: 'object', object: h.id, q: '' }))}>
                     <HitBody hit={h} />
                   </button>
                 </li>

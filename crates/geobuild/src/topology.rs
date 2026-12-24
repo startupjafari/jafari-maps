@@ -1,9 +1,9 @@
 //! Facts about how objects connect, gathered in one pass over the features
 //! before tiles are cut.
 
-use crate::extsort::Sorter;
+use crate::extsort::{Sorter, Writer};
 use crate::rings;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use geocore::{BBox, Class, Coord, Feature, FeatureId, Geometry, Layer, Polygon, geodesy};
 use geoformat::features::FeatureFile;
 use rayon::prelude::*;
@@ -75,63 +75,113 @@ pub struct Border {
     pub id: FeatureId,
 }
 
-type Edges = HashMap<(u64, u64), (u8, FeatureId)>;
+struct Edge {
+    a: u64,
+    b: u64,
+    level: u8,
+    id: FeatureId,
+}
 
-fn borders(edges: Edges) -> Vec<Border> {
-    let mut at: HashMap<u64, Vec<u64>> = HashMap::new();
-    let mut keys: Vec<_> = edges.keys().copied().collect();
-    keys.sort_unstable();
-    for &(a, b) in &keys {
-        at.entry(a).or_default().push(b);
-        at.entry(b).or_default().push(a);
+/// Edges of administrative borders, each once. A large country has tens of
+/// millions, so they are flat lists and not maps.
+struct Edges {
+    /// By `a`, then `b`; `a < b`.
+    list: Vec<Edge>,
+    /// Places in `list`, by `b`.
+    by_b: Vec<u32>,
+}
+
+impl Edges {
+    fn put(w: &mut Writer, a: u64, b: u64, level: u8, id: FeatureId) {
+        // Equal keys come out ordered by content: the highest level first.
+        let mut data = [level; 9];
+        data[1..].copy_from_slice(&id.0.to_be_bytes());
+        w.push([a.min(b), a.max(b)], &data);
     }
-    let level = |a: u64, b: u64| edges[&(a.min(b), a.max(b))];
-    // A chain goes on through a point only if exactly two edges of the same
-    // level meet there.
-    let through = |p: u64, from: u64| -> Option<u64> {
-        match at[&p][..] {
-            [x, y] => {
-                let next = if x == from { y } else { x };
-                (level(p, from).0 == level(p, next).0).then_some(next)
+
+    fn from_sorted(sorter: Sorter) -> Result<Self> {
+        let mut list: Vec<Edge> = Vec::new();
+        for r in sorter.finish()? {
+            let r = r?;
+            let [a, b] = r.key;
+            if list.last().is_some_and(|e| (e.a, e.b) == (a, b)) {
+                continue;
             }
-            _ => None,
+            let id = r.data[1..].try_into().context("a temporary record")?;
+            list.push(Edge {
+                a,
+                b,
+                level: r.data[0],
+                id: FeatureId(u64::from_be_bytes(id)),
+            });
         }
-    };
-    let mut used = std::collections::HashSet::with_capacity(keys.len());
+        list.shrink_to_fit();
+        let mut by_b: Vec<u32> = (0..u32::try_from(list.len())?).collect();
+        by_b.sort_unstable_by_key(|&i| (list[i as usize].b, i));
+        Ok(Self { list, by_b })
+    }
+
+    /// Edges that end in a point.
+    fn at(&self, p: u64) -> impl Iterator<Item = usize> + '_ {
+        let from = self.list.partition_point(|e| e.a < p);
+        let starts = (from..self.list.len()).take_while(move |&i| self.list[i].a == p);
+        let from = self.by_b.partition_point(|&i| self.list[i as usize].b < p);
+        let ends = self.by_b[from..].iter().map(|&i| i as usize);
+        starts.chain(ends.take_while(move |&i| self.list[i].b == p))
+    }
+
+    /// The edge on which a chain goes on through a point: only if exactly two
+    /// edges of the same level meet there.
+    fn through(&self, p: u64, from: usize) -> Option<usize> {
+        let mut here = self.at(p);
+        let (Some(x), Some(y), None) = (here.next(), here.next(), here.next()) else {
+            return None;
+        };
+        let next = if x == from { y } else { x };
+        (self.list[from].level == self.list[next].level).then_some(next)
+    }
+}
+
+fn borders(edges: &Edges) -> Vec<Border> {
+    let mut used = vec![false; edges.list.len()];
     let mut out = Vec::new();
-    let mut walk = |a: u64, b: u64| {
-        if !used.insert((a.min(b), a.max(b))) {
+    let mut walk = |first: usize, start: u64| {
+        if std::mem::replace(&mut used[first], true) {
             return;
         }
-        let (lvl, mut id) = level(a, b);
-        let (mut line, mut from, mut p) = (vec![a, b], a, b);
-        while let Some(next) = through(p, from) {
-            if !used.insert((p.min(next), p.max(next))) {
+        let other = |e: usize, p: u64| {
+            let e = &edges.list[e];
+            if e.a == p { e.b } else { e.a }
+        };
+        let Edge { level, mut id, .. } = edges.list[first];
+        let (mut edge, mut p) = (first, other(first, start));
+        let mut line = vec![start, p];
+        while let Some(next) = edges.through(p, edge) {
+            if std::mem::replace(&mut used[next], true) {
                 break;
             }
-            id = id.min(level(p, next).1);
-            line.push(next);
-            (from, p) = (p, next);
+            id = id.min(edges.list[next].id);
+            (edge, p) = (next, other(next, p));
+            line.push(p);
         }
         let unpack = |v: u64| Coord::new((v >> 32) as i32, v as u32 as i32);
         out.push(Border {
             line: line.into_iter().map(unpack).collect(),
-            level: lvl,
+            level,
             id,
         });
     };
-    let mut starts: Vec<u64> = at.keys().copied().collect();
-    starts.sort_unstable();
-    for &p in &starts {
-        for &q in &at[&p] {
-            if through(p, q).is_none() {
-                walk(p, q);
+    // Chains begin where they cannot go on.
+    for (i, e) in edges.list.iter().enumerate() {
+        for p in [e.a, e.b] {
+            if edges.through(p, i).is_none() {
+                walk(i, p);
             }
         }
     }
     // What is left are closed borders without junctions.
-    for (a, b) in keys {
-        walk(a, b);
+    for (i, e) in edges.list.iter().enumerate() {
+        walk(i, e.a);
     }
     out
 }
@@ -199,28 +249,81 @@ pub struct Covered {
     pub water: bool,
 }
 
+/// Where the data of a file are, gathered by blocks.
+#[derive(Default)]
+pub(crate) struct Extent {
+    /// Middle of a block and how many features it has: they are near one
+    /// another.
+    blocks: Vec<(Coord, usize)>,
+    all: Option<BBox>,
+    country: Option<BBox>,
+}
+
+impl Extent {
+    pub fn add(&mut self, block: &[Feature]) {
+        let mut own = BBox::EMPTY;
+        for f in block {
+            let b = f.geometry.bbox();
+            own.union(&b);
+            if f.class == Class::COUNTRY_BORDER {
+                self.country.get_or_insert(BBox::EMPTY).union(&b);
+            }
+        }
+        if !own.is_empty() {
+            self.all.get_or_insert(BBox::EMPTY).union(&own);
+            self.blocks.push((own.center(), block.len()));
+        }
+    }
+
+    pub fn merge(&mut self, o: Self) {
+        self.blocks.extend(o.blocks);
+        for (a, b) in [(&mut self.all, o.all), (&mut self.country, o.country)] {
+            if let Some(b) = b {
+                a.get_or_insert(BBox::EMPTY).union(&b);
+            }
+        }
+    }
+
+    /// The box of the countries, if nearly all data are in it: the only
+    /// borders that an extract has in full may be those of an exclave.
+    /// Otherwise of everything.
+    pub fn bbox(&self) -> BBox {
+        let all = self.all.unwrap_or(BBox::EMPTY);
+        let Some(country) = self.country else {
+            return all;
+        };
+        let count = |inside: &dyn Fn(Coord) -> bool| -> usize {
+            let here = self.blocks.iter().filter(|b| inside(b.0));
+            here.map(|b| b.1).sum()
+        };
+        let share = |n: usize| n * 100 >= count(&|_| true) * 95;
+        if share(count(&|c| country.contains(c))) {
+            country
+        } else {
+            all
+        }
+    }
+}
+
 /// Waters larger than this, in square metres, hide the overview ones.
 const LARGE_WATER: f64 = 20e6;
 
 pub fn survey(file: &FeatureFile, tmp: &Path) -> Result<Survey> {
     let sorter = Sorter::new(tmp, 48 << 20)?;
-    let edges = Mutex::new(Edges::new());
+    let edges = Sorter::new(tmp, 24 << 20)?;
     let river_ways = Mutex::new(Vec::new());
-    let boxes = Mutex::new((BBox::EMPTY, BBox::EMPTY));
+    let extent = Mutex::new(Extent::default());
     let covered = Mutex::new(Vec::new());
     let countries = Mutex::new(Vec::new());
     (0..file.block_count()?).into_par_iter().try_for_each(|i| {
         let block = file.block(i)?;
-        let (mut all, mut country) = (BBox::EMPTY, BBox::EMPTY);
+        extent.lock().expect("no panics").add(&block);
         sorter.with(|w| {
             for f in &block {
-                let b = f.geometry.bbox();
-                all.union(&b);
-                if f.class == Class::COUNTRY_BORDER {
-                    country.union(&b);
-                    if let Some(name) = f.attrs.name("en") {
-                        countries.lock().expect("no panics").push(name.to_owned());
-                    }
+                if f.class == Class::COUNTRY_BORDER
+                    && let Some(name) = f.attrs.name("en")
+                {
+                    countries.lock().expect("no panics").push(name.to_owned());
                 }
                 let Geometry::Polygons(polys) = &f.geometry else {
                     continue;
@@ -235,19 +338,15 @@ pub fn survey(file: &FeatureFile, tmp: &Path) -> Result<Survey> {
             }
         })?;
         for f in block {
-            collect(f, &edges, &river_ways, &covered);
+            collect(f, &edges, &river_ways, &covered)?;
         }
-        let mut b = boxes.lock().expect("no panics");
-        b.0.union(&all);
-        b.1.union(&country);
         anyhow::Ok(())
     })?;
-    let (all, country) = boxes.into_inner().expect("no panics");
     Ok(Survey {
         junctions: Junctions::from_sorted(sorter)?,
-        borders: borders(edges.into_inner().expect("no panics")),
+        borders: borders(&Edges::from_sorted(edges)?),
         rivers: rivers(river_ways.into_inner().expect("no panics")),
-        bbox: if country.is_empty() { all } else { country },
+        bbox: extent.into_inner().expect("no panics").bbox(),
         covered: covered.into_inner().expect("no panics"),
         countries: countries.into_inner().expect("no panics"),
     })
@@ -255,10 +354,10 @@ pub fn survey(file: &FeatureFile, tmp: &Path) -> Result<Survey> {
 
 fn collect(
     f: Feature,
-    edges: &Mutex<Edges>,
+    edges: &Sorter,
     rivers: &Mutex<Vec<RiverWay>>,
     covered: &Mutex<Vec<Covered>>,
-) {
+) -> Result<()> {
     let cover = |polygon: Polygon, water: bool| {
         let area = geodesy::ring_area(&polygon.outer);
         if water && area < LARGE_WATER {
@@ -293,17 +392,25 @@ fn collect(
                 metres,
             });
         }
+        // A border with a way missing.
+        Geometry::Lines(lines) if f.class == Class::COUNTRY_BORDER => {
+            edges.with(|w| {
+                for e in lines.iter().flat_map(|l| l.windows(2)) {
+                    let (a, b) = (pack(e[0]), pack(e[1]));
+                    if a != b {
+                        Edges::put(w, a, b, 2, f.id);
+                    }
+                }
+            })?;
+        }
         Geometry::Polygons(polys) if f.class.layer() == Some(Layer::Boundary) => {
             let level = f.attrs.get("admin_level").and_then(|l| l.parse().ok());
             if let Some(level) = level.filter(|l| *l <= 6) {
-                let mut map = edges.lock().expect("no panics");
-                for p in &polys {
-                    ring_edges(p, |_, a, b| {
-                        let (a, b) = (pack(a), pack(b));
-                        let e = map.entry((a.min(b), a.max(b))).or_insert((level, f.id));
-                        *e = (level, f.id).min(*e);
-                    });
-                }
+                edges.with(|w| {
+                    for p in &polys {
+                        ring_edges(p, |_, a, b| Edges::put(w, pack(a), pack(b), level, f.id));
+                    }
+                })?;
             }
             if f.class == Class::COUNTRY_BORDER {
                 polys.into_iter().for_each(|p| cover(p, false));
@@ -314,6 +421,7 @@ fn collect(
         }
         _ => {}
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -351,22 +459,31 @@ mod tests {
 
     #[test]
     fn common_borders_are_drawn_once_with_the_higher_level() {
-        let mut e = Edges::new();
-        let mut add = |ring: &[Coord], level: u8, i: u64| {
-            for k in 0..ring.len() {
-                let (a, b) = (pack(ring[k]), pack(ring[(k + 1) % ring.len()]));
-                let v = e.entry((a.min(b), a.max(b))).or_insert((level, id(i)));
-                *v = (level, id(i)).min(*v);
-            }
+        let dir = tempfile::tempdir().unwrap();
+        let e = Sorter::new(dir.path(), 100).unwrap();
+        let add = |ring: &[Coord], level: u8, i: u64| {
+            e.with(|w| {
+                for k in 0..ring.len() {
+                    let (a, b) = (pack(ring[k]), pack(ring[(k + 1) % ring.len()]));
+                    Edges::put(w, a, b, level, id(i));
+                }
+            })
+            .unwrap();
         };
         let (a, b, x, y, m) = (c(0, 0), c(0, 10), c(10, 0), c(10, 10), c(5, 0));
         let n = c(5, 10);
         add(&[a, m, x, y, n, b], 2, 1);
         add(&[a, m, n, b], 4, 2);
         add(&[m, x, y, n], 4, 3);
-        let mut got: Vec<_> = borders(e).iter().map(|b| (b.level, b.line.len())).collect();
+        // An island: a border without a beginning.
+        add(&[c(50, 0), c(55, 0), c(55, 5)], 2, 4);
+        let e = Edges::from_sorted(e).unwrap();
+        let mut got: Vec<_> = borders(&e)
+            .iter()
+            .map(|b| (b.level, b.line.len()))
+            .collect();
         got.sort_unstable();
-        assert_eq!(got, [(2, 4), (2, 4), (4, 2)]);
+        assert_eq!(got, [(2, 4), (2, 4), (2, 4), (4, 2)]);
     }
 
     #[test]

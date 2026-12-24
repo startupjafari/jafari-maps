@@ -1,7 +1,7 @@
 //! From a PBF written here to feature and tile files.
 
 use geobuild::{TileOptions, build_features, build_tiles};
-use geocore::{Class, Feature, Geometry, SourceKind};
+use geocore::{Class, Coord, Feature, Geometry, Polygon, SourceKind};
 use geoformat::features::FeatureFile;
 use std::path::Path;
 
@@ -263,4 +263,219 @@ fn damaged_input_is_an_error_and_leaves_the_old_file() {
     );
     assert!(r.is_err());
     assert!(!path("t").exists());
+}
+
+/// An island in the middle of the limits of a region: sea around it, whole
+/// tiles of sea left out of the file.
+#[test]
+fn a_region_gets_the_sea_around_its_coast() {
+    use geobuild::coast::{Area, Prior};
+    let dir = tempfile::tempdir().unwrap();
+    let path = |n: &str| dir.path().join(n);
+    let square = |x: f64, y: f64, side: f64| -> Vec<Coord> {
+        [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+            .map(|(a, b)| Coord::from_degrees(x + a * side, y + b * side))
+            .to_vec()
+    };
+    let mut o = Osm::default();
+    // Counterclockwise: the water is on the right.
+    for (i, c) in square(50.4, 10.4, 0.2).into_iter().enumerate() {
+        o.node(1 + i as i64, c.lon_deg(), c.lat_deg(), &[]);
+    }
+    // A bay in the north, which is an area of water with a line for its mouth.
+    let bay = [(50.55, 10.6), (50.55, 10.5), (50.45, 10.5), (50.45, 10.6)];
+    // A lake with a coast around it, the water on the right.
+    let lake = [
+        (50.42, 10.42),
+        (50.42, 10.44),
+        (50.44, 10.44),
+        (50.44, 10.42),
+    ];
+    for (i, (x, y)) in bay.into_iter().chain(lake).enumerate() {
+        o.node(5 + i as i64, x, y, &[]);
+    }
+    let coast = [("natural", "coastline")];
+    let water = [("natural", "water"), ("type", "multipolygon")];
+    o.way(1, &[1, 2, 3, 5], &coast);
+    o.way(2, &[5, 6, 7, 8], &coast);
+    o.way(3, &[8, 5], &[]);
+    o.way(4, &[8, 4, 1], &coast);
+    o.way(5, &[9, 10, 11, 12, 9], &coast);
+    o.relation(1, &[2, 3], &water);
+    o.relation(2, &[5], &water);
+    o.write(&path("in.pbf"));
+    let limits = vec![Polygon {
+        outer: square(50.0, 10.0, 1.0),
+        holes: vec![],
+    }];
+    let own = geobuild::Own {
+        area: Area {
+            limits,
+            without: vec![],
+        },
+        prior: Prior::new(&[vec![square(40.0, 0.0, 20.0)]]),
+    };
+    let quiet = |_: &str, _: f32| {};
+    let features = path("f");
+    geobuild::build_own_features(&path("in.pbf"), &features, "{}", &own, &quiet).unwrap();
+    let sea: Vec<_> = read(&features)
+        .into_iter()
+        .filter(|f| f.class == Class::OCEAN)
+        .collect();
+    let in_sea = |x: f64, y: f64| {
+        let p = Coord::from_degrees(x, y);
+        let hits = sea.iter().filter(|f| match &f.geometry {
+            Geometry::Polygons(l) => l.iter().any(|q| geobuild::rings::contains(q, p)),
+            _ => false,
+        });
+        hits.count()
+    };
+    for (x, y) in [
+        (50.5, 10.45),
+        (50.5, 10.499),
+        (50.43, 10.43),
+        (50.41, 10.59),
+    ] {
+        assert_eq!(in_sea(x, y), 0, "{x} {y}");
+    }
+    for (x, y) in [(50.5, 10.501), (50.46, 10.55), (50.5, 10.599)] {
+        assert_eq!(in_sea(x, y), 1, "{x} {y}");
+    }
+    for (x, y) in [(50.05, 10.05), (50.39, 10.5), (50.61, 10.5), (50.95, 10.95)] {
+        assert_eq!(in_sea(x, y), 1, "{x} {y}");
+    }
+
+    let tiles = |name: &str, sparse_sea| {
+        let opts = TileOptions {
+            sparse_sea,
+            ..Default::default()
+        };
+        build_tiles(&features, &path(name), &opts, &quiet).unwrap();
+        let c = geoformat::Container::open(&path(name), geoformat::FileKind::Tiles).unwrap();
+        let mut out = std::collections::BTreeMap::new();
+        c.blobs(geoformat::tile::BLOBS)
+            .unwrap()
+            .for_each(|k, b| {
+                out.insert(k, geoformat::tile::Tile::from_blob(b)?.is_open_sea());
+                Ok(())
+            })
+            .unwrap();
+        out
+    };
+    let (all, sparse) = (tiles("all", false), tiles("sparse", true));
+    let seas = |t: &std::collections::BTreeMap<u64, bool>| t.values().filter(|s| **s).count();
+    let (n, left) = (seas(&all), seas(&sparse));
+    assert!(
+        n > 1000 && left * 5 < n,
+        "{left} of {n}, {} tiles",
+        all.len()
+    );
+    // Nothing else is missing, and what is has open sea above it.
+    for (key, open) in &all {
+        if sparse.contains_key(key) {
+            continue;
+        }
+        assert!(open);
+        let mut t = geocore::TileId::from_key(*key).unwrap();
+        while !sparse.contains_key(&t.key()) {
+            t = t.parent().unwrap();
+        }
+        assert!(sparse[&t.key()]);
+    }
+}
+
+/// The extract of Kyrgyzstan of 22.12.2026 lacked one way of its border, and
+/// what remained was the box of two exclaves.
+#[test]
+fn a_border_without_one_of_its_ways_is_still_the_border() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut o = Osm::default();
+    let corners = [(70.0, 40.0), (74.0, 40.0), (74.0, 42.0), (70.0, 42.0)];
+    for (i, (x, y)) in corners.into_iter().enumerate() {
+        o.node(1 + i as i64, x, y, &[]);
+        o.node(
+            11 + i as i64,
+            69.0 + (x - 70.0) / 40.0,
+            39.0 + (y - 40.0) / 40.0,
+            &[],
+        );
+    }
+    for i in 0..60 {
+        let name = format!("Ауыл {i}");
+        let tags = [("place", "village"), ("name", name.as_str())];
+        o.node(100 + i, 70.5 + 0.05 * i as f64, 41.0, &tags);
+    }
+    o.nodes.sort_by_key(|n| n.0);
+    for i in 1..=3 {
+        o.way(i, &[i, i + 1], &[]);
+    }
+    o.way(9, &[11, 12, 13, 14, 11], &[]);
+    let border = |name| {
+        [
+            ("type", "boundary"),
+            ("boundary", "administrative"),
+            ("admin_level", "2"),
+            ("name", name),
+        ]
+    };
+    // Its fourth way is not here, and of the neighbour there is one of five.
+    o.relation(1, &[1, 2, 3, 4], &border("Ел"));
+    o.relation(2, &[9], &border("Анклав"));
+    o.relation(3, &[1, 50, 51, 52, 53], &border("Көрші"));
+    o.write(&tmp.path().join("a.pbf"));
+    let features = tmp.path().join("features.jgf");
+    build_features(&tmp.path().join("a.pbf"), &features, "{}", &|_, _| {}).unwrap();
+    let list = read(&features);
+    let mut borders: Vec<_> = list
+        .iter()
+        .filter(|f| f.class == Class::COUNTRY_BORDER)
+        .map(|f| (f.id.source_id(), matches!(f.geometry, Geometry::Lines(_))))
+        .collect();
+    borders.sort_unstable();
+    assert_eq!(borders, [(1, true), (2, false)]);
+    let b = geobuild::manifest::data_bbox(&features).unwrap();
+    assert_eq!(b, [69.0, 39.0, 74.0, 42.0]);
+
+    // Tiles are made of all of the country, with the lines that are known.
+    let tiles = tmp.path().join("tiles.jgf");
+    let opts = TileOptions {
+        max_zoom: 12,
+        world: None,
+        meta: "{}".into(),
+        ..Default::default()
+    };
+    build_tiles(&features, &tiles, &opts, &|_, _| {}).unwrap();
+    let file = geoformat::Container::open(&tiles, geoformat::FileKind::Tiles).unwrap();
+    let set = file.blobs(geoformat::tile::BLOBS).unwrap();
+    let at = |lon, lat| {
+        let p = geocore::WorldPoint::from_coord(geocore::Coord::from_degrees(lon, lat));
+        geocore::TileId::containing(p, 12)
+    };
+    assert!(set.get(at(72.0, 41.0).key()).unwrap().is_some());
+    assert!(set.get(at(74.0, 41.0).key()).unwrap().is_some());
+
+    // All that is complete is an exclave: then the box is of everything.
+    let mut o = Osm::default();
+    for (i, (x, y)) in corners.into_iter().enumerate() {
+        o.node(
+            11 + i as i64,
+            69.0 + (x - 70.0) / 40.0,
+            39.0 + (y - 40.0) / 40.0,
+            &[],
+        );
+    }
+    for i in 0..60 {
+        o.node(
+            100 + i,
+            70.5 + 0.05 * i as f64,
+            41.0,
+            &[("place", "village"), ("name", "Ауыл")],
+        );
+    }
+    o.way(9, &[11, 12, 13, 14, 11], &[]);
+    o.relation(2, &[9], &border("Анклав"));
+    o.write(&tmp.path().join("b.pbf"));
+    build_features(&tmp.path().join("b.pbf"), &features, "{}", &|_, _| {}).unwrap();
+    let b = geobuild::manifest::data_bbox(&features).unwrap();
+    assert!(b[2] > 73.0, "{b:?}");
 }

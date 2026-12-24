@@ -4,6 +4,7 @@ import type { Hit } from '../../lib/api';
 import { parseCoords } from '../../lib/geo';
 import { go } from '../../lib/nav';
 import { reveal } from '../../map/controller';
+import { sawAt } from '../object/seen';
 import { remember, searchUi, useRecents, useSearchUi } from './store';
 import { usePlaceSearch } from './usePlaceSearch';
 
@@ -24,6 +25,7 @@ export function openHit(hit: Hit, keepQuery: string) {
     go({ panel: 'here', here: hit.position });
     return reveal(hit.position, { force: true, zoom: hit.class === 'postcode' ? 14 : 16 });
   }
+  sawAt(hit.id, hit.position);
   go({ panel: 'object', object: hit.id, q: keepQuery });
   reveal(hit.position, { bbox: hit.bbox, force: true, zoom: 16 });
 }

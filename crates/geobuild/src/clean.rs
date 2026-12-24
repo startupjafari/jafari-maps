@@ -10,7 +10,7 @@ use geoformat::tile::signed_area;
 use std::collections::HashMap;
 
 pub type P = [i32; 2];
-type Edge = (P, P);
+pub type Edge = (P, P);
 
 fn cross(o: P, a: P, b: P) -> i64 {
     let d = |p: P, i: usize| i64::from(p[i]) - i64::from(o[i]);
@@ -100,7 +100,7 @@ fn conflict(a: &Edge, b: &Edge) -> bool {
     }
 }
 
-fn edges_of(rings: &[Vec<P>]) -> Vec<Edge> {
+pub fn edges_of(rings: &[Vec<P>]) -> Vec<Edge> {
     rings
         .iter()
         .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
@@ -204,8 +204,31 @@ pub fn polygon(mut rings: Vec<Vec<P>>) -> Option<Vec<Vec<P>>> {
     rebuild(edges)
 }
 
-/// Splits edges until they meet only in their ends.
-fn node(mut edges: Vec<Edge>) -> Option<Vec<Edge>> {
+/// Edges up to which [`join`] works: its time grows with their square.
+const JOIN_EDGES: usize = 4000;
+
+/// Makes one surface of valid polygons that adjoin each other. They stay as
+/// they are if they are too many or cannot be put in order.
+pub fn join(rings: &mut Vec<Vec<P>>) {
+    if rings.len() < 2 {
+        return;
+    }
+    let mut edges: Vec<(Edge, ())> = edges_of(rings).into_iter().map(|e| (e, ())).collect();
+    cancel(&mut edges);
+    let edges: Vec<Edge> = edges.into_iter().map(|e| e.0).collect();
+    if edges.len() <= JOIN_EDGES
+        && let Some(whole) = rebuild(edges)
+    {
+        *rings = whole;
+        rings.iter_mut().for_each(tidy);
+        rings.retain(|r| !r.is_empty());
+    }
+}
+
+/// Splits edges until they meet only in their ends. A label tells what an
+/// edge belongs to; equal edges cancel only within one label.
+fn node<L: Copy + Ord>(edges: Vec<(Edge, L)>) -> Option<Vec<(Edge, L)>> {
+    let (mut edges, mut labels): (Vec<Edge>, Vec<L>) = edges.into_iter().unzip();
     for _ in 0..32 {
         let mut cuts: Vec<Vec<P>> = vec![Vec::new(); edges.len()];
         let mut any = false;
@@ -243,10 +266,10 @@ fn node(mut edges: Vec<Edge>) -> Option<Vec<Edge>> {
             true
         });
         if !any {
-            return Some(edges);
+            return Some(edges.into_iter().zip(labels).collect());
         }
         let mut next = Vec::with_capacity(edges.len() + 8);
-        for (e, mut c) in edges.iter().zip(cuts) {
+        for ((e, l), mut c) in edges.iter().zip(&labels).zip(cuts) {
             let along = |p: &P| {
                 let d = |i: usize| i64::from(p[i]) - i64::from(e.0[i]);
                 d(0) * d(0) + d(1) * d(1)
@@ -256,26 +279,26 @@ fn node(mut edges: Vec<Edge>) -> Option<Vec<Edge>> {
             let mut from = e.0;
             for p in c.into_iter().chain([e.1]) {
                 if p != from {
-                    next.push((from, p));
+                    next.push(((from, p), *l));
                 }
                 from = p;
             }
         }
         cancel(&mut next);
-        edges = next;
+        (edges, labels) = next.into_iter().unzip();
     }
     None
 }
 
 /// Removes pairs of equal edges: the surface is the same on both sides.
-fn cancel(edges: &mut Vec<Edge>) {
-    for e in edges.iter_mut() {
+fn cancel<L: Copy + Ord>(edges: &mut Vec<(Edge, L)>) {
+    for (e, _) in edges.iter_mut() {
         if e.0 > e.1 {
             *e = (e.1, e.0);
         }
     }
     edges.sort_unstable();
-    let mut out: Vec<Edge> = Vec::with_capacity(edges.len());
+    let mut out: Vec<(Edge, L)> = Vec::with_capacity(edges.len());
     for e in edges.drain(..) {
         if out.last() == Some(&e) {
             out.pop();
@@ -297,21 +320,7 @@ fn direct(edges: &[Edge]) -> Vec<Edge> {
             // for slanted edges and to the left for vertical ones.
             let axis = usize::from(a[0] == b[0]);
             let m = [a[0] + b[0], a[1] + b[1]]; // doubled
-            let mut n = 0;
-            for &(c, d) in edges {
-                let (c, d) = if c[axis] <= d[axis] { (c, d) } else { (d, c) };
-                if 2 * c[axis] <= m[axis] && m[axis] < 2 * d[axis] {
-                    // Is the middle strictly beyond this edge?
-                    let (dc, dp) = (
-                        [i64::from(d[0] - c[0]), i64::from(d[1] - c[1])],
-                        [i64::from(m[0] - 2 * c[0]), i64::from(m[1] - 2 * c[1])],
-                    );
-                    let o = 1 - axis;
-                    if dp[o] * dc[axis] > dc[o] * dp[axis] {
-                        n += 1;
-                    }
-                }
-            }
+            let n = edges.iter().filter(|e| before(m, axis, **e)).count();
             let surface_before = n % 2 == 1; // above, or to the left
             if surface_before == (axis == 1) {
                 (a, b)
@@ -323,9 +332,89 @@ fn direct(edges: &[Edge]) -> Vec<Edge> {
 }
 
 fn rebuild(edges: Vec<Edge>) -> Option<Vec<Vec<P>>> {
-    let mut edges = edges;
+    let mut edges: Vec<(Edge, ())> = edges.into_iter().map(|e| (e, ())).collect();
     cancel(&mut edges);
-    let edges = direct(&node(edges)?);
+    let edges: Vec<Edge> = node(edges)?.into_iter().map(|e| e.0).collect();
+    trace(direct(&edges))
+}
+
+/// What lies on both sides of every edge of several overlapping surfaces.
+/// Surfaces are closed sets of edges under the even-odd rule, one per label.
+/// `at` turns the labels around a point into what is wanted there; edges with
+/// the same on both sides are left out. The first value is for the side
+/// above, or left of a vertical edge.
+pub fn overlay<T: PartialEq>(
+    mut edges: Vec<(Edge, u16)>,
+    at: impl Fn(&[bool]) -> T,
+) -> Option<Vec<(Edge, T, T)>> {
+    let labels = edges.iter().map(|e| usize::from(e.1) + 1).max()?;
+    cancel(&mut edges);
+    let edges = node(edges)?;
+    let mut out = Vec::new();
+    let mut inside = vec![false; labels];
+    for same in edges.chunk_by(|a, b| a.0 == b.0) {
+        let (a, b) = same[0].0;
+        let axis = usize::from(a[0] == b[0]);
+        let m = [a[0] + b[0], a[1] + b[1]]; // doubled
+        inside.fill(false);
+        for &(e, label) in &edges {
+            if before(m, axis, e) {
+                inside[usize::from(label)] ^= true;
+            }
+        }
+        let first = at(&inside);
+        for &(_, label) in same {
+            inside[usize::from(label)] ^= true;
+        }
+        let second = at(&inside);
+        if first != second {
+            out.push(((a, b), first, second));
+        }
+    }
+    Some(out)
+}
+
+/// The common part of a polygon (rings under the even-odd rule) and an area
+/// given by its edges, as valid polygons.
+pub fn intersect(rings: &[Vec<P>], area: &[Edge]) -> Option<Vec<Vec<P>>> {
+    let own = edges_of(rings).into_iter().map(|e| (e, 0));
+    let mut edges: Vec<(Edge, u16)> = own.chain(area.iter().map(|e| (*e, 1))).collect();
+    edges.retain(|((a, b), _)| a != b);
+    if edges.is_empty() {
+        return Some(Vec::new());
+    }
+    let sides = overlay(edges, |i| i[0] && i.get(1) == Some(&true))?;
+    let directed = sides
+        .into_iter()
+        .map(|((a, b), first, _)| {
+            if first == (a[0] == b[0]) {
+                (a, b)
+            } else {
+                (b, a)
+            }
+        })
+        .collect();
+    trace(directed)
+}
+
+/// Does the ray up from the doubled point `m` (to the left when `axis` is 1)
+/// cross the edge?
+fn before(m: P, axis: usize, (c, d): Edge) -> bool {
+    let (c, d) = if c[axis] <= d[axis] { (c, d) } else { (d, c) };
+    if 2 * c[axis] > m[axis] || m[axis] >= 2 * d[axis] {
+        return false;
+    }
+    // Is the middle strictly beyond this edge?
+    let (dc, dp) = (
+        [i64::from(d[0] - c[0]), i64::from(d[1] - c[1])],
+        [i64::from(m[0] - 2 * c[0]), i64::from(m[1] - 2 * c[1])],
+    );
+    let o = 1 - axis;
+    dp[o] * dc[axis] > dc[o] * dp[axis]
+}
+
+/// Rings along the edges, which have the surface on their right.
+fn trace(edges: Vec<Edge>) -> Option<Vec<Vec<P>>> {
     let mut out_of: HashMap<P, Vec<usize>> = HashMap::with_capacity(edges.len());
     for (i, e) in edges.iter().enumerate() {
         out_of.entry(e.0).or_default().push(i);
@@ -428,6 +517,26 @@ fn split_loops(walk: &[P], out: &mut Vec<Vec<P>>) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn adjoining_polygons_become_one() {
+        let sq = |x, y| vec![[x, y], [x + 10, y], [x + 10, y + 10], [x, y + 10]];
+        let mut r = vec![sq(0, 0), sq(10, 0), sq(0, 10), sq(10, 10), sq(50, 0)];
+        join(&mut r);
+        assert!(is_valid(&r));
+        assert_eq!(
+            r.iter().map(|r| (signed_area(r), r.len())).max(),
+            Some((800, 4))
+        );
+        assert_eq!(r.len(), 2);
+        // Around a hole; one side of a common edge has a point more.
+        let mut r = vec![sq(0, 0), sq(10, 0), sq(20, 0), sq(0, 10), sq(20, 10)];
+        r.push(vec![[0, 20], [15, 20], [30, 20], [30, 30], [0, 30]]);
+        join(&mut r);
+        assert!(is_valid(&r));
+        assert_eq!(r.iter().map(|r| signed_area(r)).sum::<i64>(), 2 * 800);
+        assert_eq!(r.len(), 2);
+    }
+
     fn area(r: &[Vec<P>]) -> i64 {
         r.iter().map(|r| signed_area(r)).sum()
     }
@@ -511,6 +620,53 @@ mod tests {
             vec![sq(0, 0, 10), vec![[5, 0], [10, 5], [5, 10], [0, 5]]],
             4,
             100,
+        );
+    }
+
+    #[test]
+    fn common_part_of_two_areas() {
+        let cut = |p: &[Vec<P>], a: &[Vec<P>]| {
+            let r = intersect(p, &edges_of(a)).unwrap();
+            assert!(is_valid(&r), "{r:?}");
+            area(&r)
+        };
+        let big = sq(0, 0, 40);
+        assert_eq!(cut(std::slice::from_ref(&big), &[sq(10, 10, 10)]), 200);
+        assert_eq!(cut(&[sq(10, 10, 10)], std::slice::from_ref(&big)), 200);
+        assert_eq!(cut(&[sq(0, 0, 20)], &[sq(10, 10, 20)]), 200);
+        assert_eq!(cut(&[sq(0, 0, 20)], &[sq(20, 0, 20)]), 0);
+        assert_eq!(
+            cut(std::slice::from_ref(&big), std::slice::from_ref(&big)),
+            3200
+        );
+        // Holes on either side stay out.
+        assert_eq!(cut(&[big.clone(), sq(5, 5, 10)], &[sq(0, 0, 10)]), 200 - 50);
+        assert_eq!(cut(&[sq(0, 0, 10)], &[big, sq(5, 5, 10)]), 200 - 50);
+        assert_eq!(cut(&[sq(0, 0, 10)], &[]), 0);
+    }
+
+    /// Two areas that share an edge divide a surface without rest or overlap,
+    /// up to the rounding of crossings.
+    #[test]
+    fn a_divided_surface_adds_up() {
+        let line = [[-10, 57], [23, 41], [48, 66], [77, 12], [210, 90]];
+        let mut up = line.to_vec();
+        up.extend([[210, -20], [-10, -20]]);
+        let mut down = line.to_vec();
+        down.extend([[210, 220], [-10, 220]]);
+        let shape = vec![[0, 0], [200, 30], [140, 200], [90, 60], [20, 190]];
+        let part = |a: &Vec<P>| {
+            let r = intersect(
+                std::slice::from_ref(&shape),
+                &edges_of(std::slice::from_ref(a)),
+            );
+            area(&r.unwrap())
+        };
+        let (a, b) = (part(&up), part(&down));
+        let whole = signed_area(&shape).abs();
+        assert!(
+            a > 0 && b > 0 && (a + b - whole).abs() < 500,
+            "{a} {b} {whole}"
         );
     }
 

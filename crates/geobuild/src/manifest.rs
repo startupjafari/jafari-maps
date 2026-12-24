@@ -1,8 +1,8 @@
 //! `manifest.json`: what a dataset directory contains and where it is from.
 //! The layout is a contract, see `docs/ARCHITECTURE.md`.
 
+use crate::topology::Extent;
 use anyhow::{Context, Result, bail, ensure};
-use geocore::{BBox, Class};
 use geoformat::features::FeatureFile;
 use geosource::pbf::Header;
 use geosource::registry::{self, Source};
@@ -242,31 +242,21 @@ fn replace(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// Box of the dataset: of its complete country borders, or of everything.
+/// Box of the dataset: of its country borders, or of everything.
 pub fn data_bbox(features: &Path) -> Result<[f64; 4]> {
     let f = FeatureFile::open(features)?;
-    let (all, country) = (0..f.block_count()?)
+    let extent = (0..f.block_count()?)
         .into_par_iter()
-        .map(|i| -> Result<(BBox, BBox)> {
-            let mut r = (BBox::EMPTY, BBox::EMPTY);
-            for x in f.block(i)? {
-                let b = x.geometry.bbox();
-                r.0.union(&b);
-                if x.class == Class::COUNTRY_BORDER {
-                    r.1.union(&b);
-                }
-            }
-            Ok(r)
+        .map(|i| -> Result<Extent> {
+            let mut e = Extent::default();
+            e.add(&f.block(i)?);
+            Ok(e)
         })
-        .try_reduce(
-            || (BBox::EMPTY, BBox::EMPTY),
-            |mut a, b| {
-                a.0.union(&b.0);
-                a.1.union(&b.1);
-                Ok(a)
-            },
-        )?;
-    let b = if country.is_empty() { all } else { country };
+        .try_reduce(Extent::default, |mut a, b| {
+            a.merge(b);
+            Ok(a)
+        })?;
+    let b = extent.bbox();
     ensure!(!b.is_empty(), "the feature file is empty");
     Ok([
         b.min.lon_deg(),

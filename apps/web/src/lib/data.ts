@@ -1,7 +1,9 @@
 import type { DatasetInfo, LngLat } from '@jafari/maps';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, getDatasets, getElevations, isAbort, type Profile } from './api';
+import type { Bounds } from '@jafari/maps';
 import { createStore, useStore } from './store';
+import { getWorld, homeOf, isWorld, world } from './world';
 
 export interface Loaded<T> {
   data: T | undefined;
@@ -49,9 +51,11 @@ export type Capability = (typeof CAPABILITIES)[number];
 interface DatasetsState {
   list: DatasetInfo[] | null;
   current: DatasetInfo | null;
+  /** What to show first when the address does not say. */
+  home: Bounds | null;
   error: ApiError | null;
 }
-export const datasets = createStore<DatasetsState>({ list: null, current: null, error: null });
+export const datasets = createStore<DatasetsState>({ list: null, current: null, home: null, error: null });
 export const useDataset = () => useStore(datasets, (s) => s.current);
 export const can = (d: DatasetInfo | null, c: Capability) => !!d?.capabilities?.includes(c);
 
@@ -83,7 +87,19 @@ export async function loadDatasets(wanted: string | null) {
   try {
     const list = await getDatasets();
     const usable = list.filter((d) => can(d, 'tiles'));
-    datasets.set({ list, current: usable.find((d) => d.id === wanted) ?? usable[0] ?? list[0] ?? null });
+    const named = usable.find((d) => d.id === wanted);
+    const whole = usable.find(isWorld);
+    if (whole) {
+      // One map of the world, and an old link to a country only says where to look.
+      const info = await getWorld();
+      world.set({ info });
+      if (!named || !info.apart.includes(named.id)) {
+        const country = info.members.find((m) => m.id === wanted);
+        datasets.set({ list, current: whole, home: country?.bbox ?? homeOf(info) });
+        return;
+      }
+    }
+    datasets.set({ list, current: named ?? usable[0] ?? list[0] ?? null, home: null });
   } catch (e) {
     datasets.set({ error: e instanceof ApiError ? e : new ApiError('client', 0, String(e)) });
   }

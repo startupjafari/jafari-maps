@@ -2,6 +2,7 @@
 //! and exact turn-aware route search in the mapped file. The model, the file
 //! layout and measurements are in `docs/ROUTING.md`.
 
+mod border;
 mod build;
 mod cancel;
 mod cells;
@@ -30,6 +31,7 @@ mod track;
 mod truck;
 mod vehicle;
 
+pub use border::Road;
 pub use build::{ProfileStats, Stats, build};
 pub use cancel::Cancel;
 pub use gates::Gate;

@@ -46,7 +46,7 @@ impl Part {
 }
 
 /// Names become directories: nothing but plain words is accepted.
-fn plain(name: &str) -> Result<&str> {
+pub fn plain(name: &str) -> Result<&str> {
     let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
     ensure!(
         !name.is_empty() && !name.starts_with('.') && name.chars().all(ok),
@@ -56,6 +56,10 @@ fn plain(name: &str) -> Result<&str> {
 }
 
 pub fn region_dir(data: &Path, region: &str) -> Result<PathBuf> {
+    ensure!(
+        region != geobuild::territory::WORLD,
+        "the world is made of the other datasets and has no directory"
+    );
     Ok(data.join("datasets").join(plain(region)?))
 }
 
@@ -65,7 +69,7 @@ fn known(region: &str) -> Result<&'static registry::Region> {
 }
 
 pub fn regions() -> Result<()> {
-    for r in registry::REGIONS {
+    for r in registry::regions() {
         println!("{:16} {}", r.id, r.names.join(" / "));
     }
     Ok(())
@@ -305,10 +309,12 @@ fn newest_source(data: &Path, region: &str) -> Result<String> {
 }
 
 fn pbf_path(data: &Path, region: &str, version: &str) -> PathBuf {
+    let stem = registry::region(region).map(registry::Region::file_stem);
+    let stem = stem.unwrap_or(region);
     data.join("sources/osm")
         .join(region)
         .join(version)
-        .join(format!("{region}-{version}.osm.pbf"))
+        .join(format!("{stem}-{version}.osm.pbf"))
 }
 
 #[derive(clap::Args)]
@@ -330,6 +336,11 @@ pub struct Build {
     /// Do not use these sources even if they are downloaded.
     #[arg(long, value_enum, value_delimiter = ',')]
     pub without: Vec<Extra>,
+    /// Build a part of the world map: with the ocean along its coast and
+    /// without the overview of the rest of the world, which is a dataset of
+    /// its own (`jmaps base`).
+    #[arg(long)]
+    pub world: bool,
     /// Do not make the built version the current one.
     #[arg(long)]
     pub no_activate: bool,
@@ -382,12 +393,14 @@ fn osm_features(
     record: &SourceRecord,
     pbf: &Path,
     again: bool,
+    own: Option<&geobuild::Own>,
     progress: geobuild::Progress,
 ) -> Result<PathBuf> {
     let dir = data.join("cache/osm").join(region);
     std::fs::create_dir_all(&dir)?;
     let out = dir.join(format!("{}.jgf", record.version));
-    let key = format!("{}:{}", env!("CARGO_PKG_VERSION"), blake3_of(pbf)?);
+    let world = if own.is_some() { ":world" } else { "" };
+    let key = format!("{}:{}{world}", env!("CARGO_PKG_VERSION"), blake3_of(pbf)?);
     let kept = || {
         let f = geoformat::features::FeatureFile::open(&out).ok()?;
         let meta = f.container().section(geoformat::features::TAG_META).ok()?;
@@ -401,8 +414,41 @@ fn osm_features(
     let meta = serde_json::json!({
         "id": region, "version": record.version, "sources": [record], "key": key,
     });
-    geobuild::build_features(pbf, &out, &meta.to_string(), progress)?;
+    let meta = meta.to_string();
+    match own {
+        Some(own) => geobuild::build_own_features(pbf, &out, &meta, own, progress)?,
+        None => geobuild::build_features(pbf, &out, &meta, progress)?,
+    };
     Ok(out)
+}
+
+/// Where a region has data that is its own, for a part of the world map.
+fn own_area(data: &Path, region: &str) -> Result<geobuild::Own> {
+    let limits = geosource::outlines::limits(region).to_vec();
+    ensure!(
+        !limits.is_empty(),
+        "{region} is not a part of the world map"
+    );
+    let here = known(region)?;
+    // An extract larger than its region has others inside.
+    let shared = here.file_stem() != here.id;
+    let others = registry::COUNTRIES
+        .iter()
+        .filter(|r| shared && r.id != region);
+    let boxes =
+        |l: &[geocore::Polygon]| geocore::BBox::of(l.iter().flat_map(|p| p.outer.iter().copied()));
+    let around = boxes(&limits);
+    let without = others
+        .map(|r| geosource::outlines::limits(r.id))
+        .filter(|l| boxes(l).intersects(&around))
+        .flatten()
+        .cloned()
+        .collect();
+    let earth = fetch::plan_natural_earth().dir(data);
+    let prior = geobuild::coast::Prior::read(&earth)
+        .context("the overview of the world is needed: `jmaps fetch` brings it")?;
+    let area = geobuild::coast::Area { limits, without };
+    Ok(geobuild::Own { area, prior })
 }
 
 /// What [`fusion`] made besides the feature file.
@@ -631,7 +677,16 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
         match part {
             Part::Features => {
                 let again = o.only.contains(&Part::Features);
-                osm = osm_features(data, region, &m.sources[0], &pbf, again, &progress)?;
+                let own = o.world.then(|| own_area(data, region)).transpose()?;
+                osm = osm_features(
+                    data,
+                    region,
+                    &m.sources[0],
+                    &pbf,
+                    again,
+                    own.as_ref(),
+                    &progress,
+                )?;
                 println!("map: {:.0} s", started.elapsed().as_secs_f64());
                 continue;
             }
@@ -648,12 +703,25 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
                 let tmp = tempfile::tempdir_in(&dir)?;
                 let world = tmp.path().join("world.jgf");
                 let meta = with_merged(&m.sources[1..], &fused);
+                if o.world {
+                    let opts = geobuild::TileOptions {
+                        max_zoom,
+                        meta,
+                        sparse_sea: true,
+                        ..Default::default()
+                    };
+                    geobuild::build_tiles(&features, &out, &opts, &progress)?;
+                    manifest::add_files(&mut m, &dir, &[part.file()])?;
+                    println!("{}: {:.0} s", part.file(), started.elapsed().as_secs_f64());
+                    continue;
+                }
                 geobuild::world::build(&earth.dir(data), &world, &meta, &progress)
                     .with_context(|| format!("run `jmaps fetch {region}` first"))?;
                 let opts = geobuild::TileOptions {
                     max_zoom,
                     world: Some(world),
                     meta,
+                    ..Default::default()
                 };
                 geobuild::build_tiles(&features, &out, &opts, &progress)?;
             }
@@ -705,6 +773,9 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
     m.sources.extend(fused.layers);
     m.sources.extend(heights);
     m.bbox = manifest::data_bbox(&features)?;
+    if o.world {
+        crate::world::add_known(&mut m, &dir, region)?;
+    }
     manifest::write(&dir, &m)?;
     if o.no_activate {
         println!("{region} {version} is built; `jmaps use {region} {version}` makes it current");
@@ -847,6 +918,7 @@ mod tests {
             only: only.to_vec(),
             skip: skip.to_vec(),
             without: Vec::new(),
+            world: false,
             no_activate: true,
             max_zoom: 14,
         };
