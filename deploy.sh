@@ -122,7 +122,7 @@ Jafari Maps — ./deploy.sh <команда>
   logs [компонент]        хвост журнала
   build                   собрать сервер и Web
   test                    проверки проекта, как в CI
-  data [list|fetch|build|verify]
+  data [list|fetch|import|build|verify]
                           данные карты региона DEPLOY_REGION; build — скачанное → карта
   sources [действие]      источники открытых данных в Hub: list, check, add…
   hub <команда>...        Data Hub: sync, import, pack, pack-map, publish, run; hub --help
@@ -171,7 +171,7 @@ cmd_doctor() {
     else ok "порт $p ($c)"; fi
   done
   if [[ -f $DATA/datasets/$DEPLOY_REGION/current ]]; then ok "карта $DEPLOY_REGION"
-  else no "карта $DEPLOY_REGION" "./deploy.sh data fetch, затем ./deploy.sh data build"; fi
+  else no "карта $DEPLOY_REGION" "./deploy.sh data fetch (скажет, откуда взять файл), затем data build"; fi
   return $bad
 }
 
@@ -217,7 +217,7 @@ cmd_up() {
     if [[ $DEPLOY_SKIP_BUILD != 1 ]]; then cmd_build; fi
     [[ -x $JMAPS && -f apps/web/dist/index.html ]] || die "нет сборки: ./deploy.sh build"
     [[ -f $DATA/datasets/$DEPLOY_REGION/current ]] ||
-      say "Внимание: карта $DEPLOY_REGION не собрана — ./deploy.sh data fetch, затем data build"
+      say "Внимание: карта $DEPLOY_REGION не собрана — ./deploy.sh data fetch (скажет, откуда взять файл), затем data build"
     local args=(--listen "$DEPLOY_BIND:$DEPLOY_PORT_SERVER" --state-dir "$DATA/server"
       --web "$ROOT/apps/web/dist" --trusted-origin "$(url_of web)")
     if [[ $DEPLOY_PRIVATE = 1 ]]; then args+=(--private); fi
@@ -262,7 +262,7 @@ cmd_logs() {
 }
 cmd_data() {
   local what=${1:-list}; shift || true
-  case $what in list | fetch | build | verify) ;; *) usage_error "data: list, fetch, build или verify" ;; esac
+  case $what in list | fetch | import | build | verify) ;; *) usage_error "data: list, fetch, import, build или verify" ;; esac
   if [[ $DEPLOY_SKIP_BUILD != 1 || ! -x $JMAPS ]]; then build_jmaps; fi
   if [[ $what = list ]]; then "$JMAPS" --data "$DATA" list; else "$JMAPS" --data "$DATA" "$what" "$DEPLOY_REGION" "$@"; fi
 }

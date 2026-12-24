@@ -180,6 +180,13 @@ pub fn fetch(data: &Path, o: &Fetch) -> Result<()> {
         }
         let (id, stem) = (region.id, region.file_stem());
         let split = "jmaps world split";
+        if region.origin == registry::Origin::Planet {
+            say!(
+                kk: "әлем шолуы осында. Ғаламшар файлын (100 ГБ-қа жуық) бағдарлама жүктемейді; ол дайын болғанда елдерді `{split}` кесіп алады",
+                ru: "обзор мира на месте. Файл планеты (около 100 ГБ) программа не загружает; когда он будет, страны из него вырежет `{split}`",
+                en: "the overview of the world is here. The planet file, about 100 GB, is not downloaded by this program; once you have it, `{split}` cuts the countries out of it");
+            return Ok(());
+        }
         if region.origin == registry::Origin::Cut {
             bail!(tr!(
                 kk: "{id} — біз бөлген ел бөлігі, оны ешкім жарияламайды: ғаламшар файлынан `{split}` кесіп алады",

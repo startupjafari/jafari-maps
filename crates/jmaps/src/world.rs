@@ -34,9 +34,9 @@ pub fn not_a_part(region: &str) -> String {
 
 pub fn no_overview() -> String {
     tr!(
-        kk: "Natural Earth әлем шолуы керек: оны кез келген `jmaps fetch <region>` әкеледі",
-        ru: "нужен обзор мира Natural Earth: его приносит любой `jmaps fetch <region>`",
-        en: "the overview of the world, Natural Earth, is needed: any `jmaps fetch <region>` brings it")
+        kk: "Natural Earth әлем шолуы керек: оны `jmaps fetch planet` әкеледі",
+        ru: "нужен обзор мира Natural Earth: его приносит `jmaps fetch planet`",
+        en: "the overview of the world, Natural Earth, is needed: `jmaps fetch planet` brings it")
 }
 
 /// Gives a finished dataset its place in the world. Its other files stay.

@@ -4,7 +4,8 @@
 Контракт — [P0_PLATFORM.md](P0_PLATFORM.md), раздел 1. Лицензии — [LICENSING.md](LICENSING.md).
 
 ```
-jmaps fetch kazakhstan                                    # карта OSM
+jmaps fetch kazakhstan                                    # обзор мира; скажет, где взять карту OSM
+jmaps import kazakhstan --source osm --version 261221 kazakhstan-261221.osm.pbf
 jmaps fetch kazakhstan --source overture                  # организации Overture Maps, 38 МБ
 jmaps fetch kazakhstan --source geonames                  # GeoNames, 5 МБ
 jmaps import kazakhstan --source openaddresses --version 261218 --license CC0-1.0 addresses.zip

@@ -31,7 +31,8 @@
 
 ```sh
 ./deploy.sh doctor        # проверить окружение
-./deploy.sh data fetch    # назовёт размер; скачает с --confirm-mb <МБ>
+./deploy.sh data fetch    # принесёт обзор мира и скажет, где взять файл страны: robots.txt Geofabrik программам его не отдаёт
+./deploy.sh data import --source osm --version 261221 kazakhstan-261221.osm.pbf
 ./deploy.sh data build    # собрать карту
 ./deploy.sh up            # http://127.0.0.1:9200
 ```
