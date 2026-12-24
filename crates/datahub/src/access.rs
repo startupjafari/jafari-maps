@@ -226,8 +226,6 @@ impl Gate {
         let Some(given) = given else {
             return Err(Refusal::Unauthorized);
         };
-        let ip = network(ip);
-        self.limited(ip, now)?;
         let list = read(&self.file).map_err(|e| {
             tracing::error!(error = format!("{e:#}"), "the tokens cannot be read");
             Refusal::Broken
@@ -240,7 +238,12 @@ impl Gate {
                 known = Some(&t.name);
             }
         }
+        // The token first and the limit after it: behind one proxy all readers
+        // have one address, and a stranger there must not shut the others out.
+        // A right token is not a guess, and looking at a wrong one costs a hash.
         let Some(name) = known else {
+            let ip = network(ip);
+            self.limited(ip, now)?;
             self.wrong(ip, now);
             return Err(Refusal::Unauthorized);
         };
@@ -383,14 +386,15 @@ mod tests {
             let r = gate.check(HOME, &bearer("jmh_wrong"), start);
             assert_eq!(r, Err(Refusal::Unauthorized));
         }
-        let r = gate.check(HOME, &bearer(&good), start);
-        assert_eq!(r, Err(Refusal::Limited(PERIOD)));
+        let wrong = |now| gate.check(HOME, &bearer("jmh_wrong"), now);
+        assert_eq!(wrong(start), Err(Refusal::Limited(PERIOD)));
+        // Others behind the same proxy read on, and that forgives nothing.
+        assert_eq!(gate.check(HOME, &bearer(&good), start), Ok(()));
+        assert_eq!(wrong(start), Err(Refusal::Limited(PERIOD)));
         assert_eq!(gate.check(other, &bearer(&good), start), Ok(()));
         let later = start + PERIOD;
-        assert_eq!(gate.check(HOME, &bearer(&good), later), Ok(()));
         // The count starts anew.
-        let r = gate.check(HOME, &bearer("jmh_wrong"), later);
-        assert_eq!(r, Err(Refusal::Unauthorized));
+        assert_eq!(wrong(later), Err(Refusal::Unauthorized));
         assert_eq!(gate.check(HOME, &bearer(&good), later), Ok(()));
     }
 
