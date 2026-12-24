@@ -31,7 +31,7 @@ import { usePhone } from './lib/media';
 import { go, listen, nav, useNav } from './lib/nav';
 import { loadSession, onSessionEnd, session, useSession } from './lib/session';
 import { useStore } from './lib/store';
-import { isWorld, world } from './lib/world';
+import { frameOf, isWorld, world } from './lib/world';
 import { framing, mapState, mount, type PinSpec, usePins } from './map/controller';
 import { useMe } from './map/me';
 
@@ -121,7 +121,7 @@ function Boot() {
       const country = isWorld(current) && world.get().info?.members.find((m) => m.id === d?.id);
       if (country) {
         // The map stays: the address only names a part of it.
-        if (n.dataset !== prev.dataset && !n.camera) map?.fitBounds(country.bbox, { padding: framing(32) });
+        if (n.dataset !== prev.dataset && !n.camera) map?.fitBounds(frameOf(country), { padding: framing(32) });
       } else if (d) datasets.set({ current: d, home: null });
     });
   }, []);

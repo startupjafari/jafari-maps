@@ -4,6 +4,7 @@ import { useLang } from '../../i18n';
 import { ApiError, isAbort } from '../../lib/api';
 import { type CatalogLayer, getMarks, isBase, type LayerMarks, layerParam, NO_MARKS } from '../../lib/catalog';
 import { useDataset } from '../../lib/data';
+import { seen } from '../../lib/geo';
 import { MAX_LAYERS, useNav } from '../../lib/nav';
 import { createStore, useStore } from '../../lib/store';
 import { mapArea, useMap } from '../../map/controller';
@@ -32,9 +33,8 @@ export function windowOf(map: JafariMap): View | null {
       if (p.every(Number.isFinite)) pts.push(p);
     }
   if (pts.length < 3) return null;
-  const xs = pts.map((p) => p[0]);
-  const ys = pts.map((p) => p[1]);
-  const bbox: View['bbox'] = [Math.max(-180, Math.min(...xs)), Math.max(-85, Math.min(...ys)), Math.min(180, Math.max(...xs)), Math.min(85, Math.max(...ys))];
+  const [w, s, e, n] = seen(pts, map.camera().center);
+  const bbox: View['bbox'] = [w, Math.max(-85, s), e, Math.min(85, n)];
   return bbox[2] > bbox[0] && bbox[3] > bbox[1] ? { bbox, zoom: Math.floor(map.camera().zoom) } : null;
 }
 

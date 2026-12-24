@@ -1,4 +1,5 @@
 import type { Bounds, DatasetInfo, Language, LngLat } from '@jafari/maps';
+import { halves } from './geo';
 
 export interface Hit {
   id: string;
@@ -160,7 +161,22 @@ const partial = new WeakSet<Hit[]>();
 /** Not every country of the world was asked in time. */
 export const isPartial = (hits: Hit[]) => partial.has(hits);
 
-export const search = (p: SearchParams, signal?: AbortSignal) =>
+/** An area over the 180th meridian is asked for in two parts. */
+export async function search(p: SearchParams, signal?: AbortSignal): Promise<Hit[]> {
+  const parts = p.bbox ? halves(p.bbox) : [undefined];
+  const found = await Promise.all(parts.map((bbox) => searchIn({ ...p, bbox }, signal)));
+  if (found.length === 1) return found[0]!;
+  const ids = new Set<string>();
+  const hits = found
+    .flat()
+    .filter((h) => !ids.has(h.id) && ids.add(h.id))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, p.limit);
+  if (found.some(isPartial)) partial.add(hits);
+  return hits;
+}
+
+const searchIn = (p: SearchParams, signal?: AbortSignal) =>
   api<{ hits: Hit[]; partial?: boolean }>(
     `/search?${query({
       q: p.q,

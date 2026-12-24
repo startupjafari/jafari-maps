@@ -44,6 +44,8 @@ export interface DatasetInfo {
   terrain?: { max_zoom: number; bbox: Bounds } | null;
   /** The map of the world: the overview and all installed countries as one dataset. */
   composite?: boolean;
+  /** What to show of a country on both sides of the 180th meridian, for `fitBounds`: east is more than 180. */
+  frame?: Bounds;
 }
 
 /** Ways to show heights. All of them are off at first and do nothing without `dataset.terrain`. */

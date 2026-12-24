@@ -113,7 +113,28 @@ export function boundsOf(points: Iterable<LngLat>): Bounds | null {
   return b;
 }
 
-export const inBounds = ([x, y]: LngLat, b: Bounds) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+/** East may be more than 180: such a box goes over the 180th meridian. */
+export const inBounds = ([x, y]: LngLat, b: Bounds) => x + Math.ceil((b[0] - x) / 360) * 360 <= b[2] && y >= b[1] && y <= b[3];
+
+/** The same box with its west on the earth, once round at most. */
+export function onEarth([w, s, e, n]: Bounds): Bounds {
+  if (e - w >= 360) return [-180, s, 180, n];
+  const turn = Math.floor((w + 180) / 360) * 360;
+  return [w - turn, s, e - turn, n];
+}
+
+/** The box of what is seen around `centre`: points come from the map as -180..180, whichever side of the 180th meridian they are on. */
+export function seen(points: readonly LngLat[], [centre]: LngLat): Bounds {
+  const xs = points.map(([x]) => centre + ((((x - centre + 180) % 360) + 360) % 360) - 180);
+  const ys = points.map((p) => p[1]);
+  return onEarth([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]);
+}
+
+/** What the server is asked for: a box over the 180th meridian is two. */
+export function halves(b: Bounds): Bounds[] {
+  const [w, s, e, n] = onEarth(b);
+  return e > 180 ? [[w, s, 180, n], [-180, s, e - 360, n]] : [[w, s, e, n]];
+}
 
 /** Metres in one CSS pixel: a 512 px tile spans the world at zoom 0. */
 export const metresPerPixel = (lat: number, zoom: number) => (Math.cos(lat * rad) * 2 * Math.PI * A) / (512 * 2 ** zoom);

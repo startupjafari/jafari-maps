@@ -45,6 +45,15 @@ it('shows the only country whole', async () => {
   expect(datasets.get()).toMatchObject({ current: whole, home: kz.bbox });
 });
 
+it('shows a country at the 180th meridian without the rest of the world', async () => {
+  const frame: DatasetInfo['bbox'] = [176.8, -21, 181.9, -12];
+  const fiji = set('fiji', '1', [-180, -21, 180, -12], { frame });
+  answers['/api/v1/datasets'] = [fiji, kz, whole];
+  answers['/api/v1/world'] = { ...info, members: [kz, fiji] };
+  await loadDatasets('fiji');
+  expect(datasets.get().home).toEqual(frame);
+});
+
 it('works as before without a world', async () => {
   answers['/api/v1/datasets'] = [kz];
   await loadDatasets('kazakhstan');

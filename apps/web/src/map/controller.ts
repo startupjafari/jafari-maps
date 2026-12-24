@@ -10,7 +10,8 @@ import type {
   Padding,
 } from '@jafari/maps';
 import { useEffect, useMemo, useRef } from 'react';
-import { centreFor, inBounds } from '../lib/geo';
+import { centreFor, inBounds, seen } from '../lib/geo';
+import { frameOf } from '../lib/world';
 import { isPhone } from '../lib/media';
 import { nav, refine } from '../lib/nav';
 import { resolvedTheme, settings, useTheme } from '../lib/settings';
@@ -56,7 +57,7 @@ interface Handlers {
 }
 
 /** Loads the engine and creates the map. Returns the teardown. */
-export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Handlers, home: Bounds = dataset.bbox): () => void {
+export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Handlers, home: Bounds = frameOf(dataset)): () => void {
   let gone = false;
   let map: JafariMap | null = null;
   const off: (() => void)[] = [];
@@ -202,9 +203,7 @@ export function viewBounds(): Bounds | null {
   const [l, t, r, b] = [covered.left, covered.top + dock(), a.width - covered.right, a.height - covered.bottom];
   const pts = ([[l, t], [r, t], [r, b], [l, b]] as [number, number][]).map((p) => map.unproject(p)).filter((p) => p.every(Number.isFinite));
   if (pts.length < 4) return null;
-  const xs = pts.map((p) => p[0]);
-  const ys = pts.map((p) => p[1]);
-  return [Math.max(-180, Math.min(...xs)), Math.min(...ys), Math.min(180, Math.max(...xs)), Math.max(...ys)];
+  return seen(pts, map.camera().center);
 }
 
 export const inView = (p: LngLat) => {

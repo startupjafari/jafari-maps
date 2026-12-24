@@ -1,6 +1,6 @@
 import type { LngLat } from '@jafari/maps';
 import { describe, expect, it } from 'vitest';
-import { centreFor, densify, distance, formatCoords, parseCoords, ringArea, scaleBar, selfIntersects } from './geo';
+import { centreFor, densify, distance, formatCoords, halves, inBounds, parseCoords, ringArea, scaleBar, seen, selfIntersects } from './geo';
 
 describe('geodesy', () => {
   it('matches the published Vincenty example, like geocore', () => {
@@ -70,5 +70,22 @@ describe('centreFor', () => {
     // 256 px of a world of 512: half a turn.
     expect(centreFor([90, 0], 0, 0, [128, 0])[0]).toBeCloseTo(0, 9);
     expect(centreFor([0, 0], 2, 0, [0, 100])[1]).toBeGreaterThan(0);
+  });
+});
+
+describe('the 180th meridian', () => {
+  it('is inside of what is seen, not its two ends', () => {
+    const view = seen([[178, -19], [-178, -19], [-178, -15], [178, -15]], [179.5, -17]);
+    expect(view).toEqual([178, -19, 182, -15]);
+    expect(seen([[178, 1], [-178, 2]], [-179.5, 1])).toEqual([178, 1, 182, 2]);
+    expect(seen([[70, 40], [80, 50]], [75, 45])).toEqual([70, 40, 80, 50]);
+    expect([[179, -17], [-179, -17], [0, -17], [-177, -17]].map((p) => inBounds(p as LngLat, view))).toEqual([true, true, false, false]);
+  });
+  it('cuts a box for the server', () => {
+    expect(halves([178, -19, 182, -15])).toEqual([[178, -19, 180, -15], [-180, -19, -178, -15]]);
+    expect(halves([-182, 0, -178, 1])).toEqual([[178, 0, 180, 1], [-180, 0, -178, 1]]);
+    expect(halves([70, 40, 80, 50])).toEqual([[70, 40, 80, 50]]);
+    expect(halves([-180, -85, 180, 85])).toEqual([[-180, -85, 180, 85]]);
+    expect(halves([-300, -85, 200, 85])).toEqual([[-180, -85, 180, 85]]);
   });
 });

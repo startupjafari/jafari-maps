@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type Mark, NO_MARKS, readCatalog, readMarks } from '../../lib/catalog';
+import { joinMarks, type Mark, NO_MARKS, readCatalog, readMarks } from '../../lib/catalog';
 import { MarkCache, widen } from './cache';
 import { classOpacity, draw, textOn } from './draw';
 import { markRadius, spread } from './spread';
@@ -28,6 +28,14 @@ describe('the cache of marks', () => {
     c.find('a', view);
     c.put('c', view, marks(3));
     expect([c.find('a', view)?.total, c.find('b', view), c.find('c', view)?.total]).toEqual([1, null, 3]);
+  });
+  it('goes over the 180th meridian', () => {
+    const c = new MarkCache();
+    c.put('a', { bbox: widen([178, -19, 182, -15]), zoom: 6 }, marks(1));
+    expect(c.find('a', { bbox: [-179, -18, -178, -16], zoom: 6 })?.total).toBe(1);
+    expect(c.find('a', { bbox: [-170, -18, -169, -16], zoom: 6 })).toBeNull();
+    const one = { ...NO_MARKS, total: 1, repeatedAll: 5 };
+    expect(joinMarks({ a: one, b: one }, { a: { ...one, partial: true } })).toEqual({ a: { ...one, total: 2, repeated: 0, partial: true }, b: one });
   });
   it('does not leave the world', () => {
     expect(widen([-179, -84, 179, 84])).toEqual([-180, -85.0511, 180, 85.0511]);

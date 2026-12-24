@@ -2437,6 +2437,13 @@ components:
           properties: { max_zoom: { type: integer, maximum: 13 }, bbox: { $ref: '#/components/schemas/Box' } }
         profiles: { type: array, items: { $ref: '#/components/schemas/Profile' } }
         composite: { type: boolean, description: 'Составной набор world: основа мира и все установленные страны. Поля нет — обычный набор.' }
+        frame:
+          type: array
+          description: 'Рамка страны, лежащей по обе стороны 180-го меридиана: запад, юг, восток, север, где восток больше 180. Её bbox — вокруг всего мира. Поля нет — рамка и есть bbox.'
+          minItems: 4
+          maxItems: 4
+          items: { type: number }
+          example: [176.8, -21.1, 181.9, -12.3]
     World:
       type: object
       required: [id, version, base, members, apart, missing]

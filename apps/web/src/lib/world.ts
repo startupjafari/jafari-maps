@@ -42,7 +42,10 @@ export const getWorld = (signal?: AbortSignal) => api<WorldInfo>('/world', { sig
 const getRegion = ([lon, lat]: LngLat, signal: AbortSignal) => api<Region>(`/world/at?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`, { signal });
 
 /** Where to open the map when the address does not say: one country is shown whole, several as the world. */
-export const homeOf = (info: WorldInfo): Bounds => (info.members.length === 1 ? info.members[0]!.bbox : info.base.bbox);
+export const homeOf = (info: WorldInfo): Bounds => (info.members.length === 1 ? frameOf(info.members[0]!) : info.base.bbox);
+
+/** What to show of a dataset: a country at the 180th meridian has a `bbox` round the whole world. */
+export const frameOf = (d: Pick<DatasetInfo, 'bbox' | 'frame'>): Bounds => d.frame ?? d.bbox;
 
 /** The dataset of an object of the world, else the one that is open. */
 export function ownerOf(dataset: DatasetInfo | null, id: string | undefined): DatasetInfo | null {

@@ -1,5 +1,6 @@
 import type { Bounds } from '@jafari/maps';
 import type { LayerMarks } from '../../lib/catalog';
+import { onEarth } from '../../lib/geo';
 
 export interface View {
   bbox: Bounds;
@@ -12,12 +13,16 @@ interface Entry extends View {
 }
 
 const LAT = 85.0511;
-const covers = (a: Bounds, b: Bounds) => a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3];
+function covers(a: Bounds, b: Bounds): boolean {
+  // The same window may be written on either side of the 180th meridian.
+  const east = b[2] + Math.ceil((a[0] - b[0]) / 360) * 360;
+  return (a[2] - a[0] >= 360 || east <= a[2]) && a[1] <= b[1] && a[3] >= b[3];
+}
 
 /** The window with a margin on every side: a small move stays inside of what is loaded. */
 export function widen([w, s, e, n]: Bounds, margin = 0.3): Bounds {
   const [dx, dy] = [(e - w) * margin, (n - s) * margin];
-  return [Math.max(-180, w - dx), Math.max(-LAT, s - dy), Math.min(180, e + dx), Math.min(LAT, n + dy)];
+  return onEarth([w - dx, Math.max(-LAT, s - dy), e + dx, Math.min(LAT, n + dy)]);
 }
 
 /** Answers of the server, one entry for a layer in a window. The oldest go first. */
