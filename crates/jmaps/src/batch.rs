@@ -5,9 +5,10 @@
 //! A country is built and checked before the copy of its extract is deleted.
 //! What was done stands in a journal, so a run can stop at any moment and the
 //! next one goes on. One country that fails does not stop the others; a disk
-//! or a memory that gets short does.
+//! that gets short does. Several countries may be built at once: `jobs.rs`.
 
 use crate::data::region_dir;
+use crate::jobs::{self, End, Need, Slot};
 use anyhow::{Context, Result, bail, ensure};
 use clitext::{Lang, say, tr};
 use geobuild::manifest::{self, Manifest};
@@ -20,6 +21,8 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 #[derive(clap::Subcommand)]
@@ -86,6 +89,14 @@ pub struct Choice {
     /// are left out where they would.
     #[arg(long, value_name = "SIZE", value_parser = size, default_value = "5GB")]
     pub memory: u64,
+    /// Build so many countries at once, large ones first. Small ones fill what
+    /// is left of the memory
+    #[arg(long, value_name = "N", default_value_t = 1,
+        value_parser = clap::value_parser!(u8).range(1..=64))]
+    pub jobs: u8,
+    /// Memory for all builds that run at once
+    #[arg(long, value_name = "SIZE", value_parser = size, default_value = "8GB")]
+    pub total_memory: u64,
     /// Keep so much free on the disk of a directory, as `/mnt/w:40GB`. Give
     /// the disk that really holds the data: on WSL that is a disk of Windows,
     /// and `df` inside shows space that is not there.
@@ -259,6 +270,21 @@ fn rates(entries: &[Entry]) -> Rates {
         routes: share(&|f| f == ROUTES, MEASURED.routes),
         ..MEASURED
     }
+}
+
+/// Memory of a build, routes too: at least, and for a byte of the extract.
+/// Measured on Fiji, New Zealand and the south of Germany, 24.12.2026.
+const MEMORY: (u64, f64) = (400_000_000, 1.2);
+/// A sea that is much larger than its extract.
+const HUNGRY: [(&str, u64); 1] = [("antarctica", 3_300_000_000)];
+
+/// What a build of a country will take; what it took before says it best.
+fn memory(region: &str, source: u64, entries: &[Entry]) -> u64 {
+    let before = entries.iter().filter(|e| e.ok && e.region == region);
+    let before = before.map(|e| e.memory).max().unwrap_or(0);
+    let known = HUNGRY.iter().find(|h| h.0 == region).map_or(0, |h| h.1);
+    let about = MEMORY.0 + (source as f64 * MEMORY.1) as u64;
+    about.max(known).max(before)
 }
 
 impl Rates {
@@ -440,6 +466,7 @@ fn plan(data: &Path, o: &Choice) -> Result<()> {
     // Results of the countries before, and all that one country needs. With
     // `--store` results leave the disk where they are made.
     let (mut before, mut peak, mut sources) = (0, 0, 0);
+    let mut temporary = Vec::new();
     for (n, batch) in all.iter().take(taken).enumerate() {
         for r in batch {
             let source = source_bytes(r, o);
@@ -454,6 +481,7 @@ fn plan(data: &Path, o: &Choice) -> Result<()> {
             sum += result;
             sources += source;
             peak = peak.max(before + most);
+            temporary.push(most - if o.store.is_none() { result } else { 0 });
             if o.store.is_none() {
                 before += result;
             }
@@ -471,6 +499,11 @@ fn plan(data: &Path, o: &Choice) -> Result<()> {
                 gb(sum)
             );
         }
+    }
+    if o.jobs > 1 {
+        // At worst the largest ones run at once, with all results here.
+        temporary.sort_unstable_by(|a, b| b.cmp(a));
+        peak = before + temporary.iter().take(o.jobs.into()).sum::<u64>();
     }
     let (from, all, most) = (gb(sources), gb(sum), gb(peak));
     say!(
@@ -594,10 +627,11 @@ fn status(data: &Path) -> Result<()> {
 
 // -------------------------------------------------------------------- run --
 
-/// Why a country could not be made: one is not a reason to stop, the other is.
+/// Why a country could not be made.
 enum Stop {
     Region(anyhow::Error),
-    All(anyhow::Error),
+    /// Told to break off, for good or until there is more room.
+    Halted,
 }
 
 impl<E: Into<anyhow::Error>> From<E> for Stop {
@@ -608,8 +642,8 @@ impl<E: Into<anyhow::Error>> From<E> for Stop {
 
 fn go(data: &Path, o: &Run) -> Result<()> {
     std::fs::create_dir_all(data.join("world"))?;
-    let lock = File::create(data.join("world/lock"))?;
-    if lock.try_lock().is_err() {
+    let held = File::create(data.join("world/lock"))?;
+    if held.try_lock().is_err() {
         let dir = data.display();
         bail!(tr!(
             kk: "{dir} ішінде басқа `jmaps world run` жұмыс істеп тұр",
@@ -628,61 +662,72 @@ fn go(data: &Path, o: &Run) -> Result<()> {
         crate::world::no_overview()
     );
     let taken = o.choice.batches.unwrap_or(batches.len()).min(batches.len());
-    let (mut fine, mut failed) = (0, Vec::new());
-    for (n, batch) in batches.iter().take(taken).enumerate() {
-        let (n, size) = (n + 1, batch.len());
-        say!(kk: "{taken} топтың {n}-і: {size} өңір", ru: "пачка {n} из {taken}, регионов: {size}", en: "batch {n} of {taken}: {size} regions");
-        for region in batch {
-            let mut e = Entry {
-                region: region.id.into(),
-                ..Entry::default()
-            };
-            let mut copied = None;
-            let result = country(data, o, region, &mut e, &mut copied);
-            if result.is_err() {
-                clear(data, region, copied.filter(|_| !o.keep_sources));
-            }
-            e.time = manifest::now();
-            for r in &o.choice.reserve {
-                e.free.insert(r.dir.display().to_string(), free(&r.dir)?);
-            }
-            match result {
-                Ok(true) => {
-                    e.ok = true;
-                    note(data, &e)?;
-                    fine += 1;
-                    let (id, version, time) = (&e.region, &e.version, e.build_seconds);
-                    let size = e.files.values().sum::<u64>() as f64 / 1e6;
-                    let memory = e.memory as f64 / 1e6;
-                    say!(
-                        kk: "{id} {version}: {size:.1} МБ, {time:.0} с, жад {memory:.0} МБ",
-                        ru: "{id} {version}: {size:.1} МБ за {time:.0} с, память {memory:.0} МБ",
-                        en: "{id} {version}: {size:.1} MB in {time:.0} s, {memory:.0} MB of memory");
-                    if !e.error.is_empty() {
-                        println!("  {}", e.error);
-                    }
-                }
-                Ok(false) => {
-                    let (id, version) = (&e.region, &e.version);
-                    say!(kk: "{id} {version} дайын тұр", ru: "{id} {version} уже есть", en: "{id} {version} is here already");
-                }
-                Err(Stop::Region(why)) => {
-                    e.error = format!("{why:#}");
-                    let word = tr!(kk: "қате", ru: "ошибка", en: "failed");
-                    eprintln!("{}: {word}: {}", e.region, e.error);
-                    note(data, &e)?;
-                    failed.push(region.id);
-                }
-                Err(Stop::All(why)) => {
-                    let id = region.id;
-                    return Err(why.context(tr!(
-                        kk: "{id} өңірінде тоқтады", ru: "остановлено на {id}", en: "stopped at {id}")));
-                }
-            }
+    let entries = journal(data)?;
+    let work = |(n, region): (usize, &'static Region)| {
+        let source = source_bytes(region, &o.choice);
+        Work {
+            batch: n + 1,
+            region,
+            source,
+            memory: memory(region.id, source, &entries),
+            heights: heights(data, region.id),
         }
+    };
+    let batches = &batches[..taken];
+    let mut works: Vec<Work> = batches
+        .iter()
+        .enumerate()
+        .flat_map(|(n, b)| b.iter().map(move |r| (n, *r)))
+        .map(work)
+        .collect();
+    let (jobs, size) = (o.choice.jobs, works.len());
+    if jobs > 1 {
+        works.sort_by_key(|w| (std::cmp::Reverse(w.memory), w.region.id));
+        let limit = gb(o.choice.total_memory);
+        say!(kk: "өңірлер: {size}, бір мезетте {jobs} дейін, жады {limit:.1} ГБ дейін", ru: "регионов: {size}, одновременно до {jobs}, памяти до {limit:.1} ГБ", en: "{size} regions, up to {jobs} at once with up to {limit:.1} GB of memory");
+        std::fs::create_dir_all(data.join("world/logs"))?;
     }
+    let run = Going {
+        data,
+        o,
+        rates: Mutex::new(rates(&entries)),
+        journal: Mutex::new(()),
+        batch: Mutex::new(0),
+        sizes: batches.iter().map(Vec::len).collect(),
+        fine: Mutex::new(0),
+        failed: Mutex::new(Vec::new()),
+    };
+    signals()?;
+    let host = jobs::Host {
+        jobs: jobs.into(),
+        memory: o.choice.total_memory,
+        each: o.choice.memory,
+        need: &|w: &Work| run.need(w),
+        room: &|need| room(data, &o.choice, need),
+        spare: &spare,
+        asked: &|| {
+            ASKED.load(Ordering::Relaxed).then(|| {
+                anyhow::Error::msg(tr!(
+                    kk: "сигнал бойынша тоқтады; сол команда жалғастырады",
+                    ru: "остановлено по сигналу; та же команда продолжит",
+                    en: "stopped by a signal; the same command goes on"))
+            })
+        },
+        // As after a power failure: the next run cleans up.
+        leave: &|| std::process::exit(1),
+        later: &|w| {
+            let id = w.region.id;
+            say!(kk: "{id}: жад не дискі жетпеді, кейінірек қайта жиналады", ru: "{id}: не хватило памяти или диска, соберётся позже", en: "{id}: memory or disk got short, it is built later");
+        },
+    };
+    let result = jobs::drive(works, &host, &|w, slot| run.one(w, slot));
+    let fine = *lock(&run.fine);
+    let failed = lock(&run.failed).clone();
     let (bad, names) = (failed.len(), failed.join(", "));
-    say!(kk: "жиналғаны: {fine}, қатемен біткені: {bad}", ru: "собрано: {fine}, с ошибкой: {bad}", en: "{fine} built, {bad} failed");
+    if result.is_ok() || jobs > 1 {
+        say!(kk: "жиналғаны: {fine}, қатемен біткені: {bad}", ru: "собрано: {fine}, с ошибкой: {bad}", en: "{fine} built, {bad} failed");
+    }
+    result?;
     ensure!(
         failed.is_empty(),
         tr!(kk: "қатемен біткендер: {names}", ru: "с ошибкой: {names}", en: "failed: {names}")
@@ -690,27 +735,254 @@ fn go(data: &Path, o: &Run) -> Result<()> {
     Ok(())
 }
 
+/// A country to be built and what is known of it before.
+#[derive(Clone)]
+struct Work {
+    batch: usize,
+    region: &'static Region,
+    source: u64,
+    memory: u64,
+    /// The heights of the version before go into the new one; on another disk
+    /// that is a copy.
+    heights: u64,
+}
+
+fn heights(data: &Path, region: &str) -> u64 {
+    let bytes = || {
+        let dir = region_dir(data, region).ok()?.join(done(data, region)?);
+        Some(
+            manifest::read(&dir)
+                .ok()?
+                .files
+                .get(manifest::TERRAIN)?
+                .bytes,
+        )
+    };
+    bytes().unwrap_or(0)
+}
+
+/// What the builds of one run have in common.
+struct Going<'a> {
+    data: &'a Path,
+    o: &'a Run,
+    rates: Mutex<Rates>,
+    /// Held while a line is written.
+    journal: Mutex<()>,
+    /// The last batch that was announced, and the sizes of all.
+    batch: Mutex<usize>,
+    sizes: Vec<usize>,
+    fine: Mutex<usize>,
+    failed: Mutex<Vec<&'static str>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl Going<'_> {
+    fn need(&self, w: &Work) -> Need {
+        let (rates, o) = (*lock(&self.rates), &self.o.choice);
+        let routes = Rates::routes_fit(w.source, o);
+        let store = o.store.as_ref().map(|_| rates.result(w.source, routes));
+        Need {
+            memory: w.memory,
+            disk: rates.peak(w.source, routes) + w.heights,
+            store: store.unwrap_or(0),
+        }
+    }
+
+    fn note(&self, e: &Entry) -> Result<()> {
+        let _held = lock(&self.journal);
+        note(self.data, e)?;
+        *lock(&self.rates) = rates(&journal(self.data)?);
+        Ok(())
+    }
+
+    /// Several children at once have a log each.
+    fn log(&self, region: &str) -> PathBuf {
+        let dir = self.data.join("world");
+        if self.o.choice.jobs > 1 {
+            dir.join("logs").join(format!("{region}.log"))
+        } else {
+            dir.join("last.log")
+        }
+    }
+
+    fn one(&self, w: &Work, slot: &Slot) -> End {
+        self.build(w, slot).unwrap_or_else(|why| {
+            let id = w.region.id;
+            End::Stop(why.context(tr!(
+                kk: "{id} өңірінде тоқтады", ru: "остановлено на {id}", en: "stopped at {id}")))
+        })
+    }
+
+    fn build(&self, w: &Work, slot: &Slot) -> Result<End> {
+        let (data, o, region) = (self.data, self.o, w.region);
+        if o.choice.jobs == 1 {
+            let mut last = lock(&self.batch);
+            if *last != w.batch {
+                *last = w.batch;
+                let (n, taken, size) = (w.batch, self.sizes.len(), self.sizes[w.batch - 1]);
+                say!(kk: "{taken} топтың {n}-і: {size} өңір", ru: "пачка {n} из {taken}, регионов: {size}", en: "batch {n} of {taken}: {size} regions");
+            }
+        } else {
+            say!(kk: "{} басталды", ru: "{}: начат", en: "{} has begun", region.id);
+        }
+        let mut e = Entry {
+            region: region.id.into(),
+            ..Entry::default()
+        };
+        let mut copied = None;
+        let at = At {
+            data,
+            o,
+            slot,
+            log: &self.log(region.id),
+        };
+        let result = country(&at, region, &mut e, &mut copied);
+        if result.is_err() {
+            clear(data, region, copied.filter(|_| !o.keep_sources));
+        }
+        e.time = manifest::now();
+        for r in &o.choice.reserve {
+            e.free.insert(r.dir.display().to_string(), free(&r.dir)?);
+        }
+        match result {
+            Ok(true) => {
+                e.ok = true;
+                self.note(&e)?;
+                *lock(&self.fine) += 1;
+                let (id, version, time) = (&e.region, &e.version, e.build_seconds);
+                let size = e.files.values().sum::<u64>() as f64 / 1e6;
+                let memory = e.memory as f64 / 1e6;
+                say!(
+                    kk: "{id} {version}: {size:.1} МБ, {time:.0} с, жад {memory:.0} МБ",
+                    ru: "{id} {version}: {size:.1} МБ за {time:.0} с, память {memory:.0} МБ",
+                    en: "{id} {version}: {size:.1} MB in {time:.0} s, {memory:.0} MB of memory");
+                if !e.error.is_empty() {
+                    println!("  {}", e.error);
+                }
+                if o.choice.jobs > 1 {
+                    // Those of failures stay.
+                    std::fs::remove_file(at.log).ok();
+                }
+            }
+            Ok(false) => {
+                let (id, version) = (&e.region, &e.version);
+                say!(kk: "{id} {version} дайын тұр", ru: "{id} {version} уже есть", en: "{id} {version} is here already");
+            }
+            Err(Stop::Region(why)) => {
+                e.error = format!("{why:#}");
+                let word = tr!(kk: "қате", ru: "ошибка", en: "failed");
+                eprintln!("{}: {word}: {}", e.region, e.error);
+                self.note(&e)?;
+                lock(&self.failed).push(region.id);
+            }
+            Err(Stop::Halted) => return Ok(End::Halted),
+        }
+        Ok(End::Done)
+    }
+}
+
+/// Where a country is built and who watches it.
+struct At<'a> {
+    data: &'a Path,
+    o: &'a Run,
+    slot: &'a Slot,
+    log: &'a Path,
+}
+
+static ASKED: AtomicBool = AtomicBool::new(false);
+
+/// Builds are in groups of processes of their own, so that a signal from the
+/// terminal comes here only and they are ended in order.
+#[cfg(unix)]
+fn signals() -> Result<()> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .build()?;
+    let (mut stop, mut end) = {
+        let _in = runtime.enter();
+        (
+            signal(SignalKind::interrupt())?,
+            signal(SignalKind::terminate())?,
+        )
+    };
+    std::thread::spawn(move || {
+        runtime.block_on(async {
+            tokio::select! { _ = stop.recv() => {}, _ = end.recv() => {} }
+            ASKED.store(true, Ordering::Relaxed);
+            tokio::select! { _ = stop.recv() => {}, _ = end.recv() => {} }
+            // Asked twice: at once. The builds see that nobody waits for them.
+            std::process::exit(1);
+        });
+    });
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn signals() -> Result<()> {
+    Ok(())
+}
+
+const PARENT: &str = "JMAPS_PARENT";
+
+/// A build that was started by a run ends with it, however the run ended:
+/// the next run must find nobody writing.
+pub fn follow_parent() {
+    #[cfg(unix)]
+    if let Some(parent) = std::env::var(PARENT)
+        .ok()
+        .and_then(|p| p.parse::<i32>().ok())
+    {
+        std::thread::spawn(move || {
+            let here =
+                || rustix::process::getppid().is_some_and(|p| p.as_raw_nonzero().get() == parent);
+            while here() {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            std::process::exit(1);
+        });
+    }
+}
+
+/// Memory that the system can give without swapping.
+fn spare() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let line = text.lines().find(|l| l.starts_with("MemAvailable:"))?;
+    let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kb * 1024)
+}
+
 /// What is never filled of the disks with data.
 const SPARE: u64 = 5_000_000_000;
 
-fn short(dir: &Path, free: u64, keep: u64, need: u64) -> Stop {
+fn short(dir: &Path, free: u64, keep: u64, need: u64) -> anyhow::Error {
     let (dir, have, keep, need) = (dir.display(), gb(free), gb(keep), gb(need));
-    Stop::All(anyhow::Error::msg(tr!(
+    anyhow::Error::msg(tr!(
         kk: "{dir} дискінде {have:.1} ГБ бос; {keep:.1} ГБ бос қалуы керек және {need:.1} ГБ қажет",
         ru: "на диске {dir} свободно {have:.1} ГБ; {keep:.1} ГБ должны остаться и {need:.1} ГБ нужны",
-        en: "{have:.1} GB are free on the disk of {dir}, {keep:.1} GB have to stay free and {need:.1} GB are needed")))
+        en: "{have:.1} GB are free on the disk of {dir}, {keep:.1} GB have to stay free and {need:.1} GB are needed"))
 }
 
-/// Is there room for `need` more bytes everywhere?
-fn room(data: &Path, o: &Run, need: u64) -> Result<(), Stop> {
+/// Is there room for so much more everywhere?
+fn room(data: &Path, o: &Choice, need: Need) -> Result<()> {
     let own = Reserve {
         dir: data.into(),
         bytes: SPARE,
     };
-    for r in o.choice.reserve.iter().chain([&own]) {
-        let free = free(&r.dir).map_err(Stop::All)?;
-        if free < r.bytes.saturating_add(need) {
-            return Err(short(&r.dir, free, r.bytes, need));
+    for r in o.reserve.iter().chain([&own]) {
+        let free = free(&r.dir)?;
+        if free < r.bytes.saturating_add(need.disk) {
+            return Err(short(&r.dir, free, r.bytes, need.disk));
+        }
+    }
+    if let Some(store) = o.store.as_ref().filter(|_| need.store > 0) {
+        std::fs::create_dir_all(store)?;
+        let free = free(store)?;
+        if free < need.store + SPARE {
+            return Err(short(store, free, SPARE, need.store));
         }
     }
     Ok(())
@@ -719,13 +991,12 @@ fn room(data: &Path, o: &Run, need: u64) -> Result<(), Stop> {
 /// Makes one country; `false` if its newest version is here already.
 /// `copied` is where the extract was copied to, if it was not there before.
 fn country(
-    data: &Path,
-    o: &Run,
+    at: &At,
     region: &'static Region,
     e: &mut Entry,
     copied: &mut Option<PathBuf>,
 ) -> Result<bool, Stop> {
-    let rates = rates(&journal(data)?);
+    let &At { data, o, .. } = at;
     let started = Instant::now();
     let from = o.choice.from.as_deref();
     let from = from.with_context(|| {
@@ -743,21 +1014,6 @@ fn country(
         return Ok(false);
     }
     let routes = Rates::routes_fit(e.source_bytes, &o.choice);
-    // The heights of the version before go into the new one; on another disk
-    // that is a copy.
-    let heights = old.as_ref().and_then(|v| {
-        let m = manifest::read(&region_dir(data, region.id).ok()?.join(v)).ok()?;
-        Some(m.files.get(manifest::TERRAIN)?.bytes)
-    });
-    let need = rates.peak(e.source_bytes, routes) + heights.unwrap_or(0);
-    room(data, o, need)?;
-    if let Some(store) = &o.choice.store {
-        std::fs::create_dir_all(store)?;
-        let (free, need) = (free(store)?, rates.result(e.source_bytes, routes));
-        if free < need + SPARE {
-            return Err(short(store, free, SPARE, need));
-        }
-    }
     check_md5(&file)?;
     let osm = &registry::OSM;
     let copy = data.join("sources/osm").join(region.id).join(&e.version);
@@ -777,7 +1033,7 @@ fn country(
     // It may be there from a run that was stopped at the routes.
     let has_map = |m: Manifest| m.files.contains_key(geobuild::territory::FILE);
     if !manifest::read(&dir).is_ok_and(has_map) {
-        let result = child(data, o, &map, &mut e.memory);
+        let result = child(at, &map, &mut e.memory);
         if result.is_err() && manifest::read(&dir).is_err() {
             std::fs::remove_dir_all(&dir).ok();
         }
@@ -796,23 +1052,23 @@ fn country(
             kk: "{without}: {need:.1} ГБ жад керек, рұқсаты {limit:.1} ГБ",
             ru: "{without}: нужно {need:.1} ГБ памяти, разрешено {limit:.1} ГБ",
             en: "{without}: {need:.1} GB of memory are needed, {limit:.1} GB are allowed");
-    } else if let Err(why) = child(data, o, &graph, &mut e.memory) {
+    } else if let Err(why) = child(at, &graph, &mut e.memory) {
         // A build that was killed leaves its files.
         tidy(&dir)?;
         match why {
             Stop::Region(why) => e.error = format!("{without}: {why:#}"),
-            all @ Stop::All(_) => return Err(all),
+            other => return Err(other),
         }
     }
     e.build_seconds = started.elapsed().as_secs_f64();
     let started = Instant::now();
     let check = ["verify", region.id, "--version", &e.version].map(str::to_owned);
-    child(data, o, &check, &mut 0)?;
+    child(at, &check, &mut 0)?;
     let seas = seas(data, region.id, &dir)?;
     warn(region.id, &seas);
     e.seas = Some(seas);
     if let Some(store) = &o.choice.store {
-        settle(&dir, store, region.id, &e.version)?;
+        settle(&dir, store, region.id, &e.version, at.slot)?;
     }
     e.verify_seconds = started.elapsed().as_secs_f64();
     let m = manifest::read(&dir)?;
@@ -933,7 +1189,7 @@ fn tidy(dir: &Path) -> Result<()> {
 }
 
 /// Moves a finished version to another disk and leaves a link in its place.
-fn settle(dir: &Path, store: &Path, region: &str, version: &str) -> Result<()> {
+fn settle(dir: &Path, store: &Path, region: &str, version: &str, slot: &Slot) -> Result<(), Stop> {
     if dir.symlink_metadata()?.is_symlink() {
         return Ok(());
     }
@@ -955,6 +1211,10 @@ fn settle(dir: &Path, store: &Path, region: &str, version: &str) -> Result<()> {
         // In large pieces: such disks are slow with small ones.
         let mut buf = vec![0; 8 << 20];
         loop {
+            if slot.halted() {
+                std::fs::remove_dir_all(&part)?;
+                return Err(Stop::Halted);
+            }
             match std::io::Read::read(&mut from, &mut buf)? {
                 0 => break,
                 n => to.write_all(&buf[..n])?,
@@ -965,7 +1225,7 @@ fn settle(dir: &Path, store: &Path, region: &str, version: &str) -> Result<()> {
     manifest::verify(&part).with_context(|| part.display().to_string())?;
     std::fs::rename(&part, &to)?;
     std::fs::remove_dir_all(dir)?;
-    link(&to, dir)
+    Ok(link(&to, dir)?)
 }
 
 #[cfg(unix)]
@@ -994,35 +1254,47 @@ fn remove_version(dir: &Path) -> Result<()> {
 
 /// Runs this program again, so that a build that dies or grows too large does
 /// not take the run with it.
-fn child(data: &Path, o: &Run, args: &[String], memory: &mut u64) -> Result<(), Stop> {
-    let log = data.join("world/last.log");
-    let out = File::create(&log)?;
+fn child(at: &At, args: &[String], memory: &mut u64) -> Result<(), Stop> {
     let lang = match clitext::lang() {
         Lang::Kk => "kk",
         Lang::Ru => "ru",
         Lang::En => "en",
     };
-    let mut c = Command::new(std::env::current_exe()?)
-        .args(["--lang", lang, "--data"])
-        .arg(data)
-        .args(args)
+    let mut c = Command::new(std::env::current_exe()?);
+    c.args(["--lang", lang, "--data"]).arg(at.data).args(args);
+    guard(c, at, &args[0], memory)
+}
+
+/// Waits for a child and ends it if it takes too much or has to stop.
+fn guard(mut c: Command, at: &At, what: &str, memory: &mut u64) -> Result<(), Stop> {
+    if at.slot.halted() {
+        return Err(Stop::Halted);
+    }
+    let out = File::create(at.log)?;
+    c.env(PARENT, std::process::id().to_string())
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
-        .stderr(out)
-        .spawn()?;
+        .stderr(out);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
+    let mut c = c.spawn()?;
+    let limit = at.o.choice.memory;
     let status = loop {
         if let Some(s) = c.try_wait()? {
             break s;
         }
-        *memory = (*memory).max(resident(&c));
-        let over = *memory > o.choice.memory;
-        // Another program may be filling the disk as well.
-        let full = room(data, o, 0);
-        if over || full.is_err() {
+        let now = resident(&c);
+        at.slot.uses(now);
+        *memory = (*memory).max(now);
+        let halted = at.slot.halted();
+        if now > limit || halted {
             c.kill()?;
             c.wait()?;
-            full?;
-            let (what, limit) = (&args[0], gb(o.choice.memory));
+            at.slot.uses(0);
+            if halted {
+                return Err(Stop::Halted);
+            }
+            let limit = gb(limit);
             return Err(Stop::Region(anyhow::Error::msg(tr!(
                 kk: "{what}: {limit:.1} ГБ-тан көп жад керек болды",
                 ru: "{what}: понадобилось больше {limit:.1} ГБ памяти",
@@ -1030,11 +1302,12 @@ fn child(data: &Path, o: &Run, args: &[String], memory: &mut u64) -> Result<(), 
         }
         std::thread::sleep(Duration::from_millis(200));
     };
+    at.slot.uses(0);
     if !status.success() {
-        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        let text = std::fs::read_to_string(at.log).unwrap_or_default();
         let mut tail: Vec<&str> = text.lines().rev().take(8).collect();
         tail.reverse();
-        let (what, tail) = (&args[0], tail.join(" | "));
+        let tail = tail.join(" | ");
         return Err(Stop::Region(anyhow::Error::msg(tr!(
             kk: "{what}: {status}: {tail}", ru: "{what}: {status}: {tail}",
             en: "{what} ended with {status}: {tail}"))));
@@ -1113,6 +1386,8 @@ mod tests {
             from: None,
             store: None,
             memory: 5_000_000_000,
+            jobs: 1,
+            total_memory: 8_000_000_000,
             reserve: vec![],
         }
     }
@@ -1316,7 +1591,9 @@ mod tests {
         let far = store.join("datasets/malta/261214");
         std::fs::create_dir_all(store.join("datasets/malta/.261214.part/x")).unwrap();
         for _ in 0..2 {
-            settle(&here, &store, "malta", "261214").unwrap();
+            settle(&here, &store, "malta", "261214", &Slot::default())
+                .ok()
+                .unwrap();
             assert_eq!(std::fs::read(far.join("tiles.jgf")).unwrap(), b"tiles.jgf");
             assert!(here.is_symlink());
             assert_eq!(manifest::read(&here).unwrap(), m);
@@ -1347,5 +1624,63 @@ mod tests {
         check_md5(&file).unwrap();
         std::fs::write(&sum, "00000000000000000000000000000000  x\n").unwrap();
         assert!(check_md5(&file).is_err());
+    }
+
+    #[test]
+    fn estimates_of_memory_learn_from_the_journal() {
+        let e = Entry {
+            region: "malta".into(),
+            ok: true,
+            memory: 900_000_000,
+            ..Entry::default()
+        };
+        let own = std::slice::from_ref(&e);
+        assert_eq!(memory("malta", 10_000_000, &[]), 412_000_000);
+        assert_eq!(memory("malta", 10_000_000, own), 900_000_000);
+        assert_eq!(memory("monaco", 10_000_000, own), 412_000_000);
+        assert!(memory("antarctica", 10_000_000, &[]) > 3_000_000_000);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_is_watched_and_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let o = Run {
+            choice: choice(),
+            update: false,
+            keep_sources: false,
+        };
+        let slot = Slot::default();
+        let at = At {
+            data: dir.path(),
+            o: &o,
+            slot: &slot,
+            log: &dir.path().join("log"),
+        };
+        let sh = |script: &str| {
+            let mut c = Command::new("sh");
+            c.args(["-c", script]);
+            c
+        };
+        let mut most = 0;
+        let r = guard(sh("echo $JMAPS_PARENT; sleep 0.3"), &at, "x", &mut most);
+        assert!(r.is_ok() && most > 0);
+        let log = std::fs::read_to_string(at.log).unwrap();
+        assert_eq!(log.trim(), std::process::id().to_string());
+        let Err(Stop::Region(why)) = guard(sh("echo why; exit 3"), &at, "x", &mut most) else {
+            panic!("it failed");
+        };
+        assert!(why.to_string().ends_with(": why"), "{why}");
+        // Told to stop while it runs.
+        let started = Instant::now();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                slot.halt();
+            });
+            let r = guard(sh("exec sleep 20"), &at, "x", &mut most);
+            assert!(matches!(r, Err(Stop::Halted)));
+        });
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 }
