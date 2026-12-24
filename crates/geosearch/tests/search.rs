@@ -270,26 +270,35 @@ fn world() -> World {
     w
 }
 
+/// The index of these objects.
+fn build(list: &[Feature]) -> (geosearch::Stats, Vec<u8>) {
+    let dir = tempfile::tempdir().unwrap();
+    let features: PathBuf = dir.path().join("features.jgf");
+    let mut file = ContainerWriter::create(&features, FileKind::Features).unwrap();
+    file.section(TAG_META, b"{}").unwrap();
+    let mut w = FeatureWriter::new(&mut file).unwrap();
+    for block in list.chunks(7) {
+        w.push(FeatureWriter::prepare(block).unwrap()).unwrap();
+    }
+    let boxes = w.finish().unwrap();
+    write_boxes(&mut file, &boxes).unwrap();
+    file.finish().unwrap();
+    let out = dir.path().join("search.jgf");
+    let stats = geosearch::build(&features, &out, r#"{"id":"test"}"#, &|_, _| {}).unwrap();
+    // Nothing is left beside the result.
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    let bytes = std::fs::read(out).unwrap();
+    (stats, bytes)
+}
+
 fn index_bytes() -> &'static [u8] {
     static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
     BYTES.get_or_init(|| {
-        let dir = tempfile::tempdir().unwrap();
-        let features: PathBuf = dir.path().join("features.jgf");
-        let mut file = ContainerWriter::create(&features, FileKind::Features).unwrap();
-        file.section(TAG_META, b"{}").unwrap();
-        let mut w = FeatureWriter::new(&mut file).unwrap();
-        for block in world().list.chunks(7) {
-            w.push(FeatureWriter::prepare(block).unwrap()).unwrap();
-        }
-        let boxes = w.finish().unwrap();
-        write_boxes(&mut file, &boxes).unwrap();
-        file.finish().unwrap();
-        let out = dir.path().join("search.jgf");
-        let stats = geosearch::build(&features, &out, r#"{"id":"test"}"#, &|_, _| {}).unwrap();
+        let (stats, bytes) = build(&world().list);
         assert_eq!(stats.houses, 12);
         assert_eq!(stats.postcodes, 2);
         assert_eq!(stats.houses_without_road, 1);
-        std::fs::read(out).unwrap()
+        bytes
     })
 }
 

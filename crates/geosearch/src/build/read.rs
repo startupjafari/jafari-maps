@@ -1,14 +1,68 @@
 //! First pass: picks what search needs out of `features.jgf`.
 
+use super::spill::{Spill, Stored};
 use crate::format::*;
 use crate::lexicon;
 use crate::text;
+use geobuild::extsort::{Key, Merge, Sorter};
+use geocore::varint::{self, Cursor};
 use geocore::{Attrs, BBox, Class, Coord, Feature, Geometry, Layer, Polygon};
 use geoformat::features::FeatureFile;
 use rayon::prelude::*;
 use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Seek};
+use std::path::Path;
 
 pub type Names = Vec<(u8, String)>;
+
+/// [`Names`] at rest: kind, length, text, one after another. Millions of
+/// them wait to be written, and strings of their own would take three times
+/// as much.
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+pub struct Packed(Box<[u8]>);
+
+impl Packed {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (u8, &str)> {
+        let mut c = Cursor::new(&self.0);
+        std::iter::from_fn(move || {
+            let kind = c.u8().ok()?;
+            Some((kind, c.str().ok()?))
+        })
+    }
+
+    pub fn unpack(&self) -> Names {
+        self.iter().map(|(k, n)| (k, n.to_owned())).collect()
+    }
+}
+
+impl From<Names> for Packed {
+    fn from(names: Names) -> Self {
+        let mut out = Vec::with_capacity(names.iter().map(|n| n.1.len() + 3).sum());
+        for (kind, name) in names {
+            out.push(kind);
+            varint::put_bytes(&mut out, name.as_bytes());
+        }
+        Self(out.into())
+    }
+}
+
+/// What the importance of an object is made of.
+pub struct Signs {
+    pub class: Class,
+    /// Square metres of polygons, metres of lines.
+    pub size: f64,
+    pub population: f64,
+    pub capital: bool,
+    pub known: bool,
+    /// Languages beside our own that have a name for it: a sign of fame.
+    pub translations: usize,
+    pub ele: f64,
+    pub named: bool,
+}
 
 /// A named object, or an unnamed one of a useful category.
 pub struct Object {
@@ -16,24 +70,18 @@ pub struct Object {
     pub class: Class,
     pub at: Coord,
     pub bbox: Option<BBox>,
-    /// Square metres of polygons, metres of lines.
-    pub size: f64,
-    pub names: Names,
-    pub categories: Vec<u16>,
+    pub names: Packed,
+    pub categories: Box<[u16]>,
+    pub rank: f64,
     pub population: f64,
-    pub capital: bool,
-    pub known: bool,
-    /// Languages beside our own that have a name for it: a sign of fame.
-    pub translations: usize,
-    pub ele: f64,
-    pub street: Option<String>,
-    pub house: Option<String>,
+    pub street: Option<Box<str>>,
+    pub house: Option<Box<str>>,
 }
 
 pub struct Border {
     pub id: u64,
     pub level: u8,
-    pub names: Names,
+    pub names: Packed,
     pub polygons: Vec<Polygon>,
     pub bbox: BBox,
 }
@@ -41,26 +89,122 @@ pub struct Border {
 pub struct Road {
     pub id: u64,
     pub class: Class,
-    pub names: Names,
-    pub refs: Option<String>,
-    pub line: Vec<Coord>,
+    /// Number in [`Source::names`]: pieces of one street have the same.
+    pub names: u32,
+    pub refs: Option<Box<str>>,
+    /// Place in [`Source::lines`].
+    pub line: u64,
     pub bbox: BBox,
     pub length: f64,
 }
 
+/// Lines of roads as differences of coordinates.
+#[derive(Default)]
+pub struct Lines(Stored);
+
+fn encode_line(line: &[Coord]) -> Vec<u8> {
+    let mut out = Vec::new();
+    varint::put(&mut out, line.len() as u64);
+    let mut last = Coord::default();
+    for c in line {
+        varint::put_signed(&mut out, i64::from(c.lon) - i64::from(last.lon));
+        varint::put_signed(&mut out, i64::from(c.lat) - i64::from(last.lat));
+        last = *c;
+    }
+    out
+}
+
+impl Lines {
+    pub fn get(&self, at: u64) -> Vec<Coord> {
+        let mut c = Cursor::new(&self.0.bytes()[at as usize..]);
+        // Written a moment ago, it cannot be damaged.
+        let count = c.varint().unwrap_or(0);
+        let (mut lon, mut lat) = (0, 0);
+        let points = (0..count).map(|_| {
+            lon += c.signed().unwrap_or(0);
+            lat += c.signed().unwrap_or(0);
+            Coord::new(lon as i32, lat as i32)
+        });
+        points.collect()
+    }
+}
+
 /// One house number; strings are interned in [`Source::strings`].
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
 pub struct Address {
     pub id: u64,
-    pub at: Coord,
-    /// Half of the building box, in 1e-5 degree.
-    pub half: [u8; 2],
+    lon: i32,
+    lat: i32,
     pub number: u32,
     pub street: u32,
-    /// The street field holds `addr:place`.
-    pub place: bool,
-    /// Outer ring in [`Source::rings`].
-    pub ring: (u32, u16),
+    /// Half of the building box, in 1e-5 degree.
+    pub half: [u8; 2],
+    flags: u16,
+    rest: u32,
+}
+
+/// The street field holds `addr:place`.
+const IS_PLACE: u16 = 1;
+/// Has an outer ring in [`Source::rings`].
+const HAS_OUTLINE: u16 = 2;
+
+impl Address {
+    pub fn at(&self) -> Coord {
+        Coord::new(self.lon, self.lat)
+    }
+
+    pub fn place(&self) -> bool {
+        self.flags & IS_PLACE != 0
+    }
+
+    pub fn outline(&self) -> bool {
+        self.flags & HAS_OUTLINE != 0
+    }
+}
+
+/// Outer rings of addressed buildings, in the order of the addresses. They
+/// are needed once and take more memory than all the rest, so they wait in a
+/// file without a name.
+pub struct Rings(Spill);
+
+impl Rings {
+    fn push(&mut self, ring: &[Coord]) -> std::io::Result<()> {
+        self.0.push(&(ring.len() as u16).to_le_bytes())?;
+        for c in ring {
+            self.0.push(&c.lon.to_le_bytes())?;
+            self.0.push(&c.lat.to_le_bytes())?;
+        }
+        Ok(())
+    }
+
+    /// Calls `f` with every ring and its number; an address without one has
+    /// an empty ring.
+    pub fn for_each(self, mut f: impl FnMut(usize, &[Coord])) -> std::io::Result<()> {
+        let mut file = self.0.into_file()?;
+        file.rewind()?;
+        let mut file = BufReader::with_capacity(1 << 20, file);
+        let mut ring = Vec::new();
+        for i in 0.. {
+            let mut head = [0; 2];
+            if file.fill_buf()?.is_empty() {
+                break;
+            }
+            file.read_exact(&mut head)?;
+            ring.clear();
+            for _ in 0..u16::from_le_bytes(head) {
+                let mut c = [0; 8];
+                file.read_exact(&mut c)?;
+                let [a, b, c, d, e, f, g, h] = c;
+                ring.push(Coord::new(
+                    i32::from_le_bytes([a, b, c, d]),
+                    i32::from_le_bytes([e, f, g, h]),
+                ));
+            }
+            f(i, &ring);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -71,13 +215,44 @@ pub struct Source {
     pub borders: Vec<Border>,
     pub roads: Vec<Road>,
     pub waterways: Vec<Road>,
-    pub addresses: Vec<Address>,
+    pub names: Vec<Packed>,
+    pub lines: Lines,
+    addresses: Stored,
     pub strings: Vec<String>,
-    pub rings: Vec<Coord>,
+    pub rings: Option<Rings>,
     /// House numbers without a street or place.
     pub homeless: u64,
-    pub postcodes: Vec<(String, Coord, u64)>,
+    /// Sorted by the code, see [`postcode_key`].
+    pub postcodes: Option<Merge>,
 }
+
+impl Source {
+    pub fn addresses(&self) -> &[Address] {
+        // An empty slice of bytes may stand anywhere, not only at multiples of 8.
+        match self.addresses.bytes() {
+            [] => &[],
+            all => bytemuck::cast_slice(all),
+        }
+    }
+}
+
+/// A code of up to 12 letters as a key of the sorter.
+fn postcode_key(code: &str) -> Option<Key> {
+    let mut b = [0; 16];
+    b.get_mut(..12)?
+        .get_mut(..code.len())?
+        .copy_from_slice(code.as_bytes());
+    let v = u128::from_be_bytes(b);
+    Some([(v >> 64) as u64, v as u64])
+}
+
+pub fn postcode_of(key: Key) -> [u8; 12] {
+    let b = (u128::from(key[0]) << 64 | u128::from(key[1])).to_be_bytes();
+    std::array::from_fn(|i| b[i])
+}
+
+/// Memory of a sorter for each thread.
+pub const SORT: usize = 16 << 20;
 
 #[derive(Default)]
 struct Part {
@@ -85,16 +260,26 @@ struct Part {
     places: Vec<Object>,
     objects: Vec<Object>,
     borders: Vec<Border>,
-    roads: Vec<Road>,
-    waterways: Vec<Road>,
+    roads: Vec<(Road, Names, Vec<Coord>)>,
+    waterways: Vec<(Road, Names, Vec<Coord>)>,
     addresses: Vec<(Address, String, String, Vec<Coord>)>,
     homeless: u64,
     postcodes: Vec<(String, Coord, u64)>,
 }
 
-pub fn read(file: &FeatureFile, progress: &(dyn Fn(&str, f32) + Sync)) -> anyhow::Result<Source> {
+/// `dir` is for a temporary file.
+pub fn read(
+    file: &FeatureFile,
+    dir: &Path,
+    progress: &(dyn Fn(&str, f32) + Sync),
+) -> anyhow::Result<Source> {
     let mut out = Source::default();
+    let mut rings = Rings(Spill::new(dir)?);
+    let mut addresses = Spill::new(dir)?;
+    let mut lines = Spill::new(dir)?;
     let mut interned: HashMap<String, u32> = HashMap::new();
+    let mut lists: HashMap<Packed, u32> = HashMap::new();
+    let codes = Sorter::new(dir, SORT)?;
     let blocks = file.block_count()?;
     let step = 64;
     for start in (0..blocks).step_by(step) {
@@ -114,28 +299,57 @@ pub fn read(file: &FeatureFile, progress: &(dyn Fn(&str, f32) + Sync)) -> anyhow
             out.places.extend(p.places);
             out.objects.extend(p.objects);
             out.borders.extend(p.borders);
-            out.roads.extend(p.roads);
-            out.waterways.extend(p.waterways);
-            out.postcodes.extend(p.postcodes);
+            for (from, to) in [(p.roads, &mut out.roads), (p.waterways, &mut out.waterways)] {
+                for (mut r, names, line) in from {
+                    let n = lists.len() as u32;
+                    r.names = *lists.entry(names.into()).or_insert(n);
+                    r.line = lines.push(&encode_line(&line))?;
+                    to.push(r);
+                }
+            }
+            codes.with(|w| {
+                for (code, at, id) in &p.postcodes {
+                    if let Some(key) = postcode_key(code) {
+                        let mut data = [0; 16];
+                        data[..4].copy_from_slice(&at.lon.to_le_bytes());
+                        data[4..8].copy_from_slice(&at.lat.to_le_bytes());
+                        data[8..].copy_from_slice(&id.to_le_bytes());
+                        w.push(key, &data);
+                    }
+                }
+            })?;
             let mut intern = |s: String| {
-                *interned.entry(s).or_insert_with_key(|s| {
-                    out.strings.push(s.clone());
-                    out.strings.len() as u32 - 1
-                })
+                let n = interned.len() as u32;
+                *interned.entry(s).or_insert(n)
             };
             for (mut a, number, street, ring) in p.addresses {
                 a.number = intern(number);
                 a.street = intern(street);
-                if ring.len() <= usize::from(u16::MAX) {
-                    a.ring = (out.rings.len() as u32, ring.len() as u16);
-                    out.rings.extend(ring);
+                let fits = ring.len() <= usize::from(u16::MAX);
+                if fits && !ring.is_empty() {
+                    a.flags |= HAS_OUTLINE;
                 }
-                out.addresses.push(a);
+                rings.push(if fits { &ring } else { &[] })?;
+                addresses.push(bytemuck::bytes_of(&a))?;
             }
         }
         progress("read", (start + step).min(blocks) as f32 / blocks as f32);
     }
+    out.rings = Some(rings);
+    out.addresses = addresses.finish()?;
+    out.lines = Lines(lines.finish()?);
+    out.names = by_number(lists);
+    out.strings = by_number(interned);
+    out.postcodes = Some(codes.finish()?);
     Ok(out)
+}
+
+fn by_number<T: Default + Clone>(all: HashMap<T, u32>) -> Vec<T> {
+    let mut out = vec![T::default(); all.len()];
+    for (v, i) in all {
+        out[i as usize] = v;
+    }
+    out
 }
 
 fn names(a: &Attrs, brands: bool) -> Names {
@@ -299,7 +513,7 @@ impl Part {
                     self.borders.push(Border {
                         id: pack_id(f.id),
                         level,
-                        names,
+                        names: names.into(),
                         bbox: f.geometry.bbox(),
                         polygons: polygons.clone(),
                     });
@@ -312,7 +526,7 @@ impl Part {
                     // A building with a real name, not a number or a letter.
                     self.objects.extend(object(&f).filter(|o| {
                         o.names.iter().any(|(k, n)| {
-                            *k <= NAME_EN && n.chars().filter(|c| c.is_alphabetic()).count() >= 3
+                            k <= NAME_EN && n.chars().filter(|c| c.is_alphabetic()).count() >= 3
                         })
                     }));
                 }
@@ -359,12 +573,13 @@ impl Part {
             }
             let a = Address {
                 id: pack_id(f.id),
-                at,
-                half,
+                lon: at.lon,
+                lat: at.lat,
                 number: 0,
                 street: 0,
-                place: street.is_none(),
-                ring: (0, 0),
+                half,
+                flags: if street.is_none() { IS_PLACE } else { 0 },
+                rest: 0,
             };
             let ring = std::mem::take(&mut ring);
             self.addresses
@@ -373,7 +588,7 @@ impl Part {
     }
 }
 
-fn road(f: &Feature, with_ref: bool) -> Option<Road> {
+fn road(f: &Feature, with_ref: bool) -> Option<(Road, Names, Vec<Coord>)> {
     let names = names(&f.attrs, false);
     let refs = f
         .attrs
@@ -389,7 +604,7 @@ fn road(f: &Feature, with_ref: bool) -> Option<Road> {
                         | Class::TERTIARY
                 )
         })
-        .map(str::to_owned);
+        .map(Into::into);
     if names.is_empty() && refs.is_none() {
         return None;
     }
@@ -402,39 +617,36 @@ fn road(f: &Feature, with_ref: bool) -> Option<Road> {
         }
         Geometry::Points(_) => return None,
     };
-    Some(Road {
+    let road = Road {
         id: pack_id(f.id),
         class: f.class,
-        names,
+        names: 0,
         refs,
+        line: 0,
         bbox: f.geometry.bbox(),
         length: geocore::geodesy::length(&line),
-        line,
-    })
+    };
+    Some((road, names, line))
 }
 
 fn object(f: &Feature) -> Option<Object> {
     let a = &f.attrs;
     let names = names(a, f.class.layer() == Some(Layer::Poi));
-    let categories: Vec<u16> = lexicon::categories_of(f.class, a).map(|c| c.id).collect();
+    let categories: Box<[u16]> = lexicon::categories_of(f.class, a).map(|c| c.id).collect();
     if names.is_empty() && (categories.is_empty() || f.class == Class::BUS_STOP) {
         return None;
     }
     let (at, bbox, size) = anchor(&f.geometry)?;
-    let text = |k: &str| {
+    let text = |k: &str| -> Option<Box<str>> {
         a.get(k)
             .map(str::trim)
             .filter(|s| !s.is_empty() && s.len() <= 200)
-            .map(str::to_owned)
+            .map(Into::into)
     };
-    Some(Object {
-        id: pack_id(f.id),
+    let signs = Signs {
         class: f.class,
-        at,
-        bbox,
         size,
-        names,
-        categories,
+        named: !names.is_empty(),
         population: number(a, "population"),
         capital: a.get("capital").is_some_and(|c| c == "yes" || c == "2"),
         known: a.get("wikidata").is_some(),
@@ -444,6 +656,19 @@ fn object(f: &Feature) -> Option<Object> {
             .filter(|l| l.len() <= 3 && !matches!(*l, "kk" | "ru" | "en"))
             .count(),
         ele: number(a, "ele"),
+    };
+    Some(Object {
+        id: pack_id(f.id),
+        class: f.class,
+        at,
+        bbox,
+        names: names.into(),
+        categories,
+        rank: match f.class.layer() {
+            Some(Layer::Place) => super::place_rank(&signs),
+            _ => super::object_rank(&signs),
+        },
+        population: signs.population,
         street: text("addr:street").or_else(|| text("addr:place")),
         house: text("addr:housenumber").filter(|h| h.len() <= 40),
     })

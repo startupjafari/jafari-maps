@@ -1,24 +1,46 @@
 //! One street is dozens of road objects. They are joined by name and
 //! nearness inside a settlement, then houses are attached to streets.
 
-use super::read::{Road, Source};
+use super::read::{Lines, Road, Source};
 use super::*;
 use rayon::prelude::*;
+use std::ops::Range;
 
 /// The geometry of a merged street, by document.
 pub struct Street {
     pub doc: u32,
-    pub parts: Vec<u32>,
-    /// Points for distance tests, thinned.
-    points: Vec<Coord>,
+    /// In [`Streets::parts`].
+    parts: Range<usize>,
+    /// In [`Streets::points`].
+    points: Range<usize>,
 }
 
 #[derive(Default)]
 pub struct Streets {
     pub list: Vec<Street>,
     pub of_doc: HashMap<u32, u32>,
-    /// Own copies of the road pieces, kept for the reverse index.
-    pub roads: Vec<Road>,
+    /// Lines of the pieces in [`Source::lines`], street after street.
+    parts: Vec<u64>,
+    /// Points for distance tests, thinned.
+    points: Vec<Coord>,
+}
+
+impl Streets {
+    pub fn forget_points(&mut self) {
+        self.points = Vec::new();
+        self.of_doc = HashMap::new();
+    }
+
+    pub fn lines<'a>(&'a self, s: &Street, all: &'a Lines) -> impl Iterator<Item = Vec<Coord>> {
+        self.parts[s.parts.clone()].iter().map(|at| all.get(*at))
+    }
+}
+
+/// What a road is joined by.
+struct Joint {
+    area: u32,
+    names: u32,
+    limit: f64,
 }
 
 /// Gap between pieces that are still one street, metres.
@@ -80,29 +102,47 @@ fn join_near(roads: &[Road], group: &mut [u32], limit: f64, u: &mut Union) {
     }
 }
 
-/// Merges roads: pieces with a common `(area, name)` and small gaps.
-fn cluster(roads: &[Road], keys: &[(u32, Vec<String>, f64)]) -> Vec<Vec<u32>> {
+/// Merges roads: pieces with a common `(area, name)` and small gaps. `names`:
+/// numbers of the names by [`Joint::names`].
+fn cluster(roads: &[Road], keys: &[Joint], names: &[Vec<u32>]) -> Vec<Vec<u32>> {
     let mut u = Union((0..roads.len() as u32).collect());
-    let mut groups: HashMap<(u32, &str), Vec<u32>> = HashMap::new();
-    for (i, (area, names, _)) in keys.iter().enumerate() {
-        for n in names {
-            groups.entry((*area, n)).or_default().push(i as u32);
-        }
+    let mut groups: Vec<(u32, u32, u32)> = Vec::new();
+    for (k, i) in keys.iter().zip(0..) {
+        groups.extend(names[k.names as usize].iter().map(|n| (k.area, *n, i)));
     }
-    for g in groups.values_mut() {
-        let limit = keys[g[0] as usize].2;
-        join_near(roads, g, limit, &mut u);
+    groups.par_sort_unstable();
+    for g in groups.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
+        let limit = keys[g[0].2 as usize].limit;
+        let mut g: Vec<u32> = g.iter().map(|g| g.2).collect();
+        join_near(roads, &mut g, limit, &mut u);
     }
-    let mut out: HashMap<u32, Vec<u32>> = HashMap::new();
-    for (i, k) in keys.iter().enumerate() {
-        if !k.1.is_empty() {
-            let r = u.root(i as u32);
-            out.entry(r).or_default().push(i as u32);
-        }
-    }
-    let mut out: Vec<_> = out.into_values().collect();
-    out.sort_unstable_by_key(|g| g[0]);
-    out
+    drop(groups);
+    let mut out: Vec<(u32, u32)> = (keys.iter().zip(0..))
+        .filter(|(k, _)| !names[k.names as usize].is_empty())
+        .map(|(_, i)| (u.root(i), i))
+        .collect();
+    out.par_sort_unstable();
+    out.chunk_by(|a, b| a.0 == b.0)
+        .map(|g| g.iter().map(|g| g.1).collect())
+        .collect()
+}
+
+/// For every list of names the numbers of different `key`s of its names.
+fn numbered(lists: &[Vec<String>]) -> Vec<Vec<u32>> {
+    let mut known: HashMap<&str, u32> = HashMap::new();
+    lists
+        .iter()
+        .map(|l| {
+            let mut out: Vec<u32> = Vec::with_capacity(l.len());
+            for k in l {
+                let n = known.len() as u32;
+                out.push(*known.entry(k).or_insert(n));
+            }
+            out.sort_unstable();
+            out.dedup();
+            out
+        })
+        .collect()
 }
 
 fn road_rank(c: Class) -> f64 {
@@ -118,80 +158,88 @@ fn road_rank(c: Class) -> f64 {
 impl Builder {
     pub(super) fn add_streets(&mut self, src: &mut Source) -> Streets {
         let roads = std::mem::take(&mut src.roads);
+        let src = &*src;
         let mut out = Streets::default();
-        let keys: Vec<(u32, Vec<String>, f64)> = roads
-            .par_iter()
-            .map(|r| {
-                let analyzed: Vec<_> = own(&r.names).map(|n| text::analyze(&n.1)).collect();
-                let kinds = analyzed.iter().fold(0, |k, n| k | n.kinds);
-                let mid = r.line[r.line.len() / 2];
-                let highway = kinds & Kind::STREETS == Kind::Highway.bit()
-                    && matches!(r.class, Class::MOTORWAY | Class::TRUNK | Class::PRIMARY);
-                let mut names: Vec<String> = analyzed.iter().map(text::Name::identity).collect();
-                names.sort();
-                names.dedup();
-                // A highway crosses many villages and stays one road.
-                if highway {
-                    (NONE - 1, names, ROAD_GAP)
-                } else {
-                    (self.locate(mid).0, names, STREET_GAP)
-                }
-            })
-            .collect();
-        for group in cluster(&roads, &keys) {
-            let doc = self.add_line(&roads, &group, true);
-            self.index_content(doc);
-            let points: Vec<Coord> = group
-                .iter()
-                .flat_map(|&i| thin(&roads[i as usize].line))
-                .collect();
-            out.of_doc.insert(doc, out.list.len() as u32);
-            out.list.push(Street {
-                doc,
-                points,
-                parts: group,
-            });
-        }
-        self.stats.streets = out.list.len() as u64;
-        self.add_refs(&roads);
-        out.roads = roads;
-
-        let water = std::mem::take(&mut src.waterways);
-        let keys: Vec<_> = water
-            .iter()
-            .map(|r| {
-                let mut n: Vec<_> = own(&r.names)
-                    .map(|n| text::analyze(&n.1).content())
-                    .collect();
-                n.sort();
-                n.dedup();
+        let analyzed: Vec<(Vec<String>, u32)> = (src.names.par_iter())
+            .map(|l| {
+                let list: Vec<_> = own(l).map(|n| text::analyze(n.1)).collect();
                 (
-                    0,
-                    n,
-                    if r.class == Class::RIVER {
-                        WATER_GAP
-                    } else {
-                        WATER_GAP / 5.0
-                    },
+                    list.iter().map(text::Name::identity).collect(),
+                    list.iter().fold(0, |k, n| k | n.kinds),
                 )
             })
             .collect();
-        for group in cluster(&water, &keys) {
-            self.add_line(&water, &group, false);
+        let (identities, kinds): (Vec<_>, Vec<u32>) = analyzed.into_iter().unzip();
+        let keys: Vec<Joint> = roads
+            .par_iter()
+            .map(|r| {
+                let line = src.lines.get(r.line);
+                let highway = kinds[r.names as usize] & Kind::STREETS == Kind::Highway.bit()
+                    && matches!(r.class, Class::MOTORWAY | Class::TRUNK | Class::PRIMARY);
+                // A highway crosses many villages and stays one road.
+                let (area, limit) = if highway {
+                    (NONE - 1, ROAD_GAP)
+                } else {
+                    (self.locate(line[line.len() / 2]).0, STREET_GAP)
+                };
+                let names = r.names;
+                Joint { area, names, limit }
+            })
+            .collect();
+        for group in cluster(&roads, &keys, &numbered(&identities)) {
+            let doc = self.add_line(src, &roads, &group, true);
+            self.index_content(doc);
+            let (parts, points) = (out.parts.len(), out.points.len());
+            for i in group {
+                let at = roads[i as usize].line;
+                out.parts.push(at);
+                out.points.extend(thin(&src.lines.get(at)));
+            }
+            out.of_doc.insert(doc, out.list.len() as u32);
+            out.list.push(Street {
+                doc,
+                points: points..out.points.len(),
+                parts: parts..out.parts.len(),
+            });
+        }
+        drop((keys, identities));
+        self.stats.streets = out.list.len() as u64;
+        self.add_refs(src, &roads);
+        drop(roads);
+
+        let water = &src.waterways;
+        let contents: Vec<Vec<String>> = (src.names.par_iter())
+            .map(|l| own(l).map(|n| text::analyze(n.1).content()).collect())
+            .collect();
+        let keys: Vec<_> = water
+            .iter()
+            .map(|r| Joint {
+                area: 0,
+                names: r.names,
+                limit: if r.class == Class::RIVER {
+                    WATER_GAP
+                } else {
+                    WATER_GAP / 5.0
+                },
+            })
+            .collect();
+        for group in cluster(water, &keys, &numbered(&contents)) {
+            self.add_line(src, water, &group, false);
             self.stats.objects += 1;
         }
         out
     }
 
     /// One document for a group of road or river pieces.
-    fn add_line(&mut self, all: &[Road], group: &[u32], street: bool) -> u32 {
+    fn add_line(&mut self, src: &Source, all: &[Road], group: &[u32], street: bool) -> u32 {
         let parts: Vec<&Road> = group.iter().map(|&i| &all[i as usize]).collect();
+        let lines: Vec<Vec<Coord>> = parts.iter().map(|r| src.lines.get(r.line)).collect();
         let length: f64 = parts.iter().map(|r| r.length).sum();
         // Names by the length they are signed on.
         let mut names: HashMap<(u8, &str), f64> = HashMap::new();
         for r in &parts {
-            for (k, n) in &r.names {
-                *names.entry((*k, n)).or_default() += r.length + 1.0;
+            for (k, n) in src.names[r.names as usize].iter() {
+                *names.entry((k, n)).or_default() += r.length + 1.0;
             }
         }
         let mut names: Vec<_> = names.into_iter().collect();
@@ -206,8 +254,8 @@ impl Builder {
         );
         // The point of the line closest to its centre of mass.
         let (mut x, mut y, mut w) = (0.0, 0.0, 0.0);
-        for r in &parts {
-            let c = r.line[r.line.len() / 2];
+        for (r, line) in parts.iter().zip(&lines) {
+            let c = line[line.len() / 2];
             x += f64::from(c.lon) * (r.length + 1.0);
             y += f64::from(c.lat) * (r.length + 1.0);
             w += r.length + 1.0;
@@ -215,14 +263,15 @@ impl Builder {
         let centre = Coord::new((x / w) as i32, (y / w) as i32);
         let (at, main) = parts
             .iter()
-            .flat_map(|r| r.line.iter().map(move |c| (*c, *r)))
+            .zip(&lines)
+            .flat_map(|(r, line)| line.iter().map(move |c| (*c, *r)))
             .min_by(|a, b| metres(a.0, centre).total_cmp(&metres(b.0, centre)))
             .unwrap_or((centre, parts[0]));
         let (town, zone) = self.locate(at);
         // A long street crosses districts: then none is its own.
         let one_zone = zone != NONE
-            && parts.iter().all(|r| {
-                let ends = [r.line[0], r.line[r.line.len() - 1]];
+            && lines.iter().all(|line| {
+                let ends = [line[0], line[line.len() - 1]];
                 ends.iter().all(|c| self.locate(*c).1 == zone)
             });
         let zone = if one_zone { zone } else { NONE };
@@ -245,7 +294,7 @@ impl Builder {
             class: main.class,
             at,
             bbox: Some(bbox),
-            names: merged,
+            names: merged.into(),
             rank: rank as f32,
             parent: if street {
                 town
@@ -254,13 +303,13 @@ impl Builder {
             },
             zone,
             house: None,
-            categories: Vec::new(),
+            categories: Box::default(),
             kinds: 0,
         })
     }
 
     /// Road numbers: one document for the whole road "A-2".
-    fn add_refs(&mut self, roads: &[Road]) {
+    fn add_refs(&mut self, src: &Source, roads: &[Road]) {
         let mut by_ref: HashMap<String, Vec<u32>> = HashMap::new();
         for (i, r) in roads.iter().enumerate() {
             for n in r.refs.iter().flat_map(|r| r.split([';', ','])) {
@@ -273,11 +322,11 @@ impl Builder {
         let mut by_ref: Vec<_> = by_ref.into_iter().collect();
         by_ref.sort();
         for (name, group) in by_ref {
-            let i = self.add_line(roads, &group, false);
+            let i = self.add_line(src, roads, &group, false);
             let around = self.around(self.doc(i).at);
             let country = around.iter().find(|a| a.0 == 2).map_or(NONE, |a| a.1);
             let d = &mut self.docs[i as usize];
-            d.names = vec![(NAME, name)];
+            d.names = vec![(NAME, name)].into();
             d.zone = NONE;
             d.parent = country;
             self.stats.streets += 1;
@@ -295,34 +344,32 @@ impl Builder {
             })
             .collect();
         let this = &*self;
-        let town_and_street: Vec<(u32, u32)> = src
-            .addresses
+        let mut out: Vec<u32> = src
+            .addresses()
             .par_iter()
             .map(|a| {
-                let town = this.locate(a.at).0;
+                let town = this.locate(a.at()).0;
                 let (content, kinds) = &analyzed[a.street as usize];
-                (town, this.pick(content, *kinds, a.at, town, Some(streets)))
+                this.pick(content, *kinds, a.at(), town, Some(streets))
             })
             .collect();
         // Streets that exist only as addresses still can be found.
         let mut lost: HashMap<(u32, &str, bool), Vec<u32>> = HashMap::new();
-        for (i, (town, street)) in town_and_street.iter().enumerate() {
-            if *street == NONE {
-                let a = &src.addresses[i];
+        for (i, a) in src.addresses().iter().enumerate() {
+            if out[i] == NONE {
                 let (content, _) = &analyzed[a.street as usize];
-                lost.entry((*town, content, a.place))
+                lost.entry((self.locate(a.at()).0, content, a.place()))
                     .or_default()
                     .push(i as u32);
             }
         }
-        let mut out: Vec<u32> = town_and_street.iter().map(|t| t.1).collect();
         let mut lost: Vec<_> = lost.into_iter().collect();
         lost.sort_unstable();
         for ((town, content, place), houses) in lost {
             if content.is_empty() {
                 continue;
             }
-            let at = |i: u32| src.addresses[i as usize].at;
+            let at = |i: u32| src.addresses()[i as usize].at();
             let n = houses.len() as i64;
             let mean = Coord::new(
                 (houses.iter().map(|&i| i64::from(at(i).lon)).sum::<i64>() / n) as i32,
@@ -334,7 +381,7 @@ impl Builder {
             else {
                 continue;
             };
-            let a = &src.addresses[main as usize];
+            let a = &src.addresses()[main as usize];
             let kinds = analyzed[a.street as usize].1;
             let place = place || kinds & Kind::Microdistrict.bit() != 0;
             let town_rank = if town == NONE {
@@ -342,7 +389,7 @@ impl Builder {
             } else {
                 self.doc(town).rank
             };
-            let zone = self.locate(a.at).1;
+            let zone = self.locate(a.at()).1;
             let doc = self.push(Draft {
                 id: a.id,
                 class: if place {
@@ -350,14 +397,14 @@ impl Builder {
                 } else {
                     Class::RESIDENTIAL_ROAD
                 },
-                at: a.at,
+                at: a.at(),
                 bbox: Some(BBox::of(houses.iter().map(|&i| at(i)))),
-                names: vec![(NAME, src.strings[a.street as usize].clone())],
+                names: vec![(NAME, src.strings[a.street as usize].clone())].into(),
                 rank: 0.25 * town_rank + 0.03,
                 parent: town,
                 zone,
                 house: None,
-                categories: Vec::new(),
+                categories: Box::default(),
                 kinds: 0,
             });
             self.index_content(doc);
@@ -412,10 +459,12 @@ impl Builder {
             {
                 continue;
             }
-            let street = streets.and_then(|s| Some(&s.list[*s.of_doc.get(&c)? as usize]));
+            let street = streets.and_then(|s| {
+                let street = &s.list[*s.of_doc.get(&c)? as usize];
+                Some(&s.points[street.points.clone()])
+            });
             let mut far = match (street, &d.bbox) {
-                (Some(s), _) => s
-                    .points
+                (Some(points), _) => points
                     .iter()
                     .map(|p| metres(at, *p))
                     .fold(f64::MAX, f64::min),
@@ -469,17 +518,13 @@ fn thin(line: &[Coord]) -> Vec<Coord> {
 
 /// Points where two streets share a road vertex: `(street, other, point)`,
 /// both directions, by street document.
-pub fn crossings(streets: &Streets) -> Vec<(u32, u32, Coord)> {
+pub fn crossings(streets: &Streets, all: &Lines) -> Vec<(u32, u32, Coord)> {
     let mut at: Vec<(Coord, u32)> = streets
         .list
         .iter()
         .flat_map(|s| {
-            s.parts.iter().flat_map(move |&p| {
-                streets.roads[p as usize]
-                    .line
-                    .iter()
-                    .map(move |c| (*c, s.doc))
-            })
+            let lines = streets.lines(s, all);
+            lines.flat_map(|l| l.into_iter().map(|c| (c, s.doc)))
         })
         .collect();
     at.par_sort_unstable();
