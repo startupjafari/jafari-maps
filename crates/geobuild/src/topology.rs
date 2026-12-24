@@ -382,6 +382,7 @@ fn collect(
             });
         }
     };
+    let open_border = is_open_border(&f);
     match f.geometry {
         Geometry::Lines(lines) if f.class == Class::RIVER => {
             let ends = lines
@@ -402,8 +403,9 @@ fn collect(
                 metres,
             });
         }
-        // A border with a way missing.
-        Geometry::Lines(lines) if f.class == Class::COUNTRY_BORDER => {
+        // A border with a way missing. Those of the overview are lines too,
+        // but they know their sides and are drawn as they are.
+        Geometry::Lines(lines) if open_border => {
             edges.with(|w| {
                 for e in lines.iter().flat_map(|l| l.windows(2)) {
                     let (a, b) = (pack(e[0]), pack(e[1]));
@@ -432,6 +434,13 @@ fn collect(
         _ => {}
     }
     Ok(())
+}
+
+/// A border of a country whose data have only a part of it, as lines.
+pub(crate) fn is_open_border(f: &Feature) -> bool {
+    f.class == Class::COUNTRY_BORDER
+        && matches!(f.geometry, Geometry::Lines(_))
+        && f.attrs.get(geoformat::tile::keys::LEFT).is_none()
 }
 
 #[cfg(test)]
