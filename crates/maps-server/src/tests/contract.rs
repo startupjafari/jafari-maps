@@ -286,6 +286,41 @@ fn error_codes_are_the_same_everywhere() {
     }
 }
 
+/// Every code that is written out next to its status is in the list: a code
+/// that is not would be found only by the request that gets it.
+#[test]
+fn codes_in_the_program_are_listed() {
+    let text = sources();
+    let mut seen = 0;
+    for part in text.split("StatusCode::").skip(1) {
+        let Some((name, rest)) = part.split_once(',') else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let Some((code, _)) = rest.strip_prefix('"').and_then(|r| r.split_once('"')) else {
+            continue;
+        };
+        let word = |s: &str, more: u8| s.bytes().all(|b| b.is_ascii_alphabetic() || b == more);
+        if !word(name, b'_') || !word(code, b'_') {
+            continue;
+        }
+        use axum::http::StatusCode as S;
+        let status = (400..600)
+            .filter_map(|n| S::from_u16(n).ok())
+            .find(|s| {
+                let known = s.canonical_reason().unwrap_or_default();
+                known.to_uppercase().replace([' ', '-'], "_") == name
+            })
+            .unwrap_or_else(|| panic!("which status is {name}?"));
+        let listed = crate::error::CODES
+            .iter()
+            .any(|(n, codes)| *n == status.as_u16() && codes.contains(&code));
+        assert!(listed, "{name} {code} is not in CODES");
+        seen += 1;
+    }
+    assert!(seen > 40, "{seen}");
+}
+
 /// The program without its tests, without the list of codes itself and with
 /// the crates whose codes are passed on.
 fn sources() -> String {

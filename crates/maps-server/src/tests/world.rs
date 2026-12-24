@@ -496,6 +496,30 @@ async fn routes_over_a_border() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn countries_without_a_common_road() {
+    let s = TestServer::with(|d, _| {
+        let data = d.join("data");
+        let mut all = sides();
+        // The roads end a kilometre before the border and begin one after it.
+        (all[0].to, all[1].from) = (BORDER - 1000.0, BORDER + 1000.0);
+        for side in &all {
+            publish_side(&data, side, "1", false);
+        }
+        publish_base(&data);
+    })
+    .await;
+    let at = |x: f64| Map::default().position(x, 0.0);
+    let mut c = s.client();
+    for (lang, word) in [("ru", "границу"), ("kk", "Шекара"), ("en", "border")] {
+        let body = json!({"profile": "car", "points": [at(0.0), at(6000.0)], "lang": lang});
+        let r = c.post("/api/v1/route?dataset=world", body).await;
+        assert_eq!((r.status, r.code().as_str()), (404, "no_border_route"));
+        let text = r.json()["error"]["message"].to_string();
+        assert!(text.contains(word), "{text}");
+    }
+}
+
 /// A start reads files that were checked before only when they have changed.
 #[tokio::test(flavor = "multi_thread")]
 async fn checked_files_are_not_read_again() {

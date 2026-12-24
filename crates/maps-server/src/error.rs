@@ -59,6 +59,7 @@ pub const CODES: &[(u16, &[&str])] = &[
             "point_too_far",
             "no_route",
             "no_profile",
+            "no_border_route",
         ],
     ),
     (405, &["method_not_allowed"]),

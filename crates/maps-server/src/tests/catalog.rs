@@ -1120,4 +1120,16 @@ async fn a_forecast_has_times_pictures_and_numbers() {
     assert_eq!(anybody.get(&url).await.status, 400);
     let other = "/api/v1/sources/metar-weather/forecast?lon=77&lat=43";
     assert_eq!(anybody.get(other).await.status, 404);
+
+    // Each is as heavy as a search, but does not take from the search; the
+    // pictures of the same model are for a moving map.
+    let app = &s.handle.app;
+    let toll = app.toll(&crate::auth::Principal::Anonymous, [127, 0, 0, 1].into());
+    toll.pay(app, 80.0);
+    let r = anybody.get(&format!("{url}?lon=77&lat=43")).await;
+    assert_eq!((r.status, r.code().as_str()), (429, "rate_limited"));
+    let r = anybody
+        .get(&image(format!("?layer=rain&time={}", at(12))))
+        .await;
+    assert_eq!(r.status, 200);
 }

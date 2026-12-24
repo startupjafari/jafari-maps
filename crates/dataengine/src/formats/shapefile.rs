@@ -1,6 +1,7 @@
 //! Shapefile: a ZIP with `.shp`, `.dbf`, `.prj` and `.cpg` of one or more
 //! layers. ESRI, "Shapefile Technical Description", 1998, and dBASE III+.
-//! The files are read side by side as streams, so their size does not matter.
+//! The files are read side by side as streams: their size is time and not
+//! memory, and has a limit for the whole archive.
 
 use super::geometry::{BAD, Geo, Project, Way, build};
 use super::zip::{self, Member, Reader};
@@ -8,10 +9,15 @@ use super::{Each, FormatError, Limits, record, to_utf8};
 use serde_json::{Map, Value};
 use std::io::{ErrorKind, Read};
 
-/// Of one member. It is a stream: this is time, not memory.
+/// Of one member, unpacked.
 const MEMBER: u64 = 1 << 30;
+/// Of all members that are read, as often as they are.
+const TOTAL: u64 = 2 << 30;
 /// Parts of one object: a hole is looked for in every outline.
 const PARTS: usize = 5000;
+/// Edges looked at to find the outlines of all holes of one object: a lake of
+/// 200 000 vertices with 5000 islands is less.
+const EDGES: usize = 1 << 30;
 
 fn syntax(at: u64) -> FormatError {
     FormatError::Syntax {
@@ -43,7 +49,9 @@ pub fn records(
     }
     let all = zip::members(data)?;
     let mut found = false;
+    let mut spent = Spent { bytes: 0, rows: 0 };
     for m in &all {
+        limits.check()?;
         let Some(stem) = m.stem(".shp") else { continue };
         if layer.is_some_and(|l| l != base(stem)) {
             continue;
@@ -53,7 +61,7 @@ pub fn records(
             all.iter()
                 .find(|m| m.stem(ending).is_some_and(|s| s.eq_ignore_ascii_case(stem)))
         };
-        if !read_layer(m, other, limits, each)? {
+        if !read_layer(m, other, limits, &mut spent, each)? {
             return Ok(());
         }
     }
@@ -64,13 +72,33 @@ pub fn records(
     }
 }
 
+/// By all layers together.
+struct Spent {
+    bytes: u64,
+    /// Also the deleted ones, which the caller does not see.
+    rows: u64,
+}
+
+impl Spent {
+    fn open<'d>(&mut self, m: &Member<'d>, max: u64) -> Result<Reader<'d>, FormatError> {
+        let r = m.open(max)?;
+        self.bytes += m.size();
+        if self.bytes > TOTAL {
+            return Err(FormatError::TooLarge);
+        }
+        Ok(r)
+    }
+}
+
 /// `false`: the caller has enough.
 fn read_layer<'m, 'd: 'm>(
     shp: &Member<'d>,
     other: impl Fn(&str) -> Option<&'m Member<'d>>,
     limits: &Limits,
+    spent: &mut Spent,
     each: Each,
 ) -> Result<bool, FormatError> {
+    // Small: 10 000 of them are less than one large member.
     let text = |ending: &str| -> Result<Option<String>, FormatError> {
         let m = other(ending).map(|m| m.whole(64 << 10)).transpose()?;
         Ok(m.map(|b| String::from_utf8_lossy(&b).trim().to_owned()))
@@ -80,10 +108,13 @@ fn read_layer<'m, 'd: 'm>(
         None => Project::Degrees,
     };
     let mut table = match other(".dbf") {
-        Some(m) => Some(Table::open(m.open(MEMBER)?, text(".cpg")?.as_deref())?),
+        Some(m) => Some(Table::open(
+            spent.open(m, MEMBER)?,
+            text(".cpg")?.as_deref(),
+        )?),
         None => None,
     };
-    let mut shapes = shp.open(MEMBER)?;
+    let mut shapes = spent.open(shp, MEMBER)?;
     let mut head = [0; 100];
     shapes.read_exact(&mut head).map_err(|_| syntax(0))?;
     if head[..4] != 9994u32.to_be_bytes() {
@@ -98,6 +129,11 @@ fn read_layer<'m, 'd: 'm>(
         let mut head = [0; 8];
         if !fill(&mut shapes, &mut head).map_err(|_| syntax(n))? {
             return Ok(true);
+        }
+        limits.check()?;
+        spent.rows += 1;
+        if spent.rows > limits.records {
+            return Err(FormatError::TooManyRecords);
         }
         let words = u32::from_be_bytes([head[4], head[5], head[6], head[7]]);
         let len = u64::from(words) * 2;
@@ -219,7 +255,10 @@ fn shape(d: &[u8], project: Project, limits: &Limits) -> Geo {
                 }
                 lines.retain(|l| !l.is_empty());
                 if kind % 10 == 5 {
-                    polygons(lines).into_iter().map(Way::Polygon).collect()
+                    match polygons(lines, EDGES, limits) {
+                        Some(p) => p.into_iter().map(Way::Polygon).collect(),
+                        None => return Some(Err("too_many_vertices")),
+                    }
                 } else {
                     lines.into_iter().map(Way::Line).collect()
                 }
@@ -264,8 +303,13 @@ fn inside([x, y]: [f64; 2], ring: &[[f64; 2]]) -> bool {
 }
 
 /// Outlines run clockwise, holes the other way; a hole without an outline
-/// around it is one that was drawn in the wrong direction.
-fn polygons(rings: Vec<Vec<[f64; 2]>>) -> Vec<Vec<Vec<[f64; 2]>>> {
+/// around it is one that was drawn in the wrong direction. `None`: more than
+/// `edges` would have to be looked at, or the time is over.
+pub(super) fn polygons(
+    rings: Vec<Vec<[f64; 2]>>,
+    mut edges: usize,
+    limits: &Limits,
+) -> Option<Vec<Vec<Vec<[f64; 2]>>>> {
     struct Outline {
         size: f64,
         bounds: [f64; 4],
@@ -293,14 +337,18 @@ fn polygons(rings: Vec<Vec<[f64; 2]>>) -> Vec<Vec<Vec<[f64; 2]>>> {
     for (a, r) in holes {
         let [x, y] = r[0];
         let mut best: Option<usize> = None;
+        limits.check().ok()?;
         for (i, o) in outer.iter().enumerate() {
             let [w, s, e, n] = o.bounds;
             let near = (w..=e).contains(&x) && (s..=n).contains(&y) && o.size >= a;
-            if near
-                && best.is_none_or(|b: usize| o.size < outer[b].size)
-                && r.iter().take(8).any(|p| inside(*p, &o.rings[0]))
-            {
-                best = Some(i);
+            if near && best.is_none_or(|b: usize| o.size < outer[b].size) {
+                for p in r.iter().take(8) {
+                    edges = edges.checked_sub(o.rings[0].len())?;
+                    if inside(*p, &o.rings[0]) {
+                        best = Some(i);
+                        break;
+                    }
+                }
             }
         }
         match best {
@@ -309,7 +357,7 @@ fn polygons(rings: Vec<Vec<[f64; 2]>>) -> Vec<Vec<Vec<[f64; 2]>>> {
         }
     }
     outer.extend(lost);
-    outer.into_iter().map(|o| o.rings).collect()
+    Some(outer.into_iter().map(|o| o.rings).collect())
 }
 
 struct Column {

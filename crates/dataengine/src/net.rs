@@ -14,7 +14,7 @@ use std::net::IpAddr;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
-use transport::{Cancelling, Checked, Lookup, Watch, Zone, cancelled};
+use transport::{Checked, Lookup, Watch, Zone};
 use ureq::http::Response;
 use ureq::unversioned::transport::{
     ConnectProxyConnector, Connector, RustlsConnector, TcpConnector,
@@ -22,6 +22,7 @@ use ureq::unversioned::transport::{
 use ureq::{Agent, Body};
 use zeroize::Zeroizing;
 
+pub(crate) use transport::{Cancelling, cancelled};
 pub use trust::Ca;
 
 #[derive(Clone, Debug, Default)]

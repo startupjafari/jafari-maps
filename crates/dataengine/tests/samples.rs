@@ -197,7 +197,9 @@ fn metar_of_the_world() {
         "{o:?}"
     );
     assert_eq!(o.props["visibility_metres"], 3000);
-    assert_eq!(o.props["phenomena"]["ru"], "дымка", "{o:?}");
+    // Codes are kept; the server puts them in words for the reader.
+    assert_eq!(o.props["phenomena"], "BR");
+    assert_eq!(o.props["wind_direction"], "VRB");
 }
 
 /// The answer from the documentation of OpenAQ, not from the service.

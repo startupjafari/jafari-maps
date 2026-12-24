@@ -291,20 +291,23 @@ bundle_cleanup() {
   if [[ -n $BUNDLE_TMP ]]; then rm -rf -- "$BUNDLE_TMP"; fi
 }
 cmd_bundle() {
-  local image=1 maps=() m arch name dir out debian=() tag=jafari-maps:$DEPLOY_IMAGE_TAG
+  local image=1 unsigned=0 maps=() m arch name file dir out debian=() tag=jafari-maps:$DEPLOY_IMAGE_TAG
   while [[ $# -gt 0 ]]; do
     case $1 in
       --no-image) image=0 ;;
+      --unsigned) unsigned=1 ;;
       --map) [[ -f ${2:-} ]] || usage_error "--map: нужен файл пакета"; maps+=("$2"); shift ;;
-      *) usage_error "bundle [--no-image] [--map пакет.jmp]..." ;;
+      *) usage_error "bundle [--no-image] [--unsigned] [--map пакет.jmp]..." ;;
     esac
     shift
   done
   arch=$(uname -m)
   name=jafari-maps-$VERSION-linux-$arch
+  file=$name.tar.gz
+  if [[ $unsigned = 1 ]]; then file=$name.unsigned.tar.gz; fi
   out=$DEPLOY_STATE_DIR/bundles
   # Прежнюю могли уже отдать: её не заменяем.
-  [[ ! -e $out/$name && ! -e $out/$name.tar.gz ]] || die "поставка $out/$name уже есть: уберите её"
+  [[ ! -e $out/$name && ! -e $out/$file ]] || die "поставка $out/$name уже есть: уберите её"
   mkdir -p "$out"
   BUNDLE_TMP=$(mktemp -d "$out/.new-XXXXXX")
   trap bundle_cleanup EXIT
@@ -365,17 +368,20 @@ cmd_bundle() {
     cp "$m" "$dir/maps"
   done
 
+  if [[ $unsigned = 1 ]]; then
+    # Подпишут на другой машине: deployments/sign-bundle.sh. Каталог рядом не
+    # оставляем, чтобы его не приняли за готовую поставку.
+    tar -C "$BUNDLE_TMP" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" \
+      -cf - "$name" | gzip -n >"$BUNDLE_TMP/$file"
+    mv "$BUNDLE_TMP/$file" "$out/$file"
+    say "Поставка БЕЗ подписи: $out/$file"
+    return
+  fi
   if [[ ! -f $DEPLOY_SIGN_KEY ]]; then
     say "Ключа издателя нет, создаю: $DEPLOY_SIGN_KEY"
     "$dir/bin/jmaps" package keygen --name "jafari-maps-release" "$DEPLOY_SIGN_KEY"
   fi
-  cp "$DEPLOY_SIGN_KEY.pub" "$dir/release.pub"
-  chmod -R u=rwX,go=rX "$dir"
-  chmod 0755 "$dir/install.sh" "$dir"/bin/*
-  (cd "$dir" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) >"$BUNDLE_TMP/sums"
-  install -m 0644 "$BUNDLE_TMP/sums" "$dir/SHA256SUMS"
-  "$dir/bin/jmaps" package sign --key "$DEPLOY_SIGN_KEY" "$dir/SHA256SUMS" >/dev/null
-  "$dir/install.sh" verify --key "$DEPLOY_SIGN_KEY.pub"
+  deployments/sign-bundle.sh "$dir" "$DEPLOY_SIGN_KEY"
 
   tar -C "$BUNDLE_TMP" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" \
     -cf - "$name" | gzip -n >"$BUNDLE_TMP/$name.tar.gz"
@@ -406,10 +412,13 @@ server_send() { # установка или обновление: версия, 
   LOCAL_TMP=$(mktemp -d)
   trap server_cleanup EXIT
   say "Проверяю поставку $name"
-  tar -C "$LOCAL_TMP" -xzf "$archive"
-  "$LOCAL_TMP/$name/install.sh" verify --key "$key"
-  rm -rf -- "${LOCAL_TMP:?}/$name"
+  # Сумма — до распаковки: на сервере примут только тот файл, что проверен здесь.
   sum=$(sha256sum <"$archive") sum=${sum%% *}
+  tar -C "$LOCAL_TMP" -xzf "$archive"
+  # Своим сценарием: тот, что в архиве, до проверки — чужая программа.
+  deployments/install.sh verify --bundle "$LOCAL_TMP/$name" --key "$key"
+  rm -rf -- "${LOCAL_TMP:?}/$name"
+  [[ $(sha256sum <"$archive") = "$sum  -" ]] || die "архив изменился во время проверки"
 
   REMOTE_TMP=$(remote mktemp -d /var/tmp/jafari-maps.XXXXXXXX)
   if [[ ! $REMOTE_TMP =~ ^/var/tmp/jafari-maps\.[A-Za-z0-9]+$ ]]; then

@@ -24,6 +24,10 @@ use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::Read as _;
+use std::time::{Duration, Instant};
+
+/// What one reading may take.
+const TIME: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -37,6 +41,23 @@ pub struct Limits {
     /// West, south, east, north: what is elsewhere is dropped at once, as
     /// `outside`.
     pub area: Option<[f64; 4]>,
+    /// The end of the reading; of [`Limits::default`], two minutes from its
+    /// call. Looked at between records, and inside of one in a Shapefile and
+    /// a GeoPackage.
+    pub until: Instant,
+}
+
+impl Limits {
+    /// Whether the reading may go on.
+    fn check(&self) -> Result<(), FormatError> {
+        if crate::net::cancelled() {
+            return Err(FormatError::Cancelled);
+        }
+        if Instant::now() > self.until {
+            return Err(FormatError::TooLarge);
+        }
+        Ok(())
+    }
 }
 
 impl Default for Limits {
@@ -47,6 +68,7 @@ impl Default for Limits {
             depth: 64,
             bytes: 100_000_000,
             area: None,
+            until: Instant::now() + TIME,
         }
     }
 }
@@ -59,7 +81,7 @@ pub enum FormatError {
     NoRecords,
     #[error("too many records")]
     TooManyRecords,
-    #[error("too large or nested too deep")]
+    #[error("too large, nested too deep or too much work")]
     TooLarge,
     #[error("another coordinate system than WGS 84")]
     Crs,
@@ -69,6 +91,8 @@ pub enum FormatError {
     Mapping(String),
     #[error("not a picture of 256×256 pixels")]
     Picture,
+    #[error("cancelled")]
+    Cancelled,
 }
 
 impl FormatError {
@@ -83,6 +107,7 @@ impl FormatError {
             Self::Service(_) => "service_error",
             Self::Mapping(_) => "bad_mapping",
             Self::Picture => "bad_picture",
+            Self::Cancelled => "cancelled",
         }
     }
 }
@@ -139,6 +164,7 @@ pub fn read_within(
         }
     }
     records(format, &data, &mapping, limits, &mut |record, own| {
+        limits.check()?;
         mapper.push(&record, own)?;
         Ok(true)
     })?;
@@ -327,7 +353,7 @@ pub fn inspect(format: Format, data: &[u8], mapping: &Mapping) -> Inspect {
         Format::Json => json::lists(&data),
         Format::Xml => xml::lists(&data, &limits),
         Format::Shapefile => shapefile::layers(&data).unwrap_or_default(),
-        Format::Geopackage => gpkg::layers(&data).unwrap_or_default(),
+        Format::Geopackage => gpkg::layers(&data, &limits).unwrap_or_default(),
         _ => Vec::new(),
     };
     lists.truncate(LISTS);

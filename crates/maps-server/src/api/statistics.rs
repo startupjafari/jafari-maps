@@ -4,7 +4,7 @@
 use super::catalog::dataset;
 use super::geo::corrupted;
 use crate::App;
-use crate::auth::Principal;
+use crate::auth::{Ip, Principal, Toll};
 use crate::borders::{self, Border};
 use crate::data::Dataset;
 use crate::error::{ApiError, ApiResult, Path, Query};
@@ -23,8 +23,9 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
+use tokio::sync::Notify;
 
 /// Ready to be sent.
 struct Answer {
@@ -77,16 +78,46 @@ impl Answer {
 
 /// Territories on one dataset.
 struct Land {
-    signature: String,
     /// In square kilometres, by the place in [`ALL`].
     areas: Vec<Option<f64>>,
     borders: Arc<Answer>,
 }
 
+/// The last few by their keys, the newest at the end.
+struct Kept<T>(Vec<(String, T)>);
+
+impl<T> Default for Kept<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+/// Datasets, or sources on datasets, whose answers are kept. In the world
+/// only one country is asked for; more than this at once is no use of a map.
+const KEPT: usize = 8;
+
+impl<T: Clone> Kept<T> {
+    fn get(&mut self, key: &str) -> Option<T> {
+        let i = self.0.iter().position(|k| k.0 == key)?;
+        let one = self.0.remove(i);
+        let out = one.1.clone();
+        self.0.push(one);
+        Some(out)
+    }
+
+    fn put(&mut self, key: String, v: T) {
+        self.0.retain(|k| k.0 != key);
+        if self.0.len() >= KEPT {
+            self.0.remove(0);
+        }
+        self.0.push((key, v));
+    }
+}
+
 #[derive(Default)]
 struct LandState {
-    ready: Option<Arc<Land>>,
-    /// Signature of the dataset that is being read.
+    ready: Kept<Arc<Land>>,
+    /// Signature of the dataset that is being read: one at a time.
     running: Option<String>,
     failed: Option<(String, String)>,
 }
@@ -96,12 +127,23 @@ struct LandState {
 #[derive(Default)]
 pub struct Cache {
     land: Mutex<LandState>,
-    changed: Condvar,
-    values: Mutex<Option<(String, Arc<Answer>)>>,
+    changed: Notify,
+    values: Mutex<Kept<Arc<Answer>>>,
+}
+
+#[cfg(test)]
+impl Cache {
+    /// As if the borders of some dataset were being read, for ever.
+    pub fn hold(&self) {
+        lock(&self.land).running = Some("another".into());
+    }
 }
 
 /// So long a request waits for the borders before it is told to come again.
+/// It holds no thread meanwhile.
 const PATIENCE: Duration = Duration::from_secs(3);
+/// What reading the borders of a dataset costs, in heavy requests.
+const BORDERS: f64 = 5.0;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -173,7 +215,7 @@ fn preparing() -> ApiError {
     .retry(2)
 }
 
-fn measure(d: Option<&Dataset>, signature: String) -> ApiResult<Land> {
+fn measure(d: Option<&Dataset>) -> ApiResult<Land> {
     let borders = match d.and_then(|d| Some((d, d.features.as_ref()?))) {
         None => Vec::new(),
         Some((d, f)) => {
@@ -187,56 +229,86 @@ fn measure(d: Option<&Dataset>, signature: String) -> ApiResult<Land> {
     Ok(Land {
         areas: areas(&borders),
         borders: Answer::new(&geojson(&borders))?,
-        signature,
     })
 }
 
 /// The borders are read once for a version of the dataset, in a thread of
 /// their own: on a slow disk it takes longer than a request may.
-fn land(app: &Arc<App>, d: Option<&Arc<Dataset>>) -> ApiResult<Arc<Land>> {
+async fn land(app: &Arc<App>, d: Option<&Arc<Dataset>>, toll: &Toll) -> ApiResult<Arc<Land>> {
     let signature = d.map_or_else(String::new, |d| d.signature().to_hex().to_string());
-    let cache = &app.statistics;
-    let mut now = lock(&cache.land);
-    if let Some(l) = now.ready.as_ref().filter(|l| l.signature == signature) {
-        return Ok(l.clone());
-    }
-    if d.and_then(|d| d.features.as_ref())
-        .is_some_and(|f| f.index().is_none())
-    {
-        return Err(preparing());
-    }
-    if now.running.is_none() {
-        now.running = Some(signature.clone());
-        now.failed = None;
-        let (app, d, key) = (app.clone(), d.cloned(), signature.clone());
-        let work = move || {
-            let read = || measure(d.as_deref(), key.clone());
-            let done = catch_unwind(AssertUnwindSafe(read));
-            let mut now = lock(&app.statistics.land);
-            now.running = None;
-            match done {
-                Ok(Ok(l)) => now.ready = Some(Arc::new(l)),
-                Ok(Err(e)) => now.failed = Some((key, format!("{e:?}"))),
-                Err(_) => now.failed = Some((key, "the borders were not read".into())),
-            }
-            app.statistics.changed.notify_all();
-        };
-        let thread = std::thread::Builder::new().name("borders".into());
-        if let Err(e) = thread.spawn(work) {
-            now.running = None;
-            return Err(ApiError::internal(e));
+    let end = tokio::time::Instant::now() + PATIENCE;
+    // An old failure is no answer to a new request.
+    let mut started = false;
+    loop {
+        let changed = app.statistics.changed.notified();
+        tokio::pin!(changed);
+        // Before the look, or a change right after it would be missed.
+        changed.as_mut().enable();
+        if let Some(l) = look(app, d, &signature, &mut started, toll)? {
+            return Ok(l);
+        }
+        if tokio::time::timeout_at(end, changed).await.is_err() {
+            return Err(preparing());
         }
     }
-    let busy = |l: &mut LandState| l.running.as_ref() == Some(&signature);
-    let waited = cache.changed.wait_timeout_while(now, PATIENCE, busy);
-    let (now, _) = waited.unwrap_or_else(|e| e.into_inner());
-    if let Some(l) = now.ready.as_ref().filter(|l| l.signature == signature) {
-        return Ok(l.clone());
+}
+
+/// The borders if they are there; else they are being read now, or those of
+/// another dataset are and it is not yet the turn of these.
+fn look(
+    app: &Arc<App>,
+    d: Option<&Arc<Dataset>>,
+    signature: &str,
+    started: &mut bool,
+    toll: &Toll,
+) -> ApiResult<Option<Arc<Land>>> {
+    let mut now = lock(&app.statistics.land);
+    if let Some(l) = now.ready.get(signature) {
+        return Ok(Some(l));
     }
-    match &now.failed {
-        Some((of, why)) if *of == signature => Err(ApiError::internal(why)),
-        _ => Err(preparing()),
+    if let Some(d) = d
+        && let Some(f) = &d.features
+        && f.index().is_none()
+    {
+        drop(now);
+        app.catalog.want(d);
+        return Err(preparing());
     }
+    match &now.running {
+        Some(r) => {
+            *started |= r == signature;
+            return Ok(None);
+        }
+        None => {
+            if let Some((_, why)) = now.failed.as_ref().filter(|f| *started && f.0 == signature) {
+                return Err(ApiError::internal(why));
+            }
+        }
+    }
+    toll.open(app)?;
+    toll.pay(app, BORDERS);
+    *started = true;
+    now.running = Some(signature.to_owned());
+    now.failed = None;
+    let (shared, d, key) = (app.clone(), d.cloned(), signature.to_owned());
+    let work = move || {
+        let done = catch_unwind(AssertUnwindSafe(|| measure(d.as_deref())));
+        let mut now = lock(&shared.statistics.land);
+        now.running = None;
+        match done {
+            Ok(Ok(l)) => now.ready.put(key, Arc::new(l)),
+            Ok(Err(e)) => now.failed = Some((key, format!("{e:?}"))),
+            Err(_) => now.failed = Some((key, "the borders were not read".into())),
+        }
+        drop(now);
+        shared.statistics.changed.notify_waiters();
+    };
+    let thread = std::thread::Builder::new().name("borders".into());
+    if let Err(e) = thread.spawn(work) {
+        now.running = None;
+        return Err(ApiError::internal(e));
+    }
+    Ok(None)
 }
 
 /// A value by territory and year.
@@ -407,26 +479,31 @@ fn asked(
 
 pub async fn values(
     State(app): State<Arc<App>>,
+    Extension(ip): Extension<Ip>,
     Extension(p): Extension<Principal>,
     Path(source): Path<String>,
     Query(q): Query<Params>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
+    let toll = app.toll(&p, ip.0);
+    let (shared, id) = (app.clone(), source.clone());
+    let look = move || asked(&shared, &p, &id, &q);
+    let (s, d) = app.source_pool.run(look).await??;
+    let land = land(&app, d.as_ref(), &toll).await?;
     let shared = app.clone();
-    app.search_pool
+    app.source_pool
         .run(move || {
             let app = shared;
-            let (s, d) = asked(&app, &p, &source, &q)?;
-            let land = land(&app, d.as_ref())?;
             let key = {
-                let of = (&land.signature, &s.definition, &s.current);
+                let map = d.as_ref().map(|d| d.signature().to_hex().to_string());
+                let of = (map, &s.definition, &s.current);
                 let text = serde_json::to_vec(&of).map_err(ApiError::internal)?;
                 blake3::hash(&text).to_hex().to_string()
             };
-            let kept = lock(&app.statistics.values).clone();
-            if let Some((_, a)) = kept.filter(|k| k.0 == key) {
+            if let Some(a) = lock(&app.statistics.values).get(&key) {
                 return Ok(a.send(&headers));
             }
+            toll.open(&app)?;
             let all = dataengine::Query {
                 limit: usize::MAX,
                 ..Default::default()
@@ -436,8 +513,9 @@ pub async fn values(
                 dataengine::Error::NotFound => ApiError::not_found(),
                 e => ApiError::internal(e),
             })?;
+            toll.pay_objects(&app, objects.len() as u64);
             let a = Answer::new(&answer(&s, &objects, &land, d.as_deref())?)?;
-            *lock(&app.statistics.values) = Some((key, a.clone()));
+            lock(&app.statistics.values).put(key, a.clone());
             Ok(a.send(&headers))
         })
         .await?
@@ -445,18 +523,17 @@ pub async fn values(
 
 pub async fn borders(
     State(app): State<Arc<App>>,
+    Extension(ip): Extension<Ip>,
     Extension(p): Extension<Principal>,
     Path(source): Path<String>,
     Query(q): Query<Params>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
+    let toll = app.toll(&p, ip.0);
     let shared = app.clone();
-    app.search_pool
-        .run(move || {
-            let (_, d) = asked(&shared, &p, &source, &q)?;
-            Ok(land(&shared, d.as_ref())?.borders.send(&headers))
-        })
-        .await?
+    let look = move || asked(&shared, &p, &source, &q);
+    let (_, d) = app.source_pool.run(look).await??;
+    Ok(land(&app, d.as_ref(), &toll).await?.borders.send(&headers))
 }
 
 #[cfg(test)]
@@ -465,6 +542,22 @@ mod tests {
 
     fn place(code: &str) -> usize {
         ALL.iter().position(|r| r.code == code).unwrap()
+    }
+
+    #[test]
+    fn the_oldest_is_forgotten() {
+        let mut k = Kept::default();
+        for i in 0..KEPT {
+            k.put(i.to_string(), i);
+        }
+        assert_eq!(k.get("0"), Some(0));
+        k.put("new".into(), 99);
+        assert_eq!((k.get("0"), k.get("1")), (Some(0), None));
+        k.put("0".into(), 5);
+        assert_eq!(
+            (k.get("0"), k.get("2"), k.0.len()),
+            (Some(5), Some(2), KEPT)
+        );
     }
 
     #[test]

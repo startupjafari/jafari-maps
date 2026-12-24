@@ -153,3 +153,62 @@ async fn values_and_borders() {
         assert_eq!(c.get(path).await.status, 200);
     }
 }
+
+/// Two datasets by turns are both remembered, and whoever waits for a third
+/// holds none of the threads others need.
+#[tokio::test(flavor = "multi_thread")]
+async fn datasets_by_turns_hold_nobody() {
+    let site = Site::new().await;
+    let table = include_bytes!("../../../dataengine/tests/data/stat_doctors.xlsx");
+    site.put("/doctors", &table[..]);
+    let s = server(|d, c| {
+        (c.limits.search_threads, c.limits.search_queue) = (1, 64);
+        for (id, lon) in [("one", 71.4), ("two", 71.5), ("three", 71.6)] {
+            let set = d.join("data/datasets").join(id).join("1");
+            std::fs::create_dir_all(&set).unwrap();
+            write_feature_file(&set.join("features.jgf"), vec![city(ASTANA, lon, 51.1)]);
+            write_manifest(&set, id, "1");
+            activate(&d.join("data"), id, "1");
+        }
+    })
+    .await;
+    let mut c = s.org("owner").await;
+    add(&mut c, &doctors(&site.url("/doctors"))).await;
+    assert_eq!(sync(&mut c, "stat").await["state"], "done");
+    let values = |id: &str| format!("/api/v1/statistics/stat?dataset={id}");
+    let borders = |id: &str| format!("/api/v1/statistics/stat/borders?dataset={id}");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    for id in ["one", "two"] {
+        while c.get(&values(id)).await.status != 200 {
+            assert!(std::time::Instant::now() < end);
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+    let app = s.handle.app.clone();
+    app.statistics.hold();
+    for id in ["one", "two", "one", "two"] {
+        let v = c.get(&values(id)).await;
+        assert_eq!((v.status, &v.json()["map"]["dataset"]), (200, &json!(id)));
+        assert_eq!(c.get(&borders(id)).await.status, 200);
+    }
+    // More of them than there are threads.
+    let mut waiting = Vec::new();
+    for i in 0..12 {
+        let mut other = s.user(&mut c, &format!("user{i}"), "viewer").await;
+        let path = borders("three");
+        waiting.push(tokio::spawn(async move { other.get(&path).await }));
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let ask = async {
+        for path in ["/api/v1/catalog?dataset=one", &values("one")] {
+            assert_eq!(c.get(path).await.status, 200, "{path}");
+        }
+    };
+    let soon = std::time::Duration::from_secs(2);
+    tokio::time::timeout(soon, ask).await.unwrap();
+    assert!(waiting.iter().all(|w| !w.is_finished()));
+    for w in waiting {
+        let r = w.await.unwrap();
+        assert_eq!((r.status, r.code().as_str()), (503, "preparing"));
+    }
+}

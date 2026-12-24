@@ -24,7 +24,7 @@
 | 400 | `bad_request`, `bad_bearing`, `bad_vehicle`, `invalid_password`, `wrong_password`, `totp_invalid`, `invalid_layer`, `invalid_source`, `secret_in_source`, `invalid_file`, `bad_key`, `bad_point` |
 | 401 | `unauthorized`, `invalid_credentials`, `totp_required`, `totp_invalid`, `invalid_setup_token` |
 | 403 | `forbidden`, `csrf`, `origin_not_allowed`, `scope_missing`, `data_locked` |
-| 404 | `not_found`, `unknown_dataset`, `unknown_version`, `no_search_data`, `no_routing_data`, `no_terrain_data`, `outside_coverage`, `point_too_far`, `no_route`, `no_profile` |
+| 404 | `not_found`, `unknown_dataset`, `unknown_version`, `no_search_data`, `no_routing_data`, `no_terrain_data`, `outside_coverage`, `point_too_far`, `no_route`, `no_profile`, `no_border_route` |
 | 405 | `method_not_allowed` |
 | 409 | `already_configured`, `login_taken`, `last_owner`, `quota_exceeded`, `managed_by_directory`, `use_password_change`, `totp_enabled`, `totp_disabled`, `dataset_active`, `dataset_rejected`, `in_use`, `job_state`, `file_exists`, `wrong_offset`, `no_signing_key`, `no_updates`, `key_exists`, `id_taken`, `older`, `wrong_base`, `builtin`, `busy`, `too_soon`, `no_request`, `air_gapped`, `needs_key`, `needs_contact`, `needs_agreement`, `unavailable`, `license_forbids`, `sources_off`, `disabled`, `cancelled`, `not_package`, `package_format`, `package_damaged`, `bad_signature`, `platform_too_old`, `wrong_kind`, `bad_dataset` |
 | 413 | `too_large` |
@@ -396,6 +396,9 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 ## Пределы частоты
 
 У ключа — свой `rate_per_min`; у пользователя и у адреса — общий предел и отдельный, меньший, для поиска, маршрутов и высот.
+Чтение внешних источников (`/catalog/objects` со слоями источников, `/sources/{id}/forecast`, `/statistics/…`) считается ещё отдельно и по объёму: 100 000 прочитанных
+объектов или один прогноз в точке — как один тяжёлый запрос. Небольшие окна при перетаскивании карты почти ничего не стоят; кто прочитал много, получит `429` на следующем
+таком запросе и подождёт не дольше минуты.
 IPv6 считается по сети /64. Превышение — `429` и `Retry-After`. Тяжёлые запросы идут через ограниченную очередь:
 переполнение — `503 overloaded`, слишком долгий расчёт — `503 timeout`. Расчёт маршрута прекращается и по тайм-ауту, и когда клиент закрыл соединение.
 

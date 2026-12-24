@@ -1,5 +1,7 @@
 //! Members of a ZIP archive, one after the other and never whole in memory.
 //! PKWARE APPNOTE 6.3.10, without encryption, spanning and ZIP64.
+//! Members that share bytes are an error: a small archive would hold any
+//! number of large files. What is unpacked is limited by who opens a member.
 
 use super::FormatError;
 use std::io::{self, Read};
@@ -50,6 +52,7 @@ fn list(a: &[u8]) -> Option<Result<Vec<Member<'_>>, FormatError>> {
     }
     let mut at = u32le(a, end + 16)? as usize;
     let mut out = Vec::new();
+    let mut places = Vec::new();
     for _ in 0..count {
         let head = a.get(at..)?;
         if !head.starts_with(b"PK\x01\x02") {
@@ -61,20 +64,28 @@ fn list(a: &[u8]) -> Option<Result<Vec<Member<'_>>, FormatError>> {
         let skip =
             usize::from(u16le(a, local.checked_add(26)?)?) + usize::from(u16le(a, local + 28)?);
         let data = local + 30 + skip;
-        let packed = u32le(head, 20)? as usize;
+        let end = data.checked_add(u32le(head, 20)? as usize)?;
+        places.push((local, end));
         out.push(Member {
             name: String::from_utf8_lossy(head.get(46..46 + name)?).into_owned(),
             method: u16le(head, 10)?,
             crc: u32le(head, 16)?,
             size: u32le(head, 24)?.into(),
-            data: a.get(data..data.checked_add(packed)?)?,
+            data: a.get(data..end)?,
         });
         at += 46 + name + extra + comment;
     }
-    Some(Ok(out))
+    places.sort_unstable();
+    let apart = places.windows(2).all(|w| w[0].1 <= w[1].0);
+    apart.then_some(Ok(out))
 }
 
 impl<'d> Member<'d> {
+    /// Unpacked; [`Reader`] gives no more.
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
     /// The contents; an error at the end if they are not what was packed.
     pub fn open(&self, max: u64) -> Result<Reader<'d>, FormatError> {
         if self.size > max {

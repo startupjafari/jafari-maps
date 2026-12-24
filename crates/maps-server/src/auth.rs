@@ -318,6 +318,44 @@ async fn identify(app: &App, headers: &HeaderMap, ip: IpAddr) -> ApiResult<Princ
     }
 }
 
+/// Pays for work whose size is known only when it is done: a request for a few
+/// objects is as good as free, however many there are, and one that reads half
+/// a million of them is not. Counted apart from the search, so that a map full
+/// of layers does not stop it.
+pub struct Toll(Client, u32);
+
+impl App {
+    pub fn toll(&self, p: &Principal, ip: IpAddr) -> Toll {
+        let l = &self.config.limits;
+        match p {
+            Principal::Anonymous => Toll(Client::IpWork(ip_bucket(ip)), l.ip_heavy_per_min),
+            Principal::User { account, .. } => {
+                let id = account.user.id.clone();
+                Toll(Client::UserWork(id), l.user_heavy_per_min)
+            }
+            Principal::Key(k) => Toll(Client::KeyWork(k.id.clone()), k.rate_per_min),
+        }
+    }
+}
+
+impl Toll {
+    /// Whether what was done before is paid for.
+    pub fn open(&self, app: &App) -> ApiResult<()> {
+        let r = app.limiter.owes_nothing(self.0.clone(), self.1);
+        r.map_err(|s| limited(app, s))
+    }
+
+    /// `n` is in heavy requests.
+    pub fn pay(&self, app: &App, n: f64) {
+        app.limiter.charge(self.0.clone(), self.1, n);
+    }
+
+    /// For objects read from a source: 100 000 are one heavy request.
+    pub fn pay_objects(&self, app: &App, n: u64) {
+        self.pay(app, n as f64 / 100_000.0);
+    }
+}
+
 const BAD_AUTH_PER_MIN: u32 = 120;
 
 fn limited(app: &App, seconds: u64) -> ApiError {
