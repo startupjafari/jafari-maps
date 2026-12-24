@@ -288,6 +288,11 @@ pub const TEXTS: clitext::Table = &[
         "Сети организации: 10.0.0.0/8,192.168.0.0/16. Ими пользуются только источники, отмеченные как внутренние, и обновления; в air-gapped больше никуда обращений нет",
     ),
     (
+        "Only a few regions that are hard in different ways: the date line, an extract with holes, the largest cities. Look at them before the rest",
+        "Тек әр жағынан қиын бірнеше өңір: күн ауысу сызығы, ойықтары бар үзінді, ең ірі қалалар. Қалғанынан бұрын соларды қараңыз",
+        "Только несколько регионов, трудных по-разному: линия перемены дат, выгрузка с дырами, крупнейшие города. Посмотрите их прежде остальных",
+    ),
+    (
         "Only regions of these continents, named as in the addresses of Geofabrik: `asia`, `europe`…",
         "Тек осы құрлықтардың өңірлері, атаулары Geofabrik мекенжайларындағыдай: `asia`, `europe`…",
         "Только регионы этих континентов, названных как в адресах Geofabrik: `asia`, `europe`…",

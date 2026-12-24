@@ -10,7 +10,7 @@
 use crate::data::region_dir;
 use anyhow::{Context, Result, bail, ensure};
 use clitext::{Lang, say, tr};
-use geobuild::manifest;
+use geobuild::manifest::{self, Manifest};
 use geosource::fetch;
 use geosource::registry::{self, Region};
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,10 @@ pub struct Choice {
     /// Only these regions.
     #[arg(long, value_delimiter = ',')]
     pub only: Vec<String>,
+    /// Only a few regions that are hard in different ways: the date line, an
+    /// extract with holes, the largest cities. Look at them before the rest.
+    #[arg(long, conflicts_with = "only")]
+    pub trial: bool,
     /// Only regions of these continents, named as in the addresses of
     /// Geofabrik: `asia`, `europe`…
     #[arg(long, value_delimiter = ',')]
@@ -240,8 +244,8 @@ fn rates(entries: &[Entry]) -> Rates {
         }
     };
     Rates {
-        map: share(&|f| f != "graph.jgf" && f != "terrain.jgf", MEASURED.map),
-        routes: share(&|f| f == "graph.jgf", MEASURED.routes),
+        map: share(&|f| f != ROUTES && f != "terrain.jgf", MEASURED.map),
+        routes: share(&|f| f == ROUTES, MEASURED.routes),
         ..MEASURED
     }
 }
@@ -288,6 +292,7 @@ fn choose(o: &Choice) -> Result<Vec<&'static Region>> {
     let mut list: Vec<&Region> = registry::COUNTRIES
         .iter()
         .filter(|r| o.only.is_empty() || has(&o.only, r.id))
+        .filter(|r| !o.trial || TRIAL.contains(&r.id))
         .filter(|r| o.continent.is_empty() || has(&o.continent, r.continent))
         .filter(|r| !has(&o.skip, r.id))
         .filter(|r| {
@@ -319,6 +324,16 @@ fn batches(list: &[&'static Region], o: &Choice) -> Vec<Vec<&'static Region>> {
     out
 }
 
+/// New Zealand and Fiji are on both sides of the date line, the Caribbean is
+/// cut out of a larger extract, Germany needs the most memory.
+const TRIAL: [&str; 5] = [
+    "fiji",
+    "caribbean",
+    "new-zealand",
+    "germany-south",
+    "germany-north",
+];
+
 /// The finished version of a region that is a part of the world map.
 fn done(data: &Path, region: &str) -> Option<String> {
     let dir = region_dir(data, region).ok()?;
@@ -328,6 +343,31 @@ fn done(data: &Path, region: &str) -> Option<String> {
         .contains_key(geobuild::territory::FILE)
         .then_some(m.version)
 }
+
+/// What a region still lacks of what was asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lack {
+    All,
+    /// The map is here, made without its routes.
+    Routes,
+}
+
+fn lack(data: &Path, r: &Region, o: &Choice) -> Option<Lack> {
+    let Some(version) = done(data, r.id) else {
+        return Some(Lack::All);
+    };
+    let dir = region_dir(data, r.id).ok()?.join(&version);
+    let routes = manifest::read(&dir).ok()?.files.contains_key(ROUTES);
+    if routes || !Rates::routes_fit(source_bytes(r, o), o) {
+        return None;
+    }
+    // They have to be made from the same map.
+    let from = o.from.as_deref().and_then(|d| extract_in(d, r).ok());
+    from.is_none_or(|(_, v)| v == version)
+        .then_some(Lack::Routes)
+}
+
+const ROUTES: &str = "graph.jgf";
 
 pub fn gb(bytes: u64) -> f64 {
     bytes as f64 / 1e9
@@ -347,7 +387,7 @@ fn plan(data: &Path, o: &Choice) -> Result<()> {
     let left: Vec<_> = list
         .iter()
         .copied()
-        .filter(|r| done(data, r.id).is_none())
+        .filter(|r| lack(data, r, o).is_some())
         .collect();
     let rates = rates(&journal(data)?);
     let (n, here) = (list.len(), list.len() - left.len());
@@ -392,10 +432,16 @@ fn plan(data: &Path, o: &Choice) -> Result<()> {
         for r in batch {
             let source = source_bytes(r, o);
             let routes = Rates::routes_fit(source, o);
-            let result = rates.result(source, routes);
+            let mut map = rates.result(source, false);
+            let graph = rates.result(source, routes) - map;
+            let mut most = rates.peak(source, routes);
+            if lack(data, r, o) == Some(Lack::Routes) {
+                (map, most) = (0, source + graph);
+            }
+            let result = map + graph;
             sum += result;
             sources += source;
-            peak = peak.max(before + rates.peak(source, routes));
+            peak = peak.max(before + most);
             if o.store.is_none() {
                 before += result;
             }
@@ -404,9 +450,9 @@ fn plan(data: &Path, o: &Choice) -> Result<()> {
                 n + 1,
                 r.id,
                 source as f64 / 1e6,
-                rates.result(source, false) as f64 / 1e6,
+                map as f64 / 1e6,
                 if routes {
-                    format!("{:.1}", source as f64 * rates.routes / 1e6)
+                    format!("{:.1}", graph as f64 / 1e6)
                 } else {
                     "-".into()
                 },
@@ -558,7 +604,7 @@ fn go(data: &Path, o: &Run) -> Result<()> {
     let list = choose(&o.choice)?;
     let left: Vec<_> = list
         .into_iter()
-        .filter(|r| o.update || done(data, r.id).is_none())
+        .filter(|r| o.update || lack(data, r, &o.choice).is_some())
         .collect();
     let batches = batches(&left, &o.choice);
     let earth = fetch::plan_natural_earth();
@@ -576,7 +622,11 @@ fn go(data: &Path, o: &Run) -> Result<()> {
                 region: region.id.into(),
                 ..Entry::default()
             };
-            let result = country(data, o, region, &mut e);
+            let mut copied = None;
+            let result = country(data, o, region, &mut e, &mut copied);
+            if result.is_err() {
+                clear(data, region, copied.filter(|_| !o.keep_sources));
+            }
             e.time = manifest::now();
             for r in &o.choice.reserve {
                 e.free.insert(r.dir.display().to_string(), free(&r.dir)?);
@@ -652,7 +702,14 @@ fn room(data: &Path, o: &Run, need: u64) -> Result<(), Stop> {
 }
 
 /// Makes one country; `false` if its newest version is here already.
-fn country(data: &Path, o: &Run, region: &'static Region, e: &mut Entry) -> Result<bool, Stop> {
+/// `copied` is where the extract was copied to, if it was not there before.
+fn country(
+    data: &Path,
+    o: &Run,
+    region: &'static Region,
+    e: &mut Entry,
+    copied: &mut Option<PathBuf>,
+) -> Result<bool, Stop> {
     let rates = rates(&journal(data)?);
     let started = Instant::now();
     let from = o.choice.from.as_deref();
@@ -665,11 +722,20 @@ fn country(data: &Path, o: &Run, region: &'static Region, e: &mut Entry) -> Resu
     let (file, version) = extract_in(from, region)?;
     e.version = version;
     e.source_bytes = file.metadata()?.len();
-    if done(data, region.id).as_ref() == Some(&e.version) {
+    let old = done(data, region.id);
+    let here = old.as_ref() == Some(&e.version);
+    if here && lack(data, region, &o.choice).is_none() {
         return Ok(false);
     }
     let routes = Rates::routes_fit(e.source_bytes, &o.choice);
-    room(data, o, rates.peak(e.source_bytes, routes))?;
+    // The heights of the version before go into the new one; on another disk
+    // that is a copy.
+    let heights = old.as_ref().and_then(|v| {
+        let m = manifest::read(&region_dir(data, region.id).ok()?.join(v)).ok()?;
+        Some(m.files.get(manifest::TERRAIN)?.bytes)
+    });
+    let need = rates.peak(e.source_bytes, routes) + heights.unwrap_or(0);
+    room(data, o, need)?;
     if let Some(store) = &o.choice.store {
         std::fs::create_dir_all(store)?;
         let (free, need) = (free(store)?, rates.result(e.source_bytes, routes));
@@ -679,37 +745,45 @@ fn country(data: &Path, o: &Run, region: &'static Region, e: &mut Entry) -> Resu
     }
     check_md5(&file)?;
     let osm = &registry::OSM;
+    let copy = data.join("sources/osm").join(region.id).join(&e.version);
+    if !copy.exists() {
+        *copied = Some(copy);
+    }
     fetch::import(data, osm, region.id, &e.version, osm.license, &[file])?;
     e.download_seconds = started.elapsed().as_secs_f64();
 
-    let old = done(data, region.id);
     let dir = region_dir(data, region.id)?.join(&e.version);
     if dir.exists() && manifest::read(&dir).is_err() {
         // Left by a build that was interrupted.
         std::fs::remove_dir_all(&dir)?;
     }
     let started = Instant::now();
-    let build = |more: [&str; 2]| {
-        let mut all = vec!["build", region.id, "--version", &e.version, "--world"];
-        // It becomes the current one when it has passed the check.
-        all.push("--no-activate");
-        all.extend(more);
-        all.into_iter().map(str::to_owned).collect::<Vec<_>>()
-    };
-    let (map, graph) = (
-        build(["--skip", "terrain,routing"]),
-        build(["--only", "routing"]),
-    );
-    let result = child(data, o, &map, &mut e.memory);
-    if result.is_err() && manifest::read(&dir).is_err() {
-        std::fs::remove_dir_all(&dir).ok();
+    let [map, graph] = commands(region.id, &e.version);
+    // It may be there from a run that was stopped at the routes.
+    let has_map = |m: Manifest| m.files.contains_key(geobuild::territory::FILE);
+    if !manifest::read(&dir).is_ok_and(has_map) {
+        let result = child(data, o, &map, &mut e.memory);
+        if result.is_err() && manifest::read(&dir).is_err() {
+            std::fs::remove_dir_all(&dir).ok();
+        }
+        result?;
     }
-    result?;
     // A map without routes is better than none.
     let without = tr!(kk: "бағыттарсыз", ru: "без маршрутов", en: "without routes");
-    if !routes {
-        e.error = without;
+    if o.choice.without_routes {
+        e.error = format!("{without}: --without-routes");
+    } else if !routes {
+        let (need, limit) = (
+            gb((e.source_bytes as f64 * ROUTES_MEMORY) as u64),
+            gb(o.choice.memory),
+        );
+        e.error = tr!(
+            kk: "{without}: {need:.1} ГБ жад керек, рұқсаты {limit:.1} ГБ",
+            ru: "{without}: нужно {need:.1} ГБ памяти, разрешено {limit:.1} ГБ",
+            en: "{without}: {need:.1} GB of memory are needed, {limit:.1} GB are allowed");
     } else if let Err(why) = child(data, o, &graph, &mut e.memory) {
+        // A build that was killed leaves its files.
+        tidy(&dir)?;
         match why {
             Stop::Region(why) => e.error = format!("{without}: {why:#}"),
             all @ Stop::All(_) => return Err(all),
@@ -739,6 +813,50 @@ fn country(data: &Path, o: &Run, region: &'static Region, e: &mut Entry) -> Resu
         remove_version(&region_dir(data, region.id)?.join(old))?;
     }
     Ok(true)
+}
+
+/// The two builds of a country: its map and its routes. Heights are taken
+/// over from the version before, or made if they were downloaded; routes know
+/// them.
+fn commands(region: &str, version: &str) -> [Vec<String>; 2] {
+    [["--skip", "routing"], ["--only", "routing"]].map(|parts| {
+        let mut all = vec!["build", region, "--version", version, "--world"];
+        // It becomes the current one when it has passed the check.
+        all.push("--no-activate");
+        all.extend(parts);
+        all.into_iter().map(str::to_owned).collect()
+    })
+}
+
+/// After a failure: the next country must have the space.
+fn clear(data: &Path, region: &Region, copied: Option<PathBuf>) {
+    let cache = data.join("cache/osm").join(region.id);
+    for dir in copied.iter().chain([&cache]).filter(|d| d.exists()) {
+        if let Err(e) = std::fs::remove_dir_all(dir) {
+            eprintln!("{}: {e}", dir.display());
+        }
+    }
+}
+
+/// Deletes what is in a version but not in its manifest.
+fn tidy(dir: &Path) -> Result<()> {
+    let m = manifest::read(dir)?;
+    for f in std::fs::read_dir(dir)? {
+        let f = f?;
+        let name = f.file_name();
+        let known = name
+            .to_str()
+            .is_some_and(|n| n == manifest::FILE || m.files.contains_key(n));
+        if known {
+            continue;
+        }
+        if f.file_type()?.is_dir() {
+            std::fs::remove_dir_all(f.path())?;
+        } else {
+            std::fs::remove_file(f.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// Moves a finished version to another disk and leaves a link in its place.
@@ -918,6 +1036,7 @@ mod tests {
             batches: None,
             large_first: false,
             without_routes: false,
+            trial: false,
             from: None,
             store: None,
             memory: 5_000_000_000,
@@ -1009,29 +1128,123 @@ mod tests {
         assert_eq!(journal(dir.path()).unwrap(), [e.clone(), e]);
     }
 
-    #[test]
-    fn a_dataset_moves_to_another_disk_and_goes_from_there() {
-        let dir = tempfile::tempdir().unwrap();
-        let (here, store) = (dir.path().join("malta/261214"), dir.path().join("store"));
-        std::fs::create_dir_all(&here).unwrap();
-        std::fs::create_dir_all(&store).unwrap();
-        std::fs::write(here.join("tiles.jgf"), "tiles").unwrap();
-        let mut m: manifest::Manifest = serde_json::from_value(serde_json::json!({
+    /// A finished map of Malta with these files in it.
+    fn malta(dir: &Path, files: &[&str]) -> Manifest {
+        std::fs::create_dir_all(dir).unwrap();
+        let mut m: Manifest = serde_json::from_value(serde_json::json!({
             "schema": 1, "id": "malta", "version": "261214", "names": {},
             "bbox": [14.0, 35.0, 15.0, 36.0], "min_zoom": 0, "max_zoom": 14,
             "created": "2026-12-24T00:00:00Z",
             "sources": [manifest::SourceRecord::new(&registry::OSM, "261214", None)],
         }))
         .unwrap();
-        manifest::add_files(&mut m, &here, &["tiles.jgf"]).unwrap();
-        let text = serde_json::to_string(&m).unwrap();
-        std::fs::write(here.join("manifest.json"), text).unwrap();
+        for f in files {
+            std::fs::write(dir.join(f), f).unwrap();
+        }
+        manifest::add_files(&mut m, dir, files).unwrap();
+        manifest::write(dir, &m).unwrap();
+        m
+    }
+
+    #[test]
+    fn a_map_without_routes_still_lacks_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, from) = (dir.path().join("data"), dir.path().join("pbf"));
+        std::fs::create_dir(&from).unwrap();
+        std::fs::write(from.join("malta-261214.osm.pbf"), [0; 100]).unwrap();
+        let region = registry::region("malta").unwrap();
+        let o = Choice {
+            from: Some(from.clone()),
+            ..choice()
+        };
+        assert_eq!(lack(&data, region, &o), Some(Lack::All));
+        let home = data.join("datasets/malta");
+        malta(&home.join("261214"), &["tiles.jgf", "territory.json"]);
+        manifest::set_current(&home, "261214").unwrap();
+        assert_eq!(lack(&data, region, &o), Some(Lack::Routes));
+        // Not asked for, or no memory for them.
+        let without = Choice {
+            without_routes: true,
+            from: Some(from.clone()),
+            ..choice()
+        };
+        assert_eq!(lack(&data, region, &without), None);
+        let small = Choice {
+            memory: 100,
+            from: Some(from.clone()),
+            ..choice()
+        };
+        assert_eq!(lack(&data, region, &small), None);
+        // The routes of another map do not fit this one.
+        let new = from.join("malta-270101.osm.pbf");
+        std::fs::write(&new, [0; 100]).unwrap();
+        assert_eq!(lack(&data, region, &o), None);
+        std::fs::remove_file(new).unwrap();
+        malta(
+            &home.join("261214"),
+            &["tiles.jgf", "territory.json", ROUTES],
+        );
+        assert_eq!(lack(&data, region, &o), None);
+    }
+
+    #[test]
+    fn a_new_version_keeps_the_heights() {
+        let [map, routes] = commands("malta", "261214");
+        assert!(!map.contains(&"terrain".into()) && !map.iter().any(|a| a.contains("terrain")));
+        assert!(map.ends_with(&["--skip".into(), "routing".into()]));
+        assert!(routes.ends_with(&["--only".into(), "routing".into()]));
+    }
+
+    #[test]
+    fn a_failure_leaves_no_large_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, version) = (dir.path(), dir.path().join("datasets/malta/261214"));
+        let copy = data.join("sources/osm/malta/261214");
+        let cache = data.join("cache/osm/malta");
+        let region = registry::region("malta").unwrap();
+        for d in [&copy, &cache] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        // An extract that was here before is not ours to delete.
+        clear(data, region, None);
+        assert!(copy.exists() && !cache.exists());
+        clear(data, region, Some(copy.clone()));
+        assert!(!copy.exists());
+        // A build that was killed leaves its files next to good ones.
+        malta(&version, &["tiles.jgf"]);
+        std::fs::create_dir(version.join(".tmpAbCd")).unwrap();
+        std::fs::write(version.join("graph.jgf"), "half").unwrap();
+        tidy(&version).unwrap();
+        let mut left: Vec<_> = std::fs::read_dir(&version)
+            .unwrap()
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["manifest.json", "tiles.jgf"]);
+    }
+
+    #[test]
+    fn a_trial_is_a_few_hard_regions() {
+        let o = Choice {
+            trial: true,
+            ..choice()
+        };
+        let list = choose(&o).unwrap();
+        assert_eq!(list.len(), TRIAL.len());
+    }
+
+    #[test]
+    fn a_dataset_moves_to_another_disk_and_goes_from_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let (here, store) = (dir.path().join("malta/261214"), dir.path().join("store"));
+        std::fs::create_dir_all(&store).unwrap();
+        let m = malta(&here, &["tiles.jgf"]);
         // A copy that was broken off before.
         let far = store.join("datasets/malta/261214");
         std::fs::create_dir_all(store.join("datasets/malta/.261214.part/x")).unwrap();
         for _ in 0..2 {
             settle(&here, &store, "malta", "261214").unwrap();
-            assert_eq!(std::fs::read(far.join("tiles.jgf")).unwrap(), b"tiles");
+            assert_eq!(std::fs::read(far.join("tiles.jgf")).unwrap(), b"tiles.jgf");
             assert!(here.is_symlink());
             assert_eq!(manifest::read(&here).unwrap(), m);
         }
