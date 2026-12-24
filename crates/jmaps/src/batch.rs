@@ -924,7 +924,8 @@ mod tests {
         let mut m: manifest::Manifest = serde_json::from_value(serde_json::json!({
             "schema": 1, "id": "malta", "version": "261214", "names": {},
             "bbox": [14.0, 35.0, 15.0, 36.0], "min_zoom": 0, "max_zoom": 14,
-            "created": "2026-12-24T00:00:00Z", "sources": [],
+            "created": "2026-12-24T00:00:00Z",
+            "sources": [manifest::SourceRecord::new(&registry::OSM, "261214", None)],
         }))
         .unwrap();
         manifest::add_files(&mut m, &here, &["tiles.jgf"]).unwrap();
