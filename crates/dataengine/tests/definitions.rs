@@ -75,8 +75,10 @@ fn only_what_can_run_has_a_request() {
                 assert!(r.urls.iter().all(|u| u.starts_with("https://")), "{name}");
                 let key = r.key_header.is_some() || r.urls.iter().any(|u| u.contains("{key}"));
                 assert_eq!(key, d.readiness == Readiness::NeedsKey, "{name}: key");
-                assert_eq!(r.format == Format::Wms, d.shape == Shape::Raster, "{name}");
-                assert_eq!(d.raster.is_some(), d.shape == Shape::Raster, "{name}");
+                assert_eq!(r.format == Format::Wms, d.raster.is_some(), "{name}");
+                assert_eq!(r.format == Format::Grib2, d.grid.is_some(), "{name}");
+                let pictures = d.raster.is_some() || d.grid.is_some();
+                assert_eq!(pictures, d.shape == Shape::Raster, "{name}");
             }
             _ => assert!(d.request.is_none() && d.raster.is_none(), "{name}"),
         }

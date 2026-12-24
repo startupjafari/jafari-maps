@@ -8,7 +8,8 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use std::path::Path;
 use std::sync::Mutex;
 
-const STEPS: &[&str] = &["
+const STEPS: &[&str] = &[
+    "
 CREATE TABLE sources (
     id TEXT PRIMARY KEY,
     definition TEXT,          -- JSON; NULL for a built-in source
@@ -48,7 +49,12 @@ CREATE TABLE runs (
     version INTEGER,
     error TEXT) STRICT;
 CREATE INDEX runs_source ON runs(source, id);
-"];
+",
+    "
+ALTER TABLE sources ADD COLUMN area TEXT; -- JSON [w, s, e, n] instead of that of the description
+ALTER TABLE sources ADD COLUMN resized INTEGER NOT NULL DEFAULT 0; -- no version of this area yet
+",
+];
 
 /// Runs kept of every source.
 const RUNS: i64 = 100;
@@ -65,6 +71,9 @@ pub struct Source {
     pub failures: u32,
     pub not_before: Option<i64>,
     pub validators: Option<String>,
+    pub area: Option<[f64; 4]>,
+    /// The next version may be of any size: the area is another one.
+    pub resized: bool,
 }
 
 /// Where the data of a version came from.
@@ -204,7 +213,7 @@ pub fn ensure(c: &Connection, id: &str) -> Result<()> {
 pub fn source(c: &Connection, id: &str) -> Result<Option<Source>> {
     Ok(c.prepare_cached(
         "SELECT definition, origin, enabled, every, key, current, attempted, failures, not_before,
-             validators FROM sources WHERE id = ?1",
+             validators, area, resized FROM sources WHERE id = ?1",
     )?
     .query_row([id], |r| {
         Ok(Source {
@@ -218,6 +227,10 @@ pub fn source(c: &Connection, id: &str) -> Result<Option<Source>> {
             failures: r.get(7)?,
             not_before: r.get(8)?,
             validators: r.get(9)?,
+            area: r
+                .get::<_, Option<String>>(10)?
+                .and_then(|a| serde_json::from_str(&a).ok()),
+            resized: r.get(11)?,
         })
     })
     .optional()?)
@@ -309,7 +322,7 @@ pub fn touch(
 /// installed unless `validators` come with it.
 pub fn switch(c: &Connection, id: &str, v: Option<u64>, validators: Option<&str>) -> Result<()> {
     c.execute(
-        "UPDATE sources SET current = coalesce(?2, current), validators = ?3 WHERE id = ?1",
+        "UPDATE sources SET current = coalesce(?2, current), validators = ?3, resized = 0 WHERE id = ?1",
         params![id, v.map(|v| v as i64), validators],
     )?;
     Ok(())

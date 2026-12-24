@@ -17,6 +17,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use dataengine::definition::{self, Definition, Format, Names, Readiness};
+use dataengine::formats::metar;
 use dataengine::{Engine, Error, Object, Patch, RunState, Shape, SourceState};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -125,8 +126,39 @@ impl App {
 }
 
 pub fn source_json(s: &SourceState, access: Option<LayerAccess>) -> ApiResult<Value> {
-    let mut v = serde_json::to_value(s).map_err(ApiError::internal)?;
+    let mut v = with_times(s)?;
+    for part in ["current", "last_run"] {
+        times(&mut v[part]);
+    }
     v["access"] = json!(access);
+    Ok(v)
+}
+
+/// The engine counts seconds; every moment of the API is RFC 3339.
+pub(super) fn times(v: &mut Value) {
+    const MOMENTS: [&str; 8] = [
+        "created",
+        "observed",
+        "fetched",
+        "started",
+        "finished",
+        "next_run",
+        "until",
+        "timestamp",
+    ];
+    let Some(v) = v.as_object_mut() else { return };
+    for k in MOMENTS {
+        if let Some(m) = v.get_mut(k)
+            && let Some(t) = m.as_i64()
+        {
+            *m = json!(time(t));
+        }
+    }
+}
+
+fn with_times(v: impl serde::Serialize) -> ApiResult<Value> {
+    let mut v = serde_json::to_value(v).map_err(ApiError::internal)?;
+    times(&mut v);
     Ok(v)
 }
 
@@ -230,6 +262,9 @@ pub async fn create(
 pub struct EditSource {
     enabled: Option<bool>,
     every: Option<u64>,
+    /// `null` returns to the area of the description.
+    #[serde(default, deserialize_with = "nullable")]
+    area: Option<Option<[f64; 4]>>,
     #[serde(default, deserialize_with = "nullable")]
     access: Option<Option<LayerAccess>>,
     definition: Option<Definition>,
@@ -270,8 +305,11 @@ pub async fn update(
             app.store.source_access_set(&org, &id, a.as_ref(), e)?;
             app.layers_changed();
         }
-        if b.enabled.is_some() || b.every.is_some() || b.definition.is_some() {
+        if b.enabled.is_some() || b.every.is_some() || b.definition.is_some() || b.area.is_some() {
             let mut details = json!({ "enabled": b.enabled, "every": b.every });
+            if let Some(a) = &b.area {
+                details["area"] = json!(a);
+            }
             if let Some(d) = &b.definition {
                 details["hosts"] = json!(hosts(d));
                 details["internal"] = json!(d.internal);
@@ -280,6 +318,7 @@ pub async fn update(
                 enabled: b.enabled,
                 every: b.every,
                 definition: b.definition,
+                area: b.area,
             };
             app.recorded(changed.details(details), || engine.update(&id, patch))?;
         }
@@ -406,8 +445,10 @@ pub async fn test(
         };
         let details = json!({ "hosts": hosts(&d) });
         app.store.audit(e.target(&d.id).details(details))?;
-        let r = engine.test(&d)?;
-        Ok(Json(serde_json::to_value(r).map_err(ApiError::internal)?))
+        let mut r = with_times(engine.test(&d)?)?;
+        let sample = r["sample"].as_array_mut();
+        sample.into_iter().flatten().for_each(times);
+        Ok(Json(r))
     })
     .await
 }
@@ -447,15 +488,29 @@ pub async fn cancel(
 pub async fn runs(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-) -> ApiResult<Json<Vec<dataengine::Run>>> {
-    blocking(&app, move |app| Ok(Json(app.engine()?.runs(&id, 100)?))).await
+) -> ApiResult<Json<Vec<Value>>> {
+    blocking(&app, move |app| {
+        let list = app.engine()?.runs(&id, 100)?;
+        list.iter()
+            .map(with_times)
+            .collect::<ApiResult<_>>()
+            .map(Json)
+    })
+    .await
 }
 
 pub async fn versions(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-) -> ApiResult<Json<Vec<dataengine::Version>>> {
-    blocking(&app, move |app| Ok(Json(app.engine()?.versions(&id)?))).await
+) -> ApiResult<Json<Vec<Value>>> {
+    blocking(&app, move |app| {
+        let list = app.engine()?.versions(&id)?;
+        list.iter()
+            .map(with_times)
+            .collect::<ApiResult<_>>()
+            .map(Json)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -525,7 +580,7 @@ pub async fn export(
         let (objects, _) = engine.query(&id, &all)?;
         let v = s.current.as_ref();
         let head = json!({
-            "source": d.id, "names": d.names, "license": d.license,
+            "source": d.id, "names": d.names, "license": s.license(now()),
             "version": v.map(|v| v.version),
             "observed": v.and_then(|v| v.observed).map(time),
             "fetched": v.map(|v| time(v.fetched)),
@@ -630,13 +685,16 @@ fn imported(q: &Import, file: &[u8]) -> ApiResult<Definition> {
         bbox: [-180.0, -90.0, 180.0, 90.0],
         mapping,
         raster: None,
+        grid: None,
         categories: Vec::new(),
         legend: Vec::new(),
         internal: false,
         dedupe_metres: None,
         min_zoom: 0,
+        optional: false,
         page: None,
         same_event: None,
+        statistics: None,
     })
 }
 
@@ -702,6 +760,11 @@ pub async fn import(
     if matches!(q.format, Format::Wms | Format::Wfs) {
         return Err(ApiError::bad_request(
             "this format is a service, not a file",
+        ));
+    }
+    if q.format == Format::Xlsx {
+        return Err(ApiError::bad_request(
+            "XLSX is only read by the source of statistics: save the table as CSV",
         ));
     }
     if file.is_empty() {
@@ -882,7 +945,13 @@ fn record(s: &SourceState, o: &Object, lang: &str) -> Value {
         })
     });
     let props: Vec<Value> = shown_props(d, o)
-        .map(|(p, v)| json!({ "id": p.id, "names": p.names, "unit": p.unit, "value": v }))
+        .map(|(p, v)| {
+            let mut out = json!({ "id": p.id, "names": p.names, "unit": p.unit, "value": v });
+            if let Some(words) = p.code.and_then(|c| metar::describe(c, v)) {
+                out["texts"] = json!(words);
+            }
+            out
+        })
         .collect();
     let page = shown_props(d, o)
         .filter(|(p, _)| p.id == "url" || p.id == "page")
@@ -890,7 +959,7 @@ fn record(s: &SourceState, o: &Object, lang: &str) -> Value {
         .map(str::to_owned)
         .or_else(|| page(d, &o.id));
     let b = bounds(&o.geometry);
-    let (l, v) = (&d.license, s.current.as_ref());
+    let (l, v) = (s.license(now()), s.current.as_ref());
     json!({
         "id": o.id, "layer": d.id, "names": o.names, "category": category,
         "geometry": o.geometry, "position": position(&o.geometry, b),
@@ -930,11 +999,12 @@ pub async fn object(
     Path((id, object)): Path<(String, String)>,
     Query(q): Query<Language>,
 ) -> ApiResult<Json<Value>> {
+    let lang = super::geo::lang(q.lang)?;
     blocking(&app, move |app| {
         let s = app.shown_source(&id, &p)?;
         let engine = app.engine()?;
         let o = engine.object(&id, &object)?;
-        let lang = q.lang.as_deref().unwrap_or("ru");
+        let lang = lang.as_str();
         let mut card = record(&s, &o, lang);
         // The same event in other sources: beside, each with its license.
         let mut also = Vec::new();
@@ -956,16 +1026,35 @@ pub async fn object(
     .await
 }
 
+/// Of a model: which picture of it.
+#[derive(Deserialize)]
+pub struct Picture {
+    layer: Option<String>,
+    time: Option<String>,
+}
+
 pub async fn image(
     State(app): State<Arc<App>>,
     Extension(p): Extension<Principal>,
     Path((id, version, z, x, y)): Path<(String, u64, u8, u32, u32)>,
+    Query(q): Query<Picture>,
 ) -> ApiResult<Response> {
     let (image, open) = blocking(&app, move |app| {
         let s = app.shown_source(&id, &p)?;
         let set = &app.layer_state()?.access;
         let open = effective(&s, set).is_none() && app.config.public_access;
-        Ok((app.engine()?.image(&id, version, z, x, y)?, open))
+        let engine = app.engine()?;
+        if s.definition.grid.is_none() {
+            return Ok((engine.image(&id, version, z, x, y)?, open));
+        }
+        let at = q.time.as_deref().and_then(parse_time);
+        let (Some(layer), Some(at)) = (&q.layer, at) else {
+            return Err(ApiError::bad_request(
+                "layer and time are needed, as raster in the catalogue has them",
+            ));
+        };
+        let image = engine.field_image(&id, version, layer, at, (z, x, y))?;
+        Ok((image, open))
     })
     .await?;
     let mut r = match image {
@@ -982,6 +1071,71 @@ pub async fn image(
         }),
     );
     Ok(r)
+}
+
+fn parse_time(s: &str) -> Option<i64> {
+    Some(s.parse::<jiff::Timestamp>().ok()?.as_second())
+}
+
+#[derive(Deserialize)]
+pub struct Place {
+    lon: f64,
+    lat: f64,
+}
+
+/// All that a model says about a place.
+pub async fn forecast(
+    State(app): State<Arc<App>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+    Query(q): Query<Place>,
+) -> ApiResult<Json<Value>> {
+    let fits = (-180.0..=180.0).contains(&q.lon) && (-90.0..=90.0).contains(&q.lat);
+    if !fits {
+        return Err(ApiError::bad_request("lon and lat are degrees"));
+    }
+    blocking(&app, move |app| {
+        let s = app.shown_source(&id, &p)?;
+        let f = app.engine()?.forecast(&id, [q.lon, q.lat])?;
+        let (d, v) = (&s.definition, s.current.as_ref());
+        let Some(g) = &d.grid else {
+            return Err(ApiError::not_found());
+        };
+        let times = f.times.iter().map(|t| {
+            let values: BTreeMap<&str, Value> = g
+                .fields
+                .iter()
+                .zip(&t.values)
+                .filter_map(|(f, v)| {
+                    let v = v.as_ref()?;
+                    let mut out = json!({ "value": v.value });
+                    if let Some(d) = v.from_degrees {
+                        out["from"] = json!(d);
+                    }
+                    if let Some(t) = v.since {
+                        out["since"] = json!(time(t));
+                    }
+                    Some((f.id.as_str(), out))
+                })
+                .collect();
+            json!({ "at": time(t.at), "values": values })
+        });
+        let l = s.license(now());
+        Ok(Json(json!({
+            "id": d.id, "names": d.names, "kind": d.kind, "position": [q.lon, q.lat],
+            "issued": f.run.map(time), "fetched": v.map(|v| time(v.fetched)),
+            "fresh_for": s.fresh_for, "status": s.status,
+            "fields": g.fields.iter().map(|f| json!({
+                "id": f.id, "names": f.names, "unit": f.unit,
+            })).collect::<Vec<_>>(),
+            "times": times.collect::<Vec<_>>(),
+            "source": {
+                "id": d.id, "names": d.names, "license": l.id,
+                "attribution": l.attribution, "url": l.url, "notice": l.notice,
+            },
+        })))
+    })
+    .await
 }
 
 /// A frame of a camera. People cause a request to the outside here, but only
@@ -1018,7 +1172,7 @@ pub async fn snapshot(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, max-age=10"),
     );
-    let at = chrono::Utc::now().format("%a, %d %b %Y %H:%M:%S GMT");
+    let at = jiff::Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S GMT");
     if let Ok(v) = HeaderValue::from_str(&at.to_string()) {
         h.insert(header::LAST_MODIFIED, v);
     }

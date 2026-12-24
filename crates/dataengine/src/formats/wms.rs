@@ -2,10 +2,10 @@
 //! OGC 01-068r3 (1.1.1) and 06-042 (1.3.0).
 
 use super::{FormatError, with_params};
-use crate::definition::Raster;
+use crate::definition::{Detail, Raster};
 
 /// Zooms together, see [`Raster`].
-pub const MAX_TILES: usize = 400;
+pub const MAX_TILES: usize = 1000;
 const EDGE: f64 = 20_037_508.342_789_244;
 
 /// `GetMap` for a Mercator tile. `base` is the address of the service; its own
@@ -55,12 +55,11 @@ pub fn tile_url(base: &str, raster: &Raster, z: u8, x: u32, y: u32) -> String {
     with_params(base, &set)
 }
 
-/// Tiles `(z, x, y)` of the pyramid that touch the box; an error above
-/// [`MAX_TILES`].
+/// Tiles `(z, x, y)` of the pyramid that touch the box, then those of the
+/// detail; an error above [`MAX_TILES`].
 pub fn tiles(raster: &Raster, bbox: [f64; 4]) -> Result<Vec<(u8, u32, u32)>, FormatError> {
     let bad = |s: &str| Err(FormatError::Mapping(s.into()));
-    let [w, s, e, n] = bbox;
-    if !bbox.iter().all(|v| v.is_finite()) || w > e || s > n {
+    if !valid(&bbox) {
         return bad("bbox");
     }
     if raster.min_zoom > raster.max_zoom || raster.max_zoom > 22 {
@@ -68,23 +67,55 @@ pub fn tiles(raster: &Raster, bbox: [f64; 4]) -> Result<Vec<(u8, u32, u32)>, For
     }
     let mut out = Vec::new();
     for z in raster.min_zoom..=raster.max_zoom {
-        let side = f64::from(1u32 << z);
-        let cell = |v: f64| (v * side).floor().clamp(0.0, side - 1.0) as u32;
-        let col = |lon: f64| cell((lon + 180.0) / 360.0);
-        let row = |lat: f64| {
-            let r = lat.clamp(-85.051_128, 85.051_128).to_radians();
-            cell((1.0 - r.tan().asinh() / std::f64::consts::PI) / 2.0)
-        };
-        let (x0, x1, y0, y1) = (col(w), col(e), row(n), row(s));
-        let count = u64::from(x1 - x0 + 1) * u64::from(y1 - y0 + 1);
-        if out.len() as u64 + count > MAX_TILES as u64 {
-            return bad("more than 400 tiles");
+        if !add(&mut out, z, bbox) {
+            return bad("more than 1000 tiles");
         }
-        for y in y0..=y1 {
-            out.extend((x0..=x1).map(|x| (z, x, y)));
+    }
+    if let Some(d) = &raster.detail {
+        if !valid(&d.bbox) || d.max_zoom <= raster.max_zoom || d.max_zoom > 22 {
+            return bad("raster detail");
+        }
+        for z in raster.max_zoom + 1..=d.max_zoom {
+            if !add(&mut out, z, d.bbox) {
+                break;
+            }
         }
     }
     Ok(out)
+}
+
+/// The detail as far as there are tiles for it.
+pub fn detail(raster: &Raster, bbox: [f64; 4]) -> Option<Detail> {
+    let d = raster.detail.as_ref()?;
+    let deepest = tiles(raster, bbox).ok()?.last()?.0;
+    (deepest > raster.max_zoom).then_some(Detail {
+        bbox: d.bbox,
+        max_zoom: deepest,
+    })
+}
+
+fn valid([w, s, e, n]: &[f64; 4]) -> bool {
+    [w, s, e, n].iter().all(|v| v.is_finite()) && w <= e && s <= n
+}
+
+/// `false`: there is no place for this zoom.
+fn add(out: &mut Vec<(u8, u32, u32)>, z: u8, [w, s, e, n]: [f64; 4]) -> bool {
+    let side = f64::from(1u32 << z);
+    let cell = |v: f64| (v * side).floor().clamp(0.0, side - 1.0) as u32;
+    let col = |lon: f64| cell((lon + 180.0) / 360.0);
+    let row = |lat: f64| {
+        let r = lat.clamp(-85.051_128, 85.051_128).to_radians();
+        cell((1.0 - r.tan().asinh() / std::f64::consts::PI) / 2.0)
+    };
+    let (x0, x1, y0, y1) = (col(w), col(e), row(n), row(s));
+    let count = u64::from(x1 - x0 + 1) * u64::from(y1 - y0 + 1);
+    if out.len() as u64 + count > MAX_TILES as u64 {
+        return false;
+    }
+    for y in y0..=y1 {
+        out.extend((x0..=x1).map(|x| (z, x, y)));
+    }
+    true
 }
 
 /// The media type of a whole PNG or JPEG of 256×256. Services answer errors

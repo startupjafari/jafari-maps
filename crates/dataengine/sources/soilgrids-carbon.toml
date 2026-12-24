@@ -1,0 +1,69 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "soilgrids-carbon"
+readiness = "ready"
+group = "nature"
+theme = "soil"
+color = "#8d5a4b"
+icon = "map"
+shape = "raster"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Топырақтағы органикалық көміртек (SoilGrids)"
+ru = "Органический углерод в почве (SoilGrids)"
+en = "Organic carbon in the soil (SoilGrids)"
+
+[about]
+kk = "Топырақтың жоғарғы 5 см қабатындағы үлесі, 250 м; ISRIC моделінің бағасы. Егіс танабын талдаудың орнын баспайды."
+ru = "Доля в верхних 5 см почвы, 250 м; оценка модели ISRIC. Не заменяет анализ почвы поля."
+en = "Share in the upper 5 cm of the soil, 250 m; estimate of a model of ISRIC. No substitute for an analysis of a field."
+
+[license]
+id = "CC-BY-4.0"
+attribution = "ISRIC — World Soil Information, SoilGrids 2.0"
+url = "https://docs.isric.org/globaldata/soilgrids/index.html"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "wms"
+urls = ["https://maps.isric.org/mapserv?map=/map/soc.map"]
+max_bytes = 2000000
+
+[schedule]
+every = "90d"
+fresh_for = "3650d"
+at_least = "1h"
+
+[raster]
+layer = "soc_0-5cm_mean"
+min_zoom = 0
+max_zoom = 4
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 6 }
+
+[[legend]]
+color = "#dfd4d1"
+names = { kk = "11 г/кг", ru = "11 г/кг", en = "11 g/kg" }
+
+[[legend]]
+color = "#cdbbb7"
+names = { kk = "18", ru = "18", en = "18" }
+
+[[legend]]
+color = "#b2968f"
+names = { kk = "36", ru = "36", en = "36" }
+
+[[legend]]
+color = "#9f7e74"
+names = { kk = "56", ru = "56", en = "56" }
+
+[[legend]]
+color = "#8d655a"
+names = { kk = "96", ru = "96", en = "96" }
+
+[[legend]]
+color = "#7b4c3f"
+names = { kk = "184 және көп", ru = "184 и больше", en = "184 and more" }

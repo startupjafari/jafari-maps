@@ -58,7 +58,7 @@ fn relative(path: &str) -> Option<PathBuf> {
 }
 
 /// Whether the client accepts a content coding (`q=0` refuses it).
-fn accepts(headers: &HeaderMap, coding: &str) -> bool {
+pub fn accepts(headers: &HeaderMap, coding: &str) -> bool {
     headers
         .get_all(header::ACCEPT_ENCODING)
         .iter()

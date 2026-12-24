@@ -1,4 +1,5 @@
 import type { FillOverlay, LineOverlay, LngLat, PointsOverlay } from '@jafari/maps';
+import { newId } from '../../lib/id';
 import { api } from '../../lib/api';
 import { dbAll, dbDelete, dbPut } from '../../lib/db';
 import { type FeatureCollection, FileError, LIMITS, parseGeoFile } from '../../lib/geofiles';
@@ -136,7 +137,7 @@ export async function addLayer(name: string, data: FeatureCollection, style?: La
     const made = await api<RemoteInfo>('/layers', { method: 'POST', body: { ...styled(data, draft.style), name: draft.name } });
     layer = { ...draft, id: made.id, created: Date.parse(made.created), access: made.access };
   } else {
-    layer = { ...draft, id: crypto.randomUUID(), created: Date.now() };
+    layer = { ...draft, id: newId(), created: Date.now() };
     await dbPut(layer);
   }
   layers.set({ items: [layer, ...(layers.get().items ?? [])] });

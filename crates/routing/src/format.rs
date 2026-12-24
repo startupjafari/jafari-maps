@@ -794,14 +794,6 @@ impl<'a> View<'a> {
         Ok(v)
     }
 
-    /// Numbers of junctions; some may not be used.
-    pub fn junctions(&self) -> usize {
-        match self.nodes {
-            Nodes::Plain(l, _) => l.len(),
-            Nodes::Paged(t) => t.len(),
-        }
-    }
-
     pub fn flags(&self, n: u32) -> Result<u16, Damaged> {
         match self.nodes {
             Nodes::Plain(_, f) => f.get(n as usize).copied(),

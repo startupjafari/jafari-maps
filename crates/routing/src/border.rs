@@ -5,6 +5,7 @@ use crate::Profile;
 use crate::format::{TREE, class, node, tree_levels};
 use crate::route::{RouteError, Router};
 use geocore::{BBox, Coord};
+use std::collections::BTreeSet;
 
 /// A road as [`Router::roads_in`] shows it.
 pub struct Road<'a> {
@@ -48,6 +49,7 @@ impl Router {
             .map(|i| (levels.len() - 1, i))
             .collect();
         while let Some((level, i)) = stack.pop() {
+            // A number that is not used has no box.
             let Some(b) = v.tree_box(starts[level] + i) else {
                 continue;
             };
@@ -64,11 +66,9 @@ impl Router {
                 continue;
             }
             for s in i * TREE..((i + 1) * TREE).min(v.segs.len()) {
-                // Not a road for anybody, or a number that is not used.
-                if v.snap(s as u32) == 0 {
+                let Ok(seg) = v.segs.get(s) else {
                     continue;
-                }
-                let seg = v.segs.get(s)?;
+                };
                 v.points(s as u32, &mut line)?;
                 show(&Road {
                     line: &line,
@@ -83,13 +83,19 @@ impl Router {
     /// Junctions where the data show a border checkpoint.
     pub fn checkpoints(&self) -> Result<Vec<Coord>, RouteError> {
         let v = self.view()?;
-        let mut out = Vec::new();
-        for n in 0..v.junctions() as u32 {
-            // Not all numbers are used.
-            if v.flags(n).is_ok_and(|f| f & node::BORDER != 0) {
-                out.push(v.node(n)?);
+        let mut found = BTreeSet::new();
+        for d in (0..v.segs.len() as u32).map(|s| s * 2) {
+            // Numbers that are not used have no ends.
+            let Ok((a, b)) = v.ends(d) else { continue };
+            for n in [a, b] {
+                if v.flags(n).is_ok_and(|f| f & node::BORDER != 0) {
+                    found.insert(n);
+                }
             }
         }
-        Ok(out)
+        found
+            .into_iter()
+            .map(|n| Ok(v.node(n)?))
+            .collect::<Result<_, RouteError>>()
     }
 }

@@ -7,13 +7,13 @@ use anyhow::{Context, Result, bail, ensure};
 use geobuild::Progress;
 use geocore::{Attrs, Class, Coord, Feature, FeatureId, Geometry, Polygon, SourceKind};
 use geosource::registry::{self, Region, Source};
-use geosource::{geonames, openaddresses, overture};
+use geosource::{geonames, openaddresses, overture, wikidata};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// Raise it when the rules below change: kept files are made again.
-const RULES: u32 = 3;
+const RULES: u32 = 4;
 
 /// Id of an object of another source: `Other`, four bits of the source, 58
 /// bits of BLAKE3 of its id there. Equal ids are looked for in every build.
@@ -89,6 +89,10 @@ pub fn check(source: &Source, region: &Region, files: &[PathBuf]) -> Result<()> 
                 let mut n = 0u64;
                 openaddresses::read(f, |_| n += 1).with_context(|| format!("{name}"))?;
                 ensure!(n > 0, "{name}: no addresses");
+            }
+            "wikidata" => {
+                let (list, _) = wikidata::read(f).with_context(|| format!("{name}"))?;
+                ensure!(!list.is_empty(), "{name}: no names");
             }
             "geonames" => {
                 let code = region.country.and_then(registry::iso2);
@@ -180,6 +184,7 @@ pub fn normalise(
         "overture" => read_overture(&files, region, &sink, progress)?,
         "openaddresses" => read_openaddresses(&files, &sink)?,
         "geonames" => read_geonames(dir, region, &sink)?,
+        "wikidata" => read_wikidata(&files, &sink)?,
         other => bail!("{other} is not merged with the map"),
     }
     let kinds = sink.counts.into_inner().expect("no panics");
@@ -252,13 +257,19 @@ fn overture_item(
     i: overture::Item,
     country: Option<&str>,
 ) -> Result<(String, Class, Geometry, Attrs), &'static str> {
+    // Groups of rows hold neighbours: what is not ours to begin with must not
+    // be counted as lost for its license.
+    let own = i.address.as_ref().and_then(|a| a.country.as_deref());
+    if country.is_some() && own.is_some() && own != country {
+        return Err("other_country");
+    }
     rights(&i.sources)?;
     let mut a = Attrs::default();
     if let Some(s) = i.sources.iter().find(|s| s.property.is_empty()) {
         a.set("source:dataset", s.dataset.as_str());
     }
     match kind {
-        overture::Kind::Place => place(i, a, country),
+        overture::Kind::Place => place(i, a),
         overture::Kind::Building => building(i, a),
         overture::Kind::Address => {
             let Geometry::Points(p) = &i.geometry else {
@@ -308,19 +319,11 @@ fn unquote(n: &str) -> &str {
 fn place(
     i: overture::Item,
     mut a: Attrs,
-    country: Option<&str>,
 ) -> Result<(String, Class, Geometry, Attrs), &'static str> {
     let Geometry::Points(p) = &i.geometry else {
         return Err("bad_geometry");
     };
     let at = p[0];
-    if let (Some(ours), Some(own)) = (
-        country,
-        i.address.as_ref().and_then(|a| a.country.as_deref()),
-    ) && ours != own
-    {
-        return Err("other_country");
-    }
     if matches!(
         i.operating_status.as_deref(),
         Some("permanently_closed" | "temporarily_closed")
@@ -536,6 +539,40 @@ fn read_geonames(dir: &Path, region: &Region, sink: &Sink) -> Result<()> {
     )
 }
 
+// ---------------------------------------------------------------- Wikidata --
+
+/// A label in the letters of its language: some are copies of the English
+/// one, which nobody has looked at.
+fn good_label(lang: &str, n: &str) -> bool {
+    let cyrillic = |c: char| ('\u{400}'..='\u{52f}').contains(&c);
+    good_name(n) && (lang == "en") != n.chars().any(cyrillic)
+}
+
+fn read_wikidata(files: &[PathBuf], sink: &Sink) -> Result<()> {
+    for f in files {
+        let (list, bad) = wikidata::read(f).with_context(|| format!("{}", f.display()))?;
+        sink.unreadable(Kind::Name, bad);
+        sink.put(
+            list,
+            |_| Kind::Name,
+            |i| {
+                let mut a = Attrs::default();
+                for (lang, n) in ["kk", "ru", "en"].into_iter().zip(i.names) {
+                    if let Some(n) = n.filter(|n| good_label(lang, n)) {
+                        a.set(&format!("name:{lang}"), n);
+                    }
+                }
+                if a.is_empty() {
+                    return Err("no_name");
+                }
+                a.set("wikidata", i.id.as_str());
+                Ok((i.id, Class::LOCALITY, Geometry::Points(vec![i.at]), a))
+            },
+        )?;
+    }
+    Ok(())
+}
+
 /// Where a feature stands.
 pub(crate) fn position(f: &Feature) -> Option<Coord> {
     match &f.geometry {
@@ -678,6 +715,47 @@ mod tests {
             edit(&mut i);
             assert_eq!(make(i).unwrap_err(), why);
         }
+    }
+
+    #[test]
+    fn addresses_abroad_are_not_a_matter_of_license() {
+        // The kinds of records in the group of rows of 2026-12-16.0 that
+        // touches Kazakhstan.
+        let mut i = item();
+        i.sources = vec![origin("lv/countrywide", Some("CC-BY-4.0"))];
+        (i.street, i.number) = (Some("Brīvības iela".into()), Some("1".into()));
+        i.address = Some(overture::PostalAddress {
+            country: Some("LV".into()),
+            ..Default::default()
+        });
+        let make = |i: &overture::Item, own| overture_item(overture::Kind::Address, i.clone(), own);
+        assert_eq!(make(&i, Some("KZ")).unwrap_err(), "other_country");
+        assert_eq!(make(&i, Some("LV")).unwrap_err(), "license_not_mergeable");
+        i.sources[0].license = Some("CC0-1.0".into());
+        assert_eq!(make(&i, Some("LV")).unwrap().1, Class::HOUSE_NUMBER);
+    }
+
+    #[test]
+    fn labels_in_the_wrong_letters_are_not_names() {
+        let data = tempfile::tempdir().unwrap();
+        let region = registry::region("kazakhstan").unwrap();
+        let source = &registry::WIKIDATA;
+        let csv = data.path().join("names.csv");
+        let text = "item,coord,kk,ru,en\n\
+            http://www.wikidata.org/entity/Q1,Point(76.9 43.2),Almaty,Алма-Ата,Almaty\n\
+            http://www.wikidata.org/entity/Q2,Point(76.9 43.2),Almaty,,\n";
+        std::fs::write(&csv, text).unwrap();
+        let files = std::slice::from_ref(&csv);
+        check(source, region, files).unwrap();
+        let dir = geosource::fetch::import(data.path(), source, region.id, "1", "CC0-1.0", files)
+            .unwrap();
+        let i = normalise(data.path(), source, region, "1", &dir, &|_, _| {}).unwrap();
+        let n = &i.kinds[&Kind::Name];
+        assert_eq!((n.read, n.dropped.get("no_name")), (2, Some(&1)));
+        let list = store::blocks(&i.path, Ok).unwrap().concat();
+        assert_eq!(list[0].attrs.get("name:kk"), None);
+        assert_eq!(list[0].attrs.get("name:ru"), Some("Алма-Ата"));
+        assert_eq!(list[0].attrs.get("name:en"), Some("Almaty"));
     }
 
     #[test]

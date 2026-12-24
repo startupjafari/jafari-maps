@@ -1,0 +1,79 @@
+# Checked 2026-12-24: docs/SOURCES.md
+# 92 MB: runs when the administrator wants it.
+id = "rgi-glaciers-central-asia"
+readiness = "ready"
+group = "nature"
+theme = "glaciers"
+color = "#22b8cf"
+icon = "snowflake"
+shape = "area"
+kind = "reference"
+bbox = [66.0, 36.0, 88.0, 50.0]
+min_zoom = 6
+optional = true
+
+[names]
+kk = "Орталық Азия мұздықтары (RGI 7.0)"
+ru = "Ледники Центральной Азии (RGI 7.0)"
+en = "Glaciers of Central Asia (RGI 7.0)"
+
+[about]
+kk = "Рандольф тізіліміндегі мұздықтардың 2000 жылға жуық контуры. Содан бері мұздықтар кішірейді. Қазақстандық Алтай мұздықтары тізілімнің басқа бөлігінде."
+ru = "Контуры ледников из каталога Рандольфа примерно на 2000 год; с тех пор ледники уменьшились. Ледники Казахстанского Алтая — в другой части каталога."
+en = "Glacier outlines of the Randolph inventory for about the year 2000; glaciers have shrunk since. Those of the Kazakh Altai are in another part of the inventory."
+
+[license]
+id = "CC-BY-4.0"
+attribution = "RGI 7.0 Consortium, 2023. Randolph Glacier Inventory, Version 7.0, https://doi.org/10.5067/f6jmovy5navz"
+url = "https://www.glims.org/rgi_user_guide/welcome.html"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "shapefile"
+urls = ["https://cluster.klima.uni-bremen.de/~fmaussion/misc/rgi7_data/rgi70_official/RGI2000-v7.0-G-global/RGI2000-v7.0-G-13_central_asia.zip"]
+
+[schedule]
+every = "90d"
+fresh_for = "3650d"
+at_least = "1h"
+
+[mapping]
+id = "rgi_id"
+name = { en = "glac_name" }
+
+[[mapping.props]]
+id = "area"
+path = "area_km2"
+unit = "km²"
+names = { kk = "Ауданы", ru = "Площадь", en = "Area" }
+
+[[mapping.props]]
+id = "low"
+path = "zmin_m"
+unit = "m"
+names = { kk = "Төменгі шегі", ru = "Нижняя граница", en = "Lowest point" }
+
+[[mapping.props]]
+id = "high"
+path = "zmax_m"
+unit = "m"
+names = { kk = "Жоғарғы шегі", ru = "Верхняя граница", en = "Highest point" }
+
+[[mapping.props]]
+id = "length"
+path = "lmax_m"
+unit = "m"
+names = { kk = "Ең үлкен ұзындығы", ru = "Наибольшая длина", en = "Greatest length" }
+
+[[mapping.props]]
+id = "slope"
+path = "slope_deg"
+unit = "°"
+names = { kk = "Орташа еңісі", ru = "Средний уклон", en = "Mean slope" }
+
+[[mapping.props]]
+id = "imaged"
+path = "src_date"
+names = { kk = "Сурет күні", ru = "Дата снимка", en = "Date of the image" }

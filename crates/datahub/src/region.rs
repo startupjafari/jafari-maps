@@ -1,6 +1,7 @@
 //! The box of an administrative unit, from the borders on the map itself.
 
 use anyhow::{Result, bail};
+use clitext::tr;
 use geocore::{BBox, Class};
 use geoformat::features::FeatureFile;
 use std::collections::BTreeMap;
@@ -46,13 +47,16 @@ pub fn find(features: &Path, name: &str) -> Result<[f64; 4]> {
         regions.sort();
         regions.dedup();
         regions.truncate(SHOWN);
-        bail!(
-            "there is no border of {name:?} on this map; regions: {}. Or give --bbox",
-            regions.join(", ")
-        );
+        let known = regions.join(", ");
+        bail!(tr!(
+            kk: "бұл картада {name:?} шекарасы жоқ; өңірлер: {known}. Немесе --bbox беріңіз",
+            ru: "на этой карте нет границы {name:?}; области: {known}. Или задайте --bbox",
+            en: "there is no border of {name:?} on this map; regions: {known}. Or give --bbox"));
     };
     if found.keys().filter(|k| k.0 == level).count() > 1 {
-        bail!("there are several units {name:?}: give --bbox");
+        bail!(tr!(
+            kk: "{name:?} атауы бірнешеу: --bbox беріңіз", ru: "единиц {name:?} несколько: задайте --bbox",
+            en: "there are several units {name:?}: give --bbox"));
     }
     Ok([
         b.min.lon_deg(),

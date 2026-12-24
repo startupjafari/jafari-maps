@@ -286,6 +286,9 @@
 .wrap {
   font-size: var(--jm-text-small);
 }
+.when {
+  white-space: nowrap;
+}
 @media (max-width: 1099px) {
   .summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));

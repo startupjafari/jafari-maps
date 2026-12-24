@@ -7,12 +7,14 @@ import { Boundary } from './features/Boundary';
 import { Console, MapControls, Position, ScaleBar } from './features/console/Console';
 import { Quick } from './features/console/Quick';
 import { Credits } from './features/DatasetFacts';
+import { ForecastBar } from './features/forecast/ForecastBar';
 import { LayerCredits } from './features/layers/LayerCredits';
 import { LayersOnMap } from './features/layers/LayersOnMap';
 import { MeasureOverlay } from './features/measure/MeasureOverlay';
 import { HereSheet } from './features/object/HereSheet';
 import { ObjectSheet } from './features/object/ObjectSheet';
 import { sawAt } from './features/object/seen';
+import { OPENS } from './features/object/subject';
 import { openFiles } from './features/places/actions';
 import { PlacesOnMap } from './features/places/PlacesOnMap';
 import { useTrip } from './features/route/follow';
@@ -27,7 +29,7 @@ import { useFormat } from './lib/format';
 import { useOnline } from './lib/media';
 import { usePhone } from './lib/media';
 import { go, listen, nav, useNav } from './lib/nav';
-import { loadSession, onSessionEnd, useSession } from './lib/session';
+import { loadSession, onSessionEnd, session, useSession } from './lib/session';
 import { useStore } from './lib/store';
 import { isWorld, world } from './lib/world';
 import { framing, mapState, mount, type PinSpec, usePins } from './map/controller';
@@ -39,6 +41,7 @@ const chunks = {
   route: () => import('./features/route/RouteSheet'),
   layers: () => import('./features/layers/LayersSheet'),
   thing: () => import('./features/object/ThingSheet'),
+  stats: () => import('./features/statistics/StatisticsSheet'),
   places: () => import('./features/places/PlacesSheet'),
   measure: () => import('./features/measure/MeasureSheet'),
   view: () => import('./features/view/ViewSheet'),
@@ -47,6 +50,7 @@ const chunks = {
 const RouteSheet = lazy(chunks.route);
 const LayersSheet = lazy(chunks.layers);
 const ThingSheet = lazy(chunks.thing);
+const StatisticsSheet = lazy(chunks.stats);
 const PlacesSheet = lazy(chunks.places);
 const MeasureSheet = lazy(chunks.measure);
 const ViewSheet = lazy(chunks.view);
@@ -55,8 +59,6 @@ const TripOnMap = lazy(() => import('./features/route/Guide').then((m) => ({ def
 const AuthDialog = lazy(() => import('./features/auth/AuthForm').then((m) => ({ default: m.AuthDialog })));
 const AuthForm = lazy(() => import('./features/auth/AuthForm').then((m) => ({ default: m.AuthForm })));
 
-/** What a click may open. Roads and land are context, not subjects. */
-const OPENS = new Set(['poi', 'place', 'building', 'address', 'aeroway']);
 const subject = (e: MapPointerEvent): PickedFeature | undefined => e.features.find((f) => OPENS.has(f.layer) && /^[nwro]\d+$/.test(f.id));
 
 export function App() {
@@ -165,7 +167,15 @@ function Gate() {
   const t = useT();
   const { status, publicAccess, user, setup } = useSession((s) => s);
   const { list, current, error } = useStore(datasets, (s) => s);
-  if (status === 'offline' || error?.code === 'offline')
+  const offline = status === 'offline' || error?.code === 'offline';
+  useEffect(() => {
+    if (!offline) return;
+    // The connection is back: nobody has to press the button.
+    const again = () => (session.get().status === 'offline' ? void loadSession() : void loadDatasets(nav.get().dataset));
+    addEventListener('online', again);
+    return () => removeEventListener('online', again);
+  }, [offline]);
+  if (offline)
     return (
       <Center>
         <State
@@ -281,12 +291,14 @@ function Workspace() {
         <h1 className="jm-sr">{t.app.name}</h1>
         <div id="map" ref={container} className="map" />
         <MapNotices />
+        <ForecastBar />
         <div className="credit">
           <Position />
-          <ScaleBar />
+          {!phone && <ScaleBar />}
           <span className="credit__text">{dataset && <Credits dataset={dataset} onMap />}
             <LayerCredits /></span>
         </div>
+        {phone && <ScaleBar />}
         <MapControls />
         {phone && <Quick />}
         <MapThings />
@@ -385,6 +397,8 @@ function ActiveSheet() {
       return <MeasureSheet onClose={closePanel} />;
     case 'layers':
       return <LayersSheet onClose={closePanel} />;
+    case 'stats':
+      return <StatisticsSheet onClose={closePanel} />;
     case 'places':
       return <PlacesSheet onClose={closePanel} />;
     case 'view':

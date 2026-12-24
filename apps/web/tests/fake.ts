@@ -25,6 +25,7 @@ const info = (v: string, o: object = {}) => ({
 
 type Json = Record<string, unknown>;
 const NOW = Math.floor(Date.parse('2026-12-23T09:00:00Z') / 1000);
+const at = (seconds: number) => new Date(seconds * 1000).toISOString();
 const free = { id: 'CC0-1.0', attribution: 'U.S. Geological Survey', url: 'https://example.org/terms', store: true, redistribute: true, commercial: true };
 /** What the server gives new data until it is told otherwise. */
 const STAFF = { role: 'viewer', users: null };
@@ -36,11 +37,11 @@ export const fakeSource = (id: string, name: string, state: Json = {}, definitio
   },
   builtin: true, enabled: true, every: 900, has_key: false, status: 'current', blocked: null, current: null, fresh_for: 3600, last_run: null, next_run: null, bytes_on_disk: 0, by_category: {}, access: null, ...state,
 });
-export const fakeRun = (id: number, o: Json = {}): Json => ({ id, state: 'done', cause: 'schedule', started: NOW - id * 900, finished: NOW - id * 900 + 2, bytes: 45_000, read: 130, dropped: {}, added: 3, changed: 1, removed: 2, version: 10 - id, error: null, ...o });
-export const fakeVersion = (version: number, objects: number, current = false): Json => ({ version, created: NOW - 900, observed: NOW - 1200, fetched: NOW - (10 - version) * 900, objects, current });
+export const fakeRun = (id: number, o: Json = {}): Json => ({ id, state: 'done', cause: 'schedule', started: at(NOW - id * 900), finished: at(NOW - id * 900 + 2), bytes: 45_000, read: 130, dropped: {}, added: 3, changed: 1, removed: 2, version: 10 - id, error: null, ...o });
+export const fakeVersion = (version: number, objects: number, current = false): Json => ({ version, created: at(NOW - 900), observed: at(NOW - 1200), fetched: at(NOW - (10 - version) * 900), objects, current });
 export const SOURCES = () => [
-  fakeSource('usgs-earthquakes', 'Землетрясения USGS', { current: fakeVersion(9, 124, true), last_run: fakeRun(1, { dropped: { duplicate: 4, outside: 2 } }), next_run: NOW + 600, bytes_on_disk: 180_000 }),
-  fakeSource('air-sensors', 'Датчики воздуха', { status: 'stale', current: fakeVersion(4, 1310, true), last_run: fakeRun(1, { state: 'failed', error: 'http_503', dropped: { duplicate: 1 } }), next_run: NOW + 300, bytes_on_disk: 2_400_000 }, { theme: 'air', license: { ...free, id: 'LicenseRef-Closed', redistribute: false } }),
+  fakeSource('usgs-earthquakes', 'Землетрясения USGS', { current: fakeVersion(9, 124, true), last_run: fakeRun(1, { dropped: { duplicate: 4, outside: 2 } }), next_run: at(NOW + 600), bytes_on_disk: 180_000 }),
+  fakeSource('air-sensors', 'Датчики воздуха', { status: 'stale', current: fakeVersion(4, 1310, true), last_run: fakeRun(1, { state: 'failed', error: 'http_503', dropped: { duplicate: 1 } }), next_run: at(NOW + 300), bytes_on_disk: 2_400_000 }, { theme: 'air', license: { ...free, id: 'LicenseRef-Closed', redistribute: false } }),
   fakeSource('own-gps', 'Служебный транспорт', { builtin: false, status: 'local', enabled: false, current: fakeVersion(2, 18, true), last_run: fakeRun(1), access: { role: 'editor', users: ['u2', 'u3'] } }, { internal: true, theme: 'own-gps' }),
   fakeSource('metar', 'Погода на аэродромах', { enabled: false, status: 'empty' }, { theme: 'weather' }),
   fakeSource('firms-fires', 'Пожары NASA FIRMS', { enabled: false, status: 'empty', blocked: 'needs_key' }, { readiness: 'needs_key', theme: 'fires', reason: { ru: 'Бесплатный ключ выдаёт NASA', kk: 'Тегін кілтті NASA береді', en: 'NASA issues a free key' } }),
@@ -66,8 +67,9 @@ export class Fake {
   versions: Json[] = [fakeVersion(9, 124, true), fakeVersion(8, 123), fakeVersion(7, 119)];
   themes: Json[] = [];
   /** Answers of `POST /sources/test`, the last one stays. */
-  reports: Json[] = [{ ok: true, error: null, millis: 412, bytes: 45_000, read: 130, dropped: {}, sample: [{ id: 'q1', geometry: { type: 'Point', coordinates: [76.9, 43.2] }, names: { ru: 'M 4.1' }, observed: NOW - 1200, props: { magnitude: 4.1 } }], fields: [], records: [] }];
+  reports: Json[] = [{ ok: true, error: null, millis: 412, bytes: 45_000, read: 130, dropped: {}, sample: [{ id: 'q1', geometry: { type: 'Point', coordinates: [76.9, 43.2] }, names: { ru: 'M 4.1' }, observed: at(NOW - 1200), props: { magnitude: 4.1 } }], fields: [], records: [] }];
   updates: Json = { configured: false };
+  token: string | null = null;
   history: Json[] = [];
   trusted: Json[] = [{ name: 'Jafari Maps', fingerprint: '3f9a 11c0 77de 0b52' }];
   previews: Record<string, Json> = {};
@@ -103,6 +105,11 @@ export class Fake {
       return r.fulfill({ json: this[path[0] as 'jobs' | 'uploads' | 'packages' | 'updates' | 'history'] });
     }
     if (path[0] === 'uploads') return this.#upload(r, method, path[1], Number(url.searchParams.get('offset')));
+    if (path[0] === 'updates') {
+      this.token = method === 'DELETE' ? null : (req.postDataJSON() as { token: string }).token;
+      this.updates = { ...this.updates, token: !!this.token, error: null };
+      return r.fulfill({ status: 204 });
+    }
     if (path[0] === 'trust') {
       const b = req.postDataJSON() as { key?: string; name?: string; password?: string; dry_run?: boolean };
       const key = { name: b.key?.split(' ')[1] ?? b.name, fingerprint: 'aa11 bb22 cc33 dd44' };

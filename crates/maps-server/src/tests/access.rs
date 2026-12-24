@@ -541,9 +541,9 @@ async fn api_keys_are_limited_in_every_way() {
         "other keys are not affected"
     );
 
-    let soon = chrono::Utc::now() + Duration::from_secs(2);
+    let soon = jiff::Timestamp::now() + Duration::from_secs(2);
     let mut brief = s
-        .key(&mut owner, json!({"expires_at": soon.to_rfc3339()}))
+        .key(&mut owner, json!({"expires_at": soon.to_string()}))
         .await;
     assert_eq!(brief.get(list).await.status, 200);
     tokio::time::sleep(Duration::from_millis(2100)).await;
@@ -630,4 +630,30 @@ async fn own_password_and_factor_are_not_changed_as_an_administrator() {
     let body = json!({"password": PASSWORD, "totp": false});
     assert_eq!(deputy.json("PATCH", &path, body).await.status, 200);
     s.sign_in("admin").await;
+}
+
+/// The password was changed while a sign-in with the old one was being
+/// checked: the change closes sessions, and this one must not come after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replaced_password_opens_no_session() {
+    let s = TestServer::new().await;
+    s.org("owner").await;
+    let store = &s.handle.app.store;
+    let (account, old) = store.account_by_login("owner").unwrap().unwrap();
+    let (org, user) = (account.org.id, account.user.id);
+    let event = || crate::store::AuditEvent::system("test");
+    let open = |password: &str, token: u8| {
+        let proof = crate::store::Proof {
+            password: Some(password.to_owned()),
+            factor: false,
+        };
+        store.session_create(&[token; 32], &user, &proof, crate::store::now(), event())
+    };
+    open(&old, 1).unwrap();
+    let new = crate::crypto::hash_password("another good password").unwrap();
+    store
+        .password_change(&org, &user, &new, &[1; 32], event())
+        .unwrap();
+    assert!(open(&old, 2).is_err());
+    open(&new, 3).unwrap();
 }

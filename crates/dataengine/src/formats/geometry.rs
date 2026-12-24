@@ -7,9 +7,67 @@ use serde_json::{Map, Value};
 
 type Point = [f64; 2];
 type Line = Vec<Point>;
-type Result<T> = std::result::Result<T, &'static str>;
+pub type Result<T> = std::result::Result<T, &'static str>;
 
-const BAD: &str = "bad_geometry";
+pub const BAD: &str = "bad_geometry";
+
+/// How the numbers of a file become degrees.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Project {
+    Degrees,
+    /// EPSG:3857.
+    Mercator,
+}
+
+impl Project {
+    pub fn point(self, [x, y]: Point) -> Result<Point> {
+        const RADIUS: f64 = 6_378_137.0;
+        match self {
+            Self::Degrees => position(x, y),
+            Self::Mercator => position(
+                (x / RADIUS).to_degrees(),
+                (y / RADIUS).sinh().atan().to_degrees(),
+            )
+            // The edge of the world may be missed by a hair.
+            .or_else(|e| match x.abs() / RADIUS < std::f64::consts::PI + 1e-6 {
+                true if y.is_finite() => {
+                    Ok([180f64.copysign(x), (y / RADIUS).sinh().atan().to_degrees()])
+                }
+                _ => Err(e),
+            }),
+        }
+    }
+
+    /// West, south, east, north; `None` if they are not on the world.
+    pub fn bounds(self, [w, s, e, n]: [f64; 4]) -> Option<[f64; 4]> {
+        let (a, b) = (self.point([w, s]).ok()?, self.point([e, n]).ok()?);
+        Some([a[0], a[1], b[0], b[1]])
+    }
+}
+
+/// A part of a geometry in the numbers of the file.
+pub enum Way {
+    Point(Point),
+    Line(Line),
+    Polygon(Vec<Line>),
+}
+
+pub fn build(parts: Vec<Way>, project: Project) -> Result<Shape> {
+    let all = |l: Line| {
+        l.into_iter()
+            .map(|p| project.point(p))
+            .collect::<Result<Line>>()
+    };
+    let parts = parts.into_iter().map(|p| match p {
+        Way::Point(p) => project.point(p).map(Shape::Point),
+        Way::Line(l) => line(all(l)?).map(Shape::LineString),
+        Way::Polygon(r) => {
+            let rings = r.into_iter().filter(|r| !r.is_empty()).map(all);
+            polygon(rings.collect::<Result<_>>()?).map(Shape::Polygon)
+        }
+    });
+    join(parts.collect::<Result<_>>()?)
+}
 
 /// The geometry a format has outside the mapping.
 pub enum Geo {

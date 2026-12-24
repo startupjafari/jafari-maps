@@ -1,9 +1,9 @@
 //! A run: requests, reading, the check, a new version. And who starts runs.
 
 use crate::definition::check::{MAX_BYTES, seconds};
-use crate::definition::{Definition, Request};
+use crate::definition::{self, Definition, Request};
 use crate::engine::{Core, Entry, json};
-use crate::formats::{self, FormatError, wms};
+use crate::formats::{self, FormatError, Limits, wms};
 use crate::model::{Object, Run, RunState, Shape, TestReport};
 use crate::net::{self, Get, NetError, Reply};
 use crate::quality::{self, Dropped};
@@ -29,6 +29,8 @@ impl Fetch for net::Client {
         net::Client::get(self, get)
     }
 }
+
+mod model;
 
 pub const WORKERS: usize = 4;
 const HOUR: u64 = 3600;
@@ -166,15 +168,16 @@ impl Job<'_> {
 
     fn url(&self, template: &str) -> String {
         let [w, s, e, n] = self.d.bbox;
-        let since = chrono::DateTime::from_timestamp(self.now - self.window(), 0)
-            .map(|t| t.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+        let since = jiff::Timestamp::from_second(self.now - self.window())
+            .map(|t| t.to_string())
             .unwrap_or_default();
         let mut u = template
             .replace("{west}", &w.to_string())
             .replace("{south}", &s.to_string())
             .replace("{east}", &e.to_string())
             .replace("{north}", &n.to_string())
-            .replace("{since}", &since);
+            .replace("{since}", &since)
+            .replace("{day}", since.get(..10).unwrap_or(""));
         // Last: braces inside a key are not ours. They are escaped anyway.
         if let Some(k) = &self.key {
             u = u.replace("{key}", &percent(k));
@@ -195,6 +198,7 @@ impl Job<'_> {
             last_modified: old.and_then(|o| o.1.clone()),
             timeout: Some(Duration::from_secs(120)),
             cancel: Some(self.cancel.clone()),
+            range: None,
         }
     }
 
@@ -205,14 +209,25 @@ impl Job<'_> {
         Ok(self.core.fetch.get(get)?)
     }
 
+    /// Reads the answer of the address with this number.
+    fn read(&self, n: usize, bytes: &[u8]) -> Result<formats::Read, Failure> {
+        Ok(match self.d.statistics {
+            Some(_) => crate::statistics::read(self.d, n, bytes)?,
+            None => read(self.r.format, bytes, self.d)?,
+        })
+    }
+
     fn download(&self, old: Option<&str>) -> Result<Got, Failure> {
         if self.d.raster.is_some() {
             return self.pyramid();
         }
+        if let Some(g) = &self.d.grid {
+            return self.model(g, old);
+        }
         let mut got = Got::default();
         let mut all = Reader::default();
-        // A page or a moving `{since}` is another address every time.
-        let steady = self.r.paging.is_none() && !self.r.urls.iter().any(|u| u.contains("{since}"));
+        // A page or a moving time is another address every time.
+        let steady = self.r.paging.is_none() && !self.r.urls.iter().any(|u| definition::moves(u));
         if steady {
             let made_by = made_by(self.d)?;
             let old: Option<Validators> = old
@@ -232,7 +247,7 @@ impl Job<'_> {
                 replies.push(if r.not_modified {
                     None
                 } else {
-                    Some(formats::read(self.r.format, &r.bytes, &self.d.mapping)?)
+                    Some(self.read(i, &r.bytes)?)
                 });
                 // The parsed ones are, so all together have one limit.
                 let read = replies.iter().flatten().map(|r| r.records.len());
@@ -244,18 +259,21 @@ impl Job<'_> {
                 got.not_modified = true;
                 return Ok(got);
             }
-            for (i, read) in replies.into_iter().enumerate() {
-                let read = match read {
+            for (i, reply) in replies.into_iter().enumerate() {
+                let read = match reply {
                     Some(r) => r,
                     // Its neighbour has changed: this one is needed whole too.
                     None => {
                         let mut r = self.fetch(&self.get(self.url(&self.r.urls[i]), None))?;
                         got.bytes += r.transferred;
                         fresh.urls[i] = (r.etag.take(), r.last_modified.take());
-                        formats::read(self.r.format, &r.bytes, &self.d.mapping)?
+                        self.read(i, &r.bytes)?
                     }
                 };
                 all.add(read, &mut got)?;
+            }
+            if self.d.statistics.is_some() {
+                all.records = crate::statistics::join(all.records);
             }
             if fresh.urls.iter().all(|u| u.0.is_some() || u.1.is_some()) {
                 got.validators = serde_json::to_string(&fresh).ok();
@@ -284,7 +302,7 @@ impl Job<'_> {
             if last.replace(hash) == Some(hash) {
                 return Ok(());
             }
-            let read = formats::read(self.r.format, &r.bytes, &self.d.mapping)?;
+            let read = read(self.r.format, &r.bytes, self.d)?;
             let records = read.read;
             all.add(read, got)?;
             // An offset steps by the size of a page: a short one is the last.
@@ -304,14 +322,33 @@ impl Job<'_> {
         };
         // Pictures of a time we ask for. A window of whole days means pictures
         // of days: the hour of the request says nothing.
-        if base.contains("{since}") {
+        if definition::moves(base) {
             let since = self.now - self.window();
             let whole = self.window() % 86400 == 0;
             got.observed = Some(since - if whole { since.rem_euclid(86400) } else { 0 });
         }
         let base = self.url(base);
         for (z, x, y) in wms::tiles(raster, self.d.bbox)? {
-            let r = self.fetch(&self.get(wms::tile_url(&base, raster, z, x, y), None))?;
+            let get = self.get(wms::tile_url(&base, raster, z, x, y), None);
+            if self.cancel.load(Relaxed) {
+                return Err(Failure::CANCELLED);
+            }
+            let mut answer = self.core.fetch.get(&get);
+            // One bad moment of a service must not cost hundreds of pictures.
+            for _ in 0..2 {
+                let refused = |r: &Reply| wms::check_tile(&r.bytes).is_err();
+                if answer.as_ref().is_ok_and(refused) && !self.cancel.load(Relaxed) {
+                    answer = self.core.fetch.get(&get);
+                }
+            }
+            let r = match answer {
+                // A set of tiles has none where there is nothing to show.
+                Err(NetError::Http(404 | 204)) if base.contains("{z}") => {
+                    quality::count(&mut got.dropped, "no_tile", 1);
+                    continue;
+                }
+                r => r?,
+            };
             let media = wms::check_tile(&r.bytes)?;
             got.bytes += r.transferred;
             got.read += 1;
@@ -321,6 +358,9 @@ impl Job<'_> {
                 return Err(Failure::new("too_large"));
             }
             got.tiles.extend(Item::tile((z, x, y), media, r.bytes));
+        }
+        if got.tiles.is_empty() {
+            return Err(Failure::new("nothing_readable"));
         }
         Ok(got)
     }
@@ -382,6 +422,19 @@ impl Reader {
         }
         Ok(())
     }
+}
+
+/// What is outside the area does not take memory.
+fn read(
+    format: crate::definition::Format,
+    data: &[u8],
+    d: &Definition,
+) -> Result<formats::Read, FormatError> {
+    let limits = Limits {
+        area: Some(d.bbox),
+        ..Limits::default()
+    };
+    formats::read_within(format, data, &d.mapping, &limits)
 }
 
 fn newest(objects: &[Object]) -> Option<i64> {
@@ -474,6 +527,10 @@ impl Core {
             n => (60u64 << (n - 1).min(20)).min((6 * HOUR).max(e.at_least())),
         };
         let spread = random % (wait / 10).clamp(1, 300);
+        // Another area: as soon as the source may be asked.
+        if e.row.resized && e.row.failures == 0 {
+            return self.earliest(e);
+        }
         let next = last.min(self.now()).saturating_add((wait + spread) as i64);
         next.max(self.earliest(e))
     }
@@ -629,7 +686,7 @@ impl Core {
             return Ok(self.not_modified(id, r)?);
         }
         let objects = quality::filter(&e.definition, got.objects, self.now(), &mut r.dropped);
-        if objects.is_empty() && all_bad(got.read, &r.dropped) {
+        if objects.is_empty() && got.tiles.is_empty() && all_bad(got.read, &r.dropped) {
             return Err(Failure::new("nothing_readable"));
         }
         let content = Content {
@@ -713,7 +770,9 @@ impl Core {
         }
 
         let before = current.as_ref().map_or(0, |c| c.objects);
-        if new.from == Origin::Network && quality::fell(d, before, objects) {
+        let resized = self.db.read(|c| central::source(c, id))?;
+        let resized = resized.is_some_and(|s| s.resized);
+        if new.from == Origin::Network && !resized && quality::fell(d, before, objects) {
             // Kept, but not installed: the administrator switches to it if the
             // source is right.
             r.state = RunState::Rejected;
@@ -729,7 +788,7 @@ impl Core {
                     central::add_version(tx, id, &stored, new.from)?;
                 }
                 succeed(tx, id, r)?;
-                central::prune(tx, id, self.keep)
+                central::prune(tx, id, self.kept(d))
             })?;
             return self.forget(id, oldest);
         }
@@ -745,10 +804,18 @@ impl Core {
             central::add_version(tx, id, &stored, new.from)?;
             central::switch(tx, id, Some(n), new.validators.as_deref())?;
             succeed(tx, id, r)?;
-            central::prune(tx, id, self.keep)
+            central::prune(tx, id, self.kept(d))
         })?;
         tracing::info!(source = id, version = n, objects, "new data");
         self.forget(id, oldest)
+    }
+
+    /// Old runs of a model are of little use, and large.
+    pub fn kept(&self, d: &Definition) -> u32 {
+        match d.grid {
+            Some(_) => self.keep.min(3),
+            None => self.keep,
+        }
     }
 
     /// Deletes objects of forgotten versions. Not an error of the run: the
@@ -802,6 +869,12 @@ impl Core {
         if e.definition.shape == crate::definition::Shape::Raster {
             return Err(Error::Invalid("a raster source takes no files".into()));
         }
+        // One file is one table of many: a version of it would lose the others.
+        if e.definition.statistics.is_some() {
+            return Err(Error::Invalid(
+                "statistics take no files, only packages".into(),
+            ));
+        }
         let cancel = self.begin(id)?;
         let out = self.new_run(id, "file", RunState::Running).and_then(|run| {
             let mut r = blank(run, self.now());
@@ -841,10 +914,7 @@ impl Core {
         let data = std::fs::read(file).map_err(io)?;
         let mut got = Got::default();
         let mut all = Reader::default();
-        all.add(
-            formats::read(format, &data, &e.definition.mapping)?,
-            &mut got,
-        )?;
+        all.add(read(format, &data, &e.definition)?, &mut got)?;
         drop(data);
         // Only for `locate`: nothing is requested.
         let request = Request {
@@ -927,6 +997,11 @@ impl Core {
             now: self.now(),
             cancel: Arc::default(),
         };
+        if let Some(g) = &d.grid {
+            let got = job.try_model(g)?;
+            (t.bytes, t.read) = (got.bytes, got.read);
+            return Ok(());
+        }
         let first = job.r.urls.first().ok_or(Failure::new("no_request"))?;
         let mut url = job.url(first);
         if let Some(raster) = &d.raster {
@@ -944,7 +1019,7 @@ impl Core {
         t.bytes = r.transferred;
         let seen = formats::inspect(job.r.format, &r.bytes, &d.mapping);
         (t.fields, t.records) = (seen.fields, seen.records);
-        let read = formats::read(job.r.format, &r.bytes, &d.mapping)?;
+        let read = job.read(0, &r.bytes)?;
         let mut got = Got::default();
         let mut all = Reader::default();
         all.add(read, &mut got)?;

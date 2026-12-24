@@ -43,7 +43,8 @@ export default function MeasureSheet({ onClose }: { onClose(): void }) {
     }
   };
 
-  const ready = points.length > 1 && !crossing;
+  // Two points of an area are not a shape yet.
+  const ready = points.length > (kind === 'area' ? 2 : 1) && !crossing;
   return (
     <Sheet id="measure" title={t.measure.title} onClose={onClose} snap="half">
       <div className="section">

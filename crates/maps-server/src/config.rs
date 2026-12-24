@@ -91,6 +91,8 @@ pub struct Limits {
     /// Failed sign-ins from one address before it has to wait.
     pub login_failures: u32,
     pub max_connections: usize,
+    /// Of them from one address (IPv6: one /64), trusted proxies aside.
+    pub ip_connections: usize,
     /// Bodies of everything except layers.
     pub body_bytes: usize,
     pub layer_bytes: usize,
@@ -101,6 +103,9 @@ pub struct Limits {
     /// From the end of the headers to the start of the response.
     pub request_timeout: Duration,
     pub header_timeout: Duration,
+    /// A connection of HTTP/2 without requests for so long is closed; with
+    /// HTTP/1.1 it is `header_timeout`.
+    pub idle_timeout: Duration,
     /// How long requests may finish after a shutdown signal.
     pub shutdown_timeout: Duration,
     pub search_threads: usize,
@@ -134,6 +139,7 @@ impl Default for Limits {
             user_heavy_per_min: 600,
             login_failures: 10,
             max_connections: 4096,
+            ip_connections: 1024,
             body_bytes: 64 << 10,
             layer_bytes: 8 << 20,
             layer_features: 50_000,
@@ -142,6 +148,7 @@ impl Default for Limits {
             places_per_user: 5000,
             request_timeout: Duration::from_secs(30),
             header_timeout: Duration::from_secs(15),
+            idle_timeout: Duration::from_secs(180),
             shutdown_timeout: Duration::from_secs(10),
             search_threads: cores.div_ceil(2),
             search_queue: 64,

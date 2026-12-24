@@ -2,7 +2,8 @@
 
 use crate::batch::{Reserve, free, gb, reserve, size};
 use anyhow::{Context, Result, ensure};
-use geobuild::split::{self, Cut, Options, Step};
+use clitext::{Lang, say, tr};
+use geobuild::split::{self, Cut, Event, Options, Step};
 use geosource::{outlines, registry};
 use std::path::{Path, PathBuf};
 
@@ -60,7 +61,7 @@ fn cuts(o: &Split) -> Result<Vec<Cut>> {
     for id in &o.only {
         ensure!(
             registry::COUNTRIES.iter().any(|r| r.id == id),
-            "{id:?} is not a part of the world map; see `jmaps world plan`"
+            crate::world::not_a_part(id)
         );
     }
     let cut = |r: &registry::Region| Cut {
@@ -82,10 +83,11 @@ fn version(planet: &Path) -> Result<String> {
         .filter(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_digit()))
         .map(str::to_owned)
         .with_context(|| {
-            format!(
-                "{} has no date in its name: <name>-<YYMMDD>.osm.pbf is expected",
-                planet.display()
-            )
+            let shown = planet.display();
+            tr!(
+                kk: "{shown} атауында күн жоқ: <name>-<YYMMDD>.osm.pbf күтілген",
+                ru: "в имени {shown} нет даты: ожидается <name>-<YYMMDD>.osm.pbf",
+                en: "{shown} has no date in its name: <name>-<YYMMDD>.osm.pbf is expected")
         })
 }
 
@@ -105,13 +107,19 @@ pub fn run(data: &Path, o: &Split) -> Result<()> {
     let version = version(&o.planet)?;
     let md5 = md5(&o.planet);
     if md5.is_none() {
-        println!("there is no MD5 next to the source: it is not checked");
+        say!(
+            kk: "дереккөз жанында MD5 жоқ: ол тексерілмейді",
+            ru: "рядом с исходником нет MD5: он не проверяется",
+            en: "there is no MD5 next to the source: it is not checked");
     }
     let may_go_on = |used: u64| {
+        let size = gb(used);
         ensure!(
             used <= o.work_limit,
-            "the files in between take {:.1} GB, more than --work-limit; the same command goes on",
-            gb(used)
+            tr!(
+                kk: "аралық файлдар {size:.1} ГБ алады, бұл --work-limit мәнінен көп; сол команда жұмысты жалғастырады",
+                ru: "промежуточные файлы занимают {size:.1} ГБ, больше --work-limit; та же команда продолжит работу",
+                en: "the files in between take {size:.1} GB, more than --work-limit; the same command goes on")
         );
         let own = [&work, &o.out].map(|d| Reserve {
             dir: d.clone(),
@@ -119,18 +127,19 @@ pub fn run(data: &Path, o: &Split) -> Result<()> {
         });
         for r in o.reserve.iter().chain(&own) {
             let free = free(&r.dir)?;
+            let (have, dir, keep) = (gb(free), r.dir.display(), gb(r.bytes));
             ensure!(
                 free >= r.bytes,
-                "{:.1} GB are free on the disk of {}, {:.1} GB have to stay free; the same command \
-                 goes on when there is room",
-                gb(free),
-                r.dir.display(),
-                gb(r.bytes)
+                tr!(
+                    kk: "{dir} дискінде {have:.1} ГБ бос, {keep:.1} ГБ бос қалуы керек; орын босағанда сол команда жалғастырады",
+                    ru: "на диске {dir} свободно {have:.1} ГБ, а {keep:.1} ГБ должны остаться свободными; когда место появится, та же команда продолжит",
+                    en: "{have:.1} GB are free on the disk of {dir}, {keep:.1} GB have to stay free; the same command goes on when there is room")
             );
         }
         Ok(())
     };
-    println!("{} regions from {}", cuts.len(), o.planet.display());
+    let (n, planet) = (cuts.len(), o.planet.display());
+    say!(kk: "{planet}: {n} өңір кесіледі", ru: "{planet}: вырезается регионов: {n}", en: "{planet}: {n} regions to cut");
     let done = split::split(&Options {
         planet: &o.planet,
         out: &o.out,
@@ -141,20 +150,82 @@ pub fn run(data: &Path, o: &Split) -> Result<()> {
         batch: 48 << 20,
         note_every: 4_000_000_000,
         may_go_on: &may_go_on,
-        log: &|text| println!("{} {text}", geobuild::manifest::now()),
+        log: &tell,
     })?;
     table(&done);
     Ok(())
 }
 
+fn tell(e: &Event) {
+    let text = match *e {
+        // The table is next.
+        Event::Begins(Step::Done) => return,
+        Event::Begins(step) => format!("{}…", step_name(step)),
+        Event::At {
+            step,
+            done,
+            of,
+            between,
+        } => {
+            let (step, done, of, between) = (step_name(step), gb(done), gb(of), gb(between));
+            tr!(
+                kk: "{step}: {of:.1} ГБ ішінен {done:.1} ГБ, аралық файлдар {between:.1} ГБ",
+                ru: "{step}: {done:.1} из {of:.1} ГБ, промежуточных файлов {between:.1} ГБ",
+                en: "{step}: {done:.1} of {of:.1} GB, {between:.1} GB in between")
+        }
+        Event::Ends { step, between } => {
+            let (step, between) = (step_name(step), gb(between));
+            tr!(
+                kk: "{step}: біткен, аралық файлдар {between:.1} ГБ",
+                ru: "{step}: сделано, промежуточных файлов {between:.1} ГБ",
+                en: "{step}: finished, {between:.1} GB in between")
+        }
+    };
+    println!("{} {text}", geobuild::manifest::now());
+}
+
 fn table(s: &split::State) {
-    println!(
-        "{:28} {:>9} {:>11} {:>9} {:>10} {:>9} {:>9} {:>8}",
-        "extract", "MB", "nodes", "outside", "ways", "for areas", "relations", "missing"
-    );
+    let head = |l: [&str; 8]| {
+        println!(
+            "{:28} {:>10} {:>11} {:>9} {:>10} {:>11} {:>9} {:>8}",
+            l[0], l[1], l[2], l[3], l[4], l[5], l[6], l[7]
+        );
+    };
+    head(match clitext::lang() {
+        Lang::Kk => [
+            "үзінді",
+            "МБ",
+            "нүкте",
+            "сыртта",
+            "жол",
+            "аумаққа",
+            "байланыс",
+            "жоқ",
+        ],
+        Lang::Ru => [
+            "выгрузка",
+            "МБ",
+            "узлов",
+            "снаружи",
+            "путей",
+            "для площ.",
+            "отношений",
+            "нет",
+        ],
+        Lang::En => [
+            "extract",
+            "MB",
+            "nodes",
+            "outside",
+            "ways",
+            "for areas",
+            "relations",
+            "missing",
+        ],
+    });
     for (name, c) in s.regions.iter().zip(&s.counts) {
         println!(
-            "{name:28} {:>9.1} {:>11} {:>9} {:>10} {:>9} {:>9} {:>8}",
+            "{name:28} {:>10.1} {:>11} {:>9} {:>10} {:>11} {:>9} {:>8}",
             c.bytes as f64 / 1e6,
             c.nodes,
             c.nodes_outside,
@@ -164,21 +235,44 @@ fn table(s: &split::State) {
             c.nodes_missing + c.ways_missing
         );
     }
-    let sum: u64 = s.counts.iter().map(|c| c.bytes).sum();
+    let sum = gb(s.counts.iter().map(|c| c.bytes).sum());
     let time: f64 = s.seconds.iter().map(|t| t.1).sum();
-    println!(
-        "{:.1} GB of extracts from {:.1} GB in {time:.0} s, {:.1} GB in between; the source {}",
-        gb(sum),
-        gb(s.source_bytes),
-        gb(s.work_peak),
-        match s.checked {
-            Some(true) => "is what its MD5 says",
-            Some(false) => "IS DAMAGED",
-            None => "was not checked",
+    let (from, between) = (gb(s.source_bytes), gb(s.work_peak));
+    say!(
+        kk: "{from:.1} ГБ дереккөзден {sum:.1} ГБ үзінді, {time:.0} с, аралық файлдар ең көбі {between:.1} ГБ",
+        ru: "выгрузок {sum:.1} ГБ из {from:.1} ГБ за {time:.0} с, промежуточных файлов не больше {between:.1} ГБ",
+        en: "{sum:.1} GB of extracts from {from:.1} GB in {time:.0} s, at most {between:.1} GB in between");
+    match s.checked {
+        Some(true) => {
+            say!(kk: "дереккөз MD5-ке сай", ru: "исходник соответствует своему MD5", en: "the source is what its MD5 says")
         }
-    );
+        Some(false) => {
+            say!(kk: "ДЕРЕККӨЗ БҮЛІНГЕН", ru: "ИСХОДНИК ПОВРЕЖДЁН", en: "THE SOURCE IS DAMAGED")
+        }
+        None => {
+            say!(kk: "дереккөз тексерілген жоқ", ru: "исходник не проверялся", en: "the source was not checked")
+        }
+    }
     for (step, t) in &s.seconds {
-        println!("  {step:?}: {t:.0} s");
+        let step = step_name(*step);
+        say!(kk: "  {step}: {t:.0} с", ru: "  {step}: {t:.0} с", en: "  {step}: {t:.0} s");
+    }
+}
+
+fn step_name(step: Step) -> String {
+    match step {
+        Step::Nodes => tr!(kk: "нүктелердің орны", ru: "места узлов", en: "places of nodes"),
+        Step::Ways => tr!(kk: "жолдар", ru: "пути", en: "ways"),
+        Step::Areas => tr!(kk: "тұтас аумақтар", ru: "целые площади", en: "whole areas"),
+        Step::Relations => tr!(kk: "байланыстар", ru: "отношения", en: "relations"),
+        Step::Checksum => tr!(kk: "бақылау қосындысы", ru: "контрольная сумма", en: "checksum"),
+        Step::Extracts => {
+            tr!(kk: "үзінділерге нүктелер жазу", ru: "запись узлов в выгрузки", en: "nodes into extracts")
+        }
+        Step::Join => {
+            tr!(kk: "үзінділерді аяқтау", ru: "завершение выгрузок", en: "finishing extracts")
+        }
+        Step::Done => tr!(kk: "дайын", ru: "готово", en: "done"),
     }
 }
 
@@ -187,23 +281,19 @@ pub fn status(data: &Path) {
     let Some(s) = split::state(&work_dir(data)) else {
         return;
     };
+    let (version, ready) = (&s.version, s.ready.len());
     if s.step == Step::Done {
-        let sum: u64 = s.counts.iter().map(|c| c.bytes).sum();
-        println!(
-            "planet {}: cut into {} extracts, {:.1} GB",
-            s.version,
-            s.ready.len(),
-            gb(sum)
-        );
+        let sum = gb(s.counts.iter().map(|c| c.bytes).sum());
+        say!(
+            kk: "ғаламшар {version}: {ready} үзіндіге кесілген, {sum:.1} ГБ",
+            ru: "планета {version}: разрезана на выгрузки: {ready}, {sum:.1} ГБ",
+            en: "planet {version}: cut into {ready} extracts, {sum:.1} GB");
     } else {
-        println!(
-            "planet {}: being cut, step {:?}, at {:.1} of {:.1} GB, {} extracts ready",
-            s.version,
-            s.step,
-            gb(s.position),
-            gb(s.source_bytes),
-            s.ready.len()
-        );
+        let (step, at, all) = (step_name(s.step), gb(s.position), gb(s.source_bytes));
+        say!(
+            kk: "ғаламшар {version} кесілуде: {step}, {all:.1} ГБ ішінен {at:.1} ГБ, дайын үзінді: {ready}",
+            ru: "планета {version} разрезается: {step}, {at:.1} из {all:.1} ГБ, готово выгрузок: {ready}",
+            en: "planet {version} is being cut: {step}, at {at:.1} of {all:.1} GB, {ready} extracts ready");
     }
 }
 

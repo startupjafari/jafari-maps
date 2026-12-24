@@ -329,6 +329,22 @@ async fn metrics_are_not_public() {
     let s = TestServer::new().await;
     let mut proxied = s.client().header("x-forwarded-for", "198.51.100.1");
     assert_eq!(proxied.get("/metrics").await.status, 401);
+    // The name of another site that was pointed at this machine.
+    for (host, status) in [
+        ("rebound.example", 401),
+        ("rebound.example:8080", 401),
+        ("127.0.0.1", 200),
+        ("localhost:8080", 200),
+        ("[::1]:8080", 200),
+    ] {
+        let mut r = s.client().request("GET", "/metrics", "", vec![]);
+        r.headers_mut().insert("host", host.parse().unwrap());
+        let io = tokio::net::TcpStream::connect(s.handle.addr())
+            .await
+            .unwrap();
+        let r = super::client::exchange(io, r).await;
+        assert_eq!(r.status, status, "{host}");
+    }
     let s = TestServer::with(|_, c| c.metrics_token = Some("m3tr1cs".into())).await;
     assert_eq!(s.client().get("/metrics").await.status, 401);
     assert_eq!(s.client().bearer("wrong").get("/metrics").await.status, 401);

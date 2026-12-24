@@ -115,10 +115,15 @@ pub async fn reverse(
     at: Coord,
     lang: String,
     limit: usize,
+    settlement: bool,
 ) -> ApiResult<Json<Found>> {
     let work = move || {
-        w.reverse(at, &lang, limit)
-            .map_err(|e| corrupted(&e.dataset, "search.jgf", e.error))
+        let found = if settlement {
+            w.nearest_settlement(at, &lang)
+        } else {
+            w.reverse(at, &lang, limit)
+        };
+        found.map_err(|e| corrupted(&e.dataset, "search.jgf", e.error))
     };
     app.search_pool.run(work).await?.map(Json)
 }

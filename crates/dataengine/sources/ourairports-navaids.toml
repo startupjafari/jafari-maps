@@ -1,0 +1,97 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "ourairports-navaids"
+readiness = "ready"
+group = "transport"
+theme = "airports"
+color = "#7048e8"
+icon = "radio"
+shape = "point"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+min_zoom = 4
+
+[names]
+kk = "Радионавигация құралдары (OurAirports)"
+ru = "Радионавигационные средства (OurAirports)"
+en = "Radio navigation aids (OurAirports)"
+
+[about]
+kk = "VOR, DME, NDB және TACAN маяктары. Жиіліктер каталог бойынша, ескіруі мүмкін. Аэронавигацияға арналмаған."
+ru = "Маяки VOR, DME, NDB и TACAN. Частоты — по каталогу и могли устареть. Не для аэронавигации."
+en = "VOR, DME, NDB and TACAN beacons. Frequencies are those of the catalogue and may be out of date. Not for air navigation."
+
+[license]
+id = "LicenseRef-OurAirports-public-domain"
+attribution = "OurAirports"
+url = "https://ourairports.com/data/"
+store = true
+redistribute = true
+commercial = true
+notice = "No guarantee of accuracy or fitness for use. Not for air navigation."
+
+[request]
+format = "csv"
+urls = ["https://davidmegginson.github.io/ourairports-data/navaids.csv"]
+
+[schedule]
+every = "7d"
+fresh_for = "60d"
+at_least = "12h"
+
+[mapping]
+id = "id"
+name = { en = "name" }
+lon = "longitude_deg"
+lat = "latitude_deg"
+category = "type"
+category_values = { NDB = "ndb", NDB-DME = "ndb", VOR = "vor", VOR-DME = "vor", VORTAC = "vor", DME = "dme", TACAN = "dme" }
+
+[[mapping.props]]
+id = "ident"
+path = "ident"
+names = { kk = "Шақыру белгісі", ru = "Позывной", en = "Identifier" }
+
+[[mapping.props]]
+id = "type"
+path = "type"
+names = { kk = "Түрі", ru = "Тип", en = "Type" }
+
+[[mapping.props]]
+id = "frequency"
+path = "frequency_khz"
+unit = "kHz"
+names = { kk = "Жиілігі", ru = "Частота", en = "Frequency" }
+
+[[mapping.props]]
+id = "airport"
+path = "associated_airport"
+names = { kk = "Әуежай", ru = "Аэропорт", en = "Airport" }
+
+[[mapping.props]]
+id = "power"
+path = "power"
+names = { kk = "Қуаты", ru = "Мощность", en = "Power" }
+
+[[categories]]
+id = "ndb"
+names = { kk = "NDB жетегі", ru = "Привод NDB", en = "NDB beacon" }
+color = "#e8590c"
+size = 10
+
+[[categories]]
+id = "vor"
+names = { kk = "VOR маягы", ru = "Маяк VOR", en = "VOR beacon" }
+color = "#7048e8"
+size = 12
+
+[[categories]]
+id = "dme"
+names = { kk = "DME немесе TACAN", ru = "DME или TACAN", en = "DME or TACAN" }
+color = "#1098ad"
+size = 11
+
+[[categories]]
+id = "other"
+names = { kk = "Басқа", ru = "Другое", en = "Other" }
+color = "#868e96"
+size = 9

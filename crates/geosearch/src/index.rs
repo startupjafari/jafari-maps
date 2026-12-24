@@ -192,12 +192,21 @@ impl<'a> View<'a> {
     /// Everything above the object, nearest first: "улица Абая 10,
     /// Бостандыкский район, Алматы".
     pub fn address(&self, i: u32, zone: u32, house: Option<&str>, lang: usize) -> Result<String> {
+        self.line(self.class(i), self.ancestors(i), zone, house, lang)
+    }
+
+    /// The same for something of class `own` that stands under `above`.
+    pub fn line(
+        &self,
+        own: Class,
+        above: impl Iterator<Item = u32>,
+        mut zone: u32,
+        mut house: Option<&str>,
+        lang: usize,
+    ) -> Result<String> {
         let mut parts: Vec<String> = Vec::new();
-        let own = self.class(i);
         let mut town = own == Class::CITY;
-        let mut zone = zone;
-        let mut house = house;
-        for a in self.ancestors(i) {
+        for a in above {
             let class = self.class(a);
             if town && class == Class::DISTRICT || class == Class::COUNTRY && !parts.is_empty() {
                 continue;
@@ -225,9 +234,13 @@ impl<'a> View<'a> {
     /// The town district around a point that belongs to the address of `i`;
     /// a long street itself crosses several.
     pub fn zone_at(&self, i: u32, at: Coord) -> u32 {
-        let Some(town) = self.ancestors(i).find(|a| is_settlement(self.class(*a))) else {
-            return NONE;
-        };
+        self.ancestors(i)
+            .find(|a| is_settlement(self.class(*a)))
+            .map_or(NONE, |town| self.zone_of(town, at))
+    }
+
+    /// The district of the settlement `town` around a point.
+    pub fn zone_of(&self, town: u32, at: Coord) -> u32 {
         self.areas
             .at(at)
             .filter(|h| h.level <= MAX_ZONE_LEVEL && self.class(h.doc) == Class::DISTRICT)

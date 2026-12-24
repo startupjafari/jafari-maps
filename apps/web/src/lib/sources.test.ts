@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import en from '../i18n/en';
 import kk from '../i18n/kk';
 import ru from '../i18n/ru';
-import { duration, formatOf, goodAddress, guess, idFrom, intervals, pointOf, propsFrom, readArea, seconds, shelfOf, type SourceState, summarize, timeFormat } from './sources';
+import { duration, formatOf, goodAddress, guess, idFrom, intervals, pointOf, propsFrom, readArea, seconds, shelfOf, type SourceState, summarize, timeFormat, withSeconds } from './sources';
 
 const source = (o: Partial<SourceState> = {}, d: Partial<SourceState['definition']> = {}): SourceState => ({
   definition: {
@@ -25,6 +25,18 @@ describe('durations', () => {
     expect(intervals('1h', 7200)[0]).toBe(3600);
     expect(intervals('1h', 7200)).toContain(7200);
     expect(intervals('7m', 420)[0]).toBe(420);
+  });
+});
+
+describe('times of the server', () => {
+  it('are RFC 3339 there and seconds here', () => {
+    const answer = [{
+      definition: { mapping: { observed: ['props.time'] } }, next_run: '2026-12-04T10:20:30Z',
+      current: { version: 3, created: '1970-01-01T00:00:01Z', observed: null, fetched: '1970-01-01T00:00:02.900Z' }, last_run: null,
+    }];
+    expect(withSeconds(answer)).toEqual([{ definition: { mapping: { observed: ['props.time'] } }, next_run: 1_796_379_630, current: { version: 3, created: 1, observed: null, fetched: 2 }, last_run: null }]);
+    // A server of 0.3 sent seconds.
+    expect(withSeconds({ started: 5, finished: null })).toEqual({ started: 5, finished: null });
   });
 });
 
@@ -69,6 +81,9 @@ describe('a new source', () => {
     expect(formatOf('https://x.kz/a.GeoJSON?key=1')).toBe('geojson');
     expect(formatOf('https://x.kz/ows?SERVICE=WFS&request=GetFeature')).toBe('wfs');
     expect(formatOf('https://x.kz/data.parquet')).toBe('geoparquet');
+    expect(formatOf('Плотины.zip')).toBe('shapefile');
+    expect(formatOf('a.gpkg')).toBe('geopackage');
+    expect(formatOf('a.KMZ')).toBe('kml');
     expect(formatOf('https://x.kz/feed')).toBeNull();
   });
   it('guesses the fields, but not from words that only look like coordinates', () => {

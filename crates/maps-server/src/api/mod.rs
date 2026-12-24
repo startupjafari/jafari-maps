@@ -7,6 +7,7 @@ pub mod geo;
 pub mod manage;
 pub mod personal;
 pub mod sources;
+pub mod statistics;
 pub mod system;
 pub mod updates;
 pub mod world;
@@ -46,9 +47,9 @@ impl From<StoreError> for ApiError {
 
 /// RFC 3339 in UTC.
 pub fn time(t: i64) -> String {
-    chrono::DateTime::from_timestamp(t, 0)
+    jiff::Timestamp::from_second(t)
         .unwrap_or_default()
-        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+        .to_string()
 }
 
 /// A trimmed one-line text of 1 to `max` characters.

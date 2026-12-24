@@ -7,7 +7,7 @@ color = "#2f9e44"
 icon = "wind"
 shape = "point"
 kind = "observation"
-bbox = [46.0, 40.0, 88.0, 56.0]
+bbox = [-180.0, -90.0, 180.0, 90.0]
 
 [names]
 kk = "Ауа: PM2.5, әуесқой датчиктер (Sensor.Community)"
@@ -29,12 +29,13 @@ commercial = true
 
 [request]
 format = "json"
-urls = ["https://data.sensor.community/airrohr/v1/filter/country=KZ"]
+# South, west, north, east. The world is 2 MB, Kazakhstan alone 0.02 MB.
+urls = ["https://data.sensor.community/airrohr/v1/filter/box={south},{west},{north},{east}"]
 # "In the best case" the service wants a contact; it is not a condition.
-max_bytes = 5000000
+max_bytes = 60000000
 
 [schedule]
-every = "15m"
+every = "30m"
 fresh_for = "1h"
 at_least = "5m"
 

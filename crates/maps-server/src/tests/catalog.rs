@@ -986,3 +986,138 @@ async fn one_event_of_two_sources_is_shown_once() {
         .json();
     assert_eq!(c["also"], json!([]));
 }
+
+/// One source, three layers with times; the numbers of a place beside.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_forecast_has_times_pictures_and_numbers() {
+    use crate::store::now;
+    use base64::Engine as _;
+    use dataengine::grid;
+    let s = server(true).await;
+    s.org("owner").await;
+    let mut anybody = s.client();
+    let id = "ecmwf-forecast";
+    let run = now() - now() % 86_400;
+    let app = s.handle.app.clone();
+    let file = s.dir.path().join("forecast.layer");
+    // As a package brings it: two times of the part with Kazakhstan.
+    tokio::task::spawn_blocking(move || {
+        use std::io::Write;
+        let engine = app.engine.clone().unwrap();
+        let d = engine.source(id).unwrap().definition;
+        let g = d.grid.clone().unwrap();
+        let mut out = Vec::new();
+        let head = json!({"schema": 2, "version": 5, "base": null, "observed": run,
+            "fetched": now(), "definition": d});
+        writeln!(out, "{head}").unwrap();
+        let mut put = 0;
+        for f in &g.fields {
+            for step in [6, 12] {
+                let at = run + step * 3600;
+                let mut from = at;
+                if f.sum {
+                    from -= 6 * 3600;
+                }
+                let data = grid::Body {
+                    run,
+                    at,
+                    from,
+                    west: 45.0,
+                    north: 60.0,
+                    step: [5.0, 5.0],
+                    columns: 10,
+                    rows: 7,
+                    precision: f.precision,
+                    planes: vec![vec![step as i16 * 10; 70]; f.params.len()],
+                };
+                let data = base64::engine::general_purpose::STANDARD.encode(data.encode());
+                let line = json!({"grid": {"id": grid::item_id(&f.id, at, 13), "data": data}});
+                writeln!(out, "{line}").unwrap();
+                put += 1;
+            }
+        }
+        writeln!(out, "{}", json!({"end": {"put": put, "del": 0}})).unwrap();
+        std::fs::write(&file, out).unwrap();
+        engine.import_layers(&[file], false).unwrap();
+        let org = app.store.first_org().unwrap().unwrap();
+        let e = AuditEvent::system("test");
+        app.store.source_access_set(&org, id, None, e).unwrap();
+        app.layers_changed();
+    })
+    .await
+    .unwrap();
+
+    let c = anybody.get("/api/v1/catalog").await.json();
+    let at = |step: i64| crate::api::time(run + step * 3600);
+    let t = layer(&c, "ecmwf-forecast_temperature");
+    assert_eq!(
+        (&t["time"]["kind"], &t["geometry"]),
+        (&json!("forecast"), &json!("raster"))
+    );
+    assert_eq!(t["names"]["ru"], "Прогноз: температура");
+    assert_eq!(t["time"]["issued"], at(0));
+    assert_eq!(
+        t["raster"]["times"],
+        json!([{"at": at(6), "since": null}, {"at": at(12), "since": null}])
+    );
+    let year = &at(0)[..4];
+    let owner = t["source"]["attribution"].as_str().unwrap();
+    assert!(
+        owner.starts_with(&format!("© {year} European Centre")),
+        "{owner}"
+    );
+    let rain = layer(&c, "ecmwf-forecast_rain");
+    assert_eq!(rain["raster"]["layer"], "rain");
+    assert_eq!(
+        rain["raster"]["times"][1],
+        json!({"at": at(12), "since": at(6)})
+    );
+    assert_eq!(rain["legend"][0]["names"]["ru"], "0,2…1 мм");
+    layer(&c, "ecmwf-forecast_wind");
+
+    let image = |q: String| format!("/api/v1/sources/{id}/images/5/4/11/5{q}");
+    let r = anybody
+        .get(&image(format!("?layer=rain&time={}", at(12))))
+        .await;
+    assert_eq!((r.status, r.header("content-type")), (200, "image/png"));
+    let r = anybody
+        .get(&image(format!("?layer=rain&time={}", at(13))))
+        .await;
+    assert_eq!(r.status, 204);
+    for q in ["", "?layer=rain", "?layer=rain&time=now"] {
+        assert_eq!(anybody.get(&image(q.into())).await.status, 400, "{q}");
+    }
+    let r = anybody
+        .get(&image(format!("?layer=no&time={}", at(12))))
+        .await;
+    assert_eq!(r.status, 404);
+
+    let url = format!("/api/v1/sources/{id}/forecast");
+    let f = anybody.get(&format!("{url}?lon=77&lat=43")).await.json();
+    assert_eq!(
+        (&f["issued"], &f["kind"]),
+        (&json!(at(0)), &json!("forecast"))
+    );
+    let v = &f["times"][1];
+    assert_eq!(
+        (&v["at"], &v["values"]["temperature"]["value"]),
+        (&json!(at(12)), &json!(12.0))
+    );
+    assert_eq!(
+        v["values"]["precipitation"],
+        json!({"value": 12.0, "since": at(6)})
+    );
+    assert_eq!(v["values"]["wind"], json!({"value": 17.0, "from": 225.0}));
+    assert_eq!(f["fields"][2]["unit"], "m/s");
+    assert_eq!(
+        anybody.get(&format!("{url}?lon=10&lat=43")).await.json()["times"],
+        json!([])
+    );
+    assert_eq!(
+        anybody.get(&format!("{url}?lon=200&lat=43")).await.status,
+        400
+    );
+    assert_eq!(anybody.get(&url).await.status, 400);
+    let other = "/api/v1/sources/metar-weather/forecast?lon=77&lat=43";
+    assert_eq!(anybody.get(other).await.status, 404);
+}

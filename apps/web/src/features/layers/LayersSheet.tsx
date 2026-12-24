@@ -1,5 +1,5 @@
 import { Button, IconButton, Note, Range, State } from '@jafari/maps-ui';
-import { ChevronDown, EyeOff, FolderOpen, Layers, SearchX } from 'lucide-react';
+import { ChartColumn, ChevronDown, EyeOff, FolderOpen, Layers, SearchX } from 'lucide-react';
 import { useDeferredValue, useEffect, useId, useMemo, useState } from 'react';
 import { useLang, useT } from '../../i18n';
 import { type CatalogLayer, isBase, type LayerMarks, nameOf } from '../../lib/catalog';
@@ -9,8 +9,10 @@ import { layerIcon } from '../../lib/icons';
 import { go, useNav } from '../../lib/nav';
 import { settings, useSettings } from '../../lib/settings';
 import { useStore } from '../../lib/store';
+import { markTitle } from '../../lib/thingName';
 import { cameraStore, mapState } from '../../map/controller';
 import { Failure, ListSkeleton } from '../search/SearchSheet';
+import { TimeChoice } from '../forecast/ForecastBar';
 import { Sheet } from '../Sheet';
 import { ToggleTile } from '../ToggleTile';
 import { Fresh, SourceLine, StatusTag } from './Fresh';
@@ -159,7 +161,7 @@ function Theme({ layer: l, on, open, onOpen }: { layer: CatalogLayer; on: boolea
               {name}
             </span>
             <span id={`${id}-n`} className="theme__sub">
-              {l.count !== null && l.geometry !== 'raster' && !(l.status === 'empty' && !l.count) && <span className="jm-num">{c.total(l.count)}</span>}
+              {l.count !== null && !l.statistics && l.geometry !== 'raster' && !(l.status === 'empty' && !l.count) && <span className="jm-num">{c.total(l.count)}</span>}
               {on && repeated > 0 && <span className="jm-num">{c.repeatedAll(repeated)}</span>}
               {l.time?.kind === 'forecast' && <span>{c.isForecast}</span>}
               {bad && <StatusTag status={l.status} />}
@@ -169,6 +171,13 @@ function Theme({ layer: l, on, open, onOpen }: { layer: CatalogLayer; on: boolea
         </button>
         <IconButton label={c.settings(name)} icon={ChevronDown} size={18} className="theme__more" aria-expanded={open} aria-controls={open ? `${id}-more` : undefined} onClick={onOpen} />
       </div>
+      {on && l.statistics && (
+        <div className="theme__far">
+          <Button variant="ghost" icon={ChartColumn} onClick={() => go({ panel: 'stats', area: null })}>
+            {t.stats.open}
+          </Button>
+        </div>
+      )}
       {on && far && (
         <div className="theme__far">
           <span>{c.closer}</span>
@@ -210,6 +219,7 @@ function Details({ layer: l, on, far }: { layer: CatalogLayer; on: boolean; far:
         {about && <p className="muted small">{about}</p>}
       </div>
       {base && <p className="muted small">{c.base}</p>}
+      {l.geometry === 'raster' && <p className="muted small">{c.coverage}</p>}
       {base && landHidden && l.classes.some((x) => x === 'forest' || x === 'park') && (
         <div className="theme__far">
           <span>{c.baseOff}</span>
@@ -224,8 +234,8 @@ function Details({ layer: l, on, far }: { layer: CatalogLayer; on: boolean; far:
           </Button>
         </div>
       )}
-      {on && !base && l.geometry !== 'raster' && !far && <Visible layer={l} />}
-      {l.categories.length > 1 && (
+      {on && !base && !l.statistics && l.geometry !== 'raster' && !far && <Visible layer={l} />}
+      {l.categories.length > 1 && !l.statistics && (
         <div className="stack stack--tight">
           <h4>{c.kinds}</h4>
           {base ? (
@@ -254,6 +264,7 @@ function Details({ layer: l, on, far }: { layer: CatalogLayer; on: boolean; far:
           )}
         </div>
       )}
+      {on && <TimeChoice layer={l} />}
       {l.legend.length > 0 && !(colored && l.legend.length === l.categories.length) && (
         <div className="stack stack--tight">
           <h4>{c.legend}</h4>
@@ -306,16 +317,20 @@ function Visible({ layer: l }: { layer: CatalogLayer }) {
       )}
       {rows.length > 0 && (
         <ul className="list--bleed">
-          {rows.slice(0, all ? 100 : FIRST).map((r) => (
-            <li key={r.key}>
-              <button type="button" className="row" onClick={r.open}>
-                <span className="row__text">
-                  <span className="row__title">{r.n > 1 ? c.group(r.n) : r.name || nameOf(l.names, lang, l.id)}</span>
-                  {r.kind && l.categories.length > 1 && <span className="row__sub">{nameOf(kinds.get(r.kind) ?? {}, lang, '')}</span>}
-                </span>
-              </button>
-            </li>
-          ))}
+          {rows.slice(0, all ? 100 : FIRST).map((r) => {
+            const { title, original } = markTitle({ name: r.name, category: r.kind }, l, lang, t);
+            const kind = r.kind && l.categories.length > 1 && !original ? nameOf(kinds.get(r.kind) ?? {}, lang, '') : '';
+            return (
+              <li key={r.key}>
+                <button type="button" className="row" onClick={r.open}>
+                  <span className="row__text">
+                    <span className="row__title">{r.n > 1 ? c.group(r.n) : title || nameOf(l.names, lang, l.id)}</span>
+                    {r.n === 1 && (original || kind) && <span className="row__sub">{original || kind}</span>}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
       {!all && rows.length > FIRST && (

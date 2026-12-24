@@ -9,8 +9,9 @@ mod address;
 mod category;
 pub mod diff;
 mod fuse;
-mod grid;
+pub mod grid;
 mod names;
+mod parts;
 pub mod sources;
 mod store;
 
@@ -28,6 +29,7 @@ pub const PRIORITIES: &[(Kind, &[&str])] = &[
     (Kind::Place, &["overture"]),
     (Kind::Address, &["openaddresses", "overture"]),
     (Kind::Building, &["overture"]),
+    (Kind::Name, &["wikidata"]),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -36,6 +38,8 @@ pub enum Kind {
     Place,
     Address,
     Building,
+    /// Names of objects that the map has; nothing is added.
+    Name,
 }
 
 /// What happened to the objects of one kind of one source. Every object that

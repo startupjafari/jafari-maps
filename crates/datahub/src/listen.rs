@@ -1,8 +1,10 @@
 //! Accepting connections: TLS, their limit, an orderly end. The server of maps
 //! does the same in its `serve.rs`; the hub does not depend on it.
 
+use crate::access::Peer;
 use anyhow::Context;
-use axum::Router;
+use axum::{Extension, Router};
+use clitext::tr;
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::{GracefulShutdown, Watcher};
@@ -64,20 +66,26 @@ pub struct CertStore {
 
 impl CertStore {
     fn load(files: &Tls) -> anyhow::Result<CertifiedKey> {
+        let cert = files.cert.display();
         let chain = CertificateDer::pem_file_iter(&files.cert)
             .and_then(Iterator::collect::<Result<Vec<_>, _>>)
-            .with_context(|| format!("certificate {}", files.cert.display()))?;
+            .with_context(
+                || tr!(kk: "{cert} сертификаты", ru: "сертификат {cert}", en: "certificate {cert}"),
+            )?;
         anyhow::ensure!(
             !chain.is_empty(),
-            "no certificate in {}",
-            files.cert.display()
+            tr!(kk: "{cert} ішінде сертификат жоқ", ru: "в {cert} нет сертификата", en: "no certificate in {cert}")
         );
-        let what = || format!("private key {}", files.key.display());
+        let path = files.key.display();
+        let what =
+            || tr!(kk: "{path} жабық кілті", ru: "закрытый ключ {path}", en: "private key {path}");
         let key = PrivateKeyDer::from_pem_file(&files.key).with_context(what)?;
         let key = rustls::crypto::ring::sign::any_supported_type(&key).with_context(what)?;
         let pair = CertifiedKey::new(chain, key);
         pair.keys_match()
-            .context("the certificate and the key do not belong together")?;
+            .with_context(|| tr!(
+                kk: "сертификат пен кілт бір-біріне сәйкес емес", ru: "сертификат и ключ не от одной пары",
+                en: "the certificate and the key do not belong together"))?;
         Ok(pair)
     }
 
@@ -156,9 +164,9 @@ pub async fn run(
     let mut full = false;
     tokio::pin!(stop);
     loop {
-        let stream = tokio::select! {
+        let (stream, from) = tokio::select! {
             r = listener.accept() => match r {
-                Ok((stream, _)) => stream,
+                Ok(found) => found,
                 Err(e) => {
                     // Out of descriptors, or the client is gone already.
                     tracing::warn!(error = %e, "accept failed");
@@ -184,6 +192,7 @@ pub async fn run(
         full = false;
         let _ = stream.set_nodelay(true);
         let (builder, router, tls) = (builder.clone(), router.clone(), acceptor.clone());
+        let router = router.layer(Extension(Peer(from.ip())));
         let watcher = graceful.watcher();
         tokio::spawn(async move {
             let _permit = permit;

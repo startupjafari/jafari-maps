@@ -1,6 +1,7 @@
 //! Jafari GeoSearch: places, addresses and organisations, forward and
 //! reverse. See `docs/SEARCH.md`.
 
+mod address;
 mod api;
 mod area;
 mod build;
@@ -14,6 +15,7 @@ mod reverse;
 mod table;
 mod text;
 
+pub use address::Located;
 pub use api::{Hit, SearchQuery, SearchResponse, Written, parse_coordinates};
 pub use build::{Stats, build};
 pub use federated::Federated;

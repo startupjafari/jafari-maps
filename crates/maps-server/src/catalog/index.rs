@@ -8,6 +8,10 @@
 //! one apart: exact, and simplified for [`OVERVIEW_ZOOM`]. In the feature file
 //! it is inside blocks of thousands of objects with all their attributes, and
 //! the shapes of one window are in hundreds of such blocks.
+//!
+//! Everything about an object lies in the order of the objects, so one window
+//! is a few pieces of the file: when the system has dropped it from memory,
+//! little is read from the disk.
 
 use super::marks::{shows, simplify, stretch, tolerance};
 use super::table::{drawn, indexed};
@@ -23,11 +27,13 @@ use geoformat::{Container, ContainerWriter, FileKind};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::Path;
 
-/// 2: exact geometry is in the index.
-const SCHEMA: u32 = 2;
+/// 2: exact geometry is in the index. 3: boxes, shapes and names lie in the
+/// order of the objects.
+const SCHEMA: u32 = 3;
 const META: [u8; 4] = *b"LMET";
 const IDS: [u8; 4] = *b"LIDS";
 const AT: [u8; 4] = *b"LPOS";
@@ -50,12 +56,29 @@ const OVERVIEW_ZOOM: u32 = 11;
 /// Objects under one box.
 const STEP: usize = 64;
 const NONE: u32 = u32::MAX;
+/// Parts of the file closer than this are read from the disk as one.
+const GAP: usize = 32 << 10;
 /// Between the names of a record; removed from the names themselves.
 const FIELD: char = '\u{1f}';
 /// A place mapped as a node and again as an area, not farther than this.
 const SAME_PLACE_METRES: f64 = 150.0;
 /// Exact geometry is written to the disk in parts of this size.
 const PART: usize = 1 << 20;
+
+/// Ranges in order of their starts, those with less than `gap` between them
+/// made one.
+fn joined(parts: impl IntoIterator<Item = Range<usize>>, gap: usize) -> Vec<Range<usize>> {
+    let mut out: Vec<Range<usize>> = Vec::new();
+    for r in parts {
+        match out.last_mut() {
+            Some(l) if l.start <= r.start && r.start <= l.end.saturating_add(gap) => {
+                l.end = l.end.max(r.end);
+            }
+            _ => out.push(r),
+        }
+    }
+    out
+}
 
 /// A box on the integer world of [`WorldPoint`]: west, north, east, south.
 pub type WorldBox = [u32; 4];
@@ -267,11 +290,9 @@ fn build(path: &Path, file: &FeatureFile) -> anyhow::Result<()> {
     let mut sources: HashMap<String, BTreeSet<u16>> = HashMap::new();
     let (mut entries, mut extents) = (Vec::<Entry>::new(), Vec::<WorldBox>::new());
     let (mut rough, mut rough_at) = (Vec::new(), vec![0u32]);
-    let mut w = ContainerWriter::create(path, FileKind::Features)?;
-    // Too much to hold: it goes to the disk part after part, and offsets
-    // count from the first.
-    let mut exact = w.blobs(EXACT)?;
-    let (mut part, mut parts, mut written) = (Vec::new(), 0, 0);
+    // Too much to hold: it waits on the disk until the order is known.
+    let mut waiting = tempfile::tempfile_in(path.parent().context("no directory")?)?;
+    let (mut part, mut written) = (Vec::new(), 0);
     let mut exact_at = vec![0u64];
     for block in 0..file.block_count()? {
         for f in file.block(block)? {
@@ -294,8 +315,8 @@ fn build(path: &Path, file: &FeatureFile) -> anyhow::Result<()> {
                 write_exact(&f.geometry, &mut part);
                 exact_at.push(written + part.len() as u64);
                 if part.len() >= PART {
-                    exact.push(parts, &part)?;
-                    (parts, written) = (parts + 1, written + part.len() as u64);
+                    waiting.write_all(&part)?;
+                    written += part.len() as u64;
                     part.clear();
                 }
                 rough_at.push(u32::try_from(rough.len()).context("too much geometry")?);
@@ -321,13 +342,29 @@ fn build(path: &Path, file: &FeatureFile) -> anyhow::Result<()> {
             });
         }
     }
-    if !part.is_empty() {
-        exact.push(parts, &part)?;
-    }
-    exact.finish()?;
+    waiting.write_all(&part)?;
     join_twins(&mut entries);
     drop_repeated(&mut entries);
     entries.sort_unstable_by_key(|e| (e.class, e.curve, e.id));
+
+    let mut w = ContainerWriter::create(path, FileKind::Features)?;
+    let shapes = renumber(entries.iter_mut().map(|e| &mut e.extent), extents.len());
+    let extents: Vec<WorldBox> = shapes.iter().map(|i| extents[*i as usize]).collect();
+    exact_at = write_ordered(&mut w, &mut waiting, &exact_at, &shapes)?;
+    let (all, mut at) = (std::mem::take(&mut rough), vec![0u32]);
+    for i in &shapes {
+        let i = *i as usize;
+        rough.extend_from_slice(&all[rough_at[i] as usize..rough_at[i + 1] as usize]);
+        at.push(u32::try_from(rough.len()).context("too much geometry")?);
+    }
+    (rough_at, _) = (at, all);
+    // The text without a name stays the first.
+    let mut unnamed = 0;
+    let numbers = std::iter::once(&mut unnamed).chain(entries.iter_mut().map(|e| &mut e.name));
+    let texts: Vec<&str> = renumber(numbers, texts.1.len())
+        .iter()
+        .map(|i| texts.1[*i as usize].as_str())
+        .collect();
 
     let mut classes: Vec<(u16, u32)> = Vec::new();
     for (i, e) in entries.iter().enumerate() {
@@ -349,7 +386,7 @@ fn build(path: &Path, file: &FeatureFile) -> anyhow::Result<()> {
     };
     let mut offsets = vec![0u32];
     let mut text = Vec::new();
-    for t in &texts.1 {
+    for t in texts {
         text.extend_from_slice(t.as_bytes());
         offsets.push(u32::try_from(text.len()).context("too many names")?);
     }
@@ -371,6 +408,55 @@ fn build(path: &Path, file: &FeatureFile) -> anyhow::Result<()> {
     w.raw(TEXT, &text)?;
     w.finish()?;
     Ok(())
+}
+
+/// Gives numbers in the order of the first use and returns the old ones in that
+/// order; [`NONE`] stays, and what nobody uses is gone.
+fn renumber<'a>(used: impl Iterator<Item = &'a mut u32>, count: usize) -> Vec<u32> {
+    let mut new = vec![NONE; count];
+    let mut old = Vec::new();
+    for n in used {
+        let Some(to) = new.get_mut(*n as usize) else {
+            continue;
+        };
+        if *to == NONE {
+            *to = old.len() as u32;
+            old.push(*n);
+        }
+        *n = *to;
+    }
+    old
+}
+
+/// Copies the waiting shapes in this order, part after part; returns the new
+/// offsets, which count from the first part.
+fn write_ordered(
+    w: &mut ContainerWriter,
+    from: &mut std::fs::File,
+    at: &[u64],
+    order: &[u32],
+) -> anyhow::Result<Vec<u64>> {
+    let mut out = w.blobs(EXACT)?;
+    let (mut part, mut parts, mut offsets, mut end) = (Vec::new(), 0, vec![0], 0);
+    for i in order {
+        let (start, stop) = (at[*i as usize], at[*i as usize + 1]);
+        let old = part.len();
+        part.resize(old + usize::try_from(stop - start)?, 0);
+        from.seek(SeekFrom::Start(start))?;
+        from.read_exact(&mut part[old..])?;
+        end += stop - start;
+        offsets.push(end);
+        if part.len() >= PART {
+            out.push(parts, &part)?;
+            parts += 1;
+            part.clear();
+        }
+    }
+    if !part.is_empty() {
+        out.push(parts, &part)?;
+    }
+    out.finish()?;
+    Ok(offsets)
 }
 
 /// A park with a name is an area and a point with one id. The point is what
@@ -564,7 +650,76 @@ impl LayerIndex {
             classes.push((Class(*class), first..boxes.len()));
         }
         (this.boxes, this.classes) = (boxes, classes);
+        // Everything has been read once; what is dropped from memory later
+        // comes back by the parts below, not by megabytes around each page.
+        this.file.read_sparsely();
         Ok(this)
+    }
+
+    /// Asks for parts of a column that are about to be read, in any order.
+    fn ahead<T>(&self, all: &[T], mut parts: Vec<Range<usize>>) {
+        parts.sort_unstable_by_key(|r| r.start);
+        for r in joined(parts, GAP / size_of::<T>()) {
+            if let Some(part) = all.get(r) {
+                self.file.fetch(part);
+            }
+        }
+    }
+
+    /// Asks for what [`Self::runs`] of these classes will need.
+    pub fn runs_ahead(
+        &self,
+        c: &Columns,
+        classes: impl Iterator<Item = Class>,
+        window: Option<WorldBox>,
+        extents: bool,
+    ) {
+        let mut runs: Vec<_> = classes.flat_map(|k| self.runs(k, window)).collect();
+        runs.sort_unstable_by_key(|r| r.start);
+        let runs = joined(runs, GAP / size_of::<u64>());
+        self.ahead(c.kinds, runs.clone());
+        self.ahead(c.twins, runs.clone());
+        self.ahead(c.at, runs.clone());
+        self.ahead(c.names, runs.clone());
+        if extents {
+            self.ahead(c.extent, runs.clone());
+            let used = runs.into_iter().flatten().map(|i| c.extent[i]);
+            let used = used.filter(|e| *e != NONE).map(|e| e as usize);
+            self.ahead(c.extents, joined(used.map(|e| e..e + 1), 0));
+        }
+    }
+
+    /// Asks for the ids and the names of these objects.
+    pub fn names_ahead(&self, c: &Columns, objects: &[usize]) {
+        self.ahead(c.ids, objects.iter().map(|i| *i..i + 1).collect());
+        self.ahead(c.names, objects.iter().map(|i| *i..i + 1).collect());
+        let names = || objects.iter().map(|i| c.names[*i] as usize);
+        self.ahead(c.offsets, names().map(|n| n..n + 2).collect());
+        let text = names().map(|n| c.offsets[n] as usize..c.offsets[n + 1] as usize);
+        self.ahead(c.text, text.collect());
+    }
+
+    /// Asks for every name.
+    pub fn text_ahead(&self, c: &Columns) {
+        self.file.fetch(c.offsets);
+        self.file.fetch(c.text);
+    }
+
+    fn shapes_ahead(&self, c: &Columns, objects: &[usize], zoom: u32) {
+        let extents = || {
+            let all = objects.iter().map(|i| c.extent[*i] as usize);
+            all.filter(|e| *e < c.extents.len())
+        };
+        let offsets = extents().map(|e| e..e + 2).collect();
+        if zoom <= OVERVIEW_ZOOM {
+            self.ahead(c.rough_at, offsets);
+            let at = |e: usize| c.rough_at[e] as usize;
+            self.ahead(c.rough, extents().map(|e| at(e)..at(e + 1)).collect());
+        } else {
+            self.ahead(c.exact_at, offsets);
+            let at = |e: usize| c.exact_at[e] as usize;
+            self.ahead(c.exact, extents().map(|e| at(e)..at(e + 1)).collect());
+        }
     }
 
     pub fn columns(&self) -> geoformat::Result<Columns<'_>> {
@@ -626,6 +781,7 @@ impl LayerIndex {
         mut f: impl FnMut(usize, &Geometry) -> bool,
     ) -> geoformat::Result<()> {
         let c = self.columns()?;
+        self.shapes_ahead(&c, wanted, zoom);
         for (n, i) in wanted.iter().enumerate() {
             if let Some(g) = c.shape(*i, zoom)?
                 && !f(n, &g)
@@ -684,6 +840,21 @@ mod tests {
     }
 
     #[test]
+    fn near_parts_are_read_as_one() {
+        let of = |gap| joined([0..4, 4..5, 7..9, 8..8, 20..21, 3..4], gap);
+        assert_eq!(of(0), [0..5, 7..9, 20..21, 3..4]);
+        assert_eq!(of(2), [0..9, 20..21, 3..4]);
+        assert!(joined([], 5).is_empty());
+    }
+
+    #[test]
+    fn numbers_follow_the_first_use() {
+        let mut used = [4, NONE, 1, 4, 0, 1];
+        assert_eq!(renumber(used.iter_mut(), 5), [4, 1, 0]);
+        assert_eq!(used, [0, NONE, 1, 0, 2, 1]);
+    }
+
+    #[test]
     fn an_index_of_another_version_is_built_again() {
         let dir = tempfile::tempdir().unwrap();
         // More than one part of exact geometry.
@@ -728,6 +899,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(seen, features.len());
+        // Neighbours of one class lie together in the file.
+        assert!(c.extent.is_sorted() && c.extent[0] == 0);
         let made = std::fs::metadata(&at).unwrap().modified().unwrap();
         LayerIndex::open_or_build(&at, &file).unwrap();
         let now = std::fs::metadata(&at).unwrap().modified().unwrap();

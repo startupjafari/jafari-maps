@@ -1,0 +1,138 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "climate-trace-industry"
+readiness = "ready"
+group = "other"
+theme = "industry"
+color = "#c2255c"
+icon = "construction"
+shape = "point"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Өнеркәсіп нысандары және шығарындылар (Climate TRACE)"
+ru = "Промышленные объекты и выбросы (Climate TRACE)"
+en = "Industrial sites and emissions (Climate TRACE)"
+
+[about]
+kk = "Электр станциялары, кеніштер, мұнай-газ кен орындары, зауыттар. Парниктік газ шығарындысы — модельдік баға, кәсіпорынның есебі емес. Кен орнының орны шамамен көрсетілуі мүмкін."
+ru = "Электростанции, шахты и карьеры, нефтегазовые промыслы, заводы. Выброс парниковых газов — модельная оценка, а не отчёт предприятия. Место промысла может быть приблизительным."
+en = "Power plants, mines, oil and gas fields, factories. Greenhouse gas emissions are a model estimate, not a report of the company. The place of a field may be approximate."
+
+[license]
+id = "CC-BY-4.0"
+attribution = "Climate TRACE"
+url = "https://climatetrace.org/terms"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "json"
+urls = [
+  "https://api.climatetrace.org/v7/sources?limit=1000&subsectors=electricity-generation",
+  "https://api.climatetrace.org/v7/sources?limit=1000&subsectors=coal-mining",
+  "https://api.climatetrace.org/v7/sources?limit=1000&subsectors=oil-and-gas-production",
+  "https://api.climatetrace.org/v7/sources?limit=1000&subsectors=oil-and-gas-refining",
+  "https://api.climatetrace.org/v7/sources?limit=1000&subsectors=oil-and-gas-transport",
+  "https://api.climatetrace.org/v7/sources?limit=1000&subsectors=iron-and-steel",
+  "https://api.climatetrace.org/v7/sources?limit=1000&subsectors=aluminum",
+  "https://api.climatetrace.org/v7/sources?limit=1000&subsectors=cement",
+  "https://api.climatetrace.org/v7/sources?limit=1000&subsectors=chemicals",
+  "https://api.climatetrace.org/v7/sources?limit=1000&subsectors=copper-mining",
+  "https://api.climatetrace.org/v7/sources?limit=1000&subsectors=iron-mining",
+  "https://api.climatetrace.org/v7/sources?limit=1000&subsectors=bauxite-mining",
+]
+max_bytes = 20000000
+paging = { param = "offset", first = 0, step = 1000, max_pages = 40 }
+
+[schedule]
+every = "30d"
+fresh_for = "400d"
+at_least = "1h"
+
+[mapping]
+id = "id"
+name = { en = "name" }
+lon = "centroid.longitude"
+lat = "centroid.latitude"
+category = "subsector"
+category_values = { electricity-generation = "power", coal-mining = "coal", oil-and-gas-production = "oilgas", oil-and-gas-refining = "oilgas", oil-and-gas-transport = "oilgas", iron-and-steel = "metal", aluminum = "metal", cement = "cement", chemicals = "chemistry", copper-mining = "mining", iron-mining = "mining", bauxite-mining = "mining" }
+
+# Areas and countries as a whole have no place.
+[mapping.only]
+sourceType = ["point-source"]
+
+[[mapping.props]]
+id = "emissions"
+path = "emissionsQuantity"
+unit = "t CO₂e"
+names = { kk = "Жылдық шығарынды, баға", ru = "Выбросы за год, оценка", en = "Emissions of the year, estimate" }
+
+[[mapping.props]]
+id = "year"
+path = "year"
+names = { kk = "Жыл", ru = "Год", en = "Year" }
+
+[[mapping.props]]
+id = "kind"
+path = "subsector"
+names = { kk = "Сала", ru = "Отрасль", en = "Sector" }
+
+[[mapping.props]]
+id = "type"
+path = "assetType"
+names = { kk = "Нысан түрі", ru = "Вид объекта", en = "Type of site" }
+
+[[mapping.props]]
+id = "country"
+path = "country"
+names = { kk = "Ел", ru = "Страна", en = "Country" }
+
+[[categories]]
+id = "power"
+names = { kk = "Электр станциясы", ru = "Электростанция", en = "Power plant" }
+color = "#f59f00"
+size = 11
+
+[[categories]]
+id = "coal"
+names = { kk = "Көмір өндіру", ru = "Добыча угля", en = "Coal mining" }
+color = "#343a40"
+size = 12
+
+[[categories]]
+id = "oilgas"
+names = { kk = "Мұнай және газ", ru = "Нефть и газ", en = "Oil and gas" }
+color = "#a0522d"
+size = 12
+
+[[categories]]
+id = "metal"
+names = { kk = "Металлургия", ru = "Металлургия", en = "Metals" }
+color = "#c2255c"
+size = 12
+
+[[categories]]
+id = "mining"
+names = { kk = "Кен өндіру", ru = "Добыча руды", en = "Ore mining" }
+color = "#e8590c"
+size = 11
+
+[[categories]]
+id = "cement"
+names = { kk = "Цемент зауыты", ru = "Цементный завод", en = "Cement plant" }
+color = "#868e96"
+size = 10
+
+[[categories]]
+id = "chemistry"
+names = { kk = "Химия зауыты", ru = "Химический завод", en = "Chemical plant" }
+color = "#7048e8"
+size = 11
+
+[[categories]]
+id = "other"
+names = { kk = "Басқа", ru = "Другое", en = "Other" }
+color = "#adb5bd"
+size = 9

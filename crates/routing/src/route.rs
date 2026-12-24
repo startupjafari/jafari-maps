@@ -33,6 +33,7 @@ pub enum Avoid {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)] // As in `Vehicle`: a misspelt limit must not pass unnoticed.
 pub struct RouteRequest {
     pub profile: Profile,
     /// `[longitude, latitude]`.
@@ -418,12 +419,12 @@ impl Router {
             || self.file.has(format::tag::hierarchy(p as usize, b'M'))
     }
 
-    pub(crate) fn file(&self) -> &Container {
-        &self.file
-    }
-
     pub(crate) fn view(&self) -> Result<View<'_>, RouteError> {
         Ok(View::new(&self.file)?)
+    }
+
+    pub(crate) fn file(&self) -> &Container {
+        &self.file
     }
 
     /// What the file says about itself: source, bounds, statistics.

@@ -42,6 +42,14 @@ describe('links', () => {
     expect(round({ layers }).layers).toEqual(layers);
     expect(round({ layers, panel: 'route' }).layers).toEqual(layers);
   });
+  it('carry a territory of the statistics with its map', () => {
+    const layers = { stat: ['density', 'y2024', 'district'] } as const;
+    const text = '#l=stat:density.y2024.district&p=stats&area=110000000';
+    expect(serialize({ ...EMPTY, panel: 'stats', layers, area: '110000000' })).toBe(text);
+    expect(parse(text)).toMatchObject({ panel: 'stats', area: '110000000', layers });
+    expect(serialize({ ...EMPTY, area: '110000000' })).toBe('');
+    expect(parse('#p=stats&area=../x').area).toBeNull();
+  });
   it('take no more layers than the server answers for, and no nonsense', () => {
     expect(Object.keys(parse(`#l=${Array.from({ length: 40 }, (_, i) => `l${i}`).join(',')}`).layers)).toHaveLength(12);
     expect(parse('#l=,,a:,b:../x,<c>,__proto__,a,-,-d:e').layers).toEqual({ a: true, b: true, d: false });

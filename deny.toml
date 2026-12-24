@@ -7,7 +7,6 @@ version = 2
 yanked = "deny"
 ignore = [
     { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained; it reads only the font embedded in the engine" },
-    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, no vulnerability; replacing it is in docs/ROADMAP.md" },
 ]
 
 [licenses]

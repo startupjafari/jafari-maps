@@ -11,8 +11,12 @@ use crate::registry;
 use bytes::Bytes;
 use parquet::column::writer::ColumnCloseResult;
 use parquet::file::metadata::{ParquetMetaData, ParquetMetaDataReader};
-use parquet::file::properties::WriterProperties;
+use parquet::file::properties::{ReaderProperties, WriterProperties};
+use parquet::file::reader::RowGroupReader;
+use parquet::file::serialized_reader::SerializedRowGroupReader;
 use parquet::file::writer::SerializedFileWriter;
+use parquet::record::Row;
+use parquet::schema::types::Type;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::ops::Range;
@@ -159,11 +163,17 @@ fn plan_at(
     })
 }
 
-fn part(client: &Client, item: &str, kind: Kind, area: &[Box4]) -> Result<Option<Part>> {
-    let v = json(client, item)?;
-    if box4(&v["bbox"]).is_some_and(|b| !touches(&b, area)) {
-        return Ok(None);
-    }
+/// A remote file and what its end says about it.
+struct Footer {
+    url: String,
+    etag: String,
+    size: u64,
+    meta: ParquetMetaData,
+    /// Bytes of the end itself.
+    footer: u64,
+}
+
+fn footer(client: &Client, v: &Value, item: &str) -> Result<Footer> {
     let url = v["assets"]["aws"]["href"]
         .as_str()
         .ok_or_else(|| bad(item, "no address of the file"))?;
@@ -181,6 +191,28 @@ fn part(client: &Client, item: &str, kind: Kind, area: &[Box4]) -> Result<Option
     }
     let footer = client.range(url, &etag, size - 8 - length..size - 8)?;
     let meta = ParquetMetaDataReader::decode_metadata(&footer).map_err(|e| bad(url, e))?;
+    Ok(Footer {
+        url: url.into(),
+        etag,
+        size,
+        meta,
+        footer: length,
+    })
+}
+
+fn part(client: &Client, item: &str, kind: Kind, area: &[Box4]) -> Result<Option<Part>> {
+    let v = json(client, item)?;
+    if box4(&v["bbox"]).is_some_and(|b| !touches(&b, area)) {
+        return Ok(None);
+    }
+    let Footer {
+        url,
+        etag,
+        size,
+        meta,
+        ..
+    } = footer(client, &v, item)?;
+    let (url, broken) = (url.as_str(), || bad(&url, "not a Parquet file"));
     let schema = meta.file_metadata().schema_descr();
     let leaf = |i: usize| schema.column(i).path().parts()[0].clone();
     let columns: Vec<usize> = (0..schema.num_columns())
@@ -216,12 +248,74 @@ fn part(client: &Client, item: &str, kind: Kind, area: &[Box4]) -> Result<Option
     }
     Ok(Some(Part {
         name: format!("{}-{number}.parquet", kind.name()),
-        url: url.into(),
+        url: url.to_owned(),
         etag,
         columns,
         groups,
         meta,
     }))
+}
+
+/// Reads a few columns of a whole type of the release, `divisions/division`
+/// for example, without keeping a file. Returns the bytes transferred; more
+/// than `limit` are refused before the first column is requested.
+pub fn scan(
+    client: &Client,
+    release: &str,
+    kind: (&str, &str),
+    columns: &[&str],
+    limit: u64,
+    each: &mut dyn FnMut(&Row),
+) -> Result<u64> {
+    check_release(release)?;
+    let base = format!("{CATALOG}/{release}/{}/{}", kind.0, kind.1);
+    let collection = json(client, &format!("{base}/collection.json"))?;
+    let links = collection["links"].as_array().cloned().unwrap_or_default();
+    let items = links.iter().filter(|l| l["rel"] == "item");
+    let items: Vec<&str> = items.filter_map(|l| l["href"].as_str()).collect();
+    let files = in_parallel(4, &items, |item| footer(client, &json(client, item)?, item))?;
+    let mut bytes: u64 = files.iter().map(|f| f.footer).sum();
+    let wanted = |name: &str| columns.contains(&name);
+    let mut ranges = Vec::new();
+    for f in &files {
+        for (i, g) in f.meta.row_groups().iter().enumerate() {
+            let own = g.columns().iter();
+            let own = own.filter(|c| wanted(c.column_path().parts()[0].as_str()));
+            let own: Vec<Range<u64>> = own
+                .map(|c| c.byte_range())
+                .map(|(at, len)| at..at.saturating_add(len))
+                .collect();
+            bytes += own.iter().map(|r| r.end - r.start).sum::<u64>();
+            ranges.push((f, i, own));
+        }
+    }
+    if bytes > limit {
+        return Err(FetchError::NeedsConfirmation { bytes });
+    }
+    for (f, i, own) in ranges {
+        let broken = |e: parquet::errors::ParquetError| bad(&f.url, e);
+        let pieces = in_parallel(4, &own, |r| {
+            let body = client.range(&f.url, &f.etag, r.clone())?;
+            Ok((r.start, Bytes::from(body)))
+        })?;
+        let schema = f.meta.file_metadata().schema();
+        let fields = schema.get_fields().iter().filter(|c| wanted(c.name()));
+        let projection = Type::group_type_builder(schema.name())
+            .with_fields(fields.cloned().collect())
+            .build()
+            .map_err(broken)?;
+        let group = SerializedRowGroupReader::new(
+            Arc::new(Pieces(pieces)),
+            f.meta.row_group(i),
+            f.meta.page_index_for_row_group(i),
+            Arc::new(ReaderProperties::builder().build()),
+        )
+        .map_err(broken)?;
+        for row in group.get_row_iter(Some(projection)).map_err(broken)? {
+            each(&row.map_err(broken)?);
+        }
+    }
+    Ok(bytes)
 }
 
 /// `None` when the file has no usable statistics: then the group is taken.

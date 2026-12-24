@@ -1,0 +1,110 @@
+# A tag vX.Y.Z makes the signed bundle and a DRAFT of a release. Publishing it
+# is a decision of a person: check-list in docs/INSTALL.md.
+#
+# Before the first tag, in the settings of the repository:
+#   environment `release` with required reviewers and only tags v*;
+#   its secret JMAPS_RELEASE_KEY: the whole file made by `jmaps package keygen`;
+#   its variable JMAPS_RELEASE_PUB: the file .pub beside it.
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: The tag and the sources agree
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - run: deployments/release-check.sh "$GITHUB_REF_NAME"
+      - name: The commit is on main
+        run: git merge-base --is-ancestor HEAD origin/main
+
+  checks:
+    needs: tag
+    uses: ./.github/workflows/ci.yml
+
+  bundle:
+    name: Bundle, SBOM, checksums, signature
+    runs-on: ubuntu-latest
+    needs: checks
+    environment: release
+    steps:
+      # Pinned: the key is in this job.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+      - run: pnpm install --frozen-lockfile
+      # Built before the key is here: no script of a dependency sees it.
+      - name: Image
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          docker build -f deployments/docker/Dockerfile --build-arg "VERSION=$version" -t "jafari-maps:$version" .
+      - name: Bundle with the key of the publisher
+        env:
+          KEY: ${{ secrets.JMAPS_RELEASE_KEY }}
+          PUB: ${{ vars.JMAPS_RELEASE_PUB }}
+        run: |
+          [[ -n $KEY && -n $PUB ]] || { echo "::error::JMAPS_RELEASE_KEY and JMAPS_RELEASE_PUB are not set"; exit 1; }
+          key=$RUNNER_TEMP/release.key
+          trap 'rm -f "$key"' EXIT
+          (umask 077; printf '%s\n' "$KEY" >"$key")
+          printf '%s\n' "$PUB" >"$key.pub"
+          unset KEY
+          # Verifies its work with the public key, so another secret does not pass.
+          DEPLOY_SIGN_KEY=$key DEPLOY_SKIP_BUILD=1 ./deploy.sh bundle
+      - name: Installation without a network
+        run: |
+          bundle=$PWD/.deploy/bundles/jafari-maps-${GITHUB_REF_NAME#v}-linux-x86_64
+          (umask 077; "$bundle/bin/jmaps" package keygen --name check "$RUNNER_TEMP/check.key")
+          deployments/test-install.sh "$bundle" "$RUNNER_TEMP/check.key" rust:1.100-trixie
+      - name: What is attached to the release
+        run: |
+          mkdir out
+          cd .deploy/bundles
+          cp jafari-maps-*-linux-x86_64.tar.gz "$GITHUB_WORKSPACE/out"
+          cp jafari-maps-*-linux-x86_64/release.pub "$GITHUB_WORKSPACE/out"
+          for f in jafari-maps-*-linux-x86_64/licenses/*.json; do cp "$f" "$GITHUB_WORKSPACE/out"; done
+          cd "$GITHUB_WORKSPACE/out"
+          sha256sum -- * >"$RUNNER_TEMP/sums"
+          mv "$RUNNER_TEMP/sums" SHA256SUMS
+          ls -l
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release
+          path: out/
+          if-no-files-found: error
+
+  draft:
+    name: Draft of the release
+    runs-on: ubuntu-latest
+    needs: bundle
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release
+          path: out
+      - name: Only a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd out && sha256sum --check --strict SHA256SUMS)
+          sed -n "/^## ${GITHUB_REF_NAME#v}\b/,/^## /p" CHANGELOG.md | sed '1d;/^## /d' >notes.md
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Jafari Maps ${GITHUB_REF_NAME#v}" \
+            --notes-file notes.md out/*

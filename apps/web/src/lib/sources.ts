@@ -1,5 +1,6 @@
 import type { DatasetInfo, Language } from '@jafari/maps';
 import { api } from './api';
+import { timeOf } from './freshness';
 import type { LayerAccess } from '../features/places/layers';
 
 /** Names of the sources as in geosource::registry; a new one is shown by its id. */
@@ -10,6 +11,8 @@ const NAMES: Record<string, string> = {
   openaddresses: 'OpenAddresses',
   geonames: 'GeoNames',
   'copernicus-dem': 'Copernicus DEM',
+  cldr: 'Unicode CLDR',
+  wikidata: 'Wikidata',
 };
 export const sourceName = (id: string) => NAMES[id] ?? id;
 
@@ -21,16 +24,17 @@ export function sourceUrl(d: DatasetInfo | null, id: string): string | undefined
 }
 
 // ---------------------------------------------------------------------------
-// Data Engine: docs/P1_OPEN_DATA.md, sections 2, 3 and 8. Times are seconds since 1970.
+// Data Engine: docs/P1_OPEN_DATA.md, sections 2, 3 and 8. The server writes times
+// as RFC 3339; here they are seconds since 1970, see `withSeconds`.
 
 export type Names = Partial<Record<Language, string>>;
 export type Readiness = 'ready' | 'needs_key' | 'needs_agreement' | 'unavailable';
 export type SourceStatus = 'current' | 'local' | 'stale' | 'unavailable' | 'empty';
 export type SourceKind = 'observation' | 'forecast' | 'reference';
-export const FORMATS = ['json', 'geojson', 'csv', 'xml', 'kml', 'gpx', 'geoparquet', 'wfs', 'wms'] as const;
+export const FORMATS = ['json', 'geojson', 'csv', 'xml', 'kml', 'gpx', 'geoparquet', 'shapefile', 'geopackage', 'wfs', 'wms'] as const;
 export type SourceFormat = (typeof FORMATS)[number];
 /** A picture service has no objects to import, and WFS is a service too. */
-export const FILE_FORMATS = ['geojson', 'csv', 'kml', 'gpx', 'xml', 'json', 'geoparquet'] as const;
+export const FILE_FORMATS = ['geojson', 'csv', 'kml', 'gpx', 'xml', 'json', 'geoparquet', 'shapefile', 'geopackage'] as const;
 export const GROUPS = ['services', 'transport', 'nature', 'live', 'other'] as const;
 export type Group = (typeof GROUPS)[number];
 
@@ -81,7 +85,7 @@ export interface Definition {
   schedule: { every: string; fresh_for: string; at_least: string };
   bbox: [number, number, number, number];
   mapping?: Mapping;
-  raster?: { layer: string; style?: string; min_zoom: number; max_zoom: number } | null;
+  raster?: { layer: string; style?: string; min_zoom: number; max_zoom: number; detail?: { bbox: [number, number, number, number]; max_zoom: number } } | null;
   categories?: { id: string; names: Names; color?: string | null }[];
   internal?: boolean;
   [more: string]: unknown;
@@ -117,6 +121,8 @@ export interface SourceState {
   builtin: boolean;
   enabled: boolean;
   every: number;
+  /** Set here instead of the area of the description; that one is in `definition` as well. */
+  area?: Definition['bbox'] | null;
   has_key: boolean;
   status: SourceStatus;
   blocked: string | null;
@@ -167,22 +173,38 @@ export interface Theme {
   access: LayerAccess | null;
 }
 
+const TIMES = new Set(['created', 'observed', 'fetched', 'started', 'finished', 'next_run']);
+/** Times of an answer in seconds. What the definition calls "observed" is a field of the source, not a time. */
+export function withSeconds<T>(v: T): T {
+  if (Array.isArray(v)) return v.map(withSeconds) as T;
+  if (!v || typeof v !== 'object') return v;
+  return Object.fromEntries(
+    Object.entries(v).map(([k, x]: [string, unknown]) => {
+      if (k === 'definition' || k === 'props') return [k, x];
+      if (!TIMES.has(k)) return [k, withSeconds(x)];
+      const ms = timeOf(x);
+      return [k, ms === null ? null : Math.floor(ms / 1000)];
+    }),
+  ) as T;
+}
+const timed = async <T>(...a: Parameters<typeof api>): Promise<T> => withSeconds(await api<T>(...a));
+
 const of = (id: string, rest = '') => `/sources/${encodeURIComponent(id)}${rest}`;
-export const getSources = (signal?: AbortSignal) => api<SourceState[]>('/sources', { signal });
-export const getRuns = (id: string, signal?: AbortSignal) => api<Run[]>(of(id, '/runs'), { signal });
-export const getVersions = (id: string, signal?: AbortSignal) => api<SourceVersion[]>(of(id, '/versions'), { signal });
-export const addSource = (definition: Definition) => api<SourceState>('/sources', { method: 'POST', body: { definition } });
-export const patchSource = (id: string, body: { enabled?: boolean; every?: number; access?: LayerAccess | null; definition?: Definition }) => api<SourceState>(of(id), { method: 'PATCH', body });
+export const getSources = (signal?: AbortSignal) => timed<SourceState[]>('/sources', { signal });
+export const getRuns = (id: string, signal?: AbortSignal) => timed<Run[]>(of(id, '/runs'), { signal });
+export const getVersions = (id: string, signal?: AbortSignal) => timed<SourceVersion[]>(of(id, '/versions'), { signal });
+export const addSource = (definition: Definition) => timed<SourceState>('/sources', { method: 'POST', body: { definition } });
+export const patchSource = (id: string, body: { enabled?: boolean; every?: number; area?: Definition['bbox'] | null; access?: LayerAccess | null; definition?: Definition }) => timed<SourceState>(of(id), { method: 'PATCH', body });
 export const deleteSource = (id: string) => api<void>(of(id), { method: 'DELETE' });
 export const putKey = (id: string, key: string) => api<void>(of(id, '/key'), { method: 'PUT', body: { key } });
 export const deleteKey = (id: string) => api<void>(of(id, '/key'), { method: 'DELETE' });
-export const testSource = (body: { id: string } | { definition: Definition }, signal?: AbortSignal) => api<TestReport>('/sources/test', { method: 'POST', body, signal });
+export const testSource = (body: { id: string } | { definition: Definition }, signal?: AbortSignal) => timed<TestReport>('/sources/test', { method: 'POST', body, signal });
 export const syncSource = (id: string) => api<unknown>(of(id, '/sync'), { method: 'POST' });
 export const cancelSource = (id: string) => api<unknown>(of(id, '/cancel'), { method: 'POST' });
 export const rollbackSource = (id: string, version: number) => api<unknown>(of(id, '/rollback'), { method: 'POST', body: { version } });
 export const exportUrl = (id: string) => `/api/v1${of(id, '/export')}`;
 export const importSource = (file: Blob, o: { name: string; format: string; license: string; attribution: string; url?: string; source?: string }) =>
-  api<SourceState>(`/sources/import?${new URLSearchParams(Object.entries(o).filter(([, v]) => v) as [string, string][])}`, { method: 'POST', body: file });
+  timed<SourceState>(`/sources/import?${new URLSearchParams(Object.entries(o).filter(([, v]) => v) as [string, string][])}`, { method: 'POST', body: file });
 export const getThemes = (signal?: AbortSignal) => api<Theme[]>('/themes', { signal });
 export const saveTheme = (theme: Omit<Theme, 'id'>, id?: string) => api<Theme>(id ? `/themes/${encodeURIComponent(id)}` : '/themes', { method: id ? 'PATCH' : 'POST', body: theme });
 export const deleteTheme = (id: string) => api<void>(`/themes/${encodeURIComponent(id)}`, { method: 'DELETE' });
@@ -258,14 +280,16 @@ export function idFrom(address: string, taken: readonly string[]): string {
   }
 }
 
+/** A ZIP is most often a Shapefile; the others are what they are called. */
+const SHORT: Record<string, SourceFormat> = { parquet: 'geoparquet', gpkg: 'geopackage', zip: 'shapefile', kmz: 'kml', tsv: 'csv' };
 /** The format by the end of the address; the person can change it. */
 export function formatOf(address: string): SourceFormat | null {
   const s = address.toLowerCase();
   if (/service=wms/.test(s)) return 'wms';
   if (/service=wfs/.test(s)) return 'wfs';
   const path = s.split(/[?#]/)[0]!;
-  const end = /\.(geojson|json|csv|xml|kml|gpx|geoparquet|parquet)$/.exec(path)?.[1];
-  return end === 'parquet' ? 'geoparquet' : ((end as SourceFormat | undefined) ?? null);
+  const end = /\.(geojson|json|csv|tsv|xml|kml|kmz|gpx|geoparquet|parquet|gpkg|zip)$/.exec(path)?.[1];
+  return end ? (SHORT[end] ?? (end as SourceFormat)) : null;
 }
 
 /** Coordinates and names stand in the format itself. */
@@ -311,7 +335,7 @@ export function pointOf(g: SourceObject['geometry']): [number, number] | null {
 export const droppedList = (d: Record<string, number>) => Object.entries(d).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
 
 /** Formats that carry fields of their own to name and describe an object. KML, GPX and pictures do not. */
-export const hasFields = (f: SourceFormat) => needsMapping(f) || f === 'geojson' || f === 'wfs' || f === 'geoparquet';
+export const hasFields = (f: SourceFormat) => needsMapping(f) || f === 'geojson' || f === 'wfs' || f === 'geoparquet' || f === 'shapefile' || f === 'geopackage';
 
 /** How a time is written: a name of the Data Engine; null when it takes a pattern. */
 export function timeFormat(sample: string): 'rfc3339' | 'unix' | 'unix_ms' | null {

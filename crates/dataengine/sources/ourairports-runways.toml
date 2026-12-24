@@ -1,0 +1,116 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "ourairports-runways"
+readiness = "ready"
+group = "transport"
+theme = "airports"
+color = "#495057"
+icon = "plane"
+shape = "point"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+min_zoom = 5
+
+[names]
+kk = "Ұшу-қону жолақтары (OurAirports)"
+ru = "Взлётно-посадочные полосы (OurAirports)"
+en = "Runways (OurAirports)"
+
+[about]
+kk = "Нүкте — жолақтың төменгі нөмірлі табалдырығы. Ұзындығы, ені, жабыны және жарығы каталог бойынша; координатасы жоқ жолақтар көрсетілмейді. Аэронавигацияға арналмаған."
+ru = "Точка — порог полосы с меньшим номером. Длина, ширина, покрытие и огни — по каталогу; полосы без координат не показаны. Не для аэронавигации."
+en = "The point is the threshold of the runway end with the lower number. Length, width, surface and lights are those of the catalogue; runways without coordinates are not shown. Not for air navigation."
+
+[license]
+id = "LicenseRef-OurAirports-public-domain"
+attribution = "OurAirports"
+url = "https://ourairports.com/data/"
+store = true
+redistribute = true
+commercial = true
+notice = "No guarantee of accuracy or fitness for use. Not for air navigation."
+
+[request]
+format = "csv"
+urls = ["https://davidmegginson.github.io/ourairports-data/runways.csv"]
+
+[schedule]
+every = "7d"
+fresh_for = "60d"
+at_least = "12h"
+
+[mapping]
+id = "id"
+name = { en = "airport_ident" }
+lon = "le_longitude_deg"
+lat = "le_latitude_deg"
+# Feet in the source: 1000, 2000 and 3000 metres.
+classes = { path = "length_ft", steps = [[0.0, "short"], [3280.84, "l1000"], [6561.68, "l2000"], [9842.52, "l3000"]] }
+
+[[mapping.props]]
+id = "length"
+path = "length_ft"
+unit = "m"
+scale = 0.3048
+names = { kk = "Ұзындығы", ru = "Длина", en = "Length" }
+
+[[mapping.props]]
+id = "width"
+path = "width_ft"
+unit = "m"
+scale = 0.3048
+names = { kk = "Ені", ru = "Ширина", en = "Width" }
+
+[[mapping.props]]
+id = "surface"
+path = "surface"
+names = { kk = "Жабыны", ru = "Покрытие", en = "Surface" }
+
+[[mapping.props]]
+id = "lighted"
+path = "lighted"
+names = { kk = "Жарығы (1 — бар)", ru = "Огни (1 — есть)", en = "Lights (1: yes)" }
+
+[[mapping.props]]
+id = "closed"
+path = "closed"
+names = { kk = "Жабық (1 — иә)", ru = "Закрыта (1 — да)", en = "Closed (1: yes)" }
+
+[[mapping.props]]
+id = "from"
+path = "le_ident"
+names = { kk = "Бірінші нөмірі", ru = "Первый номер", en = "First number" }
+
+[[mapping.props]]
+id = "to"
+path = "he_ident"
+names = { kk = "Екінші нөмірі", ru = "Второй номер", en = "Second number" }
+
+[[mapping.props]]
+id = "heading"
+path = "le_heading_degT"
+unit = "°"
+names = { kk = "Бағыты", ru = "Направление", en = "Heading" }
+
+[[categories]]
+id = "short"
+names = { kk = "1000 м дейін", ru = "До 1000 м", en = "Up to 1000 m" }
+color = "#adb5bd"
+size = 8
+
+[[categories]]
+id = "l1000"
+names = { kk = "1000–2000 м", ru = "1000–2000 м", en = "1000–2000 m" }
+color = "#74c0fc"
+size = 10
+
+[[categories]]
+id = "l2000"
+names = { kk = "2000–3000 м", ru = "2000–3000 м", en = "2000–3000 m" }
+color = "#1c7ed6"
+size = 13
+
+[[categories]]
+id = "l3000"
+names = { kk = "3000 м және ұзын", ru = "3000 м и длиннее", en = "3000 m and longer" }
+color = "#1864ab"
+size = 16

@@ -2,7 +2,8 @@
 
 use crate::App;
 use crate::api::{
-    account, catalog, data_center, geo, manage, personal, sources, system, updates, world,
+    account, catalog, data_center, geo, manage, personal, sources, statistics, system, updates,
+    world,
 };
 use crate::auth::{Access, guard};
 use crate::store::{Role, Scope};
@@ -118,6 +119,13 @@ pub fn routes() -> Vec<Route> {
         route(POST, "/api/v1/route", routing, geo::route),
         route(GET, "/api/v1/catalog", card, catalog::catalog),
         route(GET, "/api/v1/catalog/objects", card, catalog::objects),
+        route(GET, "/api/v1/statistics/{source}", card, statistics::values),
+        route(
+            GET,
+            "/api/v1/statistics/{source}/borders",
+            card,
+            statistics::borders,
+        ),
         route(GET, "/api/v1/users", admin, manage::users),
         route(POST, "/api/v1/users", admin, manage::user_create),
         route(PATCH, "/api/v1/users/{id}", admin, manage::user_update),
@@ -185,6 +193,13 @@ pub fn routes() -> Vec<Route> {
             updates::preview,
         ),
         route(GET, "/api/v1/data/updates", data, updates::updates),
+        route(PUT, "/api/v1/data/updates/token", data, updates::token_set),
+        route(
+            DELETE,
+            "/api/v1/data/updates/token",
+            data,
+            updates::token_delete,
+        ),
         route(GET, "/api/v1/data/history", look, updates::history),
         route(POST, "/api/v1/data/trust", trust, updates::trust_add),
         route(
@@ -239,6 +254,12 @@ pub fn routes() -> Vec<Route> {
             "/api/v1/sources/{id}/images/{version}/{z}/{x}/{y}",
             tiles,
             sources::image,
+        ),
+        route(
+            GET,
+            "/api/v1/sources/{id}/forecast",
+            card,
+            sources::forecast,
         ),
         route(GET, "/api/v1/themes", look, sources::themes),
         route(POST, "/api/v1/themes", data, sources::theme_create),

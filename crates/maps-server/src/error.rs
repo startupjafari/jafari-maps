@@ -5,6 +5,132 @@ use axum::extract::rejection::{BytesRejection, JsonRejection, PathRejection, Que
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
+/// Every pair of an HTTP status and a code that a client may meet. It is a
+/// part of the API: tests compare it with `docs/API.md` and
+/// `docs/openapi.yaml`, and nothing else can be sent.
+pub const CODES: &[(u16, &[&str])] = &[
+    (
+        400,
+        &[
+            "bad_request",
+            "bad_bearing",
+            "bad_vehicle",
+            "invalid_password",
+            "wrong_password",
+            "totp_invalid",
+            "invalid_layer",
+            "invalid_source",
+            "secret_in_source",
+            "invalid_file",
+            "bad_key",
+            "bad_point",
+        ],
+    ),
+    (
+        401,
+        &[
+            "unauthorized",
+            "invalid_credentials",
+            "totp_required",
+            "totp_invalid",
+            "invalid_setup_token",
+        ],
+    ),
+    (
+        403,
+        &[
+            "forbidden",
+            "csrf",
+            "origin_not_allowed",
+            "scope_missing",
+            "data_locked",
+        ],
+    ),
+    (
+        404,
+        &[
+            "not_found",
+            "unknown_dataset",
+            "unknown_version",
+            "no_search_data",
+            "no_routing_data",
+            "no_terrain_data",
+            "outside_coverage",
+            "point_too_far",
+            "no_route",
+            "no_profile",
+        ],
+    ),
+    (405, &["method_not_allowed"]),
+    (
+        409,
+        &[
+            "already_configured",
+            "login_taken",
+            "last_owner",
+            "quota_exceeded",
+            "managed_by_directory",
+            "use_password_change",
+            "totp_enabled",
+            "totp_disabled",
+            "dataset_active",
+            "dataset_rejected",
+            "in_use",
+            "job_state",
+            "file_exists",
+            "wrong_offset",
+            "no_signing_key",
+            "no_updates",
+            "key_exists",
+            "id_taken",
+            "older",
+            "wrong_base",
+            "builtin",
+            "busy",
+            "too_soon",
+            "no_request",
+            "air_gapped",
+            "needs_key",
+            "needs_contact",
+            "needs_agreement",
+            "unavailable",
+            "license_forbids",
+            "sources_off",
+            "disabled",
+            "cancelled",
+            "not_package",
+            "package_format",
+            "package_damaged",
+            "bad_signature",
+            "platform_too_old",
+            "wrong_kind",
+            "bad_dataset",
+        ],
+    ),
+    (413, &["too_large"]),
+    (415, &["unsupported_media_type"]),
+    (429, &["rate_limited"]),
+    (500, &["internal", "data_corrupted"]),
+    (
+        503,
+        &[
+            "overloaded",
+            "timeout",
+            "preparing",
+            "not_ready",
+            "directory_unavailable",
+            "source_unavailable",
+        ],
+    ),
+    (507, &["no_space"]),
+];
+
+fn known(status: StatusCode, code: &str) -> bool {
+    CODES
+        .iter()
+        .any(|(s, codes)| *s == status.as_u16() && codes.contains(&code))
+}
+
 /// `message` must be fixed text: never include what the client sent, because
 /// it may hold coordinates, search text or a password.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +145,7 @@ pub type ApiResult<T> = Result<T, ApiError>;
 
 impl ApiError {
     pub fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
+        debug_assert!(known(status, code), "{status} {code} is not in CODES");
         Self {
             status,
             code,

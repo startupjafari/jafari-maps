@@ -8,7 +8,7 @@ use crate::error::{ApiError, ApiResult, Body};
 use crate::ldap::Failure;
 use crate::net::Guesser;
 use crate::store::{
-    Account, ActorKind, AuditEvent, Org, Origin, Role, SESSION_MAX, StoreError, User, now,
+    Account, ActorKind, AuditEvent, Org, Origin, Proof, Role, SESSION_MAX, StoreError, User, now,
 };
 use crate::totp::{self, Code};
 use axum::extract::State;
@@ -91,6 +91,7 @@ impl App {
     async fn start_session(
         &self,
         account: Account,
+        password: Option<String>,
         ip: Ip,
         headers: &HeaderMap,
         action: &'static str,
@@ -103,6 +104,7 @@ impl App {
         let user = account.user.id.clone();
         // Whoever has a second factor was asked for it before this.
         let factor = account.user.totp;
+        let proof = Proof { password, factor };
         let p = Principal::User {
             account: Arc::new(account),
             session: hash,
@@ -115,7 +117,7 @@ impl App {
             if let Some(old) = old {
                 s.session_delete(&old, ended)?;
             }
-            s.session_create(&hash, &user, factor, now(), e)
+            s.session_create(&hash, &user, &proof, now(), e)
         })
         .await?;
         let mut r = (status, Json(body)).into_response();
@@ -176,6 +178,7 @@ impl App {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Setup {
     token: String,
     organization: String,
@@ -215,7 +218,7 @@ pub async fn setup(
         first_org: true,
         ..account
     };
-    app.start_session(account, ip, &headers, "login", StatusCode::CREATED)
+    app.start_session(account, None, ip, &headers, "login", StatusCode::CREATED)
         .await
 }
 
@@ -252,6 +255,7 @@ pub fn setup_event(a: &Account, actor: ActorKind, ip: Option<Ip>) -> AuditEvent 
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Login {
     login: String,
     password: Zeroizing<String>,
@@ -265,14 +269,15 @@ pub struct Login {
 const DIRECTORY_REFUSAL: Duration = Duration::from_millis(1000);
 
 impl App {
-    /// The account when the password is right. `None` for every other reason,
+    /// The account when the password is right, with the hash it was compared
+    /// with if that was done here. `None` for every other reason,
     /// with the account it was about, if any.
     async fn check_password(
         &self,
         name: &str,
         password: Zeroizing<String>,
         ip: Ip,
-    ) -> ApiResult<Result<Account, Option<Account>>> {
+    ) -> ApiResult<Result<(Account, Option<String>), Option<Account>>> {
         let n = name.to_owned();
         let found = self.db(move |s| s.account_by_login(&n)).await?;
         let (account, hash) = found.unzip();
@@ -283,7 +288,7 @@ impl App {
         if password.chars().count() > crypto::MAX_PASSWORD {
             return Ok(Err(account));
         }
-        let p = password.clone();
+        let (p, checked) = (password.clone(), hash.clone());
         // Always: the time must not tell whether the login exists.
         let ok = self
             .hashing(move || crypto::verify_password(hash.as_deref(), &p))
@@ -292,7 +297,7 @@ impl App {
         // same login there.
         if local || account.as_ref().is_some_and(|a| a.user.disabled) {
             return Ok(match account {
-                Some(a) if ok && !a.user.disabled => Ok(a),
+                Some(a) if ok && !a.user.disabled => Ok((a, checked)),
                 a => Err(a),
             });
         }
@@ -318,7 +323,7 @@ impl App {
         .map_err(ApiError::internal)?;
         self.cache.clear();
         match out {
-            Ok(a) if !a.user.disabled => Ok(Ok(a)),
+            Ok(a) if !a.user.disabled => Ok(Ok((a, None))),
             Ok(a) => Ok(Err(Some(a))),
             Err(StoreError::LoginTaken) => {
                 tracing::warn!("a login of the directory belongs to another account here");
@@ -390,7 +395,7 @@ pub async fn sign_in(
     let name = login(&b.login).unwrap_or_default();
     let (g, known) = app.guesser(&name, ip, &headers);
     app.attempt(&g)?;
-    let account = match app.check_password(&name, b.password, ip).await? {
+    let (account, checked) = match app.check_password(&name, b.password, ip).await? {
         Ok(a) => a,
         Err(a) => {
             app.login_failed(a.as_ref(), ip, json!({})).await?;
@@ -417,7 +422,7 @@ pub async fn sign_in(
         }
     }
     app.guesses.success(&g);
-    app.start_session(account, ip, &headers, "login", StatusCode::OK)
+    app.start_session(account, checked, ip, &headers, "login", StatusCode::OK)
         .await
 }
 
@@ -512,6 +517,7 @@ impl App {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Password {
     current: Zeroizing<String>,
     new: Zeroizing<String>,
@@ -540,6 +546,7 @@ pub async fn password(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TotpBegin {
     password: Zeroizing<String>,
 }
@@ -569,6 +576,7 @@ pub async fn totp_begin(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TotpConfirm {
     code: Zeroizing<String>,
 }
@@ -605,6 +613,7 @@ pub async fn totp_confirm(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TotpDisable {
     password: Zeroizing<String>,
     code: Zeroizing<String>,

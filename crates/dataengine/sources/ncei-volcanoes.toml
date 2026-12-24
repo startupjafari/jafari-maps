@@ -1,0 +1,66 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "ncei-volcanoes"
+readiness = "ready"
+group = "nature"
+theme = "geology"
+color = "#d9480f"
+icon = "mountain"
+shape = "point"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Жанартаулар (NOAA)"
+ru = "Вулканы (NOAA)"
+en = "Volcanoes (NOAA)"
+
+[about]
+kk = "Соңғы 10 мың жылда белсенді болған жанартаулар тізімі. Қазақстанда ондай жанартау жоқ."
+ru = "Перечень вулканов, активных за последние 10 тысяч лет. В Казахстане таких нет."
+en = "List of volcanoes active in the last 10 thousand years. There are none in Kazakhstan."
+
+[license]
+id = "LicenseRef-NOAA-public-domain"
+attribution = "NOAA National Centers for Environmental Information, Global Significant Volcanic Eruptions Database, doi:10.7289/V5JW8BSH"
+url = "https://www.ncei.noaa.gov/privacy"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "json"
+urls = ["https://www.ngdc.noaa.gov/hazel/hazard-service/api/v1/volcanolocs?itemsPerPage=200"]
+paging = { param = "page", first = 1, step = 1, max_pages = 50 }
+
+[schedule]
+every = "90d"
+fresh_for = "3650d"
+at_least = "1h"
+
+[mapping]
+records = "items"
+id = "id"
+name = { en = "name" }
+lon = "longitude"
+lat = "latitude"
+
+[[mapping.props]]
+id = "elevation"
+path = "elevation"
+unit = "m"
+names = { kk = "Биіктігі", ru = "Высота", en = "Elevation" }
+
+[[mapping.props]]
+id = "morphology"
+path = "morphology"
+names = { kk = "Түрі", ru = "Тип", en = "Type" }
+
+[[mapping.props]]
+id = "evidence"
+path = "status"
+names = { kk = "Белсенділік дәлелі", ru = "Чем подтверждена активность", en = "Evidence of activity" }
+
+[[mapping.props]]
+id = "country"
+path = "country"
+names = { kk = "Ел", ru = "Страна", en = "Country" }

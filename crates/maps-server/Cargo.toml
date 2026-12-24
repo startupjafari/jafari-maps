@@ -25,7 +25,8 @@ base64.workspace = true
 blake3.workspace = true
 bytes.workspace = true
 chacha20poly1305.workspace = true
-chrono.workspace = true
+jiff.workspace = true
+flate2.workspace = true
 getrandom.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
@@ -52,6 +53,8 @@ http-body-util.workspace = true
 hyper = { workspace = true, features = ["client"] }
 parquet.workspace = true
 rcgen.workspace = true
+rustix = { workspace = true, features = ["mm"] }
+saphyr.workspace = true
 tracing-subscriber.workspace = true
 
 [lints]

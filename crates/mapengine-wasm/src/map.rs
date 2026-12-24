@@ -481,6 +481,10 @@ impl Map {
         self.engine.set_buildings_3d(on);
     }
 
+    pub fn set_disputed_dashed(&mut self, on: bool) {
+        self.engine.set_disputed_dashed(on);
+    }
+
     pub fn set_globe(&mut self, on: bool) {
         self.engine.set_projection(if on {
             Projection::Globe

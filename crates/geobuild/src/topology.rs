@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use geocore::{BBox, Class, Coord, Feature, FeatureId, Geometry, Layer, Polygon, geodesy};
 use geoformat::features::FeatureFile;
 use rayon::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -237,6 +237,8 @@ pub struct Survey {
     pub covered: Vec<Covered>,
     /// English names of the countries whose borders are complete.
     pub countries: Vec<String>,
+    /// Wikidata ids of the settlements of the main source.
+    pub settlements: HashSet<String>,
 }
 
 /// A polygon of the main source that replaces overview data.
@@ -315,6 +317,7 @@ pub fn survey(file: &FeatureFile, tmp: &Path) -> Result<Survey> {
     let extent = Mutex::new(Extent::default());
     let covered = Mutex::new(Vec::new());
     let countries = Mutex::new(Vec::new());
+    let settlements = Mutex::new(HashSet::new());
     (0..file.block_count()?).into_par_iter().try_for_each(|i| {
         let block = file.block(i)?;
         extent.lock().expect("no panics").add(&block);
@@ -324,6 +327,12 @@ pub fn survey(file: &FeatureFile, tmp: &Path) -> Result<Survey> {
                     && let Some(name) = f.attrs.name("en")
                 {
                     countries.lock().expect("no panics").push(name.to_owned());
+                }
+                if matches!(f.class, Class::CITY | Class::TOWN | Class::VILLAGE)
+                    && let Some(id) = f.attrs.get("wikidata")
+                {
+                    let mut all = settlements.lock().expect("no panics");
+                    all.insert(id.to_owned());
                 }
                 let Geometry::Polygons(polys) = &f.geometry else {
                     continue;
@@ -349,6 +358,7 @@ pub fn survey(file: &FeatureFile, tmp: &Path) -> Result<Survey> {
         bbox: extent.into_inner().expect("no panics").bbox(),
         covered: covered.into_inner().expect("no panics"),
         countries: countries.into_inner().expect("no panics"),
+        settlements: settlements.into_inner().expect("no panics"),
     })
 }
 

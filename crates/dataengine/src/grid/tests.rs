@@ -1,0 +1,141 @@
+use super::*;
+use crate::testing::model;
+
+fn body() -> Body {
+    Body {
+        run: 0,
+        at: 3600,
+        from: 3600,
+        west: 0.0,
+        north: 60.0,
+        step: [10.0, 10.0],
+        columns: 3,
+        rows: 2,
+        precision: 0.5,
+        planes: vec![vec![0, 2, 4, 20, MISSING, 24]],
+    }
+}
+
+#[test]
+fn a_body_comes_back() {
+    let b = body();
+    let bytes = b.encode();
+    assert_eq!(Body::decode(&bytes), Some(b));
+    for n in 0..bytes.len() {
+        assert_eq!(Body::decode(&bytes[..n]), None, "{n}");
+        // A changed byte is another body or none, but no panic.
+        let mut c = bytes.clone();
+        c[n] ^= 0x55;
+        if let Some(b) = Body::decode(&c) {
+            b.value(5.0, 55.0);
+        }
+    }
+}
+
+#[test]
+fn a_body_cannot_be_larger_than_it_says() {
+    let mut b = body();
+    b.planes = vec![vec![0; 5_000_000]];
+    assert_eq!(Body::decode(&b.encode()), None);
+    (b.columns, b.rows) = (2500, 2000);
+    assert_eq!(Body::decode(&b.encode()), None, "too many points");
+}
+
+#[test]
+fn values_between_points() {
+    let b = body();
+    assert_eq!(b.value(0.0, 60.0), Some(vec![0.0]));
+    assert_eq!(b.value(5.0, 60.0), Some(vec![0.5]));
+    assert_eq!(b.value(20.0, 55.0), Some(vec![7.0]));
+    // Beside the missing one nothing is made up.
+    assert_eq!(b.value(5.0, 55.0), None);
+    assert_eq!(b.value(20.1, 55.0), None);
+    assert_eq!(b.value(5.0, 61.0), None);
+}
+
+#[test]
+fn parts_cover_the_world_once() {
+    assert_eq!(parts([-180.0, -90.0, 180.0, 90.0]).len(), 48);
+    let kz = parts([46.0, 40.0, 88.0, 56.0]);
+    assert_eq!(kz, [(13, [46.0, 40.0, 88.0, 56.0])]);
+    for (lon, lat) in [(180.0, -90.0), (-180.0, 90.0), (45.0, 60.0), (44.9, 30.1)] {
+        let n = part_of(lon, lat);
+        let all = parts([-180.0, -90.0, 180.0, 90.0]);
+        let b = all[n].1;
+        assert!(
+            b[0] <= lon && lon <= b[2] && b[1] <= lat && lat <= b[3],
+            "{lon} {lat}"
+        );
+        assert!(in_part(&item_id("t", 5, n), [lon, lat]));
+    }
+    for bad in ["t/5", "t/5/48", "t/05/4", "t/5/4/1", "/", "t/x/1", ""] {
+        assert_eq!(parse_id(bad), None, "{bad}");
+    }
+}
+
+/// Colors of a picture by its pixels: 0 is transparent.
+fn pixels(png: &[u8]) -> Vec<u8> {
+    let at = png.windows(4).position(|w| w == b"IDAT").unwrap();
+    let mut out = Vec::new();
+    let mut z = flate2::read::ZlibDecoder::new(&png[at + 4..]);
+    z.read_to_end(&mut out).unwrap();
+    assert_eq!(out.len(), 257 * 256);
+    out.chunks(257).flat_map(|r| r[1..].to_vec()).collect()
+}
+
+#[test]
+fn a_picture_shows_the_same_numbers() {
+    let d = model("m");
+    let g = d.grid.as_ref().unwrap();
+    let whole = [-180.0, -90.0, 180.0, 90.0];
+    // Latitude in tenths: cold in the south.
+    let of = |b: [f64; 4]| Body {
+        west: b[0],
+        north: b[3],
+        step: [45.0, 30.0],
+        columns: 2,
+        rows: 2,
+        precision: 0.1,
+        planes: vec![[b[3], b[3], b[1], b[1]].map(|v| v as i16).to_vec()],
+        ..body()
+    };
+    let all: BTreeMap<_, _> = parts(whole).into_iter().map(|(n, b)| (n, of(b))).collect();
+    let p = pixels(&tile(&all, &g.layers[0], whole, (0, 0, 0)));
+    assert!(p[..128 * 256].iter().all(|v| *v == 2), "warm: from 0");
+    assert!(p[128 * 256..].iter().all(|v| *v == 1), "below 0");
+    // Only within the box, and nothing below the first band.
+    let box_ = [0.0, 0.0, 90.0, 60.0];
+    let p = pixels(&tile(&all, &g.layers[0], box_, (0, 0, 0)));
+    assert_eq!((p[127 * 256 + 127], p[127 * 256 + 128]), (0, 2));
+    assert_eq!((p[127 * 256 + 191], p[127 * 256 + 192]), (2, 0));
+    let p = pixels(&tile(&all, &g.layers[1], whole, (0, 0, 0)));
+    assert_eq!((p[0], p[129 * 256]), (1, 0));
+}
+
+#[test]
+fn a_legend_is_made_of_the_bands() {
+    let d = model("m");
+    let g = d.grid.as_ref().unwrap();
+    let texts: Vec<_> = legend(g, &g.layers[0])
+        .into_iter()
+        .map(|e| e.names)
+        .collect();
+    assert_eq!(texts[0]["ru"], "ниже 0 °C");
+    assert_eq!(texts[0]["kk"], "0 °C-тан төмен");
+    assert_eq!(texts[1]["en"], "≥ 0 °C");
+    let rain = legend(g, &g.layers[1]);
+    assert_eq!(
+        (&*rain[0].names["ru"], &*rain[0].names["en"]),
+        ("≥ 0,2 мм", "≥ 0.2 mm")
+    );
+}
+
+#[test]
+fn numbers_are_kept_as_whole_ones() {
+    let d = model("m");
+    let f = &d.grid.as_ref().unwrap().fields[1];
+    // Metres to tenths of a millimetre; too much stays at the end.
+    assert_eq!(pack(&[0.0012, f64::NAN, 99.0], f), [12, MISSING, i16::MAX]);
+    assert_eq!(round(0.3000001, 0.1), 0.3);
+    assert_eq!(round(-0.01, 0.1).to_bits(), 0.0f64.to_bits());
+}

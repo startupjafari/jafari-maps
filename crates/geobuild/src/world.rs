@@ -2,7 +2,7 @@
 //! surrounds the detailed data at small scales.
 
 use crate::extsort::Sorter;
-use crate::{Progress, Stats, add, features, rings, territory};
+use crate::{Progress, Stats, add, cities, features, rings, territory};
 use anyhow::{Context, Result, ensure};
 use geocore::{Attrs, BBox, Class, Coord, Feature, FeatureId, Geometry, Polygon, SourceKind};
 use geoformat::features::{self as format, FeatureWriter};
@@ -14,16 +14,19 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-/// Archives that [`build`] expects in its input directory.
-pub const FILES: [&str; 4] = [
+/// Archives that [`build`] expects in its input directory. Copies made before
+/// the last one was added do without cities.
+pub const FILES: [&str; 5] = [
     "ne_10m_ocean.zip",
     "ne_10m_lakes.zip",
     "ne_10m_admin_0_boundary_lines_land.zip",
     "ne_10m_admin_0_countries.zip",
+    cities::FILE,
 ];
 
-/// Towns, only in the overview that is a map of its own.
-const PLACES: &str = "ne_10m_populated_places.zip";
+/// Stretches that Natural Earth itself does not call an international
+/// boundary, by the start of `featurecla`.
+const DISPUTED: [&str; 4] = ["Disputed", "Indefinite", "Indeterminant", "Line of control"];
 
 /// Features of the overview have ids `Other` | table | row.
 fn id(table: usize, row: usize) -> FeatureId {
@@ -138,7 +141,13 @@ fn names(table: &Table, row: usize, kazakh: bool) -> Vec<(String, String)> {
                 .map(|r| r.names[1].to_owned())
                 .or_else(|| get("name_ru")),
         ),
-        ("kk", known.map(|r| r.names[0].to_owned())),
+        (
+            "kk",
+            known.map(|r| r.names[0].to_owned()).or_else(|| {
+                let code = get("iso_a2_eh").filter(|_| kazakh)?;
+                Some(geosource::cldr::country(&code)?[0].to_owned())
+            }),
+        ),
     ]
     .into_iter()
     .filter_map(|(l, n)| Some((l.to_owned(), n?)))
@@ -175,18 +184,28 @@ fn convert(dir: &Path, out: &Path, meta: &str, alone: bool, progress: Progress) 
     std::fs::create_dir_all(tmp)?;
     let sorter = Sorter::new(tmp, 48 << 20)?;
     let mut stats = Stats::default();
-    // Archives that were downloaded for a country before have no towns.
-    let places = Some(PLACES).filter(|p| alone && dir.join(p).exists());
-    for (n, name) in FILES.into_iter().chain(places).enumerate() {
+    for (n, name) in FILES.into_iter().enumerate() {
         progress(name, n as f32 / FILES.len() as f32);
+        if name == cities::FILE && !dir.join(name).exists() {
+            add(&mut stats.dropped, "no file of cities", 1);
+            continue;
+        }
         let (list, table) = open(dir, name)?;
+        let kazakh = match n {
+            3 => cities::countries_in_kazakh(&table),
+            _ => Default::default(),
+        };
         sorter.with(|w| {
             for (row, shape) in list.into_iter().enumerate() {
-                let Some((class, geometry, attrs)) = feature(n, &table, row, shape, &codes, alone)
+                let Some((class, geometry, mut attrs)) =
+                    feature(n, &table, row, shape, &codes, alone)
                 else {
                     add(&mut stats.dropped, "not used on the map", 1);
                     continue;
                 };
+                if let Some(name) = kazakh.get(&row) {
+                    attrs.set("name:kk", *name);
+                }
                 add(
                     &mut stats.classes,
                     class.info().map_or("unknown", |i| i.name),
@@ -250,6 +269,10 @@ fn feature(
             {
                 return None;
             }
+            // Drawn like the rest; an application may choose dashes.
+            if DISPUTED.iter().any(|s| kind.starts_with(s)) {
+                set("disputed", Some("yes".into()));
+            }
             // Both sides, to leave out borders known from a better source.
             set("left", get("adm0_left"));
             set("right", get("adm0_right"));
@@ -299,25 +322,7 @@ fn feature(
             set("min_zoom", Some(format!("{zoom:.0}")));
             (Class::COUNTRY, Geometry::Points(vec![at]))
         }
-        (4, _) => {
-            let num = |f: &str| get(f)?.parse::<f64>().ok();
-            let kind = get("featurecla")?.to_ascii_lowercase();
-            if !kind.contains("capital") && kind != "populated place" {
-                return None;
-            }
-            let at = Coord::from_degrees(num("longitude")?, num("latitude")?);
-            set("name", get("name_en").or_else(|| get("name")));
-            set("name:ru", get("name_ru"));
-            let people = num("pop_max").filter(|v| *v > 0.0);
-            set("population", people.map(|v| format!("{v:.0}")));
-            let capital = kind == "admin-0 capital";
-            set("capital", capital.then(|| "yes".into()));
-            let zoom = (num("min_zoom")? - 1.0).max(2.0).floor();
-            set("min_zoom", Some(format!("{zoom:.0}")));
-            let large = capital || people.is_some_and(|p| p >= 100_000.0);
-            let class = if large { Class::CITY } else { Class::TOWN };
-            (class, Geometry::Points(vec![at]))
-        }
+        (4, shape) => return cities::city(table, row, shape),
         _ => return None,
     };
     Some((class, geometry, attrs))

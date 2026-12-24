@@ -46,6 +46,8 @@ pub struct Look {
     pub palettes: [Palette; 2],
     /// Opacity of single classes other than 1; there are few of them.
     pub classes: Vec<(Class, f32)>,
+    /// Borders that the data calls disputed are dashed instead of solid.
+    pub disputed_dashed: bool,
 }
 
 impl Default for Look {
@@ -56,6 +58,7 @@ impl Default for Look {
             opacity: [1.0; 5],
             palettes: Default::default(),
             classes: Vec::new(),
+            disputed_dashed: false,
         }
     }
 }
@@ -701,6 +704,9 @@ const LINES: &[LineStyle] = &[
     ),
 ];
 
+/// Dash and gap of disputed borders in widths of the line.
+const DISPUTED: [f32; 2] = [4.0, 3.0];
+
 const BUILDING_OUTLINE: Ink = [0x33476a, 0xc7cfdc];
 
 /// Styled classes are the first ones of the schema, up to the borders.
@@ -869,6 +875,11 @@ pub fn rows(look: &Look, zoom: f32) -> Vec<Row> {
             rows[usize::from(i + TUNNEL)] = under;
         } else {
             rows[usize::from(i + TUNNEL)] = row;
+            if l.class == Class::COUNTRY_BORDER && look.disputed_dashed {
+                let r = &mut rows[usize::from(i + TUNNEL)];
+                r.size[2] = DISPUTED[0] * width;
+                r.size[3] = DISPUTED[1] * width;
+            }
         }
     }
     for (i, ink, width) in [

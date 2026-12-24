@@ -1,9 +1,10 @@
 //! From a record of any format to an object: paths, texts, numbers, times.
 
 use super::geometry::{self, Geo};
-use super::{FormatError, Limits, Read, Record};
-use crate::definition::Mapping;
+use super::{FormatError, Limits, Read, Record, metar};
+use crate::definition::{Code, Mapping};
 use crate::model::{Object, Shape};
+use crate::time;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
@@ -210,45 +211,16 @@ fn sane(t: i64) -> Option<i64> {
 
 /// A moment in the given format; without a zone it is UTC.
 pub fn parse_time(s: &str, format: Option<&str>) -> Option<i64> {
-    use chrono::{DateTime, NaiveDate, NaiveDateTime};
     let s = s.trim();
     let unix = |scale: f64| Some((parse_number(s)? / scale).floor() as i64);
-    let by = |p: &str| {
-        if let Ok(t) = DateTime::parse_from_str(s, p) {
-            return Some(t.timestamp());
-        }
-        if let Ok(t) = NaiveDateTime::parse_from_str(s, p) {
-            return Some(t.and_utc().timestamp());
-        }
-        let day = NaiveDate::parse_from_str(s, p).ok()?;
-        Some(day.and_hms_opt(0, 0, 0)?.and_utc().timestamp())
-    };
-    let iso = || {
-        if let Ok(t) = DateTime::parse_from_rfc3339(s) {
-            return Some(t.timestamp());
-        }
-        [
-            "%Y-%m-%dT%H:%M:%S%.f%#z",
-            "%Y-%m-%dT%H:%M%#z",
-            "%Y-%m-%dT%H:%M:%S%.f",
-            "%Y-%m-%dT%H:%M",
-            "%Y-%m-%d %H:%M:%S%.f%#z",
-            "%Y-%m-%d %H:%M:%S%.f",
-            "%Y-%m-%d %H:%M",
-            "%Y-%m-%d",
-            "%Y-%m-%dZ",
-        ]
-        .iter()
-        .find_map(|p| by(p))
-    };
     let t = match format {
         Some("unix") => unix(1.0),
         Some("unix_ms") => unix(1000.0),
-        Some("rfc3339") => iso(),
-        Some("rfc2822") => DateTime::parse_from_rfc2822(s).ok().map(|t| t.timestamp()),
-        Some(p) => by(p),
-        None => iso()
-            .or_else(|| DateTime::parse_from_rfc2822(s).ok().map(|t| t.timestamp()))
+        Some("rfc3339") => time::iso(s),
+        Some("rfc2822") => time::rfc2822(s),
+        Some(p) => time::pattern(s, p),
+        None => time::iso(s)
+            .or_else(|| time::rfc2822(s))
             .or_else(|| match parse_number(s)? {
                 n if n.abs() > 1e11 => unix(1000.0),
                 n if n.abs() > 1e8 => unix(1.0),
@@ -270,6 +242,7 @@ struct Prop {
     id: String,
     path: Path,
     scale: Option<f64>,
+    code: Option<Code>,
     /// Texts with a number become numbers.
     numeric: bool,
 }
@@ -314,6 +287,7 @@ impl<'a> Mapper<'a> {
                 id: p.id.clone(),
                 path: Path::parse(&p.path)?,
                 scale: p.scale,
+                code: p.code,
                 numeric: p.scale.is_some() || p.unit.is_some(),
             })
         });
@@ -415,6 +389,12 @@ impl<'a> Mapper<'a> {
             None if !address.is_empty() => (Shape::Point([f64::NAN; 2]), Some(address.join(", "))),
             None => return Err("no_geometry"),
         };
+        if let Some(area) = &self.limits.area
+            && address.is_none()
+            && !crate::quality::touches(&crate::quality::bounds(&geometry), area)
+        {
+            return Err("outside");
+        }
         if geometry::vertices(&geometry) > self.limits.vertices {
             return Err("too_many_vertices");
         }
@@ -443,7 +423,15 @@ impl<'a> Mapper<'a> {
         };
         let mut props = BTreeMap::new();
         for p in &self.props {
-            if let Some(v) = p.path.find(r, kind).and_then(|v| p.value(v)) {
+            // -99 of a table may come as -99.0.
+            let known = |v: &&Value| {
+                !self.mapping.missing.iter().any(|m| {
+                    let n = m.parse::<f64>().ok();
+                    text(v).is_some_and(|t| t == *m) || n.is_some_and(|n| number(v) == Some(n))
+                })
+            };
+            let found = p.path.find(r, kind).filter(known);
+            if let Some(v) = found.and_then(|v| p.value(v)) {
                 props.insert(p.id.clone(), v);
             }
         }
@@ -558,6 +546,9 @@ impl<'a> Mapper<'a> {
 
 impl Prop {
     fn value(&self, v: &Value) -> Option<Value> {
+        if let Some(c) = self.code {
+            return metar::value(c, &text(v)?);
+        }
         if self.numeric
             && let Some(n) = number(v)
         {

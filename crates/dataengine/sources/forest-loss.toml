@@ -1,0 +1,49 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "forest-loss"
+readiness = "ready"
+group = "nature"
+theme = "vegetation"
+color = "#ff0000"
+icon = "tree-pine"
+shape = "raster"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Орманның жойылуы, 2001–2024 (Hansen/UMD)"
+ru = "Потеря леса, 2001–2024 (Hansen/UMD)"
+en = "Forest loss, 2001–2024 (Hansen/UMD)"
+
+[about]
+kk = "Ағаш жамылғысы толық жойылған жерлер: кесу, өрт, дауыл. Кейін қайта өскені ескерілмейді."
+ru = "Места, где древесный покров исчез полностью: рубки, пожары, ветровалы. Отросший позже лес не учтён."
+en = "Places where the tree cover was lost altogether: felling, fire, storms. Later regrowth is not counted."
+
+[license]
+id = "CC-BY-4.0"
+attribution = "Source: Hansen/UMD/Google/USGS/NASA"
+url = "https://storage.googleapis.com/earthenginepartners-hansen/GFC-2024-v1.12/download.html"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "wms"
+urls = ["https://storage.googleapis.com/earthenginepartners-hansen/tiles/gfc_v1.12/loss_alpha/{z}/{x}/{y}.png"]
+max_bytes = 2000000
+
+[schedule]
+every = "90d"
+fresh_for = "3650d"
+at_least = "1h"
+
+[raster]
+layer = "loss_alpha"
+min_zoom = 0
+max_zoom = 4
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 7 }
+
+[[legend]]
+color = "#ff0000"
+names = { kk = "Орман жойылды; ашық рең — аз бөлігі", ru = "Лес потерян; бледнее — меньшая доля", en = "Forest lost; paler: a smaller share" }

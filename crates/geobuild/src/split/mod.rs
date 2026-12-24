@@ -71,7 +71,24 @@ pub struct Options<'a> {
     /// Asked at every note; an error stops the work, which can go on later.
     /// Gets the bytes in `work`.
     pub may_go_on: &'a dyn Fn(u64) -> Result<()>,
-    pub log: &'a dyn Fn(&str),
+    pub log: &'a dyn Fn(&Event),
+}
+
+/// What is told to the person who waits. Sizes in bytes; `between`: of the
+/// files in between.
+#[derive(Clone, Copy, Debug)]
+pub enum Event {
+    Begins(Step),
+    At {
+        step: Step,
+        done: u64,
+        of: u64,
+        between: u64,
+    },
+    Ends {
+        step: Step,
+        between: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -652,7 +669,7 @@ pub fn split(o: &Options) -> Result<State> {
     loop {
         run.started = Instant::now();
         let step = run.state.step;
-        (o.log)(&format!("step {step:?}"));
+        (o.log)(&Event::Begins(step));
         let next = match step {
             Step::Nodes => run.nodes()?,
             Step::Ways => run.ways()?,
@@ -671,10 +688,8 @@ pub fn split(o: &Options) -> Result<State> {
             _ => 0,
         };
         run.save()?;
-        (o.log)(&format!(
-            "step {step:?} done, {:.1} GB in between",
-            run.work.total() as f64 / 1e9
-        ));
+        let between = run.work.total();
+        (o.log)(&Event::Ends { step, between });
     }
     let report = o.out.join(format!("split-{}.json", o.version));
     let counts: serde_json::Map<_, _> = run
@@ -753,13 +768,12 @@ impl Run<'_> {
                 self.write_outside()?;
                 self.clock();
                 self.save()?;
-                (self.o.log)(&format!(
-                    "{:?}: {:.1} of {:.1} GB, {:.1} GB in between",
-                    self.state.step,
-                    (b.end - from) as f64 / 1e9,
-                    (to - from) as f64 / 1e9,
-                    self.work.total() as f64 / 1e9
-                ));
+                (self.o.log)(&Event::At {
+                    step: self.state.step,
+                    done: b.end - from,
+                    of: to - from,
+                    between: self.work.total(),
+                });
             }
             Ok(())
         })?;

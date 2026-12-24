@@ -28,6 +28,11 @@ pub enum Kind {
     Reference,
 }
 
+/// Whether an address changes with the time.
+pub(crate) fn moves(url: &str) -> bool {
+    url.contains("{since}") || url.contains("{day}")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Format {
@@ -39,8 +44,16 @@ pub enum Format {
     Kml,
     Gpx,
     Geoparquet,
+    /// A ZIP with one or more layers; `records` is the name of one.
+    Shapefile,
+    /// The same for tables of a GeoPackage.
+    Geopackage,
     Wfs,
     Wms,
+    /// Fields of a model on a grid, see [`Grid`].
+    Grib2,
+    /// Only with [`Definition::statistics`].
+    Xlsx,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +96,9 @@ pub struct Definition {
     pub mapping: Mapping,
     #[serde(default)]
     pub raster: Option<Raster>,
+    /// Instead of `raster`: numbers, pictures are drawn from them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<Grid>,
     #[serde(default)]
     pub categories: Vec<Category>,
     #[serde(default)]
@@ -97,9 +113,109 @@ pub struct Definition {
     /// Page of an object on the site of the source, `https` with `{id}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<String>,
+    /// Large: a built-in source that runs only when the administrator wants it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
     /// Other sources report the same events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub same_event: Option<SameEvent>,
+    /// The objects are values of territories by years.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub statistics: Option<Statistics>,
+}
+
+/// Official statistics: what the tables have and what is counted from it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Statistics {
+    /// One for each address of the request, in the same order.
+    pub tables: Vec<Table>,
+    #[serde(default)]
+    pub derived: Vec<Derived>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Table {
+    /// Id of the prop the values go to; the prop has the names and the unit.
+    pub id: String,
+    /// Page of the source for people.
+    pub page: String,
+    pub sheet: String,
+    pub layout: Layout,
+    /// Text over or right under the years to take; of a list, the column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub under: Option<String>,
+    /// The row to take, for the layout `across`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<String>,
+    /// Years before are not taken.
+    pub from: u16,
+    pub period: Period,
+    /// After the point, to show.
+    #[serde(default)]
+    pub decimals: u8,
+    /// The regions together are the country; otherwise it is between them.
+    #[serde(default)]
+    pub total: bool,
+    /// What people have to know about the numbers.
+    #[serde(default, skip_serializing_if = "Names::is_empty")]
+    pub about: Names,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Layout {
+    /// Territories go down, years go right.
+    Years,
+    /// Territories go right, each with its years.
+    Across,
+    /// A territory and a year in every row.
+    List,
+}
+
+/// What the year of a value means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Period {
+    /// On 1 January.
+    Start,
+    /// The whole year.
+    Year,
+    /// On 31 December.
+    End,
+    /// The beginning of the school year.
+    School,
+    /// The table does not say which part of the year.
+    Unknown,
+}
+
+/// Counted by us, not by the source: `of × times ÷ per`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Derived {
+    pub id: String,
+    pub names: Names,
+    pub unit: String,
+    /// Id of a table.
+    pub of: String,
+    pub per: Per,
+    pub times: f64,
+    #[serde(default)]
+    pub decimals: u8,
+    /// The formula in words.
+    pub about: Names,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Per {
+    /// Square kilometres inside the border on the map.
+    Area,
+    /// People on 1 January of the next year; the table `population`.
+    PeopleAtEnd,
+    /// The mean of both ends of the year.
+    PeopleOnAverage,
 }
 
 /// Sources of one `group` may each have a record of one event. The records
@@ -138,12 +254,30 @@ pub struct License {
     pub notice: String,
 }
 
+impl License {
+    /// `{year}` in the texts is the year of the data (UTC), as the terms of
+    /// Copernicus want it: old data keeps its year in a new one.
+    pub fn date(&mut self, data: i64) {
+        let Some(t) = crate::time::utc(data) else {
+            return;
+        };
+        let year = t.year().to_string();
+        for s in [&mut self.attribution, &mut self.notice] {
+            if s.contains("{year}") {
+                *s = s.replace("{year}", &year);
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub format: Format,
     /// One or more addresses of the same format, results are joined.
-    /// `{west} {south} {east} {north}`, `{since}` (RFC 3339, now minus `window`), `{key}`.
+    /// `{west} {south} {east} {north}`, `{since}` (RFC 3339, now minus `window`),
+    /// `{day}` (its date, 2026-12-24), `{key}`.
+    /// For `grib2` also `{date}` and `{hour}` of the model run and the `{step}` in hours.
     pub urls: Vec<String>,
     /// Length of `{since}`, for example `30d`.
     #[serde(default)]
@@ -211,11 +345,15 @@ pub struct Mapping {
     pub category_values: BTreeMap<String, String>,
     /// Paths; two are joined with a space (a date and a time).
     pub observed: Vec<String>,
-    /// `rfc3339`, `unix`, `unix_ms`, or a `chrono` pattern; UTC unless it has a zone.
+    /// `rfc3339`, `unix`, `unix_ms`, or a pattern of `strftime` like
+    /// `%d.%m.%Y %H:%M`, see [`crate::time`]; UTC unless it has a zone.
     pub observed_format: Option<String>,
     /// After this time the object is gone.
     pub until: Option<String>,
     pub props: Vec<Prop>,
+    /// What stands in `props` where nothing is known: `-99`, `None`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
     /// Records are kept only if all match: path → allowed values.
     pub only: BTreeMap<String, Vec<String>>,
     /// Records of the same place at different times: only the newest stays.
@@ -235,6 +373,27 @@ pub struct Prop {
     /// Multiplied, for units.
     #[serde(default)]
     pub scale: Option<f64>,
+    /// The value is found in a code or a whole report, and is told in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<Code>,
+}
+
+/// Parts of an airport weather report. All but `metar_weather`, which reads a
+/// list of codes, take the whole report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Code {
+    /// Metres; `10000+` is ten kilometres and more.
+    MetarVisibility,
+    /// Degrees, `VRB` or `CALM`.
+    MetarWindDirection,
+    /// Metres per second.
+    MetarWindSpeed,
+    MetarWindGust,
+    /// `-SN BR`.
+    MetarWeather,
+    /// `SCT040CB OVC100`, `NSC`, `CAVOK`.
+    MetarClouds,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -264,14 +423,89 @@ pub struct LegendEntry {
     pub names: Names,
 }
 
-/// A small pyramid of 256 pixel Mercator tiles, downloaded whole.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A small pyramid of 256 pixel Mercator tiles, downloaded whole: 1000 tiles
+/// at most, see [`crate::formats::wms::MAX_TILES`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Raster {
     pub layer: String,
     #[serde(default)]
     pub style: String,
     pub min_zoom: u8,
-    /// All zooms together: 400 tiles at most.
     pub max_zoom: u8,
+    /// Deeper zooms of a part of the box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<Detail>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Detail {
+    pub bbox: [f64; 4],
+    /// Above that of the pyramid. Zooms the limit has no place for are left out.
+    pub max_zoom: u8,
+}
+
+/// Fields of a numerical model: one run of it, several times, the box of the
+/// source. The files are read by parts, as their index tells.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grid {
+    /// Address of the index of a file: JSON lines of ECMWF.
+    pub index: String,
+    /// Hours of the day the wanted runs start at, UTC.
+    pub runs: Vec<u8>,
+    /// So long after its start a run is not asked for.
+    pub ready_after: String,
+    /// Hours from the start of the run.
+    pub steps: Vec<u16>,
+    pub min_zoom: u8,
+    pub max_zoom: u8,
+    pub fields: Vec<GridField>,
+    pub layers: Vec<GridLayer>,
+}
+
+/// What is known in every point.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GridField {
+    pub id: String,
+    pub names: Names,
+    /// After `scale` and `offset`.
+    pub unit: String,
+    /// Names in the index: one, or the parts of a vector to the east and north.
+    pub params: Vec<String>,
+    /// Discipline, category and number of each: another one has another unit.
+    pub codes: Vec<[u8; 3]>,
+    #[serde(default = "one")]
+    pub scale: f64,
+    #[serde(default)]
+    pub offset: f64,
+    /// Values are kept as whole numbers of these.
+    pub precision: f64,
+    /// Summed up from the start of the run; kept as sums between the steps.
+    #[serde(default)]
+    pub sum: bool,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+/// A layer of the map: a field in colors.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GridLayer {
+    /// The layer of the catalogue is `<source>_<id>`.
+    pub id: String,
+    pub names: Names,
+    pub color: String,
+    pub icon: String,
+    pub field: String,
+    /// Lower limit and color, ascending. Of a vector its length counts.
+    pub bands: Vec<(f64, String)>,
+    /// The first band has everything below it too; without this nothing is
+    /// drawn there.
+    #[serde(default)]
+    pub open: bool,
 }

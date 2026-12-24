@@ -65,6 +65,15 @@ impl App {
         Some((url, Repo::new(url, self.config.net_policy())))
     }
 
+    /// The repository with the token kept for it; blocking.
+    fn with_token(&self, url: &str, repo: Repo) -> Result<Repo, RepoError> {
+        let token = self.store.updates_token(url).map_err(|e| {
+            tracing::error!(error = %e, "the token of the repository cannot be read: set it again");
+            RepoError::TokenRefused
+        })?;
+        Ok(repo.with_token(token))
+    }
+
     /// The signed list, never older than one seen before; blocking.
     fn offered(&self, url: &str, repo: &Repo) -> Result<Vec<Entry>, RepoError> {
         let broken = |e: crate::store::StoreError| {
@@ -103,7 +112,11 @@ impl App {
             return Some(c);
         }
         let trust = lock(&cache.last).0;
-        let answer = self.offered(url, &repo).map(Arc::new).map_err(|e| {
+        let answer = self
+            .with_token(url, repo)
+            .and_then(|repo| self.offered(url, &repo))
+            .map(Arc::new);
+        let answer = answer.map_err(|e| {
             tracing::warn!(error = %e, "the repository of updates cannot be used");
             e.code().into_owned()
         });
@@ -123,6 +136,7 @@ impl App {
     pub fn download(&self, package: &str, c: &dyn Control) -> Result<(), RepoError> {
         let missing = || RepoError::Catalog(format!("{package} is not offered"));
         let (url, repo) = self.repository().ok_or_else(missing)?;
+        let repo = self.with_token(url, repo)?;
         let list = self.offered(url, &repo)?;
         let e = list.iter().find(|e| e.file == package);
         repo.download(e.ok_or_else(missing)?, &self.jobs.packages(), c)?;
@@ -174,20 +188,83 @@ pub async fn updates(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
             return Ok(Json(json!({ "configured": false })));
         };
         let state = app.layer_state()?;
+        let url = app.config.updates_url.as_deref().unwrap_or_default();
+        // One that cannot be read is there too: it can be replaced or removed.
+        let token = !matches!(app.store.updates_token(url), Ok(None));
         let (list, error) = match &c.answer {
             Ok(l) => (l.as_slice(), None),
             Err(code) => (&[][..], Some(code)),
         };
         let mut packages = Vec::new();
         for e in list {
-            let mut v = serde_json::to_value(e).map_err(ApiError::internal)?;
+            let mut v = package(e);
             v["state"] = app.entry_state(e, &state.sources).into();
             packages.push(v);
         }
         Ok(Json(json!({
-            "configured": true, "url": app.config.updates_url, "checked": time(c.time),
-            "error": error, "packages": packages,
+            "configured": true, "url": url, "checked": time(c.time),
+            "error": error, "packages": packages, "token": token,
         })))
+    })
+    .await
+}
+
+/// The description of a package; its parts carry their times in seconds.
+pub(super) fn package(info: &impl serde::Serialize) -> Value {
+    let mut v = json!(info);
+    for part in ["layers", "sources"] {
+        if let Some(list) = v[part].as_array_mut() {
+            list.iter_mut().for_each(super::sources::times);
+        }
+    }
+    v
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Token {
+    token: Zeroizing<String>,
+}
+
+pub async fn token_set(
+    State(app): State<Arc<App>>,
+    Extension(ip): Extension<Ip>,
+    Extension(p): Extension<Principal>,
+    Body(b): Body<Token>,
+) -> ApiResult<StatusCode> {
+    // It goes into a header.
+    if !token_ok(&b.token) {
+        return Err(ApiError::bad_request(
+            "a token is 1 to 2048 printable latin characters without spaces",
+        ));
+    }
+    change_token(app, p.event("updates.token", ip), Some(b.token)).await
+}
+
+pub async fn token_delete(
+    State(app): State<Arc<App>>,
+    Extension(ip): Extension<Ip>,
+    Extension(p): Extension<Principal>,
+) -> ApiResult<StatusCode> {
+    change_token(app, p.event("updates.token.delete", ip), None).await
+}
+
+pub fn token_ok(t: &str) -> bool {
+    (1..=2048).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_graphic())
+}
+
+async fn change_token(
+    app: Arc<App>,
+    e: crate::store::AuditEvent,
+    token: Option<Zeroizing<String>>,
+) -> ApiResult<StatusCode> {
+    blocking(&app, move |app| {
+        let url = app.config.updates_url.as_deref();
+        let url = url.ok_or_else(ApiError::not_found)?;
+        let token = token.as_ref().map(|t| t.as_str());
+        app.store.updates_token_set(url, token, e.target(url))?;
+        app.updates.forget();
+        Ok(StatusCode::NO_CONTENT)
     })
     .await
 }
@@ -206,6 +283,9 @@ pub async fn history(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<Value>>>
 }
 
 fn unusable(e: mappackage::Error) -> ApiError {
+    if let mappackage::Error::Io { .. } = e {
+        return ApiError::internal(e);
+    }
     tracing::warn!(error = %e, "a package cannot be previewed");
     ApiError::new(StatusCode::CONFLICT, e.code(), "the package is not usable")
 }
@@ -262,7 +342,7 @@ pub async fn preview(
             }
         };
         out["installable"] = out["error"].is_null().into();
-        out["info"] = json!(info);
+        out["info"] = package(&info);
         Ok(Json(out))
     })
     .await

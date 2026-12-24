@@ -2,14 +2,17 @@
 
 mod batch;
 mod data;
+mod help;
 mod package;
 mod server;
 mod split;
 mod world;
 
 use clap::{Parser, Subcommand};
+use clitext::{Lang, tr};
 use maps_server::Mode;
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 #[derive(Parser)]
 #[command(name = "jmaps", version, about = "Jafari Maps command line")]
@@ -21,6 +24,10 @@ struct Cli {
     /// air-gapped mode nothing here opens a connection to the internet.
     #[arg(long, global = true, env = "JMAPS_MODE", default_value = "on-premise")]
     mode: Mode,
+    /// Language of messages and help; by default that of the locale. JSON,
+    /// codes of errors and the journal of the server do not depend on it.
+    #[arg(long, global = true, env = "JMAPS_LANG", value_enum)]
+    lang: Option<Lang>,
     #[command(subcommand)]
     command: Command,
 }
@@ -29,9 +36,10 @@ struct Cli {
 fn may_connect(mode: Mode) -> anyhow::Result<()> {
     anyhow::ensure!(
         mode != Mode::AirGapped,
-        "this installation is air-gapped (JMAPS_MODE): nothing is downloaded here. \
-         Build the map where there is internet and bring it as a package: \
-         `jmaps package create` there, `jmaps package install` here"
+        tr!(
+            kk: "бұл орнату оқшауланған (air-gapped, JMAPS_MODE): мұнда ештеңе жүктелмейді. Картаны интернет бар жерде жинап, пакет түрінде әкеліңіз: онда `jmaps package create`, мұнда `jmaps package install`",
+            ru: "эта установка изолирована (air-gapped, JMAPS_MODE): здесь ничего не загружается. Соберите карту там, где есть интернет, и привезите пакетом: там `jmaps package create`, здесь `jmaps package install`",
+            en: "this installation is air-gapped (JMAPS_MODE): nothing is downloaded here. Build the map where there is internet and bring it as a package: `jmaps package create` there, `jmaps package install` here")
     );
     Ok(())
 }
@@ -85,8 +93,11 @@ enum Command {
     State(server::State),
 }
 
-fn main() -> anyhow::Result<()> {
-    let cli = Cli::parse();
+fn main() -> ExitCode {
+    clitext::start(help::TEXTS, run)
+}
+
+fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.command {
         Command::Regions => data::regions(),
         Command::Fetch(o) => {

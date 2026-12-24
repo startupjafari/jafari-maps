@@ -126,6 +126,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "arraydeque"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
+
+[[package]]
 name = "arrayvec"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -435,7 +441,6 @@ checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
  "num-traits",
- "serde",
  "windows-link 0.2.1",
 ]
 
@@ -489,6 +494,17 @@ name = "clap_lex"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
+
+[[package]]
+name = "clitext"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "dataengine",
+ "geosource",
+ "mappackage",
+]
 
 [[package]]
 name = "cmov"
@@ -676,11 +692,11 @@ dependencies = [
  "base64",
  "blake3",
  "bytes",
- "chrono",
  "csv",
  "flate2",
  "geocore",
  "geosource",
+ "jiff",
  "parquet",
  "quick-xml",
  "rusqlite",
@@ -706,6 +722,7 @@ dependencies = [
  "blake3",
  "chacha20poly1305",
  "clap",
+ "clitext",
  "dataengine",
  "geobuild",
  "geocore",
@@ -1453,12 +1470,48 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "jiff"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "379ed44bd4e16d3926160e2b3a78b79ca0952ef5c037f124f554842ba272ef92"
+dependencies = [
+ "jiff-core",
+ "jiff-static",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+]
+
+[[package]]
+name = "jiff-core"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0df46fc314b4f458aee614afcd8676ed6cb3637413aa359d47d2646cbc038b79"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "jiff-static"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27b729c549d3efb5855b3c80b0ee8ee1850d56330a127382fe2760965741c1f3"
+dependencies = [
+ "jiff-core",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "jmaps"
 version = "0.3.0"
 dependencies = [
  "anyhow",
  "blake3",
  "clap",
+ "clitext",
  "dataengine",
  "geobuild",
  "geocore",
@@ -1732,11 +1785,11 @@ dependencies = [
  "anyhow",
  "base64",
  "blake3",
- "chrono",
  "geobuild",
  "geocore",
  "geoformat",
  "geosource",
+ "jiff",
  "rayon",
  "ring",
  "rustix",
@@ -1758,9 +1811,9 @@ dependencies = [
  "blake3",
  "bytes",
  "chacha20poly1305",
- "chrono",
  "dataengine",
  "datahub",
+ "flate2",
  "geobuild",
  "geocore",
  "geoformat",
@@ -1770,6 +1823,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "jiff",
  "ldap3",
  "mappackage",
  "parquet",
@@ -1780,6 +1834,7 @@ dependencies = [
  "rustix",
  "rustls",
  "rustls-native-certs",
+ "saphyr",
  "self_cell",
  "serde",
  "serde_json",
@@ -2583,6 +2638,28 @@ name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
+name = "saphyr"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0f11167c67bce89a26f450f8621bcc6faff72d463a717db7c4f30d9c94a23b55"
+dependencies = [
+ "hashlink",
+ "ordered-float",
+ "saphyr-parser",
+ "thiserror",
+]
+
+[[package]]
+name = "saphyr-parser"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8af5472a0fd13242ab1e30a2ae6290d5b875a095dd17b21c26d01d556cf766bd"
+dependencies = [
+ "arraydeque",
+ "thiserror",
+]
 
 [[package]]
 name = "schannel"

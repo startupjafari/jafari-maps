@@ -166,7 +166,7 @@ fn csv(r: &mut dyn BufRead, each: &mut dyn FnMut(Address)) -> Result<u64> {
 }
 
 /// One record by RFC 4180; `false` at the end of the file.
-fn csv_row(r: &mut dyn BufRead, row: &mut Vec<String>) -> Result<bool> {
+pub(crate) fn csv_row(r: &mut dyn BufRead, row: &mut Vec<String>) -> Result<bool> {
     row.clear();
     let mut raw = Vec::new();
     // A quoted field may contain line breaks: a record ends at a line end

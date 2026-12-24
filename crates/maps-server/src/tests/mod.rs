@@ -4,6 +4,7 @@ mod access;
 mod catalog;
 mod client;
 mod content;
+mod contract;
 mod data_center;
 mod directory;
 mod factor;
@@ -16,6 +17,7 @@ mod openapi;
 #[path = "../../../routing/tests/common/mod.rs"]
 mod osm;
 mod sources;
+mod statistics;
 mod terrain;
 mod updates;
 mod world;

@@ -1,4 +1,4 @@
-import { Button, ConfirmDialog, Dialog, Note, PasswordField, Select, Switch, toast } from '@jafari/maps-ui';
+import { Button, ConfirmDialog, Dialog, Note, Select, Switch, TextField, toast } from '@jafari/maps-ui';
 import { ArrowLeft, Check, Download, FileUp, KeyRound, Pencil, PlugZap, RefreshCw, Trash2, Users, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useLang, useT } from '../../../i18n';
@@ -7,7 +7,7 @@ import { go } from '../../../lib/nav';
 import {
   anyName, cancelSource, deleteKey, deleteSource, exportUrl, getRuns, getVersions, hasFailed, intervals, isBusy, patchSource, putKey, rollbackSource,
   type Run, type SourceState, type SourceVersion, syncSource, testSource, type TestReport,
-  isRaster,
+  isRaster, readArea,
 } from '../../../lib/sources';
 import { AccessDialog } from '../../places/AccessDialog';
 import { Failure } from '../../search/SearchSheet';
@@ -15,6 +15,7 @@ import { useLive } from '../data/useLive';
 import { reject } from '../data/Versions';
 import { Table, TableSkeleton } from '../Table';
 import { ImportDialog } from './AddDialog';
+import { KeyDialog } from './KeyDialog';
 import { amountOf, audience, droppedText, FormError, Link, nameOfSource, refused, sentence, sourceProblem, StateOf, themeName } from './parts';
 import { Report } from './Report';
 import { SourceForm } from './SourceForm';
@@ -27,6 +28,34 @@ interface Props {
   manageable: boolean;
   onChange(): Promise<void>;
   onBack(): void;
+}
+
+/** Which part of the world is kept. */
+function AreaField({ source: s, disabled, onSave }: { source: SourceState; disabled: boolean; onSave(area: SourceState['definition']['bbox'] | null): void }) {
+  const d = useT().admin.sources;
+  const now = s.area?.join(', ') ?? '';
+  const [text, setText] = useState(now);
+  const [error, setError] = useState<string>();
+  useEffect(() => setText(now), [now]);
+  return (
+    <form
+      className="settings__row"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const area = readArea(text);
+        if (text.trim() && !area) return setError(d.badArea);
+        setError(undefined);
+        onSave(area);
+      }}
+    >
+      <TextField label={d.areaOf} hint={d.areaHint} error={error} value={text} placeholder={s.definition.bbox.join(', ')} disabled={disabled} onChange={(e) => setText(e.target.value)} />
+      {text.trim() !== now && (
+        <Button type="submit" icon={Check} disabled={disabled}>
+          {d.change}
+        </Button>
+      )}
+    </form>
+  );
 }
 
 export function SourcePage({ source: s, taken, manageable, onChange, onBack }: Props) {
@@ -212,6 +241,7 @@ export function SourcePage({ source: s, taken, manageable, onChange, onBack }: P
                   </div>
                 </>
               )}
+              {remote && <AreaField source={s} disabled={!can || busy === 'area'} onSave={(area) => void act('area', () => patchSource(id, { area }), d.areaSaved)} />}
               {!s.access && !s.builtin && <Note tone="warning">{d.publicNow}</Note>}
               <div className="settings__line">
                 <span>
@@ -310,8 +340,10 @@ export function SourcePage({ source: s, taken, manageable, onChange, onBack }: P
       )}
       {ask === 'key' && (
         <KeyDialog
-          id={id}
-          name={name}
+          title={`${d.key}: ${name}`}
+          label={d.key}
+          hint={d.keyHint}
+          onSave={(key) => putKey(id, key)}
           onClose={() => setAsk(null)}
           onSaved={() => {
             setAsk(null);
@@ -526,52 +558,5 @@ function Versions({ list, tiles, held, disabled, onRollback }: { list: readonly 
         )
       }
     />
-  );
-}
-
-function KeyDialog({ id, name, onClose, onSaved }: { id: string; name: string; onClose(): void; onSaved(): void }) {
-  const t = useT();
-  const d = t.admin.sources;
-  const [key, setKey] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  return (
-    <Dialog title={`${d.key}: ${name}`} closeLabel={t.app.close} onClose={onClose}>
-      <form
-        className="stack"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          setBusy(true);
-          setError(null);
-          try {
-            await putKey(id, key.trim());
-            onSaved();
-          } catch (x) {
-            setError(sentence(x));
-            setBusy(false);
-          }
-        }}
-      >
-        <PasswordField
-          label={d.key}
-          hint={d.keyHint}
-          showLabel={d.keyShow}
-          hideLabel={d.keyHide}
-          autoComplete="off"
-          spellCheck={false}
-          required
-          maxLength={4096}
-          value={key}
-          onChange={(e) => setKey(e.target.value)}
-        />
-        <FormError>{error}</FormError>
-        <div className="jm-dialog__foot">
-          <Button onClick={onClose}>{t.app.cancel}</Button>
-          <Button variant="primary" type="submit" loading={busy} disabled={!key.trim()}>
-            {t.app.save}
-          </Button>
-        </div>
-      </form>
-    </Dialog>
   );
 }

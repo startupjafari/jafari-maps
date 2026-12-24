@@ -1,0 +1,79 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "gibs-land-temperature"
+readiness = "ready"
+group = "live"
+theme = "weather"
+color = "#e8590c"
+icon = "thermometer"
+shape = "raster"
+kind = "observation"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Жер бетінің температурасы, күндіз (VIIRS)"
+ru = "Температура поверхности земли днём (VIIRS)"
+en = "Land surface temperature by day (VIIRS)"
+
+[about]
+kk = "Топырақтың, қардың немесе жамылғының температурасы, ауанікі емес: жазда айырмасы 20 °C асады. Бұлт астында мәлімет жоқ."
+ru = "Температура почвы, снега или крон, а не воздуха: летом разница больше 20 °C. Под облаками данных нет."
+en = "Temperature of soil, snow or canopy, not of the air: in summer they differ by more than 20 °C. No data under clouds."
+
+[license]
+id = "LicenseRef-NASA-open-data"
+attribution = "NASA GIBS/EOSDIS"
+url = "https://www.earthdata.nasa.gov/learn/use-data/data-use-policy"
+store = true
+redistribute = true
+commercial = true
+notice = "We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Observing System Data and Information System (EOSDIS)."
+
+[request]
+format = "wms"
+urls = ["https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_NOAA20_L3_Land_Surface_Temp_Daily_Day/default/{day}/GoogleMapsCompatible_Level7/{z}/{y}/{x}.png"]
+window = "2d"
+max_bytes = 2000000
+
+[schedule]
+every = "24h"
+fresh_for = "96h"
+at_least = "6h"
+
+[raster]
+layer = "VIIRS_NOAA20_L3_Land_Surface_Temp_Daily_Day"
+min_zoom = 0
+max_zoom = 4
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 6 }
+
+[[legend]]
+color = "#0047ff"
+names = { kk = "−36 °C", ru = "−36 °C", en = "−36 °C" }
+
+[[legend]]
+color = "#00b3ff"
+names = { kk = "−23 °C", ru = "−23 °C", en = "−23 °C" }
+
+[[legend]]
+color = "#1affc4"
+names = { kk = "−11 °C", ru = "−11 °C", en = "−11 °C" }
+
+[[legend]]
+color = "#66ff12"
+names = { kk = "2 °C", ru = "2 °C", en = "2 °C" }
+
+[[legend]]
+color = "#b3ff00"
+names = { kk = "14 °C", ru = "14 °C", en = "14 °C" }
+
+[[legend]]
+color = "#fffd00"
+names = { kk = "27 °C", ru = "27 °C", en = "27 °C" }
+
+[[legend]]
+color = "#ffbe00"
+names = { kk = "40 °C", ru = "40 °C", en = "40 °C" }
+
+[[legend]]
+color = "#ff7c00"
+names = { kk = "53 °C", ru = "53 °C", en = "53 °C" }

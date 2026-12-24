@@ -87,7 +87,19 @@ function Places() {
                 </span>
               </button>
               <IconButton label={`${t.app.edit}: ${p.name}`} icon={Pencil} size={18} onClick={() => setEditing(p)} />
-              <IconButton label={`${t.app.delete}: ${p.name}`} icon={Trash2} size={18} onClick={() => void removePlace(p).catch(fail)} />
+              <IconButton
+                label={`${t.app.delete}: ${p.name}`}
+                icon={Trash2}
+                size={18}
+                onClick={(e) => {
+                  const li = e.currentTarget.closest('li');
+                  const next = li?.nextElementSibling ?? li?.previousElementSibling;
+                  removePlace(p)
+                    // The button goes away with its row: the keyboard stays in the list.
+                    .then(() => (next?.querySelector('button') ?? document.querySelector<HTMLElement>('#sheet h2'))?.focus())
+                    .catch(fail);
+                }}
+              />
             </li>
           ))}
         </ul>

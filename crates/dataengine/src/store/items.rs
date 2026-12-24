@@ -3,7 +3,7 @@
 use super::{connect, lock, prepare};
 use crate::model::Object;
 use crate::quality::{bounds, fold};
-use crate::{Changes, Error, Query, Result};
+use crate::{Changes, Error, Place, Query, Result};
 use anyhow::Context;
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
@@ -550,23 +550,28 @@ fn parse(r: &Row, column: usize) -> Result<Object> {
     Ok(serde_json::from_slice(raw).context("a damaged object")?)
 }
 
-pub fn query(c: &Connection, v: u64, q: &Query, now: i64) -> Result<(Vec<Object>, u64)> {
+/// `FROM …` with everything a query asks for but the text; its arguments.
+fn asked(v: u64, q: &Query, now: i64) -> Result<(String, Vec<Value>)> {
     let mut args = vec![Value::Integer(v as i64), Value::Integer(now)];
-    let mut sql = String::from("SELECT o.names, o.body FROM ");
     let visible = "o.since <= ?1 AND o.till > ?1 AND (o.until IS NULL OR o.until > ?2)";
-    if let Some(b) = q.bbox {
+    let mut sql = if let Some(b) = q.bbox {
         if !b.iter().all(|v| v.is_finite()) {
             return Err(Error::Invalid("bbox".into()));
         }
         args.extend(b.map(Value::Real));
-        // The tree keeps rounded numbers: it finds, the columns decide.
-        sql += &format!(
-            "boxes b CROSS JOIN items o ON o.row = b.row
-             WHERE b.w <= ?5 AND b.e >= ?3 AND b.s <= ?6 AND b.n >= ?4 AND {IN_BOX} AND {visible}"
-        );
+        // The tree keeps rounded numbers: it finds, the columns decide. For
+        // a large part of the world reading in order is faster than finding.
+        if b[2] - b[0] > 120.0 {
+            format!("FROM items o WHERE {IN_BOX} AND {visible}")
+        } else {
+            format!(
+                "FROM boxes b CROSS JOIN items o ON o.row = b.row
+                 WHERE b.w <= ?5 AND b.e >= ?3 AND b.s <= ?6 AND b.n >= ?4 AND {IN_BOX} AND {visible}"
+            )
+        }
     } else {
-        sql += &format!("items o WHERE {visible}");
-    }
+        format!("FROM items o WHERE {visible}")
+    };
     if !q.categories.is_empty() {
         let marks: Vec<_> = q
             .categories
@@ -579,22 +584,44 @@ pub fn query(c: &Connection, v: u64, q: &Query, now: i64) -> Result<(Vec<Object>
             .collect();
         sql += &format!(" AND o.category IN ({})", marks.join(","));
     }
-    let text = fold(q.text.as_deref().unwrap_or(""));
-    let words: Vec<&str> = text.split_whitespace().take(16).collect();
+    Ok((sql, args))
+}
+
+/// Words of a search in folded names.
+struct Words(Vec<String>);
+
+impl Words {
+    fn of(q: &Query) -> Self {
+        let text = fold(q.text.as_deref().unwrap_or(""));
+        let words = text.split_whitespace().take(16);
+        Self(words.map(Into::into).collect())
+    }
+
+    fn fit(&self, r: &Row, column: usize) -> rusqlite::Result<bool> {
+        if self.0.is_empty() {
+            return Ok(true);
+        }
+        let names = r.get_ref(column)?.as_str()?;
+        Ok(names
+            .lines()
+            .any(|n| self.0.iter().all(|w| n.contains(w.as_str()))))
+    }
+}
+
+pub fn query(c: &Connection, v: u64, q: &Query, now: i64) -> Result<(Vec<Object>, u64)> {
+    let (from, args) = asked(v, q, now)?;
+    let words = Words::of(q);
     let (mut out, mut total) = (Vec::new(), 0);
-    if words.is_empty() && q.limit == 0 {
-        let sql = sql.replacen("o.names, o.body", "count(*)", 1);
+    if words.0.is_empty() && q.limit == 0 {
+        let sql = format!("SELECT count(*) {from}");
         let n: i64 = c.query_row(&sql, params_from_iter(args), |r| r.get(0))?;
         return Ok((out, n as u64));
     }
-    let mut stmt = c.prepare(&sql)?;
+    let mut stmt = c.prepare(&format!("SELECT o.names, o.body {from}"))?;
     let mut rows = stmt.query(params_from_iter(args))?;
     while let Some(r) = rows.next()? {
-        if !words.is_empty() {
-            let names = r.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
-            if !names.lines().any(|n| words.iter().all(|w| n.contains(w))) {
-                continue;
-            }
+        if !words.fit(r, 0)? {
+            continue;
         }
         total += 1;
         if out.len() < q.limit {
@@ -604,6 +631,39 @@ pub fn query(c: &Connection, v: u64, q: &Query, now: i64) -> Result<(Vec<Object>
     Ok((out, total))
 }
 
+/// Where the objects are, without reading them: a map of the whole world has
+/// hundreds of thousands and shows some hundreds of marks. `limit` is not for
+/// this.
+pub fn places(c: &Connection, v: u64, q: &Query, now: i64) -> Result<Vec<Place>> {
+    let (from, args) = asked(v, q, now)?;
+    let words = Words::of(q);
+    let names = if words.0.is_empty() { "''" } else { "o.names" };
+    let sql = format!("SELECT {names}, o.row, o.id, o.w, o.s, o.e, o.n {from}");
+    let mut stmt = c.prepare(&sql)?;
+    let mut rows = stmt.query(params_from_iter(args))?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next()? {
+        if words.fit(r, 0)? {
+            out.push(Place {
+                row: r.get(1)?,
+                id: r.get::<_, String>(2)?.into(),
+                bounds: [r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?],
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Objects of [`places`]; one that was forgotten meanwhile is `None`.
+pub fn at(c: &Connection, rows: &[i64]) -> Result<Vec<Option<Object>>> {
+    let mut q = c.prepare_cached("SELECT body FROM items WHERE row = ?1")?;
+    let one = |row: &i64| {
+        let mut rows = q.query([row])?;
+        rows.next()?.map(|r| parse(r, 0)).transpose()
+    };
+    rows.iter().map(one).collect()
+}
+
 pub fn object(c: &Connection, v: u64, id: &str, now: i64) -> Result<Object> {
     let mut q = c.prepare_cached(
         "SELECT body FROM items WHERE id = ?1 AND since <= ?2 AND till > ?2
@@ -611,6 +671,14 @@ pub fn object(c: &Connection, v: u64, id: &str, now: i64) -> Result<Object> {
     )?;
     let mut rows = q.query(params![id, v as i64, now])?;
     parse(rows.next()?.ok_or(Error::NotFound)?, 0)
+}
+
+/// Ids of what is in a version, for sources with few items.
+pub fn ids(c: &Connection, v: u64) -> Result<Vec<String>> {
+    let mut q =
+        c.prepare_cached("SELECT id FROM items WHERE since <= ?1 AND till > ?1 ORDER BY id")?;
+    let rows = q.query_map([v as i64], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 pub fn tile(c: &Connection, v: u64, id: &str) -> Result<Option<(Vec<u8>, &'static str)>> {

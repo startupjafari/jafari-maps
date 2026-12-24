@@ -108,7 +108,8 @@ fn url(u: &str, internal: bool) -> Check {
         let tail = &rest[at + 1..];
         let end = tail.find('}').ok_or("address: an unclosed {")?;
         let known = [
-            "west", "south", "east", "north", "since", "key", "z", "x", "y",
+            "west", "south", "east", "north", "since", "day", "key", "z", "x", "y", "date", "hour",
+            "step",
         ];
         if !known.contains(&&tail[..end]) {
             return Err(format!("address: unknown {{{}}}", &tail[..end]));
@@ -126,12 +127,12 @@ impl Request {
         for u in &self.urls {
             url(u, internal)?;
         }
-        let since = self.urls.iter().any(|u| u.contains("{since}"));
+        let since = self.urls.iter().any(|u| moves(u));
         match &self.window {
             Some(w) if seconds(w).is_none_or(|s| s == 0 || s > 10 * YEAR) => {
                 return Err("window: not a duration like 30d".into());
             }
-            None if since => return Err("window: needed for {since}".into()),
+            None if since => return Err("window: needed for {since} and {day}".into()),
             _ => {}
         }
         if self.headers.len() > 16 {
@@ -210,6 +211,136 @@ impl SameEvent {
     }
 }
 
+impl Grid {
+    fn check(&self, internal: bool) -> Check {
+        let bad = |s: &str| Err(format!("grid: {s}"));
+        url(&self.index, internal)?;
+        let hours: BTreeSet<_> = self.runs.iter().collect();
+        if hours.is_empty() || hours.len() != self.runs.len() || self.runs.iter().any(|h| *h > 23) {
+            return bad("runs: different hours of a day");
+        }
+        if seconds(&self.ready_after).is_none_or(|s| s > 2 * 86400) {
+            return bad("ready_after: up to 2d");
+        }
+        let steps = &self.steps;
+        if !(1..=64).contains(&steps.len())
+            || !steps.is_sorted_by(|a, b| a < b)
+            || steps[0] == 0
+            || steps.iter().any(|s| *s > 400)
+        {
+            return bad("steps: 1 to 64 ascending hours, up to 400");
+        }
+        if self.min_zoom > self.max_zoom || self.max_zoom > 10 {
+            return bad("zooms: up to 10");
+        }
+        if !(1..=16).contains(&self.fields.len()) || !(1..=16).contains(&self.layers.len()) {
+            return bad("1 to 16 fields and layers");
+        }
+        let mut ids = BTreeSet::new();
+        for f in &self.fields {
+            if !slug(&f.id, 32) || !ids.insert(&f.id) {
+                return bad("a wrong or repeated field");
+            }
+            let param = |p: &String| {
+                (1..=16).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric())
+            };
+            if ![1, 2].contains(&f.params.len())
+                || f.codes.len() != f.params.len()
+                || !f.params.iter().all(param)
+            {
+                return bad("params: one or two, each with its code");
+            }
+            if f.sum && f.params.len() != 1 {
+                return bad("sum: not of a vector");
+            }
+            text("unit", &f.unit, 16)?;
+            let numbers = [f.scale, f.offset, f.precision];
+            if numbers.iter().any(|v| !v.is_finite() || v.abs() > 1e9) || f.precision < 1e-6 {
+                return bad("scale, offset, precision");
+            }
+        }
+        let mut layers = BTreeSet::new();
+        for l in &self.layers {
+            if !slug(&l.id, 15) || !layers.insert(&l.id) || !slug(&l.icon, 48) {
+                return bad("a wrong or repeated layer");
+            }
+            if !ids.contains(&l.field) {
+                return bad("a layer of no field");
+            }
+            color("grid", &l.color)?;
+            for b in &l.bands {
+                color("grid", &b.1)?;
+            }
+            if !(1..=32).contains(&l.bands.len())
+                || l.bands.iter().any(|b| !b.0.is_finite())
+                || !l.bands.is_sorted_by(|a, b| a.0 < b.0)
+            {
+                return bad("bands: 1 to 32, ascending");
+            }
+        }
+        Ok(())
+    }
+
+    /// Id of a layer in the catalogue. Ids of sources have no `_`.
+    pub fn layer_id(source: &str, layer: &GridLayer) -> String {
+        format!("{source}_{}", layer.id)
+    }
+}
+
+impl Statistics {
+    fn check(&self, d: &Definition, all: bool) -> Check {
+        let bad = |what: &str| Err(format!("statistics: {what}"));
+        let r = d.request.as_ref().filter(|r| r.format == Format::Xlsx);
+        let steady = |r: &&Request| r.paging.is_none() && !r.urls.iter().any(|u| u.contains('{'));
+        let Some(r) = r.filter(steady) else {
+            return bad("only for fixed addresses of the format xlsx");
+        };
+        if r.urls.len() != self.tables.len() || self.derived.len() > 32 {
+            return bad("a table for each address");
+        }
+        if d.shape != Shape::Area || d.kind != Kind::Reference {
+            return bad("the shape is area and the kind is reference");
+        }
+        let mut ids = BTreeSet::from(["kato", "year"]);
+        for t in &self.tables {
+            let id = &t.id;
+            if !ids.insert(id) || !d.mapping.props.iter().any(|p| p.id == *id) {
+                return bad(&format!("a repeated table or one without a prop: {id:.64}"));
+            }
+            text("sheet", &t.sheet, 100)?;
+            if !t.page.is_empty() {
+                url(&t.page, false)?;
+            }
+            for s in t.under.iter().chain(&t.row) {
+                text("under, row", s, 300)?;
+            }
+            let fits = match t.layout {
+                Layout::Years => true,
+                Layout::Across => t.row.is_some(),
+                Layout::List => t.under.is_some(),
+            };
+            if !fits || !(1900..2100).contains(&t.from) || t.decimals > 6 {
+                return bad(&format!("a wrong table {id:.64}"));
+            }
+            names("about", &t.about, 2000, false, all)?;
+        }
+        for n in &self.derived {
+            let table = |id: &str| self.tables.iter().any(|t| t.id == id);
+            let people = n.per == Per::Area || table("population");
+            if !slug(&n.id, 64) || !ids.insert(&n.id) || !table(&n.of) || !people {
+                return bad(&format!("a wrong number {:.64}", n.id));
+            }
+            if !(n.times.is_finite() && n.times > 0.0) || n.decimals > 6 {
+                return bad("times");
+            }
+            text("unit", &n.unit, 40)?;
+            names("names", &n.names, 200, true, all)?;
+            names("about", &n.about, 2000, true, all)?;
+        }
+        Ok(())
+    }
+}
+
 impl Definition {
     pub fn builtin(name: &str, toml: &str) -> Check<Self> {
         let d: Self = toml::from_str(toml).map_err(|e| e.to_string())?;
@@ -230,12 +361,32 @@ impl Definition {
         }
         if let Some(r) = &self.request {
             r.check(self.internal)?;
-            if (r.format == Format::Wms) != (self.shape == Shape::Raster) {
-                return Err("shape: raster and wms go together".into());
+            let pictures = matches!(r.format, Format::Wms | Format::Grib2);
+            if pictures != (self.shape == Shape::Raster) {
+                return Err("shape: raster goes with wms and grib2".into());
+            }
+            if (r.format == Format::Grib2) != self.grid.is_some() {
+                return Err("grid: only and always for grib2".into());
             }
         }
-        if (self.shape == Shape::Raster) != self.raster.is_some() && self.has_data() {
+        let drawn = self.raster.is_some() || self.grid.is_some();
+        if (self.shape == Shape::Raster) != drawn && self.has_data() {
             return Err("raster: only and always for the shape raster".into());
+        }
+        if let Some(g) = &self.grid {
+            if self.raster.is_some() {
+                return Err("raster: not together with grid".into());
+            }
+            g.check(self.internal)?;
+            // The key of the source is sent there too.
+            let urls = self.request.iter().flat_map(|r| &r.urls);
+            if urls.clone().next().is_some() && !urls.clone().any(|u| host(u) == host(&g.index)) {
+                return Err("grid: the index is on another host".into());
+            }
+            // Ids of layers have 64 characters at most.
+            if self.id.len() > 48 {
+                return Err("id: up to 48 characters for a source of a model".into());
+            }
         }
         if let Some(r) = &self.raster {
             text("raster", &r.layer, 500)?;
@@ -311,6 +462,15 @@ impl Definition {
         if let Some(s) = &self.same_event {
             s.check(&self.mapping, self.shape)?;
         }
+        if let Some(s) = &self.statistics {
+            s.check(self, all)?;
+        } else if self
+            .request
+            .as_ref()
+            .is_some_and(|r| r.format == Format::Xlsx)
+        {
+            return Err("xlsx: only for tables of statistics".into());
+        }
 
         let time = |what: &str, s: &str| match seconds(s) {
             Some(v) if (1..=10 * YEAR).contains(&v) => Ok(v),
@@ -348,6 +508,14 @@ impl Definition {
             color("legend", &l.color)?;
             names("legend", &l.names, 200, true, all)?;
         }
+        if let Some(g) = &self.grid {
+            for f in &g.fields {
+                names("grid", &f.names, 200, true, all)?;
+            }
+            for l in &g.layers {
+                names("grid", &l.names, 200, true, all)?;
+            }
+        }
         self.check_mapping(&ids, all)
     }
 
@@ -369,6 +537,9 @@ impl Definition {
         }
         if m.props.len() > 64 {
             return Err("mapping: more than 64 props".into());
+        }
+        if m.missing.len() > 16 || m.missing.iter().any(|v| v.len() > 64) {
+            return Err("mapping: missing has more than 16 values or a long one".into());
         }
         let mut ids = BTreeSet::new();
         for p in &m.props {
@@ -507,6 +678,7 @@ mod tests {
                     style: String::new(),
                     min_zoom: 0,
                     max_zoom: 12,
+                    detail: None,
                 });
             },
         ];

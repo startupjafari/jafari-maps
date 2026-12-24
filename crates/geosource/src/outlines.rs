@@ -90,6 +90,19 @@ mod tests {
         let has = |id: &str, lon, lat| of(id).contains(Coord::from_degrees(lon, lat));
         assert!(has("kazakhstan", 76.95, 43.25) && !has("kazakhstan", 37.6, 55.7));
         assert!(has("caribbean", -59.55, 13.18) && has("new-zealand", -176.5, -44.0));
+        // Parts of countries touch, and overlap a little.
+        for (north, south, lat) in [
+            ("germany-north", "germany-south", 50.86),
+            ("france-north", "france-south", 46.87),
+            ("us-west-north", "us-west-south", 42.0),
+        ] {
+            let edges = [of(north).min.lat, of(south).max.lat].map(|v| f64::from(v) / 1e7 - lat);
+            assert!((edges[0] + 0.02).abs() < 1e-6 && (edges[1] - 0.02).abs() < 1e-6);
+        }
+        assert!(has("russia-east", -170.0, 66.0) && has("russia-west", 20.5, 54.7));
+        assert!(!has("russia-west", 60.6, 56.8) && has("russia-east", 60.6, 56.8));
+        assert!(has("germany-north", 10.0, 53.5) && !has("germany-north", 11.5, 48.1));
+        assert!(has("canada-north", -120.0, 65.0) && !has("canada-west", -120.0, 65.0));
         // The hole is Lesotho.
         assert!(limits("south-africa").iter().any(|p| !p.holes.is_empty()));
         assert!(limits("europe").is_empty() && limits("atlantis").is_empty());

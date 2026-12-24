@@ -4,9 +4,10 @@
 //! index next to its database: sorted ids and, for each, the block to read.
 
 use anyhow::{Context, ensure};
-use geocore::{BBox, Class, Feature, FeatureId, Geometry, Layer, SourceKind};
+use geocore::{BBox, Class, Coord, Feature, FeatureId, Geometry, Layer, SourceKind};
 use geoformat::features::FeatureFile;
 use geoformat::{Container, ContainerWriter, FileKind};
+use geosearch::Located;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -109,8 +110,33 @@ pub struct Card {
     names: BTreeMap<String, String>,
     position: [f64; 2],
     bbox: [f64; 4],
-    address: Option<String>,
+    /// From the search index in the wanted language; before that and without
+    /// an index, what the tags of the object say.
+    pub address: Option<String>,
     attrs: BTreeMap<String, String>,
+    #[serde(skip)]
+    place: Place,
+}
+
+#[derive(Debug)]
+struct Place {
+    id: FeatureId,
+    at: Coord,
+    bbox: BBox,
+    /// Street and number from its own tags.
+    street: Option<String>,
+}
+
+impl Card {
+    pub fn located(&self) -> Located<'_> {
+        Located {
+            id: self.place.id,
+            at: self.place.at,
+            bbox: self.place.bbox,
+            name: self.name.as_deref(),
+            street: self.place.street.as_deref(),
+        }
+    }
 }
 
 /// One card for everything stored under an id.
@@ -146,17 +172,17 @@ pub fn card(found: &[Feature], lang: &str) -> Option<Card> {
         return None;
     }
     let position = position(&main.geometry).unwrap_or_else(|| b.center());
-    let address = {
-        let street = get("addr:street").or_else(|| get("addr:place"));
-        let line = match (street, get("addr:housenumber")) {
-            (Some(s), Some(h)) => Some(format!("{s} {h}")),
-            (s, h) => s.or(h).map(str::to_owned),
-        };
-        line.map(|l| match get("addr:city") {
-            Some(c) => format!("{l}, {c}"),
-            None => l,
-        })
+    let street = match (
+        get("addr:street").or_else(|| get("addr:place")),
+        get("addr:housenumber"),
+    ) {
+        (Some(s), Some(h)) => Some(format!("{s} {h}")),
+        (s, h) => s.or(h).map(str::to_owned),
     };
+    let address = street.as_ref().map(|l| match get("addr:city") {
+        Some(c) => format!("{l}, {c}"),
+        None => l.clone(),
+    });
     Some(Card {
         id: format_id(main.id),
         class: class_name(main.class),
@@ -171,6 +197,12 @@ pub fn card(found: &[Feature], lang: &str) -> Option<Card> {
         ],
         address,
         attrs,
+        place: Place {
+            id: main.id,
+            at: position,
+            bbox: b,
+            street,
+        },
     })
 }
 
@@ -196,7 +228,6 @@ pub fn position(g: &Geometry) -> Option<geocore::Coord> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use geocore::Coord;
 
     #[test]
     fn ids() {

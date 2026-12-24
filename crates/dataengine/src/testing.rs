@@ -191,7 +191,181 @@ pub fn raster(id: &str) -> Definition {
         style: String::new(),
         min_zoom: 3,
         max_zoom: 4,
+        detail: None,
     });
     d.request.as_mut().unwrap().format = definition::Format::Wms;
     d
+}
+
+/// A GRIB2 message as a model would send it: the whole world by 10°, from
+/// 180° E like the files of ECMWF, 16 bits, thousandths.
+pub fn grib(code: [u8; 3], run: i64, hours: u8, sum: bool, f: impl Fn(f64, f64) -> f64) -> Vec<u8> {
+    let time = |t: i64| {
+        let t = crate::time::utc(t).unwrap();
+        let mut b = (t.year() as u16).to_be_bytes().to_vec();
+        b.extend([t.month(), t.day(), t.hour(), t.minute(), t.second()].map(|v| v as u8));
+        b
+    };
+    let angle = |v: f64| {
+        let n = (v.abs() * 1e6) as u32;
+        (if v < 0.0 { n | 1 << 31 } else { n }).to_be_bytes()
+    };
+    let mut out = Vec::new();
+    let mut section = |n: u8, data: &[u8]| {
+        out.extend((data.len() as u32 + 5).to_be_bytes());
+        out.push(n);
+        out.extend(data);
+    };
+    let mut s = vec![0, 98, 0, 0, 34, 0, 1];
+    s.extend(time(run));
+    s.extend([0, 1]);
+    section(1, &s);
+    let mut s = vec![0, 0, 0, 2, 172, 0, 0, 0, 0, 6];
+    s.extend([255; 15]);
+    for n in [36u32, 19, 0, u32::MAX] {
+        s.extend(n.to_be_bytes());
+    }
+    s.extend(angle(90.0));
+    s.extend(angle(180.0));
+    s.push(48);
+    for v in [-90.0, 170.0, 10.0, 10.0] {
+        s.extend(angle(v));
+    }
+    s.push(0);
+    section(3, &s);
+    let mut s = vec![
+        0,
+        0,
+        0,
+        if sum { 8 } else { 0 },
+        code[1],
+        code[2],
+        2,
+        0,
+        159,
+        0,
+        0,
+        0,
+        1,
+    ];
+    s.extend(u32::from(if sum { 0 } else { hours }).to_be_bytes());
+    s.extend([1, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0]);
+    if sum {
+        s.extend(time(run + i64::from(hours) * 3600));
+        s.extend([1, 0, 0, 0, 0, 1, 2, 1, 0, 0, 0, hours, 255, 0, 0, 0, 0]);
+    }
+    section(4, &s);
+    let mut s = 684u32.to_be_bytes().to_vec();
+    s.extend([0, 0]);
+    s.extend((-30_000f32).to_be_bytes());
+    s.extend([0, 0, 0, 3, 16, 0]);
+    section(5, &s);
+    section(6, &[255]);
+    let mut s = Vec::new();
+    for j in 0..19 {
+        for i in 0..36 {
+            let lon = (f64::from(i) * 10.0 + 360.0) % 360.0 - 180.0;
+            let v = f(lon, 90.0 - f64::from(j) * 10.0);
+            s.extend(
+                ((v * 1000.0).round() as i32 + 30_000)
+                    .to_be_bytes()
+                    .split_at(2)
+                    .1,
+            );
+        }
+    }
+    section(7, &s);
+    out.extend(b"7777");
+    let mut whole = b"GRIB\0\0".to_vec();
+    whole.extend([code[0], 2]);
+    whole.extend((out.len() as u64 + 16).to_be_bytes());
+    whole.extend(out);
+    whole
+}
+
+/// Temperature, rain and wind 6 and 12 hours after 00 and 12 UTC.
+pub fn model(id: &str) -> Definition {
+    let mut d = definition(id);
+    d.shape = definition::Shape::Raster;
+    d.kind = definition::Kind::Forecast;
+    d.bbox = [-180.0, -90.0, 180.0, 90.0];
+    d.mapping = Default::default();
+    d.schedule.fresh_for = "36h".into();
+    let r = d.request.as_mut().unwrap();
+    r.format = definition::Format::Grib2;
+    r.urls = vec!["https://example.org/{date}/{hour}/{step}.grib2".into()];
+    d.grid = Some(
+        toml::from_str(
+            r##"
+            index = "https://example.org/{date}/{hour}/{step}.index"
+            runs = [0, 12]
+            ready_after = "7h"
+            steps = [6, 12]
+            min_zoom = 0
+            max_zoom = 7
+            fields = [
+              { id = "t", unit = "°C", params = ["2t"], codes = [[0, 0, 0]], precision = 0.1, names = { ru = "Т" } },
+              { id = "p", unit = "mm", params = ["tp"], codes = [[0, 1, 193]], scale = 1000.0, precision = 0.1, sum = true, names = { ru = "О" } },
+              { id = "w", unit = "m/s", params = ["10u", "10v"], codes = [[0, 2, 2], [0, 2, 3]], precision = 0.1, names = { ru = "В" } },
+            ]
+            layers = [
+              { id = "warm", field = "t", color = "#112233", icon = "dot", names = { ru = "Т" }, open = true, bands = [[-10.0, "#0000ff"], [0.0, "#ff0000"]] },
+              { id = "rain", field = "p", color = "#112233", icon = "dot", names = { ru = "О" }, bands = [[0.2, "#00ff00"]] },
+            ]
+            "##,
+        )
+        .unwrap(),
+    );
+    d
+}
+
+/// Files of [`model`] of one run: `t` = latitude / 10 + step, rain grows in
+/// the east only, the wind is 3 to the east and 4 to the north.
+pub fn model_files(run: i64) -> std::collections::HashMap<String, Vec<u8>> {
+    let start = crate::time::utc(run).unwrap();
+    let mut out = std::collections::HashMap::new();
+    for step in [6u8, 12] {
+        let h = f64::from(step);
+        let all = [
+            (
+                "2t",
+                grib([0, 0, 0], run, step, false, |_, lat| lat / 10.0 + h),
+            ),
+            (
+                "tp",
+                grib([0, 1, 193], run, step, true, |lon, _| {
+                    if lon >= 0.0 { h * h / 1000.0 } else { 0.0 }
+                }),
+            ),
+            ("10u", grib([0, 2, 2], run, step, false, |_, _| 3.0)),
+            ("10v", grib([0, 2, 3], run, step, false, |_, _| 4.0)),
+        ];
+        let (mut index, mut file) = (String::new(), Vec::new());
+        for (name, m) in all {
+            let (date, time) = (start.strftime("%Y%m%d"), start.strftime("%H%M"));
+            index += &format!(
+                "{{\"domain\": \"g\", \"date\": \"{date}\", \"time\": \"{time}\", \"step\": \"{step}\", \"levtype\": \"sfc\", \"param\": \"{name}\", \"_offset\": {}, \"_length\": {}}}\n",
+                file.len(),
+                m.len()
+            );
+            file.extend(m);
+        }
+        let at = start.strftime("https://example.org/%Y%m%d/%H/");
+        out.insert(format!("{at}{step}.index"), index.into_bytes());
+        out.insert(format!("{at}{step}.grib2"), file);
+    }
+    out
+}
+
+impl Bench {
+    /// Serves files with parts of them, 404 for others.
+    pub fn files(&self, files: std::collections::HashMap<String, Vec<u8>>) {
+        self.answers(move |g| {
+            let all = files.get(&g.url).ok_or(NetError::Http(404))?;
+            Ok(match g.range {
+                Some((a, b)) => reply(all.get(a as usize..=b as usize).ok_or(NetError::Damaged)?),
+                None => reply(all.clone()),
+            })
+        });
+    }
 }

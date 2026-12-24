@@ -280,7 +280,8 @@ fn silent_and_superfluous_connections_are_closed() {
 fn refusal(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
     let mut c = Command::new(env!("CARGO_BIN_EXE_jmaps-hub"));
     for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("JMAPS_") {
+        let n = name.to_string_lossy();
+        if n.starts_with("JMAPS_") || n.starts_with("LC_") || n == "LANG" {
             c.env_remove(name);
         }
     }
@@ -326,6 +327,18 @@ fn nothing_is_given_out_openly_by_mistake() {
         &[("JMAPS_HUB_INSECURE", ""), ("JMAPS_HUB_TLS_CERT", "")],
     );
     assert!(e.contains("--insecure"), "{e}");
+    // Tokens need TLS whatever is said, and a file that is named has to be there.
+    let open = ["0.0.0.0:0", "--insecure"];
+    datahub::access::create(&t.join("tokens"), "office").unwrap();
+    let e = refusal(t, &open, &[("JMAPS_HUB_TOKENS", "tokens")]);
+    assert!(e.contains("tokens do not travel"), "{e}");
+    let e = refusal(t, &[own, "--tokens", "lost"], &[]);
+    assert!(e.contains("lost"), "{e}");
+    let e = refusal(t, &["0.0.0.0:0"], &[("JMAPS_LANG", "ru")]);
+    assert!(
+        e.starts_with("Ошибка: ") && e.contains("открыт в сеть"),
+        "{e}"
+    );
     // One of the two, by an argument or a variable.
     let e = refusal(t, &[own, "--tls-cert", "tls.crt"], &[]);
     assert!(e.contains("--tls-key"), "{e}");

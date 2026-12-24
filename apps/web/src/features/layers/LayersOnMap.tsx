@@ -1,10 +1,15 @@
 import type { JafariMap, LngLat, MapPointerEvent, OverlayHit } from '@jafari/maps';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLang, useT } from '../../i18n';
+import type { Dict } from '../../i18n/ru';
 import { type CatalogLayer, type LayerMarks, imageUrl, isBase, nameOf } from '../../lib/catalog';
-import { useNav } from '../../lib/nav';
+import { go, useNav } from '../../lib/nav';
+import { markTitle } from '../../lib/thingName';
 import { useMap, useMapClick, useMapColors, useOverlay } from '../../map/controller';
+import { useForecasts, useForecastTime } from '../forecast/store';
+import { OPENS } from '../object/subject';
 import { classOpacity, draw, type Drawn } from './draw';
+import { StatisticsOnMap } from '../statistics/StatisticsOnMap';
 import { useMarkLoader, useMarks } from './marks';
 import { openMark, openObject } from './pick';
 import { spread } from './spread';
@@ -27,7 +32,7 @@ interface Found {
   above: boolean;
 }
 
-function find(hits: readonly OverlayHit[], lang: 'kk' | 'ru' | 'en', group: (n: number) => string): Found | null {
+function find(hits: readonly OverlayHit[], lang: 'kk' | 'ru' | 'en', t: Dict): Found | null {
   for (const h of hits) {
     const [ours, id = '', part] = h.overlay.split('/');
     const s = ours === 'cat' ? onMap.get(id) : undefined;
@@ -35,7 +40,7 @@ function find(hits: readonly OverlayHit[], lang: 'kk' | 'ru' | 'en', group: (n: 
     const title = nameOf(s.layer.names, lang, s.layer.id);
     if (part?.startsWith('points')) {
       const m = s.marks.marks[s.drawn.points[Number(part.slice(6))]?.of[h.index] ?? -1];
-      if (m) return { name: m.n > 1 ? `${title}. ${group(m.n)}` : m.name || title, open: () => openMark(s.layer, m), above: true };
+      if (m) return { name: m.n > 1 ? `${title}. ${t.catalog.group(m.n)}` : markTitle(m, s.layer, lang, t).title || title, open: () => openMark(s.layer, m), above: true };
     } else {
       const i = part === 'lines' ? s.drawn.lineOf[h.index] : part === 'areas' ? s.drawn.areaOf[h.index] : undefined;
       const x = i === undefined ? undefined : s.marks.shapes[i];
@@ -59,23 +64,32 @@ export function LayersOnMap() {
   const opacities = useOpacities();
   const list = catalog?.layers ?? [];
   const places = usePlaces(shown);
+  const forecast = useForecasts().length > 0;
   useClasses(map, classOpacity(list, choices, shown, (l) => opacityOf(l, opacities)));
 
-  const at = (e: MapPointerEvent, radius: number) => (map ? find(map.queryOverlays(e.point, radius), lang, t.catalog.group) : null);
+  const at = (e: MapPointerEvent, radius: number) => (map ? find(map.queryOverlays(e.point, radius), lang, t) : null);
   useMapClick((e) => {
     const touch = e.originalEvent instanceof PointerEvent && e.originalEvent.pointerType === 'touch';
     const found = at(e, touch ? 12 : 4);
+    // Numbers of the forecast where nothing else is.
+    if (!found && forecast && !e.features.some((f) => OPENS.has(f.layer))) {
+      go({ panel: 'here', here: e.lngLat });
+      return true;
+    }
     if (!found || (!found.above && e.features.some((f) => f.layer === 'poi' || f.layer === 'place'))) return false;
     found.open();
     return true;
   });
-  useHoverName(map, (p) => (map ? (find(map.queryOverlays(p, 3), lang, t.catalog.group)?.name ?? null) : null));
+  useHoverName(map, (p) => (map ? (find(map.queryOverlays(p, 3), lang, t)?.name ?? null) : null));
 
   return list
     .filter((l) => !isBase(l) && isOn(l, choices))
-    .map((l) =>
-      l.geometry === 'raster' ? <PictureOnMap key={l.id} layer={l} opacity={opacityOf(l, opacities)} /> : <MarksOnMap key={l.id} layer={l} marks={shown[l.id]} at={places[l.id]} opacity={opacityOf(l, opacities)} />,
-    );
+    .map((l) => {
+      const look = { layer: l, opacity: opacityOf(l, opacities) };
+      if (l.statistics) return <StatisticsOnMap key={l.id} {...look} />;
+      if (l.geometry === 'raster') return <PictureOnMap key={l.id} {...look} />;
+      return <MarksOnMap key={l.id} {...look} marks={shown[l.id]} at={places[l.id]} />;
+    });
 }
 
 const NOWHERE = {};
@@ -120,11 +134,19 @@ function MarksOnMap({ layer, marks, at, opacity }: { layer: CatalogLayer; marks:
 function PictureOnMap({ layer, opacity }: { layer: CatalogLayer; opacity: number }) {
   const map = useMap();
   const r = layer.raster;
+  const at = useForecastTime(layer)?.at ?? null;
   const id = `cat/${layer.id}`;
+  // A part of the picture is there closer than the rest: outside it has nothing at those zooms.
+  const closer = useMarks((s) => {
+    const v = s.view?.bbox;
+    const b = r?.detail?.bbox;
+    return !!v && !!b && v[0] >= b[0] && v[1] >= b[1] && v[2] <= b[2] && v[3] <= b[3];
+  });
   useEffect(() => {
-    if (r) map?.setImageOverlay(id, { url: imageUrl(layer), minZoom: r.minZoom, maxZoom: r.maxZoom, bounds: r.bbox, opacity });
+    const part = closer ? r?.detail : null;
+    if (r) map?.setImageOverlay(id, { url: imageUrl(layer, at), minZoom: r.minZoom, maxZoom: part?.maxZoom ?? r.maxZoom, bounds: part?.bbox ?? r.bbox, opacity });
     // Another version has other addresses.
-  }, [map, id, r?.version, opacity]);
+  }, [map, id, r?.version, at, closer, opacity]);
   useEffect(() => () => map?.setImageOverlay(id, null), [map, id]);
   return null;
 }
@@ -152,7 +174,7 @@ function useClasses(map: JafariMap | null, wanted: Record<string, number>) {
 }
 
 /** Marks have no labels: the name of the one under the mouse. A finger opens the card at once. */
-function useHoverName(map: JafariMap | null, nameAt: (p: [number, number]) => string | null) {
+export function useHoverName(map: JafariMap | null, nameAt: (p: [number, number]) => string | null, any = () => onMap.size > 0) {
   const fn = useRef(nameAt);
   fn.current = nameAt;
   useEffect(() => {
@@ -170,7 +192,7 @@ function useHoverName(map: JafariMap | null, nameAt: (p: [number, number]) => st
     };
     const move = (e: PointerEvent) => {
       hide();
-      if (e.pointerType !== 'mouse' || e.buttons || !onMap.size) return;
+      if (e.pointerType !== 'mouse' || e.buttons || !any()) return;
       timer = setTimeout(() => {
         // Another thing lies over the map here: a pin or a button.
         if (!(e.target instanceof Element) || e.target.closest('.pin')) return;

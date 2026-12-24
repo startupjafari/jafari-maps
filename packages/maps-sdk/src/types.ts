@@ -282,6 +282,11 @@ export interface JafariMap {
    */
   setPalette(p: Partial<Record<Theme, Palette>> | null): void;
   setBuildings3d(on: boolean): void;
+  /**
+   * Borders that the data marks as disputed: `solid`, like any other (at the start), or `dashed`.
+   * Data sets built before 1.0 carry no such marks and look the same either way.
+   */
+  setDisputedBorders(style: 'solid' | 'dashed'): void;
   setProjection(p: Projection): void;
   setRelief(r: Partial<Relief>): void;
   relief(): Relief;

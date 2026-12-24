@@ -41,6 +41,32 @@ CARIBBEAN = "TT BB LC AG KN DM GD VC KY TC VG VI AI MS SX MF BL AW CW BQ".split(
 PARTS = {
     "us": {"us-midwest": 2577, "us-northeast": 1825, "us-pacific": 173, "us-south": 4188, "us-west": 3436},
 }
+# Extracts whose roads do not fit into 5 GB of memory: cut by straight lines, a
+# little over them on both sides. Ways are cut whole, so roads go on in the
+# next part. [west, south, east, north] in degrees and megabytes: sums over the
+# extracts of their regions on the pages of Geofabrik, 2026-12-24, those on the
+# line by eye. `jmaps world split` counts the real sizes.
+OVER = 0.02
+CUTS = {
+    "germany": {"south": ([-180, -90, 180, 50.86], 2340), "north": ([-180, 50.86, 180, 90], 2560)},
+    "france": {"south": ([-180, -90, 180, 46.87], 2570), "north": ([-180, 46.87, 180, 90], 2520)},
+    # The end of Chukotka is beyond the 180th meridian.
+    "russia": {"west": ([-100, -90, 54.7, 90], 2530), "east": ([54.7, -90, 260, 90], 1660)},
+    "canada": {
+        "west": ([-180, -90, -95.15, 60], 1950), "east": ([-95.15, -90, 180, 60], 2600),
+        "north": ([-180, 60, 180, 90], 1950),
+    },
+    "us-south": {"west": ([-180, -90, -83, 90], 2100), "east": ([-83, -90, 180, 90], 2090)},
+    "us-west": {"south": ([-180, -90, 180, 42], 2450), "north": ([-180, 42, 180, 90], 990)},
+}
+# Words for parts, ours: no open source has names of these parts.
+SIDES = {
+    "north": ("солтүстік", "север", "north"), "south": ("оңтүстік", "юг", "south"),
+    "west": ("батыс", "запад", "west"), "east": ("шығыс", "восток", "east"),
+    "northeast": ("солтүстік-шығыс", "северо-восток", "northeast"),
+    "midwest": ("Орта Батыс", "Средний Запад", "Midwest"),
+    "pacific": ("Тынық мұхит", "Тихий океан", "Pacific"),
+}
 # Codes that the index lacks, first those that give the name.
 CODES = {
     "comores": ["KM"], "kosovo": ["XK"], "canary-islands": ["ES"],
@@ -106,6 +132,35 @@ def outline(key):
     return rings
 
 
+def clipped(rings, box):
+    """Sutherland and Hodgman; rings of several pieces keep edges along the
+    line, which do not matter to a test of points."""
+    far = [box[0] - OVER, box[1] - OVER, box[2] + OVER, box[3] + OVER]
+    out = []
+    for hole, ring in rings:
+        turn = 3_600_000_000 if box[2] > 180 and max(p[0] for p in ring) < 0 else 0
+        ring = [(x + turn, y) for x, y in ring]
+        for side, limit in enumerate(far):
+            limit, axis, sign = round(limit * 1e7), side % 2, 1 if side < 2 else -1
+            within = lambda p: (p[axis] - limit) * sign >= 0
+            new = []
+            for a, b in zip(ring[-1:] + ring[:-1], ring):
+                if within(a) != within(b):
+                    t = (limit - a[axis]) / (b[axis] - a[axis])
+                    p = [round(a[k] + t * (b[k] - a[k])) for k in (0, 1)]
+                    p[axis] = limit
+                    new.append(tuple(p))
+                if within(b):
+                    new.append(b)
+            ring = new
+            if not ring:
+                break
+        if len(ring) >= 3:
+            out.append((hole, [(x - turn, y) for x, y in ring]))
+    assert out
+    return out
+
+
 rows, divided = [], []
 whole = {part: key for key, parts in PARTS.items() for part in parts}
 for key in list(mb) + list(MORE) + list(whole):
@@ -122,12 +177,16 @@ for key in list(mb) + list(MORE) + list(whole):
     codes = [MORE[key]] if key in MORE else CODES.get(key) or p["iso3166-1:alpha2"]
     name = KEEP.get(key) or named([NAMES[key]] if key in NAMES else codes)
     if key in whole:
-        # No open source has these in Kazakh and Russian.
-        name = tuple(f"{n} ({p['name'].removeprefix('US ')})" for n in name)
+        side = SIDES[key.removeprefix("us-")]
+        name = tuple(f"{n} ({s})" for n, s in zip(name, side))
     a3 = A3.get(codes[0]) if len(codes) == 1 and key not in whole and key not in ("canary-islands", "ile-de-clipperton") else None
     size = PARTS[whole[key]][key] if key in whole else MORE_MB.get(key) or mb[key]
     top = path.split("/")[0]
-    (divided if key in PARTS else rows).append((key.split("/")[-1], path, top, codes + INSIDE.get(key, []), a3, name, size, key))
+    if key in CUTS:
+        for part, (box, size_there) in CUTS[key].items():
+            shown = tuple(f"{n[:-1]}, {s})" if n.endswith(")") else f"{n} ({s})" for n, s in zip(name, SIDES[part]))
+            rows.append((f"{key}-{part}", None, top, codes + INSIDE.get(key, []), None, shown, size_there, key, box))
+    (divided if key in PARTS or key in CUTS else rows).append((key.split("/")[-1], path, top, codes + INSIDE.get(key, []), a3, name, size, key))
 rows.append(("caribbean", "central-america", "central-america", CARIBBEAN, None,
              named([NAMES["caribbean"]]), 798.06, "central-america"))
 rows.sort()
@@ -144,10 +203,11 @@ use super::{{Origin, Region}};
 pub(super) const COUNTRIES: &[Region] = &["""]
 q = lambda s: json.dumps(s, ensure_ascii=False)
 def line(row):
-    rid, path, top, codes, a3, name, size, _ = row
+    rid, path, top, codes, a3, name, size = row[:7]
+    origin = f"Origin::Geofabrik({q(path)})" if path else "Origin::Cut"
     return (
         f"    Region {{ id: {q(rid)}, names: [{', '.join(map(q, name))}], "
-        f"origin: Origin::Geofabrik({q(path)}), country: {f'Some({q(a3)})' if a3 else 'None'}, "
+        f"origin: {origin}, country: {f'Some({q(a3)})' if a3 else 'None'}, "
         f"iso: &[{', '.join(map(q, codes))}], continent: {q(top)}, kilobytes: {round(max(size, 0.01) * 1000)} }},")
 
 
@@ -176,6 +236,8 @@ blob = bytearray(varint(len(rows)))
 for r in rows:
     body = bytearray()
     rings = outline(r[7])
+    if len(r) > 8:
+        rings = clipped(rings, r[8])
     body += varint(len(rings))
     for hole, ring in rings:
         body += varint(int(hole)) + varint(len(ring))

@@ -1,0 +1,57 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "jrc-surface-water"
+readiness = "ready"
+group = "nature"
+theme = "water"
+color = "#0000ff"
+icon = "waves"
+shape = "raster"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Жер үсті суы, 1984–2021 (JRC)"
+ru = "Поверхностная вода, 1984–2021 (JRC)"
+en = "Surface water, 1984–2021 (JRC)"
+
+[about]
+kk = "Су 38 жылда қаншалық жиі байқалғаны: Арал мен Балқаштың тартылуы, маусымдық көлдер. Landsat суреттері."
+ru = "Как часто за 38 лет на месте видели воду: усыхание Арала и Балхаша, сезонные озёра. По снимкам Landsat."
+en = "How often water was seen in 38 years: the shrinking of the Aral Sea and Balkhash, seasonal lakes. From Landsat images."
+
+[license]
+id = "LicenseRef-Copernicus-free-use"
+attribution = "Source: EC JRC/Google"
+url = "https://global-surface-water.appspot.com/download"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "wms"
+urls = ["https://storage.googleapis.com/global-surface-water/tiles2021/occurrence/{z}/{x}/{y}.png"]
+max_bytes = 2000000
+
+[schedule]
+every = "90d"
+fresh_for = "3650d"
+at_least = "1h"
+
+[raster]
+layer = "occurrence"
+min_zoom = 0
+max_zoom = 4
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 7 }
+
+[[legend]]
+color = "#0000ff"
+names = { kk = "Әрқашан су", ru = "Вода всегда", en = "Water always" }
+
+[[legend]]
+color = "#800080"
+names = { kk = "Уақыттың жартысы", ru = "Половину времени", en = "Half of the time" }
+
+[[legend]]
+color = "#ff0000"
+names = { kk = "Сирек", ru = "Редко", en = "Rarely" }

@@ -13,7 +13,7 @@ pub mod table;
 
 use crate::data::{Dataset, Source};
 use crate::store::Theme;
-use dataengine::definition::{Definition, Names, Readiness, Shape};
+use dataengine::definition::{Definition, Grid, GridLayer, Names, Readiness, Shape};
 use dataengine::{Engine, SourceState, Status};
 use geocore::mercator::WorldPoint;
 use geocore::{Class, Coord, Geometry, Polygon};
@@ -28,7 +28,7 @@ pub const LANGS: [&str; 3] = ["kk", "ru", "en"];
 /// The map is told to be stale when its extract is older.
 const MAP_FRESH_FOR: i64 = 90 * 24 * 3600;
 /// Objects of a source read for one window.
-const SOURCE_LIMIT: usize = 50_000;
+const SOURCE_LIMIT: usize = 500_000;
 
 /// Category of a kind in [`View`]: not in the layer.
 const OUT: u8 = u8::MAX;
@@ -155,6 +155,9 @@ impl View {
         window: Option<WorldBox>,
         mut f: impl FnMut(usize, u8),
     ) {
+        let shaped = self.geometry != table::Geometry::Point;
+        let classes = self.classes.iter().map(|k| k.0);
+        index.runs_ahead(c, classes, window, shaped && window.is_some());
         for (class, kinds) in &self.classes {
             for i in index.runs(*class, window).flatten() {
                 let category = kinds[usize::from(c.kinds[i])];
@@ -268,7 +271,9 @@ pub fn matching(index: &LayerIndex, words: &[String]) -> geoformat::Result<Match
     if words.is_empty() {
         return Ok(None);
     }
-    Ok(Some(index.columns()?.matching(words)))
+    let c = index.columns()?;
+    index.text_ahead(&c);
+    Ok(Some(c.matching(words)))
 }
 
 /// One dataset of those a layer of the map is made of.
@@ -342,6 +347,11 @@ pub fn map_marks(parts: &[Part], ask: &Ask) -> geoformat::Result<Marks> {
     let id_of =
         |n: usize, i: usize| crate::features::format_id(geocore::FeatureId(columns[n].ids[i]));
     let (groups, mut truncated) = grouper.finish();
+    for (n, (p, c)) in parts.iter().zip(&columns).enumerate() {
+        let alone = groups.iter().filter(|g| g.n == 1 && g.first >> PART == n);
+        let alone: Vec<usize> = alone.map(|g| g.first & ((1 << PART) - 1)).collect();
+        p.index.names_ahead(c, &alone);
+    }
     let marks = groups
         .iter()
         .map(|g| {
@@ -364,6 +374,7 @@ pub fn map_marks(parts: &[Part], ask: &Ask) -> geoformat::Result<Marks> {
         if order.is_empty() {
             continue;
         }
+        p.index.names_ahead(&columns[n], &order);
         p.index.shapes(&order, w.zoom, |k, g| {
             let Some((d, vertices)) = draw(g, w) else {
                 return true;
@@ -506,77 +517,92 @@ pub fn source_marks(
     let Some(categories) = chosen(only, ask.categories) else {
         return Ok(Marks::default());
     };
-    let (objects, found) = engine.query(
+    let mut places = engine.places(
         &d.id,
         &dataengine::Query {
             bbox: Some(w.cells_bbox()),
             categories,
             text: (!ask.words.is_empty()).then(|| ask.words.join(" ")),
-            limit: SOURCE_LIMIT,
+            limit: 0,
         },
     )?;
-    let mut truncated = found > objects.len() as u64;
+    // Such a source does not come from the network; a file may be one.
+    let mut truncated = places.len() > SOURCE_LIMIT;
+    places.truncate(SOURCE_LIMIT);
     let (mut total, mut repeated) = (0, 0);
     let mut grouper = Grouper::new(w);
-    let (mut shapes, mut room) = (Vec::new(), MAX_VERTICES);
+    let mut drawn = Vec::new();
+    for (i, p) in places.iter().enumerate() {
+        let [west, south, east, north] = p.bounds;
+        let b = index::world_box(&geocore::BBox {
+            min: Coord::from_degrees(west, south),
+            max: Coord::from_degrees(east, north),
+        });
+        let inside = intersects(&b, &w.exact);
+        if repeats(&p.id) {
+            repeated += u64::from(inside);
+            continue;
+        }
+        total += u64::from(inside);
+        if !marks::shows(&b, w.zoom) {
+            let middle = Coord::from_degrees((west + east) / 2.0, (south + north) / 2.0);
+            let at = WorldPoint::from_coord(middle);
+            if intersects(&w.cells, &[at.x, at.y, at.x, at.y]) {
+                grouper.add(at, i);
+            }
+        } else if inside {
+            drawn.push(((b[2] - b[0]).max(b[3] - b[1]), i));
+        }
+    }
     let look = |category: &Option<String>| {
         let id = category.as_ref()?;
         d.categories.iter().find(|c| c.id == *id)
     };
     let color = |c: &Option<String>| look(c).and_then(|c| c.color.clone());
     let name = |n: &Names| pick(n, ask.lang).map(str::to_owned);
-    for (i, o) in objects.iter().enumerate() {
-        let g = geometry_of(&o.geometry);
-        let Some(at) = crate::features::position(&g) else {
+
+    // The largest first: what does not fit is the least seen.
+    drawn.sort_unstable_by_key(|(size, i)| (std::cmp::Reverse(*size), *i));
+    truncated |= drawn.len() > MAX_SHAPES;
+    drawn.truncate(MAX_SHAPES);
+    let wanted: Vec<_> = drawn.iter().map(|d| &places[d.1]).collect();
+    let (mut shapes, mut room) = (Vec::new(), MAX_VERTICES);
+    for o in engine.objects_at(&d.id, &wanted)?.into_iter().flatten() {
+        let Some((drawn, vertices)) = draw(&geometry_of(&o.geometry), w) else {
             continue;
         };
-        let at = WorldPoint::from_coord(at);
-        let b = index::world_box(&g.bbox());
-        let inside = intersects(&b, &w.exact);
-        if repeats(&o.id) {
-            repeated += u64::from(inside);
+        if vertices > room {
+            truncated = true;
             continue;
         }
-        total += u64::from(inside);
-        if matches!(g, Geometry::Points(_)) || !marks::shows(&b, w.zoom) {
-            if intersects(&w.cells, &[at.x, at.y, at.x, at.y]) {
-                grouper.add(at, i);
-            }
-        } else if inside && let Some((drawn, vertices)) = draw(&g, w) {
-            if vertices > room || shapes.len() == MAX_SHAPES {
-                truncated = true;
-                continue;
-            }
-            room -= vertices;
-            shapes.push(Drawing {
-                id: o.id.clone(),
-                drawn,
-                name: name(&o.names),
-                category: o.category.clone(),
-                color: color(&o.category),
-            });
-        }
+        room -= vertices;
+        shapes.push(Drawing {
+            drawn,
+            name: name(&o.names),
+            color: color(&o.category),
+            category: o.category,
+            id: o.id,
+        });
     }
     let (groups, more) = grouper.finish();
+    let single: Vec<_> = groups.iter().filter(|g| g.n == 1).collect();
+    let wanted: Vec<_> = single.iter().map(|g| &places[g.first]).collect();
+    let mut single = engine.objects_at(&d.id, &wanted)?.into_iter();
     let marks = groups.iter().map(|g| {
         let mut m = Mark::group(g);
-        if g.n == 1 {
-            let o = &objects[g.first];
-            m.id = Some(o.id.clone());
+        if g.n == 1
+            && let Some(o) = single.next().flatten()
+        {
             m.name = name(&o.names);
-            m.category = o.category.clone();
             m.color = color(&o.category);
             m.size = look(&o.category).and_then(|c| c.size);
+            m.category = o.category;
+            m.id = Some(o.id);
         }
         m
     });
     Ok(Marks {
-        // What was not read cannot be placed: then it is of the whole cells.
-        total: if found > objects.len() as u64 {
-            found
-        } else {
-            total
-        },
+        total,
         truncated: truncated || more,
         repeated,
         repeated_all: 0,
@@ -651,8 +677,8 @@ fn map_layer(
     let classes = view.classes.iter().filter_map(|c| c.0.info());
     let osm = d.manifest.sources.iter().find(|s| s.id == "osm");
     let observed = osm.and_then(|s| s.timestamp);
-    let created = chrono::DateTime::parse_from_rfc3339(&d.manifest.created);
-    let fetched = created.ok().map(|t| t.timestamp());
+    let created = d.manifest.created.parse::<jiff::Timestamp>();
+    let fetched = created.ok().map(|t| t.as_second());
     let stale = observed
         .or(fetched)
         .is_some_and(|t| now - t > MAP_FRESH_FOR);
@@ -709,6 +735,7 @@ pub fn map_layers(
 }
 
 pub fn source_layer(s: &SourceState, theme: Option<&Theme>) -> Value {
+    let license = s.license(crate::store::now());
     let d = &s.definition;
     let only = theme.map_or(&[][..], |t| &t.filter.categories);
     let shown = |id: &String| only.is_empty() || only.contains(id);
@@ -750,10 +777,10 @@ pub fn source_layer(s: &SourceState, theme: Option<&Theme>) -> Value {
             "name": pick(&d.names, 2).unwrap_or(&d.id),
             // `names` of the layer are those of a theme, if it is one.
             "names": d.names,
-            "license": d.license.id,
-            "attribution": d.license.attribution,
-            "url": d.license.url,
-            "notice": d.license.notice,
+            "license": license.id,
+            "attribution": license.attribution,
+            "url": license.url,
+            "notice": license.notice,
         },
         "time": current.map(|c| json!({
             "kind": d.kind,
@@ -764,6 +791,8 @@ pub fn source_layer(s: &SourceState, theme: Option<&Theme>) -> Value {
         "status": s.status,
         // Layers with the same word may have records of the same events.
         "same_event": same::group(s),
+        // To be asked for as values by territories, not as marks.
+        "statistics": d.statistics.is_some(),
         "version": current.map(|c| c.version.to_string()),
         "raster": match (&d.raster, current) {
             (Some(r), Some(c)) if d.shape == Shape::Raster => json!({
@@ -773,6 +802,11 @@ pub fn source_layer(s: &SourceState, theme: Option<&Theme>) -> Value {
         },
         "legend": legend,
     });
+    if let Some(r) = d.raster.as_ref().filter(|_| v["raster"].is_object())
+        && let Some(detail) = dataengine::formats::wms::detail(r, d.bbox)
+    {
+        v["raster"]["detail"] = json!(detail);
+    }
     if unattainable(d) {
         v["readiness"] = json!(d.readiness);
         v["reason"] = json!(d.reason);
@@ -781,6 +815,45 @@ pub fn source_layer(s: &SourceState, theme: Option<&Theme>) -> Value {
         dress(&mut v, t);
     }
     v
+}
+
+/// The layers of a model: one source, a layer for each picture of it.
+pub fn model_layers(s: &SourceState) -> Vec<Value> {
+    let Some(g) = &s.definition.grid else {
+        return Vec::new();
+    };
+    let current = s.current.as_ref();
+    let run = current.and_then(|c| c.observed);
+    let mut base = source_layer(s, None);
+    if let Some(t) = base["time"].as_object_mut() {
+        t.insert("issued".into(), json!(run.map(time)));
+    }
+    let one = |l: &GridLayer| {
+        let mut v = base.clone();
+        v["id"] = json!(Grid::layer_id(&s.definition.id, l));
+        v["names"] = json!(l.names);
+        v["color"] = json!(l.color);
+        v["icon"] = json!(l.icon);
+        let legend = dataengine::grid::legend(g, l);
+        let legend = legend.iter();
+        v["legend"] = legend
+            .map(|e| json!({"color": e.color, "size": null, "names": e.names}))
+            .collect();
+        let sum = g.fields.iter().any(|f| f.id == l.field && f.sum);
+        let before = run.into_iter().chain(s.times.iter().copied());
+        let times = before.zip(&s.times);
+        if let Some(c) = current.filter(|_| !s.times.is_empty()) {
+            v["raster"] = json!({
+                "version": c.version, "min_zoom": g.min_zoom, "max_zoom": g.max_zoom,
+                "bbox": s.definition.bbox, "layer": l.id,
+                "times": times.map(|(before, at)| json!({
+                    "at": time(*at), "since": sum.then(|| time(before)),
+                })).collect::<Vec<_>>(),
+            });
+        }
+        v
+    };
+    g.layers.iter().map(one).collect()
 }
 
 /// Groups in their order, only those with layers.

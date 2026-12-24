@@ -25,6 +25,7 @@ interface Look {
   opacity: Map<LayerGroup, number>;
   palettes: Record<Theme, FlatPalette>;
   buildings3d: boolean;
+  disputedDashed: boolean;
   projection: Projection;
   relief: Relief;
   padding: Required<Padding>;
@@ -115,6 +116,7 @@ class WebMap implements JafariMap {
       opacity: new Map(),
       palettes: flattenPalettes(o.palette),
       buildings3d: true,
+      disputedDashed: false,
       projection: 'mercator',
       relief: { shading: false, contours: false, surface: false },
       padding: full(0),
@@ -245,6 +247,7 @@ class WebMap implements JafariMap {
     for (const [g, v] of l.opacity) engine.set_opacity(g, v);
     this.pushPalettes(engine);
     engine.set_buildings_3d(l.buildings3d);
+    engine.set_disputed_dashed(l.disputedDashed);
     engine.set_globe(l.projection === 'globe');
     const t = this.o.dataset.terrain;
     if (t) {
@@ -576,6 +579,12 @@ class WebMap implements JafariMap {
   setBuildings3d(on: boolean): void {
     this.look.buildings3d = on;
     this.set((e) => e.set_buildings_3d(on));
+  }
+
+  setDisputedBorders(style: 'solid' | 'dashed'): void {
+    if (style !== 'solid' && style !== 'dashed') throw new TypeError(`Unknown style of borders: ${String(style)}`);
+    this.look.disputedDashed = style === 'dashed';
+    this.set((e) => e.set_disputed_dashed(style === 'dashed'));
   }
 
   setProjection(p: Projection): void {

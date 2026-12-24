@@ -7,7 +7,7 @@ color = "#1971c2"
 icon = "waves"
 shape = "raster"
 kind = "forecast"
-bbox = [46.0, 40.0, 88.0, 56.0]
+bbox = [-180.0, -90.0, 180.0, 90.0]
 
 [names]
 kk = "Су тасқыны болжамы, 15 күн (GloFAS)"
@@ -21,12 +21,12 @@ en = "Model forecast of Copernicus GloFAS: probability that river discharge exce
 
 [license]
 id = "LicenseRef-CEMS-FLOODS"
-attribution = "Generated using Copernicus Emergency Management Service information 2026"
+attribution = "Generated using Copernicus Emergency Management Service information {year}"
 url = "https://ewds.climate.copernicus.eu/licences/cems-floods"
 store = true
 redistribute = true
 commercial = true
-notice = "Generated using Copernicus Emergency Management Service information 2026. Neither the European Commission nor ECMWF is responsible for any use that may be made of the information it contains. For information only, not an official flood warning."
+notice = "Generated using Copernicus Emergency Management Service information {year}. Neither the European Commission nor ECMWF is responsible for any use that may be made of the information it contains. For information only, not an official flood warning."
 
 [request]
 format = "wms"
@@ -40,8 +40,10 @@ at_least = "6h"
 
 [raster]
 layer = "FloodSummary1_30"
-min_zoom = 3
-max_zoom = 6
+min_zoom = 0
+max_zoom = 4
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 6 }
 
 [[legend]]
 color = "#a700d5"

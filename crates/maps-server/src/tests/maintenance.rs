@@ -328,6 +328,100 @@ async fn slow_clients_and_too_many_connections_are_dropped() {
     assert_eq!(&buf, b"HTTP/1.1 503");
 }
 
+/// A client of HTTP/2 that only answers pings used to stay for ever.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_idle_http2_connection_is_closed() {
+    const PING: [u8; 9] = [0, 0, 8, 6, 0, 0, 0, 0, 0];
+    let s = TestServer::with(|_, c| {
+        c.limits.idle_timeout = Duration::from_millis(400);
+    })
+    .await;
+    let mut c = tokio::net::TcpStream::connect(s.handle.addr())
+        .await
+        .unwrap();
+    c.write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\0\0\0\x04\0\0\0\0\0")
+        .await
+        .unwrap();
+    let end = tokio::time::Instant::now() + Duration::from_secs(5);
+    let mut buf = [0; 256];
+    loop {
+        // Busy with pings all the time.
+        let _ = c.write_all(&[&PING[..], &[7; 8]].concat()).await;
+        match tokio::time::timeout(Duration::from_millis(50), c.read(&mut buf)).await {
+            Ok(Ok(0) | Err(_)) => break,
+            _ => assert!(tokio::time::Instant::now() < end, "still open"),
+        }
+    }
+}
+
+/// An answer that takes longer than a connection may idle is not cut.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_answer_is_not_idleness() {
+    struct Slow(usize, std::pin::Pin<Box<tokio::time::Sleep>>);
+    let pause = || Box::pin(tokio::time::sleep(Duration::from_millis(150)));
+    impl axum::body::HttpBody for Slow {
+        type Data = hyper::body::Bytes;
+        type Error = std::convert::Infallible;
+        fn poll_frame(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+            if self.0 == 0 {
+                return std::task::Poll::Ready(None);
+            }
+            std::task::ready!(self.1.as_mut().poll(cx));
+            self.0 -= 1;
+            let next = tokio::time::Instant::now() + Duration::from_millis(150);
+            self.1.as_mut().reset(next);
+            std::task::Poll::Ready(Some(Ok(hyper::body::Frame::data("part ".into()))))
+        }
+    }
+    let handler = move || async move { axum::body::Body::new(Slow(8, pause())) };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let server = tokio::spawn(crate::serve::run(
+        listener,
+        None,
+        axum::Router::new().route("/", axum::routing::get(handler)),
+        crate::serve::Gate {
+            limits: crate::Limits {
+                idle_timeout: Duration::from_millis(200),
+                ..crate::Limits::default()
+            },
+            proxies: Vec::new(),
+            permits: Arc::new(tokio::sync::Semaphore::new(8)),
+            metrics: Arc::default(),
+        },
+        stopped,
+    ));
+    let r = Client::new(addr).request("GET", "/", "", vec![]);
+    let io = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let r = exchange(io, r).await;
+    assert_eq!(&r.body[..], "part ".repeat(8).as_bytes());
+    stop.send(true).unwrap();
+    server.await.unwrap();
+}
+
+/// One address cannot take every connection; the others are still served.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_address_does_not_take_all_connections() {
+    let s = TestServer::with(|_, c| c.limits.ip_connections = 2).await;
+    let addr = s.handle.addr();
+    let mut held = Vec::new();
+    for _ in 0..2 {
+        held.push(tokio::net::TcpStream::connect(addr).await.unwrap());
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let mut third = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let mut buf = [0; 8];
+    let got = tokio::time::timeout(Duration::from_secs(5), third.read(&mut buf)).await;
+    assert!(matches!(got, Ok(Ok(0) | Err(_))), "{got:?}");
+    held.clear();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(s.client().get("/healthz").await.status, 200);
+}
+
 /// What stops expensive work when its client leaves, see [`crate::pool`].
 #[tokio::test(flavor = "multi_thread")]
 async fn a_request_is_dropped_with_its_connection() {
@@ -352,9 +446,12 @@ async fn a_request_is_dropped_with_its_connection() {
         listener,
         None,
         axum::Router::new().route("/", axum::routing::get(handler)),
-        crate::Limits::default(),
-        Arc::new(tokio::sync::Semaphore::new(8)),
-        Arc::default(),
+        crate::serve::Gate {
+            limits: crate::Limits::default(),
+            proxies: Vec::new(),
+            permits: Arc::new(tokio::sync::Semaphore::new(8)),
+            metrics: Arc::default(),
+        },
         stopped,
     ));
     let mut io = tokio::net::TcpStream::connect(addr).await.unwrap();
@@ -448,4 +545,133 @@ async fn a_backup_of_the_first_schema_is_restored() {
         .await
         .unwrap();
     check_first_schema(&cfg).await;
+}
+
+/// State directories and backups that the released 0.2.0 and 0.3.0 have made:
+/// invented people, real structures. `made.json` has what is needed to use
+/// them: a key of the API and recovery codes of the second factor.
+fn made_by_release(schema: u32) -> (std::path::PathBuf, Value) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/tests/fixtures")
+        .join(format!("schema{schema}"));
+    let made = std::fs::read(dir.join("made.json")).unwrap();
+    (dir, serde_json::from_slice(&made).unwrap())
+}
+
+fn put(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    std::fs::copy(from, to).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o600);
+    std::fs::set_permissions(to, mode).unwrap();
+}
+
+/// `code`: which of the recovery codes, each is good once.
+async fn check_release(cfg: &Config, made: &Value, code: usize) {
+    let handle = start(cfg.clone()).await.unwrap();
+    let addr = handle.addr();
+    let mut owner = Client::new(addr);
+    let mut sign_in = json!({"login": "owner", "password": PASSWORD});
+    let r = owner.post("/api/v1/auth/login", sign_in.clone()).await;
+    assert_eq!(r.code(), "totp_required", "the factor is still on");
+    sign_in["totp"] = made["recovery_codes"][code].clone();
+    let r = owner.post("/api/v1/auth/login", sign_in.clone()).await;
+    assert_eq!(r.status, 200, "{r:?}");
+    let again = Client::new(addr).post("/api/v1/auth/login", sign_in).await;
+    assert_eq!(again.code(), "totp_invalid", "a code is good once");
+
+    assert_eq!(
+        owner.get("/api/v1/places").await.json()[0]["name"],
+        "Before"
+    );
+    let layers = owner.get("/api/v1/layers").await.json();
+    let named = |n: &str| {
+        let all = layers.as_array().unwrap();
+        all.iter().find(|l| l["name"] == n).unwrap().clone()
+    };
+    assert_eq!(named("Hidden")["access"]["role"], "admin");
+    let path = format!("/api/v1/layers/{}", named("Layer")["id"].as_str().unwrap());
+    let mut key = Client::new(addr).bearer(made["key"].as_str().unwrap());
+    let body = key.get(&path).await.json();
+    assert_eq!(body["features"][0]["properties"]["title"], "Secret depot");
+    let mut aida = Client::new(addr);
+    let sign_in = json!({"login": "aida", "password": PASSWORD});
+    assert_eq!(aida.post("/api/v1/auth/login", sign_in).await.status, 200);
+    let seen = aida.get("/api/v1/layers").await.json();
+    assert_eq!(seen.as_array().unwrap().len(), 1, "{seen}");
+
+    if let Some(id) = made["source"].as_str() {
+        let sources = owner.get("/api/v1/sources").await.json();
+        let all = sources.as_array().unwrap();
+        let s = all.iter().find(|s| s["definition"]["id"] == id).unwrap();
+        assert_eq!(s["current"]["objects"], 3, "{s}");
+        assert_eq!(s["access"]["role"], "editor");
+        let object = format!("/api/v1/sources/{id}/objects/ef815170388405d424aa5ec9");
+        let card = owner.get(&object).await.json();
+        assert!(card["names"].to_string().contains("Pump 1"), "{card}");
+        assert_eq!(aida.get(&object).await.status, 404);
+        let themes = owner.get("/api/v1/themes").await.json();
+        assert_eq!(themes[0]["id"], made["theme"]);
+        let history = owner.get("/api/v1/data/history").await.json();
+        assert_eq!(history[0]["target"], id);
+    }
+    handle.shutdown().await;
+    let c1 = cfg.clone();
+    assert!(blocking(move || backup::verify_audit(&c1)).await.unwrap() > 8);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn states_of_released_versions_are_upgraded_and_restored() {
+    for schema in [2, 3] {
+        let (from, made) = made_by_release(schema);
+        // The program is replaced, the directory stays.
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = config(dir.path());
+        cfg.manage_data = true;
+        cfg.sources = true;
+        cfg.mode = crate::Mode::AirGapped;
+        let info: Value =
+            serde_json::from_slice(&std::fs::read(from.join("backup.json")).unwrap()).unwrap();
+        assert_eq!(info["schema"], schema);
+        for f in ["maps.db", "master.key"] {
+            put(&from.join(f), &cfg.state_dir.join(f));
+        }
+        for f in info["engine"].as_array().into_iter().flatten() {
+            let f = Path::new("engine").join(f["file"].as_str().unwrap());
+            put(&from.join(&f), &cfg.state_dir.join(&f));
+        }
+        check_release(&cfg, &made, 0).await;
+        check_release(&cfg, &made, 1).await;
+
+        // A copy made by the old program, on a new machine.
+        let dir = tempfile::tempdir().unwrap();
+        let new = Config {
+            data_dir: dir.path().join("data"),
+            state_dir: dir.path().join("state"),
+            ..cfg
+        };
+        std::fs::create_dir_all(&new.data_dir).unwrap();
+        put(&from.join("master.key"), &new.state_dir.join("master.key"));
+        let c1 = new.clone();
+        blocking(move || backup::restore(&c1, &from)).await.unwrap();
+        check_release(&new, &made, 0).await;
+    }
+}
+
+/// An older program must not touch what a newer one has written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_state_of_a_newer_version_is_refused() {
+    let (from, _) = made_by_release(2);
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config(dir.path());
+    for f in ["maps.db", "master.key"] {
+        put(&from.join(f), &cfg.state_dir.join(f));
+    }
+    let db = cfg.state_dir.join("maps.db");
+    let c = Connection::open(&db).unwrap();
+    c.pragma_update(None, "user_version", 999).unwrap();
+    drop(c);
+    let before = std::fs::read(&db).unwrap();
+    let e = start(cfg.clone()).await.err().unwrap();
+    assert!(format!("{e:#}").contains("newer"), "{e:#}");
+    assert!(std::fs::read(&db).unwrap() == before);
 }

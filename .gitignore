@@ -14,3 +14,4 @@ dist/
 !crates/maps-server/src/tests/fixtures/**
 *.jmp
 test-results/
+*.tsbuildinfo

@@ -116,6 +116,19 @@ pub const GEONAMES: Source = Source {
     notice: "",
 };
 
+/// Labels of Wikidata, joined to the map by the tag `wikidata`.
+pub const WIKIDATA: Source = Source {
+    id: "wikidata",
+    name: "Wikidata",
+    license: "CC0-1.0",
+    attribution: "Wikidata",
+    url: "https://www.wikidata.org/wiki/Wikidata:Licensing",
+    share_alike: false,
+    mergeable: true,
+    namespace: 4,
+    notice: "",
+};
+
 /// License of a source whose every file has its own; records of such files
 /// carry an identifier that [`terms`] knows.
 pub const PER_FILE: &str = "LicenseRef-PerFile";
@@ -127,6 +140,8 @@ pub const SOURCES: &[Source] = &[
     OVERTURE,
     OPENADDRESSES,
     GEONAMES,
+    WIKIDATA,
+    crate::cldr::SOURCE,
 ];
 
 /// What a license lets us do with a single record or file.
@@ -165,6 +180,9 @@ pub fn source(id: &str) -> Option<&'static Source> {
 pub enum Origin {
     /// Path on the Geofabrik server, for example `asia/kazakhstan`.
     Geofabrik(&'static str),
+    /// Part of a country that is too large to build at once: nobody publishes
+    /// it, `jmaps world split` cuts it out of the planet.
+    Cut,
     /// The whole planet from openstreetmap.org.
     Planet,
 }
@@ -240,18 +258,22 @@ impl Region {
     pub fn file_stem(&self) -> &'static str {
         match self.origin {
             Origin::Geofabrik(path) => path.rsplit('/').next().unwrap_or(path),
+            Origin::Cut => self.id,
             Origin::Planet => "planet",
         }
     }
 
-    /// Address of the newest file; the server redirects to a dated one.
+    /// Address of the newest file; the server redirects to a dated one. That
+    /// of a part of a country is the planet it is cut from.
     pub fn latest_url(&self) -> String {
         match self.origin {
             Origin::Geofabrik(path) => {
                 let name = self.file_stem();
                 format!("https://download.geofabrik.de/{path}/{name}-latest.osm.pbf")
             }
-            Origin::Planet => "https://planet.openstreetmap.org/pbf/planet-latest.osm.pbf".into(),
+            Origin::Cut | Origin::Planet => {
+                "https://planet.openstreetmap.org/pbf/planet-latest.osm.pbf".into()
+            }
         }
     }
 }
@@ -338,7 +360,7 @@ mod tests {
 
     #[test]
     fn the_world_has_every_country_once() {
-        assert_eq!(COUNTRIES.len(), 206);
+        assert_eq!(COUNTRIES.len(), 213);
         // The members of the United Nations and the two observers, from
         // https://www.un.org/en/about-us/member-states (24.12.2026).
         let members = "AF AL DZ AD AO AG AR AM AU AT AZ BS BH BD BB BY BE BZ BJ BT BO BA BW BR BN \
@@ -352,20 +374,26 @@ mod tests {
         assert_eq!(members.len(), 195);
         for code in members {
             let main = COUNTRIES.iter().filter(|r| r.iso.contains(&code)).count();
-            // Spain and France also have regions far away from them, and the
-            // United States are too large to build at once.
+            // Spain and France also have regions far away from them, and some
+            // countries are too large to build at once.
             let known = match code {
-                "ES" | "FR" => 2,
-                "US" => 5,
+                "ES" | "DE" | "RU" => 2,
+                "FR" | "CA" => 3,
+                "US" => 7,
                 _ => 1,
             };
             assert_eq!(main, known, "{code}");
         }
         for r in COUNTRIES {
             assert!(!crate::outlines::limits(r.id).is_empty(), "{}", r.id);
-            assert!(r.kilobytes > 0);
+            // Routes of more do not fit into 5 GB of memory.
+            assert!(r.kilobytes > 0 && r.kilobytes < 2_800_000, "{}", r.id);
         }
         assert_eq!(region("caribbean").unwrap().file_stem(), "central-america");
+        for whole in ["germany", "france", "russia", "canada"] {
+            assert!(region(whole).is_some() && !COUNTRIES.iter().any(|r| r.id == whole));
+        }
+        assert_eq!(iso2("DEU"), Some("DE"));
         assert_eq!(iso2("KAZ"), Some("KZ"));
         assert_eq!(iso2("USA"), Some("US"));
     }

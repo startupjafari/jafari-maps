@@ -51,6 +51,10 @@ pub struct Pictures {
 
 /// Tiles have 256 pixels, those of the map 512.
 const SHARPER: f64 = 1.0;
+/// Width of the soft edge where a layer ends, CSS pixels on the ground.
+const EDGE: f64 = 28.0;
+/// ... but not more than this part of the layer.
+const EDGE_SHARE: f64 = 0.08;
 /// A layer is hidden when its first zoom is this much too detailed.
 const SQUEEZE: f64 = 1.0;
 
@@ -262,7 +266,10 @@ impl Pictures {
             }
             all.push(
                 list.into_iter()
-                    .map(|p| Shown(p, l.clip(view, p.place)))
+                    .map(|p| Shown {
+                        patch: p,
+                        area: l.area(view, p.place),
+                    })
                     .collect(),
             );
         }
@@ -300,7 +307,7 @@ impl Pictures {
     pub fn sheets(&self, shown: &[Vec<Shown>]) -> Vec<Sheet<'_>> {
         let mut out = Vec::new();
         for (l, list) in self.layers.iter().zip(shown) {
-            for Shown(p, clip) in list {
+            for Shown { patch: p, area } in list {
                 let Some(Slot::Ready { gpu, .. }) = l.tiles.get(&p.source) else {
                     continue;
                 };
@@ -309,7 +316,9 @@ impl Pictures {
                 let m = (1u32 << d) - 1;
                 out.push(Sheet {
                     place: p.place,
-                    clip: *clip,
+                    clip: area.clip,
+                    bounds: area.bounds,
+                    edge: area.edge,
                     gpu,
                     window: [
                         f64::from(p.place.id.x & m) * share,
@@ -325,11 +334,21 @@ impl Pictures {
     }
 }
 
-/// A patch and the part of its place inside the bounds of the layer.
-pub struct Shown(Patch, [f32; 4]);
+pub struct Shown {
+    patch: Patch,
+    area: Area,
+}
+
+/// Where the layer lies, in units of one tile.
+struct Area {
+    /// The part of the tile inside the layer.
+    clip: [f32; 4],
+    bounds: [f32; 4],
+    edge: f32,
+}
 
 impl Layer {
-    fn clip(&self, view: &View, p: Placement) -> [f32; 4] {
+    fn area(&self, view: &View, p: Placement) -> Area {
         let (o, side) = local_rect(view, p);
         let corner = |w: World| {
             [
@@ -337,8 +356,28 @@ impl Layer {
                 (w.y - view.camera.center.y) * view.world_size,
             ]
         };
-        let (a, b) = (corner(self.picture.data.min), corner(self.picture.data.max));
-        let unit = |v: f64, i: usize| ((v - o[i]) / side * 4096.0).clamp(0.0, 4096.0) as f32;
-        [unit(a[0], 0), unit(a[1], 1), unit(b[0], 0), unit(b[1], 1)]
+        let (min, max) = (self.picture.data.min, self.picture.data.max);
+        let (a, b) = (corner(min), corner(max));
+        let unit = |v: f64, i: usize| (v - o[i]) / side * 4096.0;
+        let ends = [unit(a[0], 0), unit(a[1], 1), unit(b[0], 0), unit(b[1], 1)];
+        let span = (b[0] - a[0]).min(b[1] - a[1]) * EDGE_SHARE;
+        // The edge of the world is not the edge of the data.
+        let far = 1e7;
+        let last = 1e-6;
+        let open = [
+            min.x <= last,
+            min.y <= last,
+            max.x >= 1.0 - last,
+            max.y >= 1.0 - last,
+        ];
+        Area {
+            clip: ends.map(|v| v.clamp(0.0, 4096.0) as f32),
+            bounds: [0, 1, 2, 3].map(|i| match (open[i], i < 2) {
+                (true, true) => -far as f32,
+                (true, false) => far as f32,
+                _ => ends[i].clamp(-far, far) as f32,
+            }),
+            edge: (EDGE.min(span) / side * 4096.0).max(1e-3) as f32,
+        }
     }
 }

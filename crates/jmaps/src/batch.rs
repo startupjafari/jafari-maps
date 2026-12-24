@@ -9,6 +9,7 @@
 
 use crate::data::region_dir;
 use anyhow::{Context, Result, bail, ensure};
+use clitext::{Lang, say, tr};
 use geobuild::manifest;
 use geosource::fetch;
 use geosource::registry::{self, Region};
@@ -103,14 +104,23 @@ pub fn size(text: &str) -> Result<u64, String> {
     let unit = match &text[digits.len()..] {
         "GB" | "G" => 1_000_000_000,
         "MB" | "M" => 1_000_000,
-        _ => return Err("a size is like 40GB or 500MB".into()),
+        _ => {
+            return Err(tr!(
+                kk: "мөлшер 40GB не 500MB түрінде жазылады", ru: "размер пишут как 40GB или 500MB",
+                en: "a size is like 40GB or 500MB"));
+        }
     };
-    let n: u64 = digits.parse().map_err(|_| "not a number".to_owned())?;
-    n.checked_mul(unit).ok_or_else(|| "too large".into())
+    let n: u64 = digits
+        .parse()
+        .map_err(|_| tr!(kk: "бұл сан емес", ru: "это не число", en: "not a number"))?;
+    n.checked_mul(unit)
+        .ok_or_else(|| tr!(kk: "тым үлкен", ru: "слишком много", en: "too large"))
 }
 
 pub fn reserve(text: &str) -> Result<Reserve, String> {
-    let (dir, bytes) = text.rsplit_once(':').ok_or("expected DIR:SIZE")?;
+    let (dir, bytes) = text.rsplit_once(':').ok_or_else(
+        || tr!(kk: "DIR:SIZE күтілген", ru: "ожидалось DIR:SIZE", en: "expected DIR:SIZE"),
+    )?;
     Ok(Reserve {
         dir: dir.into(),
         bytes: size(bytes)?,
@@ -119,13 +129,15 @@ pub fn reserve(text: &str) -> Result<Reserve, String> {
 
 #[cfg(unix)]
 pub fn free(dir: &Path) -> Result<u64> {
-    let s = rustix::fs::statvfs(dir).with_context(|| format!("disk of {}", dir.display()))?;
+    let s = rustix::fs::statvfs(dir).with_context(|| dir.display().to_string())?;
     Ok(s.f_bavail.saturating_mul(s.f_frsize))
 }
 
 #[cfg(not(unix))]
 pub fn free(_: &Path) -> Result<u64> {
-    bail!("free space is only known on Linux and macOS")
+    bail!(tr!(
+        kk: "бос орын тек Linux пен macOS-та белгілі", ru: "свободное место известно только в Linux и macOS",
+        en: "free space is only known on Linux and macOS"))
 }
 
 // ---------------------------------------------------------------- journal --
@@ -204,7 +216,7 @@ const MEASURED: Rates = Rates {
 
 /// Extracts cut here have no authors, versions and times, so they are smaller
 /// than those of Geofabrik, whose sizes the list of regions has.
-const OWN: f64 = 0.8;
+const OWN: f64 = 0.945;
 /// Memory for the routes for a byte of the extract, see `docs/ROUTING.md`.
 const ROUTES_MEMORY: f64 = 1.7 / OWN;
 
@@ -262,12 +274,15 @@ fn choose(o: &Choice) -> Result<Vec<&'static Region>> {
     for id in o.only.iter().chain(&o.skip) {
         ensure!(
             registry::COUNTRIES.iter().any(|r| r.id == id),
-            "{id:?} is not a part of the world map; see `jmaps world plan`"
+            crate::world::not_a_part(id)
         );
     }
     for c in &o.continent {
         let known = |r: &Region| r.continent == c;
-        ensure!(registry::COUNTRIES.iter().any(known), "no continent {c:?}");
+        ensure!(
+            registry::COUNTRIES.iter().any(known),
+            tr!(kk: "{c:?} құрлығы жоқ", ru: "нет континента {c:?}", en: "no continent {c:?}")
+        );
     }
     let has = |l: &[String], v: &str| l.iter().any(|x| x == v);
     let mut list: Vec<&Region> = registry::COUNTRIES
@@ -335,14 +350,37 @@ fn plan(data: &Path, o: &Choice) -> Result<()> {
         .filter(|r| done(data, r.id).is_none())
         .collect();
     let rates = rates(&journal(data)?);
+    let (n, here) = (list.len(), list.len() - left.len());
+    say!(kk: "өңірлер: {n}, оның ішінде дайыны: {here}", ru: "регионов: {n}, из них готово: {here}", en: "regions: {n}, here already: {here}");
+    let head = match clitext::lang() {
+        Lang::Kk => [
+            "топ",
+            "өңір",
+            "үзінді МБ",
+            "карта МБ",
+            "бағыттар МБ",
+            "жиыны ГБ",
+        ],
+        Lang::Ru => [
+            "пачка",
+            "регион",
+            "исходник МБ",
+            "карта МБ",
+            "маршруты МБ",
+            "всего ГБ",
+        ],
+        Lang::En => [
+            "batch",
+            "region",
+            "source MB",
+            "map MB",
+            "routes MB",
+            "sum GB",
+        ],
+    };
     println!(
-        "{} regions, {} of them are here",
-        list.len(),
-        list.len() - left.len()
-    );
-    println!(
-        "{:>5} {:28} {:>10} {:>10} {:>12} {:>10}",
-        "batch", "region", "source MB", "map MB", "routes MB", "sum GB"
+        "{:>5} {:28} {:>11} {:>10} {:>12} {:>10}",
+        head[0], head[1], head[2], head[3], head[4], head[5]
     );
     let mut sum = 0;
     let all = batches(&left, o);
@@ -362,7 +400,7 @@ fn plan(data: &Path, o: &Choice) -> Result<()> {
                 before += result;
             }
             println!(
-                "{:>5} {:28} {:>10.1} {:>10.1} {:>12} {:>10.2}",
+                "{:>5} {:28} {:>11.1} {:>10.1} {:>12} {:>10.2}",
                 n + 1,
                 r.id,
                 source as f64 / 1e6,
@@ -376,37 +414,37 @@ fn plan(data: &Path, o: &Choice) -> Result<()> {
             );
         }
     }
-    println!(
-        "extracts {:.1} GB; the results take {:.1} GB, the data directory at most {:.1} GB at once",
-        gb(sources),
-        gb(sum),
-        gb(peak)
-    );
-    println!(
-        "estimated with {:.2} bytes of map and {:.2} of routes for a byte of an extract",
-        rates.map, rates.routes
-    );
-    let say = |dir: &Path, keep: u64, need: u64| -> Result<()> {
+    let (from, all, most) = (gb(sources), gb(sum), gb(peak));
+    say!(
+        kk: "үзінділер {from:.1} ГБ; нәтиже {all:.1} ГБ алады, дерек каталогында бір мезетте ең көбі {most:.1} ГБ",
+        ru: "выгрузки {from:.1} ГБ; результат займёт {all:.1} ГБ, в каталоге данных одновременно не больше {most:.1} ГБ",
+        en: "extracts {from:.1} GB; the results take {all:.1} GB, the data directory at most {most:.1} GB at once");
+    let Rates { map, routes, .. } = rates;
+    say!(
+        kk: "болжам: үзіндінің бір байтына картаның {map:.2} және бағыттардың {routes:.2} байты",
+        ru: "оценка: на байт выгрузки {map:.2} байта карты и {routes:.2} маршрутов",
+        en: "estimated with {map:.2} bytes of map and {routes:.2} of routes for a byte of an extract");
+    let disk = |dir: &Path, keep: u64, need: u64| -> Result<()> {
         let free = free(dir)?;
         let usable = free.saturating_sub(keep);
-        println!(
-            "{}: {:.1} GB free, {:.1} GB of them to keep: {}",
-            dir.display(),
-            gb(free),
-            gb(keep),
-            if usable >= need {
-                "enough".to_owned()
-            } else {
-                format!("{:.1} GB are missing", gb(need - usable))
-            }
-        );
+        let (dir, have, spare) = (dir.display(), gb(free), gb(keep));
+        let verdict = if usable >= need {
+            tr!(kk: "жетеді", ru: "хватает", en: "enough")
+        } else {
+            let lack = gb(need - usable);
+            tr!(kk: "{lack:.1} ГБ жетпейді", ru: "не хватает {lack:.1} ГБ", en: "{lack:.1} GB are missing")
+        };
+        say!(
+            kk: "{dir}: {have:.1} ГБ бос, оның {spare:.1} ГБ бос қалады: {verdict}",
+            ru: "{dir}: свободно {have:.1} ГБ, из них оставить {spare:.1} ГБ: {verdict}",
+            en: "{dir}: {have:.1} GB free, {spare:.1} GB of them to keep: {verdict}");
         Ok(())
     };
     for r in &o.reserve {
-        say(&r.dir, r.bytes, peak)?;
+        disk(&r.dir, r.bytes, peak)?;
     }
     if let Some(d) = &o.store {
-        say(d, SPARE, sum)?;
+        disk(d, SPARE, sum)?;
     }
     Ok(())
 }
@@ -418,17 +456,44 @@ fn status(data: &Path) -> Result<()> {
     for e in &entries {
         last.insert(&e.region, e);
     }
+    let head = match clitext::lang() {
+        Lang::Kk => [
+            "өңір",
+            "нұсқа",
+            "үзінді МБ",
+            "нәтиже МБ",
+            "қатынас",
+            "алу с",
+            "жинау с",
+            "тексеру с",
+            "жад МБ",
+        ],
+        Lang::Ru => [
+            "регион",
+            "версия",
+            "исходн. МБ",
+            "итог МБ",
+            "доля",
+            "приём с",
+            "сборка с",
+            "проверка с",
+            "память МБ",
+        ],
+        Lang::En => [
+            "region",
+            "version",
+            "source MB",
+            "result MB",
+            "ratio",
+            "load s",
+            "build s",
+            "check s",
+            "memory MB",
+        ],
+    };
     println!(
-        "{:28} {:8} {:>9} {:>9} {:>6} {:>8} {:>8} {:>7} {:>10}",
-        "region",
-        "version",
-        "source MB",
-        "result MB",
-        "ratio",
-        "load s",
-        "build s",
-        "check s",
-        "memory MB"
+        "{:28} {:8} {:>10} {:>9} {:>7} {:>8} {:>8} {:>10} {:>10}",
+        head[0], head[1], head[2], head[3], head[4], head[5], head[6], head[7], head[8]
     );
     let mut failed = 0;
     for e in last.values() {
@@ -437,12 +502,13 @@ fn status(data: &Path) -> Result<()> {
         }
         if !e.ok {
             failed += 1;
-            println!("{:28} {:8} failed: {}", e.region, e.version, e.error);
+            let word = tr!(kk: "қате", ru: "ошибка", en: "failed");
+            println!("{:28} {:8} {word}: {}", e.region, e.version, e.error);
             continue;
         }
         let result: u64 = e.files.values().sum();
         println!(
-            "{:28} {:8} {:>9.1} {:>9.1} {:>6.2} {:>8.0} {:>8.0} {:>7.0} {:>10.0}",
+            "{:28} {:8} {:>10.1} {:>9.1} {:>7.2} {:>8.0} {:>8.0} {:>10.0} {:>10.0}",
             e.region,
             e.version,
             e.source_bytes as f64 / 1e6,
@@ -457,11 +523,11 @@ fn status(data: &Path) -> Result<()> {
     let here = registry::COUNTRIES
         .iter()
         .filter(|r| done(data, r.id).is_some());
-    println!(
-        "{} of {} regions are here, {failed} failed",
-        here.count(),
-        registry::COUNTRIES.len()
-    );
+    let (here, all) = (here.count(), registry::COUNTRIES.len());
+    say!(
+        kk: "{all} өңірдің {here} дайын, қатемен біткені: {failed}",
+        ru: "готово регионов: {here} из {all}, с ошибкой: {failed}",
+        en: "{here} of {all} regions are here, {failed} failed");
     Ok(())
 }
 
@@ -483,7 +549,11 @@ fn go(data: &Path, o: &Run) -> Result<()> {
     std::fs::create_dir_all(data.join("world"))?;
     let lock = File::create(data.join("world/lock"))?;
     if lock.try_lock().is_err() {
-        bail!("another `jmaps world run` works in {}", data.display());
+        let dir = data.display();
+        bail!(tr!(
+            kk: "{dir} ішінде басқа `jmaps world run` жұмыс істеп тұр",
+            ru: "в {dir} уже работает другой `jmaps world run`",
+            en: "another `jmaps world run` works in {dir}"));
     }
     let list = choose(&o.choice)?;
     let left: Vec<_> = list
@@ -494,12 +564,13 @@ fn go(data: &Path, o: &Run) -> Result<()> {
     let earth = fetch::plan_natural_earth();
     ensure!(
         fetch::downloaded(data, earth.source, &earth.region).is_some(),
-        "the overview of the world is missing: run `jmaps fetch kazakhstan`"
+        crate::world::no_overview()
     );
     let taken = o.choice.batches.unwrap_or(batches.len()).min(batches.len());
     let (mut fine, mut failed) = (0, Vec::new());
     for (n, batch) in batches.iter().take(taken).enumerate() {
-        println!("batch {} of {taken}: {} regions", n + 1, batch.len());
+        let (n, size) = (n + 1, batch.len());
+        say!(kk: "{taken} топтың {n}-і: {size} өңір", ru: "пачка {n} из {taken}, регионов: {size}", en: "batch {n} of {taken}: {size} regions");
         for region in batch {
             let mut e = Entry {
                 region: region.id.into(),
@@ -515,38 +586,55 @@ fn go(data: &Path, o: &Run) -> Result<()> {
                     e.ok = true;
                     note(data, &e)?;
                     fine += 1;
-                    println!(
-                        "{} {}: {:.1} MB in {:.0} s, {:.0} MB of memory",
-                        e.region,
-                        e.version,
-                        e.files.values().sum::<u64>() as f64 / 1e6,
-                        e.build_seconds,
-                        e.memory as f64 / 1e6
-                    );
+                    let (id, version, time) = (&e.region, &e.version, e.build_seconds);
+                    let size = e.files.values().sum::<u64>() as f64 / 1e6;
+                    let memory = e.memory as f64 / 1e6;
+                    say!(
+                        kk: "{id} {version}: {size:.1} МБ, {time:.0} с, жад {memory:.0} МБ",
+                        ru: "{id} {version}: {size:.1} МБ за {time:.0} с, память {memory:.0} МБ",
+                        en: "{id} {version}: {size:.1} MB in {time:.0} s, {memory:.0} MB of memory");
                     if !e.error.is_empty() {
                         println!("  {}", e.error);
                     }
                 }
-                Ok(false) => println!("{} {} is here already", e.region, e.version),
+                Ok(false) => {
+                    let (id, version) = (&e.region, &e.version);
+                    say!(kk: "{id} {version} дайын тұр", ru: "{id} {version} уже есть", en: "{id} {version} is here already");
+                }
                 Err(Stop::Region(why)) => {
                     e.error = format!("{why:#}");
-                    eprintln!("{} failed: {}", e.region, e.error);
+                    let word = tr!(kk: "қате", ru: "ошибка", en: "failed");
+                    eprintln!("{}: {word}: {}", e.region, e.error);
                     note(data, &e)?;
                     failed.push(region.id);
                 }
                 Err(Stop::All(why)) => {
-                    return Err(why.context(format!("stopped at {}", region.id)));
+                    let id = region.id;
+                    return Err(why.context(tr!(
+                        kk: "{id} өңірінде тоқтады", ru: "остановлено на {id}", en: "stopped at {id}")));
                 }
             }
         }
     }
-    println!("{fine} built, {} failed", failed.len());
-    ensure!(failed.is_empty(), "failed: {}", failed.join(", "));
+    let (bad, names) = (failed.len(), failed.join(", "));
+    say!(kk: "жиналғаны: {fine}, қатемен біткені: {bad}", ru: "собрано: {fine}, с ошибкой: {bad}", en: "{fine} built, {bad} failed");
+    ensure!(
+        failed.is_empty(),
+        tr!(kk: "қатемен біткендер: {names}", ru: "с ошибкой: {names}", en: "failed: {names}")
+    );
     Ok(())
 }
 
 /// What is never filled of the disks with data.
 const SPARE: u64 = 5_000_000_000;
+
+fn short(dir: &Path, free: u64, keep: u64, need: u64) -> Stop {
+    let (dir, have, keep, need) = (dir.display(), gb(free), gb(keep), gb(need));
+    Stop::All(anyhow::Error::msg(tr!(
+        kk: "{dir} дискінде {have:.1} ГБ бос; {keep:.1} ГБ бос қалуы керек және {need:.1} ГБ қажет",
+        ru: "на диске {dir} свободно {have:.1} ГБ; {keep:.1} ГБ должны остаться и {need:.1} ГБ нужны",
+        en: "{have:.1} GB are free on the disk of {dir}, {keep:.1} GB have to stay free and {need:.1} GB are needed")))
+}
 
 /// Is there room for `need` more bytes everywhere?
 fn room(data: &Path, o: &Run, need: u64) -> Result<(), Stop> {
@@ -557,13 +645,7 @@ fn room(data: &Path, o: &Run, need: u64) -> Result<(), Stop> {
     for r in o.choice.reserve.iter().chain([&own]) {
         let free = free(&r.dir).map_err(Stop::All)?;
         if free < r.bytes.saturating_add(need) {
-            return Err(Stop::All(anyhow::anyhow!(
-                "{:.1} GB are free on the disk of {}, {:.1} GB have to stay free and {:.1} GB are needed",
-                gb(free),
-                r.dir.display(),
-                gb(r.bytes),
-                gb(need)
-            )));
+            return Err(short(&r.dir, free, r.bytes, need));
         }
     }
     Ok(())
@@ -574,7 +656,12 @@ fn country(data: &Path, o: &Run, region: &'static Region, e: &mut Entry) -> Resu
     let rates = rates(&journal(data)?);
     let started = Instant::now();
     let from = o.choice.from.as_deref();
-    let from = from.context("name the directory of the extracts with --from")?;
+    let from = from.with_context(|| {
+        tr!(
+            kk: "үзінділер каталогын --from арқылы көрсетіңіз",
+            ru: "назовите каталог выгрузок через --from",
+            en: "name the directory of the extracts with --from")
+    })?;
     let (file, version) = extract_in(from, region)?;
     e.version = version;
     e.source_bytes = file.metadata()?.len();
@@ -587,12 +674,7 @@ fn country(data: &Path, o: &Run, region: &'static Region, e: &mut Entry) -> Resu
         std::fs::create_dir_all(store)?;
         let (free, need) = (free(store)?, rates.result(e.source_bytes, routes));
         if free < need + SPARE {
-            return Err(Stop::All(anyhow::anyhow!(
-                "{:.1} GB are free on the disk of {}, {:.1} GB are needed",
-                gb(free),
-                store.display(),
-                gb(need + SPARE)
-            )));
+            return Err(short(store, free, SPARE, need));
         }
     }
     check_md5(&file)?;
@@ -624,11 +706,12 @@ fn country(data: &Path, o: &Run, region: &'static Region, e: &mut Entry) -> Resu
     }
     result?;
     // A map without routes is better than none.
+    let without = tr!(kk: "бағыттарсыз", ru: "без маршрутов", en: "without routes");
     if !routes {
-        e.error = "without routes".into();
+        e.error = without;
     } else if let Err(why) = child(data, o, &graph, &mut e.memory) {
         match why {
-            Stop::Region(why) => e.error = format!("without routes: {why:#}"),
+            Stop::Region(why) => e.error = format!("{without}: {why:#}"),
             all @ Stop::All(_) => return Err(all),
         }
     }
@@ -688,7 +771,7 @@ fn settle(dir: &Path, store: &Path, region: &str, version: &str) -> Result<()> {
         }
         to.sync_all()?;
     }
-    manifest::verify(&part).context("the copy in the store")?;
+    manifest::verify(&part).with_context(|| part.display().to_string())?;
     std::fs::rename(&part, &to)?;
     std::fs::remove_dir_all(dir)?;
     link(&to, dir)
@@ -701,7 +784,9 @@ fn link(to: &Path, at: &Path) -> Result<()> {
 
 #[cfg(not(unix))]
 fn link(_: &Path, _: &Path) -> Result<()> {
-    bail!("--store works on Linux and macOS")
+    bail!(tr!(
+        kk: "--store Linux пен macOS-та істейді", ru: "--store работает в Linux и macOS",
+        en: "--store works on Linux and macOS"))
 }
 
 /// Deletes a version, also one that [`settle`] has moved.
@@ -721,8 +806,13 @@ fn remove_version(dir: &Path) -> Result<()> {
 fn child(data: &Path, o: &Run, args: &[String], memory: &mut u64) -> Result<(), Stop> {
     let log = data.join("world/last.log");
     let out = File::create(&log)?;
+    let lang = match clitext::lang() {
+        Lang::Kk => "kk",
+        Lang::Ru => "ru",
+        Lang::En => "en",
+    };
     let mut c = Command::new(std::env::current_exe()?)
-        .arg("--data")
+        .args(["--lang", lang, "--data"])
         .arg(data)
         .args(args)
         .stdin(Stdio::null())
@@ -741,11 +831,11 @@ fn child(data: &Path, o: &Run, args: &[String], memory: &mut u64) -> Result<(), 
             c.kill()?;
             c.wait()?;
             full?;
-            return Err(Stop::Region(anyhow::anyhow!(
-                "{} needed more than {:.1} GB of memory",
-                args[0],
-                gb(o.choice.memory)
-            )));
+            let (what, limit) = (&args[0], gb(o.choice.memory));
+            return Err(Stop::Region(anyhow::Error::msg(tr!(
+                kk: "{what}: {limit:.1} ГБ-тан көп жад керек болды",
+                ru: "{what}: понадобилось больше {limit:.1} ГБ памяти",
+                en: "{what} needed more than {limit:.1} GB of memory"))));
         }
         std::thread::sleep(Duration::from_millis(200));
     };
@@ -753,11 +843,10 @@ fn child(data: &Path, o: &Run, args: &[String], memory: &mut u64) -> Result<(), 
         let text = std::fs::read_to_string(&log).unwrap_or_default();
         let mut tail: Vec<&str> = text.lines().rev().take(8).collect();
         tail.reverse();
-        return Err(Stop::Region(anyhow::anyhow!(
-            "{} ended with {status}: {}",
-            args[0],
-            tail.join(" | ")
-        )));
+        let (what, tail) = (&args[0], tail.join(" | "));
+        return Err(Stop::Region(anyhow::Error::msg(tr!(
+            kk: "{what}: {status}: {tail}", ru: "{what}: {status}: {tail}",
+            en: "{what} ended with {status}: {tail}"))));
     }
     Ok(())
 }
@@ -787,8 +876,11 @@ fn extract_in(dir: &Path, region: &Region) -> Result<(PathBuf, String)> {
         }
     }
     let (version, file) = found.into_iter().max().with_context(|| {
-        let stem = region.file_stem();
-        format!("no {stem}-<YYMMDD>.osm.pbf in {}", dir.display())
+        let (stem, dir) = (region.file_stem(), dir.display());
+        tr!(
+            kk: "{dir} ішінде {stem}-<YYMMDD>.osm.pbf жоқ",
+            ru: "в {dir} нет {stem}-<YYMMDD>.osm.pbf",
+            en: "no {stem}-<YYMMDD>.osm.pbf in {dir}")
     })?;
     Ok((file, version))
 }
@@ -801,10 +893,13 @@ fn check_md5(file: &Path) -> Result<()> {
     };
     let want = text.split_whitespace().next().unwrap_or_default();
     let have = fetch::md5_of(file)?;
+    let name = file.display();
     ensure!(
         want.eq_ignore_ascii_case(&have),
-        "{} is damaged: its MD5 is {have}, not {want}",
-        file.display()
+        tr!(
+            kk: "{name} бүлінген: оның MD5-і {want} емес, {have}",
+            ru: "{name} повреждён: его MD5 {have}, а не {want}",
+            en: "{name} is damaged: its MD5 is {have}, not {want}")
     );
     Ok(())
 }
@@ -846,7 +941,7 @@ mod tests {
     fn batches_go_from_small_to_large_and_have_everything_once() {
         let list = choose(&choice()).unwrap();
         assert_eq!(list.len(), registry::COUNTRIES.len());
-        assert_eq!(list.last().unwrap().id, "canada");
+        assert_eq!(list.last().unwrap().id, "canada-east");
         let all = batches(&list, &choice());
         let flat: Vec<&str> = all.iter().flatten().map(|r| r.id).collect();
         assert_eq!(flat, list.iter().map(|r| r.id).collect::<Vec<_>>());
@@ -858,7 +953,7 @@ mod tests {
             large_first: true,
             ..choice()
         };
-        assert_eq!(choose(&turned).unwrap()[0].id, "canada");
+        assert_eq!(choose(&turned).unwrap()[0].id, "canada-east");
         let few = Choice {
             only: vec!["malta".into(), "monaco".into()],
             skip: vec!["malta".into()],
