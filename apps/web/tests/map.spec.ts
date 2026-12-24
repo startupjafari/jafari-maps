@@ -2,6 +2,7 @@
  *   BASE_URL=http://127.0.0.1:9210 pnpm test:e2e
  * Places are looked up by the test, not hard-coded, unless they are as stable as Almaty. */
 import { expect, type Page, test } from '@playwright/test';
+import { FakeLayers } from './fake-layers';
 
 const ALMATY = '#at=43.2389,76.9455,14';
 const sheet = (p: Page) => p.locator('#sheet');
@@ -299,6 +300,46 @@ test('every tool uses the whole height and shows everything at once', async ({ p
     expect(await page.locator('.sheet__body').evaluate((e) => e.scrollHeight - e.clientHeight), id).toBeLessThanOrEqual(0);
   }
 });
+
+for (const locale of ['ru-RU', 'kk-KZ'])
+  test.describe(locale, () => {
+    test.use({ locale });
+    test('the credit of many sources and layers names what it must and stays small', async ({ page }) => {
+      await page.route('**/*.wasm', (r) => r.abort());
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await new FakeLayers().install(page);
+      const more = [['© Unicode, Inc. (CLDR)', 'https://www.unicode.org/license.txt'], ['Wikidata', 'https://www.wikidata.org/'], ['GeoNames', 'https://www.geonames.org/about.html'], ['Another owner of data', 'https://example.org/']];
+      await page.route('**/api/v1/datasets', async (r) => {
+        const res = await r.fetch();
+        const list = await res.json();
+        for (const d of list) d.attribution = [...d.attribution, ...more.filter(([text]) => !d.attribution.some((a: { text: string }) => a.text === text)).map(([text, url]) => ({ text, url }))];
+        await r.fulfill({ json: list });
+      });
+      const credit = page.locator('.credit');
+      for (const layers of ['', '&l=floods,weather,quakes']) {
+        await page.setViewportSize({ width: 390, height: 800 });
+        await page.goto(`/${ALMATY}&p=view${layers}`);
+        await page.reload();
+        await expect(credit.getByRole('link', { name: /: [25]$/ })).toBeVisible();
+        for (const width of [320, 360, 390, 719, 720, 800, 859, 860, 1000, 1139, 1140, 1280, 1440, 1920]) {
+          await page.setViewportSize({ width, height: 800 });
+          await page.evaluate(() => new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f))));
+          for (const name of ['© OpenStreetMap contributors', 'Overture Maps', 'Copernicus DEM © DLR, Airbus']) await expect(credit.getByRole('link', { name })).toBeInViewport({ ratio: 1 });
+          await expect(credit).not.toContainText(/Unicode|Wikidata/);
+          const [c, s] = [(await credit.boundingBox())!, (await sheet(page).boundingBox())!];
+          const where = `${layers} ${width}`;
+          expect(c.height, where).toBeLessThanOrEqual(width < 720 ? 40 : 46);
+          expect(c.x >= s.x + s.width || c.y >= s.y + s.height || c.y + c.height <= s.y, where).toBe(true);
+          if (width < 720) expect(c.y + c.height, where).toBeLessThanOrEqual((await page.locator('.quick').boundingBox())!.y);
+        }
+      }
+      // The whole list is one press away.
+      await credit.getByRole('link', { name: /: 5$/ }).click();
+      await expect(sheet(page)).toContainText('Wikidata');
+      await expect(sheet(page)).toContainText('GeoNames');
+      await expect(sheet(page).locator('#layer-credit')).toBeInViewport();
+    });
+  });
 
 test('the credit and the scale stay in sight beside the tools', async ({ page }) => {
   for (const width of [1140, 1280, 1440, 1920]) {

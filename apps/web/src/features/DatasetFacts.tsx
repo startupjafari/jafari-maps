@@ -14,16 +14,20 @@ const TERRAIN_SHORT = 'Copernicus DEM © DLR, Airbus';
 const isTerrain = (a: { text: string }) => /copernicus/i.test(a.text);
 /** Public domain: a credit is a courtesy and gives way where the line is short. */
 const isFree = (a: { url: string }) => /naturalearthdata\.com/.test(a.url);
-/** Only searched, never drawn: named in "About" and on the card of each of its objects. */
-const isNotDrawn = (a: { url: string }) => /geonames\.org/.test(a.url);
+/** What the map must name in so many words, however narrow it is (docs/LICENSING.md). */
+const isMain = (a: { text: string }) => /openstreetmap|overture/i.test(a.text) || isTerrain(a);
+/** CLDR (Unicode-3.0) asks for its notice beside the data, Wikidata (CC0) for nothing: "About" names them. */
+const isElsewhere = (a: { url: string }) => /unicode\.org|wikidata\.org/.test(a.url);
+/** The other sources of a dataset, which share the end of the line with those of the layers. */
+export const otherCredits = (d: DatasetInfo | null) => (d?.attribution ?? []).filter((a) => !isMain(a) && !isFree(a) && !isElsewhere(a));
 const onMapText = (text: string) => text.replace(/^Overture Maps Foundation$/, 'Overture Maps');
 
 /** Credits are links to the licence, as ODbL and the OSMF ask. On the map the terrain is
  *  credited in short, and the link leads to the full notice in "About". */
 export function Credits({ dataset, onMap, terrain = true }: { dataset: DatasetInfo; onMap?: boolean; terrain?: boolean }) {
-  const list = (dataset.attribution ?? []).filter((a) => !isTerrain(a));
+  const list = (dataset.attribution ?? []).filter((a) => !isTerrain(a) && (!onMap || isMain(a) || isFree(a)));
   if (dataset.terrain && terrain) list.push({ text: TERRAIN_SHORT, url: dataset.attribution?.find(isTerrain)?.url ?? '' });
-  const gives = (a: { url: string }) => !!onMap && ((!!dataset.terrain && isFree(a)) || isNotDrawn(a));
+  const gives = (a: { url: string }) => !!onMap && isFree(a);
   // Those that give way are last: the line must not begin with the comma after them.
   list.sort((a, b) => Number(gives(a)) - Number(gives(b)));
   return list.map((a, i) => (

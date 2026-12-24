@@ -2,9 +2,10 @@ import { useEffect, useMemo } from 'react';
 import { useT } from '../../i18n';
 import type { LayerSource } from '../../lib/catalog';
 import { useDataset } from '../../lib/data';
-import { usePhone } from '../../lib/media';
+import { useCreditRoom } from '../../lib/media';
 import { useNav } from '../../lib/nav';
 import { openCredit } from '../about/store';
+import { otherCredits } from '../DatasetFacts';
 import { SourceLine } from './Fresh';
 import { followCatalog, isOn, useCatalog } from './store';
 
@@ -21,14 +22,15 @@ function useLayerSources(): LayerSource[] {
   }, [list, choices, dataset]);
 }
 
-/** Beside the credits of the map. When the line has no room for the names, one link leads to all of them. */
+/** The other sources of the map and those of the layers. Without room for the names, one link leads to all of them. */
 export function LayerCredits() {
   const t = useT();
-  const phone = usePhone();
-  const sources = useLayerSources();
+  const room = useCreditRoom();
+  const layers = useLayerSources();
+  const dataset = useDataset();
+  const sources = useMemo(() => [...otherCredits(dataset).map((a) => ({ name: a.text, url: a.url })), ...layers.map((s) => ({ name: s.attribution, url: s.url }))], [dataset, layers]);
   if (!sources.length) return null;
-  const long = sources.reduce((n, s) => n + s.attribution.length + 2, 0) > (phone ? 24 : 64);
-  if (long)
+  if (sources.reduce((n, s) => n + s.name.length + 2, 0) > room)
     return (
       <span>
         {', '}
@@ -38,10 +40,10 @@ export function LayerCredits() {
       </span>
     );
   return sources.map((s) => (
-    <span key={s.id}>
+    <span key={s.name}>
       {', '}
-      <a href={s.url || undefined} target="_blank" rel="noopener noreferrer">
-        {s.attribution}
+      <a href={/^https?:/.test(s.url ?? '') ? s.url : undefined} target="_blank" rel="noopener noreferrer">
+        {s.name}
       </a>
     </span>
   ));
