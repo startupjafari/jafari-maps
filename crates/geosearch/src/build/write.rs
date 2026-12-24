@@ -379,6 +379,9 @@ fn terms(d: &Draft) -> Vec<(String, u8)> {
             if !w.key.is_empty() {
                 out.push((w.key.clone(), field | len));
             }
+            if let Some(k) = text::plain_key(&w.norm) {
+                out.push((text::stem(k), field | len));
+            }
         }
         if field != FIELD_BRAND && n.words.len() <= 4 {
             for p in n.words.windows(2) {

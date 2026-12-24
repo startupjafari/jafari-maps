@@ -483,6 +483,45 @@ fn names_in_other_languages_are_found_but_not_shown() {
     assert!(ask("prefixword", "ru").is_empty());
 }
 
+/// Whole names, their beginnings and what is typed without marks.
+#[test]
+fn names_of_other_countries() {
+    let names: [(&str, &[&str]); 14] = [
+        ("Győr", &["Győr", "gyor", "győ"]),
+        ("Şişli", &["Şişli", "Sisli", "sisl", "şiş"]),
+        ("Čačak", &["Čačak", "Cacak", "caca"]),
+        ("Łódź", &["Łódź", "lodz", "łód"]),
+        ("Þingvellir", &["Þingvellir", "thingvellir", "þing"]),
+        ("Thành phố Đà Nẵng", &["Đà Nẵng", "da nang"]),
+        ("東京都", &["東京都", "東京", "東"]),
+        ("新宿区", &["新宿区", "新宿"]),
+        ("เชียงใหม่", &["เชียงใหม่", "เชียงให", "เชียง"]),
+        ("الإسكندرية", &["الإسكندرية", "الاسكندرية", "الاسكن"]),
+        ("ירושלים", &["ירושלים", "ירוש"]),
+        ("दिल्ली", &["दिल्ली", "दिल"]),
+        ("Θεσσαλονίκη", &["Θεσσαλονίκη", "θεσσαλονικη", "ΘΕΣΣΑ"]),
+        ("ქუთაისი", &["ქუთაისი", "ქუთა"]),
+    ];
+    let mut w = World { list: Vec::new() };
+    for (i, (name, _)) in names.iter().enumerate() {
+        let i = i as u64;
+        let x = i as f64 * 30_000.0;
+        w.node(i + 1, Class::TOWN, x, 0.0, &[("name", name)]);
+    }
+    let index = SearchIndex::from_bytes(&build(&w.list).1).unwrap();
+    for (i, (_, queries)) in names.iter().enumerate() {
+        for q in *queries {
+            let q = SearchQuery {
+                q: (*q).into(),
+                ..Default::default()
+            };
+            let hits = index.search(&q).unwrap();
+            let id = hits.first().map(|h| h.id.clone());
+            assert_eq!(id, Some(format!("n{}", i + 1)), "{}", q.q);
+        }
+    }
+}
+
 /// A country with islands beyond the 180th meridian stands on its mainland,
 /// not in the middle of a box around the globe.
 #[test]
