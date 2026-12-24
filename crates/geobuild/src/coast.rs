@@ -3,7 +3,9 @@
 //! A coastline goes around the world, an extract has pieces of it. So the area
 //! is divided into cells: in a cell with a coast its pieces are closed along
 //! the edge, with the water on their right; a cell without one is sea or land
-//! as a whole, which the nearest coast tells or, far from any, Natural Earth.
+//! as a whole, which the nearest coast tells. Where that coast has ended, in
+//! the outline of another extract and far from any coast the shore is that of
+//! Natural Earth, with its shape.
 //! A cell where the coast has a gap is divided further, so an error in the
 //! source spoils a kilometre and not a sea.
 
@@ -23,12 +25,23 @@ const FAR: i64 = 64;
 /// How far from its shores the overview is right about sea and land, metres.
 pub(crate) const OPEN: f64 = 30_000.0;
 
+/// So near the own coast is right in the outline of another extract too.
+const BESIDE: f64 = 5_000.0;
+/// Metres in a unit of latitude.
+const METRES: f64 = 0.011_132;
+
 type Edge = (Coord, Coord);
 
 // ------------------------------------------------------------------ prior --
 
-/// What Natural Earth knows about sea and land, on a grid of 0.1°.
-pub struct Prior(Vec<bool>);
+/// What Natural Earth knows about sea and land.
+pub struct Prior {
+    /// On a grid of 0.1°.
+    grid: Vec<bool>,
+    /// Its shores, with the water on their right.
+    shores: Vec<Edge>,
+    coasts: Coasts,
+}
 
 const COLUMNS: usize = 3600;
 const ROWS: usize = 1800;
@@ -65,7 +78,8 @@ impl Prior {
         Ok(Self::new(&[sea, caspian]))
     }
 
-    /// Bodies of water that do not overlap, each as rings of one polygon.
+    /// Bodies of water that do not overlap, each as rings of one polygon:
+    /// clockwise, and holes the other way. A ring alone may go either way.
     pub fn new(waters: &[Vec<Vec<Coord>>]) -> Self {
         let mut grid = vec![false; COLUMNS * ROWS];
         let place = |c: Coord| {
@@ -100,14 +114,69 @@ impl Prior {
                 }
             }
         }
-        Self(grid)
+        let mut shores = Vec::new();
+        for rings in waters {
+            for r in rings {
+                let back = rings.len() == 1 && rings::area2(r) > 0;
+                for (i, &b) in r.iter().enumerate() {
+                    let a = r[(i + r.len() - 1) % r.len()];
+                    // The ends of the map are no shores.
+                    let edge = rings::EDGE - rings::NEAR_EDGE;
+                    let end = a.lon.abs() > edge && b.lon.abs() > edge && a.lon == b.lon
+                        || a.lat == b.lat && a.lat < -899_000_000;
+                    if a != b && !end {
+                        shores.push(if back { (b, a) } else { (a, b) });
+                    }
+                }
+            }
+        }
+        Self {
+            grid,
+            coasts: Coasts::new(&shores),
+            shores,
+        }
+    }
+
+    /// Is there a shore in a region?
+    pub fn is_coastal(&self, limits: &[Polygon]) -> bool {
+        // Not farther than the overview may be wrong.
+        const ASIDE: i32 = 500_000;
+        let boxes = limits.iter().map(|p| BBox::of(p.outer.iter().copied()));
+        let boxes = boxes.map(|mut b| {
+            for v in [&mut b.min.lon, &mut b.min.lat] {
+                *v = v.saturating_sub(ASIDE);
+            }
+            for v in [&mut b.max.lon, &mut b.max.lat] {
+                *v = v.saturating_add(ASIDE);
+            }
+            b
+        });
+        let boxes: Vec<BBox> = boxes.collect();
+        (self.shores.iter()).any(|e| boxes.iter().any(|b| touches(e, b)))
+    }
+
+    /// Is a point in the sea, as exactly as the overview has it?
+    fn sea(&self, c: Coord) -> bool {
+        // Two cells of the grid away from a shore it is not asked for.
+        self.far(c, 20_000.0).unwrap_or_else(|| {
+            let side = self.coasts.side(c);
+            side.map_or_else(|| self.at(c), |s| s.1)
+        })
+    }
+
+    /// The same if the shore of the overview is not nearer than this.
+    pub(crate) fn beyond(&self, c: Coord, metres: f64) -> Option<bool> {
+        self.far(c, metres.max(20_000.0)).or_else(|| {
+            let (near, sea) = self.coasts.side(c)?;
+            (square(near).sqrt() * METRES > metres).then_some(sea)
+        })
     }
 
     /// Is the point in the sea?
     fn at(&self, c: Coord) -> bool {
         let x = ((c.lon as i64 + 1_800_000_000) / 1_000_000).clamp(0, COLUMNS as i64 - 1);
         let y = ((c.lat as i64 + 900_000_000) / 1_000_000).clamp(0, ROWS as i64 - 1);
-        self.0[y as usize * COLUMNS + x as usize]
+        self.grid[y as usize * COLUMNS + x as usize]
     }
 
     /// The same for a point with nothing else that near; `None` near a shore.
@@ -245,12 +314,16 @@ pub struct Report {
 struct Builder<'a> {
     area: &'a Area,
     prior: &'a Prior,
-    near: HashMap<(u32, u32), Vec<Edge>>,
+    coasts: Coasts,
     /// Where a coast ends because the extract does.
     ends: Vec<Coord>,
     report: Report,
     emit: &'a mut dyn FnMut(TileId, Vec<Polygon>),
 }
+
+/// Grows when the sea of an extract gets another shape, so that maps made
+/// before can be found.
+pub const RULES: u32 = 2;
 
 /// Calls `emit` with the sea in each cell. `ways` keep the water on their right.
 pub fn build(
@@ -264,25 +337,16 @@ pub fn build(
         .flat_map(|w| w.windows(2).map(|e| (e[0], e[1])))
         .filter(|e| e.0 != e.1)
         .collect();
-    let mut near: HashMap<(u32, u32), Vec<Edge>> = HashMap::new();
-    for e in &edges {
-        // Long edges are rare; both ends find them well enough.
-        let (a, b) = (cell_of(e.0), cell_of(e.1));
-        near.entry(a).or_default().push(*e);
-        if b != a {
-            near.entry(b).or_default().push(*e);
-        }
-    }
     let mut b = Builder {
         area,
         prior,
-        near,
+        coasts: Coasts::new(&edges),
         ends: ends(ways),
         report: Report::default(),
         emit,
     };
     let root = TileId { z: 0, x: 0, y: 0 };
-    let cell = b.cell(root, edges, false);
+    let cell = b.cell(root, edges, prior.shores.clone(), false);
     b.put(root, cell);
     b.report
 }
@@ -331,7 +395,13 @@ impl Builder<'_> {
 
     /// `edges` are those of the parent; `inside` tells that the parent is
     /// ours as a whole.
-    fn cell(&mut self, id: TileId, mut edges: Vec<Edge>, inside: bool) -> Cell {
+    fn cell(
+        &mut self,
+        id: TileId,
+        mut edges: Vec<Edge>,
+        mut shores: Vec<Edge>,
+        inside: bool,
+    ) -> Cell {
         let b = id.bbox();
         let inside = inside
             || match cover(&self.area.limits, &b) {
@@ -339,27 +409,39 @@ impl Builder<'_> {
                 c => c == Cover::In,
             };
         edges.retain(|e| touches(e, &b));
-        // Where others have the coast one point must not speak for much.
-        let known = id.z >= COAST_ZOOM || cover(&self.area.without, &b) == Cover::Out;
-        if edges.is_empty() && (inside && known || id.z == LAST_ZOOM) {
-            return self.uniform(b.center());
+        shores.retain(|e| touches(e, &b));
+        if edges.is_empty() && (inside || id.z == LAST_ZOOM) {
+            let at = b.center();
+            let own = self.own(at);
+            let sea = |sea: bool| if sea { Cell::Sea } else { Cell::Land };
+            if id.z < COAST_ZOOM {
+                // One point speaks for much only if nobody contradicts it.
+                let told = self.prior.sea(at);
+                if shores.is_empty() && own.is_none_or(|s| s == told) {
+                    return sea(told);
+                }
+            } else if let Some(s) = own {
+                return sea(s);
+            } else if let Some(cell) = self.overview(id, &shores) {
+                return cell;
+            }
         }
         if !edges.is_empty() && id.z >= COAST_ZOOM {
             if let Some(polys) = close(&edges, &b) {
                 if polys.is_empty() {
                     // The coast only touches the edge of the cell.
-                    return self.uniform(b.center());
+                    return self.uniform(id, &shores);
                 }
                 (self.emit)(id, polys);
                 return Cell::Done;
             }
             if id.z == LAST_ZOOM {
                 self.report.broken += 1;
-                return self.uniform(b.center());
+                return self.uniform(id, &shores);
             }
         }
         let children = id.children();
-        let found = children.map(|c| self.cell(c, edges.clone(), inside));
+        let found = children.map(|c| self.cell(c, edges.clone(), shores.clone(), inside));
         let whole = |v: Cell| {
             // What is not ours must not make a cell much larger.
             let same = |c: &Cell| *c == v || (*c == Cell::Any && id.z >= COAST_ZOOM);
@@ -377,44 +459,90 @@ impl Builder<'_> {
         Cell::Done
     }
 
-    /// Sea or land, for a point in a cell without a coast.
-    fn uniform(&self, at: Coord) -> Cell {
-        // The overview has bays that are dry today and takes the ice shelves
-        // of Antarctica for sea, so it has the word only far from any coast.
-        let near = self.right_of_nearest(at).map(|(far, sea)| {
-            // Beyond the end of a coast its side says nothing.
-            let known = self.prior.far(at, OPEN);
-            match known.filter(|k| *k != sea && self.is_loose(at, far)) {
-                Some(k) => k,
-                None => sea,
-            }
-        });
-        let foreign = self.area.without.iter().any(|p| rings::contains(p, at));
-        let sea = match near {
-            // A coast between here and there may be missing.
-            Some(sea) if foreign => sea && self.prior.at(at),
-            Some(sea) => sea,
-            None => self.prior.at(at),
-        };
-        if sea { Cell::Sea } else { Cell::Land }
+    /// Sea or land for a cell whose own coast does not part it.
+    fn uniform(&mut self, id: TileId, shores: &[Edge]) -> Cell {
+        let at = id.bbox().center();
+        let whole = |sea: bool| if sea { Cell::Sea } else { Cell::Land };
+        match self.own(at) {
+            Some(sea) => whole(sea),
+            None => self
+                .overview(id, shores)
+                .unwrap_or_else(|| whole(self.prior.sea(at))),
+        }
     }
 
-    /// Does a coast end not much farther than its nearest point, which is
-    /// `far` away (squared)?
-    fn is_loose(&self, at: Coord, far: f64) -> bool {
+    /// The cell as the overview has it, with the shape of its shore; `None` if
+    /// that has to be looked at in smaller cells.
+    fn overview(&mut self, id: TileId, shores: &[Edge]) -> Option<Cell> {
+        let b = id.bbox();
+        let polys = match close(shores, &b) {
+            Some(p) => p,
+            None if id.z == LAST_ZOOM => Vec::new(),
+            None => return None,
+        };
+        if shores.is_empty() || polys.is_empty() {
+            let sea = self.prior.sea(b.center());
+            return Some(if sea { Cell::Sea } else { Cell::Land });
+        }
+        (self.emit)(id, polys);
+        Some(Cell::Done)
+    }
+
+    /// Is a point in the sea? `None` if the own coast cannot tell.
+    fn own(&self, at: Coord) -> Option<bool> {
+        let (near, sea) = self.coasts.side(at)?;
+        let far = square(near);
+        // Beyond the end of a coast its side says nothing: that is where the
+        // nearest point is the end or, seen from here, close to it. Farther
+        // from the end the overview may be older than the coast: it has bays
+        // that are dry today and takes the ice shelves of Antarctica for sea.
+        if self.is_loose(at, near, far / 4.0)
+            || self.is_loose(at, [0.0; 2], far * 2.0) && self.prior.far(at, OPEN) == Some(!sea)
+        {
+            return None;
+        }
+        // A coast between here and there may be missing.
+        let foreign = || self.area.without.iter().any(|p| rings::contains(p, at));
+        (far.sqrt() * METRES <= BESIDE || !foreign()).then_some(sea)
+    }
+
+    /// Does a coast end within this distance (squared) of a place near `at`?
+    fn is_loose(&self, at: Coord, place: [f64; 2], far: f64) -> bool {
         let to = flat(at);
         self.ends.iter().any(|c| {
             let [x, y] = to(*c);
-            x * x + y * y <= far * 2.0
+            square([x - place[0], y - place[1]]) <= far
         })
     }
+}
 
-    /// Is the point on the water side of the nearest coast? With the square of
-    /// its distance.
-    fn right_of_nearest(&self, at: Coord) -> Option<(f64, bool)> {
+fn square([x, y]: [f64; 2]) -> f64 {
+    x * x + y * y
+}
+
+/// Edges of coasts with the water on their right, by cell.
+struct Coasts(HashMap<(u32, u32), Vec<Edge>>);
+
+impl Coasts {
+    fn new(edges: &[Edge]) -> Self {
+        let mut near: HashMap<(u32, u32), Vec<Edge>> = HashMap::new();
+        for e in edges {
+            // Long edges are rare; both ends find them well enough.
+            let (a, b) = (cell_of(e.0), cell_of(e.1));
+            near.entry(a).or_default().push(*e);
+            if b != a {
+                near.entry(b).or_default().push(*e);
+            }
+        }
+        Self(near)
+    }
+
+    /// Is the point on the water side of the nearest coast? With the place of
+    /// that, see [`flat`].
+    fn side(&self, at: Coord) -> Option<([f64; 2], bool)> {
         let flat = flat(at);
         let (x, y) = cell_of(at);
-        let mut best: Option<(f64, f64)> = None;
+        let mut best: Option<(f64, f64, [f64; 2])> = None;
         let mut last = FAR;
         for r in 0..=FAR {
             if r > last {
@@ -430,7 +558,7 @@ impl Builder<'_> {
                     let Ok(row) = u32::try_from(key.1) else {
                         continue;
                     };
-                    for e in self.near.get(&(key.0 as u32, row)).into_iter().flatten() {
+                    for e in self.0.get(&(key.0 as u32, row)).into_iter().flatten() {
                         let (a, b) = (flat(e.0), flat(e.1));
                         let d = [b[0] - a[0], b[1] - a[1]];
                         let len = d[0] * d[0] + d[1] * d[1];
@@ -443,12 +571,12 @@ impl Builder<'_> {
                         // At a common end of two edges the one that is seen
                         // more from the side knows better.
                         let side = (d[0] * a[1] - d[1] * a[0]) / (len * far.max(1e-9)).sqrt();
-                        let closer = |b: (f64, f64)| {
+                        let closer = |b: (f64, f64, [f64; 2])| {
                             far < b.0 * (1.0 - 1e-9)
                                 || (far <= b.0 * (1.0 + 1e-9) && side.abs() > b.1.abs())
                         };
                         if best.is_none_or(closer) {
-                            best = Some((far, side));
+                            best = Some((far, side, q));
                         }
                     }
                 }
@@ -459,7 +587,7 @@ impl Builder<'_> {
                 last = last.min(r * 3 / 2 + 1);
             }
         }
-        best.map(|b| (b.0, b.1 > 0.0))
+        best.map(|b| (b.2, b.1 > 0.0))
     }
 }
 
@@ -824,6 +952,45 @@ mod tests {
             assert!(m.sea(lon, 10.7) && m.sea(lon, 11.9), "{lon}");
         }
         assert!(!m.sea(20.2, 9.0));
+    }
+
+    /// Montenegro: the coast ends at the border and the sea goes on. The
+    /// neighbour's coast is only in the overview.
+    #[test]
+    fn at_the_end_of_a_coast_the_overview_goes_on_with_its_shape() {
+        // The shore goes from the north-west to the south-east.
+        let shore = |x: f64| (x, 32.0 - x);
+        let sea = line(&[shore(14.0), shore(30.0), (14.0, 2.0)]);
+        let prior = Prior::new(&[vec![sea]]);
+        // Of it only the part in the south-east is in the extract; at its end
+        // it turns to the land.
+        let own = line(&[(22.05, 9.99), shore(22.03), shore(27.0)]);
+        let (m, _) = map(&[own], &area(), &prior);
+        for x in [20.1, 20.7, 21.3, 21.9, 22.5, 23.5] {
+            let (x, y) = shore(x);
+            if !(8.0..12.0).contains(&y) {
+                continue;
+            }
+            for d in [0.03, 0.1, 0.3] {
+                assert!(m.sea(x - d, y - d), "{x} -{d}");
+                assert!(!m.sea(x + d, y + d), "{x} +{d}");
+            }
+        }
+    }
+
+    /// The Caribbean: a large extract without the coast of Honduras.
+    #[test]
+    fn a_missing_coast_of_another_has_the_shape_of_the_overview() {
+        let a = Area {
+            without: vec![square(19.0, 7.0, 25.0, 13.0)],
+            ..area()
+        };
+        let island = line(&[(20.5, 11.0), (20.6, 11.0), (20.6, 11.1), (20.5, 11.0)]);
+        let (m, _) = map(&[island], &a, &north());
+        for lon in [20.1, 21.0, 22.7, 23.9] {
+            assert!(m.sea(lon, 10.01) && !m.sea(lon, 9.99), "{lon}");
+        }
+        assert!(!m.sea(20.58, 11.03) && m.sea(20.48, 11.03));
     }
 
     #[test]

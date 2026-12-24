@@ -11,6 +11,7 @@ use crate::data::region_dir;
 use crate::jobs::{self, End, Need, Slot};
 use anyhow::{Context, Result, bail, ensure};
 use clitext::{Lang, say, tr};
+use geobuild::coast::RULES;
 use geobuild::manifest::{self, Manifest};
 use geobuild::seas::Seas;
 use geosource::fetch;
@@ -34,6 +35,9 @@ pub enum World {
     Plan(Choice),
     /// Build and check the countries that are not here yet.
     Run(Run),
+    /// Make again the map of countries whose sea was made by older rules. Routes
+    /// and search stay as they are.
+    Repair(Run),
     /// Show what is done, what failed and what it took.
     Status,
     /// Look for land in the open sea and sea on land in finished countries.
@@ -189,9 +193,16 @@ struct Entry {
     /// The sea of the map against the overview of the world.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     seas: Option<Seas>,
+    /// Rules the sea was made by, see `geobuild::coast::RULES`.
+    #[serde(default, skip_serializing_if = "is_old")]
+    sea: u32,
     /// Free space after it, by directory of `--reserve`.
     #[serde(default)]
     free: BTreeMap<String, u64>,
+}
+
+fn is_old(rules: &u32) -> bool {
+    *rules == 0
 }
 
 fn journal_path(data: &Path) -> PathBuf {
@@ -416,7 +427,8 @@ pub fn run(data: &Path, command: World) -> Result<()> {
         World::Plan(o) => plan(data, &o),
         World::Status => status(data),
         World::Check { only } => check(data, &only),
-        World::Run(o) => go(data, &o),
+        World::Run(o) => go(data, &o, false),
+        World::Repair(o) => go(data, &o, true),
     }
 }
 
@@ -640,7 +652,7 @@ impl<E: Into<anyhow::Error>> From<E> for Stop {
     }
 }
 
-fn go(data: &Path, o: &Run) -> Result<()> {
+fn go(data: &Path, o: &Run, repair: bool) -> Result<()> {
     std::fs::create_dir_all(data.join("world"))?;
     let held = File::create(data.join("world/lock"))?;
     if held.try_lock().is_err() {
@@ -650,11 +662,14 @@ fn go(data: &Path, o: &Run) -> Result<()> {
             ru: "в {dir} уже работает другой `jmaps world run`",
             en: "another `jmaps world run` works in {dir}"));
     }
-    let list = choose(&o.choice)?;
-    let left: Vec<_> = list
-        .into_iter()
-        .filter(|r| o.update || lack(data, r, &o.choice).is_some())
-        .collect();
+    let list = choose(&o.choice)?.into_iter();
+    let left: Vec<_> = if repair {
+        let old = old_seas(data)?;
+        list.filter(|r| old.contains(&r.id)).collect()
+    } else {
+        list.filter(|r| o.update || lack(data, r, &o.choice).is_some())
+            .collect()
+    };
     let batches = batches(&left, &o.choice);
     let earth = fetch::plan_natural_earth();
     ensure!(
@@ -690,6 +705,7 @@ fn go(data: &Path, o: &Run) -> Result<()> {
     let run = Going {
         data,
         o,
+        repair,
         rates: Mutex::new(rates(&entries)),
         journal: Mutex::new(()),
         batch: Mutex::new(0),
@@ -765,6 +781,8 @@ fn heights(data: &Path, region: &str) -> u64 {
 struct Going<'a> {
     data: &'a Path,
     o: &'a Run,
+    /// Only the sea of what is here.
+    repair: bool,
     rates: Mutex<Rates>,
     /// Held while a line is written.
     journal: Mutex<()>,
@@ -839,7 +857,11 @@ impl Going<'_> {
             slot,
             log: &self.log(region.id),
         };
-        let result = country(&at, region, &mut e, &mut copied);
+        let result = if self.repair {
+            mend(&at, region, &mut e, &mut copied)
+        } else {
+            country(&at, region, &mut e, &mut copied)
+        };
         if result.is_err() {
             clear(data, region, copied.filter(|_| !o.keep_sources));
         }
@@ -988,6 +1010,63 @@ fn room(data: &Path, o: &Choice, need: Need) -> Result<()> {
     Ok(())
 }
 
+fn extract(o: &Run, region: &Region) -> Result<(PathBuf, String)> {
+    let from = o.choice.from.as_deref();
+    let from = from.with_context(|| {
+        tr!(
+            kk: "үзінділер каталогын --from арқылы көрсетіңіз",
+            ru: "назовите каталог выгрузок через --from",
+            en: "name the directory of the extracts with --from")
+    })?;
+    extract_in(from, region)
+}
+
+/// Copies an extract to where a build looks for it. `copied`: where to, if it
+/// was not there before.
+fn bring(
+    data: &Path,
+    region: &Region,
+    version: &str,
+    file: PathBuf,
+    copied: &mut Option<PathBuf>,
+) -> Result<()> {
+    check_md5(&file)?;
+    let osm = &registry::OSM;
+    let copy = data.join("sources/osm").join(region.id).join(version);
+    if !copy.exists() {
+        *copied = Some(copy);
+    }
+    fetch::import(data, osm, region.id, version, osm.license, &[file])?;
+    Ok(())
+}
+
+/// Checks a finished dataset and its sea.
+fn proven(at: &At, region: &Region, e: &mut Entry, dir: &Path) -> Result<(), Stop> {
+    let check = ["verify", region.id, "--version", &e.version].map(str::to_owned);
+    child(at, &check, &mut 0)?;
+    let seas = seas(at.data, region.id, dir)?;
+    warn(region.id, &seas);
+    (e.seas, e.sea) = (Some(seas), RULES);
+    e.files = sizes(&manifest::read(dir)?);
+    Ok(())
+}
+
+fn sizes(m: &Manifest) -> BTreeMap<String, u64> {
+    m.files.iter().map(|(k, f)| (k.clone(), f.bytes)).collect()
+}
+
+/// Deletes what only the build needed.
+fn forget(at: &At, region: &Region) -> Result<()> {
+    let cache = at.data.join("cache/osm").join(region.id);
+    if cache.exists() {
+        std::fs::remove_dir_all(cache)?;
+    }
+    if !at.o.keep_sources {
+        std::fs::remove_dir_all(at.data.join("sources/osm").join(region.id))?;
+    }
+    Ok(())
+}
+
 /// Makes one country; `false` if its newest version is here already.
 /// `copied` is where the extract was copied to, if it was not there before.
 fn country(
@@ -998,14 +1077,7 @@ fn country(
 ) -> Result<bool, Stop> {
     let &At { data, o, .. } = at;
     let started = Instant::now();
-    let from = o.choice.from.as_deref();
-    let from = from.with_context(|| {
-        tr!(
-            kk: "үзінділер каталогын --from арқылы көрсетіңіз",
-            ru: "назовите каталог выгрузок через --from",
-            en: "name the directory of the extracts with --from")
-    })?;
-    let (file, version) = extract_in(from, region)?;
+    let (file, version) = extract(o, region)?;
     e.version = version;
     e.source_bytes = file.metadata()?.len();
     let old = done(data, region.id);
@@ -1014,13 +1086,7 @@ fn country(
         return Ok(false);
     }
     let routes = Rates::routes_fit(e.source_bytes, &o.choice);
-    check_md5(&file)?;
-    let osm = &registry::OSM;
-    let copy = data.join("sources/osm").join(region.id).join(&e.version);
-    if !copy.exists() {
-        *copied = Some(copy);
-    }
-    fetch::import(data, osm, region.id, &e.version, osm.license, &[file])?;
+    bring(data, region, &e.version, file, copied)?;
     e.download_seconds = started.elapsed().as_secs_f64();
 
     let dir = region_dir(data, region.id)?.join(&e.version);
@@ -1062,37 +1128,143 @@ fn country(
     }
     e.build_seconds = started.elapsed().as_secs_f64();
     let started = Instant::now();
-    let check = ["verify", region.id, "--version", &e.version].map(str::to_owned);
-    child(at, &check, &mut 0)?;
-    let seas = seas(data, region.id, &dir)?;
-    warn(region.id, &seas);
-    e.seas = Some(seas);
+    proven(at, region, e, &dir)?;
     if let Some(store) = &o.choice.store {
         settle(&dir, store, region.id, &e.version, at.slot)?;
     }
     e.verify_seconds = started.elapsed().as_secs_f64();
     let m = manifest::read(&dir)?;
-    e.files = m.files.iter().map(|(k, f)| (k.clone(), f.bytes)).collect();
+    e.files = sizes(&m);
     manifest::set_current(&region_dir(data, region.id)?, &e.version)?;
 
     // Only now that the new version is good.
-    let cache = data.join("cache/osm").join(region.id);
-    if cache.exists() {
-        std::fs::remove_dir_all(cache)?;
-    }
-    if !o.keep_sources {
-        std::fs::remove_dir_all(data.join("sources/osm").join(region.id))?;
-    }
+    forget(at, region)?;
     if let Some(old) = old.filter(|v| *v != e.version) {
         remove_version(&region_dir(data, region.id)?.join(old))?;
     }
     Ok(true)
 }
 
+/// Finished countries with a shore whose sea was made by older rules.
+fn old_seas(data: &Path) -> Result<Vec<&'static str>> {
+    let mut rules: BTreeMap<String, u32> = BTreeMap::new();
+    for e in journal(data)?.into_iter().filter(|e| e.ok) {
+        rules.insert(e.region, e.sea);
+    }
+    let prior = overview(data)?;
+    let old = |r: &&Region| {
+        rules.get(r.id).copied().unwrap_or(0) < RULES
+            && done(data, r.id).is_some()
+            && prior.is_coastal(geosource::outlines::limits(r.id))
+    };
+    Ok(registry::COUNTRIES
+        .iter()
+        .filter(old)
+        .map(|r| r.id)
+        .collect())
+}
+
+/// Makes the map of a finished country again, next to it, and puts it in the
+/// place of the old one. Routes and search do not depend on the sea.
+fn mend(
+    at: &At,
+    region: &'static Region,
+    e: &mut Entry,
+    copied: &mut Option<PathBuf>,
+) -> Result<bool, Stop> {
+    let &At { data, o, .. } = at;
+    let Some(version) = done(data, region.id) else {
+        return Ok(false);
+    };
+    let started = Instant::now();
+    let (file, newest) = extract(o, region)?;
+    if newest != version {
+        return Err(Stop::Region(anyhow::Error::msg(tr!(
+            kk: "карта {version} үзіндісінен жиналған, ал мұнда {newest}",
+            ru: "карта собрана из выгрузки {version}, а здесь {newest}",
+            en: "the map was built from the extract {version}, here is {newest}"))));
+    }
+    e.version = version;
+    e.source_bytes = file.metadata()?.len();
+    let home = region_dir(data, region.id)?;
+    let dir = home.join(&e.version);
+    let name = format!("{}-sea", e.version);
+    let new = home.join(&name);
+    if new.exists() {
+        std::fs::remove_dir_all(&new)?; // Left by one that was broken off.
+    }
+    bring(data, region, &e.version, file, copied)?;
+    e.download_seconds = started.elapsed().as_secs_f64();
+
+    let started = Instant::now();
+    std::fs::create_dir(&new)?;
+    std::fs::copy(dir.join(manifest::FILE), new.join(manifest::FILE))?;
+    let parts = "features,fusion,tiles";
+    let build = ["build", region.id, "--version", &e.version, "--as", &name];
+    let build = build
+        .into_iter()
+        .chain(["--world", "--no-activate", "--only", parts]);
+    let build: Vec<String> = build.map(str::to_owned).collect();
+    let result = child(at, &build, &mut e.memory).and_then(|()| {
+        let mut m = manifest::read(&new)?;
+        m.version.clone_from(&e.version);
+        replace(&new, &dir, &m, at.slot)
+    });
+    std::fs::remove_dir_all(&new)?;
+    result?;
+    e.build_seconds = started.elapsed().as_secs_f64();
+    let started = Instant::now();
+    proven(at, region, e, &dir)?;
+    e.verify_seconds = started.elapsed().as_secs_f64();
+    forget(at, region)?;
+    Ok(true)
+}
+
+/// Puts the files of one version into another, its manifest last. The old ones
+/// stay until all new ones are there.
+fn replace(from: &Path, to: &Path, m: &Manifest, slot: &Slot) -> Result<(), Stop> {
+    let part = |f: &str| to.join(format!(".{f}.part"));
+    let mut files: Vec<&str> = Vec::new();
+    for f in m.files.keys().filter(|f| from.join(f).is_file()) {
+        if let Err(e) = copy(&from.join(f), &part(f), slot) {
+            for f in files.iter().chain([&f.as_str()]) {
+                std::fs::remove_file(part(f)).ok();
+            }
+            return Err(e);
+        }
+        files.push(f);
+    }
+    for f in files {
+        std::fs::rename(part(f), to.join(f))?;
+    }
+    Ok(manifest::write(to, m)?)
+}
+
+fn copy(from: &Path, to: &Path, slot: &Slot) -> Result<(), Stop> {
+    let mut from = File::open(from)?;
+    let mut to = File::create(to)?;
+    // In large pieces: disks of Windows are slow with small ones.
+    let mut buf = vec![0; 8 << 20];
+    loop {
+        if slot.halted() {
+            return Err(Stop::Halted);
+        }
+        match std::io::Read::read(&mut from, &mut buf)? {
+            0 => break,
+            n => to.write_all(&buf[..n])?,
+        }
+    }
+    Ok(to.sync_all()?)
+}
+
+fn overview(data: &Path) -> Result<geobuild::coast::Prior> {
+    geobuild::coast::Prior::read(&fetch::plan_natural_earth().dir(data))
+        .with_context(crate::world::no_overview)
+}
+
 /// Compares the sea of a finished map with the overview of the world.
 fn seas(data: &Path, region: &str, dir: &Path) -> Result<Seas> {
-    let prior = geobuild::coast::Prior::read(&fetch::plan_natural_earth().dir(data))
-        .with_context(crate::world::no_overview)?;
+    let prior = overview(data)?;
     let limits = geosource::outlines::limits(region);
     let bbox = manifest::read(dir)?.bbox;
     let [west, south, east, north] = bbox;
@@ -1108,15 +1280,16 @@ fn warn(region: &str, s: &Seas) -> bool {
     if s.cells.is_empty() {
         return false;
     }
+    let straight = s.straight;
     let share = |n: u64| n as f64 * 100.0 / s.points.max(1) as f64;
     let (land, sea) = (share(s.land_in_sea), share(s.sea_on_land));
     let places = s.cells.iter().take(8);
     let places: Vec<_> = places.map(|c| format!("{:.2}/{:.2}", c[1], c[0])).collect();
     let (n, places) = (s.cells.len(), places.join(" "));
     say!(
-        kk: "  {region}: НАЗАР АУДАРЫҢЫЗ, ашық теңізде құрлық {land:.2} %, құрлықта теңіз {sea:.2} %; күмәнді ұяшықтар {n}, ендік/бойлық: {places}",
-        ru: "  {region}: ВНИМАНИЕ, суша в открытом море {land:.2} %, море на суше {sea:.2} %; подозрительных клеток {n}, широта/долгота: {places}",
-        en: "  {region}: WARNING, land in the open sea {land:.2} %, sea on land {sea:.2} %; suspicious cells {n}, latitude/longitude: {places}");
+        kk: "  {region}: НАЗАР АУДАРЫҢЫЗ, ашық теңізде құрлық {land:.2} %, құрлықта теңіз {sea:.2} %, ұяшық шетімен түзу жаға {straight:.0} км; күмәнді ұяшықтар {n}, ендік/бойлық: {places}",
+        ru: "  {region}: ВНИМАНИЕ, суша в открытом море {land:.2} %, море на суше {sea:.2} %, прямой берег по краю клетки {straight:.0} км; подозрительных клеток {n}, широта/долгота: {places}",
+        en: "  {region}: WARNING, land in the open sea {land:.2} %, sea on land {sea:.2} %, straight shores along the edge of a cell {straight:.0} km; suspicious cells {n}, latitude/longitude: {places}");
     true
 }
 
@@ -1206,21 +1379,10 @@ fn settle(dir: &Path, store: &Path, region: &str, version: &str, slot: &Slot) ->
     std::fs::create_dir_all(&part)?;
     for f in std::fs::read_dir(dir)? {
         let f = f?;
-        let mut from = File::open(f.path())?;
-        let mut to = File::create_new(part.join(f.file_name()))?;
-        // In large pieces: such disks are slow with small ones.
-        let mut buf = vec![0; 8 << 20];
-        loop {
-            if slot.halted() {
-                std::fs::remove_dir_all(&part)?;
-                return Err(Stop::Halted);
-            }
-            match std::io::Read::read(&mut from, &mut buf)? {
-                0 => break,
-                n => to.write_all(&buf[..n])?,
-            }
+        if let Err(e) = copy(&f.path(), &part.join(f.file_name()), slot) {
+            std::fs::remove_dir_all(&part)?;
+            return Err(e);
         }
-        to.sync_all()?;
     }
     manifest::verify(&part).with_context(|| part.display().to_string())?;
     std::fs::rename(&part, &to)?;
@@ -1682,5 +1844,30 @@ mod tests {
             assert!(matches!(r, Err(Stop::Halted)));
         });
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_new_map_takes_the_place_of_the_old_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("261214"), dir.path().join("261214-sea"));
+        malta(&old, &["tiles.jgf", ROUTES]);
+        let mut m = malta(&new, &["tiles.jgf"]);
+        // The routes stay with the old map, and only their record is here.
+        let kept = manifest::read(&old).unwrap().files[ROUTES].clone();
+        m.files.insert(ROUTES.into(), kept);
+        std::fs::write(new.join("tiles.jgf"), "new").unwrap();
+        manifest::add_files(&mut m, &new, &["tiles.jgf"]).unwrap();
+        let halted = Slot::default();
+        halted.halt();
+        assert!(matches!(
+            replace(&new, &old, &m, &halted),
+            Err(Stop::Halted)
+        ));
+        manifest::verify(&old).unwrap();
+        assert_eq!(std::fs::read_dir(&old).unwrap().count(), 3);
+        replace(&new, &old, &m, &Slot::default()).ok().unwrap();
+        manifest::verify(&old).unwrap();
+        assert_eq!(std::fs::read(old.join("tiles.jgf")).unwrap(), b"new");
+        assert_eq!(std::fs::read_dir(&old).unwrap().count(), 3);
     }
 }
