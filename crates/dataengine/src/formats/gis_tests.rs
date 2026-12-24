@@ -308,3 +308,327 @@ fn archives_that_lie_about_their_size() {
     assert_eq!(r.dropped["too_many_vertices"], 1);
     assert_eq!(r.records.len(), 31);
 }
+
+/// A reading that has only so much time.
+fn seconds(n: u64) -> Limits {
+    Limits {
+        until: Instant::now() + Duration::from_secs(n),
+        ..Limits::default()
+    }
+}
+
+/// The error of a file, and that it did not take long to find.
+fn soon(format: Format, data: Vec<u8>, limits: Limits) -> &'static str {
+    let (tx, rx) = std::sync::mpsc::channel();
+    // What never ends must fail the test and not stop it.
+    std::thread::spawn(move || {
+        let r = read_within(format, &data, &Mapping::default(), &limits);
+        _ = tx.send(r.map_or_else(|e| e.code(), |_| "read"));
+    });
+    let wait = limits.until - Instant::now() + Duration::from_secs(15);
+    rx.recv_timeout(wait).unwrap_or("still reading")
+}
+
+/// A GeoPackage made by this SQL, with a layer `t` unless it says otherwise.
+fn package(srs: &str, columns: &str, layer: &str) -> Vec<u8> {
+    let mut c = rusqlite::Connection::open_in_memory().unwrap();
+    let or = |sql: &str, usual: &str| if sql.is_empty() { usual } else { sql }.to_owned();
+    let sql = [
+        or(
+            srs,
+            "CREATE TABLE gpkg_spatial_ref_sys(srs_id INTEGER, organization TEXT, organization_coordsys_id INTEGER);
+             INSERT INTO gpkg_spatial_ref_sys VALUES(4326, 'EPSG', 4326);",
+        ),
+        or(
+            columns,
+            "CREATE TABLE gpkg_geometry_columns(table_name TEXT, column_name TEXT, srs_id INTEGER);
+             INSERT INTO gpkg_geometry_columns VALUES('t', 'geom', 4326);",
+        ),
+        or(
+            layer,
+            "CREATE TABLE t(geom BLOB, name TEXT);
+             INSERT INTO t VALUES(x'47500001e6100000010100000000000000000034400000000000003440', 'a');",
+        ),
+    ];
+    c.execute_batch(&sql.concat()).unwrap();
+    c.serialize("main").unwrap().to_vec()
+}
+
+const ENDLESS: &str = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c)";
+
+#[test]
+fn a_geopackage_is_not_a_program() {
+    let gpkg = |d| soon(Format::Geopackage, d, seconds(5));
+    assert_eq!(gpkg(package("", "", "")), "read");
+
+    let view = format!(
+        "CREATE VIEW gpkg_geometry_columns AS {ENDLESS}
+         SELECT 'none' AS table_name, 'geom' AS column_name, 4326 AS srs_id FROM c;"
+    );
+    assert_eq!(gpkg(package("", &view, "")), "bad_format");
+    let view = format!(
+        "CREATE VIEW gpkg_spatial_ref_sys AS {ENDLESS}
+         SELECT 0 AS srs_id, 'EPSG' AS organization, 4326 AS organization_coordsys_id FROM c;"
+    );
+    assert_eq!(gpkg(package(&view, "", "")), "bad_format");
+    let view = format!("CREATE VIEW t AS {ENDLESS} SELECT x AS geom FROM c;");
+    assert_eq!(gpkg(package("", "", &view)), "no_records");
+    let table = "CREATE VIRTUAL TABLE t USING rtree(id, a, b);";
+    assert_eq!(gpkg(package("", "", table)), "no_records");
+
+    // Kilobytes that become a gigabyte.
+    let columns: String = (0..20)
+        .map(|i| format!(", c{i} TEXT AS (printf('%.*c', 50000000, 'x')) VIRTUAL"))
+        .collect();
+    let table = format!("CREATE TABLE t(geom BLOB{columns}); INSERT INTO t VALUES(x'00');");
+    assert_eq!(gpkg(package("", "", &table)), "bad_format");
+    let table = "CREATE TABLE t(geom BLOB, n INTEGER AS (1) STORED); INSERT INTO t VALUES(x'00');";
+    assert_eq!(gpkg(package("", "", table)), "bad_format");
+    let table =
+        "CREATE TABLE gpkg_geometry_columns(table_name TEXT, column_name TEXT AS ('geom'), srs_id);
+         INSERT INTO gpkg_geometry_columns VALUES('t', 4326);";
+    assert_eq!(gpkg(package("", table, "")), "bad_format");
+}
+
+#[test]
+fn a_row_of_a_geopackage_has_a_size() {
+    let row = |sizes: [u32; 3]| {
+        let [a, b, c] = sizes.map(|n| format!("zeroblob({n})"));
+        let sql =
+            format!("CREATE TABLE t(geom, a, b, c); INSERT INTO t VALUES(NULL, {a}, {b}, {c});");
+        soon(Format::Geopackage, package("", "", &sql), seconds(30))
+    };
+    assert_eq!(row([20 << 20, 20 << 20, 1]), "read");
+    assert_eq!(row([33 << 20, 1, 1]), "too_large");
+    assert_eq!(row([22 << 20; 3]), "too_large");
+}
+
+#[test]
+fn the_time_of_a_reading_ends() {
+    let late = || Limits {
+        until: Instant::now() - Duration::from_millis(1),
+        ..Limits::default()
+    };
+    for (format, file) in [
+        (Format::Shapefile, "rgi_altai.zip"),
+        (Format::Geopackage, "kontur_population.gpkg"),
+        (Format::Csv, "ourairports_navaids.csv"),
+    ] {
+        let r = read_within(format, &sample(file), &Mapping::default(), &late());
+        assert_eq!(r.unwrap_err().code(), "too_large", "{file}");
+    }
+    // Deleted rows are not given to the caller, who would look at the clock.
+    let [shp, dbf] = deleted(10);
+    let hidden = archive(&[("a.shp", shp, None), ("a.dbf", dbf, None)]);
+    let r = read_within(Format::Shapefile, &hidden, &Mapping::default(), &late());
+    assert_eq!(r.unwrap_err().code(), "too_large");
+    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let _flag = crate::net::Cancelling::new(Some(flag));
+    assert_eq!(
+        code(Format::Shapefile, &hidden, &Mapping::default()),
+        "cancelled"
+    );
+    for (format, file) in [
+        (Format::Shapefile, "rgi_altai.zip"),
+        (Format::Geopackage, "kontur_population.gpkg"),
+    ] {
+        assert_eq!(
+            code(format, &sample(file), &Mapping::default()),
+            "cancelled"
+        );
+    }
+}
+
+/// Null shapes and as many deleted rows of a table.
+fn deleted(rows: u32) -> [Vec<u8>; 2] {
+    let mut shp = 9994u32.to_be_bytes().to_vec();
+    shp.resize(100 + rows as usize * 8, 0);
+    let mut dbf = vec![3, 0, 0, 0];
+    dbf.extend(rows.to_le_bytes());
+    dbf.extend([33, 0, 1, 0]);
+    dbf.resize(32, 0);
+    dbf.push(0x0d);
+    dbf.resize(33 + rows as usize, b'*');
+    [shp, dbf]
+}
+
+#[test]
+fn members_that_share_their_bytes() {
+    let [shp, dbf] = deleted(10);
+    let z = archive(&[("a.shp", shp, None), ("a.dbf", dbf, None)]);
+    let r = read(Format::Shapefile, &z, &Mapping::default()).unwrap();
+    assert_eq!((r.read, r.records.len()), (0, 0));
+    // The directory once more, as another two files.
+    let end = z.len() - 22;
+    let at = u32::from_le_bytes(z[end + 16..end + 20].try_into().unwrap()) as usize;
+    let (list, tail) = (&z[at..end], &z[end..]);
+    let mut other = list.to_vec();
+    for i in 0..=other.len() - 5 {
+        if other[i..].starts_with(b"a.shp") || other[i..].starts_with(b"a.dbf") {
+            other[i] = b'b';
+        }
+    }
+    let mut bad = [&z[..end], &other, tail].concat();
+    let end = bad.len() - 22;
+    bad[end + 10] = 4;
+    assert_eq!(
+        code(Format::Shapefile, &bad, &Mapping::default()),
+        "bad_format"
+    );
+}
+
+#[test]
+fn deleted_rows_are_work_too() {
+    let [shp, dbf] = deleted(1_000_001);
+    let z = archive(&[("a.shp", shp, None), ("a.dbf", dbf, None)]);
+    assert_eq!(soon(Format::Shapefile, z, seconds(60)), "too_many_records");
+    // All layers together.
+    let [shp, dbf] = deleted(400);
+    let names: Vec<String> = (0..6).map(|i| format!("{}.", i / 2)).collect();
+    let files: Vec<_> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| match i % 2 {
+            0 => (format!("{n}shp"), shp.clone()),
+            _ => (format!("{n}dbf"), dbf.clone()),
+        })
+        .collect();
+    let files: Vec<_> = files.iter().map(|(n, d)| (&**n, d.clone(), None)).collect();
+    let few = Limits {
+        records: 1000,
+        ..seconds(60)
+    };
+    assert_eq!(
+        soon(Format::Shapefile, archive(&files), few),
+        "too_many_records"
+    );
+}
+
+#[test]
+fn an_archive_has_a_size_as_a_whole() {
+    // One layer that says it is of 1 GB is begun.
+    let [shp, dbf] = deleted(3);
+    let gig = Some(1 << 30);
+    let one = archive(&[("a.shp", shp.clone(), gig)]);
+    assert_eq!(
+        code(Format::Shapefile, &one, &Mapping::default()),
+        "bad_format"
+    );
+    // Two are too much, here one table that belongs to both.
+    let z = archive(&[
+        ("a.shp", shp.clone(), None),
+        ("A.shp", shp, None),
+        ("a.dbf", dbf, gig),
+    ]);
+    let r = read(Format::Shapefile, &z, &Mapping::default());
+    assert_eq!(r.unwrap_err().code(), "too_large");
+}
+
+/// Outlines around one place, and holes that are in none of them.
+fn rings(outlines: usize, vertices: usize, holes: usize) -> Vec<Vec<[f64; 2]>> {
+    let outline = |i: usize| {
+        let far = 50.0 + i as f64 / 1000.0;
+        // A corner is cut off, and there the holes are.
+        let mut r = vec![[far, 0.0], [0.0, -far], [-far, 0.0], [0.0, far]];
+        let step = |k: usize| k as f64 / vertices as f64 * far;
+        r.extend((1..vertices).map(|k| [step(k), far - step(k)]));
+        r.push([far, 0.0]);
+        r
+    };
+    let hole = [[45.0, 45.0], [46.0, 45.0], [46.0, 46.0], [45.0, 45.0]];
+    let mut out: Vec<_> = (0..outlines).map(outline).collect();
+    out.extend((0..holes).map(|_| hole.to_vec()));
+    out
+}
+
+#[test]
+fn holes_are_not_looked_for_without_end() {
+    let few = || rings(3, 100, 5);
+    let got = shapefile::polygons(few(), 1 << 30, &seconds(60)).unwrap();
+    assert_eq!(got.len(), 8);
+    assert!(shapefile::polygons(few(), 1000, &seconds(60)).is_none());
+
+    // 2400 × 2400 × 80 × 8 edges: minutes.
+    let all = rings(2400, 75, 2400);
+    let count: usize = all.iter().map(Vec::len).sum();
+    assert!(count < 200_000 && all.len() < 5000);
+    let mut body = 5u32.to_le_bytes().to_vec();
+    for n in [-90.0f64, -90.0, 90.0, 90.0] {
+        body.extend(n.to_le_bytes());
+    }
+    body.extend((all.len() as u32).to_le_bytes());
+    body.extend((count as u32).to_le_bytes());
+    let mut at = 0u32;
+    for r in &all {
+        body.extend(at.to_le_bytes());
+        at += r.len() as u32;
+    }
+    for p in all.iter().flatten().flatten() {
+        body.extend(p.to_le_bytes());
+    }
+    let mut shp = 9994u32.to_be_bytes().to_vec();
+    shp.resize(100, 0);
+    for i in 1..=50u32 {
+        shp.extend(i.to_be_bytes());
+        shp.extend((body.len() as u32 / 2).to_be_bytes());
+        shp.extend(&body);
+    }
+    let z = archive(&[("a.shp", shp, None)]);
+    assert_eq!(soon(Format::Shapefile, z, seconds(8)), "too_large");
+}
+
+#[test]
+fn empty_rings_and_parts_are_counted() {
+    let head = |kind: u32, n: u32| {
+        let mut d = vec![1];
+        d.extend(kind.to_le_bytes());
+        d.extend(n.to_le_bytes());
+        d
+    };
+    let parse = |d: &[u8]| wkb::parse(d, geometry::Project::Degrees, 200_000);
+    let many = 200_001u32;
+    let mut polygon = head(3, many);
+    polygon.resize(9 + many as usize * 4, 0);
+    assert_eq!(parse(&polygon).unwrap_err(), "too_many_vertices");
+    for (kind, part) in [(5, 2), (6, 3), (7, 7)] {
+        let mut d = head(kind, many);
+        for _ in 0..many {
+            d.extend(head(part, 0));
+        }
+        assert_eq!(parse(&d).unwrap_err(), "too_many_vertices", "{kind}");
+    }
+    // As empty geometries are written.
+    for kind in [2, 3, 5, 6, 7] {
+        assert_eq!(parse(&head(kind, 0)).unwrap(), None, "{kind}");
+    }
+    // As many vertices as are allowed, and a ring more or less.
+    let mut line = head(2, 200_000);
+    line.resize(9 + 200_000 * 16, 0);
+    assert!(parse(&line).unwrap().is_some());
+}
+
+/// `GIS=<folder>`: files that are too large for the repository.
+#[test]
+#[ignore]
+fn files_of_a_folder() {
+    let Some(folder) = std::env::var_os("GIS") else {
+        return;
+    };
+    for f in std::fs::read_dir(folder).unwrap() {
+        let f = f.unwrap().path();
+        let format = match f.extension().and_then(|e| e.to_str()) {
+            Some("zip") => Format::Shapefile,
+            Some("gpkg" | "gz") => Format::Geopackage,
+            _ => continue,
+        };
+        let start = Instant::now();
+        let r = read(format, &std::fs::read(&f).unwrap(), &Mapping::default());
+        let r = r.map(|r| {
+            let all = r.records.iter().map(|r| format!("{:?}", r.object));
+            let sum = blake3::hash(all.collect::<String>().as_bytes()).to_hex();
+            (r.read, r.records.len(), r.dropped, sum[..16].to_owned())
+        });
+        println!("{:?} {r:?}", f.file_name().unwrap());
+        eprintln!("{:?}", start.elapsed());
+    }
+}

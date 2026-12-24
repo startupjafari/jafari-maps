@@ -90,7 +90,10 @@ impl From<NetError> for Failure {
 
 impl From<FormatError> for Failure {
     fn from(e: FormatError) -> Self {
-        Self::new(e.code())
+        match e {
+            FormatError::Cancelled => Self::CANCELLED,
+            e => Self::new(e.code()),
+        }
     }
 }
 
@@ -211,6 +214,7 @@ impl Job<'_> {
 
     /// Reads the answer of the address with this number.
     fn read(&self, n: usize, bytes: &[u8]) -> Result<formats::Read, Failure> {
+        let _flag = net::Cancelling::new(Some(self.cancel.clone()));
         Ok(match self.d.statistics {
             Some(_) => crate::statistics::read(self.d, n, bytes)?,
             None => read(self.r.format, bytes, self.d)?,
@@ -302,7 +306,10 @@ impl Job<'_> {
             if last.replace(hash) == Some(hash) {
                 return Ok(());
             }
-            let read = read(self.r.format, &r.bytes, self.d)?;
+            let read = {
+                let _flag = net::Cancelling::new(Some(self.cancel.clone()));
+                read(self.r.format, &r.bytes, self.d)?
+            };
             let records = read.read;
             all.add(read, got)?;
             // An offset steps by the size of a page: a short one is the last.
@@ -914,7 +921,11 @@ impl Core {
         let data = std::fs::read(file).map_err(io)?;
         let mut got = Got::default();
         let mut all = Reader::default();
-        all.add(read(format, &data, &e.definition)?, &mut got)?;
+        let read = {
+            let _flag = net::Cancelling::new(Some(cancel.clone()));
+            read(format, &data, &e.definition)?
+        };
+        all.add(read, &mut got)?;
         drop(data);
         // Only for `locate`: nothing is requested.
         let request = Request {

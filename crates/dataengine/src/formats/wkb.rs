@@ -9,7 +9,8 @@ struct Cursor<'d> {
     data: &'d [u8],
     at: usize,
     big: bool,
-    /// Vertices still allowed.
+    /// Vertices still allowed. What has none costs as much as one: the empty
+    /// rings and parts of a file take more memory than place in it.
     left: usize,
 }
 
@@ -69,9 +70,14 @@ impl Cursor<'_> {
         Ok(p)
     }
 
+    fn spend(&mut self, n: usize) -> Result<()> {
+        self.left = self.left.checked_sub(n.max(1)).ok_or("too_many_vertices")?;
+        Ok(())
+    }
+
     fn line(&mut self, extra: usize) -> Result<Vec<[f64; 2]>> {
         let n = self.int()? as usize;
-        self.left = self.left.checked_sub(n).ok_or("too_many_vertices")?;
+        self.spend(n)?;
         // The count is a claim: only what is there takes memory.
         let here = (self.data.len() - self.at) / (16 + 8 * extra);
         if n > here {
@@ -85,6 +91,9 @@ impl Cursor<'_> {
         if n > (self.data.len() - self.at) / 4 {
             return Err(BAD);
         }
+        if n == 0 {
+            self.spend(0)?;
+        }
         (0..n).map(|_| self.line(extra)).collect()
     }
 
@@ -92,7 +101,7 @@ impl Cursor<'_> {
         let (kind, extra) = self.head()?;
         match kind {
             1 => {
-                self.left = self.left.checked_sub(1).ok_or("too_many_vertices")?;
+                self.spend(1)?;
                 let p = self.position(extra)?;
                 // How an empty point is written.
                 if !p[0].is_nan() {
@@ -105,6 +114,9 @@ impl Cursor<'_> {
                 let n = self.int()? as usize;
                 if n > (self.data.len() - self.at) / 5 {
                     return Err(BAD);
+                }
+                if n == 0 {
+                    self.spend(0)?;
                 }
                 for _ in 0..n {
                     self.read(depth + 1, out)?;
