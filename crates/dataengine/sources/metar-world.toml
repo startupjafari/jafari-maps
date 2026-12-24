@@ -69,23 +69,25 @@ path = "dewpoint_c"
 unit = "°C"
 names = { kk = "Шық нүктесі", ru = "Точка росы", en = "Dew point" }
 
+# Out of the report, as in metar-weather: the fields are rounded to knots and miles.
 [[mapping.props]]
 id = "wind_speed"
-path = "wind_speed_kt"
+path = "raw_text"
+code = "metar_wind_speed"
 unit = "m/s"
-scale = 0.514444
 names = { kk = "Жел жылдамдығы", ru = "Скорость ветра", en = "Wind speed" }
 
 [[mapping.props]]
 id = "wind_gust"
-path = "wind_gust_kt"
+path = "raw_text"
+code = "metar_wind_gust"
 unit = "m/s"
-scale = 0.514444
 names = { kk = "Жел екпіні", ru = "Порывы ветра", en = "Wind gusts" }
 
 [[mapping.props]]
 id = "wind_direction"
-path = "wind_dir_degrees"
+path = "raw_text"
+code = "metar_wind_direction"
 unit = "°"
 names = { kk = "Жел қайдан соғады", ru = "Откуда ветер", en = "Wind from" }
 
@@ -97,15 +99,23 @@ scale = 33.8639
 names = { kk = "Теңіз деңгейіне келтірілген қысым (QNH)", ru = "Давление, приведённое к уровню моря (QNH)", en = "Pressure at sea level (QNH)" }
 
 [[mapping.props]]
-id = "visibility"
-path = "visibility_statute_mi"
-unit = "mi"
+id = "visibility_metres"
+path = "raw_text"
+code = "metar_visibility"
+unit = "m"
 names = { kk = "Көріну қашықтығы", ru = "Видимость", en = "Visibility" }
+
+[[mapping.props]]
+id = "clouds"
+path = "raw_text"
+code = "metar_clouds"
+names = { kk = "Бұлттылық", ru = "Облачность", en = "Clouds" }
 
 [[mapping.props]]
 id = "phenomena"
 path = "wx_string"
-names = { kk = "Құбылыстар (METAR коды)", ru = "Явления (код METAR)", en = "Phenomena (METAR code)" }
+code = "metar_weather"
+names = { kk = "Құбылыстар", ru = "Явления", en = "Phenomena" }
 
 [[mapping.props]]
 id = "report"

@@ -196,7 +196,8 @@ fn metar_of_the_world() {
         near("pressure", 1037.9) && near("wind_speed", 1.03),
         "{o:?}"
     );
-    assert_eq!(o.props["wind_direction"], "VRB");
+    assert_eq!(o.props["visibility_metres"], 3000);
+    assert_eq!(o.props["phenomena"]["ru"], "дымка", "{o:?}");
 }
 
 /// The answer from the documentation of OpenAQ, not from the service.

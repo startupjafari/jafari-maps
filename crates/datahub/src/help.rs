@@ -240,9 +240,9 @@ pub const TEXTS: clitext::Table = &[
         "По умолчанию `<dir>/repo`",
     ),
     (
-        "geojson, csv, json, xml, kml, gpx, geoparquet",
-        "geojson, csv, json, xml, kml, gpx, geoparquet",
-        "geojson, csv, json, xml, kml, gpx, geoparquet",
+        "geojson, csv, json, xml, kml, gpx, geoparquet, shapefile, geopackage",
+        "geojson, csv, json, xml, kml, gpx, geoparquet, shapefile, geopackage",
+        "geojson, csv, json, xml, kml, gpx, geoparquet, shapefile, geopackage",
     ),
 ];
 

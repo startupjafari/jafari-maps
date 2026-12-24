@@ -11,6 +11,8 @@ const NAMES: Record<string, string> = {
   openaddresses: 'OpenAddresses',
   geonames: 'GeoNames',
   'copernicus-dem': 'Copernicus DEM',
+  cldr: 'Unicode CLDR',
+  wikidata: 'Wikidata',
 };
 export const sourceName = (id: string) => NAMES[id] ?? id;
 
