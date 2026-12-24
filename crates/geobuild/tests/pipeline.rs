@@ -1,7 +1,7 @@
 //! From a PBF written here to feature and tile files.
 
 use geobuild::{TileOptions, build_features, build_tiles};
-use geocore::{Class, Coord, Feature, Geometry, Polygon, SourceKind};
+use geocore::{BBox, Class, Coord, Feature, Geometry, Polygon, SourceKind};
 use geoformat::features::FeatureFile;
 use std::path::Path;
 
@@ -382,6 +382,40 @@ fn a_region_gets_the_sea_around_its_coast() {
         }
         assert!(sparse[&t.key()]);
     }
+
+    // What lies in the outline of a neighbour is left to it, but not its sea.
+    let limits = |size: f64| {
+        vec![Polygon {
+            outer: square(50.0, 10.0, size),
+            holes: vec![],
+        }]
+    };
+    let shared = geobuild::Own {
+        area: Area {
+            limits: limits(3.0),
+            without: vec![Polygon {
+                outer: square(51.0, 9.0, 5.0),
+                holes: vec![],
+            }],
+        },
+        prior: Prior::new(&[vec![square(40.0, 0.0, 20.0)]]),
+    };
+    geobuild::build_own_features(&path("in.pbf"), &features, "{}", &shared, &quiet).unwrap();
+    tiles("shared", true);
+    let built = BBox::of(square(50.0, 10.0, 3.0));
+    let check = |name: &str, size: f64, prior: &Prior| {
+        geobuild::seas::check(&path(name), &built, &limits(size), prior).unwrap()
+    };
+    let good = check("shared", 3.0, &shared.prior);
+    assert!(good.points > 500 && good.cells.is_empty(), "{good:?}");
+    // The island itself, which the overview does not know.
+    assert!(good.land_in_sea < 10 && good.sea_on_land == 0);
+    // The first map ends at 51, and all the rest of three degrees is missing.
+    let holes = check("sparse", 3.0, &shared.prior);
+    assert!(holes.land_in_sea * 10 > holes.points * 7, "{holes:?}");
+    assert!(holes.cells.iter().all(|c| c[0] > 50.8 || c[1] > 10.8));
+    let flood = check("shared", 3.0, &Prior::new(&[]));
+    assert!(flood.sea_on_land * 10 > flood.points * 9 && flood.land_in_sea == 0);
 }
 
 /// The extract of Kyrgyzstan of 22.12.2026 lacked one way of its border, and
@@ -433,6 +467,31 @@ fn a_border_without_one_of_its_ways_is_still_the_border() {
         .collect();
     borders.sort_unstable();
     assert_eq!(borders, [(1, true), (2, false)]);
+
+    // On the world map the piece of the neighbour's border is drawn too, but
+    // it is not a country with a name.
+    let own = geobuild::Own {
+        area: geobuild::coast::Area {
+            limits: vec![Polygon {
+                outer: [(60.0, 30.0), (80.0, 30.0), (80.0, 50.0), (60.0, 50.0)]
+                    .map(|(x, y)| Coord::from_degrees(x, y))
+                    .to_vec(),
+                holes: vec![],
+            }],
+            without: vec![],
+        },
+        prior: geobuild::coast::Prior::new(&[]),
+    };
+    let world = tmp.path().join("world.jgf");
+    geobuild::build_own_features(&tmp.path().join("a.pbf"), &world, "{}", &own, &|_, _| {})
+        .unwrap();
+    let list_world = read(&world);
+    let piece = list_world
+        .iter()
+        .find(|f| f.class == Class::COUNTRY_BORDER && f.id.source_id() == 3);
+    let piece = piece.expect("the border of the neighbour");
+    assert!(matches!(&piece.geometry, Geometry::Lines(l) if l.len() == 1));
+    assert_eq!(piece.attrs.get("name"), None);
     let b = geobuild::manifest::data_bbox(&features).unwrap();
     assert_eq!(b, [69.0, 39.0, 74.0, 42.0]);
 

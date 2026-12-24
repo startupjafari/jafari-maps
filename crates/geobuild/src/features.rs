@@ -395,7 +395,10 @@ impl Sink<'_> {
 
     fn put_with(&mut self, id: FeatureId, class: Class, attrs: Attrs, geometry: Geometry) {
         let foreign = |o: &Own| o.area.is_foreign(&geometry.bbox());
-        if self.own.is_some_and(foreign) {
+        // The sea is made in the whole outline and has to be there: others
+        // may not be installed, and it is not theirs where it was cut.
+        let sea = class == Class::OCEAN && id.kind() == SourceKind::Other;
+        if !sea && self.own.is_some_and(foreign) {
             self.counts.drop("belongs to another region");
             return;
         }
@@ -715,7 +718,10 @@ impl Build<'_> {
             }
             ways.push(line);
         }
-        let (loops, left) = rings::join(&ways);
+        let known: usize = ways.iter().map(Vec::len).sum();
+        let seams = rings::seams(&ways);
+        let whole = [ways.as_slice(), &seams].concat();
+        let (loops, left) = rings::join(&whole);
         let mut polys = rings::nest(loops);
         if left > 0 || group.len() < rel.ways as usize {
             // Part of the outline is missing, usually beyond the edge of the
@@ -727,20 +733,28 @@ impl Build<'_> {
                 .flat_map(|p| std::iter::once(&p.outer).chain(&p.holes))
                 .map(Vec::len)
                 .sum();
-            let known: usize = ways.iter().map(Vec::len).sum();
             // Parts overseas are in other extracts: the rest is whole.
             let mainland = self.own.is_some() && closed * 2 >= known;
             if let Some((hit, level)) = border.filter(|b| b.1 != 2 || !mainland) {
                 // An extract may lack one way of the border of its own
                 // country, or its islands: the lines that are here are true,
                 // only an area cannot be made of them.
-                if level == 2 && group.len() * 2 > rel.ways as usize {
+                // For the world map those of a neighbour count too: the rest
+                // is in his own data.
+                let most = group.len() * 2 > rel.ways as usize;
+                if level == 2 && (most || self.own.is_some()) {
                     let id = FeatureId::new(SourceKind::Relation, rel.id as u64);
-                    sink.put(id, hit, &tags, Geometry::Lines(ways), false);
+                    sink.put(id, hit, &tags, Geometry::Lines(ways), !most);
                     return Ok(());
                 }
                 sink.counts.drop("border cut by the extract");
                 return Ok(());
+            }
+            if let Some((hit, _)) = border.filter(|_| left > 0) {
+                // Closed islands are areas; the coast that goes on in another
+                // extract still has its line.
+                let id = FeatureId::new(SourceKind::Other, 2 << 48 | rel.id as u64);
+                sink.put(id, hit, &tags, Geometry::Lines(ways), true);
             }
             sink.counts.drop(match border {
                 Some(_) => "country with missing parts (closed rings kept)",

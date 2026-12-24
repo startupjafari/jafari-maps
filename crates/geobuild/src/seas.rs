@@ -1,0 +1,153 @@
+//! A finished map against the overview of the world: is there land in the
+//! open sea, or sea in the middle of a land? Nobody looks at two hundred
+//! countries, and a hole in the ocean is as large as it is easy to miss.
+
+use crate::coast::{Cover, OPEN, Prior, cover};
+use crate::rings;
+use crate::tiles::is_built;
+use anyhow::{Context, Result};
+use geocore::{BBox, Class, Coord, Layer, Polygon, TileId, WorldPoint};
+use geoformat::tile::{self, EXTENT, Tile};
+use geoformat::{BlobReader, Container, FileKind};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// Cells of the check; at this zoom a coast is exact to some metres.
+const ZOOM: u8 = 10;
+/// Points looked at in a cell, in each direction.
+const SIDE: i32 = 3;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Seas {
+    /// Points compared.
+    pub points: u64,
+    /// Points of land where the overview has open sea.
+    pub land_in_sea: u64,
+    /// Points of sea where the overview has nothing but land.
+    pub sea_on_land: u64,
+    /// Middles of cells that are wrong for the most part, land first:
+    /// longitude, latitude.
+    pub cells: Vec<[f64; 2]>,
+}
+
+/// Cells worth naming; the counts have all of them.
+const LISTED: usize = 50;
+
+/// Compares `tiles` within `limits` with `prior`. `bbox` is that of the
+/// dataset: farther from it tiles are not made, and a coarser one stands in.
+pub fn check(tiles: &Path, bbox: &BBox, limits: &[Polygon], prior: &Prior) -> Result<Seas> {
+    let file = Container::open(tiles, FileKind::Tiles)
+        .with_context(|| format!("reading {}", tiles.display()))?;
+    let mut c = Check {
+        blobs: file.blobs(tile::BLOBS)?,
+        bbox,
+        limits,
+        prior,
+        out: Seas::default(),
+        dry: Vec::new(),
+        wet: Vec::new(),
+    };
+    c.cell(TileId { z: 0, x: 0, y: 0 }, false)?;
+    let Check {
+        mut out, dry, wet, ..
+    } = c;
+    out.cells = dry.into_iter().chain(wet).take(LISTED).collect();
+    Ok(out)
+}
+
+struct Check<'a> {
+    blobs: BlobReader<'a>,
+    bbox: &'a BBox,
+    limits: &'a [Polygon],
+    prior: &'a Prior,
+    out: Seas,
+    dry: Vec<[f64; 2]>,
+    wet: Vec<[f64; 2]>,
+}
+
+impl Check<'_> {
+    fn cell(&mut self, id: TileId, inside: bool) -> Result<()> {
+        let inside = inside
+            || match cover(self.limits, &id.bbox()) {
+                Cover::Out => return Ok(()),
+                c => c == Cover::In,
+            };
+        if id.z < ZOOM {
+            return id
+                .children()
+                .into_iter()
+                .try_for_each(|c| self.cell(c, inside));
+        }
+        let (tile, from) = self.tile(id)?;
+        let (x, y, side) = id.origin();
+        let (mut dry, mut wet) = (0, 0);
+        for i in 0..SIDE * SIDE {
+            let local = [i % SIDE, i / SIDE].map(|v| EXTENT * (2 * v + 1) / (2 * SIDE));
+            let world = |o: u64, v: i32| (o + side * v as u64 / EXTENT as u64) as u32;
+            let at = WorldPoint {
+                x: world(x, local[0]),
+                y: world(y, local[1]),
+            }
+            .to_coord();
+            if !inside && !self.limits.iter().any(|p| rings::contains(p, at)) {
+                continue;
+            }
+            self.out.points += 1;
+            // The same place in the tile that stands for this one.
+            let sea = is_sea(&tile, {
+                let z = id.z - from;
+                let of = |v: i32, t: u32| ((t as i32 & ((1 << z) - 1)) * EXTENT + v) >> z;
+                [of(local[0], id.x), of(local[1], id.y)]
+            });
+            if self.prior.far(at, OPEN) == Some(!sea) {
+                *(if sea { &mut wet } else { &mut dry }) += 1;
+            }
+        }
+        self.out.land_in_sea += dry;
+        self.out.sea_on_land += wet;
+        let middle: Coord = id.bbox().center();
+        let middle = [middle.lon_deg(), middle.lat_deg()].map(|v| (v * 1000.0).round() / 1000.0);
+        let most = (SIDE * SIDE / 2) as u64;
+        if dry > most {
+            self.dry.push(middle);
+        } else if wet > most {
+            self.wet.push(middle);
+        }
+        Ok(())
+    }
+
+    /// The tile and the zoom it is of, as a reader has it: open sea is not
+    /// written below open sea.
+    fn tile(&self, id: TileId) -> Result<(Tile, u8)> {
+        for z in (0..=id.z).rev() {
+            let up = TileId {
+                z,
+                x: id.x >> (id.z - z),
+                y: id.y >> (id.z - z),
+            };
+            if let Some(blob) = self.blobs.get(up.key())? {
+                let tile = Tile::from_blob(blob)?;
+                let whole = z == id.z || tile.is_open_sea() || !is_built(self.bbox, id);
+                return Ok((if whole { tile } else { Tile::default() }, z));
+            }
+        }
+        Ok((Tile::default(), id.z))
+    }
+}
+
+fn is_sea(tile: &Tile, at: [i32; 2]) -> bool {
+    let p = Coord::new(at[0], at[1]);
+    let sea = tile
+        .layer(Layer::Water)
+        .into_iter()
+        .flat_map(|l| &l.features);
+    let odd = |parts: &[Vec<[i32; 2]>]| {
+        let around = |r: &&Vec<[i32; 2]>| {
+            let ring: Vec<Coord> = r.iter().map(|c| Coord::new(c[0], c[1])).collect();
+            rings::locate(p, &ring) != rings::Side::Outside
+        };
+        parts.iter().filter(around).count() % 2 == 1
+    };
+    sea.filter(|f| f.class == Class::OCEAN)
+        .any(|f| odd(&f.parts))
+}
