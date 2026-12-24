@@ -8,7 +8,7 @@ resources:
   - job.yaml
 images:
   - name: jafari-maps
-    newTag: 0.3.0
+    newTag: 1.0.0
 configMapGenerator:
   - name: jafari-maps-trust
     files:

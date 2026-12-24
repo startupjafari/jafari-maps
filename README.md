@@ -3,7 +3,7 @@
 Собственная картографическая платформа Jafari Technologies: свой формат карт, графический движок, поиск,
 маршрутизация, сервер, SDK и веб-приложение. Работает на своём сервере, без внешних картографических сервисов.
 
-Версия 0.3.0, регион — **Казахстан**. Что сделано, что нет и известные недостатки — в [docs/ROADMAP.md](docs/ROADMAP.md).
+Версия 1.0.0, **Казахстан** подробно и карта мира из наборов стран. Что сделано, что нет и известные недостатки — в [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Возможности
 
@@ -45,7 +45,7 @@
 В контейнере, с уже собранной картой:
 
 ```sh
-docker build -f deployments/docker/Dockerfile -t jafari-maps:0.3.0 .
+docker build -f deployments/docker/Dockerfile -t jafari-maps:1.0.0 .
 MAPS_DATA=$PWD/.deploy/data docker compose -f deployments/docker/compose.yml up -d
 ```
 

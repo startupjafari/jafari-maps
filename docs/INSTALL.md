@@ -454,9 +454,9 @@ TLS остаётся сквозным: имя и сертификат катал
 
 ```sh
 docker run --rm --network none -v /srv/maps:/var/lib/jafari-maps/data -v jafari-maps_state:/var/lib/jafari-maps/state \
-  -v /media/kz:/in:ro jafari-maps:0.3.0 package trust /in/office.key.pub
+  -v /media/kz:/in:ro jafari-maps:1.0.0 package trust /in/office.key.pub
 docker run --rm --network none -v /srv/maps:/var/lib/jafari-maps/data -v jafari-maps_state:/var/lib/jafari-maps/state \
-  -v /media/kz:/in:ro jafari-maps:0.3.0 package install --activate /in/kz.jmp
+  -v /media/kz:/in:ro jafari-maps:1.0.0 package install --activate /in/kz.jmp
 ```
 
 Копия по расписанию — `cron` на узле: `20 3 * * * cd /opt/maps/compose && docker compose --profile backup run --rm backup`.
@@ -479,8 +479,8 @@ Air-gapped без реестра — загрузите образ на кажд
 Со своим реестром (`on-premise`, `hub`):
 
 ```sh
-docker load -i image/jafari-maps.tar.gz && docker tag jafari-maps:0.3.0 registry.local/jafari-maps:0.3.0
-docker push registry.local/jafari-maps:0.3.0
+docker load -i image/jafari-maps.tar.gz && docker tag jafari-maps:1.0.0 registry.local/jafari-maps:1.0.0
+docker push registry.local/jafari-maps:1.0.0
 # kubernetes/server/kustomization.yaml и install-map/kustomization.yaml: images → newName: registry.local/jafari-maps
 kubectl apply -k kubernetes/on-premise       # адреса репозитория и шлюза — в его kustomization.yaml и network.yaml
 ```

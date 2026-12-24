@@ -12,7 +12,7 @@
 name: jafari-maps
 services:
   server:
-    image: jafari-maps:${MAPS_VERSION:-0.3.0}
+    image: jafari-maps:${MAPS_VERSION:-1.0.0}
     build:
       context: ../..
       dockerfile: deployments/docker/Dockerfile
@@ -38,7 +38,7 @@ services:
 
   # The key (master.key) is not in the copy: keep it separately.
   backup:
-    image: jafari-maps:${MAPS_VERSION:-0.3.0}
+    image: jafari-maps:${MAPS_VERSION:-1.0.0}
     profiles: [backup]
     network_mode: none
     read_only: true

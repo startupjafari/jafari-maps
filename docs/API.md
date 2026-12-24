@@ -41,7 +41,7 @@
 `Authorization: Bearer jmk_…`.
 
 ```jsonc
-GET  /api/v1/auth/status    → { "setup_required": false, "public_access": true, "version": "0.3.0",
+GET  /api/v1/auth/status    → { "setup_required": false, "public_access": true, "version": "1.0.0",
                                 "mode": "on-premise", "ldap": false }   // без входа
 POST /api/v1/auth/setup     { "token": "…из консоли сервера…", "organization": "Моя компания",
                               "login": "owner", "name": "Имя", "password": "не короче 12 знаков" } → 201 Me
