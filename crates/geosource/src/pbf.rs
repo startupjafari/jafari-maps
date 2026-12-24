@@ -10,6 +10,9 @@ use std::io::Read;
 use std::ops::Range;
 use std::path::Path;
 
+mod write;
+pub use write::{BlockWriter, Frame, frame, header};
+
 #[derive(Debug, thiserror::Error)]
 pub enum PbfError {
     #[error(transparent)]
@@ -21,6 +24,7 @@ pub enum PbfError {
 }
 
 type Result<T> = std::result::Result<T, PbfError>;
+use PbfError::Broken;
 
 /// Limits from the format description.
 const MAX_HEADER: usize = 64 * 1024;
@@ -541,18 +545,29 @@ impl PbfFile {
     }
 }
 
+/// Reads one blob, see [`frame`].
+pub fn parse_blob(blob: &[u8], want: Want) -> Result<Block> {
+    parse_block(&inflate(blob)?, want)
+}
+
+/// Reads the blob with the header of a file.
+pub fn parse_header_blob(blob: &[u8]) -> Result<Header> {
+    parse_header(&inflate(blob)?)
+}
+
 fn inflate(blob: &[u8]) -> Result<Vec<u8>> {
     let mut size = 0usize;
-    let (mut zlib, mut raw) = (None, None);
+    let (mut zlib, mut zstd, mut raw) = (None, None, None);
     let mut p = Proto(blob);
     while let Some((n, f)) = p.next()? {
         match (n, f) {
             (1, Field::Bytes(v)) => raw = Some(v),
             (2, Field::Int(v)) => size = v as usize,
             (3, Field::Bytes(v)) => zlib = Some(v),
+            (7, Field::Bytes(v)) => zstd = Some(v),
             (4..=7, _) => {
                 return Err(PbfError::Unsupported(
-                    "blob compression other than zlib".into(),
+                    "blob compression other than zlib and zstd".into(),
                 ));
             }
             _ => {}
@@ -560,6 +575,16 @@ fn inflate(blob: &[u8]) -> Result<Vec<u8>> {
     }
     if let Some(raw) = raw {
         return Ok(raw.to_vec());
+    }
+    if let Some(zstd) = zstd {
+        if size > MAX_BLOB {
+            return Err(PbfError::Broken("blob raw size"));
+        }
+        let out = zstd::bulk::decompress(zstd, size)?;
+        if out.len() != size {
+            return Err(PbfError::Broken("blob raw size"));
+        }
+        return Ok(out);
     }
     let zlib = zlib.ok_or(PbfError::Broken("blob without data"))?;
     if size > MAX_BLOB {

@@ -985,6 +985,7 @@ dependencies = [
  "geocore",
  "geoformat",
  "geosource",
+ "md-5",
  "memmap2",
  "rayon",
  "serde",
@@ -1061,6 +1062,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "ureq",
+ "zstd 0.13.6",
 ]
 
 [[package]]
