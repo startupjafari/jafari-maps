@@ -25,10 +25,25 @@ pub struct Seas {
     pub land_in_sea: u64,
     /// Points of sea where the overview has nothing but land.
     pub sea_on_land: u64,
-    /// Middles of cells that are wrong for the most part, land first:
-    /// longitude, latitude.
+    /// Kilometres where sea and land part exactly along the edge of a cell: no
+    /// shore does that.
+    #[serde(default)]
+    pub straight: f64,
+    /// Points that are wrong some kilometres from the shore of the overview.
+    #[serde(default)]
+    pub near: u64,
+    /// Middles of cells that are wrong for the most part or have such an
+    /// edge: land first, edges last; longitude, latitude.
     pub cells: Vec<[f64; 2]>,
 }
+
+/// The overview is not wrong by more, unless a shore has changed.
+const SHORE: f64 = 10_000.0;
+/// Parts of the side of a cell that are looked at one by one: 5 km at the
+/// equator. The cells of the coast are not cut into much smaller ones.
+const PARTS: i32 = 8;
+/// Points looked at in each of them.
+const STEPS: i32 = 6;
 
 /// Cells worth naming; the counts have all of them.
 const LISTED: usize = 50;
@@ -46,12 +61,17 @@ pub fn check(tiles: &Path, bbox: &BBox, limits: &[Polygon], prior: &Prior) -> Re
         out: Seas::default(),
         dry: Vec::new(),
         wet: Vec::new(),
+        cut: Vec::new(),
     };
     c.cell(TileId { z: 0, x: 0, y: 0 }, false)?;
     let Check {
-        mut out, dry, wet, ..
+        mut out,
+        dry,
+        wet,
+        cut,
+        ..
     } = c;
-    out.cells = dry.into_iter().chain(wet).take(LISTED).collect();
+    out.cells = dry.into_iter().chain(wet).chain(cut).take(LISTED).collect();
     Ok(out)
 }
 
@@ -63,6 +83,7 @@ struct Check<'a> {
     out: Seas,
     dry: Vec<[f64; 2]>,
     wet: Vec<[f64; 2]>,
+    cut: Vec<[f64; 2]>,
 }
 
 impl Check<'_> {
@@ -101,6 +122,8 @@ impl Check<'_> {
             });
             if self.prior.far(at, OPEN) == Some(!sea) {
                 *(if sea { &mut wet } else { &mut dry }) += 1;
+            } else if self.prior.beyond(at, SHORE) == Some(!sea) {
+                self.out.near += 1;
             }
         }
         self.out.land_in_sea += dry;
@@ -113,7 +136,81 @@ impl Check<'_> {
         } else if wet > most {
             self.wet.push(middle);
         }
+        let straight = if from == id.z {
+            self.straight(id, &tile, inside)?
+        } else {
+            0.0
+        };
+        self.out.straight += straight;
+        if straight > 0.0 && dry.max(wet) <= most {
+            self.cut.push(middle);
+        }
         Ok(())
+    }
+
+    /// Kilometres where sea and land part along a line of a grid of the cell or
+    /// along its eastern and southern side.
+    fn straight(&mut self, id: TileId, tile: &Tile, inside: bool) -> Result<f64> {
+        let ocean = tile.layer(Layer::Water).into_iter();
+        let mut ocean = ocean
+            .flat_map(|l| &l.features)
+            .filter(|f| f.class == Class::OCEAN);
+        if ocean.next().is_none() || tile.is_open_sea() {
+            return Ok(0.0);
+        }
+        let limits = self.limits;
+        let (x, y, side) = id.origin();
+        let place = |p: [i32; 2]| {
+            let world = |o: u64, v: i32| (o + side * v as u64 / EXTENT as u64) as u32;
+            WorldPoint {
+                x: world(x, p[0]),
+                y: world(y, p[1]),
+            }
+            .to_coord()
+        };
+        let part = EXTENT / PARTS;
+        // Simplified shores do not follow a line by less than this.
+        const ASIDE: i32 = 6;
+        let mut found = 0;
+        for axis in 0..2 {
+            for line in 1..=PARTS {
+                let next = if line < PARTS {
+                    None
+                } else {
+                    let mut n = id;
+                    *(if axis == 0 { &mut n.x } else { &mut n.y }) += 1;
+                    if n.x.max(n.y) >> n.z > 0 {
+                        continue;
+                    }
+                    let (tile, from) = self.tile(n)?;
+                    // Coarser ones have another shore.
+                    if from < n.z && !tile.is_open_sea() && !tile.layers.is_empty() {
+                        continue;
+                    }
+                    Some(tile)
+                };
+                for k in 0..PARTS {
+                    let parted = (0..STEPS).all(|i| {
+                        let along = k * part + part * (2 * i + 1) / (2 * STEPS);
+                        let at = |v: i32| if axis == 0 { [v, along] } else { [along, v] };
+                        let here = is_sea(tile, at(line * part - ASIDE));
+                        let there = match &next {
+                            Some(n) => is_sea(n, at(ASIDE)),
+                            None => is_sea(tile, at(line * part + ASIDE)),
+                        };
+                        let own = |v: i32| {
+                            let c = place(at(v));
+                            inside || limits.iter().any(|p| rings::contains(p, c))
+                        };
+                        here != there && own(line * part - ASIDE) && own(line * part + ASIDE)
+                    });
+                    found += u32::from(parted);
+                }
+            }
+        }
+        let b = id.bbox();
+        let wide = b.center().lat_deg().to_radians().cos() * 40_075.0 / f64::from(1u32 << id.z);
+        Ok(f64::from(found) * wide / f64::from(PARTS))
     }
 
     /// The tile and the zoom it is of, as a reader has it: open sea is not
