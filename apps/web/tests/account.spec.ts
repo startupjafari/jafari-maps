@@ -82,7 +82,7 @@ test('owner manages users and keys; the audit shows it', async ({ page, browser 
   await signIn(page, 'owner', second);
   await page.locator('#account').click();
   await account(page).getByRole('button', { name: 'Управление' }).click();
-  await expect(page.getByRole('region', { name: 'Обновления' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Обновления', exact: true })).toBeVisible();
   await expect(page.locator('.admin')).toContainText('Казахстан');
 
   await page.getByRole('button', { name: 'Пользователи' }).click();
