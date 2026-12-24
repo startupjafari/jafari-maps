@@ -208,9 +208,9 @@ pub const TEXTS: clitext::Table = &[
         "Язык сообщений и справки; по умолчанию — язык локали. JSON, коды ошибок и журнал сервера от него не зависят",
     ),
     (
-        "Leave out the routes; `jmaps build <region> --only routing` adds them later from the same extract",
-        "Бағыттарсыз; `jmaps build <region> --only routing` оларды сол үзіндіден кейін қосады",
-        "Без маршрутов; `jmaps build <region> --only routing` добавит их потом из той же выгрузки",
+        "Leave out the routes; the same command without this adds them later from the same extract",
+        "Бағыттарсыз; осы параметрсіз сол команда оларды сол үзіндіден кейін қосады",
+        "Без маршрутов; та же команда без этого параметра добавит их потом из той же выгрузки",
     ),
     (
         "Leave out these parts",

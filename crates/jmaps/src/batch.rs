@@ -62,8 +62,8 @@ pub struct Choice {
     /// for their temporary files.
     #[arg(long)]
     pub large_first: bool,
-    /// Leave out the routes; `jmaps build <region> --only routing` adds them
-    /// later from the same extract.
+    /// Leave out the routes; the same command without this adds them later
+    /// from the same extract
     #[arg(long)]
     pub without_routes: bool,
     /// Extracts, as `jmaps world split` makes them: names with the date,
