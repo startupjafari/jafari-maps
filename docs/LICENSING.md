@@ -17,7 +17,8 @@
   |---|---|---|
   | ODbL-1.0 | здания Microsoft в Overture | да |
   | CDLA-Permissive-2.0 | места Meta, Microsoft, PinMeTo и других в Overture | да; OSMF считает её совместимой с ODbL |
-  | CC0-1.0 | AllThePlaces в Overture | да |
+  | CC0-1.0 | AllThePlaces в Overture; подписи Wikidata | да |
+  | Unicode-3.0 | казахские названия стран и городов из CLDR | да, с уведомлением: оно в `NOTICE` и рядом с файлами |
   | Apache-2.0 | Foursquare в Overture | да, с уведомлением в `NOTICE`. OSMF об этой лицензии не высказывается: это наша оценка, юристом не проверена |
   | CC-BY-4.0 | GeoNames; здания Esri и Google в Overture | нет: OSMF требует отдельного разрешения правообладателя. GeoNames — отдельные файлы `extra-geonames.jgf`, `search-geonames.jgf`; такие записи Overture отбрасываются |
   | нет или неизвестна | `kz/countrywide` в OpenAddresses, часть адресов Overture | нет, ни в каком виде |
@@ -38,6 +39,10 @@
   | CEMS-FLOODS | GloFAS | подпись с текущим годом; отметка, что это не официальное предупреждение |
   | правила data.egov.kz | ЦОНы | источник; о коммерческом использовании не сказано |
   | условия OpenAQ | OpenAQ | условия каждого поставщика; из установки не выгружается |
+
+- **Данные внутри программы.** `crates/geosource/data/cldr` — файлы CLDR без изменений, Unicode-3.0. `crates/geobuild/data/cities-kk.tsv` — 791 казахское
+  название городов из OpenStreetMap (через Overture), **ODbL 1.0**: лицензия кода на этот файл не распространяется, и любой набор с ним, в том числе
+  мировая основа, должен быть подписан «© OpenStreetMap contributors».
 
 - **Зависимости** — только MIT, Apache-2.0, BSD, ISC, Zlib, Unicode; шрифты — OFL.
 - **Исключения.** `webpki-root-certs` (CDLA-Permissive-2.0) — корневые сертификаты как данные. `@axe-core/playwright`

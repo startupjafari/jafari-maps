@@ -26,6 +26,9 @@ use std::sync::Mutex;
 /// Highest zoom that shows the whole world; above it tiles exist only
 /// around the data.
 pub const WORLD_ZOOMS: u8 = 5;
+/// Highest zoom of the borders and cities of the overview: they are too
+/// coarse to be shown up close.
+const OVERVIEW_ZOOMS: u8 = 9;
 
 #[derive(Clone, Debug)]
 pub struct TileOptions {
@@ -330,11 +333,17 @@ fn first_zoom(f: &Feature, survey: &Survey, max: u8) -> u8 {
         Class::AIRPORT if f.attrs.get("iata").is_none() => 11,
         Class::TRAIN_STATION if f.attrs.get("kind") == Some("railway=halt") => 13,
         Class::PEAK if !named => 13,
-        // The overview says where its places appear.
+        // Cities have it in the overview only.
         Class::COUNTRY | Class::CITY | Class::TOWN => f
             .attrs
             .get("min_zoom")
             .and_then(|v| v.parse().ok())
+            // As early as the cities of the neighbours come from the overview.
+            .or_else(|| {
+                let first = f.attrs.get("capital") == Some("yes")
+                    || population(&f.attrs).is_some_and(|p| p >= 500_000);
+                (first && f.class == Class::CITY).then_some(3)
+            })
             .unwrap_or(base),
         // Lakes appear when large enough, whatever the zoom.
         Class::LAKE | Class::RESERVOIR => 2,
@@ -622,14 +631,17 @@ impl Cutter<'_> {
             }
             Geometry::Points(points) => {
                 let from = first_zoom(f, self.survey, self.max);
-                let to = if overview { WORLD_ZOOMS } else { self.max };
+                let to = match f.class {
+                    _ if !overview => self.max,
+                    Class::CITY | Class::TOWN => OVERVIEW_ZOOMS.min(self.max),
+                    _ => WORLD_ZOOMS,
+                };
                 for &p in points {
                     self.point(f, p, point_attrs(f), from, to, w);
                 }
             }
             Geometry::Lines(lines) => {
-                // Overview borders are too coarse to be shown up close.
-                let to = if overview { 9 } else { self.max };
+                let to = if overview { OVERVIEW_ZOOMS } else { self.max };
                 self.lines(f, lines, to.min(self.max), w);
             }
             Geometry::Polygons(polys) => {
@@ -833,6 +845,11 @@ impl Cutter<'_> {
             name.is_some_and(|n| self.survey.countries.iter().any(|c| c == n))
         };
         if known("left") || known("right") {
+            return None;
+        }
+        // A country's data has the settlements around it too.
+        let own = f.attrs.get("wikidata");
+        if own.is_some_and(|id| self.survey.settlements.contains(id)) {
             return None;
         }
         let covered = &self.survey.covered;

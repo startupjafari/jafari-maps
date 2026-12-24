@@ -102,6 +102,8 @@ pub enum Extra {
     Overture,
     Openaddresses,
     Geonames,
+    /// Kazakh, Russian and English names, joined by the tag `wikidata`.
+    Wikidata,
 }
 
 impl Extra {
@@ -110,6 +112,7 @@ impl Extra {
             Self::Overture => &registry::OVERTURE,
             Self::Openaddresses => &registry::OPENADDRESSES,
             Self::Geonames => &registry::GEONAMES,
+            Self::Wikidata => &registry::WIKIDATA,
         }
     }
 }
@@ -145,6 +148,12 @@ pub fn fetch(data: &Path, o: &Fetch) -> Result<()> {
             "OpenAddresses gives its files only to registered users, and each file has terms \
              of its own. Download the file in a browser, find its license, then run \
              `jmaps import {} --source openaddresses --version <YYMMDD> --license <SPDX> <file>`",
+            region.id
+        ),
+        Some(Extra::Wikidata) => bail!(
+            "Wikidata wants programs to name a contact, so names are downloaded in a browser: \
+             ask query.wikidata.org the question in docs/GEOFUSION.md, save the answer as CSV, \
+             then run `jmaps import {} --source wikidata --version <YYMMDD> <file>`",
             region.id
         ),
         None => {}
@@ -579,6 +588,7 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
         sources: vec![
             SourceRecord::new(&registry::OSM, &from, Some(&header)),
             SourceRecord::new(earth.source, &earth.version, None),
+            SourceRecord::new(&geosource::cldr::SOURCE, geosource::cldr::VERSION, None),
         ],
         files: Default::default(),
     };
@@ -611,6 +621,10 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
         }
         if !wanted(Part::Tiles) {
             m.max_zoom = old.max_zoom;
+            // Its names are in the tiles, unless these were made before.
+            let cldr = geosource::cldr::SOURCE.id;
+            let had = old.sources.iter().any(|s| s.id == cldr);
+            m.sources.retain(|s| had || s.id != cldr);
         }
         if old.files.contains_key(manifest::TERRAIN) {
             heights = old.sources.iter().find(|s| s.id == dem.id).cloned();

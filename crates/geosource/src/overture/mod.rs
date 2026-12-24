@@ -255,6 +255,11 @@ fn item(row: &Row) -> Option<Item> {
     if let Some(p) = primary.filter(|p| categories.last() != Some(p)) {
         categories.push(p);
     }
+    // An address of its own says the country beside it, a place inside.
+    let country = str_of(row, "country").map(|c| PostalAddress {
+        country: Some(c),
+        ..Default::default()
+    });
     let address = list(row, "addresses").iter().find_map(|f| match f {
         Field::Group(r) => Some(PostalAddress {
             freeform: str_of(r, "freeform"),
@@ -265,6 +270,7 @@ fn item(row: &Row) -> Option<Item> {
         }),
         _ => None,
     });
+    let address = address.or(country);
     let num = |n: &str| get(row, n).and_then(number);
     Some(Item {
         id: str_of(row, "id")?,

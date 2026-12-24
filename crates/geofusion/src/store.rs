@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use geobuild::extsort::{Sorter, Writer};
 use geobuild::features::{sort_key, write_blocks};
-use geocore::Feature;
+use geocore::{BBox, Feature};
 use geoformat::features::{self as format, FeatureFile, FeatureWriter};
 use geoformat::{ContainerWriter, FileKind};
 use rayon::prelude::*;
@@ -40,15 +40,43 @@ pub fn meta(path: &Path) -> Option<serde_json::Value> {
     serde_json::from_slice(&raw).ok()
 }
 
+fn open(path: &Path) -> Result<FeatureFile> {
+    FeatureFile::open(path).with_context(|| format!("opening {}", path.display()))
+}
+
 /// Calls `f` for every block, from several threads, and collects what it
 /// returns in the order of the file.
 pub fn blocks<T: Send>(
     path: &Path,
     f: impl Fn(Vec<Feature>) -> Result<T> + Sync,
 ) -> Result<Vec<T>> {
-    let file = FeatureFile::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let file = open(path)?;
     (0..file.block_count()?)
         .into_par_iter()
         .map(|i| f(file.block(i)?))
+        .collect()
+}
+
+/// Boxes of the blocks of a file.
+pub fn boxes(path: &Path) -> Result<Vec<BBox>> {
+    Ok(open(path)?.boxes()?)
+}
+
+/// [`blocks`] with only the features that touch `area`.
+pub fn blocks_in<T: Send>(
+    path: &Path,
+    area: &BBox,
+    f: impl Fn(Vec<Feature>) -> Result<T> + Sync,
+) -> Result<Vec<T>> {
+    let file = open(path)?;
+    let boxes = file.boxes()?;
+    (0..boxes.len())
+        .into_par_iter()
+        .filter(|i| boxes[*i].intersects(area))
+        .map(|i| {
+            let mut list = file.block(i)?;
+            list.retain(|x| x.geometry.bbox().intersects(area));
+            f(list)
+        })
         .collect()
 }

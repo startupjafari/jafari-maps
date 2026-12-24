@@ -1,9 +1,9 @@
 //! Roads for those who join several graphs: which of them pass a line on the
 //! map, and where border checkpoints stand.
 
+use crate::Profile;
 use crate::format::{TREE, class, node, tree_levels};
 use crate::route::{RouteError, Router};
-use crate::Profile;
 use geocore::{BBox, Coord};
 use std::collections::BTreeSet;
 
