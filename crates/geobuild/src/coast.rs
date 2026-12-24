@@ -20,6 +20,8 @@ const COAST_ZOOM: u8 = 10;
 const LAST_ZOOM: u8 = 14;
 /// How far to look for a coast, in cells.
 const FAR: i64 = 64;
+/// How far from its shores the overview is right about sea and land, metres.
+pub(crate) const OPEN: f64 = 30_000.0;
 
 type Edge = (Coord, Coord);
 
@@ -107,6 +109,24 @@ impl Prior {
         let y = ((c.lat as i64 + 900_000_000) / 1_000_000).clamp(0, ROWS as i64 - 1);
         self.0[y as usize * COLUMNS + x as usize]
     }
+
+    /// The same for a point with nothing else that near; `None` near a shore.
+    pub(crate) fn far(&self, c: Coord, metres: f64) -> Option<bool> {
+        let sea = self.at(c);
+        let (degree, step) = (111_000.0, 1_000_000);
+        let rows = (metres / degree * 10.0).ceil() as i64;
+        let narrow = c.lat_deg().to_radians().cos().max(0.02);
+        let columns = (metres / degree / narrow * 10.0).ceil() as i64;
+        let same = |(x, y): (i64, i64)| {
+            let lon = i64::from(c.lon) + x * step + 1_800_000_000;
+            let lon = lon.rem_euclid(3_600_000_000) - 1_800_000_000;
+            let lat = (i64::from(c.lat) + y * step).clamp(-900_000_000, 900_000_000);
+            self.at(Coord::new(lon as i32, lat as i32)) == sea
+        };
+        (-rows..=rows)
+            .all(|y| (-columns..=columns).all(|x| same((x, y))))
+            .then_some(sea)
+    }
 }
 
 // ------------------------------------------------------------------- area --
@@ -122,13 +142,13 @@ pub struct Area {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Cover {
+pub(crate) enum Cover {
     Out,
     Cross,
     In,
 }
 
-fn cover(polys: &[Polygon], b: &BBox) -> Cover {
+pub(crate) fn cover(polys: &[Polygon], b: &BBox) -> Cover {
     let mut inside = false;
     for p in polys {
         for r in std::iter::once(&p.outer).chain(&p.holes) {
@@ -226,6 +246,8 @@ struct Builder<'a> {
     area: &'a Area,
     prior: &'a Prior,
     near: HashMap<(u32, u32), Vec<Edge>>,
+    /// Where a coast ends because the extract does.
+    ends: Vec<Coord>,
     report: Report,
     emit: &'a mut dyn FnMut(TileId, Vec<Polygon>),
 }
@@ -255,6 +277,7 @@ pub fn build(
         area,
         prior,
         near,
+        ends: ends(ways),
         report: Report::default(),
         emit,
     };
@@ -262,6 +285,20 @@ pub fn build(
     let cell = b.cell(root, edges, false);
     b.put(root, cell);
     b.report
+}
+
+/// Ends of coasts that go on in another extract. At the 180th meridian a coast
+/// goes on at its other side.
+fn ends(ways: &[Vec<Coord>]) -> Vec<Coord> {
+    let mut n: HashMap<Coord, i32> = HashMap::new();
+    for w in ways {
+        if let (Some(a), Some(b)) = (w.first(), w.last()) {
+            *n.entry(*a).or_default() += 1;
+            *n.entry(*b).or_default() -= 1;
+        }
+    }
+    n.retain(|c, n| *n != 0 && c.lon.abs() < rings::EDGE - rings::NEAR_EDGE);
+    n.into_keys().collect()
 }
 
 fn cell_of(c: Coord) -> (u32, u32) {
@@ -344,7 +381,14 @@ impl Builder<'_> {
     fn uniform(&self, at: Coord) -> Cell {
         // The overview has bays that are dry today and takes the ice shelves
         // of Antarctica for sea, so it has the word only far from any coast.
-        let near = self.right_of_nearest(at);
+        let near = self.right_of_nearest(at).map(|(far, sea)| {
+            // Beyond the end of a coast its side says nothing.
+            let known = self.prior.far(at, OPEN);
+            match known.filter(|k| *k != sea && self.is_loose(at, far)) {
+                Some(k) => k,
+                None => sea,
+            }
+        });
         let foreign = self.area.without.iter().any(|p| rings::contains(p, at));
         let sea = match near {
             // A coast between here and there may be missing.
@@ -355,15 +399,20 @@ impl Builder<'_> {
         if sea { Cell::Sea } else { Cell::Land }
     }
 
-    /// Is the point on the water side of the nearest coast?
-    fn right_of_nearest(&self, at: Coord) -> Option<bool> {
-        let k = at.lat_deg().to_radians().cos().max(0.01);
-        let flat = |c: Coord| {
-            // The short way, also over the 180th meridian.
-            let d = i64::from(c.lon) - i64::from(at.lon);
-            let d = (d + 1_800_000_000).rem_euclid(3_600_000_000) - 1_800_000_000;
-            [d as f64 * k, f64::from(c.lat) - f64::from(at.lat)]
-        };
+    /// Does a coast end not much farther than its nearest point, which is
+    /// `far` away (squared)?
+    fn is_loose(&self, at: Coord, far: f64) -> bool {
+        let to = flat(at);
+        self.ends.iter().any(|c| {
+            let [x, y] = to(*c);
+            x * x + y * y <= far * 2.0
+        })
+    }
+
+    /// Is the point on the water side of the nearest coast? With the square of
+    /// its distance.
+    fn right_of_nearest(&self, at: Coord) -> Option<(f64, bool)> {
+        let flat = flat(at);
         let (x, y) = cell_of(at);
         let mut best: Option<(f64, f64)> = None;
         let mut last = FAR;
@@ -410,7 +459,18 @@ impl Builder<'_> {
                 last = last.min(r * 3 / 2 + 1);
             }
         }
-        best.map(|b| b.1 > 0.0)
+        best.map(|b| (b.0, b.1 > 0.0))
+    }
+}
+
+/// Offsets from a point, in units of latitude.
+fn flat(at: Coord) -> impl Fn(Coord) -> [f64; 2] {
+    let k = at.lat_deg().to_radians().cos().max(0.01);
+    move |c: Coord| {
+        // The short way, also over the 180th meridian.
+        let d = i64::from(c.lon) - i64::from(at.lon);
+        let d = (d + 1_800_000_000).rem_euclid(3_600_000_000) - 1_800_000_000;
+        [d as f64 * k, f64::from(c.lat) - f64::from(at.lat)]
     }
 }
 
@@ -691,7 +751,9 @@ mod tests {
             (178.5, -34.5),
             (179.0, -33.8),
         ]);
-        let (m, r) = map(&[coast], &a, &north());
+        let water = |w: f64, e: f64| vec![line(&[(w, -60.0), (e, -60.0), (e, 0.0), (w, 0.0)])];
+        let prior = Prior::new(&[water(175.0, 180.0), water(-180.0, -170.0)]);
+        let (m, r) = map(&[coast], &a, &prior);
         assert_eq!(r, Report::default());
         for (lon, lat) in [
             (-179.0, -38.0),
@@ -749,6 +811,19 @@ mod tests {
             without: vec![],
         };
         assert!(map(&[], &inland, &north()).0.0.is_empty());
+    }
+
+    /// Alaska: of the cape of Chukotka there is one way, and the sea to the
+    /// north of its end is not on the side of the land.
+    #[test]
+    fn beyond_the_end_of_a_coast_its_side_says_nothing() {
+        // Water on the right, the land is in the south-west.
+        let cape = line(&[(20.4, 7.0), (20.5, 9.0), (20.6, 10.0)]);
+        let (m, _) = map(&[cape], &area(), &north());
+        for lon in [20.1, 20.5, 21.0, 22.0] {
+            assert!(m.sea(lon, 10.7) && m.sea(lon, 11.9), "{lon}");
+        }
+        assert!(!m.sea(20.2, 9.0));
     }
 
     #[test]

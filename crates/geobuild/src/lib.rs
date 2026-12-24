@@ -14,6 +14,7 @@ pub mod features;
 pub mod manifest;
 pub mod nodes;
 pub mod rings;
+pub mod seas;
 pub mod simplify;
 pub mod split;
 pub mod terrain;

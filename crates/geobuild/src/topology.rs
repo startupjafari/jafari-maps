@@ -70,9 +70,11 @@ fn ring_edges(p: &Polygon, mut f: impl FnMut(Coord, Coord, Coord)) {
 /// An edge that only closes a surface cut at the 180th meridian or at a pole:
 /// there is no border.
 fn is_seam(a: Coord, b: Coord) -> bool {
-    const EDGE: i32 = 1_800_000_000;
-    let at = |v: i32, w: i32, edge: i32| v == w && v.abs() == edge;
-    at(a.lon, b.lon, EDGE) || at(a.lat, b.lat, EDGE / 2)
+    // Points of such a cut may be off by a centimetre.
+    let at = |v: i32, w: i32, edge: i32| {
+        (v < 0) == (w < 0) && v.abs().min(w.abs()) >= edge - rings::NEAR_EDGE
+    };
+    at(a.lon, b.lon, rings::EDGE) || at(a.lat, b.lat, rings::EDGE / 2)
 }
 
 /// A piece of border between two junctions, once for all units it separates.
@@ -467,6 +469,14 @@ mod tests {
     }
     fn id(i: u64) -> FeatureId {
         FeatureId::new(SourceKind::Relation, i)
+    }
+
+    #[test]
+    fn the_edge_of_the_world_is_no_border() {
+        let e = rings::EDGE;
+        assert!(is_seam(c(-e, 5), c(1 - e, 900)) && is_seam(c(e, 5), c(e, 9)));
+        assert!(is_seam(c(5, -e / 2), c(900, -e / 2)));
+        assert!(!is_seam(c(-e, 5), c(500 - e, 900)) && !is_seam(c(-e, 5), c(e, 5)));
     }
 
     /// Settlements of the south must not hide the north of a country whose

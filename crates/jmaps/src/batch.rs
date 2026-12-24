@@ -11,6 +11,7 @@ use crate::data::region_dir;
 use anyhow::{Context, Result, bail, ensure};
 use clitext::{Lang, say, tr};
 use geobuild::manifest::{self, Manifest};
+use geobuild::seas::Seas;
 use geosource::fetch;
 use geosource::registry::{self, Region};
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,13 @@ pub enum World {
     Run(Run),
     /// Show what is done, what failed and what it took.
     Status,
+    /// Look for land in the open sea and sea on land in finished countries.
+    /// A run does it too, after each country.
+    Check {
+        /// Only these regions.
+        #[arg(long, value_delimiter = ',')]
+        only: Vec<String>,
+    },
 }
 
 #[derive(clap::Args)]
@@ -167,6 +175,9 @@ struct Entry {
     verify_seconds: f64,
     /// Largest memory of the build without the page cache, bytes.
     memory: u64,
+    /// The sea of the map against the overview of the world.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seas: Option<Seas>,
     /// Free space after it, by directory of `--reserve`.
     #[serde(default)]
     free: BTreeMap<String, u64>,
@@ -378,6 +389,7 @@ pub fn run(data: &Path, command: World) -> Result<()> {
         World::Split(o) => crate::split::run(data, &o),
         World::Plan(o) => plan(data, &o),
         World::Status => status(data),
+        World::Check { only } => check(data, &only),
         World::Run(o) => go(data, &o),
     }
 }
@@ -545,6 +557,9 @@ fn status(data: &Path) -> Result<()> {
     for e in last.values() {
         if e.ok && !e.error.is_empty() {
             println!("{:28} {:8} {}", e.region, e.version, e.error);
+        }
+        if let Some(s) = &e.seas {
+            warn(&e.region, s);
         }
         if !e.ok {
             failed += 1;
@@ -793,6 +808,9 @@ fn country(
     let started = Instant::now();
     let check = ["verify", region.id, "--version", &e.version].map(str::to_owned);
     child(data, o, &check, &mut 0)?;
+    let seas = seas(data, region.id, &dir)?;
+    warn(region.id, &seas);
+    e.seas = Some(seas);
     if let Some(store) = &o.choice.store {
         settle(&dir, store, region.id, &e.version)?;
     }
@@ -813,6 +831,61 @@ fn country(
         remove_version(&region_dir(data, region.id)?.join(old))?;
     }
     Ok(true)
+}
+
+/// Compares the sea of a finished map with the overview of the world.
+fn seas(data: &Path, region: &str, dir: &Path) -> Result<Seas> {
+    let prior = geobuild::coast::Prior::read(&fetch::plan_natural_earth().dir(data))
+        .with_context(crate::world::no_overview)?;
+    let limits = geosource::outlines::limits(region);
+    let bbox = manifest::read(dir)?.bbox;
+    let [west, south, east, north] = bbox;
+    let bbox = geocore::BBox {
+        min: geocore::Coord::from_degrees(west, south),
+        max: geocore::Coord::from_degrees(east, north),
+    };
+    geobuild::seas::check(&dir.join("tiles.jgf"), &bbox, limits, &prior)
+}
+
+/// Says where to look, if the map and the overview contradict each other.
+fn warn(region: &str, s: &Seas) -> bool {
+    if s.cells.is_empty() {
+        return false;
+    }
+    let share = |n: u64| n as f64 * 100.0 / s.points.max(1) as f64;
+    let (land, sea) = (share(s.land_in_sea), share(s.sea_on_land));
+    let places = s.cells.iter().take(8);
+    let places: Vec<_> = places.map(|c| format!("{:.2}/{:.2}", c[1], c[0])).collect();
+    let (n, places) = (s.cells.len(), places.join(" "));
+    say!(
+        kk: "  {region}: НАЗАР АУДАРЫҢЫЗ, ашық теңізде құрлық {land:.2} %, құрлықта теңіз {sea:.2} %; күмәнді ұяшықтар {n}, ендік/бойлық: {places}",
+        ru: "  {region}: ВНИМАНИЕ, суша в открытом море {land:.2} %, море на суше {sea:.2} %; подозрительных клеток {n}, широта/долгота: {places}",
+        en: "  {region}: WARNING, land in the open sea {land:.2} %, sea on land {sea:.2} %; suspicious cells {n}, latitude/longitude: {places}");
+    true
+}
+
+fn check(data: &Path, only: &[String]) -> Result<()> {
+    for id in only {
+        ensure!(
+            registry::COUNTRIES.iter().any(|r| r.id == id),
+            crate::world::not_a_part(id)
+        );
+    }
+    let (mut all, mut bad) = (0, 0);
+    let wanted = |r: &&Region| only.is_empty() || only.iter().any(|o| o == r.id);
+    for r in registry::COUNTRIES.iter().filter(wanted) {
+        let Some(version) = done(data, r.id) else {
+            continue;
+        };
+        all += 1;
+        let dir = region_dir(data, r.id)?.join(version);
+        bad += u32::from(warn(r.id, &seas(data, r.id, &dir)?));
+    }
+    say!(
+        kk: "тексерілген өңірлер: {all}, күмәндісі: {bad}",
+        ru: "проверено регионов: {all}, подозрительных: {bad}",
+        en: "regions checked: {all}, suspicious: {bad}");
+    Ok(())
 }
 
 /// The two builds of a country: its map and its routes. Heights are taken
