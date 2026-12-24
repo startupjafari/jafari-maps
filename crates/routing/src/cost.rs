@@ -68,6 +68,13 @@ pub fn gate_weight(flags: u16, profile: usize) -> u32 {
     if flags & private != 0 { 3000 } else { 0 }
 }
 
+/// Cost of arriving at a junction on foot.
+pub fn arrival(flags: u16) -> u32 {
+    let gate = if flags & node::GATE != 0 { 20 } else { 0 };
+    let border = if flags & node::BORDER != 0 { 6000 } else { 0 };
+    gate + border + gate_weight(flags, FOOT)
+}
+
 /// Everything about passing from one directed segment to another.
 pub struct Turn<'a> {
     pub from: &'a Seg,

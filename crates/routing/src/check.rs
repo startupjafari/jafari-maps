@@ -1,6 +1,7 @@
-//! An independent answer to compare with: plain Dijkstra on the graph before
-//! contraction. Not part of the API; used by tests and `examples/verify.rs`.
+//! An independent answer to compare with: plain Dijkstra on the graph made
+//! straight from the network. Not part of the API; used by tests and `examples/verify.rs`.
 
+use crate::build::Numbering;
 use crate::cancel::Cancel;
 use crate::format::{NONE, STATE_MASK};
 use crate::import::{self, Network};
@@ -8,22 +9,37 @@ use crate::query::Space;
 use crate::route::{RouteError, Router};
 use crate::states::{self, Base};
 use crate::vehicle::Vehicle;
-use crate::{Profile, cost};
+use crate::{Profile, cost, cut};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::path::Path;
 
+const SMALL: cut::Sizes = cut::Sizes {
+    smallest: 5,
+    growth: 3,
+};
+
+/// Like [`crate::build`], but with tiny cells: small maps then have several
+/// levels of them.
+pub fn build_small(pbf: &Path, terrain: Option<&Path>, out: &Path) -> anyhow::Result<crate::Stats> {
+    crate::build::build_with(pbf, terrain, out, "{}", SMALL, &|_, _| {})
+}
+
 pub struct Roads(Network);
 
 impl Roads {
-    /// `terrain` must be the file the graph was built with.
-    pub fn read(pbf: &Path, terrain: Option<&Path>) -> anyhow::Result<Self> {
-        Ok(Self(import::read(pbf, terrain, &|_, _| {})?))
+    /// `terrain` must be the file the graph was built with; `small`: see
+    /// [`build_small`].
+    pub fn read(pbf: &Path, terrain: Option<&Path>, small: bool) -> anyhow::Result<Self> {
+        let sizes = if small { SMALL } else { cut::SIZES };
+        Ok(Self(import::read(pbf, terrain, sizes, &|_, _| {})?))
     }
 }
 
 pub struct Reference {
     base: Base,
+    /// What the file calls the keys.
+    keys: Vec<u32>,
 }
 
 /// Shortest costs from one key to everything.
@@ -36,22 +52,34 @@ pub struct Tree {
 
 impl Reference {
     pub fn new(roads: &Roads, profile: Profile) -> Self {
+        let of = Numbering::new(&roads.0);
+        let base = states::build(&roads.0, profile as usize);
+        let keys = (0..base.map.len() as u32).map(|k| match profile {
+            Profile::Foot => of.nodes.file(k),
+            _ => of.directed(k),
+        });
         Self {
-            base: states::build(&roads.0, profile as usize),
+            keys: keys.collect(),
+            base,
         }
+    }
+
+    fn own(&self, key: u32) -> u32 {
+        self.keys.binary_search(&key).expect("a key of this graph") as u32
     }
 
     /// Keys are directed segments, or junctions on foot.
     pub fn keys(&self) -> Vec<u32> {
         (0..self.base.map.len() as u32)
             .filter(|k| self.base.map[*k as usize] != NONE)
+            .map(|k| self.keys[k as usize])
             .collect()
     }
 
     /// Keys that some trucks cannot reach directly.
     pub fn limited(&self) -> Vec<u32> {
-        let arcs = self.base.arcs.items.iter().filter(|a| a.limit != 0);
-        let mut keys: Vec<u32> = arcs.map(|a| a.segment).collect();
+        let arcs = self.base.arcs.items().filter(|a| a.limit != 0);
+        let mut keys: Vec<u32> = arcs.map(|a| self.keys[a.segment as usize]).collect();
         keys.sort_unstable();
         keys.dedup();
         keys
@@ -63,7 +91,7 @@ impl Reference {
         let fits = |limit: u32| {
             load.is_some_and(|v| self.base.limits[limit as usize].lets(&v)) || limit == 0
         };
-        let start = self.base.map[key as usize] & STATE_MASK;
+        let start = self.base.map[self.own(key) as usize] & STATE_MASK;
         let mut t = Tree {
             dist: vec![u32::MAX; self.base.arcs.count()],
             cycle: u32::MAX,
@@ -94,6 +122,7 @@ impl Reference {
 
     /// Cost of reaching a key after leaving the start of the tree.
     pub fn cost(&self, t: &Tree, key: u32) -> Option<u32> {
+        let key = self.own(key);
         let first = self.base.map[key as usize];
         let from = self.base.extra.partition_point(|e| e[0] < key);
         let more = self.base.extra[from..]
@@ -127,11 +156,11 @@ pub fn file_cost(
     let e = router.engine(profile, Some(vehicle))?;
     let cancel = Cancel::default();
     let search = e.search(avoid, &cancel);
-    let Some((_, start)) = e.graph.states(from).next() else {
+    let Some((_, start)) = e.states(from)?.first().copied() else {
         return Ok(None);
     };
     let mut best = None;
-    for (_, goal) in e.graph.states(to) {
+    for (_, goal) in e.states(to)? {
         let cycle = (goal == start).then_some(start);
         // On foot nobody needs to come back to the same junction.
         if cycle.is_some() && profile as usize == cost::FOOT {

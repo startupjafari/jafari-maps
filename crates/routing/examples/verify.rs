@@ -25,7 +25,7 @@ fn main() -> anyhow::Result<()> {
     let (sources, targets) = (number(0, 50), number(1, 40));
     let router = Router::open(graph.as_ref())?;
     router.verify()?;
-    let roads = check::Roads::read(pbf.as_ref(), rest.get(2).map(AsRef::as_ref))?;
+    let roads = check::Roads::read(pbf.as_ref(), rest.get(2).map(AsRef::as_ref), false)?;
     let tiny = Vehicle {
         height: Some(0.1),
         width: Some(0.1),

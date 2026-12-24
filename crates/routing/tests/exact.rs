@@ -35,7 +35,16 @@ fn hierarchy_equals_dijkstra_on_random_maps() {
         let b = random_map(seed).build_on(on);
         let pbf = b.dir.path().join("m.osm.pbf");
         let terrain = on.map(|_| b.dir.path().join("terrain.jgf"));
-        let roads = check::Roads::read(&pbf, terrain.as_deref()).unwrap();
+        // Two of three have several levels of tiny cells.
+        let small = seed % 3 != 0;
+        let roads = check::Roads::read(&pbf, terrain.as_deref(), small).unwrap();
+        let file = b.dir.path().join("small.jgf");
+        let router = if small {
+            check::build_small(&pbf, terrain.as_deref(), &file).unwrap();
+            Router::open(&file).unwrap()
+        } else {
+            Router::open(&b.dir.path().join("graph.jgf")).unwrap()
+        };
         for p in Profile::ALL {
             let reference = check::Reference::new(&roads, p);
             let keys = reference.keys();
@@ -54,8 +63,7 @@ fn hierarchy_equals_dijkstra_on_random_maps() {
                             continue;
                         }
                         let want = reference.cost(&tree, to);
-                        let got =
-                            check::file_cost(&b.router, p, (avoid, vehicle), from, to).unwrap();
+                        let got = check::file_cost(&router, p, (avoid, vehicle), from, to).unwrap();
                         assert_eq!(
                             got, want,
                             "map {seed} {p:?} {from}→{to} {avoid} {vehicle:?}"
@@ -120,33 +128,43 @@ fn answers_are_consistent() {
     assert!(found > 400, "{found}");
 }
 
-/// Files of the first two layouts still open and answer the same. They are
-/// `old_map(4)` and, on hills, `old_map(5)`, written by the old program.
+/// Files of the earlier layouts still open and answer the same. They are
+/// `old_map(4)` and, on hills, `old_map(5)` and `random_map(5)`, written by
+/// the old programs.
 #[test]
 fn old_files_are_read() {
     let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
     let hills = |x: f64, y: f64| 900.0 + 60.0 * (x / 170.0).sin() * (y / 230.0).cos();
-    for (name, seed) in [("schema1.jgf", 4), ("schema2.jgf", 5)] {
+    for (name, seed) in [("schema1.jgf", 4), ("schema2.jgf", 5), ("schema3.jgf", 5)] {
         let old = Router::open(&data.join(name)).unwrap();
         old.verify().unwrap();
-        assert_eq!(
-            old.profiles(),
-            [Profile::Car, Profile::Foot, Profile::Bicycle]
-        );
+        let trucks = name == "schema3.jgf";
+        assert_eq!(old.profiles(), Profile::ALL[..if trucks { 4 } else { 3 }]);
         let on: Option<&dyn Fn(f64, f64) -> f64> = (seed == 5).then_some(&hills);
-        let new = common::old_map(seed).build_on(on);
+        let map = if trucks {
+            random_map(seed)
+        } else {
+            common::old_map(seed)
+        };
+        let new = map.build_on(on);
         assert_eq!(new.router.profiles(), Profile::ALL);
         let mut same = 0;
         for p in old.profiles() {
             for i in 0..12 {
                 for j in 0..12 {
                     let at = |k: i32| (f64::from(k % 4) * 260.0, f64::from(k / 4) * 330.0);
-                    let mut q = new.request(p, &[at(i), at(j)]);
-                    q.alternatives = 2;
+                    // Other ways may differ: they are only offers.
+                    let q = new.request(p, &[at(i), at(j)]);
                     match (old.route(&q), new.router.route(&q)) {
                         (Ok(a), Ok(b)) => {
-                            assert_eq!(a.routes[0].duration, b.routes[0].duration);
-                            assert_eq!(a.waypoints, b.waypoints);
+                            // Bearings in 1/256 of a turn change the time of
+                            // a turn a little.
+                            let (x, y) = (a.routes[0].duration, b.routes[0].duration);
+                            assert!((x - y).abs() < 1.0, "{name} {p:?} {i}→{j}: {x} {y}");
+                            for (a, b) in a.waypoints.iter().zip(&b.waypoints) {
+                                assert!((a.distance - b.distance).abs() < 0.2);
+                                assert_eq!(a.name, b.name);
+                            }
                             same += 1;
                         }
                         (Err(a), Err(b)) => assert_eq!(a.code(), b.code()),
@@ -156,6 +174,9 @@ fn old_files_are_read() {
             }
         }
         assert!(same > 200, "{same}");
+        if trucks {
+            continue;
+        }
         let q = new.request(Profile::Truck, &[(0.0, 0.0), (500.0, 500.0)]);
         assert!(matches!(
             old.route(&q),
