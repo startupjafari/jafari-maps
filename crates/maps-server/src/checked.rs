@@ -33,7 +33,7 @@ impl Stamp {
         let m = std::fs::metadata(path)?;
         let ns = |s: i64, n: i64| s.saturating_mul(1_000_000_000).saturating_add(n);
         Ok(Self {
-            device: m.dev(),
+            device: lasting(m.dev()),
             inode: m.ino(),
             bytes: m.len(),
             modified: ns(m.mtime(), m.mtime_nsec()),
@@ -41,6 +41,18 @@ impl Stamp {
             blake3: blake3.to_ascii_lowercase(),
             at: crate::store::now(),
         })
+    }
+}
+
+/// Disks of a network or of the Windows host have no device of their own: the
+/// system gives them the next free number, another one after a restart. Major
+/// number 0 tells them (Linux, `Documentation/admin-guide/devices.txt`).
+const fn lasting(device: u64) -> u64 {
+    let major = (device >> 8) & 0xfff | (device >> 32) & !0xfff;
+    if cfg!(target_os = "linux") && major == 0 {
+        0
+    } else {
+        device
     }
 }
 
@@ -170,6 +182,13 @@ impl Look {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_disk_without_a_device_is_the_same_after_a_restart() {
+        // 0:72 and 0:4660 of a disk of Windows, 8:48 of a real one.
+        assert_eq!(lasting(72), lasting(0x0120_0034));
+        assert_eq!(lasting(0x830), 0x830);
+    }
 
     #[test]
     fn a_changed_file_is_not_a_checked_one() {

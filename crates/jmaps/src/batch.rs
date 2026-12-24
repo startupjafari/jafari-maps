@@ -1,6 +1,8 @@
-//! `jmaps world`: brings the countries of the world here one after another.
+//! `jmaps world`: makes the countries of the world one after another.
 //!
-//! A country is downloaded, built and checked before its source is deleted.
+//! `split` cuts the planet file of OpenStreetMap into extracts, `run` builds
+//! them. Nothing here downloads: the planet is one file that anybody can get.
+//! A country is built and checked before the copy of its extract is deleted.
 //! What was done stands in a journal, so a run can stop at any moment and the
 //! next one goes on. One country that fails does not stop the others; a disk
 //! or a memory that gets short does.
@@ -20,9 +22,12 @@ use std::time::{Duration, Instant};
 
 #[derive(clap::Subcommand)]
 pub enum World {
+    /// Cut a planet file into the extracts of all regions. After a break the
+    /// same command goes on.
+    Split(crate::split::Split),
     /// Show what a run would do, from small countries to large ones.
     Plan(Choice),
-    /// Download, build and check the countries that are not here yet.
+    /// Build and check the countries that are not here yet.
     Run(Run),
     /// Show what is done, what failed and what it took.
     Status,
@@ -52,9 +57,22 @@ pub struct Choice {
     /// for their temporary files.
     #[arg(long)]
     pub large_first: bool,
-    /// Build routes too; they are the largest part.
+    /// Leave out the routes; `jmaps build <region> --only routing` adds them
+    /// later from the same extract.
     #[arg(long)]
-    pub with_routes: bool,
+    pub without_routes: bool,
+    /// Extracts, as `jmaps world split` makes them: names with the date,
+    /// `malta-261214.osm.pbf`. A file `….md5` next to one is checked.
+    #[arg(long, value_name = "DIR")]
+    pub from: Option<PathBuf>,
+    /// Keep the finished datasets here, on another disk; the data directory
+    /// gets links to them.
+    #[arg(long, value_name = "DIR")]
+    pub store: Option<PathBuf>,
+    /// Memory for one build. A build that needs more is stopped, and routes
+    /// are left out where they would.
+    #[arg(long, value_name = "SIZE", value_parser = size, default_value = "5GB")]
+    pub memory: u64,
     /// Keep so much free on the disk of a directory, as `/mnt/w:40GB`. Give
     /// the disk that really holds the data: on WSL that is a disk of Windows,
     /// and `df` inside shows space that is not there.
@@ -66,33 +84,21 @@ pub struct Choice {
 pub struct Run {
     #[command(flatten)]
     pub choice: Choice,
-    /// Take extracts from this directory instead of the network. The names
-    /// are those of Geofabrik with the date, `malta-261223.osm.pbf`; a file
-    /// `….md5` next to one is checked.
-    #[arg(long, value_name = "DIR")]
-    pub from: Option<PathBuf>,
-    /// Download from Geofabrik. Its robots.txt asks programs not to fetch
-    /// extracts on their own, so whoever runs this has to decide it.
-    #[arg(long, conflicts_with = "from", required_unless_present = "from")]
-    pub download: bool,
-    /// Stop a build that needs more memory.
-    #[arg(long, value_name = "SIZE", value_parser = size, default_value = "5GB")]
-    pub memory: u64,
     /// Build again what is here from an older extract.
     #[arg(long)]
     pub update: bool,
-    /// Do not delete the extracts of finished countries.
+    /// Do not delete the copies of the extracts in the data directory.
     #[arg(long)]
     pub keep_sources: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reserve {
-    dir: PathBuf,
-    bytes: u64,
+    pub dir: PathBuf,
+    pub bytes: u64,
 }
 
-fn size(text: &str) -> Result<u64, String> {
+pub fn size(text: &str) -> Result<u64, String> {
     let digits = text.trim_end_matches(|c: char| !c.is_ascii_digit());
     let unit = match &text[digits.len()..] {
         "GB" | "G" => 1_000_000_000,
@@ -103,7 +109,7 @@ fn size(text: &str) -> Result<u64, String> {
     n.checked_mul(unit).ok_or_else(|| "too large".into())
 }
 
-fn reserve(text: &str) -> Result<Reserve, String> {
+pub fn reserve(text: &str) -> Result<Reserve, String> {
     let (dir, bytes) = text.rsplit_once(':').ok_or("expected DIR:SIZE")?;
     Ok(Reserve {
         dir: dir.into(),
@@ -112,13 +118,13 @@ fn reserve(text: &str) -> Result<Reserve, String> {
 }
 
 #[cfg(unix)]
-fn free(dir: &Path) -> Result<u64> {
+pub fn free(dir: &Path) -> Result<u64> {
     let s = rustix::fs::statvfs(dir).with_context(|| format!("disk of {}", dir.display()))?;
     Ok(s.f_bavail.saturating_mul(s.f_frsize))
 }
 
 #[cfg(not(unix))]
-fn free(_: &Path) -> Result<u64> {
+pub fn free(_: &Path) -> Result<u64> {
     bail!("free space is only known on Linux and macOS")
 }
 
@@ -132,12 +138,14 @@ struct Entry {
     region: String,
     version: String,
     ok: bool,
+    /// Why it failed, or what it is without.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     error: String,
     source_bytes: u64,
     /// Size of each file of the dataset.
     #[serde(default)]
     files: BTreeMap<String, u64>,
+    /// Time to bring the extract here.
     download_seconds: f64,
     build_seconds: f64,
     verify_seconds: f64,
@@ -194,6 +202,12 @@ const MEASURED: Rates = Rates {
     temporary: 1.5,
 };
 
+/// Extracts cut here have no authors, versions and times, so they are smaller
+/// than those of Geofabrik, whose sizes the list of regions has.
+const OWN: f64 = 0.8;
+/// Memory for the routes for a byte of the extract, see `docs/ROUTING.md`.
+const ROUTES_MEMORY: f64 = 1.7 / OWN;
+
 /// Once enough is built here, its sizes say more than ours.
 fn rates(entries: &[Entry]) -> Rates {
     let done = |e: &&Entry| e.ok && e.source_bytes > 0;
@@ -221,6 +235,11 @@ fn rates(entries: &[Entry]) -> Rates {
 }
 
 impl Rates {
+    /// Do the routes of a country fit in this memory?
+    fn routes_fit(source: u64, o: &Choice) -> bool {
+        !o.without_routes && source as f64 * ROUTES_MEMORY <= o.memory as f64
+    }
+
     fn result(&self, source: u64, routes: bool) -> u64 {
         let k = self.map + if routes { self.routes } else { 0.0 };
         (source as f64 * k) as u64
@@ -232,8 +251,11 @@ impl Rates {
     }
 }
 
-fn source_bytes(r: &Region) -> u64 {
-    u64::from(r.kilobytes) * 1000
+/// Size of the extract: of the file if it is there, else from the list.
+fn source_bytes(r: &Region, o: &Choice) -> u64 {
+    let file = o.from.as_deref().and_then(|d| extract_in(d, r).ok());
+    let bytes = file.and_then(|f| Some(f.0.metadata().ok()?.len()));
+    bytes.unwrap_or((f64::from(r.kilobytes) * 1000.0 * OWN) as u64)
 }
 
 fn choose(o: &Choice) -> Result<Vec<&'static Region>> {
@@ -253,9 +275,12 @@ fn choose(o: &Choice) -> Result<Vec<&'static Region>> {
         .filter(|r| o.only.is_empty() || has(&o.only, r.id))
         .filter(|r| o.continent.is_empty() || has(&o.continent, r.continent))
         .filter(|r| !has(&o.skip, r.id))
-        .filter(|r| o.up_to_mb.is_none_or(|m| source_bytes(r) <= m * 1_000_000))
+        .filter(|r| {
+            o.up_to_mb
+                .is_none_or(|m| source_bytes(r, o) <= m * 1_000_000)
+        })
         .collect();
-    list.sort_by_key(|r| (r.kilobytes, r.id));
+    list.sort_by_cached_key(|r| (source_bytes(r, o), r.id));
     if o.large_first {
         list.reverse();
     }
@@ -263,15 +288,17 @@ fn choose(o: &Choice) -> Result<Vec<&'static Region>> {
 }
 
 /// Neighbours in size go together until a batch is full.
-fn batches(list: &[&'static Region], limit: u64) -> Vec<Vec<&'static Region>> {
+fn batches(list: &[&'static Region], o: &Choice) -> Vec<Vec<&'static Region>> {
+    let limit = o.batch_mb * 1_000_000;
     let mut out: Vec<Vec<&Region>> = Vec::new();
     let mut bytes = 0;
     for r in list {
-        if out.is_empty() || bytes + source_bytes(r) > limit {
+        let source = source_bytes(r, o);
+        if out.is_empty() || bytes + source > limit {
             out.push(Vec::new());
             bytes = 0;
         }
-        bytes += source_bytes(r);
+        bytes += source;
         out.last_mut().expect("just added").push(r);
     }
     out
@@ -287,20 +314,16 @@ fn done(data: &Path, region: &str) -> Option<String> {
         .then_some(m.version)
 }
 
-fn gb(bytes: u64) -> f64 {
+pub fn gb(bytes: u64) -> f64 {
     bytes as f64 / 1e9
 }
 
-pub fn run(data: &Path, command: World, may_connect: impl Fn() -> Result<()>) -> Result<()> {
+pub fn run(data: &Path, command: World) -> Result<()> {
     match command {
+        World::Split(o) => crate::split::run(data, &o),
         World::Plan(o) => plan(data, &o),
         World::Status => status(data),
-        World::Run(o) => {
-            if o.download {
-                may_connect()?;
-            }
-            go(data, &o)
-        }
+        World::Run(o) => go(data, &o),
     }
 }
 
@@ -322,65 +345,74 @@ fn plan(data: &Path, o: &Choice) -> Result<()> {
         "batch", "region", "source MB", "map MB", "routes MB", "sum GB"
     );
     let mut sum = 0;
-    let all = batches(&left, o.batch_mb * 1_000_000);
+    let all = batches(&left, o);
     let taken = o.batches.unwrap_or(all.len()).min(all.len());
+    // Results of the countries before, and all that one country needs. With
+    // `--store` results leave the disk where they are made.
+    let (mut before, mut peak, mut sources) = (0, 0, 0);
     for (n, batch) in all.iter().take(taken).enumerate() {
         for r in batch {
-            let source = source_bytes(r);
-            sum += rates.result(source, o.with_routes);
+            let source = source_bytes(r, o);
+            let routes = Rates::routes_fit(source, o);
+            let result = rates.result(source, routes);
+            sum += result;
+            sources += source;
+            peak = peak.max(before + rates.peak(source, routes));
+            if o.store.is_none() {
+                before += result;
+            }
             println!(
-                "{:>5} {:28} {:>10.1} {:>10.1} {:>12.1} {:>10.2}",
+                "{:>5} {:28} {:>10.1} {:>10.1} {:>12} {:>10.2}",
                 n + 1,
                 r.id,
                 source as f64 / 1e6,
                 rates.result(source, false) as f64 / 1e6,
-                source as f64 * rates.routes / 1e6,
+                if routes {
+                    format!("{:.1}", source as f64 * rates.routes / 1e6)
+                } else {
+                    "-".into()
+                },
                 gb(sum)
             );
         }
     }
-    // Results of the countries before, and all that one country needs.
-    let (mut before, mut peak) = (0, 0);
-    for r in all.iter().take(taken).flatten() {
-        let source = source_bytes(r);
-        peak = peak.max(before + rates.peak(source, o.with_routes));
-        before += rates.result(source, o.with_routes);
-    }
-    let sources: u64 = all
-        .iter()
-        .take(taken)
-        .flatten()
-        .map(|r| source_bytes(r))
-        .sum();
     println!(
-        "to download {:.1} GB; the results take {:.1} GB, at most {:.1} GB at once",
+        "extracts {:.1} GB; the results take {:.1} GB, the data directory at most {:.1} GB at once",
         gb(sources),
         gb(sum),
         gb(peak)
     );
     println!(
-        "estimated with {:.2} bytes of map and {:.2} of routes for a byte of source",
+        "estimated with {:.2} bytes of map and {:.2} of routes for a byte of an extract",
         rates.map, rates.routes
     );
-    for r in &o.reserve {
-        let free = free(&r.dir)?;
-        let usable = free.saturating_sub(r.bytes);
+    let say = |dir: &Path, keep: u64, need: u64| -> Result<()> {
+        let free = free(dir)?;
+        let usable = free.saturating_sub(keep);
         println!(
             "{}: {:.1} GB free, {:.1} GB of them to keep: {}",
-            r.dir.display(),
+            dir.display(),
             gb(free),
-            gb(r.bytes),
-            if usable >= peak {
+            gb(keep),
+            if usable >= need {
                 "enough".to_owned()
             } else {
-                format!("{:.1} GB are missing", gb(peak - usable))
+                format!("{:.1} GB are missing", gb(need - usable))
             }
         );
+        Ok(())
+    };
+    for r in &o.reserve {
+        say(&r.dir, r.bytes, peak)?;
+    }
+    if let Some(d) = &o.store {
+        say(d, SPARE, sum)?;
     }
     Ok(())
 }
 
 fn status(data: &Path) -> Result<()> {
+    crate::split::status(data);
     let entries = journal(data)?;
     let mut last: BTreeMap<&str, &Entry> = BTreeMap::new();
     for e in &entries {
@@ -400,6 +432,9 @@ fn status(data: &Path) -> Result<()> {
     );
     let mut failed = 0;
     for e in last.values() {
+        if e.ok && !e.error.is_empty() {
+            println!("{:28} {:8} {}", e.region, e.version, e.error);
+        }
         if !e.ok {
             failed += 1;
             println!("{:28} {:8} failed: {}", e.region, e.version, e.error);
@@ -455,16 +490,12 @@ fn go(data: &Path, o: &Run) -> Result<()> {
         .into_iter()
         .filter(|r| o.update || done(data, r.id).is_none())
         .collect();
-    let batches = batches(&left, o.choice.batch_mb * 1_000_000);
-    let client = fetch::Client::default();
+    let batches = batches(&left, &o.choice);
     let earth = fetch::plan_natural_earth();
-    if fetch::downloaded(data, earth.source, &earth.region).is_none() {
-        ensure!(
-            o.download,
-            "the overview of the world is missing: run `jmaps fetch monaco`"
-        );
-        fetch::download(&client, &earth, data, None, &|_, _| {})?;
-    }
+    ensure!(
+        fetch::downloaded(data, earth.source, &earth.region).is_some(),
+        "the overview of the world is missing: run `jmaps fetch kazakhstan`"
+    );
     let taken = o.choice.batches.unwrap_or(batches.len()).min(batches.len());
     let (mut fine, mut failed) = (0, Vec::new());
     for (n, batch) in batches.iter().take(taken).enumerate() {
@@ -474,7 +505,7 @@ fn go(data: &Path, o: &Run) -> Result<()> {
                 region: region.id.into(),
                 ..Entry::default()
             };
-            let result = country(data, o, &client, region, &mut e);
+            let result = country(data, o, region, &mut e);
             e.time = manifest::now();
             for r in &o.choice.reserve {
                 e.free.insert(r.dir.display().to_string(), free(&r.dir)?);
@@ -492,6 +523,9 @@ fn go(data: &Path, o: &Run) -> Result<()> {
                         e.build_seconds,
                         e.memory as f64 / 1e6
                     );
+                    if !e.error.is_empty() {
+                        println!("  {}", e.error);
+                    }
                 }
                 Ok(false) => println!("{} {} is here already", e.region, e.version),
                 Err(Stop::Region(why)) => {
@@ -511,11 +545,14 @@ fn go(data: &Path, o: &Run) -> Result<()> {
     Ok(())
 }
 
+/// What is never filled of the disks with data.
+const SPARE: u64 = 5_000_000_000;
+
 /// Is there room for `need` more bytes everywhere?
 fn room(data: &Path, o: &Run, need: u64) -> Result<(), Stop> {
     let own = Reserve {
         dir: data.into(),
-        bytes: 5_000_000_000,
+        bytes: SPARE,
     };
     for r in o.choice.reserve.iter().chain([&own]) {
         let free = free(&r.dir).map_err(Stop::All)?;
@@ -533,44 +570,34 @@ fn room(data: &Path, o: &Run, need: u64) -> Result<(), Stop> {
 }
 
 /// Makes one country; `false` if its newest version is here already.
-fn country(
-    data: &Path,
-    o: &Run,
-    client: &fetch::Client,
-    region: &'static Region,
-    e: &mut Entry,
-) -> Result<bool, Stop> {
+fn country(data: &Path, o: &Run, region: &'static Region, e: &mut Entry) -> Result<bool, Stop> {
     let rates = rates(&journal(data)?);
-    let routes = o.choice.with_routes;
     let started = Instant::now();
-    if let Some(from) = &o.from {
-        let (file, version) = extract_in(from, region)?;
-        e.version = version;
-        e.source_bytes = file.metadata()?.len();
-        if done(data, region.id).as_ref() == Some(&e.version) {
-            return Ok(false);
-        }
-        room(data, o, rates.peak(e.source_bytes, routes))?;
-        check_md5(&file)?;
-        let osm = &registry::OSM;
-        fetch::import(data, osm, region.id, &e.version, osm.license, &[file])?;
-    } else {
-        let plan = fetch::plan_region(client, region)?;
-        e.version.clone_from(&plan.version);
-        e.source_bytes = plan.bytes();
-        if done(data, region.id).as_ref() == Some(&e.version) {
-            return Ok(false);
-        }
-        room(data, o, rates.peak(e.source_bytes, routes))?;
-        println!(
-            "{} {}: {:.1} MB",
-            region.id,
-            e.version,
-            e.source_bytes as f64 / 1e6
-        );
-        // One file at a time, over one connection.
-        fetch::download(client, &plan, data, Some(plan.bytes()), &|_, _| {})?;
+    let from = o.choice.from.as_deref();
+    let from = from.context("name the directory of the extracts with --from")?;
+    let (file, version) = extract_in(from, region)?;
+    e.version = version;
+    e.source_bytes = file.metadata()?.len();
+    if done(data, region.id).as_ref() == Some(&e.version) {
+        return Ok(false);
     }
+    let routes = Rates::routes_fit(e.source_bytes, &o.choice);
+    room(data, o, rates.peak(e.source_bytes, routes))?;
+    if let Some(store) = &o.choice.store {
+        std::fs::create_dir_all(store)?;
+        let (free, need) = (free(store)?, rates.result(e.source_bytes, routes));
+        if free < need + SPARE {
+            return Err(Stop::All(anyhow::anyhow!(
+                "{:.1} GB are free on the disk of {}, {:.1} GB are needed",
+                gb(free),
+                store.display(),
+                gb(need + SPARE)
+            )));
+        }
+    }
+    check_md5(&file)?;
+    let osm = &registry::OSM;
+    fetch::import(data, osm, region.id, &e.version, osm.license, &[file])?;
     e.download_seconds = started.elapsed().as_secs_f64();
 
     let old = done(data, region.id);
@@ -580,31 +607,38 @@ fn country(
         std::fs::remove_dir_all(&dir)?;
     }
     let started = Instant::now();
-    let skip = if routes { "terrain" } else { "terrain,routing" };
-    let build = [
-        "build",
-        region.id,
-        "--version",
-        &e.version,
-        "--world",
-        "--skip",
-        skip,
+    let build = |more: [&str; 2]| {
+        let mut all = vec!["build", region.id, "--version", &e.version, "--world"];
         // It becomes the current one when it has passed the check.
-        "--no-activate",
-    ];
-    let result = child(data, o, &build, &mut e.memory);
-    e.build_seconds = started.elapsed().as_secs_f64();
+        all.push("--no-activate");
+        all.extend(more);
+        all.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let (map, graph) = (
+        build(["--skip", "terrain,routing"]),
+        build(["--only", "routing"]),
+    );
+    let result = child(data, o, &map, &mut e.memory);
     if result.is_err() && manifest::read(&dir).is_err() {
         std::fs::remove_dir_all(&dir).ok();
     }
     result?;
+    // A map without routes is better than none.
+    if !routes {
+        e.error = "without routes".into();
+    } else if let Err(why) = child(data, o, &graph, &mut e.memory) {
+        match why {
+            Stop::Region(why) => e.error = format!("without routes: {why:#}"),
+            all @ Stop::All(_) => return Err(all),
+        }
+    }
+    e.build_seconds = started.elapsed().as_secs_f64();
     let started = Instant::now();
-    child(
-        data,
-        o,
-        &["verify", region.id, "--version", &e.version],
-        &mut 0,
-    )?;
+    let check = ["verify", region.id, "--version", &e.version].map(str::to_owned);
+    child(data, o, &check, &mut 0)?;
+    if let Some(store) = &o.choice.store {
+        settle(&dir, store, region.id, &e.version)?;
+    }
     e.verify_seconds = started.elapsed().as_secs_f64();
     let m = manifest::read(&dir)?;
     e.files = m.files.iter().map(|(k, f)| (k.clone(), f.bytes)).collect();
@@ -619,14 +653,72 @@ fn country(
         std::fs::remove_dir_all(data.join("sources/osm").join(region.id))?;
     }
     if let Some(old) = old.filter(|v| *v != e.version) {
-        std::fs::remove_dir_all(region_dir(data, region.id)?.join(old))?;
+        remove_version(&region_dir(data, region.id)?.join(old))?;
     }
     Ok(true)
 }
 
+/// Moves a finished version to another disk and leaves a link in its place.
+fn settle(dir: &Path, store: &Path, region: &str, version: &str) -> Result<()> {
+    if dir.symlink_metadata()?.is_symlink() {
+        return Ok(());
+    }
+    let store = store
+        .canonicalize()
+        .with_context(|| store.display().to_string())?;
+    let home = store.join("datasets").join(region);
+    let (part, to) = (home.join(format!(".{version}.part")), home.join(version));
+    for old in [&part, &to] {
+        if old.exists() {
+            std::fs::remove_dir_all(old)?;
+        }
+    }
+    std::fs::create_dir_all(&part)?;
+    for f in std::fs::read_dir(dir)? {
+        let f = f?;
+        let mut from = File::open(f.path())?;
+        let mut to = File::create_new(part.join(f.file_name()))?;
+        // In large pieces: such disks are slow with small ones.
+        let mut buf = vec![0; 8 << 20];
+        loop {
+            match std::io::Read::read(&mut from, &mut buf)? {
+                0 => break,
+                n => to.write_all(&buf[..n])?,
+            }
+        }
+        to.sync_all()?;
+    }
+    manifest::verify(&part).context("the copy in the store")?;
+    std::fs::rename(&part, &to)?;
+    std::fs::remove_dir_all(dir)?;
+    link(&to, dir)
+}
+
+#[cfg(unix)]
+fn link(to: &Path, at: &Path) -> Result<()> {
+    Ok(std::os::unix::fs::symlink(to, at)?)
+}
+
+#[cfg(not(unix))]
+fn link(_: &Path, _: &Path) -> Result<()> {
+    bail!("--store works on Linux and macOS")
+}
+
+/// Deletes a version, also one that [`settle`] has moved.
+fn remove_version(dir: &Path) -> Result<()> {
+    if dir.symlink_metadata()?.is_symlink() {
+        let far = std::fs::read_link(dir)?;
+        std::fs::remove_file(dir)?;
+        std::fs::remove_dir_all(far)?;
+    } else {
+        std::fs::remove_dir_all(dir)?;
+    }
+    Ok(())
+}
+
 /// Runs this program again, so that a build that dies or grows too large does
 /// not take the run with it.
-fn child(data: &Path, o: &Run, args: &[&str], memory: &mut u64) -> Result<(), Stop> {
+fn child(data: &Path, o: &Run, args: &[String], memory: &mut u64) -> Result<(), Stop> {
     let log = data.join("world/last.log");
     let out = File::create(&log)?;
     let mut c = Command::new(std::env::current_exe()?)
@@ -642,7 +734,7 @@ fn child(data: &Path, o: &Run, args: &[&str], memory: &mut u64) -> Result<(), St
             break s;
         }
         *memory = (*memory).max(resident(&c));
-        let over = *memory > o.memory;
+        let over = *memory > o.choice.memory;
         // Another program may be filling the disk as well.
         let full = room(data, o, 0);
         if over || full.is_err() {
@@ -652,7 +744,7 @@ fn child(data: &Path, o: &Run, args: &[&str], memory: &mut u64) -> Result<(), St
             return Err(Stop::Region(anyhow::anyhow!(
                 "{} needed more than {:.1} GB of memory",
                 args[0],
-                gb(o.memory)
+                gb(o.choice.memory)
             )));
         }
         std::thread::sleep(Duration::from_millis(200));
@@ -730,7 +822,10 @@ mod tests {
             batch_mb: 5000,
             batches: None,
             large_first: false,
-            with_routes: false,
+            without_routes: false,
+            from: None,
+            store: None,
+            memory: 5_000_000_000,
             reserve: vec![],
         }
     }
@@ -752,11 +847,11 @@ mod tests {
         let list = choose(&choice()).unwrap();
         assert_eq!(list.len(), registry::COUNTRIES.len());
         assert_eq!(list.last().unwrap().id, "canada");
-        let all = batches(&list, 5_000_000_000);
+        let all = batches(&list, &choice());
         let flat: Vec<&str> = all.iter().flatten().map(|r| r.id).collect();
         assert_eq!(flat, list.iter().map(|r| r.id).collect::<Vec<_>>());
         for b in &all {
-            let sum: u64 = b.iter().map(|r| source_bytes(r)).sum();
+            let sum: u64 = b.iter().map(|r| source_bytes(r, &choice())).sum();
             assert!(sum <= 5_000_000_000 || b.len() == 1);
         }
         let turned = Choice {
@@ -817,6 +912,35 @@ mod tests {
         f.write_all(b"{\"time\":\"2026").unwrap();
         note(dir.path(), &e).unwrap();
         assert_eq!(journal(dir.path()).unwrap(), [e.clone(), e]);
+    }
+
+    #[test]
+    fn a_dataset_moves_to_another_disk_and_goes_from_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let (here, store) = (dir.path().join("malta/261214"), dir.path().join("store"));
+        std::fs::create_dir_all(&here).unwrap();
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::write(here.join("tiles.jgf"), "tiles").unwrap();
+        let mut m: manifest::Manifest = serde_json::from_value(serde_json::json!({
+            "schema": 1, "id": "malta", "version": "261214", "names": {},
+            "bbox": [14.0, 35.0, 15.0, 36.0], "min_zoom": 0, "max_zoom": 14,
+            "created": "2026-12-24T00:00:00Z", "sources": [],
+        }))
+        .unwrap();
+        manifest::add_files(&mut m, &here, &["tiles.jgf"]).unwrap();
+        let text = serde_json::to_string(&m).unwrap();
+        std::fs::write(here.join("manifest.json"), text).unwrap();
+        // A copy that was broken off before.
+        let far = store.join("datasets/malta/261214");
+        std::fs::create_dir_all(store.join("datasets/malta/.261214.part/x")).unwrap();
+        for _ in 0..2 {
+            settle(&here, &store, "malta", "261214").unwrap();
+            assert_eq!(std::fs::read(far.join("tiles.jgf")).unwrap(), b"tiles");
+            assert!(here.is_symlink());
+            assert_eq!(manifest::read(&here).unwrap(), m);
+        }
+        remove_version(&here).unwrap();
+        assert!(!far.exists() && !here.is_symlink());
     }
 
     #[test]

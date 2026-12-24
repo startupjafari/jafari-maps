@@ -153,8 +153,18 @@ pub fn fetch(data: &Path, o: &Fetch) -> Result<()> {
     let earth = fetch::plan_natural_earth();
     transfer(&client, &earth, data, confirmed)?;
     if !o.terrain {
-        let plan = fetch::plan_region(&client, region)?;
-        return transfer(&client, &plan, data, confirmed);
+        if newest_source(data, region.id).is_ok() {
+            return Ok(());
+        }
+        bail!(
+            "the map of {0} is not downloaded by programs: the robots.txt of Geofabrik does not \
+             want that. Download {1} in a browser, name it {2}-<YYMMDD>.osm.pbf after the date of \
+             the data and run `jmaps import {0} --source osm --version <YYMMDD> <file>`. Or cut \
+             all countries out of the planet file with `jmaps world split`",
+            region.id,
+            region.latest_url(),
+            region.file_stem()
+        );
     }
     let (plan, missing) = fetch::plan_terrain(&client, region, &earth.dir(data))?;
     println!("{} cells of one degree", plan.files.len());
@@ -205,12 +215,47 @@ fn fetch_overture(
     Ok(())
 }
 
+/// Sources whose files can be brought: the map and all that is merged with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Brought {
+    Osm,
+    Overture,
+    Openaddresses,
+    Geonames,
+}
+
+impl Brought {
+    const fn source(self) -> &'static registry::Source {
+        match self {
+            Self::Osm => &registry::OSM,
+            Self::Overture => Extra::Overture.source(),
+            Self::Openaddresses => Extra::Openaddresses.source(),
+            Self::Geonames => Extra::Geonames.source(),
+        }
+    }
+}
+
+/// The one file of the map, under the name that a build looks for.
+fn check_map(region: &registry::Region, version: &str, files: &[PathBuf]) -> Result<()> {
+    let want = format!("{}-{version}.osm.pbf", region.file_stem());
+    let [file] = files else {
+        bail!("the map is one file, {want}");
+    };
+    ensure!(
+        file.file_name().is_some_and(|n| n == want.as_str()),
+        "{}: expected the name {want}",
+        file.display()
+    );
+    geosource::pbf::PbfFile::open(file).with_context(|| file.display().to_string())?;
+    Ok(())
+}
+
 /// Files of a source that were brought here by hand.
 #[derive(clap::Args)]
 pub struct Import {
     pub region: String,
     #[arg(long, value_enum)]
-    pub source: Extra,
+    pub source: Brought,
     /// Version of the data: the release of Overture, or the date as YYMMDD.
     #[arg(long)]
     pub version: String,
@@ -239,7 +284,11 @@ pub fn import(data: &Path, o: &Import) -> Result<()> {
         (Some(l), own) if l != own => bail!("{} is under {own}, not {l}", source.name),
         (_, own) => own,
     };
-    geofusion::sources::check(source, region, &o.files)?;
+    if o.source == Brought::Osm {
+        check_map(region, &o.version, &o.files)?;
+    } else {
+        geofusion::sources::check(source, region, &o.files)?;
+    }
     let dir = fetch::import(
         data,
         source,
@@ -300,7 +349,7 @@ fn transfer(
 fn newest_source(data: &Path, region: &str) -> Result<String> {
     let dir = data.join("sources/osm").join(region);
     let mut found: Vec<String> = std::fs::read_dir(&dir)
-        .with_context(|| format!("nothing is downloaded for {region}: run `jmaps fetch {region}`"))?
+        .with_context(|| format!("nothing is downloaded for {region}: see `jmaps fetch {region}`"))?
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
         .filter(|v| pbf_path(data, region, v).is_file())
         .collect();
@@ -716,7 +765,7 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
                     continue;
                 }
                 geobuild::world::build(&earth.dir(data), &world, &meta, &progress)
-                    .with_context(|| format!("run `jmaps fetch {region}` first"))?;
+                    .with_context(|| format!("see `jmaps fetch {region}`"))?;
                 let opts = geobuild::TileOptions {
                     max_zoom,
                     world: Some(world),

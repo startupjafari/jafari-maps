@@ -182,10 +182,18 @@ async fn a_version_travels_as_a_package() {
     assert_eq!(list[0]["info"]["trusted_by"], "office");
     assert_eq!(list[0]["error"], Value::Null);
 
+    // It lies on another disk, as `jmaps world run --store` leaves it.
+    let here = s.config.data_dir.join("datasets/kz/2");
+    let far = s.config.data_dir.join("store/datasets/kz/2");
+    std::fs::create_dir_all(far.parent().unwrap()).unwrap();
+    std::fs::rename(&here, &far).unwrap();
+    std::os::unix::fs::symlink(&far, &here).unwrap();
+
     // The version leaves and comes back from the package.
     let r = send(&mut c, "DELETE", "/datasets/kz/1").await;
     assert_eq!(code(&r), refusal(409, "dataset_active"));
     assert_eq!(send(&mut c, "DELETE", "/datasets/kz/2").await.status, 204);
+    assert!(!far.exists() && here.symlink_metadata().is_err());
     assert_eq!(send(&mut c, "DELETE", "/datasets/kz/2").await.status, 404);
     let region = s.config.data_dir.join("datasets/kz");
     let names = std::fs::read_dir(&region).unwrap().count();

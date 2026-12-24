@@ -4,6 +4,7 @@ mod batch;
 mod data;
 mod package;
 mod server;
+mod split;
 mod world;
 
 use clap::{Parser, Subcommand};
@@ -37,9 +38,10 @@ fn may_connect(mode: Mode) -> anyhow::Result<()> {
 
 #[derive(Subcommand)]
 enum Command {
-    /// List regions that can be downloaded.
+    /// List the regions of the world.
     Regions,
-    /// Download the newest source files of a region.
+    /// Download what goes with the map of a region: the overview of the world,
+    /// heights, more sources. The map itself is brought with `import`.
     Fetch(data::Fetch),
     /// Take files of a source that were downloaded elsewhere.
     Import(data::Import),
@@ -52,7 +54,7 @@ enum Command {
         #[arg(long)]
         version: Option<String>,
     },
-    /// Bring the countries of the world here, batch by batch.
+    /// Make the countries of the world from a planet file, batch by batch.
     #[command(subcommand)]
     World(batch::World),
     /// Show what changed on the map between two built versions.
@@ -95,7 +97,7 @@ fn main() -> anyhow::Result<()> {
         Command::Build(o) => data::build(&cli.data, &o),
         Command::Territory(o) => world::territory(&cli.data, &o),
         Command::Base { version } => world::base(&cli.data, version.as_deref()),
-        Command::World(w) => batch::run(&cli.data, w, || may_connect(cli.mode)),
+        Command::World(w) => batch::run(&cli.data, w),
         Command::Diff {
             region,
             old,

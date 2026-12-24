@@ -76,6 +76,27 @@ fn fetch_opens_no_connection_when_air_gapped() {
     assert!(fails(dir.path(), &["--mode", "offline", "list"]).contains("air-gapped"));
 }
 
+#[test]
+fn a_map_is_brought_under_its_own_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let put = |name: &str, bytes: &[u8]| {
+        let p = dir.path().join(name);
+        std::fs::write(&p, bytes).unwrap();
+        p.to_str().unwrap().to_owned()
+    };
+    let map = geosource::pbf::header(&geosource::pbf::Header::default()).unwrap();
+    let import = ["import", "malta", "--source", "osm", "--version", "261214"];
+    let latest = put("malta-latest.osm.pbf", &map);
+    let e = fails(dir.path(), &[&import[..], &[&latest]].concat());
+    assert!(e.contains("malta-261214.osm.pbf"), "{e}");
+    let named = put("malta-261214.osm.pbf", b"not a map");
+    fails(dir.path(), &[&import[..], &[&named]].concat());
+    put("malta-261214.osm.pbf", &map);
+    ok(dir.path(), &[&import[..], &[&named]].concat());
+    let there = "data/sources/osm/malta/261214/malta-261214.osm.pbf";
+    assert!(dir.path().join(there).is_file());
+}
+
 fn dataset(dir: &Path, version: &str, tiles: &[u8]) {
     let d = dir.join("data/datasets/kazakhstan").join(version);
     std::fs::create_dir_all(&d).unwrap();

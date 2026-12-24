@@ -249,17 +249,17 @@ impl App {
         version_name(id, version)?;
         let region = self.region_dir(id);
         let trash = region.join(format!("{DELETED}{}", crate::crypto::new_id()));
+        let mut far = None;
         self.jobs.unless_used(
             |s| s.uses_version(id, version) || self.updates(s, id, version),
             || {
                 let _one = self.versions.lock().unwrap_or_else(|e| e.into_inner());
                 let dir = region.join(version);
                 // A directory without a manifest is being built by somebody.
-                if !dir.symlink_metadata().is_ok_and(|m| m.is_dir())
-                    || !dir.join("manifest.json").is_file()
-                {
+                if !dir.is_dir() || !dir.join("manifest.json").is_file() {
                     return Err(Refusal::NotFound);
                 }
+                far = elsewhere(&dir, id, version);
                 let named = std::fs::read(region.join("current")).unwrap_or_default();
                 let served = self.catalog.get(id);
                 if named.trim_ascii() == version.as_bytes()
@@ -275,10 +275,22 @@ impl App {
         // Open files hold their space.
         self.catalog.forget_version(id, version);
         std::fs::remove_dir_all(&trash)?;
+        if let Some(far) = far {
+            std::fs::remove_dir_all(far)?;
+        }
         // Only an empty one goes.
         let _ = std::fs::remove_dir(&region);
         Ok(())
     }
+}
+
+/// `jmaps world run --store` keeps versions on another disk, in the same
+/// directories, and leaves links to them. Links to other places are only
+/// links: what they lead to is not ours to delete.
+fn elsewhere(dir: &std::path::Path, id: &str, version: &str) -> Option<PathBuf> {
+    let to = std::fs::read_link(dir).ok()?;
+    let ours = PathBuf::from("datasets").join(id).join(version);
+    (to.is_absolute() && to.ends_with(ours)).then_some(to)
 }
 
 const DELETED: &str = ".deleted-";
