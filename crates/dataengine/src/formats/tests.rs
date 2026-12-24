@@ -82,8 +82,9 @@ fn real_answers() {
     assert_eq!(o.id, "ZWWW");
     // Not a number: stays a text, and null is nothing.
     assert_eq!(o.props["wind_direction"], "VRB");
-    assert_eq!(o.props["visibility"], "6+");
-    assert_eq!(o.props["wind_speed"], 1.028888);
+    assert_eq!(o.props["visibility_metres"], "10000+");
+    assert_eq!(o.props["clouds"], "CAVOK");
+    assert_eq!(o.props["wind_speed"], 1.0);
     assert!(!o.props.contains_key("wind_gust"));
 
     let air = get(6);
@@ -422,6 +423,7 @@ fn mapping_of_values() {
         names: Default::default(),
         unit: None,
         scale: Some(0.1),
+        code: None,
     }];
     let body = r#"[
       {"at":"51.117469,71.428171","s":"a","t":1700000000,"kind":"больница","v":"3","closed":false},

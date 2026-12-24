@@ -146,6 +146,10 @@ pub async fn catalog(
             let some_later = maps.list.iter().any(|d| d.on_demand());
             let preparing = waiting > 0 && (counted == 0 || !some_later);
             for s in shown.sources.iter().filter(|s| catalog::listed(s)) {
+                if s.definition.grid.is_some() {
+                    layers.extend(catalog::model_layers(s));
+                    continue;
+                }
                 layers.push(catalog::source_layer(s, None));
                 let over = |t: &&Arc<Theme>| t.source.as_ref() == Some(&s.definition.id);
                 for t in shown.themes.iter().filter(over) {

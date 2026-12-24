@@ -1,4 +1,4 @@
-# Checked 2026-12-23: docs/SOURCES.md
+# Checked 2026-12-24: docs/SOURCES.md
 id = "metar-weather"
 readiness = "ready"
 group = "live"
@@ -59,25 +59,25 @@ path = "properties.dewp"
 unit = "°C"
 names = { kk = "Шық нүктесі", ru = "Точка росы", en = "Dew point" }
 
-# Knots in the source.
+# Out of the report: the service rounds to knots and miles.
 [[mapping.props]]
 id = "wind_speed"
-path = "properties.wspd"
+path = "properties.rawOb"
+code = "metar_wind_speed"
 unit = "m/s"
-scale = 0.514444
 names = { kk = "Жел жылдамдығы", ru = "Скорость ветра", en = "Wind speed" }
 
 [[mapping.props]]
 id = "wind_gust"
-path = "properties.wgst"
+path = "properties.rawOb"
+code = "metar_wind_gust"
 unit = "m/s"
-scale = 0.514444
 names = { kk = "Жел екпіні", ru = "Порывы ветра", en = "Wind gusts" }
 
-# A number or `VRB`, variable.
 [[mapping.props]]
 id = "wind_direction"
-path = "properties.wdir"
+path = "properties.rawOb"
+code = "metar_wind_direction"
 unit = "°"
 names = { kk = "Жел қайдан соғады", ru = "Откуда ветер", en = "Wind from" }
 
@@ -87,22 +87,30 @@ path = "properties.altim"
 unit = "hPa"
 names = { kk = "Теңіз деңгейіне келтірілген қысым (QNH)", ru = "Давление, приведённое к уровню моря (QNH)", en = "Pressure at sea level (QNH)" }
 
-# Text such as `6+`: statute miles.
+# Another id than before 1.0: there it was in miles.
 [[mapping.props]]
-id = "visibility"
-path = "properties.visib"
-unit = "mi"
+id = "visibility_metres"
+path = "properties.rawOb"
+code = "metar_visibility"
+unit = "m"
 names = { kk = "Көріну қашықтығы", ru = "Видимость", en = "Visibility" }
+
+[[mapping.props]]
+id = "clouds"
+path = "properties.rawOb"
+code = "metar_clouds"
+names = { kk = "Бұлттылық", ru = "Облачность", en = "Clouds" }
 
 [[mapping.props]]
 id = "phenomena"
 path = "properties.wx"
-names = { kk = "Құбылыстар (METAR коды)", ru = "Явления (код METAR)", en = "Phenomena (METAR code)" }
+code = "metar_weather"
+names = { kk = "Құбылыстар", ru = "Явления", en = "Phenomena" }
 
 [[mapping.props]]
 id = "report"
 path = "properties.rawOb"
-names = { kk = "Бастапқы мәлімет", ru = "Исходная сводка", en = "Original report" }
+names = { kk = "Бастапқы METAR мәліметі", ru = "Исходная сводка METAR", en = "Original METAR report" }
 
 [[categories]]
 id = "t-60"

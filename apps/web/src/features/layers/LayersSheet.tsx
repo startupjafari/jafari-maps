@@ -11,6 +11,7 @@ import { settings, useSettings } from '../../lib/settings';
 import { useStore } from '../../lib/store';
 import { cameraStore, mapState } from '../../map/controller';
 import { Failure, ListSkeleton } from '../search/SearchSheet';
+import { TimeChoice } from '../forecast/ForecastBar';
 import { Sheet } from '../Sheet';
 import { ToggleTile } from '../ToggleTile';
 import { Fresh, SourceLine, StatusTag } from './Fresh';
@@ -254,6 +255,7 @@ function Details({ layer: l, on, far }: { layer: CatalogLayer; on: boolean; far:
           )}
         </div>
       )}
+      {on && <TimeChoice layer={l} />}
       {l.legend.length > 0 && !(colored && l.legend.length === l.categories.length) && (
         <div className="stack stack--tight">
           <h4>{c.legend}</h4>

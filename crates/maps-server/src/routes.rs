@@ -240,6 +240,12 @@ pub fn routes() -> Vec<Route> {
             tiles,
             sources::image,
         ),
+        route(
+            GET,
+            "/api/v1/sources/{id}/forecast",
+            card,
+            sources::forecast,
+        ),
         route(GET, "/api/v1/themes", look, sources::themes),
         route(POST, "/api/v1/themes", data, sources::theme_create),
         route(PATCH, "/api/v1/themes/{id}", data, sources::theme_update),

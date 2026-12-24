@@ -2,6 +2,7 @@
 
 use crate::definition::check::{host, seconds};
 use crate::definition::{Definition, Readiness, Shape};
+use crate::grid;
 use crate::model::{Run, SourceState, Version};
 use crate::store::central::{self, Central, Source};
 use crate::store::items::{self, Items};
@@ -23,6 +24,8 @@ struct Counts {
     until: i64,
     all: u64,
     by: BTreeMap<String, u64>,
+    /// Of a model.
+    times: Vec<i64>,
 }
 
 pub struct Core {
@@ -248,37 +251,53 @@ impl Core {
             .read(|c| Ok((central::current(c, id)?, central::runs(c, id, 1)?.pop())))?;
         let (enabled, blocked) = (self.enabled(&e), self.blocked(&e));
         let runs = enabled && blocked.is_none() && e.definition.request.is_some();
+        // A run of a model grows old by itself, however often it is found
+        // to be the last one.
+        let age = |v: &central::Stored| match (&e.definition.grid, v.observed) {
+            (Some(_), Some(run)) => v.fetched.min(run),
+            _ => v.fetched,
+        };
         let status = crate::status::status(&crate::status::Facts {
-            fetched: installed.as_ref().map(|v| v.fetched),
+            fetched: installed.as_ref().map(age),
             fresh_for: e.fresh_for(),
             failed: e.row.failures > 0,
             local: !runs || installed.as_ref().is_some_and(|v| v.local),
             now,
         });
         let mut current = installed.map(|v| v.public(e.row.current));
-        let mut by_category = BTreeMap::new();
+        let (mut by_category, mut times) = (BTreeMap::new(), Vec::new());
         if let Some(v) = &mut current {
             match self.counts(id, v.version, now) {
-                Ok(n) => (v.objects, by_category) = (n.all, n.by),
+                Ok(n) => (v.objects, by_category, times) = (n.all, n.by, n.times),
                 Err(e) => tracing::error!(source = id, "cannot count objects: {e:#}"),
             }
         }
-        Ok(SourceState {
+        let fresh_for = e.fresh_for();
+        let next_run = runs.then(|| self.next_run(&e));
+        let (every, has_key) = (e.every(), e.row.key.is_some());
+        let builtin = e.builtin;
+        let mut s = SourceState {
+            times,
             hides_builtin: !e.builtin && self.is_builtin(id),
-            builtin: e.builtin,
+            builtin,
             enabled,
-            every: e.every(),
-            has_key: e.row.key.is_some(),
+            every,
+            has_key,
             status,
             blocked: blocked.map(Into::into),
             current,
-            fresh_for: e.fresh_for(),
+            fresh_for,
             last_run,
-            next_run: runs.then(|| self.next_run(&e)),
+            next_run,
             bytes_on_disk: self.items(id).bytes(),
             by_category,
             definition: e.definition,
-        })
+        };
+        // An administrator edits what they wrote: theirs stays as it is.
+        if builtin {
+            s.definition.license = s.license(now);
+        }
+        Ok(s)
     }
 
     /// Counted once for a version, and again when an object is over.
@@ -290,7 +309,15 @@ impl Core {
             return Ok(c.clone());
         }
         let (by, all, until) = self.items(id).read(|c| items::count(c, version, now))?;
+        let mut times = Vec::new();
+        if self.entry(id)?.definition.grid.is_some() {
+            let ids = self.items(id).read(|c| items::ids(c, version))?;
+            times.extend(ids.iter().filter_map(|i| Some(grid::parse_id(i)?.1)));
+            times.sort_unstable();
+            times.dedup();
+        }
         let c = Counts {
+            times,
             version,
             until,
             all,
@@ -500,6 +527,77 @@ impl Core {
             .ok_or(Error::NotFound)?;
         let tile = format!("{z}/{x}/{y}");
         self.items(id).read(|c| items::tile(c, version, &tile))
+    }
+
+    /// The same for a model: drawn from its numbers.
+    pub fn field_image(
+        &self,
+        id: &str,
+        version: u64,
+        (layer, at): (&str, i64),
+        (z, x, y): (u8, u32, u32),
+    ) -> Result<Option<(Vec<u8>, &'static str)>> {
+        let d = self.entry(id)?.definition;
+        let g = d.grid.as_ref().ok_or(Error::NotFound)?;
+        let layer = g.layers.iter().find(|l| l.id == layer);
+        let layer = layer.ok_or(Error::NotFound)?;
+        self.db
+            .read(|c| central::version(c, id, version))?
+            .ok_or(Error::NotFound)?;
+        let zooms = g.min_zoom..=g.max_zoom;
+        let Some(tile) = geocore::TileId::new(z, x, y).filter(|_| zooms.contains(&z)) else {
+            return Ok(None);
+        };
+        let b = tile.bbox();
+        let of = [
+            b.min.lon_deg().max(d.bbox[0]),
+            b.min.lat_deg().max(d.bbox[1]),
+            b.max.lon_deg().min(d.bbox[2]),
+            b.max.lat_deg().min(d.bbox[3]),
+        ];
+        let numbers = grid::parts(of);
+        if numbers.is_empty() {
+            return Ok(None);
+        }
+        let mut parts = BTreeMap::new();
+        for (n, _) in numbers {
+            let item = grid::item_id(&layer.field, at, n);
+            // A package for a country has only some of them.
+            if let Some((body, _)) = self.items(id).read(|c| items::tile(c, version, &item))? {
+                let body = grid::Body::decode(&body);
+                parts.insert(
+                    n,
+                    body.ok_or_else(|| anyhow::anyhow!("a damaged field of {id}"))?,
+                );
+            }
+        }
+        if parts.is_empty() {
+            return Ok(None);
+        }
+        let picture = grid::tile(&parts, layer, d.bbox, (z, x, y));
+        Ok(Some((picture, "image/png")))
+    }
+
+    pub fn forecast(&self, id: &str, at: [f64; 2]) -> Result<crate::Forecast> {
+        let e = self.entry(id)?;
+        let v = e.row.current.ok_or(Error::NotFound)?;
+        let [w, s, east, n] = e.definition.bbox;
+        let inside = (w..=east).contains(&at[0]) && (s..=n).contains(&at[1]);
+        if e.definition.grid.is_none() || !inside {
+            return Err(Error::NotFound);
+        }
+        let bodies = self.items(id).read(|c| {
+            let mut out = Vec::new();
+            for id in items::ids(c, v)? {
+                if grid::in_part(&id, at)
+                    && let Some((body, _)) = items::tile(c, v, &id)?
+                {
+                    out.push((id, body));
+                }
+            }
+            Ok(out)
+        })?;
+        Ok(grid::forecast(&e.definition, at[0], at[1], &bodies))
     }
 }
 

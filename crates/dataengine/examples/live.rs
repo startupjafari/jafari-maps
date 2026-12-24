@@ -1,7 +1,7 @@
 //! Asks every source that needs no key once, over the real network, then takes
 //! the result to an air-gapped engine as layer files.
 //!
-//! `cargo run --release -p dataengine --example live -- <empty directory>`
+//! `cargo run --release -p dataengine --example live -- <empty directory> [source [west,south,east,north]]`
 
 use dataengine::{Engine, Mode, Options, RunState, Secrets, net::Policy};
 use std::path::{Path, PathBuf};
@@ -40,7 +40,21 @@ fn main() -> anyhow::Result<()> {
     std::fs::create_dir_all(&dir)?;
     let engine = open(&dir.join("online"), Mode::Online)?;
     let mut files = Vec::new();
-    for s in engine.sources()?.into_iter().filter(|s| s.enabled) {
+    let mut wanted = std::env::args().nth(2);
+    // The same source for a part of the world.
+    if let (Some(id), Some(b)) = (&wanted, std::env::args().nth(3)) {
+        let b: Vec<f64> = b.split(',').map(str::parse).collect::<Result<_, _>>()?;
+        let mut d = engine.source(id)?.definition;
+        d.id = format!("{id}-part");
+        d.bbox = b.try_into().map_err(|_| anyhow::anyhow!("a box?"))?;
+        wanted = Some(d.id.clone());
+        engine.add(d)?;
+    }
+    let chosen = |s: &dataengine::SourceState| match &wanted {
+        Some(id) => s.definition.id == *id,
+        None => s.enabled,
+    };
+    for s in engine.sources()?.into_iter().filter(chosen) {
         let id = s.definition.id;
         let start = Instant::now();
         let r = match engine.sync(&id, "manual") {

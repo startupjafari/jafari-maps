@@ -1,6 +1,6 @@
 //! Objects and what is known about a source.
 
-use crate::definition::{Definition, Names};
+use crate::definition::{Definition, License, Names};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -107,6 +107,44 @@ pub struct SourceState {
     pub next_run: Option<i64>,
     pub bytes_on_disk: u64,
     pub by_category: BTreeMap<String, u64>,
+    /// Of a model: the times its installed run is for.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub times: Vec<i64>,
+}
+
+impl SourceState {
+    /// As it is to be shown: with the year of the data that is installed.
+    pub fn license(&self, now: i64) -> License {
+        let mut l = self.definition.license.clone();
+        let v = self.current.as_ref();
+        l.date(v.map_or(now, |v| v.observed.unwrap_or(v.fetched)));
+        l
+    }
+}
+
+/// What a model says about a point.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Forecast {
+    /// Start of the run.
+    pub run: Option<i64>,
+    pub times: Vec<ForecastTime>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ForecastTime {
+    pub at: i64,
+    /// In the order of [`crate::definition::Grid::fields`].
+    pub values: Vec<Option<ForecastValue>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ForecastValue {
+    /// Of a vector its length.
+    pub value: f64,
+    /// Where the vector comes from, clockwise from the north.
+    pub from_degrees: Option<f64>,
+    /// A sum: since then until `at`.
+    pub since: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

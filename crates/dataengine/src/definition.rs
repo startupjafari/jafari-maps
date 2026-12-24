@@ -41,6 +41,8 @@ pub enum Format {
     Geoparquet,
     Wfs,
     Wms,
+    /// Fields of a model on a grid, see [`Grid`].
+    Grib2,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +85,9 @@ pub struct Definition {
     pub mapping: Mapping,
     #[serde(default)]
     pub raster: Option<Raster>,
+    /// Instead of `raster`: numbers, pictures are drawn from them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<Grid>,
     #[serde(default)]
     pub categories: Vec<Category>,
     #[serde(default)]
@@ -138,12 +143,30 @@ pub struct License {
     pub notice: String,
 }
 
+impl License {
+    /// `{year}` in the texts is the year of the data (UTC), as the terms of
+    /// Copernicus want it: old data keeps its year in a new one.
+    pub fn date(&mut self, data: i64) {
+        use chrono::Datelike;
+        let Some(t) = chrono::DateTime::from_timestamp(data, 0) else {
+            return;
+        };
+        let year = t.year().to_string();
+        for s in [&mut self.attribution, &mut self.notice] {
+            if s.contains("{year}") {
+                *s = s.replace("{year}", &year);
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub format: Format,
     /// One or more addresses of the same format, results are joined.
     /// `{west} {south} {east} {north}`, `{since}` (RFC 3339, now minus `window`), `{key}`.
+    /// For `grib2` also `{date}` and `{hour}` of the model run and the `{step}` in hours.
     pub urls: Vec<String>,
     /// Length of `{since}`, for example `30d`.
     #[serde(default)]
@@ -236,6 +259,27 @@ pub struct Prop {
     /// Multiplied, for units.
     #[serde(default)]
     pub scale: Option<f64>,
+    /// The value is found in a code or a whole report, and is told in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<Code>,
+}
+
+/// Parts of an airport weather report. All but `metar_weather`, which reads a
+/// list of codes, take the whole report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Code {
+    /// Metres; `10000+` is ten kilometres and more.
+    MetarVisibility,
+    /// Degrees, `VRB` or `CALM`.
+    MetarWindDirection,
+    /// Metres per second.
+    MetarWindSpeed,
+    MetarWindGust,
+    /// `-SN BR`.
+    MetarWeather,
+    /// `SCT040CB OVC100`, `NSC`, `CAVOK`.
+    MetarClouds,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -275,4 +319,68 @@ pub struct Raster {
     pub min_zoom: u8,
     /// All zooms together: 400 tiles at most.
     pub max_zoom: u8,
+}
+
+/// Fields of a numerical model: one run of it, several times, the box of the
+/// source. The files are read by parts, as their index tells.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grid {
+    /// Address of the index of a file: JSON lines of ECMWF.
+    pub index: String,
+    /// Hours of the day the wanted runs start at, UTC.
+    pub runs: Vec<u8>,
+    /// So long after its start a run is not asked for.
+    pub ready_after: String,
+    /// Hours from the start of the run.
+    pub steps: Vec<u16>,
+    pub min_zoom: u8,
+    pub max_zoom: u8,
+    pub fields: Vec<GridField>,
+    pub layers: Vec<GridLayer>,
+}
+
+/// What is known in every point.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GridField {
+    pub id: String,
+    pub names: Names,
+    /// After `scale` and `offset`.
+    pub unit: String,
+    /// Names in the index: one, or the parts of a vector to the east and north.
+    pub params: Vec<String>,
+    /// Discipline, category and number of each: another one has another unit.
+    pub codes: Vec<[u8; 3]>,
+    #[serde(default = "one")]
+    pub scale: f64,
+    #[serde(default)]
+    pub offset: f64,
+    /// Values are kept as whole numbers of these.
+    pub precision: f64,
+    /// Summed up from the start of the run; kept as sums between the steps.
+    #[serde(default)]
+    pub sum: bool,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+/// A layer of the map: a field in colors.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GridLayer {
+    /// The layer of the catalogue is `<source>_<id>`.
+    pub id: String,
+    pub names: Names,
+    pub color: String,
+    pub icon: String,
+    pub field: String,
+    /// Lower limit and color, ascending. Of a vector its length counts.
+    pub bands: Vec<(f64, String)>,
+    /// The first band has everything below it too; without this nothing is
+    /// drawn there.
+    #[serde(default)]
+    pub open: bool,
 }

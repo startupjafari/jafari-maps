@@ -2,8 +2,10 @@ import type { JafariMap, LngLat, MapPointerEvent, OverlayHit } from '@jafari/map
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLang, useT } from '../../i18n';
 import { type CatalogLayer, type LayerMarks, imageUrl, isBase, nameOf } from '../../lib/catalog';
-import { useNav } from '../../lib/nav';
+import { go, useNav } from '../../lib/nav';
 import { useMap, useMapClick, useMapColors, useOverlay } from '../../map/controller';
+import { useForecasts, useForecastTime } from '../forecast/store';
+import { OPENS } from '../object/subject';
 import { classOpacity, draw, type Drawn } from './draw';
 import { useMarkLoader, useMarks } from './marks';
 import { openMark, openObject } from './pick';
@@ -59,12 +61,18 @@ export function LayersOnMap() {
   const opacities = useOpacities();
   const list = catalog?.layers ?? [];
   const places = usePlaces(shown);
+  const forecast = useForecasts().length > 0;
   useClasses(map, classOpacity(list, choices, shown, (l) => opacityOf(l, opacities)));
 
   const at = (e: MapPointerEvent, radius: number) => (map ? find(map.queryOverlays(e.point, radius), lang, t.catalog.group) : null);
   useMapClick((e) => {
     const touch = e.originalEvent instanceof PointerEvent && e.originalEvent.pointerType === 'touch';
     const found = at(e, touch ? 12 : 4);
+    // Numbers of the forecast where nothing else is.
+    if (!found && forecast && !e.features.some((f) => OPENS.has(f.layer))) {
+      go({ panel: 'here', here: e.lngLat });
+      return true;
+    }
     if (!found || (!found.above && e.features.some((f) => f.layer === 'poi' || f.layer === 'place'))) return false;
     found.open();
     return true;
@@ -120,11 +128,12 @@ function MarksOnMap({ layer, marks, at, opacity }: { layer: CatalogLayer; marks:
 function PictureOnMap({ layer, opacity }: { layer: CatalogLayer; opacity: number }) {
   const map = useMap();
   const r = layer.raster;
+  const at = useForecastTime(layer)?.at ?? null;
   const id = `cat/${layer.id}`;
   useEffect(() => {
-    if (r) map?.setImageOverlay(id, { url: imageUrl(layer), minZoom: r.minZoom, maxZoom: r.maxZoom, bounds: r.bbox, opacity });
+    if (r) map?.setImageOverlay(id, { url: imageUrl(layer, at), minZoom: r.minZoom, maxZoom: r.maxZoom, bounds: r.bbox, opacity });
     // Another version has other addresses.
-  }, [map, id, r?.version, opacity]);
+  }, [map, id, r?.version, at, opacity]);
   useEffect(() => () => map?.setImageOverlay(id, null), [map, id]);
   return null;
 }

@@ -108,7 +108,7 @@ fn url(u: &str, internal: bool) -> Check {
         let tail = &rest[at + 1..];
         let end = tail.find('}').ok_or("address: an unclosed {")?;
         let known = [
-            "west", "south", "east", "north", "since", "key", "z", "x", "y",
+            "west", "south", "east", "north", "since", "key", "z", "x", "y", "date", "hour", "step",
         ];
         if !known.contains(&&tail[..end]) {
             return Err(format!("address: unknown {{{}}}", &tail[..end]));
@@ -210,6 +210,82 @@ impl SameEvent {
     }
 }
 
+impl Grid {
+    fn check(&self, internal: bool) -> Check {
+        let bad = |s: &str| Err(format!("grid: {s}"));
+        url(&self.index, internal)?;
+        let hours: BTreeSet<_> = self.runs.iter().collect();
+        if hours.is_empty() || hours.len() != self.runs.len() || self.runs.iter().any(|h| *h > 23) {
+            return bad("runs: different hours of a day");
+        }
+        if seconds(&self.ready_after).is_none_or(|s| s > 2 * 86400) {
+            return bad("ready_after: up to 2d");
+        }
+        let steps = &self.steps;
+        if !(1..=64).contains(&steps.len())
+            || !steps.is_sorted_by(|a, b| a < b)
+            || steps[0] == 0
+            || steps.iter().any(|s| *s > 400)
+        {
+            return bad("steps: 1 to 64 ascending hours, up to 400");
+        }
+        if self.min_zoom > self.max_zoom || self.max_zoom > 10 {
+            return bad("zooms: up to 10");
+        }
+        if !(1..=16).contains(&self.fields.len()) || !(1..=16).contains(&self.layers.len()) {
+            return bad("1 to 16 fields and layers");
+        }
+        let mut ids = BTreeSet::new();
+        for f in &self.fields {
+            if !slug(&f.id, 32) || !ids.insert(&f.id) {
+                return bad("a wrong or repeated field");
+            }
+            let param = |p: &String| {
+                (1..=16).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric())
+            };
+            if ![1, 2].contains(&f.params.len())
+                || f.codes.len() != f.params.len()
+                || !f.params.iter().all(param)
+            {
+                return bad("params: one or two, each with its code");
+            }
+            if f.sum && f.params.len() != 1 {
+                return bad("sum: not of a vector");
+            }
+            text("unit", &f.unit, 16)?;
+            let numbers = [f.scale, f.offset, f.precision];
+            if numbers.iter().any(|v| !v.is_finite() || v.abs() > 1e9) || f.precision < 1e-6 {
+                return bad("scale, offset, precision");
+            }
+        }
+        let mut layers = BTreeSet::new();
+        for l in &self.layers {
+            if !slug(&l.id, 15) || !layers.insert(&l.id) || !slug(&l.icon, 48) {
+                return bad("a wrong or repeated layer");
+            }
+            if !ids.contains(&l.field) {
+                return bad("a layer of no field");
+            }
+            color("grid", &l.color)?;
+            for b in &l.bands {
+                color("grid", &b.1)?;
+            }
+            if !(1..=32).contains(&l.bands.len())
+                || l.bands.iter().any(|b| !b.0.is_finite())
+                || !l.bands.is_sorted_by(|a, b| a.0 < b.0)
+            {
+                return bad("bands: 1 to 32, ascending");
+            }
+        }
+        Ok(())
+    }
+
+    /// Id of a layer in the catalogue. Ids of sources have no `_`.
+    pub fn layer_id(source: &str, layer: &GridLayer) -> String {
+        format!("{source}_{}", layer.id)
+    }
+}
+
 impl Definition {
     pub fn builtin(name: &str, toml: &str) -> Check<Self> {
         let d: Self = toml::from_str(toml).map_err(|e| e.to_string())?;
@@ -230,12 +306,32 @@ impl Definition {
         }
         if let Some(r) = &self.request {
             r.check(self.internal)?;
-            if (r.format == Format::Wms) != (self.shape == Shape::Raster) {
-                return Err("shape: raster and wms go together".into());
+            let pictures = matches!(r.format, Format::Wms | Format::Grib2);
+            if pictures != (self.shape == Shape::Raster) {
+                return Err("shape: raster goes with wms and grib2".into());
+            }
+            if (r.format == Format::Grib2) != self.grid.is_some() {
+                return Err("grid: only and always for grib2".into());
             }
         }
-        if (self.shape == Shape::Raster) != self.raster.is_some() && self.has_data() {
+        let drawn = self.raster.is_some() || self.grid.is_some();
+        if (self.shape == Shape::Raster) != drawn && self.has_data() {
             return Err("raster: only and always for the shape raster".into());
+        }
+        if let Some(g) = &self.grid {
+            if self.raster.is_some() {
+                return Err("raster: not together with grid".into());
+            }
+            g.check(self.internal)?;
+            // The key of the source is sent there too.
+            let urls = self.request.iter().flat_map(|r| &r.urls);
+            if urls.clone().next().is_some() && !urls.clone().any(|u| host(u) == host(&g.index)) {
+                return Err("grid: the index is on another host".into());
+            }
+            // Ids of layers have 64 characters at most.
+            if self.id.len() > 48 {
+                return Err("id: up to 48 characters for a source of a model".into());
+            }
         }
         if let Some(r) = &self.raster {
             text("raster", &r.layer, 500)?;
@@ -347,6 +443,14 @@ impl Definition {
         for l in &self.legend {
             color("legend", &l.color)?;
             names("legend", &l.names, 200, true, all)?;
+        }
+        if let Some(g) = &self.grid {
+            for f in &g.fields {
+                names("grid", &f.names, 200, true, all)?;
+            }
+            for l in &g.layers {
+                names("grid", &l.names, 200, true, all)?;
+            }
         }
         self.check_mapping(&ids, all)
     }

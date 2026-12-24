@@ -34,6 +34,20 @@ const layers = (): Json[] => [
   live('cameras', 'Камеры на дорогах', '#495057', 'video', { count: 0, status: 'empty', time: null }),
   live('tolls', 'Камеры платных дорог', '#495057', 'video', { count: 0, status: 'empty', time: null, readiness: 'needs_agreement', reason: names('Нужно письменное согласие оператора.') }),
 ];
+/** Three days of a model, from six hours ago. A layer with sums has intervals. */
+const RUN = Math.floor(Date.now() / 21_600_000) * 21_600_000 - 21_600_000;
+const at = (i: number) => new Date(RUN + i * 21_600_000).toISOString();
+export const modelLayer = (id: string, title: string, sum = false, o: Json = {}) =>
+  live(`model_${id}`, title, '#1971c2', 'cloud-rain', {
+    geometry: 'raster', count: null, source: source('model', 'Служба прогнозов'), time: { kind: 'forecast', observed: at(0), fetched: ago(30), issued: at(0), fresh_for: 129600 },
+    raster: { version: 7, min_zoom: 0, max_zoom: 7, bbox: [-180, -90, 180, 90], layer: id, times: Array.from({ length: 12 }, (_, i) => ({ at: at(i + 1), since: sum ? at(i) : null })) },
+    legend: [{ color: '#c6dbef', names: names('0,2…1 мм') }], ...o,
+  });
+const pointForecast = () => ({
+  id: 'model', names: names('Служба прогнозов'), kind: 'forecast', position: [76.9, 43.2], issued: at(0), fetched: ago(30), fresh_for: 129600, status: 'current', source: source('model', 'Служба прогнозов'),
+  fields: [{ id: 'temperature', names: names('Температура'), unit: '°C' }, { id: 'precipitation', names: names('Осадки'), unit: 'mm' }, { id: 'wind', names: names('Ветер'), unit: 'm/s' }],
+  times: Array.from({ length: 12 }, (_, i) => ({ at: at(i + 1), values: { temperature: { value: i - 7.5 }, precipitation: { value: 1.2, since: at(i) }, ...(i ? { wind: { value: 4, from: 225 } } : {}) } })),
+});
 const GROUPS = [{ id: 'services', names: names('Услуги и учреждения') }, { id: 'transport', names: names('Транспорт') }, { id: 'nature', names: names('Природа') }, { id: 'live', names: names('Наблюдения и прогнозы') }];
 
 const card = (o: Json) => ({ layer: 'quakes', category: { id: 'strong', names: names('Сильные'), color: '#d6336c' }, geometry: { type: 'Point', coordinates: [76.9455, 43.2389] }, position: [76.9455, 43.2389], bbox: null, observed: ago(12), until: null, props: [], source: source('quakes', 'Сейсмическая служба'), time: { kind: 'observation', observed: ago(12), fetched: ago(4), fresh_for: 7200 }, status: 'current', snapshot: false, page: null, ...o });
@@ -73,6 +87,9 @@ export class FakeLayers {
   catalogs = 0;
   objects: URLSearchParams[] = [];
   pictures = 0;
+  /** Addresses of the pictures of a model and of the places asked for. */
+  times: URLSearchParams[] = [];
+  places: URLSearchParams[] = [];
 
   async install(page: Page) {
     await page.route(/\/api\/v1\/catalog\?/, (r) => {
@@ -82,6 +99,10 @@ export class FakeLayers {
     });
     await page.route(/\/api\/v1\/catalog\/objects\?/, (r) => this.#objects(r));
     await page.route(/\/api\/v1\/sources\/[^/]+\/objects\/[^/?]+\?/, (r) => this.#card(r));
+    await page.route(/\/api\/v1\/sources\/[^/]+\/forecast\?/, (r) => {
+      this.places.push(new URL(r.request().url()).searchParams);
+      return r.fulfill({ json: pointForecast() });
+    });
     await page.route(/\/snapshot$/, (r) =>
       this.camera === 'ok'
         ? r.fulfill({ contentType: 'image/png', headers: { 'last-modified': new Date(Date.now() - 120_000).toUTCString() }, body: png(90, 110, 130, 255, 160) })
@@ -89,6 +110,8 @@ export class FakeLayers {
     );
     await page.route(/\/api\/v1\/sources\/[^/]+\/images\//, (r) => {
       this.pictures += 1;
+      const p = new URL(r.request().url()).searchParams;
+      if (p.has('time')) this.times.push(p);
       return r.fulfill({ contentType: 'image/png', body: png(224, 49, 49, 120, 256) });
     });
   }
@@ -131,7 +154,7 @@ export class FakeLayers {
     return r.fulfill({
       json: card({
         id: object, names: names('Сильный толчок'),
-        props: [{ id: 'magnitude', names: names('Магнитуда'), unit: null, value: 5.4 }, { id: 'depth', names: names('Глубина'), unit: 'km', value: 12.5 }, { id: 'felt', names: names('Ощущалось'), unit: null, value: true }],
+        props: [{ id: 'magnitude', names: names('Магнитуда'), unit: null, value: 5.4 }, { id: 'depth', names: names('Глубина'), unit: 'km', value: 12.5 }, { id: 'sky', names: names('Небо'), unit: null, value: 'SCT040', texts: names('рассеянная облачность') }, { id: 'felt', names: names('Ощущалось'), unit: null, value: true }],
       }),
     });
   }

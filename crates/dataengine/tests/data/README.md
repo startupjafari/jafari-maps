@@ -12,5 +12,6 @@
 | `firms_snpp_empty.csv` | то же, Suomi NPP: сервер отдал только заголовок | ничего |
 | `metar.geojson` | `aviationweather.gov/api/data/metar?bbox=40,46,56,88&format=geojson` | ничего |
 | `sensor_community.json` | `data.sensor.community/airrohr/v1/filter/country=KZ` | координаты огрублены до 0,01°: датчики стоят у частных домов |
+| `ecmwf_2t_north.grib2`, `ecmwf_tp_north.grib2`, `ecmwf_sd_north.grib2` | `data.ecmwf.int/forecasts/20261223/12z/ifs/0p25/oper/20261223120000-24h-oper-fc.grib2`, поля `2t`, `tp`, `sd` | начало каждого сообщения: первые 16, 72 и 24 строки от северного полюса. © 2026 ECMWF, CC BY 4.0. Числа для сверки — из ecCodes 2 |
 
 Условия использования — [docs/SOURCES.md](../../../../docs/SOURCES.md).

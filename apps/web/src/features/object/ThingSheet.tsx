@@ -163,11 +163,13 @@ function Facts({ card, flush = false }: { card: ThingCard; flush?: boolean }) {
   );
 }
 
-function Value({ prop: { value, unit } }: { prop: ThingProp }) {
+function Value({ prop: { value, unit, texts } }: { prop: ThingProp }) {
   const t = useT();
   const lang = useLang();
   const f = useFormat();
   if (typeof value === 'boolean') return value ? t.catalog.thing.yes : t.catalog.thing.no;
+  const said = nameOf(texts, lang, '');
+  if (said) return said;
   const link = webLink(value);
   if (link)
     return (

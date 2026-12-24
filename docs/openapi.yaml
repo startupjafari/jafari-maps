@@ -1978,6 +1978,8 @@ paths:
         - $ref: '#/components/parameters/Z'
         - $ref: '#/components/parameters/X'
         - $ref: '#/components/parameters/Y'
+        - { name: layer, in: query, description: 'Только у прогнозов модели, там обязательно: raster.layer из каталога.', schema: { type: string } }
+        - { name: time, in: query, description: 'Только у прогнозов модели, там обязательно: одно из raster.times[].at.', schema: { type: string, format: date-time } }
       responses:
         '200':
           description: Готово
@@ -1986,6 +1988,33 @@ paths:
               schema: { type: string, format: binary }
         '204':
           description: Пустой тайл
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/sources/{id}/forecast:
+    get:
+      tags: [sources]
+      operationId: sourceForecast
+      summary: Прогноз модели в точке на все сроки
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - { name: lon, in: query, required: true, schema: { type: number, minimum: -180, maximum: 180 } }
+        - { name: lat, in: query, required: true, schema: { type: number, minimum: -90, maximum: 90 } }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PointForecast' }
+        '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
@@ -2399,6 +2428,7 @@ components:
             observed: { type: [string, 'null'], format: date-time }
             fetched: { type: [string, 'null'], format: date-time }
             fresh_for: { type: integer, description: Секунды. }
+            issued: { type: [string, 'null'], format: date-time, description: 'Только у прогнозов модели: начало расчёта.' }
         status: { type: string, enum: [current, local, stale, unavailable, empty] }
         version: { type: [string, 'null'], description: Меняется вместе с объектами слоя. }
         same_event: { type: [string, 'null'], description: 'Только у источников: в слоях с одним и тем же словом бывают записи об одних и тех же событиях.' }
@@ -2412,6 +2442,16 @@ components:
             min_zoom: { type: integer }
             max_zoom: { type: integer }
             bbox: { $ref: '#/components/schemas/Box' }
+            layer: { type: string, description: 'Только у прогнозов модели: какую картинку просить.' }
+            times:
+              type: array
+              description: Только у прогнозов модели. Прошедшие сроки остаются в списке.
+              items:
+                type: object
+                required: [at, since]
+                properties:
+                  at: { type: string, format: date-time, description: На какое время прогноз. }
+                  since: { type: [string, 'null'], format: date-time, description: 'У сумм, например осадков: начало промежутка, который кончается в at.' }
         legend:
           type: array
           items:
@@ -2421,6 +2461,54 @@ components:
               color: { type: string }
               size: { type: [integer, 'null'] }
               names: { $ref: '#/components/schemas/Texts' }
+    PointForecast:
+      type: object
+      required: [id, names, kind, position, issued, fetched, fresh_for, status, fields, times, source]
+      properties:
+        id: { type: string }
+        names: { $ref: '#/components/schemas/Texts' }
+        kind: { type: string, enum: [forecast, observation, reference] }
+        position: { type: array, items: { type: number }, minItems: 2, maxItems: 2 }
+        issued: { type: [string, 'null'], format: date-time, description: Начало расчёта модели. }
+        fetched: { type: [string, 'null'], format: date-time }
+        fresh_for: { type: integer, description: Секунды с начала расчёта. }
+        status: { type: string, enum: [current, local, stale, unavailable, empty] }
+        fields:
+          type: array
+          items:
+            type: object
+            required: [id, names, unit]
+            properties:
+              id: { type: string }
+              names: { $ref: '#/components/schemas/Texts' }
+              unit: { type: string }
+        times:
+          type: array
+          items:
+            type: object
+            required: [at, values]
+            properties:
+              at: { type: string, format: date-time }
+              values:
+                type: object
+                description: По id поля; поля без значения нет.
+                additionalProperties:
+                  type: object
+                  required: [value]
+                  properties:
+                    value: { type: number }
+                    from: { type: number, description: 'Ветер: откуда дует, градусы от севера.' }
+                    since: { type: string, format: date-time, description: 'Сумма: начало промежутка.' }
+        source:
+          type: object
+          required: [id, names, license, attribution, url, notice]
+          properties:
+            id: { type: string }
+            names: { $ref: '#/components/schemas/Texts' }
+            license: { type: string }
+            attribution: { type: string }
+            url: { type: string }
+            notice: { type: string }
     CatalogObjects:
       type: object
       required: [layers]
@@ -3000,7 +3088,7 @@ components:
           type: array
           items:
             type: object
-            properties: { id: { type: string }, names: { $ref: '#/components/schemas/Names' }, unit: { type: [string, 'null'] }, value: { type: [string, number, boolean] } }
+            properties: { id: { type: string }, names: { $ref: '#/components/schemas/Names' }, unit: { type: [string, 'null'] }, value: { type: [string, number, boolean] }, texts: { $ref: '#/components/schemas/Texts', description: 'Значение словами вместе с единицей, если само оно — код.' } }
         source:
           type: object
           properties: { id: { type: string }, name: { type: string, description: На языке запроса. }, names: { $ref: '#/components/schemas/Names' }, license: { type: string }, attribution: { type: string }, url: { type: string }, notice: { type: string } }

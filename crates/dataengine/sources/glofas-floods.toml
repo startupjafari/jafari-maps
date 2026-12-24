@@ -21,12 +21,12 @@ en = "Model forecast of Copernicus GloFAS: probability that river discharge exce
 
 [license]
 id = "LicenseRef-CEMS-FLOODS"
-attribution = "Generated using Copernicus Emergency Management Service information 2026"
+attribution = "Generated using Copernicus Emergency Management Service information {year}"
 url = "https://ewds.climate.copernicus.eu/licences/cems-floods"
 store = true
 redistribute = true
 commercial = true
-notice = "Generated using Copernicus Emergency Management Service information 2026. Neither the European Commission nor ECMWF is responsible for any use that may be made of the information it contains. For information only, not an official flood warning."
+notice = "Generated using Copernicus Emergency Management Service information {year}. Neither the European Commission nor ECMWF is responsible for any use that may be made of the information it contains. For information only, not an official flood warning."
 
 [request]
 format = "wms"
