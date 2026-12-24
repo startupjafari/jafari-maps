@@ -610,9 +610,10 @@ struct Coasts([HashMap<(u32, u32), Vec<Edge>>; 2]);
 /// Near the poles cells are too narrow to look far.
 const NEAR_ZOOMS: [u8; 2] = [COAST_ZOOM, COAST_ZOOM - 4];
 
-/// The ends of the map at the 180th meridian are no shores.
+/// The ends of the map at the 180th meridian are no shores. They are not drawn
+/// quite straight: some points in Antarctica are 200 units aside.
 fn is_end(e: &Edge) -> bool {
-    let edge = rings::EDGE - rings::NEAR_EDGE;
+    let edge = rings::EDGE - 1000;
     e.0.lon.abs() >= edge && e.1.lon.abs() >= edge && (e.0.lon < 0) == (e.1.lon < 0)
 }
 
@@ -1114,22 +1115,32 @@ mod tests {
     #[test]
     fn polar_land_is_closed_along_the_edge_of_the_map() {
         let a = Area {
-            limits: vec![square(-180.0, -83.0, -172.0, -73.0)],
+            limits: vec![
+                square(-180.0, -83.0, -172.0, -73.0),
+                square(174.0, -83.0, 180.0, -73.0),
+            ],
             without: vec![],
         };
         let coast = line(&[
             (-110.0, -74.0),
             (-180.0, -74.0),
             (-180.0, -79.7),
+            (-179.99999, -80.7),
             (-180.0, -81.7),
             (-180.0, -85.0),
             (-110.0, -85.0),
         ]);
+        let east = line(&[
+            (110.0, -85.0),
+            (180.0, -85.0),
+            (180.0, -74.0),
+            (110.0, -74.0),
+        ]);
         // The overview has the shore of the rock.
         let sea = square(-180.0, -83.5, 180.0, -60.0).outer;
-        let (m, r) = map(&[coast], &a, &Prior::new(&[vec![sea]]));
+        let (m, r) = map(&[coast, east], &a, &Prior::new(&[vec![sea]]));
         assert_eq!(r, Report::default());
-        for lon in [-179.99, -179.7, -179.3, -176.0, -172.1] {
+        for lon in [-179.99, -179.7, -179.3, -176.0, -172.1, 179.9, 178.0, 175.0] {
             assert!(m.sea(lon, -73.9), "{lon}");
             for lat in [-74.1, -77.8, -79.3, -80.2, -80.7, -81.2, -82.9] {
                 assert!(!m.sea(lon, lat), "{lon} {lat}");
