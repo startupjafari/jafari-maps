@@ -10,7 +10,7 @@
 #   docker compose -f compose.hub.yml run --rm hub sources list
 name: jafari-maps-hub
 x-hub: &hub
-  image: jafari-maps:${MAPS_VERSION:-0.3.0}
+  image: jafari-maps:${MAPS_VERSION:-1.0.0}
   entrypoint: [/usr/local/bin/jmaps-hub]
   restart: unless-stopped
   read_only: true

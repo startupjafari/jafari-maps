@@ -497,7 +497,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "clitext"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -686,7 +686,7 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "dataengine"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -714,7 +714,7 @@ dependencies = [
 
 [[package]]
 name = "datahub"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -994,7 +994,7 @@ dependencies = [
 
 [[package]]
 name = "geobuild"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1012,11 +1012,11 @@ dependencies = [
 
 [[package]]
 name = "geocore"
-version = "0.3.0"
+version = "1.0.0"
 
 [[package]]
 name = "geoformat"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "bytemuck",
  "crc32fast",
@@ -1030,7 +1030,7 @@ dependencies = [
 
 [[package]]
 name = "geofusion"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1046,7 +1046,7 @@ dependencies = [
 
 [[package]]
 name = "geosearch"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -1061,7 +1061,7 @@ dependencies = [
 
 [[package]]
 name = "geosource"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "bytes",
  "flate2",
@@ -1504,7 +1504,7 @@ dependencies = [
 
 [[package]]
 name = "jmaps"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1749,7 +1749,7 @@ checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
 name = "mapengine"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "bytemuck",
  "geocore",
@@ -1765,7 +1765,7 @@ dependencies = [
 
 [[package]]
 name = "mapengine-wasm"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "geocore",
  "js-sys",
@@ -1778,7 +1778,7 @@ dependencies = [
 
 [[package]]
 name = "mappackage"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -1800,7 +1800,7 @@ dependencies = [
 
 [[package]]
 name = "maps-server"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2477,7 +2477,7 @@ dependencies = [
 
 [[package]]
 name = "routing"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "bytemuck",

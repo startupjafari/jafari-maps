@@ -2,10 +2,10 @@
 #
 # Jafari Maps: the server, the web application, the `jmaps` tool and Data Hub.
 #
-#   docker build -f deployments/docker/Dockerfile -t jafari-maps:0.3.0 .
+#   docker build -f deployments/docker/Dockerfile -t jafari-maps:1.0.0 .
 #
 # The image starts the server. Data Hub is the other program in it:
-#   docker run --entrypoint jmaps-hub jafari-maps:0.3.0 --help
+#   docker run --entrypoint jmaps-hub jafari-maps:1.0.0 --help
 #
 # Map data is not in the image: it is built separately, is much larger and has
 # its own license (ODbL). Mount it at /var/lib/jafari-maps/data.
@@ -37,7 +37,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && SOURCE_DATE_EPOCH=0 npm_config_store_dir=/pnpm-store python3 deployments/sbom.py /sbom
 
 FROM debian:trixie-slim
-ARG VERSION=0.3.0
+ARG VERSION=1.0.0
 LABEL org.opencontainers.image.title="Jafari Maps" \
       org.opencontainers.image.description="Self-hosted maps, search and routing" \
       org.opencontainers.image.version="${VERSION}" \

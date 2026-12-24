@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Jafari Maps Server API
-  version: 0.3.0
+  version: 1.0.0
   description: >-
     Самостоятельный картографический сервер: тайлы, поиск, маршруты, места и слои.
     Координаты — [долгота, широта] в градусах, расстояния — метры, длительности — секунды.
@@ -77,7 +77,7 @@ paths:
           description: Готово
           content:
             application/json:
-              example: {"ldap": false, "mode": "air-gapped", "public_access": true, "setup_required": true, "version": "0.3.0"}
+              example: {"ldap": false, "mode": "air-gapped", "public_access": true, "setup_required": true, "version": "1.0.0"}
               schema: { $ref: '#/components/schemas/AuthStatus' }
         '403': { $ref: '#/components/responses/E403' }
         '429': { $ref: '#/components/responses/E429' }

@@ -199,6 +199,15 @@ pub fn check(method: &str, uri: &str, request: &[u8], status: u16, kind: &str, b
                 .or_else(|| content.get(&any))
                 .unwrap_or_else(|| panic!("{name}: {status} is {kind}, not described"));
             if kind.ends_with("json") {
+                let mut plain = Vec::new();
+                // Packed for a client that asked for it.
+                let body = if body.starts_with(&[0x1f, 0x8b]) {
+                    let mut z = flate2::read::GzDecoder::new(body);
+                    std::io::Read::read_to_end(&mut z, &mut plain).unwrap();
+                    &plain
+                } else {
+                    body
+                };
                 let v: Value = serde_json::from_slice(body).unwrap();
                 if let Err(e) = mismatch(&c["schema"], &v, "answer") {
                     panic!("{name}: {status}: {e}");
