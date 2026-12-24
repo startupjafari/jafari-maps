@@ -7,7 +7,7 @@ use geobuild::territory::{BASE, Country, Territory};
 use geocore::{
     Class, Coord, Feature, FeatureId, Geometry, Layer, Polygon, SourceKind, TileId, geodesy,
 };
-use geoformat::tile::{BLOBS, Tile, TileFeature, TileGeom, TileLayer, Value as Attr};
+use geoformat::tile::{BLOBS, Tile, TileFeature, TileGeom, TileLayer, Value as Attr, signed_area};
 use geoformat::{ContainerWriter, FileKind};
 use std::path::PathBuf;
 
@@ -36,14 +36,13 @@ fn place(id: u64, class: Class, name: &str, lon: f64, lat: f64) -> Feature {
 
 /// One feature that fills every tile up to zoom 6: a park, or the sea.
 fn write_tiles(path: &Path, class: Class, name: &str) {
-    let mut w = ContainerWriter::create(path, FileKind::Tiles).unwrap();
-    let mut b = w.blobs(BLOBS).unwrap();
-    let mut all: Vec<TileId> = (0..=6u8)
-        .flat_map(|z| (0..1u32 << z).flat_map(move |x| (0..1u32 << z).map(move |y| (z, x, y))))
-        .map(|(z, x, y)| TileId { z, x, y })
-        .collect();
-    all.sort_by_key(|t| t.key());
-    let tile = Tile {
+    let tile = filled(class, name);
+    write_some_tiles(path, |_| Some(tile.clone()));
+}
+
+fn filled(class: Class, name: &str) -> Tile {
+    let named = |n: &str| ("name".to_owned(), Attr::Str(n.into()));
+    Tile {
         layers: vec![TileLayer {
             layer: class.layer().unwrap(),
             features: vec![TileFeature {
@@ -51,13 +50,28 @@ fn write_tiles(path: &Path, class: Class, name: &str) {
                 class,
                 geom: TileGeom::Polygon,
                 parts: vec![vec![[-128, -128], [4224, -128], [4224, 4224], [-128, 4224]]],
-                attrs: vec![("name".into(), Attr::Str(name.into()))],
+                attrs: Some(name)
+                    .filter(|n| !n.is_empty())
+                    .map(named)
+                    .into_iter()
+                    .collect(),
             }],
         }],
-    };
-    let blob = tile.to_blob().unwrap();
+    }
+}
+
+fn write_some_tiles(path: &Path, tile: impl Fn(TileId) -> Option<Tile>) {
+    let mut w = ContainerWriter::create(path, FileKind::Tiles).unwrap();
+    let mut b = w.blobs(BLOBS).unwrap();
+    let mut all: Vec<TileId> = (0..=6u8)
+        .flat_map(|z| (0..1u32 << z).flat_map(move |x| (0..1u32 << z).map(move |y| (z, x, y))))
+        .map(|(z, x, y)| TileId { z, x, y })
+        .collect();
+    all.sort_by_key(|t| t.key());
     for t in all {
-        b.push(t.key(), &blob).unwrap();
+        if let Some(tile) = tile(t) {
+            b.push(t.key(), &tile.to_blob().unwrap()).unwrap();
+        }
     }
     b.finish().unwrap();
     w.finish().unwrap();
@@ -79,6 +93,7 @@ fn roads(from: f64, to: f64, checkpoint: bool) -> Map {
     map
 }
 
+#[derive(Clone)]
 struct Side {
     id: &'static str,
     code: &'static str,
@@ -317,6 +332,127 @@ impl At for TileId {
     fn from_point_at(lon: f64, lat: f64, z: u8) -> (u8, u32, u32) {
         let p = geocore::mercator::WorldPoint::from_coord(Coord::from_degrees(lon, lat));
         (z, p.x >> (32 - z), p.y >> (32 - z))
+    }
+}
+
+/// A tile that a country does not have is what its nearest tile above says,
+/// whatever the overview shows there: open sea, or empty land.
+#[tokio::test(flavor = "multi_thread")]
+async fn missing_tiles_are_told_by_those_above() {
+    let above = |lon| TileId::from_point_at(lon, 47.0, 5);
+    let (wet, coast) = (above(65.0), above(75.0));
+    let s = TestServer::with(|d, _| {
+        let data = d.join("data");
+        let dir = publish_side(&data, &sides()[0], "1", false);
+        write_some_tiles(&dir.join("tiles.jgf"), |t| match (t.z, t.x, t.y) {
+            t if t == wet => Some(Tile::open_sea()),
+            (0..=5, ..) => Some(filled(Class::PARK, "west")),
+            _ => None,
+        });
+        write_manifest(&dir, "west", "1");
+        edit(&dir, |v| {
+            v["bbox"] = json!([60, 40, 76.9, 50]);
+            v["max_zoom"] = json!(6);
+        });
+        // A third of the west: the rest is too far to be built.
+        let far = Side {
+            id: "far",
+            ..sides()[1].clone()
+        };
+        let dir = publish_side(&data, &far, "1", false);
+        let mut half = filled(Class::OCEAN, "");
+        half.layers[0].features[0].parts =
+            vec![vec![[-128, -128], [2048, -128], [2048, 4224], [-128, 4224]]];
+        write_some_tiles(&dir.join("tiles.jgf"), |t| (t.z <= 5).then(|| half.clone()));
+        write_manifest(&dir, "far", "1");
+        edit(&dir, |v| {
+            v["bbox"] = json!([99, 41, 99.5, 42]);
+            v["max_zoom"] = json!(6);
+        });
+        publish_base(&data);
+    })
+    .await;
+    let mut c = s.client();
+    let w = c.get("/api/v1/world").await.json();
+    let version = w["version"].as_str().unwrap().to_owned();
+    let mut get = async |id: &str, v: &str, lon: f64| {
+        let t = TileId::from_point_at(lon, 47.0, 6);
+        c.get(&format!("/api/v1/tiles/{id}/{v}/{}/{}/{}", t.0, t.1, t.2))
+            .await
+    };
+    for (id, v) in [("west", "1"), ("world", &version)] {
+        let r = get(id, v, 65.0).await;
+        assert_eq!(r.status, 200, "{id}");
+        assert!(Tile::from_blob(&r.body).unwrap().is_open_sea(), "{id}");
+        assert_eq!(TileId::from_point_at(70.0, 47.0, 5), coast);
+        assert_eq!(get(id, v, 70.0).await.status, 204, "land without anything");
+    }
+    // Nobody has looked there: the coast is that of the tile above.
+    let r = get("world", &version, 80.0).await;
+    let t = Tile::from_blob(&r.body).unwrap();
+    let sea = &t.layer(Layer::Water).unwrap().features[0];
+    assert!(sea.str("name").is_none(), "not of the overview");
+    let area: i64 = sea.parts.iter().map(|r| signed_area(r)).sum();
+    assert!(area >= 2 * 4096 * 4096, "{area}");
+}
+
+/// Countries at the 180th meridian know each other over it.
+#[tokio::test(flavor = "multi_thread")]
+async fn over_the_180th_meridian() {
+    let town = |id, name, lon| place(id, Class::TOWN, name, lon, -17.0);
+    let side = |id: &'static str, limits: Polygon, features| Side {
+        id,
+        names: json!({"en": id}),
+        own: limits.clone(),
+        limits,
+        features,
+        ..sides()[0].clone()
+    };
+    let s = TestServer::with(|d, _| {
+        let data = d.join("data");
+        let fiji = side(
+            "fiji",
+            square(177.0, -20.0, 180.0, -15.0),
+            vec![town(1, "Somosomo", 179.9)],
+        );
+        let tonga = side(
+            "tonga",
+            square(-180.0, -20.0, -173.0, -15.0),
+            vec![town(2, "Nuku'alofa", -175.0)],
+        );
+        publish_side(&data, &fiji, "1", false);
+        let dir = publish_side(&data, &tonga, "1", false);
+        // As if it had an island on the other side.
+        let file = dir.join("territory.json");
+        let mut t = Territory::from_json(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        t.limits.push(square(170.0, -20.0, 171.0, -19.0));
+        std::fs::write(&file, t.to_json().unwrap()).unwrap();
+        write_manifest(&dir, "tonga", "1");
+        edit(&dir, |v| {
+            v["bbox"] = json!([-180, -20, 180, -15]);
+            v["max_zoom"] = json!(6);
+        });
+        publish_base(&data);
+    })
+    .await;
+    let mut c = s.client();
+    let r = c
+        .get("/api/v1/reverse?dataset=world&kind=settlement&lat=-17&lon=-179.9")
+        .await
+        .json();
+    assert_eq!(r["hits"][0]["dataset"], "fiji", "{r}");
+    let w = c.get("/api/v1/world").await.json();
+    assert_eq!(
+        w["members"][1]["frame"],
+        json!([170.0, -20.0, 187.0, -15.0])
+    );
+    assert!(w["members"][0].get("frame").is_none());
+    for lon in ["180", "-180"] {
+        let r = c
+            .get(&format!("/api/v1/world/at?lat=-17&lon={lon}"))
+            .await
+            .json();
+        assert!(r["dataset"].is_string(), "{lon}: {r}");
     }
 }
 

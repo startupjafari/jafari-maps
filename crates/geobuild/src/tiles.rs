@@ -270,6 +270,14 @@ fn put_together(
     Ok(())
 }
 
+/// Whether a map of data in this box has a tile there, if there is anything to
+/// draw. A tile beyond is not empty land: nobody has looked.
+pub fn is_built(b: &BBox, t: TileId) -> bool {
+    let r = region(b, t.z);
+    let at = [i64::from(t.x), i64::from(t.y)];
+    (0..2).all(|i| r.min[i] <= at[i] && at[i] < r.max[i])
+}
+
 /// Tiles to build at a zoom: the world first, then the data with a margin
 /// that shrinks as the map gets closer.
 fn region(b: &BBox, z: u8) -> Range {
@@ -643,6 +651,8 @@ impl Cutter<'_> {
                     self.point(f, p, point_attrs(f), from, to, w);
                 }
             }
+            // Drawn once, with all borders of the data: see `border`.
+            Geometry::Lines(_) if !overview && topology::is_open_border(f) => {}
             Geometry::Lines(lines) => {
                 let to = if overview { OVERVIEW_ZOOMS } else { self.max };
                 self.lines(f, lines, to.min(self.max), w);
@@ -1215,6 +1225,42 @@ mod tests {
         assert!(one.len() > 1000 && one == three);
         assert_eq!(passes(true, 14), [0..=12, 13..=13, 14..=14]);
         assert!(passes(false, 14).iter().eq([&(0..=14)]));
+    }
+
+    /// Lines of a border are drawn once, whether they know their sides, as in
+    /// the overview, or are what an extract has of a border.
+    #[test]
+    fn a_border_of_lines_is_drawn_once() {
+        use geocore::{FeatureId, SourceKind};
+        use geoformat::features::{FeatureWriter, write_boxes};
+        let dir = tempfile::tempdir().unwrap();
+        let path = |n: &str| dir.path().join(n);
+        let at = |x: f64, y: f64| Coord::from_degrees(76.0 + x, 43.0 + y);
+        let border = |id, y: f64, attrs: &[(&str, &str)]| Feature {
+            id: FeatureId::new(SourceKind::Way, id),
+            class: Class::COUNTRY_BORDER,
+            geometry: Geometry::Lines(vec![vec![at(0.0, y), at(0.4, y), at(0.8, y + 0.1)]]),
+            attrs: attrs.iter().copied().collect(),
+        };
+        let sides = [(keys::LEFT, "KZ"), (keys::RIGHT, "KG")];
+        let list = [border(1, 0.1, &sides), border(2, 0.4, &[])];
+        let mut w = ContainerWriter::create(&path("f"), FileKind::Features).unwrap();
+        let mut fw = FeatureWriter::new(&mut w).unwrap();
+        fw.push(FeatureWriter::prepare(&list).unwrap()).unwrap();
+        let boxes = fw.finish().unwrap();
+        write_boxes(&mut w, &boxes).unwrap();
+        w.finish().unwrap();
+        build_tiles(&path("f"), &path("t"), &TileOptions::default(), &|_, _| {}).unwrap();
+        let c = geoformat::Container::open(&path("t"), FileKind::Tiles).unwrap();
+        let blobs = c.blobs(geoformat::tile::BLOBS).unwrap();
+        let id = TileId::containing(WorldPoint::from_coord(at(0.4, 0.2)), 6);
+        let tile = Tile::from_blob(blobs.get(id.key()).unwrap().unwrap()).unwrap();
+        let drawn = &tile.layer(Layer::Boundary).unwrap().features;
+        assert_eq!(drawn.len(), 2, "{drawn:?}");
+        for f in drawn {
+            assert_eq!(f.parts.len(), 1);
+            assert_eq!(f.str(keys::LEFT).is_some(), f.id == list[0].id);
+        }
     }
 
     #[test]

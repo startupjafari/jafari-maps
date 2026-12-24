@@ -6,7 +6,7 @@ import { usePhone } from '../../lib/media';
 import { useSession } from '../../lib/session';
 import { settings, useSettings } from '../../lib/settings';
 import { useStore } from '../../lib/store';
-import { isWorld, useWorld } from '../../lib/world';
+import { frameOf, isWorld, useWorld } from '../../lib/world';
 import { framing, useMap } from '../../map/controller';
 import { Countries } from '../world/Countries';
 import { DatasetFacts, TerrainCredit } from '../DatasetFacts';
@@ -48,7 +48,7 @@ export default function AboutSheet({ onClose }: { onClose(): void }) {
       {info && isWorld(dataset) && (
         <div className="section">
           <h3>{t.world.countries}</h3>
-          <Countries info={info} onGo={(m) => map?.fitBounds(m.bbox, { padding: framing(32) })} />
+          <Countries info={info} onGo={(m) => map?.fitBounds(frameOf(m), { padding: framing(32) })} />
         </div>
       )}
       {dataset?.terrain && <TerrainCredit dataset={dataset} />}

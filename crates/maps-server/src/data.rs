@@ -102,6 +102,10 @@ pub struct DatasetInfo<'a> {
     /// Made of all datasets that have a territory, see [`crate::world`].
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub composite: bool,
+    /// West, south, east, north of a country on both sides of the 180th
+    /// meridian: east is more than 180. Its `bbox` is the whole world round.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<[f64; 4]>,
 }
 
 self_cell::self_cell!(
@@ -251,7 +255,16 @@ impl Dataset {
                 .as_ref()
                 .map_or_else(Vec::new, routing::Router::profiles),
             composite: false,
+            frame: self.frame(),
         }
+    }
+
+    /// What to show of a country on both sides of the 180th meridian.
+    fn frame(&self) -> Option<[f64; 4]> {
+        let [w, s, e, n] = self.manifest.bbox;
+        let t = self.territory.as_ref().filter(|_| e - w > 180.0)?;
+        let [w, e] = t.over_180()?;
+        Some([w, s, e, n])
     }
 
     /// Its indexes are made only when somebody asks for them.

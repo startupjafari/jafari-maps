@@ -20,6 +20,16 @@ const FRAME: i32 = 2 * BUFFER;
 const OVERLAP: f64 = 4.0;
 /// Borders nearer than this are one border, 1.5 pixels.
 const SAME_BORDER: f64 = 12.0;
+/// The overview is coarse: its line this near the one that a dataset draws
+/// for the same country is the same border, metres.
+const SAME_LINE: f64 = 20_000.0;
+/// Lines are compared in pieces this many times shorter than that.
+const FINE: f64 = 16.0;
+/// Lines of datasets are compared with the overview at this zoom at most:
+/// closer, the true line may be some tiles away from the coarse one.
+const LINE_ZOOM: u8 = 6;
+/// The world is a square of this side.
+const SIDE: f64 = (1u64 << 32) as f64;
 
 /// Position in the square world, in units of 2^-32.
 type World = [f64; 2];
@@ -36,7 +46,13 @@ pub struct Partition {
     claims: Vec<Claim>,
     /// Positions in `claims` of the limits of each set.
     limits: Vec<usize>,
-    codes: BTreeSet<String>,
+    /// The first of `claims` are complete borders, this many.
+    own: usize,
+    /// Countries that each set names as its own.
+    codes: Vec<BTreeSet<String>>,
+    /// Sets with a complete border. Those without one draw what they have of
+    /// it up to their limits, where the overview goes on.
+    whole: Vec<bool>,
     cells: Mutex<HashMap<(u32, u32), Arc<Cell>>>,
 }
 
@@ -74,7 +90,7 @@ fn box_of(r: &[World]) -> [World; 2] {
     b
 }
 
-fn world(c: Coord) -> World {
+fn place(c: Coord) -> World {
     let p = WorldPoint::from_coord(c);
     [f64::from(p.x), f64::from(p.y)]
 }
@@ -84,12 +100,41 @@ fn claim(set: usize, polys: &[Polygon]) -> Claim {
         .iter()
         .flat_map(|p| std::iter::once(&p.outer).chain(&p.holes))
         .map(|r| {
-            let r: Vec<World> = r.iter().map(|c| world(*c)).collect();
+            let r: Vec<World> = r.iter().map(|c| place(*c)).collect();
+            let r = beyond(&beyond(&r, 0), 1);
             let b = box_of(&r);
             (r, b)
         })
         .collect();
     Claim { set, rings }
+}
+
+/// What reaches the edge of the world goes on past it: tiles are looked at
+/// with a frame, and past the 180th meridian nobody else begins.
+fn beyond(ring: &[World], axis: usize) -> Vec<World> {
+    let n = ring.len();
+    let edge = |p: &World| match p[axis] {
+        v if v <= 0.0 => Some(-SIDE),
+        v if v >= SIDE - 1.0 => Some(2.0 * SIDE),
+        _ => None,
+    };
+    let mut out = Vec::with_capacity(n);
+    for (i, p) in ring.iter().enumerate() {
+        let Some(to) = edge(p) else {
+            out.push(*p);
+            continue;
+        };
+        let along = |i: usize| edge(&ring[i % n]) == Some(to);
+        let mut moved = *p;
+        moved[axis] = to;
+        match (along(i + n - 1), along(i + 1)) {
+            (true, true) => out.push(moved),
+            (false, true) => out.extend([*p, moved]),
+            (true, false) => out.extend([moved, *p]),
+            (false, false) => out.push(*p),
+        }
+    }
+    out
 }
 
 /// Even-odd rule.
@@ -171,6 +216,7 @@ impl Partition {
                 .then(areas[*m].total_cmp(&areas[*n]))
                 .then(sets[*m].0.cmp(sets[*n].0))
         });
+        let complete = own.len();
         let mut claims: Vec<Claim> = own.iter().map(|(n, c)| claim(*n, &c.polygons)).collect();
         let mut order: Vec<usize> = (0..sets.len()).collect();
         order.sort_by(|&a, &b| areas[a].total_cmp(&areas[b]).then(sets[a].0.cmp(sets[b].0)));
@@ -179,15 +225,13 @@ impl Partition {
             limits[n] = claims.len();
             claims.push(claim(n, &sets[n].1.limits));
         }
-        let codes = sets
-            .iter()
-            .filter(|s| !s.1.own.is_empty())
-            .flat_map(|s| s.1.countries.iter().cloned())
-            .collect();
+        let codes = sets.iter().map(|s| s.1.countries.iter().cloned().collect());
         Self {
+            codes: codes.collect(),
+            whole: sets.iter().map(|s| !s.1.own.is_empty()).collect(),
             claims,
             limits,
-            codes,
+            own: complete,
             cells: Mutex::default(),
         }
     }
@@ -244,12 +288,16 @@ impl Partition {
         made
     }
 
+    fn cell_at(&self, p: World) -> Arc<Cell> {
+        let [x, y] = p.map(|v| v.clamp(0.0, SIDE - 1.0) as u32 >> (32 - CELL));
+        self.cell(x, y)
+    }
+
     /// The set that answers for a place; `None`: only the overview knows it.
     pub fn owner(&self, at: Coord) -> Option<usize> {
-        let p = WorldPoint::from_coord(at);
-        let cell = self.cell(p.x >> (32 - CELL), p.y >> (32 - CELL));
-        let p = world(at);
-        cell.0
+        let p = place(at);
+        self.cell_at(p)
+            .0
             .iter()
             .find(|(_, r)| inside(r.iter().map(Vec::as_slice), p))
             .map(|(n, _)| self.claims[*n].set)
@@ -257,7 +305,7 @@ impl Partition {
 
     /// All sets that have data at a place, the owner first.
     pub fn sets_at(&self, at: Coord) -> Vec<usize> {
-        let p = world(at);
+        let p = place(at);
         let mut out: Vec<usize> = self.owner(at).into_iter().collect();
         for (n, &l) in self.limits.iter().enumerate() {
             let near = |b: &[World; 2]| (0..2).all(|i| b[0][i] <= p[i] && p[i] <= b[1][i]);
@@ -272,14 +320,47 @@ impl Partition {
     /// Sets with data in a box, in no special order.
     pub fn sets_in(&self, b: &BBox) -> Vec<usize> {
         let (mut nw, mut se) = (
-            world(Coord::new(b.min.lon, b.max.lat)),
-            world(Coord::new(b.max.lon, b.min.lat)),
+            place(Coord::new(b.min.lon, b.max.lat)),
+            place(Coord::new(b.max.lon, b.min.lat)),
         );
         for i in 0..2 {
             // The box of a straight road is a line.
             nw[i] -= 1.0;
             se[i] += 1.0;
         }
+        self.sets_in_square([nw, se])
+    }
+
+    /// Sets with data within so many metres, also over the 180th meridian.
+    pub fn sets_around(&self, c: Coord, metres: f64) -> Vec<usize> {
+        let mut out: Vec<usize> = Vec::new();
+        for b in around(c, metres) {
+            for n in self.sets_in(&b) {
+                if !out.contains(&n) {
+                    out.push(n);
+                }
+            }
+        }
+        out
+    }
+
+    /// Metres to the box of the nearest part of a set, for an order only.
+    pub fn distance(&self, set: usize, c: Coord) -> f64 {
+        let p = place(c);
+        let rings = &self.claims[self.limits[set]].rings;
+        let far = |b: &[World; 2]| {
+            let away = |lo: f64, hi: f64, v: f64| (lo - v).max(v - hi).max(0.0);
+            // The shorter way round the world.
+            let x = [-SIDE, 0.0, SIDE].map(|d| away(b[0][0], b[1][0], p[0] + d));
+            x.into_iter()
+                .fold(f64::MAX, f64::min)
+                .hypot(away(b[0][1], b[1][1], p[1]))
+        };
+        let near = rings.iter().map(|(_, b)| far(b)).fold(f64::MAX, f64::min);
+        near * metres(p[1])
+    }
+
+    fn sets_in_square(&self, [nw, se]: [World; 2]) -> Vec<usize> {
         let near = |r: &[World; 2]| (0..2).all(|i| r[0][i] <= se[i] && r[1][i] >= nw[i]);
         (0..self.limits.len())
             .filter(|&n| {
@@ -383,10 +464,20 @@ impl Partition {
     }
 
     /// Puts a tile together. `parts` are the tiles of the owners, in their
-    /// order: `None` where a set has no tile. `base` is the overview. With
-    /// `one_sea` the sea is taken whole from it: at small scales it is the
-    /// same everywhere, and cutting it by every country is slow.
-    pub fn merge(&self, seam: &Seam, parts: Vec<Option<Tile>>, base: Tile, one_sea: bool) -> Tile {
+    /// order; that of the overview is `base`, whatever is given for it, and
+    /// `drawn` comes from [`Partition::drawn`]. With `one_sea` the sea is
+    /// taken whole from the overview: at small scales it is the same
+    /// everywhere, and cutting it by every country is slow.
+    pub fn merge(
+        &self,
+        t: TileId,
+        seam: &Seam,
+        parts: Vec<Tile>,
+        base: Tile,
+        drawn: &Drawn,
+        one_sea: bool,
+    ) -> Tile {
+        let base = once(base);
         let mut layers: BTreeMap<u8, Vec<TileFeature>> = BTreeMap::new();
         if one_sea {
             let sea = ocean(&base).layers.into_iter().flat_map(|l| l.features);
@@ -395,27 +486,18 @@ impl Partition {
         let mut borders: Vec<TileFeature> = Vec::new();
         for (n, part) in parts.into_iter().enumerate() {
             let area = Area::new(&seam.areas[n]);
-            let own;
-            let tile = match (part, seam.owners[n]) {
-                (_, None) => {
-                    own = base.clone();
-                    &own
-                }
-                (Some(t), Some(_)) => {
-                    own = t;
-                    &own
-                }
-                // Open sea inside of its limits, which it did not build.
-                (None, Some(_)) => {
-                    own = ocean(&base);
-                    &own
-                }
+            let tile = if seam.owners[n].is_some() {
+                &part
+            } else {
+                &base
             };
             for l in &tile.layers {
                 if l.layer == Layer::Boundary {
-                    if seam.owners[n].is_some() {
+                    if let Some(set) = seam.owners[n] {
                         let limits = seam.limits[n].as_deref();
-                        borders.extend(l.features.iter().filter_map(|f| known_border(f, limits)));
+                        let whole = self.whole[set];
+                        let own = l.features.iter();
+                        borders.extend(own.filter_map(|f| known_border(f, limits, whole)));
                     }
                     continue;
                 }
@@ -426,12 +508,7 @@ impl Partition {
             }
         }
         for l in base.layers.iter().filter(|l| l.layer == Layer::Boundary) {
-            borders.extend(
-                l.features
-                    .iter()
-                    .filter(|f| self.unknown_border(f))
-                    .cloned(),
-            );
+            borders.extend(l.features.iter().filter_map(|f| self.rest(t, f, drawn)));
         }
         layers.insert(Layer::Boundary as u8, one_of_each(borders));
         let mut out = Tile::default();
@@ -449,33 +526,289 @@ impl Partition {
 
     /// The overview where only it is shown, but countries are installed: some
     /// of its borders are known better.
-    pub fn overview(&self, mut base: Tile) -> Tile {
+    pub fn overview(&self, t: TileId, base: Tile, drawn: &Drawn) -> Tile {
+        let mut base = once(base);
         for l in &mut base.layers {
             if l.layer == Layer::Boundary {
-                l.features.retain(|f| self.unknown_border(f));
+                let rest = l.features.iter().filter_map(|f| self.rest(t, f, drawn));
+                l.features = rest.collect();
             }
         }
         base.layers.retain(|l| !l.features.is_empty());
         base
     }
 
-    /// Codes of the countries whose borders are known better.
-    pub fn codes(&self) -> impl Iterator<Item = &str> {
-        self.codes.iter().map(String::as_str)
-    }
-
-    /// Does [`Partition::overview`] change this tile?
+    /// May the borders of the overview in this tile be known better?
     pub fn touches(&self, base: &Tile) -> bool {
-        let borders = base.layers.iter().filter(|l| l.layer == Layer::Boundary);
-        borders
-            .flat_map(|l| &l.features)
-            .any(|f| !self.unknown_border(f))
+        borders(base).any(|f| !self.sets_of(f).is_empty())
     }
 
-    fn unknown_border(&self, f: &TileFeature) -> bool {
-        let known = |key| f.str(key).is_some_and(|c| self.codes.contains(c));
-        !known(keys::LEFT) && !known(keys::RIGHT)
+    /// Sets that have a side of this border as their country.
+    fn sets_of(&self, f: &TileFeature) -> Vec<usize> {
+        let sides = [f.str(keys::LEFT), f.str(keys::RIGHT)];
+        let named = |n: &usize| sides.iter().flatten().any(|c| self.codes[*n].contains(*c));
+        (0..self.codes.len()).filter(named).collect()
     }
+
+    /// Sets whose borders matter for those of the overview in a tile.
+    pub fn sets_near(&self, t: TileId) -> Vec<usize> {
+        self.sets_in_square(wider(t, 0.0))
+    }
+
+    /// The borders that sets draw themselves in and around a tile, as far as
+    /// `base`, the overview, has them too. `load` gives tiles of sets.
+    pub fn drawn<E>(
+        &self,
+        t: TileId,
+        base: &Tile,
+        mut load: impl FnMut(usize, TileId) -> Result<Tile, E>,
+    ) -> Result<Drawn, E> {
+        let wanted: BTreeSet<usize> = borders(base).flat_map(|f| self.sets_of(f)).collect();
+        let mut out = Drawn {
+            side: reach(t, middle(t)).min(SIDE),
+            ..Drawn::default()
+        };
+        if wanted.is_empty() {
+            return Ok(out);
+        }
+        let up = t.z.saturating_sub(LINE_ZOOM);
+        let from = TileId {
+            z: t.z - up,
+            x: t.x >> up,
+            y: t.y >> up,
+        };
+        // Tiles have a strip of their neighbours, so that few are needed.
+        let strip = f64::from(BUFFER) * unit(from);
+        let [lo, hi] = wider(t, strip);
+        let side = f64::from(EXTENT) * unit(from);
+        let last = f64::from((1u32 << from.z) - 1);
+        let [first, end] = [lo, hi].map(|p| p.map(|v| (v / side).floor().clamp(0.0, last) as u32));
+        for n in self.sets_near(t) {
+            if !wanted.contains(&n) {
+                continue;
+            }
+            for (x, y) in (first[0]..=end[0]).flat_map(|x| (first[1]..=end[1]).map(move |y| (x, y)))
+            {
+                let id = TileId { z: from.z, x, y };
+                // Beyond its limits only a tile that it has a part of would
+                // show its line, and only as far as the tile goes.
+                let limits = &self.claims[self.limits[n]].rings;
+                let shown = |p: World| {
+                    let near = |b: &[World; 2]| (0..2).all(|i| b[0][i] <= p[i] && p[i] <= b[1][i]);
+                    let rings = limits.iter().filter(|(_, b)| near(b));
+                    self.whole[n] || inside(rings.map(|(r, _)| r.as_slice()), p)
+                };
+                out.add(n, id, &load(n, id)?, shown);
+            }
+        }
+        Ok(out)
+    }
+
+    /// What is left of a border of the overview: a set that has one of its
+    /// sides as a country hides it where it draws the border itself, or has
+    /// the land on both sides. An extract of a part of a country knows only
+    /// a part of its border.
+    fn rest(&self, t: TileId, f: &TileFeature, drawn: &Drawn) -> Option<TileFeature> {
+        let sets = self.sets_of(f);
+        if sets.is_empty() {
+            return Some(f.clone());
+        }
+        let (u, origin) = (unit(t), origin(t));
+        let known = |p: P| {
+            let p = [0, 1].map(|i| (p[i] + origin[i]) * u);
+            drawn.near(p, reach(t, p[1]), &sets) || self.has_whole(&sets, p)
+        };
+        let step = (reach(t, middle(t)) / FINE / u).max(SAME_BORDER);
+        let mut parts: Vec<Vec<P>> = Vec::new();
+        for l in &f.parts {
+            let mut open = false;
+            for w in l.windows(2) {
+                let (a, b) = (float(w[0]), float(w[1]));
+                let n = ((b[0] - a[0]).hypot(b[1] - a[1]) / step).ceil().max(1.0);
+                let at = |i: f64| [0, 1].map(|k| a[k] + (b[k] - a[k]) * i / n);
+                for i in 0..n as usize {
+                    let i = i as f64;
+                    if known(at(i + 0.5)) {
+                        open = false;
+                        continue;
+                    }
+                    if !open {
+                        parts.push(vec![at(i)]);
+                        open = true;
+                    }
+                    if let Some(l) = parts.last_mut() {
+                        // One straight piece needs no points inside.
+                        if i > 0.0 && l.len() > 1 {
+                            l.pop();
+                        }
+                        l.push(at(i + 1.0));
+                    }
+                }
+            }
+        }
+        let parts: Vec<Vec<[i32; 2]>> = parts
+            .into_iter()
+            .map(|l| {
+                let mut l: Vec<_> = l.iter().map(|p| p.map(|v| v.round() as i32)).collect();
+                l.dedup();
+                l
+            })
+            .filter(|l| l.len() >= 2)
+            .collect();
+        (!parts.is_empty()).then(|| TileFeature { parts, ..f.clone() })
+    }
+
+    /// Is a place inside of a country that one of these sets has whole?
+    fn has_whole(&self, sets: &[usize], p: World) -> bool {
+        let cell = self.cell_at(p);
+        let mut whole = cell.0.iter().filter(|(n, _)| *n < self.own);
+        whole.any(|(n, r)| {
+            sets.contains(&self.claims[*n].set) && inside(r.iter().map(Vec::as_slice), p)
+        })
+    }
+}
+
+/// Borders of countries that datasets draw, see [`Partition::drawn`].
+#[derive(Default)]
+pub struct Drawn {
+    /// Side of a cell.
+    side: f64,
+    cells: HashMap<[i64; 2], Vec<Piece>>,
+}
+
+struct Piece {
+    set: usize,
+    line: (P, P),
+    /// Is it on the map, and not only in the file?
+    shown: bool,
+}
+
+impl Drawn {
+    fn add(&mut self, set: usize, id: TileId, tile: &Tile, shown: impl Fn(World) -> bool) {
+        let (u, origin) = (unit(id), origin(id));
+        let own = borders(tile).filter(|f| {
+            // Those with sides are of the overview: a set may carry it too.
+            f.class == Class::COUNTRY_BORDER && f.str(keys::LEFT).or(f.str(keys::RIGHT)).is_none()
+        });
+        for l in own.flat_map(|f| &f.parts) {
+            for w in l.windows(2) {
+                let [a, b] =
+                    [w[0], w[1]].map(|p| [0, 1].map(|i| (f64::from(p[i]) + origin[i]) * u));
+                let n = ((b[0] - a[0]).hypot(b[1] - a[1]) / (self.side / FINE))
+                    .ceil()
+                    .max(1.0);
+                let at = |i: f64| [0, 1].map(|k| a[k] + (b[k] - a[k]) * i / n);
+                for i in 0..n as usize {
+                    let i = i as f64;
+                    let middle = at(i + 0.5);
+                    let cell = self.cells.entry(self.cell(middle)).or_default();
+                    cell.push(Piece {
+                        set,
+                        line: (at(i), at(i + 1.0)),
+                        shown: shown(middle),
+                    });
+                }
+            }
+        }
+    }
+
+    fn cell(&self, p: World) -> [i64; 2] {
+        p.map(|v| (v / self.side).floor() as i64)
+    }
+
+    /// Is the line that belongs to a place, the nearest one, on the map?
+    fn near(&self, p: World, reach: f64, sets: &[usize]) -> bool {
+        if self.cells.is_empty() {
+            return false;
+        }
+        // The middle of a piece is a little further than its end.
+        let k = (reach / self.side + 0.5 / FINE).ceil() as i64;
+        let [x, y] = self.cell(p);
+        let mut best: Vec<(f64, bool)> = vec![(reach, false); sets.len()];
+        let cells = (-k..=k).flat_map(|dx| (-k..=k).map(move |dy| [x + dx, y + dy]));
+        for piece in cells.filter_map(|c| self.cells.get(&c)).flatten() {
+            if let Some(i) = sets.iter().position(|n| *n == piece.set) {
+                let d = distance(p, &piece.line);
+                if d < best[i].0 {
+                    best[i] = (d, piece.shown);
+                }
+            }
+        }
+        best.iter().any(|b| b.1)
+    }
+}
+
+/// Overviews made by the first builds of 1.0.0 have every border once more
+/// without its sides: that one could never give way to a better one.
+fn once(mut base: Tile) -> Tile {
+    let sided = |f: &TileFeature| f.str(keys::LEFT).is_some() || f.str(keys::RIGHT).is_some();
+    if borders(&base).any(sided) {
+        for l in &mut base.layers {
+            l.features
+                .retain(|f| f.class != Class::COUNTRY_BORDER || sided(f));
+        }
+    }
+    base
+}
+
+fn borders(t: &Tile) -> impl Iterator<Item = &TileFeature> {
+    let layers = t.layers.iter().filter(|l| l.layer == Layer::Boundary);
+    layers.flat_map(|l| &l.features)
+}
+
+/// Boxes that hold everything within so many metres: two of them at the
+/// 180th meridian.
+pub fn around(c: Coord, metres: f64) -> Vec<BBox> {
+    let dy = metres / 110_574.0;
+    let dx = dy / c.lat_deg().to_radians().cos().max(0.01);
+    let (lon, lat) = (c.lon_deg(), c.lat_deg());
+    let piece = |w: f64, e: f64| BBox {
+        min: Coord::from_degrees(w, (lat - dy).max(-90.0)),
+        max: Coord::from_degrees(e, (lat + dy).min(90.0)),
+    };
+    let (w, e) = (lon - dx, lon + dx);
+    if dx >= 180.0 {
+        vec![piece(-180.0, 180.0)]
+    } else if w < -180.0 {
+        vec![piece(-180.0, e), piece(w + 360.0, 180.0)]
+    } else if e > 180.0 {
+        vec![piece(w, 180.0), piece(-180.0, e - 360.0)]
+    } else {
+        vec![piece(w, e)]
+    }
+}
+
+/// Metres in a unit of the world, by its second coordinate.
+fn metres(y: f64) -> f64 {
+    let lat = std::f64::consts::PI * (1.0 - 2.0 * y.clamp(0.0, SIDE) / SIDE);
+    40_075_016.7 / SIDE / lat.cosh()
+}
+
+/// How far from the line of a dataset that of the overview may be, in units
+/// of the world.
+fn reach(t: TileId, y: f64) -> f64 {
+    (SAME_LINE / metres(y)).max(SAME_BORDER * unit(t))
+}
+
+fn origin(t: TileId) -> [f64; 2] {
+    [t.x, t.y].map(|v| f64::from(v) * f64::from(EXTENT))
+}
+
+/// The second coordinate of the middle of a tile.
+fn middle(t: TileId) -> f64 {
+    (f64::from(t.y) + 0.5) * f64::from(EXTENT) * unit(t)
+}
+
+/// A tile with everything whose borders may be those of the overview in it,
+/// less a strip that is known anyway.
+fn wider(t: TileId, less: f64) -> [World; 2] {
+    let u = unit(t);
+    let (o, side) = (origin(t), f64::from(EXTENT) * u);
+    let strip = f64::from(BUFFER) * u;
+    // Nearer to the poles it is further.
+    let far = [o[1] * u, o[1] * u + side].map(|y| reach(t, y));
+    let more = (far[0].max(far[1]) + strip - less).max(0.0);
+    [o.map(|v| v * u - more), o.map(|v| v * u + side + more)]
 }
 
 /// World units in one tile unit.
@@ -679,15 +1012,18 @@ fn ocean(base: &Tile) -> Tile {
 
 /// A border of a country set inside of its limits. Coarse borders of the
 /// overview are taken from the overview itself.
-fn known_border(f: &TileFeature, limits: Option<&[Vec<[i32; 2]>]>) -> Option<TileFeature> {
+fn known_border(
+    f: &TileFeature,
+    limits: Option<&[Vec<[i32; 2]>]>,
+    whole: bool,
+) -> Option<TileFeature> {
     if f.str(keys::LEFT).is_some() || f.str(keys::RIGHT).is_some() {
         return None;
     }
     let limits = match limits {
-        // Borders of countries are only in a set if they are true. Drawn for
-        // a small zoom they may pass a little outside of the limits, and a
-        // cut would leave a gap.
-        Some(l) if f.class != Class::COUNTRY_BORDER => l,
+        // Drawn for a small zoom the border of a country may pass a little
+        // outside of the limits, and a cut would leave a gap.
+        Some(l) if f.class != Class::COUNTRY_BORDER || !whole => l,
         _ => return Some(f.clone()),
     };
     let edges = clean::edges_of(limits);
@@ -1096,9 +1432,11 @@ mod tests {
         };
         assert_eq!(seam.owners, [Some(1), Some(0)], "the smaller limits first");
         let m = p.merge(
+            seam_tile(10),
             &seam,
-            vec![Some(content(0)), Some(content(3))],
+            vec![content(0), content(3)],
             Tile::default(),
+            &Drawn::default(),
             false,
         );
         let area = |layer| -> i64 {
@@ -1151,62 +1489,204 @@ mod tests {
         ));
     }
 
+    /// A tile with a border that goes through these places.
+    fn border(id: TileId, sides: Option<[&str; 2]>, line: &[(f64, f64)]) -> Tile {
+        let (u, o) = (unit(id), origin(id));
+        let at = |(lon, lat): &(f64, f64)| {
+            let p = place(Coord::from_degrees(*lon, *lat));
+            [0, 1].map(|i| (p[i] / u - o[i]).round() as i32)
+        };
+        let parts = vec![line.iter().map(at).collect()];
+        let class = Class::COUNTRY_BORDER;
+        let mut l = feature(Layer::Boundary, class, 9, TileGeom::Line, parts);
+        for (key, code) in [keys::LEFT, keys::RIGHT].iter().zip(sides.iter().flatten()) {
+            let code = Value::Str((*code).into());
+            l.features[0].attrs.push(((*key).into(), code));
+        }
+        Tile { layers: vec![l] }
+    }
+
+    fn at(lon: f64, lat: f64, z: u8) -> TileId {
+        TileId::containing(WorldPoint::from_coord(Coord::from_degrees(lon, lat)), z)
+    }
+
     #[test]
-    fn missing_tiles_are_sea_and_coarse_borders_give_way() {
+    fn what_a_set_lacks_is_empty_land() {
         let t = sets();
         let p = partition(&t[..1]);
-        let border = |l: &str, r: &str, x: i32| {
-            let mut b = feature(
-                Layer::Boundary,
-                Class::COUNTRY_BORDER,
-                9,
-                TileGeom::Line,
-                vec![vec![[x, 0], [x, 4096]]],
-            );
-            b.features[0].attrs = vec![
-                (keys::LEFT.into(), Value::Str(l.into())),
-                (keys::RIGHT.into(), Value::Str(r.into())),
-            ];
-            b.features.remove(0)
-        };
-        let base = Tile {
-            layers: vec![
-                feature(
-                    Layer::Water,
-                    Class::OCEAN,
-                    1,
-                    TileGeom::Polygon,
-                    vec![full()],
-                ),
-                TileLayer {
-                    layer: Layer::Boundary,
-                    features: vec![border("AA", "ZZ", 100), border("YY", "ZZ", 900)],
-                },
-            ],
-        };
-        assert!(p.touches(&base));
-        assert_eq!(
-            p.overview(base.clone())
-                .layer(Layer::Boundary)
-                .unwrap()
-                .features
-                .len(),
-            1
-        );
-        let edge = TileId::containing(WorldPoint::from_coord(Coord::from_degrees(-0.5, 7.0)), 12);
+        let edge = at(-0.5, 7.0, 12);
         let Cover::Seam(seam) = p.cover(edge) else {
             panic!("the end of the limits");
         };
         assert_eq!(seam.owners, [Some(0), None]);
-        let m = p.merge(&seam, vec![None, None], base, false);
+        let base = Tile {
+            layers: vec![feature(
+                Layer::Water,
+                Class::OCEAN,
+                1,
+                TileGeom::Polygon,
+                vec![full()],
+            )],
+        };
+        let none = vec![Tile::default(), Tile::default()];
+        let m = p.merge(edge, &seam, none, base, &Drawn::default(), false);
         let water = &m.layer(Layer::Water).unwrap().features;
-        let sum: i64 = water
-            .iter()
-            .flat_map(|f| &f.parts)
-            .map(|r| geoformat::tile::signed_area(r))
-            .sum();
-        assert_eq!(sum, 2 * 4352 * 4352);
-        assert_eq!(m.layer(Layer::Boundary).unwrap().features.len(), 1);
+        let rings = water.iter().flat_map(|f| &f.parts);
+        let sum: i64 = rings.map(|r| geoformat::tile::signed_area(r)).sum();
+        let all = 2 * 4352 * 4352;
+        assert!(sum > all / 10 && sum < all * 9 / 10, "only outside: {sum}");
+    }
+
+    /// Two extracts of one country, AA, and nobody has its border whole: the
+    /// first knows the border with BB up to 5°, the second none of it.
+    #[test]
+    fn a_coarse_border_goes_only_where_a_set_draws_it() {
+        let north = set("AA", &[], square(0.0, 4.5, 10.5, 10.0));
+        let south = set("AA", &[], square(0.0, 0.0, 10.5, 5.5));
+        let p = Partition::new(&[("north", &north), ("south", &south)]);
+        let load = |n: usize, id: TileId| {
+            Ok::<_, ()>(match n {
+                0 => border(id, None, &[(10.01, 5.0), (10.01, 9.9)]),
+                _ => Tile::default(),
+            })
+        };
+        let line = [(10.0, 9.0), (10.0, 1.0)];
+        for (z, near) in [(5u8, 7.0), (6, 7.0), (7, 5.0)] {
+            let id = at(10.0, near, z);
+            let mut base = border(id, Some(["AA", "BB"]), &line);
+            // As the first builds of 1.0.0 have it.
+            let again = border(id, None, &line).layers.remove(0).features;
+            base.layers[0].features.extend(again);
+            assert!(p.touches(&base));
+            let drawn = p.drawn(id, &base, load).unwrap();
+            let left = p.overview(id, base.clone(), &drawn);
+            let left = left.layer(Layer::Boundary).expect("the south has no line");
+            let y = left.features[0].parts.iter().flatten().map(|p| p[1]);
+            let lat = |y: i32| {
+                let y = (origin(id)[1] + f64::from(y)) * unit(id);
+                WorldPoint { x: 0, y: y as u32 }.to_coord().lat_deg()
+            };
+            let (top, end) = (lat(y.clone().min().unwrap()), lat(y.max().unwrap()));
+            assert!((4.6..5.0).contains(&top), "{z}: {top}");
+            assert!((end - 1.0).abs() < 0.1, "{z}: {end}");
+            // Of others nothing is known here.
+            let other = border(id, Some(["BB", "CC"]), &line);
+            assert!(!p.touches(&other));
+            assert_eq!(p.overview(id, other.clone(), &drawn), other);
+        }
+    }
+
+    /// Closer the true line may be in another tile than the coarse one.
+    #[test]
+    fn a_true_border_is_known_in_the_tiles_beside_it() {
+        let north = set("AA", &[], square(0.0, 4.5, 10.5, 10.0));
+        let p = Partition::new(&[("north", &north)]);
+        let load = |_, id| Ok::<_, ()>(border(id, None, &[(10.1, 5.0), (10.1, 9.9)]));
+        for (z, lat, shown) in [(12, 7.0, false), (14, 7.0, false), (12, 4.7, true)] {
+            let id = at(10.0, lat, z);
+            let base = border(id, Some(["AA", "BB"]), &[(10.0, lat), (10.0, lat + 0.01)]);
+            let drawn = p.drawn(id, &base, load).unwrap();
+            let left = p.overview(id, base, &drawn);
+            assert_eq!(!left.is_empty(), shown, "{z} {lat}");
+        }
+    }
+
+    /// Ways that cross the end of an extract are whole in its file, but its
+    /// part of the map ends there: the overview goes on without a gap.
+    #[test]
+    fn the_overview_goes_on_where_an_extract_ends() {
+        let north = set("AA", &[], square(0.0, 5.0, 10.5, 10.0));
+        let p = Partition::new(&[("north", &north)]);
+        let line = [(10.01, 9.0), (10.01, 1.0)];
+        let load = |_, id| Ok::<_, ()>(border(id, None, &line));
+        let below = at(10.0, 4.88, 12);
+        let coarse = [(10.0, 4.89), (10.0, 4.87)];
+        let base = border(below, Some(["AA", "BB"]), &coarse);
+        assert!(matches!(p.cover(below), Cover::One(None)));
+        let drawn = p.drawn(below, &base, load).unwrap();
+        assert!(!p.overview(below, base, &drawn).is_empty());
+        // Where they meet each has its own part.
+        let id = at(10.0, 5.0, 9);
+        let Cover::Seam(seam) = p.cover(id) else {
+            panic!("the end of the limits");
+        };
+        let base = border(id, Some(["AA", "BB"]), &[(10.0, 5.6), (10.0, 4.4)]);
+        let drawn = p.drawn(id, &base, load).unwrap();
+        let parts = vec![load(0, id).unwrap(), Tile::default()];
+        let m = p.merge(id, &seam, parts, base, &drawn, false);
+        let lines = &m.layer(Layer::Boundary).unwrap().features;
+        let span = |sides: bool| {
+            let own = lines
+                .iter()
+                .filter(|f| f.str(keys::LEFT).is_some() == sides);
+            let y = own.flat_map(|f| f.parts.iter().flatten()).map(|p| p[1]);
+            [y.clone().min().unwrap(), y.max().unwrap()]
+        };
+        let (own, coarse) = (span(false), span(true));
+        assert!((own[1] - coarse[0]).abs() < 80, "{own:?} {coarse:?}");
+    }
+
+    /// The country has a part that is complete in one extract and a border
+    /// with the same neighbour far from there, as Alaska and the rest.
+    #[test]
+    fn a_whole_part_of_a_country_is_not_the_country() {
+        let part = set(
+            "AA",
+            &[(1, square(0.0, 0.0, 10.0, 10.0))],
+            square(-0.5, -0.5, 10.5, 10.5),
+        );
+        let p = Partition::new(&[("part", &part)]);
+        let none = |_, _| Ok::<_, ()>(Tile::default());
+        let shown = |line: &[(f64, f64)]| {
+            let id = at(line[0].0, line[0].1, 7);
+            let base = border(id, Some(["AA", "BB"]), line);
+            let drawn = p.drawn(id, &base, none).unwrap();
+            !p.overview(id, base, &drawn).is_empty()
+        };
+        assert!(shown(&[(40.0, 5.0), (40.5, 5.0)]), "far away");
+        assert!(!shown(&[(5.0, 5.0), (5.5, 5.0)]), "a line inside of it");
+    }
+
+    #[test]
+    fn the_180th_meridian_is_no_edge() {
+        let both = Territory {
+            limits: vec![
+                square(177.0, -20.0, 180.0, -15.0),
+                square(-180.0, -20.0, -178.0, -15.0),
+            ],
+            ..set("FJ", &[], square(0.0, 0.0, 1.0, 1.0))
+        };
+        let east = set("TO", &[], square(-177.0, -23.0, -173.0, -15.0));
+        let p = Partition::new(&[("fj", &both), ("to", &east)]);
+        for lon in [180.0, -180.0, 179.999_999_9, -179.999_999_9] {
+            let c = Coord::from_degrees(lon, -17.0);
+            assert_eq!((p.owner(c), p.sets_at(c)), (Some(0), vec![0]), "{lon}");
+        }
+        for lon in [179.99, -179.99] {
+            for z in [8, 9, 12] {
+                let cover = p.cover(at(lon, -17.0, z));
+                assert!(matches!(cover, Cover::One(Some(0))), "{lon} {z}: {cover:?}");
+            }
+        }
+        let near = |lon: f64, m: f64| {
+            let mut n = p.sets_around(Coord::from_degrees(lon, -17.0), m);
+            n.sort_unstable();
+            n
+        };
+        assert_eq!(near(-179.0, 1000.0), [0]);
+        assert_eq!(near(179.0, 500_000.0), [0, 1]);
+        assert_eq!(near(170.0, 500_000.0), [0usize; 0]);
+        assert_eq!(near(170.0, 30_000_000.0), [0, 1]);
+        let to = p.distance(1, Coord::from_degrees(179.0, -17.0));
+        assert!((to / 425_000.0 - 1.0).abs() < 0.02, "{to}");
+        assert_eq!(p.distance(0, Coord::from_degrees(179.0, -17.0)), 0.0);
+        assert_eq!(both.over_180(), Some([177.0, 182.0]));
+        assert_eq!(east.over_180(), None);
+        let two = Territory {
+            limits: vec![square(-10.0, 0.0, 5.0, 1.0), square(60.0, 0.0, 70.0, 1.0)],
+            ..Territory::default()
+        };
+        assert_eq!(two.over_180(), None);
     }
 
     #[test]
@@ -1231,7 +1711,15 @@ mod tests {
                 ],
             }],
         };
-        let m = p.merge(&seam, vec![Some(own), None], Tile::default(), false);
+        let none = Tile::default();
+        let m = p.merge(
+            edge,
+            &seam,
+            vec![own, none.clone()],
+            none,
+            &Drawn::default(),
+            false,
+        );
         let long = |class| {
             let l = m.layer(Layer::Boundary).unwrap();
             let f = l.features.iter().find(|f| f.class == class).unwrap();

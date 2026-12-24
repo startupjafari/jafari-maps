@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, getDatasets, getElevations, isAbort, type Profile } from './api';
 import type { Bounds } from '@jafari/maps';
 import { createStore, useStore } from './store';
-import { getWorld, homeOf, isWorld, world } from './world';
+import { frameOf, getWorld, homeOf, isWorld, world } from './world';
 
 export interface Loaded<T> {
   data: T | undefined;
@@ -95,7 +95,7 @@ export async function loadDatasets(wanted: string | null) {
       world.set({ info });
       if (!named || !info.apart.includes(named.id)) {
         const country = info.members.find((m) => m.id === wanted);
-        datasets.set({ list, current: whole, home: country?.bbox ?? homeOf(info) });
+        datasets.set({ list, current: whole, home: country ? frameOf(country) : homeOf(info) });
         return;
       }
     }

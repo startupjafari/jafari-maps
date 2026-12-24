@@ -1,6 +1,7 @@
 import type { Bounds, Language, LngLat } from '@jafari/maps';
 import { api } from './api';
 import { timeOf } from './freshness';
+import { halves } from './geo';
 import type { LayerChoice, Thing } from './nav';
 import { isLngLat, isObject } from './storage';
 
@@ -233,12 +234,12 @@ export interface MarksRequest {
   q: string;
   lang: Language;
 }
-export const getMarks = (p: MarksRequest, signal?: AbortSignal) =>
+const askMarks = (p: MarksRequest, bbox: Bounds, signal?: AbortSignal) =>
   api<unknown>(
     `/catalog/objects?${new URLSearchParams({
       dataset: p.dataset,
       layers: p.layers.join(','),
-      bbox: p.bbox.map((v) => +v.toFixed(5)).join(','),
+      bbox: bbox.map((v) => +v.toFixed(5)).join(','),
       zoom: String(p.zoom),
       among: String(p.among),
       lang: p.lang,
@@ -247,6 +248,34 @@ export const getMarks = (p: MarksRequest, signal?: AbortSignal) =>
     })}`,
     { signal },
   ).then(readMarks);
+
+export const getMarks = async (p: MarksRequest, signal?: AbortSignal) =>
+  (await Promise.all(halves(p.bbox).map((b) => askMarks(p, b, signal)))).reduce(joinMarks);
+
+/** Two windows that meet at the 180th meridian. */
+export function joinMarks(a: Record<string, LayerMarks>, b: Record<string, LayerMarks>): Record<string, LayerMarks> {
+  const out = { ...a };
+  for (const [id, y] of Object.entries(b)) {
+    const x = out[id];
+    if (!x) {
+      out[id] = y;
+      continue;
+    }
+    // What lies over the line comes with both.
+    const seen = new Set([...x.marks.flatMap((m) => m.id ?? []), ...x.shapes.map((s) => s.id)]);
+    out[id] = {
+      total: x.total + y.total,
+      truncated: x.truncated || y.truncated,
+      repeated: (x.repeated ?? 0) + (y.repeated ?? 0),
+      // Of the whole layer: the same in both.
+      repeatedAll: Math.max(x.repeatedAll ?? 0, y.repeatedAll ?? 0),
+      marks: [...x.marks, ...y.marks.filter((m) => !m.id || !seen.has(m.id))],
+      shapes: [...x.shapes, ...y.shapes.filter((s) => !seen.has(s.id))],
+      ...((x.partial || y.partial) && { partial: true }),
+    };
+  }
+  return out;
+}
 
 export interface ThingProp {
   id: string;
