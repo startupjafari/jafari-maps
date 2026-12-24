@@ -67,6 +67,14 @@ fn ring_edges(p: &Polygon, mut f: impl FnMut(Coord, Coord, Coord)) {
     }
 }
 
+/// An edge that only closes a surface cut at the 180th meridian or at a pole:
+/// there is no border.
+fn is_seam(a: Coord, b: Coord) -> bool {
+    const EDGE: i32 = 1_800_000_000;
+    let at = |v: i32, w: i32, edge: i32| v == w && v.abs() == edge;
+    at(a.lon, b.lon, EDGE) || at(a.lat, b.lat, EDGE / 2)
+}
+
 /// A piece of border between two junctions, once for all units it separates.
 pub struct Border {
     pub line: Vec<Coord>,
@@ -407,7 +415,7 @@ fn collect(
             edges.with(|w| {
                 for e in lines.iter().flat_map(|l| l.windows(2)) {
                     let (a, b) = (pack(e[0]), pack(e[1]));
-                    if a != b {
+                    if a != b && !is_seam(e[0], e[1]) {
                         Edges::put(w, a, b, 2, f.id);
                     }
                 }
@@ -418,7 +426,11 @@ fn collect(
             if let Some(level) = level.filter(|l| *l <= 6) {
                 edges.with(|w| {
                     for p in &polys {
-                        ring_edges(p, |_, a, b| Edges::put(w, pack(a), pack(b), level, f.id));
+                        ring_edges(p, |_, a, b| {
+                            if !is_seam(a, b) {
+                                Edges::put(w, pack(a), pack(b), level, f.id);
+                            }
+                        });
                     }
                 })?;
             }
@@ -494,6 +506,42 @@ mod tests {
             .collect();
         got.sort_unstable();
         assert_eq!(got, [(2, 4), (2, 4), (2, 4), (4, 2)]);
+    }
+
+    #[test]
+    fn surfaces_cut_at_the_edge_of_the_world_have_no_border_there() {
+        const E: i32 = 1_800_000_000;
+        let ring = vec![c(E - 10, 0), c(E, 0), c(E, 5), c(E, 20), c(E - 10, 20)];
+        let polar = vec![c(0, -E / 2), c(50, -E / 2), c(50, 0), c(0, 0)];
+        let area = |class, outer: &Vec<Coord>, level: &str| Feature {
+            id: id(1),
+            class,
+            geometry: Geometry::Polygons(vec![Polygon {
+                outer: outer.clone(),
+                holes: vec![],
+            }]),
+            attrs: [("admin_level".to_owned(), level.to_owned())]
+                .into_iter()
+                .collect(),
+        };
+        let lines = |ring: &Vec<Coord>| Feature {
+            geometry: Geometry::Lines(vec![ring.clone()]),
+            ..area(Class::COUNTRY_BORDER, ring, "2")
+        };
+        for (f, edges) in [
+            (area(Class::COUNTRY_BORDER, &ring, "2"), 3),
+            (area(Class::REGION_BORDER, &ring, "4"), 3),
+            (area(Class::COUNTRY_BORDER, &polar, "2"), 3),
+            (lines(&ring), 2),
+            (lines(&polar), 2),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let s = Sorter::new(dir.path(), 100).unwrap();
+            let shape = f.geometry.clone();
+            collect(f, &s, &Mutex::default(), &Mutex::default()).unwrap();
+            let e = Edges::from_sorted(s).unwrap();
+            assert_eq!(e.list.len(), edges, "{shape:?}");
+        }
     }
 
     #[test]

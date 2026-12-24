@@ -156,7 +156,7 @@ impl Territory {
 
     pub fn read(path: &Path) -> Result<Self> {
         let len = std::fs::metadata(path)?.len();
-        ensure!(len <= MAX_BYTES, "{FILE} is too large");
+        fits(len)?;
         Self::from_json(&std::fs::read_to_string(path)?)
     }
 
@@ -254,45 +254,62 @@ pub fn build(features: &Path, limits: Vec<Polygon>, countries: Vec<String>) -> R
             Ok(a)
         })?;
     found.sort_by_key(|f| f.id);
-    let mut own = Vec::new();
+    // Beyond the limits the extract has only what crosses them.
+    let whole = |p: &Polygon| {
+        let inside = p.outer.iter().filter(|c| contains(&limits, **c)).count();
+        inside * 100 >= p.outer.len() * 99
+    };
+    let mut borders = Vec::new();
     for f in found {
-        let Geometry::Polygons(polys) = f.geometry else {
-            continue;
-        };
-        let polygons: Vec<Polygon> = polys
-            .iter()
-            .filter(|p| {
-                // Beyond the limits the extract has only what crosses them.
-                let n = p.outer.len();
-                let inside = p.outer.iter().filter(|c| contains(&limits, **c)).count();
-                inside * 100 >= n * 99
-            })
-            .filter_map(|p| {
-                Some(Polygon {
-                    outer: simplify(&p.outer, TOLERANCE)?,
-                    holes: p
-                        .holes
-                        .iter()
-                        .filter_map(|h| simplify(h, TOLERANCE))
-                        .collect(),
-                })
-            })
-            .collect();
-        if !polygons.is_empty() {
-            own.push(Country {
-                id: f.id,
-                area: area(&polygons),
-                polygons,
-            });
+        if let Geometry::Polygons(p) = f.geometry {
+            borders.push((f.id, p.into_iter().filter(whole).collect()));
         }
     }
-    let t = Territory {
-        countries,
-        limits,
-        own,
-    };
-    // What is written must be readable, and equal to what was measured.
-    Territory::from_json(&t.to_json()?)
+    fitting(&borders, &limits, &countries)
+}
+
+/// The borders as exact as a reader of the file accepts: a coast of fjords
+/// and islands may have more points than that.
+fn fitting(
+    borders: &[(FeatureId, Vec<Polygon>)],
+    limits: &[Polygon],
+    countries: &[String],
+) -> Result<Territory> {
+    let mut tolerance = TOLERANCE;
+    loop {
+        let shorter = |p: &Polygon| {
+            let short = |r: &Vec<Coord>| simplify(r, tolerance);
+            Some(Polygon {
+                outer: short(&p.outer)?,
+                holes: p.holes.iter().filter_map(short).collect(),
+            })
+        };
+        let own = borders.iter().map(|(id, p)| {
+            let polygons: Vec<Polygon> = p.iter().filter_map(shorter).collect();
+            Country {
+                id: *id,
+                area: area(&polygons),
+                polygons,
+            }
+        });
+        let t = Territory {
+            countries: countries.to_vec(),
+            limits: limits.to_vec(),
+            own: own.filter(|c| !c.polygons.is_empty()).collect(),
+        };
+        // What is written must be readable, and equal to what was measured.
+        let text = t.to_json()?;
+        let read = fits(text.len() as u64).and_then(|()| Territory::from_json(&text));
+        if read.is_ok() || tolerance > 50.0 * TOLERANCE {
+            return read;
+        }
+        tolerance *= 2.0;
+    }
+}
+
+fn fits(bytes: u64) -> Result<()> {
+    ensure!(bytes <= MAX_BYTES, "{FILE} is too large: {bytes} bytes");
+    Ok(())
 }
 
 /// Douglas and Peucker's method for a ring; `None` if nothing is left.
@@ -406,6 +423,29 @@ mod tests {
             own: vec![],
         };
         assert_eq!(Territory::from_json(&t.to_json().unwrap()).unwrap(), t);
+    }
+
+    #[test]
+    fn a_border_of_too_many_points_is_made_shorter() {
+        // A comb with teeth of 80 m along a circle of 5 degrees.
+        let n = 1_100_000;
+        let ring: Vec<Coord> = (0..n)
+            .map(|i| {
+                let a = f64::from(i) * std::f64::consts::TAU / f64::from(n);
+                let r = 5.0 + f64::from(i % 2) * 0.000_75;
+                at(20.0 + r * a.cos(), r * a.sin())
+            })
+            .collect();
+        let id = FeatureId::new(geocore::SourceKind::Relation, 1);
+        let border = Polygon {
+            outer: ring,
+            holes: vec![],
+        };
+        let limits = parse_poly("x\n1\n10 -10\n30 -10\n30 10\n10 10\nEND\nEND").unwrap();
+        let t = fitting(&[(id, vec![border])], &limits, &["KZ".into()]).unwrap();
+        assert!(t.to_json().unwrap().len() as u64 <= MAX_BYTES);
+        assert!(contains(&t.own[0].polygons, at(20.0, 0.0)));
+        assert!(t.own[0].polygons[0].outer.len() > 50);
     }
 
     #[test]

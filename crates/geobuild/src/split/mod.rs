@@ -528,18 +528,24 @@ impl<'a> Lists<'a> {
         Ok(())
     }
 
-    /// The pairs up to a node, each once.
-    fn up_to(&mut self, id: i64) -> Result<Vec<(i64, u16)>> {
-        let mut out = Vec::new();
+    /// Shows the pairs up to a node, each once.
+    fn each_up_to(&mut self, id: i64, mut show: impl FnMut(i64, u16)) -> Result<()> {
+        let mut last = None;
         while let Some(&Reverse((node, region, n))) = self.heap.peek()
             && node <= id
         {
             self.heap.pop();
-            if out.last() != Some(&(node, region)) {
-                out.push((node, region));
+            if last.replace((node, region)) != Some((node, region)) {
+                show(node, region);
             }
             self.fill(n)?;
         }
+        Ok(())
+    }
+
+    fn up_to(&mut self, id: i64) -> Result<Vec<(i64, u16)>> {
+        let mut out = Vec::new();
+        self.each_up_to(id, |node, region| out.push((node, region)))?;
         Ok(out)
     }
 }
@@ -1188,8 +1194,9 @@ impl Run<'_> {
                 && run.state.position > 0
                 && let Some(n) = blocks.iter().find_map(|b| b.nodes.first())
             {
-                // Those were done before the break.
-                lists.up_to(n.id - 1)?;
+                // Those were done before the break. They may be most of the
+                // planet's, so they are not collected.
+                lists.each_up_to(n.id - 1, |_, _| {})?;
             }
             let mut needed = Vec::with_capacity(blocks.len());
             for b in &blocks {
@@ -1238,9 +1245,8 @@ impl Run<'_> {
             }
             Ok(())
         })?;
-        for (_, r) in lists.up_to(i64::MAX)? {
-            self.state.counts[usize::from(r)].nodes_missing += 1;
-        }
+        let counts = &mut self.state.counts;
+        lists.each_up_to(i64::MAX, |_, r| counts[usize::from(r)].nodes_missing += 1)?;
         self.out.close()?;
         for n in 0..self.state.lists {
             self.discard(&list_file(n));

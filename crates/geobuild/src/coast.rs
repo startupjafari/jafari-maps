@@ -116,7 +116,8 @@ impl Prior {
 pub struct Area {
     pub limits: Vec<Polygon>,
     /// Parts that belong to other extracts, for an extract larger than its
-    /// region.
+    /// region. Its coasts are not known there, but the sea has to be: the
+    /// waters of an island may reach into the outline of a neighbour.
     pub without: Vec<Polygon>,
 }
 
@@ -142,17 +143,6 @@ fn cover(polys: &[Polygon], b: &BBox) -> Cover {
 }
 
 impl Area {
-    fn cover(&self, b: &BBox) -> Cover {
-        match cover(&self.limits, b) {
-            Cover::Out => Cover::Out,
-            c => match cover(&self.without, b) {
-                Cover::In => Cover::Out,
-                Cover::Cross => Cover::Cross,
-                Cover::Out => c,
-            },
-        }
-    }
-
     /// Whether objects in this box may be left to other extracts.
     pub fn is_foreign(&self, b: &BBox) -> bool {
         !self.without.is_empty() && cover(&self.without, b) == Cover::In
@@ -307,19 +297,23 @@ impl Builder<'_> {
     fn cell(&mut self, id: TileId, mut edges: Vec<Edge>, inside: bool) -> Cell {
         let b = id.bbox();
         let inside = inside
-            || match self.area.cover(&b) {
+            || match cover(&self.area.limits, &b) {
                 Cover::Out => return Cell::Any,
                 c => c == Cover::In,
             };
         edges.retain(|e| touches(e, &b));
-        if edges.is_empty() && (inside || id.z == LAST_ZOOM) {
+        // Where others have the coast one point must not speak for much.
+        let known = id.z >= COAST_ZOOM || cover(&self.area.without, &b) == Cover::Out;
+        if edges.is_empty() && (inside && known || id.z == LAST_ZOOM) {
             return self.uniform(b.center());
         }
         if !edges.is_empty() && id.z >= COAST_ZOOM {
             if let Some(polys) = close(&edges, &b) {
-                if !polys.is_empty() {
-                    (self.emit)(id, polys);
+                if polys.is_empty() {
+                    // The coast only touches the edge of the cell.
+                    return self.uniform(b.center());
                 }
+                (self.emit)(id, polys);
                 return Cell::Done;
             }
             if id.z == LAST_ZOOM {
@@ -350,22 +344,25 @@ impl Builder<'_> {
     fn uniform(&self, at: Coord) -> Cell {
         // The overview has bays that are dry today and takes the ice shelves
         // of Antarctica for sea, so it has the word only far from any coast.
-        let sea = self.right_of_nearest(at);
-        if sea.unwrap_or_else(|| self.prior.at(at)) {
-            Cell::Sea
-        } else {
-            Cell::Land
-        }
+        let near = self.right_of_nearest(at);
+        let foreign = self.area.without.iter().any(|p| rings::contains(p, at));
+        let sea = match near {
+            // A coast between here and there may be missing.
+            Some(sea) if foreign => sea && self.prior.at(at),
+            Some(sea) => sea,
+            None => self.prior.at(at),
+        };
+        if sea { Cell::Sea } else { Cell::Land }
     }
 
     /// Is the point on the water side of the nearest coast?
     fn right_of_nearest(&self, at: Coord) -> Option<bool> {
         let k = at.lat_deg().to_radians().cos().max(0.01);
         let flat = |c: Coord| {
-            [
-                (f64::from(c.lon) - f64::from(at.lon)) * k,
-                f64::from(c.lat) - f64::from(at.lat),
-            ]
+            // The short way, also over the 180th meridian.
+            let d = i64::from(c.lon) - i64::from(at.lon);
+            let d = (d + 1_800_000_000).rem_euclid(3_600_000_000) - 1_800_000_000;
+            [d as f64 * k, f64::from(c.lat) - f64::from(at.lat)]
         };
         let (x, y) = cell_of(at);
         let mut best: Option<(f64, f64)> = None;
@@ -679,6 +676,56 @@ mod tests {
     }
 
     #[test]
+    fn a_coast_is_near_over_the_date_line() {
+        let a = Area {
+            limits: vec![
+                square(171.0, -42.0, 180.0, -34.0),
+                square(-180.0, -42.0, -175.0, -34.0),
+            ],
+            without: vec![],
+        };
+        // Land in the west, as New Zealand has it.
+        let coast = line(&[
+            (172.0, -42.2),
+            (173.0, -41.0),
+            (178.5, -34.5),
+            (179.0, -33.8),
+        ]);
+        let (m, r) = map(&[coast], &a, &north());
+        assert_eq!(r, Report::default());
+        for (lon, lat) in [
+            (-179.0, -38.0),
+            (-175.1, -41.9),
+            (-179.9, -34.1),
+            (179.9, -40.0),
+            (174.0, -41.9),
+        ] {
+            assert!(m.sea(lon, lat), "{lon} {lat}");
+        }
+        assert!(!m.sea(171.5, -36.0) && !m.sea(177.0, -35.0));
+    }
+
+    #[test]
+    fn a_coast_that_touches_a_cell_leaves_it_whole() {
+        // An edge of cells of zoom 10.
+        let x = 21.09375;
+        let corner = [(x, 11.1), (21.2, 11.05), (21.2, 11.15), (x, 11.1)];
+        let side = [
+            (x, 11.05),
+            (21.2, 11.05),
+            (21.2, 11.15),
+            (x, 11.15),
+            (x, 11.05),
+        ];
+        for island in [&corner[..], &side] {
+            let (m, r) = map(&[line(island)], &area(), &north());
+            assert_eq!(r, Report::default());
+            assert!(m.sea(20.9, 11.1) && m.sea(21.09, 11.1) && m.sea(21.3, 11.1));
+            assert!(!m.sea(21.15, 11.1));
+        }
+    }
+
+    #[test]
     fn a_gap_in_the_coast_spoils_only_its_place() {
         let ways = [
             line(&[(25.0, 10.01), (22.001, 10.01)]),
@@ -731,7 +778,11 @@ mod tests {
             ..area()
         };
         let (m, _) = map(&[line(&[(25.0, 10.0), (19.0, 10.0)])], &a, &north());
-        assert!(m.sea(21.0, 11.0) && !m.sea(23.0, 11.0));
+        assert!(m.sea(21.0, 11.0) && m.sea(23.0, 11.0) && !m.sea(23.0, 9.0));
+        // Their coasts are not here: the overview keeps their land dry.
+        let island = line(&[(20.5, 11.0), (20.6, 11.0), (20.6, 11.1), (20.5, 11.0)]);
+        let (m, _) = map(&[island], &a, &north());
+        assert!(m.sea(21.0, 11.0) && m.sea(23.0, 11.0) && !m.sea(23.0, 9.0));
         assert!(a.is_foreign(&BBox::of(line(&[(23.0, 9.0), (23.1, 9.1)]))));
         assert!(!a.is_foreign(&BBox::of(line(&[(21.9, 9.0), (22.1, 9.1)]))));
         assert!(!area().is_foreign(&BBox::of(line(&[(23.0, 9.0), (23.1, 9.1)]))));
