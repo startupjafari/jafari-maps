@@ -3,6 +3,7 @@
 mod batch;
 mod data;
 mod help;
+mod jobs;
 mod package;
 mod server;
 mod split;
@@ -94,6 +95,7 @@ enum Command {
 }
 
 fn main() -> ExitCode {
+    batch::follow_parent();
     clitext::start(help::TEXTS, run)
 }
 

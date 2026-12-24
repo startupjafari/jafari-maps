@@ -58,6 +58,11 @@ pub const TEXTS: clitext::Table = &[
         "Собрать и проверить страны, которых ещё нет",
     ),
     (
+        "Build so many countries at once, large ones first. Small ones fill what is left of the memory",
+        "Бір мезетте осынша елді жинау, алдымен үлкендері. Қалған жадты кішілері толтырады",
+        "Собирать столько стран одновременно, начиная с больших. Остаток памяти занимают маленькие",
+    ),
+    (
         "Build the overview of the world that lies under all countries",
         "Барлық елдің астында жататын әлем шолуын жинау",
         "Собрать обзор мира, который лежит под всеми странами",
@@ -261,6 +266,11 @@ pub const TEXTS: clitext::Table = &[
         "Make the countries of the world from a planet file, batch by batch",
         "Ғаламшар файлынан әлем елдерін топ-тобымен жасау",
         "Сделать страны мира из файла планеты, пачка за пачкой",
+    ),
+    (
+        "Memory for all builds that run at once",
+        "Бір мезетте жүретін барлық жинауға берілетін жад",
+        "Память на все сборки, которые идут одновременно",
     ),
     (
         "Memory for one build. A build that needs more is stopped, and routes are left out where they would",
