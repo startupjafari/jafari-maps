@@ -32,8 +32,8 @@ pub struct Seas {
     /// Points that are wrong some kilometres from the shore of the overview.
     #[serde(default)]
     pub near: u64,
-    /// Middles of cells that are wrong for the most part or have such an
-    /// edge: land first, edges last; longitude, latitude.
+    /// Middles of cells with sea on land, with land in the sea for the most
+    /// part, or with such an edge: land first, edges last; longitude, latitude.
     pub cells: Vec<[f64; 2]>,
 }
 
@@ -101,7 +101,7 @@ impl Check<'_> {
         }
         let (tile, from) = self.tile(id)?;
         let (x, y, side) = id.origin();
-        let (mut dry, mut wet) = (0, 0);
+        let (mut dry, mut wet, mut near) = (0, 0, [0, 0]);
         for i in 0..SIDE * SIDE {
             let local = [i % SIDE, i / SIDE].map(|v| EXTENT * (2 * v + 1) / (2 * SIDE));
             let world = |o: u64, v: i32| (o + side * v as u64 / EXTENT as u64) as u32;
@@ -124,6 +124,7 @@ impl Check<'_> {
                 *(if sea { &mut wet } else { &mut dry }) += 1;
             } else if self.prior.beyond(at, SHORE) == Some(!sea) {
                 self.out.near += 1;
+                near[usize::from(sea)] += 1;
             }
         }
         self.out.land_in_sea += dry;
@@ -131,9 +132,12 @@ impl Check<'_> {
         let middle: Coord = id.bbox().center();
         let middle = [middle.lon_deg(), middle.lat_deg()].map(|v| (v * 1000.0).round() / 1000.0);
         let most = (SIDE * SIDE / 2) as u64;
-        if dry > most {
+        // Small islands are missing in the overview, but seas are not: one point
+        // is enough.
+        let told = dry + near[0] > most || wet + near[1] > 0;
+        if dry + near[0] > most {
             self.dry.push(middle);
-        } else if wet > most {
+        } else if told {
             self.wet.push(middle);
         }
         let straight = if from == id.z {
@@ -142,7 +146,7 @@ impl Check<'_> {
             0.0
         };
         self.out.straight += straight;
-        if straight > 0.0 && dry.max(wet) <= most {
+        if straight > 0.0 && !told {
             self.cut.push(middle);
         }
         Ok(())
