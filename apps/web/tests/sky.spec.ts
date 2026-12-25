@@ -4,7 +4,6 @@ import { FakeLayers } from './fake-layers';
 import { look, SIZES, THEMES } from './look';
 
 const AT = '#at=30,60,1.6';
-const sheet = (p: Page) => p.locator('#sheet');
 const ready = async (p: Page) => {
   await expect(p.locator('#map')).toBeAttached();
   await expect(p.getByText('Готовим карту')).toBeHidden({ timeout: 90_000 });
@@ -36,9 +35,9 @@ test('without the pictures the map works, and old settings and links do no harm'
   await page.addInitScript(() => localStorage.setItem('jm.settings', JSON.stringify({ projection: 'mercator', atmosphere: { sun: 'off', stars: false } })));
   await page.goto(`/${AT}&p=view&t=2026-06-21T12:00Z`);
   await ready(page);
-  await expect(sheet(page).getByText('Небо и Солнце')).toHaveCount(0);
-  await expect(sheet(page).getByText('Форма мира')).toHaveCount(0);
-  await expect(sheet(page).getByText('Угол обзора')).toHaveCount(0);
+  await expect(page.getByText('Небо и Солнце')).toHaveCount(0);
+  await expect(page.getByText('Форма мира')).toHaveCount(0);
+  await expect(page.getByText('Угол обзора')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -48,7 +47,7 @@ for (const theme of THEMES)
       await page.setViewportSize({ width, height });
       await page.emulateMedia({ colorScheme: theme });
       await withPictures(page);
-      await page.goto(`/${AT}&p=view`);
+      await page.goto(`/${AT}&p=about`);
       await ready(page);
       await look(page, 'sky');
     });

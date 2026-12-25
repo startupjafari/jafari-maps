@@ -552,7 +552,7 @@ button.pin {
   animation: sheet-in var(--jf-duration-base) var(--jf-ease-standard);
 }
 /* The tools use the whole height: nothing in them waits below the edge. */
-.sheet[data-side='left'] {
+.sheet[data-side='left']:where(:not([data-card])) {
   bottom: calc(var(--gap) + env(safe-area-inset-bottom));
   max-height: none;
 }
@@ -616,7 +616,7 @@ button.pin {
   gap: 10px;
   padding: 14px var(--jm-gutter);
 }
-.sheet[data-side='left'] .section + .section {
+.sheet[data-side='left']:where(:not([data-card])) .section + .section {
   border-top: 1px solid var(--jf-border);
 }
 .section > .jm-btn:not(.jm-btn--block) {
@@ -1376,7 +1376,7 @@ button.row:hover,
     --search-w: 394px;
   }
   /* The credit reaches under the tools. */
-  .sheet[data-side='left'] {
+  .sheet[data-side='left']:where(:not([data-card])) {
     bottom: calc(var(--gap) + 36px + env(safe-area-inset-bottom));
   }
 }
@@ -1583,7 +1583,7 @@ button.row:hover,
     translate: none;
   }
   /* Over a sheet there is room for the compass and the position; the modes come back when it closes. */
-  .stage:has(> .sheet) > .controls > .controls__group:last-child {
+  .stage:has(> .sheet) > .controls > .controls__modes {
     display: none;
   }
   .notice {
@@ -1617,6 +1617,19 @@ button.row:hover,
 }
 
 /* A trip under way */
+/* What to do next in the middle, the buttons under the thumb. */
+.guide {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 100%;
+  padding: 4px var(--jm-gutter) 8px;
+}
+.guide__next {
+  display: grid;
+  gap: 14px;
+  margin-block: auto;
+}
 .ahead {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

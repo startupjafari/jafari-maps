@@ -56,12 +56,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Not under a sheet: the map stays a forecast while one is read. */
-.stage:has(> .sheet[data-side='right']) > .overs {
-  right: auto;
-  left: var(--gap);
+/* The results of a search need the column for a moment; everything else opens on the left. */
+@media (min-width: 720px) {
+  .stage:has(> .sheet[data-side='right']) > .overs {
+    visibility: hidden;
+  }
 }
-/* Nor over one: on a narrow window the sheet and the column share the width. */
+/* On a narrow window the sheet and the column share the width. */
 @media (min-width: 720px) {
   .stage:has(> .sheet[data-side='left']) > .overs {
     max-width: calc(100% - var(--sheet-w) - 3 * var(--gap));

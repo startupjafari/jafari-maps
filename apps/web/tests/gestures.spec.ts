@@ -60,7 +60,7 @@ test('keyboard focus brings a marker into view and moves no other', async ({ pag
 });
 
 test('the map is a globe and is tilted by hand', async ({ page }) => {
-  await ready(page, '#at=48,67,2&p=view');
+  await ready(page, '#at=48,67,2&p=about');
   for (const gone of ['Глобус', 'Плоская', 'Под углом', 'Сейчас']) await expect(sheet(page).getByRole('radio', { name: gone })).toHaveCount(0);
   const box = (await page.locator('#map').boundingBox())!;
   const [x, y] = [box.x + box.width - 200, box.y + box.height / 2];

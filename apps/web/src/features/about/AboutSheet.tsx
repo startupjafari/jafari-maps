@@ -1,7 +1,8 @@
-import { Switch } from '@jafari/maps-ui';
+import { Select, Switch } from '@jafari/maps-ui';
 import { useEffect } from 'react';
-import { useT } from '../../i18n';
-import { useDataset } from '../../lib/data';
+import { useLang, useT } from '../../i18n';
+import { can, datasets, useDataset } from '../../lib/data';
+import { refine } from '../../lib/nav';
 import { usePhone } from '../../lib/media';
 import { useSession } from '../../lib/session';
 import { settings, useSettings } from '../../lib/settings';
@@ -22,6 +23,8 @@ export default function AboutSheet({ onClose }: { onClose(): void }) {
   const mode = useSession((s) => s.mode);
   const recent = useSettings((s) => s.recent);
   const dataset = useDataset();
+  const lang = useLang();
+  const usable = (useStore(datasets, (d) => d.list) ?? []).filter((d) => can(d, 'tiles'));
   const info = useWorld();
   const map = useMap();
   // Runs after the sheet has put its scroll at the top.
@@ -44,6 +47,17 @@ export default function AboutSheet({ onClose }: { onClose(): void }) {
         <div className="section">
           <h3>{t.data.title}</h3>
           <DatasetFacts dataset={dataset} />
+          {usable.length > 1 && !isWorld(dataset) && (
+            <Select
+              label={t.view.dataset}
+              value={dataset.id}
+              options={usable.map((d) => ({ value: d.id, label: d.names?.[lang] ?? d.id }))}
+              onChange={(id) => {
+                refine({ dataset: id, camera: null });
+                datasets.set({ current: usable.find((d) => d.id === id) ?? dataset, home: null });
+              }}
+            />
+          )}
         </div>
       )}
       {info && isWorld(dataset) && (

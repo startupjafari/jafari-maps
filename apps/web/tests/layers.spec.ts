@@ -341,7 +341,7 @@ for (const colorScheme of THEMES)
     }
   });
 
-test('six tools fit at every width in every language', async ({ page }) => {
+test('the tools fit at every width in every language', async ({ page }) => {
   await page.goto(`/${AT}`);
   await ready(page);
   for (const language of ['Қазақша', 'English', 'Русский']) {

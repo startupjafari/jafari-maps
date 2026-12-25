@@ -1,5 +1,5 @@
 import { IconButton, Mark, toast } from '@jafari/maps-ui';
-import { Bookmark, ChartColumn, CloudSun, Info, Layers, LocateFixed, Minus, Navigation2, Plus, Route, Ruler, Siren, SlidersHorizontal, type LucideIcon } from 'lucide-react';
+import { Bookmark, ChartColumn, CloudSun, Info, Layers, LocateFixed, Minus, Navigation2, Plus, Route, Ruler, Siren, type LucideIcon } from 'lucide-react';
 import { type CSSProperties, useState } from 'react';
 import { useLang, useT, t as dict } from '../../i18n';
 import { isEmpty } from '../analytics/store';
@@ -18,14 +18,14 @@ import { cameraStore, fly, useMap } from '../../map/controller';
 import { locate, useMe } from '../../map/me';
 import { holdCamera } from '../route/follow';
 import { Quick } from './Quick';
+import { useStyleFlyout } from '../view/StyleFlyout';
 import { SearchField } from '../search/SearchField';
 
-const MODES: readonly { id: 'route' | 'layers' | 'places' | 'measure' | 'view' | 'about'; icon: LucideIcon }[] = [
+const MODES: readonly { id: 'route' | 'layers' | 'places' | 'measure' | 'about'; icon: LucideIcon }[] = [
   { id: 'route', icon: Route },
   { id: 'layers', icon: Layers },
   { id: 'places', icon: Bookmark },
   { id: 'measure', icon: Ruler },
-  { id: 'view', icon: SlidersHorizontal },
   { id: 'about', icon: Info },
 ];
 
@@ -69,6 +69,7 @@ export function Console() {
  *  so a phone keeps only the compass and the position. */
 export function MapControls() {
   const t = useT();
+  const styles = useStyleFlyout();
   const map = useMap();
   const phone = usePhone();
   return (
@@ -84,11 +85,13 @@ export function MapControls() {
         <CompassButton hideNorth={phone} />
         <LocateButton />
       </div>
-      <div className="controls__group">
+      <div className="controls__group controls__modes">
+        {styles.button}
         <WeatherButton />
         <AnalyticsButton />
         <CentreButton />
       </div>
+      {styles.column}
     </div>
   );
 }

@@ -56,40 +56,43 @@ export function Guide({ onClose }: { onClose(): void }) {
       }
       onClose={onClose}
     >
-      <div className="pad stack">
-        {signal === 'denied' ? (
-          <State icon={LocateOff} tone="error" title={d.denied} text={d.deniedText} action={<Button onClick={watch}>{t.app.retry}</Button>} />
-        ) : signal === 'waiting' ? (
-          <State icon={LocateFixed} title={d.waiting} text={d.waitingText} />
-        ) : (
-          !blind &&
-          next && (
-            <div className="ahead" data-stale={signal !== 'ok' || p?.status === 'off_route' || undefined}>
-              <Icon size={36} aria-hidden />
-              <strong className="jm-num">{metres < 10 ? d.now : f.distance(metres)}</strong>
-              <p aria-live="polite">{next.instruction}</p>
-              {then && <p className="muted small">{d.then(then.instruction)}</p>}
-            </div>
-          )
-        )}
-        <div role="status" className="stack">
-          {signal === 'rough' && <Note tone="warning">{d.rough(f.distance(trip.accuracy))}</Note>}
-          {signal === 'silent' && <Note tone="warning">{d.silent}</Note>}
-          {signal === 'lost' && <Note tone="warning">{d.lost}</Note>}
-          {!blind && detour && (
-            <Note tone="warning">
-              {detour === 'asking'
-                ? d.rebuilding
-                : detour.code === 'offline'
-                  ? d.offline
-                  : detour.code === 'outside_coverage'
-                    ? d.outside
-                    : detour.code === 'no_route' || detour.code === 'point_too_far'
-                      ? d.none
-                      : d.failed(detour.code === 'timeout' ? t.route.slow : explain(detour).title)}
-            </Note>
+      <div className="guide">
+        <div className="guide__next">
+          {signal === 'denied' ? (
+            <State icon={LocateOff} tone="error" title={d.denied} text={d.deniedText} action={<Button onClick={watch}>{t.app.retry}</Button>} />
+          ) : signal === 'waiting' ? (
+            <State icon={LocateFixed} title={d.waiting} text={d.waitingText} />
+          ) : (
+            !blind &&
+            next && (
+              <div className="ahead" data-stale={signal !== 'ok' || p?.status === 'off_route' || undefined}>
+                <Icon size={36} aria-hidden />
+                <strong className="jm-num">{metres < 10 ? d.now : f.distance(metres)}</strong>
+                <p aria-live="polite">{next.instruction}</p>
+                {then && <p className="muted small">{d.then(then.instruction)}</p>}
+              </div>
+            )
           )}
+          <div role="status" className="stack">
+            {signal === 'rough' && <Note tone="warning">{d.rough(f.distance(trip.accuracy))}</Note>}
+            {signal === 'silent' && <Note tone="warning">{d.silent}</Note>}
+            {signal === 'lost' && <Note tone="warning">{d.lost}</Note>}
+            {!blind && detour && (
+              <Note tone="warning">
+                {detour === 'asking'
+                  ? d.rebuilding
+                  : detour.code === 'offline'
+                    ? d.offline
+                    : detour.code === 'outside_coverage'
+                      ? d.outside
+                      : detour.code === 'no_route' || detour.code === 'point_too_far'
+                        ? d.none
+                        : d.failed(detour.code === 'timeout' ? t.route.slow : explain(detour).title)}
+              </Note>
+            )}
+          </div>
         </div>
+        {trip.ask.profile === 'truck' && <Note>{d.caution}</Note>}
         <div className="actions">
           {!trip.camera && !blind && (
             <Button icon={LocateFixed} onClick={() => holdCamera(true)}>
@@ -100,8 +103,6 @@ export function Guide({ onClose }: { onClose(): void }) {
             {d.stop}
           </Button>
         </div>
-        {trip.ask.profile === 'truck' && <Note>{d.caution}</Note>}
-        <p className="muted small">{d.privacy}</p>
       </div>
     </Sheet>
   );

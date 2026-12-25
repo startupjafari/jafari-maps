@@ -34,7 +34,7 @@ test('a dataset without terrain says nothing about it', async ({ page }) => {
   });
   let asked = 0;
   page.on('request', (r) => void (asked += Number(r.url().includes('/elevation'))));
-  await bare(page, `${ALMATY}&p=view`);
+  await bare(page, `${ALMATY}`);
   await expect(page.locator('.credit')).not.toContainText('Copernicus');
   await page.locator('#mode-about').click();
   await expect(sheet(page)).toContainText('OpenStreetMap');

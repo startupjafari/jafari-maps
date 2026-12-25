@@ -252,8 +252,8 @@ test('switches language and theme without a reload', async ({ page }) => {
   await page.getByRole('option', { name: 'Қазақша' }).click();
   await expect(page.locator('#mode-route')).toHaveText('Бағыт');
   await expect(page.locator('html')).toHaveAttribute('lang', 'kk');
-  await page.locator('#mode-view').click();
-  await sheet(page).getByRole('radio', { name: 'Ашық' }).click();
+  await page.locator('#mode-view').hover();
+  await page.locator('#styles').getByRole('radio', { name: 'Ашық' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await page.reload();
   await expect(page.locator('#mode-route')).toHaveText('Бағыт');
@@ -271,7 +271,7 @@ test('reports a lost connection and recovers', async ({ page, context }) => {
   await expect(page.locator('#option-0')).toBeVisible();
 });
 
-for (const [locale, panel] of [['ru-RU', 'view'], ['kk-KZ', 'view'], ['en-US', 'view'], ['kk-KZ', 'places'], ['kk-KZ', 'search']] as const)
+for (const [locale, panel] of [['ru-RU', 'about'], ['kk-KZ', 'about'], ['en-US', 'about'], ['kk-KZ', 'places'], ['kk-KZ', 'search']] as const)
   test.describe(`${locale} ${panel}`, () => {
     test.use({ locale });
     test('islands never overlap at any width', async ({ page }) => {
@@ -293,7 +293,7 @@ for (const [locale, panel] of [['ru-RU', 'view'], ['kk-KZ', 'view'], ['en-US', '
               .map((e) => ({ e, r: e.getBoundingClientRect() }))
               .filter((x) => x.r.width > 0 && x.e.checkVisibility({ visibilityProperty: true }));
             const zoom = document.querySelector('.controls')!.getBoundingClientRect();
-            if (Math.abs(innerWidth - zoom.right - 12) > 0.5 || Math.abs(zoom.top + zoom.height / 2 - document.querySelector('.stage')!.clientHeight / 2) > 1) return [`${innerWidth}: the zoom buttons moved to ${zoom.right}, ${zoom.top + zoom.height / 2}`];
+            if (Math.abs(innerWidth - zoom.right - 12) > 0.5 || Math.abs(document.querySelector('.stage')!.clientHeight - zoom.bottom - 52) > 1) return [`${innerWidth}: the zoom buttons moved to ${zoom.right}, ${zoom.bottom}`];
             const right = document.querySelector('.sheet[data-side=right]')?.getBoundingClientRect();
             const field = document.querySelector('.search')!.getBoundingClientRect();
             if (right && field.width >= 320 && Math.abs(right.left - field.left) + Math.abs(right.right - field.right) > 1) return [`${innerWidth}: the sheet is ${right.width} wide, the field ${field.width}`];
@@ -314,7 +314,7 @@ test('every tool uses the whole height and shows everything at once', async ({ p
   await page.route('**/*.wasm', (r) => r.abort());
   await page.setViewportSize({ width: 1440, height: 930 });
   await page.goto(`/${ALMATY}`);
-  for (const id of ['route', 'places', 'measure', 'view', 'about']) {
+  for (const id of ['route', 'places', 'measure', 'about']) {
     await page.locator(`#mode-${id}`).click();
     await expect(page.locator(`#mode-${id}`)).toHaveAttribute('aria-expanded', 'true');
     await expect(sheet(page).locator('h3').first()).toBeVisible();
@@ -350,7 +350,7 @@ for (const locale of ['ru-RU', 'kk-KZ'])
       const credit = page.locator('.credit');
       for (const layers of ['', '&l=floods,weather,quakes']) {
         await page.setViewportSize({ width: 390, height: 800 });
-        await page.goto(`/${ALMATY}&p=view${layers}`);
+        await page.goto(`/${ALMATY}&p=measure${layers}`);
         await page.reload();
         await expect(credit.getByRole('link', { name: /: \d$/ })).toBeVisible();
         for (const width of [320, 360, 390, 719, 720, 800, 859, 860, 1000, 1139, 1140, 1280, 1440, 1920]) {
@@ -396,7 +396,7 @@ test('the map stays still when panels open and close', async ({ page }) => {
   const centre = () => page.locator('.position').textContent();
   const [at0, pin0] = [await centre(), await pin.boundingBox()];
   let compared = 0;
-  for (const id of ['route', 'places', 'measure', 'view', 'about', 'about', 'search']) {
+  for (const id of ['route', 'places', 'measure', 'about', 'about', 'search']) {
     if (id === 'search') await field(page).click();
     else await page.locator(`#mode-${id}`).click();
     await page.waitForTimeout(700);
@@ -418,7 +418,7 @@ test('a point off the screen comes to the middle of the free part, also on a tur
   await expect
     .poll(async () => {
       const p = (await pin.boundingBox())!;
-      return Math.hypot(p.x + p.width / 2 - box.x / 2, p.y + p.height - page.viewportSize()!.height / 2);
+      return Math.hypot(p.x + p.width / 2 - (box.x + box.width + page.viewportSize()!.width) / 2, p.y + p.height - page.viewportSize()!.height / 2);
     }, { timeout: 60_000 })
     .toBeLessThan(6);
 });
@@ -459,7 +459,7 @@ for (const width of [320, 390])
       await page.route('**/*.wasm', (r) => r.abort());
       await page.emulateMedia({ reducedMotion: 'reduce' });
       const bad: string[] = [];
-      for (const panel of ['', 'layers', 'route', 'view', 'about']) {
+      for (const panel of ['', 'layers', 'route', 'about']) {
         await page.goto(`/${ALMATY}${panel && `&p=${panel}`}`);
         await page.reload();
         await expect(page.locator('.credit a').first()).toBeVisible();

@@ -29,12 +29,14 @@ interface SheetProps {
   onClose(): void;
 }
 
-/** The one working surface. On wide screens it hangs under what opened it, the tools
- *  on the left or the search on the right; on phones it stands on the lower strip, where its height is dragged. */
+/** The one working surface. On wide screens the results hang under the search field on the
+ *  right, all the rest is on the left: the plates of the map keep their place on the right; on phones it stands on the lower strip, where its height is dragged. */
 export function Sheet({ id, title, heading, actions, children, snap: initial = 'half', reversed, focus = true, mapFirst, onBack, onClose }: SheetProps) {
   const t = useT();
   const phone = usePhone();
-  const side = useNav((n) => (n.panel === 'search' || n.panel === 'object' || n.panel === 'thing' || n.panel === 'here' ? 'right' : 'left'));
+  const side = useNav((n) => (n.panel === 'search' ? 'right' : 'left'));
+  // A card is as high as what it tells; a tool uses the whole height.
+  const card = useNav((n) => n.panel === 'object' || n.panel === 'thing' || n.panel === 'here');
   const ref = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -114,6 +116,7 @@ export function Sheet({ id, title, heading, actions, children, snap: initial = '
       className="sheet"
       aria-label={title}
       data-side={side}
+      data-card={card || undefined}
       data-snap={snap}
       data-dragging={drag !== null || undefined}
       style={phone ? { maxHeight: drag ?? heightOf(snap) } : undefined}

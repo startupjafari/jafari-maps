@@ -86,7 +86,7 @@ test('a click on the map tells the numbers of the place', async ({ page }) => {
   await expect(sheet(page)).toContainText('Это расчёт модели, а не наблюдение');
   // The time of the map is not under the sheet.
   const [a, b] = [(await bar(page).boundingBox())!, (await sheet(page).boundingBox())!];
-  expect(a.x + a.width <= b.x || b.x + b.width <= a.x).toBe(true);
+  expect(b.x + b.width, 'the card is on the left, the plate stays on the right').toBeLessThanOrEqual(a.x);
   const earlier = sheet(page).getByRole('button', { name: 'Предыдущие часы' });
   while (await earlier.isEnabled()) await earlier.click();
   // No wind at that time: nothing, not a zero.

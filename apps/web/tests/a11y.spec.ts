@@ -12,7 +12,6 @@ const SCREENS: Record<string, string> = {
   layers: `${AT}&p=layers&l=education`,
   weather: `${AT}&p=weather`,
   places: `${AT}&p=places`,
-  view: `${AT}&p=view`,
   about: `${AT}&p=about`,
   admin: '#admin=users',
 };

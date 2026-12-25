@@ -5,9 +5,9 @@ const round = (n: Partial<Nav>) => parse(serialize({ ...EMPTY, ...n }));
 
 describe('links', () => {
   it('follow the address before anything is rendered', () => {
-    history.replaceState(null, '', '#p=view');
+    history.replaceState(null, '', '#p=about');
     dispatchEvent(new PopStateEvent('popstate'));
-    expect(nav.get().panel).toBe('view');
+    expect(nav.get().panel).toBe('about');
     history.replaceState(null, '', location.pathname);
     dispatchEvent(new PopStateEvent('popstate'));
     expect(nav.get().panel).toBeNull();
@@ -28,7 +28,7 @@ describe('links', () => {
     expect(parse('#by=truck&truck=99,-1,x,40').vehicle).toEqual({ weight: 40 });
   });
   it('keep the route out of the address when it is not open', () => {
-    expect(serialize({ ...EMPTY, panel: 'view', via: [[1, 2], [3, 4]] })).toBe('#p=view');
+    expect(serialize({ ...EMPTY, panel: 'about', via: [[1, 2], [3, 4]] })).toBe('#p=about');
   });
   it('open a data source in the administration, and the updates by their old name', () => {
     expect(round({ admin: 'sources', source: 'usgs-earthquakes' })).toMatchObject({ admin: 'sources', source: 'usgs-earthquakes' });

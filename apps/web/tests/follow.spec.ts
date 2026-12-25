@@ -78,6 +78,12 @@ test('the way, a look aside, leaving the route, arrival', async ({ page }) => {
   await page.mouse.up();
   const back = sheet(page).getByRole('button', { name: 'Вернуть карту ко мне' });
   await expect(back).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/trip.png` });
+  // The advice is in the middle of the sheet, the buttons at its bottom.
+  const [whole, ahead, last] = await Promise.all([page.locator('.sheet__body'), sheet(page).locator('.ahead'), sheet(page).locator('.actions')].map(async (x) => (await x.boundingBox())!));
+  expect(Math.abs(ahead!.y + ahead!.height / 2 - (whole!.y + (last!.y - whole!.y) / 2))).toBeLessThan(20);
+  expect(whole!.y + whole!.height - last!.y - last!.height).toBeLessThan(24);
+  await expect(sheet(page)).not.toContainText('Местоположение уходит');
   await page.waitForTimeout(2000);
   const still = await centre(page);
   await fix(page, line[Math.floor(line.length / 3) + 1]!, null);

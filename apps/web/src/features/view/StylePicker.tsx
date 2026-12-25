@@ -62,16 +62,18 @@ export function StylePicker() {
   return (
     <>
       <div role="radiogroup" aria-label={t.view.theme} className="styles" onKeyDown={keys}>
-        <button {...item('system')} className="tile styles__system">
-          <Monitor size={18} aria-hidden />
-          {t.view.system}
+        <button {...item('system')} className="style style--system">
+          <i aria-hidden>
+            <Monitor size={20} />
+          </i>
+          <span>{t.view.system}</span>
           {value === 'system' && <Check size={16} aria-hidden />}
         </button>
         {MAP_STYLES.map((s) => (
           <button key={s} {...item(s)} className="style">
             <img src={PREVIEWS[s]} alt="" width={200} height={128} draggable={false} />
             <span>{v.styles[s]}</span>
-            {s === value && <Check className="style__check" size={16} strokeWidth={3} aria-hidden />}
+            {s === value && <Check size={16} aria-hidden />}
           </button>
         ))}
       </div>

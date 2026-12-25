@@ -2,7 +2,7 @@ import type { Camera, LngLat, MapStyle } from '@jafari/maps';
 import type { Avoid, Profile, Vehicle } from './api';
 import { createStore, useStore } from './store';
 
-export type Panel = 'search' | 'object' | 'thing' | 'here' | 'route' | 'layers' | 'measure' | 'places' | 'view' | 'about' | 'stats' | 'weather' | 'analytics' | 'command';
+export type Panel = 'search' | 'object' | 'thing' | 'here' | 'route' | 'layers' | 'measure' | 'places' | 'about' | 'stats' | 'weather' | 'analytics' | 'command';
 export type AdminTab = 'updates' | 'sources' | 'hub' | 'users' | 'keys' | 'audit';
 
 export interface Thing {
@@ -57,7 +57,7 @@ export interface Nav {
 /** Parts that are being built: an address cannot open them. A part that is ready leaves the list. */
 const COMING: ReadonlySet<Panel | AdminTab> = new Set();
 
-const PANELS = (['search', 'object', 'thing', 'here', 'route', 'layers', 'measure', 'places', 'view', 'about', 'stats', 'weather', 'analytics', 'command'] satisfies Panel[]).filter((p) => !COMING.has(p));
+const PANELS = (['search', 'object', 'thing', 'here', 'route', 'layers', 'measure', 'places', 'about', 'stats', 'weather', 'analytics', 'command'] satisfies Panel[]).filter((p) => !COMING.has(p));
 const PROFILES: readonly Profile[] = ['car', 'truck', 'foot', 'bicycle'];
 const AVOID: readonly Avoid[] = ['motorway', 'unpaved', 'ferry'];
 const ADMIN = (['updates', 'sources', 'hub', 'users', 'keys', 'audit'] satisfies AdminTab[]).filter((x) => !COMING.has(x));
