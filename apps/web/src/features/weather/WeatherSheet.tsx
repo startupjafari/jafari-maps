@@ -13,12 +13,11 @@ import { Sheet } from '../Sheet';
 import { Brief } from './Brief';
 import { ScaleKey } from './ScaleKey';
 import { fieldOf, modelsOf, useForecasts } from './store';
-import { Issue } from './Timeline';
+import { tilesOf } from './quantities';
+import { Issue, Span } from './Timeline';
 import { WindSection } from './WindSection';
 import { hintOf, quantity, TIER } from './words';
 
-const ORDER = ['temperature', 'precipitation', 'wind', 'gusts', 'humidity', 'pressure', 'clouds', 'snow'];
-const place = (l: CatalogLayer) => (ORDER.indexOf(fieldOf(l)) + ORDER.length + 1) % (ORDER.length + 1);
 
 /** The forecast of a model: what is shown, for what time, what the colours mean, and how old it is. */
 export default function WeatherSheet({ onClose }: { onClose(): void }) {
@@ -32,7 +31,7 @@ export default function WeatherSheet({ onClose }: { onClose(): void }) {
   const model = [on[0]?.source?.id, picked, ...models.keys()].find((id): id is string => !!id && models.has(id));
   const all = (model && models.get(model)) || [];
   // Opened to see the weather: the most asked quantity is there at once. Taken off, it stays off.
-  const first = [...all].sort((a, b) => place(a) - place(b))[0];
+  const first = tilesOf(all)[0];
   const began = useRef(false);
   useEffect(() => {
     if (began.current || !first) return;
@@ -76,8 +75,7 @@ function Model({ layers, on, models }: { layers: readonly CatalogLayer[]; on: re
   const l = on[0];
   const tiers = layers.filter((x) => TIER.test(fieldOf(x)));
   const whole = layers.find((x) => fieldOf(x) === 'clouds');
-  // The tiers stand behind the whole cover, if the server has it.
-  const tiles = [...(whole ? layers.filter((x) => !tiers.includes(x)) : layers)].sort((a, b) => place(a) - place(b));
+  const tiles = tilesOf(layers);
   const cloudy = !!whole && !!l && (l === whole || tiers.includes(l));
   const show = (id: string) => showOnly([...layers, ...on], layers.find((x) => x.id === id) ?? null);
   const source = (l ?? layers[0]!).source;
@@ -96,6 +94,7 @@ function Model({ layers, on, models }: { layers: readonly CatalogLayer[]; on: re
         <div className="section">
           <h3>{c.colours}</h3>
           <ScaleKey layer={l} name={quantity(l, c, lang)} />
+          <Span layer={l} />
           <Issue layer={l} late />
           <WindSection layer={l} layers={layers} />
         </div>

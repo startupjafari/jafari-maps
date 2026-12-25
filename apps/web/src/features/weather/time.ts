@@ -34,21 +34,28 @@ const midnight = (ms: number, days = 0) => {
   const d = new Date(ms);
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime();
 };
-/** Closer than this part of the line their dates would touch. */
-const APART = 0.17;
 
-/** Beginnings of the days of the reader along the line, as many as there is room for. */
-export function daysOf(times: readonly ModelTime[]): { at: number; place: number }[] {
-  const out: { at: number; place: number }[] = [];
-  const last = times.at(-1);
-  if (!last) return out;
-  for (let day = midnight(times[0]!.at); day <= last.at && out.length < 40; day = midnight(day, 1)) {
-    const place = placeOf(times, day);
-    if (place !== null && place <= 0.92 && place - (out.at(-1)?.place ?? -1) >= APART) out.push({ at: day, place });
-  }
+export interface DaySpan {
+  day: number;
+  /** The times of the day, both included. */
+  first: number;
+  last: number;
+  /** Where it is along the slider, 0..1. */
+  from: number;
+  to: number;
+}
+/** The days of the reader along the slider. */
+export function daySpans(times: readonly ModelTime[]): DaySpan[] {
+  const out: DaySpan[] = [];
+  times.forEach((t, i) => {
+    const day = midnight(t.at);
+    const old = out.at(-1);
+    if (old?.day === day) old.last = i;
+    else out.push({ day, first: i, last: i, from: i ? (placeOf(times, day) ?? 0) : 0, to: 1 });
+  });
+  out.forEach((d, i) => (d.to = out[i + 1]?.from ?? 1));
   return out;
 }
-
 /** As many columns as fit on a phone. */
 const COLUMNS = 4;
 /** Times of one day of the reader together, in pages that are not wider than a phone. */

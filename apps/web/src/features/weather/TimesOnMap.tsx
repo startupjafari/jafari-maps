@@ -1,6 +1,7 @@
 import { AnalyticsBar } from '../analytics/AnalyticsBar';
 import { Plate } from '../command/Plate';
 import { TimeDock } from './TimeDock';
+import { ValueUnderMouse } from './ValueUnderMouse';
 import { WeatherBar } from './WeatherBar';
 import { WindOnMap } from './WindOnMap';
 
@@ -15,6 +16,7 @@ export default function TimesOnMap() {
         <WindOnMap />
       </div>
       <TimeDock />
+      <ValueUnderMouse />
     </>
   );
 }

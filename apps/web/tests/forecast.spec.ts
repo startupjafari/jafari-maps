@@ -21,9 +21,9 @@ async function open(page: Page, hash = MODEL, o = {}) {
 
 test('the map says for what time the forecast is and when it was made', async ({ page }) => {
   const fake = await open(page);
-  await expect(bar(page)).toContainText('Температура, Осадки');
+  for (const name of ['Температура', 'Осадки']) await expect(bar(page).getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(dock(page)).toContainText(/\d\d:\d\d/);
-  await expect(dock(page)).toContainText('Сумма осадков с');
+  await expect(bar(page)).toContainText('Сумма осадков с');
   await expect.poll(() => new Set(fake.times.map((p) => p.get('layer')))).toEqual(new Set(['temperature', 'rain']));
   const first = fake.times[0]!.get('time')!;
   expect(Date.parse(first)).toBeGreaterThanOrEqual(Date.now() - 60_000);
@@ -60,8 +60,7 @@ test('the times are played one after another to the last one', async ({ page }) 
 });
 
 test('one quantity is chosen of those the server has', async ({ page }) => {
-  await open(page, '/#at=46.9,68.4,6');
-  await page.locator('#mode-weather').click();
+  await open(page, '/#at=46.9,68.4,6&p=weather');
   const what = sheet(page).getByRole('radiogroup', { name: 'Что показать на карте' });
   await expect(what.getByRole('radio')).toHaveText([/Температура/, /Осадки/, /Облачность/]);
   await what.getByRole('radio', { name: 'Облачность' }).click();
@@ -100,32 +99,56 @@ test('an old forecast says so', async ({ page }) => {
   await expect(bar(page)).toContainText(/Данные от .+, устарели/);
 });
 
-test('weather is there at once: in words, with the time in the middle below the map', async ({ page }) => {
-  await open(page, '/#at=46.9,68.4,6');
-  await page.locator('#mode-weather').click();
+test('the sheet tells the weather in words', async ({ page }) => {
+  await open(page, '/#at=46.9,68.4,6&p=weather');
   await expect(page).toHaveURL(/l=model_temperature/);
   const brief = sheet(page).getByRole('region', { name: 'Погода в центре карты' });
   await expect(brief).toContainText(/\u2212\d+\s?°C/);
   await expect(brief).toContainText('Снег');
   await dock(page).getByRole('button', { name: 'Позже' }).click();
   await expect(brief).toContainText('юго-западный');
-  await sheet(page).getByRole('button', { name: 'Закрыть' }).click();
-  const [d, m] = [(await dock(page).boundingBox())!, (await page.locator('#map').boundingBox())!];
-  expect(Math.abs(d.x + d.width / 2 - (m.x + m.width / 2))).toBeLessThan(2);
-  // Taken off the map, it takes its time with it.
-  await bar(page).getByRole('button', { name: 'Убрать прогноз с карты' }).click();
-  await expect(dock(page)).toBeHidden();
 });
 
-test('weather opens from the map, and pictures from space are not among the layers', async ({ page }) => {
-  await open(page, '/#at=43.24,76.92,9&l=days');
+test('one press puts the weather on the map with all to choose, another takes it away', async ({ page }) => {
+  await open(page, '/#at=46.9,68.4,6');
   const button = page.locator('#mode-weather');
   await expect(button).toHaveAttribute('aria-pressed', 'false');
   await button.click();
-  await expect(sheet(page).getByRole('heading', { name: 'Погода', exact: true })).toBeVisible();
-  await button.click();
+  await expect(page).toHaveURL(/l=model_temperature/);
   await expect(sheet(page)).toBeHidden();
-  await page.locator('#mode-layers').click();
+  const [d, m] = [(await dock(page).boundingBox())!, (await page.locator('#map').boundingBox())!];
+  expect(Math.abs(d.x + d.width / 2 - (m.x + m.width / 2))).toBeLessThan(2);
+  const slider = dock(page).getByRole('slider', { name: 'Прогноз на' });
+  // A press on the name of a day, not only on the thin line.
+  const day = dock(page).locator('.timeline__days > span:not(:empty)').last();
+  const at = (await day.boundingBox())!;
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  await expect(day).toHaveAttribute('data-on', 'true');
+  expect(Number(await slider.inputValue())).toBeGreaterThan(5);
+  await bar(page).getByRole('button', { name: 'Облачность' }).click();
+  await expect(page).toHaveURL(/l=model_clouds(&|$)/);
+  await button.click();
+  await expect(dock(page)).toBeHidden();
+  await expect(page).not.toHaveURL(/model_/);
+  // The one looked at last is there again.
+  await button.click();
+  await expect(page).toHaveURL(/l=model_clouds(&|$)/);
+});
+
+test('the number of the colour is under a resting mouse, of the time that is shown', async ({ page }) => {
+  await open(page, '/#at=46.9,68.4,6&l=model_temperature');
+  await page.mouse.move(700, 420);
+  const tip = page.locator('#map .jm-tip');
+  await expect(tip).toHaveText(/^\u2212?\d+\u00A0°C$/);
+  const old = await tip.textContent();
+  await dock(page).getByRole('slider').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(tip).toHaveText(/°C$/);
+  await expect(tip).not.toHaveText(old!);
+});
+
+test('pictures from space are not among the layers', async ({ page }) => {
+  await open(page, '/#at=43.24,76.92,9&l=days&p=layers');
   await expect(sheet(page).getByRole('switch').first()).toBeVisible();
   await expect(sheet(page)).not.toContainText('Снимки');
   for (const name of ['Аналитика', 'Ситуационный центр', 'Погода']) await expect(sheet(page).getByRole('button', { name, exact: true })).toHaveCount(0);

@@ -8,7 +8,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   /* The buttons of the map stay free, however many plates there are. */
-  max-height: max(150px, calc(100% - var(--dock) - 478px));
+  max-height: max(150px, calc(100% - var(--dock) - 418px));
   overflow: hidden auto;
   scrollbar-width: thin;
   /* One column with the search field above it. */
@@ -73,7 +73,7 @@
     max-height: max(150px, calc(100% - 370px));
   }
   /* Between the buttons and a sheet there is room for the time only. */
-  .stage:has(> .sheet) > .overs :is(.wind-key, .color-scale) {
+  .stage:has(> .sheet) > .overs :is(.wind-key, .color-scale, .quantities, .over__hint) {
     display: none;
   }
 }
@@ -90,21 +90,22 @@
   right: calc(var(--gap) + 56px);
   bottom: 52px;
   left: calc(var(--gap) + 56px);
-  width: min(600px, calc(100% - 2 * var(--gap) - 112px));
+  width: min(720px, calc(100% - 2 * var(--gap) - 112px));
   margin-inline: auto;
-  padding: 10px 16px 8px;
+  padding: 8px 20px 8px 10px;
   border: 1px solid var(--jf-border-strong);
   border-radius: var(--jf-radius-xl);
   background: var(--jf-surface);
   box-shadow: var(--jf-shadow-lg);
+  container-type: inline-size;
 }
 :root:has(.time-dock) {
-  --jm-toast-bottom: 176px;
+  --jm-toast-bottom: 140px;
 }
 @media (min-width: 720px) {
   .stage:has(> .sheet[data-side='left']) > .time-dock {
     left: calc(var(--sheet-w) + 2 * var(--gap));
-    width: min(600px, calc(100% - var(--sheet-w) - 3 * var(--gap) - 56px));
+    width: min(720px, calc(100% - var(--sheet-w) - 3 * var(--gap) - 56px));
   }
 }
 @media (max-width: 719px) {
@@ -113,35 +114,171 @@
     bottom: calc(min(var(--jm-sheet-h, 0px), 60%) + 12px);
     left: 12px;
     width: auto;
-    padding: 8px 12px 4px;
+    padding: 6px 16px 6px 8px;
   }
 }
 .timeline {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-}
-.timeline__head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: center;
-  gap: 0 10px;
-  font-size: var(--jm-text-small);
+  align-items: center;
+  gap: 8px;
 }
-.timeline__head > b {
-  font-size: 1.0625rem;
-  font-weight: 650;
-}
-.timeline__since {
-  font-size: var(--jm-text-caption);
-  text-align: center;
-}
-.jm-iconbtn.timeline__play {
-  margin-right: 4px;
+.timeline__play {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   background: var(--jf-brand);
   color: var(--jf-brand-fg);
+}
+.timeline__play:hover {
+  background: var(--jf-brand-hover);
+}
+.timeline__play > svg {
+  fill: currentColor;
+}
+.timeline__step {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+.timeline__at {
+  display: grid;
+  justify-items: center;
+  width: 84px;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-caption);
+  line-height: 16px;
+  white-space: nowrap;
+}
+.timeline__at > b {
+  color: var(--jf-text);
+  font-size: 1.25rem;
+  font-weight: 650;
+  line-height: 24px;
+}
+.timeline__at[data-past] > :is(b, span) {
+  color: var(--jf-warning-text);
+}
+/* The middle of the thumb goes from one end of the line to the other: the slider is wider by a thumb. */
+.timeline__line {
+  --thumb: 18px;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  margin-inline: 8px;
+}
+.timeline__days > * {
+  position: absolute;
+  top: 0;
+  left: calc(var(--from) * 100%);
+  width: calc((var(--to) - var(--from)) * 100%);
+  height: 26px;
+  overflow: hidden;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-caption);
+  line-height: 26px;
+  text-align: center;
+  white-space: nowrap;
+}
+.timeline__days > * + * {
+  border-left: 1px solid var(--jf-border-strong);
+}
+.timeline__days > [data-on] {
+  color: var(--jf-brand-soft-text);
+  font-weight: 650;
+}
+.timeline__rail {
+  position: absolute;
+  top: 34px;
+  right: 0;
+  left: 0;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--jf-brand) calc(var(--at) * 100%), color-mix(in srgb, var(--jf-text) 22%, transparent) 0);
+}
+.timeline__rail > i {
+  position: absolute;
+  top: -3px;
+  left: calc(var(--now) * 100% - 1px);
+  width: 2px;
+  height: 12px;
+  border-radius: 1px;
+  background: var(--jf-text);
+}
+/* The thumb stays on the rail. */
+.timeline__line > input {
+  position: absolute;
+  top: 0;
+  left: calc(var(--thumb) / -2);
+  box-sizing: border-box;
+  width: calc(100% + var(--thumb));
+  height: 48px;
+  margin: 0;
+  padding-top: 26px;
+  background: none;
+  cursor: pointer;
+  appearance: none;
+}
+.timeline__line > input::-webkit-slider-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 4px solid var(--jf-brand);
+  border-radius: 50%;
+  background: var(--jf-surface);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+  appearance: none;
+}
+.timeline__line > input::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 4px solid var(--jf-brand);
+  border-radius: 50%;
+  background: var(--jf-surface);
+}
+/* The line itself takes one to any time; the steps are for those who have the room. */
+@container (max-width: 480px) {
+  .timeline__days > [data-narrow] {
+    font-size: 0;
+  }
+  .timeline__step > .jm-iconbtn {
+    display: none;
+  }
+}
+.quantities {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.quantities > button {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 7px 2px 6px;
+  border-radius: var(--jf-radius-md);
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-caption);
+  line-height: 16px;
+}
+.quantities > button > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quantities > button:hover {
+  background: var(--jf-surface-hover);
+  color: var(--jf-text);
+}
+.quantities > button[aria-pressed='true'] {
+  background: var(--jf-accent-soft);
+  color: var(--jf-brand-soft-text);
+  font-weight: 600;
 }
 .brief__main {
   display: flex;
@@ -153,48 +290,6 @@
   font-size: 1.75rem;
   font-weight: 650;
   line-height: 1.2;
-}
-.timeline .jm-field__label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-.timeline__row {
-  display: flex;
-  align-items: center;
-  margin-inline: -8px;
-}
-.timeline__line {
-  flex: 1;
-  min-width: 0;
-  padding-inline: 4px;
-}
-/* Under the middles of the thumb at both ends of the slider */
-.timeline__days {
-  position: relative;
-  height: 16px;
-  margin: -12px 8px 0;
-  pointer-events: none;
-  color: var(--jf-text-secondary);
-  font-size: var(--jm-text-caption);
-  line-height: 16px;
-}
-.timeline__days > span {
-  position: absolute;
-  left: calc(var(--at) * 100%);
-  padding-left: 4px;
-  border-left: 1px solid var(--jf-border-strong);
-  white-space: nowrap;
-}
-.timeline__days > i {
-  position: absolute;
-  top: -10px;
-  height: 14px;
-  left: calc(var(--at) * 100% - 1px);
-  width: 2px;
-  background: var(--jf-text);
 }
 .timeline__past {
   color: var(--jf-warning-text);
@@ -293,7 +388,7 @@
 }
 @media (forced-colors: active) {
   .color-scale__steps i,
-  .timeline__days > i {
+  .timeline__rail {
     forced-color-adjust: none;
   }
   .hours thead [data-now] {

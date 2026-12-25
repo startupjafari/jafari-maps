@@ -305,7 +305,8 @@ export function useHoverName(map: JafariMap | null, nameAt: (p: [number, number]
     el.addEventListener('pointerdown', hide);
     el.addEventListener('pointerleave', hide);
     look.current = () => {
-      if (resting && one.owner !== me) move(resting);
+      // A name stays; a number of the weather (`rank` below 0) may be another one by now.
+      if (resting && (one.owner !== me || rank < 0)) move(resting);
     };
     const off = [map.on('move', hide), map.on('moveend', () => look.current()), map.on('load', () => look.current())];
     return () => {

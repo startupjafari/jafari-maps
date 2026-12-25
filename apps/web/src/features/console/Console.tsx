@@ -3,6 +3,7 @@ import { Bookmark, ChartColumn, CloudSun, Info, Layers, LocateFixed, Minus, Navi
 import { type CSSProperties, useState } from 'react';
 import { useLang, useT, t as dict } from '../../i18n';
 import { isEmpty } from '../analytics/store';
+import { toggleWeather } from '../weather/quantities';
 import { useForecasts } from '../weather/store';
 import { weatherDict } from '../../i18n/weather';
 import { analyticsDict } from '../../i18n/analytics';
@@ -92,12 +93,12 @@ export function MapControls() {
   );
 }
 
+/** Puts the weather on the map with everything to choose over it, and takes it away again. */
 function WeatherButton() {
   const label = weatherDict[useLang()].title;
   const map = useMap();
-  const open = useNav((n) => n.panel === 'weather');
   const on = useForecasts().length > 0;
-  return <IconButton id="mode-weather" label={label} icon={CloudSun} disabled={!map} aria-pressed={open || on} aria-expanded={open} aria-controls={open ? 'sheet' : undefined} onClick={() => go({ panel: open ? null : 'weather' })} />;
+  return <IconButton id="mode-weather" label={label} icon={CloudSun} disabled={!map} aria-pressed={on} onClick={toggleWeather} />;
 }
 
 function AnalyticsButton() {

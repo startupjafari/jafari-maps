@@ -2,7 +2,7 @@ import type { Bounds } from '@jafari/maps';
 import { expect, test } from 'vitest';
 import { within } from './box';
 import { labelled, scaleOf } from './scale';
-import { ageOf, assign, daysOf, mixed, NO_SLOTS, pagesOf, placeOf } from './time';
+import { ageOf, assign, daySpans, mixed, NO_SLOTS, pagesOf, placeOf } from './time';
 
 const legend = (...en: string[]) => en.map((x, i) => ({ color: `#00000${i % 10}`, names: { en: x, ru: x } }));
 const H = 3_600_000;
@@ -51,12 +51,12 @@ test('a moment stands on the line of times by its hours', () => {
   expect([placeOf(line, start - 1), placeOf(line, start + 13 * H), placeOf(times(0), start)]).toEqual([null, null, null]);
 });
 
-test('days are written where they begin and do not touch', () => {
-  const steps = Array.from({ length: 21 }, (_, i) => i * 6);
-  const days = daysOf(times(...steps));
-  expect(days[0]!.at).toBe(new Date(2026, 11, 25).getTime());
-  expect(days.every((d, i) => !i || d.place - days[i - 1]!.place >= 0.17)).toBe(true);
-  expect(daysOf([])).toEqual([]);
+test('the days share the slider without a gap', () => {
+  const all = times(...Array.from({ length: 21 }, (_, i) => i * 6));
+  const days = daySpans(all);
+  expect([days[0]!.from, days.at(-1)!.to, days[0]!.first, days.at(-1)!.last]).toEqual([0, 1, 0, 20]);
+  expect(days.every((d, i) => d.to > d.from && (!i || (d.from === days[i - 1]!.to && d.first === days[i - 1]!.last + 1)))).toBe(true);
+  expect(daySpans([])).toEqual([]);
 });
 
 test('a page of the table is of one day and not wider than a phone', () => {
