@@ -60,10 +60,10 @@ enum Command {
     /// Say which part of the world a built dataset answers for.
     Territory(world::Outline),
     /// Build the overview of the world that lies under all countries.
-    Base {
-        #[arg(long)]
-        version: Option<String>,
-    },
+    Base(world::Base),
+    /// Give a built dataset the finished heights of another one of the same
+    /// region. Nothing else of it is built again.
+    Terrain(world::Heights),
     /// Make the countries of the world from a planet file, batch by batch.
     #[command(subcommand)]
     World(batch::World),
@@ -113,7 +113,8 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Import(o) => data::import(&cli.data, &o),
         Command::Build(o) => data::build(&cli.data, &o),
         Command::Territory(o) => world::territory(&cli.data, &o),
-        Command::Base { version } => world::base(&cli.data, version.as_deref()),
+        Command::Base(o) => world::base(&cli.data, &o),
+        Command::Terrain(o) => world::heights(&cli.data, &o),
         Command::World(w) => batch::run(&cli.data, w),
         Command::Osm(o) => osm::run(&cli.data, &o, || may_connect(cli.mode)),
         Command::Diff {

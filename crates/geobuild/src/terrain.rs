@@ -1,4 +1,5 @@
-//! Heights: from GeoTIFF cells of one degree to tiles of the map projection.
+//! Heights: from GeoTIFF cells of one degree, or one file of the whole world,
+//! to tiles of the map projection.
 //!
 //! Every sample is a function of its place in the grid of its zoom alone, so
 //! tiles that share an edge get the same heights there whatever is computed
@@ -48,16 +49,35 @@ const CACHE: usize = 160;
 /// Tiles computed between two writes.
 const BATCH: usize = 64;
 
-/// One source file: a square degree without its east and south edge, which
-/// are the first column and row of the neighbours.
-struct Cell {
+struct Sheet {
     file: GeoTiff,
     name: String,
 }
 
+/// A square degree without its east and south edge, which are the first column
+/// and row of the neighbours: a source file, or a part of one.
+struct Cell {
+    /// Number of the file.
+    sheet: usize,
+    /// Its first column and row there.
+    at: (usize, usize),
+}
+
+/// Water whose bottom the source has and whose surface is wanted: relief is
+/// what a traveller sees.
+pub struct Water {
+    /// Outlines and islands, open rings in any order.
+    pub rings: Vec<Vec<Coord>>,
+    /// Of its surface, metres.
+    pub level: f32,
+}
+
+/// Columns of a row from one to before another, and the lowest height there.
+type Span = (u32, u32, f32);
+
 type Block = Arc<OnceLock<std::result::Result<Vec<f32>, String>>>;
-/// West, south, column and row of a block.
-type BlockKey = (i32, i32, usize, usize);
+/// Number of a file, column and row of a block.
+type BlockKey = (usize, usize, usize);
 
 #[derive(Default)]
 struct Cache {
@@ -67,12 +87,17 @@ struct Cache {
 }
 
 struct Source {
+    sheets: Vec<Sheet>,
     /// By west and south edge.
     cells: HashMap<(i32, i32), Cell>,
     /// Samples per degree of longitude, by the south edge.
     widths: BTreeMap<i32, usize>,
     /// Samples per degree of latitude, the same everywhere.
     rows: usize,
+    /// How far a sample lies from the edge of its place, in samples: 0 or ½.
+    inset: f64,
+    /// Of a source for the whole world, by rows from the north.
+    water: Vec<Vec<Span>>,
     cache: Mutex<Cache>,
 }
 
@@ -87,6 +112,7 @@ impl Source {
         }
         names.sort();
         let (mut cells, mut widths, mut rows) = (HashMap::new(), BTreeMap::new(), None);
+        let mut sheets = Vec::new();
         for path in names {
             let name = path.display().to_string();
             let file = GeoTiff::open(&path).with_context(|| name.clone())?;
@@ -110,20 +136,71 @@ impl Source {
                     && *rows.get_or_insert(file.height) == file.height,
                 "{name}: another resolution than its neighbours have"
             );
+            let cell = Cell {
+                sheet: sheets.len(),
+                at: (0, 0),
+            };
             ensure!(
-                cells.insert((west, south), Cell { file, name }).is_none(),
+                cells.insert((west, south), cell).is_none(),
                 "two files for the cell {west}, {south}"
             );
+            sheets.push(Sheet { file, name });
         }
         Ok(Self {
+            sheets,
             cells,
             widths,
             rows: rows.with_context(|| format!("no .tif files in {}", dir.display()))?,
+            inset: 0.0,
+            water: Vec::new(),
             cache: Mutex::default(),
         })
     }
 
-    fn block(&self, cell: &Cell, key: BlockKey) -> Result<Block> {
+    /// One file with the whole world, as many samples in every degree.
+    fn world(path: &Path, waters: &[Water]) -> Result<Self> {
+        let name = path.display().to_string();
+        let file = GeoTiff::open(path).with_context(|| name.clone())?;
+        let (across, down) = (file.width / 360, file.height / 180);
+        let (sx, sy) = file.step;
+        let inset = (file.origin.0 + 180.0) / sx;
+        let half = (inset * 2.0).round() / 2.0;
+        // As for the cells: a quarter of a sample must not go unnoticed.
+        let near = |a: f64, b: f64| (a - b).abs() < 0.25;
+        ensure!(
+            (across, down) != (0, 0)
+                && (file.width, file.height) == (across * 360, down * 180)
+                && near(360.0 / sx, file.width as f64)
+                && near(180.0 / sy, file.height as f64)
+                && (half == 0.0 || half == 0.5)
+                && near(inset, half)
+                && near((90.0 - file.origin.1) / sy, half),
+            "{name}: not a grid of the whole world"
+        );
+        let mut cells = HashMap::new();
+        for (col, row) in (0..360).flat_map(|c| (0..180).map(move |r| (c, r))) {
+            let cell = Cell {
+                sheet: 0,
+                at: (col * across, row * down),
+            };
+            cells.insert((col as i32 - 180, 89 - row as i32), cell);
+        }
+        let mut water = vec![Vec::new(); file.height];
+        for w in waters {
+            flood(w, (across, down), half, &mut water);
+        }
+        Ok(Self {
+            sheets: vec![Sheet { file, name }],
+            cells,
+            widths: (-90..90).map(|s| (s, across)).collect(),
+            rows: down,
+            inset: half,
+            water,
+            cache: Mutex::default(),
+        })
+    }
+
+    fn block(&self, key: BlockKey) -> Result<Block> {
         let slot = {
             let mut c = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(at) = c.order.iter().position(|k| *k == key) {
@@ -138,13 +215,13 @@ impl Source {
             c.blocks.entry(key).or_default().clone()
         };
         // Decoded outside of the lock, once however many threads ask.
+        let sheet = &self.sheets[key.0];
         let read = || {
-            cell.file
-                .read_block(key.2, key.3)
-                .map_err(|e| e.to_string())
+            let block = sheet.file.read_block(key.1, key.2);
+            block.map_err(|e| e.to_string())
         };
         if let Err(e) = slot.get_or_init(read) {
-            anyhow::bail!("{}: {e}", cell.name);
+            anyhow::bail!("{}: {e}", sheet.name);
         }
         Ok(slot)
     }
@@ -166,12 +243,21 @@ impl Source {
             let c = col.rem_euclid(width as i64) as usize;
             let mut n = (width - c).min(out.len() - done);
             if let Some(cell) = self.cells.get(&(west, south)) {
-                let (w, h) = cell.file.block;
-                n = n.min(w - c % w);
-                let slot = self.block(cell, (west, south, c / w, line / h))?;
+                let (w, h) = self.sheets[cell.sheet].file.block;
+                let (x, y) = (cell.at.0 + c, cell.at.1 + line);
+                n = n.min(w - x % w);
+                let slot = self.block((cell.sheet, x / w, y / h))?;
                 if let Some(Ok(d)) = slot.get() {
-                    let at = line % h * w + c % w;
+                    let at = y % h * w + x % w;
                     out[done..done + n].copy_from_slice(&d[at..at + n]);
+                }
+                for (from, to, level) in self.water.get(row as usize).into_iter().flatten() {
+                    let (from, to) = (*from as usize, *to as usize);
+                    for i in from.max(x)..to.min(x + n) {
+                        let v = &mut out[done + i - x];
+                        // Known here even if the source says nothing.
+                        *v = v.max(*level);
+                    }
                 }
             }
             done += n;
@@ -214,6 +300,33 @@ impl Source {
     }
 }
 
+/// Adds the samples whose centres are in the water.
+fn flood(w: &Water, (across, down): (usize, usize), inset: f64, rows: &mut [Vec<Span>]) {
+    let x = |c: Coord| (c.lon_deg() + 180.0) * across as f64 - inset;
+    let y = |c: Coord| (90.0 - c.lat_deg()) * down as f64 - inset;
+    let width = across as f64 * 360.0;
+    let mut crossings: Vec<Vec<f64>> = vec![Vec::new(); rows.len()];
+    for ring in &w.rings {
+        for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            let ((x0, y0), (x1, y1)) = ((x(*a), y(*a)), (x(*b), y(*b)));
+            // Rows from the upper end on, before the lower one.
+            let row = |y: f64| (y.ceil().max(0.0) as usize).min(rows.len());
+            for r in row(y0.min(y1))..row(y0.max(y1)) {
+                crossings[r].push(x0 + (r as f64 - y0) / (y1 - y0) * (x1 - x0));
+            }
+        }
+    }
+    for (row, mut at) in rows.iter_mut().zip(crossings) {
+        at.sort_unstable_by(f64::total_cmp);
+        for pair in at.as_chunks::<2>().0 {
+            let [from, to] = pair.map(|x| x.ceil().clamp(0.0, width) as u32);
+            if from < to {
+                row.push((from, to, w.level));
+            }
+        }
+    }
+}
+
 /// Weights of the source samples around `at`: a triangle as wide as the
 /// distance between the wanted samples, but never narrower than the source.
 fn triangle(at: f64, radius: f64) -> (i64, Vec<f64>) {
@@ -239,7 +352,7 @@ fn base_tile(src: &Source, tile: TileId) -> Result<Option<HeightTile>> {
         let lat = unproject(0.5, place(tile.y, j)).1;
         let apart = 360.0 / world * lat.to_radians().cos();
         let rows = src.rows as f64;
-        let (first, down) = triangle((90.0 - lat) * rows, (apart * rows).max(1.0));
+        let (first, down) = triangle((90.0 - lat) * rows - src.inset, (apart * rows).max(1.0));
         lines.retain(|r, _| *r >= first);
         for r in first..first + down.len() as i64 {
             if lines.contains_key(&r) {
@@ -252,7 +365,7 @@ fn base_tile(src: &Source, tile: TileId) -> Result<Option<HeightTile>> {
             };
             let columns = across.entry(width).or_insert_with(|| {
                 let radius = (360.0 / world * width as f64).max(1.0);
-                let at = |i| place(tile.x, i) * 360.0 * width as f64;
+                let at = |i| place(tile.x, i) * 360.0 * width as f64 - src.inset;
                 (0..SAMPLES).map(|i| triangle(at(i), radius)).collect()
             });
             let start = columns[0].0;
@@ -392,13 +505,28 @@ fn upper_tile(spool: &Spool, tile: TileId) -> Result<Option<HeightTile>> {
 
 /// Builds `out` from the GeoTIFF cells in `dir`.
 pub fn build(dir: &Path, out: &Path, opts: &TerrainOptions, progress: Progress) -> Result<Stats> {
+    write(Source::open(dir)?, out, opts, progress)
+}
+
+/// Builds `out` from one GeoTIFF of the whole world. Where the file knows the
+/// bottom of `waters`, their surface is taken.
+pub fn build_world(
+    file: &Path,
+    waters: &[Water],
+    out: &Path,
+    opts: &TerrainOptions,
+    progress: Progress,
+) -> Result<Stats> {
+    write(Source::world(file, waters)?, out, opts, progress)
+}
+
+fn write(src: Source, out: &Path, opts: &TerrainOptions, progress: Progress) -> Result<Stats> {
     let start = std::time::Instant::now();
     ensure!(opts.max_zoom <= MAX_ZOOM, "terrain ends at zoom {MAX_ZOOM}");
     let mut meta: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(&opts.meta).context("meta is not a JSON object")?;
     let parent = out.parent().context("output directory")?;
     std::fs::create_dir_all(parent)?;
-    let src = Source::open(dir)?;
     meta.insert("max_zoom".into(), opts.max_zoom.into());
     meta.insert("bbox".into(), src.bbox().to_vec().into());
 
@@ -513,7 +641,8 @@ pub fn for_each_source_sample(
 ) -> Result<()> {
     let src = Source::open(dir)?;
     for ((west, south), cell) in &src.cells {
-        let (w, h) = (cell.file.width, cell.file.height);
+        let file = &src.sheets[cell.sheet].file;
+        let (w, h) = (file.width, file.height);
         let mut lines = [vec![0.0; w], vec![0.0; w]];
         let from = i64::from(west + 180) * w as i64;
         for row in 0..h - 1 {

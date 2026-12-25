@@ -25,6 +25,38 @@ pub struct Outline {
     pub version: Option<String>,
 }
 
+/// Directory of the heights of the world under their source.
+pub const HEIGHTS: &str = "world";
+/// Deepest zoom of those: their samples are as far apart as the source's.
+const HEIGHTS_ZOOM: u8 = 7;
+
+#[derive(clap::Args)]
+pub struct Base {
+    #[arg(long)]
+    pub version: Option<String>,
+    /// Add the relief of the world for small scales, made of the heights that
+    /// `jmaps fetch planet --terrain` brings.
+    #[arg(long)]
+    pub terrain: bool,
+}
+
+#[derive(clap::Args)]
+pub struct Heights {
+    pub region: String,
+    /// The dataset that has the heights: its directory with `manifest.json`,
+    /// here or in the data of another installation. By default the newest
+    /// other version of the region.
+    #[arg(long, value_name = "DIR")]
+    pub from: Option<PathBuf>,
+    /// The version that gets them; the current one by default.
+    #[arg(long)]
+    pub version: Option<String>,
+    /// Leave that version as it is and make a new one of this name with the
+    /// same files and the heights.
+    #[arg(long = "as", value_name = "NAME")]
+    pub name: Option<String>,
+}
+
 pub fn not_a_part(region: &str) -> String {
     tr!(
         kk: "{region:?} — әлем картасының бөлігі емес; тізімі — `jmaps world plan`",
@@ -114,10 +146,123 @@ fn write_territory(
     Ok(t)
 }
 
+/// Gives a finished dataset the heights of another. Its map, search and routes
+/// stay as they are.
+pub fn heights(data: &Path, o: &Heights) -> Result<()> {
+    let region = region_dir(data, &o.region)?;
+    let version = match &o.version {
+        Some(v) => v.clone(),
+        None => {
+            crate::data::current(&region).with_context(|| crate::data::no_current(&o.region))?
+        }
+    };
+    let old = region.join(crate::data::plain(&version)?);
+    let mut m = manifest::read(&old)?;
+    let name = o.name.as_deref().unwrap_or(&version);
+    let dir = region.join(crate::data::plain(name)?);
+    if let Some(from) = &o.from {
+        let id = manifest::read(from)?.id;
+        ensure!(
+            id == m.id,
+            tr!(
+                kk: "бұл биіктіктер {id} аумағынікі", ru: "это высоты другого набора: {id}",
+                en: "these are the heights of {id}")
+        );
+    }
+    let take = |target: &Path| -> Result<SourceRecord> {
+        let found = match &o.from {
+            Some(from) => Some(manifest::take_terrain(from, target)?),
+            None => {
+                let name = target.file_name().and_then(|n| n.to_str());
+                manifest::reuse_terrain(&region, name.unwrap_or_default(), None)?
+            }
+        };
+        found.with_context(|| {
+            let id = &o.region;
+            tr!(
+                kk: "{id} аумағының биіктігі бар басқа нұсқасы жоқ; оны --from арқылы көрсетіңіз",
+                ru: "у {id} нет другой версии с высотами; укажите набор через --from",
+                en: "{id} has no other version with heights; name a dataset with --from")
+        })
+    };
+    let record = if dir == old {
+        take(&dir)?
+    } else {
+        ensure!(!dir.exists(), crate::package::exists(&dir));
+        // The manifest comes last: without it this is not a dataset.
+        std::fs::create_dir_all(&dir)?;
+        for f in m.files.keys().filter(|f| *f != manifest::TERRAIN) {
+            crate::data::share(&old.join(f), &dir.join(f))?;
+        }
+        m.version = name.to_owned();
+        m.created = manifest::now();
+        take(&dir)?
+    };
+    m.sources
+        .retain(|s| !geosource::registry::HEIGHTS.contains(&s.id.as_str()));
+    m.sources.push(record);
+    manifest::add_files(&mut m, &dir, &[manifest::TERRAIN])?;
+    manifest::write(&dir, &m)?;
+    let (id, size) = (&m.id, m.files[manifest::TERRAIN].bytes as f64 / 1e6);
+    say!(
+        kk: "{id} {name}: биіктіктер қосылды, {size:.1} МБ", ru: "{id} {name}: высоты подключены, {size:.1} МБ",
+        en: "{id} {name}: has heights now, {size:.1} MB");
+    if name != version {
+        say!(
+            kk: "оны `jmaps use {id} {name}` қосады", ru: "включить: `jmaps use {id} {name}`",
+            en: "`jmaps use {id} {name}` makes it current");
+    }
+    if m.files.contains_key("graph.jgf") {
+        say!(
+            kk: "маршруттар биіктіктерді `jmaps build {id} --only routing` командасынан кейін ескереді",
+            ru: "маршруты учтут высоты после `jmaps build {id} --only routing`",
+            en: "routes use the heights after `jmaps build {id} --only routing`");
+    }
+    Ok(())
+}
+
+fn base_terrain(data: &Path, dir: &Path, earth: &Path) -> Result<SourceRecord> {
+    let source = &geosource::registry::ETOPO;
+    let (version, from) = fetch::downloaded(data, source, HEIGHTS).with_context(|| {
+        tr!(
+            kk: "әлем биіктіктері жоқ: алдымен `jmaps fetch planet --terrain` іске қосыңыз",
+            ru: "нет высот мира: сначала выполните `jmaps fetch planet --terrain`",
+            en: "no heights of the world: run `jmaps fetch planet --terrain` first")
+    })?;
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&from)?
+        .filter_map(|e| Some(e.ok()?.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "tif"))
+        .collect();
+    files.sort();
+    let file = files
+        .first()
+        .with_context(|| format!("no .tif in {}", from.display()))?;
+    let record = SourceRecord::new(source, &version, None);
+    let meta = serde_json::json!({
+        "id": BASE, "version": version, "sources": [&record], "notice": source.notice,
+    });
+    let opts = geobuild::terrain::TerrainOptions {
+        max_zoom: HEIGHTS_ZOOM,
+        meta: meta.to_string(),
+        ..Default::default()
+    };
+    let waters = geobuild::world::waters(earth).with_context(no_overview)?;
+    // The old file stays whole until the new one is.
+    let tmp = tempfile::tempdir_in(dir)?;
+    let new = tmp.path().join(manifest::TERRAIN);
+    let stats = geobuild::terrain::build_world(file, &waters, &new, &opts, &|_, _| {})?;
+    std::fs::rename(&new, dir.join(manifest::TERRAIN))?;
+    let (file, size, time) = (manifest::TERRAIN, stats.bytes as f64 / 1e6, stats.seconds);
+    say!(
+        kk: "{file}: {size:.1} МБ, {time:.0} с", ru: "{file}: {size:.1} МБ за {time:.0} с",
+        en: "{file}: {size:.1} MB in {time:.0} s");
+    Ok(record)
+}
+
 /// Builds the overview of the world and makes it current.
-pub fn base(data: &Path, version: Option<&str>) -> Result<()> {
+pub fn base(data: &Path, o: &Base) -> Result<()> {
     let earth = fetch::plan_natural_earth();
-    let version = crate::data::plain(version.unwrap_or(&earth.version))?;
+    let version = crate::data::plain(o.version.as_deref().unwrap_or(&earth.version))?;
     let region = data.join("datasets").join(BASE);
     let dir = region.join(version);
     std::fs::create_dir_all(&dir)?;
@@ -145,6 +290,20 @@ pub fn base(data: &Path, version: Option<&str>) -> Result<()> {
         &dir,
         &["features.jgf", "tiles.jgf", "search.jgf", Lands::FILE],
     )?;
+    // Heights that were made once stay, in this version and in the next.
+    let had = manifest::read(&dir).ok().and_then(|old| {
+        let has = old.files.contains_key(manifest::TERRAIN);
+        old.heights().filter(|_| has).cloned()
+    });
+    let heights = match had {
+        _ if o.terrain => Some(base_terrain(data, &dir, &earth.dir(data))?),
+        Some(h) => Some(h),
+        None => manifest::reuse_terrain(&region, version, None)?,
+    };
+    if let Some(h) = heights {
+        m.sources.push(h);
+        manifest::add_files(&mut m, &dir, &[manifest::TERRAIN])?;
+    }
     manifest::write(&dir, &m)?;
     manifest::set_current(&region, version)?;
     let (size, time) = (stats.bytes as f64 / 1e6, stats.seconds);

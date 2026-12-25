@@ -13,6 +13,11 @@ pub const TEXTS: clitext::Table = &[
         "Согласиться на загрузку до стольких мегабайт. Больше 100 МБ без этого не загружается",
     ),
     (
+        "Add the relief of the world for small scales, made of the heights that `jmaps fetch planet --terrain` brings",
+        "`jmaps fetch planet --terrain` әкелетін биіктіктерден ұсақ масштабтарға арналған әлем бедерін қосу",
+        "Добавить рельеф мира для мелких масштабов из высот, которые приносит `jmaps fetch planet --terrain`",
+    ),
+    (
         "Address in the browser, needed behind a proxy: https://maps.example.kz",
         "Браузердегі мекенжай, прокси артында керек: https://maps.example.kz",
         "Адрес в браузере, нужен за прокси: https://maps.example.kz",
@@ -153,9 +158,9 @@ pub const TEXTS: clitext::Table = &[
         "Загрузить ещё один источник региона вместо его карты",
     ),
     (
-        "Download the heights of the country (Copernicus DEM, gigabytes) instead of its map",
-        "Елдің картасын емес, биіктіктерін жүктеу (Copernicus DEM, гигабайттар)",
-        "Загрузить высоты страны (Copernicus DEM, гигабайты) вместо её карты",
+        "Download the heights of the country (Copernicus DEM, gigabytes) instead of its map; for `planet` those of the whole world for small scales (ETOPO 2022, 466 MB)",
+        "Картаның орнына елдің биіктіктерін жүктеу (Copernicus DEM, гигабайттар); `planet` үшін — ұсақ масштабтарға арналған бүкіл әлем биіктіктері (ETOPO 2022, 466 МБ)",
+        "Загрузить высоты страны (Copernicus DEM, гигабайты) вместо карты; для `planet` — высоты всего мира для мелких масштабов (ETOPO 2022, 466 МБ)",
     ),
     (
         "Download what goes with the map of a region: the overview of the world, heights, more sources. The map itself is brought with `import`",
@@ -176,6 +181,11 @@ pub const TEXTS: clitext::Table = &[
         "Forget the token instead",
         "Оның орнына токенді ұмыту",
         "Вместо этого забыть токен",
+    ),
+    (
+        "Give a built dataset the finished heights of another one of the same region. Nothing else of it is built again",
+        "Жиналған жинаққа сол өңірдің басқа жинағындағы дайын биіктіктерді қосу. Оның қалған бөлігі қайта жиналмайды",
+        "Подключить к собранному набору готовые высоты из другого набора того же региона. Остальное не пересобирается",
     ),
     (
         "ISO 3166-1 alpha-2 codes of the countries in it; needed with `--poly`",
@@ -231,6 +241,11 @@ pub const TEXTS: clitext::Table = &[
         "Leave out these parts",
         "Бұл бөліктерді қоспау",
         "Не включать эти части",
+    ),
+    (
+        "Leave that version as it is and make a new one of this name with the same files and the heights",
+        "Ол нұсқаны сол күйінде қалдырып, дәл сол файлдары мен биіктіктері бар осы атаулы жаңа нұсқа жасау",
+        "Не трогать эту версию, а сделать новую с этим именем: с теми же файлами и с высотами",
     ),
     (
         "Let administrators of the first organization install, switch, export and delete map data in the browser. The data directory must be writable",
@@ -499,6 +514,11 @@ pub const TEXTS: clitext::Table = &[
         "По умолчанию — действующая версия",
     ),
     (
+        "The dataset that has the heights: its directory with `manifest.json`, here or in the data of another installation. By default the newest other version of the region",
+        "Биіктіктері бар жинақ: осындағы немесе басқа орнату деректеріндегі `manifest.json` бар каталогы. Әдепкіде — өңірдің ең жаңа басқа нұсқасы",
+        "Набор, в котором есть высоты: его каталог с `manifest.json`, здесь или в данных другой установки. По умолчанию — самая новая другая версия региона",
+    ),
+    (
         "The planet, `planet-<YYMMDD>.osm.pbf`. The MD5 in `….md5` next to it is checked on the way",
         "Ғаламшар, `planet-<YYMMDD>.osm.pbf`. Жанындағы `….md5` ішіндегі MD5 жол-жөнекей тексеріледі",
         "Планета, `planet-<YYMMDD>.osm.pbf`. MD5 из `….md5` рядом проверяется попутно",
@@ -512,6 +532,11 @@ pub const TEXTS: clitext::Table = &[
         "The server's own files; trusted keys are in `trust/` there",
         "Сервердің өз файлдары; сенімді кілттер ондағы `trust/` ішінде",
         "Собственные файлы сервера; доверенные ключи — там же, в `trust/`",
+    ),
+    (
+        "The version that gets them; the current one by default",
+        "Биіктіктерді алатын нұсқа; әдепкіде қолданыстағысы",
+        "Версия, которая их получит; по умолчанию действующая",
     ),
     (
         "Trust the owner of a public key, or list the trusted keys",

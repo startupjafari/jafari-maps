@@ -85,7 +85,8 @@ pub fn regions() -> Result<()> {
 pub struct Fetch {
     pub region: String,
     /// Download the heights of the country (Copernicus DEM, gigabytes)
-    /// instead of its map.
+    /// instead of its map; for `planet` those of the whole world for small
+    /// scales (ETOPO 2022, 466 MB).
     #[arg(long, conflicts_with = "source")]
     pub terrain: bool,
     /// Download one more source for the region instead of its map.
@@ -143,6 +144,10 @@ pub fn fetch(data: &Path, o: &Fetch) -> Result<()> {
     let client = fetch::Client::default();
     let region = known(&o.region)?;
     let confirmed = o.confirm_mb.map(|m| m.saturating_mul(1_000_000));
+    if o.terrain && region.origin == registry::Origin::Planet {
+        let plan = fetch::plan_etopo(&client)?;
+        return transfer(&client, &plan, data, confirmed);
+    }
     match o.source {
         Some(Extra::Overture) => return fetch_overture(&client, region, data, &o.kinds, confirmed),
         Some(Extra::Geonames) => {
@@ -257,6 +262,8 @@ pub enum Brought {
     Openaddresses,
     Geonames,
     Wikidata,
+    /// Heights of the whole world; the region is `planet`.
+    Etopo,
 }
 
 impl Brought {
@@ -267,6 +274,7 @@ impl Brought {
             Self::Openaddresses => Extra::Openaddresses.source(),
             Self::Geonames => Extra::Geonames.source(),
             Self::Wikidata => Extra::Wikidata.source(),
+            Self::Etopo => &registry::ETOPO,
         }
     }
 }
@@ -334,19 +342,22 @@ pub fn import(data: &Path, o: &Import) -> Result<()> {
         }
         (_, own) => own,
     };
+    let mut place = region.id;
     if o.source == Brought::Osm {
         check_map(region, &o.version, &o.files)?;
+    } else if o.source == Brought::Etopo {
+        let ([file], registry::Origin::Planet) = (&o.files[..], region.origin) else {
+            bail!(tr!(
+                kk: "бұл — бүкіл әлемнің бір файлы, өңірі `planet`",
+                ru: "это один файл на весь мир, регион — `planet`",
+                en: "this is one file for the whole world, its region is `planet`"))
+        };
+        geosource::geotiff::GeoTiff::open(file).with_context(|| file.display().to_string())?;
+        place = crate::world::HEIGHTS;
     } else {
         geofusion::sources::check(source, region, &o.files)?;
     }
-    let dir = fetch::import(
-        data,
-        source,
-        region.id,
-        plain(&o.version)?,
-        license,
-        &o.files,
-    )?;
+    let dir = fetch::import(data, source, place, plain(&o.version)?, license, &o.files)?;
     println!("{}: {license}\n  {}", source.name, dir.display());
     Ok(())
 }
@@ -720,7 +731,7 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
             m.sources.retain(|s| had || s.id != cldr);
         }
         if old.files.contains_key(manifest::TERRAIN) {
-            heights = old.sources.iter().find(|s| s.id == dem.id).cloned();
+            heights = old.heights().cloned();
         }
     }
     let mut osm = PathBuf::new();

@@ -1,6 +1,7 @@
 //! Terrain from made-up cells whose heights are known everywhere.
 
-use geobuild::terrain::{TerrainOptions, build, verify};
+use geobuild::terrain::{TerrainOptions, Water, build, build_world, verify};
+use geocore::Coord;
 use geocore::mercator::{TileId, unproject};
 use geoformat::raster::{BLOBS, CELLS, HeightTile, SAMPLES};
 use geoformat::{Container, FileKind};
@@ -13,32 +14,65 @@ const ROWS: usize = 90;
 /// A cell as the source has it: without its east and south edge.
 fn cell(dir: &Path, west: i32, south: i32, h: impl Fn(f64, f64) -> f32) {
     let width = if south >= 50 { ROWS * 2 / 3 } else { ROWS };
-    let (sx, sy) = (1.0 / width as f64, 1.0 / ROWS as f64);
+    let step = (1.0 / width as f64, 1.0 / ROWS as f64);
     let (lon, lat) = (f64::from(west), f64::from(south + 1));
-    let mut data = Vec::new();
-    for y in 0..96 {
-        for x in 0..96 {
-            let v = if x < width && y < ROWS {
-                h(lon + x as f64 * sx, lat - y as f64 * sy)
-            } else {
-                5000.0 // Padding must never be seen.
-            };
-            data.extend(v.to_le_bytes());
-        }
-    }
+    let data = grid(96, (width, ROWS), (0, 0), |x, y| {
+        h(lon + x as f64 * step.0, lat - y as f64 * step.1)
+    });
+    let path = dir.join(format!("{south}_{west}.tif"));
+    tiff(&path, (width, ROWS), 96, &[data], step, (lon, lat), true);
+}
+
+/// A block of a file of `size` whose first sample is at `from`.
+fn grid(
+    side: usize,
+    size: (usize, usize),
+    from: (usize, usize),
+    h: impl Fn(usize, usize) -> f32,
+) -> Vec<u8> {
+    let place = |i| (from.0 + i % side, from.1 + i / side);
+    let value = |(x, y)| match x < size.0 && y < size.1 {
+        true => h(x, y),
+        false => 5000.0, // Padding must never be seen.
+    };
+    let all = (0..side * side).map(|i| value(place(i)));
+    all.flat_map(f32::to_le_bytes).collect()
+}
+
+fn tiff(
+    path: &Path,
+    size: (usize, usize),
+    side: usize,
+    blocks: &[Vec<u8>],
+    step: (f64, f64),
+    corner: (f64, f64),
+    point: bool,
+) {
     let real = |v: &[f64]| v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
-    let keys: [u16; 16] = [1, 1, 0, 3, 1024, 0, 1, 2, 1025, 0, 1, 2, 2048, 0, 1, 4326];
+    let long = |v: usize| (v as u32).to_le_bytes().to_vec();
+    let longs = |v: Vec<usize>| v.into_iter().flat_map(long).collect::<Vec<u8>>();
+    let kind = if point { 2 } else { 1 };
+    let keys: [u16; 16] = [
+        1, 1, 0, 3, 1024, 0, 1, 2, 1025, 0, 1, kind, 2048, 0, 1, 4326,
+    ];
+    let starts = (0..blocks.len()).map(|i| 8 + i * blocks[0].len()).collect();
+    let n = blocks.len() as u32;
     let tags: Vec<(u16, u16, u32, Vec<u8>)> = vec![
-        (256, 3, 1, (width as u32).to_le_bytes().into()),
-        (257, 3, 1, (ROWS as u32).to_le_bytes().into()),
-        (258, 3, 1, 32u32.to_le_bytes().into()),
-        (322, 3, 1, 96u32.to_le_bytes().into()),
-        (323, 3, 1, 96u32.to_le_bytes().into()),
-        (324, 4, 1, 8u32.to_le_bytes().into()),
-        (325, 4, 1, (data.len() as u32).to_le_bytes().into()),
-        (339, 3, 1, 3u32.to_le_bytes().into()),
-        (33550, 12, 3, real(&[sx, sy, 0.0])),
-        (33922, 12, 6, real(&[0.0, 0.0, 0.0, lon, lat, 0.0])),
+        (256, 3, 1, long(size.0)),
+        (257, 3, 1, long(size.1)),
+        (258, 3, 1, long(32)),
+        (322, 3, 1, long(side)),
+        (323, 3, 1, long(side)),
+        (324, 4, n, longs(starts)),
+        (325, 4, n, longs(blocks.iter().map(Vec::len).collect())),
+        (339, 3, 1, long(3)),
+        (33550, 12, 3, real(&[step.0, step.1, 0.0])),
+        (
+            33922,
+            12,
+            6,
+            real(&[0.0, 0.0, 0.0, corner.0, corner.1, 0.0]),
+        ),
         (
             34735,
             3,
@@ -46,6 +80,7 @@ fn cell(dir: &Path, west: i32, south: i32, h: impl Fn(f64, f64) -> f32) {
             keys.iter().flat_map(|k| k.to_le_bytes()).collect(),
         ),
     ];
+    let data = blocks.concat();
     let mut out = b"II\x2a\0".to_vec();
     out.extend((8 + data.len() as u32).to_le_bytes());
     out.extend(&data);
@@ -66,7 +101,131 @@ fn cell(dir: &Path, west: i32, south: i32, h: impl Fn(f64, f64) -> f32) {
     }
     out.extend([0; 4]);
     out.extend(tail);
-    std::fs::write(dir.join(format!("{south}_{west}.tif")), out).unwrap();
+    std::fs::write(path, out).unwrap();
+}
+
+/// The whole world in one file, two samples a degree in blocks of 256, tied
+/// by the corner of a pixel as ETOPO is.
+fn world(path: &Path, size: (usize, usize), h: impl Fn(f64, f64) -> f32) {
+    let step = (360.0 / size.0 as f64, 180.0 / size.1 as f64);
+    let blocks =
+        (0..size.1.div_ceil(256)).flat_map(|y| (0..size.0.div_ceil(256)).map(move |x| (x, y)));
+    let blocks: Vec<Vec<u8>> = blocks
+        .map(|(x, y)| {
+            grid(256, size, (x * 256, y * 256), |x, y| {
+                let (x, y) = (x as f64 + 0.5, y as f64 + 0.5);
+                h(x * step.0 - 180.0, 90.0 - y * step.1)
+            })
+        })
+        .collect();
+    tiff(path, size, 256, &blocks, step, (-180.0, 90.0), false);
+}
+
+fn world_tiles(file: &Path, waters: &[Water], max_zoom: u8) -> Tiles {
+    let out = file.with_extension("jgf");
+    build_world(file, waters, &out, &opts(max_zoom), &|_, _| {}).unwrap();
+    read_tiles(&out)
+}
+
+#[test]
+fn one_file_of_the_whole_world() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("world.tif");
+    // Goes on over the 180th meridian; half a sample aside is up to 9 m.
+    let hills = |lon: f64, lat: f64| 2000.0 + 1000.0 * (2.0 * lon.to_radians()).sin() + 10.0 * lat;
+    world(&file, (720, 360), |x, y| hills(x, y) as f32);
+    let tiles = world_tiles(&file, &[], 2);
+    assert_eq!(tiles.len(), 1 + 4 + 16, "no gaps, up to the poles");
+    for (t, lon, lat, h) in samples(&tiles).filter(|s| s.0.z == 2) {
+        let h = f64::from(h.expect("a gap"));
+        // An average flattens what is curved.
+        assert!((h - hills(lon, lat)).abs() < 1.5, "{t:?} {lon} {lat}: {h}");
+    }
+    for (t, h) in &tiles {
+        let n = 1 << t.z;
+        let east = &tiles[&TileId {
+            x: (t.x + 1) % n,
+            ..*t
+        }];
+        for i in 0..SAMPLES {
+            assert_eq!(h.at(CELLS, i), east.at(0, i), "{t:?}");
+        }
+    }
+}
+
+#[test]
+fn water_has_its_surface_and_not_its_bottom() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("world.tif");
+    // Everything is deep; islands and dry land below the sea stay.
+    world(&file, (720, 360), |x, y| match (x, y) {
+        (10.0..16.0, 10.0..16.0) => 700.0,
+        (-60.0..-50.0, 20.0..30.0) => -120.0,
+        _ => -4000.0,
+    });
+    let ring = |w: f64, s: f64, e: f64, n: f64| {
+        let corners = [(w, s), (e, s), (e, n), (w, n)];
+        corners.map(|(x, y)| Coord::from_degrees(x, y)).to_vec()
+    };
+    let waters = [
+        Water {
+            // With a hole, and to the very edge.
+            rings: vec![
+                ring(-40.0, -90.0, 180.0, 89.9),
+                ring(60.0, 30.0, 70.0, 40.0),
+            ],
+            level: 0.0,
+        },
+        Water {
+            rings: vec![ring(-100.0, 0.0, -90.0, 10.0)],
+            level: -28.0,
+        },
+    ];
+    let tiles = world_tiles(&file, &waters, 3);
+    let want = |lon: f64, lat: f64| match (lon, lat) {
+        (10.0..16.0, 10.0..16.0) => 700.0,
+        (-60.0..-50.0, 20.0..30.0) => -120.0,
+        (60.0..70.0, 30.0..40.0) => -4000.0,
+        (-100.0..-90.0, 0.0..10.0) => -28.0,
+        (-40.0.., _) => 0.0,
+        _ => -4000.0,
+    };
+    let mut seen = [0; 5];
+    for (_, lon, lat, h) in samples(&tiles).filter(|s| s.0.z == 3) {
+        let around = [(-0.9, -0.9), (0.9, -0.9), (-0.9, 0.9), (0.9, 0.9)];
+        let w = want(lon, lat);
+        // Only where everything that is averaged is the same.
+        if around.iter().any(|d| want(lon + d.0, lat + d.1) != w) || lon.abs() > 179.0 {
+            continue;
+        }
+        assert_eq!(h.map(f32::round), Some(w as f32), "{lon} {lat}");
+        let kind = [700.0, -120.0, -28.0, 0.0, -4000.0]
+            .iter()
+            .position(|k| *k == w);
+        seen[kind.unwrap()] += 1;
+    }
+    assert!(seen.iter().all(|n| *n > 5), "{seen:?}");
+}
+
+#[test]
+fn other_grids_are_not_the_world() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("world.tif");
+    let out = dir.path().join("x.jgf");
+    let refused = |step: (f64, f64), size, corner, point| {
+        let block = grid(256, size, (0, 0), |_, _| 1.0);
+        let n = size.0.div_ceil(256) * size.1.div_ceil(256);
+        tiff(&file, size, 256, &vec![block; n], step, corner, point);
+        build_world(&file, &[], &out, &opts(1), &|_, _| {}).is_err()
+    };
+    let nw = (-180.0, 90.0);
+    assert!(!refused((0.5, 0.5), (720, 360), nw, false));
+    assert!(!refused((0.5, 0.5), (720, 360), nw, true));
+    assert!(refused((0.5, 0.5), (720, 180), nw, false));
+    assert!(refused((0.25, 0.25), (720, 360), nw, false));
+    assert!(refused((0.5, 0.5), (720, 360), (0.0, 90.0), false));
+    assert!(refused((0.5, 0.5), (720, 360), (-179.8, 90.0), false));
+    assert!(refused((1.0, 1.0), (100, 90), nw, false));
 }
 
 fn opts(max_zoom: u8) -> TerrainOptions {
@@ -82,8 +241,12 @@ type Tiles = HashMap<TileId, HeightTile>;
 fn built(dir: &Path, max_zoom: u8) -> Tiles {
     let out = dir.join("out/terrain.jgf");
     build(dir, &out, &opts(max_zoom), &|_, _| {}).unwrap();
-    verify(&out).unwrap();
-    let file = Container::open(&out, FileKind::Raster).unwrap();
+    read_tiles(&out)
+}
+
+fn read_tiles(out: &Path) -> Tiles {
+    verify(out).unwrap();
+    let file = Container::open(out, FileKind::Raster).unwrap();
     let mut tiles = HashMap::new();
     file.blobs(BLOBS)
         .unwrap()

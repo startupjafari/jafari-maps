@@ -70,6 +70,28 @@ pub const COPERNICUS_DEM: Source = Source {
              delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
 };
 
+/// Heights of the whole world for small scales, one value per minute of arc.
+pub const ETOPO: Source = Source {
+    id: "etopo",
+    name: "ETOPO 2022",
+    license: "CC0-1.0",
+    attribution: "NOAA NCEI, ETOPO 2022",
+    url: "https://doi.org/10.25921/fd45-gt74",
+    share_alike: false,
+    // A file of its own, not map objects.
+    mergeable: false,
+    namespace: 0,
+    notice: "NOAA National Centers for Environmental Information. 2022: ETOPO 2022 15 Arc-Second \
+             Global Relief Model. Not to be used for navigation",
+};
+pub const ETOPO_VERSION: &str = "2022.1";
+/// The surface of the ice, not the rock below it: 465 969 062 bytes on
+/// 25.12.2026. No checksum is published.
+pub const ETOPO_URL: &str = "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/60s/60s_surface_elev_gtif/ETOPO_2022_v1_60s_N90W180_surface.tif";
+
+/// Sources of `terrain.jgf`.
+pub const HEIGHTS: [&str; 2] = [COPERNICUS_DEM.id, ETOPO.id];
+
 /// Overture Maps. The license belongs to a record, not to the whole: the
 /// field `sources` of each names it, and [`terms`] decides what may be merged.
 pub const OVERTURE: Source = Source {
@@ -137,6 +159,7 @@ pub const SOURCES: &[Source] = &[
     OSM,
     NATURAL_EARTH,
     COPERNICUS_DEM,
+    ETOPO,
     OVERTURE,
     OPENADDRESSES,
     GEONAMES,

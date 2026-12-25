@@ -318,6 +318,23 @@ pub fn plan_natural_earth() -> Plan {
     }
 }
 
+/// Heights of the whole world. The size is asked: the plan says what it takes
+/// before anything is downloaded.
+pub fn plan_etopo(client: &Client) -> Result<Plan> {
+    let url = registry::ETOPO_URL;
+    Ok(Plan {
+        source: &registry::ETOPO,
+        region: "world".into(),
+        version: registry::ETOPO_VERSION.into(),
+        files: vec![Remote {
+            name: url.rsplit('/').next().unwrap_or(url).into(),
+            url: url.into(),
+            bytes: client.head(url)?.size()?,
+            checksum: Checksum::Unpublished,
+        }],
+    })
+}
+
 /// Elevation cells of a country with a margin. `outlines` is the directory of
 /// [`plan_natural_earth`]. The second value counts cells the source does not
 /// have: open sea, or not released.

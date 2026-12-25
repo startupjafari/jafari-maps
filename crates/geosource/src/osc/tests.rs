@@ -221,7 +221,7 @@ impl World {
     }
 
     /// The rule of an extract, word for word.
-    fn extract(&self) -> Self {
+    fn extract(&self, is_inside: &dyn Fn(Coord) -> bool) -> Self {
         let inside: BTreeSet<i64> = (self.nodes.iter())
             .filter(|(_, n)| is_inside(n.0))
             .map(|(id, _)| *id)
@@ -236,6 +236,7 @@ impl World {
             let own = |m: &&(MemberKind, i64, String)| m.0 == MemberKind::Way;
             if has("type", "multipolygon")
                 && !has("place", "ocean")
+                && !has("place", "continent")
                 && members.iter().filter(own).any(|m| core.contains(&m.1))
             {
                 ways.extend(members.iter().filter(own).map(|m| m.1));
@@ -494,7 +495,7 @@ fn the_new_extract_is_what_the_rule_says() {
                 }
             }
         }
-        let old = planet.extract();
+        let old = planet.extract(&is_inside);
         old.write(&case.path("old.pbf"), &case.head);
         // All that is known here: the extract and the changes of the world.
         let mut known = old.clone();
@@ -525,11 +526,11 @@ fn the_new_extract_is_what_the_rule_says() {
         }
         let done = case.apply("old.pbf", &files, "new.pbf").unwrap();
         let new = World::read(&case.path("new.pbf"));
-        assert_eq!(new, known.extract(), "seed {seed}");
+        assert_eq!(new, known.extract(&is_inside), "seed {seed}");
 
         // Against the extract of the new planet nothing is wrong and nothing
         // too much; what is missing was never told to us.
-        let truth = planet.extract();
+        let truth = planet.extract(&is_inside);
         let missing = |id: &i64| !known.nodes.contains_key(id);
         assert!(
             new.nodes
@@ -576,7 +577,9 @@ fn a_failure_leaves_nothing_behind() {
     let (case, mut r) = (Case::new(), Random(3));
     let mut planet = World::default();
     (1..60).for_each(|id| planet.put(&change(&mut r, MemberKind::Node, id)));
-    planet.extract().write(&case.path("old.pbf"), &case.head);
+    planet
+        .extract(&is_inside)
+        .write(&case.path("old.pbf"), &case.head);
     let good = case.file("1.osc.gz", &xml(&[change(&mut r, MemberKind::Node, 5)]));
     let full = std::fs::read(&good).unwrap();
     std::fs::write(case.path("2.osc.gz"), &full[..full.len() - 9]).unwrap();
@@ -593,4 +596,75 @@ fn a_failure_leaves_nothing_behind() {
         .filter(|n| n.starts_with("new"))
         .collect();
     assert!(left.is_empty(), "{left:?}");
+}
+
+/// The same with a real extract. `JMAPS_TEST_REGION` is its region,
+/// `JMAPS_TEST_PBF` the file, `JMAPS_TEST_OSC` its changes with spaces between
+/// them; what the simple way makes is left in `JMAPS_TEST_OUT`.
+#[test]
+#[ignore = "needs an extract"]
+fn a_real_extract_too() {
+    let var = |n: &str| std::env::var(n).unwrap();
+    let region = var("JMAPS_TEST_REGION");
+    let outline = crate::outlines::limits(&region);
+    assert!(!outline.is_empty());
+    // Counts the sides that a ray to the east crosses.
+    let crosses = |c: Coord, ring: &[Coord]| {
+        let sides = ring.iter().zip(ring.iter().cycle().skip(1));
+        sides.fold(false, |odd, (a, b)| {
+            let (y0, y1, y) = (f64::from(a.lat), f64::from(b.lat), f64::from(c.lat));
+            let x = f64::from(a.lon) + (y - y0) / (y1 - y0) * (f64::from(b.lon) - f64::from(a.lon));
+            odd ^ ((y0 > y) != (y1 > y) && f64::from(c.lon) < x)
+        })
+    };
+    let inside = |c: Coord| {
+        let on =
+            |p: &geocore::Polygon| crosses(c, &p.outer) && !p.holes.iter().any(|h| crosses(c, h));
+        outline.iter().any(on)
+    };
+    let base = PathBuf::from(var("JMAPS_TEST_PBF"));
+    let osc = var("JMAPS_TEST_OSC");
+    let changes: Vec<PathBuf> = osc.split_whitespace().map(PathBuf::from).collect();
+    let case = Case::new();
+    let run = |base: &Path, out: &str| {
+        apply(&Apply {
+            base,
+            changes: &changes,
+            out: &case.path(out),
+            work: case.dir.path(),
+            header: &case.head,
+            inside: &inside,
+            limits: Limits::default(),
+            progress: &|_, _| {},
+        })
+        .unwrap()
+    };
+    let done = run(&base, "new.pbf");
+    println!("{done:#?}");
+    let mut known = World::read(&base);
+    for path in &changes {
+        // The last state of every object, whatever the order.
+        let mut last: BTreeMap<(u8, i64), Change> = BTreeMap::new();
+        read(
+            std::fs::File::open(path).unwrap(),
+            &Limits::default(),
+            |c| {
+                let key = (c.kind as u8, c.id);
+                if last.get(&key).is_none_or(|l| l.version <= c.version) {
+                    last.insert(key, c);
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        last.values().for_each(|c| known.put(c));
+    }
+    let want = known.extract(&inside);
+    assert!(World::read(&case.path("new.pbf")) == want);
+    run(&case.path("new.pbf"), "again.pbf");
+    let bytes = |n: &str| std::fs::read(case.path(n)).unwrap();
+    assert!(bytes("new.pbf") == bytes("again.pbf"));
+    if let Some(out) = std::env::var_os("JMAPS_TEST_OUT") {
+        want.write(Path::new(&out), &case.head);
+    }
 }
