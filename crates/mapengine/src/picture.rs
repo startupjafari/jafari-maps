@@ -39,6 +39,9 @@ pub struct Picture {
     pub order: i32,
     /// Lights: added to the map where the Sun is down, not there otherwise.
     pub night: bool,
+    /// Colours of the north and the south pole, multiplied by their opacity: on
+    /// the globe the edges of the Mercator world go over into them.
+    pub poles: Option<[[f32; 4]; 2]>,
     /// Without a divider the layer is on the whole map.
     pub side: Side,
 }
@@ -442,6 +445,7 @@ impl Pictures {
                     .map(|v| v as f32),
                     night: l.picture.night,
                     side: l.picture.side,
+                    poles: l.picture.poles,
                     opacity: (l.picture.opacity * l.share * l.here).clamp(0.0, 1.0),
                 });
             }

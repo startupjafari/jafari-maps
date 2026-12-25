@@ -55,7 +55,7 @@ export interface Engine {
   ring_overlay(id: string, ends: Uint32Array, partColors: Uint8Array, partCounts: Uint32Array, colors: Uint8Array, background: Float32Array, track: Float32Array): void;
   /** Lists are empty or have an entry for every part; `icons` counts from 1 in `names`. Before `cluster_overlay`. */
   style_overlay(id: string, counts: Uint32Array, colors: Uint8Array, widths: Float32Array, icons: Uint8Array, names: string[], ink: Float32Array, inks: Uint8Array): void;
-  set_picture(id: string, bbox: Float64Array, minZoom: number, maxZoom: number, opacity: number, order: number, night: boolean, side: number, detail: Float64Array, fade: Float64Array, fresh: boolean): void;
+  set_picture(id: string, bbox: Float64Array, minZoom: number, maxZoom: number, opacity: number, order: number, night: boolean, poles: Float32Array, side: number, detail: Float64Array, fade: Float64Array, fresh: boolean): void;
   /** NaN: no divider. */
   set_compare(at: number): void;
   remove_picture(id: string): void;
