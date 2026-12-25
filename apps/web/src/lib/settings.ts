@@ -18,7 +18,7 @@ export interface Settings {
   projection: Projection;
   groups: Record<LayerGroup, boolean>;
   /** Applies where the dataset has terrain. */
-  relief: Record<'shading' | 'contours' | 'surface', boolean>;
+  relief: Record<'shading' | 'contours' | 'surface' | 'slopes', boolean> & { exaggeration: number };
   recent: boolean;
   /** Borders the data calls disputed: dashed instead of solid. */
   disputedDashed: boolean;
@@ -57,7 +57,7 @@ const defaults = (): Settings => ({
   groups: { poi: true, buildings: true, labels: true, transit: true, landcover: true },
   // Shading is quiet, lies under everything and explains the empty parts of the map.
   // Contours add lines and labels, and a raised surface costs the graphics card: both on request.
-  relief: { shading: true, contours: false, surface: false },
+  relief: { shading: true, contours: false, surface: false, slopes: false, exaggeration: 1 },
   recent: true,
   disputedDashed: false,
 });
@@ -94,6 +94,8 @@ export function restore(): Settings {
       shading: bool(r.shading, d.relief.shading),
       contours: bool(r.contours, d.relief.contours),
       surface: bool(r.surface, d.relief.surface),
+      slopes: bool(r.slopes, d.relief.slopes),
+      exaggeration: typeof r.exaggeration === 'number' && r.exaggeration >= 1 && r.exaggeration <= 3 ? r.exaggeration : d.relief.exaggeration,
     },
     recent: bool(s.recent, true),
     disputedDashed: bool(s.disputedDashed, d.disputedDashed),

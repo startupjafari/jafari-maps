@@ -1,5 +1,5 @@
-import { Button, IconButton, Note, Range, Segmented, State } from '@jafari/maps-ui';
-import { ChevronLeft, ChevronRight, EyeOff, Satellite, ZoomIn } from 'lucide-react';
+import { Button, IconButton, Note, Range, Segmented, Select, State } from '@jafari/maps-ui';
+import { ArrowLeftRight, ChevronLeft, ChevronRight, Columns2, EyeOff, Satellite, X, ZoomIn } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useLang, useT } from '../../i18n';
 import { pictureDate, type SatelliteDict, satelliteDict } from '../../i18n/satellite';
@@ -12,12 +12,14 @@ import { SourceLine } from '../layers/Fresh';
 import { followCatalog, opacityOf, refreshCatalog, setOpacity, showOnly, useCatalog, useOpacities } from '../layers/store';
 import { Failure, ListSkeleton } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
-import { covers, deepest, isPicture, metresPerPixel, seenFrom } from './days';
-import { chooseDay, seenAt, type Seen, useCentre, useDay, useDays, usePictures } from './store';
+import { covers, deepest, isPicture, metresPerPixel, type OfHalf, type Pair, type Seen, seenAt, seenFrom } from './days';
+import { useHalves } from './halves';
+import './compare.css';
+import { canCompare, chooseDay, endCompare, setLeft, startCompare, swapPair, useCentre, useDay, useDays, usePair, usePictures } from './store';
 
 const NONE: readonly CatalogLayer[] = [];
 
-/** Pictures of the Earth by days: whose, of what day, how detailed. The comparison of two days will have its place under the dates. */
+/** Pictures of the Earth by days: whose, of what day, how detailed. Two of them can be compared. */
 export default function SatelliteSheet({ onClose }: { onClose(): void }) {
   const lang = useLang();
   const c = satelliteDict[lang];
@@ -27,7 +29,8 @@ export default function SatelliteSheet({ onClose }: { onClose(): void }) {
   const at = useCentre();
   const list = (catalog?.layers ?? NONE).filter(isPicture);
   const on = usePictures();
-  const l = on.at(-1);
+  const pair = usePair();
+  const l = pair?.right.layer ?? on.at(-1);
   const hint = (x: CatalogLayer) => {
     const r = x.raster!;
     const dates = r.versions.length > 1 ? c.days(f.number(r.versions.length)) : r.versions[0] ? pictureDate(lang, r.versions[0].at, r.dated) : '';
@@ -46,7 +49,7 @@ export default function SatelliteSheet({ onClose }: { onClose(): void }) {
       ) : (
         <>
           <Choice rows label={c.what} value={l?.id ?? null} items={list.map((x) => ({ id: x.id, label: nameOf(x.names, lang, x.id), hint: hint(x) }))} onChange={(id) => showOnly(list, list.find((x) => x.id === id) ?? null)} />
-          {l && <Picture key={l.id} layer={l} at={at} />}
+          {l && <Picture key={l.id} layer={l} at={at} all={list} pair={pair} />}
         </>
       )}
     </Sheet>
@@ -56,7 +59,7 @@ export default function SatelliteSheet({ onClose }: { onClose(): void }) {
 /** Rows before "Show more". */
 const FIRST = 8;
 
-function Picture({ layer: l, at }: { layer: CatalogLayer; at: [number, number] }) {
+function Picture({ layer: l, at, all, pair }: { layer: CatalogLayer; at: [number, number]; all: readonly CatalogLayer[]; pair: Pair | null }) {
   const t = useT();
   const lang = useLang();
   const c = satelliteDict[lang];
@@ -92,8 +95,8 @@ function Picture({ layer: l, at }: { layer: CatalogLayer; at: [number, number] }
           <h3>{c.date}</h3>
           {days.length > 1 && (
             <span className="days__steps">
-              <IconButton label={c.older} icon={ChevronLeft} disabled={!older} onClick={() => older && chooseDay(l.id, older.version)} />
-              <IconButton label={c.newer} icon={ChevronRight} disabled={!newer} onClick={() => newer && chooseDay(l.id, newer.version)} />
+              <IconButton label={c.older} icon={ChevronLeft} disabled={!older} onClick={() => older && chooseDay(l, older.version)} />
+              <IconButton label={c.newer} icon={ChevronRight} disabled={!newer} onClick={() => newer && chooseDay(l, newer.version)} />
             </span>
           )}
         </div>
@@ -122,7 +125,7 @@ function Picture({ layer: l, at }: { layer: CatalogLayer; at: [number, number] }
         ) : (
           days.length > 1 && (
             <div className="list--bleed">
-              <Choice rows label={c.date} value={marked} items={rows.map((d) => ({ id: d.version, label: say(d.at), hint: hint(d) }))} onChange={(v) => chooseDay(l.id, v)} />
+              <Choice rows label={c.date} value={marked} items={rows.map((d) => ({ id: d.version, label: say(d.at), hint: hint(d) }))} onChange={(v) => chooseDay(l, v)} />
             </div>
           )
         )}
@@ -132,6 +135,21 @@ function Picture({ layer: l, at }: { layer: CatalogLayer; at: [number, number] }
           </Button>
         )}
       </div>
+      {day && canCompare(all, l) && (
+        <div className="section">
+          <h3>{c.compare.title}</h3>
+          {pair ? (
+            <Comparing pair={pair} all={all} at={at} />
+          ) : (
+            <>
+              <p className="muted small">{c.compare.about}</p>
+              <Button icon={Columns2} onClick={() => startCompare(all, { layer: l, day }, load.data)}>
+                {c.compare.start}
+              </Button>
+            </>
+          )}
+        </div>
+      )}
       <div className="section">
         <p className="small">
           {c.detail(f.distance(metresPerPixel(at[1], deepest(r, at, seen?.is === 'day' ? seen.day.zoom : null))), deepest(r, at, seen?.is === 'day' ? seen.day.zoom : null))}
@@ -144,6 +162,47 @@ function Picture({ layer: l, at }: { layer: CatalogLayer; at: [number, number] }
         {l.source && <SourceLine source={l.source} />}
       </div>
     </>
+  );
+}
+
+/** Whose picture and of what day stands on the left; the right one is chosen as always. */
+function Comparing({ pair, all, at }: { pair: Pair; all: readonly CatalogLayer[]; at: [number, number] }) {
+  const lang = useLang();
+  const c = satelliteDict[lang].compare;
+  const { left, right } = pair;
+  const zoom = useStore(cameraStore, (x) => Math.floor(x.zoom * 4) / 4);
+  const [a, b] = useHalves(pair, at, zoom, lang);
+  const own = left.layer.raster!;
+  // The days of the place come first: another day would show one of them.
+  const here = useDays(left.layer, at).data;
+  const days = here?.length ? own.versions.filter((v) => here.some((d) => d.version === v.version) || v.version === left.day.version) : own.versions;
+  const sources = all.filter((l) => l.raster!.versions.length);
+  const pick = (day: OfHalf['day'] | undefined, layer = left.layer) => day && setLeft(pair, { layer, day });
+  return (
+    <div className="stack compare__form">
+      {sources.length > 1 && (
+        <Select label={c.source} value={left.layer.id} options={sources.map((l) => ({ value: l.id, label: nameOf(l.names, lang, l.id) }))} onChange={(id) => {
+          const l = sources.find((x) => x.id === id)!;
+          // As close as this source has it to the day that was there.
+          pick(l.raster!.versions.reduce((x, y) => (Math.abs(y.at - left.day.at) < Math.abs(x.at - left.day.at) ? y : x)), l);
+        }} />
+      )}
+      <Select label={c.day} value={left.day.version} options={days.map((v) => ({ value: v.version, label: pictureDate(lang, v.at, own.dated) }))} onChange={(v) => pick(own.versions.find((x) => x.version === v))} />
+      <p>
+        {c.right}: <strong>{b.text}</strong>
+        <span className="muted small compare__above">{c.above}</span>
+      </p>
+      {left.layer.id === right.layer.id && a.at !== null && a.at === b.at && <Note>{c.same}</Note>}
+      {left.layer.id !== right.layer.id && <p className="muted small">{c.colors}</p>}
+      <div className="actions">
+        <Button icon={ArrowLeftRight} onClick={() => swapPair(all, pair)}>
+          {c.swap}
+        </Button>
+        <Button icon={X} onClick={() => endCompare(pair)}>
+          {c.end}
+        </Button>
+      </div>
+    </div>
   );
 }
 

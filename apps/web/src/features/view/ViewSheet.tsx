@@ -1,10 +1,12 @@
 import type { LayerGroup, Profile } from '@jafari/maps';
-import { Segmented, Select } from '@jafari/maps-ui';
-import { Box, Globe, Map as MapIcon, Square } from 'lucide-react';
+import { Button, Range, Segmented, Select } from '@jafari/maps-ui';
+import { Box, Clapperboard, Globe, Map as MapIcon, Square } from 'lucide-react';
 import { useLang, useT } from '../../i18n';
+import { tourDict } from '../../i18n/tour';
 import { viewDict } from '../../i18n/view';
 import { can, datasets, useDataset } from '../../lib/data';
-import { refine } from '../../lib/nav';
+import { go, refine } from '../../lib/nav';
+import { useFormat } from '../../lib/format';
 import { type Settings, settings, STYLE_FACTS, useSettings, useStyle } from '../../lib/settings';
 import { useStore } from '../../lib/store';
 import { isWorld } from '../../lib/world';
@@ -13,16 +15,19 @@ import { SkySection } from '../atmosphere/SkySection';
 import { Sheet } from '../Sheet';
 import { HeightLegend, HeightTile } from '../buildings/HeightColors';
 import { ToggleTile } from '../ToggleTile';
+import { SlopeLegend } from './SlopeLegend';
 import { StylePicker } from './StylePicker';
 
 const PROFILES: readonly Profile[] = ['performance', 'balanced', 'ultra'];
 const GROUPS: readonly LayerGroup[] = ['poi', 'buildings', 'labels', 'transit', 'landcover'];
-const RELIEF: readonly (keyof Settings['relief'])[] = ['shading', 'contours', 'surface'];
+const RELIEF = ['shading', 'contours', 'surface', 'slopes'] as const;
 
 export default function ViewSheet({ onClose }: { onClose(): void }) {
   const t = useT();
   const lang = useLang();
   const v = viewDict[lang];
+  const show = tourDict[lang];
+  const f = useFormat();
   const ofStyle = STYLE_FACTS[useStyle()].relief;
   const map = useMap();
   const s = useSettings((x) => x);
@@ -110,8 +115,8 @@ export default function ViewSheet({ onClose }: { onClose(): void }) {
             {RELIEF.map((k) => (
               <ToggleTile
                 key={k}
-                label={t.view[k]}
-                hint={k === 'surface' ? t.view.buildings3dHint : ofStyle[k] ? v.partOf : undefined}
+                label={k === 'slopes' ? v.slopes : t.view[k]}
+                hint={k === 'surface' ? t.view.buildings3dHint : ofStyle[k] ? v.partOf : k === 'slopes' ? v.slopesHint : undefined}
                 checked={s.relief[k] || !!ofStyle[k]}
                 // The engine keeps the globe smooth.
                 disabled={k === 'surface' ? s.projection === 'globe' : ofStyle[k]}
@@ -122,8 +127,36 @@ export default function ViewSheet({ onClose }: { onClose(): void }) {
               />
             ))}
           </div>
+          {s.relief.slopes && <SlopeLegend />}
+          {s.projection !== 'globe' &&
+            (s.relief.surface ? (
+              <>
+                <Range
+                  label={v.exaggeration}
+                  value={s.relief.exaggeration}
+                  min={1}
+                  max={3}
+                  step={0.25}
+                  text={s.relief.exaggeration === 1 ? v.trueHeight : `×${f.number(s.relief.exaggeration)}`}
+                  onChange={(exaggeration) => {
+                    set({ relief: { ...s.relief, exaggeration } });
+                    map?.setRelief({ exaggeration });
+                  }}
+                />
+                {s.relief.exaggeration > 1 && <p className="muted small">{v.exaggerated(f.number(s.relief.exaggeration))}</p>}
+              </>
+            ) : (
+              <p className="muted small">{v.needsSurface}</p>
+            ))}
         </div>
       )}
+      <div className="section">
+        <h3>{show.title}</h3>
+        <p className="muted small">{v.tourText}</p>
+        <Button icon={Clapperboard} onClick={() => go({ panel: 'tour' })}>
+          {show.open}
+        </Button>
+      </div>
       <div className="section">
         <h3>{v.profile}</h3>
         <Segmented

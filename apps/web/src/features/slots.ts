@@ -17,6 +17,7 @@ export const PANELS: { readonly [P in Panel]?: { load(): Promise<{ default: Shee
   places: part(() => import('./places/PlacesSheet')),
   measure: part(() => import('./measure/MeasureSheet')),
   view: part(() => import('./view/ViewSheet')),
+  tour: part(() => import('./tour/TourSheet')),
   command: part(() => import('./command/CommandCenter')),
   about: part(() => import('./about/AboutSheet')),
 };
@@ -29,5 +30,7 @@ export const ON_MAP: readonly { id: string; View: ComponentType }[] = [
   { id: 'style', View: quiet(() => import('./view/StyleOnMap')) },
   { id: 'sky', View: quiet(() => import('./atmosphere/SkyOnMap')) },
   { id: 'times', View: quiet(() => import('./weather/TimesOnMap')) },
+  { id: 'compare', View: quiet(() => import('./satellite/CompareOnMap')) },
+  { id: 'tour', View: quiet(() => import('./tour/TourOnMap')) },
   { id: 'buildings', View: quiet(() => import('./buildings/BuildingsOnMap')) },
 ];
