@@ -8,6 +8,11 @@ pub const TEXTS: clitext::Table = &[
         "Файл `.pub`. Отпечаток сверьте с владельцем не тем путём, каким пришёл файл",
     ),
     (
+        "A cloudless satellite mosaic of the world, or of a part of it (Sentinel-2, 2021), as a file for the Data Center. After a break the same command goes on",
+        "Әлемнің немесе оның бір бөлігінің бұлтсыз спутник мозаикасы (Sentinel-2, 2021), Деректер орталығына арналған файл. Үзілген соң сол пәрмен жалғастырады",
+        "Безоблачная спутниковая мозаика мира или его части (Sentinel-2, 2021) — файл для Центра данных. После обрыва та же команда продолжит",
+    ),
+    (
         "Accept a download of up to this many megabytes. Larger plans than 100 MB are refused without it",
         "Осынша мегабайтқа дейін жүктеуге келісу. 100 МБ-тан асатын жүктеу онсыз орындалмайды",
         "Согласиться на загрузку до стольких мегабайт. Больше 100 МБ без этого не загружается",
@@ -123,9 +128,19 @@ pub const TEXTS: clitext::Table = &[
         "Резать по контурам `<name>.poly` из этого каталога, а не по регионам карты мира",
     ),
     (
+        "Detailed relief for the overview of the world, or for a part of it (Copernicus DEM). Heights are downloaded piece by piece and deleted when they are used. After a break the same command goes on",
+        "Әлем шолуына немесе оның бір бөлігіне арналған егжей-тегжейлі бедер (Copernicus DEM). Биіктіктер бөлік-бөлігімен жүктеледі, қолданылған соң өшіріледі. Үзілген соң сол пәрмен жалғастырады",
+        "Подробный рельеф для основы мира или для её части (Copernicus DEM). Высоты загружаются по частям и удаляются, когда использованы. После обрыва та же команда продолжит",
+    ),
+    (
         "Directory for files in between, on a fast disk; `world/split` in the data directory by default",
         "Аралық файлдар каталогы, жылдам дискіде; әдепкіде дерек каталогындағы `world/split`",
         "Каталог промежуточных файлов, на быстром диске; по умолчанию `world/split` в каталоге данных",
+    ),
+    (
+        "Directory for sheets and finished pieces, on a fast disk; `cache` in the data directory by default",
+        "Парақтар мен дайын бөліктер каталогы, жылдам дискіде; әдепкіде дерек каталогындағы `cache`",
+        "Каталог для листов и готовых частей, на быстром диске; по умолчанию `cache` в каталоге данных",
     ),
     (
         "Directory for the extracts. May be on a large and slow disk",
@@ -143,6 +158,16 @@ pub const TEXTS: clitext::Table = &[
         "Каталог с `sources/` и `datasets/`",
     ),
     (
+        "Distance between the heights that are downloaded",
+        "Жүктелетін биіктіктердің арақашықтығы",
+        "Расстояние между загружаемыми высотами",
+    ),
+    (
+        "Distance between the points of the pictures",
+        "Суреттер нүктелерінің арақашықтығы",
+        "Расстояние между точками снимков",
+    ),
+    (
         "Do not delete the copies of the extracts in the data directory",
         "Дерек каталогындағы үзінді көшірмелерін жоймау",
         "Не удалять копии выгрузок в каталоге данных",
@@ -156,6 +181,11 @@ pub const TEXTS: clitext::Table = &[
         "Do not use these sources even if they are downloaded",
         "Бұл дереккөздерді жүктелген болса да алмау",
         "Не брать эти источники, даже если они загружены",
+    ),
+    (
+        "Download at most this many megabytes per second",
+        "Секундына осынша мегабайттан артық жүктемеу",
+        "Загружать не больше стольких мегабайт в секунду",
     ),
     (
         "Download one more source for the region instead of its map",
@@ -186,6 +216,11 @@ pub const TEXTS: clitext::Table = &[
         "File to write. A stopped run goes on from `<file>.part`",
         "Жазылатын файл. Тоқтатылған іс `<файл>.part` файлынан жалғасады",
         "Файл результата. Прерванная работа продолжится с `<файл>.part`",
+    ),
+    (
+        "Files downloaded at once",
+        "Бір мезгілде жүктелетін файлдар",
+        "Сколько файлов загружать одновременно",
     ),
     (
         "Forget the token instead",
@@ -333,6 +368,11 @@ pub const TEXTS: clitext::Table = &[
         "Название территории для тех, кто будет ставить: \"Алматы қаласы\"",
     ),
     (
+        "Name of the new version of the overview; the old one stays",
+        "Әлем шолуының жаңа нұсқасының атауы; ескісі қалады",
+        "Имя новой версии основы мира; прежняя остаётся",
+    ),
+    (
         "Name of the owner as it will be shown to them: \"Отдел карт\"",
         "Оларға көрсетілетін иесінің атауы: \"Отдел карт\"",
         "Имя владельца, каким его увидят: \"Отдел карт\"",
@@ -373,9 +413,19 @@ pub const TEXTS: clitext::Table = &[
         "Только эти файлы: tiles.jgf,search.jgf",
     ),
     (
+        "Only these regions of `jmaps regions`; the whole world by default",
+        "`jmaps regions` тізіміндегі тек осы өңірлер; әдепкіде бүкіл әлем",
+        "Только эти регионы из `jmaps regions`; по умолчанию весь мир",
+    ),
+    (
         "Only these regions",
         "Тек осы өңірлер",
         "Только эти регионы",
+    ),
+    (
+        "Only this rectangle: west,south,east,north in degrees",
+        "Тек осы тіктөртбұрыш: батыс,оңтүстік,шығыс,солтүстік, градуспен",
+        "Только этот прямоугольник: запад,юг,восток,север в градусах",
     ),
     (
         "Outline of the extract, the `.poly` file next to it at Geofabrik. Known already for the regions of `jmaps regions`",
@@ -391,6 +441,11 @@ pub const TEXTS: clitext::Table = &[
         "Pack a dataset, or its differences from another version",
         "Жинақты немесе оның басқа нұсқадан айырмасын қаптау",
         "Упаковать набор или его отличия от другой версии",
+    ),
+    (
+        "Pieces made at once: one is built while the next one is downloaded",
+        "Бір мезгілде жасалатын бөліктер: бірі құрастырылғанда келесісі жүктеледі",
+        "Сколько частей делать одновременно: пока одна собирается, загружается следующая",
     ),
     (
         "Proxies whose X-Forwarded-For is believed: 10.0.0.0/8",
@@ -442,6 +497,11 @@ pub const TEXTS: clitext::Table = &[
         "SPDX identifier of the license of the files. Needed for OpenAddresses, where every file has its own",
         "Файлдар лицензиясының SPDX белгісі. Әр файлдың өз лицензиясы бар OpenAddresses үшін керек",
         "Обозначение SPDX лицензии файлов. Нужно для OpenAddresses, где у каждого файла она своя",
+    ),
+    (
+        "Say what it takes and stop. The sizes of all files are asked for, about 2 KB each",
+        "Не керек екенін айтып, тоқтау. Барлық файлдың өлшемі сұралады, әрқайсысына шамамен 2 КБ",
+        "Сказать, сколько это займёт, и остановиться. Спрашиваются размеры всех файлов, около 2 КБ на каждый",
     ),
     (
         "Say which part of the world a built dataset answers for",

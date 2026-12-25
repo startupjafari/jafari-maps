@@ -169,15 +169,16 @@ pub fn heights(data: &Path, o: &Heights) -> Result<()> {
                 en: "these are the heights of {id}")
         );
     }
-    let take = |target: &Path| -> Result<SourceRecord> {
+    let take = |target: &Path| -> Result<Vec<SourceRecord>> {
         let found = match &o.from {
-            Some(from) => Some(manifest::take_terrain(from, target)?),
+            Some(from) => manifest::take_terrain(from, target)?,
             None => {
                 let name = target.file_name().and_then(|n| n.to_str());
                 manifest::reuse_terrain(&region, name.unwrap_or_default(), None)?
             }
         };
-        found.with_context(|| {
+        let some = (!found.is_empty()).then_some(found);
+        some.with_context(|| {
             let id = &o.region;
             tr!(
                 kk: "{id} аумағының биіктігі бар басқа нұсқасы жоқ; оны --from арқылы көрсетіңіз",
@@ -201,14 +202,14 @@ pub fn heights(data: &Path, o: &Heights) -> Result<()> {
         m.version = name.to_owned();
         m.created = manifest::now();
     }
-    let record = take(at).inspect_err(|_| {
+    let records = take(at).inspect_err(|_| {
         if dir != old {
             let _ = std::fs::remove_dir_all(&new);
         }
     })?;
     m.sources
         .retain(|s| !geosource::registry::HEIGHTS.contains(&s.id.as_str()));
-    m.sources.push(record);
+    m.sources.extend(records);
     manifest::add_files(&mut m, at, &[manifest::TERRAIN])?;
     manifest::write(at, &m)?;
     if dir != old {
@@ -302,17 +303,15 @@ pub fn base(data: &Path, o: &Base) -> Result<()> {
         &["features.jgf", "tiles.jgf", "search.jgf", Lands::FILE],
     )?;
     // Heights that were made once stay, in this version and in the next.
-    let had = manifest::read(&dir).ok().and_then(|old| {
-        let has = old.files.contains_key(manifest::TERRAIN);
-        old.heights().filter(|_| has).cloned()
-    });
+    let had = manifest::read(&dir).ok();
+    let had = had.filter(|old| old.files.contains_key(manifest::TERRAIN));
     let heights = match had {
-        _ if o.terrain => Some(base_terrain(data, &dir, &earth.dir(data))?),
-        Some(h) => Some(h),
+        _ if o.terrain => vec![base_terrain(data, &dir, &earth.dir(data))?],
+        Some(old) => old.all_heights().cloned().collect(),
         None => manifest::reuse_terrain(&region, version, None)?,
     };
-    if let Some(h) = heights {
-        m.sources.push(h);
+    if !heights.is_empty() {
+        m.sources.extend(heights);
         manifest::add_files(&mut m, &dir, &[manifest::TERRAIN])?;
     }
     manifest::write(&dir, &m)?;

@@ -74,7 +74,7 @@ fn run(dir: &Path, to: &Path) -> Result<Made> {
         within: Vec::new(),
         threads: 2,
     };
-    make(&source(), dir, to, &o, &mut |_, _| ())
+    make(&source(), Input::Directory(dir), to, &o, &mut |_, _| ())
 }
 
 fn rows(file: &Path) -> Vec<(u8, u32, u32, Vec<u8>)> {
@@ -138,7 +138,14 @@ fn a_mosaic_becomes_a_file_the_engine_takes() {
         threads: 1,
     };
     let third = dir.path().join("third.sqlite");
-    make(&source(), dir.path(), &third, &o, &mut |_, _| ()).unwrap();
+    make(
+        &source(),
+        Input::Directory(dir.path()),
+        &third,
+        &o,
+        &mut |_, _| (),
+    )
+    .unwrap();
     e.import_pictures(id, &third, &mut |_, _| true).unwrap();
     let day = &e.days(id, None).unwrap()[0];
     assert_eq!((day.version, day.zoom, day.current), (2, Some(6), true));
@@ -164,9 +171,15 @@ fn a_stopped_run_goes_on() {
         threads: 1,
     };
     let stop = std::panic::AssertUnwindSafe(|| {
-        make(&source(), dir.path(), &to, &o, &mut |done, _| {
-            assert!(done < 1, "stopped");
-        })
+        make(
+            &source(),
+            Input::Directory(dir.path()),
+            &to,
+            &o,
+            &mut |done, _| {
+                assert!(done < 1, "stopped");
+            },
+        )
     });
     assert!(std::panic::catch_unwind(stop).is_err());
     assert!(part.exists() && !to.exists());
@@ -177,9 +190,13 @@ fn a_stopped_run_goes_on() {
     // Other sheets: what was done is of no use. A stranger's file stays.
     std::fs::remove_file(&to).unwrap();
     let stop = std::panic::AssertUnwindSafe(|| {
-        make(&source(), dir.path(), &to, &o, &mut |done, _| {
-            assert!(done < 1)
-        })
+        make(
+            &source(),
+            Input::Directory(dir.path()),
+            &to,
+            &o,
+            &mut |done, _| assert!(done < 1),
+        )
     });
     assert!(std::panic::catch_unwind(stop).is_err());
     sheet(dir.path(), 60, 50, |_, _| [500; 4]);
@@ -319,4 +336,107 @@ fn a_thinned_sample_stands_in_its_corner() {
         assert!((thin[i] - plain[i] - 4.375).abs() < 0.01, "{thin:?}");
     }
     assert_eq!(at(Some(SIZE)), plain);
+}
+
+/// Copies sheets from one directory to another when they are asked for.
+struct Courier {
+    from: std::path::PathBuf,
+    to: std::path::PathBuf,
+    /// Branches that still need a sheet.
+    left: std::sync::Mutex<std::collections::BTreeMap<(i32, i32), usize>>,
+    /// Fails at this one.
+    lost: Option<(i32, i32)>,
+}
+
+const FOUR: [(i32, i32); 4] = [(70, 49), (71, 49), (70, 50), (71, 50)];
+
+fn under(branch: TileId) -> Vec<(i32, i32)> {
+    let mut all = geosource::cells::around(branch, 0.02);
+    all.retain(|c| FOUR.contains(c));
+    all
+}
+
+fn file((w, s): (i32, i32)) -> String {
+    format!("{w}_{}.tif", s + 1)
+}
+
+impl Feed for Courier {
+    fn plan(&mut self, branches: &[TileId]) -> Result<()> {
+        let mut left = self.left.lock().unwrap();
+        left.clear();
+        for c in branches.iter().flat_map(|b| under(*b)) {
+            *left.entry(c).or_default() += 1;
+        }
+        Ok(())
+    }
+
+    fn bring(&self, branch: TileId) -> Result<()> {
+        for c in under(branch) {
+            ensure!(self.lost != Some(c), "lost");
+            std::fs::copy(self.from.join(file(c)), self.to.join(file(c)))?;
+        }
+        Ok(())
+    }
+
+    fn finish(&self, branch: TileId) -> Vec<(i32, i32)> {
+        let mut left = self.left.lock().unwrap();
+        let mut last = |c: &(i32, i32)| {
+            let n = left.get_mut(c).unwrap();
+            *n -= 1;
+            *n == 0
+        };
+        let gone: Vec<_> = under(branch).into_iter().filter(|c| last(c)).collect();
+        for c in &gone {
+            std::fs::remove_file(self.to.join(file(*c))).unwrap();
+        }
+        gone
+    }
+}
+
+#[test]
+fn sheets_that_come_later_make_the_same_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+    std::fs::create_dir(&from).unwrap();
+    std::fs::create_dir(&to).unwrap();
+    for (w, s) in FOUR {
+        sheet(&from, w, s + 1, |x, y| {
+            [1000 + 20 * x as u16, 900 + 15 * y as u16, 800, 3000]
+        });
+    }
+    let whole = dir.path().join("whole.sqlite");
+    run(&from, &whole).unwrap();
+    let out = dir.path().join("later.sqlite");
+    let go = |lost| {
+        let mut feed = Courier {
+            from: from.clone(),
+            to: to.clone(),
+            left: Default::default(),
+            lost,
+        };
+        let sheets = Later {
+            sheets: FOUR.map(|c| (c, to.join(file(c)))).into(),
+            reduced: 1,
+            size: SIZE,
+        };
+        let id = "four".to_owned();
+        let feed = &mut feed;
+        let o = Options {
+            max_zoom: None,
+            within: Vec::new(),
+            threads: 1,
+        };
+        let input = Input::Later { sheets, id, feed };
+        make(&source(), input, &out, &o, &mut |_, _| ())
+    };
+    // The way of a sheet breaks off; the next run goes on.
+    assert!(go(Some((71, 49))).is_err());
+    assert!(!out.exists());
+    go(None).unwrap();
+    assert!(rows(&out) == rows(&whole));
+    assert_eq!(
+        std::fs::read_dir(&to).unwrap().count(),
+        0,
+        "all are deleted"
+    );
 }

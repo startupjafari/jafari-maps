@@ -58,6 +58,18 @@ pub struct ZoomStats {
     pub features: u64,
 }
 
+impl ZoomStats {
+    fn count(&mut self, tile: geocore::TileId, blob: &[u8]) {
+        let bytes = blob.len() as u64;
+        self.tiles += 1;
+        self.bytes += bytes;
+        if bytes > self.max_bytes {
+            self.max_bytes = bytes;
+            self.max_tile = format!("{}/{}/{}", tile.z, tile.x, tile.y);
+        }
+    }
+}
+
 impl Stats {
     fn finish(&mut self, out: &std::path::Path, start: std::time::Instant) -> anyhow::Result<()> {
         self.bytes = std::fs::metadata(out)?.len();

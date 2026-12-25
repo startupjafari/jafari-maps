@@ -25,11 +25,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
-pub(crate) const MAX_FILE: u64 = 8_000_000_000;
+/// The world with a point every 80 m takes 45 to 75 GB.
+pub(crate) const MAX_FILE: u64 = 100_000_000_000;
 const MAX_TILE: i32 = 3_000_000;
-/// Of a whole file; the world to the zoom 8 and all cities of a country for
-/// years are less.
-pub(crate) const MAX_TILES: u64 = 500_000;
+/// Of a whole file; the land of the world to the zoom 11 is less.
+pub(crate) const MAX_TILES: u64 = 2_000_000;
 /// Pairs of a layer and a day.
 const MAX_GROUPS: usize = 2000;
 const MAX_PICKS: u64 = 100_000;

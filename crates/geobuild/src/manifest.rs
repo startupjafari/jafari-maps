@@ -79,10 +79,14 @@ impl Manifest {
         .to_string()
     }
 
-    /// The source of the heights.
+    /// The source of the heights; of the best ones if there are several.
     pub fn heights(&self) -> Option<&SourceRecord> {
+        self.all_heights().next()
+    }
+
+    pub fn all_heights(&self) -> impl Iterator<Item = &SourceRecord> {
         let of = |s: &&SourceRecord| registry::HEIGHTS.contains(&s.id.as_str());
-        self.sources.iter().find(of)
+        self.sources.iter().filter(of)
     }
 
     /// What [`read`] and [`write`] require; packages check it before unpacking.
@@ -186,10 +190,10 @@ pub fn verify(dir: &Path) -> Result<Manifest> {
 
 /// Takes the finished heights of the dataset in `from` into the directory
 /// `target`, checked against the manifest there: what is damaged must not be
-/// signed anew here. Returns the record of their source.
-pub fn take_terrain(from: &Path, target: &Path) -> Result<SourceRecord> {
+/// signed anew here. Returns the records of their sources, the best one first.
+pub fn take_terrain(from: &Path, target: &Path) -> Result<Vec<SourceRecord>> {
     let m = read(from)?;
-    let (Some(file), Some(source)) = (m.files.get(TERRAIN), m.heights()) else {
+    let (Some(file), Some(_)) = (m.files.get(TERRAIN), m.heights()) else {
         bail!("{}: no {TERRAIN} in this dataset", from.display());
     };
     let old = from.join(TERRAIN);
@@ -207,17 +211,17 @@ pub fn take_terrain(from: &Path, target: &Path) -> Result<SourceRecord> {
         from.display()
     );
     std::fs::rename(&new, target.join(TERRAIN))?;
-    Ok(source.clone())
+    Ok(m.all_heights().cloned().collect())
 }
 
 /// Takes the finished heights of the newest other version of the region:
 /// they do not depend on the map. `wanted` is the version of the source, if it
-/// matters. Returns the record of the source for the new manifest.
+/// matters. Returns the records of the sources for the new manifest, or none.
 pub fn reuse_terrain(
     region_dir: &Path,
     version: &str,
     wanted: Option<&str>,
-) -> Result<Option<SourceRecord>> {
+) -> Result<Vec<SourceRecord>> {
     let mut found = Vec::new();
     for e in std::fs::read_dir(region_dir)? {
         let dir = e?.path();
@@ -233,7 +237,7 @@ pub fn reuse_terrain(
     // Damaged ones are passed over.
     let take =
         |(_, dir): (_, std::path::PathBuf)| take_terrain(&dir, &region_dir.join(version)).ok();
-    Ok(found.into_iter().find_map(take))
+    Ok(found.into_iter().find_map(take).unwrap_or_default())
 }
 
 /// Makes `version` the current one of `<datasets>/<region>`.
@@ -392,17 +396,15 @@ mod tests {
         version("261201", b"older");
         version("261221", b"newer");
         let got = reuse_terrain(region, "270101", Some("220509")).unwrap();
-        assert_eq!(got, Some(dem.clone()));
+        assert_eq!(got, std::slice::from_ref(&dem));
         let new = region.join("270101").join(TERRAIN);
         assert_eq!(std::fs::read(&new).unwrap(), b"newer");
-        assert_eq!(
-            reuse_terrain(region, "270101", Some("300101")).unwrap(),
-            None
-        );
+        let got = reuse_terrain(region, "270101", Some("300101")).unwrap();
+        assert!(got.is_empty());
         // A damaged file is passed over.
         std::fs::remove_file(region.join("261221").join(TERRAIN)).unwrap();
         std::fs::write(region.join("261221").join(TERRAIN), b"newez").unwrap();
-        assert_eq!(reuse_terrain(region, "270101", None).unwrap(), Some(dem));
+        assert_eq!(reuse_terrain(region, "270101", None).unwrap(), [dem]);
         assert_eq!(std::fs::read(&new).unwrap(), b"older");
     }
 }

@@ -6,6 +6,8 @@
 //! first. Averaging follows the scale: a sample is the mean of the source
 //! around it, weighted by distance, not the nearest value.
 
+pub mod roots;
+
 use crate::{Progress, Stats, ZoomStats};
 use anyhow::{Context, Result, ensure};
 use geocore::Coord;
@@ -14,10 +16,10 @@ use geoformat::raster::{BLOBS, CELLS, HeightTile, MAX_ZOOM, SAMPLES};
 use geoformat::{ContainerWriter, FileKind};
 use geosource::geotiff::GeoTiff;
 use rayon::prelude::*;
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 #[derive(Clone, Debug)]
@@ -44,14 +46,68 @@ impl Default for TerrainOptions {
     }
 }
 
-/// Decoded blocks of the source kept at a time; one takes 4 MiB.
-const CACHE: usize = 160;
+/// Bytes of the decoded blocks of the source that are kept.
+const CACHE: usize = 640 << 20;
 /// Tiles computed between two writes.
 const BATCH: usize = 64;
 
 struct Sheet {
     file: GeoTiff,
     name: String,
+    /// The file has another resolution than the rest: it is brought to so many
+    /// columns and rows, as one block.
+    fitted: Option<(usize, usize)>,
+}
+
+impl Sheet {
+    fn size(&self) -> (usize, usize) {
+        self.fitted.unwrap_or((self.file.width, self.file.height))
+    }
+
+    fn block(&self) -> (usize, usize) {
+        self.fitted.unwrap_or(self.file.block)
+    }
+
+    fn read(&self, col: usize, row: usize, inset: f64) -> Result<Vec<f32>> {
+        let f = &self.file;
+        let Some((width, height)) = self.fitted else {
+            return Ok(f.read_block(col, row)?);
+        };
+        // Whole, without the padding of its blocks.
+        let mut all = vec![f32::NAN; f.width * f.height];
+        let (across, down) = f.grid();
+        for (bx, by) in (0..down).flat_map(|y| (0..across).map(move |x| (x, y))) {
+            let block = f.read_block(bx, by)?;
+            let (x, y) = (bx * f.block.0, by * f.block.1);
+            let n = f.block.0.min(f.width - x);
+            for (i, line) in block.chunks_exact(f.block.0).enumerate() {
+                if y + i < f.height {
+                    let at = (y + i) * f.width + x;
+                    all[at..at + n].copy_from_slice(&line[..n]);
+                }
+            }
+        }
+        // Between the last sample and the edge the last one has to do.
+        let place = |i: usize, of: usize, there: usize| {
+            let v = (i as f64 + inset) / of as f64 * there as f64;
+            let v = v.min(there as f64 - 1.0);
+            let first = (v as usize).min(there.saturating_sub(2));
+            (first, v - first as f64)
+        };
+        let columns: Vec<_> = (0..width).map(|i| place(i, width, f.width)).collect();
+        let mut out = Vec::with_capacity(width * height);
+        for j in 0..height {
+            let (y, v) = place(j, height, f.height);
+            for (x, u) in &columns {
+                let line = |y: usize| {
+                    let at = (y * f.width + x).min(all.len() - 2);
+                    f64::from(all[at]) * (1.0 - u) + f64::from(all[at + 1]) * u
+                };
+                out.push((line(y) * (1.0 - v) + line((y + 1).min(f.height - 1)) * v) as f32);
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// A square degree without its east and south edge, which are the first column
@@ -84,6 +140,7 @@ struct Cache {
     blocks: HashMap<BlockKey, Block>,
     /// Oldest first; a block used again moves to the end.
     order: VecDeque<BlockKey>,
+    bytes: usize,
 }
 
 struct Source {
@@ -94,8 +151,11 @@ struct Source {
     widths: BTreeMap<i32, usize>,
     /// Samples per degree of latitude, the same everywhere.
     rows: usize,
-    /// How far a sample lies from the edge of its place, in samples: 0 or ½.
+    /// How far a sample lies from the edge of its place, in samples: 0 or ½,
+    /// or in between where a sample is the mean of several.
     inset: f64,
+    /// Cells that are not all water; the sea around them is 0 m high.
+    land: Option<Arc<HashSet<(i32, i32)>>>,
     /// Of a source for the whole world, by rows from the north.
     water: Vec<Vec<Span>>,
     cache: Mutex<Cache>,
@@ -144,7 +204,11 @@ impl Source {
                 cells.insert((west, south), cell).is_none(),
                 "two files for the cell {west}, {south}"
             );
-            sheets.push(Sheet { file, name });
+            sheets.push(Sheet {
+                file,
+                name,
+                fitted: None,
+            });
         }
         Ok(Self {
             sheets,
@@ -152,6 +216,7 @@ impl Source {
             widths,
             rows: rows.with_context(|| format!("no .tif files in {}", dir.display()))?,
             inset: 0.0,
+            land: None,
             water: Vec::new(),
             cache: Mutex::default(),
         })
@@ -190,34 +255,45 @@ impl Source {
             flood(w, (across, down), half, &mut water);
         }
         Ok(Self {
-            sheets: vec![Sheet { file, name }],
+            sheets: vec![Sheet {
+                file,
+                name,
+                fitted: None,
+            }],
             cells,
             widths: (-90..90).map(|s| (s, across)).collect(),
             rows: down,
             inset: half,
+            land: None,
             water,
             cache: Mutex::default(),
         })
     }
 
     fn block(&self, key: BlockKey) -> Result<Block> {
+        let size = |k: BlockKey| {
+            let (w, h) = self.sheets[k.0].block();
+            w * h * size_of::<f32>()
+        };
         let slot = {
             let mut c = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(at) = c.order.iter().position(|k| *k == key) {
-                c.order.remove(at);
+            match c.order.iter().position(|k| *k == key) {
+                Some(at) => drop(c.order.remove(at)),
+                None => c.bytes += size(key),
             }
             c.order.push_back(key);
-            if c.order.len() > CACHE
-                && let Some(old) = c.order.pop_front()
-            {
-                c.blocks.remove(&old);
+            while c.bytes > CACHE && c.order.len() > 1 {
+                if let Some(old) = c.order.pop_front() {
+                    c.blocks.remove(&old);
+                    c.bytes -= size(old);
+                }
             }
             c.blocks.entry(key).or_default().clone()
         };
         // Decoded outside of the lock, once however many threads ask.
         let sheet = &self.sheets[key.0];
         let read = || {
-            let block = sheet.file.read_block(key.1, key.2);
+            let block = sheet.read(key.1, key.2, self.inset);
             block.map_err(|e| e.to_string())
         };
         if let Err(e) = slot.get_or_init(read) {
@@ -243,7 +319,7 @@ impl Source {
             let c = col.rem_euclid(width as i64) as usize;
             let mut n = (width - c).min(out.len() - done);
             if let Some(cell) = self.cells.get(&(west, south)) {
-                let (w, h) = self.sheets[cell.sheet].file.block;
+                let (w, h) = self.sheets[cell.sheet].block();
                 let (x, y) = (cell.at.0 + c, cell.at.1 + line);
                 n = n.min(w - x % w);
                 let slot = self.block((cell.sheet, x / w, y / h))?;
@@ -259,6 +335,10 @@ impl Source {
                         *v = v.max(*level);
                     }
                 }
+            } else if let Some(land) = &self.land
+                && !land.contains(&(west, south))
+            {
+                out[done..done + n].fill(0.0);
             }
             done += n;
         }
@@ -417,41 +497,76 @@ fn settle(sum: f64, known: f64, all: f64) -> f32 {
     }
 }
 
-/// Encoded tiles in a temporary file, in any order.
+/// Encoded tiles, in any order: new ones in a temporary file, others in files
+/// that were there before.
 struct Spool {
-    file: Mutex<File>,
-    index: HashMap<u64, (u64, usize)>,
+    new: Mutex<File>,
+    /// Opened for every tile: there may be more than a process may hold open.
+    files: Vec<PathBuf>,
+    /// Number of the file counted from 1, 0 for the temporary one, place and
+    /// length there.
+    index: HashMap<u64, (usize, u64, usize)>,
     end: u64,
 }
 
 impl Spool {
     fn new(dir: &Path) -> Result<Self> {
         Ok(Self {
-            file: Mutex::new(tempfile::tempfile_in(dir)?),
+            new: Mutex::new(tempfile::tempfile_in(dir)?),
+            files: Vec::new(),
             index: HashMap::new(),
             end: 0,
         })
     }
 
+    /// Takes a file that has tiles in it; the caller adds them to the index.
+    fn add(&mut self, file: PathBuf) -> usize {
+        self.files.push(file);
+        self.files.len()
+    }
+
     fn push(&mut self, key: u64, blob: &[u8]) -> Result<()> {
-        let f = self.file.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let f = self.new.get_mut().unwrap_or_else(PoisonError::into_inner);
         f.seek(SeekFrom::Start(self.end))?;
         f.write_all(blob)?;
-        self.index.insert(key, (self.end, blob.len()));
+        self.index.insert(key, (0, self.end, blob.len()));
         self.end += blob.len() as u64;
         Ok(())
     }
 
     fn get(&self, key: u64) -> Result<Option<Vec<u8>>> {
-        let Some(&(at, len)) = self.index.get(&key) else {
+        let Some(&(file, at, len)) = self.index.get(&key) else {
             return Ok(None);
         };
         let mut blob = vec![0; len];
-        let mut f = self.file.lock().unwrap_or_else(PoisonError::into_inner);
-        f.seek(SeekFrom::Start(at))?;
-        f.read_exact(&mut blob)?;
+        let mut read = |f: &mut File| {
+            f.seek(SeekFrom::Start(at))?;
+            f.read_exact(&mut blob)
+        };
+        match file.checked_sub(1) {
+            Some(n) => read(&mut File::open(&self.files[n])?)?,
+            None => read(&mut self.new.lock().unwrap_or_else(PoisonError::into_inner))?,
+        }
         Ok(Some(blob))
     }
+}
+
+/// Makes and packs tiles in several threads.
+fn encode_all(
+    keys: &[u64],
+    step_cm: u16,
+    level: i32,
+    make: impl Fn(TileId) -> Result<Option<HeightTile>> + Sync,
+) -> Result<Vec<(TileId, Vec<u8>)>> {
+    let one = |key: &u64| {
+        let Some(tile) = TileId::from_key(*key) else {
+            return Ok(None);
+        };
+        let blob = make(tile)?.map(|h| h.encode(step_cm, level)).transpose()?;
+        Ok(blob.map(|b| (tile, b)))
+    };
+    let all: Vec<Option<_>> = keys.par_iter().map(one).collect::<Result<_>>()?;
+    Ok(all.into_iter().flatten().collect())
 }
 
 /// Samples from the next zoom: each is the mean of nine, weighted 1-2-1 both
@@ -547,29 +662,13 @@ fn write(src: Source, out: &Path, opts: &TerrainOptions, progress: Progress) -> 
             let done = (n * BATCH) as f32 / keys.len() as f32;
             let part = if base { 0.9 * done } else { 0.9 };
             progress(&step, part);
-            let blobs: Vec<Option<(TileId, Vec<u8>)>> = batch
-                .par_iter()
-                .map(|key| {
-                    let Some(tile) = TileId::from_key(*key) else {
-                        return Ok(None);
-                    };
-                    let heights = if base {
-                        base_tile(&src, tile)?
-                    } else {
-                        upper_tile(&spool, tile)?
-                    };
-                    let encode = |h: HeightTile| h.encode(opts.step_cm, opts.level);
-                    Ok(heights.map(encode).transpose()?.map(|b| (tile, b)))
-                })
-                .collect::<Result<_>>()?;
-            for (tile, blob) in blobs.into_iter().flatten() {
+            let make = |tile| match base {
+                true => base_tile(&src, tile),
+                false => upper_tile(&spool, tile),
+            };
+            for (tile, blob) in encode_all(batch, opts.step_cm, opts.level, make)? {
                 spool.push(tile.key(), &blob)?;
-                zoom.tiles += 1;
-                zoom.bytes += blob.len() as u64;
-                if blob.len() as u64 > zoom.max_bytes {
-                    zoom.max_bytes = blob.len() as u64;
-                    zoom.max_tile = format!("{z}/{}/{}", tile.x, tile.y);
-                }
+                zoom.count(tile, &blob);
             }
         }
         stats.zooms.push(zoom);

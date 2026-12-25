@@ -1,11 +1,12 @@
 //! Terrain from made-up cells whose heights are known everywhere.
 
+use geobuild::terrain::roots::{self, Ground, Input, Overview};
 use geobuild::terrain::{TerrainOptions, Water, build, build_world, verify};
 use geocore::Coord;
 use geocore::mercator::{TileId, unproject};
 use geoformat::raster::{BLOBS, CELLS, HeightTile, SAMPLES};
-use geoformat::{Container, FileKind};
-use std::collections::HashMap;
+use geoformat::{Container, ContainerWriter, FileKind};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// Rows of a cell; as many columns up to 50° of latitude, fewer beyond it.
@@ -388,4 +389,168 @@ fn builds_are_repeatable_and_bad_input_is_an_error() {
     assert_eq!(std::fs::read(&out).unwrap(), first);
     std::fs::write(&out, &first[..first.len() - 9]).unwrap();
     assert!(verify(&out).is_err());
+}
+
+/// An overview of the whole world with one height, to the zoom 7.
+fn flat(path: &Path, height: f32) {
+    let tile = HeightTile::new(vec![height; SAMPLES * SAMPLES]).unwrap();
+    let blob = tile.encode(10, 1).unwrap();
+    let mut w = ContainerWriter::create(path, FileKind::Raster).unwrap();
+    w.section(*b"META", br#"{"max_zoom": 7}"#).unwrap();
+    let all = (0..=7u8).flat_map(|z| (0..1u32 << (2 * z)).map(move |i| (z, i % (1 << z), i >> z)));
+    let mut keys: Vec<u64> = all.map(|(z, x, y)| TileId { z, x, y }.key()).collect();
+    keys.sort_unstable();
+    let mut b = w.blobs(BLOBS).unwrap();
+    keys.iter().for_each(|k| b.push(*k, &blob).unwrap());
+    b.finish().unwrap();
+    w.finish().unwrap();
+}
+
+/// What lies below the overview.
+fn read_deep(path: &Path) -> Tiles {
+    let c = Container::open(path, FileKind::Raster).unwrap();
+    let mut out = Tiles::new();
+    let blobs = c.blobs(BLOBS).unwrap();
+    let mut add = |key, blob: &[u8]| {
+        let t = TileId::from_key(key).filter(|t| t.z > 7);
+        out.extend(t.map(|t| (t, HeightTile::decode(blob).unwrap())));
+        Ok(())
+    };
+    blobs.for_each(&mut add).unwrap();
+    out
+}
+
+/// The same cells at once and in pieces, over the borders of the pieces.
+#[test]
+fn the_world_in_pieces() {
+    let dir = tempfile::tempdir().unwrap();
+    let hills = |x: f64, y: f64| (900.0 + 300.0 * (3.0 * x).sin() + 200.0 * (2.0 * y).cos()) as f32;
+    let coarse = dir.path().join("coarse.jgf");
+    flat(&coarse, 70.0);
+
+    // Two pieces side by side and two below: their corner is at 11.25, 48.92.
+    let cells = [(10, 48), (11, 48), (10, 49), (11, 49)];
+    let sheets = dir.path().join("sheets");
+    std::fs::create_dir(&sheets).unwrap();
+    for (w, s) in cells {
+        cell(&sheets, w, s, hills);
+    }
+    let whole = dir.path().join("whole.jgf");
+    build(&sheets, &whole, &opts(9), &|_, _| {}).unwrap();
+    let whole = read_tiles(&whole);
+
+    // There is land in the west that is not taken; all the rest is sea.
+    let mut land: HashSet<(i32, i32)> = cells.into();
+    land.insert((9, 48));
+    let ground = Ground {
+        rows: ROWS,
+        reduced: 1,
+        max_zoom: 9,
+        step_cm: opts(9).step_cm,
+        level: 3,
+        land: land.into(),
+        overview: Overview::open(&coarse).unwrap(),
+    };
+    let all = roots::roots(cells);
+    assert_eq!(all.len(), 4, "{all:?}");
+    let mut pieces = Vec::new();
+    for root in &all {
+        let near = geosource::cells::around(*root, roots::MARGIN);
+        let of = |c: &(i32, i32)| Input {
+            cell: *c,
+            path: sheets.join(format!("{}_{}.tif", c.1, c.0)),
+            reduced: 1,
+            foreign: false,
+        };
+        let inputs: Vec<Input> = near.iter().filter(|c| cells.contains(c)).map(of).collect();
+        let out = dir.path().join(roots::name(*root));
+        assert_eq!(roots::made_of(&out), None);
+        roots::make(&ground, *root, &inputs, [7; 32], &out).unwrap();
+        assert_eq!(roots::made_of(&out), Some([7; 32]));
+        pieces.push(out);
+    }
+    let out = dir.path().join("joined.jgf");
+    let join = |to: &Path| roots::join(&ground, &pieces, to, &opts(9), &|_, _| {});
+    join(&out).unwrap();
+    let joined = read_deep(&out);
+    let file = Container::open(&out, FileKind::Raster).unwrap();
+    let blobs = file.blobs(BLOBS).unwrap();
+    let paris = blobs.get(TileId { z: 7, x: 64, y: 44 }.key()).unwrap();
+    let all = 21_845 + joined.len() as u64;
+    assert_eq!(blobs.len(), all, "the overview stays");
+    assert!(HeightTile::decode(paris.unwrap()).unwrap().at(9, 9) == Some(70.0));
+    let mut same = 0;
+    for (t, h) in whole.iter().filter(|(t, _)| t.z > 7) {
+        for (i, (a, b)) in h.heights().iter().zip(joined[t].heights()).enumerate() {
+            assert!(!b.is_nan(), "{t:?} has a hole");
+            let n = CELLS as f64 * f64::from(1u32 << t.z);
+            let at = |t: u32, i: usize| (f64::from(t) * CELLS as f64 + i as f64) / n;
+            let (lon, lat) = unproject(at(t.x, i % SAMPLES), at(t.y, i / SAMPLES));
+            // Inside of the cells nothing tells the two ways apart.
+            if (10.05..11.95).contains(&lon) && (48.05..49.95).contains(&lat) {
+                assert_eq!(a, b, "{t:?} {lon} {lat}");
+                same += 1;
+            } else if t.z == 9 && lon < 9.9 && (48.05..48.95).contains(&lat) {
+                assert!((b - 70.0).abs() < 0.2, "land that was not taken: {b}");
+            } else if t.z == 9 && (lon > 12.05 || lat > 50.05 || lat < 47.95) {
+                assert!(b.abs() < 0.2, "sea at {lon} {lat}: {b}");
+            }
+        }
+    }
+    assert!(same > 100_000, "{same}");
+
+    // A piece that was damaged on the disk is told, not used.
+    let mut bytes = std::fs::read(&pieces[1]).unwrap();
+    let n = bytes.len();
+    bytes[n / 2] ^= 1;
+    std::fs::write(&pieces[1], bytes).unwrap();
+    assert!(join(&dir.path().join("again.jgf")).is_err());
+}
+
+/// A cell of another collection lies on the grid of the others.
+#[test]
+fn a_coarser_cell_fills_a_gap() {
+    let dir = tempfile::tempdir().unwrap();
+    let slope = |x: f64, y: f64| (100.0 * (x - 45.0) + 50.0 * (y - 39.0)) as f32;
+    let coarse = dir.path().join("coarse.jgf");
+    flat(&coarse, 0.0);
+    let fine = dir.path().join("fine");
+    let other = dir.path().join("other");
+    std::fs::create_dir(&fine).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    cell(&fine, 45, 39, slope);
+    cell(&other, 46, 39, slope);
+    let ground = Ground {
+        rows: ROWS,
+        reduced: 1,
+        max_zoom: 9,
+        step_cm: 10,
+        level: 3,
+        land: HashSet::from([(45, 39), (46, 39)]).into(),
+        overview: Overview::open(&coarse).unwrap(),
+    };
+    let input = |dir: &Path, w: i32, foreign| Input {
+        cell: (w, 39),
+        path: dir.join(format!("39_{w}.tif")),
+        reduced: 1,
+        foreign,
+    };
+    let inputs = [input(&other, 46, true), input(&fine, 45, false)];
+    let mut pieces = Vec::new();
+    for root in roots::roots([(45, 39), (46, 39)]) {
+        let out = dir.path().join(roots::name(root));
+        roots::make(&ground, root, &inputs, [0; 32], &out).unwrap();
+        pieces.push(out);
+    }
+    let out = dir.path().join("joined.jgf");
+    roots::join(&ground, &pieces, &out, &opts(9), &|_, _| {}).unwrap();
+    let mut seen = 0;
+    for (_, lon, lat, h) in samples(&read_deep(&out)).filter(|s| s.0.z == 9) {
+        if (45.1..46.9).contains(&lon) && (39.1..39.9).contains(&lat) {
+            let (h, want) = (h.unwrap(), slope(lon, lat));
+            assert!((h - want).abs() < 0.3, "{lon} {lat}: {h}, not {want}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 20, "{seen}");
 }
