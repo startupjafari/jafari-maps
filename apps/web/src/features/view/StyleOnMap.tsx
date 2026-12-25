@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { noPicture, STYLE_FACTS, useStyle, useWantedStyle } from '../../lib/settings';
-import { PictureOnMap } from '../layers/LayersOnMap';
+import { PictureOnMap } from '../layers/PictureOnMap';
 import { followCatalog, useCatalog } from '../layers/store';
 import { groundPicture } from './ground';
 

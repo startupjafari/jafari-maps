@@ -3,7 +3,7 @@ import type { CatalogLayer } from '../../lib/catalog';
 import { useSettings } from '../../lib/settings';
 import { useStore } from '../../lib/store';
 import { cameraStore, mapState, useMap } from '../../map/controller';
-import { PictureOnMap } from '../layers/LayersOnMap';
+import { PictureOnMap } from '../layers/PictureOnMap';
 import { followCatalog } from '../layers/store';
 import { shown, spinning, useGlobePictures, useSun } from './store';
 

@@ -1,0 +1,228 @@
+/* What time the map shows: islands over it */
+.overs {
+  position: absolute;
+  z-index: 3;
+  top: var(--dock);
+  right: var(--gap);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  width: min(360px, calc(100% - 2 * var(--gap)));
+  pointer-events: none;
+}
+.over {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 4px 10px 10px;
+  border: 1px solid var(--jf-border);
+  border-radius: var(--jf-radius-lg);
+  background: var(--jf-surface);
+  box-shadow: var(--jf-shadow-lg);
+  pointer-events: auto;
+}
+.over__head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline: -6px;
+}
+.over__open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: var(--jf-radius-md);
+  font-weight: 600;
+  text-align: left;
+}
+.over__open:hover {
+  background: var(--jf-surface-hover);
+}
+.over__open > svg {
+  flex: none;
+  color: var(--jf-text-secondary);
+}
+.over__open > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Not under a sheet: the map stays a forecast while one is read. */
+.stage:has(> .sheet[data-side='right']) > .overs {
+  right: auto;
+  left: var(--gap);
+}
+@media (max-width: 719px) {
+  .overs {
+    top: calc(102px + env(safe-area-inset-top));
+  }
+  /* Between the buttons and a sheet there is room for the time only. */
+  .stage:has(> .sheet) > .overs .color-scale {
+    display: none;
+  }
+}
+
+.timeline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.timeline__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--jm-text-small);
+}
+.timeline__head > b {
+  font-weight: 600;
+}
+.timeline .jm-field__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.timeline__row {
+  display: flex;
+  align-items: center;
+  margin-inline: -8px;
+}
+.timeline__line {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 4px;
+}
+/* Under the middles of the thumb at both ends of the slider */
+.timeline__days {
+  position: relative;
+  height: 16px;
+  margin: -12px 8px 0;
+  pointer-events: none;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-caption);
+  line-height: 16px;
+}
+.timeline__days > span {
+  position: absolute;
+  left: calc(var(--at) * 100%);
+  padding-left: 4px;
+  border-left: 1px solid var(--jf-border-strong);
+  white-space: nowrap;
+}
+.timeline__days > i {
+  position: absolute;
+  top: -10px;
+  height: 14px;
+  left: calc(var(--at) * 100% - 1px);
+  width: 2px;
+  background: var(--jf-text);
+}
+.timeline__past {
+  color: var(--jf-warning-text);
+}
+
+.color-scale {
+  display: grid;
+  gap: 4px;
+}
+.color-scale__title {
+  font-size: var(--jm-text-caption);
+}
+.color-scale__steps {
+  display: flex;
+  height: 30px;
+}
+.color-scale__steps > span {
+  position: relative;
+  flex: 1;
+}
+.color-scale__steps i {
+  display: block;
+  height: 12px;
+  border-block: 1px solid var(--jf-control-border);
+}
+.color-scale__steps > span:first-child > i {
+  border-left: 1px solid var(--jf-control-border);
+  border-radius: 3px 0 0 3px;
+}
+.color-scale__steps > span:last-child > i {
+  border-right: 1px solid var(--jf-control-border);
+  border-radius: 0 3px 3px 0;
+}
+.color-scale__steps b {
+  position: absolute;
+  top: 14px;
+  left: 0;
+  font-size: var(--jm-text-caption);
+  font-weight: 400;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.color-scale__steps > span + span > b {
+  translate: -50%;
+}
+
+.hours__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-inline: -8px;
+  font-weight: 550;
+}
+.hours {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--jm-text-small);
+}
+.hours th,
+.hours td {
+  padding: 7px 2px;
+  border-top: 1px solid var(--jf-border);
+  font-weight: 400;
+  text-align: right;
+  white-space: nowrap;
+}
+.hours thead th {
+  border-top: 0;
+  color: var(--jf-text-secondary);
+}
+.hours thead [data-past] {
+  color: var(--jf-warning-text);
+}
+.hours thead th + th {
+  width: 16.5%;
+}
+.hours tr > :first-child {
+  padding-left: 0;
+  overflow-wrap: break-word;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-caption);
+  line-height: 1.3;
+  text-align: left;
+  white-space: normal;
+}
+.hours [data-now] {
+  background: var(--jf-accent-soft);
+}
+.hours thead [data-now]:not([data-past]) {
+  color: var(--jf-text);
+}
+.hours td > svg {
+  margin-left: 2px;
+  vertical-align: -2px;
+}
+@media (forced-colors: active) {
+  .color-scale__steps i,
+  .timeline__days > i {
+    forced-color-adjust: none;
+  }
+  .hours thead [data-now] {
+    outline: 1px solid Highlight;
+  }
+}

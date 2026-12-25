@@ -29,7 +29,13 @@ export interface LayerTime {
   fetched: number | null;
   /** Of a model: when its run began. */
   issued?: number | null;
+  /** How long after that the data is fresh, milliseconds. */
+  freshFor?: number | null;
+  /** The pictures of a source are of a day, or gathered over a month or a year. */
+  dated?: Dated;
 }
+/** What the date of a picture is exact to. */
+export type Dated = 'day' | 'month' | 'year';
 /** A time a model has a picture for; a sum also has the beginning of its interval. */
 export interface ModelTime {
   at: number;
@@ -52,6 +58,21 @@ export interface LegendEntry {
   color: string;
   names: Names;
 }
+export interface LayerRaster {
+  version: string;
+  minZoom: number;
+  maxZoom: number;
+  bbox: Bounds;
+  detail: { bbox: Bounds; maxZoom: number } | null;
+  layer: string | null;
+  /** The quantity of a model: `temperature`, `wind`, `clouds-low`. */
+  field: string | null;
+  times: ModelTime[];
+  versions: PictureVersion[];
+  dated: Dated;
+  /** A place is photographed on days of its own: a day has pictures of some places only. */
+  places: boolean;
+}
 export interface CatalogLayer {
   id: string;
   group: string;
@@ -71,7 +92,7 @@ export interface CatalogLayer {
   source: LayerSource | null;
   time: LayerTime | null;
   status: Status;
-  raster: { version: string; minZoom: number; maxZoom: number; bbox: Bounds; detail: { bbox: Bounds; maxZoom: number } | null; layer: string | null; times: ModelTime[]; versions: PictureVersion[] } | null;
+  raster: LayerRaster | null;
   legend: LegendEntry[];
   /** What the data is and is not, in the words of the description of the source. */
   about: Names;
@@ -116,13 +137,15 @@ function source(v: unknown): LayerSource | null {
   const name = text(v.name) || id;
   return { id, name, names: names(v.names), license: text(v.license), attribution: text(v.attribution) || name, url: webLink(v.url) ?? '', notice: text(v.notice) || undefined };
 }
+const freshFor = (v: unknown) => ((number(v) ?? 0) > 0 ? number(v)! * 1000 : null);
 const time = (v: unknown): LayerTime | null =>
-  isObject(v) ? { kind: oneOf(v.kind, ['observation', 'forecast', 'reference'], 'reference'), observed: timeOf(v.observed), fetched: timeOf(v.fetched), issued: timeOf(v.issued) } : null;
+  isObject(v) ? { kind: oneOf(v.kind, ['observation', 'forecast', 'reference'], 'reference'), observed: timeOf(v.observed), fetched: timeOf(v.fetched), issued: timeOf(v.issued), freshFor: freshFor(v.fresh_for) } : null;
 const modelTimes = (v: unknown): ModelTime[] =>
   list(v)
     .flatMap((x) => (timeOf(x.at) === null ? [] : [{ at: timeOf(x.at)!, since: timeOf(x.since) }]))
     .sort((a, b) => a.at - b.at);
 
+const DATED = ['day', 'month', 'year'] as const;
 /** Newest first. */
 const pictureVersions = (v: unknown): PictureVersion[] =>
   list(v)
@@ -152,9 +175,21 @@ function layer(l: Record<string, unknown>): CatalogLayer {
     classes: Array.isArray(l.classes) ? l.classes.filter((c) => typeof c === 'string') : [],
     categories: list(l.categories).map((c) => ({ id: text(c.id), names: names(c.names), count: number(c.count), color: hex(c.color) })),
     source: source(l.source),
-    time: t,
+    time: t && raster ? { ...t, dated: oneOf(raster.dated, DATED, 'day') } : t,
     status: oneOf(l.status, STATUSES, 'local'),
-    raster: raster && { version: String(raster.version ?? ''), minZoom: number(raster.min_zoom) ?? 0, maxZoom: number(raster.max_zoom) ?? 0, bbox: raster.bbox as Bounds, detail: isObject(raster.detail) && isBounds(raster.detail.bbox) ? { bbox: raster.detail.bbox, maxZoom: number(raster.detail.max_zoom) ?? 0 } : null, layer: text(raster.layer) || null, times: modelTimes(raster.times), versions: pictureVersions(raster.versions) },
+    raster: raster && {
+      version: String(raster.version ?? ''),
+      minZoom: number(raster.min_zoom) ?? 0,
+      maxZoom: number(raster.max_zoom) ?? 0,
+      bbox: raster.bbox as Bounds,
+      detail: isObject(raster.detail) && isBounds(raster.detail.bbox) ? { bbox: raster.detail.bbox, maxZoom: number(raster.detail.max_zoom) ?? 0 } : null,
+      layer: text(raster.layer) || null,
+      field: text(raster.field) || null,
+      times: modelTimes(raster.times),
+      versions: pictureVersions(raster.versions),
+      dated: oneOf(raster.dated, DATED, 'day'),
+      places: raster.places === true,
+    },
     legend: list(l.legend).flatMap((e) => (hex(e.color) ? [{ color: hex(e.color)!, names: names(e.names) }] : [])),
     about: names(l.about),
     closed: l.readiness === 'needs_agreement' || l.readiness === 'unavailable' ? { by: l.readiness, reason: names(l.reason) } : null,
@@ -402,8 +437,10 @@ export interface PointValue {
 export interface PointForecast {
   names: Names;
   issued: number | null;
+  freshFor: number | null;
   status: Status;
-  fields: { id: string; names: Names; unit: string }[];
+  /** `calculated`: by our server from other quantities of the model. */
+  fields: { id: string; names: Names; unit: string; calculated: boolean }[];
   times: { at: number; values: Record<string, PointValue> }[];
   source: LayerSource | null;
 }
@@ -420,8 +457,9 @@ export function readForecast(v: unknown): PointForecast {
   return {
     names: names(o.names),
     issued: timeOf(o.issued),
+    freshFor: freshFor(o.fresh_for),
     status: oneOf(o.status, STATUSES, 'local'),
-    fields: list(o.fields).map((f) => ({ id: text(f.id), names: names(f.names), unit: text(f.unit) })),
+    fields: list(o.fields).map((f) => ({ id: text(f.id), names: names(f.names), unit: text(f.unit), calculated: f.calculated === true })),
     times: list(o.times).flatMap((x) => (timeOf(x.at) === null ? [] : [{ at: timeOf(x.at)!, values: values(x.values) }])),
     source: source(o.source),
   };
@@ -429,9 +467,32 @@ export function readForecast(v: unknown): PointForecast {
 export const getForecast = (id: string, [lon, lat]: LngLat, signal?: AbortSignal) =>
   api<unknown>(`/sources/${encodeURIComponent(id)}/forecast?${new URLSearchParams({ lon: lon.toFixed(4), lat: lat.toFixed(4) })}`, { signal }).then(readForecast);
 
-/** `at` is one of the times of the layer, for those of a model. */
-export const imageUrl = (l: CatalogLayer, at: number | null = null) => {
-  const base = `/api/v1/sources/${encodeURIComponent(l.source?.id ?? l.id)}/images/${encodeURIComponent(l.raster?.version ?? '')}`;
+/** A day the server has pictures of; with a point, of that place. */
+export interface PictureDay extends PictureVersion {
+  /** The deepest zoom of the place on that day. */
+  zoom: number | null;
+  /** Shares of the country or of the place, 0..1. */
+  cloud: number | null;
+  covered: number | null;
+}
+const share = (v: unknown) => {
+  const n = number(v);
+  return n !== null && n >= 0 && n <= 1 ? n : null;
+};
+/** Newest first. */
+export function readDates(v: unknown): PictureDay[] {
+  const days = new Map(list(isObject(v) ? v.days : null).map((d) => [String(d.version), d]));
+  return pictureVersions([...days.values()]).map((p) => {
+    const d = days.get(p.version)!;
+    return { ...p, zoom: number(d.zoom), cloud: share(d.cloud), covered: share(d.covered) };
+  });
+}
+export const getDates = (id: string, at: LngLat | null, signal?: AbortSignal) =>
+  api<unknown>(`/sources/${encodeURIComponent(id)}/dates${at ? `?${new URLSearchParams({ lon: at[0].toFixed(3), lat: at[1].toFixed(3) })}` : ''}`, { signal }).then(readDates);
+
+/** `at` is one of the times of the layer, for those of a model; `version` is one of its days. */
+export const imageUrl = (l: CatalogLayer, at: number | null = null, version: string = l.raster?.version ?? '') => {
+  const base = `/api/v1/sources/${encodeURIComponent(l.source?.id ?? l.id)}/images/${encodeURIComponent(version)}`;
   const which = at !== null && l.raster?.layer ? `?${new URLSearchParams({ layer: l.raster.layer, time: new Date(at).toISOString() })}` : '';
   return (z: number, x: number, y: number) => `${base}/${z}/${x}/${y}${which}`;
 };

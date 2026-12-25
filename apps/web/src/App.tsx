@@ -7,7 +7,6 @@ import { Boundary } from './features/Boundary';
 import { Console, MapControls, Position, ScaleBar } from './features/console/Console';
 import { Quick } from './features/console/Quick';
 import { Credits } from './features/DatasetFacts';
-import { ForecastBar } from './features/forecast/ForecastBar';
 import { LayerCredits } from './features/layers/LayerCredits';
 import { LayersOnMap } from './features/layers/LayersOnMap';
 import { MeasureOverlay } from './features/measure/MeasureOverlay';
@@ -275,7 +274,6 @@ function Workspace() {
         <h1 className="jm-sr">{t.app.name}</h1>
         <div id="map" ref={container} className="map" />
         <MapNotices />
-        <ForecastBar />
         <div className="credit">
           <Position />
           {!phone && <ScaleBar />}

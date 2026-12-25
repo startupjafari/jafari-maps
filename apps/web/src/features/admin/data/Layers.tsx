@@ -1,8 +1,9 @@
 import { Button } from '@jafari/maps-ui';
 import { useLang, useT } from '../../../i18n';
+import { pictureDate } from '../../../i18n/satellite';
 import { useFormat } from '../../../lib/format';
 import { go } from '../../../lib/nav';
-import { isRaster, type SourceState } from '../../../lib/sources';
+import { hasDate, isRaster, type SourceState } from '../../../lib/sources';
 import { amountOf, nameOfSource, StatusTag } from '../sources/parts';
 import { Table } from '../Table';
 
@@ -26,7 +27,7 @@ export function Layers({ list }: { list: readonly SourceState[] }) {
         { key: 'state', label: d.state, cell: (s) => <StatusTag status={s.status} /> },
         { key: 'version', label: t.admin.center.version, num: true, cell: (s) => <span className="line">{s.current!.version}</span> },
         { key: 'objects', label: d.objects, num: true, cell: (s) => <span className="line">{amountOf(t, s.current!.objects, isRaster(s), f.number)}</span> },
-        { key: 'observed', label: d.observed, num: true, cell: (s) => time(s.current!.observed) },
+        { key: 'observed', label: d.observed, num: true, cell: (s) => (hasDate(s) ? <span className="line">{pictureDate(lang, s.current!.observed! * 1000, s.definition.raster?.dated ?? 'day')}</span> : time(s.current!.observed)) },
         { key: 'fetched', label: d.fetched, num: true, cell: (s) => time(s.current!.fetched) },
       ]}
       actions={(s) => (

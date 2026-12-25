@@ -1,7 +1,8 @@
 import { Note, Skeleton, toast } from '@jafari/maps-ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLang, useT } from '../../../i18n';
-import { type DataStatus, getHistory, getJobs, getPackages, getUpdates, getUploads, isLive, type Job, startJob } from '../../../lib/datacenter';
+import { picturesDict } from '../../../i18n/pictures';
+import { type DataStatus, getHistory, getJobs, getPackages, getPictures, getUpdates, getUploads, isLive, type Job, startJob } from '../../../lib/datacenter';
 import { explain } from '../../../lib/errors';
 import { useFormat } from '../../../lib/format';
 import { anyName, getSources, isRaster } from '../../../lib/sources';
@@ -13,7 +14,8 @@ import { History } from './History';
 import { jobPart, Jobs } from './Jobs';
 import { Layers } from './Layers';
 import { Packages } from './Packages';
-import { problem } from './parts';
+import { jobName, pictureProblem, problem } from './parts';
+import { Pictures } from './Pictures';
 import { PreviewDialog } from './PreviewDialog';
 import { Repository } from './Repository';
 import { Trust } from './Trust';
@@ -29,7 +31,9 @@ export function DataCenter({ status }: { status: Live<DataStatus> & { data: Data
   const d = t.admin.center;
   const lang = useLang();
   const u = t.admin.updates;
+  const c = picturesDict[lang];
   const packages = useLive(getPackages);
+  const pictures = useLive(getPictures);
   const layers = useLive(getSources);
   const updates = useLive(getUpdates);
   const history = useLive(getHistory);
@@ -45,8 +49,8 @@ export function DataCenter({ status }: { status: Live<DataStatus> & { data: Data
   };
 
   const refresh = useCallback(async () => {
-    await Promise.all([status, packages, uploads, layers, updates, history].map((x) => x.reload()));
-  }, [status.reload, packages.reload, uploads.reload, layers.reload, updates.reload, history.reload]);
+    await Promise.all([status, packages, pictures, uploads, layers, updates, history].map((x) => x.reload()));
+  }, [status.reload, packages.reload, pictures.reload, uploads.reload, layers.reload, updates.reload, history.reload]);
 
   // A finished upload is a new package.
   const finished = useFinished();
@@ -69,8 +73,8 @@ export function DataCenter({ status }: { status: Live<DataStatus> & { data: Data
       return (old ? isLive(old) || old.state === 'paused' : true) && ['done', 'failed', 'cancelled'].includes(j.state);
     });
     for (const j of ended)
-      if (j.state === 'done') toast({ install: d.doneInstall, verify: d.doneVerify, export: d.doneExport, download: u.doneDownload }[j.kind](j.target));
-      else if (j.state === 'failed') toast(`${d.failedJob(j.target)}. ${problem(t, j.error)}`, { tone: 'error' });
+      if (j.state === 'done') toast({ install: d.doneInstall, pictures: c.done, verify: d.doneVerify, export: d.doneExport, download: u.doneDownload }[j.kind](j.target));
+      else if (j.state === 'failed') toast(`${d.failedJob(j.target)}. ${j.kind === 'pictures' ? pictureProblem(t, lang, j.error) : problem(t, j.error)}`, { tone: 'error' });
     if (ended.length) void refresh();
   }, [jobs.data]);
 
@@ -127,13 +131,26 @@ export function DataCenter({ status }: { status: Live<DataStatus> & { data: Data
       <section className="block" aria-labelledby="dc-packages">
         <h2 id="dc-packages">{d.packages}</h2>
         {packages.data ? (
-          <Packages packages={packages.data} uploads={uploads.data ?? []} installed={s.datasets} free={s.disk.free} onChange={refresh} onPreview={setPreview} />
+          <Packages packages={packages.data} uploads={uploads.data ?? []} taken={pictures.data?.map((p) => p.file) ?? []} installed={s.datasets} free={s.disk.free} onChange={refresh} onPreview={setPreview} />
         ) : packages.error ? (
           <Failure error={packages.error} retry={() => void packages.reload()} />
         ) : (
           <TableSkeleton />
         )}
       </section>
+      {/* An older server does not know them. */}
+      {!(pictures.error?.status === 404 && !pictures.data) && (
+        <section className="block" aria-labelledby="dc-pictures">
+          <h2 id="dc-pictures">{c.title}</h2>
+          {pictures.data ? (
+            <Pictures files={pictures.data} free={s.disk.free} name={name} onChange={refresh} onJob={begun} />
+          ) : pictures.error ? (
+            <Failure error={pictures.error} retry={() => void pictures.reload()} />
+          ) : (
+            <TableSkeleton />
+          )}
+        </section>
+      )}
       <section className="block" aria-labelledby="dc-jobs">
         <h2 id="dc-jobs">{d.jobs}</h2>
         {jobs.data ? (
@@ -169,6 +186,7 @@ export function DataCenter({ status }: { status: Live<DataStatus> & { data: Data
 
 function Summary({ status: s, now }: { status: DataStatus; now: Job | undefined }) {
   const t = useT();
+  const lang = useLang();
   const f = useFormat();
   const d = t.admin.center;
   const { total, free } = s.disk;
@@ -188,7 +206,7 @@ function Summary({ status: s, now }: { status: DataStatus; now: Job | undefined 
       <div>
         <dt>{d.now}</dt>
         <dd>
-          <b>{now ? `${d.job[now.kind]}: ${now.target}` : d.idle}</b>
+          <b>{now ? `${jobName(t, lang, now.kind)}: ${now.target}` : d.idle}</b>
           {now && <span className="muted jm-num">{`${d.state[now.state]}, ${Math.round(jobPart(now) * 100)}\u00A0%`}</span>}
         </dd>
       </div>

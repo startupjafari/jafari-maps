@@ -3,18 +3,20 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLang, useT } from '../../i18n';
 import { num } from '../../i18n/plural';
 import type { Dict } from '../../i18n/ru';
-import { type CatalogLayer, type LayerMarks, type Mark, imageUrl, isBase, nameOf } from '../../lib/catalog';
+import { type CatalogLayer, type LayerMarks, type Mark, isBase, nameOf } from '../../lib/catalog';
 import { SINGLE_ZOOM } from '../../lib/grid';
 import { go, useNav } from '../../lib/nav';
 import { markTitle } from '../../lib/thingName';
 import { useTheme } from '../../lib/settings';
 import { useMap, useMapClick, useMapColors, useOverlay } from '../../map/controller';
-import { useForecasts, useForecastTime } from '../forecast/store';
 import { OPENS } from '../object/subject';
 import { classOpacity, draw, type Drawn } from './draw';
 import { StatisticsOnMap } from '../statistics/StatisticsOnMap';
+import { ForecastPicture } from '../weather/ForecastPicture';
+import { isForecast, useForecasts } from '../weather/store';
 import { useMarkLoader, useMarks } from './marks';
 import { openGroup, openMark, openObject } from './pick';
+import { PictureOnMap } from './PictureOnMap';
 import { asDrawn, asRing, type Card, cardOf, drawRings, gather, type Grid, type Look, type Ring, ringLayers, sharesOf, type Single, singlesOf, type Slice, slices, together } from './rings';
 import { followCatalog, isOn, opacityOf, useCatalog, useOpacities } from './store';
 
@@ -125,6 +127,7 @@ export function LayersOnMap() {
     .map((l) => {
       const look = { layer: l, opacity: opacityOf(l, opacities) };
       if (l.statistics) return <StatisticsOnMap key={l.id} {...look} />;
+      if (isForecast(l)) return <ForecastPicture key={l.id} {...look} />;
       if (l.geometry === 'raster') return <PictureOnMap key={l.id} {...look} />;
       return <MarksOnMap key={l.id} {...look} marks={shown[l.id]} />;
     });
@@ -191,25 +194,6 @@ function MarksOnMap({ layer, marks, opacity }: { layer: CatalogLayer; marks: Lay
     if (drawn && marks) onMap.set(layer.id, { layer, marks, drawn });
     return () => void onMap.delete(layer.id);
   }, [layer, marks, drawn]);
-  return null;
-}
-
-export function PictureOnMap({ layer, opacity, id = `cat/${layer.id}`, order = 0, light = 'always' }: { layer: CatalogLayer; opacity: number; id?: string; order?: number; /** `night`: only where the Sun is down. */ light?: 'always' | 'night' }) {
-  const map = useMap();
-  const r = layer.raster;
-  const at = useForecastTime(layer)?.at ?? null;
-  // A part of the picture is there closer than the rest: outside it has nothing at those zooms.
-  const closer = useMarks((s) => {
-    const v = s.view?.bbox;
-    const b = r?.detail?.bbox;
-    return !!v && !!b && v[0] >= b[0] && v[1] >= b[1] && v[2] <= b[2] && v[3] <= b[3];
-  });
-  useEffect(() => {
-    const part = closer ? r?.detail : null;
-    if (r) map?.setImageOverlay(id, { url: imageUrl(layer, at), minZoom: r.minZoom, maxZoom: part?.maxZoom ?? r.maxZoom, bounds: part?.bbox ?? r.bbox, opacity, order, light });
-    // Another version has other addresses.
-  }, [map, id, r?.version, at, closer, opacity, order, light]);
-  useEffect(() => () => map?.setImageOverlay(id, null), [map, id]);
   return null;
 }
 

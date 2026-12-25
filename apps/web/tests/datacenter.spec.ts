@@ -107,7 +107,7 @@ test('packages that cannot be installed say why', async ({ page }) => {
 
   const input = packages.locator('input[type=file]');
   await input.setInputFiles([jmp('photo.png', 10), jmp('карта (1).jmp', 10), jmp('big.jmp', 6 * MB), jmp('broken.jmp', 10)]);
-  await expect(packages.getByRole('alert')).toContainText(['photo.png: это не пакет карты', 'карта (1).jmp: переименуйте файл', 'Не хватит места: нужно 6 МБ, свободно 5 МБ', 'Файл broken.jmp уже есть']);
+  await expect(packages.getByRole('alert')).toContainText(['photo.png: нужен пакет карты', 'карта (1).jmp: переименуйте файл', 'Не хватит места: нужно 6 МБ, свободно 5 МБ', 'Файл broken.jmp уже есть']);
   expect(fake.log).toEqual([]);
 });
 

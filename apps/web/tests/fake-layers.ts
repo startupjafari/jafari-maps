@@ -40,13 +40,21 @@ const at = (i: number) => new Date(RUN + i * 21_600_000).toISOString();
 export const modelLayer = (id: string, title: string, sum = false, o: Json = {}) =>
   live(`model_${id}`, title, '#1971c2', 'cloud-rain', {
     geometry: 'raster', count: null, source: source('model', 'Служба прогнозов'), time: { kind: 'forecast', observed: at(0), fetched: ago(30), issued: at(0), fresh_for: 129600 },
-    raster: { version: 7, min_zoom: 0, max_zoom: 7, bbox: [-180, -90, 180, 90], layer: id, times: Array.from({ length: 12 }, (_, i) => ({ at: at(i + 1), since: sum ? at(i) : null })) },
-    legend: [{ color: '#c6dbef', names: names('0,2…1 мм') }], ...o,
+    raster: { version: 7, min_zoom: 0, max_zoom: 7, bbox: [-180, -90, 180, 90], layer: id, field: id === 'rain' ? 'precipitation' : id, times: Array.from({ length: 12 }, (_, i) => ({ at: at(i + 1), since: sum ? at(i) : null })) },
+    legend: [{ color: '#c6dbef', names: names('0,2…1 мм', '0,2…1 мм', '0.2…1 mm') }, { color: '#6baed6', names: names('1…5 мм', '1…5 мм', '1…5 mm') }, { color: '#08519c', names: names('≥ 5 мм', '≥ 5 мм', '≥ 5 mm') }], ...o,
+  });
+/** Pictures by days; a place is not in all of them. */
+const DAYS = [{ version: 3, at: '2026-09-10', current: true }, { version: 2, at: '2023-07-04', current: false }, { version: 1, at: '2019-06-25', current: false }];
+export const pictureLayer = () =>
+  live('days', 'Снимки по датам', '#1971c2', 'satellite', {
+    geometry: 'raster', theme: 'satellite', count: null, status: 'local', time: { kind: 'observation', observed: '2026-09-10T00:00:00Z', fetched: ago(30), fresh_for: 315360000 },
+    raster: { version: 3, min_zoom: 8, max_zoom: 8, bbox: [46, 40, 88, 56], detail: { bbox: [46, 40, 88, 56], max_zoom: 12 }, dated: 'day', places: true, versions: DAYS },
+    about: names('Снимки приведены к одному виду и показаны по дням.'),
   });
 const pointForecast = () => ({
   id: 'model', names: names('Служба прогнозов'), kind: 'forecast', position: [76.9, 43.2], issued: at(0), fetched: ago(30), fresh_for: 129600, status: 'current', source: source('model', 'Служба прогнозов'),
-  fields: [{ id: 'temperature', names: names('Температура'), unit: '°C' }, { id: 'precipitation', names: names('Осадки'), unit: 'mm' }, { id: 'wind', names: names('Ветер'), unit: 'm/s' }],
-  times: Array.from({ length: 12 }, (_, i) => ({ at: at(i + 1), values: { temperature: { value: i - 7.5 }, precipitation: { value: 1.2, since: at(i) }, ...(i ? { wind: { value: 4, from: 225 } } : {}) } })),
+  fields: [{ id: 'temperature', names: names('Температура'), unit: '°C' }, { id: 'precipitation', names: names('Осадки'), unit: 'mm' }, { id: 'wind', names: names('Ветер'), unit: 'm/s' }, { id: 'humidity', names: names('Влажность'), unit: '%', calculated: true }],
+  times: Array.from({ length: 12 }, (_, i) => ({ at: at(i + 1), values: { temperature: { value: i - 7.5 }, precipitation: { value: 1.2, since: at(i) }, humidity: { value: 71 }, ...(i ? { wind: { value: 4, from: 225 } } : {}) } })),
 });
 const GROUPS = [{ id: 'services', names: names('Услуги и учреждения') }, { id: 'transport', names: names('Транспорт') }, { id: 'nature', names: names('Природа') }, { id: 'live', names: names('Наблюдения и прогнозы') }];
 
@@ -90,6 +98,8 @@ export class FakeLayers {
   /** Addresses of the pictures of a model and of the places asked for. */
   times: URLSearchParams[] = [];
   places: URLSearchParams[] = [];
+  /** Versions of pictures without a time. */
+  versions: string[] = [];
 
   async install(page: Page) {
     await page.route(/\/api\/v1\/catalog\?/, (r) => {
@@ -103,6 +113,9 @@ export class FakeLayers {
       this.places.push(new URL(r.request().url()).searchParams);
       return r.fulfill({ json: pointForecast() });
     });
+    await page.route(/\/api\/v1\/sources\/[^/]+\/dates/, (r) =>
+      r.fulfill({ json: { id: 'days', dated: 'day', places: true, days: DAYS.slice(1).map((d) => ({ ...d, tiles: 40, zoom: 12, cloud: 0.012, covered: 1 })) } }),
+    );
     await page.route(/\/snapshot$/, (r) =>
       this.camera === 'ok'
         ? r.fulfill({ contentType: 'image/png', headers: { 'last-modified': new Date(Date.now() - 120_000).toUTCString() }, body: png(90, 110, 130, 255, 160) })
@@ -112,6 +125,7 @@ export class FakeLayers {
       this.pictures += 1;
       const p = new URL(r.request().url()).searchParams;
       if (p.has('time')) this.times.push(p);
+      else this.versions.push(new URL(r.request().url()).pathname.split('/')[6]!);
       return r.fulfill({ contentType: 'image/png', body: png(224, 49, 49, 120, 256) });
     });
   }

@@ -1,16 +1,17 @@
 import { Button } from '@jafari/maps-ui';
 import { useState } from 'react';
-import { useT } from '../../../i18n';
+import { useLang, useT } from '../../../i18n';
 import type { HistoryEntry } from '../../../lib/datacenter';
 import { useFormat } from '../../../lib/format';
 import { Table } from '../Table';
-import { problem } from './parts';
+import { isPictureFile, pictureProblem, problem } from './parts';
 
 const SHOWN = 8;
 
 export function History({ list, name }: { list: readonly HistoryEntry[]; name(id: string): string }) {
   const t = useT();
   const f = useFormat();
+  const lang = useLang();
   const u = t.admin.updates;
   const a = t.admin.audit;
   const [all, setAll] = useState(false);
@@ -30,7 +31,7 @@ export function History({ list, name }: { list: readonly HistoryEntry[]; name(id
               <>
                 {(u.actions as Record<string, string>)[h.action] ?? h.action}{' '}
                 {h.older && <span className="tag tag--warning">{u.olderShort}</span>}
-                {!h.ok && <span className="line danger">{problem(t, h.error)}</span>}
+                {!h.ok && <span className="line danger">{isPictureFile(h.package) ? pictureProblem(t, lang, h.error) : problem(t, h.error)}</span>}
               </>
             ),
           },

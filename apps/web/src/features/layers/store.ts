@@ -129,6 +129,13 @@ export function toggleKind(l: CatalogLayer, id: string) {
   choose(l, list.length === all.length ? true : list.length ? list : false);
 }
 
+/** One of a family on the map, or none of it. */
+export function showOnly(family: readonly CatalogLayer[], l: CatalogLayer | null) {
+  const { layers } = nav.get();
+  refine({ layers: Object.fromEntries(Object.entries(layers).filter(([id]) => id === l?.id || !family.some((x) => x.id === id))) });
+  if (l) choose(l, true);
+}
+
 export const allOff = () => refine({ layers: {} });
 
 // ------------------------------------------------------------ look and filter --
@@ -136,8 +143,8 @@ export const allOff = () => refine({ layers: {} });
 const isShares = (v: unknown): v is Record<string, number> => isObject(v) && Object.values(v).every((x) => typeof x === 'number' && x >= 0.1 && x <= 1);
 const looks = createStore<{ opacity: Readonly<Record<string, number>> }>({ opacity: load('layerOpacity', isShares, {}) });
 export const useOpacities = () => useStore(looks, (s) => s.opacity);
-/** A picture covers the map under it, a point does not. */
-export const opacityOf = (l: CatalogLayer, all: Readonly<Record<string, number>>) => all[l.id] ?? (l.geometry === 'raster' ? 0.7 : l.statistics ? 0.8 : 1);
+/** Colours over the map let it through, a point covers little of it, and a pale picture of the Earth would be of another colour. */
+export const opacityOf = (l: CatalogLayer, all: Readonly<Record<string, number>>) => all[l.id] ?? (l.geometry === 'raster' && l.theme !== 'satellite' ? 0.7 : l.statistics ? 0.8 : 1);
 export function setOpacity(id: string, v: number) {
   const opacity = { ...looks.get().opacity, [id]: v };
   looks.set({ opacity });
