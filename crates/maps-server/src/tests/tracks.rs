@@ -24,6 +24,13 @@ async fn send(c: &mut Client, device: &str, points: Vec<Value>) -> Reply {
     c.post("/api/v1/tracks/points", body).await
 }
 
+/// An administrator lets everybody in the organization see the device.
+async fn open(c: &mut Client, device: &str) {
+    let path = format!("/api/v1/tracks/devices/{device}");
+    let access = json!({"access": {"role": "viewer", "users": null}});
+    assert_eq!(c.json("PATCH", &path, access).await.status, 200);
+}
+
 fn devices(r: &Reply) -> Vec<String> {
     let v = r.json();
     let list = v.get("devices").unwrap_or(&v).as_array().unwrap().clone();
@@ -106,6 +113,8 @@ async fn points_become_a_track() {
     );
 
     let track = format!("/api/v1/tracks/test-1?from={}", at(4000));
+    assert_eq!(read.get(&track).await.status, 404, "not opened yet");
+    open(&mut owner, "test-1").await;
     let v = read.get(&track).await.json();
     let parts = v["segments"].as_array().unwrap();
     assert_eq!(
@@ -148,6 +157,7 @@ async fn points_become_a_track() {
         0
     );
     send(&mut write, "test-2", vec![point(700, 70.0)]).await;
+    open(&mut owner, "test-2").await;
     let v = read.get(LATEST).await.json();
     assert_eq!(v["devices"][1]["stale"], true);
 
@@ -201,6 +211,23 @@ async fn only_those_who_may_see_a_device_see_it() {
     assert_eq!(b.delete(path).await.status, 404);
     // The same id elsewhere is another device.
     send(&mut wb, "same", vec![point(5, 60.0)]).await;
+    // A new device is for administrators until one of them opens it.
+    let mut max = s.user(&mut a, "max", "editor").await;
+    let mut chief = s.user(&mut a, "chief", "admin").await;
+    assert_eq!(devices(&chief.get(LATEST).await), ["same"]);
+    for c in [&mut viewer, &mut max, &mut ra] {
+        assert_eq!(devices(&c.get(LATEST).await).len(), 0);
+        assert_eq!(c.get(&track).await.status, 404);
+    }
+    for device in ["same", "never-seen"] {
+        let r = send(&mut max, device, vec![point(4, 76.0)]).await;
+        assert_eq!(r.status, 404, "{device}: {r:?}");
+    }
+    open(&mut a, "same").await;
+    open(&mut b, "same").await;
+    assert_eq!(devices(&viewer.get(LATEST).await), ["same"]);
+    let r = send(&mut max, "same", vec![point(4, 76.0)]).await;
+    assert_eq!(r.status, 200, "{r:?}");
     assert_eq!(
         rb.get(LATEST).await.json()["devices"][0]["position"][0],
         60.0
@@ -229,7 +256,6 @@ async fn only_those_who_may_see_a_device_see_it() {
         let all = users.as_array().unwrap();
         all.iter().find(|u| u["login"] == login).unwrap()["id"].clone()
     };
-    let mut max = s.user(&mut a, "max", "editor").await;
     let access = json!({"access": {"role": "viewer", "users": [id("viewer"), "stranger"]}});
     let r = a.json("PATCH", path, access).await;
     assert_eq!(r.status, 400, "unknown people: {r:?}");
@@ -252,10 +278,14 @@ async fn only_those_who_may_see_a_device_see_it() {
     assert_eq!(r.status, 404, "{r:?}");
     let import = "/api/v1/tracks/import?device=mine&format=gpx";
     let r = max
+        .send("POST", import, "application/gpx+xml", gpx.clone().into())
+        .await;
+    assert_eq!(r.status, 404, "an editor adds no devices");
+    let r = a
         .send("POST", import, "application/gpx+xml", gpx.into())
         .await;
     assert_eq!(r.json()["accepted"], 1);
-    let r = max
+    let r = a
         .send("POST", import, "application/gpx+xml", b"<a/>".to_vec())
         .await;
     assert_eq!(r.code(), "invalid_file");
