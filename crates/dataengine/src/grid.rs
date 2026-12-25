@@ -11,7 +11,7 @@ use std::io::{Read, Write};
 
 const MAGIC: &[u8; 4] = b"JMG1";
 const HEAD: usize = 4 + 1 + 3 * 8 + 4 * 8 + 2 * 2 + 8;
-const MISSING: i16 = i16::MIN;
+pub const MISSING: i16 = i16::MIN;
 /// Of one body: a whole world by 0.25° is 1.04 million.
 const MAX_POINTS: usize = 1_100_000;
 pub const MEDIA: &str = "application/x-jafari-grid";
@@ -72,6 +72,15 @@ pub struct Window {
     pub values: Vec<f64>,
 }
 
+/// Percent, from the temperature and the dew point in °C: the pressure of
+/// saturation over water as the model of ECMWF itself counts it (Tetens),
+/// IFS Documentation, Part IV, 7.2.1.
+pub fn relative_humidity(t: f64, dew: f64) -> f64 {
+    let e = |t: f64| 17.502 * (t - 0.01) / (t + 240.96);
+    // The dew point is rounded by itself and may be above the temperature.
+    (100.0 * (e(dew) - e(t)).exp()).clamp(0.0, 100.0)
+}
+
 /// How many rows from the north the box needs.
 pub fn rows(north: f64, step: f64, bbox: [f64; 4]) -> usize {
     ((north - bbox[1]) / step).ceil().max(0.0) as usize + 1
@@ -111,14 +120,99 @@ pub fn window(f: &Field, bbox: [f64; 4]) -> Option<Window> {
 
 /// Whole numbers of `precision`; the rest of the range stays at its ends.
 pub fn pack(values: &[f64], f: &GridField) -> Vec<i16> {
-    let one = |v: &f64| {
-        if v.is_nan() {
-            return MISSING;
-        }
-        let v = (v * f.scale + f.offset) / f.precision;
-        v.round().clamp(f64::from(-i16::MAX), f64::from(i16::MAX)) as i16
-    };
+    let one = |v: &f64| whole(v * f.scale + f.offset, f.precision);
     values.iter().map(one).collect()
+}
+
+fn whole(v: f64, precision: f64) -> i16 {
+    if v.is_nan() {
+        return MISSING;
+    }
+    let v = (v / precision).round();
+    v.clamp(f64::from(-i16::MAX), f64::from(i16::MAX)) as i16
+}
+
+/// Start of the interval, from the beginning of a body.
+pub fn since(b: &[u8]) -> Option<i64> {
+    let head: &[u8; HEAD] = b.first_chunk()?;
+    let from = i64::from_le_bytes(head[21..29].try_into().expect("eight"));
+    (&head[..4] == MAGIC).then_some(from)
+}
+
+/// So much of a body [`since`] needs.
+pub const START: usize = HEAD;
+
+/// Numbers for a map that draws them itself, see [`crate::Engine::field`].
+pub const FIELD_MEDIA: &str = "application/x-jafari-field";
+/// Samples of the long side.
+pub const FIELD_SIZES: std::ops::RangeInclusive<u16> = 16..=512;
+
+/// `east` may be up to a whole turn past 180°, `parts` have both sides then.
+/// Every sample is what [`forecast`] tells there, between the same points.
+pub fn field(
+    parts: &BTreeMap<usize, Body>,
+    f: &GridField,
+    area: [f64; 4],
+    bbox: [f64; 4],
+    size: u16,
+) -> Vec<u8> {
+    let [w, s, e, n] = bbox;
+    let long = (e - w).max(n - s);
+    let side = |d: f64| ((d / long * f64::from(size)).round() as u16).clamp(2, size);
+    let (columns, rows) = (side(e - w), side(n - s));
+    let mut out = b"JFL1".to_vec();
+    out.extend([f.planes() as u8, 0, 0, 0]);
+    bbox.iter().for_each(|v| out.extend(v.to_le_bytes()));
+    out.extend(columns.to_le_bytes());
+    out.extend(rows.to_le_bytes());
+    out.extend((f.precision as f32).to_le_bytes());
+    let at =
+        |from: f64, to: f64, i: u16, n: u16| from + (to - from) * f64::from(i) / f64::from(n - 1);
+    let mut planes = vec![Vec::new(); f.planes()];
+    for j in 0..rows {
+        let lat = at(n, s, j, rows);
+        for i in 0..columns {
+            let lon = turned(at(w, e, i, columns));
+            let inside = (area[0]..=area[2]).contains(&lon) && (area[1]..=area[3]).contains(&lat);
+            let part = parts.get(&part_of(lon, lat)).filter(|_| inside);
+            let v = part.and_then(|b| b.value(lon, lat));
+            for (k, p) in planes.iter_mut().enumerate() {
+                let v = v.as_ref().and_then(|v| v.get(k));
+                p.push(v.map_or(MISSING, |v| whole(*v, f.precision)));
+            }
+        }
+    }
+    for v in planes.iter().flatten() {
+        out.extend(v.to_le_bytes());
+    }
+    out
+}
+
+fn turned(lon: f64) -> f64 {
+    if lon > 180.0 { lon - 360.0 } else { lon }
+}
+
+/// Numbers of the parts under a box of [`field`].
+pub fn parts_under([w, s, e, n]: [f64; 4], area: [f64; 4]) -> Vec<usize> {
+    let cut = |w: f64, e: f64| {
+        [
+            w.max(area[0]),
+            s.max(area[1]),
+            e.min(area[2]),
+            n.min(area[3]),
+        ]
+    };
+    let mut out: Vec<usize> = parts(cut(w, e.min(180.0)))
+        .into_iter()
+        .chain(parts(cut(-180.0, e - 360.0)))
+        .map(|p| p.0)
+        .collect();
+    // A box that only touches an edge has no area there, but has points.
+    let corners = [(w, s), (w, n), (e, s), (e, n)];
+    out.extend(corners.map(|(x, y)| part_of(turned(x), y)));
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 impl Body {
@@ -415,7 +509,7 @@ pub fn item(d: &Definition, id: &str, data: Vec<u8>) -> Option<Item> {
     let (field, at, _) = parse_id(id)?;
     let f = d.grid.as_ref()?.fields.iter().find(|f| f.id == field)?;
     let b = Body::decode(&data)?;
-    if b.at != at || b.planes.len() != f.params.len() || b.precision != f.precision {
+    if b.at != at || b.planes.len() != f.planes() || b.precision != f.precision {
         return None;
     }
     Some(Item {
@@ -458,7 +552,7 @@ pub fn forecast(d: &Definition, lon: f64, lat: f64, bodies: &[(String, Vec<u8>)]
                 _ => ForecastValue {
                     value: round(v[0], f.precision),
                     from_degrees: None,
-                    since: f.sum.then_some(b.from),
+                    since: f.lasts().then_some(b.from),
                 },
             };
             let t = match out.times.iter_mut().find(|t| t.at == at) {

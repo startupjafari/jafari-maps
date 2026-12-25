@@ -139,3 +139,49 @@ fn numbers_are_kept_as_whole_ones() {
     assert_eq!(round(0.3000001, 0.1), 0.3);
     assert_eq!(round(-0.01, 0.1).to_bits(), 0.0f64.to_bits());
 }
+
+fn real(name: &str, rows: usize) -> crate::formats::grib::Field {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let data = std::fs::read(dir.join(format!("ecmwf_{name}_north.grib2"))).unwrap();
+    crate::formats::grib::read(&data, |_| rows).unwrap()
+}
+
+#[test]
+fn humidity_as_ecmwf_counts_it() {
+    for (t, dew, percent) in [
+        (20.0, 20.0, 100.0),
+        (20.0, 10.0, 52.5),
+        (35.0, 5.0, 15.5),
+        (-20.0, -25.0, 64.0),
+        // Rounded apart.
+        (1.0, 1.1, 100.0),
+    ] {
+        let v = relative_humidity(t, dew);
+        assert!((v - percent).abs() < 0.6, "{t} {dew}: {v}");
+    }
+    assert!(relative_humidity(f64::NAN, 1.0).is_nan());
+    // Of one real run: every point has a number, and most are damp, for
+    // it is the Arctic in winter.
+    let (t, d) = (real("2t_00z", 16), real("2d", 16));
+    assert_eq!((t.head.run, t.head.at), (d.head.run, d.head.at));
+    assert_eq!(d.head.code, [0, 0, 6]);
+    let c = |v: &f64| v - 273.15;
+    let all = t.values.iter().zip(&d.values);
+    let all: Vec<f64> = all.map(|(t, d)| relative_humidity(c(t), c(d))).collect();
+    assert!(all.iter().all(|v| (30.0..=100.0).contains(v)));
+    let mean = all.iter().sum::<f64>() / all.len() as f64;
+    assert!((70.0..100.0).contains(&mean), "{mean}");
+}
+
+/// `10fg` is of the last hour and `10fg3` of three: the names do not say it.
+#[test]
+fn real_gusts_say_of_which_hours_they_are() {
+    for (name, step, hours) in [("10fg", 24, 1), ("10fg3", 96, 3)] {
+        let f = real(name, 16);
+        let h = f.head;
+        assert_eq!((h.code, h.peak), ([0, 2, 22], true), "{name}");
+        assert_eq!(h.at - h.run, step * 3600, "{name}");
+        assert_eq!(h.from, Some(h.at - hours * 3600), "{name}");
+        assert!(f.values.iter().all(|v| (0.0..60.0).contains(v)), "{name}");
+    }
+}

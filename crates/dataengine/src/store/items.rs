@@ -682,6 +682,24 @@ pub fn ids(c: &Connection, v: u64) -> Result<Vec<String>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// The versions that have an item with this id.
+pub fn spans(c: &Connection, id: &str) -> Result<Vec<std::ops::Range<u64>>> {
+    let mut q = c.prepare_cached("SELECT since, till FROM items WHERE id = ?1")?;
+    let rows = q.query_map([id], |r| {
+        Ok(r.get::<_, i64>(0)? as u64..r.get::<_, i64>(1)? as u64)
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The first `n` bytes of an item.
+pub fn start(c: &Connection, v: u64, id: &str, n: usize) -> Result<Option<Vec<u8>>> {
+    Ok(c.prepare_cached(
+        "SELECT substr(body, 1, ?3) FROM items WHERE id = ?1 AND since <= ?2 AND till > ?2",
+    )?
+    .query_row(params![id, v as i64, n as i64], |r| r.get(0))
+    .optional()?)
+}
+
 pub fn tile(c: &Connection, v: u64, id: &str) -> Result<Option<(Vec<u8>, &'static str)>> {
     let found = c
         .prepare_cached(

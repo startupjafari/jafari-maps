@@ -78,8 +78,14 @@ fn bad(what: &str) -> Error {
     Error::Invalid(format!("layer file: {what}"))
 }
 
-/// 2: what a program before 1.0 cannot read, so it says so.
+/// 2: what a program before 1.0 cannot read, so it says so; 3 is the same for
+/// programs before 1.1.
 fn schema(d: &Definition) -> u32 {
+    let newer = d.grid.as_ref().is_some_and(|g| g.is_new())
+        || d.raster.as_ref().is_some_and(|r| r.is_new());
+    if newer {
+        return 3;
+    }
     let new = d.grid.is_some()
         || d.statistics.is_some()
         || d.mapping.props.iter().any(|p| p.code.is_some());
@@ -219,6 +225,7 @@ impl Core {
                             digest: s.digest.clone(),
                             local: true,
                             area: Some(area(&head.definition)),
+                            view: None,
                         };
                         central::add_version(c, id, &v, Origin::Package)?;
                     }
@@ -525,16 +532,20 @@ fn short(id: &str) -> [u8; 16] {
     h.as_bytes()[..16].try_into().expect("32 bytes")
 }
 
+/// Where a source has pictures of a zoom.
+pub fn area_of(d: &Definition, r: &Raster, z: u8) -> [f64; 4] {
+    match &r.detail {
+        Some(x) if z > r.max_zoom => x.bbox,
+        _ => d.bbox,
+    }
+}
+
 fn tile(d: &Definition, t: Tile) -> Result<Item> {
-    let deep = |r: &Raster| r.detail.as_ref().map_or(r.max_zoom, |d| d.max_zoom);
-    let zooms = d.raster.as_ref().map(|r| (r.min_zoom..=deep(r), r));
-    let Some((_, r)) = zooms.filter(|(z, _)| z.contains(&t.z)) else {
+    let r = d.raster.as_ref();
+    let Some(r) = r.filter(|r| (r.min_zoom..=r.deepest()).contains(&t.z)) else {
         return Err(bad("a tile the source does not have"));
     };
-    let area = match &r.detail {
-        Some(x) if t.z > r.max_zoom => x.bbox,
-        _ => d.bbox,
-    };
+    let area = area_of(d, r, t.z);
     let data = STANDARD.decode(&t.data).map_err(|_| bad("a wrong tile"))?;
     let media = wms::check_tile(&data).map_err(|_| bad("a tile is not a picture"))?;
     if data.len() > MAX_TILE {
@@ -595,7 +606,7 @@ fn open(path: &Path) -> Result<(LayerHead, BufReader<File>)> {
     }
     // First alone: a newer file may have another head.
     let s: Schema = serde_json::from_slice(&line).map_err(|_| bad("a wrong head"))?;
-    if !(1..=2).contains(&s.schema) {
+    if !(1..=3).contains(&s.schema) {
         return Err(bad("made by a newer program"));
     }
     let head: LayerHead = serde_json::from_slice(&line).map_err(|_| bad("a wrong head"))?;

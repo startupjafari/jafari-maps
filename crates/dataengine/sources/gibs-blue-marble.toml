@@ -1,0 +1,49 @@
+# Checked 2026-12-25: docs/SOURCES.md
+id = "gibs-blue-marble"
+readiness = "ready"
+group = "nature"
+theme = "satellite"
+color = "#1c7ed6"
+icon = "satellite"
+shape = "raster"
+kind = "reference"
+optional = true
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Көгілдір мәрмәр: бұлтсыз Жер (NASA)"
+ru = "Голубой мрамор: Земля без облаков (NASA)"
+en = "Blue Marble: the Earth without clouds (NASA)"
+
+[about]
+kk = "2004 жылғы тамыздағы MODIS суреттерінен жиналған, жер бедері мен теңіз түбі көлеңкеленген жаһандық көрініс. Бұл бүгінгі сурет емес. Бүкіл әлем 5-масштабқа дейін, Қазақстан 8-масштабқа дейін (шамамен 500 м)."
+ru = "Вид всей Земли без облаков, собранный из снимков MODIS за август 2004 года, с отмывкой рельефа и морского дна. Это не сегодняшний снимок. Весь мир до масштаба 5, Казахстан до масштаба 8 (около 500 м)."
+en = "The whole Earth without clouds, composed of MODIS images of August 2004, with shaded relief and sea floor. Not a picture of today. The world to zoom 5, Kazakhstan to zoom 8 (about 500 m)."
+
+[license]
+id = "LicenseRef-NASA-open-data"
+attribution = "NASA Earth Observatory, Blue Marble: Next Generation"
+url = "https://www.earthdata.nasa.gov/learn/use-data/data-use-policy"
+store = true
+redistribute = true
+commercial = true
+notice = "We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Science Data and Information System (ESDIS). Blue Marble imagery by Reto Stöckli, NASA Earth Observatory. NASA does not endorse this map."
+
+[request]
+format = "wms"
+urls = ["https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_ShadedRelief_Bathymetry/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpeg"]
+max_bytes = 3000000
+
+[schedule]
+every = "365d"
+fresh_for = "3650d"
+at_least = "6h"
+
+[raster]
+layer = "BlueMarble_ShadedRelief_Bathymetry"
+day = "2004-08-01"
+dated = "month"
+min_zoom = 0
+max_zoom = 5
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 8 }

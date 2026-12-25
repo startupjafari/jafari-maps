@@ -358,7 +358,7 @@ fn an_older_program_gets_a_number_it_does_not_know() {
         let text = r.unwrap_err().to_string();
         assert!(text.contains(what), "{text}");
     };
-    says(put(head(&d, 3)), "newer program");
+    says(put(head(&d, 4)), "newer program");
     // The number and what is inside have to agree.
     says(put(head(&d, 1)), "a wrong head");
     assert!(put(head(&d, 2)).is_ok());

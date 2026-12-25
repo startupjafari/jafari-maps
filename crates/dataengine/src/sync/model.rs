@@ -3,12 +3,13 @@
 
 use super::{Failure, Got, Job, Validators, made_by};
 use crate::definition::check::{MAX_BYTES, seconds};
-use crate::definition::{Grid, GridField};
+use crate::definition::{Definition, Grid, GridField, Rule};
 use crate::formats::FormatError;
 use crate::formats::grib::{self, Field, GribError};
 use crate::grid::{self, Body};
 use crate::net::{Get, NetError};
 use crate::store::items::Item;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -21,6 +22,56 @@ const MAX_INDEX: u64 = 2_000_000;
 const MAX_FIELD: u64 = 8_000_000;
 /// If most of a field is needed, the rest of it is taken too.
 const MOST: f64 = 0.8;
+/// Of one run: 15 days of the whole world with the tiers of clouds are 340 MB.
+const MAX_RUN: u64 = 5 * MAX_BYTES;
+
+/// What the administrator wants of a model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wish {
+    /// How far ahead; `None`: as the description says.
+    #[serde(default)]
+    pub hours: Option<u16>,
+    /// Also the fields with `extra`.
+    #[serde(default)]
+    pub extra: bool,
+}
+
+/// The description with only what is to be downloaded. What is installed
+/// already is read with the whole one.
+pub fn wanted(d: &Definition, w: Wish) -> Definition {
+    let mut d = d.clone();
+    if let Some(g) = &mut d.grid {
+        if let Some(h) = w.hours.or(g.hours) {
+            g.steps.retain(|s| *s <= h);
+        }
+        if !w.extra {
+            g.fields.retain(|f| !f.extra);
+        }
+        g.layers
+            .retain(|l| g.fields.iter().any(|f| f.id == l.field));
+    }
+    d
+}
+
+/// A field that no file has, from those that were read. Points where one of
+/// them has nothing have nothing.
+fn derive(f: &GridField, g: &Grid, all: &HashMap<&str, Field>) -> Option<Field> {
+    let of = f.derived.as_ref()?;
+    let part = |i: usize| {
+        let known = g.fields.iter().find(|x| x.id == of.of[i])?;
+        let values = &all.get(known.id.as_str())?.values;
+        Some(values.iter().map(|v| v * known.scale + known.offset))
+    };
+    let head = all.get(of.of[0].as_str())?.head.clone();
+    let values = match of.rule {
+        Rule::RelativeHumidity => part(0)?
+            .zip(part(1)?)
+            .map(|(t, d)| grid::relative_humidity(t, d))
+            .collect(),
+    };
+    Some(Field { head, values })
+}
 
 /// Where a field is in a file, by its name in the index.
 type Index = HashMap<String, (u64, u64)>;
@@ -103,7 +154,7 @@ impl Job<'_> {
                 ..self.get(url.to_owned(), None)
             })?;
             got.bytes += r.transferred;
-            if got.bytes > MAX_BYTES {
+            if got.bytes > MAX_RUN {
                 return Err(Failure::new("too_large"));
             }
             Ok(r.bytes)
@@ -152,21 +203,37 @@ impl Job<'_> {
             let at = run + i64::from(*step) * HOUR;
             let template = self.r.urls.first().ok_or(Failure::new("no_request"))?;
             let url = self.file(template, run, *step);
+            // Those others are counted from.
+            let mut parts: HashMap<&str, Field> = HashMap::new();
+            let is_part = |id: &String| {
+                let mut of = g.fields.iter().filter_map(|f| f.derived.as_ref());
+                of.any(|d| d.of.contains(id))
+            };
             for f in &g.fields {
                 let mut fields = Vec::new();
+                if f.derived.is_some() {
+                    let made = derive(f, g, &parts);
+                    fields.push(made.ok_or(Failure::new("bad_mapping"))?);
+                }
                 for (param, code) in f.params.iter().zip(&f.codes) {
-                    let place = *index.get(param).ok_or(Failure::new("no_records"))?;
+                    let place = [param].into_iter().chain(&f.or).find_map(|p| index.get(p));
+                    let place = *place.ok_or(Failure::new("no_records"))?;
                     let field = self.field(&url, place, &mut got)?;
                     let h = &field.head;
-                    if h.code != *code || (h.run, h.at) != (run, at) || h.from.is_some() != f.sum {
-                        return Err(Failure::new("another_field"));
-                    }
-                    if h.from.is_some_and(|t| t != run) {
+                    let fits = match h.from {
+                        None => !f.lasts(),
+                        Some(from) if f.sum => from == run && !h.peak,
+                        Some(from) => f.peak && h.peak && (run..at).contains(&from),
+                    };
+                    if h.code != *code || (h.run, h.at) != (run, at) || !fits {
                         return Err(Failure::new("another_field"));
                     }
                     fields.push(field);
                 }
                 self.cut(f, (run, at), &fields, &mut before, &mut got)?;
+                if is_part(&f.id) {
+                    parts.extend(fields.pop().map(|x| (f.id.as_str(), x)));
+                }
             }
         }
         Ok(got)
@@ -186,7 +253,8 @@ impl Job<'_> {
         let mut sums = Vec::new();
         let (from, old) = match before.remove(f.id.as_str()) {
             Some((t, old)) => (t, Some(old)),
-            None => (if f.sum { run } else { at }, None),
+            None if f.sum => (run, None),
+            None => (fields[0].head.from.unwrap_or(at), None),
         };
         for (n, (part, bbox)) in grid::parts(self.d.bbox).into_iter().enumerate() {
             let windows = fields.iter().map(|x| grid::window(x, bbox));

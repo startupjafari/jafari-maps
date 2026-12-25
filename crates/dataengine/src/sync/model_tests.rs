@@ -309,3 +309,267 @@ fn a_wrong_description_is_refused() {
     wrong(&|d| d.raster = raster("r").raster);
     wrong(&|d| d.id = "m".repeat(49));
 }
+
+/// `m` with a dew point, humidity, gusts and low clouds, the last ones extra.
+fn deep() -> Definition {
+    let mut d = model("m");
+    let more: definition::Grid = toml::from_str(
+        r##"
+        index = ""
+        runs = [0]
+        ready_after = "7h"
+        steps = [6]
+        min_zoom = 0
+        max_zoom = 1
+        fields = [
+          { id = "d", unit = "°C", params = ["2d"], codes = [[0, 0, 6]], precision = 0.1, names = { ru = "Р" } },
+          { id = "h", unit = "%", derived = { of = ["t", "d"], rule = "relative_humidity" }, precision = 1.0, names = { ru = "В" } },
+          { id = "g", unit = "m/s", params = ["10fg"], or = ["10fg3"], codes = [[0, 2, 22]], peak = true, precision = 0.1, names = { ru = "П" } },
+          { id = "c", unit = "%", params = ["lcc"], codes = [[0, 6, 193]], scale = 100.0, precision = 1.0, extra = true, names = { ru = "Н" } },
+        ]
+        layers = [
+          { id = "damp", field = "h", color = "#112233", icon = "dot", names = { ru = "В" }, bands = [[0.0, "#00ff00"]] },
+          { id = "low", field = "c", color = "#112233", icon = "dot", names = { ru = "Н" }, bands = [[0.0, "#00ff00"]] },
+        ]
+        "##,
+    )
+    .unwrap();
+    let g = d.grid.as_mut().unwrap();
+    g.hours = Some(6);
+    g.fields.extend(more.fields);
+    g.layers.extend(more.layers);
+    d
+}
+
+/// Files of [`deep`]: the dew point is 10° less, gusts are of the last hour
+/// at first and then of three.
+fn deep_files(run: i64) -> Files {
+    let mut out = model_files(run);
+    let at = crate::time::utc(run).unwrap();
+    for (step, name, last) in [(6u8, "10fg", 1), (12, "10fg3", 3)] {
+        let h = f64::from(step);
+        let dew = grib([0, 0, 6], run, step, false, |_, lat| lat / 10.0 + h - 10.0);
+        let gust = message([0, 2, 22], run, (step, Some((last, 2))), |_, _| 9.0);
+        let low = grib([0, 6, 193], run, step, false, |_, _| 0.5);
+        let base = at.strftime("https://example.org/%Y%m%d/%H/").to_string();
+        let file = out.get_mut(&format!("{base}{step}.grib2")).unwrap();
+        let mut lines = String::new();
+        for (name, m) in [("2d", dew), (name, gust), ("lcc", low)] {
+            let (date, time) = (at.strftime("%Y%m%d"), at.strftime("%H%M"));
+            lines += &format!(
+                "{{\"date\": \"{date}\", \"time\": \"{time}\", \"step\": \"{step}\", \"levtype\": \"sfc\", \"param\": \"{name}\", \"_offset\": {}, \"_length\": {}}}\n",
+                file.len(),
+                m.len()
+            );
+            file.extend(m);
+        }
+        let index = out.get_mut(&format!("{base}{step}.index")).unwrap();
+        index.extend(lines.into_bytes());
+    }
+    out
+}
+
+fn deep_bench() -> (Bench, Arc<Engine>) {
+    let b = Bench::new(Mode::Online);
+    let e = b.open();
+    e.add(deep()).unwrap();
+    b.files(deep_files(RUN));
+    (b, e)
+}
+
+fn wish(hours: Option<u16>, extra: bool) -> Patch {
+    Patch {
+        wish: Some(Wish { hours, extra }),
+        ..Patch::default()
+    }
+}
+
+#[test]
+fn humidity_is_counted_and_gusts_know_their_hours() {
+    let (b, e) = deep_bench();
+    assert_eq!(run(&e), (RunState::Done, None));
+    // Only as deep as the description says, and nothing extra.
+    let s = e.source("m").unwrap();
+    assert_eq!(s.times, [RUN + 6 * HOUR]);
+    assert!(!s.fields.contains_key("c") && s.fields.contains_key("h"));
+    assert_eq!(s.fields["g"], [(RUN + 6 * HOUR, RUN + 5 * HOUR)]);
+    let depth = s.model.unwrap();
+    assert_eq!((depth.hours, depth.usual, depth.most), (6, 6, 12));
+    assert!(depth.has_extra && !depth.extra);
+    let one = b.requests();
+
+    // Deeper: the same run is read again at once.
+    assert!(matches!(
+        e.update("m", wish(Some(7), false)),
+        Err(Error::Invalid(_))
+    ));
+    e.update("m", wish(Some(12), true)).unwrap();
+    b.pass(100);
+    assert_eq!(run(&e), (RunState::Done, None));
+    assert!(b.requests() > one + 2);
+    let s = e.source("m").unwrap();
+    assert_eq!(s.times, [RUN + 6 * HOUR, RUN + 12 * HOUR]);
+    assert_eq!(s.fields["c"].len(), 2);
+    let f = e.forecast("m", [77.0, 43.0]).unwrap();
+    let v = |t: usize, n: usize| f.times[t].values[n].clone().unwrap();
+    // 16.3 °C and 6.3 °C.
+    let rh = crate::grid::relative_humidity(16.3, 6.3);
+    assert!((v(1, 4).value - rh).abs() < 1.0 && v(1, 4).since.is_none());
+    assert_eq!((v(0, 5).value, v(0, 5).since), (9.0, Some(RUN + 5 * HOUR)));
+    assert_eq!(v(1, 5).since, Some(RUN + 9 * HOUR));
+    assert_eq!(v(1, 6).value, 50.0);
+    e.update("m", wish(None, false)).unwrap();
+    b.pass(100);
+    assert_eq!(run(&e).0, RunState::Done);
+    assert_eq!(e.source("m").unwrap().times.len(), 1);
+    // Not of objects.
+    e.add(definition("a")).unwrap();
+    assert!(e.update("a", wish(None, true)).is_err());
+}
+
+/// A sum where the most is to be, or the other way round, is another field.
+#[test]
+fn a_sum_is_not_a_gust() {
+    let b = Bench::new(Mode::Online);
+    let e = b.open();
+    let mut d = deep();
+    d.grid.as_mut().unwrap().fields[5].codes = vec![[0, 1, 193]];
+    d.grid.as_mut().unwrap().fields[5].params = vec!["tp".into()];
+    e.add(d).unwrap();
+    b.files(deep_files(RUN));
+    assert_eq!(run(&e).1.as_deref(), Some("another_field"));
+}
+
+#[test]
+fn a_run_of_an_older_program_stays_readable() {
+    let (b, e) = bench();
+    run(&e);
+    let file = b.dir.path().join("m.jsonl");
+    e.export_layer("m", None, None, &file).unwrap();
+    let old = e.forecast("m", [77.0, 43.0]).unwrap();
+    // The new description over the old numbers.
+    drop(e);
+    let c = rusqlite::Connection::open(b.dir.path().join("engine/engine.db")).unwrap();
+    let new = serde_json::to_string(&deep()).unwrap();
+    c.execute("UPDATE sources SET definition = ?1", [new])
+        .unwrap();
+    drop(c);
+    let e = b.open();
+    let f = e.forecast("m", [77.0, 43.0]).unwrap();
+    assert_eq!(f.times.len(), 2);
+    for (a, b) in f.times.iter().zip(&old.times) {
+        assert_eq!(a.values[..3], b.values[..]);
+        assert!(a.values[3..].iter().all(Option::is_none));
+    }
+    assert_eq!(e.source("m").unwrap().fields.len(), 3);
+    // A file of the old kind goes in, the new kind says it is newer.
+    let other = Bench::new(Mode::AirGapped);
+    let closed = other.open();
+    closed
+        .import_layers(std::slice::from_ref(&file), false)
+        .unwrap();
+    b.files(deep_files(RUN + 24 * HOUR));
+    b.pass(24 * HOUR);
+    assert_eq!(run(&e), (RunState::Done, None));
+    e.export_layer("m", None, None, &file).unwrap();
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .starts_with("{\"schema\":3,")
+    );
+    let other = Bench::new(Mode::AirGapped);
+    let closed = other.open();
+    closed
+        .import_layers(std::slice::from_ref(&file), false)
+        .unwrap();
+    let at = [77.0, 43.0];
+    assert_eq!(
+        closed.forecast("m", at).unwrap(),
+        e.forecast("m", at).unwrap()
+    );
+}
+
+/// Reads an answer of [`Engine::field`]: columns, rows and numbers by planes.
+fn numbers(b: &[u8]) -> (usize, usize, Vec<Vec<Option<f64>>>) {
+    assert_eq!(&b[..4], b"JFL1");
+    let u16_at = |i: usize| usize::from(u16::from_le_bytes([b[i], b[i + 1]]));
+    let (planes, columns, rows) = (usize::from(b[4]), u16_at(40), u16_at(42));
+    let precision = f64::from(f32::from_le_bytes(b[44..48].try_into().unwrap()));
+    let all: Vec<_> = b[48..]
+        .as_chunks()
+        .0
+        .iter()
+        .map(|c| i16::from_le_bytes(*c))
+        .map(|v| (v != crate::grid::MISSING).then(|| f64::from(v) * precision))
+        .collect();
+    assert_eq!(all.len(), planes * columns * rows);
+    (
+        columns,
+        rows,
+        all.chunks(columns * rows).map(Into::into).collect(),
+    )
+}
+
+#[test]
+fn a_field_is_what_the_forecast_says() {
+    let (_b, e) = deep_bench();
+    e.update("m", wish(Some(12), true)).unwrap();
+    run(&e);
+    let t = RUN + 12 * HOUR;
+    // Over the 180th meridian and over the edges of parts.
+    for bbox in [
+        [46.0, 40.0, 88.0, 56.0],
+        [170.0, -10.0, 200.0, 35.0],
+        [-180.0, -90.0, 180.0, 90.0],
+    ] {
+        let get = |f: &str| e.field("m", 1, f, t, bbox, 33).unwrap().unwrap();
+        let f: Vec<_> = ["t", "w", "h", "g"].map(|f| numbers(&get(f))).into();
+        let (columns, rows) = (f[0].0, f[0].1);
+        assert_eq!(columns.max(rows), 33);
+        for (i, j) in (0..columns).flat_map(|i| (0..rows).map(move |j| (i, j))) {
+            let part = |i: usize, n: usize| i as f64 / (n - 1) as f64;
+            let lon = bbox[0] + (bbox[2] - bbox[0]) * part(i, columns);
+            let lat = bbox[3] - (bbox[3] - bbox[1]) * part(j, rows);
+            let at = [if lon > 180.0 { lon - 360.0 } else { lon }, lat];
+            let told = e.forecast("m", at).unwrap();
+            let told = &told.times[1].values;
+            let n = j * columns + i;
+            for (k, field) in [(0, 0), (2, 4), (3, 5)] {
+                let here = f[k].2[0][n].unwrap();
+                let there = told[field].as_ref().unwrap().value;
+                assert!(
+                    (here - there).abs() < 1e-3,
+                    "{at:?} {field}: {here} {there}"
+                );
+            }
+            let (u, v) = (f[1].2[0][n].unwrap(), f[1].2[1][n].unwrap());
+            assert!((u.hypot(v) - told[2].as_ref().unwrap().value).abs() < 0.11);
+        }
+    }
+    let get = |f: &str, t, bbox, size| e.field("m", 1, f, t, bbox, size);
+    let area = [46.0, 40.0, 88.0, 56.0];
+    assert!(get("t", t + 1, area, 64).unwrap().is_none());
+    assert!(matches!(get("x", t, area, 64), Err(Error::NotFound)));
+    for (bbox, size) in [
+        (area, 15),
+        (area, 513),
+        ([88.0, 40.0, 46.0, 56.0], 64),
+        ([-180.0, 0.0, 190.0, 1.0], 64),
+        ([0.0, 0.0, f64::NAN, 1.0], 64),
+        ([0.0, -91.0, 1.0, 1.0], 64),
+    ] {
+        assert!(matches!(get("t", t, bbox, size), Err(Error::Invalid(_))));
+    }
+    // Where a source of a country has nothing.
+    let c = Bench::new(Mode::Online);
+    let e = c.open();
+    let mut d = model("m");
+    d.bbox = area;
+    e.add(d).unwrap();
+    c.files(model_files(RUN));
+    run(&e);
+    let b = e.field("m", 1, "t", t, [30.0, 40.0, 62.0, 56.0], 33);
+    let (columns, _, v) = numbers(&b.unwrap().unwrap());
+    let row: Vec<bool> = v[0][..columns].iter().map(Option::is_some).collect();
+    assert_eq!(row, (0..33).map(|i| i >= 16).collect::<Vec<_>>());
+}

@@ -694,6 +694,7 @@ fn a_directory_of_an_older_program() {
     let c = rusqlite::Connection::open(b.dir.path().join("engine/engine.db")).unwrap();
     c.execute_batch(
         "ALTER TABLE sources DROP COLUMN area; ALTER TABLE sources DROP COLUMN resized;
+         ALTER TABLE sources DROP COLUMN wish; ALTER TABLE versions DROP COLUMN view;
          PRAGMA application_id = 1;",
     )
     .unwrap();

@@ -47,6 +47,8 @@ pub struct Head {
     pub at: i64,
     /// Start of the interval of a sum or a mean.
     pub from: Option<i64>,
+    /// It is the most in the interval, not a sum.
+    pub peak: bool,
     pub columns: usize,
     pub rows: usize,
     /// Of the first point, degrees.
@@ -150,18 +152,22 @@ fn grid(s: &[u8]) -> Result<(usize, usize, [f64; 4])> {
     ))
 }
 
-fn product(s: &[u8], run: i64) -> Result<([u8; 2], i64, Option<i64>)> {
+/// Parameter, time, start of an interval and whether the most in it is told.
+type Product = ([u8; 2], i64, Option<i64>, bool);
+
+fn product(s: &[u8], run: i64) -> Result<Product> {
     let template = int(s, 7, 2)?;
     let start = run + span(int(s, 17, 1)?, signed(s, 18, 4)?)?;
-    let (at, from) = match template {
-        0 => (start, None),
-        8 => (time(s, 34)?, Some(start)),
+    let (at, from, peak) = match template {
+        0 => (start, None, false),
+        // Table 4.10: 2 is a maximum.
+        8 => (time(s, 34)?, Some(start), int(s, 46, 1)? == 2),
         _ => return Err(GribError::Unsupported("the kind of product")),
     };
     if from.is_some_and(|f| f > at) {
         return Err(GribError::Damaged);
     }
-    Ok(([s[9], s[10]], at, from))
+    Ok(([s[9], s[10]], at, from, peak))
 }
 
 fn packing(s: &[u8]) -> Result<Packing> {
@@ -230,7 +236,7 @@ pub fn read(data: &[u8], rows: impl FnOnce(&Head) -> usize) -> Result<Field> {
     let whole = int(data, 8, 8)?;
     let data = &data[..data.len().min(usize::try_from(whole).unwrap_or(usize::MAX))];
     let (mut run, mut place, mut pack) = (None, None, None);
-    let mut what: Option<([u8; 2], i64, Option<i64>)> = None;
+    let mut what: Option<Product> = None;
     let mut there: Option<&[u8]> = None;
     let mut at = 16;
     loop {
@@ -242,7 +248,7 @@ pub fn read(data: &[u8], rows: impl FnOnce(&Head) -> usize) -> Result<Field> {
         let end = at.checked_add(len).ok_or(GribError::Damaged)?;
         if number == 7 {
             let s = &data[at + 5..end.min(data.len())];
-            let (Some(run), Some(p), Some((code, time, from)), Some((points, pack))) =
+            let (Some(run), Some(p), Some((code, time, from, peak)), Some((points, pack))) =
                 (run, place, what, pack)
             else {
                 return Err(GribError::Damaged);
@@ -253,6 +259,7 @@ pub fn read(data: &[u8], rows: impl FnOnce(&Head) -> usize) -> Result<Field> {
                 run,
                 at: time,
                 from,
+                peak,
                 columns,
                 rows: all,
                 west,

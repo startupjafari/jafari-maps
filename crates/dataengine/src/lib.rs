@@ -12,6 +12,7 @@ pub mod grid;
 mod layers;
 pub mod model;
 pub mod net;
+mod pictures;
 mod quality;
 pub mod statistics;
 mod status;
@@ -21,11 +22,13 @@ mod sync;
 mod testing;
 #[cfg(test)]
 mod tests;
-mod time;
+pub mod time;
 
 pub use definition::Definition;
 pub use model::*;
+pub use pictures::{Contents, Pictures, inspect as inspect_pictures};
 pub use store::{reseal, snapshot};
+pub use sync::Wish;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -95,6 +98,8 @@ pub struct Patch {
     pub definition: Option<Definition>,
     /// Another area than the one of the description; `Some(None)` returns to it.
     pub area: Option<Option<[f64; 4]>>,
+    /// Only for a model: how much of it is downloaded.
+    pub wish: Option<Wish>,
 }
 
 /// An object that was found but not read.
@@ -230,13 +235,25 @@ impl Engine {
     /// Puts a run into the queue. [`Error::Busy`]: there is one already.
     /// `Blocked("too_soon")`: `at_least` has not passed.
     pub fn request_sync(&self, id: &str) -> Result<()> {
-        self.core.request_sync(id)
+        self.core.request_sync(id, None)
+    }
+
+    /// The same for the pictures of a day, `2026-08-01`: only of a source with
+    /// `{day}` in its address. A day before the current one becomes a version
+    /// that is there but not current.
+    pub fn request_day(&self, id: &str, day: &str) -> Result<()> {
+        self.core.request_sync(id, Some(day))
     }
 
     /// Runs now, in this thread, also a disabled source. A run that did not
     /// succeed is not an `Err`: look at its state.
     pub fn sync(&self, id: &str, cause: &str) -> Result<Run> {
-        self.core.sync(id, cause)
+        self.core.sync(id, cause, None)
+    }
+
+    /// [`Engine::request_day`] in this thread.
+    pub fn sync_day(&self, id: &str, cause: &str, day: &str) -> Result<Run> {
+        self.core.sync(id, cause, Some(day))
     }
 
     pub fn cancel(&self, id: &str) -> Result<()> {
@@ -289,7 +306,34 @@ impl Engine {
         x: u32,
         y: u32,
     ) -> Result<Option<(Vec<u8>, &'static str)>> {
-        self.core.image(id, version, (z, x, y))
+        let p = self.core.picture(id, version, (z, x, y))?;
+        Ok(p.map(|p| (p.bytes, p.media)))
+    }
+
+    /// The same with the day of the picture. A source of places has pictures
+    /// of other days beside: the last one up to the day of the version.
+    pub fn picture(&self, id: &str, version: u64, tile: (u8, u32, u32)) -> Result<Option<Picture>> {
+        self.core.picture(id, version, tile)
+    }
+
+    /// Days of the pictures of a source, the newest first; with a longitude
+    /// and latitude, those with a picture of the place.
+    pub fn days(&self, id: &str, lon_lat: Option<[f64; 2]>) -> Result<Vec<Day>> {
+        self.core.days(id, lon_lat)
+    }
+
+    /// Numbers of a field of a model at a time, `size` samples on the long
+    /// side of the box: [`grid::FIELD_MEDIA`]. `None`: nothing is there.
+    pub fn field(
+        &self,
+        id: &str,
+        version: u64,
+        field: &str,
+        at: i64,
+        bbox: [f64; 4],
+        size: u16,
+    ) -> Result<Option<Vec<u8>>> {
+        self.core.field(id, version, (field, at), bbox, size)
     }
 
     /// Picture of a layer of a model at one of [`SourceState::times`].
@@ -318,6 +362,18 @@ impl Engine {
     /// A file of the administrator as a new version of a source without `request`.
     pub fn import_file(&self, id: &str, format: definition::Format, file: &Path) -> Result<Run> {
         self.core.import_file(id, format, file)
+    }
+
+    /// A database of tiles as versions of a source of pictures, one for each
+    /// day. `go` hears how many tiles are done of how many; `false` stops it,
+    /// and nothing is installed then.
+    pub fn import_pictures(
+        &self,
+        id: &str,
+        file: &Path,
+        go: &mut dyn FnMut(u64, u64) -> bool,
+    ) -> Result<Run> {
+        self.core.import_pictures(id, file, go)
     }
 
     /// Writes a layer file: whole, or the differences from `base`.
