@@ -2,10 +2,11 @@
 //! are made for people, so everything that can be checked is checked, and in
 //! doubt there is no new version instead of a wrong number.
 
+pub mod countries;
 pub mod regions;
 pub mod xlsx;
 
-use crate::definition::{Definition, Layout, Table};
+use crate::definition::{Definition, Layout, Table, Territories};
 use crate::formats::{FormatError, Read, Record};
 use crate::model::{Object, Shape};
 use regions::{ALL, Code, Level};
@@ -409,13 +410,24 @@ fn object(region: usize, year: u16, prop: &str, v: f64) -> Object {
     }
 }
 
+/// The prop with the code of the territory of an object.
+pub fn key(d: &Definition) -> &'static str {
+    match d.statistics.as_ref().map(|s| s.territories) {
+        Some(Territories::Countries) => "iso",
+        _ => "kato",
+    }
+}
+
 /// Reads the table of the request with this number: one record for a value.
 pub fn read(d: &Definition, n: usize, file: &[u8]) -> Result<Read, FormatError> {
     let table = d.statistics.as_ref().and_then(|s| s.tables.get(n));
     let t = table.ok_or_else(|| FormatError::Mapping("no such table".into()))?;
     let prop = d.mapping.props.iter().find(|p| p.id == t.id);
     let scale = prop.and_then(|p| p.scale).unwrap_or(1.0);
-    let done = xlsx::sheet(file, &t.sheet).and_then(|rows| read_table(t, scale, &rows));
+    let done = match d.statistics.as_ref().map(|s| s.territories) {
+        Some(Territories::Countries) => countries::read(d, t, scale, file),
+        _ => xlsx::sheet(file, &t.sheet).and_then(|rows| read_table(t, scale, &rows)),
+    };
     done.inspect_err(|e| tracing::warn!(source = d.id, table = t.id, "{e}"))
 }
 

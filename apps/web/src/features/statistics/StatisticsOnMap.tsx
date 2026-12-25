@@ -4,9 +4,10 @@ import { useLang, useT } from '../../i18n';
 import { type CatalogLayer, nameOf } from '../../lib/catalog';
 import { useDataset, useLoad } from '../../lib/data';
 import { go, useNav } from '../../lib/nav';
-import { getBorders, getStatistics, onLevel, valueOf } from '../../lib/statistics';
+import { getBorders, getStatistics, valueOf } from '../../lib/statistics';
 import { useMap, useMapClick, useMapColors, useOverlay } from '../../map/controller';
 import { useHoverName } from '../layers/LayersOnMap';
+import { useScope } from './scope';
 import { forget, setRetry, statsStore, useStats, useValue, useView } from './store';
 import { Legend } from './Legend';
 
@@ -45,6 +46,7 @@ export function StatisticsOnMap({ layer, opacity }: { layer: CatalogLayer; opaci
     return () => clearTimeout(timer);
   }, [failed, values.error, shapes.error, values.waiting, shapes.waiting]);
 
+  useScope(layer);
   const { borders } = useStats();
   const view = useView(layer);
   const { casing } = useMapColors();
@@ -98,14 +100,14 @@ export function StatisticsOnMap({ layer, opacity }: { layer: CatalogLayer; opaci
 
   const panel = useNav((n) => n.panel);
   if (panel === 'stats' || !view) return null;
-  const { indicator, year, level } = view;
+  const { indicator, year } = view;
   return (
     <button type="button" className="stat-key" data-sheet={panel ? true : undefined} onClick={() => go({ panel: 'stats', area: null })}>
       <span className="stat-key__title">{nameOf(indicator.names, lang, indicator.id)}</span>
       <span className="muted small">
         {v.unit(indicator)}, {v.period(indicator, year)}
       </span>
-      <Legend view={view} missing={view.data.units.filter((u) => onLevel(u, level) && valueOf(u, indicator, year) === null).length} />
+      <Legend view={view} missing={view.missing.length} />
       {indicator.derived && <span className="muted small">{t.stats.derived}</span>}
     </button>
   );

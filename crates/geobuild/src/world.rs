@@ -102,9 +102,18 @@ impl Lands {
 
     /// Names of the country at a place; `None` at sea.
     pub fn at(&self, c: Coord) -> Option<&BTreeMap<String, String>> {
+        Some(&self.land(c)?.names)
+    }
+
+    /// The outline of the country at a place.
+    pub fn outline(&self, c: Coord) -> impl Iterator<Item = &Polygon> {
+        let land = self.land(c).into_iter();
+        land.flat_map(|l| l.parts.iter().map(|(_, p)| p))
+    }
+
+    fn land(&self, c: Coord) -> Option<&Land> {
         let here = |(b, p): &(BBox, Polygon)| b.contains(c) && rings::contains(p, c);
-        let land = self.lands.iter().find(|l| l.parts.iter().any(here))?;
-        Some(&land.names)
+        self.lands.iter().find(|l| l.parts.iter().any(here))
     }
 }
 

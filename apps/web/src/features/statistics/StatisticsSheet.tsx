@@ -5,13 +5,15 @@ import { useLang, useT } from '../../i18n';
 import { type CatalogLayer, nameOf } from '../../lib/catalog';
 import { useFormat } from '../../lib/format';
 import { go, nav, useNav } from '../../lib/nav';
-import { compared, type Indicator, type Level, newest, onLevel, type Territory, valueOf } from '../../lib/statistics';
+import { compared, frameOfShape, type Indicator, type Level, newest, onLevel, type Territory, valueOf } from '../../lib/statistics';
 import { framing, mapState } from '../../map/controller';
 import { SourceLine } from '../layers/Fresh';
 import { choose, followCatalog, isOn, useCatalog } from '../layers/store';
+import { frameOf, homeOfStats, world } from '../../lib/world';
 import { Failure } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { Legend } from './Legend';
+import { statLayers, swap, useLooksHome } from './scope';
 import { pick, retryStats, statsStore, useStats, useValue, useView, type View } from './store';
 
 export default function StatisticsSheet({ onClose }: { onClose(): void }) {
@@ -21,19 +23,22 @@ export default function StatisticsSheet({ onClose }: { onClose(): void }) {
   const catalog = useCatalog((s) => s.catalog);
   const choices = useNav((n) => n.layers);
   const area = useNav((n) => n.area);
-  const all = catalog?.layers.filter((l) => l.statistics && !l.closed && l.status !== 'empty') ?? [];
-  const layer = all.find((l) => isOn(l, choices)) ?? all[0];
+  const all = statLayers(catalog?.layers ?? []);
+  const home = useLooksHome();
+  // At first the one of the place on the map.
+  const layer = all.find((l) => isOn(l, choices)) ?? all.find((l) => l.countries === (home === false)) ?? all[0];
   // A link to the sheet is a wish to see the map of it.
   useEffect(() => {
     if (layer && !isOn(layer, nav.get().layers)) choose(layer, true);
   }, [layer?.id]);
   const { data, error, waiting } = useStats();
   const view = useView(layer);
-  const unit = data?.units.find((u) => u.code === area && u.level !== 'country');
+  const unit = data?.units.find((u) => u.code === area && u !== data.whole);
 
   if (layer && view && unit) return <Card key={unit.code} layer={layer} view={view} unit={unit} onClose={onClose} />;
   return (
     <Sheet id="stats" title={t.stats.title} heading={view && <p className="muted">{nameOf(view.indicator.names, lang, view.indicator.id)}</p>} onClose={onClose} mapFirst={view}>
+      {layer && all.length > 1 && <Scope all={all} layer={layer} />}
       {layer && view ? (
         <Overview layer={layer} view={view} />
       ) : catalog && !catalog.preparing && !layer ? (
@@ -51,6 +56,27 @@ export default function StatisticsSheet({ onClose }: { onClose(): void }) {
   );
 }
 
+/** Of the country with statistics of its own, or of all countries. */
+function Scope({ all, layer }: { all: CatalogLayer[]; layer: CatalogLayer }) {
+  const s = useT().stats;
+  return (
+    <div className="pad">
+      <Segmented<string>
+        label={s.scope}
+        value={layer.id}
+        options={[...all].sort((a, b) => Number(a.countries) - Number(b.countries)).map((l) => ({ value: l.id, label: l.countries ? s.countries : s.kazakhstan }))}
+        onChange={(id) => {
+          const next = all.find((l) => l.id === id);
+          if (!next || next === layer) return;
+          swap(layer, next);
+          const home = homeOfStats(world.get().info);
+          if (!next.countries && home) mapState.get().map?.fitBounds(frameOf(home), { padding: framing(32) });
+        }}
+      />
+    </div>
+  );
+}
+
 function Overview({ layer, view }: { layer: CatalogLayer; view: View }) {
   const t = useT();
   const s = t.stats;
@@ -61,8 +87,7 @@ function Overview({ layer, view }: { layer: CatalogLayer; view: View }) {
   const [text, setText] = useState('');
   const q = useDeferredValue(text).trim().toLocaleLowerCase(lang);
   const { indicator, year, level, ranked, missing, data } = view;
-  const country = data.units.find((u) => u.level === 'country');
-  const whole = country ? valueOf(country, indicator, year) : null;
+  const whole = data.whole && valueOf(data.whole, indicator, year);
   const matches = (u: Territory) => !q || Object.values(u.names).some((n) => n.toLocaleLowerCase(lang).includes(q));
   const rows = ranked.filter((r) => matches(r.unit));
   const empty = missing.filter((u) => matches(u));
@@ -78,7 +103,7 @@ function Overview({ layer, view }: { layer: CatalogLayer; view: View }) {
           onChange={(x) => {
             const next = data.indicators.find((i) => i.id === x);
             // The same year, where the other table has it.
-            if (next) pick(layer, { indicator: next, year: next.years.includes(year) ? year : next.years.at(-1)!, level: next.levels.includes(level) ? level : 'region' });
+            if (next) pick(layer, { indicator: next, year: year !== indicator.latest && next.years.includes(year) ? year : next.latest, level: next.levels.includes(level) ? level : 'region' });
           }}
         />
         <Select label={s.year} value={String(year)} options={[...indicator.years].reverse().map((y) => ({ value: String(y), label: v.period(indicator, y) }))} onChange={(y) => pick(layer, { ...view, year: Number(y) })} />
@@ -100,16 +125,16 @@ function Overview({ layer, view }: { layer: CatalogLayer; view: View }) {
         </h3>
         {ranked.length ? <Legend view={view} missing={missing.length} /> : <p className="muted small">{s.none}</p>}
         <p className="small">
-          {s.country}: <span className="jm-num">{whole === null ? s.noData : v.full(indicator, whole)}</span>
+          {data.world ? s.world.country : s.country}: <span className="jm-num">{whole === null ? s.noData : v.full(indicator, whole)}</span>
         </p>
-        <About indicator={indicator} borders={data.borders} />
+        <About indicator={indicator} view={view} />
         {bordersError && !bordersWaiting ? (
           <>
             <Note tone="warning">{s.bordersFailed}</Note>
             <Button onClick={retryStats}>{t.app.retry}</Button>
           </>
         ) : (
-          borders && !Object.keys(borders).length && <Note>{s.borders}</Note>
+          borders && !Object.keys(borders).length && <Note>{data.world ? s.world.borders : s.borders}</Note>
         )}
       </section>
       <section className="section stack stack--tight" aria-labelledby={`${id}-l`}>
@@ -164,19 +189,11 @@ function show(u: Territory) {
   map.fitBounds(shape, { padding: framing(32), maxZoom: 11 });
 }
 function borderOf(u: Territory): [number, number, number, number] | null {
-  const points = statsStore.get().borders?.[u.code]?.flat(2);
-  if (!points?.length) return null;
-  const b: [number, number, number, number] = [180, 90, -180, -90];
-  for (const [x, y] of points) {
-    b[0] = Math.min(b[0], x);
-    b[1] = Math.min(b[1], y);
-    b[2] = Math.max(b[2], x);
-    b[3] = Math.max(b[3], y);
-  }
-  return b;
+  return frameOfShape(statsStore.get().borders?.[u.code]);
 }
 
-function About({ indicator: i, borders }: { indicator: Indicator; borders: string }) {
+function About({ indicator: i, view }: { indicator: Indicator; view: View }) {
+  const { borders, world: ofWorld } = view.data;
   const t = useT();
   const s = t.stats;
   const lang = useLang();
@@ -190,11 +207,12 @@ function About({ indicator: i, borders }: { indicator: Indicator; borders: strin
       )}
       {about && <p className="muted small">{about}</p>}
       {i.total && <p className="muted small">{s.total}</p>}
-      {i.unit === 'per_km2' && borders && (
+      {i.unit === 'per_km2' && !ofWorld && borders && (
         <p className="muted small">
           {s.areaSource(borders)}. {s.coast}
         </p>
       )}
+      {ofWorld && borders && <p className="muted small">{s.world.outlines(borders)}</p>}
     </>
   );
 }
@@ -209,7 +227,7 @@ function Source({ layer, view }: { layer: CatalogLayer; view: View }) {
       {page && (
         <p className="small">
           <a className="link" href={page} target="_blank" rel="noopener noreferrer">
-            {t.stats.table}: {nameOf(view.indicator.names, lang, view.indicator.id)}
+            {view.data.world ? t.stats.world.table : t.stats.table}: {nameOf(view.indicator.names, lang, view.indicator.id)}
           </a>
         </p>
       )}
@@ -231,7 +249,7 @@ function Card({ layer, view, unit, onClose }: { layer: CatalogLayer; view: View;
   const v = useValue();
   const id = useId();
   const { data, indicator } = view;
-  const country = data.units.find((u) => u.level === 'country');
+  const country = data.whole;
   const name = nameOf(unit.names, lang, unit.code);
   const region = nameOf(data.units.find((u) => u.code === unit.parent && u.level === 'region')?.names ?? {}, lang, '');
   const years = indicator.years.flatMap((y) => {
@@ -266,7 +284,7 @@ function Card({ layer, view, unit, onClose }: { layer: CatalogLayer; view: View;
                       {i.derived && `. ${s.derived}`}
                     </span>
                     <span className="cap small">
-                      <Beside indicator={i} value={value} country={country ? valueOf(country, i, now.year) : null} />
+                      <Beside indicator={i} value={value} country={country ? valueOf(country, i, now.year) : null} world={data.world} />
                     </span>
                   </>
                 )}
@@ -284,7 +302,7 @@ function Card({ layer, view, unit, onClose }: { layer: CatalogLayer; view: View;
           </div>
         )}
         <div className="fact">
-          <dt>{s.code}</dt>
+          <dt>{data.world ? s.world.code : s.code}</dt>
           <dd className="jm-num">{unit.code}</dd>
         </div>
       </dl>
@@ -317,16 +335,16 @@ function Card({ layer, view, unit, onClose }: { layer: CatalogLayer; view: View;
         ) : (
           <p className="muted small">{s.noData}</p>
         )}
-        <About indicator={indicator} borders={data.borders} />
+        <About indicator={indicator} view={view} />
       </section>
       <Source layer={layer} view={view} />
     </Sheet>
   );
 }
 
-function Beside({ indicator: i, value, country }: { indicator: Indicator; value: number; country: number | null }) {
+function Beside({ indicator: i, value, country, world: ofWorld }: { indicator: Indicator; value: number; country: number | null; world: boolean }) {
   const t = useT();
-  const s = t.stats;
+  const s = { ...t.stats, ...(ofWorld ? t.stats.world : {}) };
   const f = useFormat();
   const v = useValue();
   const c = compared(i, value, country);

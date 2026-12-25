@@ -235,6 +235,7 @@ fn small() -> Definition {
     d.mapping.props.retain(|p| keep.contains(&&*p.id));
     d.statistics = Some(Statistics {
         tables,
+        territories: Default::default(),
         derived: Vec::new(),
     });
     d
@@ -410,4 +411,57 @@ fn descriptions_that_cannot_work() {
         s.derived.retain(|n| n.of == "doctors");
         d.statistics = Some(s);
     });
+}
+
+const PEOPLE: &[u8] = include_bytes!("../../tests/data/wb_population.zip");
+const INFLATION: &[u8] = include_bytes!("../../tests/data/wb_inflation.zip");
+
+fn world() -> Definition {
+    let toml = include_str!("../../sources/world-statistics.toml");
+    Definition::builtin("world-statistics", toml).unwrap()
+}
+
+fn of_world(id: &str, file: &[u8]) -> Result<Read, FormatError> {
+    let d = world();
+    let tables = &d.statistics.as_ref().unwrap().tables;
+    read(&d, tables.iter().position(|t| t.id == id).unwrap(), file)
+}
+
+#[test]
+fn countries_have_a_place_and_three_names() {
+    let all = &*countries::ALL;
+    assert_eq!((all[0].code, all.len()), (countries::WORLD, 232));
+    assert!(all.windows(2).skip(1).all(|w| w[0].code < w[1].code));
+    for c in all {
+        assert!(c.code.len() == 3 && !c.at.is_empty(), "{c:?}");
+        assert!(c.names.len() == 3 && c.names.values().all(|n| !n.is_empty()));
+    }
+}
+
+#[test]
+fn values_of_countries() {
+    let r = of_world("population", PEOPLE).unwrap();
+    assert_eq!(r.dropped, BTreeMap::new());
+    // 217 countries and the world, seven years; no groups of countries.
+    assert_eq!(r.records.len(), 218 * 7);
+    let get = |r: &Read, id: &str, prop: &str| {
+        let o = r.records.iter().find(|r| r.object.id == id)?;
+        o.object.props.get(prop)?.as_f64()
+    };
+    assert_eq!(get(&r, "KAZ-2025", "population"), Some(20_843_754.0));
+    assert_eq!(get(&r, "WLD-2025", "population"), Some(8_216_360_214.0));
+    assert!(r.records.iter().all(|r| !r.object.id.starts_with("EUU")));
+
+    // Below zero is a value, an empty cell is none and never a zero.
+    let r = of_world("inflation", INFLATION).unwrap();
+    assert_eq!(get(&r, "CHE-2020", "inflation"), Some(-0.725_865_212_9));
+    assert_eq!(get(&r, "ABW-2020", "inflation"), None);
+    assert!(r.records.iter().all(|r| !r.object.id.starts_with("PRK")));
+}
+
+#[test]
+fn another_file_of_the_bank_is_refused() {
+    for file in [INFLATION, &PEOPLE[..PEOPLE.len() / 2], b"<html>", DOCTORS] {
+        assert!(of_world("population", file).is_err());
+    }
 }

@@ -114,7 +114,9 @@ export function choose(l: CatalogLayer, choice: LayerChoice) {
     toast(t().catalog.limit(MAX_LAYERS), { tone: 'error' });
     return;
   }
-  const rest = without(layers, l.id);
+  let rest = without(layers, l.id);
+  // Two maps of values in one place could not be told apart.
+  if (l.statistics && choice !== false) for (const o of catalogStore.get().catalog?.layers ?? []) if (o.statistics) rest = without(rest, o.id);
   // Only what differs from the usual is written into the address.
   refine({ layers: choice === base ? rest : { ...rest, [l.id]: choice } });
 }

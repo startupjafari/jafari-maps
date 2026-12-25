@@ -83,7 +83,10 @@ fn bad(what: &str) -> Error {
 fn schema(d: &Definition) -> u32 {
     let newer = d.grid.as_ref().is_some_and(|g| g.is_new())
         || d.raster.as_ref().is_some_and(|r| r.is_new())
-        || d.event.is_some();
+        || d.event.is_some()
+        || d.statistics
+            .as_ref()
+            .is_some_and(|s| s.territories != Default::default());
     if newer {
         return 3;
     }

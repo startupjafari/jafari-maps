@@ -14,7 +14,7 @@ pub mod wfs;
 mod wkb;
 pub mod wms;
 mod xml;
-mod zip;
+pub(crate) mod zip;
 
 use crate::definition::{Format, Mapping, Paging};
 use crate::model::{Field, Object};

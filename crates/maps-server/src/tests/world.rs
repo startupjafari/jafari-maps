@@ -94,7 +94,7 @@ fn roads(from: f64, to: f64, checkpoint: bool) -> Map {
 }
 
 #[derive(Clone)]
-struct Side {
+pub(super) struct Side {
     id: &'static str,
     code: &'static str,
     names: Value,
@@ -105,7 +105,7 @@ struct Side {
     features: Vec<Feature>,
 }
 
-fn sides() -> [Side; 2] {
+pub(super) fn sides() -> [Side; 2] {
     let line = Map::default().position(BORDER, 0.0)[0];
     [
         Side {
@@ -147,7 +147,7 @@ fn edit(dir: &Path, change: impl FnOnce(&mut Value)) {
     std::fs::write(&m, v.to_string()).unwrap();
 }
 
-fn publish_side(data: &Path, s: &Side, version: &str, checkpoint: bool) -> PathBuf {
+pub(super) fn publish_side(data: &Path, s: &Side, version: &str, checkpoint: bool) -> PathBuf {
     let map = roads(s.from, s.to, checkpoint);
     let dir = publish_roads(data, s.id, version, &map);
     write_feature_file(&dir.join("features.jgf"), s.features.clone());
@@ -181,7 +181,7 @@ fn finish(dir: &Path, class: Class, id: &str, version: &str) {
     write_manifest(dir, id, version);
 }
 
-fn publish_base(data: &Path) {
+pub(super) fn publish_base(data: &Path) {
     let dir = data.join("datasets").join(BASE).join("1");
     std::fs::create_dir_all(&dir).unwrap();
     write_feature_file(

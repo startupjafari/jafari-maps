@@ -229,6 +229,26 @@ pub struct Statistics {
     pub tables: Vec<Table>,
     #[serde(default)]
     pub derived: Vec<Derived>,
+    #[serde(default, skip_serializing_if = "Territories::is_kato")]
+    pub territories: Territories,
+}
+
+/// Whose values the tables have, and by that what they look like.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Territories {
+    /// Regions and districts of Kazakhstan: tables of its Bureau, `xlsx`.
+    #[default]
+    Kato,
+    /// Tables of the World Bank, `csv` in a ZIP; `sheet` is the code of the
+    /// indicator.
+    Countries,
+}
+
+impl Territories {
+    fn is_kato(&self) -> bool {
+        *self == Self::Kato
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -16,6 +16,7 @@
 | `ecmwf_2t_00z_north.grib2`, `ecmwf_2d_north.grib2`, `ecmwf_10fg_north.grib2`, `ecmwf_10fg3_north.grib2` | `data.ecmwf.int/forecasts/20261224/00z/ifs/0p25/oper/20261224000000-<срок>h-oper-fc.grib2`, поля `2t`, `2d`, `10fg` срока 24 ч и `10fg3` срока 96 ч | начало каждого сообщения: первые 16 строк от северного полюса. © 2026 ECMWF, CC BY 4.0. Сверки с ecCodes для них нет: проверяются заголовки и границы величин |
 | `stat_doctors.xlsx` | `stat.gov.kz/api/iblock/element/3690/file/ru/`, 24.12.2026 | ничего |
 | `stat_tables.txt` | `stat.gov.kz/api/iblock/element/<N>/file/ru/`, N = 474232, 102790, 472667, 5923, 474251, 509310, 24.12.2026 | ячейки листов XLSX текстом: строка — строка, `\|` — граница столбца; оставлены все области и несколько районов, часть столбцов. Противоречия кодов и названий в «schools» и «milk» — как у Бюро. Данные Бюро национальной статистики АСПиР РК |
+| `wb_population.zip`, `wb_inflation.zip` | `api.worldbank.org/v2/en/indicator/SP.POP.TOTL?downloadformat=csv` и `FP.CPI.TOTL.ZG`, 25.12.2026 | все строки, годы 2019–2025; примечания к странам и описание показателя убраны. World Bank, World Development Indicators, CC BY 4.0 |
 
 Получено 24.12.2026 (UTC 23.12 вечером); вырезаны отдельные записи, сами значения не менялись.
 

@@ -38,7 +38,7 @@ export interface Nav {
   thing: Thing | null;
   /** Thematic layers the user has switched, by id. */
   layers: LayerChoices;
-  /** A territory of the official statistics, by its code. */
+  /** A territory of the official statistics, by its code: KATO, or ISO of a country. */
   area: string | null;
   here: LngLat | null;
   profile: Profile;
@@ -176,7 +176,7 @@ export function parse(hash: string): Nav {
   if (LAYER_ID.test(from) && what && what.length <= 300) nav.thing = { source: from, id: what };
   nav.layers = parseLayers(p.get('l') ?? '');
   const area = p.get('area');
-  if (area && /^\d{9}$/.test(area)) nav.area = area;
+  if (area && /^(\d{9}|[A-Z]{3})$/.test(area)) nav.area = area;
   nav.here = point(p.get('here') ?? undefined);
   nav.dataset = p.get('d')?.slice(0, 64) || null;
   nav.q = (p.get('q') ?? '').slice(0, 200);

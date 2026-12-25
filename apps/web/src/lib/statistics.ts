@@ -8,8 +8,8 @@ import { isLngLat, isObject } from './storage';
 /** Official statistics by territories: docs/API.md, "Statistics". */
 export const PERIODS = ['start', 'year', 'end', 'school', 'unknown'] as const;
 export type Period = (typeof PERIODS)[number];
-/** What is on the map: the regions or their districts, in both cases with the cities of republican significance. */
-export type Level = 'region' | 'district';
+/** What is on the map: the regions or their districts, in both cases with the cities of republican significance; of the world, its countries. */
+export type Level = 'region' | 'district' | 'country';
 
 export interface Indicator {
   id: string;
@@ -25,11 +25,13 @@ export interface Indicator {
   /** Counted by the server, not published by the source. */
   derived: boolean;
   years: number[];
+  /** The one to begin with: the last years of the tables of the world have few countries. */
+  latest: number;
   levels: string[];
 }
 export interface Territory {
   code: string;
-  level: 'country' | 'region' | 'city' | 'district';
+  level: 'world' | 'country' | 'region' | 'city' | 'district';
   parent: string | null;
   names: Names;
   at: LngLat;
@@ -41,6 +43,10 @@ export interface Territory {
 export interface Statistics {
   indicators: Indicator[];
   units: Territory[];
+  /** All of it together: the country, or the world. */
+  whole: Territory | null;
+  /** Countries of the world, not parts of one. */
+  world: boolean;
   fetched: number | null;
   /** Whose borders and areas these are. */
   borders: string;
@@ -51,7 +57,7 @@ const text = (v: unknown) => (typeof v === 'string' ? v : '');
 const number = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const names = (v: unknown): Names =>
   isObject(v) ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => ['kk', 'ru', 'en'].includes(e[0]) && typeof e[1] === 'string')) : {};
-const LEVELS = ['country', 'region', 'city', 'district'] as const;
+const LEVELS = ['world', 'country', 'region', 'city', 'district'] as const;
 
 export function readStatistics(v: unknown): Statistics {
   const o = isObject(v) ? v : {};
@@ -70,6 +76,7 @@ export function readStatistics(v: unknown): Statistics {
         total: i.total === true,
         derived: isObject(i.derived),
         years,
+        latest: years.at(-1)!,
         levels: Array.isArray(i.levels) ? i.levels.filter((l) => typeof l === 'string') : [],
       },
     ];
@@ -80,11 +87,26 @@ export function readStatistics(v: unknown): Statistics {
     const values = isObject(u.values) ? Object.fromEntries(Object.entries(u.values).map(([k, a]) => [k, Array.isArray(a) ? a.map(number) : []])) : {};
     return [{ code: text(u.code), level, parent: text(u.parent) || null, names: names(u.names), at: u.at, area: number(u.area), values }];
   });
+  const world = units.find((u) => u.level === 'world') ?? null;
+  if (world) for (const i of indicators) i.latest = fullest(units, i);
   const map = isObject(o.map) ? o.map : {};
   // The dataset has other sources too; its administrative borders are those of OpenStreetMap.
   const said = list(map.sources).map((s) => text(s.attribution)).filter(Boolean);
-  const osm = said.filter((s) => /openstreetmap/i.test(s));
-  return { indicators, units, fetched: timeOf(isObject(o.source) ? o.source.fetched : null), borders: (osm.length ? osm : said).join(', ') };
+  const drawn = said.filter((s) => (world ? /natural earth/i : /openstreetmap/i).test(s));
+  return { indicators, units, whole: world ?? units.find((u) => u.level === 'country') ?? null, world: !!world, fetched: timeOf(isObject(o.source) ? o.source.fetched : null), borders: (drawn.length ? drawn : said).join(', ') };
+}
+
+type Box = [number, number, number, number];
+const boxOf = (ring: LngLat[]): Box => ring.reduce<Box>((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [180, 90, -180, -90]);
+/** The largest part of a territory with what is near it: a country may have islands on the other side of the Earth. */
+export function frameOfShape(shape: LngLat[][][] | undefined): Box | null {
+  const boxes = (shape ?? []).flatMap((p) => (p[0]?.length ? [boxOf(p[0])] : []));
+  const size = (b: Box) => (b[2] - b[0]) * (b[3] - b[1]);
+  const [main] = [...boxes].sort((a, b) => size(b) - size(a));
+  if (!main) return null;
+  const [dx, dy] = [(main[2] - main[0]) / 4, (main[3] - main[1]) / 4];
+  const near = boxes.filter((b) => b[0] <= main[2] + dx && b[2] >= main[0] - dx && b[1] <= main[3] + dy && b[3] >= main[1] - dy);
+  return near.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
 }
 
 /** Polygons by the code of the territory. */
@@ -113,7 +135,13 @@ export function newest(u: Territory, i: Indicator): { year: number; value: numbe
   }
   return null;
 }
-export const onLevel = (u: Territory, l: Level) => u.level === 'city' || u.level === l;
+/** The last year with nearly as many values as the best one has. */
+function fullest(units: Territory[], i: Indicator): number {
+  const counts = i.years.map((_, n) => units.reduce((sum, u) => sum + Number(u.values[i.id]?.[n] != null), 0));
+  const enough = Math.max(...counts) * 0.8;
+  return i.years.findLast((_, n) => counts[n]! >= enough) ?? i.years.at(-1)!;
+}
+export const onLevel = (u: Territory, l: Level) => u.level === l || (l !== 'country' && u.level === 'city');
 
 export interface Picked {
   indicator: Indicator;
@@ -127,11 +155,11 @@ export function picked(s: Statistics, choice: LayerChoice | undefined): Picked |
   if (!indicator) return null;
   const asked = parts.map((p) => /^y(\d{4})$/.exec(p)?.[1]).find(Boolean);
   const years = indicator.years;
-  const level: Level = parts.includes('district') && indicator.levels.includes('district') ? 'district' : 'region';
-  return { indicator, year: asked && years.includes(Number(asked)) ? Number(asked) : years.at(-1)!, level };
+  const level: Level = s.world ? 'country' : parts.includes('district') && indicator.levels.includes('district') ? 'district' : 'region';
+  return { indicator, year: asked && years.includes(Number(asked)) ? Number(asked) : indicator.latest, level };
 }
-/** The newest year is not written: the address then follows the data. */
-export const choiceOf = (p: Picked): string[] => [p.indicator.id, ...(p.year === p.indicator.years.at(-1) ? [] : [`y${p.year}`]), ...(p.level === 'district' ? ['district'] : [])];
+/** The year to begin with is not written: the address then follows the data. */
+export const choiceOf = (p: Picked): string[] => [p.indicator.id, ...(p.year === p.indicator.latest ? [] : [`y${p.year}`]), ...(p.level === 'district' ? ['district'] : [])];
 
 export interface Ranked {
   unit: Territory;

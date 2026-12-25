@@ -934,6 +934,7 @@ pub fn source_layer(s: &SourceState, theme: Option<&Theme>) -> Value {
         "same_event": same::group(s),
         // To be asked for as values by territories, not as marks.
         "statistics": d.statistics.is_some(),
+        "territories": d.statistics.as_ref().map(|s| s.territories),
         "version": current.map(|c| c.version.to_string()),
         "raster": match (&d.raster, current) {
             (Some(r), Some(c)) if d.shape == Shape::Raster => json!({

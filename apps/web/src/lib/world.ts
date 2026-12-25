@@ -63,7 +63,19 @@ export function ownerOf(dataset: DatasetInfo | null, id: string | undefined): Da
 const PAUSE = 350;
 /** Farther out several countries are in view, and the overview is what is wanted. */
 export const NEAR_ZOOM = 8;
+/** From here on one country may fill the view. */
+export const FAR_ZOOM = 3.6;
 
+/** The country with detailed statistics of its own. */
+const HOME = 'KZ';
+export const homeOfStats = (info: WorldInfo | null) => info?.members.find((m) => m.countries?.includes(HOME));
+
+/** Whether the map looks at the country with statistics of its own; `null`: at the sea, or not known yet. */
+export function looksHome(zoom: number, region: Region | null, info: WorldInfo | null): boolean | null {
+  if (zoom < FAR_ZOOM) return false;
+  if (!region || (!region.dataset && !region.country)) return null;
+  return !!region.dataset && region.dataset === homeOfStats(info)?.id;
+}
 /** Follows the middle of the map. Returns the way to stop. */
 export function followRegion(camera: Pick<Store<Camera>, 'get' | 'subscribe'>): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -71,7 +83,7 @@ export function followRegion(camera: Pick<Store<Camera>, 'get' | 'subscribe'>): 
   let asked = '';
   const look = () => {
     const { center, zoom } = camera.get();
-    const key = zoom < NEAR_ZOOM - 3 ? 'far' : center.map((v) => v.toFixed(2)).join();
+    const key = zoom < FAR_ZOOM ? 'far' : center.map((v) => v.toFixed(2)).join();
     if (key === asked) return;
     clearTimeout(timer);
     timer = setTimeout(() => {
