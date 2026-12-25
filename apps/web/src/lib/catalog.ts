@@ -53,6 +53,8 @@ export interface LayerCategory {
   names: Names;
   count: number | null;
   color: string | null;
+  /** Lines of a forecast. */
+  dashed?: boolean;
 }
 export interface LegendEntry {
   color: string;
@@ -96,6 +98,8 @@ export interface CatalogLayer {
   legend: LegendEntry[];
   /** What the data is and is not, in the words of the description of the source. */
   about: Names;
+  /** What no objects mean, in words: `There are no hurricanes now`. */
+  nothing: Names;
   /** Data that cannot be had now, and why. There is nothing to switch on. */
   closed: { by: 'needs_agreement' | 'unavailable'; reason: Names } | null;
   /** Values by territories: not marks but a map of its own, features/statistics. */
@@ -175,7 +179,7 @@ function layer(l: Record<string, unknown>): CatalogLayer {
     count,
     version: String(l.version ?? `${t?.observed ?? ''}/${count ?? ''}`),
     classes: Array.isArray(l.classes) ? l.classes.filter((c) => typeof c === 'string') : [],
-    categories: list(l.categories).map((c) => ({ id: text(c.id), names: names(c.names), count: number(c.count), color: hex(c.color) })),
+    categories: list(l.categories).map((c) => ({ id: text(c.id), names: names(c.names), count: number(c.count), color: hex(c.color), dashed: c.dashed === true })),
     source: readSource(l.source),
     time: t && raster ? { ...t, dated: oneOf(raster.dated, DATED, 'day') } : t,
     status: oneOf(l.status, STATUSES, 'local'),
@@ -194,6 +198,7 @@ function layer(l: Record<string, unknown>): CatalogLayer {
     },
     legend: list(l.legend).flatMap((e) => (hex(e.color) ? [{ color: hex(e.color)!, names: names(e.names) }] : [])),
     about: names(l.about),
+    nothing: names(l.nothing),
     closed: l.readiness === 'needs_agreement' || l.readiness === 'unavailable' ? { by: l.readiness, reason: names(l.reason) } : null,
     statistics: l.statistics === true,
     countries: l.territories === 'countries',

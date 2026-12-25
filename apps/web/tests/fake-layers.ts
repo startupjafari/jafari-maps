@@ -34,6 +34,12 @@ const layers = (): Json[] => [
   live('cameras', 'Камеры на дорогах', '#495057', 'video', { count: 0, status: 'empty', time: null }),
   live('tolls', 'Камеры платных дорог', '#495057', 'video', { count: 0, status: 'empty', time: null, readiness: 'needs_agreement', reason: names('Нужно письменное согласие оператора.') }),
 ];
+/** A storm with its way and forecast, or an ocean without storms. */
+export const stormLayer = (count: number) =>
+  live('storms', 'Ураганы и тайфуны', '#7048e8', 'cyclone', {
+    theme: 'storms', count, nothing: names('Сейчас ураганов нет', 'Қазір дауыл жоқ', 'No hurricanes now'),
+    categories: [...kinds(['h3', 'Ураган (тайфун), категория 3', count, '#e8590c'], ['behind', 'Пройденный путь', count, '#868e96']), { id: 'ahead', names: names('Прогноз пути'), count, color: '#7048e8', dashed: true }, ...kinds(['cone', 'Область прогноза', count, '#7048e8'])],
+  });
 /** Three days of a model, from six hours ago. A layer with sums has intervals. */
 const RUN = Math.floor(Date.now() / 21_600_000) * 21_600_000 - 21_600_000;
 const at = (i: number) => new Date(RUN + i * 21_600_000).toISOString();
@@ -138,7 +144,13 @@ export class FakeLayers {
     const layers: Json = {};
     for (const item of p.get('layers')!.split(',')) {
       const [id, only] = item.split(':') as [string, string?];
-      if (id === 'quakes') {
+      if (id === 'storms') {
+        const shape = (part: string, color: string, coordinates: unknown, type = 'line') => ({ type, id: `nolo-${part}`, name: 'Nolo', category: part, color, coordinates });
+        layers[id] = { total: 1, truncated: false, marks: [{ at: [76.9455, 43.2389], n: 1, id: 'nolo', name: 'Nolo', category: 'h3', color: '#e8590c' }], shapes: [
+          shape('cone', '#7048e8', [[[[76.9455, 43.2389], [76.93, 43.252], [76.96, 43.252], [76.9455, 43.2389]]]], 'area'),
+          shape('behind', '#868e96', [[[76.96, 43.23], [76.9455, 43.2389]]]), shape('ahead', '#7048e8', [[[76.9455, 43.2389], [76.945, 43.252]]]),
+        ] };
+      } else if (id === 'quakes') {
         const all = [
           { at: [76.9455, 43.2389], n: 1, id: 'us/7000', name: 'Сильный толчок', category: 'strong', color: '#d6336c', size: 34 },
           { at: [76.93, 43.243], n: 1, id: 'us7001', name: 'Слабый толчок', category: 'weak', color: '#f59e0b', size: 20 },
@@ -164,6 +176,8 @@ export class FakeLayers {
     if (this.offline) return r.abort('connectionrefused');
     if (source === 'cameras')
       return r.fulfill({ json: card({ id: object, layer: 'cameras', names: names('Камера на перевале'), category: null, position: [76.95, 43.236], observed: null, snapshot: true, page: 'https://roads.example.kz/cam1', source: { id: 'cameras', name: 'Дорожная служба', license: 'LicenseRef-owner', attribution: 'Дорожная служба', url: 'https://example.org/licence' } }) });
+    if (source === 'storms')
+      return r.fulfill({ json: card({ id: object, layer: 'storms', names: names('Nolo'), category: { id: 'h3', names: names('Ураган (тайфун), категория 3'), color: '#e8590c' }, until: ago(-1200), props: [{ id: 'wind', names: names('Ветер'), unit: 'm/s', value: 51 }, { id: 'wind_24', names: names('Прогноз: ветер через 24 ч'), unit: 'm/s', value: 57 }], source: { id: 'storms', name: 'NHC', license: 'LicenseRef-NWS-public-domain', attribution: 'NOAA/NWS National Hurricane Center', url: 'https://example.org/licence' } }) });
     if (object !== 'us/7000') return r.fulfill({ status: 404, json: { error: { code: 'not_found', message: '' } } });
     return r.fulfill({
       json: card({

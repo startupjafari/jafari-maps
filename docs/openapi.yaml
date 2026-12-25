@@ -3456,6 +3456,7 @@ components:
         group: { type: string, enum: [services, transport, leisure, nature, live, other] }
         names: { $ref: '#/components/schemas/Texts' }
         about: { $ref: '#/components/schemas/Texts' }
+        nothing: { $ref: '#/components/schemas/Texts', description: 'Только у источников. Что значит «ноль объектов», когда данные свежие: «Сейчас ураганов нет»; {} — не сказано.' }
         theme: { type: string, description: 'Тема источника: earthquakes, fires, weather…' }
         origin: { type: string, enum: [map, source] }
         geometry: { type: string, enum: [point, line, area, raster] }
@@ -3475,6 +3476,7 @@ components:
               count: { type: integer }
               color: { type: [string, 'null'] }
               size: { type: [integer, 'null'], description: 'Диаметр отметки, пиксели.' }
+              dashed: { type: boolean, description: 'Линии рисуют пунктиром: это ожидается, а не наблюдалось. Только у источников.' }
         source:
           type: object
           required: [id, name, license, attribution, url]
@@ -4570,7 +4572,7 @@ components:
                   type: { type: string, enum: [Point, MultiPoint, LineString, MultiLineString, Polygon, MultiPolygon] }
                   coordinates: { type: array }
     # --- События и треки (docs/EVENTS.md) ---
-    EventKind: { type: string, enum: [earthquake, fire, flood, weather, air, infrastructure, internal] }
+    EventKind: { type: string, enum: [earthquake, fire, flood, weather, air, infrastructure, internal, storm, volcano] }
     EventLevel: { type: string, enum: [info, warning, critical], description: 'Уровень по правилу программы, не официальное предупреждение.' }
     EventRef: { type: object, required: [source, object], properties: { source: { type: string }, object: { type: string } } }
     Event:

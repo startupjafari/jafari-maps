@@ -503,6 +503,13 @@ fn built_in_sources_have_events() {
         *kinds.entry(kind.into()).or_default() += 1;
     }
     let kinds: Vec<_> = kinds.into_iter().collect();
-    let want = [("air", 2), ("earthquake", 2), ("fire", 4), ("weather", 2)];
+    let want = [
+        ("air", 2),
+        ("earthquake", 2),
+        ("fire", 4),
+        ("storm", 1),
+        ("volcano", 1),
+        ("weather", 2),
+    ];
     assert_eq!(kinds, want.map(|(k, n)| (k.to_owned(), n)));
 }

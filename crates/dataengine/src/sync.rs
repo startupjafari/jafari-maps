@@ -282,6 +282,11 @@ impl Job<'_> {
         }
         let mut got = Got::default();
         let mut all = Reader::default();
+        if self.r.format.together() {
+            all.add(self.together(&mut got)?, &mut got)?;
+            got.objects = self.locate(all.records, &mut got.dropped)?;
+            return Ok(got);
+        }
         // A page or a moving time is another address every time.
         let steady = self.r.paging.is_none() && !self.r.urls.iter().any(|u| definition::moves(u));
         if steady {
@@ -341,6 +346,31 @@ impl Job<'_> {
         }
         got.objects = self.locate(all.records, &mut got.dropped)?;
         Ok(got)
+    }
+
+    /// All addresses as one answer.
+    fn together(&self, got: &mut Got) -> Result<formats::Read, Failure> {
+        let mut data = Vec::new();
+        let (mut none, most) = (0, self.r.max_bytes.unwrap_or(MAX_BYTES));
+        for u in &self.r.urls {
+            match self.fetch(&self.get(self.url(u), None)) {
+                Ok(r) => {
+                    got.bytes += r.transferred;
+                    data.push(formats::NEXT);
+                    data.extend_from_slice(&r.bytes);
+                }
+                // This place for a bulletin is not in use.
+                Err(f) if f.code.as_deref() == Some("http_404") => none += 1,
+                Err(f) => return Err(f),
+            }
+            if data.len() as u64 > most {
+                return Err(Failure::new("too_large"));
+            }
+        }
+        if none == self.r.urls.len() {
+            return Err(Failure::new("http_404"));
+        }
+        self.read(0, &data)
     }
 
     /// The validators of a large file, asked for by its first bytes; none if
@@ -1485,6 +1515,15 @@ impl Core {
             // Gigabytes: only whether the file is there.
             let url = job.r.urls.first().ok_or(Failure::new("no_request"))?;
             t.bytes = job.head(&job.url(url))?.0;
+            return Ok(());
+        }
+        if job.r.format.together() {
+            let mut got = Got::default();
+            let read = job.together(&mut got)?;
+            (t.bytes, t.read, t.dropped) = (got.bytes, read.read, read.dropped);
+            let objects = read.records.into_iter().map(|r| r.object).collect();
+            let objects = quality::filter(d, objects, self.now(), &mut t.dropped);
+            t.sample = objects.into_iter().take(5).collect();
             return Ok(());
         }
         let first = job.r.urls.first().ok_or(Failure::new("no_request"))?;

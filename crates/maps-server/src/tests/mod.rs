@@ -23,6 +23,7 @@ mod openapi;
 mod osm;
 mod sources;
 mod statistics;
+mod storms;
 mod terrain;
 mod tracks;
 mod updates;

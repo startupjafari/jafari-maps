@@ -700,6 +700,7 @@ fn imported(q: &Import, file: &[u8]) -> ApiResult<Definition> {
         id: format!("file-{}", &crypto::new_id()[..12]),
         names: names.into_iter().collect(),
         about: Names::new(),
+        nothing: Names::new(),
         readiness: Readiness::Ready,
         reason: Names::new(),
         license: definition::License {

@@ -79,6 +79,8 @@ icons! {
     Sensor = "F O 12 12 2.8; S2 M7.4 7.4 Q5.5 9.3 5.5 12 Q5.5 14.7 7.4 16.6; S2 M16.6 7.4 Q18.5 9.3 18.5 12 Q18.5 14.7 16.6 16.6; S2 M4.2 4.2 Q1.4 7.5 1.4 12 Q1.4 16.5 4.2 19.8; S2 M19.8 4.2 Q22.6 7.5 22.6 12 Q22.6 16.5 19.8 19.8",
     Info = "F O 12 5 2.5; S4.2 M12 11.2 L12 19.8",
     Warning = "F M12 2 L23 21 L1 21 Z; -S2.6 M12 9 L12 14; -F O 12 17.8 1.5",
+    Cyclone = "F O 12 12 6; -F O 12 12 2.3; S2.8 M7.3 11 Q7.6 3.4 17 2.2; S2.8 M16.7 13 Q16.4 20.6 7 21.8",
+    Volcano = "F M8.6 10.5 L10.4 10.5 L12 12.6 L13.6 10.5 L15.4 10.5 L22.6 21.5 L1.4 21.5 Z; S2.4 M12 8 L12 2.4; S2.2 M8 7 L5.6 3.4; S2.2 M16 7 L18.4 3.4",
 }
 
 /// Signs that an application may name. The SDK has the same list.
@@ -139,6 +141,8 @@ const NAMES: &[(&str, Icon)] = &[
     ("info", Icon::Info),
     ("warning", Icon::Warning),
     ("dot", Icon::Dot),
+    ("cyclone", Icon::Cyclone),
+    ("volcano", Icon::Volcano),
 ];
 
 impl Icon {
