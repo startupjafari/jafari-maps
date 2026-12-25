@@ -351,6 +351,7 @@ fn build(data: &Path, region: &str, version: &str, o: &Update) -> Result<()> {
                     .is_some_and(|m| m.files.contains_key(geobuild::territory::FILE)),
                 no_activate: o.no_activate,
                 max_zoom: m.as_ref().map_or(14, |m| m.max_zoom),
+                terrain_zoom: 11,
             },
         )?;
     } else if !o.no_activate && old.as_deref() != Some(version) {

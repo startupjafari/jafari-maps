@@ -457,6 +457,10 @@ pub struct Build {
     pub no_activate: bool,
     #[arg(long, default_value_t = 14, value_parser = clap::value_parser!(u8).range(6..=16))]
     pub max_zoom: u8,
+    /// The deepest zoom of the heights: at 11 they are 50 m apart in the
+    /// middle of Kazakhstan, at 12 25 m, as fine as Copernicus DEM is.
+    #[arg(long, default_value_t = 11, value_parser = clap::value_parser!(u8).range(6..=12))]
+    pub terrain_zoom: u8,
 }
 
 impl Build {
@@ -869,6 +873,7 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
                     "id": region, "version": from, "sources": [&record], "notice": dem.notice,
                 });
                 let opts = geobuild::terrain::TerrainOptions {
+                    max_zoom: o.terrain_zoom,
                     meta: meta.to_string(),
                     ..Default::default()
                 };
@@ -1079,6 +1084,7 @@ mod tests {
             world: false,
             no_activate: true,
             max_zoom: 14,
+            terrain_zoom: 11,
         };
         for one in [Part::Features, Part::Fusion] {
             let b = build(&[one], &[]);
