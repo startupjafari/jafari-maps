@@ -93,6 +93,8 @@ map.setClassOpacity(['river', 'lake'], 0.3); // имена — CLASS_NAMES; 0 �
 ```ts
 map.setStyle('terrain'); // midnight, light, satellite, tactical, terrain, mono; снимок для satellite подключают сами: setImageOverlay
 map.setProfile('performance'); // balanced, ultra
+map.setAtmosphere({ haze: true, stars: true, sun: 'now' }); // sun: 'off', 'now' или дата; звёзды требуют указать источник, см. NOTICE.md
+map.setSpin(3); // градусы в секунду, только на глобусе; любое движение камеры останавливает
 map.setPalette({
   light: { ocean: '#a8d5ff', lake: '#a8d5ff', motorway: { color: '#ffb347', outline: '#d98a1f' }, city: { label: '#222244' } },
   dark: { land: '#101418' },

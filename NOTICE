@@ -38,4 +38,8 @@ Small pictures of the map themes (apps/web/src/features/view/previews): © OpenS
 contributors, Overture Maps Foundation, Copernicus WorldDEM-30 as above;
 satellite.webp also NASA Earth Observatory (Blue Marble).
 
+Stars of the sky (packages/maps-sdk/src/stars.ts): USNO Bright Star Catalog,
+N. Zacharias et al. 2022, AJ 164, 36, https://doi.org/10.3847/1538-3881/ac686d,
+CC BY 4.0; changed: positions brought to 2025, rounded and packed.
+
 Flag images: flag-icons, Copyright (c) 2013 Panayiotis Lipiridis, MIT License.
