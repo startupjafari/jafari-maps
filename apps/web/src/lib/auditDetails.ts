@@ -19,12 +19,15 @@ export function auditDetails(d: Record<string, unknown>, t: DetailsText): string
     if (key === 'error') return t.problem(String(v)) ?? String(v);
     if (key === 'action') return some(t.words.actions, v, String(v));
     if (key === 'bytes' && typeof v === 'number') return t.bytes(v);
-    if (key === 'expires_at' && typeof v === 'string') return t.date(v);
+    if (['expires_at', 'since', 'until'].includes(key) && typeof v === 'string') return t.date(v);
     if (typeof v === 'object' && v) return JSON.stringify(v);
     return key === 'fields' ? some(keys, v, String(v)).toLocaleLowerCase() : some(values, v, String(v));
   };
   return Object.entries(d)
-    .flatMap(([key, v]): string[] => {
+    .flatMap(([given, v]): string[] => {
+      // `from` is a version in most entries, but a time in those about tracks.
+      const moment = typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v);
+      const key = moment ? ({ from: 'since', to: 'until' }[given] ?? given) : given;
       const label = some(keys, key, key);
       // Off is as much news as on.
       if (key === 'enabled' && typeof v === 'boolean') return [v ? label : t.words.off];

@@ -1,19 +1,29 @@
 import type { LngLat } from '@jafari/maps';
-import { type KeyboardEvent, type PointerEvent, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, type PointerEvent, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useT } from '../../i18n';
 import type { ElevationProfile } from '../../lib/api';
 import { useFormat } from '../../lib/format';
 import { type PinSpec, usePins } from '../../map/controller';
 import { heightRange, nearest, runs, ticks, walker } from './profile';
+import { usePointed } from './usePointed';
 
 const PLOT = 116;
 const TOP = 6;
 const AXIS = 22;
 const RIGHT = 6;
 
-/** Heights along the route. The pointer, a finger or the arrow keys pick a sample, shown in
- *  words above the plot and as a point on the map, which itself stays where it is. */
-export function Elevation({ profile, geometry }: { profile: ElevationProfile; geometry: LngLat[] }) {
+interface Props {
+  profile: ElevationProfile;
+  geometry: LngLat[];
+  /** What else is known about the line, shown beside the climb. */
+  more?: readonly (readonly [label: string, value: string])[];
+  notes?: ReactNode;
+}
+
+/** Heights along a route or a measured line. The pointer, a finger or the arrow keys pick a sample, shown in
+ *  words above the plot and as a point on the map, which itself stays where it is. A mouse over the line on
+ *  the map picks the sample as well. */
+export function Elevation({ profile, geometry, more = [], notes }: Props) {
   const t = useT();
   const f = useFormat();
   const id = useId();
@@ -46,6 +56,9 @@ export function Elevation({ profile, geometry }: { profile: ElevationProfile; ge
     useMemo((): PinSpec[] => (now === null || !total ? [] : [{ key: 'track', kind: 'track', position: place(distance[now]! / total), label: describe(now) }]), [now, place, distance, total, t]),
   );
 
+  const pointed = useCallback((share: number | null) => setPicked(share === null ? null : nearest(distance, share * total)), [distance, total]);
+  usePointed(geometry, pointed);
+
   const [lo, hi] = heightRange(profile);
   const marks = ticks(lo, hi, 4);
   const left = 10 + 7 * Math.max(...marks.map((v) => f.number(v).length));
@@ -73,10 +86,11 @@ export function Elevation({ profile, geometry }: { profile: ElevationProfile; ge
     setPicked(Math.max(0, Math.min(last, to)));
   };
   const facts = [
-    [t.route.ascent, profile.ascent],
-    [t.route.descent, profile.descent],
-    [t.route.lowest, profile.min],
-    [t.route.highest, profile.max],
+    [t.route.ascent, metres(profile.ascent)],
+    [t.route.descent, metres(profile.descent)],
+    ...more,
+    [t.route.lowest, metres(profile.min)],
+    [t.route.highest, metres(profile.max)],
   ] as const;
   return (
     <div className="section">
@@ -85,12 +99,13 @@ export function Elevation({ profile, geometry }: { profile: ElevationProfile; ge
         {facts.map(([label, v]) => (
           <div key={label}>
             <dt>{label}</dt>
-            <dd>{metres(v)}</dd>
+            <dd>{v}</dd>
           </div>
         ))}
       </dl>
       <p id={`${id}-text`} className="jm-sr">
         {t.route.summary({ length: f.distance(total), ascent: metres(profile.ascent), descent: metres(profile.descent), min: metres(profile.min), max: metres(profile.max) })}
+        {more.map(([label, v]) => ` ${label}: ${v}.`)}
       </p>
       <div>
         <p className={now === null ? 'profile__now muted' : 'profile__now jm-num'} aria-hidden>
@@ -152,6 +167,7 @@ export function Elevation({ profile, geometry }: { profile: ElevationProfile; ge
         </div>
       </div>
       {height.includes(null) && <p className="muted small">{t.route.gaps}</p>}
+      {notes}
     </div>
   );
 }

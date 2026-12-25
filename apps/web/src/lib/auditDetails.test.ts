@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import en from '../i18n/en';
 import ru from '../i18n/ru';
@@ -16,6 +17,29 @@ it('tells the details of the journal in words and hides nothing unknown', () => 
   expect(auditDetails({ error: 'odd' }, text(ru))).toBe('Ошибка: odd');
   expect(auditDetails({ enabled: false, every: null }, text(ru))).toBe('Выключен');
   expect(auditDetails({ enabled: true }, text(ru))).toBe('Включён');
+});
+
+it('tells about rules, devices and tracks', () => {
+  expect(auditDetails({ kinds: ['fire', 'flood'], severity: 'critical', area: 'polygon', enabled: true }, text(ru))).toBe('События: тепловые точки, паводки; Наименьший уровень: критическое; Где: область; Включён');
+  expect(auditDetails({ points: 120, rejected: 3 }, text(en))).toBe('Points accepted: 120; Points not accepted: 3');
+  // The same key is a version in the entry about a dataset and a time in the one about a track.
+  expect(auditDetails({ from: '2026-12-25T04:00:00Z', to: '2026-12-25T05:00:00Z' }, text(ru))).toBe('С: 2026-12-25T04:00:00Z; По: 2026-12-25T05:00:00Z');
+  expect(auditDetails({ from: '261214' }, text(ru))).toBe('Прежняя версия: 261214');
+});
+
+it('has words for every action the server writes', () => {
+  const root = '../../crates/maps-server/src';
+  const code = readdirSync(root, { recursive: true, encoding: 'utf8' })
+    .filter((f) => f.endsWith('.rs') && !/(^|\/)tests(\/|\.rs$)/.test(f))
+    // The tests of a module are at its end.
+    .map((f) => readFileSync(`${root}/${f}`, 'utf8').split('#[cfg(test)]')[0]!)
+    .join('\n');
+  const about = 'alert|backup|data|dataset|device|directory|key|keys|layer|login|org|password|source|theme|totp|track|updates|user|watch';
+  const actions = new Set([...code.matchAll(new RegExp(`"((?:${about})(?:\\.[a-z_]+)+)"`, 'g'))].map((m) => m[1]!).filter((a) => !a.endsWith('.json')));
+  // Any other name given straight to an entry.
+  for (const m of code.matchAll(/(?:\.event|AuditEvent::system)\(\s*"([a-z_.]+)"/g)) actions.add(m[1]!);
+  expect(actions.size).toBeGreaterThan(50);
+  expect([...actions].filter((a) => !Object.hasOwn(ru.admin.audit.actions, a))).toEqual([]);
 });
 
 it('names what was changed, except by an inner id', () => {

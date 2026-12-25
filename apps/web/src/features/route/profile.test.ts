@@ -1,6 +1,6 @@
 import type { LngLat } from '@jafari/maps';
 import { describe, expect, it } from 'vitest';
-import { heightRange, nearest, runs, ticks, walker } from './profile';
+import { finder, heightRange, nearest, runs, ticks, walker } from './profile';
 
 describe('elevation profile', () => {
   it('marks round values only, inside the range', () => {
@@ -32,5 +32,22 @@ describe('elevation profile', () => {
     expect(at(7)).toEqual([76, 43.04]);
     // A stop on the spot has no length.
     expect(walker([[1, 1], [1, 1]])(0.5)).toEqual([1, 1]);
+  });
+  it('goes over the 180th meridian the short way', () => {
+    const at = walker([[179, 0], [-179, 0]]);
+    expect(at(0.25)[0]).toBeCloseTo(179.5, 6);
+    expect(at(0.75)[0]).toBeCloseTo(-179.5, 6);
+    const { share, position } = finder([[179, 0], [-179, 0]])([-179.5, 0.1]);
+    expect(share).toBeCloseTo(0.75, 6);
+    expect(position[0]).toBeCloseTo(-179.5, 6);
+  });
+  it('finds the closest place of the line and how far along it is', () => {
+    const line: LngLat[] = [[76, 43], [76, 43.01], [76, 43.04]];
+    const find = finder(line);
+    for (const share of [0, 0.1, 0.25, 0.6, 1]) expect(find(walker(line)(share)).share).toBeCloseTo(share, 6);
+    // Aside, and past an end.
+    expect(find([76.005, 43.02]).share).toBeCloseTo(0.5, 6);
+    expect(find([76, 44])).toEqual({ share: 1, position: [76, 43.04] });
+    expect(finder([[1, 1], [1, 1]])([1, 1]).share).toBe(0);
   });
 });
