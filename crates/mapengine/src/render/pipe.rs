@@ -247,6 +247,20 @@ impl Maker<'_> {
         self.masked(vs, fs, buffer, solid, wgpu::ColorWrites::ALL)
     }
 
+    /// Its colours are added to those below.
+    pub(super) fn adding(&self, vs: &str, fs: &str, buffer: VertexInput) -> wgpu::RenderPipeline {
+        let part = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let blend = wgpu::BlendState {
+            color: part,
+            alpha: part,
+        };
+        self.build(vs, fs, buffer, Depth::Ignore, wgpu::ColorWrites::ALL, blend)
+    }
+
     pub(super) fn masked(
         &self,
         vs: &str,
@@ -254,6 +268,26 @@ impl Maker<'_> {
         buffer: VertexInput,
         solid: bool,
         mask: wgpu::ColorWrites,
+    ) -> wgpu::RenderPipeline {
+        let depth = if solid { Depth::Write } else { Depth::Ignore };
+        self.build(
+            vs,
+            fs,
+            buffer,
+            depth,
+            mask,
+            wgpu::BlendState::ALPHA_BLENDING,
+        )
+    }
+
+    fn build(
+        &self,
+        vs: &str,
+        fs: &str,
+        buffer: VertexInput,
+        depth: Depth,
+        mask: wgpu::ColorWrites,
+        blend: wgpu::BlendState,
     ) -> wgpu::RenderPipeline {
         let buffers = buffer.map(|(stride, instanced, attributes)| wgpu::VertexBufferLayout {
             array_stride: stride as u64,
@@ -264,7 +298,6 @@ impl Maker<'_> {
             },
             attributes,
         });
-        let depth = if solid { Depth::Write } else { Depth::Ignore };
         let buffers: &[_] = if buffers.is_some() { &[buffers] } else { &[] };
         self.gpu.assemble(&Recipe {
             shader: self.shader,
@@ -274,7 +307,7 @@ impl Maker<'_> {
             layouts: self.layouts,
             samples: self.samples,
             depth: self.depth.then_some(depth),
-            blend: wgpu::BlendState::ALPHA_BLENDING,
+            blend,
             mask,
         })
     }

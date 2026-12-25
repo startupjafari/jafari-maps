@@ -49,8 +49,8 @@ for (const style of Object.keys(STYLES))
       const below = ['halo', ...(WATER.includes(name) ? (usual.has(name) ? [name] : ['lake']) : GREEN.includes(name) ? ['land', name] : GROUND)];
       for (const g of below) if (contrast(ink, area(g)) < 4.5) bad.push(`${name} on ${g}: ${contrast(ink, area(g)).toFixed(2)}`);
     }
-    // On white they have 4.46, and a style cannot change them.
-    if (contrast(contour[side], area('halo')) < 4.45) bad.push(`contours: ${contrast(contour[side], area('halo')).toFixed(2)}`);
+    // A style cannot change them.
+    if (contrast(contour[side], area('halo')) < 4.5) bad.push(`contours: ${contrast(contour[side], area('halo')).toFixed(2)}`);
     assert.deepEqual(bad, []);
   });
 

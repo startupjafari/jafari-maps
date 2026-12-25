@@ -1372,7 +1372,7 @@ const CONTOUR_LABEL: LabelStyle = LabelStyle {
     max_zoom: 23.0,
     size: &[(10.0, 9.0), (15.0, 10.5)],
     weight: Weight::Medium,
-    ink: [0x8d9cb8, 0x86755a],
+    ink: [0x8d9cb8, 0x7c6b51],
     order: 900,
     upper: false,
     tracking: 0.0,

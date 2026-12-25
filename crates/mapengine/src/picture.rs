@@ -4,6 +4,7 @@
 use crate::camera::{View, World};
 use crate::cover::{Coverage, Placement, cover, local_rect};
 use crate::render::{GpuPicture, Sheet};
+use crate::sun::Sun;
 use geocore::TileId;
 use geocore::mercator::MAX_ZOOM;
 use std::collections::HashMap;
@@ -15,6 +16,8 @@ pub struct Picture {
     pub data: Coverage,
     pub opacity: f32,
     pub order: i32,
+    /// Lights: added to the map where the Sun is down, not there otherwise.
+    pub night: bool,
 }
 
 enum Slot {
@@ -58,6 +61,19 @@ const EDGE_SHARE: f64 = 0.08;
 /// A layer is hidden when its first zoom is this much too detailed.
 const SQUEEZE: f64 = 1.0;
 
+/// Whether the Sun may be down somewhere in a tile.
+fn dark(id: TileId, sun: Option<Sun>) -> bool {
+    let Some(sun) = sun else { return false };
+    let n = f64::from(1u32 << id.z);
+    let at = World {
+        x: (f64::from(id.x) + 0.5) / n,
+        y: (f64::from(id.y) + 0.5) / n,
+    };
+    // Half a diagonal is less than this, whatever the latitude.
+    let reach = 270.0 / n;
+    reach > 90.0 || sun.local(at)[2].asin().to_degrees() < reach
+}
+
 fn up(id: TileId, levels: u8) -> TileId {
     TileId {
         z: id.z - levels,
@@ -71,7 +87,7 @@ impl Layer {
         matches!(self.tiles.get(&id), Some(Slot::Ready { .. }))
     }
 
-    fn places(&self, view: &View) -> Vec<Placement> {
+    fn places(&self, view: &View, sun: Option<Sun>) -> Vec<Placement> {
         let zoom = view.camera.zoom + SHARPER;
         if self.picture.opacity * self.share <= 0.0
             || zoom.floor() < f64::from(self.picture.data.min_zoom) - SQUEEZE
@@ -87,7 +103,7 @@ impl Layer {
             ..self.picture.data
         };
         let mut list = cover(&fine, &deep);
-        list.retain(|p| deep.touches(p.id));
+        list.retain(|p| deep.touches(p.id) && (!self.picture.night || dark(p.id, sun)));
         list
     }
 
@@ -250,10 +266,16 @@ impl Pictures {
     }
 
     /// Chooses what to load and drops what was not seen for long.
-    pub fn update(&mut self, view: &View, frame: u64, budget: usize) -> Vec<Vec<Shown>> {
+    pub fn update(
+        &mut self,
+        view: &View,
+        sun: Option<Sun>,
+        frame: u64,
+        budget: usize,
+    ) -> Vec<Vec<Shown>> {
         let mut all = Vec::with_capacity(self.layers.len());
         for l in &mut self.layers {
-            let places = l.places(view);
+            let places = l.places(view, sun);
             l.update_wanted(&places);
             let mut list = Vec::new();
             for p in places {
@@ -326,6 +348,7 @@ impl Pictures {
                         share / 4096.0,
                     ]
                     .map(|v| v as f32),
+                    night: l.picture.night,
                     opacity: (l.picture.opacity * l.share).clamp(0.0, 1.0),
                 });
             }

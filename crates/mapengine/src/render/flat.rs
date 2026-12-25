@@ -20,6 +20,8 @@ pub(super) struct Layers {
     pub(super) user_area: wgpu::RenderPipeline,
     pub(super) stroke: wgpu::RenderPipeline,
     pub(super) picture: wgpu::RenderPipeline,
+    /// Pictures of the night, added to what is below.
+    pub(super) lights: wgpu::RenderPipeline,
 }
 
 /// Square grids of [`GRIDS`] cells; the last one has a skirt.
@@ -32,6 +34,10 @@ pub(super) struct Grids {
 impl Maker<'_> {
     pub(super) fn layers(&self, picture: &wgpu::BindGroupLayout) -> Layers {
         let with_picture = [self.layouts[0], Some(picture)];
+        let pictures = Maker {
+            layouts: &with_picture,
+            ..*self
+        };
         let line_attributes = wgpu::vertex_attr_array![0 => Sint16x4, 1 => Uint16x2, 2 => Float32];
         let line_buffer = Some((size_of::<LineInstance>(), true, &line_attributes[..]));
         Layers {
@@ -68,11 +74,8 @@ impl Maker<'_> {
                 )),
                 false,
             ),
-            picture: Maker {
-                layouts: &with_picture,
-                ..*self
-            }
-            .make("vs_picture", "fs_picture", GRID, false),
+            picture: pictures.make("vs_picture", "fs_picture", GRID, false),
+            lights: pictures.adding("vs_lights", "fs_lights", GRID),
         }
     }
 }
@@ -207,17 +210,10 @@ impl Renderer {
         }
         lines(pass, 0, false);
         fills(pass, FILL_WATER..=FILL_WATER + 1);
-        if !f.sheets.is_empty() {
-            let first = Self::first_sheet(f);
-            let grid = self.set_grid(pass, f);
-            pass.set_pipeline(&p.picture);
-            for (i, s) in f.sheets.iter().enumerate() {
-                if shown(s.place) {
-                    pass.set_bind_group(0, group, &slot(first + i));
-                    pass.set_bind_group(1, &s.gpu.group, &[]);
-                    pass.draw_indexed(grid.clone(), 0, 0..1);
-                }
-            }
+        self.sheets(pass, f, &p.picture, group, false, shown);
+        // Elsewhere they come after the night, see `Renderer::draw`.
+        if f.raised() {
+            self.sheets(pass, f, &p.lights, group, true, shown);
         }
         let flat = f.growth <= 0.0;
         for key in keys.into_iter().filter(|k| *k > 0) {
@@ -232,6 +228,31 @@ impl Renderer {
                 lines(pass, key, false);
             } else {
                 lines(pass, key, false);
+            }
+        }
+    }
+
+    /// Pictures of the day or those of the night.
+    pub(super) fn sheets(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        f: &Frame,
+        pipeline: &wgpu::RenderPipeline,
+        group: &wgpu::BindGroup,
+        night: bool,
+        shown: &dyn Fn(Placement) -> bool,
+    ) {
+        if f.sheets.iter().all(|s| s.night != night) {
+            return;
+        }
+        let first = Self::first_sheet(f);
+        let grid = self.set_grid(pass, f);
+        pass.set_pipeline(pipeline);
+        for (i, s) in f.sheets.iter().enumerate() {
+            if s.night == night && shown(s.place) {
+                pass.set_bind_group(0, group, &self.gpu.slot(first + i));
+                pass.set_bind_group(1, &s.gpu.group, &[]);
+                pass.draw_indexed(grid.clone(), 0, 0..1);
             }
         }
     }

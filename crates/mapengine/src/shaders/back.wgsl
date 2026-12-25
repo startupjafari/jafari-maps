@@ -13,11 +13,7 @@ fn vs_back(@builtin(vertex_index) i: u32) -> BackOut {
 
 @fragment
 fn fs_back(in: BackOut) -> @location(0) vec4f {
-    let d = g.eye.w;
-    let u = (in.screen.x - g.screen.z) / d;
-    let v = -(in.screen.y - g.screen.w) / d;
-    let f = v * g.angles.y + g.angles.x;
-    let ray = vec3f(u * g.angles.w + f * g.angles.z, u * g.angles.z - f * g.angles.w, v * g.angles.x - g.angles.y);
+    let ray = sight(in.screen);
     // The ray has unit length along the view axis, so t is the depth.
     let t = select(1e6, -g.eye.z / ray.z, ray.z < -1e-3);
     let plane = haze(g.land.rgb, min(t, 1e6));
