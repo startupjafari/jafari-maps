@@ -84,6 +84,7 @@
   flex-direction: column;
   width: var(--sheet-w);
   overflow: clip;
+  contain: paint;
   border-radius: var(--jf-radius-xl);
 }
 .command__island[data-side='right'] {

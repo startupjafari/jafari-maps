@@ -440,8 +440,6 @@ export interface MapStats {
   pixelRatio: number;
   /** The background moves (the turning globe, an effect) although nothing else does; `idle` does not wait for it. */
   ambient: boolean;
-  /** Effects the map has given up to stay fluent. */
-  reduced: string[];
 }
 
 export interface JafariMap {

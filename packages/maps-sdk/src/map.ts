@@ -950,7 +950,6 @@ class WebMap implements JafariMap {
       backend: this.backend,
       pixelRatio: this.size.ratio,
       ambient: this.engine.ambient(),
-      reduced: [],
     };
   }
 
