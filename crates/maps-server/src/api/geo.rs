@@ -115,7 +115,17 @@ async fn world_tile(
         Kind::Terrain => ("terrain.jgf", "application/x-jafari-terrain"),
     };
     let damaged = |d: Damage| corrupted(&d.dataset, file, d.error);
-    let (etag, bytes) = match world.source(tile, kind).map_err(damaged)? {
+    let source = match world.known_source(tile, kind) {
+        Some(s) => s,
+        // Not in this thread: it answers everybody.
+        None if World::is_slow(tile) => {
+            let w = world.clone();
+            let found = app.tile_pool.run(move || w.source(tile, kind)).await?;
+            found.map_err(damaged)?
+        }
+        None => world.source(tile, kind).map_err(damaged)?,
+    };
+    let (etag, bytes) = match source {
         Source::Nothing => (format!("\"{version}-{:x}\"", tile.key()), None),
         Source::Own(d) => {
             let tiles = match kind {

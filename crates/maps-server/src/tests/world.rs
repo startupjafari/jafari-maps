@@ -1134,3 +1134,52 @@ async fn heights_of_the_overview_lie_under_those_of_countries() {
     assert_eq!(r["heights"][0].as_f64().unwrap().round(), 500.0);
     assert_eq!(SAMPLES, 257);
 }
+
+/// To find what a large tile is made of takes seconds, so the next start of
+/// the server must know it.
+#[tokio::test]
+async fn what_tiles_are_made_of_is_kept() {
+    use crate::world::World;
+    use crate::world::tiles::{Kind, Source, TileCache};
+    let s = server(true).await;
+    let world = s.handle.app.catalog.world().unwrap();
+    let (again, damaged) = {
+        let new = || {
+            World::new(
+                world.base.clone(),
+                world.members.clone(),
+                s.dir.path().join("b"),
+            )
+        };
+        (new(), new())
+    };
+    let dir = s.dir.path().join("kept");
+    let t = |z, x, y| TileId { z, x, y };
+    let all = [t(0, 0, 0), t(2, 2, 1), t(4, 11, 5), t(4, 0, 0)];
+    let told = |w: &World, t, kind| match w.known_source(t, kind)? {
+        Source::Own(d) => Some(d.manifest.id.clone()),
+        Source::Made(m) => Some(m.etag()),
+        Source::Nothing => Some("nothing".into()),
+    };
+    let same = |w: &World| {
+        for (t, kind) in all
+            .iter()
+            .flat_map(|t| [(*t, Kind::Map), (*t, Kind::Terrain)])
+        {
+            assert!(told(w, t, kind).is_some(), "{t:?} {kind:?}");
+            assert_eq!(told(w, t, kind), told(&world, t, kind), "{t:?} {kind:?}");
+        }
+    };
+    world.prepare(&TileCache::new(dir.clone()), || false);
+    // Stops at once after it has read what is there.
+    again.prepare(&TileCache::new(dir.clone()), || true);
+    same(&again);
+    let file = dir.join(format!("{}.known", world.version));
+    let mut raw = std::fs::read(&file).unwrap();
+    *raw.last_mut().unwrap() ^= 1;
+    std::fs::write(&file, raw).unwrap();
+    damaged.prepare(&TileCache::new(dir.clone()), || true);
+    assert!(damaged.known_source(all[0], Kind::Map).is_none());
+    damaged.prepare(&TileCache::new(dir), || false);
+    same(&damaged);
+}

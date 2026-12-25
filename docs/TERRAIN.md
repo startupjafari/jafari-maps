@@ -26,7 +26,7 @@ Copernicus DEM GLO-30 Public (AWS Open Data, `copernicus-dem-30m`): Cloud Optimi
 
 Рельеф мировой основы — ETOPO 2022 v1, 60 угловых секунд, «surface» (NOAA NCEI, <https://doi.org/10.25921/fd45-gt74>, CC0 1.0): один GeoTIFF 21600 × 10800, float32, EGM2008,
 465 969 062 байта (25.12.2026),
-<https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/60s/60s_surface_elev_gtif/ETOPO_2022_v1_60s_N90W180_surface.tif>. Загрузка — только после подтверждения владельца.
+<https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/60s/60s_surface_elev_gtif/ETOPO_2022_v1_60s_N90W180_surface.tif>.
 
 ```sh
 jmaps fetch planet --terrain                                        # скачать, или

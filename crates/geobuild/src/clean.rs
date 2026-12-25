@@ -312,6 +312,7 @@ fn cancel<L: Copy + Ord>(edges: &mut Vec<(Edge, L)>) {
 /// Turns every edge so that the surface is on its right on the screen,
 /// which makes outer rings positive.
 fn direct(edges: &[Edge]) -> Vec<Edge> {
+    let rays = Rays::new(edges.iter());
     edges
         .iter()
         .map(|&(a, b)| {
@@ -320,7 +321,8 @@ fn direct(edges: &[Edge]) -> Vec<Edge> {
             // for slanted edges and to the left for vertical ones.
             let axis = usize::from(a[0] == b[0]);
             let m = [a[0] + b[0], a[1] + b[1]]; // doubled
-            let n = edges.iter().filter(|e| before(m, axis, **e)).count();
+            let crossed = |i: &&u32| before(m, axis, edges[**i as usize]);
+            let n = rays.near(m, axis).iter().filter(crossed).count();
             let surface_before = n % 2 == 1; // above, or to the left
             if surface_before == (axis == 1) {
                 (a, b)
@@ -350,6 +352,7 @@ pub fn overlay<T: PartialEq>(
     let labels = edges.iter().map(|e| usize::from(e.1) + 1).max()?;
     cancel(&mut edges);
     let edges = node(edges)?;
+    let rays = Rays::new(edges.iter().map(|(e, _)| e));
     let mut out = Vec::new();
     let mut inside = vec![false; labels];
     for same in edges.chunk_by(|a, b| a.0 == b.0) {
@@ -357,7 +360,8 @@ pub fn overlay<T: PartialEq>(
         let axis = usize::from(a[0] == b[0]);
         let m = [a[0] + b[0], a[1] + b[1]]; // doubled
         inside.fill(false);
-        for &(e, label) in &edges {
+        for &i in rays.near(m, axis) {
+            let (e, label) = edges[i as usize];
             if before(m, axis, e) {
                 inside[usize::from(label)] ^= true;
             }
@@ -411,6 +415,66 @@ fn before(m: P, axis: usize, (c, d): Edge) -> bool {
     );
     let o = 1 - axis;
     dp[o] * dc[axis] > dc[o] * dp[axis]
+}
+
+/// Finds the edges that a ray may cross, see [`before`], without a look at
+/// all of them: by strips across each axis.
+struct Rays([Strips; 2]);
+
+struct Strips {
+    from: i32,
+    width: i32,
+    edges: Vec<Vec<u32>>,
+}
+
+impl Rays {
+    fn new<'a>(edges: impl Iterator<Item = &'a Edge> + Clone) -> Self {
+        Self([0, 1].map(|axis| {
+            let span = |e: &Edge| (e.0[axis].min(e.1[axis]), e.0[axis].max(e.1[axis]));
+            let (n, from, to) = edges
+                .clone()
+                .map(span)
+                .fold((0usize, i32::MAX, i32::MIN), |(n, from, to), (a, b)| {
+                    (n + 1, from.min(a), to.max(b))
+                });
+            if n == 0 {
+                return Strips {
+                    from: 0,
+                    width: 1,
+                    edges: vec![],
+                };
+            }
+            let long = i64::from(to) - i64::from(from) + 1;
+            let strips = (n as i64 / 4).clamp(1, 2048);
+            let width = (long / strips + 1).min(i64::from(i32::MAX)) as i32;
+            let place = |v: i32| ((i64::from(v) - i64::from(from)) / i64::from(width)) as usize;
+            let mut all = vec![Vec::new(); place(to) + 1];
+            for (i, e) in edges.clone().enumerate() {
+                let (a, b) = span(e);
+                // A ray never crosses an edge along it.
+                if a < b {
+                    for strip in &mut all[place(a)..=place(b)] {
+                        strip.push(i as u32);
+                    }
+                }
+            }
+            Strips {
+                from,
+                width,
+                edges: all,
+            }
+        }))
+    }
+
+    /// Positions of edges, in their order, for the doubled point `m`.
+    fn near(&self, m: P, axis: usize) -> &[u32] {
+        let s = &self.0[axis];
+        let at = i64::from(m[axis].div_euclid(2)) - i64::from(s.from);
+        let strip = usize::try_from(at.div_euclid(i64::from(s.width))).ok();
+        strip
+            .and_then(|n| s.edges.get(n))
+            .map_or(&[], Vec::as_slice)
+    }
 }
 
 /// Rings along the edges, which have the surface on their right.
@@ -553,6 +617,34 @@ mod tests {
         );
         assert_eq!(area(&r), area2, "{r:?}");
         r
+    }
+
+    #[test]
+    fn rays_miss_no_edge() {
+        let mut seed = 7u64;
+        let mut next = |n: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 33) % n) as i32
+        };
+        for (count, side) in [(1, 9), (3, 5), (40, 30), (400, 4400), (9000, 700)] {
+            let mut p = || [next(side) - 128, next(side) - 128];
+            let edges: Vec<Edge> = (0..count).map(|_| (p(), p())).collect();
+            let rays = Rays::new(edges.iter());
+            for _ in 0..300 {
+                let (a, b) = (p(), p());
+                let m = [a[0] + b[0], a[1] + b[1]];
+                for axis in [0, 1] {
+                    let all =
+                        (0..edges.len() as u32).filter(|i| before(m, axis, edges[*i as usize]));
+                    let near = rays.near(m, axis).iter().copied();
+                    let found = near.filter(|i| before(m, axis, edges[*i as usize]));
+                    assert!(all.eq(found), "{m:?} {axis} of {count}");
+                }
+            }
+        }
+        assert!(Rays::new([].iter()).near([0, 0], 0).is_empty());
     }
 
     #[test]
