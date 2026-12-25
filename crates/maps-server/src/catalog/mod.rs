@@ -740,6 +740,7 @@ pub fn source_marks(
     let single: Vec<_> = groups.list.iter().filter(|g| g.n == 1).collect();
     let wanted: Vec<_> = single.iter().map(|g| &places[g.first]).collect();
     let mut single = engine.objects_at(&d.id, &wanted)?.into_iter();
+    let mut next = planned_next(engine, d, &places, &groups.list)?;
     let marks = groups.list.iter().map(|g| {
         let by = groups.by(g);
         let by = by.map(|(c, n)| (d.categories[usize::from(c)].id.clone(), n));
@@ -752,6 +753,8 @@ pub fn source_marks(
             m.size = look(&o.category).and_then(|c| c.size);
             m.category = o.category;
             m.id = Some(o.id);
+        } else {
+            m.id = next.remove(&g.first);
         }
         m
     });
@@ -764,6 +767,31 @@ pub fn source_marks(
         marks: marks.collect(),
         shapes,
     })
+}
+
+/// Launches from one pad never fall apart, however close one comes: such a
+/// group has the id of the one that is next, whose card has the others. By
+/// the first object of the group.
+fn planned_next(
+    engine: &Engine,
+    d: &Definition,
+    places: &[Place],
+    groups: &[Group],
+) -> dataengine::Result<HashMap<usize, String>> {
+    let mut out = HashMap::new();
+    let Some(p) = &d.planned else { return Ok(out) };
+    for g in groups.iter().filter(|g| g.in_one_place()) {
+        let at = places[g.first].bounds;
+        let same: Vec<&Place> = places.iter().filter(|x| x.bounds == at).collect();
+        let all = engine.objects_at(&d.id, &same)?;
+        let soonest = all.iter().flatten().min_by_key(|o| {
+            let at = p.of(o).map_or(i64::MAX, |t| t.0);
+            // Of those that are over the last one.
+            (p.is_over(o), if p.is_over(o) { -at } else { at })
+        });
+        out.extend(soonest.map(|o| (g.first, o.id.clone())));
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------- the catalogue --
@@ -1017,7 +1045,7 @@ pub fn model_layers(s: &SourceState) -> Vec<Value> {
             v["raster"] = json!({
                 "version": c.version, "min_zoom": g.min_zoom, "max_zoom": g.max_zoom,
                 "bbox": s.definition.bbox, "layer": l.id,
-                "field": l.field,
+                "field": l.field, "now": g.now.is_some(),
                 "times": times.iter().map(|(at, from)| json!({
                     "at": time(*at), "since": (from < at).then(|| time(*from)),
                 })).collect::<Vec<_>>(),

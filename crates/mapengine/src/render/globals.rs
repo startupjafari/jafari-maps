@@ -47,7 +47,11 @@ pub(super) struct DrawData {
     pub(super) clip: [f32; 4],
     pub(super) relief: [f32; 4],
     pub(super) bounds: [f32; 4],
+    pub(super) poles: [[f32; 4]; 2],
 }
+
+/// No picture has it.
+const NO_POLES: [[f32; 4]; 2] = [[-1.0; 4]; 2];
 
 fn c4(hex: u32, a: f32) -> [f32; 4] {
     let [r, g, b] = rgb(hex);
@@ -151,6 +155,7 @@ impl Renderer {
                 clip,
                 relief: window(plot, side),
                 bounds: [0.0; 4],
+                poles: NO_POLES,
             }
         };
         let relief = f.relief.as_ref();
@@ -167,6 +172,7 @@ impl Renderer {
             clip: [f32::MIN, f32::MIN, f32::MAX, f32::MAX],
             relief: [0.0; 4],
             bounds: [0.0; 4],
+            poles: NO_POLES,
         }));
         if let Some(r) = relief {
             slots.extend(r.contours.iter().map(|(p, _)| data(p.place, p.clip, None)));
@@ -179,6 +185,7 @@ impl Renderer {
                 opacity: s.opacity,
                 relief: [x, y, share, 1.0 / s.edge],
                 bounds: s.bounds,
+                poles: s.poles.unwrap_or(NO_POLES),
                 ..data(s.place, s.clip, None)
             }
         }));

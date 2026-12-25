@@ -74,6 +74,8 @@ pub struct Sheet<'a> {
     /// Shines where the Sun is down.
     pub night: bool,
     pub side: Side,
+    /// See [`crate::Picture::poles`].
+    pub poles: Option<[[f32; 4]; 2]>,
     /// Bounds of the layer, tile units of the place.
     pub bounds: [f32; 4],
     /// Width of the soft edge along them, tile units.

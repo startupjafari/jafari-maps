@@ -279,7 +279,10 @@ impl Job<'_> {
             return self.pyramid();
         }
         if let Some(g) = &self.d.grid {
-            return self.model(g, old);
+            return match &g.now {
+                Some(n) => self.nowcast(g, n, old),
+                None => self.model(g, old),
+            };
         }
         if let Some(c) = &self.d.cells {
             return self.cells(c, old);
@@ -1512,7 +1515,10 @@ impl Core {
             cancel: Arc::default(),
         };
         if let Some(g) = &d.grid {
-            let got = job.try_model(g)?;
+            let got = match &g.now {
+                Some(n) => job.nowcast(g, n, None)?,
+                None => job.try_model(g)?,
+            };
             (t.bytes, t.read) = (got.bytes, got.read);
             return Ok(());
         }

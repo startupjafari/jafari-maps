@@ -370,6 +370,31 @@ impl Engine {
         self.core.forecast(id, lon_lat)
     }
 
+    /// Colours of the north and the south pole in a picture for just ahead: the
+    /// Mercator world has no tiles there. In the order of its layers.
+    pub fn poles(&self, id: &str) -> Result<Vec<Option<[String; 2]>>> {
+        let d = self.source(id)?.definition;
+        let Some(g) = d.grid.as_ref().filter(|g| g.now.is_some()) else {
+            return Ok(Vec::new());
+        };
+        let mut rows = Vec::new();
+        for lat in [90.0, -90.0] {
+            for lon in (-180..180).step_by(30) {
+                rows.push(self.forecast(id, [f64::from(lon), lat])?);
+            }
+        }
+        let of = |l: &definition::GridLayer| {
+            let n = g.fields.iter().position(|f| f.id == l.field)?;
+            let value = |f: &Forecast| Some(f.times.first()?.values.get(n)?.as_ref()?.value);
+            let color = |rows: &[Forecast]| {
+                grid::color(l, &rows.iter().filter_map(value).collect::<Vec<_>>())
+            };
+            let (north, south) = rows.split_at(rows.len() / 2);
+            Some([color(north)?, color(south)?])
+        };
+        Ok(g.layers.iter().map(of).collect())
+    }
+
     /// A frame of a camera: only sources with the theme `cameras`.
     pub fn snapshot(&self, id: &str, object: &str) -> Result<(Vec<u8>, &'static str)> {
         self.core.snapshot(id, object)
@@ -407,6 +432,12 @@ impl Engine {
     /// of them may be asked.
     pub fn ships(&self, ids: &[&str], around: Option<([f64; 2], f64)>) -> Result<live::Sea> {
         self.core.ships(ids, around)
+    }
+
+    /// The magnetic field of the Earth now and for three days: only a source
+    /// with `live`.
+    pub fn storms(&self, id: &str) -> Result<live::Storms> {
+        self.core.storms(id)
     }
 
     /// A file of the administrator as a new version of a source without `request`.

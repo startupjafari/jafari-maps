@@ -7,7 +7,7 @@ import { getForecast, type PointForecast } from '../../lib/catalog';
 import { useFormat } from '../../lib/format';
 import { useMap } from '../../map/controller';
 import { useHoverName } from '../layers/LayersOnMap';
-import { fieldOf, useForecasts, useForecastTime } from './store';
+import { fieldOf, useForecasts, useForecastTime, useNearFuture } from './store';
 import { quantity } from './words';
 
 /** The grid of a model is coarser than this: places nearer to each other have one answer, of all its times. */
@@ -22,8 +22,11 @@ export function ValueUnderMouse() {
   const lang = useLang();
   const c = weatherDict[lang];
   const f = useFormat();
-  const on = useForecasts();
-  const time = useForecastTime(on[0]);
+  const weather = useForecasts();
+  const near = useNearFuture();
+  const on = weather.length ? weather : near;
+  const chosen = useForecastTime(weather[0]);
+  const time = weather.length ? chosen : (near[0]?.raster?.times[0] ?? null);
   const known = useRef(new Map<string, PointForecast>());
   const asked = useRef<{ key: string; ctl: AbortController } | null>(null);
   const quiet = useRef(0);

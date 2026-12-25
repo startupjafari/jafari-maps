@@ -544,6 +544,7 @@ fn compared(b: &mut Bench, land: Land) {
         fade: None,
         order: 0,
         night: false,
+        poles: None,
         side,
     };
     for (id, side, rgba) in [

@@ -2,27 +2,49 @@
 
 @group(1) @binding(0) var picture: texture_2d<f32>;
 
+struct Reach {
+    at: vec2f,
+    // The colour of a pole and how much of it is there.
+    pole: vec4f,
+    cap: f32,
+}
+
+fn reach(p: vec2f) -> Reach {
+    var at = draw.offset + p * draw.scale;
+    if draw.poles[0].x < 0.0 || g.globe.x <= 0.0 {
+        return Reach(at, vec4f(0.0), 0.0);
+    }
+    // The last row of the grid ends at the pole instead of at 85 degrees.
+    let y = g.globe.w + at.y / g.globe.z;
+    let end = step(1.0 - 2e-6, y) - step(y, 2e-6);
+    at.y += end * g.globe.z;
+    return Reach(at, select(draw.poles[1], draw.poles[0], y < 0.5), abs(end));
+}
+
 struct PictureOut {
     @builtin(position) clip: vec4f,
     @location(0) uv: vec2f,
     @location(1) depth: vec2f,
     // Distances to the bounds of the layer, 1 = the width of the soft edge.
     @location(2) inside: vec4f,
+    @location(3) pole: vec4f,
+    @location(4) cap: f32,
 }
 
 @vertex
 fn vs_picture(@location(0) pos: vec4i) -> PictureOut {
     // The grid may be cut at the bounds of the layer without a seam.
     let p = clamp(vec2f(pos.xy), draw.clip.xy, draw.clip.zw);
-    let at = place(draw.offset + p * draw.scale, 0.0);
+    let on = reach(p);
+    let at = place(on.at, 0.0);
     return PictureOut(at.clip, draw.relief.xy + p * draw.relief.z, vec2f(at.clip.w, at.facing),
-        vec4f(p - draw.bounds.xy, draw.bounds.zw - p) * draw.relief.w);
+        vec4f(p - draw.bounds.xy, draw.bounds.zw - p) * draw.relief.w, on.pole, on.cap);
 }
 
 @fragment
 fn fs_picture(in: PictureOut) -> @location(0) vec4f {
     // Colours are stored multiplied by their opacity.
-    let c = textureSampleLevel(picture, smooth_sampler, in.uv, 0.0);
+    let c = mix(textureSampleLevel(picture, smooth_sampler, in.uv, 0.0), in.pole, in.cap);
     if in.depth.y < 0.0 || c.a <= 0.0 {
         discard;
     }
@@ -39,20 +61,22 @@ struct LightsOut {
     @location(1) depth: vec2f,
     @location(2) inside: vec4f,
     @location(3) at: vec2f,
+    @location(4) pole: vec4f,
+    @location(5) cap: f32,
 }
 
 @vertex
 fn vs_lights(@location(0) pos: vec4i) -> LightsOut {
     let p = clamp(vec2f(pos.xy), draw.clip.xy, draw.clip.zw);
-    let local = draw.offset + p * draw.scale;
-    let at = place(local, 0.0);
+    let on = reach(p);
+    let at = place(on.at, 0.0);
     return LightsOut(at.clip, draw.relief.xy + p * draw.relief.z, vec2f(at.clip.w, at.facing),
-        vec4f(p - draw.bounds.xy, draw.bounds.zw - p) * draw.relief.w, local);
+        vec4f(p - draw.bounds.xy, draw.bounds.zw - p) * draw.relief.w, on.at, on.pole, on.cap);
 }
 
 @fragment
 fn fs_lights(in: LightsOut) -> @location(0) vec4f {
-    let c = textureSampleLevel(picture, smooth_sampler, in.uv, 0.0);
+    let c = mix(textureSampleLevel(picture, smooth_sampler, in.uv, 0.0), in.pole, in.cap);
     let light = daylight(in.at);
     if in.depth.y < 0.0 || light >= 1.0 {
         discard;
@@ -67,6 +91,7 @@ fn fs_lights(in: LightsOut) -> @location(0) vec4f {
         shine *= 1.0 - smoothstep(FAR * 0.55, FAR * 0.98, in.depth.x / g.eye.w) * (1.0 - g.globe.x);
     }
     // Dark parts are the ground in the moonlight, not lights: the map has a ground of its own.
-    let lamp = smoothstep(0.08, 0.4, max(c.r, max(c.g, c.b)));
+    // What reaches the poles is drawn, not photographed: all of it is light.
+    let lamp = max(smoothstep(0.08, 0.4, max(c.r, max(c.g, c.b))), step(0.0, draw.poles[0].x));
     return vec4f(c.rgb * lamp * shine, 0.0);
 }

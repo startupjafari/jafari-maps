@@ -368,6 +368,11 @@ export interface ImageOverlay {
    * a Sun they are neither shown nor asked for. Default `always`.
    */
   light?: 'always' | 'night';
+  /**
+   * The Mercator world ends at 85°. On the globe the colours of its edge go over into these, `#rrggbbaa`, at the north and the south pole;
+   * without them the ground is seen there. With `light: 'night'` pale colours shine as well. Only for a layer of the whole world. Default `null`.
+   */
+  poles?: readonly [north: string, south: string] | null;
   /** Of the divider that `setCompare` puts on the map; without one the layer is on the whole map. Default `both`. */
   side?: 'both' | 'left' | 'right';
 }

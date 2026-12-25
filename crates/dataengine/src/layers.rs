@@ -90,6 +90,7 @@ fn schema(d: &Definition) -> u32 {
         || d.categories.iter().any(|c| c.part || c.dashed)
         || !d.nothing.is_empty()
         || d.request.as_ref().is_some_and(|r| r.format.together())
+        || d.planned.is_some()
         || d.mapping.notable.is_some()
         || d.mapping.simplify.is_some()
         || d.statistics

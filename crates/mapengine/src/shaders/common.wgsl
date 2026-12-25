@@ -66,6 +66,8 @@ struct Draw {
     relief: vec4f,
     // Bounds of a picture layer in units of this tile.
     bounds: vec4f,
+    // Colours of the poles of a picture; negative when it ends with its tiles.
+    poles: array<vec4f, 2>,
 }
 
 // Filled in from the style table by shaders.rs.

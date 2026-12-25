@@ -617,7 +617,8 @@ impl Map {
     // ---------------------------------------------------------- pictures --
 
     /// `bbox` is west, south, east, north. `night`: lights where the Sun is
-    /// down. `side` of the divider: 1 left, 2 right, else both. `detail`: west,
+    /// down. `poles`: red, green, blue
+    /// and opacity of the north and the south one, or nothing. `side` of the divider: 1 left, 2 right, else both. `detail`: west,
     /// south, east, north and the last zoom of a part with deeper tiles, or
     /// nothing. `fade`: the zooms where it is not there and where it is whole,
     /// or nothing. `fresh`: other contents than before.
@@ -631,6 +632,7 @@ impl Map {
         opacity: f32,
         order: i32,
         night: bool,
+        poles: &[f32],
         side: u8,
         detail: &[f64],
         fade: &[f64],
@@ -658,6 +660,12 @@ impl Map {
             },
             order,
             night,
+            poles: match *poles {
+                [r, g, b, a, r2, g2, b2, a2] => Some(
+                    [[r, g, b, a], [r2, g2, b2, a2]].map(|[r, g, b, a]| [r * a, g * a, b * a, a]),
+                ),
+                _ => None,
+            },
             side: match side {
                 1 => Side::Left,
                 2 => Side::Right,

@@ -1,0 +1,181 @@
+# Checked 2026-12-26: docs/SOURCES.md
+id = "launch-library"
+readiness = "ready"
+group = "live"
+theme = "space"
+color = "#f76707"
+icon = "rocket"
+shape = "point"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Зымыран ұшырылымдары (Launch Library)"
+ru = "Запуски ракет (Launch Library)"
+en = "Rocket launches (Launch Library)"
+
+[about]
+kk = "Әлемнің барлық ғарыш айлақтарынан ұшырылымдар: соңғы жеті күн және таяудағы жоспар, барлығы 100-ге дейін. Уақыт дереккөз білетін дәлдікпен көрсетіледі. Мәліметті еріктілер жинайды, жоспарлар жиі өзгереді."
+ru = "Запуски со всех космодромов мира: последние семь дней и ближайшие планы, всего до 100. Время показано с той точностью, которую знает источник. Сведения собирают добровольцы, планы часто меняются."
+en = "Launches from all spaceports of the world: the last seven days and the nearest plans, up to 100 together. The time is as exact as the source knows it. Volunteers gather the data, plans change often."
+
+[license]
+id = "LicenseRef-TheSpaceDevs"
+attribution = "The Space Devs, Launch Library 2"
+url = "https://github.com/TheSpaceDevs/Tutorials/blob/main/faqs/faq_TSD.md#terms-of-use"
+store = true
+# "Please refrain from forwarding it without adding value."
+redistribute = false
+commercial = true
+
+# 15 requests an hour for one address: this is one or two.
+[request]
+format = "json"
+urls = ["https://ll.thespacedevs.com/2.3.0/launches/?format=json&mode=normal&ordering=net&limit=100&net__gte={since}"]
+window = "7d"
+max_bytes = 10_000_000
+
+[schedule]
+every = "30m"
+fresh_for = "12h"
+at_least = "10m"
+
+[planned]
+at = "net"
+precision = "precision"
+over = ["flight", "success", "partial", "failure"]
+
+# https://ll.thespacedevs.com/2.3.0/config/net_precisions/
+[planned.precisions]
+0 = "second"
+1 = "minute"
+2 = "hour"
+3 = "day"
+4 = "day"
+5 = "day"
+6 = "week"
+7 = "month"
+8 = "quarter"
+9 = "quarter"
+10 = "quarter"
+11 = "quarter"
+12 = "half_year"
+13 = "half_year"
+14 = "year"
+15 = "fiscal_year"
+16 = "decade"
+
+[mapping]
+records = "results"
+id = "id"
+lon = "pad.longitude"
+lat = "pad.latitude"
+name = { en = "name" }
+observed = ["last_updated"]
+observed_format = "rfc3339"
+category = "status.id"
+missing = ["Unknown Pad", "Unknown Payload", "Unknown", "Details TBD."]
+
+# https://ll.thespacedevs.com/2.3.0/config/launch_statuses/
+[mapping.category_values]
+1 = "go"
+2 = "unsure"
+3 = "success"
+4 = "failure"
+5 = "hold"
+6 = "flight"
+7 = "partial"
+8 = "unsure"
+9 = "flight"
+
+[[mapping.props]]
+id = "net"
+path = "net"
+names = { kk = "Ұшу уақыты", ru = "Время старта", en = "Time of launch" }
+
+[[mapping.props]]
+id = "precision"
+path = "net_precision.id"
+names = { kk = "Уақыт дәлдігі", ru = "Точность времени", en = "Precision of the time" }
+
+[[mapping.props]]
+id = "rocket"
+path = "rocket.configuration.full_name"
+names = { kk = "Зымыран", ru = "Ракета", en = "Rocket" }
+
+[[mapping.props]]
+id = "payload"
+path = "mission.name"
+names = { kk = "Жүк", ru = "Груз", en = "Payload" }
+
+[[mapping.props]]
+id = "purpose"
+path = "mission.type"
+names = { kk = "Мақсаты", ru = "Назначение", en = "Purpose" }
+
+[[mapping.props]]
+id = "customer"
+path = "mission.agencies.*.name"
+names = { kk = "Кім үшін", ru = "Для кого", en = "For" }
+
+[[mapping.props]]
+id = "provider"
+path = "launch_service_provider.name"
+names = { kk = "Кім ұшырады", ru = "Кто запускает", en = "Launched by" }
+
+[[mapping.props]]
+id = "pad"
+path = "pad.name"
+names = { kk = "Алаң", ru = "Площадка", en = "Pad" }
+
+[[mapping.props]]
+id = "site"
+path = "pad.location.name"
+names = { kk = "Ғарыш айлағы", ru = "Космодром", en = "Spaceport" }
+
+[[mapping.props]]
+id = "failure"
+path = "failreason"
+names = { kk = "Сәтсіздік себебі", ru = "Причина неудачи", en = "Reason of the failure" }
+
+[[categories]]
+id = "go"
+names = { kk = "Ұшуға дайын", ru = "Готов к старту", en = "Go for launch" }
+color = "#2f9e44"
+size = 26
+
+[[categories]]
+id = "unsure"
+names = { kk = "Күні нақтыланбаған", ru = "Дата под вопросом", en = "Date not confirmed" }
+color = "#868e96"
+size = 22
+
+[[categories]]
+id = "hold"
+names = { kk = "Кідіртілді", ru = "Отложен", en = "On hold" }
+color = "#f08c00"
+size = 26
+
+[[categories]]
+id = "flight"
+names = { kk = "Ұшып барады", ru = "В полёте", en = "In flight" }
+color = "#1c7ed6"
+size = 26
+
+[[categories]]
+id = "success"
+names = { kk = "Сәтті", ru = "Успешно", en = "Success" }
+color = "#0c8599"
+size = 22
+
+[[categories]]
+id = "partial"
+names = { kk = "Ішінара сәтті", ru = "Частично успешно", en = "Partial success" }
+color = "#e8590c"
+size = 22
+
+[[categories]]
+id = "failure"
+names = { kk = "Сәтсіз", ru = "Неудача", en = "Failure" }
+color = "#e03131"
+size = 22

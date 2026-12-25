@@ -3,8 +3,7 @@ import {
   Banknote, Beer, BookOpen, Building, Building2, Bus, Camera, PlugZap, Toilet, Church, Clapperboard, Coffee, Cross, Crosshair,
   Drama, Dumbbell, Flame, Fuel, GraduationCap, Hospital, House, Hotel, Landmark, Mail, MapPin, Mountain, Plane, Route, School,
   Shield, ShoppingBag, ShoppingCart, SquareParking, Store, Tent, TrainFront, Trees, Utensils, Waves, Wrench, Droplet, MoonStar, Pill,
-  Activity, Cloud, CloudRain, CloudSun, Construction, Gauge, Info, Radio, Snowflake, Sun, Thermometer, TriangleAlert, Truck, Video, Wind, Satellite, Database, ChartColumn, Map as MapIcon,
-  createLucideIcon,
+  Activity, Cloud, CloudRain, CloudSun, Construction, Gauge, Info, Radio, Snowflake, Sun, Thermometer, TriangleAlert, Truck, Video, Wind, Satellite, Database, ChartColumn, Map as MapIcon, createLucideIcon, Rocket, Sparkles,
 } from 'lucide-react';
 
 /** The same drawings as the signs on the map: the set has none of these. */
@@ -52,6 +51,7 @@ const BY_NAME: Record<string, readonly [LucideIcon, string]> = {
   'triangle-alert': [TriangleAlert, 'warning'], info: [Info, 'info'], shield: [Shield, 'shield'], mountain: [Mountain, 'mountain'], tent: [Tent, 'tent'],
   store: [Store, 'cart'], 'map-pin': [MapPin, 'dot'], satellite: [Satellite, 'dot'], database: [Database, 'dot'], 'chart-column': [ChartColumn, 'dot'], map: [MapIcon, 'dot'],
   route: [Route, 'dot'], cyclone: [Cyclone, 'cyclone'], volcano: [Volcano, 'volcano'],
+  rocket: [Rocket, 'rocket'], sparkles: [Sparkles, 'star'],
 };
 /** Names of signs and of classes of the map are understood as well. */
 export const layerIcon = (name: string): LucideIcon => (Object.hasOwn(BY_NAME, name) ? BY_NAME[name]![0] : (Object.values(BY_NAME).find((x) => x[1] === name)?.[0] ?? classIcon(name)));

@@ -3,9 +3,9 @@
 
 use super::{Failure, Got, Job, Validators, made_by};
 use crate::definition::check::{MAX_BYTES, seconds};
-use crate::definition::{Definition, Grid, GridField, Rule};
+use crate::definition::{Definition, Grid, GridField, GridNow, Rule};
 use crate::formats::FormatError;
-use crate::formats::grib::{self, Field, GribError};
+use crate::formats::grib::{self, Field, GribError, Head};
 use crate::grid::{self, Body};
 use crate::net::{Get, NetError};
 use crate::store::items::Item;
@@ -235,6 +235,82 @@ impl Job<'_> {
                     parts.extend(fields.pop().map(|x| (f.id.as_str(), x)));
                 }
             }
+        }
+        Ok(got)
+    }
+
+    /// One answer with the whole world at one time.
+    pub(super) fn nowcast(&self, g: &Grid, n: &GridNow, old: Option<&str>) -> Result<Got, Failure> {
+        let bad = || Failure::new("bad_format");
+        let made_by = made_by(self.d)?;
+        let old: Option<Validators> = old.and_then(|t| serde_json::from_str(t).ok());
+        let old = old.filter(|o| o.made_by == made_by);
+        let url = self.r.urls.first().ok_or(Failure::new("no_request"))?;
+        let asked = self.get(self.url(url), old.as_ref().and_then(|o| o.urls.first()));
+        let r = self.fetch(&asked)?;
+        let mut got = Got {
+            bytes: r.transferred,
+            not_modified: r.not_modified,
+            ..Got::default()
+        };
+        if got.not_modified {
+            return Ok(got);
+        }
+        let v: Value = serde_json::from_slice(&r.bytes).map_err(|_| bad())?;
+        let time = |name: &str| v[name].as_str().and_then(crate::time::iso).ok_or_else(bad);
+        let (run, at) = (time(&n.observed)?, time(&n.at)?);
+        if at < run || run > self.now + HOUR {
+            return Err(Failure::new("another_run"));
+        }
+        let (columns, rows) = (
+            (360.0 / n.step).round() as usize,
+            (180.0 / n.step).round() as usize + 1,
+        );
+        let mut values = vec![f64::NAN; columns * rows];
+        for p in v[&n.records].as_array().ok_or_else(bad)? {
+            let part = |i: usize| p[i].as_f64().ok_or_else(bad);
+            let (lon, lat, value) = (part(0)?, part(1)?, part(2)?);
+            if !(-180.0..=360.0).contains(&lon) || !(-90.0..=90.0).contains(&lat) {
+                return Err(bad());
+            }
+            let column = ((lon + 180.0) / n.step).round() as usize % columns;
+            let row = ((90.0 - lat) / n.step).round() as usize;
+            values[row * columns + column] = value;
+        }
+        // A part of the world would pass for a world without anything in the rest of it.
+        if values.iter().any(|v| v.is_nan()) {
+            return Err(Failure::new("no_records"));
+        }
+        for (row, line) in values.chunks_mut(columns).enumerate() {
+            let lat = 90.0 - row as f64 * n.step;
+            if n.wrong.iter().any(|[a, b]| (*a..=*b).contains(&lat)) {
+                line.fill(f64::NAN);
+            }
+        }
+        let field = Field {
+            head: Head {
+                code: [0; 3],
+                run,
+                at,
+                from: None,
+                peak: false,
+                columns,
+                rows,
+                west: -180.0,
+                north: 90.0,
+                step: [n.step; 2],
+            },
+            values,
+        };
+        let f = g.fields.first().ok_or(Failure::new("bad_mapping"))?;
+        self.cut(f, (run, at), &[field], &mut HashMap::new(), &mut got)?;
+        got.observed = Some(run);
+        if r.etag.is_some() || r.last_modified.is_some() {
+            let v = Validators {
+                made_by,
+                urls: vec![(r.etag, r.last_modified)],
+            };
+            got.validators = serde_json::to_string(&v).ok();
         }
         Ok(got)
     }

@@ -1,4 +1,4 @@
-//! What moves: satellites, aircraft and ships. Unlike other sources these are asked
+//! What moves, satellites, aircraft and ships, and magnetic storms. Unlike other sources these are asked
 //! only while somebody has them on the map, and all who look share an answer.
 //! The limits of the sources are kept over restarts.
 
@@ -6,11 +6,13 @@ mod aircraft;
 mod passes;
 mod satellites;
 mod ships;
+mod storms;
 
 pub use aircraft::{Aircraft, Sight};
 pub use passes::{ABOVE, Look, Pass, Passes, Stretch, Who};
 pub use satellites::{Kind, Satellite, SatelliteCard, Satellites};
 pub use ships::{Missing, Sea, Ship};
+pub use storms::{Field, Storms, Window};
 
 use crate::definition::Live;
 use crate::engine::{Core, Entry};
@@ -28,6 +30,7 @@ pub struct Sky {
     aircraft: Mutex<aircraft::Air>,
     passes: passes::Told,
     ships: Mutex<ships::Harbors>,
+    storms: Mutex<storms::Shelf>,
 }
 
 /// When a file was asked for and when it came, seconds since 1970.
@@ -113,6 +116,7 @@ impl Core {
             Live::Satellites => lock(&self.sky.satellites).facts(self.sky_dir().ok()),
             Live::Aircraft => lock(&self.sky.aircraft).facts(),
             Live::Ships => lock(&self.sky.ships).facts(id),
+            Live::Storms => lock(&self.sky.storms).facts(self.sky_dir().ok()),
         }
     }
 

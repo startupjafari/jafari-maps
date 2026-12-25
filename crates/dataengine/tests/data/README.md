@@ -46,3 +46,10 @@
 |---|---|---|
 | `cyclones.txt` | `tgftp.nws.noaa.gov/data/raw/wt/`: `wtps31`, `wtpn31`, `wtio31` (JTWC), `wtnt23`, `wtpa22` (NHC) — последние бюллетени закончившихся штормов; EONET `events?category=severeStorms`; конус `nhc.noaa.gov/gis/forecast/archive/ep152026_5day_057.zip` | бюллетени — ничего; EONET: 7 событий, у Nolo и Kaani убраны точки позже бюллетеня; конус переписан из Shapefile в GeoJSON, как его отдаёт служба карт NHC |
 | `volcanic_ash.txt` | `tgftp.nws.noaa.gov/data/raw/fv/` (8 бюллетеней), `aviationweather.gov/api/data/isigmet?format=json`, `volcanoes.usgs.gov/vsc/api/volcanoApi/geojson` | бюллетени — ничего; из SIGMET оставлены все о пепле и несколько других, из USGS — 4 вулкана |
+
+Получено 26.12.2026 (UTC 25.12 вечером), `jafari-maps/1.0`.
+
+| Файл | Откуда | Что оставлено |
+|---|---|---|
+| `launches.json` | `ll.thespacedevs.com/2.3.0/launches/?mode=normal&ordering=net` | 6 запусков и только поля, которые читает описание. The Space Devs, Launch Library 2 |
+| `storms.json` | `services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json` | с 24.12 03:00 до конца прогноза. NOAA SWPC, общественное достояние |

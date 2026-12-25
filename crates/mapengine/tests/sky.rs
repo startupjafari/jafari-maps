@@ -68,6 +68,7 @@ fn lights() -> Picture {
         fade: None,
         order: 0,
         night: true,
+        poles: None,
         side: Side::Both,
     }
 }

@@ -32,17 +32,18 @@ interface Props {
   of?: string;
 }
 
-/** A picture of a source, of the day the server shows by itself if there are several. */
+/** A picture of a source: of what is just ahead, or of the day the server shows by itself if there are several. */
 export function PictureOnMap({ layer, opacity, id = `cat/${layer.id}`, order = 0, light = 'always', fade = null, of }: Props) {
   const map = useMap();
   const r = layer.raster;
   const day = r?.versions.find((v) => v.current)?.version;
   const version = of ?? day ?? r?.version;
   const area = areaOf(r);
+  const at = r?.now ? r.times[0]!.at : null;
   useEffect(() => {
-    if (r) map?.setImageOverlay(id, { url: imageUrl(layer, null, version), minZoom: r.minZoom, ...area, opacity, order, light, fade });
+    if (r) map?.setImageOverlay(id, { url: imageUrl(layer, at, version), minZoom: r.minZoom, ...area, opacity, order, light, fade, poles: r.poles });
     // Another version has other addresses.
-  }, [map, id, version, area, opacity, order, light, fade?.[0], fade?.[1]]);
+  }, [map, id, version, at, area, opacity, order, light, fade?.[0], fade?.[1]]);
   useEffect(() => () => map?.setImageOverlay(id, null), [map, id]);
   return null;
 }

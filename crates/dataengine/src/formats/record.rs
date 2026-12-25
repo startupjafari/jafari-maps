@@ -242,6 +242,8 @@ struct Place {
 struct Prop {
     id: String,
     path: Path,
+    /// Of every item of the list `path` leads to.
+    each: Option<Path>,
     scale: Option<f64>,
     code: Option<Code>,
     /// Texts with a number become numbers.
@@ -285,9 +287,14 @@ impl<'a> Mapper<'a> {
                 .collect::<Result<Vec<_>, _>>()
         };
         let props = mapping.props.iter().map(|p| {
+            let (path, each) = match p.path.split_once(".*.") {
+                Some((list, item)) => (list, Some(Path::parse(item)?)),
+                None => (p.path.as_str(), None),
+            };
             Ok(Prop {
                 id: p.id.clone(),
-                path: Path::parse(&p.path)?,
+                path: Path::parse(path)?,
+                each,
                 scale: p.scale,
                 code: p.code,
                 numeric: p.scale.is_some() || p.unit.is_some(),
@@ -452,7 +459,15 @@ impl<'a> Mapper<'a> {
                 })
             };
             let found = p.path.find(r, kind).filter(known);
-            if let Some(v) = found.and_then(|v| p.value(v)) {
+            let value = match (&p.each, found) {
+                (Some(of), Some(Value::Array(list))) => {
+                    let items = list.iter().filter_map(|i| of.find(i, kind).filter(known));
+                    p.value(&items.cloned().collect())
+                }
+                (Some(_), _) => None,
+                (None, v) => v.and_then(|v| p.value(v)),
+            };
+            if let Some(v) = value {
                 props.insert(p.id.clone(), v);
             }
         }

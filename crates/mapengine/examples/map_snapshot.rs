@@ -430,6 +430,7 @@ fn main() {
             fade: None,
             order: 0,
             night: false,
+            poles: None,
             side: Side::Both,
         };
         bench.engine.set_picture("field", Some(p), true);
@@ -463,6 +464,7 @@ fn main() {
             fade: None,
             order: i32::from(night),
             night,
+            poles: None,
             side: Side::Both,
         };
         bench.engine.set_picture(&dir, Some(world), true);

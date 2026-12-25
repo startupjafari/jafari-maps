@@ -366,3 +366,31 @@ fn volcanic_ash() {
     assert_eq!(event.level(o), None);
     assert_eq!(event.level(find(&all, "300270-cloud")), None);
 }
+
+#[test]
+fn launches() {
+    use dataengine::definition::Precision;
+    let all = sample("launch-library", "launches.json");
+    assert_eq!(all.len(), 6);
+    let named = |name: &str| {
+        let mut found = all.iter().filter(|o| o.names["en"].contains(name));
+        found.next().unwrap()
+    };
+    let planned = definition("launch-library").planned.unwrap();
+    let past = named("LF-04");
+    assert_eq!(past.category.as_deref(), Some("success"));
+    assert!(planned.is_over(past));
+    let next = named("Long March 4B");
+    assert_eq!(next.category.as_deref(), Some("go"));
+    assert_eq!(
+        planned.of(next),
+        Some((1_798_285_200, Some(Precision::Hour)))
+    );
+    // Neither the payload nor its purpose is known: nothing is said of them.
+    assert!(!next.props.contains_key("payload") && !next.props.contains_key("purpose"));
+    let crew = named("Crew-14");
+    assert_eq!(planned.of(crew).unwrap().1, Some(Precision::Month));
+    let all_of_them = crew.props["customer"].as_str().unwrap();
+    assert!(all_of_them.contains("Japan") && all_of_them.contains("National Aeronautics"));
+    assert_eq!(crew.geometry, named("LF-05").geometry, "one pad");
+}

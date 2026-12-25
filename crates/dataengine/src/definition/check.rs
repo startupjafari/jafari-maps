@@ -261,21 +261,10 @@ impl Event {
 impl Grid {
     fn check(&self, internal: bool) -> Check {
         let bad = |s: &str| Err(format!("grid: {s}"));
-        url(&self.index, internal)?;
-        let hours: BTreeSet<_> = self.runs.iter().collect();
-        if hours.is_empty() || hours.len() != self.runs.len() || self.runs.iter().any(|h| *h > 23) {
-            return bad("runs: different hours of a day");
-        }
-        if seconds(&self.ready_after).is_none_or(|s| s > 2 * 86400) {
-            return bad("ready_after: up to 2d");
-        }
-        let steps = &self.steps;
-        if !(1..=64).contains(&steps.len())
-            || !steps.is_sorted_by(|a, b| a < b)
-            || steps[0] == 0
-            || steps.iter().any(|s| *s > 400)
-        {
-            return bad("steps: 1 to 64 ascending hours, up to 400");
+        if let Some(n) = &self.now {
+            n.check(self)?;
+        } else {
+            self.check_runs(internal)?;
         }
         if self.min_zoom > self.max_zoom || self.max_zoom > 10 {
             return bad("zooms: up to 10");
@@ -284,9 +273,6 @@ impl Grid {
             return bad("1 to 16 fields and layers");
         }
         let mut ids = BTreeSet::new();
-        if self.hours.is_some_and(|h| h < steps[0]) {
-            return bad("hours: before the first step");
-        }
         for (n, f) in self.fields.iter().enumerate() {
             let before = &self.fields[..n];
             if !slug(&f.id, 32) || !ids.insert(&f.id) {
@@ -297,6 +283,11 @@ impl Grid {
             };
             if let Some(of) = &f.derived {
                 of.check(f, before)?;
+            } else if self.now.is_some() {
+                let own = f.params.is_empty() && f.codes.is_empty() && f.or.is_empty();
+                if !own || f.lasts() || f.extra {
+                    return bad("params: not for one answer with one time");
+                }
             } else if ![1, 2].contains(&f.params.len())
                 || f.codes.len() != f.params.len()
                 || !f.params.iter().chain(&f.or).all(param)
@@ -324,8 +315,13 @@ impl Grid {
                 return bad("a layer of no field");
             }
             color("grid", &l.color)?;
-            for b in &l.bands {
-                color("grid", &b.1)?;
+            for (_, c) in &l.bands {
+                let ends = l.smooth && c.len() == 9 && c.is_ascii();
+                let faint = ends && c[7..].bytes().all(|b| b.is_ascii_hexdigit());
+                color("grid", if faint { &c[..7] } else { c })?;
+            }
+            if l.smooth && (l.bands.len() < 2 || l.open || self.now.is_none()) {
+                return bad("smooth: from one color to another, and only with now");
             }
             if !(1..=32).contains(&l.bands.len())
                 || l.bands.iter().any(|b| !b.0.is_finite())
@@ -337,9 +333,75 @@ impl Grid {
         Ok(())
     }
 
+    fn check_runs(&self, internal: bool) -> Check {
+        let bad = |s: &str| Err(format!("grid: {s}"));
+        url(&self.index, internal)?;
+        let hours: BTreeSet<_> = self.runs.iter().collect();
+        if hours.is_empty() || hours.len() != self.runs.len() || self.runs.iter().any(|h| *h > 23) {
+            return bad("runs: different hours of a day");
+        }
+        if seconds(&self.ready_after).is_none_or(|s| s > 2 * 86400) {
+            return bad("ready_after: up to 2d");
+        }
+        let steps = &self.steps;
+        if !(1..=64).contains(&steps.len())
+            || !steps.is_sorted_by(|a, b| a < b)
+            || steps[0] == 0
+            || steps.iter().any(|s| *s > 400)
+        {
+            return bad("steps: 1 to 64 ascending hours, up to 400");
+        }
+        if self.hours.is_some_and(|h| h < steps[0]) {
+            return bad("hours: before the first step");
+        }
+        Ok(())
+    }
+
     /// Id of a layer in the catalogue. Ids of sources have no `_`.
     pub fn layer_id(source: &str, layer: &GridLayer) -> String {
         format!("{source}_{}", layer.id)
+    }
+}
+
+impl GridNow {
+    fn check(&self, g: &Grid) -> Check {
+        let whole = |v: f64| v.is_finite() && (v - v.round()).abs() < 1e-9;
+        let runs = !g.index.is_empty() || !g.runs.is_empty() || !g.steps.is_empty();
+        if runs || !g.ready_after.is_empty() || g.hours.is_some() || g.fields.len() != 1 {
+            return Err("grid: now: one field, without index, runs and steps".into());
+        }
+        if !(0.25..=10.0).contains(&self.step) || !whole(180.0 / self.step) {
+            return Err("grid: now: step: a part of 180 degrees from 0.25 to 10".into());
+        }
+        if self.wrong.len() > 8 || self.wrong.iter().any(|[a, b]| a >= b) {
+            return Err("grid: now: wrong: up to 8 pairs of latitudes".into());
+        }
+        for (what, path) in [
+            ("records", &self.records),
+            ("observed", &self.observed),
+            ("at", &self.at),
+        ] {
+            if path.is_empty() || path.len() > 100 {
+                return Err(format!("grid: now: {what}: a name"));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Planned {
+    fn check(&self, m: &Mapping, categories: &BTreeSet<&str>) -> Check {
+        let prop = |id: &String| m.props.iter().any(|p| p.id == *id);
+        if !prop(&self.at) || !prop(&self.precision) {
+            return Err("planned: at, precision: ids of props".into());
+        }
+        if self.precisions.is_empty() || self.precisions.len() > 64 {
+            return Err("planned: precisions: what the values mean".into());
+        }
+        if !self.over.iter().all(|c| categories.contains(c.as_str())) {
+            return Err("planned: over: categories".into());
+        }
+        Ok(())
     }
 }
 
@@ -519,12 +581,14 @@ impl Definition {
         if let Some(r) = &self.request {
             let fixed = self.raster.as_ref().is_some_and(|r| r.day.is_some());
             r.check(self.internal, fixed)?;
-            let pictures = matches!(r.format, Format::Wms | Format::Grib2);
+            let now = self.grid.as_ref().is_some_and(|g| g.now.is_some());
+            let whole = now && r.format == Format::Json;
+            let pictures = matches!(r.format, Format::Wms | Format::Grib2) || whole;
             if pictures != (self.shape == Shape::Raster) {
                 return Err("shape: raster goes with wms and grib2".into());
             }
-            if (r.format == Format::Grib2) != self.grid.is_some() {
-                return Err("grid: only and always for grib2".into());
+            if now != whole || (r.format == Format::Grib2) != (self.grid.is_some() && !now) {
+                return Err("grid: only and always for grib2, `now` for json".into());
             }
         }
         let drawn = self.raster.is_some() || self.grid.is_some();
@@ -538,7 +602,10 @@ impl Definition {
             g.check(self.internal)?;
             // The key of the source is sent there too.
             let urls = self.request.iter().flat_map(|r| &r.urls);
-            if urls.clone().next().is_some() && !urls.clone().any(|u| host(u) == host(&g.index)) {
+            if g.now.is_none()
+                && urls.clone().next().is_some()
+                && !urls.clone().any(|u| host(u) == host(&g.index))
+            {
                 return Err("grid: the index is on another host".into());
             }
             // Ids of layers have 64 characters at most.
@@ -683,6 +750,9 @@ impl Definition {
                 names("grid", &l.names, 200, true, all)?;
             }
         }
+        if let Some(p) = &self.planned {
+            p.check(&self.mapping, &ids)?;
+        }
         self.check_mapping(&ids, all)
     }
 
@@ -736,7 +806,13 @@ impl Definition {
             || m.lat_lon.is_some()
             || m.lon.is_some() && m.lat.is_some()
             || !m.address.is_empty();
-        if table && self.has_data() && !place && self.statistics.is_none() && self.live.is_none() {
+        if table
+            && self.has_data()
+            && !place
+            && self.statistics.is_none()
+            && self.live.is_none()
+            && self.grid.is_none()
+        {
             return Err("mapping: no coordinates, geometry or address".into());
         }
         Ok(())

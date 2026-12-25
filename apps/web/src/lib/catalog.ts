@@ -1,6 +1,7 @@
 import type { Bounds, Language, LngLat } from '@jafari/maps';
 import { api } from './api';
 import { timeOf } from './freshness';
+import { type Planned, readPlanned } from './planned';
 import { halves } from './geo';
 import { cellOf, type Grid, SINGLE_ZOOM } from './grid';
 import type { LayerChoice, Thing } from './nav';
@@ -70,6 +71,10 @@ export interface LayerRaster {
   /** The quantity of a model: `temperature`, `wind`, `clouds-low`. */
   field: string | null;
   times: ModelTime[];
+  /** The only time there is, for what is just ahead. */
+  now: boolean;
+  /** Colours of the poles, where there are no tiles. */
+  poles: [string, string] | null;
   versions: PictureVersion[];
   dated: Dated;
   /** A place is photographed on days of its own: a day has pictures of some places only. */
@@ -192,6 +197,8 @@ function layer(l: Record<string, unknown>): CatalogLayer {
       layer: text(raster.layer) || null,
       field: text(raster.field) || null,
       times: modelTimes(raster.times),
+      now: raster.now === true,
+      poles: Array.isArray(raster.poles) && raster.poles.length === 2 && raster.poles.every((c) => typeof c === 'string' && /^#[0-9a-f]{8}$/i.test(c)) ? (raster.poles as [string, string]) : null,
       versions: pictureVersions(raster.versions),
       dated: oneOf(raster.dated, DATED, 'day'),
       places: raster.places === true,
@@ -403,6 +410,9 @@ export interface ThingCard {
   page: string | null;
   /** The same event as other sources tell it: nothing of it is in this card. */
   also: ThingCard[];
+  planned: Planned | null;
+  /** What else is planned in the same place, by time. */
+  beside: { id: string; names: Names; category: string | null; planned: Planned }[];
 }
 
 export function readThing(v: unknown): ThingCard | null {
@@ -430,6 +440,11 @@ export function readThing(v: unknown): ThingCard | null {
     snapshot: v.snapshot === true,
     page,
     also: list(v.also).flatMap((x) => readThing({ ...x, also: [] }) ?? []),
+    planned: readPlanned(v.planned),
+    beside: list(v.beside).flatMap((x) => {
+      const planned = readPlanned(x.planned);
+      return planned && text(x.id) ? [{ id: text(x.id), names: names(x.names), category: text(x.category) || null, planned }] : [];
+    }),
   };
 }
 

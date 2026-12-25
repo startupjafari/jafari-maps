@@ -27,7 +27,8 @@ export function openObject(l: CatalogLayer, id: string, at?: LngLat) {
   else go({ panel: 'thing', thing: { source: l.source?.id ?? l.id, id } });
 }
 
-export const openMark = (l: CatalogLayer, m: Mark) => (m.n > 1 || !m.id ? openGroup(m) : openObject(l, m.id, m.at));
+/** A group with an id cannot fall apart: all of it is in one place, and the card tells of the others. */
+export const openMark = (l: CatalogLayer, m: Mark) => (m.id ? openObject(l, m.id, m.at) : openGroup(m));
 
 export const shapePoints = (s: MapShape): LngLat[] => [...s.lines.flat(), ...s.areas.flat(2)];
 export const shapeBounds = (s: MapShape): Bounds | null => boundsOf(shapePoints(s));

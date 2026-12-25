@@ -10,6 +10,8 @@ export interface FlatPicture {
   opacity: number;
   order: number;
   night: boolean;
+  /** Red, green, blue and opacity of both, 0..1; or empty. */
+  poles: Float32Array;
   /** Of the divider: 0 both, 1 left, 2 right. */
   side: 0 | 1 | 2;
   /** West, south, east, north and the last zoom; or empty. */
@@ -22,6 +24,13 @@ export interface FlatPicture {
 const PARALLEL = 6;
 /** Pictures of the last version stay at most this long, ms. */
 const LATE = 2000;
+
+const COLOR = /^#[0-9a-f]{8}$/i;
+function polesOf(poles: ImageOverlay['poles']): Float32Array {
+  if (!poles) return new Float32Array();
+  if (poles.length !== 2 || !poles.every((c) => COLOR.test(c))) throw new TypeError('poles are two colours, #rrggbbaa');
+  return Float32Array.from(poles.flatMap((c) => [1, 3, 5, 7].map((i) => parseInt(c.slice(i, i + 2), 16) / 255)));
+}
 
 /** Checks an image overlay. The API key goes with every request, so only the own server is asked. */
 export function checkPicture(o: ImageOverlay, baseUrl: string, page = globalThis.location?.href): FlatPicture {
@@ -54,7 +63,7 @@ export function checkPicture(o: ImageOverlay, baseUrl: string, page = globalThis
     return full.href;
   };
   url(minZoom, 0, 0);
-  return { url, bounds: Float64Array.from(o.bounds), minZoom, maxZoom, opacity: Math.min(Math.max(opacity, 0), 1), order: Math.round(o.order ?? 0), night: light === 'night', side: side as 0 | 1 | 2, detail: Float64Array.from(detail), fade: Float64Array.from(fade) };
+  return { url, bounds: Float64Array.from(o.bounds), minZoom, maxZoom, opacity: Math.min(Math.max(opacity, 0), 1), order: Math.round(o.order ?? 0), night: light === 'night', poles: polesOf(o.poles), side: side as 0 | 1 | 2, detail: Float64Array.from(detail), fade: Float64Array.from(fade) };
 }
 
 /** The same addresses: nothing has to be loaded again. */

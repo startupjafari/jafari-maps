@@ -54,6 +54,7 @@ fn picture(min_zoom: u8, max_zoom: u8) -> Picture {
         fade: None,
         order: 0,
         night: false,
+        poles: None,
         side: Side::Both,
     }
 }
@@ -694,4 +695,44 @@ fn coarse_tiles_of_the_map_come_ahead_and_stay() {
     b.engine.jump(camera(1.2));
     b.frame(16.0);
     assert!(b.engine.wanted().is_empty(), "all of the globe is there");
+}
+
+#[test]
+fn a_picture_of_the_world_reaches_the_poles_when_asked_to() {
+    // The colour of the pole itself is its own.
+    let poles = Some([[0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]]);
+    for (lat, poles, middle) in [
+        (90.0, poles, Some([0, 255, 0])),
+        (-90.0, poles, Some([0, 0, 255])),
+        (90.0, None, None),
+    ] {
+        let mut b = Bench::new([400, 400], 1.0);
+        b.engine.set_projection(Projection::Globe);
+        b.engine.jump(Camera {
+            center: World::from_lnglat(20.0, lat),
+            ..camera(0.5)
+        });
+        let picture = Picture { poles, ..world(3) };
+        b.engine.set_picture("oval", Some(picture), true);
+        settle(&mut b, "oval", |_| Some(plain(RED)));
+        let px = b.picture();
+        let y = if lat > 0.0 { -1.0 } else { 2.0 };
+        let p = b.engine.view().project(World { x: 0.5, y }).unwrap();
+        let (px0, py0) = (p[0], p[1]);
+        let near = |a: [u8; 3], b: [u8; 3]| (0..3).all(|i| a[i].abs_diff(b[i]) < 12);
+        assert!(
+            middle.is_none_or(|m| near(at(&px, px0 as usize, py0 as usize), m)),
+            "{lat}"
+        );
+        // Between them only the two colours, and all of the ground covered.
+        let bare = (0..400)
+            .flat_map(|x| (0..400).map(move |y| (x, y)))
+            .filter(|&(x, y)| (x as f64 - px0).hypot(y as f64 - py0) < 12.0)
+            .filter(|&(x, y)| {
+                let sum: u32 = at(&px, x, y).iter().map(|v| u32::from(*v)).sum();
+                !(248..=262).contains(&sum)
+            })
+            .count();
+        assert_eq!(bare == 0, middle.is_some(), "{lat}: {bare} points");
+    }
 }
