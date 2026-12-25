@@ -658,6 +658,38 @@ button.pin {
   opacity: 0.45;
   cursor: default;
 }
+/* One of a list, features/Choice.tsx */
+.choice {
+  justify-content: flex-start;
+  text-align: left;
+}
+.choice-rows + .section {
+  border-top: 1px solid var(--jf-border);
+}
+.choice-row__sub {
+  white-space: normal;
+}
+.choice-row[aria-checked='true'] {
+  background: var(--jf-accent-soft);
+}
+.choice-row[aria-checked='true'] .choice-row__sub {
+  color: var(--jf-text);
+}
+.choice-row__mark {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--jf-control-border);
+  border-radius: 50%;
+}
+.choice-row[aria-checked='true'] > .choice-row__mark {
+  border-width: 5px;
+  border-color: var(--jf-brand);
+}
+.days__steps {
+  display: flex;
+  margin-right: -8px;
+}
 /* Saved places and layers share the panel equally; each list scrolls by itself */
 .halves {
   display: grid;
@@ -1753,71 +1785,6 @@ button.row:hover,
   height: 12px;
   border: 1px solid var(--jf-border-strong);
   border-radius: 50%;
-}
-/* Time of the forecast */
-.forecast {
-  position: absolute;
-  z-index: 3;
-  top: var(--dock);
-  right: var(--gap);
-  width: min(360px, calc(100% - 2 * var(--gap)));
-  padding: 6px 8px 8px;
-  border: 1px solid var(--jf-border);
-  border-radius: var(--jf-radius-lg);
-  background: var(--jf-surface);
-  box-shadow: var(--jf-shadow-lg);
-}
-.forecast > p {
-  padding: 0 8px;
-}
-/* Not under a sheet: the map stays a forecast while one is read. */
-.stage:has(> .sheet[data-side='right']) > .forecast {
-  right: auto;
-  left: var(--gap);
-}
-@media (max-width: 719px) {
-  .forecast {
-    top: calc(102px + env(safe-area-inset-top));
-  }
-}
-.forecast__time {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.forecast__time > .jm-field {
-  flex: 1;
-  min-width: 0;
-}
-.forecast__past {
-  color: var(--jf-warning-text, var(--jf-text));
-}
-.forecast__scroll {
-  overflow-x: auto;
-}
-.forecast__table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--jm-text-small);
-}
-.forecast__table th,
-.forecast__table td {
-  padding: 6px 8px 6px 0;
-  border-top: 1px solid var(--jf-border);
-  font-weight: 400;
-  text-align: left;
-  vertical-align: top;
-}
-.forecast__table tbody th {
-  white-space: nowrap;
-}
-.forecast__table thead th {
-  border-top: 0;
-  color: var(--jf-text-secondary);
-  font-size: var(--jm-text-caption);
-}
-.forecast__table tr[data-now] > * {
-  background: var(--jf-accent-soft);
 }
 .legend {
   display: grid;

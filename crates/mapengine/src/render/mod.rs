@@ -58,6 +58,8 @@ pub struct Sheet<'a> {
     /// Corner in the texture (0..=1) and share of it per tile unit.
     pub window: [f32; 3],
     pub opacity: f32,
+    /// Shines where the Sun is down.
+    pub night: bool,
     /// Bounds of the layer, tile units of the place.
     pub bounds: [f32; 4],
     /// Width of the soft edge along them, tile units.
@@ -110,6 +112,13 @@ pub struct Frame<'a> {
     /// Seconds the background has moved.
     pub time: f64,
     pub profile: Profile,
+}
+
+impl Frame<'_> {
+    /// The ground is a surface with pictures on it, not a plane.
+    fn raised(&self) -> bool {
+        self.view.ground().is_some() && self.relief.is_some()
+    }
 }
 
 /// Terrain tile behind a placement, and which part of it.
@@ -441,7 +450,7 @@ impl Renderer {
         size: [u32; 2],
     ) {
         self.target(size);
-        let raised = f.view.ground().is_some() && f.relief.is_some();
+        let raised = f.raised();
         if raised {
             self.make_raised(f.view);
         }
@@ -541,6 +550,15 @@ impl Renderer {
                         );
                     }
                     add(Stage::Solid, &mut pass);
+                    // Not before the night of the effects: that would put them out.
+                    self.sheets(
+                        &mut pass,
+                        f,
+                        &self.layers.lights,
+                        &self.gpu.group,
+                        true,
+                        &all_pieces,
+                    );
                     self.overlay(&mut pass, f, &self.layers, &self.gpu.group);
                 }
             }

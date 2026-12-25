@@ -148,7 +148,26 @@ export interface Upload {
   bytes: number;
   offset: number;
 }
-export type JobKind = 'install' | 'verify' | 'export' | 'download';
+/** A file with pictures of many days, `<data>/packages/*.sqlite`. */
+export interface PictureFile {
+  file: string;
+  bytes: number;
+  changed: string;
+  error: string | null;
+  layers: PictureFileLayer[];
+  /** Sources these layers belong to. */
+  sources: string[];
+}
+export interface PictureFileLayer {
+  layer: string;
+  days: number;
+  /** `null`: pictures without a date. */
+  first: string | null;
+  last: string | null;
+  tiles: number;
+  bytes: number;
+}
+export type JobKind = 'install' | 'pictures' | 'verify' | 'export' | 'download';
 export type JobState = 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
 export interface Job {
   id: string;
@@ -162,6 +181,7 @@ export interface Job {
 }
 export type JobRequest =
   | { kind: 'install'; file: string; allow_older?: boolean; activate?: boolean }
+  | { kind: 'pictures'; file: string; source: string }
   | { kind: 'download'; package: string }
   | { kind: 'verify'; dataset: string; version: string }
   | { kind: 'export'; dataset: string; version: string; files?: string[]; base?: string };
@@ -170,6 +190,7 @@ const at = (...parts: string[]) => parts.map(encodeURIComponent).join('/');
 
 export const getStatus = (signal?: AbortSignal) => api<DataStatus>('/data/status', { signal });
 export const getPackages = (signal?: AbortSignal) => api<PackageFile[]>('/data/packages', { signal });
+export const getPictures = (signal?: AbortSignal) => api<PictureFile[]>('/data/pictures', { signal });
 export const getJobs = (signal?: AbortSignal) => api<Job[]>('/data/jobs', { signal });
 export const getUploads = (signal?: AbortSignal) => api<Upload[]>('/data/uploads', { signal });
 export const startUpload = (file: string, bytes: number) => api<Upload>('/data/uploads', { method: 'POST', body: { file, bytes } });

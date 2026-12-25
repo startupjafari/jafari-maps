@@ -51,6 +51,7 @@ fn picture(min_zoom: u8, max_zoom: u8) -> Picture {
         },
         opacity: 1.0,
         order: 0,
+        night: false,
     }
 }
 

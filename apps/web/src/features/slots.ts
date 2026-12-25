@@ -12,6 +12,8 @@ export const PANELS: { readonly [P in Panel]?: { load(): Promise<{ default: Shee
   route: part(() => import('./route/RouteSheet')),
   layers: part(() => import('./layers/LayersSheet')),
   stats: part(() => import('./statistics/StatisticsSheet')),
+  weather: part(() => import('./weather/WeatherSheet')),
+  satellite: part(() => import('./satellite/SatelliteSheet')),
   places: part(() => import('./places/PlacesSheet')),
   measure: part(() => import('./measure/MeasureSheet')),
   view: part(() => import('./view/ViewSheet')),
@@ -23,4 +25,8 @@ export const PANELS: { readonly [P in Panel]?: { load(): Promise<{ default: Shee
 const quiet = (load: () => Promise<{ default: ComponentType }>) => lazy(() => load().catch(() => ({ default: () => null })));
 
 /** What draws on the map or over it whatever panel is open. Each part decides itself whether it has something to show. */
-export const ON_MAP: readonly { id: string; View: ComponentType }[] = [{ id: 'style', View: quiet(() => import('./view/StyleOnMap')) }];
+export const ON_MAP: readonly { id: string; View: ComponentType }[] = [
+  { id: 'style', View: quiet(() => import('./view/StyleOnMap')) },
+  { id: 'sky', View: quiet(() => import('./atmosphere/SkyOnMap')) },
+  { id: 'times', View: quiet(() => import('./weather/TimesOnMap')) },
+];

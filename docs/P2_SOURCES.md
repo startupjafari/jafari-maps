@@ -31,6 +31,7 @@
 | 5б | NOAA GFS 0,25° | открытые данные NOAA | да / да / да | нет | нет файла | GRIB2 + `.idx` | — | ~10 МБ на срок | 4 раза в сутки | запасной источник |
 | 5в | NOAA GMGSI, облачность со спутников | открытые данные NOAA | да / да / да | нет | нет файла | NetCDF4, ~8 км | — | 7,3 МБ в час | ежечасно | **брать** |
 | 5г | GOES, Himawari | открытые данные NOAA и NASA | да / да / да | нет | нет файла | PNG в GIBS | GOES не видит; Himawari — только юго-восток | — | каждые 10 мин | не брать |
+| 6в | USNO Bright Star Catalog v1 (Zacharias и др., 2022) | CC BY 4.0, см. 6 | да / да / да, но см. ниже | нет | зеркало VizieR в Гарварде: нет файла | TSV | — | 96 КБ, 1423 звезды | 2022 | **взят**; владелец подтверждает перед выпуском |
 | 6а | HYG 4.x | CC BY-SA 4.0 | да / да / да, но см. ниже | нет | GitHub: нет файла; Codeberg `/raw/` закрыт | CSV | — | 13,6 МБ .gz; до 6-й величины ~0,3 МБ (оценка) | 07.2026 | **решает владелец** |
 | 6б | Yale BSC5 | не определена | не сказано | нет | `tdc-www.harvard.edu`: `Disallow: /` | текст | — | 0,6 МБ | 1991 | не брать |
 | 6в | Hipparcos, Gaia (ESA) | CC BY-NC 3.0 IGO | да / да / **нет** | нет | разрешено | — | — | — | — | не брать |
@@ -64,7 +65,8 @@
 
 ## Нужно решение владельца
 
-1. **Звёзды.** Каталога с чистой лицензией не нашлось. HYG объявлен CC BY-SA 4.0, но собран из Hipparcos (у ESA — некоммерческая) и Yale (права не определены).
+1. **Звёзды.** Взят каталог USNO под CC BY 4.0. Одно сомнение остаётся: блеск и цвет в нём перенесены из Hipparcos, а его ESA раздаёт как CC BY-NC. Если это не
+   устраивает, удаляют `packages/maps-sdk/src/stars.ts` и переключатель «Звёзды»: небо работает и без них. HYG не взят: он объявлен CC BY-SA 4.0, но собран из Hipparcos (у ESA — некоммерческая) и Yale (права не определены).
 2. **Высоты зданий.** Единственный найденный набор с высотами по Казахстану и заявленной коммерческой лицензией — 3D-GloBFP. Высоты там расчётные, контуры взяты в том числе из OSM (ODbL),
    а у файлов на Figshare поле лицензии пустое. Стоит написать авторам.
 3. **Авиамаршруты.** OpenFlights — это 2014 год. Показывать можно только как исторические данные.
@@ -141,6 +143,11 @@
 - **Himawari.** Тайл z6 над Алматы есть, западнее (x=42) пусто.
 
 ### 6. Звёзды
+- **USNO Bright Star Catalog (UBSC) v1.** N. Zacharias и др. 2022, AJ 164, 36, <https://doi.org/10.3847/1538-3881/ac686d>. На странице статьи: «Original content from this work may be
+  used under the terms of the Creative Commons Attribution 4.0 licence»; то же в метаданных Crossref. Каталог — машиночитаемая таблица этой статьи, получен из VizieR `J/AJ/164/36`
+  (зеркало vizier.cfa.harvard.edu), SHA-256 выгрузки `0db967c64a4d74dfd116df6c01d9254413c5509ea484c246fa65cf95b52ab238`. Почти полон до величины 3, до 4,5 — 729 звёзд, до 6 — 1338.
+  Положения авторы вычислили сами (в том числе по промежуточным данным Hipparcos), блеск Hp и цвет B−V взяты из Hipparcos. Изменено нами: места приведены к 2025 году, числа округлены и
+  упакованы (`packages/maps-sdk/scripts/stars.mjs`). Указание автора — в NOTICE, `packages/maps-sdk/NOTICE.md` и в «О карте».
 - **HYG.** <https://codeberg.org/astronexus/hyg>: «licensed under a Creative Commons Attribution-ShareAlike 4.0 International License»; 119 614 звёзд. На GitHub лежит архивная версия 4.0 (13,6 МБ .gz).
 - **Hipparcos.** <https://www.cosmos.esa.int/web/hipparcos/catalogues>: «distributed under the CC BY-NC 3.0 IGO licence». Gaia — то же, <https://www.cosmos.esa.int/web/gaia-users/license>.
 - **Yale.** <https://heasarc.gsfc.nasa.gov/W3Browse/star-catalog/bsc5p.html>: «does not own the copyright and, therefore, does not control the licensing for commercial usage». При этом data.gov помечает ту же таблицу как работу правительства США.

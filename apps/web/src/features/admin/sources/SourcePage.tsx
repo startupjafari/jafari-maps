@@ -2,20 +2,23 @@ import { Button, ConfirmDialog, Dialog, Note, Select, Switch, TextField, toast }
 import { ArrowLeft, Check, Download, FileUp, KeyRound, Pencil, PlugZap, RefreshCw, Trash2, Users, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useLang, useT } from '../../../i18n';
+import { pictureDate } from '../../../i18n/satellite';
 import { useFormat } from '../../../lib/format';
 import { go } from '../../../lib/nav';
 import {
   anyName, cancelSource, deleteKey, deleteSource, exportUrl, getRuns, getVersions, hasFailed, intervals, isBusy, patchSource, putKey, rollbackSource,
   type Run, type SourceState, type SourceVersion, syncSource, testSource, type TestReport,
-  isRaster, readArea,
+  hasDate, hasDays, isRaster, readArea,
 } from '../../../lib/sources';
 import { AccessDialog } from '../../places/AccessDialog';
 import { Failure } from '../../search/SearchSheet';
+import { pictureProblem } from '../data/parts';
 import { useLive } from '../data/useLive';
 import { reject } from '../data/Versions';
 import { Table, TableSkeleton } from '../Table';
 import { ImportDialog } from './AddDialog';
 import { KeyDialog } from './KeyDialog';
+import { DayField, ModelFields } from './Loading';
 import { amountOf, audience, droppedText, FormError, Link, nameOfSource, refused, sentence, sourceProblem, StateOf, themeName } from './parts';
 import { Report } from './Report';
 import { SourceForm } from './SourceForm';
@@ -135,7 +138,7 @@ export function SourcePage({ source: s, taken, manageable, onChange, onBack }: P
           {s.blocked && <Note tone="warning">{sourceProblem(t, s.blocked)}</Note>}
           {!running && hasFailed(s) && (
             <Note tone="warning">
-              {d.failedAt(time(s.last_run!.finished ?? s.last_run!.started))} {sourceProblem(t, s.last_run!.error ?? s.last_run!.state)}
+              {d.failedAt(time(s.last_run!.finished ?? s.last_run!.started))} {whyFailed(t, lang, s.last_run!, tiles)}
               {held && (
                 <span className="cap">
                   <Button disabled={!can} onClick={() => setAsk({ rollback: held })}>
@@ -205,7 +208,7 @@ export function SourcePage({ source: s, taken, manageable, onChange, onBack }: P
             <div>
               <dt>{def.kind === 'forecast' ? d.forecastTime : d.observed}</dt>
               <dd>
-                <b className="jm-num">{time(s.current?.observed)}</b>
+                <b className="jm-num">{hasDate(s) ? pictureDate(lang, s.current!.observed! * 1000, def.raster?.dated ?? 'day') : time(s.current?.observed)}</b>
                 {s.current && <span className="muted jm-num">{d.checkedAt(time(s.current.fetched))}</span>}
               </dd>
             </div>
@@ -242,6 +245,8 @@ export function SourcePage({ source: s, taken, manageable, onChange, onBack }: P
                 </>
               )}
               {remote && <AreaField source={s} disabled={!can || busy === 'area'} onSave={(area) => void act('area', () => patchSource(id, { area }), d.areaSaved)} />}
+              {remote && <ModelFields source={s} disabled={!can || running} onChange={onChange} />}
+              {remote && hasDays(s) && <DayField source={s} disabled={!can || running || !!s.blocked} onChange={onChange} />}
               {!s.access && !s.builtin && <Note tone="warning">{d.publicNow}</Note>}
               <div className="settings__line">
                 <span>
@@ -282,7 +287,7 @@ export function SourcePage({ source: s, taken, manageable, onChange, onBack }: P
           <section className="block" aria-labelledby="src-versions">
             <h2 id="src-versions">{d.versions}</h2>
             {versions.data ? (
-              <Versions list={versions.data} tiles={tiles} held={held?.version} disabled={!can || running} onRollback={(v) => setAsk({ rollback: v })} />
+              <Versions list={versions.data} tiles={tiles} dated={hasDate(s) ? (def.raster?.dated ?? 'day') : null} held={held?.version} disabled={!can || running} onRollback={(v) => setAsk({ rollback: v })} />
             ) : versions.error ? (
               <Failure error={versions.error} retry={() => void versions.reload()} />
             ) : (
@@ -470,11 +475,15 @@ function SwitchVersion({ to, tiles, forward, refused: why, scheduled, onClose, o
   );
 }
 
+/** A run that took a file has another reason than an answer from the network. */
+const whyFailed = (t: ReturnType<typeof useT>, lang: ReturnType<typeof useLang>, r: Run, tiles: boolean) => (tiles && r.cause === 'file' ? pictureProblem(t, lang, r.error) : sourceProblem(t, r.error ?? r.state));
+
 const SHOWN = 5;
 
 function Runs({ runs, tiles }: { runs: readonly Run[]; tiles: boolean }) {
   const t = useT();
   const f = useFormat();
+  const lang = useLang();
   const d = t.admin.sources;
   const [all, setAll] = useState(false);
   if (!runs.length) return <p className="muted empty">{d.noRuns}</p>;
@@ -503,7 +512,7 @@ function Runs({ runs, tiles }: { runs: readonly Run[]; tiles: boolean }) {
             cell: (r) => (
               <>
                 <span className={bad(r) ? 'danger' : undefined}>{d.runState[r.state]}</span>
-                {bad(r) && <span className="line wrap">{sourceProblem(t, r.error ?? r.state)}</span>}
+                {bad(r) && <span className="line wrap">{whyFailed(t, lang, r, tiles)}</span>}
               </>
             ),
           },
@@ -520,43 +529,54 @@ function Runs({ runs, tiles }: { runs: readonly Run[]; tiles: boolean }) {
   );
 }
 
-function Versions({ list, tiles, held, disabled, onRollback }: { list: readonly SourceVersion[]; tiles: boolean; held: number | undefined; disabled: boolean; onRollback(v: SourceVersion): void }) {
+/** Pictures by days have a version for every day. */
+const DAYS = 10;
+
+function Versions({ list, tiles, dated, held, disabled, onRollback }: { list: readonly SourceVersion[]; tiles: boolean; /** Of pictures: what their date is exact to. */ dated: 'day' | 'month' | 'year' | null; held: number | undefined; disabled: boolean; onRollback(v: SourceVersion): void }) {
   const t = useT();
   const f = useFormat();
+  const lang = useLang();
   const d = t.admin.sources;
+  const [all, setAll] = useState(false);
   if (!list.length) return <p className="muted empty">{d.noVersions}</p>;
   const time = (x: number | null) => <span className="line">{x ? f.date(x * 1000, true) : '—'}</span>;
   const now = list.find((v) => v.current)?.version ?? 0;
   const word = (v: SourceVersion) => (v.version === held ? d.accept : v.version > now ? t.admin.center.activate : t.admin.center.rollback);
+  const rows = [...list].sort((a, b) => b.version - a.version);
+  // The one in use is not hidden behind "Show more".
+  const first = Math.max(DAYS, rows.findIndex((v) => v.current) + 1);
   return (
-    <Table
-      label={d.versions}
-      rows={[...list].sort((a, b) => b.version - a.version)}
-      rowKey={(v) => String(v.version)}
-      columns={[
-        {
-          key: 'version',
-          label: t.admin.center.version,
-          num: true,
-          cell: (v) => (
-            <span className="line">
-              <b>{v.version}</b>
-              {v.current && <span className="tag tag--accent">{t.admin.center.current}</span>}
-              {v.version === held && <span className="tag tag--warning">{d.runState.rejected}</span>}
-            </span>
-          ),
-        },
-        { key: 'objects', label: tiles ? d.tiles : d.objects, num: true, cell: (v) => <span className="line">{amountOf(t, v.objects, tiles, f.number)}</span> },
-        { key: 'observed', label: d.observed, num: true, cell: (v) => time(v.observed) },
-        { key: 'fetched', label: d.fetched, num: true, cell: (v) => time(v.fetched) },
-      ]}
-      actions={(v) =>
-        !v.current && (
-          <Button disabled={disabled} aria-label={`${word(v)}: ${v.version}`} onClick={() => onRollback(v)}>
-            {word(v)}
-          </Button>
-        )
-      }
-    />
+    <>
+      <Table
+        label={d.versions}
+        rows={all ? rows : rows.slice(0, first)}
+        rowKey={(v) => String(v.version)}
+        columns={[
+          {
+            key: 'version',
+            label: t.admin.center.version,
+            num: true,
+            cell: (v) => (
+              <span className="line">
+                <b>{v.version}</b>
+                {v.current && <span className="tag tag--accent">{t.admin.center.current}</span>}
+                {v.version === held && <span className="tag tag--warning">{d.runState.rejected}</span>}
+              </span>
+            ),
+          },
+          { key: 'objects', label: tiles ? d.tiles : d.objects, num: true, cell: (v) => <span className="line">{amountOf(t, v.objects, tiles, f.number)}</span> },
+          { key: 'observed', label: d.observed, num: true, cell: (v) => (dated && v.observed ? <span className="line">{pictureDate(lang, v.observed * 1000, dated)}</span> : time(v.observed)) },
+          { key: 'fetched', label: d.fetched, num: true, cell: (v) => time(v.fetched) },
+        ]}
+        actions={(v) =>
+          !v.current && (
+            <Button disabled={disabled} aria-label={`${word(v)}: ${v.version}`} onClick={() => onRollback(v)}>
+              {word(v)}
+            </Button>
+          )
+        }
+      />
+      {!all && rows.length > first && <Button onClick={() => setAll(true)}>{t.app.more}</Button>}
+    </>
   );
 }

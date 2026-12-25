@@ -1,5 +1,6 @@
 import type { Dict } from '../../../i18n/ru';
-import { partOf } from '../../../lib/datacenter';
+import { picturesDict } from '../../../i18n/pictures';
+import { type Job, partOf } from '../../../lib/datacenter';
 import { sourceName } from '../../../lib/sources';
 
 export const partName = (t: Dict, file: string) => {
@@ -14,3 +15,11 @@ export function problem(t: Dict, code: string | null): string {
   const all: Record<string, string> = { ...sources.problems, ...updates.problems, ...center.problems };
   return (code && all[code]) || center.problems.unknown;
 }
+
+/** The same codes of a file of pictures: nobody answered anything there. */
+export const pictureProblem = (t: Dict, lang: 'kk' | 'ru' | 'en', code: string | null): string => {
+  const own = picturesDict[lang].problems;
+  return code && Object.hasOwn(own, code) ? own[code]! : problem(t, code);
+};
+export const isPictureFile = (file: string | null | undefined) => !!file && /\.sqlite$/.test(file);
+export const jobName = (t: Dict, lang: 'kk' | 'ru' | 'en', kind: Job['kind']) => (kind === 'pictures' ? picturesDict[lang].job : (t.admin.center.job[kind] ?? kind));

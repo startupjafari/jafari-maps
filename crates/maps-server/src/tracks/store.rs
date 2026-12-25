@@ -277,7 +277,7 @@ impl Db {
                     .execute(params![
                         org,
                         device,
-                        json(&LayerAccess::default())?,
+                        json(&NEW_DEVICE)?,
                         sealed,
                         now / 1000
                     ])?;
@@ -523,6 +523,13 @@ pub fn reseal(path: &Path, ring: Keyring) -> anyhow::Result<u64> {
     db.fold()?;
     Ok(n)
 }
+
+/// Who sees a device nobody has opened yet: where people are is personal, so
+/// an administrator decides who else does.
+pub const NEW_DEVICE: LayerAccess = LayerAccess {
+    role: Role::Admin,
+    users: None,
+};
 
 /// For the server itself.
 pub const EVERYTHING: Reader = Reader {

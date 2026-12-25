@@ -10,8 +10,8 @@ export interface Settings {
   /** `system`: Midnight or Light, as the device has it. */
   style: MapStyle | 'system';
   profile: Profile;
-  /** Only what stays from visit to visit: a chosen time is in the address. */
-  atmosphere: Omit<Atmosphere, 'sun'> & { sun: 'off' | 'now' };
+  /** Only what stays from visit to visit: a chosen time is in the address. `picture`: the globe wears the picture of the Earth. */
+  atmosphere: Omit<Atmosphere, 'sun'> & { sun: 'off' | 'now'; picture: boolean };
   buildings3d: boolean;
   projection: Projection;
   groups: Record<LayerGroup, boolean>;
@@ -48,7 +48,7 @@ const defaults = (): Settings => ({
   theme: 'system',
   style: 'system',
   profile: 'balanced',
-  atmosphere: { stars: false, haze: false, sun: 'off', shadows: false },
+  atmosphere: { stars: false, haze: false, sun: 'off', shadows: false, picture: false },
   buildings3d: true,
   projection: 'mercator',
   groups: { poi: true, buildings: true, labels: true, transit: true, landcover: true },
@@ -76,7 +76,7 @@ export function restore(): Settings {
     // Without a style, or when an older version has changed the theme since, the theme is what was chosen.
     style: style && themeOf(style) === theme ? style : theme === 'dark' ? 'midnight' : theme,
     profile: PROFILES.find((x) => x === s.profile) ?? d.profile,
-    atmosphere: { stars: bool(a.stars, false), haze: bool(a.haze, false), sun: a.sun === 'now' ? 'now' : 'off', shadows: bool(a.shadows, false) },
+    atmosphere: { stars: bool(a.stars, false), haze: bool(a.haze, false), sun: a.sun === 'now' ? 'now' : 'off', shadows: bool(a.shadows, false), picture: bool(a.picture, false) },
     buildings3d: bool(s.buildings3d, d.buildings3d),
     projection: s.projection === 'globe' ? 'globe' : 'mercator',
     groups: {

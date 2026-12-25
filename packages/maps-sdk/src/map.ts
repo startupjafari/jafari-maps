@@ -1,3 +1,4 @@
+import { Ambience, LEVEL, pace } from './atmosphere.js';
 import { type Backend, type Engine, choose, createEngine, standIn } from './engine.js';
 import { Gestures } from './gestures.js';
 import { TileLoader, WorkerPool } from './loader.js';
@@ -9,7 +10,7 @@ import { QUALITY_OF, Sharpness } from './quality.js';
 import { type StyleSheet, sheetOf } from './styles.js';
 import type {
   Atmosphere, Bounds, Camera, ImageOverlay, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, MapStyle, Marker, MarkerOptions,
-  Overlay, OverlayHit, Padding, Palette, PickedFeature, Playback, Profile, Projection, Relief, Theme,
+  Overlay, OverlayHit, Padding, Palette, PickedFeature, Playback, Profile, Projection, Quality, Relief, Theme,
 } from './types.js';
 
 const LABEL: Record<Language, string> = { kk: 'Карта', ru: 'Карта', en: 'Map' };
@@ -36,6 +37,8 @@ interface Look {
   overlayOpacity: Map<string, number>;
   classes: Map<string, number>;
   pictures: Map<string, FlatPicture>;
+  quality: Quality;
+  spin: number;
 }
 
 export async function createMap(options: MapOptions): Promise<JafariMap> {
@@ -90,6 +93,7 @@ class WebMap implements JafariMap {
   private loader!: TileLoader;
   private pool!: WorkerPool;
   private readonly pictures = new Map<string, PictureLoader>();
+  private readonly ambience: Ambience;
   private gestures: Gestures | null = null;
   private readonly off = new AbortController();
   private observer: ResizeObserver | null = null;
@@ -139,10 +143,13 @@ class WebMap implements JafariMap {
       overlayOpacity: new Map(),
       classes: new Map(),
       pictures: new Map(),
+      quality: 'auto',
+      spin: 0,
     };
     if (o.profile !== undefined && o.quality !== undefined) throw new TypeError('Give either a profile or a quality');
     const quality = o.profile === undefined ? (o.quality ?? 'auto') : qualityOf(o.profile);
     if (!['auto', 'high', 'low'].includes(quality)) throw new TypeError(`Unknown quality: ${quality}`);
+    this.look.quality = quality;
     this.sharpness = new Sharpness(quality, { ratio: devicePixelRatio, memory: (navigator as { deviceMemory?: number }).deviceMemory });
     const media = matchMedia('(prefers-reduced-motion: reduce)');
     this.reduced = o.reducedMotion ?? media.matches;
@@ -165,6 +172,7 @@ class WebMap implements JafariMap {
       this.box.append(this.creditLine);
     }
     o.container.append(this.box);
+    this.ambience = new Ambience(this.box, { engine: () => (this.dead || this.recovering ? null : (this.engine ?? null)), wake: () => this.engine && this.wake() });
   }
 
   // ------------------------------------------------------------ start --
@@ -282,6 +290,10 @@ class WebMap implements JafariMap {
     for (const [name, v] of l.classes) engine.set_class_opacity([name], v);
     for (const [id, p] of l.pictures) this.pushPicture(engine, id, p, true);
     for (const [id, v] of l.overlayOpacity) engine.set_overlay_opacity(id, v);
+    engine.set_profile(LEVEL[l.quality]);
+    this.ambience.push(engine);
+    // After the camera, whose movements end it.
+    engine.set_spin(l.spin);
     return engine;
   }
 
@@ -349,6 +361,10 @@ class WebMap implements JafariMap {
     try {
       this.gestures?.step(now);
       if (this.engine.needs_frame()) {
+        const resting = this.engine.idle();
+        const background = !this.engine.changing() && !this.gestures?.active;
+        // The background asks for every frame of the screen and gets as many as the profile allows.
+        if (background && now - (this.frames.at(-1) ?? 0) < pace(this.look.quality) - 4) return this.wake();
         const start = performance.now();
         const drawn = this.engine.frame(now);
         // The canvas is not ready or the GPU is behind: the same frame later.
@@ -356,14 +372,14 @@ class WebMap implements JafariMap {
         const cost = performance.now() - start;
         this.push(this.costs, cost, 60);
         this.push(this.frames, now, 240);
-        if (this.sharpness.frame(now, cost, this.moving)) {
+        if (this.sharpness.frame(now, cost, this.moving && !background)) {
           // The new size clears the canvas: its first frame comes at once.
           this.size.ratio = this.sharpness.ratio;
           this.engine.resize(this.size.width, this.size.height, this.size.ratio);
           this.engine.frame(now);
         }
-        // One frame may be all a change needs: its end is announced as well.
-        this.wasIdle = false;
+        // One frame may be all a change needs: its end is announced as well. Frames of the background end nothing.
+        if (!resting) this.wasIdle = false;
       }
       this.loader.update(this.engine.wanted());
       for (const [id, p] of this.pictures) p.update(this.engine.picture_wanted(id));
@@ -383,6 +399,8 @@ class WebMap implements JafariMap {
   private report(): void {
     for (const m of this.markers) m.update();
     const c = this.camera();
+    // The engine ends it with any other movement.
+    this.look.spin = this.engine.spin();
     const p = this.last;
     const same = c.zoom === p.zoom && c.bearing === p.bearing && c.pitch === p.pitch && c.center[0] === p.center[0] && c.center[1] === p.center[1];
     if (!same) {
@@ -568,8 +586,10 @@ class WebMap implements JafariMap {
   }
 
   setProfile(p: Profile): void {
-    this.sharpness.use(qualityOf(p));
+    this.look.quality = qualityOf(p);
+    this.sharpness.use(this.look.quality);
     if (this.dead) return;
+    this.engine.set_profile(LEVEL[this.look.quality]);
     this.engine.set_budget(this.sharpness.budget);
     this.resize();
     this.wake();
@@ -664,15 +684,22 @@ class WebMap implements JafariMap {
   }
 
   atmosphere(): Atmosphere {
-    return { stars: false, haze: false, sun: 'off', shadows: false };
+    return this.ambience.get();
   }
 
-  setAtmosphere(): void {
-    notYet();
+  setAtmosphere(a: Partial<Atmosphere>): void {
+    this.ambience.set(a);
   }
 
-  setSpin(): void {
-    notYet();
+  setSpin(speed: number): void {
+    finite(speed);
+    if (this.dead) return;
+    this.set((e) => e.set_spin(speed));
+    this.look.spin = this.recovering ? speed : this.engine.spin();
+  }
+
+  spin(): number {
+    return this.look.spin;
   }
 
   setCompare(): void {
@@ -720,12 +747,12 @@ class WebMap implements JafariMap {
   }
 
   setImageOverlay(id: string, o: ImageOverlay | null): void {
-    if ((o?.light ?? 'always') !== 'always' || (o?.side ?? 'both') !== 'both') notYet();
+    if ((o?.side ?? 'both') !== 'both') notYet();
     const old = this.look.pictures.get(id);
     const next = o && checkPicture(o, this.o.baseUrl);
     if (this.dead || (!old && !next)) return;
     if (next && old && sameTiles(old, next)) {
-      this.look.pictures.set(id, { ...old, opacity: next.opacity, order: next.order });
+      this.look.pictures.set(id, { ...old, opacity: next.opacity, order: next.order, night: next.night });
       return this.set((e) => this.pushPicture(e, id, next, false));
     }
     this.pictures.get(id)?.close();
@@ -754,7 +781,7 @@ class WebMap implements JafariMap {
   }
 
   private pushPicture(e: Engine, id: string, p: FlatPicture, fresh: boolean): void {
-    e.set_picture(id, p.bounds, p.minZoom, p.maxZoom, p.opacity, p.order, fresh);
+    e.set_picture(id, p.bounds, p.minZoom, p.maxZoom, p.opacity, p.order, p.night, fresh);
     const v = this.look.overlayOpacity.get(id);
     if (v !== undefined) e.set_overlay_opacity(id, v);
   }
@@ -844,7 +871,7 @@ class WebMap implements JafariMap {
       gpuMemory: this.engine.gpu_bytes(),
       backend: this.backend,
       pixelRatio: this.size.ratio,
-      ambient: false,
+      ambient: this.engine.ambient(),
       reduced: [],
     };
   }
@@ -869,6 +896,7 @@ class WebMap implements JafariMap {
     clearTimeout(this.hoverTimer);
     this.off.abort();
     this.observer?.disconnect();
+    this.ambience.close();
     this.gestures?.close();
     for (const p of this.pictures.values()) p.close();
     this.pictures.clear();

@@ -91,15 +91,18 @@ impl App {
     }
 }
 
-/// A person must not write to a device that is hidden from this person.
+/// A person writes only to devices this person sees. A new one is seen by
+/// administrators, so only they and the keys of devices add it; to others a
+/// hidden device and a missing one look the same.
 fn not_hidden(app: &App, p: &Principal, device: &str) -> ApiResult<()> {
-    let Some(db) = app.track_db(false).map_err(ApiError::internal)? else {
-        return Ok(());
-    };
+    use crate::tracks::store::{EVERYTHING, NEW_DEVICE};
     let who = p.reader();
-    let all = db.devices(p.org()?, &crate::tracks::store::EVERYTHING)?;
-    let hidden = |d: &Device| d.id == device && !d.access.allows(&who);
-    if all.iter().any(hidden) {
+    let known = match app.track_db(false).map_err(ApiError::internal)? {
+        Some(db) => db.devices(p.org()?, &EVERYTHING)?,
+        None => Vec::new(),
+    };
+    let known = known.iter().find(|d| d.id == device);
+    if !known.map_or(&NEW_DEVICE, |d| &d.access).allows(&who) {
         return Err(ApiError::not_found());
     }
     Ok(())

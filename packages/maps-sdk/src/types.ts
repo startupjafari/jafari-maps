@@ -66,11 +66,21 @@ export interface Relief {
   slopes?: boolean;
 }
 
+/** All of it is off at first. */
 export interface Atmosphere {
+  /**
+   * The stars behind the globe, where they stand at the time of the Sun, otherwise now. From the USNO Bright Star Catalog (N. Zacharias
+   * et al. 2022, CC BY 4.0): an application that shows them names it.
+   */
   stars: boolean;
+  /** Air around the globe and at its edge instead of the usual glow. */
   haze: boolean;
-  /** `off`: the light of the map; a date: the Sun stands where it was then; `now`: it follows the clock. */
+  /**
+   * `off`: the light of the map; a date from 1900 to 2099: the Sun stands where it was then; `now`: it follows the clock, once a minute.
+   * With a Sun the map is dark where it is down, on the plane as well. Labels, markers and overlays are not.
+   */
   sun: 'off' | 'now' | Date;
+  /** Not yet: `true` is a `TypeError`. */
   shadows: boolean;
 }
 
@@ -310,7 +320,10 @@ export interface ImageOverlay {
   opacity?: number;
   /** Among pictures: larger is above. Default 0. */
   order?: number;
-  /** `night`: shines only where the Sun is down. Default `always`. */
+  /**
+   * `night`: lights. They are added to the map where the Sun of `setAtmosphere` is down; what is dark in the picture adds nothing. Without
+   * a Sun they are neither shown nor asked for. Default `always`.
+   */
   light?: 'always' | 'night';
   /** Of the divider that `setCompare` puts on the map. Default `both`. */
   side?: 'both' | 'left' | 'right';
@@ -390,7 +403,7 @@ export interface MapStats {
   backend: string;
   /** Pixels per CSS pixel the map is drawn with now; less than the screen has while the GPU cannot keep up. */
   pixelRatio: number;
-  /** An effect moves although nothing else does; `idle` does not wait for it. */
+  /** The background moves (the turning globe, an effect) although nothing else does; `idle` does not wait for it. */
   ambient: boolean;
   /** Effects the map has given up to stay fluent. */
   reduced: string[];
@@ -444,12 +457,17 @@ export interface JafariMap {
    * The data is a surface model: roofs and tree tops count as ground.
    */
   elevation(p: LngLat): number | null;
-  /** Everything is off at first. Methods marked "not yet" throw a `TypeError` in this version. */
+  /** Methods marked "not yet" throw a `TypeError` in this version. */
   atmosphere(): Atmosphere;
-  /** Not yet. */
+  /** What is left out stays as it is. A wrong value is a `TypeError` and changes nothing. With `performance` there are no stars and no air. */
   setAtmosphere(a: Partial<Atmosphere>): void;
-  /** Not yet. Degrees a second, on the globe only; any movement of the camera ends it, so does 0. */
+  /**
+   * Turns the globe by itself, degrees a second, to the east as the Earth does. Any other movement of the camera ends it, so does 0. On the
+   * plane, with `prefers-reduced-motion` and with `performance` it stands still. While it turns the map is moving, but `idle` comes.
+   */
   setSpin(speed: number): void;
+  /** The speed of `setSpin`; 0 when something has ended it. */
+  spin(): number;
   /** Not yet. Where the divider stands, 0..1 of the width; `null`: there is none. */
   setCompare(at: number | null): void;
   /** Not yet. */

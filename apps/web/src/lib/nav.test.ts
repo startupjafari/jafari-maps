@@ -58,7 +58,7 @@ describe('links', () => {
     for (const x of ['#st=noir&t=yesterday&cmp=2', '#st=constructor&t=2026-13-45T99:99Z&cmp=1.5', '#t=0001-01-01T00:00Z&cmp=-0.1']) expect(parse(x)).toMatchObject({ style: null, time: null, compare: null });
   });
   it('do not open what is not ready yet', () => {
-    for (const p of ['analytics', 'satellite', 'tour']) expect(parse(`#p=${p}`).panel).toBeNull();
+    for (const p of ['analytics', 'tour']) expect(parse(`#p=${p}`).panel).toBeNull();
     expect(parse('#admin=hub').admin).toBeNull();
   });
   it('open the Command Center', () => expect(parse('#p=command').panel).toBe('command'));
