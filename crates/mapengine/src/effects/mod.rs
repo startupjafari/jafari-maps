@@ -3,10 +3,11 @@
 //! them only as [`Effect`]. See "Эффекты" in `docs/MAP_ENGINE.md`.
 
 // One line per effect, in alphabetical order.
+pub mod shadow;
 pub mod sky;
 
 use crate::camera::View;
-use crate::render::{Frame, Gpu};
+use crate::render::{Frame, Gpu, Lit};
 use crate::style::Look;
 use crate::sun::Sun;
 use std::any::{Any, type_name};
@@ -36,6 +37,17 @@ pub trait Effect: Any {
     /// Called for every stage of every frame. Groups 0 and 1 are set and must
     /// stay; `draw` of group 0 means nothing here.
     fn draw(&self, stage: Stage, pass: &mut wgpu::RenderPass, f: &Frame);
+
+    /// Buildings are drawn with this instead of their usual light. Of the
+    /// first effect that has one.
+    fn lit(&self) -> Option<&Lit> {
+        None
+    }
+
+    /// Strength of the light that throws shadows, `time.z` of the shaders.
+    fn direct(&self) -> f32 {
+        0.0
+    }
 
     /// On the GPU, now.
     fn bytes(&self) -> usize;
@@ -84,6 +96,8 @@ pub struct Context<'a> {
     pub look: &'a Look,
     /// `None`: the usual even light.
     pub sun: Option<Sun>,
+    /// 0 = flat buildings, 1 = full height.
+    pub growth: f32,
     pub profile: Profile,
     pub reduced_motion: bool,
     /// Milliseconds the background has moved on; 0 while it stands still.
@@ -157,7 +171,16 @@ impl Effects {
         }
     }
 
-    /// `group` is group 0 of this pass.
+    pub(crate) fn lit(&self) -> Option<&Lit> {
+        self.list.iter().find_map(|e| e.2.lit())
+    }
+
+    pub(crate) fn direct(&self) -> f32 {
+        self.list.iter().map(|e| e.2.direct()).fold(0.0, f32::max)
+    }
+
+    /// `group` is group 0 of this pass; `drape` lays shadows on the ground of
+    /// a slice.
     pub(crate) fn draw(
         &self,
         stage: Stage,
@@ -165,11 +188,15 @@ impl Effects {
         group: &wgpu::BindGroup,
         pass: &mut wgpu::RenderPass,
         f: &Frame,
+        drape: &dyn Fn(&mut wgpu::RenderPass, &Lit),
     ) {
         for e in &self.list {
             pass.set_bind_group(0, group, &[0]);
             pass.set_bind_group(1, &gpu.nothing, &[]);
             e.2.draw(stage, pass, f);
+            if let (Stage::Ground { slice: true }, Some(lit)) = (stage, e.2.lit()) {
+                drape(pass, lit);
+            }
         }
     }
 

@@ -7,7 +7,7 @@ use crate::cover::Piece;
 use crate::effects::Context;
 use crate::labels::Scene;
 use crate::prepare::LabelSource;
-use crate::render::{Frame, ReliefFrame};
+use crate::render::{Frame, Plot, ReliefFrame};
 use crate::style::{self, Row};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
@@ -112,14 +112,18 @@ impl Engine {
         let contours = self.update_relief(&view);
         // The ground may have just appeared.
         let view = self.view();
-        let (want, pieces) = self.pieces(&view);
+        let (mut want, pieces) = self.pieces(&view);
+        let mut casters = self.casters(&view, &want);
+        want.extend(&casters);
+        casters.retain(|p| self.is_ready(p));
         self.update_wanted(&want);
-        for p in &pieces {
-            if let Some(Slot::Ready(t)) = self.tiles.get_mut(&p.place.id) {
+        for id in (pieces.iter().map(|p| p.place.id)).chain(casters.iter().map(|p| p.id)) {
+            if let Some(Slot::Ready(t)) = self.tiles.get_mut(&id) {
                 t.used = self.frame;
             }
         }
         self.evict();
+        self.paint(&pieces);
         let shown_pictures =
             self.pictures
                 .update(&view, self.sun, self.frame, self.budget / PICTURE_SHARE);
@@ -163,6 +167,7 @@ impl Engine {
             view: &view,
             look: &self.look,
             sun: self.sun,
+            growth: self.growth() as f32,
             profile: self.profile,
             reduced_motion: self.reduced_motion,
             ambient,
@@ -236,6 +241,25 @@ impl Engine {
                 .filter_map(|p| match tiles.get(&p.place.id) {
                     Some(Slot::Ready(t)) => Some((*p, &t.gpu)),
                     _ => None,
+                })
+                .collect(),
+            casters: casters
+                .iter()
+                .filter_map(|p| {
+                    let Some(Slot::Ready(t)) = tiles.get(&p.id) else {
+                        return None;
+                    };
+                    let flat = Plot {
+                        place: *p,
+                        tile: None,
+                        window: [0.0; 3],
+                    };
+                    let store = self.terrain.as_ref().filter(|_| shown);
+                    let plot = store.map(|s| s.plot(*p));
+                    // On the raised surface it would stand at a wrong height.
+                    let lost =
+                        view.ground().is_some() && plot.as_ref().is_none_or(|p| p.tile.is_none());
+                    (!lost).then(|| (plot.unwrap_or(flat), &t.gpu))
                 })
                 .collect(),
             growth,

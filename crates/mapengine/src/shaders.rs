@@ -23,6 +23,15 @@ const MAP: &str = concat!(
     include_str!("shaders/quad.wgsl"),
 );
 
+/// Shadows need the buildings and the raised ground of the map.
+pub const SHADOW: &str = concat!(
+    include_str!("shaders/solid.wgsl"),
+    "\n",
+    include_str!("shaders/relief.wgsl"),
+    "\n",
+    include_str!("shaders/shadow.wgsl"),
+);
+
 /// The shader of the map itself.
 pub fn source() -> String {
     with_common(MAP)
@@ -51,9 +60,10 @@ mod tests {
 
     #[test]
     fn the_shader_is_valid() {
-        let source = source();
-        if let Err(e) = wgpu::naga::front::wgsl::parse_str(&source) {
-            panic!("{}", e.emit_to_string(&source));
+        for source in [source(), with_common(SHADOW)] {
+            if let Err(e) = wgpu::naga::front::wgsl::parse_str(&source) {
+                panic!("{}", e.emit_to_string(&source));
+            }
         }
     }
 }

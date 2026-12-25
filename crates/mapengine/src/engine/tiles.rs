@@ -3,7 +3,7 @@
 use super::Engine;
 use crate::camera::View;
 use crate::cover::{Piece, Placement, WORLD_ZOOM, cover, resolve};
-use crate::prepare::{LabelSource, Prepared, prepare_blob};
+use crate::prepare::{Block, LabelSource, Prepared, prepare_blob};
 use crate::relief;
 use crate::render::GpuTile;
 use geocore::TileId;
@@ -22,6 +22,9 @@ pub(super) struct Loaded {
     pub(super) gpu: GpuTile,
     pub(super) labels: Vec<Arc<LabelSource>>,
     pub(super) blob: Vec<u8>,
+    pub(super) blocks: Vec<Block>,
+    /// What the buildings are painted with, see [`Engine::paint`].
+    pub(super) painted: u64,
     pub(super) used: u64,
 }
 
@@ -49,6 +52,8 @@ impl Engine {
             gpu: self.renderer.upload(&p),
             labels: p.labels.into_iter().map(Arc::new).collect(),
             blob,
+            blocks: p.blocks,
+            painted: 0,
             used: self.frame,
         }))
     }

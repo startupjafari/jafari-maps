@@ -44,7 +44,7 @@ struct Globals {
     // The same in axes of the Earth: x to 0 N 0 E, y to 0 N 90 E, z to the
     // North Pole; sine of the depth of twilight, 0 = no Sun, even light.
     sun_globe: vec4f,
-    // Seconds of the background, profile (0..2), the rest is free.
+    // Seconds of the background, profile (0..2), strength of the sunlight that throws shadows (0: no shadows), the rest is free.
     time: vec4f,
 }
 

@@ -23,6 +23,8 @@ use globals::{DrawData, Globals};
 pub use pipe::{DEPTH, Depth, Gpu, Paint, Stream, texture_layout, view_group};
 use pipe::{Maker, attachment};
 use raised::{Raised, SLICES, Shading, Slice};
+pub use solid::{Lit, Solid};
+pub(crate) use solid::{Mesh, Meshes, no_terrain, terrain_layout};
 use std::cell::OnceCell;
 use wgpu::util::DeviceExt;
 
@@ -33,6 +35,9 @@ pub struct GpuTile {
     pub(crate) lines: Option<wgpu::Buffer>,
     pub(crate) line_ranges: Vec<Range>,
     pub(crate) mesh: Option<(wgpu::Buffer, wgpu::Buffer, u32)>,
+    /// A colour for every vertex of `mesh` and how much of it there is, when
+    /// some building here stands out.
+    pub(crate) paint: Option<wgpu::Buffer>,
     pub bytes: usize,
 }
 
@@ -41,6 +46,13 @@ pub struct GpuTerrain {
     slopes: wgpu::Texture,
     group: wgpu::BindGroup,
     pub bytes: usize,
+}
+
+impl GpuTerrain {
+    /// The same only for the same heights.
+    pub(crate) fn id(&self) -> &wgpu::BindGroup {
+        &self.group
+    }
 }
 
 /// Texture of one tile of a picture layer.
@@ -100,6 +112,8 @@ pub struct Frame<'a> {
     pub look: &'a Look,
     pub rows: &'a [Row],
     pub pieces: Vec<(Piece, &'a GpuTile)>,
+    /// Tiles out of sight whose buildings throw shadows into it.
+    pub casters: Vec<(Plot<'a>, &'a GpuTile)>,
     /// 0 = flat buildings, 1 = full height.
     pub growth: f32,
     /// Above land and water, the lowest first.
@@ -116,7 +130,7 @@ pub struct Frame<'a> {
 
 impl Frame<'_> {
     /// The ground is a surface with pictures on it, not a plane.
-    fn raised(&self) -> bool {
+    pub(crate) fn raised(&self) -> bool {
         self.view.ground().is_some() && self.relief.is_some()
     }
 }
@@ -334,6 +348,7 @@ impl Renderer {
                     p.mesh_indices.len() as u32,
                 )
             }),
+            paint: None,
             bytes: p.gpu_bytes(),
         }
     }
@@ -454,7 +469,10 @@ impl Renderer {
         if raised {
             self.make_raised(f.view);
         }
-        let mut globals = self.globals(f);
+        if f.pieces.iter().any(|p| p.1.paint.is_some()) {
+            self.make_painted();
+        }
+        let mut globals = self.globals(f, effects.direct());
         let slices = raised.then(|| Slice::all(f.view));
         if let Some(all) = &slices {
             for (i, s) in all.iter().enumerate() {
@@ -515,16 +533,32 @@ impl Renderer {
             pass.set_bind_group(0, &self.gpu.group, &[0]);
             pass.set_pipeline(&self.back);
             pass.draw(0..3, 0..1);
+            let all_pieces = |_: Placement| true;
             let add = |stage, pass: &mut wgpu::RenderPass| {
-                effects.draw(stage, &self.gpu, &self.gpu.group, pass, f);
+                effects.draw(stage, &self.gpu, &self.gpu.group, pass, f, &|_, _| {});
+            };
+            let lit = effects.lit();
+            let solid = |pass: &mut wgpu::RenderPass, own: Option<&Solid>, usual, raised| {
+                if let Some(l) = lit {
+                    pass.set_bind_group(1, &self.gpu.nothing, &[]);
+                    pass.set_bind_group(2, &l.group, &[]);
+                }
+                self.meshes(
+                    pass,
+                    f,
+                    own.unwrap_or(usual),
+                    &self.gpu.group,
+                    &all_pieces,
+                    raised,
+                );
             };
             add(Stage::Sky, &mut pass);
-            let all_pieces = |_: Placement| true;
             match (&self.raised, &f.relief) {
                 (Some(r), Some(relief)) if raised => {
                     self.draw_ground(&mut pass, f, r, relief);
                     if f.growth > 0.0 {
-                        self.meshes(&mut pass, f, &r.mesh, &self.gpu.group, &all_pieces, true);
+                        let own = lit.and_then(|l| Some(&l.raised.as_ref()?.0));
+                        solid(&mut pass, own, &r.mesh, true);
                     }
                     add(Stage::Solid, &mut pass);
                 }
@@ -540,14 +574,7 @@ impl Renderer {
                     );
                     add(Stage::Ground { slice: false }, &mut pass);
                     if f.growth > 0.0 {
-                        self.meshes(
-                            &mut pass,
-                            f,
-                            &self.layers.mesh,
-                            &self.gpu.group,
-                            &all_pieces,
-                            false,
-                        );
+                        solid(&mut pass, lit.map(|l| &l.flat), &self.layers.mesh, false);
                     }
                     add(Stage::Solid, &mut pass);
                     // Not before the night of the effects: that would put them out.
@@ -567,6 +594,18 @@ impl Renderer {
             add(Stage::Top, &mut pass);
         }
         self.gpu.queue.submit([encoder.finish()]);
+    }
+
+    /// Pipelines for buildings with colours of their own.
+    fn make_painted(&mut self) {
+        let (gpu, shader) = (&self.gpu, &self.shader);
+        let main = Some(&gpu.layout);
+        Self::usual(shader, gpu.samples, true, &[main]).paint(gpu, &mut self.layers.mesh);
+        if let (Some(r), Some(s)) = (&mut self.raised, self.shading.get()) {
+            Self::usual(shader, pipe::SLICE_SAMPLES, false, &[main]).paint(gpu, &mut r.layers.mesh);
+            Self::usual(shader, gpu.samples, true, &[main, Some(&s.layout)])
+                .paint(gpu, &mut r.mesh);
+        }
     }
 
     fn group_for(&self, globals: &wgpu::Buffer) -> wgpu::BindGroup {

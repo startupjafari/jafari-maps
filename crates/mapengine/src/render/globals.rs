@@ -55,7 +55,8 @@ fn c4(hex: u32, a: f32) -> [f32; 4] {
 }
 
 impl Renderer {
-    pub(super) fn globals(&self, f: &Frame) -> Globals {
+    /// `direct`: strength of the sunlight that throws shadows.
+    pub(super) fn globals(&self, f: &Frame, direct: f32) -> Globals {
         let v = f.view;
         let look = f.look;
         let t = look.theme as usize;
@@ -91,7 +92,7 @@ impl Renderer {
                 let [x, y, z] = s.globe();
                 [x, y, z, TWILIGHT]
             })),
-            time: q([f.time, f64::from(f.profile as u8), 0.0, 0.0]),
+            time: q([f.time, f64::from(f.profile as u8), f64::from(direct), 0.0]),
             matrix: v.matrix(),
             eye: q([e[0], e[1], e[2], v.distance]),
             globe: q([v.globe, v.radius, v.world_size, v.camera.center.y]),
@@ -175,6 +176,11 @@ impl Renderer {
                 ..data(s.place, s.clip, None)
             }
         }));
+        slots.extend(
+            f.casters
+                .iter()
+                .map(|(p, _)| data(p.place, [0.0; 4], Some(p))),
+        );
         slots
     }
 }

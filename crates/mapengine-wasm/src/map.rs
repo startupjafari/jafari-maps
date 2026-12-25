@@ -1,3 +1,4 @@
+mod shadow;
 mod sky;
 
 use super::error;
@@ -79,6 +80,19 @@ fn id_text(id: FeatureId) -> String {
         SourceKind::Other => 'o',
     };
     format!("{kind}{}", id.source_id())
+}
+
+fn id_of(text: &str) -> Option<FeatureId> {
+    let mut rest = text.chars();
+    let kind = match rest.next()? {
+        'n' => SourceKind::Node,
+        'w' => SourceKind::Way,
+        'r' => SourceKind::Relation,
+        'o' => SourceKind::Other,
+        _ => return None,
+    };
+    let n: u64 = rest.as_str().parse().ok()?;
+    (n <= u64::MAX >> 2).then(|| FeatureId::new(kind, n))
 }
 
 #[wasm_bindgen]

@@ -1,5 +1,6 @@
 //! CPU time of preparing tiles and frames on real data.
-//! map_bench TILES.jgf [TERRAIN.jgf | rings | marks [none|plain|icons|groups]]
+//! map_bench TILES.jgf [TERRAIN.jgf | rings | marks [none|plain|icons|groups] |
+//!           shadows TERRAIN.jgf]
 
 use geocore::{Coord, TileId, WorldPoint};
 use geoformat::{Container, FileKind, tile};
@@ -278,6 +279,63 @@ fn rings(tiles: &Container) {
     }
 }
 
+/// Whole frames with shadows. On a software GPU the second number is the time
+/// of the drawing itself, which says nothing about a real one but how the
+/// profiles compare.
+fn shadows(tiles: &Container, terrain: &Container) {
+    use mapengine::effects::Profile;
+    println!("shadows, CPU side and until it is drawn, 1440x900");
+    for (place, lng, lat, zoom, surface) in [
+        ("Алматы, centre", 76.945, 43.24, 16.0, false),
+        ("Алматы, relief", 76.97, 43.21, 15.5, true),
+    ] {
+        for profile in [Profile::Performance, Profile::Balanced, Profile::Ultra] {
+            let mut b = common::Bench::new([1440, 900], 1.0);
+            let mut c = Camera {
+                center: World::from_lnglat(lng, lat),
+                zoom,
+                bearing: 10.0,
+                pitch: 60.0,
+            };
+            b.engine.set_profile(profile);
+            if surface {
+                common::use_terrain(&mut b.engine, terrain);
+                b.engine.set_relief(Relief {
+                    shading: true,
+                    contours: false,
+                    surface: true,
+                });
+            }
+            for on in [false, true] {
+                b.engine.set_shadows(on);
+                // 25 December 2026, 11:00 in Almaty.
+                b.engine.set_moment(1_798_178_400.0, true);
+                b.engine.jump(c);
+                match surface {
+                    true => b.settle_relief(Some(tiles), terrain),
+                    false => b.settle(tiles),
+                }
+                b.finish();
+                let (mut cpu, mut all) = (vec![], vec![]);
+                for _ in 0..24 {
+                    c.center.x += 0.5 / (512.0 * zoom.exp2());
+                    b.engine.jump(c);
+                    let t = Instant::now();
+                    b.frame(16.6);
+                    cpu.push(t.elapsed().as_secs_f64() * 1e3);
+                    b.finish();
+                    all.push(t.elapsed().as_secs_f64() * 1e3);
+                }
+                let mb = b.engine.gpu_bytes() as f64 / 1e6;
+                let what = if on { "shadows" } else { "without" };
+                println!("{place}, {profile:?}, {what}: {mb:.1} MB");
+                line("  CPU side", cpu);
+                line("  until it is drawn", all);
+            }
+        }
+    }
+}
+
 fn main() {
     let path = std::env::args().nth(1).expect("TILES.jgf");
     let file = Container::open(path.as_ref(), FileKind::Tiles).expect("tiles.jgf");
@@ -286,6 +344,11 @@ fn main() {
     }
     if std::env::args().nth(2).as_deref() == Some("rings") {
         return rings(&file);
+    }
+    if std::env::args().nth(2).as_deref() == Some("shadows") {
+        let t = std::env::args().nth(3).expect("TERRAIN.jgf");
+        let t = Container::open(t.as_ref(), FileKind::Raster).expect("terrain.jgf");
+        return shadows(&file, &t);
     }
     if let Some(t) = std::env::args().nth(2) {
         let t = Container::open(t.as_ref(), FileKind::Raster).expect("terrain.jgf");
