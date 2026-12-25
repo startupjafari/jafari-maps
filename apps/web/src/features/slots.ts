@@ -31,5 +31,6 @@ export const ON_MAP: readonly { id: string; View: ComponentType }[] = [
   { id: 'sky', View: quiet(() => import('./atmosphere/SkyOnMap')) },
   { id: 'times', View: quiet(() => import('./weather/TimesOnMap')) },
   { id: 'analytics', View: quiet(() => import('./analytics/AnalyticsOnMap')) },
+  { id: 'hub-area', View: quiet(() => import('./hub/AreaOnMap')) },
   { id: 'buildings', View: quiet(() => import('./buildings/BuildingsOnMap')) },
 ];

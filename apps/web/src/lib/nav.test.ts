@@ -59,7 +59,6 @@ describe('links', () => {
   });
   it('do not open what is not ready yet', () => {
     expect(parse('#p=tour').panel).toBeNull();
-    expect(parse('#admin=hub').admin).toBeNull();
   });
   it('carry what is counted by cells, with its own layers', () => {
     const hexes: Nav['hexes'] = { look: 'columns', measure: 'per_thousand', layers: { education: ['school'], food: true } };
@@ -68,6 +67,7 @@ describe('links', () => {
     expect(parse('#an=heat.count&al=-water,shops').hexes).toEqual({ look: 'heat', measure: 'count', layers: { shops: true } });
     for (const x of ['#an=cells', '#an=pie.count', '#an=cells.wealth', '#an=constructor.count', '#al=food']) expect(parse(x).hexes).toBeNull();
   });
+  it('open the Data Hub', () => expect(round({ admin: 'hub' }).admin).toBe('hub'));
   it('open the Command Center', () => expect(parse('#p=command').panel).toBe('command'));
   it('take no more layers than the server answers for, and no nonsense', () => {
     expect(Object.keys(parse(`#l=${Array.from({ length: 40 }, (_, i) => `l${i}`).join(',')}`).layers)).toHaveLength(12);

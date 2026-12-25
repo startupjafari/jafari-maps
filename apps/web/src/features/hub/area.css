@@ -1,0 +1,46 @@
+/* A frame over the map: the map moves under it */
+.hub-area {
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.hub-area__frame {
+  width: min(560px, calc(100% - 160px));
+  height: min(400px, calc(100% - 380px));
+  margin-top: 120px;
+  border: 2px solid var(--jf-brand);
+  border-radius: var(--jf-radius-sm);
+  /* Reads on any theme of the map. */
+  outline: 2px solid var(--jf-surface);
+  background: var(--jf-accent-soft);
+}
+.hub-area__bar {
+  position: absolute;
+  top: var(--dock);
+  left: 50%;
+  display: grid;
+  gap: 6px;
+  width: min(420px, calc(100% - 2 * var(--gap)));
+  padding: 12px;
+  border: 1px solid var(--jf-border);
+  border-radius: var(--jf-radius-lg);
+  background: var(--jf-surface);
+  box-shadow: var(--jf-shadow-lg);
+  translate: -50% 0;
+  pointer-events: auto;
+}
+.stage:has(> .hub-area) > .overs {
+  visibility: hidden;
+}
+@media (max-width: 719px) {
+  .hub-area__bar {
+    top: calc(102px + env(safe-area-inset-top));
+  }
+  .hub-area__frame {
+    width: calc(100% - 48px);
+    margin-top: 200px;
+  }
+}

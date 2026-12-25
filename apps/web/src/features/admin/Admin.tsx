@@ -1,10 +1,12 @@
 import { Button, Dialog, State } from '@jafari/maps-ui';
-import { KeyRound, LogIn, PackageCheck, Radio, ScrollText, ShieldAlert, Users } from 'lucide-react';
+import { KeyRound, LibraryBig, LogIn, PackageCheck, Radio, ScrollText, ShieldAlert, Users } from 'lucide-react';
 import { useEffect, useRef } from 'react';
-import { useT } from '../../i18n';
+import { useLang, useT } from '../../i18n';
+import { hubDict } from '../../i18n/hub';
 import { type AdminTab, go, nav } from '../../lib/nav';
 import { isAdmin, useSession } from '../../lib/session';
 import { openAuth } from '../auth/store';
+import { HubTab } from '../hub/HubTab';
 import { AuditTab } from './AuditTab';
 import { DataTab } from './DataTab';
 import { KeysTab } from './KeysTab';
@@ -15,6 +17,7 @@ import './admin.css';
 const TABS = [
   { id: 'updates', icon: PackageCheck, body: DataTab },
   { id: 'sources', icon: Radio, body: SourcesTab },
+  { id: 'hub', icon: LibraryBig, body: HubTab },
   { id: 'users', icon: Users, body: UsersTab },
   { id: 'keys', icon: KeyRound, body: KeysTab },
   { id: 'audit', icon: ScrollText, body: AuditTab },
@@ -24,6 +27,7 @@ const TABS = [
 export default function Admin({ tab }: { tab: AdminTab }) {
   const t = useT();
   const user = useSession((s) => s.user);
+  const names = { ...t.admin.tabs, hub: hubDict[useLang()].tab };
   const { id: open, body: Body } = TABS.find((x) => x.id === tab)!;
   const strip = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -47,16 +51,16 @@ export default function Admin({ tab }: { tab: AdminTab }) {
       wide
       bar={
         <nav ref={strip} className="admin__tabs" aria-label={t.admin.title}>
-          {TABS.map(({ id, icon: Icon }) => (
+          {TABS.filter((x) => x.id !== 'hub' || isAdmin(user)).map(({ id, icon: Icon }) => (
             <button key={id} type="button" className="admin__tab" aria-current={id === tab ? 'page' : undefined} onClick={() => go({ admin: id, source: null })}>
               <Icon size={18} aria-hidden />
-              {t.admin.tabs[id]}
+              {names[id]}
             </button>
           ))}
         </nav>
       }
     >
-      <section className="admin" aria-label={t.admin.tabs[open]}>
+      <section className="admin" aria-label={names[open]}>
         {isAdmin(user) ? (
           <Body />
         ) : (

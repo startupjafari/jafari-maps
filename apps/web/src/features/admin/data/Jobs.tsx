@@ -1,5 +1,5 @@
 import { Button, IconButton, toast } from '@jafari/maps-ui';
-import { Pause, Play, X } from 'lucide-react';
+import { Pause, Play, RotateCw, X } from 'lucide-react';
 import { useState } from 'react';
 import { useLang, useT } from '../../../i18n';
 import { isLive, type Job, steerJob } from '../../../lib/datacenter';
@@ -12,7 +12,15 @@ const TONE = { queued: 'quiet', running: 'normal', paused: 'warning', done: 'suc
 
 export const jobPart = (j: Job) => (j.state === 'done' ? 1 : j.total > 0 ? j.done / j.total : 0);
 
-export function Jobs({ jobs, onChange }: { jobs: readonly Job[]; onChange(): Promise<void> }) {
+interface Props {
+  jobs: readonly Job[];
+  onChange(): Promise<void>;
+  /** What the job is about, when there is a better word than its file. */
+  name?(j: Job): string;
+  /** For a job that did not end well: how to do it once more, if it can be. */
+  again?(j: Job): { label: string; run(): Promise<void> } | null;
+}
+export function Jobs({ jobs, onChange, name, again }: Props) {
   const t = useT();
   const f = useFormat();
   const lang = useLang();
@@ -35,7 +43,8 @@ export function Jobs({ jobs, onChange }: { jobs: readonly Job[]; onChange(): Pro
       <ul>
         {jobs.slice(0, all ? undefined : 5).map((j) => {
           const part = jobPart(j);
-          const label = `${jobName(t, lang, j.kind)}: ${j.target}`;
+          const label = `${jobName(t, lang, j.kind)}: ${name?.(j) ?? j.target}`;
+          const more = j.state === 'failed' || j.state === 'cancelled' ? again?.(j) : null;
           return (
             <Progress
               key={j.id}
@@ -54,6 +63,18 @@ export function Jobs({ jobs, onChange }: { jobs: readonly Job[]; onChange(): Pro
             >
               {isLive(j) && j.kind !== 'verify' && <IconButton label={`${d.pause}: ${label}`} icon={Pause} disabled={busy === j.id} onClick={() => void steer(j, 'pause')} />}
               {j.state === 'paused' && <IconButton label={`${d.resume}: ${label}`} icon={Play} disabled={busy === j.id} onClick={() => void steer(j, 'resume')} />}
+              {more && (
+                <IconButton
+                  label={`${more.label}: ${label}`}
+                  icon={RotateCw}
+                  disabled={busy === j.id}
+                  onClick={async () => {
+                    setBusy(j.id);
+                    await more.run();
+                    setBusy(null);
+                  }}
+                />
+              )}
               {(isLive(j) || j.state === 'paused') && <IconButton label={`${d.cancel}: ${label}`} icon={X} disabled={busy === j.id} onClick={() => void steer(j, 'cancel')} />}
             </Progress>
           );
