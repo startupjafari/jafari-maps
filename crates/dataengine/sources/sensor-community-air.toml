@@ -31,7 +31,8 @@ commercial = true
 # are for 24-hour means. Below 75 a reading is no event.
 [event]
 kind = "air"
-severity = { path = "pm25", steps = [[75.0, "info"], [125.5, "warning"], [225.5, "critical"]] }
+# The scale of the common SDS011 ends at 999.9: a broken one says that for weeks.
+severity = { path = "pm25", steps = [[75.0, "info"], [125.5, "warning"], [225.5, "critical"]], below = 999.9 }
 
 [request]
 format = "json"

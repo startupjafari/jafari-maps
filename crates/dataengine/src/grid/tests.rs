@@ -185,3 +185,27 @@ fn real_gusts_say_of_which_hours_they_are() {
         assert!(f.values.iter().all(|v| (0.0..60.0).contains(v)), "{name}");
     }
 }
+
+/// Every point of a box has its part, also where the box ends between two.
+#[test]
+fn a_box_has_the_parts_of_its_edges() {
+    let world = [-180.0, -90.0, 180.0, 90.0];
+    for b in [
+        [-180.0, 60.0, 180.0, 90.0],
+        [-180.0, -30.0, 180.0, 0.0],
+        [-90.0, -90.0, 45.0, 90.0],
+        [100.0, 10.0, 225.0, 30.0],
+    ] {
+        let under = parts_under(b, world);
+        for i in 0..=100 {
+            let t = f64::from(i) / 100.0;
+            let (x, y) = (b[0] + (b[2] - b[0]) * t, b[1] + (b[3] - b[1]) * t);
+            for (lon, lat) in [(x, b[1]), (x, b[3]), (b[0], y), (b[2], y)] {
+                assert!(
+                    under.contains(&part_of(turned(lon), lat)),
+                    "{b:?} {lon} {lat}"
+                );
+            }
+        }
+    }
+}

@@ -290,10 +290,14 @@ impl EventStore for SqliteStore {
                     active -= 1;
                 }
             }
-            let mut told = tx.prepare_cached(
-                "SELECT EXISTS (SELECT 1 FROM alerts WHERE watch = ?1 AND source = ?2
-                 AND object = ?3 AND ended IS NULL)",
-            )?;
+            // Never more than `most`, while there may be 100 000 found.
+            let told: HashSet<(String, String)> = tx
+                .prepare_cached(
+                    "SELECT source, object FROM alerts
+                     WHERE watch = ?1 AND source <> ?2 AND ended IS NULL",
+                )?
+                .query_map([&watch.id[..], source], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
             let mut again = tx.prepare_cached("UPDATE alerts SET ended = NULL WHERE seq = ?1")?;
             let mut raise = tx.prepare_cached(
                 "UPDATE alerts SET level = ?2, observed = ?3, event = ?4, raised = ?5,
@@ -332,12 +336,7 @@ impl EventStore for SqliteStore {
                 if !f.fresh {
                     continue;
                 }
-                let mut elsewhere = false;
-                for (source, object) in &f.same {
-                    elsewhere |=
-                        told.query_row([&watch.id, source, object], |r| r.get::<_, bool>(0))?;
-                }
-                if elsewhere {
+                if f.same.iter().any(|s| told.contains(s)) {
                     continue;
                 }
                 if active >= most {

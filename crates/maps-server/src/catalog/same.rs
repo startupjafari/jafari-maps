@@ -10,9 +10,9 @@
 
 use super::listed;
 use dataengine::definition::SameEvent;
-use dataengine::{Engine, Object, Query, Shape, SourceState};
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use dataengine::{Engine, Query, Shape, Sighting, SourceState};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, Mutex, TryLockError};
 
 /// Comparisons of two records: catalogues of earthquakes need some thousands.
 /// A description that puts everything into one second gets no pairs at all.
@@ -22,8 +22,8 @@ const KEEP: usize = 8;
 /// A record of one source in an event.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Member {
-    pub source: String,
-    pub id: String,
+    pub source: Arc<str>,
+    pub id: Arc<str>,
     category: Option<String>,
     until: Option<i64>,
 }
@@ -34,7 +34,7 @@ pub struct Same {
     /// The one that stands on the map first.
     events: Vec<Vec<Member>>,
     /// Source → id → event.
-    of: HashMap<String, HashMap<String, usize>>,
+    of: HashMap<Arc<str>, HashMap<Arc<str>, usize>>,
 }
 
 /// A layer that is on the map: which records of a source it shows.
@@ -48,19 +48,19 @@ pub struct Peer {
 
 impl Peer {
     fn shows(&self, m: &Member, now: i64) -> bool {
-        self.source == m.source
+        self.source == *m.source
             && m.until.is_none_or(|t| t > now)
             && (self.categories.is_empty()
                 || m.category
                     .as_ref()
                     .is_some_and(|c| self.categories.contains(c)))
-            && self.found.as_ref().is_none_or(|f| f.contains(&m.id))
+            && self.found.as_ref().is_none_or(|f| f.contains(&*m.id))
     }
 }
 
 struct Record<'a> {
     source: usize,
-    object: &'a Object,
+    object: &'a Sighting,
     time: i64,
     at: [f64; 2],
 }
@@ -71,14 +71,22 @@ fn kilometres(a: [f64; 2], b: [f64; 2]) -> f64 {
     2.0 * 6371.0088 * h.sqrt().min(1.0).asin()
 }
 
+/// The numbers any of the rules looks at: [`Sighting::numbers`] has them in
+/// this order.
+fn props<'a>(rules: impl Iterator<Item = &'a SameEvent>) -> Vec<&'a str> {
+    let all: BTreeSet<&str> = rules.flat_map(|r| r.within.keys()).map(|p| &**p).collect();
+    all.into_iter().collect()
+}
+
 /// Both rules have to be kept; a number that one record does not have is a doubt.
-fn agree(a: (&SameEvent, &Record), b: (&SameEvent, &Record)) -> bool {
+fn agree(props: &[&str], a: (&SameEvent, &Record), b: (&SameEvent, &Record)) -> bool {
     let near = [a.0, b.0].iter().all(|r| {
         a.1.time.abs_diff(b.1.time) <= r.within_seconds.into()
             && kilometres(a.1.at, b.1.at) <= r.within_km
     });
     near && [a.0, b.0].iter().flat_map(|r| &r.within).all(|(p, by)| {
-        let value = |r: &Record| r.object.props.get(p)?.as_f64();
+        let at = props.iter().position(|x| x == p);
+        let value = |r: &Record| *r.object.numbers.get(at?)?;
         match (value(a.1), value(b.1)) {
             // 4.4 and 2.9 are 1.5 apart, whatever the binary fractions say.
             (Some(x), Some(y)) => (x - y).abs() <= by + 1e-9,
@@ -92,7 +100,8 @@ impl Same {
     /// every source has one record in it and each agrees with each: an
     /// aftershock a few seconds later makes it doubtful whose record is whose,
     /// and then all of them stay apart.
-    pub fn of(sources: &[(&str, &SameEvent, &[Object])]) -> Self {
+    pub fn of(sources: &[(&str, &SameEvent, &[Sighting])]) -> Self {
+        let props = props(sources.iter().map(|s| s.1));
         let mut all: Vec<Record> = Vec::new();
         for (source, (_, _, objects)) in sources.iter().enumerate() {
             all.extend(objects.iter().filter_map(|object| match object.geometry {
@@ -145,7 +154,8 @@ impl Same {
                     );
                     return Self::default();
                 }
-                if a.source != b.source && agree((sources[a.source].1, a), (sources[b.source].1, b))
+                if a.source != b.source
+                    && agree(&props, (sources[a.source].1, a), (sources[b.source].1, b))
                 {
                     let (x, y) = (root(&mut joined, i), root(&mut joined, j));
                     joined[x.max(y)] = x.min(y);
@@ -163,6 +173,7 @@ impl Same {
             }
         }
         let mut out = Self::default();
+        let names: Vec<Arc<str>> = sources.iter().map(|s| s.0.into()).collect();
         for (mut records, pairs) in groups.into_values() {
             let n = records.len();
             let from: HashSet<usize> = records.iter().map(|i| all[*i].source).collect();
@@ -173,8 +184,8 @@ impl Same {
             let members = records.iter().map(|i| {
                 let r = &all[*i];
                 Member {
-                    source: sources[r.source].0.to_owned(),
-                    id: r.object.id.clone(),
+                    source: names[r.source].clone(),
+                    id: r.object.id.as_str().into(),
                     category: r.object.category.clone(),
                     until: r.object.until,
                 }
@@ -196,7 +207,7 @@ impl Same {
     /// The other records of the event, in their order.
     pub fn others<'a>(&'a self, source: &'a str, id: &str) -> impl Iterator<Item = &'a Member> {
         let all = self.event(source, id).unwrap_or_default();
-        all.iter().filter(move |m| m.source != source)
+        all.iter().filter(move |m| *m.source != *source)
     }
 
     /// Whether a layer that is on the map shows the event by a record that
@@ -205,7 +216,7 @@ impl Same {
     pub fn repeats(&self, source: &str, id: &str, on_map: &[Peer], now: i64) -> bool {
         let all = self.event(source, id).unwrap_or_default();
         all.iter()
-            .take_while(|m| m.source != source)
+            .take_while(|m| *m.source != *source)
             .any(|m| on_map.iter().any(|p| p.shows(m, now)))
     }
 
@@ -217,9 +228,20 @@ impl Same {
     }
 }
 
-/// By what they are made of: people see different sources.
+struct Kept {
+    /// Of which sources, whatever their versions.
+    of: String,
+    /// By what they are made of: people see different sources.
+    whole: String,
+    same: Arc<Same>,
+}
+
 #[derive(Default)]
-pub struct Cache(Mutex<Vec<(String, Arc<Same>)>>);
+pub struct Cache {
+    kept: Mutex<Vec<Kept>>,
+    /// Held while one is made: whoever waits would only make the same.
+    making: Mutex<()>,
+}
 
 /// Name of the group a source is in, when its records can be compared.
 pub fn group(s: &SourceState) -> Option<&str> {
@@ -253,10 +275,30 @@ impl Cache {
         }
         let keys: Vec<String> = all.iter().map(|s| key(s)).collect();
         let whole = keys.join("\n");
-        let lock = || self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, s)) = lock().iter().find(|c| c.0 == whole) {
-            return Ok(Some(s.clone()));
+        let ids: Vec<&str> = all.iter().map(|s| &*s.definition.id).collect();
+        let of = ids.join("\n");
+        let lock = || self.kept.lock().unwrap_or_else(|e| e.into_inner());
+        let find = |f: &dyn Fn(&Kept) -> bool| {
+            let kept = lock();
+            kept.iter().rev().find(|k| f(k)).map(|k| k.same.clone())
+        };
+        if let Some(s) = find(&|k| k.whole == whole) {
+            return Ok(Some(s));
         }
+        let _making = match self.making.try_lock() {
+            Ok(m) => m,
+            // A moment ago is good enough while somebody compares the new ones.
+            Err(TryLockError::WouldBlock) => match find(&|k| k.of == of) {
+                Some(s) => return Ok(Some(s)),
+                None => self.making.lock().unwrap_or_else(|e| e.into_inner()),
+            },
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+        };
+        if let Some(s) = find(&|k| k.whole == whole) {
+            return Ok(Some(s));
+        }
+        let rules = || all.iter().filter_map(|s| s.definition.same_event.as_ref());
+        let props = props(rules());
         let mut objects = Vec::new();
         for s in &all {
             // A source of the whole world: only where the others have something.
@@ -272,12 +314,16 @@ impl Cache {
             // A record at the very edge may have its pair outside.
             let everything = Query {
                 bbox: bbox.map(|[w, s, e, n]| [w - 2.0, s - 1.0, e + 2.0, n + 1.0]),
-                limit: usize::MAX,
                 ..Query::default()
             };
-            objects.push(engine.query(&s.definition.id, &everything)?.0);
+            let mut list = Vec::new();
+            engine.sightings(&s.definition.id, &everything, &props, |mut o| {
+                o.names.clear();
+                list.push(o);
+            })?;
+            objects.push(list);
         }
-        let of: Vec<_> = all
+        let of_all: Vec<_> = all
             .iter()
             .zip(&objects)
             .filter_map(|(s, o)| {
@@ -285,7 +331,7 @@ impl Cache {
                 Some((d.id.as_str(), d.same_event.as_ref()?, o.as_slice()))
             })
             .collect();
-        let same = Arc::new(Same::of(&of));
+        let same = Arc::new(Same::of(&of_all));
         // A new version may have come while they were read: good for this
         // answer, but not to be kept under the old name.
         let still = |(s, k): (&&SourceState, &String)| {
@@ -296,8 +342,13 @@ impl Cache {
             return Ok(Some(same));
         }
         let mut kept = lock();
-        kept.retain(|c| c.0 != whole);
-        kept.push((whole, same.clone()));
+        // The one before it is no longer asked for, and it may be large.
+        kept.retain(|k| k.of != of);
+        kept.push(Kept {
+            of,
+            whole,
+            same: same.clone(),
+        });
         if kept.len() > KEEP {
             kept.remove(0);
         }

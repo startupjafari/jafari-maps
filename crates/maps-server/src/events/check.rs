@@ -6,9 +6,9 @@ use super::store::{Area, Found, Told, Watch};
 use super::{Items, event, version};
 use crate::App;
 use crate::catalog::same::Same;
-use crate::shown::effective;
+use crate::shown::{self, effective};
 use crate::store::{Reader, Role, StoreError, now};
-use dataengine::SourceState;
+use dataengine::{Engine, SourceState};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -101,7 +101,7 @@ fn found(
             same: same
                 .into_iter()
                 .flat_map(|s| s.others(id, &i.id))
-                .map(|m| (m.source.clone(), m.id.clone()))
+                .map(|m| (m.source.to_string(), m.id.to_string()))
                 .collect(),
             level: i.level,
             observed: i.observed,
@@ -121,14 +121,41 @@ fn found(
 }
 
 impl App {
+    /// Reads new versions before somebody asks: the fires of the world take
+    /// longer than a page should wait.
+    fn warm(&self, engine: &Engine, state: &shown::State) {
+        let public = |s: &&Arc<SourceState>| effective(s, &state.access).is_none();
+        let public: Vec<_> = state.sources.iter().filter(public).cloned().collect();
+        let sets = [&public, &state.sources];
+        let sets = if public.len() == state.sources.len() {
+            &sets[..1]
+        } else {
+            &sets[..]
+        };
+        for all in sets {
+            for s in all.iter().filter(|s| event(s).is_some()) {
+                let done = self.events.cache.get(engine, s).map(|_| ());
+                let done = done.and_then(|()| self.same.get(engine, all, s).map(|_| ()));
+                match done {
+                    Ok(()) | Err(dataengine::Error::NotFound) => {}
+                    Err(e) => {
+                        let source = &s.definition.id;
+                        tracing::error!(source, error = %format!("{e:#}"), "cannot read the events");
+                    }
+                }
+            }
+        }
+    }
+
     /// One round; blocking. Costs next to nothing when nothing has changed.
     pub fn check_events(&self, seen: &mut Seen) -> anyhow::Result<()> {
         let Some(engine) = &self.engine else {
             return Ok(());
         };
-        let mut watches = self.store.watches_on()?;
         let state = self.layer_state()?;
         self.events.cache.keep(&state.sources);
+        self.warm(engine, &state);
+        let mut watches = self.store.watches_on()?;
         let now = now();
         if now - seen.forgot >= AGAIN || now < seen.forgot {
             seen.forgot = now;
@@ -182,7 +209,7 @@ impl App {
                     break;
                 }
                 let start = Instant::now();
-                let (items, _) = match self.events.cache.get(engine, s) {
+                let items = match self.events.cache.get(engine, s) {
                     Ok(i) => i,
                     Err(dataengine::Error::NotFound) => continue,
                     Err(e) => return Err(e.into()),

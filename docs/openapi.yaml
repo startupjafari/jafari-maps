@@ -2435,7 +2435,7 @@ paths:
         - apiKey: []
         - {}
       parameters:
-        - $ref: '#/components/parameters/Bbox'
+        - $ref: '#/components/parameters/BboxTurn'
         - { name: kinds, in: query, description: Виды событий через запятую; без них — все., schema: { type: string }, example: 'earthquake,fire' }
         - { name: since, in: query, description: Не раньше этого времени., schema: { type: string, format: date-time } }
         - { name: severity, in: query, description: Этот уровень и выше., schema: { $ref: '#/components/schemas/EventLevel' } }
@@ -2467,7 +2467,7 @@ paths:
         - apiKey: []
         - {}
       parameters:
-        - $ref: '#/components/parameters/Bbox'
+        - $ref: '#/components/parameters/BboxTurn'
         - { name: kinds, in: query, description: Виды событий через запятую; без них — все., schema: { type: string }, example: 'earthquake,fire' }
         - { name: since, in: query, description: Не раньше этого времени., schema: { type: string, format: date-time } }
         - { name: severity, in: query, description: Этот уровень и выше., schema: { $ref: '#/components/schemas/EventLevel' } }
@@ -2477,6 +2477,38 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/EventSummary' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/events/marks:
+    get:
+      tags: [events]
+      operationId: eventMarks
+      summary: События на карте
+      description: >-
+        Все события отбора, а не страница ленты: близкие собраны в группы по сетке, которая не зависит от окна,
+        одиночные отданы целиком. Окно растёт до целых ячеек сетки. Через 180-й меридиан: запад больше востока.
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/Zoom'
+        - $ref: '#/components/parameters/BboxTurn'
+        - { name: kinds, in: query, description: Виды событий через запятую; без них — все., schema: { type: string }, example: 'earthquake,fire' }
+        - { name: since, in: query, description: Не раньше этого времени., schema: { type: string, format: date-time } }
+        - { name: severity, in: query, description: Этот уровень и выше., schema: { $ref: '#/components/schemas/EventLevel' } }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventMarks' }
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
@@ -2974,6 +3006,7 @@ components:
     ReverseLimit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 20, default: 1 } }
     ReverseKind: { name: kind, in: query, description: '`settlement` — только ближайший к точке населённый пункт набора, на любом расстоянии.', schema: { type: string, enum: [settlement] } }
     Bbox: { name: bbox, in: query, description: 'запад,юг,восток,север', schema: { type: string }, example: '76,43,77,44' }
+    BboxTurn: { name: bbox, in: query, description: 'запад,юг,восток,север; если запад больше востока, окно идёт через 180-й меридиан', schema: { type: string }, example: '170,-20,-170,0' }
     BboxRequired: { name: bbox, in: query, required: true, description: 'запад,юг,восток,север', schema: { type: string }, example: '76,43,77,44' }
     CatalogLayers: { name: layers, in: query, required: true, description: 'До 12 слоёв; после двоеточия — подкатегории через плюс.', schema: { type: string }, example: 'education:school+college,finance' }
     Zoom: { name: zoom, in: query, required: true, schema: { type: number, minimum: 0, maximum: 24 } }
@@ -4392,6 +4425,24 @@ components:
         events: { type: array, items: { $ref: '#/components/schemas/Event' } }
         next: { type: [string, 'null'], description: Передать в after; null — больше ничего нет. }
         now: { type: string, format: date-time }
+    EventMarks:
+      type: object
+      required: [marks, truncated, grid, now]
+      properties:
+        marks:
+          type: array
+          items:
+            type: object
+            required: [at, n]
+            properties:
+              at: { type: array, items: { type: number }, minItems: 2, maxItems: 2, description: 'Долгота, широта; у группы — среднее место.' }
+              n: { type: integer, minimum: 1 }
+              event: { $ref: '#/components/schemas/Event', description: Только у одиночной отметки. }
+              bounds: { type: array, items: { type: number }, minItems: 4, maxItems: 4, description: Только у группы. }
+              by: { type: object, additionalProperties: { type: integer }, description: 'Только у группы: сколько событий каждого уровня; нулевых нет.' }
+        truncated: { type: boolean, description: Отметок больше 2000; показаны самые многочисленные. }
+        grid: { type: object, required: [zoom, among], properties: { zoom: { type: integer }, among: { type: integer } }, description: 'Сетка групп, та же, что у /catalog/objects.' }
+        now: { type: string, format: date-time }
     EventCounts:
       type: object
       required: [info, warning, critical]
@@ -4407,6 +4458,7 @@ components:
           type: array
           description: 'Пары «от значения — уровень»; объект ниже первой ступени событием не считается.'
           items: { type: array, minItems: 2, maxItems: 2 }
+        below: { type: [number, 'null'], description: 'Конец шкалы прибора: с этого значения объект тоже не событие.' }
     EventSource:
       type: object
       required: [id, names, kind, data, status, enabled, version, observed, fetched, fresh_for, rule, counts, license, attribution]

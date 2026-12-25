@@ -34,6 +34,13 @@ kk = "FIRMS сайтында тегін берілетін MAP_KEY кілті қ
 ru = "Нужен бесплатный ключ MAP_KEY с сайта FIRMS. Без ключа последние 48 часов даёт источник «Тепловые аномалии (NASA FIRMS)»."
 en = "Needs a free MAP_KEY from the FIRMS site. Without a key the source “Thermal anomalies (NASA FIRMS)” gives the last 48 hours."
 
+[same_event]
+group = "fires"
+rank = 1
+# The same pixel of the same pass.
+within_seconds = 60
+within_km = 0.05
+
 # Our rule by the radiated power, not a warning of NASA.
 [event]
 kind = "fire"

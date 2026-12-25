@@ -618,6 +618,23 @@ impl Core {
         self.items(id).read(|c| items::query(c, v, q, now))
     }
 
+    pub fn sightings(
+        &self,
+        id: &str,
+        q: &Query,
+        props: &[&str],
+        f: &mut dyn FnMut(crate::Sighting),
+    ) -> Result<()> {
+        let e = self.entry(id)?;
+        let shape = e.definition.shape;
+        let Some(v) = e.row.current.filter(|_| shape != Shape::Raster) else {
+            return Ok(());
+        };
+        let now = self.now();
+        let read = |c: &rusqlite::Connection| items::sightings(c, v, q, props, now, f);
+        self.items(id).read(read)
+    }
+
     pub fn places(&self, id: &str, q: &Query) -> Result<Vec<Place>> {
         let e = self.entry(id)?;
         let Some(v) = e

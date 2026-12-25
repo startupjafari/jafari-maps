@@ -194,11 +194,14 @@ fn turned(lon: f64) -> f64 {
 
 /// Numbers of the parts under a box of [`field`].
 pub fn parts_under([w, s, e, n]: [f64; 4], area: [f64; 4]) -> Vec<usize> {
+    // What lies on the edge of two parts is of the southern or eastern one: a
+    // box that ends there needs all of those along its side.
+    let hair = 1e-9;
     let cut = |w: f64, e: f64| {
         [
             w.max(area[0]),
-            s.max(area[1]),
-            e.min(area[2]),
+            s.max(area[1]) - hair,
+            e.min(area[2]) + hair,
             n.min(area[3]),
         ]
     };

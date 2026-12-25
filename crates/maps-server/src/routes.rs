@@ -77,6 +77,7 @@ fn event_routes() -> Vec<Route> {
     vec![
         route(GET, "/api/v1/events", feed, events::feed),
         route(GET, "/api/v1/events/summary", feed, events::summary),
+        route(GET, "/api/v1/events/marks", feed, events::marks),
         route(
             GET,
             "/api/v1/events/{source}/{object}/nearby",

@@ -32,7 +32,7 @@ en = "Thermal anomalies, the world (NASA FIRMS)"
 
 [same_event]
 group = "fires"
-rank = 2
+rank = 4
 # The same pixel of the same pass.
 within_seconds = 60
 within_km = 0.05

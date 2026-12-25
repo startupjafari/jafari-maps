@@ -282,3 +282,27 @@ fn a_copy_and_a_new_key() {
     let (name, key) = log.last().unwrap().key.clone().unwrap();
     assert_eq!((name.as_str(), key.as_str()), ("X-Key", "secret"));
 }
+
+#[test]
+fn sightings_say_the_same_as_the_objects() {
+    let b = Bench::new(Mode::Online);
+    let e = b.with_source();
+    b.sync(&e, &row(10, 7));
+    let q = Query {
+        limit: usize::MAX,
+        ..Query::default()
+    };
+    let (objects, _) = e.query("a", &q).unwrap();
+    let mut seen = Vec::new();
+    e.sightings("a", &q, &["nothing", "v"], |o| seen.push(o))
+        .unwrap();
+    assert_eq!(seen.len(), 10);
+    for (o, s) in objects.iter().zip(&seen) {
+        assert_eq!(
+            (&o.id, &o.geometry, &o.names),
+            (&s.id, &s.geometry, &s.names)
+        );
+        assert_eq!((o.observed, o.until), (s.observed, s.until));
+        assert_eq!(s.numbers, [None, o.props["v"].as_f64()]);
+    }
+}

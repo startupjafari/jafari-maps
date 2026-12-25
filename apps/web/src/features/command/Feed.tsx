@@ -1,5 +1,6 @@
 import { Button, IconButton, Note, Segmented, Select, State } from '@jafari/maps-ui';
 import { CircleOff, Radio, SearchX, X } from 'lucide-react';
+import { memo } from 'react';
 import { useLang, useT } from '../../i18n';
 import { nameOf } from '../../lib/catalog';
 import { useFormat } from '../../lib/format';
@@ -7,25 +8,28 @@ import { exact, relative } from '../../lib/freshness';
 import { go } from '../../lib/nav';
 import { isAdmin, useSession } from '../../lib/session';
 import { Failure, ListSkeleton } from '../search/SearchSheet';
-import { type Feed as FeedData, type Happening, KINDS, type Kind, LEVELS, type Level, MOST, NONE, type Summary, sum, totals } from './model';
+import type { Paged } from './CommandCenter';
+import { type Feed as FeedData, type Happening, KINDS, type Kind, LEVELS, type Level, NONE, type Summary, sum, totals } from './model';
 import { KIND_ICONS, LevelTag, Rows, Trouble, useTitle } from './parts';
 import { FILTER, openEvent, PERIODS, type Period, type Poll, setFilter, useCommand, useServerNow, useWords } from './store';
 
 interface Props {
   feed: Poll<FeedData>;
   summary: Poll<Summary>;
+  pages: Paged;
   fresh: ReadonlySet<string>;
-  limit: number;
-  onMore(): void;
 }
 
-/** What has happened: numbers by kind and level, then the events, newest first. The map shows the same events. */
-export function Feed({ feed, summary, fresh, limit, onMore }: Props) {
+/** What has happened: numbers by kind and level, then the events, newest first. The map shows all of them. */
+export function Feed({ feed, pages, summary, fresh }: Props) {
   const w = useWords();
   const t = useT();
   const s = summary.data;
   const filter = useCommand((x) => x.filter);
-  const events = feed.data?.events;
+  const events = feed.data && pages.events;
+  const now = useServerNow();
+  const lang = useLang();
+  const title = useTitle(s?.sources ?? []);
   if (!s) return summary.error ? <Failure error={summary.error} retry={summary.reload} /> : <ListSkeleton rows={8} />;
   if (!s.sources.some((x) => x.loaded)) return <NoSources some={s.sources.some((x) => x.enabled)} />;
   const counts = filter.kinds.length ? filter.kinds.map((k) => s.kinds[k] ?? NONE) : Object.values(s.kinds);
@@ -52,18 +56,17 @@ export function Feed({ feed, summary, fresh, limit, onMore }: Props) {
         <>
           <Rows label={w.tabs.feed} busy={feed.old}>
             {events.map((e) => (
-              <Row key={e.id} event={e} summary={s} fresh={fresh.has(e.id)} />
+              <Row key={e.id} event={e} title={title(e)} age={relative(e.at, t, lang, now)} fresh={fresh.has(e.id)} />
             ))}
           </Rows>
           {/* While the two answers are of different questions, their numbers do not go together. */}
-          {feed.data!.more && !feed.old && !summary.old && (
+          {pages.next && !feed.old && !summary.old && (
             <div className="pad stack">
-              <p className="muted small hint">{limit >= MOST ? w.tooMany(events.length) : w.shownOf(events.length, Math.max(all, events.length))}</p>
-              {limit < MOST && (
-                <Button block onClick={onMore}>
-                  {t.app.more}
-                </Button>
-              )}
+              <p className="muted small hint">{w.shownOf(events.length, Math.max(all, events.length))}</p>
+              {pages.failed && <p className="small" role="alert">{w.pageFailed}</p>}
+              <Button block disabled={pages.loading} onClick={pages.more}>
+                {t.app.more}
+              </Button>
             </div>
           )}
         </>
@@ -72,12 +75,10 @@ export function Feed({ feed, summary, fresh, limit, onMore }: Props) {
   );
 }
 
-function Row({ event: e, summary, fresh }: { event: Happening; summary: Summary; fresh: boolean }) {
+/** Hundreds of them: one is drawn again only when what it says has changed. */
+const Row = memo(function Row({ event: e, title, age, fresh }: { event: Happening; title: string; age: string; fresh: boolean }) {
   const w = useWords();
-  const t = useT();
   const lang = useLang();
-  const now = useServerNow();
-  const title = useTitle(summary.sources)(e);
   const [Icon] = KIND_ICONS[e.kind];
   const where = nameOf(e.names, lang, '');
   return (
@@ -91,13 +92,13 @@ function Row({ event: e, summary, fresh }: { event: Happening; summary: Summary;
           {where && <span className="row__sub">{where}</span>}
           <span className="command__meta">
             <LevelTag level={e.level} />
-            <span title={exact(e.at, lang)}>{relative(e.at, t, lang, now)}</span>
+            <span title={exact(e.at, lang)}>{age}</span>
           </span>
         </span>
       </button>
     </li>
   );
-}
+}, (a, b) => a.event.id === b.event.id && a.event.level === b.event.level && a.title === b.title && a.age === b.age && a.fresh === b.fresh);
 
 /** Kinds down, levels across; a kind is a switch of the filter. */
 function Table({ summary }: { summary: Summary }) {
