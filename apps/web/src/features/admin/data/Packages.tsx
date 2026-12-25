@@ -2,6 +2,7 @@ import { Button, ConfirmDialog, IconButton, Note, toast } from '@jafari/maps-ui'
 import { FileText, FileUp, Pause, Play, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useLang, useT } from '../../../i18n';
+import { picturesDict } from '../../../i18n/pictures';
 import { type DatasetVersion, deletePackage, deleteUpload, type PackageFile, type Upload } from '../../../lib/datacenter';
 import { explain } from '../../../lib/errors';
 import { useFormat } from '../../../lib/format';
@@ -15,17 +16,20 @@ import { reject } from './Versions';
 interface Props {
   packages: readonly PackageFile[];
   uploads: readonly Upload[];
+  /** Names of the other files that are kept with the packages. */
+  taken: readonly string[];
   installed: readonly DatasetVersion[];
   free: number;
   onChange(): Promise<void>;
   onPreview(file: string): void;
 }
 
-export function Packages({ packages, uploads, installed, free, onChange, onPreview }: Props) {
+export function Packages({ packages, uploads, taken, installed, free, onChange, onPreview }: Props) {
   const t = useT();
   const f = useFormat();
   const lang = useLang();
   const d = t.admin.center;
+  const c = picturesDict[lang];
   const sendings = useSendings();
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
@@ -39,9 +43,9 @@ export function Packages({ packages, uploads, installed, free, onChange, onPrevi
     const good = files.filter((x) => {
       const begun = uploads.find((u) => sameFile(u, x));
       const need = x.size - (begun?.offset ?? 0);
-      if (!/\.jmp$/i.test(x.name)) bad.push(d.notPackage(x.name));
-      else if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]*\.jmp$/.test(x.name) || x.name.length > 200) bad.push(d.badName(x.name));
-      else if (packages.some((p) => p.file === x.name)) bad.push(d.exists(x.name));
+      if (!/\.(jmp|sqlite)$/i.test(x.name)) bad.push(c.notOurs(x.name));
+      else if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]*\.(jmp|sqlite)$/.test(x.name) || x.name.length > 200) bad.push(c.badName(x.name));
+      else if (packages.some((p) => p.file === x.name) || taken.includes(x.name)) bad.push(d.exists(x.name));
       else if (need > left) bad.push(d.noSpace(f.bytes(need), f.bytes(left)));
       else {
         left -= need;
@@ -87,18 +91,18 @@ export function Packages({ packages, uploads, installed, free, onChange, onPrevi
       <div className="dropzone" data-over={over || undefined}>
         <FileUp size={24} aria-hidden />
         <div>
-          <b>{over ? d.dropNow : d.drop}</b>
+          <b>{over ? d.dropNow : c.drop}</b>
           <p className="muted small">{d.dropHint}</p>
         </div>
         <Button variant="primary" onClick={() => input.current?.click()}>
-          {d.choose}
+          {c.choose}
         </Button>
         <input
           ref={input}
           type="file"
           hidden
           multiple
-          accept=".jmp"
+          accept=".jmp,.sqlite"
           onChange={(e) => {
             const files = [...(e.target.files ?? [])];
             e.target.value = '';

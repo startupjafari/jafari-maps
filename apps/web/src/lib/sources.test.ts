@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import en from '../i18n/en';
 import kk from '../i18n/kk';
 import ru from '../i18n/ru';
-import { duration, formatOf, goodAddress, guess, idFrom, intervals, pointOf, propsFrom, readArea, seconds, shelfOf, type SourceState, summarize, timeFormat, withSeconds } from './sources';
+import { picturesDict } from '../i18n/pictures';
+import { depths, duration, formatOf, goodAddress, guess, hasDays, idFrom, intervals, pointOf, propsFrom, readArea, seconds, shelfOf, type SourceState, summarize, timeFormat, withSeconds } from './sources';
 
 const source = (o: Partial<SourceState> = {}, d: Partial<SourceState['definition']> = {}): SourceState => ({
   definition: {
@@ -114,5 +115,29 @@ describe('a new source', () => {
     expect(pointOf({ type: 'Point', coordinates: [76, 43] })).toEqual([76, 43]);
     expect(pointOf({ type: 'MultiPolygon', coordinates: [[[[1, 2], [3, 4]]]] })).toEqual([1, 2]);
     expect(pointOf({ type: 'Polygon', coordinates: [] })).toBeNull();
+  });
+});
+
+describe('models and pictures by days', () => {
+  it('offer whole days up to the last hour of the model', () => {
+    const steps = Array.from({ length: 60 }, (_, i) => (i + 1) * 6);
+    const model = { hours: 30, extra: false, has_extra: true, usual: 96, most: 360 };
+    expect(depths(source({ model }, { grid: { steps } }))).toEqual([24, 30, 48, 72, 96, 120, 144, 168, 192, 240, 288, 336, 360]);
+    expect(depths(source())).toEqual([]);
+    // The server refuses more than the model has.
+    expect(depths(source({ model: { ...model, hours: 24, usual: 48, most: 48 } }, { grid: { steps: [24, 48, 72] } }))).toEqual([24, 48]);
+  });
+  it('know which service can be asked for a day', () => {
+    const request = (url: string) => ({ format: 'wms' as const, urls: [url] });
+    expect(hasDays(source({}, { shape: 'raster', request: request('https://x.org/{day}/{z}/{y}/{x}.png') }))).toBe(true);
+    expect(hasDays(source({}, { shape: 'raster', request: request('https://x.org/{z}/{y}/{x}.png') }))).toBe(false);
+    expect(hasDays(source({}, { shape: 'raster' }))).toBe(false);
+  });
+  it('explain every code of a file of pictures in three languages', () => {
+    for (const code of ['too_many_days', 'bad_picture', 'bad_format', 'no_records', 'bad_mapping', 'nothing_readable'])
+      for (const [lang, d] of Object.entries({ kk, ru, en })) {
+        expect((d.admin.sources.problems as Record<string, string>)[code], `${lang} ${code}`).toBeTruthy();
+        expect(picturesDict[lang as 'kk'].problems[code], `${lang} ${code}`).toBeTruthy();
+      }
   });
 });

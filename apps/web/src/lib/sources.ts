@@ -85,7 +85,9 @@ export interface Definition {
   schedule: { every: string; fresh_for: string; at_least: string };
   bbox: [number, number, number, number];
   mapping?: Mapping;
-  raster?: { layer: string; style?: string; min_zoom: number; max_zoom: number; detail?: { bbox: [number, number, number, number]; max_zoom: number } } | null;
+  raster?: { layer: string; style?: string; min_zoom: number; max_zoom: number; detail?: { bbox: [number, number, number, number]; max_zoom: number }; dated?: 'day' | 'month' | 'year'; /** The first day there are pictures of. */ since?: string | null } | null;
+  /** Of a model: the hours ahead it is counted for. */
+  grid?: { steps: number[]; [more: string]: unknown } | null;
   categories?: { id: string; names: Names; color?: string | null }[];
   internal?: boolean;
   [more: string]: unknown;
@@ -131,6 +133,10 @@ export interface SourceState {
   last_run: Run | null;
   next_run: number | null;
   bytes_on_disk: number;
+  /** Tiles that one loading asks for. */
+  tiles?: number;
+  /** Of a model: how many hours ahead are loaded, and whether the further fields are. */
+  model?: { hours: number; extra: boolean; has_extra: boolean; usual: number; most: number } | null;
   by_category: Record<string, number>;
   access: LayerAccess | null;
 }
@@ -194,12 +200,12 @@ export const getSources = (signal?: AbortSignal) => timed<SourceState[]>('/sourc
 export const getRuns = (id: string, signal?: AbortSignal) => timed<Run[]>(of(id, '/runs'), { signal });
 export const getVersions = (id: string, signal?: AbortSignal) => timed<SourceVersion[]>(of(id, '/versions'), { signal });
 export const addSource = (definition: Definition) => timed<SourceState>('/sources', { method: 'POST', body: { definition } });
-export const patchSource = (id: string, body: { enabled?: boolean; every?: number; area?: Definition['bbox'] | null; access?: LayerAccess | null; definition?: Definition }) => timed<SourceState>(of(id), { method: 'PATCH', body });
+export const patchSource = (id: string, body: { enabled?: boolean; every?: number; area?: Definition['bbox'] | null; access?: LayerAccess | null; definition?: Definition; model?: { hours: number; extra: boolean } | null }) => timed<SourceState>(of(id), { method: 'PATCH', body });
 export const deleteSource = (id: string) => api<void>(of(id), { method: 'DELETE' });
 export const putKey = (id: string, key: string) => api<void>(of(id, '/key'), { method: 'PUT', body: { key } });
 export const deleteKey = (id: string) => api<void>(of(id, '/key'), { method: 'DELETE' });
 export const testSource = (body: { id: string } | { definition: Definition }, signal?: AbortSignal) => timed<TestReport>('/sources/test', { method: 'POST', body, signal });
-export const syncSource = (id: string) => api<unknown>(of(id, '/sync'), { method: 'POST' });
+export const syncSource = (id: string, day?: string) => api<unknown>(of(id, '/sync'), { method: 'POST', ...(day && { body: { day } }) });
 export const cancelSource = (id: string) => api<unknown>(of(id, '/cancel'), { method: 'POST' });
 export const rollbackSource = (id: string, version: number) => api<unknown>(of(id, '/rollback'), { method: 'POST', body: { version } });
 export const exportUrl = (id: string) => `/api/v1${of(id, '/export')}`;
@@ -224,6 +230,18 @@ export function shelfOf(s: SourceState): Shelf {
   if (s.enabled) return 'on';
   if (readiness === 'needs_key' && !s.has_key) return 'key';
   return 'off';
+}
+
+/** A picture is of a day, a month or a year: the first minute of it says nothing. */
+export const hasDate = (s: SourceState) => isRaster(s) && s.definition.kind !== 'forecast' && !!s.current?.observed && s.current.observed % 86_400 === 0;
+/** The server can ask for the pictures of any one day. */
+export const hasDays = (s: SourceState) => isRaster(s) && !!s.definition.request?.urls[0]?.includes('{day}');
+/** Hours a forecast may be loaded for: whole days up to the last one, and what is set now. */
+export function depths(s: SourceState): number[] {
+  const m = s.model;
+  if (!m) return [];
+  const steps = s.definition.grid?.steps ?? [];
+  return [...new Set([...steps.filter((h) => h % 24 === 0 && (h <= 168 || h % 48 === 0)), steps.at(-1) ?? m.most, m.usual, m.hours])].filter((h) => h > 0 && h <= m.most).sort((a, b) => a - b);
 }
 
 /** Pictures are kept in tiles: they are not objects and are not added to them. */
