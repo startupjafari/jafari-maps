@@ -1,43 +1,40 @@
-import type { LayerGroup, Relief } from '@jafari/maps';
+import type { LayerGroup, Profile } from '@jafari/maps';
 import { Segmented, Select } from '@jafari/maps-ui';
-import { Box, Globe, Map as MapIcon, Monitor, Moon, Square, Sun } from 'lucide-react';
+import { Box, Globe, Map as MapIcon, Square } from 'lucide-react';
 import { useLang, useT } from '../../i18n';
+import { viewDict } from '../../i18n/view';
 import { can, datasets, useDataset } from '../../lib/data';
 import { refine } from '../../lib/nav';
-import { type Settings, settings, useSettings } from '../../lib/settings';
+import { type Settings, settings, STYLE_FACTS, useSettings, useStyle } from '../../lib/settings';
 import { useStore } from '../../lib/store';
 import { isWorld } from '../../lib/world';
 import { cameraStore, mapState, useMap } from '../../map/controller';
 import { Sheet } from '../Sheet';
 import { ToggleTile } from '../ToggleTile';
+import { StylePicker } from './StylePicker';
 
+const PROFILES: readonly Profile[] = ['performance', 'balanced', 'ultra'];
 const GROUPS: readonly LayerGroup[] = ['poi', 'buildings', 'labels', 'transit', 'landcover'];
-const RELIEF: readonly (keyof Relief)[] = ['shading', 'contours', 'surface'];
+const RELIEF: readonly (keyof Settings['relief'])[] = ['shading', 'contours', 'surface'];
 
 export default function ViewSheet({ onClose }: { onClose(): void }) {
   const t = useT();
   const lang = useLang();
+  const v = viewDict[lang];
+  const ofStyle = STYLE_FACTS[useStyle()].relief;
   const map = useMap();
   const s = useSettings((x) => x);
   const list = useStore(datasets, (d) => d.list);
   const dataset = useDataset();
   const tilted = useStore(cameraStore, (c) => c.pitch > 0);
   const usable = (list ?? []).filter((d) => can(d, 'tiles'));
+  const first = useStore(mapState, (x) => x.profile);
   const set = (patch: Partial<Settings>) => settings.set(patch);
   return (
     <Sheet id="view" title={t.view.title} onClose={onClose}>
       <div className="section">
         <h3>{t.view.theme}</h3>
-        <Segmented
-          label={t.view.theme}
-          value={s.theme}
-          onChange={(theme) => set({ theme })}
-          options={[
-            { value: 'system', label: t.view.system, icon: Monitor },
-            { value: 'dark', label: t.view.dark, icon: Moon },
-            { value: 'light', label: t.view.light, icon: Sun },
-          ]}
-        />
+        <StylePicker />
       </div>
       <div className="section">
         <h3>{t.view.projection}</h3>
@@ -109,10 +106,10 @@ export default function ViewSheet({ onClose }: { onClose(): void }) {
               <ToggleTile
                 key={k}
                 label={t.view[k]}
-                hint={k === 'surface' ? t.view.buildings3dHint : undefined}
-                checked={s.relief[k]}
+                hint={k === 'surface' ? t.view.buildings3dHint : ofStyle[k] ? v.partOf : undefined}
+                checked={s.relief[k] || !!ofStyle[k]}
                 // The engine keeps the globe smooth.
-                disabled={k === 'surface' && s.projection === 'globe'}
+                disabled={k === 'surface' ? s.projection === 'globe' : ofStyle[k]}
                 onChange={(on) => {
                   set({ relief: { ...s.relief, [k]: on } });
                   map?.setRelief({ [k]: on });
@@ -122,6 +119,22 @@ export default function ViewSheet({ onClose }: { onClose(): void }) {
           </div>
         </div>
       )}
+      <div className="section">
+        <h3>{v.profile}</h3>
+        <Segmented
+          label={v.profile}
+          value={s.profile}
+          onChange={(profile) => {
+            set({ profile });
+            map?.setProfile(profile);
+          }}
+          options={PROFILES.map((p) => ({ value: p, label: v.profiles[p] }))}
+        />
+        <p className="muted small">
+          {v.about[s.profile]}
+          {(s.profile === 'performance') !== (first === 'performance') && ` ${v.edges}`}
+        </p>
+      </div>
       {usable.length > 1 && dataset && !isWorld(dataset) && (
         <div className="section">
           <Select

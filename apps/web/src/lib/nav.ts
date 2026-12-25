@@ -1,9 +1,9 @@
-import type { Camera, LngLat } from '@jafari/maps';
+import type { Camera, LngLat, MapStyle } from '@jafari/maps';
 import type { Avoid, Profile, Vehicle } from './api';
 import { createStore, useStore } from './store';
 
-export type Panel = 'search' | 'object' | 'thing' | 'here' | 'route' | 'layers' | 'measure' | 'places' | 'view' | 'about' | 'stats';
-export type AdminTab = 'updates' | 'sources' | 'users' | 'keys' | 'audit';
+export type Panel = 'search' | 'object' | 'thing' | 'here' | 'route' | 'layers' | 'measure' | 'places' | 'view' | 'about' | 'stats' | 'analytics' | 'satellite' | 'command' | 'tour';
+export type AdminTab = 'updates' | 'sources' | 'hub' | 'users' | 'keys' | 'audit';
 
 export interface Thing {
   source: string;
@@ -36,12 +36,22 @@ export interface Nav {
   admin: AdminTab | null;
   /** The data source opened in the administration. */
   source: string | null;
+  /** A look the link asks for; `null`: that of the settings. */
+  style: MapStyle | null;
+  /** Time of the scene, milliseconds: where the Sun stands. Not the time of a forecast. */
+  time: number | null;
+  /** Where the divider between two pictures stands, 0..1 of the width. */
+  compare: number | null;
 }
 
-const PANELS: readonly Panel[] = ['search', 'object', 'thing', 'here', 'route', 'layers', 'measure', 'places', 'view', 'about', 'stats'];
+/** Parts that are being built: an address cannot open them. A part that is ready leaves the list. */
+const COMING: ReadonlySet<Panel | AdminTab> = new Set(['analytics', 'satellite', 'command', 'tour', 'hub'] as const);
+
+const PANELS = (['search', 'object', 'thing', 'here', 'route', 'layers', 'measure', 'places', 'view', 'about', 'stats', 'analytics', 'satellite', 'command', 'tour'] satisfies Panel[]).filter((p) => !COMING.has(p));
 const PROFILES: readonly Profile[] = ['car', 'truck', 'foot', 'bicycle'];
 const AVOID: readonly Avoid[] = ['motorway', 'unpaved', 'ferry'];
-const ADMIN: readonly AdminTab[] = ['updates', 'sources', 'users', 'keys', 'audit'];
+const ADMIN = (['updates', 'sources', 'hub', 'users', 'keys', 'audit'] satisfies AdminTab[]).filter((x) => !COMING.has(x));
+export const MAP_STYLES = ['midnight', 'light', 'satellite', 'tactical', 'terrain', 'mono'] as const satisfies readonly MapStyle[];
 export const MAX_POINTS = 25;
 /** As many as the server answers for at once. */
 export const MAX_LAYERS = 12;
@@ -67,6 +77,9 @@ export const EMPTY: Nav = {
   alt: 0,
   admin: null,
   source: null,
+  style: null,
+  time: null,
+  compare: null,
 };
 
 const point = (s: string | undefined): LngLat | null => {
@@ -76,6 +89,9 @@ const point = (s: string | undefined): LngLat | null => {
   return Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90 ? p : null;
 };
 const text = (p: LngLat, d = 5) => `${+p[1].toFixed(d)},${+p[0].toFixed(d)}`;
+
+/** Years a scene may be of. */
+const TIMES = [Date.UTC(1900, 0), Date.UTC(2100, 0)] as const;
 
 const LAYER_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
@@ -147,6 +163,11 @@ export function parse(hash: string): Nav {
   nav.admin = p.get('admin') === 'data' ? 'updates' : (ADMIN.find((x) => x === p.get('admin')) ?? null);
   const source = p.get('src');
   if (nav.admin === 'sources' && source && /^[a-z0-9-]{1,64}$/.test(source)) nav.source = source;
+  nav.style = MAP_STYLES.find((x) => x === p.get('st')) ?? null;
+  const time = /^\d{4}-\d\d-\d\dT\d\d:\d\dZ$/.test(p.get('t') ?? '') ? Date.parse(p.get('t')!) : NaN;
+  if (time >= TIMES[0] && time < TIMES[1]) nav.time = time;
+  const compare = p.get('cmp');
+  if (compare && /^[01](\.\d{1,4})?$/.test(compare) && Number(compare) <= 1) nav.compare = Number(compare);
   const panel = PANELS.find((x) => x === p.get('p')) ?? null;
   // A panel without its subject cannot be shown; a subject without a panel opens it.
   if (panel === 'object' || panel === 'here' || panel === 'thing') nav.panel = nav[panel] ? panel : null;
@@ -164,6 +185,9 @@ export function serialize(n: Nav): string {
   }
   if (n.dataset) add('d', n.dataset);
   if (Object.keys(n.layers).length) add('l', layersText(n.layers));
+  if (n.style) add('st', n.style);
+  if (n.time !== null) add('t', `${new Date(n.time).toISOString().slice(0, 16)}Z`);
+  if (n.compare !== null) add('cmp', +n.compare.toFixed(3));
   if (n.admin) add('admin', n.admin);
   if (n.admin === 'sources' && n.source) add('src', n.source);
   if (n.panel) add('p', n.panel);
@@ -216,10 +240,10 @@ function onPop() {
   const prev = nav.get();
   depth = history.state?.jm ?? 0;
   const next = parse(location.hash);
-  // "Back" returns to the previous task on the same map: layers switched since then stay.
+  // "Back" returns to the previous task on the same map: layers and looks switched since then stay.
   // An address typed or pasted by hand has no state and is taken as it is.
   const kept = history.state?.jm !== undefined;
-  if (kept) next.layers = prev.layers;
+  if (kept) Object.assign(next, { layers: prev.layers, style: prev.style, time: prev.time, compare: prev.compare });
   // The address omits what the open panel does not need; keep it in memory.
   if (next.panel !== 'route') Object.assign(next, { via: prev.via, profile: prev.profile, avoid: prev.avoid, vehicle: prev.vehicle, alt: prev.alt });
   if (next.panel !== 'search' && next.panel !== 'object') next.q = prev.q;

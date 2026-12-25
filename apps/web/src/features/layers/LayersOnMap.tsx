@@ -194,11 +194,10 @@ function MarksOnMap({ layer, marks, opacity }: { layer: CatalogLayer; marks: Lay
   return null;
 }
 
-function PictureOnMap({ layer, opacity }: { layer: CatalogLayer; opacity: number }) {
+export function PictureOnMap({ layer, opacity, id = `cat/${layer.id}`, order = 0 }: { layer: CatalogLayer; opacity: number; id?: string; order?: number }) {
   const map = useMap();
   const r = layer.raster;
   const at = useForecastTime(layer)?.at ?? null;
-  const id = `cat/${layer.id}`;
   // A part of the picture is there closer than the rest: outside it has nothing at those zooms.
   const closer = useMarks((s) => {
     const v = s.view?.bbox;
@@ -207,9 +206,9 @@ function PictureOnMap({ layer, opacity }: { layer: CatalogLayer; opacity: number
   });
   useEffect(() => {
     const part = closer ? r?.detail : null;
-    if (r) map?.setImageOverlay(id, { url: imageUrl(layer, at), minZoom: r.minZoom, maxZoom: part?.maxZoom ?? r.maxZoom, bounds: part?.bbox ?? r.bbox, opacity });
+    if (r) map?.setImageOverlay(id, { url: imageUrl(layer, at), minZoom: r.minZoom, maxZoom: part?.maxZoom ?? r.maxZoom, bounds: part?.bbox ?? r.bbox, opacity, order });
     // Another version has other addresses.
-  }, [map, id, r?.version, at, closer, opacity]);
+  }, [map, id, r?.version, at, closer, opacity, order]);
   useEffect(() => () => map?.setImageOverlay(id, null), [map, id]);
   return null;
 }

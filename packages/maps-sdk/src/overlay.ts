@@ -1,5 +1,5 @@
 import { parseColor } from './color.js';
-import type { ClusterOptions, LngLat, Overlay, RingOptions } from './types.js';
+import type { ClusterOptions, FillOverlay, LineOverlay, LngLat, PointsOverlay, RingOptions } from './types.js';
 
 export { parseColor };
 
@@ -21,6 +21,9 @@ export interface FlatOverlay {
 }
 
 const isPoint = (v: unknown): v is LngLat => Array.isArray(v) && typeof v[0] === 'number';
+
+/** What the engine takes as points, lines and areas. */
+type Overlay = LineOverlay | FillOverlay | PointsOverlay;
 
 /** Checks an overlay and flattens it for the engine. */
 export function flatten(o: Overlay): FlatOverlay {

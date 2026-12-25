@@ -1,0 +1,59 @@
+/* Themes of the map: small pictures of it in three columns */
+.styles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.styles__system {
+  grid-column: 1 / -1;
+}
+.style {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--jf-border-strong);
+  border-radius: var(--jf-radius-md);
+  font-size: var(--jm-text-small);
+  font-weight: 550;
+  line-height: 1.25;
+}
+.style img {
+  display: block;
+  width: 100%;
+  height: 64px;
+  object-fit: cover;
+}
+.style span {
+  padding: 6px 4px;
+  overflow-wrap: anywhere;
+}
+.style:hover:not(:disabled) {
+  background: var(--jf-surface-hover);
+}
+.style[aria-checked='true'] {
+  border-color: var(--jf-brand);
+  background: var(--jf-accent-soft);
+  box-shadow: 0 0 0 1px var(--jf-brand);
+  color: var(--jf-brand-soft-text);
+}
+.style:disabled {
+  cursor: default;
+}
+.style:disabled img {
+  filter: grayscale(1);
+  opacity: 0.4;
+}
+.style:disabled span {
+  color: var(--jf-text-secondary);
+}
+/* On a picture of any colour */
+.style__check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 2px;
+  border-radius: 50%;
+  background: var(--jf-brand);
+  color: var(--jf-brand-fg);
+}

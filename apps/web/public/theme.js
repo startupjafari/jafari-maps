@@ -6,7 +6,9 @@
     s = JSON.parse(localStorage.getItem('jm.settings') || '{}');
   } catch (e) {}
   var d = document.documentElement;
-  var light = s.theme === 'light' || (s.theme !== 'dark' && matchMedia('(prefers-color-scheme: light)').matches);
+  // A link may ask for a style of its own: STYLE_FACTS in src/lib/settings.ts.
+  var link = /[#&]st=(?:(light|terrain|mono)|midnight|satellite|tactical)(?=&|$)/.exec(location.hash);
+  var light = link ? !!link[1] : s.theme === 'light' || (s.theme !== 'dark' && matchMedia('(prefers-color-scheme: light)').matches);
   d.dataset.theme = light ? 'light' : 'dark';
   if (s.language) d.lang = s.language;
 })();

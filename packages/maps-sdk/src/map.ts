@@ -5,10 +5,11 @@ import { checkClasses } from './names.js';
 import { type FlatOverlay, flatten } from './overlay.js';
 import { type FlatPicture, PictureLoader, checkPicture, sameTiles } from './picture.js';
 import { type FlatPalette, flattenPalettes } from './palette.js';
-import { Sharpness } from './quality.js';
+import { QUALITY_OF, Sharpness } from './quality.js';
+import { type StyleSheet, sheetOf } from './styles.js';
 import type {
-  Bounds, Camera, ImageOverlay, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, Marker, MarkerOptions, Overlay, OverlayHit,
-  Padding, Palette, PickedFeature, Projection, Relief, Theme,
+  Atmosphere, Bounds, Camera, ImageOverlay, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, MapStyle, Marker, MarkerOptions,
+  Overlay, OverlayHit, Padding, Palette, PickedFeature, Playback, Profile, Projection, Relief, Theme,
 } from './types.js';
 
 const LABEL: Record<Language, string> = { kk: 'Карта', ru: 'Карта', en: 'Map' };
@@ -20,6 +21,8 @@ type Handlers = { [E in keyof MapEvents]: Set<(v: MapEvents[E]) => void> };
 /** Everything needed to build the engine again after the GPU was lost. */
 interface Look {
   theme: Theme;
+  /** Of `setStyle`; `null` after `setTheme`. */
+  style: StyleSheet | null;
   language: Language;
   hidden: Set<LayerGroup>;
   opacity: Map<LayerGroup, number>;
@@ -49,6 +52,16 @@ export async function createMap(options: MapOptions): Promise<JafariMap> {
 function full(p: number | Padding | undefined): Required<Padding> {
   if (typeof p === 'number') return { top: p, right: p, bottom: p, left: p };
   return { top: p?.top ?? 0, right: p?.right ?? 0, bottom: p?.bottom ?? 0, left: p?.left ?? 0 };
+}
+
+/** For what the engine learns in a later version of this stage: docs/P2_IMMERSIVE.md. */
+function notYet(): never {
+  throw new TypeError('not available');
+}
+
+function qualityOf(p: Profile) {
+  if (!Object.hasOwn(QUALITY_OF, p)) throw new TypeError(`Unknown profile: ${String(p)}`);
+  return QUALITY_OF[p];
 }
 
 function finite(...values: number[]): void {
@@ -109,8 +122,10 @@ class WebMap implements JafariMap {
       pitch: o.pitch ?? 0,
     };
     finite(...this.last.center, this.last.zoom, this.last.bearing, this.last.pitch);
+    const style = o.style === undefined ? null : sheetOf(o.style);
     this.look = {
-      theme: o.theme ?? 'dark',
+      theme: style?.theme ?? o.theme ?? 'dark',
+      style,
       language: o.language ?? 'ru',
       hidden: new Set(),
       opacity: new Map(),
@@ -125,7 +140,8 @@ class WebMap implements JafariMap {
       classes: new Map(),
       pictures: new Map(),
     };
-    const quality = o.quality ?? 'auto';
+    if (o.profile !== undefined && o.quality !== undefined) throw new TypeError('Give either a profile or a quality');
+    const quality = o.profile === undefined ? (o.quality ?? 'auto') : qualityOf(o.profile);
     if (!['auto', 'high', 'low'].includes(quality)) throw new TypeError(`Unknown quality: ${quality}`);
     this.sharpness = new Sharpness(quality, { ratio: devicePixelRatio, memory: (navigator as { deviceMemory?: number }).deviceMemory });
     const media = matchMedia('(prefers-reduced-motion: reduce)');
@@ -252,7 +268,7 @@ class WebMap implements JafariMap {
     const t = this.o.dataset.terrain;
     if (t) {
       engine.set_terrain(Float64Array.from(t.bbox), t.max_zoom);
-      engine.set_relief(l.relief.shading, l.relief.contours, l.relief.surface);
+      this.pushRelief(engine);
     }
     engine.set_padding(l.padding.top, l.padding.right, l.padding.bottom, l.padding.left);
     if (this.recovering) {
@@ -530,9 +546,33 @@ class WebMap implements JafariMap {
   // ------------------------------------------------------- appearance --
 
   setTheme(t: Theme): void {
-    this.look.theme = t;
+    this.dress(t, null);
+  }
+
+  setStyle(s: MapStyle): void {
+    const sheet = sheetOf(s);
+    this.dress(sheet.theme, sheet);
+  }
+
+  private dress(theme: Theme, style: StyleSheet | null): void {
+    const old = this.look.style;
+    this.look.theme = theme;
+    this.look.style = style;
     this.tint();
-    this.set((e) => e.set_theme(t === 'light'));
+    this.set((e) => {
+      e.set_theme(theme === 'light');
+      if (old === style) return;
+      this.pushPalettes(e);
+      this.pushRelief(e);
+    });
+  }
+
+  setProfile(p: Profile): void {
+    this.sharpness.use(qualityOf(p));
+    if (this.dead) return;
+    this.engine.set_budget(this.sharpness.budget);
+    this.resize();
+    this.wake();
   }
 
   setLanguage(l: Language): void {
@@ -571,9 +611,15 @@ class WebMap implements JafariMap {
   }
 
   private pushPalettes(e: Engine): void {
-    const { dark, light } = this.look.palettes;
-    e.set_palette(false, dark.names, dark.parts, dark.colors);
-    e.set_palette(true, light.names, light.parts, light.colors);
+    const { palettes, style } = this.look;
+    for (const theme of ['dark', 'light'] as const) {
+      const below = style?.theme === theme ? style.palette : null;
+      const above = palettes[theme];
+      // The last of two colours of one name counts.
+      const names = [...(below?.names ?? []), ...above.names];
+      const parts = Uint8Array.from([...(below?.parts ?? []), ...above.parts]);
+      e.set_palette(theme === 'light', names, parts, Uint32Array.from([...(below?.colors ?? []), ...above.colors]));
+    }
   }
 
   setBuildings3d(on: boolean): void {
@@ -593,6 +639,7 @@ class WebMap implements JafariMap {
   }
 
   setRelief(r: Partial<Relief>): void {
+    if ((r.exaggeration ?? 1) !== 1 || r.slopes) notYet();
     if (!this.o.dataset.terrain) return;
     const old = this.look.relief;
     const next: Relief = {
@@ -601,11 +648,47 @@ class WebMap implements JafariMap {
       surface: r.surface ?? old.surface,
     };
     this.look.relief = next;
-    this.set((e) => e.set_relief(next.shading, next.contours, next.surface));
+    this.set((e) => this.pushRelief(e));
+  }
+
+  private pushRelief(e: Engine): void {
+    if (!this.o.dataset.terrain) return;
+    const { shading, contours, surface } = this.relief();
+    e.set_relief(shading, contours, surface);
   }
 
   relief(): Relief {
-    return { ...this.look.relief };
+    const { relief, style } = this.look;
+    // What a map without heights cannot show is not on.
+    return this.o.dataset.terrain ? { ...relief, ...style?.relief } : { ...relief };
+  }
+
+  atmosphere(): Atmosphere {
+    return { stars: false, haze: false, sun: 'off', shadows: false };
+  }
+
+  setAtmosphere(): void {
+    notYet();
+  }
+
+  setSpin(): void {
+    notYet();
+  }
+
+  setCompare(): void {
+    notYet();
+  }
+
+  setWind(): void {
+    notYet();
+  }
+
+  play(): Playback {
+    return notYet();
+  }
+
+  setSelected(): void {
+    notYet();
   }
 
   elevation(p: LngLat): number | null {
@@ -621,6 +704,7 @@ class WebMap implements JafariMap {
       this.set((e) => e.remove_overlay(id));
       return;
     }
+    if (o.type === 'flows' || o.type === 'hexes' || o.type === 'heat') return notYet();
     const flat = flatten(o);
     this.look.overlays.set(id, flat);
     this.set((e) => this.pushOverlay(e, id, flat));
@@ -636,6 +720,7 @@ class WebMap implements JafariMap {
   }
 
   setImageOverlay(id: string, o: ImageOverlay | null): void {
+    if ((o?.light ?? 'always') !== 'always' || (o?.side ?? 'both') !== 'both') notYet();
     const old = this.look.pictures.get(id);
     const next = o && checkPicture(o, this.o.baseUrl);
     if (this.dead || (!old && !next)) return;
@@ -759,6 +844,8 @@ class WebMap implements JafariMap {
       gpuMemory: this.engine.gpu_bytes(),
       backend: this.backend,
       pixelRatio: this.size.ratio,
+      ambient: false,
+      reduced: [],
     };
   }
 

@@ -21,6 +21,7 @@ import { useTrip } from './features/route/follow';
 import { OptionsProvider } from './features/search/options';
 import { focusSearch, SEARCH_ID } from './features/search/SearchField';
 import { SearchSheet } from './features/search/SearchSheet';
+import { ON_MAP, PANELS } from './features/slots';
 import { RegionNotice } from './features/world/RegionNotice';
 import { t as dict, useHasDict, useT } from './i18n';
 import { datasets, loadDatasets, useDataset } from './lib/data';
@@ -36,25 +37,8 @@ import { framing, mapState, mount, type PinSpec, usePins } from './map/controlle
 import { useMe } from './map/me';
 
 const Admin = lazy(() => import('./features/admin/Admin'));
-/** Loaded on demand and, once the map is up, ahead of demand (see Workspace). */
-const chunks = {
-  route: () => import('./features/route/RouteSheet'),
-  layers: () => import('./features/layers/LayersSheet'),
-  thing: () => import('./features/object/ThingSheet'),
-  stats: () => import('./features/statistics/StatisticsSheet'),
-  places: () => import('./features/places/PlacesSheet'),
-  measure: () => import('./features/measure/MeasureSheet'),
-  view: () => import('./features/view/ViewSheet'),
-  about: () => import('./features/about/AboutSheet'),
-};
-const RouteSheet = lazy(chunks.route);
-const LayersSheet = lazy(chunks.layers);
-const ThingSheet = lazy(chunks.thing);
-const StatisticsSheet = lazy(chunks.stats);
-const PlacesSheet = lazy(chunks.places);
-const MeasureSheet = lazy(chunks.measure);
-const ViewSheet = lazy(chunks.view);
-const AboutSheet = lazy(chunks.about);
+const loadThing = () => import('./features/object/ThingSheet');
+const ThingSheet = lazy(loadThing);
 const TripOnMap = lazy(() => import('./features/route/Guide').then((m) => ({ default: m.TripOnMap })));
 const AuthDialog = lazy(() => import('./features/auth/AuthForm').then((m) => ({ default: m.AuthDialog })));
 const AuthForm = lazy(() => import('./features/auth/AuthForm').then((m) => ({ default: m.AuthForm })));
@@ -263,7 +247,7 @@ function Workspace() {
 
   const loaded = useStore(mapState, (s) => s.loaded);
   useEffect(() => {
-    if (loaded) for (const load of Object.values(chunks)) void load().catch(() => {});
+    if (loaded) for (const load of [loadThing, ...Object.values(PANELS).map((p) => p.load)]) void load().catch(() => {});
   }, [loaded]);
 
   const drag = {
@@ -369,6 +353,11 @@ function MapThings() {
   return (
     <>
       <LayersOnMap />
+      {ON_MAP.map(({ id, View }) => (
+        <Suspense key={id}>
+          <View />
+        </Suspense>
+      ))}
       <PlacesOnMap quiet={panel === 'measure'} />
       <MeasureOverlay editable={panel === 'measure'} />
       {going && (
@@ -391,21 +380,9 @@ function ActiveSheet() {
       return thing && <ThingSheet thing={thing} onClose={closePanel} />;
     case 'here':
       return here && <HereSheet point={here} onClose={closePanel} />;
-    case 'route':
-      return <RouteSheet onClose={closePanel} />;
-    case 'measure':
-      return <MeasureSheet onClose={closePanel} />;
-    case 'layers':
-      return <LayersSheet onClose={closePanel} />;
-    case 'stats':
-      return <StatisticsSheet onClose={closePanel} />;
-    case 'places':
-      return <PlacesSheet onClose={closePanel} />;
-    case 'view':
-      return <ViewSheet onClose={closePanel} />;
-    case 'about':
-      return <AboutSheet onClose={closePanel} />;
-    default:
-      return null;
+    default: {
+      const View = panel && PANELS[panel]?.View;
+      return View && <View onClose={closePanel} />;
+    }
   }
 }

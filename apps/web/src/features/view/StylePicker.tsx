@@ -1,0 +1,91 @@
+import type { MapStyle } from '@jafari/maps';
+import { Check, Monitor } from 'lucide-react';
+import { type KeyboardEvent, useEffect, useId } from 'react';
+import { useLang, useT } from '../../i18n';
+import { viewDict } from '../../i18n/view';
+import { nameOf } from '../../lib/catalog';
+import { useDataset } from '../../lib/data';
+import { MAP_STYLES } from '../../lib/nav';
+import { chooseStyle, type Settings, STYLE_FACTS, useStyle, useWantedStyle } from '../../lib/settings';
+import { Fresh } from '../layers/Fresh';
+import { followCatalog, useCatalog } from '../layers/store';
+import { groundPicture } from './ground';
+import light from './previews/light.webp';
+import midnight from './previews/midnight.webp';
+import mono from './previews/mono.webp';
+import satellite from './previews/satellite.webp';
+import tactical from './previews/tactical.webp';
+import terrain from './previews/terrain.webp';
+import './view.css';
+
+/** Taken from the map itself: apps/web/scripts/previews.mjs. */
+const PREVIEWS: Record<MapStyle, string> = { midnight, light, satellite, tactical, terrain, mono };
+type Choice = Settings['style'];
+const CHOICES: readonly Choice[] = ['system', ...MAP_STYLES];
+
+/** Six looks of the map with small pictures of it, and the one that follows the device. */
+export function StylePicker() {
+  const t = useT();
+  const lang = useLang();
+  const v = viewDict[lang];
+  const why = useId();
+  const wanted = useWantedStyle();
+  const shown = useStyle();
+  const dataset = useDataset();
+  const { catalog, error } = useCatalog((s) => s);
+  useEffect(followCatalog, []);
+  const picture = catalog && groundPicture(catalog.layers);
+  const value = wanted === 'system' ? wanted : shown;
+  const closed = (c: Choice) => c === 'satellite' && !picture;
+
+  const keys = (e: KeyboardEvent<HTMLElement>) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const open = CHOICES.filter((c) => !closed(c));
+    const next = open[(Math.max(0, open.indexOf(value)) + step + open.length) % open.length]!;
+    chooseStyle(next);
+    e.currentTarget.querySelector<HTMLElement>(`[data-style="${next}"]`)?.focus();
+  };
+  const item = (c: Choice) => ({
+    type: 'button' as const,
+    role: 'radio',
+    'data-style': c,
+    'aria-checked': c === value,
+    'aria-describedby': closed(c) ? why : undefined,
+    disabled: closed(c),
+    tabIndex: c === value ? 0 : -1,
+    onClick: () => chooseStyle(c),
+  });
+
+  return (
+    <>
+      <div role="radiogroup" aria-label={t.view.theme} className="styles" onKeyDown={keys}>
+        <button {...item('system')} className="tile styles__system">
+          <Monitor size={18} aria-hidden />
+          {t.view.system}
+          {value === 'system' && <Check size={16} aria-hidden />}
+        </button>
+        {MAP_STYLES.map((s) => (
+          <button key={s} {...item(s)} className="style">
+            <img src={PREVIEWS[s]} alt="" width={200} height={128} draggable={false} />
+            <span>{v.styles[s]}</span>
+            {s === value && <Check className="style__check" size={16} strokeWidth={3} aria-hidden />}
+          </button>
+        ))}
+      </div>
+      {STYLE_FACTS[shown].picture && picture?.raster && (
+        <p className="muted small">
+          {v.picture}: {nameOf(picture.names, lang, picture.id)}. <Fresh time={picture.time} />. {v.blurred(Math.max(picture.raster.maxZoom, picture.raster.detail?.maxZoom ?? 0))}
+        </p>
+      )}
+      {Object.keys(STYLE_FACTS[shown].relief).length > 0 && dataset && !dataset.terrain && <p className="muted small">{v.noHeights}</p>}
+      {!picture && (
+        <p className="muted small" id={why}>
+          {catalog && !catalog.preparing ? v.noPicture : error && error.code !== 'preparing' ? v.unknown : v.looking}
+          {wanted === 'satellite' && shown !== 'satellite' && ` ${v.instead}`}
+        </p>
+      )}
+    </>
+  );
+}

@@ -34,4 +34,8 @@ docs/SOURCES.md and are shown with every layer. Samples of answers in
 crates/dataengine/tests/data keep the licenses of their sources (see the
 README there).
 
+Small pictures of the map themes (apps/web/src/features/view/previews): © OpenStreetMap
+contributors, Overture Maps Foundation, Copernicus WorldDEM-30 as above;
+satellite.webp also NASA Earth Observatory (Blue Marble).
+
 Flag images: flag-icons, Copyright (c) 2013 Panayiotis Lipiridis, MIT License.

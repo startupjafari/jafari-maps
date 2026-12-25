@@ -8,6 +8,10 @@ export type Bounds = [number, number, number, number];
 export type Theme = 'dark' | 'light';
 export type Language = 'kk' | 'ru' | 'en';
 export type Projection = 'mercator' | 'globe';
+/** Looks of the whole map: colours and what is switched on with them, see `setStyle`. */
+export type MapStyle = 'midnight' | 'light' | 'satellite' | 'tactical' | 'terrain' | 'mono';
+/** What the device may be asked for: an upper bound, not a promise. */
+export type Profile = 'performance' | 'balanced' | 'ultra';
 export type LayerGroup = 'poi' | 'buildings' | 'labels' | 'transit' | 'landcover';
 
 /** Space in CSS pixels covered by panels: the map centre moves out of it. */
@@ -56,6 +60,28 @@ export interface Relief {
   contours: boolean;
   /** Mountains rise when the map is tilted, from zoom 7. Not on the globe. */
   surface: boolean;
+  /** How many times higher the raised mountains are, 1..3. Default 1. */
+  exaggeration?: number;
+  /** Colours for how steep the ground is. */
+  slopes?: boolean;
+}
+
+export interface Atmosphere {
+  stars: boolean;
+  haze: boolean;
+  /** `off`: the light of the map; a date: the Sun stands where it was then; `now`: it follows the clock. */
+  sun: 'off' | 'now' | Date;
+  shadows: boolean;
+}
+
+/** Where the Sun is, `sunAt`. Degrees. */
+export interface SunPosition {
+  /** The place that has it overhead. */
+  subsolar: LngLat;
+  /** Above the horizon. */
+  elevation(p: LngLat): number;
+  /** Clockwise from north. */
+  azimuth(p: LngLat): number;
 }
 
 export interface MapOptions {
@@ -69,6 +95,8 @@ export interface MapOptions {
   bearing?: number;
   pitch?: number;
   theme?: Theme;
+  /** Goes before `theme`, see `setStyle`. */
+  style?: MapStyle;
   language?: Language;
   /** False turns off gestures and the keyboard. Default true. */
   interactive?: boolean;
@@ -88,6 +116,8 @@ export interface MapOptions {
    * `high` never does that; `low` starts at one pixel per CSS pixel with little memory.
    */
   quality?: Quality;
+  /** Default `balanced`, see `setProfile`. Together with `quality` it is a `TypeError`. */
+  profile?: Profile;
 }
 
 export type Quality = 'auto' | 'high' | 'low';
@@ -199,7 +229,70 @@ export interface ClusterOptions {
   /** Colour of the number, default `textColor` of the overlay. The disc has the colour and the outline of the overlay. */
   textColor?: string;
 }
-export type Overlay = LineOverlay | FillOverlay | PointsOverlay;
+/** Light that runs along lines. */
+export interface FlowOverlay extends OverlayBase {
+  type: 'flows';
+  /** Two points are an arc, more are a line through all of them. */
+  coordinates: LngLat[][];
+  arc?: boolean;
+  /** Of an arc, as a share of its length, default 0.2. */
+  height?: number;
+  /** The lists have one entry for every line. */
+  widths?: readonly number[];
+  colors?: readonly string[];
+  /** CSS pixels a second; 0 stands still. */
+  speed?: number;
+}
+export interface HexOverlay extends OverlayBase {
+  type: 'hexes';
+  /** Indexes of H3, hexadecimal. */
+  cells: readonly string[];
+  /** One for every cell. */
+  colors: readonly string[];
+  /** Metres; without them the cells are flat. */
+  heights?: readonly number[];
+}
+export interface HeatOverlay {
+  type: 'heat';
+  coordinates: LngLat[];
+  weights?: readonly number[];
+  /** CSS pixels, default 30. */
+  radius?: number;
+  /** From the coldest to the hottest, 2..16 colours. */
+  ramp: readonly string[];
+  opacity?: number;
+  order?: number;
+}
+export type Overlay = LineOverlay | FillOverlay | PointsOverlay | FlowOverlay | HexOverlay | HeatOverlay;
+
+/** Metres a second to the east and to the north, row by row from the north; `NaN`: no data. */
+export interface WindField {
+  bounds: Bounds;
+  columns: number;
+  rows: number;
+  east: Float32Array;
+  north: Float32Array;
+}
+
+/** One stop of the camera; what is left out stays as it is. */
+export interface Shot {
+  center?: LngLat;
+  zoom?: number;
+  bearing?: number;
+  pitch?: number;
+  /** Of the way here. */
+  ms?: number;
+  /** Milliseconds to stay. */
+  hold?: number;
+  sun?: Date;
+  /** Degrees to turn around the centre while it stays. */
+  orbit?: number;
+}
+export interface Playback {
+  done: Promise<'finished' | 'stopped'>;
+  stop(): void;
+  pause(on: boolean): void;
+}
 
 /**
  * Pictures in tiles of the Mercator world (z/x/y as everywhere, 256 pixels), PNG, JPEG or WebP, from the server of the map. They lie
@@ -217,13 +310,17 @@ export interface ImageOverlay {
   opacity?: number;
   /** Among pictures: larger is above. Default 0. */
   order?: number;
+  /** `night`: shines only where the Sun is down. Default `always`. */
+  light?: 'always' | 'night';
+  /** Of the divider that `setCompare` puts on the map. Default `both`. */
+  side?: 'both' | 'left' | 'right';
 }
 
 /** A part of an overlay on the screen. */
 export interface OverlayHit {
   /** Id given to `setOverlay`. */
   overlay: string;
-  type: 'point' | 'cluster' | 'line' | 'area';
+  type: 'point' | 'cluster' | 'line' | 'area' | 'flow' | 'hex';
   /** Number of the point, the line or the polygon in `coordinates`; also for a ready group of `counts`. `null` for a group that `cluster` made. */
   index: number | null;
   /** Points in a group; otherwise 1. */
@@ -293,6 +390,10 @@ export interface MapStats {
   backend: string;
   /** Pixels per CSS pixel the map is drawn with now; less than the screen has while the GPU cannot keep up. */
   pixelRatio: number;
+  /** An effect moves although nothing else does; `idle` does not wait for it. */
+  ambient: boolean;
+  /** Effects the map has given up to stay fluent. */
+  reduced: string[];
 }
 
 export interface JafariMap {
@@ -307,7 +408,19 @@ export interface JafariMap {
   project(p: LngLat): [number, number];
   unproject(p: [number, number]): LngLat;
   queryFeatures(point: [number, number], radius?: number): PickedFeature[];
+  /** Light or dark, in the usual colours. Ends a style. */
   setTheme(t: Theme): void;
+  /**
+   * A theme, its colours and what is switched on with them. Colours of `setPalette` lie above it. The relief that a style switches on
+   * is on while the style is; `setRelief` keeps its own state below it. `satellite` has labels and lines for a picture of the ground,
+   * which the application adds with `setImageOverlay`.
+   */
+  setStyle(s: MapStyle): void;
+  /**
+   * `performance`: one pixel per CSS pixel and little memory; `balanced`: as sharp as the device manages; `ultra`: always sharp. Edges
+   * are smoothed as the profile at the creation of the map asked.
+   */
+  setProfile(p: Profile): void;
   setLanguage(l: Language): void;
   setGroupVisible(group: LayerGroup, on: boolean): void;
   /** 0..1; independent of `setGroupVisible`. */
@@ -331,6 +444,20 @@ export interface JafariMap {
    * The data is a surface model: roofs and tree tops count as ground.
    */
   elevation(p: LngLat): number | null;
+  /** Everything is off at first. Methods marked "not yet" throw a `TypeError` in this version. */
+  atmosphere(): Atmosphere;
+  /** Not yet. */
+  setAtmosphere(a: Partial<Atmosphere>): void;
+  /** Not yet. Degrees a second, on the globe only; any movement of the camera ends it, so does 0. */
+  setSpin(speed: number): void;
+  /** Not yet. Where the divider stands, 0..1 of the width; `null`: there is none. */
+  setCompare(at: number | null): void;
+  /** Not yet. */
+  setWind(f: WindField | null, o?: { color?: string; density?: number }): void;
+  /** Not yet. Shows one shot after another until a gesture stops it. */
+  play(shots: readonly Shot[], o?: { loop?: boolean }): Playback;
+  /** Not yet. Objects of the map to stand out. */
+  setSelected(ids: readonly string[]): void;
   /** The same id again replaces the overlay at once, without a frame in between, and keeps its place among those of the same `order`. */
   setOverlay(id: string, o: Overlay | null): void;
   /**
