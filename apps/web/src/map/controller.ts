@@ -117,16 +117,16 @@ export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Ha
     mapState.set({ map: m, error: null, profile: s.profile });
     // `load` waits for everything that moves, also for the layers over the map, and those may come one after another.
     // The map itself is there when its tiles are and no more of them come.
-    let tiles = 0;
-    let last = performance.now();
+    let [tiles, same, since] = [0, 0, 0];
     const drawn = setInterval(() => {
-      const now = performance.now();
       const n = m.stats().tiles;
-      // A step that comes late says that the page was busy, not that nothing came.
-      if (n > 0 && n === tiles && now - last < 900) mapState.set({ loaded: true });
+      same = n > 0 && n === tiles ? same + 1 : 0;
+      tiles = n;
+      if (n > 0 && !since) since = performance.now();
+      // On a slow computer tiles may come one by one for long: an unfinished map is better than none.
+      if (same >= 2 || (since && performance.now() - since > 3000)) mapState.set({ loaded: true });
       if (mapState.get().loaded) clearInterval(drawn);
-      [tiles, last] = [n, now];
-    }, 400);
+    }, 250);
     off.push(() => clearInterval(drawn));
   })().catch((e: unknown) => {
     if (gone) return;
