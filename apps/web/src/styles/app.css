@@ -130,20 +130,6 @@ code {
 .credit__text > span > a {
   white-space: nowrap;
 }
-.veil {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  background: var(--jf-bg-subtle);
-  color: var(--jf-text-secondary);
-}
-.veil__text {
-  display: grid;
-  gap: 12px;
-  justify-items: center;
-}
 .stage__state {
   position: absolute;
   inset: 0;

@@ -2,6 +2,7 @@ import type { MapPointerEvent, PickedFeature } from '@jafari/maps';
 import { Button, Mark, Note, Skeleton, State, Toaster, toast, TooltipLayer } from '@jafari/maps-ui';
 import { DatabaseZap, FileUp, MonitorX, WifiOff } from 'lucide-react';
 import { type DragEvent, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Veil } from './features/start/Veil';
 import { openAuth, useAuthOpen } from './features/auth/store';
 import { Boundary } from './features/Boundary';
 import { Console, MapControls, Position, ScaleBar } from './features/console/Console';
@@ -315,14 +316,7 @@ function MapNotices() {
     );
   return (
     <>
-      {!loaded && (
-        <div className="veil" role="status">
-          <span className="veil__text">
-            <Skeleton width={120} height={4} />
-            {t.map.drawing}
-          </span>
-        </div>
-      )}
+      <Veil done={loaded} />
       {online && loaded && <RegionNotice />}
       {!online && (
         <div className="notice" role="status">
