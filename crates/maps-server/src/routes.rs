@@ -2,8 +2,8 @@
 
 use crate::App;
 use crate::api::{
-    account, analytics, catalog, data_center, fields, geo, manage, personal, sources, statistics,
-    system, updates, world,
+    account, analytics, catalog, data_center, fields, geo, hub, manage, personal, sources,
+    statistics, system, updates, world,
 };
 use crate::api::{events, tracks};
 use crate::auth::{Access, guard};
@@ -278,6 +278,8 @@ fn main_routes() -> Vec<Route> {
             data,
             updates::token_delete,
         ),
+        route(GET, "/api/v1/hub", data, hub::hub),
+        route(POST, "/api/v1/hub/install", data, hub::install),
         route(GET, "/api/v1/data/history", look, updates::history),
         route(POST, "/api/v1/data/trust", trust, updates::trust_add),
         route(

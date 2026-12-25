@@ -52,7 +52,7 @@ pub struct Source {
     #[serde(default)]
     pub id: String,
     #[serde(default)]
-    version: String,
+    pub version: String,
     #[serde(default)]
     pub license: String,
     pub attribution: String,

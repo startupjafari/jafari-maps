@@ -35,7 +35,7 @@ impl Part {
         Self::Routing,
     ];
 
-    const fn file(self) -> &'static str {
+    pub const fn file(self) -> &'static str {
         match self {
             Self::Features | Self::Fusion => "features.jgf",
             Self::Tiles => "tiles.jgf",
@@ -64,7 +64,7 @@ pub fn region_dir(data: &Path, region: &str) -> Result<PathBuf> {
     Ok(data.join("datasets").join(plain(region)?))
 }
 
-fn known(region: &str) -> Result<&'static registry::Region> {
+pub fn known(region: &str) -> Result<&'static registry::Region> {
     registry::region(region).with_context(|| {
         tr!(
             kk: "{region:?} өңірі белгісіз; `jmaps regions` қараңыз",
@@ -85,7 +85,8 @@ pub fn regions() -> Result<()> {
 pub struct Fetch {
     pub region: String,
     /// Download the heights of the country (Copernicus DEM, gigabytes)
-    /// instead of its map.
+    /// instead of its map; for `planet` those of the whole world for small
+    /// scales (ETOPO 2022, 466 MB).
     #[arg(long, conflicts_with = "source")]
     pub terrain: bool,
     /// Download one more source for the region instead of its map.
@@ -143,6 +144,10 @@ pub fn fetch(data: &Path, o: &Fetch) -> Result<()> {
     let client = fetch::Client::default();
     let region = known(&o.region)?;
     let confirmed = o.confirm_mb.map(|m| m.saturating_mul(1_000_000));
+    if o.terrain && region.origin == registry::Origin::Planet {
+        let plan = fetch::plan_etopo(&client)?;
+        return transfer(&client, &plan, data, confirmed);
+    }
     match o.source {
         Some(Extra::Overture) => return fetch_overture(&client, region, data, &o.kinds, confirmed),
         Some(Extra::Geonames) => {
@@ -257,6 +262,8 @@ pub enum Brought {
     Openaddresses,
     Geonames,
     Wikidata,
+    /// Heights of the whole world; the region is `planet`.
+    Etopo,
 }
 
 impl Brought {
@@ -267,6 +274,7 @@ impl Brought {
             Self::Openaddresses => Extra::Openaddresses.source(),
             Self::Geonames => Extra::Geonames.source(),
             Self::Wikidata => Extra::Wikidata.source(),
+            Self::Etopo => &registry::ETOPO,
         }
     }
 }
@@ -334,26 +342,29 @@ pub fn import(data: &Path, o: &Import) -> Result<()> {
         }
         (_, own) => own,
     };
+    let mut place = region.id;
     if o.source == Brought::Osm {
         check_map(region, &o.version, &o.files)?;
+    } else if o.source == Brought::Etopo {
+        let ([file], registry::Origin::Planet) = (&o.files[..], region.origin) else {
+            bail!(tr!(
+                kk: "бұл — бүкіл әлемнің бір файлы, өңірі `planet`",
+                ru: "это один файл на весь мир, регион — `planet`",
+                en: "this is one file for the whole world, its region is `planet`"))
+        };
+        geosource::geotiff::GeoTiff::open(file).with_context(|| file.display().to_string())?;
+        place = crate::world::HEIGHTS;
     } else {
         geofusion::sources::check(source, region, &o.files)?;
     }
-    let dir = fetch::import(
-        data,
-        source,
-        region.id,
-        plain(&o.version)?,
-        license,
-        &o.files,
-    )?;
+    let dir = fetch::import(data, source, place, plain(&o.version)?, license, &o.files)?;
     println!("{}: {license}\n  {}", source.name, dir.display());
     Ok(())
 }
 
 /// Prints how far a transfer is. Large ones take hours: a line for every
 /// percent then, else for every ten.
-fn percent(bytes: u64) -> impl Fn(u64, u64) + Sync {
+pub fn percent(bytes: u64) -> impl Fn(u64, u64) + Sync {
     let parts = if bytes > 1_000_000_000 { 100 } else { 10 };
     let last = Mutex::new(0);
     move |done: u64, all: u64| {
@@ -391,7 +402,7 @@ fn transfer(
 }
 
 /// The newest downloaded version whose PBF file is complete.
-fn newest_source(data: &Path, region: &str) -> Result<String> {
+pub fn newest_source(data: &Path, region: &str) -> Result<String> {
     let dir = data.join("sources/osm").join(region);
     let mut found: Vec<String> = std::fs::read_dir(&dir)
         .with_context(|| {
@@ -408,7 +419,7 @@ fn newest_source(data: &Path, region: &str) -> Result<String> {
         kk: "толық бастапқы файл жоқ", ru: "нет полного исходного файла", en: "no complete source file"))
 }
 
-fn pbf_path(data: &Path, region: &str, version: &str) -> PathBuf {
+pub fn pbf_path(data: &Path, region: &str, version: &str) -> PathBuf {
     let stem = registry::region(region).map(registry::Region::file_stem);
     let stem = stem.unwrap_or(region);
     data.join("sources/osm")
@@ -475,7 +486,7 @@ fn blake3_of(path: &Path) -> Result<String> {
 
 /// The same file under another name, without a copy where possible. Finished
 /// files are only replaced, never written to, so they can be shared.
-fn share(from: &Path, to: &Path) -> Result<()> {
+pub fn share(from: &Path, to: &Path) -> Result<()> {
     let tmp = tempfile::tempdir_in(to.parent().context("no parent directory")?)?;
     let new = tmp.path().join("file");
     if std::fs::hard_link(from, &new).is_err() {
@@ -720,7 +731,7 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
             m.sources.retain(|s| had || s.id != cldr);
         }
         if old.files.contains_key(manifest::TERRAIN) {
-            heights = old.sources.iter().find(|s| s.id == dem.id).cloned();
+            heights = old.heights().cloned();
         }
     }
     let mut osm = PathBuf::new();
@@ -978,7 +989,7 @@ pub fn no_current(region: &str) -> String {
         en: "{region} has no current version")
 }
 
-fn current(dir: &Path) -> Option<String> {
+pub fn current(dir: &Path) -> Option<String> {
     let v = std::fs::read_to_string(dir.join("current")).ok()?;
     Some(v.trim().to_owned())
 }

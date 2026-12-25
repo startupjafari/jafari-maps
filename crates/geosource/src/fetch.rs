@@ -318,6 +318,23 @@ pub fn plan_natural_earth() -> Plan {
     }
 }
 
+/// Heights of the whole world. The size is asked: the plan says what it takes
+/// before anything is downloaded.
+pub fn plan_etopo(client: &Client) -> Result<Plan> {
+    let url = registry::ETOPO_URL;
+    Ok(Plan {
+        source: &registry::ETOPO,
+        region: "world".into(),
+        version: registry::ETOPO_VERSION.into(),
+        files: vec![Remote {
+            name: url.rsplit('/').next().unwrap_or(url).into(),
+            url: url.into(),
+            bytes: client.head(url)?.size()?,
+            checksum: Checksum::Unpublished,
+        }],
+    })
+}
+
 /// Elevation cells of a country with a margin. `outlines` is the directory of
 /// [`plan_natural_earth`]. The second value counts cells the source does not
 /// have: open sea, or not released.
@@ -481,7 +498,7 @@ pub fn download(
 }
 
 /// Fails when `need` more bytes would fill the disk.
-pub(crate) fn check_space(dir: &Path, need: u64) -> Result<()> {
+pub fn check_space(dir: &Path, need: u64) -> Result<()> {
     if need > 0
         && let Some(free) = free_space(dir)?
         && free < need.saturating_add(RESERVE)
@@ -658,6 +675,22 @@ pub fn import(
     }
     write_files(source, region, version, license, records, &dir)?;
     Ok(dir)
+}
+
+/// Records a file that was made here out of files of the source, not brought.
+pub fn record_made(
+    source: &'static Source,
+    region: &str,
+    version: &str,
+    name: &str,
+    dir: &Path,
+) -> Result<()> {
+    let mut file = File::open(dir.join(name))?;
+    let record = serde_json::json!({
+        "name": name, "url": null, "bytes": file.metadata()?.len(),
+        "checksum": Checksum::Sha256(hash::<Sha256>(&mut file)?),
+    });
+    write_files(source, region, version, source.license, vec![record], dir)
 }
 
 /// GeoNames of a country: places, and their names by language.

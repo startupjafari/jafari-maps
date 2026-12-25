@@ -23,10 +23,10 @@ use zeroize::Zeroizing;
 
 /// What the repository said last.
 #[derive(Clone)]
-struct Checked {
+pub(super) struct Checked {
     at: Instant,
-    time: i64,
-    answer: Result<Arc<Vec<Entry>>, String>,
+    pub(super) time: i64,
+    pub(super) answer: Result<Arc<Vec<Entry>>, String>,
 }
 
 #[derive(Default)]
@@ -91,7 +91,7 @@ impl App {
     }
 
     /// `None`: there is no repository.
-    fn checked(&self) -> Option<Checked> {
+    pub(super) fn checked(&self) -> Option<Checked> {
         let (url, repo) = self.repository()?;
         let cache = &self.updates;
         if let Some(c) = cache.fresh() {
@@ -143,7 +143,11 @@ impl App {
         Ok(())
     }
 
-    fn entry_state(&self, e: &Entry, sources: &[Arc<dataengine::SourceState>]) -> &'static str {
+    pub(super) fn entry_state(
+        &self,
+        e: &Entry,
+        sources: &[Arc<dataengine::SourceState>],
+    ) -> &'static str {
         let on_disk = |v: &str| {
             let region = self.config.data_dir.join("datasets").join(&e.id);
             region.join(v).join("manifest.json").is_file()

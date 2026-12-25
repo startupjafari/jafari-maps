@@ -571,7 +571,7 @@ pub async fn upload_delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn job_json(j: &Job) -> Value {
+pub(super) fn job_json(j: &Job) -> Value {
     json!({
         "id": j.id, "kind": j.spec.kind(), "target": j.spec.target(), "state": j.state,
         "done": j.done, "total": j.total, "error": j.error, "created": time(j.created),
@@ -590,7 +590,10 @@ pub async fn job_create(
     Body(spec): Body<Spec>,
 ) -> ApiResult<Response> {
     match &spec {
-        Spec::Install { file, .. } => package_file(file)?,
+        Spec::Install { file, after, .. } => {
+            package_file(file)?;
+            after.as_deref().map_or(Ok(()), package_file)?;
+        }
         Spec::Pictures { file, .. } => pictures_file(file)?,
         Spec::Download { package } => {
             package_file(package)?;

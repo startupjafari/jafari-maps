@@ -999,3 +999,105 @@ async fn what_is_here_does_not_wait_behind_searches() {
     assert!(std::time::Instant::now() < end);
     drop(release);
 }
+
+/// The same height everywhere, on the zooms 0 to `max_zoom`.
+fn write_level(path: &Path, height: f32, max_zoom: u8, bbox: Value) {
+    use geoformat::raster::{BLOBS, HeightTile, SAMPLES};
+    let tile = HeightTile::new(vec![height; SAMPLES * SAMPLES]).unwrap();
+    let blob = tile.encode(30, 3).unwrap();
+    let mut w = ContainerWriter::create(path, FileKind::Raster).unwrap();
+    let meta = json!({"max_zoom": max_zoom, "bbox": bbox}).to_string();
+    w.section(*b"META", meta.as_bytes()).unwrap();
+    let mut keys = Vec::new();
+    for z in 0..=max_zoom {
+        for (x, y) in (0..1u32 << z).flat_map(|x| (0..1u32 << z).map(move |y| (x, y))) {
+            keys.push(TileId { z, x, y }.key());
+        }
+    }
+    keys.sort_unstable();
+    let mut b = w.blobs(BLOBS).unwrap();
+    keys.iter().for_each(|k| b.push(*k, &blob).unwrap());
+    b.finish().unwrap();
+    w.finish().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn heights_of_the_overview_lie_under_those_of_countries() {
+    use geoformat::raster::{HeightTile, SAMPLES};
+    let at = |lon, lat, z| {
+        let p = geocore::WorldPoint::from_coord(Coord::from_degrees(lon, lat));
+        let t = TileId::containing(p, z);
+        (t.z, t.x, t.y)
+    };
+    let s = TestServer::with(|d, _| {
+        let data = d.join("data");
+        for side in sides() {
+            let dir = publish_side(&data, &side, "1", false);
+            if side.id == "west" {
+                let sources = |dir: &Path| -> Value {
+                    let m = std::fs::read(dir.join("manifest.json")).unwrap();
+                    serde_json::from_slice(&m).unwrap()
+                };
+                let before = sources(&dir);
+                write_level(&dir.join("terrain.jgf"), 500.0, 4, json!([60, 40, 77, 50]));
+                write_manifest(&dir, side.id, "1");
+                edit(&dir, |v| {
+                    for k in ["names", "bbox", "max_zoom"] {
+                        v[k] = before[k].clone();
+                    }
+                });
+            }
+        }
+        publish_base(&data);
+        let base = data.join("datasets").join(BASE).join("1");
+        let m = std::fs::read(base.join("manifest.json")).unwrap();
+        let before: Value = serde_json::from_slice(&m).unwrap();
+        write_level(&base.join("terrain.jgf"), 100.0, 3, json!([-180, -90, 180, 90]));
+        write_manifest(&base, BASE, "1");
+        edit(&base, |v| {
+            for k in ["names", "bbox", "max_zoom", "sources"] {
+                v[k] = before[k].clone();
+            }
+            let etopo = json!({"id": "etopo", "version": "2022.1", "license": "CC0-1.0",
+                "attribution": "NOAA NCEI, ETOPO 2022", "url": "https://doi.org/10.25921/fd45-gt74"});
+            v["sources"].as_array_mut().unwrap().push(etopo);
+        });
+    })
+    .await;
+    let mut c = s.client();
+    let list = c.get("/api/v1/datasets").await.json();
+    let world = list.as_array().unwrap().iter().find(|d| d["id"] == "world");
+    let world = world.unwrap();
+    let whole = json!({"max_zoom": 4, "bbox": [-180.0, -90.0, 180.0, 90.0]});
+    assert_eq!(world["terrain"], whole);
+    let credits = world["attribution"].to_string();
+    assert!(credits.contains("ETOPO"), "{credits}");
+    let version = world["version"].as_str().unwrap().to_owned();
+    let url = |(z, x, y): (u8, u32, u32)| format!("/api/v1/terrain/world/{version}/{z}/{x}/{y}");
+    let heights = |r: &[u8]| {
+        let t = HeightTile::decode(r).unwrap();
+        let first = t.heights()[0];
+        assert!(t.heights().iter().all(|h| (h - first).abs() < 0.2));
+        first.round() as i32
+    };
+    // Paris: only the overview, and only as deep as that goes.
+    let paris = at(2.35, 48.85, 3);
+    let r = c.get(&url(paris)).await;
+    assert_eq!((r.status, heights(&r.body)), (200, 100));
+    let deep = at(2.35, 48.85, 4);
+    assert_eq!(c.get(&url(deep)).await.status, 204);
+    // A tile with both countries, of which one has heights of its own.
+    for z in [3, 4] {
+        let r = c.get(&url(at(70.0, 45.0, z))).await;
+        assert_eq!((r.status, heights(&r.body)), (200, 500), "{z}");
+    }
+    // The other country has the overview.
+    let east = at(100.0, 45.0, 3);
+    assert_eq!(heights(&c.get(&url(east)).await.body), 100);
+    // Heights of a place are never those of a square of two kilometres.
+    let ask = json!({"points": [[65.0, 45.0], [2.35, 48.85]]});
+    let r = c.post("/api/v1/elevation?dataset=world", ask).await.json();
+    assert_eq!(r["heights"][1], Value::Null);
+    assert_eq!(r["heights"][0].as_f64().unwrap().round(), 500.0);
+    assert_eq!(SAMPLES, 257);
+}

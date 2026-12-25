@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Changes when tiles are put together in another way.
-const EDITION: u32 = 3;
+const EDITION: u32 = 4;
 
 pub struct World {
     pub base: Arc<Dataset>,
@@ -96,7 +96,9 @@ impl World {
         self.partition.owner(c).map(|n| &self.members[n])
     }
 
-    /// Heights at any of these places, the best source first.
+    /// Heights at any of these places, the best source first. Those of the
+    /// overview are not among them: they are for drawing, a sample of theirs
+    /// is the mean of a square of two kilometres.
     pub fn grounds(&self, points: &[[f64; 2]]) -> Vec<Arc<Dataset>> {
         let mut out: Vec<usize> = Vec::new();
         for p in points {
@@ -115,7 +117,7 @@ impl World {
     }
 
     pub fn terrain(&self) -> Option<TerrainInfo> {
-        let mut all = self.members.iter().filter_map(|d| d.terrain.as_ref());
+        let mut all = self.all().filter_map(|d| d.terrain.as_ref());
         let mut out = all.next()?.info;
         for t in all {
             out.max_zoom = out.max_zoom.max(t.info.max_zoom);

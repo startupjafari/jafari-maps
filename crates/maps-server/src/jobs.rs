@@ -32,6 +32,9 @@ pub enum Spec {
         /// Switch to the new version of a map. Layers always switch at once.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         activate: bool,
+        /// Waits for the unfinished job of this package, on which it is based.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
     },
     /// A database of tiles by days as versions of a source.
     Pictures {
@@ -99,6 +102,15 @@ impl Spec {
             } => dataset == id && (version == v || base.as_deref() == Some(v)),
         }
     }
+}
+
+/// Is an installation to wait for this earlier job, even a paused one?
+fn comes_before(before: &Spec, s: &Spec) -> bool {
+    let Spec::Install { file, after, .. } = s else {
+        return false;
+    };
+    let brings = matches!(before, Spec::Download { package } if package == file);
+    brings || after.as_ref().is_some_and(|a| before.uses_file(a))
 }
 
 /// The file an export makes.
@@ -191,6 +203,10 @@ const MAX_WAITING: usize = 32;
 const KEPT: usize = 50;
 /// Left free for everybody else on the disk.
 pub const RESERVE: u64 = 64 << 20;
+
+fn unfinished(jobs: &[Job]) -> impl Iterator<Item = &Spec> + Clone {
+    jobs.iter().filter(|j| !j.state.finished()).map(|j| &j.spec)
+}
 
 #[derive(Clone, Copy, Debug)]
 pub enum Order {
@@ -292,6 +308,11 @@ impl Jobs {
         v
     }
 
+    /// Does an unfinished job need what `f` describes?
+    pub fn uses(&self, f: impl Fn(&Spec) -> bool) -> bool {
+        unfinished(&self.lock().jobs).any(f)
+    }
+
     /// Runs `f` unless an unfinished job needs what `uses` describes; no job
     /// starts meanwhile.
     pub fn unless_used<T>(
@@ -315,16 +336,60 @@ impl Jobs {
         e: AuditEvent,
     ) -> Result<Job, Refusal> {
         let mut s = self.lock();
-        let live: Vec<&Job> = s.jobs.iter().filter(|j| !j.state.finished()).collect();
-        let same = |j: &&Job| j.spec == spec || j.spec.uses_file(&spec.target());
+        let live: Vec<&Spec> = unfinished(&s.jobs).collect();
+        let same = |j: &&Spec| **j == spec || j.uses_file(&spec.target());
         if live.iter().any(same) {
             return Err(Refusal::InUse);
         }
         if live.len() >= MAX_WAITING {
             return Err(Refusal::Quota);
         }
-        // Under the lock, so that nothing named here is deleted meanwhile.
-        match &spec {
+        self.can_do(&spec)?;
+        let job = self.enter(&mut s, org, actor, spec, e)?;
+        drop(s);
+        self.wake.notify_all();
+        Ok(job)
+    }
+
+    /// All of these or none. Unlike [`Jobs::add`] it takes installations of
+    /// packages that an earlier job is going to bring.
+    pub fn add_all(
+        &self,
+        org: &str,
+        actor: Option<&str>,
+        specs: Vec<Spec>,
+        e: &AuditEvent,
+    ) -> Result<Vec<Job>, Refusal> {
+        let mut s = self.lock();
+        let live: Vec<&Spec> = unfinished(&s.jobs).collect();
+        if live.len() + specs.len() > MAX_WAITING {
+            return Err(Refusal::Quota);
+        }
+        for (n, spec) in specs.iter().enumerate() {
+            let brings = |b: &&Spec| matches!(b, Spec::Download { .. }) && comes_before(b, spec);
+            let mut before = live.iter().copied().chain(&specs[..n]);
+            let uses = |b: &&Spec| b.uses_file(&spec.target()) && !brings(b);
+            if before.clone().any(|b| uses(&b)) {
+                return Err(Refusal::InUse);
+            }
+            if !before.any(|b| brings(&b)) {
+                self.can_do(spec)?;
+            }
+        }
+        let mut jobs = Vec::new();
+        for spec in specs {
+            let actor = actor.map(str::to_owned);
+            jobs.push(self.enter(&mut s, org.to_owned(), actor, spec, e.clone())?);
+        }
+        drop(s);
+        self.wake.notify_all();
+        Ok(jobs)
+    }
+
+    /// Is everything here that the job needs? Under the lock, so that nothing
+    /// named here is deleted meanwhile.
+    fn can_do(&self, spec: &Spec) -> Result<(), Refusal> {
+        match spec {
             Spec::Install { file, .. } | Spec::Pictures { file, .. } => {
                 if !self.packages().join(file).is_file() {
                     return Err(Refusal::NotFound);
@@ -355,6 +420,17 @@ impl Jobs {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn enter(
+        &self,
+        s: &mut State,
+        org: String,
+        actor: Option<String>,
+        spec: Spec,
+        e: AuditEvent,
+    ) -> Result<Job, Refusal> {
         let job = Job {
             id: crypto::new_id(),
             org,
@@ -380,8 +456,6 @@ impl Jobs {
             dropped += usize::from(drop);
             !drop
         });
-        drop(s);
-        self.wake.notify_all();
         Ok(job)
     }
 
@@ -449,6 +523,10 @@ impl Jobs {
             }
             _ => return,
         };
+        // It may have waited for a download that never came.
+        if !self.packages().join(file).is_file() {
+            return;
+        }
         let done = mappackage::inspect(&self.packages().join(file), &TrustStore::default())
             .and_then(|i| mappackage::discard(&self.data, &i.id));
         if let Err(e) = done {
@@ -464,7 +542,12 @@ impl Jobs {
                     if s.stopping {
                         return;
                     }
-                    if let Some(j) = s.jobs.iter_mut().find(|j| j.state == JobState::Queued) {
+                    let ready = |(n, j): &(usize, &Job)| {
+                        let waits = |b| comes_before(b, &j.spec);
+                        j.state == JobState::Queued && !unfinished(&s.jobs[..*n]).any(waits)
+                    };
+                    let next = s.jobs.iter().enumerate().find(ready).map(|(n, _)| n);
+                    if let Some(j) = next.and_then(|n| s.jobs.get_mut(n)) {
                         j.state = JobState::Running;
                         let j = j.clone();
                         let steer = Arc::new(Steer::default());
@@ -700,6 +783,7 @@ impl Jobs {
                 file,
                 allow_older,
                 activate,
+                ..
             } => self.install(&*app()?, job, file, *allow_older, *activate, c),
             Spec::Pictures { file, source } => self.pictures(&*app()?, job, (file, source), c),
             Spec::Download { package } => app()?.download(package, c).map_err(|e| match e {

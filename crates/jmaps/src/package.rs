@@ -406,7 +406,7 @@ fn how_older() -> String {
         en: "--allow-older installs it anyway")
 }
 
-fn exists(path: &Path) -> String {
+pub fn exists(path: &Path) -> String {
     let path = path.display();
     tr!(kk: "{path} бар", ru: "{path} уже есть", en: "{path} exists already")
 }

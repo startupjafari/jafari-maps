@@ -1552,6 +1552,74 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/hub:
+    get:
+      tags: [data]
+      operationId: hub
+      summary: 'Data Hub: карты, рельеф и слои одним списком'
+      description: >-
+        Собирается из хранилища обновлений, источников Data Engine и
+        установленных наборов; своих данных не хранит. Условия действуют вместе.
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - { name: q, in: query, description: Слова из названия на любом языке или из id., schema: { type: string, maxLength: 100 } }
+        - { name: bbox, in: query, description: 'запад,юг,восток,север; у карт стран сверяется с границей, а не с рамкой.', schema: { type: string }, example: '76,43,77,44' }
+        - { name: country, in: query, description: Страна по ISO 3166-1 alpha-2., schema: { type: string }, example: KZ }
+        - { name: group, in: query, description: 'map, terrain, layer через запятую.', schema: { type: string }, example: 'map,terrain' }
+        - { name: state, in: query, description: 'installed, update, available, unavailable через запятую.', schema: { type: string }, example: 'update,available' }
+        - { name: license, in: query, description: Идентификатор SPDX., schema: { type: string }, example: ODbL-1.0 }
+        - { name: max_bytes, in: query, description: Не больше; записи с неизвестным размером не попадают., schema: { type: integer, minimum: 0 } }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Hub' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/hub/install:
+    post:
+      tags: [data]
+      operationId: hubInstall
+      summary: Установить или обновить выбранное из Data Hub
+      description: >-
+        Ставит в очередь `/data/jobs` скачивание и установку всех нужных
+        пакетов по порядку, карта включается последним шагом; у источников
+        запускает обновление. Если чего-то из списка поставить нельзя или не
+        хватает места, не начинается ничего. Установленное пропускается.
+      x-role: admin
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HubOrder' }
+      responses:
+        '202':
+          description: В очереди
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HubStarted' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        '507': { $ref: '#/components/responses/E507' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/data/updates:
     get:
       tags: [data]
@@ -3922,6 +3990,7 @@ components:
             file: { type: string }
             allow_older: { type: boolean, default: false, description: Поставить и то, что старше действующего. }
             activate: { type: boolean, default: false, description: Сразу включить карту; слои включаются всегда. }
+            after: { type: [string, 'null'], description: Имя пакета; ждать незавершённого задания с ним. }
         - type: object
           additionalProperties: false
           required: [kind, file, source]
@@ -4154,6 +4223,62 @@ components:
           description: Только у карты.
           items: { type: object, properties: { name: { type: string }, state: { type: string }, bytes: { type: [integer, 'null'] }, new_bytes: { type: [integer, 'null'] } } }
         map: { type: [object, 'null'], properties: { installed: { type: [string, 'null'] }, incoming: { type: string }, older: { type: boolean } } }
+    Hub:
+      type: object
+      required: [items, repository, disk]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/HubItem' } }
+        repository:
+          type: object
+          description: Без хранилища обновлений здесь только configured.
+          required: [configured]
+          properties:
+            configured: { type: boolean }
+            checked: { type: string, format: date-time }
+            error: { type: [string, 'null'] }
+        disk:
+          type: object
+          required: [total, free, reserve]
+          properties:
+            total: { type: integer }
+            free: { type: integer }
+            reserve: { type: integer, description: Столько остаётся свободным всегда. }
+    HubItem:
+      type: object
+      required: [id, kind, names, bbox, bytes, version, installed, update, license, origin, state, reason, busy]
+      properties:
+        id: { type: string, description: 'map:…, terrain:…, package:… или source:…', example: 'map:kazakhstan' }
+        kind: { type: string, enum: [map, terrain, layer] }
+        names: { $ref: '#/components/schemas/Names' }
+        bbox: { type: [array, 'null'], minItems: 4, maxItems: 4, items: { type: number } }
+        bytes: { type: [integer, 'null'], description: Сколько скачать; если скачивать нечего — сколько занимает на диске. }
+        version: { type: [string, 'null'], description: Самая новая из известных. }
+        installed: { type: [string, 'null'] }
+        update: { type: [string, 'null'], description: Версия, до которой можно обновить. }
+        license: { type: string, description: Выражение SPDX. }
+        origin: { type: [string, 'null'], enum: [repository, source, local, null], description: 'local — есть только здесь; null — страны никто не предлагает.' }
+        state: { type: string, enum: [installed, update, available, unavailable] }
+        reason: { type: [string, 'null'], description: 'Почему нельзя обновить или поставить: needs_base, not_active, not_offered, no_request, air_gapped, needs_key, needs_contact, needs_agreement, unavailable, license_forbids.' }
+        busy: { type: boolean, description: Над записью уже работает задание. }
+    HubOrder:
+      type: object
+      additionalProperties: false
+      required: [ids]
+      properties:
+        ids: { type: array, minItems: 1, maxItems: 32, items: { type: string }, example: ['map:kazakhstan'] }
+    HubStarted:
+      type: object
+      required: [jobs, sources]
+      properties:
+        jobs: { type: array, items: { $ref: '#/components/schemas/Job' } }
+        sources:
+          type: array
+          items:
+            type: object
+            required: [source, error]
+            properties:
+              source: { type: string }
+              error: { type: [string, 'null'], description: Почему обновление источника не началось., example: too_soon }
     Updates:
       type: object
       required: [configured]

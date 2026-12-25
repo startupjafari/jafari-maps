@@ -44,13 +44,13 @@ pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static)
 }
 
 /// The office that makes packages: a key and an engine of its own.
-struct Office {
-    dir: tempfile::TempDir,
-    key: SigningKey,
+pub struct Office {
+    pub dir: tempfile::TempDir,
+    pub key: SigningKey,
 }
 
 impl Office {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let key = SigningKey::generate(&dir.path().join("office.key")).unwrap();
         Self { dir, key }
@@ -61,7 +61,7 @@ impl Office {
     }
 
     /// A package with one layer whose data is of the time `fetched`.
-    fn layers(&self, to: &Path, file: &str, version: u64, fetched: i64, n: usize) -> PathBuf {
+    pub fn layers(&self, to: &Path, file: &str, version: u64, fetched: i64, n: usize) -> PathBuf {
         self.layers_of("office", to, file, version, fetched, n)
     }
 
@@ -118,7 +118,7 @@ impl Office {
     }
 }
 
-fn trust(c: &Config, o: &Office) {
+pub fn trust(c: &Config, o: &Office) {
     std::fs::create_dir_all(c.trust_dir()).unwrap();
     std::fs::write(c.trust_dir().join("office.pub"), o.line()).unwrap();
 }

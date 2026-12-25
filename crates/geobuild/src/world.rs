@@ -2,6 +2,7 @@
 //! surrounds the detailed data at small scales.
 
 use crate::extsort::Sorter;
+use crate::terrain::Water;
 use crate::{Progress, Stats, add, cities, features, rings, territory};
 use anyhow::{Context, Result, ensure};
 use geocore::{Attrs, BBox, Class, Coord, Feature, FeatureId, Geometry, Polygon, SourceKind};
@@ -154,6 +155,33 @@ fn names(table: &Table, row: usize, kazakh: bool) -> Vec<(String, String)> {
     .into_iter()
     .filter_map(|(l, n)| Some((l.to_owned(), n?)))
     .collect()
+}
+
+/// Surface of the Caspian Sea, metres: it falls by some centimetres a year, and
+/// the heights are rounded to more.
+const CASPIAN: f32 = -28.0;
+
+/// The ocean and the one sea that is not level with it, for heights that have
+/// the bottom of both.
+pub fn waters(dir: &Path) -> Result<Vec<Water>> {
+    let rings = |shapes: Vec<Shape>| {
+        let of = |s| match s {
+            Shape::Rings(r) => r,
+            _ => Vec::new(),
+        };
+        shapes.into_iter().flat_map(of).collect()
+    };
+    let ocean = open(dir, FILES[0])?.0;
+    let (lakes, table) = open(dir, FILES[1])?;
+    let caspian = (lakes.into_iter().enumerate())
+        .filter(|(row, _)| table.get(*row, "name_en").as_deref() == Some("Caspian Sea"))
+        .map(|(_, s)| s)
+        .collect();
+    let water = |shapes, level| Water {
+        rings: rings(shapes),
+        level,
+    };
+    Ok(vec![water(ocean, 0.0), water(caspian, CASPIAN)])
 }
 
 fn open(dir: &Path, name: &str) -> Result<(Vec<Shape>, Table)> {

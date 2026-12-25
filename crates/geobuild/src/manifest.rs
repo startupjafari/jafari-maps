@@ -79,6 +79,12 @@ impl Manifest {
         .to_string()
     }
 
+    /// The source of the heights.
+    pub fn heights(&self) -> Option<&SourceRecord> {
+        let of = |s: &&SourceRecord| registry::HEIGHTS.contains(&s.id.as_str());
+        self.sources.iter().find(of)
+    }
+
     /// What [`read`] and [`write`] require; packages check it before unpacking.
     pub fn check(&self) -> Result<()> {
         ensure!(self.schema == SCHEMA, "manifest schema {}", self.schema);
@@ -108,10 +114,9 @@ impl Manifest {
                 "file name {name:?}"
             );
         }
-        let dem = registry::COPERNICUS_DEM.id;
         ensure!(
-            !self.files.contains_key(TERRAIN) || self.sources.iter().any(|s| s.id == dem),
-            "{TERRAIN} without the source {dem}"
+            !self.files.contains_key(TERRAIN) || self.heights().is_some(),
+            "{TERRAIN} without a source of heights"
         );
         let b = self.bbox;
         ensure!(b[0] < b[2] && b[1] < b[3], "bounding box {b:?}");
@@ -179,6 +184,32 @@ pub fn verify(dir: &Path) -> Result<Manifest> {
     Ok(m)
 }
 
+/// Takes the finished heights of the dataset in `from` into the directory
+/// `target`, checked against the manifest there: what is damaged must not be
+/// signed anew here. Returns the record of their source.
+pub fn take_terrain(from: &Path, target: &Path) -> Result<SourceRecord> {
+    let m = read(from)?;
+    let (Some(file), Some(source)) = (m.files.get(TERRAIN), m.heights()) else {
+        bail!("{}: no {TERRAIN} in this dataset", from.display());
+    };
+    let old = from.join(TERRAIN);
+    std::fs::create_dir_all(target)?;
+    // Published files never change, so two versions may share one. Under
+    // a temporary name first: the target may exist.
+    let tmp = tempfile::tempdir_in(target)?;
+    let new = tmp.path().join(TERRAIN);
+    if std::fs::hard_link(&old, &new).is_err() {
+        std::fs::copy(&old, &new)?;
+    }
+    ensure!(
+        record(&new)? == *file,
+        "{}: {TERRAIN} differs from its manifest",
+        from.display()
+    );
+    std::fs::rename(&new, target.join(TERRAIN))?;
+    Ok(source.clone())
+}
+
 /// Takes the finished heights of the newest other version of the region:
 /// they do not depend on the map. `wanted` is the version of the source, if it
 /// matters. Returns the record of the source for the new manifest.
@@ -191,34 +222,18 @@ pub fn reuse_terrain(
     for e in std::fs::read_dir(region_dir)? {
         let dir = e?.path();
         let Ok(m) = read(&dir) else { continue };
-        let of = |s: &&SourceRecord| s.id == registry::COPERNICUS_DEM.id;
-        if let (Some(file), Some(source)) = (m.files.get(TERRAIN), m.sources.iter().find(of))
+        if let (true, Some(source)) = (m.files.contains_key(TERRAIN), m.heights())
             && m.version != version
             && wanted.is_none_or(|w| w == source.version)
         {
-            found.push((m.version, dir, file.clone(), source.clone()));
+            found.push((m.version, dir));
         }
     }
     found.sort_by(|a, b| b.0.cmp(&a.0));
-    for (_, dir, file, source) in found {
-        let from = dir.join(TERRAIN);
-        // What is damaged there must not be signed anew here.
-        if record(&from).ok().as_ref() != Some(&file) {
-            continue;
-        }
-        let target = region_dir.join(version);
-        std::fs::create_dir_all(&target)?;
-        // Published files never change, so two versions may share one. Under
-        // a temporary name first: the target may exist.
-        let tmp = tempfile::tempdir_in(&target)?;
-        let new = tmp.path().join(TERRAIN);
-        if std::fs::hard_link(&from, &new).is_err() {
-            std::fs::copy(&from, &new)?;
-        }
-        std::fs::rename(&new, target.join(TERRAIN))?;
-        return Ok(Some(source));
-    }
-    Ok(None)
+    // Damaged ones are passed over.
+    let take =
+        |(_, dir): (_, std::path::PathBuf)| take_terrain(&dir, &region_dir.join(version)).ok();
+    Ok(found.into_iter().find_map(take))
 }
 
 /// Makes `version` the current one of `<datasets>/<region>`.

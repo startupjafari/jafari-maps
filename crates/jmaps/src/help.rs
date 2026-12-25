@@ -13,6 +13,11 @@ pub const TEXTS: clitext::Table = &[
         "Согласиться на загрузку до стольких мегабайт. Больше 100 МБ без этого не загружается",
     ),
     (
+        "Add the relief of the world for small scales, made of the heights that `jmaps fetch planet --terrain` brings",
+        "`jmaps fetch planet --terrain` әкелетін биіктіктерден ұсақ масштабтарға арналған әлем бедерін қосу",
+        "Добавить рельеф мира для мелких масштабов из высот, которые приносит `jmaps fetch planet --terrain`",
+    ),
+    (
         "Address in the browser, needed behind a proxy: https://maps.example.kz",
         "Браузердегі мекенжай, прокси артында керек: https://maps.example.kz",
         "Адрес в браузере, нужен за прокси: https://maps.example.kz",
@@ -26,6 +31,11 @@ pub const TEXTS: clitext::Table = &[
         "Agreed HTTP proxy for requests to the outside: http://proxy:3128",
         "Сыртқа сұрау жіберетін келісілген HTTP-прокси: http://proxy:3128",
         "Согласованный HTTP-прокси для запросов наружу: http://proxy:3128",
+    ),
+    (
+        "Apply the daily changes since the extract of a region, build its map again and make it current. After a break the same command goes on",
+        "Өңір үзіндісінен кейінгі күнделікті өзгерістерді қосып, картасын қайта жинап, қолданысқа қосу. Үзілсе, сол команда жалғастырады",
+        "Применить дневные изменения, вышедшие после выгрузки региона, пересобрать карту и сделать её действующей. После обрыва та же команда продолжит",
     ),
     (
         "At most this many batches in one run",
@@ -148,9 +158,9 @@ pub const TEXTS: clitext::Table = &[
         "Загрузить ещё один источник региона вместо его карты",
     ),
     (
-        "Download the heights of the country (Copernicus DEM, gigabytes) instead of its map",
-        "Елдің картасын емес, биіктіктерін жүктеу (Copernicus DEM, гигабайттар)",
-        "Загрузить высоты страны (Copernicus DEM, гигабайты) вместо её карты",
+        "Download the heights of the country (Copernicus DEM, gigabytes) instead of its map; for `planet` those of the whole world for small scales (ETOPO 2022, 466 MB)",
+        "Картаның орнына елдің биіктіктерін жүктеу (Copernicus DEM, гигабайттар); `planet` үшін — ұсақ масштабтарға арналған бүкіл әлем биіктіктері (ETOPO 2022, 466 МБ)",
+        "Загрузить высоты страны (Copernicus DEM, гигабайты) вместо карты; для `planet` — высоты всего мира для мелких масштабов (ETOPO 2022, 466 МБ)",
     ),
     (
         "Download what goes with the map of a region: the overview of the world, heights, more sources. The map itself is brought with `import`",
@@ -171,6 +181,11 @@ pub const TEXTS: clitext::Table = &[
         "Forget the token instead",
         "Оның орнына токенді ұмыту",
         "Вместо этого забыть токен",
+    ),
+    (
+        "Give a built dataset the finished heights of another one of the same region. Nothing else of it is built again",
+        "Жиналған жинаққа сол өңірдің басқа жинағындағы дайын биіктіктерді қосу. Оның қалған бөлігі қайта жиналмайды",
+        "Подключить к собранному набору готовые высоты из другого набора того же региона. Остальное не пересобирается",
     ),
     (
         "ISO 3166-1 alpha-2 codes of the countries in it; needed with `--poly`",
@@ -203,6 +218,11 @@ pub const TEXTS: clitext::Table = &[
         "Хранить готовые наборы здесь, на другом диске; в каталоге данных будут ссылки на них",
     ),
     (
+        "Keep the map of a region up to date with OpenStreetMap",
+        "Өңір картасын OpenStreetMap-пен бірге жаңартып отыру",
+        "Поддерживать карту региона вместе с OpenStreetMap",
+    ),
+    (
         "Keep the token for the repository of updates, made by `jmaps-hub token create`. It is read from standard input and stored encrypted",
         "`jmaps-hub token create` жасаған жаңартулар репозиторийінің токенін сақтау. Ол стандартты енгізуден оқылып, шифрланып сақталады",
         "Сохранить токен репозитория обновлений, созданный `jmaps-hub token create`. Он читается со стандартного ввода и хранится зашифрованным",
@@ -221,6 +241,11 @@ pub const TEXTS: clitext::Table = &[
         "Leave out these parts",
         "Бұл бөліктерді қоспау",
         "Не включать эти части",
+    ),
+    (
+        "Leave that version as it is and make a new one of this name with the same files and the heights",
+        "Ол нұсқаны сол күйінде қалдырып, дәл сол файлдары мен биіктіктері бар осы атаулы жаңа нұсқа жасау",
+        "Не трогать эту версию, а сделать новую с этим именем: с теми же файлами и с высотами",
     ),
     (
         "Let administrators of the first organization install, switch, export and delete map data in the browser. The data directory must be writable",
@@ -311,6 +336,11 @@ pub const TEXTS: clitext::Table = &[
         "Only a few regions that are hard in different ways: the date line, an extract with holes, the largest cities. Look at them before the rest",
         "Тек әр жағынан қиын бірнеше өңір: күн ауысу сызығы, ойықтары бар үзінді, ең ірі қалалар. Қалғанынан бұрын соларды қараңыз",
         "Только несколько регионов, трудных по-разному: линия перемены дат, выгрузка с дырами, крупнейшие города. Посмотрите их прежде остальных",
+    ),
+    (
+        "Only make the new extract",
+        "Тек жаңа үзіндіні жасау",
+        "Только сделать новую выгрузку",
     ),
     (
         "Only regions of these continents, named as in the addresses of Geofabrik: `asia`, `europe`…",
@@ -469,6 +499,11 @@ pub const TEXTS: clitext::Table = &[
         "Взять файлы источника, загруженные в другом месте",
     ),
     (
+        "Take the changes from this directory and open no connection. It has the files as the source has them: `000/005/217.osc.gz` and `000/005/217.state.txt`",
+        "Өзгерістерді осы каталогтан алу, ешқандай қосылым ашпау. Файлдар дереккөздегідей орналасады: `000/005/217.osc.gz` және `000/005/217.state.txt`",
+        "Взять изменения из этого каталога и не открывать соединений. Файлы лежат как у источника: `000/005/217.osc.gz` и `000/005/217.state.txt`",
+    ),
+    (
         "The address the token is for, as the server has it",
         "Токен арналған мекенжай, сервердегідей",
         "Адрес, для которого токен, каким он задан у сервера",
@@ -477,6 +512,11 @@ pub const TEXTS: clitext::Table = &[
         "The current version by default",
         "Әдепкіде — қолданыстағы нұсқа",
         "По умолчанию — действующая версия",
+    ),
+    (
+        "The dataset that has the heights: its directory with `manifest.json`, here or in the data of another installation. By default the newest other version of the region",
+        "Биіктіктері бар жинақ: осындағы немесе басқа орнату деректеріндегі `manifest.json` бар каталогы. Әдепкіде — өңірдің ең жаңа басқа нұсқасы",
+        "Набор, в котором есть высоты: его каталог с `manifest.json`, здесь или в данных другой установки. По умолчанию — самая новая другая версия региона",
     ),
     (
         "The planet, `planet-<YYMMDD>.osm.pbf`. The MD5 in `….md5` next to it is checked on the way",
@@ -492,6 +532,11 @@ pub const TEXTS: clitext::Table = &[
         "The server's own files; trusted keys are in `trust/` there",
         "Сервердің өз файлдары; сенімді кілттер ондағы `trust/` ішінде",
         "Собственные файлы сервера; доверенные ключи — там же, в `trust/`",
+    ),
+    (
+        "The version that gets them; the current one by default",
+        "Биіктіктерді алатын нұсқа; әдепкіде қолданыстағысы",
+        "Версия, которая их получит; по умолчанию действующая",
     ),
     (
         "Trust the owner of a public key, or list the trusted keys",
@@ -517,6 +562,11 @@ pub const TEXTS: clitext::Table = &[
         "Which data of Overture Maps to take. Buildings are large, more than a gigabyte for Kazakhstan; addresses do not cover every country",
         "Overture Maps-тің қандай деректерін алу. Ғимараттар үлкен, Қазақстан үшін гигабайттан асады; мекенжайлар барлық елді қамтымайды",
         "Какие данные Overture Maps взять. Здания велики, для Казахстана больше гигабайта; адреса есть не для всех стран",
+    ),
+    (
+        "Write a signed update here (.jmp) for servers that have the version that was current before",
+        "Бұрын қолданыста болған нұсқасы бар серверлерге арналған қол қойылған жаңартуды (.jmp) осында жазу",
+        "Записать сюда подписанное дополнение (.jmp) для серверов, где стоит прежняя действующая версия",
     ),
 ];
 

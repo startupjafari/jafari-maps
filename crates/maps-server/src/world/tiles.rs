@@ -63,6 +63,8 @@ pub(super) type Known = Mutex<HashMap<(u8, u64), Answer>>;
 #[derive(Clone, Copy)]
 pub(super) enum Answer {
     Own(usize),
+    /// The bytes of the overview.
+    Base,
     Made(blake3::Hash),
     Nothing,
 }
@@ -142,6 +144,7 @@ impl World {
         let answer = known().get(&place).copied();
         Ok(match answer {
             Some(Answer::Own(n)) => Source::Own(self.members[n].clone()),
+            Some(Answer::Base) => Source::Own(self.base.clone()),
             Some(Answer::Nothing) => Source::Nothing,
             Some(Answer::Made(key)) => Source::Made(Made {
                 tile: t,
@@ -159,6 +162,11 @@ impl World {
 
     fn find_source(&self, t: TileId, kind: Kind) -> Result<(Source, Answer)> {
         let cover = self.partition.cover(t);
+        // The coarse heights of the whole world, where nobody has better ones.
+        let ground = || match has_heights(&self.base, t.z) {
+            true => Ok((Source::Own(self.base.clone()), Answer::Base)),
+            false => Ok((Source::Nothing, Answer::Nothing)),
+        };
         if let Cover::One(Some(n)) = cover {
             let d = &self.members[n];
             let deep = |max: u8| t.z <= max;
@@ -167,7 +175,7 @@ impl World {
                 Kind::Map => None,
                 Kind::Terrain => match &d.terrain {
                     Some(h) if deep(h.info.max_zoom) => Some(&h.tiles),
-                    _ => return Ok((Source::Nothing, Answer::Nothing)),
+                    _ => return ground(),
                 },
             };
             // The names of countries are the same wherever they come from.
@@ -179,16 +187,17 @@ impl World {
                 }
             }
         }
-        if kind == Kind::Terrain && matches!(cover, Cover::One(None)) {
-            return Ok((Source::Nothing, Answer::Nothing));
-        }
-        let mut h = blake3::Hasher::new();
-        h.update(&t.key().to_le_bytes()).update(&[kind as u8]);
-        h.update(self.ground.as_bytes());
         let owners = match &cover {
             Cover::One(o) => std::slice::from_ref(o),
             Cover::Seam(s) => &s.owners,
         };
+        let own = |n: &usize| has_heights(&self.members[*n], t.z);
+        if kind == Kind::Terrain && !owners.iter().flatten().any(own) {
+            return ground();
+        }
+        let mut h = blake3::Hasher::new();
+        h.update(&t.key().to_le_bytes()).update(&[kind as u8]);
+        h.update(self.ground.as_bytes());
         let mut parts: Vec<usize> = owners.iter().flatten().copied().collect();
         if kind == Kind::Map && !matches!(cover, Cover::One(Some(_))) {
             // They decide which borders of the overview are shown.
@@ -275,7 +284,10 @@ impl World {
             return Ok(None);
         };
         let mut heights: Option<Vec<f32>> = None;
-        for d in owners.iter().flatten().map(|n| &self.members[*n]) {
+        // Between the outline of a country and the last of its heights both have
+        // some: those of the overview only fill what is left.
+        let own = owners.iter().flatten().map(|n| &self.members[*n]);
+        for d in own.chain([&self.base]) {
             let Some(t) = d.terrain.as_ref().filter(|t| m.tile.z <= t.info.max_zoom) else {
                 continue;
             };
@@ -325,6 +337,10 @@ impl World {
             }
         }
     }
+}
+
+fn has_heights(d: &Dataset, z: u8) -> bool {
+    d.terrain.as_ref().is_some_and(|t| z <= t.info.max_zoom)
 }
 
 fn sea(mut base: Tile) -> Tile {
