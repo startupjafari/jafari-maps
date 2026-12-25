@@ -157,15 +157,18 @@ impl AuthCache {
         }
     }
 
-    /// Ignored when something changed since the lookup began.
-    fn put(&self, generation: u64, hash: [u8; 32], p: &Principal) {
+    /// Ignored when something changed since the lookup began. False when another
+    /// request with the same token has been first.
+    fn put(&self, generation: u64, hash: [u8; 32], p: &Principal) -> bool {
         let mut s = self.state();
+        let known = matches!(s.found.get(&hash), Some((t, _)) if t.elapsed() < CACHE_TTL);
         if s.generation == generation {
             if s.found.len() >= CACHE_MAX {
                 s.found.clear();
             }
             s.found.insert(hash, (Instant::now(), p.clone()));
         }
+        !known
     }
 }
 
@@ -307,13 +310,17 @@ async fn identify(app: &App, headers: &HeaderMap, ip: IpAddr) -> ApiResult<Princ
             app.cache.put(generation, hash, &p);
             Ok(p)
         }
-        None => {
+        None if is_key => {
             let _ = app.limiter.take(bad, BAD_AUTH_PER_MIN);
-            if is_key {
-                Err(ApiError::unauthorized())
-            } else {
-                Ok(Principal::Anonymous)
+            Err(ApiError::unauthorized())
+        }
+        // A browser sends the cookie of an ended session with everything it asks
+        // for, hundreds of tiles at once. That is one bad token, not hundreds.
+        None => {
+            if app.cache.put(generation, hash, &Principal::Anonymous) {
+                let _ = app.limiter.take(bad, BAD_AUTH_PER_MIN);
             }
+            Ok(Principal::Anonymous)
         }
     }
 }

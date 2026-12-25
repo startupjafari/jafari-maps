@@ -607,6 +607,23 @@ async fn addresses_are_limited_separately() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_cookie_of_an_ended_session_does_not_stop_the_map() {
+    let s = TestServer::new().await;
+    let mut old = s.client().header("cookie", "jmaps_session=ended");
+    for _ in 0..200 {
+        assert_eq!(old.get("/api/v1/datasets").await.status, 200);
+    }
+    // Different tokens are still counted: each costs a read of the database.
+    let mut codes = Vec::new();
+    for i in 0..30 {
+        let cookie = format!("jmaps_session=guess{i}");
+        let mut c = s.client().header("cookie", &cookie);
+        codes.push(c.get("/api/v1/datasets").await.status);
+    }
+    assert_eq!((codes[0], codes[29]), (200, 429));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_map_full_of_tiles_does_not_stop_the_search() {
     let s = TestServer::with(|_, c| {
         (c.limits.ip_tiles_per_min, c.limits.user_tiles_per_min) = (12, 12); // a burst of 2
