@@ -148,8 +148,8 @@ export function useMarkLoader() {
           if (running.current === mine) running.current = null;
           if (ctl.signal.aborted) return;
           marksStore.set({ loading: false, error: null });
-          // The rest of the map is still being counted. It is a good answer, so asking goes on, but seldom.
-          if (partial) retry.current = setTimeout(run, (PAUSES[tries++] ?? 60) * 1000);
+          // The rest of the map is still being counted. It is a good answer, so asking goes on, but not often.
+          if (partial) retry.current = setTimeout(run, Math.min(15, PAUSES[tries++] ?? 60) * 1000);
         },
         (e: unknown) => {
           if (running.current === mine) running.current = null;

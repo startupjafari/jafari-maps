@@ -129,12 +129,17 @@ impl Group {
         (self.n > 1).then(|| [nw.lon_deg(), se.lat_deg(), se.lon_deg(), nw.lat_deg()])
     }
 
-    fn take(&mut self, p: WorldPoint, object: usize) {
-        self.n += 1;
-        self.first = self.first.min(object);
-        self.sum = [self.sum[0] + u64::from(p.x), self.sum[1] + u64::from(p.y)];
-        let b = self.bounds;
-        self.bounds = [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)];
+    fn take(&mut self, o: &Group) {
+        self.n += o.n;
+        self.first = self.first.min(o.first);
+        self.sum = [self.sum[0] + o.sum[0], self.sum[1] + o.sum[1]];
+        let (a, b) = (self.bounds, o.bounds);
+        self.bounds = [
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[2].max(b[2]),
+            a[3].max(b[3]),
+        ];
     }
 }
 
@@ -194,12 +199,24 @@ impl Grouper {
     }
 
     pub fn add(&mut self, p: WorldPoint, object: usize, category: Option<u16>) {
+        self.add_many(1, p, [p.x, p.y, p.x, p.y], object, category);
+    }
+
+    /// Several objects of one category at once, with their mean place.
+    pub fn add_many(
+        &mut self,
+        n: u32,
+        p: WorldPoint,
+        bounds: WorldBox,
+        object: usize,
+        category: Option<u16>,
+    ) {
         let one = Group {
-            n: 1,
+            n,
             first: object,
             tally: NONE,
-            sum: [p.x.into(), p.y.into()],
-            bounds: [p.x, p.y, p.x, p.y],
+            sum: [p.x, p.y].map(|v| u64::from(v) * u64::from(n)),
+            bounds,
         };
         if self.cell == 1 {
             self.groups.push(one);
@@ -207,12 +224,12 @@ impl Grouper {
         }
         let cell = u64::from(p.y / self.cell) << 32 | u64::from(p.x / self.cell);
         match self.last {
-            Some((c, at)) if c == cell => self.groups[at as usize].take(p, object),
+            Some((c, at)) if c == cell => self.groups[at as usize].take(&one),
             _ => {
                 self.end_run();
                 let at = match self.cells.entry(cell) {
                     Entry::Occupied(e) => {
-                        self.groups[*e.get() as usize].take(p, object);
+                        self.groups[*e.get() as usize].take(&one);
                         *e.get()
                     }
                     Entry::Vacant(e) => {
@@ -224,11 +241,11 @@ impl Grouper {
             }
         }
         if let Some(c) = category {
-            if let Some(n) = self.run.get_mut(usize::from(c)) {
-                *n += 1;
+            if let Some(all) = self.run.get_mut(usize::from(c)) {
+                *all += n;
                 self.seen |= 1 << c;
             } else if let Some((_, at)) = self.last {
-                self.tally(at, c, 1);
+                self.tally(at, c, n);
             }
         }
     }

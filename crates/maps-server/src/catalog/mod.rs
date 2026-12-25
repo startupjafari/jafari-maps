@@ -9,6 +9,7 @@
 pub mod index;
 pub mod marks;
 pub mod near;
+pub mod overview;
 pub mod same;
 pub mod table;
 
@@ -20,6 +21,7 @@ use geocore::mercator::WorldPoint;
 use geocore::{Class, Coord, Geometry, Polygon};
 use index::{Columns, LayerIndex, WorldBox, intersects};
 use marks::{Drawn, Group, Grouper, MAX_SHAPES, MAX_VERTICES, Window, draw};
+use overview::Overview;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -61,9 +63,8 @@ pub struct View {
 
 fn view_of<'a>(
     categories: impl Iterator<Item = &'a CategoryDef>,
-    index: &LayerIndex,
+    kinds: &[String],
 ) -> BTreeMap<Class, Vec<u8>> {
-    let kinds = index.kinds();
     let mut out: BTreeMap<Class, Vec<u8>> = BTreeMap::new();
     let mut exact = Vec::new();
     for (n, c) in categories.enumerate() {
@@ -89,9 +90,9 @@ fn view_of<'a>(
 }
 
 impl View {
-    pub fn builtin(l: &LayerDef, index: &LayerIndex) -> Self {
+    pub fn builtin(l: &LayerDef, kinds: &[String]) -> Self {
         Self {
-            classes: view_of(l.categories.iter(), index).into_iter().collect(),
+            classes: view_of(l.categories.iter(), kinds).into_iter().collect(),
             categories: l.categories.iter().collect(),
             geometry: l.geometry,
             shape_zoom: l.shape_zoom,
@@ -99,7 +100,7 @@ impl View {
     }
 
     /// The categories of a theme are those of the table its objects are in.
-    pub fn theme(t: &Theme, index: &LayerIndex) -> Self {
+    pub fn theme(t: &Theme, names: &[String]) -> Self {
         let wanted: Vec<Class> = t
             .classes
             .iter()
@@ -112,15 +113,15 @@ impl View {
             .flat_map(|l| l.categories)
             .filter(touches)
             .collect();
-        let mut by_class = view_of(categories.iter().copied(), index);
+        let mut by_class = view_of(categories.iter().copied(), names);
         let classes: Vec<(Class, Vec<u8>)> = wanted
             .iter()
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .map(|class| {
                 let known = by_class.remove(class);
-                let mut kinds = known.unwrap_or_else(|| vec![OUT; index.kinds().len()]);
-                for (of, kind) in kinds.iter_mut().zip(index.kinds()) {
+                let mut kinds = known.unwrap_or_else(|| vec![OUT; names.len()]);
+                for (of, kind) in kinds.iter_mut().zip(names) {
                     if !t.filter.kind.is_empty() && !t.filter.kind.contains(kind) {
                         *of = OUT;
                     } else if *of == OUT {
@@ -170,21 +171,80 @@ impl View {
         }
     }
 
+    /// The same with the cells of an overview.
+    fn each_far(
+        &self,
+        o: &Overview,
+        zoom: u32,
+        mut f: impl FnMut(overview::Row, u8),
+    ) -> geoformat::Result<()> {
+        for (class, kinds) in &self.classes {
+            for r in o.rows(*class, zoom)? {
+                let category = kinds[usize::from(r.kind)];
+                if category != OUT && !(r.twin != 0 && self.has(Class(r.twin))) {
+                    f(r, category);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// All objects, and by category.
-    fn counts(&self, index: &LayerIndex) -> geoformat::Result<(u64, Vec<u64>)> {
+    fn counts(&self, of: &Known) -> geoformat::Result<(u64, Vec<u64>)> {
         let mut by = vec![0; self.categories.len()];
         let mut all = 0;
-        self.each(index, &index.columns()?, None, |_, category| {
-            all += 1;
-            if let Some(n) = by.get_mut(usize::from(category)) {
-                *n += 1;
+        let mut add = |n: u64, category: u8| {
+            all += n;
+            if let Some(sum) = by.get_mut(usize::from(category)) {
+                *sum += n;
             }
-        });
+        };
+        match of {
+            Known::Near(i) => self.each(i, &i.columns()?, None, |_, c| add(1, c)),
+            Known::Far(o) => self.each_far(o, 0, |r, c| add(r.n.into(), c))?,
+        }
         Ok((all, by))
+    }
+
+    /// Tells whether a category is among the chosen ones; none chosen: all.
+    fn wanted(&self, categories: &[String]) -> impl Fn(u8) -> bool + use<> {
+        let all = categories.is_empty();
+        let known: Vec<bool> = (self.categories.iter())
+            .map(|c| all || categories.iter().any(|a| a == c.id))
+            .collect();
+        move |c| known.get(usize::from(c)).copied().unwrap_or(all)
     }
 
     fn shapes_at(&self, w: &Window) -> bool {
         self.geometry != table::Geometry::Point && w.zoom >= self.shape_zoom.into()
+    }
+}
+
+/// What tells the numbers of a dataset.
+#[derive(Clone, Copy)]
+pub enum Known<'a> {
+    Near(&'a LayerIndex),
+    Far(&'a Overview),
+}
+
+impl<'a> Known<'a> {
+    pub fn kinds(&self) -> &'a [String] {
+        match self {
+            Self::Near(i) => i.kinds(),
+            Self::Far(o) => o.kinds(),
+        }
+    }
+
+    /// Sources other than OSM that have objects of these classes.
+    fn sources(&self, has: impl Fn(Class) -> bool) -> Vec<&'a str> {
+        let list = match self {
+            Self::Near(i) => i.merged(),
+            Self::Far(o) => o.merged(),
+        };
+        list.iter()
+            .filter(|(_, c)| c.iter().any(|c| has(Class(*c))))
+            .map(|(s, _)| s.as_str())
+            .collect()
     }
 }
 
@@ -304,16 +364,9 @@ impl Part<'_> {
         window: WorldBox,
         mut f: impl FnMut(usize, u8, WorldPoint),
     ) {
-        let all = self.view.categories.iter();
-        let wanted: Vec<bool> = all
-            .map(|c| categories.is_empty() || categories.iter().any(|a| a == c.id))
-            .collect();
+        let wanted = self.view.wanted(categories);
         self.view.each(self.index, c, Some(window), |i, category| {
-            let ok = match wanted.get(usize::from(category)) {
-                Some(ok) => *ok,
-                None => categories.is_empty(),
-            };
-            if !ok || self.names.as_ref().is_some_and(|m| !m[c.names[i] as usize]) {
+            if !wanted(category) || self.names.as_ref().is_some_and(|m| !m[c.names[i] as usize]) {
                 return;
             }
             let [x, y] = c.at[i];
@@ -325,7 +378,9 @@ impl Part<'_> {
     }
 }
 
-pub fn map_marks(parts: &[Part], ask: &Ask) -> geoformat::Result<Marks> {
+/// `far`: datasets whose overviews are enough for the window. They have no
+/// words to look for and no shapes.
+pub fn map_marks(parts: &[Part], far: &[(&Overview, View)], ask: &Ask) -> geoformat::Result<Marks> {
     /// A lone object of a group: its part and its number there.
     const PART: u32 = 40;
     let columns = parts
@@ -358,6 +413,28 @@ pub fn map_marks(parts: &[Part], ask: &Ask) -> geoformat::Result<Marks> {
             }
         });
     }
+    // A lone object of an overview: its number and its category.
+    let mut lone: Vec<(usize, usize, u8)> = Vec::new();
+    for (n, (o, view)) in far.iter().enumerate() {
+        let wanted = view.wanted(ask.categories);
+        view.each_far(o, w.zoom, |r, category| {
+            let p = r.at;
+            if !wanted(category) || !intersects(&w.cells, &[p.x, p.y, p.x, p.y]) {
+                return;
+            }
+            if w.has(p) {
+                total += u64::from(r.n);
+            }
+            let known = usize::from(category) < view.categories.len();
+            let first = if r.n == 1 {
+                lone.push((n, r.lone, category));
+                parts.len() << PART | (lone.len() - 1)
+            } else {
+                usize::MAX
+            };
+            grouper.add_many(r.n, p, r.bounds, first, known.then_some(category.into()));
+        })?;
+    }
     let category_of = |n: usize, i: usize| {
         let (p, c) = (&parts[n], &columns[n]);
         let class = p.index.class_of(i)?;
@@ -382,8 +459,12 @@ pub fn map_marks(parts: &[Part], ask: &Ask) -> geoformat::Result<Marks> {
         let alone: Vec<usize> = alone.map(|g| g.first & ((1 << PART) - 1)).collect();
         p.index.names_ahead(c, &alone);
     }
-    let all = parts.first().map_or(&[][..], |p| &p.view.categories);
-    let marks = groups
+    let views = parts
+        .iter()
+        .map(|p| &p.view)
+        .chain(far.iter().map(|f| &f.1));
+    let all = views.map(|v| &v.categories[..]).next().unwrap_or(&[]);
+    let marks: geoformat::Result<Vec<Mark>> = groups
         .list
         .iter()
         .map(|g| {
@@ -392,13 +473,22 @@ pub fn map_marks(parts: &[Part], ask: &Ask) -> geoformat::Result<Marks> {
             let mut m = Mark::group(g, by.collect());
             if g.n == 1 {
                 let (n, i) = (g.first >> PART, g.first & ((1 << PART) - 1));
+                if n == parts.len() {
+                    let (n, i, category) = lone[i];
+                    let (id, name) = far[n].0.lone(i, ask.lang)?;
+                    m.id = Some(crate::features::format_id(id));
+                    m.name = name.map(str::to_owned);
+                    m.category = all.get(usize::from(category)).map(|c| c.id.to_owned());
+                    return Ok(m);
+                }
                 m.id = Some(id_of(n, i));
                 m.name = name_of(n, i);
                 m.category = category_of(n, i);
             }
-            m
+            Ok(m)
         })
         .collect();
+    let marks = marks?;
     drawn.sort_unstable_by_key(|(size, n, i)| (std::cmp::Reverse(*size), *n, *i));
     truncated |= drawn.len() > MAX_SHAPES;
     drawn.truncate(MAX_SHAPES);
@@ -686,8 +776,8 @@ fn dress(layer: &mut Value, t: &Theme) {
 
 /// Name, licence and attribution of the objects of a layer: OSM and whatever
 /// was merged into it.
-fn map_source(d: &Dataset, index: &LayerIndex, view: &View) -> Value {
-    let merged: Vec<&str> = index.sources(|c| view.has(c)).collect();
+fn map_source(d: &Dataset, of: &Known, view: &View) -> Value {
+    let merged = of.sources(|c| view.has(c));
     let used: Vec<&Source> = d
         .manifest
         .sources
@@ -713,13 +803,8 @@ fn map_source(d: &Dataset, index: &LayerIndex, view: &View) -> Value {
 }
 
 /// `None` when the dataset has nothing for it.
-fn map_layer(
-    d: &Dataset,
-    index: &LayerIndex,
-    view: &View,
-    now: i64,
-) -> geoformat::Result<Option<Value>> {
-    let (count, by) = view.counts(index)?;
+fn map_layer(d: &Dataset, of: &Known, view: &View, now: i64) -> geoformat::Result<Option<Value>> {
+    let (count, by) = view.counts(of)?;
     if count == 0 {
         return Ok(None);
     }
@@ -748,7 +833,7 @@ fn map_layer(
         "count": count,
         "classes": classes.map(|c| c.name).collect::<Vec<_>>(),
         "categories": categories,
-        "source": map_source(d, index, view),
+        "source": map_source(d, of, view),
         "time": observed.or(fetched).map(|_| json!({
             "kind": "reference",
             "observed": observed.map(time),
@@ -765,13 +850,13 @@ fn map_layer(
 /// The layers of the table and the themes over the map, in that order.
 pub fn map_layers(
     d: &Dataset,
-    index: &LayerIndex,
+    of: &Known,
     themes: &[&Theme],
     now: i64,
 ) -> geoformat::Result<Vec<Value>> {
     let mut out = Vec::new();
     for l in LAYERS {
-        if let Some(mut v) = map_layer(d, index, &View::builtin(l, index), now)? {
+        if let Some(mut v) = map_layer(d, of, &View::builtin(l, of.kinds()), now)? {
             v["id"] = json!(l.id);
             v["group"] = json!(l.group);
             v["names"] = json!(names(&l.names));
@@ -782,7 +867,7 @@ pub fn map_layers(
         }
     }
     for t in themes {
-        if let Some(mut v) = map_layer(d, index, &View::theme(t, index), now)? {
+        if let Some(mut v) = map_layer(d, of, &View::theme(t, of.kinds()), now)? {
             dress(&mut v, t);
             out.push(v);
         }

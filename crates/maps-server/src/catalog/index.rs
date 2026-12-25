@@ -745,11 +745,13 @@ impl LayerIndex {
         &self.meta.kinds
     }
 
-    /// Sources other than OSM that have objects of these classes.
-    pub fn sources(&self, has: impl Fn(Class) -> bool) -> impl Iterator<Item = &str> {
-        let list = self.meta.sources.iter();
-        list.filter(move |(_, c)| c.iter().any(|c| has(Class(*c))))
-            .map(|(s, _)| s.as_str())
+    /// Sources other than OSM and the classes they have objects of.
+    pub fn merged(&self) -> &[(String, Vec<u16>)] {
+        &self.meta.sources
+    }
+
+    pub fn classes(&self) -> impl Iterator<Item = Class> {
+        self.classes.iter().map(|c| c.0)
     }
 
     pub fn class_of(&self, object: usize) -> Option<Class> {

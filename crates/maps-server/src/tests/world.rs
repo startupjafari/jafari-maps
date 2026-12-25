@@ -573,6 +573,41 @@ async fn layers_of_all_countries() {
     let west = west.replace("zoom=17", "zoom=0&among=12");
     let r = c.get(&west).await.json();
     assert_eq!(r["layers"]["food"]["marks"][0]["n"], 3, "{r}");
+    // Both countries get an overview, and nothing changes with them.
+    let made = || {
+        let files = std::fs::read_dir(s.config.state_dir.join("index")).unwrap();
+        let name = |f: std::io::Result<std::fs::DirEntry>| f.unwrap().file_name();
+        files
+            .filter(|f| {
+                let f = f.as_ref().unwrap().path();
+                f.to_string_lossy().ends_with(".far.idx")
+            })
+            .map(name)
+            .count()
+    };
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while made() < 2 {
+        assert!(std::time::Instant::now() < end, "no overviews");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let far = marks.replace("zoom=17", "zoom=0&among=12");
+    let r = c.get(&far).await.json();
+    assert!(r.get("partial").is_none(), "{r}");
+    let far = r["layers"]["food"]["marks"].as_array().unwrap();
+    assert_eq!((far.len(), &far[0]["n"]), (1, &json!(3)), "{far:?}");
+    assert_eq!(far[0]["by"], json!({"cafe": 3}));
+    // A lone object still has its name and opens its card.
+    let near = c.get(&marks.replace("zoom=17", "zoom=6&among=1")).await;
+    let near = near.json();
+    let near = near["layers"]["food"]["marks"].as_array().unwrap().clone();
+    let all: u64 = near.iter().map(|m| m["n"].as_u64().unwrap()).sum();
+    assert_eq!(all, 3, "{near:?}");
+    for m in near.iter().filter(|m| m["n"] == 1) {
+        assert!(m["id"].is_string() && m["name"].is_string(), "{m}");
+        assert_eq!(m["category"], "cafe", "{m}");
+    }
+    assert!(near.iter().any(|m| m["n"] == 1), "{near:?}");
     let l = c.get("/api/v1/catalog?dataset=world").await.json();
     let layers = l["layers"].as_array().unwrap();
     let food = layers.iter().filter(|l| l["id"] == "food");

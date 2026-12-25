@@ -302,6 +302,7 @@ impl Work<'_> {
         let maps = match of_map {
             true => around(app, task, &frame)?,
             false => Maps {
+                far: 0,
                 list: Vec::new(),
                 world: None,
             },

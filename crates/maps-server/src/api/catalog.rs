@@ -6,9 +6,10 @@ use crate::App;
 use crate::auth::{Ip, Principal};
 use crate::catalog::index::LayerIndex;
 use crate::catalog::marks::Window;
+use crate::catalog::overview::{self, Overview};
 use crate::catalog::same::{self, Peer, Same};
 use crate::catalog::table::LAYERS;
-use crate::catalog::{self, Ask, LANGS, Marks, View};
+use crate::catalog::{self, Ask, Known, LANGS, Marks, View};
 use crate::data::Dataset;
 use crate::error::{ApiError, ApiResult, Query};
 use crate::shown::Shown;
@@ -32,7 +33,7 @@ pub(super) const MAX_CATEGORIES: usize = 64;
 
 /// Changes with the form of the answer about objects: a browser must not be
 /// told that its old one is still good.
-pub const OBJECTS_FORMAT: &[u8] = b"objects 2";
+pub const OBJECTS_FORMAT: &[u8] = b"objects 3";
 
 /// Datasets asked to get ready by one request.
 pub(super) const WANTED: usize = 4;
@@ -40,6 +41,9 @@ pub(super) const WANTED: usize = 4;
 /// What the layers of the map are made of.
 pub(super) struct Maps {
     pub list: Vec<Arc<Dataset>>,
+    /// Datasets of the window that are not in the list: their overviews are
+    /// enough.
+    pub far: usize,
     pub world: Option<Arc<World>>,
 }
 
@@ -61,6 +65,7 @@ pub(super) fn maps(app: &App, id: Option<&str>, area: Option<[f64; 4]>) -> ApiRe
         };
         return Ok(Maps {
             list: list.into_iter().filter(|d| d.features.is_some()).collect(),
+            far: 0,
             world: Some(w),
         });
     }
@@ -73,6 +78,7 @@ pub(super) fn maps(app: &App, id: Option<&str>, area: Option<[f64; 4]>) -> ApiRe
     };
     Ok(Maps {
         list: one.into_iter().collect(),
+        far: 0,
         world: None,
     })
 }
@@ -103,6 +109,28 @@ impl Maps {
         })
     }
 
+    /// How the objects of a dataset look from afar.
+    fn overview(&self, d: &Dataset) -> Option<Arc<Overview>> {
+        self.world.as_ref()?;
+        d.features.as_ref()?.overview()
+    }
+
+    /// Takes the datasets out of the list whose overviews are enough.
+    fn from_afar(&mut self) -> Vec<Arc<Overview>> {
+        let mut out = Vec::new();
+        if self.world.is_some() && self.list.len() > 1 {
+            let list = std::mem::take(&mut self.list);
+            for d in list {
+                match self.overview(&d) {
+                    Some(o) => out.push(o),
+                    None => self.list.push(d),
+                }
+            }
+        }
+        self.far = out.len();
+        out
+    }
+
     /// How many are not ready yet; they are asked to be.
     pub fn wait(&self, app: &App, most: usize) -> usize {
         let soon = self.list.iter().filter(|d| matches!(ready(d), Ready::Soon));
@@ -123,12 +151,13 @@ impl Maps {
         id: &str,
         theme: Option<&Theme>,
     ) -> Vec<catalog::Part<'a>> {
-        let several = self.list.len() > 1;
+        // Even when only one of them is left: the others are seen from afar.
+        let several = self.list.len() + self.far > 1;
         let builtin = LAYERS.iter().find(|l| l.id == id);
         let one = |((d, index), names): (&(&'a Arc<Dataset>, &'a LayerIndex), &'a _)| {
             let view = match (theme, builtin) {
-                (Some(t), _) => View::theme(t, index),
-                (None, l) => View::builtin(l?, index),
+                (Some(t), _) => View::theme(t, index.kinds()),
+                (None, l) => View::builtin(l?, index.kinds()),
             };
             let own = self.world.as_deref().filter(|_| several).map(|w| {
                 let id = &d.manifest.id;
@@ -201,14 +230,23 @@ pub async fn catalog(
                 .collect();
             let now = now();
             let mut counted = 0;
-            for (d, index) in maps.ready() {
-                let own = catalog::map_layers(d, index, &over_map, now)
+            for d in &maps.list {
+                let far = maps.overview(d);
+                let known = match (&far, ready(d)) {
+                    (Some(o), _) => Known::Far(o),
+                    (None, Ready::Yes(i)) => Known::Near(i),
+                    _ => continue,
+                };
+                let own = catalog::map_layers(d, &known, &over_map, now)
                     .map_err(|e| corrupted(d, "layer index", e))?;
                 catalog::add_layers(&mut layers, own);
                 counted += 1;
             }
             // One is enough to know the layers.
-            let waiting = maps.wait(&shared, usize::from(counted == 0));
+            maps.wait(&shared, usize::from(counted == 0));
+            let never =
+                |d: &&Arc<Dataset>| matches!(ready(d), Ready::Never) && maps.overview(d).is_none();
+            let waiting = maps.list.len() - maps.list.iter().filter(never).count() - counted;
             let some_later = maps.list.iter().any(|d| d.on_demand());
             let preparing = waiting > 0 && (counted == 0 || !some_later);
             for s in shown.sources.iter().filter(|s| catalog::listed(s)) {
@@ -431,11 +469,17 @@ pub async fn objects(
     }
     let window = Window::new(bbox, q.zoom, among);
     // Groups are of whole cells: a country that only reaches one of them counts.
-    let maps = maps(&app, q.dataset.as_deref(), Some(window.cells_bbox()))?;
+    let mut maps = maps(&app, q.dataset.as_deref(), Some(window.cells_bbox()))?;
     let with = parse_with(q.with.as_deref().unwrap_or("[]")).ok_or_else(|| {
         ApiError::bad_request("with is a JSON list of up to 12 {layer, categories, q}")
     })?;
     let words = words(&text);
+    // Most of the world is answered without opening the countries. What is
+    // left is made ready by itself, but one that is asked for is sooner.
+    let far = match words.is_empty() && overview::enough(&window) {
+        true => maps.from_afar(),
+        false => Vec::new(),
+    };
 
     // Built-in layers are the same for everybody who sees the map and change
     // only with the dataset. Everything else is answered anew.
@@ -446,7 +490,7 @@ pub async fn objects(
         // Themes are not looked up yet: they may be of the map.
         false => maps.wait(&app, 1),
     };
-    let etag = match maps.list.is_empty() {
+    let etag = match maps.list.is_empty() && far.is_empty() {
         false if same_for_all && waiting == 0 => {
             let mut h = blake3::Hasher::new();
             h.update(OBJECTS_FORMAT);
@@ -455,6 +499,9 @@ pub async fn objects(
             }
             for d in &maps.list {
                 h.update(d.signature().as_bytes());
+            }
+            for o in &far {
+                h.update(o.key().as_bytes());
             }
             let program = env!("CARGO_PKG_VERSION");
             let rest = (
@@ -547,7 +594,7 @@ pub async fn objects(
                         }
                     }
                     None => {
-                        if ready.is_empty() {
+                        if ready.is_empty() && far.is_empty() {
                             missing |= waiting > 0;
                             continue;
                         }
@@ -556,11 +603,16 @@ pub async fn objects(
                         }
                         let names = names.as_deref().unwrap_or_default();
                         let parts = maps.parts(&ready, names, id, theme.map(|t| &**t));
-                        if parts.is_empty() {
+                        let view = |o: &Overview| match theme {
+                            Some(t) => Some(View::theme(t, o.kinds())),
+                            None => builtin(id).map(|l| View::builtin(l, o.kinds())),
+                        };
+                        let far = far.iter().filter_map(|o| Some((&**o, view(o)?)));
+                        let far: Vec<_> = far.collect();
+                        if parts.is_empty() && far.is_empty() {
                             continue;
                         }
-                        catalog::map_marks(&parts, &ask)
-                            .map_err(|e| corrupted(ready[0].0, "layer index", e))?
+                        catalog::map_marks(&parts, &far, &ask).map_err(ApiError::internal)?
                     }
                 };
                 out.insert(id.clone(), marks);
@@ -636,7 +688,7 @@ pub(super) fn near(
         });
         parts.push(catalog::Part {
             index,
-            view: View::builtin(def, index),
+            view: View::builtin(def, index.kinds()),
             names: &None,
             own,
         });

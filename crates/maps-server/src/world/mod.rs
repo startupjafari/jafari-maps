@@ -66,6 +66,22 @@ impl World {
         }
     }
 
+    /// Changes when the land one of the members answers for may be another:
+    /// with the borders of whoever is near.
+    pub fn land_key(&self, member: usize) -> String {
+        let of = |d: &Dataset| d.manifest.bbox;
+        let [w, s, e, n] = of(&self.members[member]);
+        let mut h = blake3::Hasher::new();
+        for d in &self.members {
+            let [w2, s2, e2, n2] = of(d);
+            if w <= e2 && w2 <= e && s <= n2 && s2 <= n {
+                h.update(d.manifest.id.as_bytes()).update(&[0]);
+                h.update(d.land_sum().as_bytes()).update(&[0]);
+            }
+        }
+        h.finalize().to_hex()[..32].to_owned()
+    }
+
     /// Is it how versions of the world are written? Countries are installed
     /// one after another, and a page may have been opened several versions
     /// ago: it gets the tiles of today rather than none.

@@ -4,6 +4,7 @@
 //! version never disturbs it; the old files are unmapped after the last user.
 
 use crate::catalog::index::LayerIndex;
+use crate::catalog::overview::Overview;
 use crate::checked::Checked;
 use crate::features::FeatureIndex;
 use crate::store::AuditEvent;
@@ -13,11 +14,11 @@ use anyhow::{Context, bail, ensure};
 use bytes::Bytes;
 use geobuild::territory::{self, Territory};
 use geobuild::world::Lands;
-use geocore::{BBox, Coord, TileId};
+use geocore::{BBox, Coord, TileId, WorldPoint};
 use geoformat::features::FeatureFile;
 use geoformat::{BlobReader, Container, FileKind};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -180,6 +181,10 @@ pub struct FeatureSet {
     index: OnceLock<Option<FeatureIndex>>,
     /// The same for the layers of the map; only of the main file.
     layers: OnceLock<Option<LayerIndex>>,
+    /// The same objects from afar; only in the world.
+    overview: RwLock<Option<Arc<Overview>>>,
+    /// The key of the overview that could not be made: not tried again.
+    no_overview: Mutex<Option<String>>,
 }
 
 impl FeatureSet {
@@ -190,6 +195,11 @@ impl FeatureSet {
     /// `None`: being built; `Some(None)`: it failed.
     pub fn layers(&self) -> Option<Option<&LayerIndex>> {
         self.layers.get().map(Option::as_ref)
+    }
+
+    pub fn overview(&self) -> Option<Arc<Overview>> {
+        let o = self.overview.read().unwrap_or_else(|e| e.into_inner());
+        o.clone()
     }
 }
 
@@ -270,6 +280,12 @@ impl Dataset {
     /// Its indexes are made only when somebody asks for them.
     pub fn on_demand(&self) -> bool {
         self.on_demand.load(Ordering::Relaxed)
+    }
+
+    /// The sum of the file with its borders.
+    pub fn land_sum(&self) -> &str {
+        let f = self.manifest.files.get(territory::FILE);
+        f.map_or("", |f| &f.blake3)
     }
 
     pub fn signature(&self) -> &blake3::Hash {
@@ -409,6 +425,8 @@ fn load(
             file: FeatureFile::open(p)?,
             index: OnceLock::new(),
             layers: OnceLock::new(),
+            overview: RwLock::default(),
+            no_overview: Mutex::default(),
         })
     };
     open("features.jgf", &mut |p, _| {
@@ -485,6 +503,7 @@ fn index_names(d: &Dataset, file: &str) -> Vec<String> {
     let mut out = vec![format!("{sum}.idx")];
     if file == "features.jgf" {
         out.push(format!("{sum}.layers.idx"));
+        out.push(format!("{sum}.far.idx"));
     }
     out
 }
@@ -501,10 +520,14 @@ struct Slot {
 /// With more datasets than this their indexes are made on demand: they cost
 /// a minute and a hundred megabytes for a large country.
 const INDEXED_AT_ONCE: usize = 8;
+/// Left free on the disk by what is made ahead, bytes.
+const SPARE: u64 = 5 << 30;
 
 #[derive(Default)]
 struct Wanted {
     list: Vec<Arc<Dataset>>,
+    /// Countries without an overview, made when nobody waits for anything.
+    later: VecDeque<Arc<Dataset>>,
     working: bool,
 }
 
@@ -670,7 +693,7 @@ impl Catalog {
     ///
     /// A version with an unusable file never replaces a working one. When
     /// there is nothing to keep, its intact files are served.
-    pub fn refresh(&self) -> Vec<AuditEvent> {
+    pub fn refresh(self: &Arc<Self>) -> Vec<AuditEvent> {
         let _one = self.refreshing.lock().unwrap_or_else(|e| e.into_inner());
         let mut events = Vec::new();
         let mut seen = Vec::new();
@@ -805,27 +828,118 @@ impl Catalog {
         if !w.list.iter().any(|x| Arc::ptr_eq(x, d)) {
             w.list.push(d.clone());
         }
-        if std::mem::replace(&mut w.working, true) {
+        let working = std::mem::replace(&mut w.working, true);
+        drop(w);
+        if !working {
+            self.work();
+        }
+    }
+
+    /// Makes the overviews that are missing, the ones that are nearly ready
+    /// and the small countries first.
+    fn want_overviews(self: &Arc<Self>) {
+        let Some(world) = self.world() else { return };
+        let mut missing: Vec<_> = (world.members.iter().enumerate())
+            .filter_map(|(n, d)| {
+                let f = d.features.as_ref()?;
+                let key = world.land_key(n);
+                let has = f.overview().is_some_and(|o| o.key() == key);
+                let failed = f.no_overview.lock().unwrap_or_else(|e| e.into_inner());
+                if has || failed.as_ref() == Some(&key) {
+                    return None;
+                }
+                let names = index_names(d, "features.jgf");
+                let there = |i: usize| {
+                    names
+                        .get(i)
+                        .is_some_and(|n| self.index_dir.join(n).exists())
+                };
+                let bytes = d.manifest.files.get("features.jgf").map_or(0, |f| f.bytes);
+                Some(((!there(2), !there(1), bytes), d.clone()))
+            })
+            .collect();
+        missing.sort_by_key(|m| m.0);
+        let mut w = self.wanted.lock().unwrap_or_else(|e| e.into_inner());
+        w.later = missing.into_iter().map(|m| m.1).collect();
+        if w.later.is_empty() || std::mem::replace(&mut w.working, true) {
             return;
         }
         drop(w);
+        self.work();
+    }
+
+    fn make_overview(&self, d: &Dataset) {
+        let (Some(world), Some(f)) = (self.world(), &d.features) else {
+            return;
+        };
+        let id = &d.manifest.id;
+        let Some(me) = world.members.iter().position(|m| m.manifest.id == *id) else {
+            return;
+        };
+        let key = world.land_key(me);
+        let names = index_names(d, "features.jgf");
+        let [_, layers, far] = &names[..] else { return };
+        let (layers, far) = (self.index_dir.join(layers), self.index_dir.join(far));
+        let made = Overview::open(&far, &key).or_else(|_| {
+            let own = |p: WorldPoint| world.partition.owner(p.to_coord()) == Some(me);
+            let start = std::time::Instant::now();
+            let opened;
+            let index = match f.layers() {
+                Some(Some(i)) => i,
+                _ => {
+                    if !layers.exists() {
+                        let bytes = d.manifest.files.get("features.jgf").map_or(0, |f| f.bytes);
+                        let (_, free) = crate::jobs::disk(&self.index_dir)?;
+                        anyhow::ensure!(free > 2 * bytes + SPARE, "too little room on the disk");
+                    }
+                    opened = LayerIndex::open_or_build(&layers, &f.file)?;
+                    &opened
+                }
+            };
+            Overview::build(&far, index, &key, own)?;
+            tracing::info!(
+                dataset = id,
+                seconds = start.elapsed().as_secs_f32(),
+                "overview of the layers made"
+            );
+            Overview::open(&far, &key)
+        });
+        match made {
+            Ok(o) => *f.overview.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(o)),
+            Err(e) => {
+                tracing::error!(dataset = id, error = %format!("{e:#}"), "no overview of the layers");
+                *f.no_overview.lock().unwrap_or_else(|e| e.into_inner()) = Some(key);
+            }
+        }
+    }
+
+    /// The thread that makes the indexes, one at a time.
+    fn work(self: &Arc<Self>) {
         let this = self.clone();
         let made = std::thread::Builder::new()
             .name("index".into())
             .spawn(move || {
                 loop {
-                    let next = {
+                    let (next, later) = {
                         let mut w = this.wanted.lock().unwrap_or_else(|e| e.into_inner());
-                        w.working = !w.list.is_empty();
                         // It stays in the list while it is being made.
-                        match w.list.first() {
-                            Some(d) => d.clone(),
+                        let first = w.list.first().cloned().map(|d| (d, false));
+                        let next = first.or_else(|| Some((w.later.pop_front()?, true)));
+                        w.working = next.is_some();
+                        match next {
+                            Some(n) => n,
                             None => return,
                         }
                     };
-                    let work = std::panic::AssertUnwindSafe(|| this.index(&next));
+                    let work = std::panic::AssertUnwindSafe(|| match later {
+                        true => this.make_overview(&next),
+                        false => drop(this.index(&next)),
+                    });
                     if std::panic::catch_unwind(work).is_err() {
                         tracing::error!(dataset = next.manifest.id, "indexing has failed");
+                    }
+                    if later {
+                        continue;
                     }
                     let mut w = this.wanted.lock().unwrap_or_else(|e| e.into_inner());
                     w.list.retain(|d| !Arc::ptr_eq(d, &next));
@@ -981,7 +1095,7 @@ impl Catalog {
         names
     }
 
-    fn build_indexes(&self) {
+    fn build_indexes(self: &Arc<Self>) {
         let mut all = self.all();
         all.extend(self.get(territory::BASE));
         let used: Vec<String> = if all.len() <= INDEXED_AT_ONCE {
@@ -1009,6 +1123,7 @@ impl Catalog {
                 let _ = std::fs::remove_file(e.path());
             }
         }
+        self.want_overviews();
     }
 }
 
