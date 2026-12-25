@@ -9,6 +9,7 @@ use crate::prepare::{
     FILL_WATER, FillVertex, LINE_BUILDING, LINE_ROAD, LINE_TUNNEL, LineInstance, MeshVertex,
     Prepared, Range,
 };
+use crate::shaders;
 use crate::style::{self, Group, Look, ROWS, Row, SCENE, Surface, Theme, rgb};
 use crate::terrain::{RIM, SLOPE_SIDE, Slope, Terrain};
 use crate::text::{ATLAS, Atlas};
@@ -502,10 +503,9 @@ impl Renderer {
         format: wgpu::TextureFormat,
         samples: u32,
     ) -> Self {
-        let source = include_str!("shader.wgsl").replace("ROW_COUNT", &format!("{ROWS}u"));
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("map"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
+            source: wgpu::ShaderSource::Wgsl(shaders::source().into()),
         });
         let uniform = |binding, dynamic, size| wgpu::BindGroupLayoutEntry {
             binding,
@@ -1665,25 +1665,5 @@ impl Slice {
             && hi[0] + edge > self.across[0]
             && lo[1] - edge < self.ahead[1]
             && hi[1] + edge > self.ahead[0]
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shader_constants_match() {
-        let s = include_str!("shader.wgsl");
-        assert_eq!(s.matches("ROW_COUNT").count(), 1);
-        assert!(s.contains(&format!("ATLAS = vec2f({}.0, {}.0)", ATLAS[0], ATLAS[1])));
-        assert!(s.contains(&format!("const FAR: f32 = {:.1};", crate::camera::FAR)));
-    }
-    #[test]
-    fn the_shader_is_valid() {
-        let source = include_str!("shader.wgsl").replace("ROW_COUNT", "8u");
-        if let Err(e) = wgpu::naga::front::wgsl::parse_str(&source) {
-            panic!("{}", e.emit_to_string(&source));
-        }
     }
 }

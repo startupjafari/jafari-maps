@@ -23,6 +23,8 @@ pub mod relief;
 pub mod render;
 pub mod rings;
 pub mod sdf;
+#[cfg(feature = "render")]
+pub mod shaders;
 pub mod style;
 pub mod terrain;
 pub mod text;

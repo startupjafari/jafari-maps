@@ -1,0 +1,128 @@
+// Jafari Map Engine shaders. Local space: pixels from the camera centre,
+// x east, y south, z up. See camera.rs for the same formulas in f64.
+
+struct Globals {
+    matrix: mat4x4f,
+    // Eye position, distance to the centre.
+    eye: vec4f,
+    // Globe share, sphere radius, world size, centre y.
+    globe: vec4f,
+    // sin lat, cos lat, device pixels per pixel, building growth.
+    misc: vec4f,
+    // Width, height, screen position of the centre.
+    screen: vec4f,
+    // sin/cos pitch, sin/cos bearing.
+    angles: vec4f,
+    land: vec4f,
+    sky: vec4f,
+    space: vec4f,
+    glow: vec4f,
+    graticule: vec4f,
+    wall: vec4f,
+    // Pixels per metre, longitude of the centre, atlas size.
+    more: vec4f,
+    // Colour beyond the northern edge of the Mercator world.
+    cap: vec4f,
+    // Height of the centre above the sea, pixels per metre of ground height,
+    // exaggeration of shaded slopes, strength of the shade.
+    relief: vec4f,
+    // Direction to the light.
+    light: vec4f,
+    // Slopes away from the light and towards it.
+    shade: vec4f,
+    gleam: vec4f,
+    // Growth of the view depth per pixel; w = 1 while the flat map is drawn
+    // into the slices that will cover the surface.
+    flat_map: vec4f,
+    // Left edge, 1 / width, far edge, 1 / depth of every slice.
+    slices: array<vec4f, 4>,
+    // Where one slice ends and the next one begins.
+    splits: vec4f,
+}
+
+struct Row {
+    ink: vec4f,
+    casing: vec4f,
+    size: vec4f,
+}
+
+struct Draw {
+    offset: vec2f,
+    scale: f32,
+    // Of a picture.
+    opacity: f32,
+    clip: vec4f,
+    // Place of the tile corner in the terrain tile or picture, share of it
+    // per tile unit, drop of the skirt; negative when there is no terrain tile.
+    // Of a picture: the last one is 1 / width of its soft edge, tile units.
+    relief: vec4f,
+    // Bounds of a picture layer in units of this tile.
+    bounds: vec4f,
+}
+
+// Filled in from the style table by shaders.rs.
+const ROWS: u32 = ROW_COUNT;
+const PI: f32 = 3.14159265;
+const TAU: f32 = 6.2831853;
+const FAR: f32 = 5.0;
+
+@group(0) @binding(0) var<uniform> g: Globals;
+@group(0) @binding(1) var<uniform> rows: array<Row, ROWS>;
+@group(0) @binding(2) var<uniform> draw: Draw;
+@group(0) @binding(3) var atlas: texture_2d<f32>;
+@group(0) @binding(4) var smooth_sampler: sampler;
+
+struct Placed {
+    clip: vec4f,
+    facing: f32,
+}
+
+fn place(p: vec2f, h: f32) -> Placed {
+    var q = vec3f(p, h);
+    var facing = 1.0;
+    if g.globe.x > 0.0 {
+        let lon = p.x / g.globe.z * TAU;
+        let t = PI * (1.0 - 2.0 * (g.globe.w + p.y / g.globe.z));
+        let s = tanh(t);
+        let c = 1.0 / cosh(t);
+        let n = vec3f(c * sin(lon), -(g.misc.y * s - g.misc.x * c * cos(lon)), g.misc.x * s + g.misc.y * c * cos(lon));
+        let r = g.globe.y;
+        q = mix(q, n * (r + h) - vec3f(0.0, 0.0, r), g.globe.x);
+        facing = dot(mix(vec3f(0.0, 0.0, 1.0), n, g.globe.x), g.eye.xyz - q) / g.eye.w;
+    }
+    return Placed(g.matrix * vec4f(q, 1.0), facing);
+}
+
+fn haze(color: vec3f, w: f32) -> vec3f {
+    if g.flat_map.w > 0.0 {
+        return color;
+    }
+    let k = smoothstep(FAR * 0.55, FAR * 0.98, w / g.eye.w) * (1.0 - g.globe.x);
+    return mix(color, g.sky.rgb, k);
+}
+
+const NOWHERE = vec4f(2.0, 2.0, 2.0, 1.0);
+
+// Tiles that meet on the centre of a pixel round their own places of it: both could say it belongs to the other, and
+// the background would show as a line. So a tile ends a small part of a pixel later than the next one begins.
+// A translucent colour laid twice shows as well: there the part is as small as the error of an exact rasterizer.
+// `pixel` is fwidth(p), which has to be taken before any branch.
+fn outside(p: vec2f, pixel: vec2f, opacity: f32) -> bool {
+    let end = draw.clip.zw + pixel * select(1.0 / 256.0, 1.0 / 16.0, opacity >= 1.0);
+    return p.x < draw.clip.x || p.y < draw.clip.y || p.x >= end.x || p.y >= end.y;
+}
+
+fn corner(i: u32) -> vec2f {
+    let q = array<vec2f, 6>(vec2f(0.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0), vec2f(0.0, -1.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
+    return q[i];
+}
+
+// Distance to a segment with round ends and the width of a pixel there.
+fn capsule(at: vec2f, len: f32) -> vec2f {
+    let gx = length(vec2f(dpdx(at.x), dpdy(at.x)));
+    let gy = length(vec2f(dpdx(at.y), dpdy(at.y)));
+    let d = vec2f(max(max(-at.x, at.x - len), 0.0), abs(at.y));
+    let l = length(d);
+    let n = select(vec2f(0.0, 1.0), d / max(l, 1e-6), l > 1e-6);
+    return vec2f(l, max(length(n * vec2f(gx, gy)), 1e-4));
+}
