@@ -3,7 +3,14 @@
 //! them only as [`Effect`]. See "Эффекты" in `docs/MAP_ENGINE.md`.
 
 // One line per effect, in alphabetical order.
+pub mod flow;
+pub mod heat;
+pub mod hexes;
 pub mod sky;
+pub mod wind;
+
+mod parts;
+pub use parts::{Hit, Layered};
 
 use crate::camera::View;
 use crate::render::{Frame, Gpu};
@@ -106,6 +113,11 @@ impl Effects {
 
     pub(crate) fn has<T: Effect>(&self) -> bool {
         self.find::<T>().is_some()
+    }
+
+    pub(crate) fn peek<T: Effect>(&self) -> Option<&T> {
+        let e: &dyn Any = &*self.list[self.find::<T>()?].2;
+        e.downcast_ref()
     }
 
     pub(crate) fn get<T: Effect>(&mut self, make: impl FnOnce() -> T) -> &mut T {

@@ -189,6 +189,35 @@ SDK запоминает `idle()` до кадра и сообщает `idle` т�
 как у экрана), на чёткость они не влияют. Фон стоит при скрытой вкладке, вне экрана и после пяти минут без действий (кроме полноэкранного показа). `sun: 'now'`
 сдвигает Солнце раз в минуту одним кадром.
 
+### Ветер, потоки, шестиугольники, тепло
+
+Рисуют данные приложения. Методы хоста — `engine/thematic.rs`, экспорт — `mapengine-wasm/src/map/thematic.rs`. Общие части — `effects/parts.rs` и
+`shaders/above.wgsl`: копии мира у 180-го меридиана, высота земли под точкой, край глобуса, лента постоянной толщины на экране.
+
+| Эффект | Ступень, `rank` | Как устроен |
+|---|---|---|
+| `hexes` | `Ground`, столбцы — `Solid`; 10 | Контур по индексу H3 строит `hexgrid`. Крупные ячейки гнутся вместе с глобусом, пентагоны и ячейка с полюсом — свой случай. Столбцы растут с наклоном 1–24°, на глобусе — всегда |
+| `heat` | `Ground`; 20 | Ядро Епанечникова на 256×256 по окну, на процессоре; текстура `R8Unorm` и таблица цветов. Пересчёт через 120 мс после остановки, старая картинка до него двигается с картой |
+| `wind` | `Above`; 40 | Частицы и их следы считает процессор: одинаково на плоскости, глобусе и рельефе, с WebGPU и WebGL 2 |
+| `flow` | `Above`; 50 | Линия делится на части и лежит на земле; дуга — кратчайший путь на глобусе, поднятый над ним. Огни бегут в шейдере: на кадр меняется только uniform |
+
+- **Масштаб ветра.** 1 м/с — 8 пикселей в секунду на любом масштабе; длина стрелки — 2,5 пикселя на 1 м/с, от 7 до 46. В SDK это `WIND_SCALE`, для легенды.
+- **Пропуски.** Рядом с точкой без данных ветра нет: частица гаснет на краю, стрелка не ставится. Скорость больше 150 м/с — ошибка данных, то же, что пропуск.
+- **Профили.** Частиц 2000 в `Balanced` и 6000 в `Ultra` на окно 1440×900, на меньшем — меньше. `Performance` и `reduced_motion` — стрелки по сетке, а у
+  потоков — стрелки направления вместо огней; кадров в покое нет. Столбцы: `Performance` — плоские, `Balanced` — до 5000, `Ultra` — до 20 000.
+- **Цвет тепла относителен**: самый горячий — самое плотное место окна. Сравнивать два вида по цвету нельзя, и легенда не должна подписывать его числами.
+- **Рельеф.** Заливка и тепло лежат в картинках земли, столбцы стоят на самой высокой точке под собой, частицы и линии идут по поверхности.
+
+**Цвета.** Одна гамма от фона к контрасту, для каждой темы своя; проверены на землю всех шести оформлений (светлота монотонна, соседние шаги различимы,
+крайний цвет заметен на фоне не слабее 2:1):
+
+| Тема | От меньшего к большему |
+|---|---|
+| Тёмная: `midnight`, `satellite`, `tactical` | `#1c5697 #2472c4 #3b8fe0 #67aff1 #9bcffa #d6ecff` |
+| Светлая: `light`, `terrain`, `mono` | `#79abe8 #5792dd #3a7acb #2560af #17488d #0c2f63` |
+
+Потоки рядом с ними — оранжевые: `#e76624` на тёмной, `#d9480f` на светлой. Плоские ячейки — с прозрачностью около 0,72, столбцы — без неё.
+
 ## SDK
 
 Сборка: `pnpm build:sdk` (cargo → wasm-bindgen 0.2.130 с проверкой SHA-256 → wasm-opt → tsc). Нужны Rust с целью
@@ -223,7 +252,7 @@ interface PointsOverlay { cluster?: boolean | ClusterOptions }           // бе
 interface ClusterOptions { radius?: number /* 48 px */; maxZoom?: number /* 16 */; minPoints?: number /* 2 */; textColor?: string }
 interface OverlayHit { overlay: string; type: 'point' | 'cluster' | 'line' | 'area'; index: number | null /* в coordinates; null — группа, которую сделал движок */; count: number;
   position: LngLat; bounds: Bounds; zoom: number | null /* масштаб, на котором распадётся группа движка */ }
-JafariMap.queryOverlays(point: [number, number], radius?: number): OverlayHit[];  // сверху вниз: группы, значки, точки, линии и области
+JafariMap.queryOverlays(point: [number, number], radius?: number): OverlayHit[];  // сверху вниз: группы, значки, точки, потоки, линии и области, ячейки
 
 // Готовые отметки сервера: по одному значению на точку, другая длина — TypeError
 interface PointsOverlay { counts?: number[] /* >1 — группа */; colors?: string[]; widths?: number[]; icons?: string[]; textColor?: string }
@@ -233,6 +262,15 @@ const OVERLAY_ICONS: readonly OverlayIcon[];                             // по
 interface PointsOverlay { textColors?: string[] /* по точкам вместо textColor, работает и без rings */ }
 interface PointsOverlay { rings?: { parts: { color: number /* номер в colors */; count: number }[][] /* по точкам */; colors: string[] /* до 255 */; background: string; track: string } }
 interface OverlayHit { members: number[] /* у кольца — все его точки вместе с поглощёнными, иначе [] */ }
+
+// Ветер, потоки, ячейки, тепло. Неверное число, цвет, длина списка или индекс — TypeError, карта не меняется
+JafariMap.setWind(f: WindField | null, o?: { color?: string; density?: number /* 0.1..3 */; ms?: number /* переход, 800 */ }): void;
+function readField(data: ArrayBuffer): NumberField;                      // ответ /sources/{id}/fields/…; повреждённый — TypeError
+function windOf(f: NumberField): WindField;                              // две его плоскости
+interface FlowOverlay { type: 'flows'; coordinates: LngLat[][]; arc?; height?; widths?; colors?; speed?; speeds?: number[] /* по линии */ }
+interface HexOverlay { type: 'hexes'; cells: string[] /* до 20 000 */; colors: string[]; heights?: number[] /* метры */ }
+interface HeatOverlay { type: 'heat'; coordinates?: LngLat[]; cells?: string[] /* вместо точек */; weights?; radius?; ramp: string[]; opacity?; order? }
+interface OverlayHit { type: … | 'flow' | 'hex' }                        // index — номер линии или ячейки; у тепла частей нет
 
 // Растровые слои: тайлы 256 px, z/x/y Меркатора
 interface ImageOverlay { url(z, x, y): string; minZoom: number; maxZoom: number; bounds: Bounds; opacity?: number; order?: number }
@@ -326,7 +364,7 @@ class MapsApiError extends Error { code: string; status: number; retryAfter: num
   линий маршрута и измерения. Свой цвет движка остаётся у дорожных щитков, сияния глобуса и подписей горизонталей (на белом у них 5,1).
   Рельеф оформления включён, пока оно действует; `setRelief` хранит своё состояние под ним. `satellite` снимок не подключает: это
   делает приложение через `setImageOverlay`.
-- **Ещё не работает.** `setAtmosphere({ shadows: true })`, `setCompare`, `setWind`, `play`, `setSelected`, наложения `flows`, `hexes`, `heat`, поле
+- **Ещё не работает.** `setAtmosphere({ shadows: true })`, `setCompare`, `play`, `setSelected`, поле
   `side` растров, `exaggeration` и `slopes` рельефа описаны в типах и отвечают `TypeError('not available')` до своей волны (P2_IMMERSIVE.md).
 - **Чёткость** (`src/quality.ts`). При `auto`, если половина кадров движения идёт реже 30 в секунду, а процессор занят
   меньше половины этого времени, плотность снижается ступенями до 0,75 и 0,55 от исходной, но не ниже 0,75 точки на пиксель CSS.
@@ -398,13 +436,29 @@ class MapsApiError extends Error { code: string; status: number; retryAfter: num
 
 Картинки объёма занимают не больше 128 МБ: на экранах высокой плотности они чуть мягче, чем плоская карта.
 
+Ветер, потоки, ячейки и тепло (`map_effects bench`, 25.12.2026; 1440×900 без тайлов, процессорная часть кадра в движении, рисование программное, 10 ядер
+при нагрузке 10–14 от соседних сборок). Без эффектов — 0,13 / 0,48 мс и 4,8 МБ:
+
+| Эффект | Кадр p50 / p95, мс | Включение, мс | GPU, МБ | Выбор p50 / p95, мс |
+|---|---|---|---|---|
+| ветер, стрелки (`Performance`) | 0,18 / 0,29 | 13 | 4,8 | — |
+| ветер, 2000 частиц (`Balanced`) | 0,59 / 0,82 | 11 | 5,1 | — |
+| ветер, 6000 частиц (`Ultra`) | 1,4 / 2,2 | 11 | 5,8 | — |
+| ветер, глобус, 4111 частиц (`Ultra`) | 1,5 / 2,2 | 17 | 5,5 | — |
+| 20 000 ячеек, заливка | 0,20 / 0,35 | 93 | 8,5 | 0,01 / 0,03 |
+| 20 000 столбцов | 0,29 / 0,51 | 85 | 13,9 | 1,6 / 2,3 |
+| 2000 потоков дугами | 0,21 / 0,35 | 36 | 9,2 | 4,3 / 7,4 — первый после движения |
+
+Когда машина была занята сильнее, p95 у 6000 частиц доходил до 5,3 мс. Тепло считается один раз на остановку: 1000 точек — 1,6–6,7 мс, 100 000 — 9,7–16 мс
+(радиус 30 и 200 пикселей). В wasm (Chromium headless, программный GPU) включение 20 000 ячеек занимает 0,13–0,16 с, 2000 потоков — 0,04–0,15 с.
+
 Файлы wasm (gzip -9 и brotli):
 
 | Файл | Размер | gzip | brotli |
 |---|---|---|---|
-| `webgpu_bg.wasm` | 880 КБ | 398 КБ | 322 КБ |
-| `webgl_bg.wasm` | 2782 КБ | 1123 КБ | 863 КБ |
-| `prepare_bg.wasm` (worker) | 386 КБ | 152 КБ | 125 КБ |
+| `webgpu_bg.wasm` | 1104 КБ | 497 КБ | 395 КБ |
+| `webgl_bg.wasm` | 3002 КБ | 1222 КБ | 933 КБ |
+| `prepare_bg.wasm` (worker) | 386 КБ | 153 КБ | 125 КБ |
 
 В каждом файле — таблица вероятностей тайлов версии 2 (54 КБ). Файл WebGL больше, потому что несёт переводчик шейдеров naga и слой wgpu-core.
 
@@ -418,17 +472,22 @@ cargo run --release -p mapengine --example map_snapshot -- tiles.jgf out.png 77.
   terrain=terrain.jgf shading contours surface
 cargo run --release -p mapengine --example map_bench -- tiles.jgf [terrain.jgf | marks]
 cargo build --release -p mapengine --example map_serve && pnpm --filter @jafari/maps test:browser webgl2   # или webgpu
+cargo run --release -p mapengine --example map_effects -- draw tiles.jgf out.png 67 48 5 pitch=50 wind=field.jfl hexes=answer.json high=400000
+cargo run --release -p mapengine --example map_effects -- bench
+pnpm --filter @jafari/maps test:effects webgl2        # ветер, потоки, ячейки, тепло; или webgpu
 pnpm --filter @jafari/maps test                       # логика SDK и клиент API, без браузера
 ```
 
 `real_tiles` сверяет площадь треугольников с площадью исходных многоугольников: 121 821 из 121 821 совпали.
-`tests/render.rs`, `tests/relief.rs`, `tests/effects.rs` (пробный эффект: ступени, память, фон) и `tests/open_data.rs` (растры, отметки, классы) проверяют пиксели и поведение на программном GPU. Браузерный тест работает в
+`tests/render.rs`, `tests/relief.rs`, `tests/effects.rs` (пробный эффект: ступени, память, фон), `tests/thematic.rs` (ветер, потоки, ячейки, тепло) и `tests/open_data.rs` (растры, отметки, классы) проверяют пиксели и поведение на программном GPU. Браузерный тест работает в
 Chromium headless: жесты, клавиатура, выбор, слои, группы точек, палитра, маркеры, потеря GPU, повреждённые тайлы, отсутствие запросов
 к чужим адресам и рельеф (файл высот — `JMAPS_TERRAIN`,
 по умолчанию `.deploy/data/samples/terrain-almaty.jgf`; без него эта часть пропускается).
 
 ## Ограничения
 
+- Дуги A→B и B→A совпадают: встречный поток виден, только если развести их точками или слоями.
+- Потоки видны сквозь горы, как и отметки приложения; частицы и стрелки ветра горы закрывают.
 - Арабское, индийские, тайские и другие письменности со сложной вёрсткой, а также иероглифы не рисуются: вместо
   неверного текста берётся другое доступное имя либо подпись пропускается.
 - Кернинга нет: в сокращённом шрифте нет его таблиц.

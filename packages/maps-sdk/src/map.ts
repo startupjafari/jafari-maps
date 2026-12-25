@@ -4,13 +4,15 @@ import { Gestures } from './gestures.js';
 import { TileLoader, WorkerPool } from './loader.js';
 import { checkClasses } from './names.js';
 import { type FlatOverlay, flatten } from './overlay.js';
+import { type Thematic, checkThematic, isThematic, pushThematic } from './thematic.js';
+import { type Wind, checkWind, pushWind } from './wind.js';
 import { type FlatPicture, PictureLoader, checkPicture, sameTiles } from './picture.js';
 import { type FlatPalette, flattenPalettes } from './palette.js';
 import { QUALITY_OF, Sharpness } from './quality.js';
 import { type StyleSheet, sheetOf } from './styles.js';
 import type {
   Atmosphere, Bounds, Camera, ImageOverlay, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, MapStyle, Marker, MarkerOptions,
-  Overlay, OverlayHit, Padding, Palette, PickedFeature, Playback, Profile, Projection, Quality, Relief, Theme,
+  Overlay, OverlayHit, Padding, Palette, PickedFeature, Playback, Profile, Projection, Quality, Relief, Theme, WindField,
 } from './types.js';
 
 const LABEL: Record<Language, string> = { kk: 'Карта', ru: 'Карта', en: 'Map' };
@@ -35,6 +37,8 @@ interface Look {
   padding: Required<Padding>;
   overlays: Map<string, FlatOverlay>;
   overlayOpacity: Map<string, number>;
+  thematic: Map<string, Thematic>;
+  wind: Wind | null;
   classes: Map<string, number>;
   pictures: Map<string, FlatPicture>;
   quality: Quality;
@@ -141,6 +145,8 @@ class WebMap implements JafariMap {
       padding: full(0),
       overlays: new Map(),
       overlayOpacity: new Map(),
+      thematic: new Map(),
+      wind: null,
       classes: new Map(),
       pictures: new Map(),
       quality: 'auto',
@@ -289,8 +295,10 @@ class WebMap implements JafariMap {
     for (const [id, o] of l.overlays) this.pushOverlay(engine, id, o);
     for (const [name, v] of l.classes) engine.set_class_opacity([name], v);
     for (const [id, p] of l.pictures) this.pushPicture(engine, id, p, true);
-    for (const [id, v] of l.overlayOpacity) engine.set_overlay_opacity(id, v);
     engine.set_profile(LEVEL[l.quality]);
+    for (const [id, o] of l.thematic) pushThematic(engine, id, o);
+    if (l.wind) pushWind(engine, l.wind, 0);
+    for (const [id, v] of l.overlayOpacity) this.pushOpacity(engine, id, v);
     this.ambience.push(engine);
     // After the camera, whose movements end it.
     engine.set_spin(l.spin);
@@ -467,7 +475,7 @@ class WebMap implements JafariMap {
       if (this.dead || this.recovering || this.moving || !this.hoverAt) return;
       this.setHover(this.queryFeatures(this.hoverAt, 2)[0] ?? null);
       const [top] = this.queryOverlays(this.hoverAt, 2);
-      if (top?.type === 'point' || top?.type === 'cluster') this.point(true);
+      if (top && top.type !== 'line' && top.type !== 'area') this.point(true);
       else this.point(this.hovered?.layer === 'poi' || this.hovered?.layer === 'place');
     }, 40);
   }
@@ -706,8 +714,11 @@ class WebMap implements JafariMap {
     notYet();
   }
 
-  setWind(): void {
-    notYet();
+  setWind(f: WindField | null, o?: { color?: string; density?: number; ms?: number }): void {
+    const next = f && checkWind(f, o);
+    if (this.dead || (!next && !this.look.wind)) return;
+    this.look.wind = next;
+    this.set((e) => (next ? pushWind(e, next, next.ms) : e.remove_wind()));
   }
 
   play(): Playback {
@@ -725,16 +736,30 @@ class WebMap implements JafariMap {
   }
 
   setOverlay(id: string, o: Overlay | null): void {
-    if (!o) {
-      this.look.overlays.delete(id);
-      if (!this.look.pictures.has(id)) this.look.overlayOpacity.delete(id);
-      this.set((e) => e.remove_overlay(id));
+    const { overlays, thematic } = this.look;
+    const fresh = !o ? null : isThematic(o) ? checkThematic(o) : flatten(o);
+    if (this.dead) return;
+    // One id, one overlay, also when it becomes another type.
+    if (overlays.has(id) && !(fresh && 'kind' in fresh)) this.set((e) => e.remove_overlay(id));
+    if (thematic.has(id) && thematic.get(id)!.type !== o?.type) this.set((e) => e.remove_thematic(id));
+    const known = overlays.delete(id) || thematic.delete(id);
+    if (!fresh) {
+      if (known && !this.look.pictures.has(id)) this.look.overlayOpacity.delete(id);
       return;
     }
-    if (o.type === 'flows' || o.type === 'hexes' || o.type === 'heat') return notYet();
-    const flat = flatten(o);
-    this.look.overlays.set(id, flat);
-    this.set((e) => this.pushOverlay(e, id, flat));
+    if ('kind' in fresh) overlays.set(id, fresh);
+    else thematic.set(id, fresh);
+    this.set((e) => {
+      if ('kind' in fresh) this.pushOverlay(e, id, fresh);
+      else pushThematic(e, id, fresh);
+      const v = this.look.overlayOpacity.get(id);
+      if (v !== undefined) this.pushOpacity(e, id, v);
+    });
+  }
+
+  private pushOpacity(e: Engine, id: string, v: number): void {
+    if (this.look.thematic.has(id)) e.set_thematic_opacity(id, v);
+    if (this.look.overlays.has(id) || this.look.pictures.has(id)) e.set_overlay_opacity(id, v);
   }
 
   private pushOverlay(e: Engine, id: string, o: FlatOverlay): void {
@@ -759,7 +784,7 @@ class WebMap implements JafariMap {
     this.pictures.delete(id);
     if (!next) {
       this.look.pictures.delete(id);
-      if (!this.look.overlays.has(id)) this.look.overlayOpacity.delete(id);
+      if (!this.look.overlays.has(id) && !this.look.thematic.has(id)) this.look.overlayOpacity.delete(id);
       return this.set((e) => e.remove_picture(id));
     }
     this.look.pictures.set(id, next);
@@ -788,20 +813,31 @@ class WebMap implements JafariMap {
 
   setOverlayOpacity(id: string, opacity: number): void {
     const v = share(opacity);
-    if (!this.look.overlays.has(id) && !this.look.pictures.has(id)) return;
+    if (!this.look.overlays.has(id) && !this.look.pictures.has(id) && !this.look.thematic.has(id)) return;
     this.look.overlayOpacity.set(id, v);
-    this.set((e) => e.set_overlay_opacity(id, v));
+    this.set((e) => this.pushOpacity(e, id, v));
   }
 
   queryOverlays(point: Point, radius = 4): OverlayHit[] {
     finite(...point, radius);
-    const v = this.engine.query_overlays(point[0], point[1], radius);
+    const own = this.look.thematic.size > 0 ? this.hits(this.engine.query_thematic(point[0], point[1], radius)) : [];
+    const all = this.hits(this.engine.query_overlays(point[0], point[1], radius));
+    if (!own.length) return all;
+    // Points lie above flows, areas above cells.
+    const low = all.findIndex((h) => h.type === 'line' || h.type === 'area');
+    const at = low < 0 ? all.length : low;
+    const cells = own.findIndex((h) => h.type === 'hex');
+    const flows = cells < 0 ? own.length : cells;
+    return [...all.slice(0, at), ...own.slice(0, flows), ...all.slice(at), ...own.slice(flows)];
+  }
+
+  private hits(v: unknown[]): OverlayHit[] {
     const out: OverlayHit[] = [];
     for (let i = 0; i + 11 < v.length; i += 12) {
       const [kind, count, index, zoom, lng, lat, w, s, e, n] = v.slice(i + 1, i + 11) as [number, number, number, number, number, number, number, number, number, number];
       out.push({
         overlay: v[i] as string,
-        type: kind === 0 ? 'line' : kind === 1 ? 'area' : count > 1 ? 'cluster' : 'point',
+        type: kind === 0 ? 'line' : kind === 1 ? 'area' : kind === 3 ? 'flow' : kind === 4 ? 'hex' : count > 1 ? 'cluster' : 'point',
         index: index < 0 ? null : index,
         count,
         members: Array.from(v[i + 11] as Uint32Array),

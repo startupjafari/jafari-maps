@@ -1,4 +1,5 @@
 mod sky;
+mod thematic;
 
 use super::error;
 use geocore::schema::CLASSES;

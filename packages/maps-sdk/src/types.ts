@@ -239,34 +239,45 @@ export interface ClusterOptions {
   /** Colour of the number, default `textColor` of the overlay. The disc has the colour and the outline of the overlay. */
   textColor?: string;
 }
-/** Light that runs along lines. */
+/** Light that runs along lines, from the first point to the last. At rest and with `performance` arrows show the way instead. */
 export interface FlowOverlay extends OverlayBase {
   type: 'flows';
-  /** Two points are an arc, more are a line through all of them. */
+  /** At most 10 000 lines and 200 000 points. */
   coordinates: LngLat[][];
+  /** Every part of a line is the shortest way on the globe, raised over the ground. Default false: the lines lie on the ground. */
   arc?: boolean;
-  /** Of an arc, as a share of its length, default 0.2. */
+  /** Of an arc, as a share of its length, 0..1, default 0.2. */
   height?: number;
-  /** The lists have one entry for every line. */
+  /** The lists have one entry for every line. CSS pixels up to 64, default 3. */
   widths?: readonly number[];
   colors?: readonly string[];
-  /** CSS pixels a second; 0 stands still. */
+  /** CSS pixels a second up to 1000, default 40; 0 stands still. */
   speed?: number;
+  /** One for every line instead of `speed`, for example by weight. */
+  speeds?: readonly number[];
 }
 export interface HexOverlay extends OverlayBase {
   type: 'hexes';
-  /** Indexes of H3, hexadecimal. */
+  /** Indexes of H3, hexadecimal, at most 20 000; of any resolutions. */
   cells: readonly string[];
   /** One for every cell. */
   colors: readonly string[];
-  /** Metres; without them the cells are flat. */
+  /** Metres; without them the cells are flat. Columns are seen when the map is tilted or a globe; `performance` shows them flat, `balanced` up to 5000. */
   heights?: readonly number[];
 }
+/**
+ * How close together points are. The hottest colour is the densest place of the window, so colours cannot be compared between two views;
+ * they are computed again when the map comes to rest.
+ */
 export interface HeatOverlay {
   type: 'heat';
-  coordinates: LngLat[];
+  /** At most 200 000. */
+  coordinates?: LngLat[];
+  /** Instead of `coordinates`: the middles of cells of H3, as `/analytics/hexes` answers them. */
+  cells?: readonly string[];
+  /** Not negative, one for every point. */
   weights?: readonly number[];
-  /** CSS pixels, default 30. */
+  /** CSS pixels, 1..512, default 30. */
   radius?: number;
   /** From the coldest to the hottest, 2..16 colours. */
   ramp: readonly string[];
@@ -470,8 +481,12 @@ export interface JafariMap {
   spin(): number;
   /** Not yet. Where the divider stands, 0..1 of the width; `null`: there is none. */
   setCompare(at: number | null): void;
-  /** Not yet. */
-  setWind(f: WindField | null, o?: { color?: string; density?: number }): void;
+  /**
+   * Particles that go with the wind; with `prefers-reduced-motion` and with `performance` arrows. Their speed and length follow
+   * `WIND_SCALE`. `readField` and `windOf` read the numbers of a forecast. Another field takes the place of the old one in `ms`,
+   * default 800. `density` 0.1..3, default 1. Without `color` it suits the theme.
+   */
+  setWind(f: WindField | null, o?: { color?: string; density?: number; ms?: number }): void;
   /** Not yet. Shows one shot after another until a gesture stops it. */
   play(shots: readonly Shot[], o?: { loop?: boolean }): Playback;
   /** Not yet. Objects of the map to stand out. */
@@ -494,7 +509,7 @@ export interface JafariMap {
    * the overlay is removed.
    */
   setOverlayOpacity(id: string, opacity: number): void;
-  /** Parts of overlays near a place of the container, topmost first: groups, points, then lines and areas. */
+  /** Parts of overlays near a place of the container, topmost first: groups, points, flows, then lines and areas, then cells. Heat has no parts. */
   queryOverlays(point: [number, number], radius?: number): OverlayHit[];
   addMarker(o: MarkerOptions): Marker;
   /** Returns a function that removes the listener. */
