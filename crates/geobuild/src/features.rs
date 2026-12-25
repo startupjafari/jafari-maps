@@ -704,7 +704,7 @@ impl Build<'_> {
     fn relation(
         &self,
         rel: &Relation,
-        tags: Vec<(&str, &str)>,
+        mut tags: Vec<(&str, &str)>,
         coasts: u32,
         group: &[Record],
         sink: &mut Sink,
@@ -755,6 +755,11 @@ impl Build<'_> {
                 // extract still has its line.
                 let id = FeatureId::new(SourceKind::Other, 2 << 48 | rel.id as u64);
                 sink.put(id, hit, &tags, Geometry::Lines(ways), true);
+            }
+            if border.is_some() && group.len() * 2 <= rel.ways as usize {
+                // A reef is not the place for the name of a country, whose
+                // node is not here to tell.
+                tags.retain(|(k, _)| *k != "place");
             }
             sink.counts.drop(match border {
                 Some(_) => "country with missing parts (closed rings kept)",

@@ -289,7 +289,10 @@ pub fn build(features: &Path, limits: Vec<Polygon>, countries: Vec<String>) -> R
     let mut borders = Vec::new();
     for f in found {
         if let Geometry::Polygons(p) = f.geometry {
-            borders.push((f.id, p.into_iter().filter(whole).collect()));
+            let p: Vec<Polygon> = p.into_iter().filter(whole).collect();
+            if has_land_of(&limits, &p) {
+                borders.push((f.id, p));
+            }
         }
     }
     fitting(&borders, &limits, &countries)
@@ -332,6 +335,42 @@ fn fitting(
         }
         tolerance *= 2.0;
     }
+}
+
+/// Has an extract the greater part of a country, and not a hole there?
+/// All ways of the border of an enclave are in the extract around it, and its
+/// land is a hole in the limits: Lesotho in South Africa.
+pub(crate) fn has_land_of(limits: &[Polygon], country: &[Polygon]) -> bool {
+    /// Places looked at in each direction.
+    const SIDE: i64 = 12;
+    // Countries of a thousand islands are many, and so are the places.
+    let boxed = |l: &[Polygon]| -> Vec<BBox> {
+        let of = |p: &Polygon| BBox::of(p.outer.iter().copied());
+        l.iter().map(of).collect()
+    };
+    let (land, data) = (boxed(country), boxed(limits));
+    let near = |l: &'_ [Polygon], boxes: &[BBox], c: Coord, is: &dyn Fn(&Polygon) -> bool| {
+        let mut near = l.iter().zip(boxes).filter(|(_, b)| b.contains(c));
+        near.any(|(p, _)| is(p))
+    };
+    let b = BBox::of(country.iter().flat_map(|p| p.outer.iter().copied()));
+    let part = |from: i32, to: i32, n: i64| {
+        (i64::from(from) + (i64::from(to) - i64::from(from)) * (2 * n + 1) / (2 * SIDE)) as i32
+    };
+    let places = (0..SIDE * SIDE).map(|i| {
+        let lon = part(b.min.lon, b.max.lon, i % SIDE);
+        Coord::new(lon, part(b.min.lat, b.max.lat, i / SIDE))
+    });
+    let (mut lost, mut all) = (0, 0);
+    for c in places.filter(|c| near(country, &land, *c, &|p| rings::contains(p, *c))) {
+        all += 1;
+        let hole = |p: &Polygon| {
+            let mut holes = p.holes.iter();
+            holes.any(|h| rings::locate(c, h) == rings::Side::Inside)
+        };
+        lost += i32::from(near(limits, &data, c, &hole));
+    }
+    lost * 2 <= all
 }
 
 fn fits(bytes: u64) -> Result<()> {
@@ -412,6 +451,25 @@ mod tests {
         assert_eq!(p.len(), 2);
         assert!(contains(&p, at(175.0, 5.0)) && contains(&p, at(-175.0, 5.0)));
         assert!(!contains(&p, at(-165.0, 5.0)) && !contains(&p, at(0.0, 5.0)));
+    }
+
+    #[test]
+    fn an_enclave_that_is_a_hole_is_not_there() {
+        // The hole goes from 4 to 6; its border is a little outside of it.
+        let p = parse_poly(POLY).unwrap();
+        let square = |a: f64, b: f64| Polygon {
+            outer: vec![at(a, a), at(b, a), at(b, b), at(a, b)],
+            holes: vec![],
+        };
+        assert!(!has_land_of(&p, &[square(3.99, 6.01)]));
+        assert!(has_land_of(&p, &[square(1.0, 2.0)]) && has_land_of(&p, &[]));
+        let around = Polygon {
+            holes: vec![square(3.99, 6.01).outer],
+            ..square(0.0, 10.0)
+        };
+        assert!(has_land_of(&p, &[around]));
+        // The water of a coast may lie beyond the limits.
+        assert!(has_land_of(&p, &[square(9.0, 12.0)]));
     }
 
     #[test]

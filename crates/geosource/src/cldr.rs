@@ -39,8 +39,41 @@ fn language(file: &'static str) -> Value {
 /// Names of a country in Kazakh, Russian and English by its code of two
 /// letters (ISO 3166-1), in the form CLDR prefers.
 pub fn country(iso2: &str) -> Option<[&'static str; 3]> {
-    static ALL: OnceLock<HashMap<String, [String; 3]>> = OnceLock::new();
+    Some(countries().get(iso2)?.each_ref().map(String::as_str))
+}
+
+/// Code of a country by its name in one of these languages. Disputed ones that
+/// have no code are not found.
+pub fn country_called(name: &str) -> Option<&'static str> {
+    /// Usual names of OpenStreetMap that CLDR has in another form.
+    const OTHERS: [(&str, &str); 8] = [
+        ("Republic of the Congo", "CG"),
+        ("Democratic Republic of the Congo", "CD"),
+        ("Myanmar", "MM"),
+        ("Pitcairn", "PN"),
+        ("South Georgia and South Sandwich Islands", "GS"),
+        ("Saint Helena, Ascension and Tristan da Cunha", "SH"),
+        ("Turks and Caicos Islands", "TC"),
+        ("Острова Тёркс и Кайкос", "TC"),
+    ];
+    fn plain(s: &str) -> String {
+        let s = s.trim().to_lowercase();
+        s.strip_prefix("the ").map_or(s.clone(), str::to_owned)
+    }
+    static ALL: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
     let all = ALL.get_or_init(|| {
+        let known = countries().iter();
+        let known = known.flat_map(|(code, l)| l.iter().map(|n| (plain(n), code.as_str())));
+        known
+            .chain(OTHERS.iter().map(|(n, code)| (plain(n), *code)))
+            .collect()
+    });
+    all.get(&plain(name)).copied()
+}
+
+fn countries() -> &'static HashMap<String, [String; 3]> {
+    static ALL: OnceLock<HashMap<String, [String; 3]>> = OnceLock::new();
+    ALL.get_or_init(|| {
         let [kk, ru, en] = COUNTRIES.map(|f| {
             let v = language(f);
             v["localeDisplayNames"]["territories"].clone()
@@ -55,8 +88,7 @@ pub fn country(iso2: &str) -> Option<[&'static str; 3]> {
                 Some((code.clone(), [text(k)?, text(&ru[code])?, text(&en[code])?]))
             })
             .collect()
-    });
-    Some(all.get(iso2)?.each_ref().map(String::as_str))
+    })
 }
 
 /// Kazakh name of a city after which a time zone (`Europe/London`) is called.
@@ -106,6 +138,24 @@ mod tests {
         let all = (b'A'..=b'Z').flat_map(codes);
         let n = all.filter(|c| country(std::str::from_utf8(c).unwrap()).is_some());
         assert!(n.count() >= 249);
+    }
+
+    #[test]
+    fn countries_by_name() {
+        for name in ["China", "Китай", "Қытай", " CHINA"] {
+            assert_eq!(country_called(name), Some("CN"), "{name}");
+        }
+        assert_eq!(country_called("The Bahamas"), Some("BS"));
+        assert_eq!(country_called("Myanmar"), Some("MM"));
+        for none in ["", "Somaliland", "中国", "Shanghai"] {
+            assert_eq!(country_called(none), None, "{none:?}");
+        }
+        // No name stands for two of them, and other names lead somewhere.
+        for (code, names) in countries() {
+            for n in names {
+                assert_eq!(country_called(n), Some(code.as_str()), "{n}");
+            }
+        }
     }
 
     #[test]

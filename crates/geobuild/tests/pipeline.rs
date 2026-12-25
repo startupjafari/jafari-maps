@@ -418,6 +418,190 @@ fn a_region_gets_the_sea_around_its_coast() {
     assert!(flood.sea_on_land * 10 > flood.points * 9 && flood.land_in_sea == 0);
 }
 
+/// Antarctica: the overview has the shore of the rock, and the ice shelf in
+/// front of it is land in OSM. Land without ice is still a hole in the sea.
+#[test]
+fn an_ice_shelf_is_no_hole_in_the_sea() {
+    use geobuild::coast::{Area, Prior};
+    let tmp = tempfile::tempdir().unwrap();
+    let path = |n: &str| tmp.path().join(n);
+    let square = |x: f64, y: f64, d: f64| -> Vec<Coord> {
+        let corners = [(x, y), (x + d, y), (x + d, y + d), (x, y + d)];
+        corners.map(|(x, y)| Coord::from_degrees(x, y)).to_vec()
+    };
+    let own = geobuild::Own {
+        area: Area {
+            limits: vec![Polygon {
+                outer: square(50.0, 10.0, 3.0),
+                holes: vec![],
+            }],
+            without: vec![],
+        },
+        prior: Prior::new(&[vec![square(40.0, 0.0, 20.0)]]),
+    };
+    let quiet = |_: &str, _: f32| {};
+    let coast = [(50.5, 10.5), (52.5, 10.5), (52.5, 12.5), (50.5, 12.5)];
+    let check = |ice: &[&[(f64, f64)]]| {
+        let mut o = Osm::default();
+        // Two degrees of land in the open sea, with ice on a part of it.
+        let points = coast.iter().chain(ice.iter().copied().flatten());
+        for (i, &(x, y)) in points.enumerate() {
+            o.node(1 + i as i64, x, y, &[]);
+        }
+        o.way(1, &[1, 2, 3, 4, 1], &[("natural", "coastline")]);
+        let shelf = [("natural", "glacier"), ("glacier:type", "shelf")];
+        let mut first = 5;
+        for (i, ring) in ice.iter().enumerate() {
+            let end = first + ring.len() as i64;
+            let refs: Vec<i64> = (first..end).chain([first]).collect();
+            o.way(2 + i as i64, &refs, &shelf);
+            first = end;
+        }
+        o.write(&path("in.pbf"));
+        let (features, tiles) = (path("f"), path("t"));
+        geobuild::build_own_features(&path("in.pbf"), &features, "{}", &own, &quiet).unwrap();
+        let opts = TileOptions {
+            sparse_sea: true,
+            ..Default::default()
+        };
+        build_tiles(&features, &tiles, &opts, &quiet).unwrap();
+        let built = BBox::of(square(50.0, 10.0, 3.0));
+        geobuild::seas::check(&tiles, &built, &own.area.limits, &own.prior).unwrap()
+    };
+    let bare = check(&[]);
+    assert!(bare.land_in_sea > 200 && bare.ice == 0, "{bare:?}");
+    let shelf = check(&[&coast]);
+    assert!(shelf.ice > 200 && shelf.land_in_sea == 0, "{shelf:?}");
+    assert!(shelf.cells.is_empty(), "{shelf:?}");
+    // Only the west of it has ice.
+    let half = check(&[&[(50.5, 10.5), (51.5, 10.5), (51.5, 12.5), (50.5, 12.5)]]);
+    assert!(half.ice > 100 && half.land_in_sea > 100, "{half:?}");
+    assert!(half.cells.iter().all(|c| c[0] > 51.3), "{half:?}");
+    // Rock in the middle of the ice, which lies around it in two halves.
+    let west = [
+        (50.5, 10.5),
+        (51.5, 10.5),
+        (51.5, 11.2),
+        (51.2, 11.2),
+        (51.2, 11.8),
+        (51.5, 11.8),
+        (51.5, 12.5),
+        (50.5, 12.5),
+    ];
+    let mut east = west.map(|(x, y)| (103.0 - x, y));
+    east.reverse();
+    let rock = check(&[&west, &east]);
+    assert!(rock.ice == shelf.ice && rock.cells.is_empty(), "{rock:?}");
+}
+
+/// Monaco is smaller than the cells that are compared with the overview, and
+/// its harbour was land up to the edge of one that is much smaller.
+#[test]
+fn a_small_country_is_checked_closely() {
+    use geobuild::coast::{Area, Prior};
+    let tmp = tempfile::tempdir().unwrap();
+    let path = |n: &str| tmp.path().join(n);
+    let id = geocore::TileId::containing(
+        geocore::WorldPoint::from_coord(Coord::from_degrees(50.01, 10.01)),
+        14,
+    );
+    let b = id.bbox();
+    // A little inside of this cell and the next one to the east.
+    let (west, wide) = (b.min.lon_deg(), b.max.lon_deg() - b.min.lon_deg());
+    let (x, y) = ([west + 0.1 * wide, west + 1.9 * wide], b.min.lat_deg());
+    let check = |slope: f64| {
+        let mut o = Osm::default();
+        // Land in the north, the shore along the edge of the cells or across.
+        o.node(1, x[0] - 0.01, y - slope, &[]);
+        o.node(2, x[1] + 0.01, y + slope, &[]);
+        o.way(1, &[1, 2], &[("natural", "coastline")]);
+        o.write(&path("in.pbf"));
+        let ring = [
+            (x[0], y - 0.01),
+            (x[1], y - 0.01),
+            (x[1], y + 0.01),
+            (x[0], y + 0.01),
+        ];
+        let own = geobuild::Own {
+            area: Area {
+                limits: vec![Polygon {
+                    outer: ring.map(|(x, y)| Coord::from_degrees(x, y)).to_vec(),
+                    holes: vec![],
+                }],
+                without: vec![],
+            },
+            prior: Prior::new(&[]),
+        };
+        let (features, tiles) = (path("f"), path("t"));
+        let quiet = |_: &str, _: f32| {};
+        geobuild::build_own_features(&path("in.pbf"), &features, "{}", &own, &quiet).unwrap();
+        let opts = TileOptions {
+            sparse_sea: true,
+            ..Default::default()
+        };
+        build_tiles(&features, &tiles, &opts, &quiet).unwrap();
+        let limits = &own.area.limits;
+        let b = BBox::of(limits[0].outer.iter().copied());
+        geobuild::seas::check(&tiles, &b, limits, &own.prior).unwrap()
+    };
+    let cut = check(0.0);
+    assert!(cut.straight > 2.0 && cut.cells.len() >= 2, "{cut:?}");
+    let shore = check(0.004);
+    assert!(shore.straight == 0.0 && shore.cells.is_empty(), "{shore:?}");
+}
+
+/// The extract of the Philippines had one reef of all of China, and so its name.
+#[test]
+fn a_reef_of_a_far_country_does_not_get_its_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut o = Osm::default();
+    for i in 0..3i64 {
+        let x = 70.0 + i as f64;
+        for (k, (dx, dy)) in [(0.0, 0.0), (0.5, 0.0), (0.5, 0.5)].into_iter().enumerate() {
+            o.node(10 * i + 1 + k as i64, x + dx, 40.0 + dy, &[]);
+        }
+        let n = 10 * i;
+        o.way(1 + i, &[n + 1, n + 2, n + 3, n + 1], &[]);
+    }
+    let tags = |name| {
+        [
+            ("type", "boundary"),
+            ("boundary", "administrative"),
+            ("admin_level", "2"),
+            ("place", "country"),
+            ("name", name),
+        ]
+    };
+    o.relation(1, &[1, 50, 51, 52], &tags("Алыс ел"));
+    // Of this one only an island overseas is missing.
+    o.relation(2, &[2, 3, 60], &tags("Ел"));
+    o.write(&tmp.path().join("a.pbf"));
+    let corners = [(60.0, 30.0), (80.0, 30.0), (80.0, 50.0), (60.0, 50.0)];
+    let own = geobuild::Own {
+        area: geobuild::coast::Area {
+            limits: vec![Polygon {
+                outer: corners.map(|(x, y)| Coord::from_degrees(x, y)).to_vec(),
+                holes: vec![],
+            }],
+            without: vec![],
+        },
+        prior: geobuild::coast::Prior::new(&[]),
+    };
+    let out = tmp.path().join("features.jgf");
+    geobuild::build_own_features(&tmp.path().join("a.pbf"), &out, "{}", &own, &|_, _| {}).unwrap();
+    let list = read(&out);
+    let of = |class: Class| -> Vec<u64> {
+        let all = list.iter().filter(|f| f.class == class);
+        let mut ids: Vec<_> = all.map(|f| f.id.source_id()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    };
+    assert_eq!(of(Class::COUNTRY), [2]);
+    // The reef itself is on the map.
+    assert_eq!(of(Class::COUNTRY_BORDER), [1, 2]);
+}
+
 /// The extract of Kyrgyzstan of 22.12.2026 lacked one way of its border, and
 /// what remained was the box of two exclaves.
 #[test]

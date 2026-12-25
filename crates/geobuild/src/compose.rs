@@ -3,10 +3,11 @@
 
 use crate::clean::{self, Edge};
 use crate::clip::{P, cut_line, cut_ring};
-use crate::territory::{Country, Territory};
+use crate::territory::{Country, Territory, has_land_of};
 use crate::tiles;
-use geocore::{BBox, Class, Coord, FeatureId, Layer, Polygon, TileId, WorldPoint};
-use geoformat::tile::{BUFFER, EXTENT, Tile, TileFeature, TileGeom, TileLayer, keys};
+use geocore::{BBox, Class, Coord, FeatureId, Layer, Polygon, SourceKind, TileId, WorldPoint};
+use geoformat::tile::{BUFFER, EXTENT, Tile, TileFeature, TileGeom, TileLayer, Value, keys};
+use geosource::cldr;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
@@ -174,16 +175,20 @@ impl Partition {
     pub fn new(sets: &[(&str, &Territory)]) -> Self {
         // Complete borders first. An exclave of a neighbour may be complete
         // here too: the set that has more of that country has the country.
+        // A border around a hole of its limits says nothing about a set: maps
+        // made before 25.12.2026 have such ones.
+        let has = |t: &Territory, c: &Country| has_land_of(&t.limits, &c.polygons);
+        let known: Vec<(usize, &Country)> = (sets.iter().enumerate())
+            .flat_map(|(n, s)| s.1.own.iter().map(move |c| (n, s.1, c)))
+            .filter(|(_, t, c)| has(t, c))
+            .map(|(n, _, c)| (n, c))
+            .collect();
         let mut size: HashMap<FeatureId, f64> = HashMap::new();
-        for c in sets.iter().flat_map(|s| &s.1.own) {
+        for (_, c) in &known {
             let s = size.entry(c.id).or_default();
             *s = s.max(c.area);
         }
-        let mut own: Vec<_> = sets
-            .iter()
-            .enumerate()
-            .flat_map(|(n, s)| s.1.own.iter().map(move |c| (n, c)))
-            .collect();
+        let mut own = known;
         let areas: Vec<f64> = sets.iter().map(|s| s.1.limits_area()).collect();
         // Simplified twice, one border has almost the same area twice.
         let part = |c: &Country| {
@@ -486,7 +491,12 @@ impl Partition {
                 let list = layers.entry(l.layer as u8).or_default();
                 let own = l.features.iter();
                 let own = own.filter(|f| !(one_sea && f.class == Class::OCEAN));
-                list.extend(own.filter_map(|f| area.cut(l.layer, f)));
+                list.extend(own.filter_map(|f| match seam.owners[n] {
+                    Some(set) if f.class == Class::COUNTRY => {
+                        area.cut(l.layer, &self.label(set, f)?)
+                    }
+                    _ => area.cut(l.layer, f),
+                }));
             }
         }
         for l in base.layers.iter().filter(|l| l.layer == Layer::Boundary) {
@@ -504,6 +514,49 @@ impl Partition {
             }
         }
         out
+    }
+
+    /// The label of a country as the map of the world shows it, with the names
+    /// of CLDR: OpenStreetMap has no Kazakh one for every fourth country, and
+    /// official ones for others. `None`: it is not one of this set, but was
+    /// put into the piece of a neighbour that the extract has.
+    fn label(&self, set: usize, f: &TileFeature) -> Option<TileFeature> {
+        let names = ["name:en", "name:ru", "name:kk", "name"];
+        let mut known = names.iter().filter_map(|k| f.str(k));
+        let code = known.find_map(cldr::country_called);
+        if f.id.kind() == SourceKind::Relation && !code.is_some_and(|c| self.codes[set].contains(c))
+        {
+            return None;
+        }
+        let mut f = f.clone();
+        if let Some(names) = code.and_then(cldr::country) {
+            let own = f.str("name").map(str::to_owned);
+            f.attrs.retain(|(k, _)| !k.starts_with("name:"));
+            let at = f.attrs.iter().position(|(k, _)| k == "name");
+            let at = at.map_or(0, |i| i + 1);
+            let names = ["name:kk", "name:ru", "name:en"].into_iter().zip(names);
+            // As in all tiles: readers fall back to `name`.
+            let new = names.filter(|(_, v)| own.as_deref() != Some(*v));
+            let new = new.map(|(k, v)| (k.to_owned(), Value::Str(v.to_owned())));
+            f.attrs.splice(at..at, new);
+        }
+        Some(f)
+    }
+
+    /// Does the same with a tile that belongs to one set. Only those of
+    /// [`Labels`] have to be asked.
+    pub fn relabel(&self, set: usize, tile: &mut Tile) {
+        for l in &mut tile.layers {
+            if l.layer == Layer::Place && l.features.iter().any(|f| f.class == Class::COUNTRY) {
+                let all = std::mem::take(&mut l.features).into_iter();
+                let new = all.filter_map(|f| match f.class {
+                    Class::COUNTRY => self.label(set, &f),
+                    _ => Some(f),
+                });
+                l.features = new.collect();
+            }
+        }
+        tile.layers.retain(|l| !l.features.is_empty());
     }
 
     /// The overview where only it is shown, but countries are installed: some
@@ -647,6 +700,47 @@ impl Partition {
         whole.any(|(n, r)| {
             sets.contains(&self.claims[*n].set) && inside(r.iter().map(Vec::as_slice), p)
         })
+    }
+}
+
+/// Where a set has labels of countries, to know the few tiles with one
+/// without looking into the others.
+#[derive(Default)]
+pub struct Labels(Vec<World>);
+
+impl Labels {
+    /// Labels of countries that a dataset has begin here.
+    const ZOOM: u8 = 1;
+
+    /// `load` gives tiles of the set.
+    pub fn read<E>(mut load: impl FnMut(TileId) -> Result<Tile, E>) -> Result<Self, E> {
+        let mut out = Vec::new();
+        for t in (TileId { z: 0, x: 0, y: 0 }).children() {
+            debug_assert_eq!(t.z, Self::ZOOM);
+            let (tile, u, origin) = (load(t)?, unit(t), origin(t));
+            let places = tile.layers.iter().filter(|l| l.layer == Layer::Place);
+            let all = places.flat_map(|l| &l.features);
+            for p in all
+                .filter(|f| f.class == Class::COUNTRY)
+                .flat_map(|f| &f.parts)
+            {
+                let world = |p: &[i32; 2]| [0, 1].map(|i| (f64::from(p[i]) + origin[i]) * u);
+                out.extend(p.iter().map(world));
+            }
+        }
+        Ok(Self(out))
+    }
+
+    /// May a tile have one of them?
+    pub fn touch(&self, t: TileId) -> bool {
+        let coarse = unit(TileId {
+            z: Self::ZOOM,
+            x: 0,
+            y: 0,
+        });
+        let [lo, hi] = frame(t);
+        let near = |p: &World| (0..2).all(|i| lo[i] - coarse <= p[i] && p[i] <= hi[i] + coarse);
+        self.0.iter().any(near)
     }
 }
 
@@ -1205,8 +1299,7 @@ pub fn crossing(partition: &Partition, line: &[Coord]) -> Vec<(Coord, usize, usi
 mod tests {
     use super::*;
     use crate::territory::contains;
-    use geocore::{SourceKind, geodesy};
-    use geoformat::tile::Value;
+    use geocore::geodesy;
 
     fn square(w: f64, s: f64, e: f64, n: f64) -> Polygon {
         let c = Coord::from_degrees;
@@ -1284,6 +1377,169 @@ mod tests {
         assert_eq!(p.sets_in(&along(8.0, 9.0)), [0]);
         assert_eq!(p.sets_in(&along(5.0, 5.0)), [0]);
         assert!(p.sets_in(&along(30.0, 31.0)).is_empty());
+    }
+
+    fn tile_at(lon: f64, lat: f64, z: u8) -> TileId {
+        TileId::containing(WorldPoint::from_coord(Coord::from_degrees(lon, lat)), z)
+    }
+
+    fn country(kind: SourceKind, id: u64, at: [i32; 2], names: &[(&str, &str)]) -> TileFeature {
+        let attrs = names
+            .iter()
+            .map(|(k, v)| ((*k).into(), Value::Str((*v).into())));
+        TileFeature {
+            id: FeatureId::new(kind, id),
+            class: Class::COUNTRY,
+            geom: TileGeom::Point,
+            parts: vec![vec![at]],
+            attrs: attrs.chain([("rank".into(), Value::Int(7))]).collect(),
+        }
+    }
+
+    #[test]
+    fn labels_of_countries_have_the_usual_names() {
+        let sets = sets();
+        let p = partition(&sets);
+        let names = |id, names: &[(&str, &str)]| -> Option<Vec<(String, String)>> {
+            let f = p.label(0, &country(SourceKind::Node, id, [0, 0], names))?;
+            assert_eq!(f.int("rank"), Some(7));
+            let text = |(k, v): &(String, Value)| Some((k.clone(), v.as_str()?.to_owned()));
+            Some(f.attrs.iter().filter_map(text).collect())
+        };
+        let list = |l: &[(&str, &str)]| {
+            let l = l.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned()));
+            Some(l.collect::<Vec<_>>())
+        };
+        let china = [
+            ("name", "中国"),
+            ("name:ru", "Китайская Народная Республика"),
+            ("name:en", "China"),
+        ];
+        let usual = [
+            ("name", "中国"),
+            ("name:kk", "Қытай"),
+            ("name:ru", "Китай"),
+            ("name:en", "China"),
+        ];
+        assert_eq!(names(1, &china), list(&usual));
+        // Not twice what `name` says already.
+        let cuba = [("name", "Cuba"), ("name:kk", "Куба"), ("name:ru", "Куба")];
+        assert_eq!(names(1, &cuba), list(&cuba));
+        let congo = names(
+            1,
+            &[
+                ("name", "République du Congo"),
+                ("name:en", "Republic of the Congo"),
+            ],
+        );
+        assert_eq!(congo.unwrap()[1].1, cldr::country("CG").unwrap()[0]);
+        // Without a code it stays as it is.
+        let other = [("name", "Soomaaliland"), ("name:en", "Somaliland")];
+        assert_eq!(names(1, &other), list(&other));
+    }
+
+    /// China in the extract of the Philippines: one reef was all of its
+    /// border there, and got the name.
+    #[test]
+    fn a_piece_of_a_neighbour_has_no_label() {
+        let mut sets = sets();
+        // The reef is complete here, and so its border.
+        let reef = Country {
+            id: FeatureId::new(SourceKind::Relation, 77),
+            ..sets[0].own[1].clone()
+        };
+        sets[0].own.push(reef);
+        sets[0].countries = vec!["CU".into()];
+        let p = partition(&sets);
+        let named = [("name", "中国"), ("name:en", "China")];
+        let cuba = [("name", "Cuba")];
+        let tile = |at: [i32; 2]| Tile {
+            layers: vec![TileLayer {
+                layer: Layer::Place,
+                features: vec![
+                    country(SourceKind::Relation, 77, at, &named),
+                    country(SourceKind::Relation, 1, at, &cuba),
+                    country(SourceKind::Node, 5, at, &named),
+                ],
+            }],
+        };
+        let ids = |t: &Tile| -> Vec<u64> {
+            let all = t.layers.iter().flat_map(|l| &l.features);
+            all.map(|f| f.id.source_id()).collect()
+        };
+        let mut own = tile([10, 10]);
+        p.relabel(0, &mut own);
+        assert_eq!(ids(&own), [1, 5]);
+        // The same where sets meet: 10° E is the seam.
+        let id = tile_at(9.9, 5.1, 6);
+        let Cover::Seam(s) = p.cover(id) else {
+            panic!("a seam")
+        };
+        let [x, y] = [0, 1].map(|i| {
+            let at = WorldPoint::from_coord(Coord::from_degrees(9.9, 5.1));
+            let world = f64::from(if i == 0 { at.x } else { at.y });
+            (world / unit(id) - origin(id)[i]) as i32
+        });
+        let part = |o: &Option<usize>| match o {
+            Some(0) => tile([x, y]),
+            _ => Tile::default(),
+        };
+        let parts = s.owners.iter().map(part).collect();
+        let m = p.merge(id, &s, parts, Tile::default(), &Drawn::default(), false);
+        let mut found = ids(&m);
+        found.sort_unstable();
+        assert_eq!(found, [1, 5]);
+        let kk = m.layers[0].features.iter().find_map(|f| f.str("name:kk"));
+        assert!(kk.is_some());
+    }
+
+    #[test]
+    fn tiles_with_labels_are_known() {
+        let place = WorldPoint::from_coord(Coord::from_degrees(104.0, 35.0));
+        let first = TileId::containing(place, 1);
+        let load = |t: TileId| -> Result<Tile, ()> {
+            let at = |v: u32, i: usize| (f64::from(v) / unit(t) - origin(t)[i]).round() as i32;
+            let f = country(SourceKind::Node, 1, [at(place.x, 0), at(place.y, 1)], &[]);
+            Ok(Tile {
+                layers: vec![TileLayer {
+                    layer: Layer::Place,
+                    features: if t == first { vec![f] } else { vec![] },
+                }],
+            })
+        };
+        let l = Labels::read(load).unwrap();
+        for z in 1..=14 {
+            assert!(l.touch(TileId::containing(place, z)), "{z}");
+        }
+        assert!(!l.touch(tile_at(108.0, 35.0, 8)) && !l.touch(tile_at(104.0, 30.0, 8)));
+        assert!(!Labels::default().touch(first));
+    }
+
+    /// Lesotho: its own extract lacks a part of its border, and that of South
+    /// Africa has all of it, but not the land.
+    #[test]
+    fn an_enclave_belongs_to_the_set_that_has_its_land() {
+        let hole = |p: Polygon, h: &Polygon| Polygon {
+            holes: vec![h.outer.clone()],
+            ..p
+        };
+        let (enclave, inner) = (square(4.0, 4.0, 6.0, 6.0), square(4.01, 4.01, 5.99, 5.99));
+        let mut around = set(
+            "ZA",
+            &[(1, square(0.0, 0.0, 10.0, 10.0)), (2, enclave.clone())],
+            hole(square(-0.5, -0.5, 10.5, 10.5), &inner),
+        );
+        around.own[0].polygons[0] = hole(square(0.0, 0.0, 10.0, 10.0), &enclave);
+        let inside = set("LS", &[], square(3.95, 3.95, 6.05, 6.05));
+        let p = Partition::new(&[("lesotho", &inside), ("south-africa", &around)]);
+        let at = |lon, lat| p.owner(Coord::from_degrees(lon, lat));
+        assert_eq!(at(5.0, 5.0), Some(0));
+        assert_eq!(at(4.005, 5.0), Some(0));
+        assert_eq!(at(3.97, 5.0), Some(1), "the border is the seam");
+        assert_eq!(at(1.0, 1.0), Some(1));
+        // Alone, South Africa does not answer for what it does not have.
+        let p = Partition::new(&[("south-africa", &around)]);
+        assert_eq!(p.owner(Coord::from_degrees(5.0, 5.0)), None);
     }
 
     #[test]

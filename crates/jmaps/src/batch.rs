@@ -194,7 +194,9 @@ struct Entry {
     /// The sea of the map against the overview of the world.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     seas: Option<Seas>,
-    /// Rules the sea was made by, see `geobuild::coast::RULES`.
+    /// Rules the sea was made by, see `geobuild::coast::RULES`. Where only the
+    /// routes were added, lines of before 25.12.2026 have the rules of that
+    /// day: read it with [`rules`].
     #[serde(default, skip_serializing_if = "is_old")]
     sea: u32,
     /// Free space after it, by directory of `--reserve`.
@@ -1070,7 +1072,7 @@ fn proven(at: &At, region: &Region, e: &mut Entry, dir: &Path) -> Result<(), Sto
         None => seas(at.data, region.id, dir)?,
     };
     warn(region.id, &seas);
-    (e.seas, e.sea) = (Some(seas), RULES);
+    e.seas = Some(seas);
     e.files = sizes(&manifest::read(dir)?);
     Ok(())
 }
@@ -1122,12 +1124,15 @@ fn country(
     let [map, graph] = commands(region.id, &e.version);
     // It may be there from a run that was stopped at the routes.
     let has_map = |m: Manifest| m.files.contains_key(geobuild::territory::FILE);
-    if !manifest::read(&dir).is_ok_and(has_map) {
+    if manifest::read(&dir).is_ok_and(has_map) {
+        e.sea = rules_of(&journal(data)?, region.id, &e.version);
+    } else {
         let result = child(at, &map, &mut e.memory);
         if result.is_err() && manifest::read(&dir).is_err() {
             std::fs::remove_dir_all(&dir).ok();
         }
         result?;
+        e.sea = RULES;
     }
     // A map without routes is better than none.
     let without = tr!(kk: "бағыттарсыз", ru: "без маршрутов", en: "without routes");
@@ -1175,16 +1180,46 @@ fn is_passing(why: &anyhow::Error) -> bool {
     format!("{why:#}").contains("(os error 12)")
 }
 
+/// Did the run of `e` keep the map that `before` had made, and only try to add
+/// the routes? A repair adds none and does not complain that they are missing.
+fn kept_map(before: &Entry, e: &Entry) -> bool {
+    let map = |e: &Entry| -> Vec<(String, u64)> {
+        let files = e.files.iter().filter(|f| f.0 != ROUTES);
+        files.map(|(k, v)| (k.clone(), *v)).collect()
+    };
+    before.version == e.version
+        && !before.files.contains_key(ROUTES)
+        && (e.files.contains_key(ROUTES) || !e.error.is_empty())
+        && map(before) == map(e)
+}
+
+/// Rules that the sea of each finished map was made by, with its version.
+fn rules(entries: &[Entry]) -> BTreeMap<&str, (&str, u32)> {
+    let mut last: BTreeMap<&str, (&Entry, u32)> = BTreeMap::new();
+    for e in entries.iter().filter(|e| e.ok) {
+        let before = last.get(e.region.as_str());
+        let before = before.filter(|b| kept_map(b.0, e));
+        let sea = before.map_or(e.sea, |b| b.1.min(e.sea));
+        last.insert(&e.region, (e, sea));
+    }
+    let last = last.into_iter();
+    last.map(|(region, (e, sea))| (region, (e.version.as_str(), sea)))
+        .collect()
+}
+
+/// The same for one map; 0, the oldest, if the journal does not know it: a
+/// repair too many does no harm, one too few leaves a wrong sea.
+fn rules_of(entries: &[Entry], region: &str, version: &str) -> u32 {
+    let known = rules(entries).get(region).copied();
+    known.filter(|k| k.0 == version).map_or(0, |k| k.1)
+}
+
 /// Finished countries with a shore whose sea was made by older rules.
 fn old_seas(data: &Path) -> Result<Vec<&'static str>> {
-    let mut rules: BTreeMap<String, u32> = BTreeMap::new();
-    for e in journal(data)?.into_iter().filter(|e| e.ok) {
-        rules.insert(e.region, e.sea);
-    }
+    let entries = journal(data)?;
     let prior = overview(data)?;
     let old = |r: &&Region| {
-        rules.get(r.id).copied().unwrap_or(0) < RULES
-            && done(data, r.id).is_some()
+        done(data, r.id).is_some_and(|v| rules_of(&entries, r.id, &v) < RULES)
             && prior.is_coastal(geosource::outlines::limits(r.id))
     };
     Ok(registry::COUNTRIES
@@ -1249,6 +1284,7 @@ fn mend(
     });
     std::fs::remove_dir_all(&new)?;
     result?;
+    e.sea = RULES;
     e.build_seconds = started.elapsed().as_secs_f64();
     let started = Instant::now();
     proven(at, region, e, &dir)?;
@@ -1309,15 +1345,19 @@ fn warn(region: &str, s: &Seas) -> bool {
         return false;
     }
     let straight = s.straight;
-    let share = |n: u64| n as f64 * 100.0 / s.points.max(1) as f64;
+    // A flooded suburb is little of a country, but never nothing.
+    let share = |n: u64| match n as f64 * 100.0 / s.points.max(1) as f64 {
+        p if n > 0 && p < 0.01 => "<0.01".to_owned(),
+        p => format!("{p:.2}"),
+    };
     let (land, sea) = (share(s.land_in_sea), share(s.sea_on_land));
     let places = s.cells.iter().take(8);
     let places: Vec<_> = places.map(|c| format!("{:.2}/{:.2}", c[1], c[0])).collect();
     let (n, places) = (s.cells.len(), places.join(" "));
     say!(
-        kk: "  {region}: НАЗАР АУДАРЫҢЫЗ, ашық теңізде құрлық {land:.2} %, құрлықта теңіз {sea:.2} %, ұяшық шетімен түзу жаға {straight:.0} км; күмәнді ұяшықтар {n}, ендік/бойлық: {places}",
-        ru: "  {region}: ВНИМАНИЕ, суша в открытом море {land:.2} %, море на суше {sea:.2} %, прямой берег по краю клетки {straight:.0} км; подозрительных клеток {n}, широта/долгота: {places}",
-        en: "  {region}: WARNING, land in the open sea {land:.2} %, sea on land {sea:.2} %, straight shores along the edge of a cell {straight:.0} km; suspicious cells {n}, latitude/longitude: {places}");
+        kk: "  {region}: НАЗАР АУДАРЫҢЫЗ, ашық теңізде құрлық {land} %, құрлықта теңіз {sea} %, ұяшық шетімен түзу жаға {straight:.0} км; күмәнді ұяшықтар {n}, ендік/бойлық: {places}",
+        ru: "  {region}: ВНИМАНИЕ, суша в открытом море {land} %, море на суше {sea} %, прямой берег по краю клетки {straight:.0} км; подозрительных клеток {n}, широта/долгота: {places}",
+        en: "  {region}: WARNING, land in the open sea {land} %, sea on land {sea} %, straight shores along the edge of a cell {straight:.0} km; suspicious cells {n}, latitude/longitude: {places}");
     true
 }
 
@@ -1665,6 +1705,60 @@ mod tests {
         f.write_all(b"{\"time\":\"2026").unwrap();
         note(dir.path(), &e).unwrap();
         assert_eq!(journal(dir.path()).unwrap(), [e.clone(), e]);
+    }
+
+    #[test]
+    fn a_map_that_is_kept_keeps_the_rules_of_its_sea() {
+        let line = |sea: u32, tiles: u64, routes: bool, error: &str| Entry {
+            region: "malta".into(),
+            version: "261214".into(),
+            ok: true,
+            error: error.into(),
+            files: [("tiles.jgf", tiles), ("search.jgf", 5), (ROUTES, 7)]
+                .into_iter()
+                .filter(|f| routes || f.0 != ROUTES)
+                .map(|(k, v)| (k.to_owned(), v))
+                .collect(),
+            sea,
+            ..Entry::default()
+        };
+        let of = |l: &[Entry]| rules_of(l, "malta", "261214");
+        let map = || line(2, 10, false, "without routes: --without-routes");
+        // An old journal: the run that added the routes wrote its own rules.
+        assert_eq!(of(&[map(), line(3, 10, true, "")]), 2);
+        // Also if it tried twice.
+        let again = || line(3, 10, false, "without routes: not enough memory");
+        assert_eq!(of(&[map(), again(), line(3, 10, true, "")]), 2);
+        // The same line, corrected by hand or written by this program.
+        assert_eq!(of(&[map(), line(2, 10, true, "")]), 2);
+        // A repair makes the map again, with routes, without and with the same
+        // sizes too.
+        assert_eq!(of(&[map(), line(3, 11, false, "")]), 3);
+        assert_eq!(of(&[map(), line(3, 10, false, "")]), 3);
+        let added = line(3, 10, true, "");
+        let all = [map(), added.clone(), line(3, 10, true, "")];
+        assert_eq!(of(&all), 3);
+        // And routes that come after a repair have its rules.
+        assert_eq!(
+            of(&[map(), line(3, 11, false, ""), line(3, 11, true, "")]),
+            3
+        );
+        // Another version, a failure, nothing at all: not known.
+        let failed = Entry {
+            ok: false,
+            ..line(3, 10, true, "")
+        };
+        assert_eq!(of(&[map(), failed]), 2);
+        let other = Entry {
+            version: "270101".into(),
+            ..added
+        };
+        assert_eq!((of(&[map(), other]), of(&[])), (0, 0));
+        // The oldest lines have no rules.
+        let old = r#"{"time":"","region":"malta","version":"261214","ok":true,
+            "source_bytes":1,"download_seconds":0,"build_seconds":0,
+            "verify_seconds":0,"memory":0}"#;
+        assert_eq!(of(&[serde_json::from_str(old).unwrap()]), 0);
     }
 
     /// A finished map of Malta with these files in it.
