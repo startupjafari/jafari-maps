@@ -1,5 +1,6 @@
 // The SDK in a real browser. Needs a built SDK and tiles:
 //   JMAPS_TILES=…/tiles.jgf pnpm test:browser [webgl2|webgpu] [directory for screenshots]
+// ONLY='sky|globe' runs the checks with such names; the first ones share a page and go together.
 // Headless Chromium draws in software here: nothing about speed follows from this test.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -72,7 +73,9 @@ function png(rgba, side = 256) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.concat(Array(side).fill(row)))), chunk('IEND', Buffer.alloc(0))]);
 }
 
+const only = process.env.ONLY && new RegExp(process.env.ONLY);
 async function check(name, f) {
+  if (only && !only.test(name)) return;
   const t = performance.now();
   try {
     await f();
@@ -299,7 +302,7 @@ try {
       await shot(page, `style-${style}`);
     }
     await page.evaluate(() => window.map.setTheme('dark'));
-    for (const call of ["setAtmosphere({ stars: true })", 'setSpin(1)', 'setCompare(0.5)', 'setWind(null)', 'play([])', "setSelected(['w1'])", 'setRelief({ slopes: true })', "setOverlay('f', { type: 'flows', color: '#fff', coordinates: [] })"])
+    for (const call of ['setAtmosphere({ shadows: true })', 'setCompare(0.5)', 'setWind(null)', 'play([])', "setSelected(['w1'])", 'setRelief({ slopes: true })', "setOverlay('f', { type: 'flows', color: '#fff', coordinates: [] })"])
       assert.match(await page.evaluate((c) => { try { return String(new Function('map', `map.${c}`)(window.map)); } catch (e) { return String(e); } }, call), /TypeError: not available/, call);
   });
   await check('a lost graphics device comes back with the same view', async () => {
@@ -519,6 +522,109 @@ try {
       await page.close();
     });
   }
+  const sky = 'globe&lng=60&lat=20&zoom=1.4';
+  await check('sky: day and night, the lights of the night, and no frames at rest', async () => {
+    const page = await open(sky, { width: 500, height: 500 });
+    const asked = [];
+    await page.route('**/lights/**', (r) => (asked.push(r.request().url()), r.fulfill({ contentType: 'image/png', body: png([255, 220, 120, 255]) })));
+    const set = async (code) => {
+      await clear(page);
+      await page.evaluate((c) => new Function('map', c)(window.map), code);
+      await idle(page);
+      return (await page.screenshot()).toString('base64');
+    };
+    const usual = await set('map.setBuildings3d(true)');
+    const night = await set("map.setAtmosphere({ haze: true, stars: true, sun: new Date('2026-12-25T20:00Z') })");
+    await page.waitForTimeout(400);
+    assert.equal(await page.evaluate(() => events.filter((e) => e[0] === 'error').length), 0);
+    await shot(page, 'sky-night');
+    await set("map.setImageOverlay('lights', { url: (z, x, y) => `/lights/${z}/${x}/${y}`, minZoom: 0, maxZoom: 2, bounds: [-180, -85.06, 180, 85.06], light: 'night' })");
+    await shot(page, 'sky-lights');
+    const at = asked.length;
+    assert.ok(at > 0);
+    await page.waitForTimeout(1200);
+    assert.deepEqual(await page.evaluate(() => { const s = map.stats(); return [s.fps, s.ambient]; }), [0, false], 'the sky stands still');
+    const noon = await set("map.setAtmosphere({ sun: new Date('2026-12-25T08:00Z') })");
+    await shot(page, 'sky-noon');
+    assert.ok(night !== noon && noon !== usual);
+    await page.evaluate(() => map.setImageOverlay('lights', null));
+    assert.equal(await set("map.setAtmosphere({ haze: false, stars: false, sun: 'off' })"), usual, 'nothing is left');
+    assert.deepEqual(await page.evaluate(() => map.atmosphere()), { stars: false, haze: false, sun: 'off', shadows: false });
+    await page.evaluate(() => { for (const bad of [{ sun: new Date(NaN) }, { stars: 1 }, { sun: 'noon' }]) try { map.setAtmosphere(bad); events.push(['wrong', bad]); } catch {} });
+    assert.equal((await events(page, 'wrong')).length, 0);
+    await page.close();
+  });
+  await check('sky: the globe turns at the pace of the profile, idle comes once, a hand stops it', async () => {
+    const page = await open(sky, { width: 300, height: 300 });
+    // A whole turn first: afterwards nothing has to be loaded.
+    for (const lng of [-60, 180, 60]) {
+      await clear(page);
+      await page.evaluate((l) => map.jumpTo({ center: [l, 20] }), lng);
+      await idle(page);
+    }
+    await clear(page);
+    await page.evaluate(() => map.setSpin(6));
+    await page.waitForTimeout(2500);
+    const run = await page.evaluate(() => ({ s: map.stats(), lng: map.camera().center[0], spin: map.spin(), moving: map.isMoving() }));
+    assert.ok(run.s.ambient && run.moving && run.spin === 6 && run.lng < 58, JSON.stringify(run));
+    assert.ok(run.s.fps > 0 && run.s.fps <= 32, `${run.s.fps} frames a second`);
+    assert.ok((await events(page, 'idle')).length <= 1, 'the background is not a change');
+    assert.equal((await events(page, 'moveend')).length, 0);
+    await page.mouse.move(150, 150);
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.waitForTimeout(1500);
+    assert.deepEqual(await page.evaluate(() => [map.spin(), map.stats().fps, map.stats().ambient]), [0, 0, false]);
+    assert.equal((await events(page, 'moveend')).length, 1);
+
+    // Out of sight.
+    const lng = () => page.evaluate(() => map.camera().center[0]);
+    await page.evaluate(() => (map.setSpin(6), (document.getElementById('map').style.left = '5000px')));
+    await page.waitForTimeout(400);
+    const hidden = await lng();
+    await page.waitForTimeout(500);
+    assert.equal(await lng(), hidden);
+    await page.evaluate(() => void (document.getElementById('map').style.left = '0'));
+    await page.waitForTimeout(500);
+    assert.ok((await lng()) < hidden, 'it goes on');
+    await page.evaluate(() => map.setProfile('performance'));
+    await page.waitForTimeout(1500);
+    assert.deepEqual(await page.evaluate(() => [map.stats().fps, map.stats().ambient]), [0, false]);
+    await page.close();
+  });
+  await check('sky: nobody touches anything for five minutes', async () => {
+    const page = await browser.newPage({ viewport: { width: 200, height: 200 } });
+    await page.clock.install();
+    await page.goto(`http://127.0.0.1:${port}/test/page.html?backend=${backend}&${sky}`);
+    await page.waitForFunction(() => window.map || window.failure, null, { timeout: 60_000 });
+    await page.evaluate(() => map.setSpin(1));
+    await page.clock.runFor(1000);
+    assert.equal(await page.evaluate(() => map.stats().ambient), true);
+    await page.clock.fastForward(301_000);
+    assert.equal(await page.evaluate(() => map.stats().ambient), false);
+    assert.equal(await page.evaluate(() => map.spin()), 1);
+    await page.mouse.move(50, 50);
+    assert.equal(await page.evaluate(() => map.stats().ambient), true);
+    await page.close();
+  });
+  await check('sky: it comes back after the device is lost', async () => {
+    const page = await open(sky, { width: 300, height: 300 });
+    await clear(page);
+    await page.evaluate(() => map.setAtmosphere({ haze: true, stars: true, sun: new Date('2026-12-25T14:00Z') }));
+    await idle(page);
+    await page.waitForTimeout(500);
+    const before = (await page.screenshot()).toString('base64');
+    await clear(page);
+    await page.evaluate((b) => {
+      if (b === 'webgpu') window.device.destroy();
+      else document.querySelector('canvas').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+    }, backend);
+    await page.waitForFunction(() => window.events.some((e) => e[0] === 'error' && e[1].code === 'gpu'));
+    await idle(page);
+    await page.waitForTimeout(500);
+    assert.equal((await page.screenshot()).toString('base64'), before);
+    await page.close();
+  });
   await check('nothing outside the own server is asked', () => assert.deepEqual([...hosts], [`127.0.0.1:${port}`]));
   const real = errors.filter((e) => !/GroupMarkerNotSet|status of 503/.test(e));
   await check('no errors in the console', () => assert.deepEqual(real, []));

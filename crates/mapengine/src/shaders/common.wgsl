@@ -130,7 +130,7 @@ fn daylight(p: vec2f) -> f32 {
 
 // What the ground loses of its colour in the night. A street map must stay readable, the globe should look like one.
 fn dimmed(light: f32) -> f32 {
-    return (1.0 - light) * mix(0.45, 0.84, g.globe.x);
+    return (1.0 - light) * mix(0.45, 0.76, g.globe.x);
 }
 
 fn haze(color: vec3f, w: f32) -> vec3f {
