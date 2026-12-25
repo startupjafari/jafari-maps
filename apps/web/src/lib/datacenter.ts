@@ -104,6 +104,9 @@ export interface RepoPackage {
   base: string | number | null;
   bytes: number;
   packed: string;
+  /** When the data was taken from its sources. */
+  obtained?: string | null;
+  sources?: DataSource[];
   region?: string | null;
   layers?: (string | { source: string; names?: Names })[];
   names?: Names;

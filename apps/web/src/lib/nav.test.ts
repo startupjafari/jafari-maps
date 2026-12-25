@@ -59,8 +59,8 @@ describe('links', () => {
   });
   it('do not open what is not ready yet', () => {
     for (const p of ['analytics', 'tour']) expect(parse(`#p=${p}`).panel).toBeNull();
-    expect(parse('#admin=hub').admin).toBeNull();
   });
+  it('open the Data Hub', () => expect(round({ admin: 'hub' }).admin).toBe('hub'));
   it('open the Command Center', () => expect(parse('#p=command').panel).toBe('command'));
   it('take no more layers than the server answers for, and no nonsense', () => {
     expect(Object.keys(parse(`#l=${Array.from({ length: 40 }, (_, i) => `l${i}`).join(',')}`).layers)).toHaveLength(12);

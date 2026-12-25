@@ -14,17 +14,19 @@ import { History } from './History';
 import { jobPart, Jobs } from './Jobs';
 import { Layers } from './Layers';
 import { Packages } from './Packages';
+import { land } from './landing';
 import { jobName, pictureProblem, problem } from './parts';
 import { Pictures } from './Pictures';
 import { PreviewDialog } from './PreviewDialog';
 import { Repository } from './Repository';
 import { Trust } from './Trust';
 import { useFinished } from './uploads';
+import { useEnded } from './useEnded';
 import { type Live, useLive } from './useLive';
 import { Versions } from './Versions';
 
 /** Someone else may start a job too, so the list is looked at even when it is quiet. */
-const pace = (jobs: Job[] | undefined) => (jobs?.some(isLive) ? 1000 : 15_000);
+export const pace = (jobs: Job[] | undefined) => (jobs?.some(isLive) ? 1000 : 15_000);
 
 export function DataCenter({ status }: { status: Live<DataStatus> & { data: DataStatus } }) {
   const t = useT();
@@ -62,21 +64,17 @@ export function DataCenter({ status }: { status: Live<DataStatus> & { data: Data
   }, [finished, refresh]);
 
   // A job that has just ended changes what is on the disk, and the person may be reading another part of the page.
-  const before = useRef<Map<string, Job> | null>(null);
-  useEffect(() => {
-    if (!jobs.data) return;
-    const was = before.current;
-    before.current = new Map(jobs.data.map((j) => [j.id, j]));
-    if (!was) return;
-    const ended = jobs.data.filter((j) => {
-      const old = was.get(j.id);
-      return (old ? isLive(old) || old.state === 'paused' : true) && ['done', 'failed', 'cancelled'].includes(j.state);
-    });
+  useEnded(jobs.data, (ended) => {
     for (const j of ended)
       if (j.state === 'done') toast({ install: d.doneInstall, pictures: c.done, verify: d.doneVerify, export: d.doneExport, download: u.doneDownload }[j.kind](j.target));
       else if (j.state === 'failed') toast(`${d.failedJob(j.target)}. ${j.kind === 'pictures' ? pictureProblem(t, lang, j.error) : problem(t, j.error)}`, { tone: 'error' });
-    if (ended.length) void refresh();
-  }, [jobs.data]);
+    void refresh();
+  });
+
+  const settled = [updates, layers, packages].every((x) => x.data || x.error);
+  useEffect(() => {
+    if (settled) land();
+  }, [settled]);
 
   const begun = () => {
     toast(d.started);
