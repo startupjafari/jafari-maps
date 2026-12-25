@@ -7,6 +7,7 @@ mod content;
 mod contract;
 mod data_center;
 mod directory;
+mod events;
 mod factor;
 mod fields;
 mod layers;
@@ -20,6 +21,7 @@ mod osm;
 mod sources;
 mod statistics;
 mod terrain;
+mod tracks;
 mod updates;
 mod world;
 

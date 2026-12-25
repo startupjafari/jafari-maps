@@ -221,7 +221,7 @@ async fn web_application_is_served_from_a_directory() {
 }
 
 #[derive(Clone, Default)]
-struct Capture(Arc<Mutex<Vec<u8>>>);
+pub struct Capture(pub Arc<Mutex<Vec<u8>>>);
 
 impl Write for Capture {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
@@ -234,7 +234,7 @@ impl Write for Capture {
 }
 
 /// Everything logged at the most talkative level by this process.
-fn captured_logs() -> &'static Capture {
+pub fn captured_logs() -> &'static Capture {
     static LOGS: OnceLock<Capture> = OnceLock::new();
     LOGS.get_or_init(|| {
         let logs = Capture::default();

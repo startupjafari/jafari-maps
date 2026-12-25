@@ -263,7 +263,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 
 ### Ключи API
 
-`scopes`: `tiles`, `search`, `routing`, `layers:read`, `layers:write`. `rate_per_min` — от 1 до 100 000, по умолчанию 600.
+`scopes`: `tiles`, `search`, `routing`, `layers:read`, `layers:write`, `tracks:read`, `tracks:write`. `rate_per_min` — от 1 до 100 000, по умолчанию 600.
 Ключ с пустым `allowed_origins` — серверный: запрос из браузера с чужого сайта получит `origin_not_allowed`. Ключ для сайта
 перечисляет источники (`https://example.kz`, без пути) или `*`; запрос без `Origin` таким ключом не принимается. Это
 защита от чужих сайтов, а не от программ: вне браузера `Origin` можно подделать, поэтому ставьте ключу лимит.
@@ -422,12 +422,47 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
   пришла не картинка — одинаково `503 source_unavailable`; причина — в журнале сервера.
 - **Тема** собирается либо из `classes` карты (тогда `filter.kind`), либо из одного `source` (тогда `filter.categories`). `id` — `theme-…`, даёт сервер.
 
+## События и треки
+
+Правила, пределы и защита — в [`EVENTS.md`](EVENTS.md); здесь — адреса.
+
+| Запрос | Кто |
+|---|---|
+| `GET /api/v1/events?bbox=&kinds=&since=&severity=&limit=&after=` | как карта; ключ с `search` |
+| `GET /api/v1/events/summary?bbox=&kinds=&since=&severity=` | как карта; ключ с `search` |
+| `GET /api/v1/events/{source}/{object}/nearby?radius_km=&layers=&lang=` | viewer или ключ с `layers:read` и `search` |
+| `GET/POST /api/v1/watches`, `PATCH/DELETE /api/v1/watches/{id}` | editor |
+| `GET /api/v1/alerts?state=&limit=&before=` | viewer |
+| `POST /api/v1/alerts/{id}/ack` | editor |
+| `POST /api/v1/tracks/points` | ключ с `tracks:write` или editor |
+| `POST /api/v1/tracks/import?device=&format=gpx\|csv` | editor |
+| `GET /api/v1/tracks/latest?bbox=`, `GET /api/v1/tracks/{device}?from=&to=&step=&gap=&limit=` | viewer или ключ с `tracks:read` |
+| `GET /api/v1/tracks/settings` / `PATCH` | viewer / admin |
+| `GET /api/v1/tracks/devices`, `PATCH/DELETE /api/v1/tracks/devices/{id}` | editor |
+
+```jsonc
+// GET /events — сначала новые; next → after
+{ "events": [ { "id": "firms-viirs/…", "source": "firms-viirs", "object": "…", "kind": "fire", "severity": "warning", "value": 61.3,
+    "names": {…}, "at": "2026-12-25T07:05:32Z", "position": [76.9, 43.2], "observed": "2026-12-25T07:05:32Z", "status": "live",
+    "also": [ { "source": "…", "object": "…" } ] } ], "next": null, "now": "…" }
+// POST /watches — area: null (везде), многоугольник или свой слой с радиусом
+{ "name": "Склады", "kinds": ["fire"], "severity": "warning", "area": { "layer": "…", "radius_km": 20 } }
+// POST /tracks/points
+{ "device": "truck-17", "points": [ { "at": "2026-12-25T07:05:32Z", "position": [76.9, 43.2], "speed": 14.2, "heading": 90 } ] }
+→ { "accepted": 1, "rejected": { "invalid": 0, "future": 0, "too_old": 0, "repeated": 0, "too_fast": 0 } }
+```
+
+- Обновления клиент получает опросом: раз в 15 секунд, при скрытой странице — нет. `now` — часы сервера, от них считают давность.
+- Скрытого источника, слоя и устройства в ответе просто нет; по прямому адресу — `404`.
+- Пока организация не включила сбор координат, треки отвечают `409 disabled`; список и удаление устройств работают.
+
 ## Пределы частоты
 
 У ключа — свой `rate_per_min`; у пользователя и у адреса — общий предел и отдельный, меньший, для поиска, маршрутов и высот.
 Чтение внешних источников (`/catalog/objects` со слоями источников, `/sources/{id}/forecast`, `/statistics/…`) считается ещё отдельно и по объёму: 100 000 прочитанных
 объектов или один прогноз в точке — как один тяжёлый запрос. Небольшие окна при перетаскивании карты почти ничего не стоят; кто прочитал много, получит `429` на следующем
 таком запросе и подождёт не дольше минуты.
+Точки треков считаются ещё и по организации: 120 000 в минуту, сколько бы ни было ключей.
 IPv6 считается по сети /64. Превышение — `429` и `Retry-After`. Тяжёлые запросы идут через ограниченную очередь:
 переполнение — `503 overloaded`, слишком долгий расчёт — `503 timeout`. Расчёт маршрута прекращается и по тайм-ауту, и когда клиент закрыл соединение.
 

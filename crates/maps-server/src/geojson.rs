@@ -171,6 +171,44 @@ fn check_geometry(g: &Geometry) -> Result<usize, &'static str> {
     }
 }
 
+/// An object of a stored layer for measuring distances.
+pub struct Shaped {
+    /// Its place in the layer, from 0.
+    pub index: usize,
+    pub name: Option<String>,
+    pub shape: dataengine::Shape,
+}
+
+/// The objects of a stored layer; one of several points becomes several.
+pub fn shapes(body: &[u8]) -> Result<Vec<Shaped>, serde_json::Error> {
+    use dataengine::Shape as S;
+    let line = |l: Line| -> Vec<[f64; 2]> { l.into_iter().map(|p| [p.0, p.1]).collect() };
+    let lines = |ls: Vec<Line>| -> Vec<_> { ls.into_iter().map(line).collect() };
+    let c: Collection = serde_json::from_slice(body)?;
+    let mut out = Vec::new();
+    for (index, f) in c.features.into_iter().enumerate() {
+        let props = f.properties.unwrap_or_default();
+        let name = props.get("name").and_then(Value::as_str);
+        let shapes = match f.geometry {
+            None => continue,
+            Some(Geometry::Point(p)) => vec![S::Point([p.0, p.1])],
+            Some(Geometry::MultiPoint(l)) => line(l).into_iter().map(S::Point).collect(),
+            Some(Geometry::LineString(l)) => vec![S::LineString(line(l))],
+            Some(Geometry::MultiLineString(l)) => vec![S::MultiLineString(lines(l))],
+            Some(Geometry::Polygon(p)) => vec![S::Polygon(lines(p))],
+            Some(Geometry::MultiPolygon(p)) => {
+                vec![S::MultiPolygon(p.into_iter().map(lines).collect())]
+            }
+        };
+        out.extend(shapes.into_iter().map(|shape| Shaped {
+            index,
+            name: name.map(|n| n.chars().take(200).collect()),
+            shape,
+        }));
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

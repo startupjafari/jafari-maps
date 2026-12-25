@@ -63,7 +63,15 @@ async fn every_route_enforces_its_access() {
         callers.push((role_value, None, s.user(&mut owner, role, role).await));
     }
     callers.push((Some(Role::Owner), None, owner.clone()));
-    for scope in ["tiles", "search", "routing", "layers:read", "layers:write"] {
+    for scope in [
+        "tiles",
+        "search",
+        "routing",
+        "layers:read",
+        "layers:write",
+        "tracks:read",
+        "tracks:write",
+    ] {
         let k = s.key(&mut owner, json!({ "scopes": [scope] })).await;
         let scope: Scope = serde_json::from_value(json!(scope)).unwrap();
         callers.push((None, Some(scope), k));
@@ -79,7 +87,8 @@ async fn every_route_enforces_its_access() {
             .replace("{file}", "nothing.jmp")
             .replace("{order}", "pause")
             .replace("{fingerprint}", "nothing")
-            .replace("{object}", "nothing");
+            .replace("{object}", "nothing")
+            .replace("{device}", "nothing");
         for (role, scope, client) in &callers {
             let allowed = match r.access {
                 Access::Open => true,

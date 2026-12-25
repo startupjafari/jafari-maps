@@ -127,6 +127,18 @@ pub struct Limits {
     /// A file an administrator makes a source of.
     pub import_bytes: usize,
     pub themes: usize,
+    /// Rules for alerts, and the active alerts of one of them.
+    pub watches_per_org: u32,
+    pub alerts_per_watch: u64,
+    pub devices_per_org: u32,
+    /// Track points of an organization per minute.
+    pub track_points_per_min: u32,
+    /// Points of one imported file.
+    pub track_import_points: usize,
+    /// Longest time tracks may be kept, days.
+    pub track_days: u32,
+    /// Requests with points that wait to be written.
+    pub track_queue: usize,
 }
 
 impl Default for Limits {
@@ -162,6 +174,14 @@ impl Default for Limits {
             uploads: 16,
             import_bytes: 64 << 20,
             themes: 200,
+            watches_per_org: 100,
+            alerts_per_watch: 1000,
+            devices_per_org: 5000,
+            // 2000 devices, one point a second each.
+            track_points_per_min: 120_000,
+            track_import_points: 200_000,
+            track_days: 365,
+            track_queue: 256,
         }
     }
 }
@@ -324,6 +344,11 @@ impl Config {
 
     pub fn database(&self) -> PathBuf {
         self.state_dir.join("maps.db")
+    }
+
+    /// Positions of devices; made when they are first collected.
+    pub fn tracks(&self) -> PathBuf {
+        self.state_dir.join("tracks.db")
     }
 
     pub fn engine_dir(&self) -> PathBuf {

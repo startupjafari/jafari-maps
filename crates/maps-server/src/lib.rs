@@ -14,6 +14,7 @@ mod config;
 mod crypto;
 mod data;
 mod error;
+mod events;
 mod features;
 mod geojson;
 mod jobs;
@@ -28,6 +29,7 @@ mod sources;
 mod store;
 mod terrain;
 mod totp;
+mod tracks;
 mod uploads;
 mod web;
 mod world;
@@ -100,6 +102,8 @@ struct App {
     pictures: api::fields::PicturesCache,
     /// Switching and deleting versions of datasets, one at a time.
     versions: std::sync::Mutex<()>,
+    events: events::State,
+    tracks: tracks::Tracks,
 }
 
 impl App {
@@ -153,6 +157,7 @@ pub struct Handle {
     server: tokio::task::JoinHandle<()>,
     watcher: tokio::task::JoinHandle<()>,
     people: tokio::task::JoinHandle<()>,
+    events: tokio::task::JoinHandle<()>,
     _lock: backup::StateLock,
 }
 
@@ -179,6 +184,7 @@ impl Handle {
         let _ = self.server.await;
         let _ = self.watcher.await;
         let _ = self.people.await;
+        let _ = self.events.await;
         let app = self.app.clone();
         let _ = tokio::task::spawn_blocking(move || {
             app.jobs.stop();
@@ -286,6 +292,8 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         packages: Default::default(),
         pictures: Default::default(),
         versions: Default::default(),
+        events: Default::default(),
+        tracks: tracks::Tracks::new(&config)?,
         catalog,
         engine,
         shown: Default::default(),
@@ -350,7 +358,8 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         stopped.clone(),
     ));
     let watcher = tokio::spawn(watch_files(app.clone(), certs, stopped.clone()));
-    let people = tokio::spawn(watch_people(app.clone(), stopped));
+    let people = tokio::spawn(watch_people(app.clone(), stopped.clone()));
+    let events = tokio::spawn(watch_events(app.clone(), stopped));
     tracing::info!(%addr, tls = app.config.tls.is_some(), "listening");
     if !app.config.https() && !addr.ip().is_loopback() {
         tracing::warn!("passwords and positions travel unencrypted: configure TLS or public_url");
@@ -363,6 +372,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         server,
         watcher,
         people,
+        events,
         _lock: lock,
     })
 }
@@ -408,6 +418,39 @@ async fn watch_people(app: Arc<App>, mut stop: watch::Receiver<bool>) {
         };
         if let Err(e) = done {
             tracing::error!(code = e.code, "cannot check the people from the directory");
+        }
+    }
+}
+
+/// Compares events with the rules of organizations and forgets old tracks.
+async fn watch_events(app: Arc<App>, mut stop: watch::Receiver<bool>) {
+    let mut seen = events::check::Seen::default();
+    let mut swept: Option<Instant> = None;
+    loop {
+        let a = app.clone();
+        let sweep = swept.is_none_or(|t| t.elapsed() >= tracks::SWEEP);
+        let done = tokio::task::spawn_blocking(move || {
+            if let Err(e) = a.check_events(&mut seen) {
+                tracing::error!(error = %format!("{e:#}"), "cannot check the events");
+            }
+            if sweep && let Err(e) = a.sweep_tracks() {
+                tracing::error!(error = %format!("{e:#}"), "cannot forget old tracks");
+            }
+            seen
+        });
+        seen = match done.await {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::error!(error = %e, "checking the events failed");
+                events::check::Seen::default()
+            }
+        };
+        if sweep {
+            swept = Some(Instant::now());
+        }
+        tokio::select! {
+            () = tokio::time::sleep(app.config.reload_interval) => {}
+            () = serve::stopped(&mut stop) => return,
         }
     }
 }

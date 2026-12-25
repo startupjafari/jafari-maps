@@ -8,6 +8,7 @@
 
 pub mod index;
 pub mod marks;
+pub mod near;
 pub mod same;
 pub mod table;
 

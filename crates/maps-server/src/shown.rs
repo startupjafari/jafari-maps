@@ -48,6 +48,10 @@ pub fn effective(s: &SourceState, set: &SourceAccess) -> Option<LayerAccess> {
 }
 
 impl State {
+    pub fn first_org(&self) -> Option<&str> {
+        self.first_org.as_deref()
+    }
+
     fn allows(&self, access: Option<&LayerAccess>, p: &Principal) -> bool {
         let Some(a) = access else { return true };
         // The role of an owner opens every layer, but only at home.

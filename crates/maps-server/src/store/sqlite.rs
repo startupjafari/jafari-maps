@@ -1,5 +1,7 @@
 //! The store of a standalone server: one SQLite file in WAL mode.
 
+mod events;
+
 use super::*;
 use crate::crypto::{Keyring, random};
 use crate::totp::{self, Code};
@@ -129,6 +131,39 @@ CREATE TABLE changes (
     error TEXT) STRICT;
 CREATE TABLE facts (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
 ALTER TABLE jobs ADD COLUMN actor TEXT;
+",
+    "
+CREATE TABLE watches (
+    id TEXT PRIMARY KEY,
+    org TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    author TEXT,
+    enabled INTEGER NOT NULL,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL,
+    sealed BLOB NOT NULL) STRICT;
+CREATE INDEX watches_org ON watches(org, created);
+CREATE TABLE alerts (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    org TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    watch TEXT NOT NULL REFERENCES watches(id) ON DELETE CASCADE,
+    source TEXT NOT NULL,
+    object TEXT NOT NULL,
+    level INTEGER NOT NULL,
+    observed INTEGER,
+    event TEXT NOT NULL,
+    opened INTEGER NOT NULL,
+    raised INTEGER,
+    ended INTEGER,
+    acked INTEGER,
+    acked_by TEXT) STRICT;
+CREATE UNIQUE INDEX alerts_active ON alerts(watch, source, object) WHERE ended IS NULL;
+CREATE INDEX alerts_watch ON alerts(watch, source);
+CREATE INDEX alerts_org ON alerts(org, seq);
+CREATE TABLE track_settings (
+    org TEXT PRIMARY KEY REFERENCES orgs(id) ON DELETE CASCADE,
+    enabled INTEGER NOT NULL,
+    days INTEGER NOT NULL) STRICT, WITHOUT ROWID;
 ",
 ];
 
@@ -417,6 +452,13 @@ impl SqliteStore {
                     open_fact(&self.ring, &token_context(url), &sealed)?;
                 }
             }
+            let mut s = c.prepare("SELECT org, id, sealed FROM watches")?;
+            let mut rows = s.query([])?;
+            while let Some(r) = rows.next()? {
+                let (org, id): (String, String) = (r.get(0)?, r.get(1)?);
+                self.ring
+                    .open(&watch_context(&org, &id), &r.get::<_, Vec<u8>>(2)?)?;
+            }
             let mut s = c.prepare("SELECT org, id FROM layers")?;
             s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
                 .collect::<Result<Vec<_>, _>>()?
@@ -487,6 +529,13 @@ impl SqliteStore {
                     again(tx, &sql, &id, layer_context(&org, &id, part), old)?;
                 }
             }
+            for (org, id, _) in list("SELECT org, id, '' FROM watches")? {
+                let old = tx.query_row("SELECT sealed FROM watches WHERE id = ?1", [&id], |r| {
+                    r.get(0)
+                })?;
+                let sql = "UPDATE watches SET sealed = ?1 WHERE id = ?2";
+                again(tx, sql, &id, watch_context(&org, &id), old)?;
+            }
             let tokens = "SELECT key, value FROM facts WHERE substr(key, 1, length(?1)) = ?1";
             let tokens: Vec<(String, String)> = tx
                 .prepare(tokens)?
@@ -528,7 +577,7 @@ fn lock(m: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn create_private(path: &Path) -> anyhow::Result<()> {
+pub fn create_private(path: &Path) -> anyhow::Result<()> {
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create_new(true);
     #[cfg(unix)]
@@ -603,6 +652,10 @@ fn layer_context(org: &str, id: &str, part: &str) -> String {
     format!("layers/{org}/{id}/{part}")
 }
 
+fn watch_context(org: &str, id: &str) -> String {
+    format!("watches/{org}/{id}")
+}
+
 #[derive(Serialize)]
 struct AuditRow {
     seq: i64,
@@ -672,7 +725,7 @@ fn role(name: &str) -> Option<Role> {
 }
 
 /// An unreadable access (damage) grants nothing but to owners.
-fn access_or_owner(text: &str) -> LayerAccess {
+pub fn access_or_owner(text: &str) -> LayerAccess {
     serde_json::from_str(text).unwrap_or(LayerAccess {
         role: Role::Owner,
         users: None,

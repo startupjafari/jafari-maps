@@ -10,7 +10,7 @@
 
 mod sqlite;
 
-pub use sqlite::SqliteStore;
+pub use sqlite::{SqliteStore, access_or_owner, create_private};
 
 use crate::totp::Code;
 use serde::{Deserialize, Serialize};
@@ -58,6 +58,10 @@ pub enum Scope {
     LayersRead,
     #[serde(rename = "layers:write")]
     LayersWrite,
+    #[serde(rename = "tracks:read")]
+    TracksRead,
+    #[serde(rename = "tracks:write")]
+    TracksWrite,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -432,7 +436,7 @@ pub const SESSION_IDLE: i64 = 7 * 86_400;
 /// …and in any case after this long.
 pub const SESSION_MAX: i64 = 30 * 86_400;
 
-pub trait Store: Send + Sync {
+pub trait Store: crate::events::store::EventStore + Send + Sync {
     fn ping(&self) -> Result<()>;
     /// Stable random secret for signing things that never leave the server.
     fn server_secret(&self) -> [u8; 32];

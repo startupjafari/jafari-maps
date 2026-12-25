@@ -5,6 +5,7 @@ use crate::api::{
     account, catalog, data_center, fields, geo, manage, personal, sources, statistics, system,
     updates, world,
 };
+use crate::api::{events, tracks};
 use crate::auth::{Access, guard};
 use crate::store::{Role, Scope};
 use axum::Router;
@@ -40,7 +41,82 @@ fn route<H: Handler<T, Arc<App>>, T: 'static>(
 const UPLOAD: &str = "/api/v1/data/uploads/{id}";
 const IMPORT: &str = "/api/v1/sources/import";
 
+/// Up to 1000 points.
+const POINTS: &str = "/api/v1/tracks/points";
+
 pub fn routes() -> Vec<Route> {
+    let mut all = main_routes();
+    all.extend(event_routes());
+    all
+}
+
+/// Events, rules and alerts, positions of devices.
+fn event_routes() -> Vec<Route> {
+    const GET: Method = Method::GET;
+    const POST: Method = Method::POST;
+    const PATCH: Method = Method::PATCH;
+    const DELETE: Method = Method::DELETE;
+    use Access::User;
+    let feed = Access::Map {
+        scope: Some(Scope::Search),
+        heavy: false,
+    };
+    let near = Access::Org {
+        role: Role::Viewer,
+        scope: Scope::LayersRead,
+    };
+    let look = Access::Org {
+        role: Role::Viewer,
+        scope: Scope::TracksRead,
+    };
+    let send = Access::Org {
+        role: Role::Editor,
+        scope: Scope::TracksWrite,
+    };
+    let (viewer, editor, admin) = (User(Role::Viewer), User(Role::Editor), User(Role::Admin));
+    vec![
+        route(GET, "/api/v1/events", feed, events::feed),
+        route(GET, "/api/v1/events/summary", feed, events::summary),
+        route(
+            GET,
+            "/api/v1/events/{source}/{object}/nearby",
+            near,
+            events::nearby,
+        ),
+        route(GET, "/api/v1/watches", editor, events::watches),
+        route(POST, "/api/v1/watches", editor, events::watch_create),
+        route(PATCH, "/api/v1/watches/{id}", editor, events::watch_update),
+        route(DELETE, "/api/v1/watches/{id}", editor, events::watch_delete),
+        route(GET, "/api/v1/alerts", viewer, events::alerts),
+        route(POST, "/api/v1/alerts/{id}/ack", editor, events::alert_ack),
+        route(POST, POINTS, send, tracks::points),
+        route(POST, "/api/v1/tracks/import", editor, tracks::import),
+        route(GET, "/api/v1/tracks/latest", look, tracks::latest),
+        route(GET, "/api/v1/tracks/settings", viewer, tracks::settings),
+        route(
+            PATCH,
+            "/api/v1/tracks/settings",
+            admin,
+            tracks::settings_update,
+        ),
+        route(GET, "/api/v1/tracks/devices", editor, tracks::devices),
+        route(
+            PATCH,
+            "/api/v1/tracks/devices/{id}",
+            editor,
+            tracks::device_update,
+        ),
+        route(
+            DELETE,
+            "/api/v1/tracks/devices/{id}",
+            editor,
+            tracks::device_delete,
+        ),
+        route(GET, "/api/v1/tracks/{device}", look, tracks::track),
+    ]
+}
+
+fn main_routes() -> Vec<Route> {
     const GET: Method = Method::GET;
     const POST: Method = Method::POST;
     const PUT: Method = Method::PUT;
@@ -281,6 +357,8 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
     let mut out = Router::new();
     for r in routes() {
         let body = match r.access {
+            _ if r.path == POINTS => limits.body_bytes.max(256 << 10),
+            _ if r.path == "/api/v1/tracks/import" => limits.layer_bytes,
             Access::Org { .. } => limits.layer_bytes,
             Access::Data { .. } if r.path == UPLOAD => limits.chunk_bytes,
             Access::Data { .. } if r.path == IMPORT => limits.import_bytes,
