@@ -499,6 +499,39 @@ button.pin {
   margin-right: 12px;
 }
 
+/* A part of a sheet for those who need it: closed, it is one line. */
+.more {
+  border-top: 1px solid var(--jf-border);
+}
+.more > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px var(--jm-gutter);
+  cursor: pointer;
+  list-style: none;
+}
+.more > summary::-webkit-details-marker {
+  display: none;
+}
+.more > summary:hover {
+  background: var(--jf-surface-hover);
+}
+.more > summary:focus-visible {
+  outline-offset: -3px;
+}
+.more > summary > .row__text {
+  flex: 1;
+}
+.more > summary > svg {
+  flex: none;
+  color: var(--jf-text-secondary);
+}
+.more[open] > summary > svg {
+  rotate: 180deg;
+}
+
 /* Sheet: an island under the tools or the search field, grows downwards */
 .sheet {
   position: absolute;
@@ -1526,7 +1559,7 @@ button.row:hover,
   .stage > .scale {
     position: absolute;
     z-index: 2;
-    bottom: calc(min(var(--jm-sheet-h, 0px), 60%) + 12px);
+    bottom: calc(min(var(--jm-sheet-h, 0px), 60%) + var(--time-h, 0px) + 12px);
     left: 12px;
     padding: 2px 6px 5px;
     border-radius: var(--jf-radius-sm);
@@ -1546,7 +1579,7 @@ button.row:hover,
   .controls {
     top: auto;
     right: 12px;
-    bottom: calc(min(var(--jm-sheet-h, 0px), 60%) + 12px);
+    bottom: calc(min(var(--jm-sheet-h, 0px), 60%) + var(--time-h, 0px) + 12px);
     translate: none;
   }
   /* Over a sheet there is room for the compass and the position; the modes come back when it closes. */

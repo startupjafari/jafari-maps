@@ -6,6 +6,7 @@ import { look, SIZES, THEMES } from './look';
 
 const sheet = (p: Page) => p.locator('#sheet');
 const bar = (p: Page) => p.getByRole('region', { name: 'Прогноз погоды на карте' });
+const dock = (p: Page) => p.getByRole('region', { name: 'Время прогноза' });
 const MODEL = '/#at=46.9,68.4,6&l=model_temperature,model_rain';
 
 async function open(page: Page, hash = MODEL, o = {}) {
@@ -20,42 +21,42 @@ async function open(page: Page, hash = MODEL, o = {}) {
 
 test('the map says for what time the forecast is and when it was made', async ({ page }) => {
   const fake = await open(page);
-  await expect(bar(page)).toContainText('Прогноз на');
-  await expect(bar(page)).toContainText('Выпуск модели');
-  await expect(bar(page)).toContainText('Сумма осадков с');
+  await expect(bar(page)).toContainText('Температура, Осадки');
+  await expect(dock(page)).toContainText(/\d\d:\d\d/);
+  await expect(dock(page)).toContainText('Сумма осадков с');
   await expect.poll(() => new Set(fake.times.map((p) => p.get('layer')))).toEqual(new Set(['temperature', 'rain']));
   const first = fake.times[0]!.get('time')!;
   expect(Date.parse(first)).toBeGreaterThanOrEqual(Date.now() - 60_000);
 
-  await bar(page).getByRole('button', { name: 'Позже' }).click();
+  await dock(page).getByRole('button', { name: 'Позже' }).click();
   await expect.poll(() => Date.parse(fake.times.at(-1)!.get('time')!) - Date.parse(first)).toBe(21_600_000);
-  await expect(bar(page)).not.toContainText('Срок уже прошёл');
-  const slider = bar(page).getByRole('slider', { name: /Прогноз на/ });
+  await expect(dock(page)).not.toContainText('срок уже прошёл');
+  const slider = dock(page).getByRole('slider', { name: /Прогноз на/ });
   await slider.focus();
   await page.keyboard.press('Home');
-  await expect(bar(page)).toContainText('Срок уже прошёл');
-  await expect(bar(page).getByRole('button', { name: 'Раньше' })).toBeDisabled();
+  await expect(dock(page)).toContainText('срок уже прошёл');
+  await expect(dock(page).getByRole('button', { name: 'Раньше' })).toBeDisabled();
 });
 
 test('the times are played one after another to the last one', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await open(page, '/#at=46.9,68.4,6&l=model_temperature');
-  const slider = bar(page).getByRole('slider', { name: /Прогноз на/ });
+  const slider = dock(page).getByRole('slider', { name: /Прогноз на/ });
   await slider.focus();
   await page.keyboard.press('End');
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('ArrowLeft');
   await expect(slider).toHaveValue('9');
-  await bar(page).getByRole('button', { name: 'Проиграть по срокам' }).click();
-  await expect(bar(page).getByRole('button', { name: 'Остановить' })).toBeVisible();
+  await dock(page).getByRole('button', { name: 'Проиграть по срокам' }).click();
+  await expect(dock(page).getByRole('button', { name: 'Остановить' })).toBeVisible();
   await expect(slider).toHaveValue('11', { timeout: 60_000 });
-  await expect(bar(page).getByRole('button', { name: 'Проиграть по срокам' })).toBeVisible();
+  await expect(dock(page).getByRole('button', { name: 'Проиграть по срокам' })).toBeVisible();
   // From the last one it begins anew, and a touch of the slider stops it.
-  await bar(page).getByRole('button', { name: 'Проиграть по срокам' }).click();
+  await dock(page).getByRole('button', { name: 'Проиграть по срокам' }).click();
   await expect(slider).toHaveValue('0');
   await slider.focus();
   await page.keyboard.press('ArrowRight');
-  await expect(bar(page).getByRole('button', { name: 'Проиграть по срокам' })).toBeVisible();
+  await expect(dock(page).getByRole('button', { name: 'Проиграть по срокам' })).toBeVisible();
 });
 
 test('one quantity is chosen of those the server has', async ({ page }) => {
@@ -97,6 +98,23 @@ test('a click on the map tells the numbers of the place', async ({ page }) => {
 test('an old forecast says so', async ({ page }) => {
   await open(page, MODEL, { status: 'stale' });
   await expect(bar(page)).toContainText(/Данные от .+, устарели/);
+});
+
+test('weather is there at once: in words, with the time in the middle below the map', async ({ page }) => {
+  await open(page, '/#at=46.9,68.4,6');
+  await page.locator('#mode-weather').click();
+  await expect(page).toHaveURL(/l=model_temperature/);
+  const brief = sheet(page).getByRole('region', { name: 'Погода в центре карты' });
+  await expect(brief).toContainText(/\u2212\d+\s?°C/);
+  await expect(brief).toContainText('Снег');
+  await dock(page).getByRole('button', { name: 'Позже' }).click();
+  await expect(brief).toContainText('юго-западный');
+  await sheet(page).getByRole('button', { name: 'Закрыть' }).click();
+  const [d, m] = [(await dock(page).boundingBox())!, (await page.locator('#map').boundingBox())!];
+  expect(Math.abs(d.x + d.width / 2 - (m.x + m.width / 2))).toBeLessThan(2);
+  // Taken off the map, it takes its time with it.
+  await bar(page).getByRole('button', { name: 'Убрать прогноз с карты' }).click();
+  await expect(dock(page)).toBeHidden();
 });
 
 test('weather opens from the map, and pictures from space are not among the layers', async ({ page }) => {

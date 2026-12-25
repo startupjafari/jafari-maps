@@ -185,7 +185,7 @@ test('the wind is of the time of the forecast, and is not shown when there is no
   const seen = () => fake.times.at(-1)!.get('time');
   expect(Date.parse(times[0]!)).toBe(Date.parse(seen()!));
   empty = true;
-  await sheet(page).getByRole('button', { name: 'Позже' }).click();
+  await page.getByRole('region', { name: 'Время прогноза' }).getByRole('button', { name: 'Позже' }).click();
   await expect(sheet(page)).toContainText('у модели нет ветра');
   expect(Date.parse(times.at(-1)!) - Date.parse(times[0]!)).toBe(21_600_000);
   // The choice is kept, and what stands still is drawn with arrows.

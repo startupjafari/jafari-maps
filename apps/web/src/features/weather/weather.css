@@ -73,16 +73,49 @@
     max-height: max(150px, calc(100% - 370px));
   }
   /* Between the buttons and a sheet there is room for the time only. */
-  .stage:has(> .sheet) > .overs .wind-key {
+  .stage:has(> .sheet) > .overs :is(.wind-key, .color-scale) {
+    display: none;
+  }
+}
+.wind-key {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.color-scale {
-    display: none;
+
+/* In the middle below the map; beside an open sheet, in the middle of what is left. Clear of the credit and of the buttons on the right. */
+.time-dock {
+  position: absolute;
+  z-index: 3;
+  right: calc(var(--gap) + 56px);
+  bottom: 52px;
+  left: calc(var(--gap) + 56px);
+  width: min(600px, calc(100% - 2 * var(--gap) - 112px));
+  margin-inline: auto;
+  padding: 10px 16px 8px;
+  border: 1px solid var(--jf-border-strong);
+  border-radius: var(--jf-radius-xl);
+  background: var(--jf-surface);
+  box-shadow: var(--jf-shadow-lg);
+}
+:root:has(.time-dock) {
+  --jm-toast-bottom: 176px;
+}
+@media (min-width: 720px) {
+  .stage:has(> .sheet[data-side='left']) > .time-dock {
+    left: calc(var(--sheet-w) + 2 * var(--gap));
+    width: min(600px, calc(100% - var(--sheet-w) - 3 * var(--gap) - 56px));
   }
 }
-
+@media (max-width: 719px) {
+  .time-dock {
+    right: 12px;
+    bottom: calc(min(var(--jm-sheet-h, 0px), 60%) + 12px);
+    left: 12px;
+    width: auto;
+    padding: 8px 12px 4px;
+  }
+}
 .timeline {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -90,12 +123,36 @@
 }
 .timeline__head {
   display: flex;
-  justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0 10px;
   font-size: var(--jm-text-small);
 }
 .timeline__head > b {
-  font-weight: 600;
+  font-size: 1.0625rem;
+  font-weight: 650;
+}
+.timeline__since {
+  font-size: var(--jm-text-caption);
+  text-align: center;
+}
+.jm-iconbtn.timeline__play {
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--jf-brand);
+  color: var(--jf-brand-fg);
+}
+.brief__main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+.brief__main > strong {
+  font-size: 1.75rem;
+  font-weight: 650;
+  line-height: 1.2;
 }
 .timeline .jm-field__label {
   position: absolute;

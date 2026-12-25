@@ -74,3 +74,14 @@ export function ageOf(run: { issued?: number | null; freshFor?: number | null; s
   const late = run.issued != null && run.freshFor != null && now > run.issued + run.freshFor;
   return { old: over || late || run.status === 'stale' || run.status === 'unavailable', over };
 }
+
+export type Sky = 'clear' | 'partly' | 'overcast' | 'rain' | 'snow' | 'dry';
+/** Less than this in an interval is not seen from a window, mm. */
+const WET = 0.2;
+/** What the numbers of a model look like from a window. What the model does not have is not said. */
+export function skyOf({ clouds, rain, warm }: { clouds: number | null; rain: number | null; warm: number | null }): Sky[] {
+  const out: Sky[] = [];
+  if (clouds !== null) out.push(clouds < 25 ? 'clear' : clouds < 75 ? 'partly' : 'overcast');
+  if (rain !== null) out.push(rain < WET ? 'dry' : warm !== null && warm < 0 ? 'snow' : 'rain');
+  return out;
+}

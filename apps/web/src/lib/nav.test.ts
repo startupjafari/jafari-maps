@@ -56,9 +56,9 @@ describe('links', () => {
     expect(parse('#st=noir').style).toBeNull();
     expect(serialize(parse('#p=satellite&cmp=0.5,hls/2014-07-03,hls/2026-07-10'))).toBe('');
   });
-  it('open the tour and nothing unknown', () => {
+  it('open nothing unknown, nor the show that is gone', () => {
     expect(parse('#p=nonsense').panel).toBeNull();
-    expect(parse('#p=tour').panel).toBe('tour');
+    expect(parse('#p=tour').panel).toBeNull();
   });
   it('carry what is counted by cells, with its own layers', () => {
     const hexes: Nav['hexes'] = { look: 'columns', measure: 'per_thousand', layers: { education: ['school'], food: true } };

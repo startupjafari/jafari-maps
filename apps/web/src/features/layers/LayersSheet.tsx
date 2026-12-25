@@ -16,7 +16,7 @@ import { Sheet } from '../Sheet';
 import { ToggleTile } from '../ToggleTile';
 import { isForecast } from '../weather/store';
 import { ScaleKey } from '../weather/ScaleKey';
-import { Issue, Timeline } from '../weather/Timeline';
+import { Issue } from '../weather/Timeline';
 import { Fresh, SourceLine, StatusTag } from './Fresh';
 import { retryMarks, useMarks } from './marks';
 import { openMark, openObject, shapePoints } from './pick';
@@ -268,7 +268,6 @@ function Details({ layer: l, on, far }: { layer: CatalogLayer; on: boolean; far:
       )}
       {isForecast(l) && (
         <>
-          {on && <Timeline layer={l} />}
           <Issue layer={l} />
           <ScaleKey layer={l} />
         </>

@@ -14,6 +14,7 @@ import './weather.css';
 
 /** For which time the pictures are, and all the times there are. A sum has an interval, the rest a moment. */
 export function Timeline({ layer: l }: { layer: CatalogLayer }) {
+  const t = useT();
   const lang = useLang();
   const c = weatherDict[lang];
   const map = useMap();
@@ -32,11 +33,11 @@ export function Timeline({ layer: l }: { layer: CatalogLayer }) {
     <div className="timeline">
       {/* The slider has the same words for a name and a value: over it they would have no room. */}
       <p className="timeline__head" aria-hidden>
-        <span>{c.for}</span>
         <b className="jm-num">{at}</b>
+        <span className={time.at < now ? 'timeline__past' : 'muted'}>{time.at < now ? c.past : relative(time.at, t, lang, now)}</span>
       </p>
       <div className="timeline__row">
-        {times.length > 1 && <IconButton label={playing ? c.pause : c.play} icon={playing ? Pause : Play} onClick={() => (playing || !map ? stop() : void play(map))} />}
+        {times.length > 1 && <IconButton className="timeline__play" label={playing ? c.pause : c.play} icon={playing ? Pause : Play} onClick={() => (playing || !map ? stop() : void play(map))} />}
         <IconButton label={c.earlier} icon={ChevronLeft} disabled={i <= 0} onClick={() => go(i - 1)} />
         <div className="timeline__line">
           <Range label={c.for} value={i} min={0} max={times.length - 1} step={1} text={at} onChange={go} />
@@ -51,18 +52,14 @@ export function Timeline({ layer: l }: { layer: CatalogLayer }) {
         </div>
         <IconButton label={c.later} icon={ChevronRight} disabled={i >= times.length - 1} onClick={() => go(i + 1)} />
       </div>
-      {(since || time.at < now) && (
-        <p className="muted small">
-          {since && `${since(dayTime(lang, time.since!), dayTime(lang, time.at))}. `}
-          {time.at < now && <span className="timeline__past">{c.past[0]!.toLocaleUpperCase(lang) + c.past.slice(1)}.</span>}
-        </p>
-      )}
+      {time.at < now && <p className="jm-sr">{c.past}</p>}
+      {since && <p className="timeline__since muted">{since(dayTime(lang, time.since!), dayTime(lang, time.at))}</p>}
     </div>
   );
 }
 
-/** When the model was run, and plainly when it is too long ago. */
-export function Issue({ layer: l }: { layer: CatalogLayer }) {
+/** When the model was run, and plainly when it is too long ago. `late`: only then. */
+export function Issue({ layer: l, late }: { layer: CatalogLayer; late?: boolean }) {
   const t = useT();
   const lang = useLang();
   const c = weatherDict[lang];
@@ -70,6 +67,7 @@ export function Issue({ layer: l }: { layer: CatalogLayer }) {
   const issued = l.time?.issued ?? null;
   const { old, over } = ageOf({ ...l.time, status: l.status }, l.raster?.times.at(-1)?.at ?? null, now);
   if (issued === null && !old) return null;
+  if (!old && late) return null;
   if (!old) return <p className="muted small">{c.issued(date(lang, issued!, true), relative(issued!, t, lang, now))}</p>;
   return (
     <p className="small timeline__past">

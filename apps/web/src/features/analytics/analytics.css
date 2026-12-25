@@ -31,37 +31,6 @@
   padding-left: 14px;
   color: var(--jf-text-secondary);
 }
-.more {
-  border-top: 1px solid var(--jf-border);
-}
-.more > summary {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 56px;
-  padding: 8px var(--jm-gutter);
-  cursor: pointer;
-  list-style: none;
-}
-.more > summary::-webkit-details-marker {
-  display: none;
-}
-.more > summary:hover {
-  background: var(--jf-surface-hover);
-}
-.more > summary:focus-visible {
-  outline-offset: -3px;
-}
-.more > summary > .row__text {
-  flex: 1;
-}
-.more > summary > svg {
-  flex: none;
-  color: var(--jf-text-secondary);
-}
-.more[open] > summary > svg {
-  rotate: 180deg;
-}
 .small-print {
   color: var(--jf-text-secondary);
   font-size: var(--jm-text-small);

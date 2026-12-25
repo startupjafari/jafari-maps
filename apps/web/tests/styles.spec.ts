@@ -91,3 +91,11 @@ for (const theme of THEMES)
       await look(page, `styles-${theme}-${width}`);
       await context.close();
     });
+
+test('the view has nothing but the theme, and there is no show of the map', async ({ page }) => {
+  await page.goto(`/${AT}&p=view`);
+  await ready(page);
+  await expect(page.locator('#sheet').getByRole('heading', { level: 3 })).toHaveText(['Тема']);
+  await expect(page.locator('#sheet').getByRole('switch')).toHaveCount(0);
+  await expect(page.locator('.controls').getByRole('button', { name: /Показ/ })).toHaveCount(0);
+});

@@ -7,7 +7,8 @@ import { go, useNav } from '../../lib/nav';
 import { showOnly } from '../layers/store';
 import { ScaleKey } from './ScaleKey';
 import { useForecasts } from './store';
-import { Issue, Timeline } from './Timeline';
+import { speaker } from './TimeDock';
+import { Issue } from './Timeline';
 import { quantity } from './words';
 
 /** Keys of more layers than this would hide the map. */
@@ -19,8 +20,7 @@ export function WeatherBar() {
   const c = weatherDict[lang];
   const on = useForecasts();
   const open = useNav((n) => n.panel === 'weather');
-  // An interval says more than a moment: the layer with sums speaks for all.
-  const l = on.find((x) => x.raster?.times[0]?.since != null) ?? on[0];
+  const l = speaker(on);
   if (!l || open) return null;
   const names = on.map((x) => quantity(x, c, lang));
   const Icon = layerIcon(l.icon);
@@ -34,11 +34,10 @@ export function WeatherBar() {
         </button>
         <IconButton label={c.off} icon={EyeOff} onClick={() => showOnly(on, null)} />
       </div>
-      <Timeline layer={l} />
       {on.slice(0, KEYS).map((x) => (
         <ScaleKey key={x.id} layer={x} name={quantity(x, c, lang)} />
       ))}
-      <Issue layer={l} />
+      <Issue layer={l} late />
     </section>
   );
 }

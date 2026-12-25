@@ -1,16 +1,20 @@
 import { AnalyticsBar } from '../analytics/AnalyticsBar';
 import { Plate } from '../command/Plate';
+import { TimeDock } from './TimeDock';
 import { WeatherBar } from './WeatherBar';
 import { WindOnMap } from './WindOnMap';
 
 /** What the map shows beyond itself, one under another. */
 export default function TimesOnMap() {
   return (
-    <div className="overs">
-      <Plate />
-      <WeatherBar />
-      <AnalyticsBar />
-      <WindOnMap />
-    </div>
+    <>
+      <div className="overs">
+        <Plate />
+        <WeatherBar />
+        <AnalyticsBar />
+        <WindOnMap />
+      </div>
+      <TimeDock />
+    </>
   );
 }
