@@ -183,6 +183,17 @@ impl Request {
         if self.max_bytes.is_some_and(|m| m == 0 || m > MOST_BYTES) {
             return Err("max_bytes: 200 MB is the most".into());
         }
+        if let Some(l) = &self.listen {
+            if l.topic.is_empty() || l.topic.len() > 200 || l.topic.chars().any(char::is_control) {
+                return Err("listen: topic: up to 200 characters".into());
+            }
+            if seconds(&l.time).is_none_or(|s| !(1..=60).contains(&s)) {
+                return Err("listen: time: from 1s to 60s".into());
+            }
+            if self.format != Format::Json || self.paging.is_some() || !self.headers.is_empty() {
+                return Err("listen: only for json, without paging and headers".into());
+            }
+        }
         Ok(())
     }
 
@@ -686,6 +697,10 @@ impl Definition {
                 || !c.steps.is_sorted_by(|a, b| a.0 < b.0))
         {
             return Err("mapping: classes have to ascend".into());
+        }
+        let gone = m.gone_after.as_deref();
+        if gone.is_some_and(|t| seconds(t).is_none_or(|s| s == 0 || s > YEAR)) {
+            return Err("mapping: gone_after: not a duration like 20m".into());
         }
         if m.props.len() > 64 {
             return Err("mapping: more than 64 props".into());

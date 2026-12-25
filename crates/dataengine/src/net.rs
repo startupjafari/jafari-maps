@@ -1,6 +1,7 @@
 //! The only place where requests leave the program, see the contract, part 5.
 
 mod address;
+mod listen;
 mod transport;
 mod trust;
 
@@ -134,6 +135,16 @@ pub struct Get {
     pub cancel: Option<Arc<AtomicBool>>,
     /// Not repeated after a failure: the source counts requests.
     pub once: bool,
+    /// Not a request: the address is listened to. Headers and a key do not go
+    /// with it.
+    pub listen: Option<Listen>,
+}
+
+/// What a broker of MQTT is asked for, and for how long.
+#[derive(Clone, Debug)]
+pub struct Listen {
+    pub topic: String,
+    pub time: Duration,
 }
 
 impl fmt::Debug for Get {
@@ -219,6 +230,7 @@ struct Inner {
     /// `None` if the address of the gateway is wrong: nothing goes around it.
     public: Option<Agent>,
     internal: Agent,
+    lookup: Lookup,
     hosts: Mutex<HashMap<String, Load>>,
 }
 
@@ -267,6 +279,7 @@ impl Client {
                 pace,
                 public,
                 internal,
+                lookup,
                 hosts: Mutex::default(),
             }),
         }
@@ -276,6 +289,9 @@ impl Client {
         let _flag = Cancelling::new(get.cancel.clone());
         let end = Instant::now() + get.timeout.unwrap_or(DEFAULT_TIMEOUT);
         let max = limit(get);
+        if let Some(l) = &get.listen {
+            return self.listen(get, l, max, end);
+        }
         let mut tries = 0;
         loop {
             let result = self
@@ -607,12 +623,15 @@ fn make_agent(resolver: Checked, proxy: Option<ureq::Proxy>, ca: Option<&Ca>, pa
         .timeout_send_request(Some(pace.connect))
         .max_idle_connections_per_host(PARALLEL as usize)
         .build();
-    let connector =
-        ().chain(ConnectProxyConnector::default())
-            .chain(TcpConnector::default())
-            .chain(Watch { stall: pace.stall })
-            .chain(RustlsConnector::default());
-    Agent::with_parts(config, connector, resolver)
+    Agent::with_parts(config, connector(pace), resolver)
+}
+
+/// Every connection to the outside is made by one of these.
+fn connector(pace: Pace) -> impl Connector<()> {
+    ().chain(ConnectProxyConnector::default())
+        .chain(TcpConnector::default())
+        .chain(Watch { stall: pace.stall })
+        .chain(RustlsConnector::default())
 }
 
 fn limit(get: &Get) -> u64 {

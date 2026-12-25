@@ -3,10 +3,11 @@ import { useEffect, useMemo } from 'react';
 import { ApiError, isAbort } from '../../lib/api';
 import { EMERGENCY, fixOf, getAircraft, getSatellites, title } from '../../lib/flyers';
 import { distance } from '../../lib/geo';
-import { go, nav, useNav } from '../../lib/nav';
+import { type Flyer, go, nav, useNav } from '../../lib/nav';
+import { getShips, moves, shipFix, shipName } from '../../lib/ships';
 import { cameraStore, useMap, useMapClick, viewBounds } from '../../map/controller';
 import { useHoverName } from '../layers/LayersOnMap';
-import { AIRCRAFT_COLORS, pressed, SAT_COLORS, sky, useSky } from './store';
+import { AIRCRAFT_COLORS, pressed, SAT_COLORS, SHIP_COLORS, sky, useSky } from './store';
 
 const HOUR = 3_600_000;
 /** Metres from the middle to a corner. A larger view is asked about as the whole world. */
@@ -68,7 +69,9 @@ function area(): string {
   return `${center.map((x) => x.toFixed(reach > 200_000 ? 0 : 1)).join(',')},${Math.ceil(reach / 50_000) * 50_000}`;
 }
 
-function useAircraft(on: boolean) {
+type Where = Parameters<typeof getAircraft>[0];
+/** Asks about what is seen: `once` returns when to ask again, ms. */
+function useAround(on: boolean, once: (where: Where, signal: AbortSignal) => Promise<number>, clear: () => void) {
   const map = useMap();
   useEffect(() => {
     if (!on || !map) return;
@@ -83,44 +86,64 @@ function useAircraft(on: boolean) {
       sky.set({ far: next === 'far' });
       const [lon, lat, reach] = next.split(',').map(Number) as [number, number, number];
       const around = next === 'far' ? null : { at: [lon, lat] as [number, number], radius: reach };
-      stop = repeat(async (signal) => {
-        try {
-          const sight = await getAircraft(around, signal);
-          const old = Date.now() / 1000 - 1800;
-          sky.set({ sight, noAircraft: null, known: new Map([...sky.get().known, ...sight.aircraft.map((a) => [a.id, a] as const)].filter(([, a]) => a.time > old)) });
-          return sight.next * 1000;
-        } catch (e) {
-          if (isAbort(e)) throw e;
-          sky.set({ noAircraft: failed(e) });
-          return pause(failed(e), 60_000);
-        }
-      }, REST);
+      stop = repeat((signal) => once(around, signal), REST);
     };
     look();
     const off = map.on('moveend', look);
     return () => {
       off();
       stop();
-      sky.set({ sight: null, noAircraft: null });
+      clear();
     };
   }, [on, map]);
 }
 
+/** Heard within half an hour. */
+function lately<T extends { time: number }>(known: ReadonlyMap<string, T>, more: readonly (readonly [string, T])[]) {
+  const old = Date.now() / 1000 - 1800;
+  return new Map([...known, ...more].filter(([, x]) => x.time > old));
+}
+
+async function askAircraft(where: Where, signal: AbortSignal) {
+  try {
+    const sight = await getAircraft(where, signal);
+    sky.set({ sight, noAircraft: null, known: lately(sky.get().known, sight.aircraft.map((a) => [a.id, a] as const)) });
+    return sight.next * 1000;
+  } catch (e) {
+    if (isAbort(e)) throw e;
+    sky.set({ noAircraft: failed(e) });
+    return pause(failed(e), 60_000);
+  }
+}
+
+async function askShips(where: Where, signal: AbortSignal) {
+  try {
+    const sea = await getShips(where, signal);
+    sky.set({ sea, noShips: null, knownShips: lately(sky.get().knownShips, sea.ships.map((s) => [String(s.mmsi), s] as const)) });
+    return sea.next * 1000;
+  } catch (e) {
+    if (isAbort(e)) throw e;
+    sky.set({ noShips: failed(e) });
+    return pause(failed(e), 60_000);
+  }
+}
+
 /** The one the card is of, as the engine knows it. */
-export function refOf(flyer: { kind: FlyerRef['kind']; id: string } | null): FlyerRef | null {
+export function refOf(flyer: Flyer | null): FlyerRef | null {
   if (!flyer) return null;
-  if (flyer.kind === 'satellite') return { kind: 'satellite', key: Number(flyer.id) };
+  if (flyer.kind !== 'aircraft') return { kind: flyer.kind, key: Number(flyer.id) };
   const a = sky.get().known.get(flyer.id);
   return a ? { kind: 'aircraft', key: a.key } : null;
 }
 
 export default function FlyersOnMap() {
   const map = useMap();
-  const { satellites: withSatellites, aircraft: withAircraft } = useNav((n) => n.sky);
+  const { satellites: withSatellites, aircraft: withAircraft, ships: withShips } = useNav((n) => n.sky);
   const flyer = useNav((n) => (n.panel === 'flyer' ? n.flyer : null));
   useSatellites(withSatellites);
-  useAircraft(withAircraft);
-  const { satellites, hidden, sight, known } = useSky((s) => s);
+  useAround(withAircraft, askAircraft, () => sky.set({ sight: null, noAircraft: null }));
+  useAround(withShips, askShips, () => sky.set({ sea: null, noShips: null }));
+  const { satellites, hidden, sight, known, sea, knownShips } = useSky((s) => s);
   const chosen = flyer?.kind === 'satellite' ? Number(flyer.id) : null;
 
   const orbits = useMemo(
@@ -142,16 +165,28 @@ export default function FlyersOnMap() {
   }, [map, withAircraft, sight]);
   useEffect(() => () => map?.setAircraft(null), [map]);
 
+  // From afar the open one may not be among the few that came.
+  const open = flyer?.kind === 'ship' ? knownShips.get(flyer.id) : undefined;
+  useEffect(() => {
+    const all = withShips && sea ? (open && !sea.ships.some((s) => s.mmsi === open.mmsi) ? [...sea.ships, open] : sea.ships) : null;
+    map?.setShips(all && all.map((s) => shipFix(s, moves(s) ? SHIP_COLORS.moves : SHIP_COLORS.stands)));
+  }, [map, withShips, sea, open]);
+  useEffect(() => () => map?.setShips(null), [map]);
+
   const ref = useMemo(() => refOf(flyer), [flyer, known]);
   useEffect(() => map?.chooseFlyer(ref), [map, ref?.kind, ref?.key]);
 
-  const any = !!orbits || (withAircraft && !!sight);
+  const any = !!orbits || (withAircraft && !!sight) || (withShips && !!sea);
   const at = (p: [number, number], radius: number) => {
     const [found] = any && map ? map.queryFlyers(p, radius) : [];
     if (!found) return null;
     if (found.kind === 'satellite') {
       const s = sky.get().satellites?.byId.get(found.key);
       return s ? { kind: found.kind, id: String(s.id), name: s.name } : null;
+    }
+    if (found.kind === 'ship') {
+      const s = sky.get().knownShips.get(String(found.key));
+      return s ? { kind: found.kind, id: String(s.mmsi).padStart(9, '0'), name: shipName(s) } : null;
     }
     const a = sky.get().sight?.aircraft.find((x) => x.key === found.key);
     return a ? { kind: found.kind, id: a.id, name: [title(a), a.model].filter(Boolean).join(', ') } : null;
@@ -165,6 +200,6 @@ export default function FlyersOnMap() {
     return true;
   });
   // Over the names of everything on the ground.
-  useHoverName(map, (p) => at(p, 7)?.name ?? null, () => nav.get().sky.satellites || nav.get().sky.aircraft, undefined, 3);
+  useHoverName(map, (p) => at(p, 7)?.name ?? null, () => Object.values(nav.get().sky).some(Boolean), undefined, 3);
   return null;
 }

@@ -5,15 +5,17 @@ import { createStore, useStore } from './store';
 export type Panel = 'search' | 'object' | 'thing' | 'here' | 'route' | 'layers' | 'measure' | 'places' | 'about' | 'stats' | 'weather' | 'analytics' | 'command' | 'flyer';
 export type AdminTab = 'updates' | 'sources' | 'hub' | 'users' | 'keys' | 'audit';
 
-/** Something that flies: a satellite by its catalogue number, an aircraft by the address of its transponder. */
+/** Something that moves: a satellite by its catalogue number, an aircraft by the address of its transponder, a ship by its MMSI. */
 export interface Flyer {
-  kind: 'satellite' | 'aircraft';
+  kind: 'satellite' | 'aircraft' | 'ship';
   id: string;
 }
 export interface Sky {
   satellites: boolean;
   aircraft: boolean;
+  ships: boolean;
 }
+export const SKY_OF = { satellite: 'satellites', aircraft: 'aircraft', ship: 'ships' } as const satisfies Record<Flyer['kind'], keyof Sky>;
 export interface Thing {
   source: string;
   id: string;
@@ -101,7 +103,7 @@ export const EMPTY: Nav = {
   source: null,
   style: null,
   events: false,
-  sky: { satellites: false, aircraft: false },
+  sky: { satellites: false, aircraft: false, ships: false },
   flyer: null,
   hexes: null,
 };
@@ -197,9 +199,12 @@ export function parse(hash: string): Nav {
   nav.style = MAP_STYLES.find((x) => x === p.get('st')) ?? null;
   nav.hexes = parseHexes(p.get('an'), p.get('al'));
   const fly = (p.get('fly') ?? '').split(',');
-  nav.sky = { satellites: fly.includes('satellites'), aircraft: fly.includes('aircraft') };
-  const [, kind, flying] = /^(?:(satellite)\/\d{1,9}|(aircraft)\/~?[0-9a-f]{6})$/.exec(p.get('fo') ?? '') ?? [];
-  if (kind || flying) nav.flyer = { kind: kind ? 'satellite' : 'aircraft', id: p.get('fo')!.split('/')[1]! };
+  nav.sky = { satellites: fly.includes('satellites'), aircraft: fly.includes('aircraft'), ships: fly.includes('ships') };
+  const fo = p.get('fo') ?? '';
+  if (/^(?:satellite\/\d{1,9}|aircraft\/~?[0-9a-f]{6}|ship\/\d{9})$/.test(fo)) {
+    const [kind, id] = fo.split('/') as [Flyer['kind'], string];
+    nav.flyer = { kind, id };
+  }
   const panel = PANELS.find((x) => x === p.get('p')) ?? null;
   // A panel without its subject cannot be shown; a subject without a panel opens it.
   if (panel === 'object' || panel === 'here' || panel === 'thing' || panel === 'flyer') nav.panel = nav[panel] ? panel : null;
@@ -222,7 +227,8 @@ export function serialize(n: Nav): string {
   if (n.hexes) add('an', `${n.hexes.look}.${n.hexes.measure}`);
   if (n.hexes && Object.keys(n.hexes.layers).length) add('al', layersText(n.hexes.layers));
   if (n.events) add('ev', 1);
-  if (n.sky.satellites || n.sky.aircraft) add('fly', [n.sky.satellites && 'satellites', n.sky.aircraft && 'aircraft'].filter(Boolean).join(','));
+  const fly = Object.values(SKY_OF).filter((k) => n.sky[k]);
+  if (fly.length) add('fly', fly.join(','));
   if (n.admin) add('admin', n.admin);
   if (n.admin === 'sources' && n.source) add('src', n.source);
   if (n.panel) add('p', n.panel);
@@ -276,7 +282,7 @@ export const toggleCentre = () => {
 /** Satellites or aircraft on and off; the card of one that is taken off closes. */
 export function toggleSky(what: keyof Sky) {
   const { sky, panel, flyer } = nav.get();
-  const mine = panel === 'flyer' && (flyer?.kind === 'satellite') === (what === 'satellites');
+  const mine = panel === 'flyer' && !!flyer && SKY_OF[flyer.kind] === what;
   go({ sky: { ...sky, [what]: !sky[what] }, ...(mine && sky[what] ? { panel: null, flyer: null } : {}) });
 }
 

@@ -1,6 +1,6 @@
-//! Satellites and aircraft where they are now, at their height over the globe.
-//! Orbits are followed by the model SGP4 from mean elements; an aircraft goes
-//! on as it went when it was last heard.
+//! Satellites and aircraft where they are now, at their height over the globe,
+//! and ships on its surface. Orbits are followed by the model SGP4 from mean
+//! elements; aircraft and ships go on as they went when they were last heard.
 
 use super::parts::{fit, sized};
 use super::{Context, Effect, Profile, Pulse, Stage};
@@ -25,6 +25,8 @@ const LEG: f64 = 30.0;
 const BUDGET: usize = 700;
 /// An aircraft not heard for longer is not guessed any further.
 const GUESS: f64 = 1200.0;
+/// A ship turns in ports and straits: soon it is where it was heard.
+const GUESS_SHIP: f64 = 300.0;
 /// What a new report corrects is made up for in so many seconds.
 const CATCH_UP: f64 = 1.5;
 /// Places on the way of the chosen satellite.
@@ -37,6 +39,7 @@ const TRAIL: usize = 90;
 pub enum Kind {
     Satellite,
     Aircraft,
+    Ship,
 }
 
 /// Mean elements of an orbit as they are published, degrees.
@@ -58,7 +61,7 @@ pub struct Elements {
     pub large: bool,
 }
 
-/// An aircraft as it was heard.
+/// An aircraft or a ship as it was heard.
 #[derive(Clone, Copy, Debug)]
 pub struct Heard {
     pub key: u32,
@@ -70,6 +73,9 @@ pub struct Heard {
     pub speed: f64,
     pub course: f64,
     pub climb: f64,
+    /// Where the nose is, degrees; `None`: not known, as of many ships at
+    /// anchor.
+    pub nose: Option<f64>,
     pub color: [u8; 4],
 }
 
@@ -94,8 +100,10 @@ struct Item {
     to: f64,
     a: V,
     b: V,
-    /// Where the nose is.
+    /// Where the nose is; of none it is not known.
     ahead: V,
+    /// Goes on for so many seconds.
+    most: f64,
     /// What is still wrong with the place, and since when.
     off: V,
     since: f64,
@@ -119,6 +127,7 @@ const PROBE: f32 = 1.0;
 const PLANE: f32 = 2.0;
 const STEP: f32 = 3.0;
 const RING: f32 = 4.0;
+const HULL: f32 = 5.0;
 
 fn dot(a: V, b: V) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -233,8 +242,7 @@ impl Item {
     }
 
     fn at(&self, now: f64) -> V {
-        let most = self.orbit.as_ref().map_or(GUESS, |_| LEG * 2.0);
-        let t = (now - self.from).clamp(0.0, most) / (self.to - self.from);
+        let t = (now - self.from).clamp(0.0, self.most) / (self.to - self.from);
         let v = plus(times(self.a, 1.0 - t), self.b, t);
         let r = long(self.a) * (1.0 - t) + long(self.b) * t;
         let v = times(v, r / long(v).max(1e-9));
@@ -283,6 +291,7 @@ impl Item {
 pub struct Flyers {
     satellites: Vec<Item>,
     aircraft: Vec<Item>,
+    ships: Vec<Item>,
     now: f64,
     /// Where the search for those that are due goes on.
     next: usize,
@@ -413,6 +422,7 @@ fn size(kind: Kind, zoom: f64) -> f32 {
             (8.0, 11.5),
             (12.0, 15.0),
         ],
+        Kind::Ship => &[(1.0, 1.7), (3.0, 2.4), (6.0, 5.0), (9.0, 8.0), (14.0, 13.0)],
     };
     let last = steps[steps.len() - 1].1;
     let mut out = if zoom < steps[0].0 { steps[0].1 } else { last };
@@ -422,6 +432,64 @@ fn size(kind: Kind, zoom: f64) -> f32 {
         }
     }
     out as f32
+}
+
+/// Those that were there go on from where they are.
+fn heard(old: Vec<Item>, all: &[Heard], most: f64, now: f64) -> Vec<Item> {
+    let mut old: HashMap<u32, Item> = old.into_iter().map(|i| (i.key, i)).collect();
+
+    all.iter()
+        .filter(|h| {
+            [h.time, h.lng, h.lat, h.metres, h.speed, h.course, h.climb]
+                .iter()
+                .all(|v| v.is_finite())
+                && h.lat.abs() <= 90.0
+        })
+        .map(|h| {
+            let a = over(h.lng, h.lat, h.metres.clamp(-500.0, 40_000.0));
+            let (east, north) = axes(a);
+            let toward = |degrees: f64| {
+                let (sin, cos) = degrees.to_radians().sin_cos();
+                plus(times(east, sin), north, cos)
+            };
+            let ahead = toward(h.course);
+            // A minute of level flight and of the climb.
+            let b = plus(a, ahead, h.speed * 60.0 / EARTH);
+            let r = long(a) + h.climb * 60.0 / EARTH;
+            let b = times(b, r.max(1.0) / long(b));
+            let mut i = Item {
+                key: h.key,
+                color: h.color,
+                large: false,
+                orbit: None,
+                from: h.time,
+                to: h.time + 60.0,
+                a,
+                b,
+                ahead: h.nose.map_or([0.0; 3], toward),
+                most,
+                off: [0.0; 3],
+                since: 0.0,
+                trail: Vec::new(),
+            };
+            if let Some(o) = old.remove(&h.key) {
+                let was = o.at(now);
+                i.trail = o.trail;
+                if h.time > o.from {
+                    i.trail.push(o.a);
+                    if i.trail.len() > TRAIL {
+                        i.trail.remove(0);
+                    }
+                }
+                let off = plus(was, i.at(now), -1.0);
+                // 40 km: that is another one, or a mistake.
+                if long(off) < 0.006 {
+                    (i.off, i.since) = (off, now);
+                }
+            }
+            i
+        })
+        .collect()
 }
 
 impl Flyers {
@@ -446,6 +514,7 @@ impl Flyers {
         Self {
             satellites: Vec::new(),
             aircraft: Vec::new(),
+            ships: Vec::new(),
             now: 0.0,
             next: 0,
             chosen: None,
@@ -459,7 +528,7 @@ impl Flyers {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.satellites.is_empty() && self.aircraft.is_empty()
+        self.satellites.is_empty() && self.aircraft.is_empty() && self.ships.is_empty()
     }
 
     /// The clock of the host, seconds since 1970.
@@ -489,6 +558,7 @@ impl Flyers {
                         a: [0.0; 3],
                         b: [0.0; 3],
                         ahead: [0.0; 3],
+                        most: LEG * 2.0,
                         off: [0.0; 3],
                         since: 0.0,
                         trail: Vec::new(),
@@ -501,57 +571,11 @@ impl Flyers {
     }
 
     pub fn set_aircraft(&mut self, all: &[Heard]) {
-        let now = self.now;
-        let mut old: HashMap<u32, Item> = self.aircraft.drain(..).map(|i| (i.key, i)).collect();
-        self.aircraft = all
-            .iter()
-            .filter(|h| {
-                [h.time, h.lng, h.lat, h.metres, h.speed, h.course, h.climb]
-                    .iter()
-                    .all(|v| v.is_finite())
-                    && h.lat.abs() <= 90.0
-            })
-            .map(|h| {
-                let a = over(h.lng, h.lat, h.metres.clamp(-500.0, 40_000.0));
-                let (east, north) = axes(a);
-                let (sin, cos) = h.course.to_radians().sin_cos();
-                let ahead = plus(times(east, sin), north, cos);
-                // A minute of level flight and of the climb.
-                let b = plus(a, ahead, h.speed * 60.0 / EARTH);
-                let r = long(a) + h.climb * 60.0 / EARTH;
-                let b = times(b, r.max(1.0) / long(b));
-                let mut i = Item {
-                    key: h.key,
-                    color: h.color,
-                    large: false,
-                    orbit: None,
-                    from: h.time,
-                    to: h.time + 60.0,
-                    a,
-                    b,
-                    ahead,
-                    off: [0.0; 3],
-                    since: 0.0,
-                    trail: Vec::new(),
-                };
-                if let Some(o) = old.remove(&h.key) {
-                    let was = o.at(now);
-                    i.trail = o.trail;
-                    if h.time > o.from {
-                        i.trail.push(o.a);
-                        if i.trail.len() > TRAIL {
-                            i.trail.remove(0);
-                        }
-                    }
-                    let off = plus(was, i.at(now), -1.0);
-                    // 40 km: that is another one, or a mistake.
-                    if long(off) < 0.006 {
-                        (i.off, i.since) = (off, now);
-                    }
-                }
-                i
-            })
-            .collect();
+        self.aircraft = heard(std::mem::take(&mut self.aircraft), all, GUESS, self.now);
+    }
+
+    pub fn set_ships(&mut self, all: &[Heard]) {
+        self.ships = heard(std::mem::take(&mut self.ships), all, GUESS_SHIP, self.now);
     }
 
     /// Shows its way and draws a ring around it.
@@ -566,6 +590,7 @@ impl Flyers {
         let all = match kind {
             Kind::Satellite => &self.satellites,
             Kind::Aircraft => &self.aircraft,
+            Kind::Ship => &self.ships,
         };
         all.iter().find(|i| i.key == key && i.known())
     }
@@ -577,16 +602,19 @@ impl Flyers {
 
     /// Near a place of the screen, the nearest first.
     pub fn at(&self, at: [f64; 2], radius: f64) -> Vec<(Kind, u32)> {
-        let mut out: Vec<(f64, Kind, u32)> = self
+        let mut out: Vec<(bool, f64, Kind, u32)> = self
             .seen
             .iter()
             .filter_map(|(kind, key, p, size)| {
                 let d = (f64::from(p[0]) - at[0]).hypot(f64::from(p[1]) - at[1]);
-                (d <= radius + f64::from(*size)).then_some((d, *kind, *key))
+                let size = f64::from(*size);
+                // What flies lies over the ships of a crowded port.
+                let below = *kind == Kind::Ship || d > size;
+                (d <= radius + size).then_some((below, d, *kind, *key))
             })
             .collect();
-        out.sort_by(|a, b| a.0.total_cmp(&b.0));
-        out.into_iter().map(|(_, k, i)| (k, i)).collect()
+        out.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        out.into_iter().map(|(_, _, k, i)| (k, i)).collect()
     }
 
     /// Finds the places that are due; true while there are more of them.
@@ -662,6 +690,7 @@ impl Flyers {
         };
         let mut last = None;
         for (kind, all) in [
+            (Kind::Ship, &self.ships),
             (Kind::Satellite, &self.satellites),
             (Kind::Aircraft, &self.aircraft),
         ] {
@@ -676,7 +705,7 @@ impl Flyers {
                     }
                     let ends = i.trail.iter().chain([&i.a, &v]);
                     let ends: Vec<V> = ends.copied().collect();
-                    for p in ends.windows(2).filter(|_| kind == Kind::Aircraft) {
+                    for p in ends.windows(2).filter(|_| kind != Kind::Satellite) {
                         for k in 0..24 {
                             let t = f64::from(k) / 24.0;
                             step(spots, plus(times(p[0], 1.0 - t), p[1], t), 0.8, i.color);
@@ -690,11 +719,17 @@ impl Flyers {
                 if i.large {
                     size = size * 1.5 + 1.5;
                 }
+                // A circle is wider than a hull of the same length.
+                if kind == Kind::Ship && i.ahead == [0.0; 3] {
+                    size *= 0.6;
+                }
                 if chosen {
                     size = size * 1.25 + 1.5;
                 }
                 let shape = match kind {
                     Kind::Aircraft => PLANE,
+                    Kind::Ship if size < 4.0 || i.ahead == [0.0; 3] => DOT,
+                    Kind::Ship => HULL,
                     Kind::Satellite if size < 5.0 => DOT,
                     Kind::Satellite => PROBE,
                 };
@@ -922,5 +957,32 @@ mod tests {
             eye.see(over(8.7, 50.1, 9e3)).unwrap().0,
         );
         assert!((turn[0] + 0.5).abs() < 0.02 && turn[1] > 0.8, "{turn:?}");
+    }
+
+    #[test]
+    fn a_ship_goes_on_for_a_while_and_then_waits() {
+        let ship = |speed, nose| Heard {
+            key: 1,
+            time: 1000.0,
+            lng: 20.0,
+            lat: 59.0,
+            metres: 0.0,
+            speed,
+            course: 90.0,
+            climb: 0.0,
+            nose,
+            color: [255; 4],
+        };
+        let all = heard(Vec::new(), &[ship(10.0, Some(0.0))], GUESS_SHIP, 1000.0);
+        let at = |t: f64| place(all[0].at(t), 0.0);
+        let metres = |t: f64| (at(t).lng - 20.0).to_radians() * EARTH * 59f64.to_radians().cos();
+        assert!((metres(1060.0) - 600.0).abs() < 1.0, "{}", metres(1060.0));
+        assert!((metres(9000.0) - 3000.0).abs() < 5.0, "{}", metres(9000.0));
+        assert!(at(9000.0).metres.abs() < 2.0);
+        assert!((all[0].speed() - 10.0).abs() < 0.1);
+        // It drifts to the east with the bow to the north.
+        assert!(all[0].ahead[2] > 0.5);
+        let still = heard(Vec::new(), &[ship(0.0, None)], GUESS_SHIP, 1000.0);
+        assert!(still[0].known() && still[0].ahead == [0.0; 3]);
     }
 }

@@ -50,6 +50,11 @@ fn fs_flyer(in: Out) -> @location(0) vec4f {
         edge = 0.0;
     } else if shape == 4 {
         d = abs(length(p) - 1.0) - 1.0 / size;
+    } else if shape == 5 {
+        // Straight sides, a pointed bow and a flat stern.
+        let q = vec2f(p.x, p.y);
+        let bow = dot(q - vec2f(0.0, 1.0), normalize(vec2f(0.66, 0.4)));
+        d = max(max(q.x - 0.38, bow), -0.9 - q.y);
     } else {
         glow = exp(-dot(p, p) * 0.9) * 0.35 * g.more.z;
         edge = 1.0 - step(0.5, g.more.z);

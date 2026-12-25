@@ -423,6 +423,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `GET /api/v1/live/satellites/{id}` | карточка по номеру NORAD: владелец, запуск, орбита; `scope` ключа — `search` |
 | `GET /api/v1/live/passes?lon=&lat=&satellite=` | пролёты выше 10°: станции и спутники Казахстана на 48 ч или один спутник на 5 суток. `lit` — освещён в тёмном небе, `eye` — видно глазом (только станции), `always` — не заходят, `outdated` — орбиты устарели; `scope` ключа — `search` |
 | `GET /api/v1/live/aircraft?lon=&lat=&radius=` | самолёты вокруг места, до 4000 км; без параметров — самые частые модели по всему миру. `next` — через сколько секунд спросить снова, `unknown` — участков ещё не запрошено, `spent` — норма источника исчерпана; `scope` ключа — `search` |
+| `GET /api/v1/live/ships?lon=&lat=&radius=` | корабли, до 4000 км; без параметров — весь мир. `ships` (до 5000), `total`, `next`, `waiting`, `sources[].missing` — почему источник молчит; спрашивать некого — `409`; `scope` ключа — `search` |
 | `GET /api/v1/themes`, `POST`, `PATCH …/{id}`, `DELETE …/{id}` | свои тематические слои |
 
 - **Поле чисел** (`application/x-jafari-field`) — для частиц ветра и своих красок. Порядок байт — от младшего:

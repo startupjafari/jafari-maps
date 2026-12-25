@@ -353,6 +353,7 @@ fn main_routes() -> Vec<Route> {
         route(GET, "/api/v1/live/satellites/{id}", card, live::satellite),
         route(GET, "/api/v1/live/passes", card, live::passes),
         route(GET, "/api/v1/live/aircraft", card, live::aircraft),
+        route(GET, "/api/v1/live/ships", card, live::ships),
         route(GET, "/api/v1/themes", look, sources::themes),
         route(POST, "/api/v1/themes", data, sources::theme_create),
         route(PATCH, "/api/v1/themes/{id}", data, sources::theme_update),

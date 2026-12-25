@@ -21,7 +21,7 @@ export const sources: typeof Ru.sources = {
   internalShort: 'ішкі', builtin: 'кірістірілген', own: 'әкімші қосқан',
   kind: { observation: 'бақылаулар', forecast: 'болжам', reference: 'анықтамалық деректер' }, kindTitle: 'Бұл қандай деректер',
   themes: { earthquakes: 'Жер сілкіністері', fires: 'Өрттер', weather: 'Ауа райы', floods: 'Су тасқыны', air: 'Ауа сапасы', cameras: 'Камералар', roads: 'Жолдар', transit: 'Қоғамдық көлік', satellite: 'Спутник суреттері', snow: 'Қар жамылғысы', alerts: 'Ескертулер', government: 'Мемлекеттік қызметтер', statistics: 'Статистика', geoportal: 'Геопортал',
-    airports: 'Әуежайлар', energy: 'Энергетика', industry: 'Өнеркәсіп', geology: 'Геология', space: 'Ғарыш', heritage: 'Мұра', protected: 'Қорғалатын табиғат', water: 'Су', glaciers: 'Мұздықтар', population: 'Халық', vegetation: 'Өсімдік жамылғысы', soil: 'Топырақ', landcover: 'Жер жамылғысы' },
+    airports: 'Әуежайлар', energy: 'Энергетика', industry: 'Өнеркәсіп', geology: 'Геология', space: 'Ғарыш', heritage: 'Мұра', protected: 'Қорғалатын табиғат', water: 'Су', glaciers: 'Мұздықтар', population: 'Халық', vegetation: 'Өсімдік жамылғысы', soil: 'Топырақ', landcover: 'Жер жамылғысы', ships: 'Кемелер', balloons: 'Метеозондтар' },
   groups: { services: 'Қызметтер мен мекемелер', transport: 'Көлік', nature: 'Табиғат', live: 'Қазіргі жағдай', other: 'Басқа' }, group: 'Бөлім', color: 'Түсі', from: 'Деректер қайдан',
   sync: 'Қазір жаңарту', cancel: 'Тоқтату', syncing: 'Жаңарту кезекке қойылды', test: 'Қосылымды тексеру', editSource: 'Дереккөзді өзгерту',
   failedAt: (s) => `${s} жаңарту сәтсіз аяқталды.`,

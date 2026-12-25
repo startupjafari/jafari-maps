@@ -1,8 +1,9 @@
 import type { MapStyle } from '@jafari/maps';
-import { Check, Monitor, Plane, Satellite } from 'lucide-react';
+import { Check, Monitor, Plane, Satellite, Ship } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId } from 'react';
 import { useLang, useT } from '../../i18n';
 import { flyersDict } from '../../i18n/flyers';
+import { shipsDict } from '../../i18n/ships';
 import { viewDict } from '../../i18n/view';
 import { nameOf } from '../../lib/catalog';
 import { useDataset } from '../../lib/data';
@@ -99,11 +100,12 @@ export function StylePicker() {
 
 /** Lies over any of the looks, so each is a switch of its own. */
 function SkySwitches() {
-  const c = flyersDict[useLang()];
+  const lang = useLang();
+  const c = { ...flyersDict[lang], ships: shipsDict[lang].ships };
   const sky = useNav((n) => n.sky);
   return (
     <div className="sky-switches" role="group" aria-label={c.group}>
-      {([['satellites', Satellite], ['aircraft', Plane]] as const).map(([what, Icon]) => (
+      {([['satellites', Satellite], ['aircraft', Plane], ['ships', Ship]] as const).map(([what, Icon]) => (
         <button key={what} type="button" role="switch" className="style" aria-checked={sky[what]} onClick={() => toggleSky(what)}>
           <i aria-hidden>
             <Icon size={20} />

@@ -408,8 +408,23 @@ export interface AircraftFix {
   color: string;
 }
 
+export interface ShipFix {
+  /** A whole number of your own, such as the MMSI. */
+  key: number;
+  /** When it was heard, seconds since 1970. */
+  time: number;
+  position: LngLat;
+  /** m/s. */
+  speed: number;
+  /** Degrees from the north, clockwise; `null` is not known, and then it stays where it is. */
+  course: number | null;
+  /** Where the bow is; `null`: it is taken for the course, and without both the ship is a dot. */
+  heading: number | null;
+  color: string;
+}
+
 export interface FlyerRef {
-  kind: 'satellite' | 'aircraft';
+  kind: 'satellite' | 'aircraft' | 'ship';
   key: number;
 }
 
@@ -575,9 +590,11 @@ export interface JafariMap {
   setSatellites(list: readonly SatelliteOrbit[] | null): void;
   /** Aircraft as they were heard; they go on in a straight line for 20 minutes at most. The same `key` again corrects the place smoothly. */
   setAircraft(list: readonly AircraftFix[] | null): void;
-  /** A ring around it; of a satellite the way of the next revolution, of an aircraft the places it was heard at since it is on the map. */
+  /** Ships on the surface as they were heard; they go on in a straight line for 5 minutes at most. */
+  setShips(list: readonly ShipFix[] | null): void;
+  /** A ring around it; of a satellite the way of the next revolution, of an aircraft and a ship the places it was heard at since it is on the map. */
   chooseFlyer(f: FlyerRef | null): void;
-  /** Satellites and aircraft near a place of the container, the nearest first. */
+  /** Satellites, aircraft and ships near a place of the container, the nearest first. */
   queryFlyers(point: [number, number], radius?: number): FlyerRef[];
   /** Where it is now; `null`: it is not on the map. */
   flyer(f: FlyerRef): FlyerPlace | null;

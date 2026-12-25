@@ -1,0 +1,45 @@
+# Checked 2026-12-26: docs/SOURCES.md
+id = "digitraffic-ships"
+readiness = "ready"
+optional = true
+group = "live"
+theme = "ships"
+color = "#2dd4bf"
+icon = "ship"
+shape = "point"
+kind = "observation"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+live = "ships"
+
+[names]
+kk = "Кемелер, Балтық теңізі (Fintraffic)"
+ru = "Корабли, Балтийское море (Fintraffic)"
+en = "Ships, Baltic Sea (Fintraffic)"
+
+[about]
+kk = "Финляндия жағалауындағы қабылдағыштар естіген кемелер, кілтсіз. Бұл бүкіл әлем емес: AISHub дереккөзіне қосымша."
+ru = "Суда, которые слышат приёмники на берегах Финляндии, без ключа. Это не весь мир: дополнение к источнику AISHub."
+en = "Ships heard by receivers on the coasts of Finland, without a key. Not the whole world: an addition to the source AISHub."
+
+[license]
+id = "CC-BY-4.0"
+attribution = "Fintraffic / digitraffic.fi"
+url = "https://www.digitraffic.fi/en/terms-of-service/"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "json"
+urls = [
+    "https://meri.digitraffic.fi/api/ais/v1/locations",
+    # Names, sizes and destinations: seldom.
+    "https://meri.digitraffic.fi/api/ais/v1/vessels",
+]
+headers = { Digitraffic-User = "jafari-maps/1.0" }
+max_bytes = 20_000_000
+
+[schedule]
+every = "1m"
+fresh_for = "10m"
+at_least = "1m"

@@ -20,7 +20,7 @@ export const sources = {
   internalShort: 'внутренний', builtin: 'встроенный', own: 'добавлен администратором',
   kind: { observation: 'наблюдения', forecast: 'прогноз', reference: 'справочные данные' }, kindTitle: 'Что это за данные',
   themes: { earthquakes: 'Землетрясения', fires: 'Пожары', weather: 'Погода', floods: 'Паводки', air: 'Качество воздуха', cameras: 'Камеры', roads: 'Дороги', transit: 'Общественный транспорт', satellite: 'Спутниковые снимки', snow: 'Снежный покров', alerts: 'Предупреждения', government: 'Государственные услуги', statistics: 'Статистика', geoportal: 'Геопортал',
-    airports: 'Аэропорты', energy: 'Энергетика', industry: 'Промышленность', geology: 'Геология', space: 'Космос', heritage: 'Наследие', protected: 'Охраняемая природа', water: 'Вода', glaciers: 'Ледники', population: 'Население', vegetation: 'Растительность', soil: 'Почвы', landcover: 'Земной покров' },
+    airports: 'Аэропорты', energy: 'Энергетика', industry: 'Промышленность', geology: 'Геология', space: 'Космос', heritage: 'Наследие', protected: 'Охраняемая природа', water: 'Вода', glaciers: 'Ледники', population: 'Население', vegetation: 'Растительность', soil: 'Почвы', landcover: 'Земной покров', ships: 'Корабли', balloons: 'Метеозонды' },
   groups: { services: 'Услуги и учреждения', transport: 'Транспорт', nature: 'Природа', live: 'Текущая обстановка', other: 'Другое' }, group: 'Раздел', color: 'Цвет', from: 'Откуда данные',
   sync: 'Обновить сейчас', cancel: 'Остановить', syncing: 'Обновление поставлено в очередь', test: 'Проверить подключение', editSource: 'Изменить источник',
   failedAt: (s: string) => `${s} обновить не удалось.`,

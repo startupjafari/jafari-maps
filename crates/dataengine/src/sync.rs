@@ -170,7 +170,7 @@ struct Job<'a> {
     cancel: Arc<AtomicBool>,
 }
 
-fn percent(s: &str) -> Zeroizing<String> {
+pub(crate) fn percent(s: &str) -> Zeroizing<String> {
     let mut out = Zeroizing::new(String::with_capacity(s.len() * 3));
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
@@ -237,6 +237,10 @@ impl Job<'_> {
             cancel: Some(self.cancel.clone()),
             range: None,
             once: false,
+            listen: self.r.listen.as_ref().map(|l| net::Listen {
+                topic: l.topic.clone(),
+                time: Duration::from_secs(seconds(&l.time).unwrap_or(1)),
+            }),
         }
     }
 
@@ -1401,6 +1405,7 @@ impl Core {
             paging: None,
             needs_contact: false,
             max_bytes: None,
+            listen: None,
         };
         let job = Job {
             core: self,

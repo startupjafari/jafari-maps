@@ -128,3 +128,19 @@ async fn passes_over_a_place() {
         assert_eq!(r.status, 400, "{q}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ships_say_why_there_are_none() {
+    let s = server(|_, c| c.mode = crate::Mode::OnPremise).await;
+    let mut guest = s.client();
+    let r = guest.get(&format!("{LIVE}/ships?lon=0&lat=0")).await;
+    assert_eq!(r.status, 400);
+    // An installation starts with everything off.
+    let r = guest.get(&format!("{LIVE}/ships")).await;
+    assert_eq!(code(&r), refusal(409, "needs_key"));
+    let all = guest.get("/api/v1/catalog").await.json();
+    assert!(!all.to_string().contains("aishub"));
+    let s = server(|_, _| ()).await;
+    let r = s.client().get(&format!("{LIVE}/ships")).await;
+    assert_eq!(code(&r), refusal(409, "air_gapped"));
+}

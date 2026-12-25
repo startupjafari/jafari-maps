@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { flatAircraft, flatSatellites, kindOf } from '../dist/flyers.js';
+import { flatAircraft, flatSatellites, flatShips, kindOf } from '../dist/flyers.js';
 
 const iss = { key: 25544, epoch: 1.8e9, motion: 15.49, eccentricity: 0.0005, inclination: 51.6, node: 1, perigee: 2, anomaly: 3, drag: 1e-4, color: '#ff0000', large: true };
 
@@ -19,5 +19,10 @@ test('one wrong row does not hide the rest', () => {
 });
 
 test('kinds are the numbers of the engine', () => {
-  assert.deepEqual([null, { kind: 'satellite', key: 1 }, { kind: 'aircraft', key: 1 }].map(kindOf), [255, 0, 1]);
+  assert.deepEqual([null, { kind: 'satellite', key: 1 }, { kind: 'aircraft', key: 1 }, { kind: 'ship', key: 1 }].map(kindOf), [255, 0, 1, 2]);
+});
+
+test('a ship without a course keeps its place', () => {
+  const ship = { key: 230679000, time: 1, position: [24, 65], speed: 5, course: null, heading: null, color: '#fff' };
+  assert.deepEqual([...flatShips([ship, { ...ship, course: 30, heading: 185 }]).numbers], [230679000, 1, 24, 65, 5, -1, -1, 230679000, 1, 24, 65, 5, 30, 185]);
 });

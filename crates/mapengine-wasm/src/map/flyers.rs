@@ -1,4 +1,4 @@
-//! Satellites and aircraft. The SDK has checked the lists before.
+//! Satellites, aircraft and ships. The SDK has checked the lists before.
 
 use super::{Map, error};
 use mapengine::effects::flyers::{Elements, Heard, Kind};
@@ -11,7 +11,8 @@ pub(super) fn now() -> f64 {
 fn kind(n: u8) -> Kind {
     match n {
         0 => Kind::Satellite,
-        _ => Kind::Aircraft,
+        1 => Kind::Aircraft,
+        _ => Kind::Ship,
     }
 }
 
@@ -65,6 +66,7 @@ impl Map {
                 speed: r[5],
                 course: r[6],
                 climb: r[7],
+                nose: Some(r[6]),
                 color: *color,
             })
             .collect();
@@ -72,9 +74,36 @@ impl Map {
         Ok(())
     }
 
-    /// Kind 0 is a satellite, 1 an aircraft, any other number nothing.
+    /// Seven numbers for each: key, time in seconds since 1970, longitude,
+    /// latitude, m/s, course and heading in degrees; -1 for what is not known.
+    pub fn set_ships(&mut self, numbers: &[f64], colors: &[u8]) -> Result<(), JsError> {
+        let (rows, colors) = (numbers.as_chunks::<7>().0, colors.as_chunks::<4>().0);
+        if rows.len() != colors.len() {
+            return Err(error("not ships"));
+        }
+        let all: Vec<Heard> = rows
+            .iter()
+            .zip(colors)
+            .map(|(r, color)| Heard {
+                key: r[0] as u32,
+                time: r[1],
+                lng: r[2],
+                lat: r[3],
+                metres: 0.0,
+                speed: if r[5] < 0.0 { 0.0 } else { r[4] },
+                course: r[5].max(0.0),
+                climb: 0.0,
+                nose: [r[6], r[5]].into_iter().find(|v| *v >= 0.0),
+                color: *color,
+            })
+            .collect();
+        self.engine.set_ships(&all, now());
+        Ok(())
+    }
+
+    /// Kind 0 is a satellite, 1 an aircraft, 2 a ship, any other number nothing.
     pub fn choose_flyer(&mut self, of: u8, key: u32) {
-        self.engine.choose_flyer((of < 2).then(|| (kind(of), key)));
+        self.engine.choose_flyer((of < 3).then(|| (kind(of), key)));
     }
 
     pub fn renew_flyers(&mut self) {
@@ -85,7 +114,7 @@ impl Map {
     pub fn flyers_at(&self, x: f64, y: f64, radius: f64) -> Vec<u32> {
         let all = self.engine.flyers_at([x, y], radius);
         all.into_iter()
-            .flat_map(|(k, key)| [u32::from(k == Kind::Aircraft), key])
+            .flat_map(|(k, key)| [k as u32, key])
             .collect()
     }
 
