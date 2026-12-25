@@ -14,7 +14,7 @@ pub mod table;
 use crate::data::{Dataset, Source};
 use crate::store::Theme;
 use dataengine::definition::{Definition, Grid, GridLayer, Names, Readiness, Shape};
-use dataengine::{Engine, SourceState, Status};
+use dataengine::{Engine, Place, SourceState, Status};
 use geocore::mercator::WorldPoint;
 use geocore::{Class, Coord, Geometry, Polygon};
 use index::{Columns, LayerIndex, WorldBox, intersects};
@@ -293,6 +293,37 @@ pub struct Part<'a> {
     pub own: Option<Box<dyn Fn(WorldPoint) -> bool + 'a>>,
 }
 
+impl Part<'_> {
+    /// Calls `f` with every object that is asked for in these boxes: its
+    /// number, category and place. The boxes are larger than the window.
+    pub fn each(
+        &self,
+        c: &Columns,
+        categories: &[String],
+        window: WorldBox,
+        mut f: impl FnMut(usize, u8, WorldPoint),
+    ) {
+        let all = self.view.categories.iter();
+        let wanted: Vec<bool> = all
+            .map(|c| categories.is_empty() || categories.iter().any(|a| a == c.id))
+            .collect();
+        self.view.each(self.index, c, Some(window), |i, category| {
+            let ok = match wanted.get(usize::from(category)) {
+                Some(ok) => *ok,
+                None => categories.is_empty(),
+            };
+            if !ok || self.names.as_ref().is_some_and(|m| !m[c.names[i] as usize]) {
+                return;
+            }
+            let [x, y] = c.at[i];
+            let at = WorldPoint { x, y };
+            if self.own.as_ref().is_none_or(|own| own(at)) {
+                f(i, category, at);
+            }
+        });
+    }
+}
+
 pub fn map_marks(parts: &[Part], ask: &Ask) -> geoformat::Result<Marks> {
     /// A lone object of a group: its part and its number there.
     const PART: u32 = 40;
@@ -306,25 +337,8 @@ pub fn map_marks(parts: &[Part], ask: &Ask) -> geoformat::Result<Marks> {
     let mut drawn: Vec<(u32, usize, usize)> = Vec::new();
     for (n, (p, c)) in parts.iter().zip(&columns).enumerate() {
         let view = &p.view;
-        let wanted: Vec<bool> = view
-            .categories
-            .iter()
-            .map(|c| ask.categories.is_empty() || ask.categories.iter().any(|a| a == c.id))
-            .collect();
         let shapes = view.shapes_at(w);
-        view.each(p.index, c, Some(w.cells), |i, category| {
-            let ok = match wanted.get(usize::from(category)) {
-                Some(ok) => *ok,
-                None => ask.categories.is_empty(),
-            };
-            if !ok || p.names.as_ref().is_some_and(|m| !m[c.names[i] as usize]) {
-                return;
-            }
-            let [x, y] = c.at[i];
-            let at = WorldPoint { x, y };
-            if p.own.as_ref().is_some_and(|own| !own(at)) {
-                return;
-            }
+        p.each(c, ask.categories, w.cells, |i, category, at| {
             let extent = match view.geometry {
                 table::Geometry::Point => None,
                 _ => c.extent(i),
@@ -334,9 +348,9 @@ pub fn map_marks(parts: &[Part], ask: &Ask) -> geoformat::Result<Marks> {
             match extent.filter(|e| shapes && marks::shows(e, w.zoom)) {
                 Some(e) if inside => drawn.push(((e[2] - e[0]).max(e[3] - e[1]), n, i)),
                 Some(_) => {}
-                None if intersects(&w.cells, &[x, y, x, y]) => {
+                None if intersects(&w.cells, &[at.x, at.y, at.x, at.y]) => {
                     // Categories of a layer are the same in every dataset.
-                    let known = usize::from(category) < wanted.len();
+                    let known = usize::from(category) < view.categories.len();
                     grouper.add(at, n << PART | i, known.then_some(category.into()));
                 }
                 None => {}
@@ -523,6 +537,34 @@ pub fn chosen(only: &[String], asked: &[String]) -> Option<Vec<String>> {
     }
 }
 
+/// Objects of a source in a box that are asked for, and how many there are:
+/// only so many are taken into one answer.
+pub fn source_places(
+    engine: &Engine,
+    source: &str,
+    bbox: [f64; 4],
+    categories: Vec<String>,
+    words: &[String],
+) -> dataengine::Result<(Vec<Place>, u64)> {
+    let asked = dataengine::Query {
+        bbox: Some(bbox),
+        categories,
+        text: (!words.is_empty()).then(|| words.join(" ")),
+        limit: 0,
+    };
+    let mut places = engine.places(source, &asked)?;
+    // Such a source does not come from the network; a file may be one.
+    let read = places.len() as u64;
+    places.truncate(SOURCE_LIMIT);
+    Ok((places, read))
+}
+
+/// Where the mark of an object of a source is.
+pub fn middle(p: &Place) -> Coord {
+    let [west, south, east, north] = p.bounds;
+    Coord::from_degrees((west + east) / 2.0, (south + north) / 2.0)
+}
+
 /// `only` is the selection of a theme; `repeats` tells the objects that
 /// another layer on the map shows.
 pub fn source_marks(
@@ -536,19 +578,8 @@ pub fn source_marks(
     let Some(categories) = chosen(only, ask.categories) else {
         return Ok(Marks::default());
     };
-    let mut places = engine.places(
-        &d.id,
-        &dataengine::Query {
-            bbox: Some(w.cells_bbox()),
-            categories,
-            text: (!ask.words.is_empty()).then(|| ask.words.join(" ")),
-            limit: 0,
-        },
-    )?;
-    // Such a source does not come from the network; a file may be one.
-    let read = places.len() as u64;
-    let mut truncated = places.len() > SOURCE_LIMIT;
-    places.truncate(SOURCE_LIMIT);
+    let (places, read) = source_places(engine, &d.id, w.cells_bbox(), categories, ask.words)?;
+    let mut truncated = places.len() as u64 != read;
     let numbers: HashMap<&str, u16> = d.categories.iter().map(|c| &*c.id).zip(0..).collect();
     let (mut total, mut repeated) = (0, 0);
     let mut grouper = Grouper::new(w);
@@ -566,8 +597,7 @@ pub fn source_marks(
         }
         total += u64::from(inside);
         if !marks::shows(&b, w.zoom) {
-            let middle = Coord::from_degrees((west + east) / 2.0, (south + north) / 2.0);
-            let at = WorldPoint::from_coord(middle);
+            let at = WorldPoint::from_coord(middle(p));
             if intersects(&w.cells, &[at.x, at.y, at.x, at.y]) {
                 let category = p.category.as_ref().and_then(|c| numbers.get(&**c));
                 grouper.add(at, i, category.copied());

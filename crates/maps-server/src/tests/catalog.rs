@@ -177,7 +177,7 @@ fn publish(data: &Path) {
 }
 
 /// Built-in sources would add layers of their own.
-async fn server(sources: bool) -> TestServer {
+pub async fn server(sources: bool) -> TestServer {
     TestServer::with(|d, c| {
         publish(&d.join("data"));
         c.limits.ip_per_min = 0;
@@ -188,9 +188,9 @@ async fn server(sources: bool) -> TestServer {
     .await
 }
 
-const KZ: &str = "46,40,88,56";
+pub const KZ: &str = "46,40,88,56";
 
-fn url(layers: &str, bbox: &str, zoom: f64, more: &str) -> String {
+pub fn url(layers: &str, bbox: &str, zoom: f64, more: &str) -> String {
     format!("/api/v1/catalog/objects?layers={layers}&bbox={bbox}&zoom={zoom}{more}")
 }
 
@@ -621,7 +621,7 @@ async fn a_damaged_index_is_replaced() {
     again.shutdown().await;
 }
 
-fn quakes() -> Definition {
+pub fn quakes() -> Definition {
     serde_json::from_value(json!({
         "id": "quakes", "names": {"ru": "Толчки", "en": "Quakes"}, "readiness": "ready",
         "license": {"id": "CC0-1.0", "attribution": "Test net", "url": "https://example.org", "store": true},

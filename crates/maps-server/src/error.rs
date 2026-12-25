@@ -106,6 +106,7 @@ pub const CODES: &[(u16, &[&str])] = &[
             "platform_too_old",
             "wrong_kind",
             "bad_dataset",
+            "no_population_data",
         ],
     ),
     (413, &["too_large"]),

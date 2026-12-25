@@ -1,6 +1,7 @@
 //! Tests over real HTTP against a real server on an ephemeral loopback port.
 
 mod access;
+mod analytics;
 mod catalog;
 mod client;
 mod content;

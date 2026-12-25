@@ -204,7 +204,7 @@ fn publish_base(data: &Path) {
     activate(data, BASE, "1");
 }
 
-async fn server(checkpoint: bool) -> TestServer {
+pub async fn server(checkpoint: bool) -> TestServer {
     TestServer::with(|d, _| {
         let data = d.join("data");
         for s in sides() {

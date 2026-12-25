@@ -29,6 +29,7 @@ PBF ──► geobuild ──► features.jgf ──► geobuild (тайлы) �
 | `crates/geosource` | загрузка источников, лицензии, чтение PBF |
 | `crates/geobuild` | OSM → `features.jgf` → `tiles.jgf` |
 | `crates/geofusion` | слияние OSM с другими источниками, см. [GEOFUSION.md](GEOFUSION.md) |
+| `crates/hexgrid` | шестиугольники с индексами H3, своя реализация, см. [ANALYTICS.md](ANALYTICS.md) |
 | `crates/mappackage` | пакеты карт, см. [PACKAGES.md](PACKAGES.md) |
 | `crates/dataengine` | внешние источники данных, см. [DATA_ENGINE.md](DATA_ENGINE.md) |
 | `crates/datahub` | подготовка пакетов для закрытых сетей, см. [DATA_HUB.md](DATA_HUB.md) |

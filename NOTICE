@@ -38,4 +38,10 @@ Small pictures of the map themes (apps/web/src/features/view/previews): © OpenS
 contributors, Overture Maps Foundation, Copernicus WorldDEM-30 as above;
 satellite.webp also NASA Earth Observatory (Blue Marble).
 
+The hexagonal grid (crates/hexgrid) is an own implementation compatible with H3.
+Its tables (crates/hexgrid/src/tables.rs) and samples of test files
+(crates/hexgrid/tests/data) are taken from uber/h3 v4.6.0,
+https://github.com/uber/h3, Copyright 2017-2021 Uber Technologies, Inc., Apache
+License, Version 2.0; changed: other coordinates, selected and reformatted.
+
 Flag images: flag-icons, Copyright (c) 2013 Panayiotis Lipiridis, MIT License.

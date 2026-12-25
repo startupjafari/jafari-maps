@@ -624,6 +624,42 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/analytics/hexes:
+    post:
+      tags: [map]
+      operationId: hexes
+      summary: Объекты и население по шестиугольникам
+      description: Ячейки сетки H3, что задевают окно, каждая посчитана целиком. Больше 20 000 ячеек — сетка грубее. Недоступного слоя нет в layers.
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/IfNoneMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HexesRequest' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Hexes' }
+        '304': { description: Не изменилось }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/statistics/{source}:
     get:
       tags: [map]
@@ -2394,7 +2430,7 @@ components:
     E403: { x-codes: [forbidden, csrf, origin_not_allowed, scope_missing, data_locked], description: 'Нет прав, чужой источник или нет нужного scope', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E404: { x-codes: [not_found, unknown_dataset, unknown_version, no_search_data, no_routing_data, no_terrain_data, outside_coverage, point_too_far, no_route, no_profile, no_border_route], description: Не найдено, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E405: { description: Такого метода у адреса нет, x-codes: [method_not_allowed], content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-    E409: { x-codes: [already_configured, login_taken, last_owner, quota_exceeded, managed_by_directory, use_password_change, totp_enabled, totp_disabled, dataset_active, dataset_rejected, in_use, job_state, file_exists, wrong_offset, no_signing_key, no_updates, key_exists, id_taken, older, wrong_base, builtin, busy, too_soon, no_request, air_gapped, needs_key, needs_contact, needs_agreement, unavailable, license_forbids, sources_off, disabled, cancelled, not_package, package_format, package_damaged, bad_signature, platform_too_old, wrong_kind, bad_dataset], description: Противоречит текущему состоянию, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    E409: { x-codes: [already_configured, login_taken, last_owner, quota_exceeded, managed_by_directory, use_password_change, totp_enabled, totp_disabled, dataset_active, dataset_rejected, in_use, job_state, file_exists, wrong_offset, no_signing_key, no_updates, key_exists, id_taken, older, wrong_base, builtin, busy, too_soon, no_request, air_gapped, needs_key, needs_contact, needs_agreement, unavailable, license_forbids, sources_off, disabled, cancelled, not_package, package_format, package_damaged, bad_signature, platform_too_old, wrong_kind, bad_dataset, no_population_data], description: Противоречит текущему состоянию, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E413: { x-codes: [too_large], description: Слишком большое тело, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E415: { x-codes: [unsupported_media_type], description: Неподдерживаемый Content-Type, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E429:
@@ -2581,6 +2617,66 @@ components:
         layers: { type: array, items: { $ref: '#/components/schemas/CatalogLayer' } }
         preparing: { type: boolean, description: 'Индекс карты ещё строится, её слоёв пока нет.' }
         counted: { type: array, description: 'Только для world: по скольким странам из скольких посчитаны объекты.', minItems: 2, maxItems: 2, items: { type: integer } }
+    HexMeasure:
+      type: string
+      enum: [count, density, per_thousand, population, population_density]
+      description: 'Объекты, объекты на км², объекты на 1000 жителей, жители, жители на км².'
+    HexesRequest:
+      type: object
+      required: [bbox]
+      additionalProperties: false
+      properties:
+        dataset: { type: [string, 'null'], description: 'Набор карты или world. Без него — как у /catalog/objects.' }
+        bbox: { type: array, items: { type: number }, minItems: 4, maxItems: 4, description: 'Запад, юг, восток, север. Запад больше востока — через 180-й меридиан.' }
+        resolution:
+          description: 'auto (по умолчанию) — по zoom.'
+          oneOf:
+            - { type: integer, minimum: 0, maximum: 15 }
+            - { type: string, enum: [auto] }
+            - { type: 'null' }
+        zoom: { type: [number, 'null'], minimum: 0, maximum: 24, description: 'Обязателен для auto.' }
+        measure: { $ref: '#/components/schemas/HexMeasure' }
+        layers:
+          type: array
+          maxItems: 12
+          description: 'Разные слои каталога; для населения не нужны.'
+          items:
+            type: object
+            required: [id]
+            additionalProperties: false
+            properties:
+              id: { type: string }
+              categories: { type: array, maxItems: 64, items: { type: string } }
+              q: { type: string, maxLength: 200 }
+      example: { dataset: world, bbox: [76.6, 43.0, 77.2, 43.5], resolution: auto, zoom: 9.4, measure: count, layers: [{ id: health, categories: [hospital], q: '' }] }
+    Hexes:
+      type: object
+      required: [resolution, measure, unit, cells, values, total, max, partial, truncated, estimated, layers, sources]
+      properties:
+        resolution: { type: integer, minimum: 0, maximum: 15 }
+        measure: { $ref: '#/components/schemas/HexMeasure' }
+        unit: { type: string, enum: [count, per_km2, per_1000_people, people, people_per_km2] }
+        cells: { type: array, maxItems: 20000, items: { type: string, pattern: '^8[0-9a-f]{14}$' }, description: 'Индексы H3 по возрастанию.' }
+        values: { type: array, maxItems: 20000, items: { type: number }, description: 'По одному на ячейку.' }
+        total: { type: integer, description: 'Объектов или жителей в этих ячейках; у per_thousand — вместе с without_people.' }
+        max: { type: number }
+        partial: { type: boolean, description: 'Часть стран ещё готовится.' }
+        truncated: { type: boolean, description: 'Взяты не все объекты источника.' }
+        estimated: { type: boolean, description: 'Жители крупной ячейки источника разделены поровну.' }
+        without_people: { type: integer, description: 'Только у per_thousand: объекты там, где жителей нет.' }
+        layers:
+          type: array
+          items:
+            type: object
+            required: [id, total]
+            properties: { id: { type: string }, total: { type: integer } }
+        sources:
+          type: array
+          items:
+            type: object
+            required: [id, observed]
+            properties: { id: { type: string }, observed: { type: [string, 'null'], format: date-time, description: 'К какому времени относятся данные.' } }
+      example: {"resolution": 7, "measure": "count", "unit": "count", "cells": ["872752409ffffff"], "values": [12], "total": 12, "max": 12, "partial": false, "truncated": false, "estimated": false, "layers": [{"id": "health", "total": 12}], "sources": [{"id": "osm", "observed": "2026-12-14T00:00:00Z"}]}
     Statistics:
       type: object
       required: [source, map, indicators, units]

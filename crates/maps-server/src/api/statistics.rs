@@ -28,40 +28,53 @@ use std::time::Duration;
 use tokio::sync::Notify;
 
 /// Ready to be sent.
-struct Answer {
+pub(super) struct Answer {
     json: Bytes,
     gzip: Bytes,
     tag: String,
 }
 
 impl Answer {
-    fn new(v: &Value) -> ApiResult<Arc<Self>> {
+    /// Without a `tag` for its cause it gets that of its content.
+    pub fn new(v: &Value, tag: Option<String>) -> ApiResult<Arc<Self>> {
         let json = serde_json::to_vec(v).map_err(ApiError::internal)?;
         let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         z.write_all(&json).map_err(ApiError::internal)?;
         Ok(Arc::new(Self {
-            tag: format!("\"{}\"", &blake3::hash(&json).to_hex()[..32]),
+            tag: tag.unwrap_or_else(|| format!("\"{}\"", &blake3::hash(&json).to_hex()[..32])),
             gzip: z.finish().map_err(ApiError::internal)?.into(),
             json: json.into(),
         }))
     }
 
-    /// To be asked again every time, so that the access is checked every time.
-    fn send(&self, headers: &HeaderMap) -> Response {
+    pub fn bytes(&self) -> usize {
+        self.json.len() + self.gzip.len()
+    }
+
+    /// What to say to somebody who has the answer with this tag.
+    pub fn unchanged(headers: &HeaderMap, tag: &str) -> Option<Response> {
+        none_match(headers, tag)
+            .then(|| Self::tagged(StatusCode::NOT_MODIFIED.into_response(), tag))
+    }
+
+    pub fn send(&self, headers: &HeaderMap) -> Response {
+        if let Some(r) = Self::unchanged(headers, &self.tag) {
+            return r;
+        }
         let packed = accepts(headers, "gzip");
-        let mut r = if none_match(headers, &self.tag) {
-            StatusCode::NOT_MODIFIED.into_response()
-        } else {
-            let body = if packed { &self.gzip } else { &self.json };
-            let mut r = body.clone().into_response();
-            let h = r.headers_mut();
-            let json = HeaderValue::from_static("application/json");
-            h.insert(header::CONTENT_TYPE, json);
-            if packed {
-                h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
-            }
-            r
-        };
+        let body = if packed { &self.gzip } else { &self.json };
+        let mut r = body.clone().into_response();
+        let h = r.headers_mut();
+        let json = HeaderValue::from_static("application/json");
+        h.insert(header::CONTENT_TYPE, json);
+        if packed {
+            h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        }
+        Self::tagged(r, &self.tag)
+    }
+
+    /// To be asked again every time, so that the access is checked every time.
+    fn tagged(mut r: Response, tag: &str) -> Response {
         let h = r.headers_mut();
         for (name, v) in [
             (header::CACHE_CONTROL, "private, no-cache"),
@@ -69,7 +82,7 @@ impl Answer {
         ] {
             h.insert(name, HeaderValue::from_static(v));
         }
-        if let Ok(v) = HeaderValue::from_str(&self.tag) {
+        if let Ok(v) = HeaderValue::from_str(tag) {
             h.insert(header::ETAG, v);
         }
         r
@@ -228,7 +241,7 @@ fn measure(d: Option<&Dataset>) -> ApiResult<Land> {
     };
     Ok(Land {
         areas: areas(&borders),
-        borders: Answer::new(&geojson(&borders))?,
+        borders: Answer::new(&geojson(&borders), None)?,
     })
 }
 
@@ -514,7 +527,7 @@ pub async fn values(
                 e => ApiError::internal(e),
             })?;
             toll.pay_objects(&app, objects.len() as u64);
-            let a = Answer::new(&answer(&s, &objects, &land, d.as_deref())?)?;
+            let a = Answer::new(&answer(&s, &objects, &land, d.as_deref())?, None)?;
             lock(&app.statistics.values).put(key, a.clone());
             Ok(a.send(&headers))
         })

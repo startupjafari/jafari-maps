@@ -1,6 +1,7 @@
 //! HTTP handlers. Access is checked before them by [`crate::auth::guard`].
 
 pub mod account;
+pub mod analytics;
 pub mod catalog;
 pub mod data_center;
 pub mod fields;
