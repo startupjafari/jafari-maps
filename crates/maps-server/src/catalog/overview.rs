@@ -36,6 +36,8 @@ pub const LAST_ZOOM: u32 = GRIDS[1].0;
 /// Objects of one kind in one cell: how many, kind and twin, the mean place,
 /// the box, and the number of the lone object if it is one.
 type Raw = [u32; 9];
+/// The first row of each class.
+type Starts = Vec<(u16, u32)>;
 
 pub struct Row {
     pub n: u32,
@@ -65,7 +67,7 @@ struct Meta {
     key: String,
     kinds: Vec<String>,
     /// First row of each class in each grid, in order of classes.
-    classes: [Vec<(u16, u32)>; 2],
+    classes: [Starts; 2],
     sources: Vec<(String, Vec<u16>)>,
 }
 
@@ -90,7 +92,7 @@ fn rows(
     bits: u32,
     own: &[bool],
     lone: &mut Vec<usize>,
-) -> anyhow::Result<(Vec<Raw>, Vec<(u16, u32)>)> {
+) -> anyhow::Result<(Vec<Raw>, Starts)> {
     let (mut out, mut classes) = (Vec::new(), Vec::new());
     for class in index.classes() {
         let mut cells: HashMap<(u32, u32, u32), Sum> = HashMap::new();
@@ -149,7 +151,7 @@ impl Overview {
                 .collect();
         let mut lone = Vec::new();
         let (near, far);
-        let mut classes: [Vec<(u16, u32)>; 2] = Default::default();
+        let mut classes: [Starts; 2] = Default::default();
         (far, classes[0]) = rows(index, &c, GRIDS[0].1, &own, &mut lone)?;
         (near, classes[1]) = rows(index, &c, GRIDS[1].1, &own, &mut lone)?;
         let (mut text, mut offsets) = (String::new(), vec![0u32]);

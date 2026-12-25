@@ -576,13 +576,11 @@ async fn layers_of_all_countries() {
     // Both countries get an overview, and nothing changes with them.
     let made = || {
         let files = std::fs::read_dir(s.config.state_dir.join("index")).unwrap();
-        let name = |f: std::io::Result<std::fs::DirEntry>| f.unwrap().file_name();
         files
             .filter(|f| {
                 let f = f.as_ref().unwrap().path();
                 f.to_string_lossy().ends_with(".far.idx")
             })
-            .map(name)
             .count()
     };
     let end = std::time::Instant::now() + Duration::from_secs(20);

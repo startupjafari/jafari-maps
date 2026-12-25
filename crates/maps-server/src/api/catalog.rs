@@ -116,7 +116,7 @@ impl Maps {
     }
 
     /// Takes the datasets out of the list whose overviews are enough.
-    fn from_afar(&mut self) -> Vec<Arc<Overview>> {
+    fn take_far(&mut self) -> Vec<Arc<Overview>> {
         let mut out = Vec::new();
         if self.world.is_some() && self.list.len() > 1 {
             let list = std::mem::take(&mut self.list);
@@ -477,7 +477,7 @@ pub async fn objects(
     // Most of the world is answered without opening the countries. What is
     // left is made ready by itself, but one that is asked for is sooner.
     let far = match words.is_empty() && overview::enough(&window) {
-        true => maps.from_afar(),
+        true => maps.take_far(),
         false => Vec::new(),
     };
 
