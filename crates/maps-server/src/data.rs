@@ -889,6 +889,8 @@ impl Catalog {
                 _ => {
                     if !layers.exists() {
                         let bytes = d.manifest.files.get("features.jgf").map_or(0, |f| f.bytes);
+                        // On a new server there is no such directory yet.
+                        std::fs::create_dir_all(&self.index_dir)?;
                         let (_, free) = crate::jobs::disk(&self.index_dir)?;
                         anyhow::ensure!(free > 2 * bytes + SPARE, "too little room on the disk");
                     }

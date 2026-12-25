@@ -545,6 +545,24 @@ async fn search_in_all_countries() {
     assert_eq!(c.get("/api/v1/features/world/n999").await.status, 404);
 }
 
+/// On a new server nobody has asked for anything yet, and there is no directory for the indexes.
+#[tokio::test(flavor = "multi_thread")]
+async fn overviews_on_a_new_server() {
+    let s = server(false).await;
+    let made = || {
+        let files = std::fs::read_dir(s.config.state_dir.join("index"));
+        let names = files.into_iter().flatten().flatten().map(|f| f.file_name());
+        names
+            .filter(|n| n.to_string_lossy().ends_with(".far.idx"))
+            .count()
+    };
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while made() < 2 {
+        assert!(std::time::Instant::now() < end, "no overviews");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn layers_of_all_countries() {
     let s = server(false).await;
