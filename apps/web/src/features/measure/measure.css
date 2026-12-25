@@ -1,0 +1,17 @@
+/* The chart of the measured line wears the colour of the line on the map. */
+.line-profile .profile__line {
+  stroke: var(--jm-measure);
+}
+.line-profile .profile__area,
+.line-profile .profile__dot {
+  fill: var(--jm-measure);
+}
+/* Five figures: two rows of three, on the narrowest phone three of two. */
+.line-profile .climb {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 359px) {
+  .line-profile .climb {
+    grid-template-columns: 1fr 1fr;
+  }
+}

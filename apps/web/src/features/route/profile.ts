@@ -45,10 +45,23 @@ export function nearest(distances: readonly number[], x: number): number {
   return x - distances[lo]! <= distances[hi]! - x ? lo : hi;
 }
 
-/** Finds the place at a share (0…1) of the way along the line. */
-export function walker(line: readonly LngLat[]): (share: number) => LngLat {
+/** The same line without jumps over the 180th meridian: each point is on the nearer side of the one before. */
+function unrolled(line: readonly LngLat[]): LngLat[] {
+  let x = line[0]?.[0] ?? 0;
+  return line.map(([lon, lat]) => [(x += ((((lon - x + 180) % 360) + 360) % 360) - 180), lat]);
+}
+const back = ([lon, lat]: LngLat): LngLat => [Math.abs(lon) <= 180 ? lon : ((((lon + 180) % 360) + 360) % 360) - 180, lat];
+
+function lengths(line: readonly LngLat[]): number[] {
   const at = [0];
   for (let i = 1; i < line.length; i++) at.push(at[i - 1]! + haversine(line[i - 1]!, line[i]!));
+  return at;
+}
+
+/** Finds the place at a share (0…1) of the way along the line. */
+export function walker(points: readonly LngLat[]): (share: number) => LngLat {
+  const line = unrolled(points);
+  const at = lengths(line);
   const total = at.at(-1)!;
   return (share) => {
     const want = Math.max(0, Math.min(1, share)) * total;
@@ -60,6 +73,34 @@ export function walker(line: readonly LngLat[]): (share: number) => LngLat {
     }
     const [a, b] = [line[lo]!, line[hi]!];
     const part = at[hi]! > at[lo]! ? (want - at[lo]!) / (at[hi]! - at[lo]!) : 0;
-    return [a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part];
+    return back([a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part]);
+  };
+}
+
+/** The other way round: the point of the line closest to `p` and its share of the way. */
+export function finder(points: readonly LngLat[]): (p: LngLat) => { share: number; position: LngLat } {
+  const line = unrolled(points);
+  const at = lengths(line);
+  const total = at.at(-1)!;
+  return ([lon, lat]) => {
+    // Flat around `p`: good for what is close to it, and only that matters.
+    const k = Math.cos((lat * Math.PI) / 180);
+    let best = { far: Infinity, share: 0, position: line[0]! };
+    for (let i = 1; i < line.length; i++) {
+      const [a, b] = [line[i - 1]!, line[i]!];
+      const turn = Math.round((a[0] - lon) / 360) * 360;
+      const [ax, ay] = [(a[0] - turn - lon) * k, a[1] - lat];
+      const [dx, dy] = [(b[0] - a[0]) * k, b[1] - a[1]];
+      const size = dx * dx + dy * dy;
+      const part = size > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / size)) : 0;
+      const far = (ax + dx * part) ** 2 + (ay + dy * part) ** 2;
+      if (far < best.far)
+        best = {
+          far,
+          share: total > 0 ? (at[i - 1]! + (at[i]! - at[i - 1]!) * part) / total : 0,
+          position: [a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part],
+        };
+    }
+    return { share: best.share, position: back(best.position) };
   };
 }
