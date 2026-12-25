@@ -35,6 +35,11 @@ within_seconds = 10
 within_km = 100.0
 within = { magnitude = 1.5 }
 
+# Our rule by magnitude, not a warning of the seismologists.
+[event]
+kind = "earthquake"
+severity = { path = "magnitude", steps = [[-10.0, "info"], [4.5, "warning"], [6.0, "critical"]] }
+
 [request]
 format = "geojson"
 # The world from magnitude 2.5, some 2500 events; Kazakhstan and around it all.

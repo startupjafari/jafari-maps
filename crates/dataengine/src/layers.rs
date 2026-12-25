@@ -82,7 +82,8 @@ fn bad(what: &str) -> Error {
 /// programs before 1.1.
 fn schema(d: &Definition) -> u32 {
     let newer = d.grid.as_ref().is_some_and(|g| g.is_new())
-        || d.raster.as_ref().is_some_and(|r| r.is_new());
+        || d.raster.as_ref().is_some_and(|r| r.is_new())
+        || d.event.is_some();
     if newer {
         return 3;
     }
@@ -143,6 +144,7 @@ impl Core {
             let d = &mut e.definition;
             d.license.date(current.observed.unwrap_or(current.fetched));
             d.mapping.props.iter_mut().for_each(|p| p.code = None);
+            d.event = None;
         }
         let head = LayerHead {
             schema: schema(&e.definition),

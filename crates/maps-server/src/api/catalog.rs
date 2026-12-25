@@ -606,6 +606,46 @@ fn cached(mut r: Response, etag: &str) -> Response {
     r
 }
 
+/// The objects of a layer of the map around something: how many there are
+/// within `km` by `distance`, and the nearest. The answer also says whether
+/// all countries of the box were ready. `None`: there is no such layer.
+pub(super) fn near(
+    app: &App,
+    layer: &str,
+    window: [f64; 4],
+    km: f64,
+    distance: &dyn Fn([f64; 2]) -> f64,
+    most: usize,
+    lang: usize,
+) -> ApiResult<Option<(u64, Vec<catalog::near::Neighbour>, bool)>> {
+    let Some(def) = LAYERS.iter().find(|l| l.id == layer) else {
+        return Ok(None);
+    };
+    let maps = maps(app, None, Some(window))?;
+    let complete = maps.wait(app, WANTED) == 0;
+    let several = maps.list.len() > 1;
+    let mut parts = Vec::new();
+    for (d, index) in maps.ready() {
+        let own = maps.world.as_deref().filter(|_| several).map(|w| {
+            let me = w
+                .members
+                .iter()
+                .position(|m| m.manifest.id == d.manifest.id);
+            let own = move |p: WorldPoint| w.partition.owner(p.to_coord()) == me;
+            Box::new(own) as Box<dyn Fn(WorldPoint) -> bool>
+        });
+        parts.push(catalog::Part {
+            index,
+            view: View::builtin(def, index),
+            names: &None,
+            own,
+        });
+    }
+    let (count, list) = catalog::near::near(&parts, window, km, distance, most, lang)
+        .map_err(ApiError::internal)?;
+    Ok(Some((count, list, complete)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

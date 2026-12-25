@@ -599,6 +599,18 @@ async fn check_release(cfg: &Config, made: &Value, code: usize) {
     let seen = aida.get("/api/v1/layers").await.json();
     assert_eq!(seen.as_array().unwrap().len(), 1, "{seen}");
 
+    // What came after 1.0: empty, off, and working.
+    assert_eq!(owner.get("/api/v1/alerts").await.json()["open"], 0);
+    let tracks = owner.get("/api/v1/tracks/settings").await.json();
+    assert_eq!(tracks["enabled"], false, "{tracks}");
+    let rules = owner.get("/api/v1/watches").await.json();
+    let rule = json!({"name": "Rule", "severity": "warning"});
+    let r = owner.post("/api/v1/watches", rule).await;
+    assert_eq!(r.status, 201, "{r:?}");
+    let now = owner.get("/api/v1/watches").await.json();
+    let count = |v: &Value| v.as_array().unwrap().len();
+    assert_eq!(count(&now), count(&rules) + 1);
+
     if let Some(id) = made["source"].as_str() {
         let sources = owner.get("/api/v1/sources").await.json();
         let all = sources.as_array().unwrap();

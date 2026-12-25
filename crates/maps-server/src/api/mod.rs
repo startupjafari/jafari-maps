@@ -4,6 +4,7 @@ pub mod account;
 pub mod analytics;
 pub mod catalog;
 pub mod data_center;
+pub mod events;
 pub mod fields;
 pub mod geo;
 pub mod manage;
@@ -11,6 +12,7 @@ pub mod personal;
 pub mod sources;
 pub mod statistics;
 pub mod system;
+pub mod tracks;
 pub mod updates;
 pub mod world;
 

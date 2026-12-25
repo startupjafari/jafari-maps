@@ -36,6 +36,11 @@ within_seconds = 10
 within_km = 100.0
 within = { magnitude = 1.5 }
 
+# Our rule by magnitude, not a warning of the seismologists.
+[event]
+kind = "earthquake"
+severity = { path = "magnitude", steps = [[-10.0, "info"], [4.5, "warning"], [6.0, "critical"]] }
+
 [request]
 format = "geojson"
 urls = ["https://www.seismicportal.eu/fdsnws/event/1/query?format=json&orderby=time&limit=2000&start={since}&minlat={south}&maxlat={north}&minlon={west}&maxlon={east}"]

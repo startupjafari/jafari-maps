@@ -19,6 +19,8 @@ tags:
   - name: manage
   - name: data
   - name: sources
+  - name: events
+  - name: tracks
   - name: system
 paths:
   /healthz:
@@ -2349,6 +2351,519 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  # --- События и треки (docs/EVENTS.md) ---
+  /api/v1/events:
+    get:
+      tags: [events]
+      operationId: events
+      summary: Лента событий
+      description: >-
+        События установленных источников с разделом [event], сначала новые. Уровень — правило программы (см. rule
+        в сводке), а не официальное предупреждение. Одно событие нескольких источников отдаётся один раз, остальные
+        записи — в also. Клиент спрашивает раз в 15 секунд, пока страница видна.
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/Bbox'
+        - { name: kinds, in: query, description: Виды событий через запятую; без них — все., schema: { type: string }, example: 'earthquake,fire' }
+        - { name: since, in: query, description: Не раньше этого времени., schema: { type: string, format: date-time } }
+        - { name: severity, in: query, description: Этот уровень и выше., schema: { $ref: '#/components/schemas/EventLevel' } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+        - { name: after, in: query, description: next предыдущего ответа., schema: { type: string } }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventFeed' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/events/summary:
+    get:
+      tags: [events]
+      operationId: eventSummary
+      summary: Сколько событий, и состояние источников
+      description: >-
+        Источник без данных или выключенный тоже назван: пусто и «не знаем» — не одно и то же.
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/Bbox'
+        - { name: kinds, in: query, description: Виды событий через запятую; без них — все., schema: { type: string }, example: 'earthquake,fire' }
+        - { name: since, in: query, description: Не раньше этого времени., schema: { type: string, format: date-time } }
+        - { name: severity, in: query, description: Этот уровень и выше., schema: { $ref: '#/components/schemas/EventLevel' } }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventSummary' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/events/{source}/{object}/nearby:
+    get:
+      tags: [events]
+      operationId: eventNearby
+      summary: Что находится рядом с событием
+      description: >-
+        Свои слои организации, слои карты и источников вокруг события. Недоступного слоя в ответе просто нет.
+        Ключу нужен ещё scope search. Расстояние до слоёв карты — до знака объекта, до своих слоёв — до геометрии.
+      x-role: viewer
+      x-scope: "layers:read"
+      security:
+        - session: []
+        - apiKey: []
+      parameters:
+        - $ref: '#/components/parameters/StatisticsSource'
+        - $ref: '#/components/parameters/SourceObjectId'
+        - { name: radius_km, in: query, required: true, schema: { type: number, exclusiveMinimum: 0, maximum: 500 } }
+        - { name: layers, in: query, description: До 12 слоёв через запятую; без них — свои слои организации., schema: { type: string }, example: 'education,health' }
+        - $ref: '#/components/parameters/Lang'
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventNearby' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/watches:
+    get:
+      tags: [events]
+      operationId: watches
+      summary: Правила оповещения
+      x-role: editor
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Watch' } }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [events]
+      operationId: createWatch
+      summary: Добавить правило
+      description: >-
+        Проверяется на сервере, когда у источника появляется новая версия. Событие старше суток до создания правила
+        оповещения не даёт.
+      x-role: editor
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewWatch' }
+      responses:
+        '201':
+          description: Добавлено
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Watch' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/watches/{id}:
+    patch:
+      tags: [events]
+      operationId: updateWatch
+      summary: Изменить правило
+      x-role: editor
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EditWatch' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Watch' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [events]
+      operationId: deleteWatch
+      summary: Удалить правило вместе с его оповещениями
+      x-role: editor
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204':
+          description: Удалено
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/alerts:
+    get:
+      tags: [events]
+      operationId: alerts
+      summary: Оповещения
+      description: >-
+        Сначала новые. Одно событие и одно правило дают одно оповещение; если уровень вырос, оно снова открыто.
+      x-role: viewer
+      security:
+        - session: []
+      parameters:
+        - { name: state, in: query, schema: { type: string, enum: [open, acknowledged, all], default: open } }
+        - $ref: '#/components/parameters/AuditLimit'
+        - { name: before, in: query, description: next предыдущего ответа., schema: { type: integer } }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertList' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/alerts/{id}/ack:
+    post:
+      tags: [events]
+      operationId: acknowledgeAlert
+      summary: Подтвердить, что оповещение принято
+      description: >-
+        Кто и когда — первый подтвердивший; повтор ничего не меняет.
+      x-role: editor
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Alert' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/tracks/points:
+    post:
+      tags: [tracks]
+      operationId: sendTrackPoints
+      summary: Передать координаты устройства
+      description: >-
+        Точки приходят в любом порядке. Непринятые считаются по причинам: invalid, future (больше 5 минут вперёд),
+        too_old (старше срока хранения), repeated (этот момент уже есть), too_fast (быстрее 400 м/с). Запрос можно
+        безопасно повторить. Новое устройство появляется само. 409 disabled — организация не собирает координаты.
+      x-role: editor
+      x-scope: "tracks:write"
+      security:
+        - session: []
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackPoints' }
+      responses:
+        '200':
+          description: Принято
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackReceipt' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        '507': { $ref: '#/components/responses/E507' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/tracks/import:
+    post:
+      tags: [tracks]
+      operationId: importTrack
+      summary: Загрузить трек из файла
+      description: >-
+        GPX (trkpt) или CSV со столбцами time, lon, lat и необязательными speed (м/с), heading.
+      x-role: editor
+      security:
+        - session: []
+      parameters:
+        - { name: device, in: query, required: true, schema: { type: string, maxLength: 64 } }
+        - { name: format, in: query, required: true, schema: { type: string, enum: [gpx, csv] } }
+      requestBody:
+        required: true
+        content:
+          application/gpx+xml:
+            schema: { type: string }
+          text/csv:
+            schema: { type: string }
+      responses:
+        '200':
+          description: Принято
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackReceipt' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        '507': { $ref: '#/components/responses/E507' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/tracks/latest:
+    get:
+      tags: [tracks]
+      operationId: latestTracks
+      summary: Последние положения устройств
+      description: >-
+        Только устройства, которые видны спрашивающему. Просмотр записывается в журнал аудита.
+      x-role: viewer
+      x-scope: "tracks:read"
+      security:
+        - session: []
+        - apiKey: []
+      parameters:
+        - $ref: '#/components/parameters/Bbox'
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackLatest' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/tracks/{device}:
+    get:
+      tags: [tracks]
+      operationId: track
+      summary: Трек устройства за период
+      description: >-
+        Настоящие точки по порядку времени, разделённые на части там, где дольше gap секунд ничего не приходило:
+        движения между частями никто не знает. Продолжение — с from, равным next. Просмотр записывается в журнал аудита.
+      x-role: viewer
+      x-scope: "tracks:read"
+      security:
+        - session: []
+        - apiKey: []
+      parameters:
+        - { name: device, in: path, required: true, schema: { type: string, maxLength: 64 } }
+        - { name: from, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: to, in: query, description: Без него — сейчас., schema: { type: string, format: date-time } }
+        - { name: step, in: query, description: Только первая точка каждых стольких секунд., schema: { type: integer, minimum: 0, maximum: 86400, default: 0 } }
+        - { name: gap, in: query, description: Не меньше двух step., schema: { type: integer, minimum: 1, maximum: 86400, default: 300 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 10000, default: 10000 } }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Track' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/tracks/settings:
+    get:
+      tags: [tracks]
+      operationId: trackSettings
+      summary: Собирает ли организация координаты, и сколько хранит
+      x-role: viewer
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackSettings' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [tracks]
+      operationId: updateTrackSettings
+      summary: Включить сбор или изменить срок хранения
+      description: >-
+        По умолчанию выключено. При меньшем сроке лишнее удаляется сразу. Выключение прекращает приём и показ,
+        накопленное удаляется по сроку или вместе с устройством.
+      x-role: admin
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EditTrackSettings' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackSettings' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/tracks/devices:
+    get:
+      tags: [tracks]
+      operationId: trackDevices
+      summary: Устройства
+      description: >-
+        Доступно и при выключенном сборе: чтобы удалить накопленное.
+      x-role: editor
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/TrackDevice' } }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/tracks/devices/{id}:
+    patch:
+      tags: [tracks]
+      operationId: updateTrackDevice
+      summary: Назвать устройство или изменить, кто его видит
+      x-role: editor
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EditTrackDevice' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackDevice' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [tracks]
+      operationId: deleteTrackDevice
+      summary: Удалить устройство и всю его историю
+      description: >-
+        Без возврата: уничтожается и ключ, которым зашифрованы координаты.
+      x-role: editor
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204':
+          description: Удалено
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
     session:
@@ -2458,7 +2973,7 @@ components:
     Box: { type: array, items: { type: number }, minItems: 4, maxItems: 4, description: 'запад, юг, восток, север' }
     Lang: { type: string, enum: [kk, ru, en] }
     Role: { type: string, enum: [viewer, editor, admin, owner] }
-    Scope: { type: string, enum: [tiles, search, routing, 'layers:read', 'layers:write'] }
+    Scope: { type: string, enum: [tiles, search, routing, 'layers:read', 'layers:write', 'tracks:read', 'tracks:write'] }
     Password: { type: string, minLength: 12, maxLength: 256, format: password }
     LoginName: { type: string, minLength: 2, maxLength: 64, pattern: '^[A-Za-z0-9._@+-]+$' }
     Status: { type: object, properties: { status: { type: string } } }
@@ -3724,3 +4239,273 @@ components:
                 properties:
                   type: { type: string, enum: [Point, MultiPoint, LineString, MultiLineString, Polygon, MultiPolygon] }
                   coordinates: { type: array }
+    # --- События и треки (docs/EVENTS.md) ---
+    EventKind: { type: string, enum: [earthquake, fire, flood, weather, air, infrastructure, internal] }
+    EventLevel: { type: string, enum: [info, warning, critical], description: 'Уровень по правилу программы, не официальное предупреждение.' }
+    EventRef: { type: object, required: [source, object], properties: { source: { type: string }, object: { type: string } } }
+    Event:
+      type: object
+      required: [id, source, object, kind, severity, value, names, at, position, observed, status, also]
+      properties:
+        id: { type: string, description: 'источник/объект' }
+        source: { type: string }
+        object: { type: string }
+        kind: { $ref: '#/components/schemas/EventKind' }
+        severity: { $ref: '#/components/schemas/EventLevel' }
+        value: { type: [number, 'null'], description: 'Число, по которому назначен уровень: магнитуда, МВт, мкг/м³, м/с.' }
+        names: { $ref: '#/components/schemas/Names' }
+        at: { type: string, format: date-time, description: 'Время наблюдения; если источник его не сообщает — получения.' }
+        position: { $ref: '#/components/schemas/LngLat' }
+        observed: { type: [string, 'null'], format: date-time }
+        status: { $ref: '#/components/schemas/LayerStatus' }
+        also: { type: array, items: { $ref: '#/components/schemas/EventRef' }, description: То же событие в других источниках. }
+    EventFeed:
+      type: object
+      required: [events, next, now]
+      properties:
+        events: { type: array, items: { $ref: '#/components/schemas/Event' } }
+        next: { type: [string, 'null'], description: Передать в after; null — больше ничего нет. }
+        now: { type: string, format: date-time }
+    EventCounts:
+      type: object
+      required: [info, warning, critical]
+      properties: { info: { type: integer }, warning: { type: integer }, critical: { type: integer } }
+    EventRule:
+      type: object
+      required: [prop, names, unit, steps]
+      properties:
+        prop: { type: string }
+        names: { $ref: '#/components/schemas/Names' }
+        unit: { type: [string, 'null'] }
+        steps:
+          type: array
+          description: 'Пары «от значения — уровень»; объект ниже первой ступени событием не считается.'
+          items: { type: array, minItems: 2, maxItems: 2 }
+    EventSource:
+      type: object
+      required: [id, names, kind, data, status, enabled, version, observed, fetched, fresh_for, rule, counts, license, attribution]
+      properties:
+        id: { type: string }
+        names: { $ref: '#/components/schemas/Names' }
+        kind: { $ref: '#/components/schemas/EventKind' }
+        data: { type: string, enum: [observation, forecast, reference] }
+        status: { $ref: '#/components/schemas/LayerStatus' }
+        enabled: { type: boolean }
+        version: { type: [integer, 'null'] }
+        observed: { type: [string, 'null'], format: date-time }
+        fetched: { type: [string, 'null'], format: date-time }
+        fresh_for: { type: integer, description: секунды }
+        rule: { oneOf: [{ $ref: '#/components/schemas/EventRule' }, { type: 'null' }] }
+        counts: { $ref: '#/components/schemas/EventCounts' }
+        license: { type: string }
+        attribution: { type: string }
+    EventSummary:
+      type: object
+      required: [kinds, sources, now]
+      properties:
+        kinds: { type: object, description: По видам событий., additionalProperties: { $ref: '#/components/schemas/EventCounts' } }
+        sources: { type: array, items: { $ref: '#/components/schemas/EventSource' } }
+        now: { type: string, format: date-time }
+    NearObject:
+      type: object
+      required: [name, category, position, distance_km]
+      properties:
+        id: { type: string, description: У объектов карты и источников. }
+        index: { type: integer, description: Номер объекта в своём слое. }
+        name: { type: [string, 'null'] }
+        category: { type: [string, 'null'] }
+        position: { $ref: '#/components/schemas/LngLat' }
+        distance_km: { type: number }
+    NearLayer:
+      type: object
+      required: [id, origin, name, count, objects]
+      properties:
+        id: { type: string }
+        origin: { type: string, enum: [own, map, source] }
+        name: { type: [string, 'null'], description: Только у своих слоёв. }
+        count: { type: integer, description: Всего в радиусе. }
+        objects: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/NearObject' }, description: Ближайшие. }
+    EventNearby:
+      type: object
+      required: [source, object, kind, severity, position, radius_km, layers, partial, more_layers]
+      properties:
+        source: { type: string }
+        object: { type: string }
+        kind: { $ref: '#/components/schemas/EventKind' }
+        severity: { $ref: '#/components/schemas/EventLevel' }
+        position: { $ref: '#/components/schemas/LngLat' }
+        radius_km: { type: number }
+        layers: { type: array, items: { $ref: '#/components/schemas/NearLayer' } }
+        partial: { type: boolean, description: 'Данные карты ещё готовятся: число неполное.' }
+        more_layers: { type: boolean, description: 'Своих слоёв больше 12: взяты изменённые последними.' }
+    WatchArea:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [polygon]
+          properties: { polygon: { type: array, minItems: 3, maxItems: 500, items: { $ref: '#/components/schemas/LngLat' } } }
+        - type: object
+          additionalProperties: false
+          required: [layer, radius_km]
+          properties:
+            layer: { type: string, description: Свой слой организации. }
+            radius_km: { type: number, exclusiveMinimum: 0, maximum: 500 }
+        - { type: 'null' }
+    NewWatch:
+      type: object
+      additionalProperties: false
+      required: [name, severity]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        kinds: { type: array, items: { $ref: '#/components/schemas/EventKind' }, description: Пусто — все. }
+        severity: { $ref: '#/components/schemas/EventLevel' }
+        area: { $ref: '#/components/schemas/WatchArea' }
+    EditWatch:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        kinds: { type: array, items: { $ref: '#/components/schemas/EventKind' } }
+        severity: { $ref: '#/components/schemas/EventLevel' }
+        area: { $ref: '#/components/schemas/WatchArea' }
+        enabled: { type: boolean }
+    Watch:
+      type: object
+      required: [id, name, kinds, severity, area, enabled, author, created, updated, layer_missing, skipped]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kinds: { type: array, items: { $ref: '#/components/schemas/EventKind' } }
+        severity: { $ref: '#/components/schemas/EventLevel' }
+        area: { $ref: '#/components/schemas/WatchArea' }
+        enabled: { type: boolean }
+        author: { type: [string, 'null'] }
+        created: { type: string, format: date-time }
+        updated: { type: string, format: date-time }
+        layer_missing: { type: boolean, description: 'Слоя области нет или он скрыт от спрашивающего; удалённый слой останавливает правило.' }
+        skipped: { type: integer, description: 'Событий не записано: у правила слишком много действующих оповещений.' }
+    Alert:
+      type: object
+      required: [id, seq, watch, source, object, kind, severity, value, names, position, at, observed, opened, raised, ended, acknowledged]
+      properties:
+        id: { type: string }
+        seq: { type: integer }
+        watch: { type: object, required: [id, name], properties: { id: { type: string }, name: { type: [string, 'null'] } } }
+        source: { type: string }
+        object: { type: string }
+        kind: { $ref: '#/components/schemas/EventKind' }
+        severity: { $ref: '#/components/schemas/EventLevel' }
+        value: { type: [number, 'null'] }
+        names: { $ref: '#/components/schemas/Names' }
+        position: { $ref: '#/components/schemas/LngLat' }
+        at: { type: string, format: date-time }
+        observed: { type: [string, 'null'], format: date-time }
+        opened: { type: string, format: date-time }
+        raised: { type: [string, 'null'], format: date-time, description: Когда уровень вырос; прежнее подтверждение при этом снято. }
+        ended: { type: [string, 'null'], format: date-time, description: Источник больше не сообщает о событии или оно не подходит под правило. }
+        acknowledged:
+          oneOf:
+            - { type: object, required: [at, by], properties: { at: { type: string, format: date-time }, by: { type: string } } }
+            - { type: 'null' }
+    AlertList:
+      type: object
+      required: [open, alerts, next, now]
+      properties:
+        open: { type: integer, description: Всего неподтверждённых. }
+        alerts: { type: array, items: { $ref: '#/components/schemas/Alert' } }
+        next: { type: [integer, 'null'] }
+        now: { type: string, format: date-time }
+    TrackPoints:
+      type: object
+      additionalProperties: false
+      required: [device, points]
+      properties:
+        device: { type: string, minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9_:-][A-Za-z0-9._:-]*$' }
+        points:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: object
+            additionalProperties: true
+            required: [at, position]
+            properties:
+              at: { type: string, description: 'RFC 3339, до миллисекунд.' }
+              position: { $ref: '#/components/schemas/LngLat' }
+              speed: { type: [number, 'null'], description: м/с }
+              heading: { type: [number, 'null'], description: 'Градусы от севера по часовой стрелке, 0–360.' }
+    TrackReceipt:
+      type: object
+      required: [accepted, rejected]
+      properties:
+        accepted: { type: integer }
+        rejected:
+          type: object
+          required: [invalid, future, too_old, repeated, too_fast]
+          properties:
+            invalid: { type: integer }
+            future: { type: integer }
+            too_old: { type: integer }
+            repeated: { type: integer }
+            too_fast: { type: integer }
+    TrackFix:
+      type: object
+      required: [at, position, speed, heading]
+      properties:
+        at: { type: string, format: date-time }
+        position: { $ref: '#/components/schemas/LngLat' }
+        speed: { type: [number, 'null'] }
+        heading: { type: [number, 'null'] }
+    TrackLatest:
+      type: object
+      required: [devices, now, days]
+      properties:
+        now: { type: string, format: date-time }
+        days: { type: integer, description: Срок хранения. }
+        devices:
+          type: array
+          items:
+            allOf:
+              - { $ref: '#/components/schemas/TrackFix' }
+              - type: object
+                required: [id, name, stale]
+                properties:
+                  id: { type: string }
+                  name: { type: [string, 'null'] }
+                  stale: { type: boolean, description: Старше 10 минут. }
+    Track:
+      type: object
+      required: [id, name, from, to, step, gap, points, segments, next]
+      properties:
+        id: { type: string }
+        name: { type: [string, 'null'] }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        step: { type: integer }
+        gap: { type: integer }
+        points: { type: integer }
+        segments: { type: array, items: { type: array, items: { $ref: '#/components/schemas/TrackFix' } } }
+        next: { type: [string, 'null'], format: date-time }
+    TrackSettings:
+      type: object
+      required: [enabled, days, most_days]
+      properties: { enabled: { type: boolean }, days: { type: integer }, most_days: { type: integer } }
+    EditTrackSettings:
+      type: object
+      additionalProperties: false
+      properties: { enabled: { type: boolean }, days: { type: integer, minimum: 1 } }
+    TrackDevice:
+      type: object
+      required: [id, name, access, created, last]
+      properties:
+        id: { type: string }
+        name: { type: [string, 'null'] }
+        access: { $ref: '#/components/schemas/LayerAccess' }
+        created: { type: string, format: date-time }
+        last: { type: [string, 'null'], format: date-time, description: Время последней точки. }
+    EditTrackDevice:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: [string, 'null'], maxLength: 120 }
+        access: { $ref: '#/components/schemas/LayerAccess' }

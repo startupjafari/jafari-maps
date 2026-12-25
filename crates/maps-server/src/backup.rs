@@ -5,6 +5,8 @@
 //! installed from packages. The data engine is: its settings and sealed keys,
 //! and the layers, because imported files and old versions cannot be
 //! downloaded again. The
+//! positions of devices are not, on purpose: what was deleted, or is too old to
+//! be kept, must not live on in copies. The
 //! encryption keys are not either, on purpose: a stolen backup must stay
 //! unreadable. Keep the key file separately; without it a backup is useless.
 
@@ -335,6 +337,7 @@ pub fn rotate_keys(config: &Config, drop_old: bool) -> anyhow::Result<u64> {
     // Before any old key is dropped.
     let sealer = Sealer(Keyring::load(&source, false)?);
     n += dataengine::reseal(&config.engine_dir(), &|old| sealer.seal(&sealer.open(old)?))?;
+    n += crate::tracks::store::reseal(&config.tracks(), Keyring::load(&source, false)?)?;
     if let KeySource::File(path) = &source
         && drop_old
     {

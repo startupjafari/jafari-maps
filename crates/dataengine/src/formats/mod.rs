@@ -177,6 +177,23 @@ pub fn read_within(
 /// Gets a record and the geometry the format gives; `false` ends the reading.
 type Each<'a> = &'a mut dyn FnMut(Value, Geo) -> Result<bool, FormatError>;
 
+/// The records of a table or of the elements `list` of an XML document as they
+/// are, for readers that need no objects. `each` says whether to go on.
+pub fn rows(
+    format: Format,
+    data: &[u8],
+    list: Option<&str>,
+    limits: &Limits,
+    each: &mut dyn FnMut(Value) -> bool,
+) -> Result<(), FormatError> {
+    let each: Each = &mut |v, _| Ok(each(v));
+    match format {
+        Format::Csv => table::records(data, each),
+        Format::Xml | Format::Gpx => xml::records(data, list, limits, each),
+        _ => Err(FormatError::NoRecords),
+    }
+}
+
 fn records(
     format: Format,
     data: &[u8],

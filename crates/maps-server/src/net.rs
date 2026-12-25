@@ -223,6 +223,8 @@ pub enum Client {
     IpWork(IpAddr),
     UserWork(String),
     KeyWork(String),
+    /// Track points of an organization.
+    Points(String),
 }
 
 /// Token buckets in memory; every server node counts for itself.

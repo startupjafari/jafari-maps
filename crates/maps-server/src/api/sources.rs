@@ -728,6 +728,7 @@ fn imported(q: &Import, file: &[u8]) -> ApiResult<Definition> {
         page: None,
         same_event: None,
         statistics: None,
+        event: None,
     })
 }
 
@@ -953,7 +954,7 @@ fn position(g: &Shape, b: [f64; 4]) -> [f64; 2] {
         .unwrap_or([(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0])
 }
 
-fn in_language<'a>(names: &'a Names, lang: &str) -> &'a str {
+pub(super) fn in_language<'a>(names: &'a Names, lang: &str) -> &'a str {
     [lang, "ru", "en", "kk"]
         .iter()
         .find_map(|l| names.get(*l))
