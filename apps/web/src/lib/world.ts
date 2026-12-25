@@ -45,7 +45,7 @@ export function landsOf(members: readonly Pick<WorldMember, 'id' | 'countries'>[
 }
 
 export const getWorld = (signal?: AbortSignal) => api<WorldInfo>('/world', { signal });
-const getRegion = ([lon, lat]: LngLat, signal: AbortSignal) => api<Region>(`/world/at?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`, { signal });
+export const getRegion = ([lon, lat]: LngLat, signal: AbortSignal) => api<Region>(`/world/at?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`, { signal });
 
 /** Where to open the map when the address does not say: one country is shown whole, several as the world. */
 export const homeOf = (info: WorldInfo): Bounds => (info.members.length === 1 ? frameOf(info.members[0]!) : info.base.bbox);

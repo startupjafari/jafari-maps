@@ -3,7 +3,7 @@ import { Button, Select, toast } from '@jafari/maps-ui';
 import gb from 'flag-icons/flags/4x3/gb.svg';
 import kz from 'flag-icons/flags/4x3/kz.svg';
 import ru from 'flag-icons/flags/4x3/ru.svg';
-import { KeyRound, LogIn, LogOut, ShieldCheck, Smartphone, UserRound } from 'lucide-react';
+import { KeyRound, LogIn, LogOut, ShieldCheck, Siren, Smartphone, UserRound } from 'lucide-react';
 import { lazy, Suspense, useRef, useState } from 'react';
 import { LANGUAGE_NAMES, t as dict, useLang, useT } from '../../i18n';
 import { explain } from '../../lib/errors';
@@ -82,6 +82,9 @@ function Account({ user }: { user: User }) {
             {t.auth.roles[user.role]}, {organization}
           </span>
         </p>
+        <Button icon={Siren} block onClick={() => (close(), go({ panel: 'command' }))}>
+          {t.menu.command}
+        </Button>
         {isAdmin(user) && (
           <Button icon={ShieldCheck} block onClick={() => (close(), go({ admin: 'updates' }))}>
             {t.menu.admin}

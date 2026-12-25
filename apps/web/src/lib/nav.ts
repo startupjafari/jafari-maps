@@ -45,7 +45,7 @@ export interface Nav {
 }
 
 /** Parts that are being built: an address cannot open them. A part that is ready leaves the list. */
-const COMING: ReadonlySet<Panel | AdminTab> = new Set(['analytics', 'command', 'tour', 'hub'] as const);
+const COMING: ReadonlySet<Panel | AdminTab> = new Set(['analytics', 'tour', 'hub'] as const);
 
 const PANELS = (['search', 'object', 'thing', 'here', 'route', 'layers', 'measure', 'places', 'view', 'about', 'stats', 'weather', 'satellite', 'analytics', 'command', 'tour'] satisfies Panel[]).filter((p) => !COMING.has(p));
 const PROFILES: readonly Profile[] = ['car', 'truck', 'foot', 'bicycle'];

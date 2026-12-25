@@ -1,5 +1,5 @@
 import { Button, IconButton, Note, Range, State } from '@jafari/maps-ui';
-import { ChartColumn, ChevronDown, CloudSun, EyeOff, FolderOpen, Layers, Satellite, SearchX } from 'lucide-react';
+import { ChartColumn, ChevronDown, CloudSun, EyeOff, FolderOpen, Layers, Satellite, SearchX, Siren } from 'lucide-react';
 import { useDeferredValue, useEffect, useId, useMemo, useState } from 'react';
 import { useLang, useT } from '../../i18n';
 import { satelliteDict } from '../../i18n/satellite';
@@ -106,6 +106,9 @@ export default function LayersSheet({ onClose }: { onClose(): void }) {
           <div className="section">
             <Button icon={FolderOpen} block onClick={() => go({ panel: 'places' })}>
               {c.own}
+            </Button>
+            <Button icon={Siren} block onClick={() => go({ panel: 'command' })}>
+              {t.menu.command}
             </Button>
           </div>
         </>
