@@ -1549,6 +1549,10 @@ button.row:hover,
     bottom: calc(min(var(--jm-sheet-h, 0px), 60%) + 12px);
     translate: none;
   }
+  /* Over a sheet there is room for the compass and the position; the modes come back when it closes. */
+  .stage:has(> .sheet) > .controls > .controls__group:last-child {
+    display: none;
+  }
   .notice {
     top: calc(102px + env(safe-area-inset-top));
   }

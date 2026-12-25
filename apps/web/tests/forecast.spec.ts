@@ -78,7 +78,7 @@ test('a click on the map tells the numbers of the place', async ({ page }) => {
   const fake = await open(page);
   await page.locator('#map').click({ position: { x: 700, y: 520 } });
   await expect(sheet(page).getByRole('heading', { name: 'Прогноз погоды здесь' })).toBeVisible();
-  expect(Number(fake.places[0]!.get('lon'))).toBeGreaterThan(60);
+  await expect.poll(() => Number(fake.places[0]?.get('lon'))).toBeGreaterThan(60);
   const table = sheet(page).getByRole('table', { name: 'Прогноз погоды здесь' });
   await expect(table.getByRole('row', { name: /^Температура/ })).toContainText('\u2212');
   await expect(table.getByRole('row', { name: /^Ветер, м\/с/ })).toContainText('юго-западный');
