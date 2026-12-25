@@ -43,7 +43,10 @@ export function ForecastPicture({ layer: l, opacity }: { layer: CatalogLayer; op
     const { under, over } = shares();
     s.times.forEach((x, i) => {
       const seen = i === s.main;
-      map.setImageOverlay(id(i), x === null ? null : { url: imageUrl(l, x), minZoom: r.minZoom, maxZoom, bounds, opacity: seen ? under : over, order: seen ? ORDER : ORDER + 1 });
+      if (x === null) return map.setImageOverlay(id(i), null);
+      map.setImageOverlay(id(i), { url: imageUrl(l, x), minZoom: r.minZoom, maxZoom, bounds, opacity: 1, order: seen ? ORDER : ORDER + 1 });
+      // The two opacities are multiplied: all of it is in the one that can change without the picture.
+      map.setOverlayOpacity(id(i), seen ? under : over);
     });
     // Another version has other addresses.
   }, [map, l.id, r.version, at, ahead, bounds, maxZoom, opacity]);

@@ -57,6 +57,8 @@ export class Fake {
   free = 120 * GB;
   datasets = [version('261221', '2026-12-21T00:00:00Z', true), version('261101', '2026-11-01T00:00:00Z', false)];
   packages: Json[] = [];
+  /** Files of pictures, `*.sqlite`. */
+  pictures: Json[] = [];
   uploads: { id: string; file: string; bytes: number; offset: number }[] = [];
   jobs: Job[] = [];
   /** Called for each part; may break the connection. */
@@ -102,7 +104,7 @@ export class Fake {
         return r.fulfill({ json: { mode: this.mode, manageable: this.manageable, disk: { total: 500 * GB, free: this.free }, datasets: this.datasets, trusted_keys: this.trusted } });
       if (path[0] === 'jobs') this.#work();
       if (path[2] === 'preview') return r.fulfill({ json: this.previews[path[1]!] ?? this.#preview(path[1]!) });
-      return r.fulfill({ json: this[path[0] as 'jobs' | 'uploads' | 'packages' | 'updates' | 'history'] });
+      return r.fulfill({ json: this[path[0] as 'jobs' | 'uploads' | 'packages' | 'pictures' | 'updates' | 'history'] });
     }
     if (path[0] === 'uploads') return this.#upload(r, method, path[1], Number(url.searchParams.get('offset')));
     if (path[0] === 'updates') {
@@ -120,6 +122,7 @@ export class Fake {
     }
     if (path[0] === 'packages') {
       this.packages = this.packages.filter((p) => p.file !== path[1]);
+      this.pictures = this.pictures.filter((p) => p.file !== path[1]);
       return r.fulfill({ status: 204 });
     }
     if (path[0] === 'datasets') {

@@ -101,7 +101,10 @@ export async function play(map: JafariMap) {
   if (!from) return;
   const s = (running = new AbortController()).signal;
   const all = onMap()[0]!.raster!.times;
-  time.set({ playing: true, at: from === all.at(-1) ? all[0]!.at : from.at });
+  const again = from === all.at(-1);
+  time.set({ playing: true, at: again ? all[0]!.at : from.at });
+  // The first picture before the second: they would share the line, and the old one is dropped after a while.
+  if (again) await after(WAIT, s, (done) => map.on('idle', done));
   while (!s.aborted) {
     // A new run may come in the meantime, or the layer may be turned off.
     const times = onMap()[0]?.raster?.times ?? [];
