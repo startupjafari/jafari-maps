@@ -67,10 +67,17 @@ function Center({ onClose }: { onClose(): void }) {
   const switcher = (list: typeof tabs, on: Tab) => (
     <nav className="command__tabs" aria-label={w.sections}>
       {list.map((x) => (
-        <button key={x.id} type="button" aria-current={x.id === on ? 'page' : undefined} aria-label={x.count ? `${x.label}. ${w.alerts.count(x.count)}` : undefined} onClick={() => openTab(x.id)}>
+        <button key={x.id} type="button" aria-current={x.id === on ? 'page' : undefined} onClick={() => openTab(x.id)}>
           <x.icon size={20} aria-hidden />
           <span>{x.label}</span>
-          {!!x.count && <span className="command__badge jm-num">{x.count > 99 ? '99+' : x.count}</span>}
+          {!!x.count && (
+            <>
+              <span className="command__badge jm-num" aria-hidden>
+                {x.count > 99 ? '99+' : x.count}
+              </span>
+              <span className="jm-sr">{w.alerts.count(x.count)}</span>
+            </>
+          )}
         </button>
       ))}
     </nav>

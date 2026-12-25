@@ -120,6 +120,15 @@
   max-width: min(420px, calc(100% - var(--sheet-w) - 3 * var(--gap) - var(--command-right, 0px)));
 }
 
+/* The time of a forecast stands between the islands, above the credit. */
+.stage:has(> .command) > .overs {
+  top: auto;
+  right: auto;
+  bottom: calc(var(--gap) + 40px);
+  left: calc(var(--sheet-w) + 2 * var(--gap));
+  width: min(360px, calc(100% - var(--sheet-w) - 3 * var(--gap) - var(--command-right, 0px)));
+}
+
 .command__tabs {
   display: flex;
   flex: none;
@@ -141,7 +150,7 @@
   font-size: var(--jm-text-caption);
   line-height: 16px;
 }
-.command__tabs button > span:not(.command__badge) {
+.command__tabs button > span:not(.command__badge, .jm-sr) {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;

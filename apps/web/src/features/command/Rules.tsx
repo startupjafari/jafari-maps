@@ -6,6 +6,7 @@ import { useT } from '../../i18n';
 import { useFormat } from '../../lib/format';
 import { explain } from '../../lib/errors';
 import { densify, selfIntersects } from '../../lib/geo';
+import { usePhone } from '../../lib/media';
 import { canEditLayers, useSession } from '../../lib/session';
 import { freeCentre, useMapClick, useMapColors, useOverlay, usePins, viewBounds } from '../../map/controller';
 import { useLayers } from '../places/layers';
@@ -106,6 +107,8 @@ function Form({ draft: d }: { draft: Draft }) {
   const r = w.rules;
   const t = useT();
   const layers = useLayers((s) => s.items) ?? [];
+  // On a phone the keyboard would hide the map and the heading.
+  const phone = usePhone();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = (patch: Partial<Draft>) => {
@@ -148,7 +151,7 @@ function Form({ draft: d }: { draft: Draft }) {
         <h3>{d.id ? r.edit : r.add}</h3>
       </div>
       <div className="section">
-        <TextField label={r.name} value={d.name} required maxLength={120} autoFocus onChange={(e) => set({ name: e.target.value })} />
+        <TextField label={r.name} value={d.name} required maxLength={120} autoFocus={!phone} onChange={(e) => set({ name: e.target.value })} />
         <div role="group" aria-label={r.kinds} className="stack stack--tight">
           <span className="jm-field__label">{r.kinds}</span>
           <div className="tiles">

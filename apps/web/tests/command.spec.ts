@@ -204,12 +204,12 @@ test.describe('on a wide screen', () => {
     const slider = page.getByRole('slider', { name: 'Момент' });
     await expect(slider).toBeVisible();
     await slider.fill(String(Date.now() - 50 * 60_000));
-    await expect(page.getByText(/1 ч без данных: отметка стоит там/)).toBeVisible();
+    await expect(page.getByText(/1\sч без данных: отметка стоит там/)).toBeVisible();
     await page.getByRole('radio', { name: '×300' }).click();
     await page.getByRole('button', { name: 'Пуск' }).click();
     await expect(page.getByText(/без данных: отметка стоит/)).toBeHidden();
     await expect(page.getByRole('button', { name: 'Пуск' })).toBeVisible({ timeout: 15_000 });
-    await page.getByRole('button', { name: 'Назад' }).click();
+    await page.locator('.command__head').getByRole('button', { name: 'Назад' }).click();
     await expect(page.getByText('Кому видно: Только администраторам')).toBeVisible();
     await page.getByRole('button', { name: 'Открыть доступ: TEST-1' }).click();
     await dialog.getByRole('combobox', { name: 'Кому видно' }).click();
