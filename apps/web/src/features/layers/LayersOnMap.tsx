@@ -194,7 +194,7 @@ function MarksOnMap({ layer, marks, opacity }: { layer: CatalogLayer; marks: Lay
   return null;
 }
 
-export function PictureOnMap({ layer, opacity, id = `cat/${layer.id}`, order = 0 }: { layer: CatalogLayer; opacity: number; id?: string; order?: number }) {
+export function PictureOnMap({ layer, opacity, id = `cat/${layer.id}`, order = 0, light = 'always' }: { layer: CatalogLayer; opacity: number; id?: string; order?: number; /** `night`: only where the Sun is down. */ light?: 'always' | 'night' }) {
   const map = useMap();
   const r = layer.raster;
   const at = useForecastTime(layer)?.at ?? null;
@@ -206,9 +206,9 @@ export function PictureOnMap({ layer, opacity, id = `cat/${layer.id}`, order = 0
   });
   useEffect(() => {
     const part = closer ? r?.detail : null;
-    if (r) map?.setImageOverlay(id, { url: imageUrl(layer, at), minZoom: r.minZoom, maxZoom: part?.maxZoom ?? r.maxZoom, bounds: part?.bbox ?? r.bbox, opacity, order });
+    if (r) map?.setImageOverlay(id, { url: imageUrl(layer, at), minZoom: r.minZoom, maxZoom: part?.maxZoom ?? r.maxZoom, bounds: part?.bbox ?? r.bbox, opacity, order, light });
     // Another version has other addresses.
-  }, [map, id, r?.version, at, closer, opacity, order]);
+  }, [map, id, r?.version, at, closer, opacity, order, light]);
   useEffect(() => () => map?.setImageOverlay(id, null), [map, id]);
   return null;
 }

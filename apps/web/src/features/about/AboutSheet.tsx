@@ -8,6 +8,7 @@ import { settings, useSettings } from '../../lib/settings';
 import { useStore } from '../../lib/store';
 import { frameOf, isWorld, useWorld } from '../../lib/world';
 import { framing, useMap } from '../../map/controller';
+import { StarCredit } from '../atmosphere/SkySection';
 import { Countries } from '../world/Countries';
 import { DatasetFacts, TerrainCredit } from '../DatasetFacts';
 import { LayerSources } from '../layers/LayerCredits';
@@ -53,6 +54,7 @@ export default function AboutSheet({ onClose }: { onClose(): void }) {
       )}
       {dataset?.terrain && <TerrainCredit dataset={dataset} />}
       <LayerSources />
+      <StarCredit />
       {phone ? (
         <div className="section">
           <h3>{t.here.title}</h3>

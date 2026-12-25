@@ -55,6 +55,8 @@ impl Engine {
     /// The host stops the background while nobody sees the map. Its clock
     /// stands, so nothing jumps afterwards.
     pub fn set_background(&mut self, on: bool) {
+        // What the turning globe has left behind is caught up with.
+        self.dirty |= self.background != on && self.spin != 0.0;
         self.background = on;
     }
 
@@ -66,7 +68,7 @@ impl Engine {
     /// Frames are needed although nothing changes: [`Engine::idle`] does not
     /// know about them.
     pub fn ambient(&self) -> bool {
-        self.ambient && self.background_runs()
+        self.ambient && self.background_runs() || self.spins()
     }
 
     pub(super) fn effects_changed(&mut self) {

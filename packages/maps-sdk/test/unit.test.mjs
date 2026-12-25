@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { nextAtmosphere, sunAt } from '../dist/atmosphere.js';
 import { BadTile, TileLoader } from '../dist/loader.js';
 import { MapsApiError, createClient } from '../dist/client.js';
 import { flatten, parseColor } from '../dist/overlay.js';
@@ -292,4 +294,26 @@ test('errors of the client have a code', async () => {
   stop.abort();
   await assert.rejects(p, { name: 'AbortError' });
   await assert.rejects(client(hang).datasets({ signal: stop.signal }), { name: 'AbortError' });
+});
+
+test('the Sun is where JPL Horizons sees it', () => {
+  const known = JSON.parse(readFileSync(new URL('../../../crates/mapengine/tests/data/sun.json', import.meta.url), 'utf8'));
+  assert.ok(known.length >= 20);
+  for (const [time, lng, lat, azimuth, elevation] of known) {
+    const s = sunAt(new Date(time));
+    const off = Math.abs(((s.azimuth([lng, lat]) - azimuth + 540) % 360) - 180) * Math.cos((elevation * Math.PI) / 180);
+    assert.ok(Math.abs(s.elevation([lng, lat]) - elevation) < 0.05 && off < 0.05, `${time} at ${lng} ${lat}: ${s.elevation([lng, lat])}, ${s.azimuth([lng, lat])}`);
+    assert.ok(Math.abs(s.elevation(s.subsolar) - 90) < 1e-4);
+  }
+  for (const bad of [new Date(NaN), new Date('1850-01-01'), 5]) assert.throws(() => sunAt(bad), TypeError);
+});
+
+test('a wrong atmosphere changes nothing', () => {
+  const off = { stars: false, haze: false, sun: 'off', shadows: false };
+  assert.deepEqual(nextAtmosphere(off, { haze: true }), { ...off, haze: true });
+  const at = new Date('2026-12-25T06:00Z');
+  const next = nextAtmosphere(off, { sun: at });
+  at.setTime(0);
+  assert.equal(next.sun.toISOString(), '2026-12-25T06:00:00.000Z', 'its own date');
+  for (const bad of [{ sun: 'noon' }, { sun: new Date(NaN) }, { stars: 1 }, { shadows: true }]) assert.throws(() => nextAtmosphere(off, bad), TypeError);
 });

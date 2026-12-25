@@ -42,6 +42,11 @@ impl Engine {
 
     /// True while the camera moves by itself.
     pub fn moving(&self) -> bool {
+        self.gliding() || self.spins()
+    }
+
+    /// A motion that comes to an end.
+    fn gliding(&self) -> bool {
         self.animation.is_some() || self.inertia.is_some()
     }
 
@@ -50,11 +55,13 @@ impl Engine {
         self.changing() || self.ambient()
     }
 
-    fn changing(&self) -> bool {
-        self.dirty || self.fading || self.moving()
+    /// Something else than the background needs the next frame.
+    pub fn changing(&self) -> bool {
+        self.dirty || self.fading || self.gliding()
     }
 
-    fn advance(&mut self, now: f64) {
+    fn advance(&mut self, now: f64, ms: f64) {
+        self.turn(ms);
         if let Some(a) = self.animation {
             self.set(a.at(now));
             self.clear();
@@ -91,7 +98,7 @@ impl Engine {
     pub fn frame(&mut self, now: f64, target: &wgpu::TextureView, size: [u32; 2]) {
         let ms = (now - self.last).clamp(0.0, 100.0) as f32;
         self.last = now;
-        self.advance(now);
+        self.advance(now, f64::from(ms));
         self.frame += 1;
         self.dirty = false;
 
@@ -113,9 +120,9 @@ impl Engine {
             }
         }
         self.evict();
-        let shown_pictures = self
-            .pictures
-            .update(&view, self.frame, self.budget / PICTURE_SHARE);
+        let shown_pictures =
+            self.pictures
+                .update(&view, self.sun, self.frame, self.budget / PICTURE_SHARE);
 
         let turning = self.overlays.animate(&view, ms, self.reduced_motion);
         let moved = self.placed_view != Some(self.camera);
@@ -164,13 +171,9 @@ impl Engine {
         self.ambient = endless;
         self.ambient_ms += f64::from(ambient);
         // Another frame is due while labels fade or wait for placement.
-        self.fading = fading
-            || busy
-            || turning
-            || rising
-            || waiting
-            || self.place_again
-            || self.placed_view != Some(self.camera);
+        let behind = fading || waiting || self.place_again || self.placed_view != Some(self.camera);
+        // While the globe turns names come and go all the time.
+        self.fading = busy || turning || rising || (behind && !self.spins());
 
         let still = !self.moving() && !moved;
         let mut quads = self.labels.emit(&scene, still);

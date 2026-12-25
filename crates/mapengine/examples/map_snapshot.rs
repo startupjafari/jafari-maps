@@ -4,12 +4,15 @@
 //!          [lang=ru] [size=1280x800] [ratio=1] [globe] [route]
 //!          [terrain=TERRAIN.jgf] [shading] [contours] [surface]
 //!          [color=CLASS:RRGGBB]… [buildings=OPACITY] [points]
+//!          [sun=SECONDS] [haze] [stars=FILE] [profile=ultra|performance]
+//!          [day=DIR] [lights=DIR]  (world pictures: Z/X/Y.png, zooms 0..5)
 //!          [marks] [rings[=MS]] [icons] [picture] [class=NAME:OPACITY]…
 
 use geoformat::{Container, FileKind};
 use mapengine::camera::{Camera, Projection, World};
 use mapengine::cluster::Clustering;
 use mapengine::cover::Coverage;
+use mapengine::effects::{self, sky::SkyLook};
 use mapengine::engine::Engine;
 use mapengine::icons::Icon;
 use mapengine::labels::Language;
@@ -21,6 +24,18 @@ use mapengine::style::{Group, Palette, Part, Theme};
 
 #[path = "../tests/common/mod.rs"]
 mod common;
+
+/// Pixels of a square picture, straight alpha.
+fn read_png(path: &str) -> Option<Vec<u8>> {
+    let mut d = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).ok()?));
+    d.set_transformations(
+        png::Transformations::normalize_to_color8() | png::Transformations::ALPHA,
+    );
+    let mut r = d.read_info().ok()?;
+    let mut px = vec![0; r.output_buffer_size()?];
+    r.next_frame(&mut px).ok()?;
+    Some(px)
+}
 
 type Setup = Box<dyn FnOnce(&mut Engine)>;
 
@@ -223,6 +238,8 @@ fn main() {
     let (mut relief, mut terrain) = (Relief::default(), None);
     let mut palette = Palette::default();
     let mut pictures = false;
+    let (mut sky, mut stars, mut sun) = (SkyLook::default(), Vec::new(), None);
+    let mut worlds: Vec<(bool, String)> = Vec::new();
     // The rings, and how long ago they have fallen apart.
     let (mut ringed, mut theme) = (None, Theme::Dark);
     for a in &args[5..] {
@@ -263,6 +280,21 @@ fn main() {
             }
             ("rings", v) => ringed = Some(v.parse::<f64>().ok()),
             ("picture", _) => pictures = true,
+            ("haze", _) => sky.haze = true,
+            ("stars", v) => {
+                sky.stars = true;
+                stars = effects::sky::stars(&std::fs::read(v).expect("stars")).expect("stars");
+            }
+            ("sun", v) => sun = Some(num(v)),
+            ("profile", v) => {
+                let p = match v {
+                    "ultra" => effects::Profile::Ultra,
+                    "performance" => effects::Profile::Performance,
+                    _ => effects::Profile::Balanced,
+                };
+                setup.push(Box::new(move |e| e.set_profile(p)));
+            }
+            (k @ ("day" | "lights"), v) => worlds.push((k == "lights", v.to_owned())),
             ("theme", v) => {
                 let t = if v == "light" {
                     Theme::Light
@@ -360,12 +392,40 @@ fn main() {
             },
             opacity: 0.7,
             order: 0,
+            night: false,
         };
         bench.engine.set_picture("field", Some(p), true);
         while !bench.engine.idle() {
             bench.frame(100.0);
             for t in bench.engine.picture_wanted("field").to_vec() {
                 bench.engine.picture_ready("field", t, Some(field(t)));
+            }
+        }
+    }
+    if sun.is_some() || sky != SkyLook::default() {
+        bench.engine.set_sky(Some(sky));
+        bench.engine.set_stars(stars);
+        bench.engine.set_moment(sun.unwrap_or(0.0), sun.is_some());
+        bench.frame(0.0);
+    }
+    for (night, dir) in worlds {
+        let world = Picture {
+            data: Coverage {
+                min: World { x: 0.0, y: 0.0 },
+                max: World { x: 1.0, y: 1.0 },
+                min_zoom: 0,
+                max_zoom: 5,
+            },
+            opacity: 1.0,
+            order: i32::from(night),
+            night,
+        };
+        bench.engine.set_picture(&dir, Some(world), true);
+        while !bench.engine.idle() {
+            bench.frame(100.0);
+            for t in bench.engine.picture_wanted(&dir).to_vec() {
+                let px = read_png(&format!("{dir}/{}/{}/{}.png", t.z, t.x, t.y));
+                bench.engine.picture_ready(&dir, t, px);
             }
         }
     }

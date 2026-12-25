@@ -1,3 +1,5 @@
+mod sky;
+
 use super::error;
 use geocore::schema::CLASSES;
 use geocore::{Class, FeatureId, SourceKind, TileId};
@@ -591,7 +593,8 @@ impl Map {
 
     // ---------------------------------------------------------- pictures --
 
-    /// `bbox` is west, south, east, north. `fresh`: other contents than before.
+    /// `bbox` is west, south, east, north. `night`: lights where the Sun is
+    /// down. `fresh`: other contents than before.
     #[expect(clippy::too_many_arguments)]
     pub fn set_picture(
         &mut self,
@@ -601,6 +604,7 @@ impl Map {
         max_zoom: u8,
         opacity: f32,
         order: i32,
+        night: bool,
         fresh: bool,
     ) -> Result<(), JsError> {
         let &[w, s, e, n] = bbox else {
@@ -615,6 +619,7 @@ impl Map {
             },
             opacity,
             order,
+            night,
         };
         self.engine.set_picture(id, Some(p), fresh);
         Ok(())

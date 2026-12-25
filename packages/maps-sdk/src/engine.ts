@@ -45,7 +45,7 @@ export interface Engine {
   ring_overlay(id: string, ends: Uint32Array, partColors: Uint8Array, partCounts: Uint32Array, colors: Uint8Array, background: Float32Array, track: Float32Array): void;
   /** Lists are empty or have an entry for every part; `icons` counts from 1 in `names`. Before `cluster_overlay`. */
   style_overlay(id: string, counts: Uint32Array, colors: Uint8Array, widths: Float32Array, icons: Uint8Array, names: string[], ink: Float32Array, inks: Uint8Array): void;
-  set_picture(id: string, bbox: Float64Array, minZoom: number, maxZoom: number, opacity: number, order: number, fresh: boolean): void;
+  set_picture(id: string, bbox: Float64Array, minZoom: number, maxZoom: number, opacity: number, order: number, night: boolean, fresh: boolean): void;
   remove_picture(id: string): void;
   expire_picture(id: string): void;
   /** z, x, y, … */
@@ -60,6 +60,20 @@ export interface Engine {
   set_palette(light: boolean, names: string[], parts: Uint8Array, colors: Uint32Array): void;
   query(x: number, y: number, radius: number): unknown[];
   labels(): string[];
+  set_sky(on: boolean, haze: boolean, stars: boolean): void;
+  /** After `set_sky`, like `set_sun`. */
+  set_stars(bytes: Uint8Array): void;
+  /** Seconds since 1970; without `lit` the light is even. */
+  set_sun(time: number, lit: boolean): void;
+  set_spin(speed: number): void;
+  /** 0 after any other movement of the camera. */
+  spin(): number;
+  set_background(on: boolean): void;
+  ambient(): boolean;
+  /** Something else than the background needs the next frame. */
+  changing(): boolean;
+  /** 0 performance, 1 balanced, 2 ultra. */
+  set_profile(p: number): void;
   tile_count(): number;
   gpu_bytes(): number;
 }
@@ -152,6 +166,9 @@ export function standIn(camera: number[]): Engine {
     moving: () => false,
     idle: () => false,
     elevation: () => NaN,
+    spin: () => 0,
+    ambient: () => false,
+    changing: () => false,
     tile_count: () => 0,
     gpu_bytes: () => 0,
   };

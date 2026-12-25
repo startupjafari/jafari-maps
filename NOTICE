@@ -44,4 +44,8 @@ Its tables (crates/hexgrid/src/tables.rs) and samples of test files
 https://github.com/uber/h3, Copyright 2017-2021 Uber Technologies, Inc., Apache
 License, Version 2.0; changed: other coordinates, selected and reformatted.
 
+Stars of the sky (packages/maps-sdk/src/stars.ts): USNO Bright Star Catalog,
+N. Zacharias et al. 2022, AJ 164, 36, https://doi.org/10.3847/1538-3881/ac686d,
+CC BY 4.0; changed: positions brought to 2025, rounded and packed.
+
 Flag images: flag-icons, Copyright (c) 2013 Panayiotis Lipiridis, MIT License.

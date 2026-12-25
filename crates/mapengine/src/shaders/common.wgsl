@@ -101,6 +101,38 @@ fn place(p: vec2f, h: f32) -> Placed {
     return Placed(g.matrix * vec4f(q, 1.0), facing);
 }
 
+// From the eye through a place of the screen, of unit length along the view axis.
+fn sight(screen: vec2f) -> vec3f {
+    let d = g.eye.w;
+    let u = (screen.x - g.screen.z) / d;
+    let v = -(screen.y - g.screen.w) / d;
+    let f = v * g.angles.y + g.angles.x;
+    return vec3f(u * g.angles.w + f * g.angles.z, u * g.angles.z - f * g.angles.w, v * g.angles.x - g.angles.y);
+}
+
+// Light of the Sun by the sine of its height: 1 in the day, 0 in the night; without a Sun it is always day.
+fn day(height: f32) -> f32 {
+    if g.sun_globe.w <= 0.0 {
+        return 1.0;
+    }
+    return smoothstep(-g.sun_globe.w, 0.0, height);
+}
+
+// The same at a place of the ground.
+fn daylight(p: vec2f) -> f32 {
+    let lon = p.x / g.globe.z * TAU;
+    let t = PI * (1.0 - 2.0 * (g.globe.w + p.y / g.globe.z));
+    let s = tanh(t);
+    let c = 1.0 / cosh(t);
+    let n = vec3f(c * sin(lon), -(g.misc.y * s - g.misc.x * c * cos(lon)), g.misc.x * s + g.misc.y * c * cos(lon));
+    return day(dot(n, g.sun.xyz));
+}
+
+// What the ground loses of its colour in the night. A street map must stay readable, the globe should look like one.
+fn dimmed(light: f32) -> f32 {
+    return (1.0 - light) * mix(0.45, 0.76, g.globe.x);
+}
+
 fn haze(color: vec3f, w: f32) -> vec3f {
     if g.flat_map.w > 0.0 {
         return color;

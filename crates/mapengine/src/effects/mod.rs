@@ -2,7 +2,8 @@
 //! wind, flows. Each is a file here with a shader of its own; the map knows
 //! them only as [`Effect`]. See "Эффекты" in `docs/MAP_ENGINE.md`.
 
-// One line per effect, in alphabetical order: `pub mod flow;`
+// One line per effect, in alphabetical order.
+pub mod sky;
 
 use crate::camera::View;
 use crate::render::{Frame, Gpu};

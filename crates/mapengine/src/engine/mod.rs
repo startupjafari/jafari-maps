@@ -5,6 +5,7 @@
 mod effects;
 mod frame;
 mod relief;
+mod sky;
 mod tiles;
 
 use crate::anim::{Animation, Inertia};
@@ -86,6 +87,8 @@ pub struct Engine {
     ambient: bool,
     /// How long the background has moved, ms.
     ambient_ms: f64,
+    /// Degrees a second the globe turns by itself.
+    spin: f64,
 
     renderer: Renderer,
     dirty: bool,
@@ -137,6 +140,7 @@ impl Engine {
             background: true,
             ambient: false,
             ambient_ms: 0.0,
+            spin: 0.0,
             renderer,
             dirty: true,
             fading: false,
@@ -183,6 +187,7 @@ impl Engine {
     pub fn stop(&mut self) {
         self.animation = None;
         self.inertia = None;
+        self.set_spin(0.0);
     }
 
     pub fn jump(&mut self, c: Camera) {
@@ -220,6 +225,7 @@ impl Engine {
 
     /// Moves so that the ground at `from` comes to `to` (CSS pixels).
     pub fn drag(&mut self, from: [f64; 2], to: [f64; 2]) {
+        self.set_spin(0.0);
         let view = self.view();
         if view.ground().is_some() {
             return self.hold(&view, from, self.camera, to);
@@ -230,6 +236,7 @@ impl Engine {
 
     /// Changes zoom, bearing and pitch while the ground at `at` stays put.
     pub fn adjust(&mut self, at: [f64; 2], zoom: f64, bearing: f64, pitch: f64) {
+        self.set_spin(0.0);
         let old = self.view();
         let mut c = self.camera;
         c.zoom += zoom;
