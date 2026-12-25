@@ -481,7 +481,7 @@ pub fn download(
 }
 
 /// Fails when `need` more bytes would fill the disk.
-pub(crate) fn check_space(dir: &Path, need: u64) -> Result<()> {
+pub fn check_space(dir: &Path, need: u64) -> Result<()> {
     if need > 0
         && let Some(free) = free_space(dir)?
         && free < need.saturating_add(RESERVE)
@@ -658,6 +658,22 @@ pub fn import(
     }
     write_files(source, region, version, license, records, &dir)?;
     Ok(dir)
+}
+
+/// Records a file that was made here out of files of the source, not brought.
+pub fn record_made(
+    source: &'static Source,
+    region: &str,
+    version: &str,
+    name: &str,
+    dir: &Path,
+) -> Result<()> {
+    let mut file = File::open(dir.join(name))?;
+    let record = serde_json::json!({
+        "name": name, "url": null, "bytes": file.metadata()?.len(),
+        "checksum": Checksum::Sha256(hash::<Sha256>(&mut file)?),
+    });
+    write_files(source, region, version, source.license, vec![record], dir)
 }
 
 /// GeoNames of a country: places, and their names by language.

@@ -28,6 +28,11 @@ pub const TEXTS: clitext::Table = &[
         "Согласованный HTTP-прокси для запросов наружу: http://proxy:3128",
     ),
     (
+        "Apply the daily changes since the extract of a region, build its map again and make it current. After a break the same command goes on",
+        "Өңір үзіндісінен кейінгі күнделікті өзгерістерді қосып, картасын қайта жинап, қолданысқа қосу. Үзілсе, сол команда жалғастырады",
+        "Применить дневные изменения, вышедшие после выгрузки региона, пересобрать карту и сделать её действующей. После обрыва та же команда продолжит",
+    ),
+    (
         "At most this many batches in one run",
         "Бір іске қосқанда ең көбі осынша топ",
         "Не больше стольких пачек за один запуск",
@@ -203,6 +208,11 @@ pub const TEXTS: clitext::Table = &[
         "Хранить готовые наборы здесь, на другом диске; в каталоге данных будут ссылки на них",
     ),
     (
+        "Keep the map of a region up to date with OpenStreetMap",
+        "Өңір картасын OpenStreetMap-пен бірге жаңартып отыру",
+        "Поддерживать карту региона вместе с OpenStreetMap",
+    ),
+    (
         "Keep the token for the repository of updates, made by `jmaps-hub token create`. It is read from standard input and stored encrypted",
         "`jmaps-hub token create` жасаған жаңартулар репозиторийінің токенін сақтау. Ол стандартты енгізуден оқылып, шифрланып сақталады",
         "Сохранить токен репозитория обновлений, созданный `jmaps-hub token create`. Он читается со стандартного ввода и хранится зашифрованным",
@@ -311,6 +321,11 @@ pub const TEXTS: clitext::Table = &[
         "Only a few regions that are hard in different ways: the date line, an extract with holes, the largest cities. Look at them before the rest",
         "Тек әр жағынан қиын бірнеше өңір: күн ауысу сызығы, ойықтары бар үзінді, ең ірі қалалар. Қалғанынан бұрын соларды қараңыз",
         "Только несколько регионов, трудных по-разному: линия перемены дат, выгрузка с дырами, крупнейшие города. Посмотрите их прежде остальных",
+    ),
+    (
+        "Only make the new extract",
+        "Тек жаңа үзіндіні жасау",
+        "Только сделать новую выгрузку",
     ),
     (
         "Only regions of these continents, named as in the addresses of Geofabrik: `asia`, `europe`…",
@@ -469,6 +484,11 @@ pub const TEXTS: clitext::Table = &[
         "Взять файлы источника, загруженные в другом месте",
     ),
     (
+        "Take the changes from this directory and open no connection. It has the files as the source has them: `000/005/217.osc.gz` and `000/005/217.state.txt`",
+        "Өзгерістерді осы каталогтан алу, ешқандай қосылым ашпау. Файлдар дереккөздегідей орналасады: `000/005/217.osc.gz` және `000/005/217.state.txt`",
+        "Взять изменения из этого каталога и не открывать соединений. Файлы лежат как у источника: `000/005/217.osc.gz` и `000/005/217.state.txt`",
+    ),
+    (
         "The address the token is for, as the server has it",
         "Токен арналған мекенжай, сервердегідей",
         "Адрес, для которого токен, каким он задан у сервера",
@@ -517,6 +537,11 @@ pub const TEXTS: clitext::Table = &[
         "Which data of Overture Maps to take. Buildings are large, more than a gigabyte for Kazakhstan; addresses do not cover every country",
         "Overture Maps-тің қандай деректерін алу. Ғимараттар үлкен, Қазақстан үшін гигабайттан асады; мекенжайлар барлық елді қамтымайды",
         "Какие данные Overture Maps взять. Здания велики, для Казахстана больше гигабайта; адреса есть не для всех стран",
+    ),
+    (
+        "Write a signed update here (.jmp) for servers that have the version that was current before",
+        "Бұрын қолданыста болған нұсқасы бар серверлерге арналған қол қойылған жаңартуды (.jmp) осында жазу",
+        "Записать сюда подписанное дополнение (.jmp) для серверов, где стоит прежняя действующая версия",
     ),
 ];
 

@@ -12,6 +12,7 @@ use std::path::Path;
 
 mod write;
 pub use write::{BlockWriter, Frame, frame, header};
+pub(crate) use write::{MAX_OBJECTS, MAX_WEIGHT};
 
 #[derive(Debug, thiserror::Error)]
 pub enum PbfError {

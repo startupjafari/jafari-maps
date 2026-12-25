@@ -35,7 +35,7 @@ impl Part {
         Self::Routing,
     ];
 
-    const fn file(self) -> &'static str {
+    pub const fn file(self) -> &'static str {
         match self {
             Self::Features | Self::Fusion => "features.jgf",
             Self::Tiles => "tiles.jgf",
@@ -64,7 +64,7 @@ pub fn region_dir(data: &Path, region: &str) -> Result<PathBuf> {
     Ok(data.join("datasets").join(plain(region)?))
 }
 
-fn known(region: &str) -> Result<&'static registry::Region> {
+pub fn known(region: &str) -> Result<&'static registry::Region> {
     registry::region(region).with_context(|| {
         tr!(
             kk: "{region:?} өңірі белгісіз; `jmaps regions` қараңыз",
@@ -353,7 +353,7 @@ pub fn import(data: &Path, o: &Import) -> Result<()> {
 
 /// Prints how far a transfer is. Large ones take hours: a line for every
 /// percent then, else for every ten.
-fn percent(bytes: u64) -> impl Fn(u64, u64) + Sync {
+pub fn percent(bytes: u64) -> impl Fn(u64, u64) + Sync {
     let parts = if bytes > 1_000_000_000 { 100 } else { 10 };
     let last = Mutex::new(0);
     move |done: u64, all: u64| {
@@ -391,7 +391,7 @@ fn transfer(
 }
 
 /// The newest downloaded version whose PBF file is complete.
-fn newest_source(data: &Path, region: &str) -> Result<String> {
+pub fn newest_source(data: &Path, region: &str) -> Result<String> {
     let dir = data.join("sources/osm").join(region);
     let mut found: Vec<String> = std::fs::read_dir(&dir)
         .with_context(|| {
@@ -408,7 +408,7 @@ fn newest_source(data: &Path, region: &str) -> Result<String> {
         kk: "толық бастапқы файл жоқ", ru: "нет полного исходного файла", en: "no complete source file"))
 }
 
-fn pbf_path(data: &Path, region: &str, version: &str) -> PathBuf {
+pub fn pbf_path(data: &Path, region: &str, version: &str) -> PathBuf {
     let stem = registry::region(region).map(registry::Region::file_stem);
     let stem = stem.unwrap_or(region);
     data.join("sources/osm")
@@ -475,7 +475,7 @@ fn blake3_of(path: &Path) -> Result<String> {
 
 /// The same file under another name, without a copy where possible. Finished
 /// files are only replaced, never written to, so they can be shared.
-fn share(from: &Path, to: &Path) -> Result<()> {
+pub fn share(from: &Path, to: &Path) -> Result<()> {
     let tmp = tempfile::tempdir_in(to.parent().context("no parent directory")?)?;
     let new = tmp.path().join("file");
     if std::fs::hard_link(from, &new).is_err() {
@@ -978,7 +978,7 @@ pub fn no_current(region: &str) -> String {
         en: "{region} has no current version")
 }
 
-fn current(dir: &Path) -> Option<String> {
+pub fn current(dir: &Path) -> Option<String> {
     let v = std::fs::read_to_string(dir.join("current")).ok()?;
     Some(v.trim().to_owned())
 }

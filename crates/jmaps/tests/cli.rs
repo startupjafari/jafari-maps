@@ -353,3 +353,117 @@ fn packages_travel_between_servers() {
     ok(&b, &["package", "trust", "--remove", "Отдел карт"]);
     fails(&b, &["package", "install", "2.jmp"]);
 }
+
+/// A day of changes as the source publishes them; `xml` goes into `modify`.
+fn day_of_changes(dir: &Path, number: i64, xml: &str) {
+    use std::io::Write;
+    use std::process::Stdio;
+    let dir = dir.join("000/005");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut gzip = Command::new("gzip")
+        .arg("-c")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let text = format!("<osmChange version=\"0.6\"><modify>{xml}</modify></osmChange>");
+    let mut to = gzip.stdin.take().unwrap();
+    to.write_all(text.as_bytes()).unwrap();
+    drop(to);
+    let packed = gzip.wait_with_output().unwrap().stdout;
+    let name = format!("{:03}", number % 1000);
+    std::fs::write(dir.join(format!("{name}.osc.gz")), packed).unwrap();
+    let day = 14 + number - 5206;
+    let state = format!("sequenceNumber={number}\ntimestamp=2026-12-{day}T00\\:00\\:00Z\n");
+    std::fs::write(dir.join(format!("{name}.state.txt")), state).unwrap();
+}
+
+#[test]
+fn daily_changes_make_a_new_extract_without_a_connection() {
+    use geosource::pbf::{BlockWriter, Header, PbfFile, Want, header};
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let head = Header {
+        // One o'clock on 14.12.2026.
+        replication_timestamp: Some(1_797_210_001),
+        ..Header::default()
+    };
+    let mut map = header(&head).unwrap();
+    let mut w = BlockWriter::default();
+    for id in 1..=9 {
+        let at = geocore::Coord::from_degrees(14.40 + id as f64 / 1000.0, 35.90);
+        w.node(id, at, [("name", "x")].into_iter());
+    }
+    map.extend(w.finish().unwrap());
+    std::fs::write(d.join("malta-261214.osm.pbf"), &map).unwrap();
+    let import = ["import", "malta", "--source", "osm", "--version", "261214"];
+    ok(d, &[&import[..], &["malta-261214.osm.pbf"]].concat());
+
+    let update = |more: &[&str]| {
+        let base = ["--mode", "air-gapped", "osm", "update", "malta"];
+        jmaps(
+            d,
+            &[&base[..], &["--no-build", "--from", "days"], more].concat(),
+        )
+    };
+    let failed = |word: &str| {
+        let o = update(&[]);
+        let e = String::from_utf8(o.stderr).unwrap();
+        assert!(!o.status.success() && e.contains(word), "{e}");
+    };
+    let days = d.join("days");
+    std::fs::create_dir(&days).unwrap();
+    failed("no changes in days");
+    let node =
+        |id: i64, lon: f64| format!("<node id=\"{id}\" version=\"2\" lat=\"35.9\" lon=\"{lon}\"/>");
+    day_of_changes(&days, 5206, &node(1, 14.5));
+    // In Malta; far away; moved out of it.
+    let mixed = node(20, 14.41) + &node(21, 90.0) + &node(3, 0.0);
+    day_of_changes(&days, 5207, &mixed);
+    day_of_changes(&days, 5209, &node(4, 14.42));
+    let sources = d.join("data/sources/osm/malta");
+    let versions = || {
+        let list = std::fs::read_dir(&sources).unwrap();
+        let name = |e: std::io::Result<std::fs::DirEntry>| e.unwrap().file_name();
+        let mut v: Vec<_> = list.map(|e| name(e).into_string().unwrap()).collect();
+        v.sort();
+        v
+    };
+    failed("number 5208 (000/005/208) are missing");
+    assert_eq!(versions(), [".update.lock", "261214"]);
+    day_of_changes(&days, 5208, "<node id=\"5\"");
+    failed("broken changes");
+    // What a stopped run leaves is not taken for an extract.
+    assert_eq!(versions(), [".update", ".update.lock", "261214"]);
+    day_of_changes(&days, 5208, &node(4, 14.43));
+
+    let o = update(&[]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(versions(), [".update.lock", "261214", "261217"]);
+    let new = sources.join("261217/malta-261217.osm.pbf");
+    let f = PbfFile::open(&new).unwrap();
+    assert_eq!(f.header.replication_sequence, Some(5209));
+    let mut nodes = Vec::new();
+    f.for_each_ordered(Want::NODES, |b| {
+        nodes.extend(b.nodes.iter().map(|n| (n.id, n.coord.lon)));
+        Ok(())
+    })
+    .unwrap();
+    let ids: Vec<i64> = nodes.iter().map(|n| n.0).collect();
+    assert_eq!(ids, [1, 2, 4, 5, 6, 7, 8, 9, 20]);
+    // Number 5206 was in the extract already; the last state wins.
+    assert_eq!((nodes[0].1, nodes[2].1), (144_010_000, 144_200_000));
+
+    // Once more: nothing new. The next day goes on from the number.
+    let bytes = std::fs::read(&new).unwrap();
+    let o = update(&[]);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("no new changes"));
+    assert_eq!(std::fs::read(&new).unwrap(), bytes);
+    day_of_changes(&days, 5210, "");
+    std::fs::remove_file(days.join("000/005/207.state.txt")).unwrap();
+    assert!(update(&[]).status.success());
+    assert!(sources.join("261218/malta-261218.osm.pbf").is_file());
+
+    let e = fails(d, &["--mode", "air-gapped", "osm", "update", "malta"]);
+    assert!(e.contains("air-gapped"), "{e}");
+}

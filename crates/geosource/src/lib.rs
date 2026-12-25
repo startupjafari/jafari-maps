@@ -6,6 +6,7 @@ pub mod fetch;
 pub mod geonames;
 pub mod geotiff;
 pub mod openaddresses;
+pub mod osc;
 pub mod outlines;
 pub mod overture;
 pub mod patient;

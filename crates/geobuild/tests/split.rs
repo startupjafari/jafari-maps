@@ -281,6 +281,18 @@ fn every_region_has_whole_ways_and_areas_and_nothing_else() {
         .collect();
     assert_eq!(left.len(), 2, "{left:?}");
 
+    // An extract knows by itself which nodes are its own.
+    for n in 0..cuts.len() {
+        let inside = geobuild::split::Inside::new(&cuts, n);
+        let own: BTreeSet<i64> = (p.nodes.iter())
+            .filter(|(_, c)| inside.contains(**c))
+            .map(|(id, _)| *id)
+            .collect();
+        assert!(own.is_subset(&expected(&p, &cuts, n)[0]));
+        let all = done.counts[n].nodes - done.counts[n].nodes_outside;
+        assert_eq!(own.len() as u64, all);
+    }
+
     // Broken off again and again, the extracts have the same objects.
     thread_local!(static CALLS: Cell<u32> = const { Cell::new(0) });
     let broken = options("broken", &|_| {

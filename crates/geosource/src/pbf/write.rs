@@ -12,10 +12,12 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 /// Objects in a block; the format asks for no more than about this many.
-const MAX_OBJECTS: usize = 8000;
+pub(crate) const MAX_OBJECTS: usize = 8000;
 /// Tags, references and members in a block, so that it stays far below the
 /// limit of 32 MiB.
-const MAX_WEIGHT: usize = 400_000;
+pub(crate) const MAX_WEIGHT: usize = 400_000;
+/// Bytes of texts in a block, for the same reason.
+const MAX_TEXTS: usize = 8 << 20;
 const LEVEL: i32 = 5;
 
 fn put(out: &mut Vec<u8>, mut v: u64) {
@@ -105,7 +107,7 @@ pub struct BlockWriter {
 
 impl BlockWriter {
     pub fn is_full(&self) -> bool {
-        self.count >= MAX_OBJECTS || self.weight >= MAX_WEIGHT
+        self.count >= MAX_OBJECTS || self.weight >= MAX_WEIGHT || self.table.len() >= MAX_TEXTS
     }
 
     pub fn is_empty(&self) -> bool {

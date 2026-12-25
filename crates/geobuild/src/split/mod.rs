@@ -24,10 +24,11 @@ mod runs;
 mod store;
 
 use anyhow::{Context, Result, bail, ensure};
-use geocore::Polygon;
 use geocore::varint::{self, Cursor};
+use geocore::{Coord, Polygon};
+use geosource::osc::is_whole_area;
 use geosource::pbf::{
-    self, Block, BlockWriter, Frame, Header, MemberKind, Tags, Want, parse_blob, parse_header_blob,
+    self, Block, BlockWriter, Frame, Header, MemberKind, Want, parse_blob, parse_header_blob,
 };
 use md5::{Digest, Md5};
 use place::{Places, Sets};
@@ -51,6 +52,33 @@ pub struct Cut {
     pub outline: Vec<Polygon>,
     /// It has only what no other extract has: for the rest of a continent.
     pub last: bool,
+}
+
+/// Which nodes one of several extracts has by their place: for bringing it up
+/// to date on its own.
+pub struct Inside {
+    sets: Sets,
+    places: Places,
+    region: u16,
+}
+
+impl Inside {
+    /// The extract `cuts[n]`. The others matter only if one of them is `last`.
+    pub fn new(cuts: &[Cut], n: usize) -> Self {
+        let sets = Sets::new(&[]);
+        let outlines: Vec<&[Polygon]> = cuts.iter().map(|c| &c.outline[..]).collect();
+        let last = cuts.iter().map(|c| c.last).collect();
+        Self {
+            places: Places::new(&outlines, last, &sets),
+            sets,
+            region: n as u16,
+        }
+    }
+
+    pub fn contains(&self, c: Coord) -> bool {
+        let set = self.places.at(c, &self.sets, &mut Vec::new());
+        set != 0 && self.sets.regions(set).contains(&self.region)
+    }
 }
 
 pub struct Options<'a> {
@@ -567,13 +595,6 @@ struct Run<'a> {
     outside: Vec<(i64, u16)>,
     /// Files to delete once the state no longer knows them.
     trash: Vec<String>,
-}
-
-/// Is all of a multipolygon needed where a part of it is? A continent or an
-/// ocean would bring its whole coast into every country.
-fn is_whole_area(tags: Tags) -> bool {
-    tags.get("type") == Some("multipolygon")
-        && !matches!(tags.get("place"), Some("continent" | "ocean"))
 }
 
 fn way_file(region: usize) -> String {

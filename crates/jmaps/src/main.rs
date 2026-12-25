@@ -4,6 +4,7 @@ mod batch;
 mod data;
 mod help;
 mod jobs;
+mod osm;
 mod package;
 mod server;
 mod split;
@@ -66,6 +67,9 @@ enum Command {
     /// Make the countries of the world from a planet file, batch by batch.
     #[command(subcommand)]
     World(batch::World),
+    /// Keep the map of a region up to date with OpenStreetMap.
+    #[command(subcommand)]
+    Osm(osm::Osm),
     /// Show what changed on the map between two built versions.
     Diff {
         region: String,
@@ -111,6 +115,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Territory(o) => world::territory(&cli.data, &o),
         Command::Base { version } => world::base(&cli.data, version.as_deref()),
         Command::World(w) => batch::run(&cli.data, w),
+        Command::Osm(o) => osm::run(&cli.data, &o, || may_connect(cli.mode)),
         Command::Diff {
             region,
             old,
