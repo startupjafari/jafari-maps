@@ -34,4 +34,10 @@ docs/SOURCES.md and are shown with every layer. Samples of answers in
 crates/dataengine/tests/data keep the licenses of their sources (see the
 README there).
 
+The hexagonal grid (crates/hexgrid) is an own implementation compatible with H3.
+Its tables (crates/hexgrid/src/tables.rs) and samples of test files
+(crates/hexgrid/tests/data) are taken from uber/h3 v4.6.0,
+https://github.com/uber/h3, Copyright 2017-2021 Uber Technologies, Inc., Apache
+License, Version 2.0; changed: other coordinates, selected and reformatted.
+
 Flag images: flag-icons, Copyright (c) 2013 Panayiotis Lipiridis, MIT License.
