@@ -70,3 +70,61 @@ async fn a_place_far_away_or_none_is_refused() {
         assert_eq!(r.status, 400, "{q}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn passes_over_a_place() {
+    let s = server(|_, c| c.mode = crate::Mode::AirGapped).await;
+    let mut guest = s.client();
+    let r = guest.get(&format!("{LIVE}/passes?lon=71.4&lat=51.1")).await;
+    assert_eq!(code(&r), refusal(409, "air_gapped"));
+    let dir = s.config.engine_dir().join("live");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Made up, of the day before.
+    let epoch = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(20);
+    let row = |name: &str, epoch, motion, id| {
+        format!("{name},1998-067A,{epoch},{motion},.0005,51.6,247.4,130.5,325.0,{id},.15E-3\n")
+    };
+    let old = epoch - jiff::SignedDuration::from_hours(300);
+    std::fs::write(
+        dir.join("satellites.csv"),
+        "OBJECT_NAME,OBJECT_ID,EPOCH,MEAN_MOTION,ECCENTRICITY,INCLINATION,RA_OF_ASC_NODE,ARG_OF_PERICENTER,MEAN_ANOMALY,NORAD_CAT_ID,BSTAR\n"
+            .to_owned()
+            + &row("ISS (ZARYA)", epoch, 15.49, 1)
+            + &row("ISS (UNITY)", epoch, 15.49, 2)
+            + &row("CSS (TIANHE)", old, 15.6, 3)
+            + &row("METEOR-M2 3", epoch, 14.2, 4),
+    )
+    .unwrap();
+    let url = format!("{LIVE}/passes?lon=71.4&lat=51.1");
+    let r = guest.get(&url).await;
+    assert_eq!(r.status, 200, "{r:?}");
+    assert!(r.header("etag").len() > 10);
+    let v = r.json();
+    let passes = v["passes"].as_array().unwrap();
+    assert!((4..=16).contains(&passes.len()), "{v}");
+    for p in passes {
+        assert_eq!((&p["id"], &p["kind"]), (&json!(1), &json!("station")));
+        assert_eq!(p["eye"], json!(!p["lit"].is_null()));
+        assert!(p["highest"]["elevation"].as_f64().unwrap() >= 10.0);
+        assert!(p["start"]["time"].as_str() < p["end"]["time"].as_str());
+    }
+    assert_eq!(v["outdated"][0]["id"], 3);
+    assert_eq!(v["source"]["attribution"], "CelesTrak");
+    // One that was asked for is told of whatever it is, and nobody says that it is seen.
+    let v = guest.get(&format!("{url}&satellite=4")).await.json();
+    let passes = v["passes"].as_array().unwrap();
+    assert!(passes.len() > 10);
+    assert!(passes.iter().all(|p| p["id"] == 4 && p["eye"] == false));
+    let r = guest.get(&format!("{url}&satellite=7")).await;
+    assert_eq!(r.status, 404);
+    for q in [
+        "",
+        "lon=1",
+        "lon=200&lat=0",
+        "lon=0&lat=NaN",
+        "lon=0&lat=0&x=1",
+    ] {
+        let r = guest.get(&format!("{LIVE}/passes?{q}")).await;
+        assert_eq!(r.status, 400, "{q}");
+    }
+}

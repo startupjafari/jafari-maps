@@ -1,3 +1,4 @@
+import type { LngLat } from '@jafari/maps';
 import type { ApiError } from '../../lib/api';
 import { type Aircraft, SAT_KINDS, type SatKind, type Satellites, type Sight } from '../../lib/flyers';
 import { createStore, useStore } from '../../lib/store';
@@ -24,6 +25,9 @@ export function kindsAfter(hidden: readonly SatKind[], k: SatKind): SatKind[] {
   return next.length === SAT_KINDS.length ? [] : next;
 }
 export const toggleKind = (k: SatKind) => sky.set({ hidden: kindsAfter(sky.get().hidden, k) });
+
+/** The place whose card a satellite was opened from. */
+export const chosen: { now: { id: number; at: LngLat; name: string } | null } = { now: null };
 
 /** The one that was pressed on the map is in view: its card does not move the map. */
 export const pressed = { id: '' };

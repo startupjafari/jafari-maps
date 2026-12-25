@@ -385,6 +385,17 @@ impl Engine {
         self.core.satellite(id, number)
     }
 
+    /// When satellites pass over a longitude and latitude: the one of this
+    /// number, or stations and satellites of Kazakhstan.
+    pub fn passes(
+        &self,
+        id: &str,
+        place: [f64; 2],
+        satellite: Option<u32>,
+    ) -> Result<Arc<live::Passes>> {
+        self.core.passes(id, place, satellite)
+    }
+
     /// Aircraft within so many metres of a longitude and latitude; without them,
     /// the most common models of the whole world.
     pub fn aircraft(&self, id: &str, around: Option<([f64; 2], f64)>) -> Result<live::Sight> {

@@ -2372,6 +2372,41 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/live/passes:
+    get:
+      tags: [sources]
+      operationId: livePasses
+      summary: Когда спутники пролетят над местом
+      description: >-
+        Расчёт по SGP4 из тех же элементов орбит, без преломления света и без учёта рельефа и домов. Без `satellite` — космические
+        станции (одна запись на станцию) и спутники Казахстана на 48 часов вперёд, с ним — этот спутник на 5 суток. Элементы
+        низких орбит годятся 7 суток, остальных — 30: дальше ничего не рассчитывается. Место округляется до сотых долей градуса,
+        ответ хранится 10 минут.
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - { name: lon, in: query, required: true, schema: { type: number, minimum: -180, maximum: 180 } }
+        - { name: lat, in: query, required: true, schema: { type: number, minimum: -90, maximum: 90 } }
+        - { name: satellite, in: query, description: Номер в каталоге NORAD., schema: { type: integer, minimum: 0 } }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Passes' }
+        '304': { description: Ответ не изменился }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/live/aircraft:
     get:
       tags: [sources]
@@ -3598,6 +3633,72 @@ components:
         apogee: { type: [number, 'null'], description: Километры над Землёй. }
         perigee_height: { type: [number, 'null'], description: Километры над Землёй. }
         radar: { type: [number, 'null'], description: 'Радиолокационное сечение, м².' }
+        source: { $ref: '#/components/schemas/LiveSource' }
+    SkyLook:
+      type: object
+      required: [time, azimuth, elevation]
+      properties:
+        time: { type: string, format: date-time }
+        azimuth: { type: number, description: 'Градусы от севера через восток.' }
+        elevation: { type: number, description: Градусы над горизонтом. }
+    Passes:
+      type: object
+      required: [fetched, from, to, above, passes, always, outdated, source]
+      properties:
+        fetched: { type: string, format: date-time, description: Когда сервер получил элементы орбит. }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time, description: До какого времени рассчитано. }
+        above: { type: number, description: 'Пролёт — пока спутник не ниже стольких градусов над горизонтом.' }
+        passes:
+          type: array
+          description: По времени начала.
+          items:
+            type: object
+            required: [id, name, kind, start, highest, end, lit, eye]
+            properties:
+              id: { type: integer }
+              name: { type: string }
+              kind: { type: string }
+              start:
+                description: Нет — поднялся больше чем за сутки до начала расчёта.
+                oneOf: [{ $ref: '#/components/schemas/SkyLook' }, { type: 'null' }]
+              highest: { $ref: '#/components/schemas/SkyLook' }
+              end:
+                description: Нет — опустится больше чем через сутки после конца расчёта.
+                oneOf: [{ $ref: '#/components/schemas/SkyLook' }, { type: 'null' }]
+              lit:
+                description: 'Самая долгая часть пролёта, когда спутник освещён Солнцем, а у наблюдателя темно (Солнце ниже −6°), от 30 секунд.'
+                oneOf:
+                  - type: object
+                    required: [start, highest, end]
+                    properties:
+                      start: { $ref: '#/components/schemas/SkyLook' }
+                      highest: { $ref: '#/components/schemas/SkyLook' }
+                      end: { $ref: '#/components/schemas/SkyLook' }
+                  - { type: 'null' }
+              eye: { type: boolean, description: 'Видно глазом при ясном небе: станция с `lit`. О яркости других спутников данных нет.' }
+        always:
+          type: array
+          description: Спутники, которые не заходят, и где они сейчас.
+          items:
+            type: object
+            required: [id, name, kind, azimuth, elevation]
+            properties:
+              id: { type: integer }
+              name: { type: string }
+              kind: { type: string }
+              azimuth: { type: number }
+              elevation: { type: number }
+        outdated:
+          type: array
+          description: Спутники, элементы орбит которых слишком старые для расчёта.
+          items:
+            type: object
+            required: [id, name, kind]
+            properties:
+              id: { type: integer }
+              name: { type: string }
+              kind: { type: string }
         source: { $ref: '#/components/schemas/LiveSource' }
     AircraftAround:
       type: object

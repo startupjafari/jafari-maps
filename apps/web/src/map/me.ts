@@ -5,7 +5,8 @@ import { createStore, useStore } from '../lib/store';
 
 /** The position is asked for only when a button is pressed, is kept in memory
  *  and is never sent anywhere except as a point of a route the user asks for
- *  or, on the way, as the start of a new one. */
+ *  or, on the way, as the start of a new one, and to ten kilometres in the card
+ *  of a satellite, to our own server, for when it passes. */
 interface Me {
   position: LngLat | null;
   accuracy: number;

@@ -8,7 +8,7 @@ icon = "satellite"
 shape = "point"
 kind = "observation"
 bbox = [-180.0, -90.0, 180.0, 90.0]
-# Asked only while somebody has the satellites on the map.
+# Asked only while somebody has the satellites on the map or looks what will pass over a place.
 live = "satellites"
 
 [names]

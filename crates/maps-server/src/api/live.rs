@@ -13,7 +13,7 @@ use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::{Extension, Json};
 use dataengine::SourceState;
-use dataengine::live::Kind;
+use dataengine::live::{ABOVE, Kind, Look, Stretch, Who};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -112,6 +112,79 @@ pub async fn satellite(
         Ok(Json(out))
     })
     .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Over {
+    lon: f64,
+    lat: f64,
+    /// Number in the catalogue.
+    satellite: Option<u32>,
+}
+
+fn look(l: &Look) -> Value {
+    let round = |v: f64| (v * 10.0).round() / 10.0;
+    json!({
+        "time": time(l.time.round() as i64),
+        "azimuth": round(l.azimuth) % 360.0,
+        "elevation": round(l.elevation),
+    })
+}
+
+pub async fn passes(
+    State(app): State<Arc<App>>,
+    Extension(p): Extension<Principal>,
+    Query(q): Query<Over>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    if !(-180.0..=180.0).contains(&q.lon) || !(-90.0..=90.0).contains(&q.lat) {
+        return Err(ApiError::bad_request("lon and lat in degrees"));
+    }
+    let answer = work(&app, move |app| {
+        let s = app.shown_source(SATELLITES, &p)?;
+        let told = app
+            .engine()?
+            .passes(SATELLITES, [q.lon, q.lat], q.satellite)?;
+        let who = |id: u32| told.satellites.iter().find(|w| w.id == id);
+        let with = |id: u32, more: Value| {
+            let mut v = json!(who(id));
+            if let (Some(v), Value::Object(more)) = (v.as_object_mut(), more) {
+                v.extend(more);
+            }
+            v
+        };
+        let stretch = |l: &Stretch| {
+            json!({
+                "start": look(&l.start), "highest": look(&l.highest), "end": look(&l.end),
+            })
+        };
+        let station = |id| who(id).is_some_and(|w: &Who| w.kind == Kind::Station);
+        Answer::new(
+            &json!({
+                "fetched": time(told.fetched),
+                "from": time(told.from as i64),
+                "to": time(told.to as i64),
+                "above": ABOVE,
+                "passes": told.passes.iter().map(|p| with(p.satellite, json!({
+                    "start": p.start.as_ref().map(look),
+                    "highest": look(&p.highest),
+                    "end": p.end.as_ref().map(look),
+                    "lit": p.lit.as_ref().map(stretch),
+                    // How bright the others are nobody has published.
+                    "eye": p.lit.is_some() && station(p.satellite),
+                }))).collect::<Vec<_>>(),
+                "always": told.always.iter().map(|(id, l)| with(*id, json!({
+                    "azimuth": look(l)["azimuth"], "elevation": look(l)["elevation"],
+                }))).collect::<Vec<_>>(),
+                "outdated": told.outdated.iter().map(|id| with(*id, json!({}))).collect::<Vec<_>>(),
+                "source": source(&s),
+            }),
+            None,
+        )
+    })
+    .await?;
+    Ok(answer.send(&headers))
 }
 
 #[derive(Deserialize)]

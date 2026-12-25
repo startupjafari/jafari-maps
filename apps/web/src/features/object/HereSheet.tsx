@@ -12,6 +12,7 @@ import { type PinSpec, reveal, useMap, usePins } from '../../map/controller';
 import { routeWith } from '../route/store';
 import { Failure, HitBody, ListSkeleton } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
+import { PassesHere } from '../sky/Passes';
 import { PointForecasts } from '../weather/PointForecast';
 import { ElevationFact } from './ElevationFact';
 import { SaveButton } from './ObjectSheet';
@@ -81,6 +82,7 @@ export function HereSheet({ point, onClose }: { point: LngLat; onClose(): void }
           )}
         </div>
       )}
+      <PassesHere point={point} name={name} />
     </Sheet>
   );
 }

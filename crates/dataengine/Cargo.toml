@@ -32,6 +32,8 @@ rustls-native-certs.workspace = true
 # Reading GeoPackage out of memory, with limits.
 rusqlite = { workspace = true, features = ["serialize", "limits", "hooks"] }
 jiff.workspace = true
+# Orbits of satellites (MIT), as in the map.
+sgp4 = { version = "2.4", default-features = false, features = ["std"] }
 zeroize.workspace = true
 tracing.workspace = true
 

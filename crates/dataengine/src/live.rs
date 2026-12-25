@@ -3,9 +3,11 @@
 //! The limits of the sources are kept over restarts.
 
 mod aircraft;
+mod passes;
 mod satellites;
 
 pub use aircraft::{Aircraft, Sight};
+pub use passes::{ABOVE, Look, Pass, Passes, Stretch, Who};
 pub use satellites::{Kind, Satellite, SatelliteCard, Satellites};
 
 use crate::definition::Live;
@@ -22,6 +24,7 @@ use std::time::Duration;
 pub struct Sky {
     satellites: Mutex<satellites::Shelf>,
     aircraft: Mutex<aircraft::Air>,
+    passes: passes::Told,
 }
 
 /// When a file was asked for and when it came, seconds since 1970.

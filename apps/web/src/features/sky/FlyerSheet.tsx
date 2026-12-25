@@ -18,6 +18,7 @@ import { SourceLine, useNow } from '../layers/Fresh';
 import { Failure } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { why } from './FlyersBar';
+import { PassesOf, useCenter } from './Passes';
 import { pressed, useSky } from './store';
 import './sky.css';
 
@@ -121,6 +122,7 @@ function OfSatellite({ id, onClose }: { id: string; onClose(): void }) {
   const s = satellites?.byId.get(Number(id));
   const place = usePlace(s ? { kind: 'satellite', key: s.id } : null);
   const { data, error, reload } = useLoad(s ? `satellite ${id}` : null, (signal) => getSatellite(id, signal));
+  const center = useCenter(id);
   const find = useFind(id, place, (z) => Math.min(z, 3));
   const close = { id: `satellite/${id}`, onClose };
   if (!s) {
@@ -136,6 +138,7 @@ function OfSatellite({ id, onClose }: { id: string; onClose(): void }) {
           {c.find}
         </Button>
       </div>
+      <PassesOf satellite={s} center={center} />
       <dl className="facts">
         <Row label={c.over}>{place && <span className="jm-num">{formatCoords(place.position, 2)}</span>}</Row>
         {data && (

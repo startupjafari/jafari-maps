@@ -63,3 +63,16 @@
     display: none;
   }
 }
+/* Passes over a place */
+.pass__words {
+  white-space: normal;
+  text-wrap: pretty;
+}
+.pass__seen {
+  color: var(--jf-success-text);
+  font-size: var(--jm-text-small);
+  font-weight: 550;
+}
+.row > svg.pass__eye {
+  color: var(--jf-success-text);
+}
