@@ -1,3 +1,4 @@
+import type { Language } from '@jafari/maps';
 import { useMemo } from 'react';
 import { useLang } from '../../i18n';
 import { analyticsDict } from '../../i18n/analytics';
@@ -28,6 +29,9 @@ export function HeatKey() {
   );
 }
 
+/** The steps stand close together: large ones are short, the list for the screen reader has them whole. */
+const step = (lang: Language, v: number) => (v < 100_000 ? bound(lang, v, 2) : new Intl.NumberFormat(lang, { notation: 'compact', maximumSignificantDigits: 2 }).format(v));
+
 /** The colours in a row, for the island on the map. */
 export function Strip({ shown }: { shown: Shown }) {
   const lang = useLang();
@@ -43,7 +47,7 @@ export function Strip({ shown }: { shown: Shown }) {
         {scale.from.map((v, i) => (
           <span key={v}>
             <i style={paint(scale.colors[i]!, shown.look)} />
-            <b className="jm-num">{i === 0 && v > 0 && v < 0.01 && scale.from.length > 1 ? `<${bound(lang, scale.from[1]!, 2)}` : bound(lang, v, 2)}</b>
+            <b className="jm-num">{i === 0 && v > 0 && v < 0.01 && scale.from.length > 1 ? `<${bound(lang, scale.from[1]!, 2)}` : step(lang, v)}</b>
           </span>
         ))}
       </div>
