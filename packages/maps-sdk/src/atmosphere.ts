@@ -7,7 +7,7 @@ const wrap = (d: number) => ((((d + 180) % 360) + 360) % 360) - 180;
 /** Years the formulas of the Sun are good for. */
 const YEARS = [Date.UTC(1900, 0), Date.UTC(2100, 0)] as const;
 
-function moment(at: Date): number {
+export function moment(at: Date): number {
   const t = at instanceof Date ? at.getTime() : NaN;
   if (!(t >= YEARS[0] && t < YEARS[1])) throw new TypeError('A date from 1900 to 2099 is needed');
   return t;
@@ -113,6 +113,16 @@ export class Ambience {
     const engine = this.host.engine();
     if (engine) this.push(engine);
     this.tick();
+    this.host.wake();
+  }
+
+  /** The Sun of a show: it moves with every frame, and nothing else changes. */
+  shineAt(at: Date): void {
+    const { sun } = this.atmosphere;
+    if (!(sun instanceof Date)) return this.set({ sun: at });
+    this.atmosphere.sun = new Date(moment(at));
+    const engine = this.host.engine();
+    if (engine) this.shine(engine);
     this.host.wake();
   }
 

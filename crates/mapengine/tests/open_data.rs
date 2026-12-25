@@ -5,7 +5,7 @@ use geoformat::tile::{Tile, TileFeature, TileGeom, TileLayer, Value, keys};
 use mapengine::camera::{Camera, Projection, World};
 use mapengine::cover::Coverage;
 use mapengine::overlay::{Overlay, OverlayKind, Styles};
-use mapengine::picture::Picture;
+use mapengine::picture::{Picture, Side};
 use mapengine::prepare::prepare;
 use mapengine::style::{SCENE, Theme};
 
@@ -52,6 +52,7 @@ fn picture(min_zoom: u8, max_zoom: u8) -> Picture {
         opacity: 1.0,
         order: 0,
         night: false,
+        side: Side::Both,
     }
 }
 
@@ -462,4 +463,62 @@ fn hidden_classes_are_not_drawn_and_not_found() {
     b.engine.set_class_opacity(Class::LAKE, 1.0);
     settle(&mut b, "", |_| None);
     assert_eq!(found(&mut b, lake), Some(Class::LAKE));
+}
+
+#[test]
+fn a_divider_shows_each_picture_on_its_side() {
+    for (projection, zoom, bearing, pitch) in [
+        (Projection::Mercator, 3.4, 0.0, 0.0),
+        (Projection::Mercator, 3.4, 30.0, 55.0),
+        (Projection::Globe, 3.0, 0.0, 0.0),
+    ] {
+        let mut b = Bench::new([400, 400], 1.0);
+        b.engine.set_projection(projection);
+        b.engine.jump(Camera {
+            bearing,
+            pitch,
+            ..camera(zoom)
+        });
+        let sided = |side| Picture {
+            side,
+            ..picture(1, 5)
+        };
+        for (id, side, colour) in [("old", Side::Left, RED), ("new", Side::Right, GREEN)] {
+            b.engine.set_picture(id, Some(sided(side)), true);
+            settle(&mut b, id, |_| Some(plain(colour)));
+        }
+        // Without a divider the upper one covers the other.
+        let whole = b.picture();
+        let row = SIDE / 2;
+        let inside = |x: &usize| [RED, GREEN].iter().any(|c| at(&whole, *x, row) == c[..3]);
+        let seen: Vec<usize> = (0..SIDE).filter(inside).collect();
+        assert!(seen.len() > 100 && seen.iter().all(|x| at(&whole, *x, row) == GREEN[..3]));
+
+        for share in [0.5, 0.3751, 0.6] {
+            b.engine.set_compare(Some(share));
+            settle(&mut b, "old", |_| None);
+            let px = b.picture();
+            let border = (share * SIDE as f64).round() as usize;
+            for y in [row - 20, row, row + 20] {
+                // The software renderer may share the last pixel before it.
+                let sharp = seen.iter().filter(|x| **x + 1 != border);
+                for x in sharp.filter(|x| at(&whole, **x, y) == GREEN[..3]) {
+                    let want = if *x < border { RED } else { GREEN };
+                    assert_eq!(at(&px, *x, y), want[..3], "{projection:?} {share} {x} {y}");
+                }
+            }
+            // The ground beside the pictures is the same on both sides.
+            assert!((0..SIDE).all(|x| at(&px, x, 0) == at(&whole, x, 0)));
+        }
+        // Both ends, and back to where it was.
+        for (share, colour) in [(0.0, GREEN), (1.0, RED)] {
+            b.engine.set_compare(Some(share));
+            b.frame(16.0);
+            assert_eq!(at(&b.picture(), row, row), colour[..3]);
+        }
+        b.engine.set_compare(None);
+        b.frame(16.0);
+        assert!(b.picture() == whole);
+        assert!(b.engine.idle());
+    }
 }

@@ -18,6 +18,9 @@ pub struct Animation {
     delta: [f64; 2],
     start: f64,
     duration: f64,
+    /// Of the way as people see it: one unit makes the picture 2.7 times
+    /// larger, or moves it by about its own width.
+    length: f64,
     path: Path,
 }
 
@@ -42,6 +45,7 @@ impl Animation {
             delta: shortest(from.center, to.center),
             start: now,
             duration: duration.max(0.0),
+            length: 0.0,
             path: Path::Ease,
         }
     }
@@ -68,8 +72,24 @@ impl Animation {
             a.path = Path::Fly { u, r0, s, w0 };
             s
         };
+        a.length = s;
         a.duration = (s * 700.0).clamp(300.0, 3500.0);
         a
+    }
+
+    /// How long a flight takes that is there to be watched, ms.
+    pub fn leisure(&self) -> f64 {
+        let turned = turn(self.from.bearing, self.to.bearing).abs() / 90.0;
+        let tilted = (self.to.pitch - self.from.pitch).abs() / 45.0;
+        (self.length.max(turned).max(tilted) * 1100.0).clamp(600.0, 9000.0)
+    }
+
+    /// The camera at a part of the time, 0..=1.
+    pub fn part(&self, k: f64) -> Camera {
+        if k >= 1.0 {
+            return self.to;
+        }
+        self.at(self.start + self.duration * k.max(0.0))
     }
 
     pub fn finished(&self, now: f64) -> bool {
@@ -193,6 +213,35 @@ mod tests {
             .map(|i| an.at(an.duration * f64::from(i) / 100.0).zoom)
             .fold(99.0, f64::min);
         assert!(low < 7.0, "{low}");
+    }
+
+    #[test]
+    fn a_path_can_be_walked_at_any_pace() {
+        let (globe, city) = (cam(20.0, 30.0, 1.5), cam(76.9, 43.2, 14.0));
+        let an = Animation::fly(globe, city, 0.0, 1000.0);
+        assert_eq!(an.part(1.0), city);
+        assert_eq!(an.part(2.0), city);
+        assert!((an.part(0.0).zoom - 1.5).abs() < 1e-9);
+        assert_eq!(an.part(0.5), an.at(an.duration / 2.0));
+        assert!(
+            (4000.0..=9000.0).contains(&an.leisure()),
+            "{}",
+            an.leisure()
+        );
+        // No step of it is a jump: 60 frames a second.
+        let n = (an.leisure() / 16.7) as usize;
+        let path: Vec<Camera> = (0..=n).map(|i| an.part(i as f64 / n as f64)).collect();
+        for w in path.windows(2) {
+            let shift = (w[1].center.x - w[0].center.x).hypot(w[1].center.y - w[0].center.y);
+            assert!((w[1].zoom - w[0].zoom).abs() < 0.12);
+            assert!(shift * 512.0 * w[0].zoom.exp2() < 60.0);
+        }
+        // Turning on the spot takes time as well.
+        let turned = Camera {
+            bearing: -10.0,
+            ..city
+        };
+        assert!(Animation::fly(city, turned, 0.0, 1000.0).leisure() >= 2000.0);
     }
 
     #[test]

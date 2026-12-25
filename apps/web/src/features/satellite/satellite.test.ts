@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest';
 import { pictureDate } from '../../i18n/satellite';
 import { imageUrl, readCatalog, readDates } from '../../lib/catalog';
-import { dayOf, deepest, isPicture, metresPerPixel, seenFrom, shownAt } from './days';
+import { dateOf, dayOf, deepest, isPicture, metresPerPixel, onDate, pairOf, seenFrom, shownAt } from './days';
+import { halfAt } from './half';
 
 const layer = (raster: object = {}, more: object = {}) =>
   readCatalog({
@@ -57,4 +58,34 @@ test('a date is as exact as the picture', () => {
   expect(pictureDate('ru', at('2000-12-01'), 'year')).toBe('декабрь 2000 – ноябрь 2001');
   // By UTC, wherever the reader is.
   expect(pictureDate('kk', at('2026-08-01'), 'day')).toMatch(/^01\.08\.2026|^1\.08\.2026/);
+});
+
+test('a date of the address finds the picture of this server', () => {
+  const r = layer().raster;
+  expect(['2023-07-04', '2024-01-01', '2010-01-01', '2040-01-01'].map((d) => onDate(r, d)?.version)).toEqual(['2', '2', '1', '3']);
+  expect(onDate(r, undefined)).toBeNull();
+  expect(dateOf(r!.versions[0]!)).toMatch(/^20\d\d-\d\d-\d\d$/);
+});
+
+test('two pictures are compared: what the address says, otherwise the earliest and the one on the map', () => {
+  const l = layer();
+  const other = layer({ versions: [{ version: 7, at: '2016-01-01', current: true }] }, { id: 'other' });
+  const right = { layer: l, day: dayOf(l.raster, '3')! };
+  const sides = (p: ReturnType<typeof pairOf>) => p && [p.left.layer.id, p.left.day.version, p.right.day.version];
+  expect(pairOf([l], right, null, null)).toBeNull();
+  expect(pairOf([l], null, 0.5, null)).toBeNull();
+  expect(sides(pairOf([l, other], right, 0.5, null))).toEqual(['hls', '1', '3']);
+  const halves = (layer: string, day: string) => [{ layer, day }, { layer: 'hls', day: '2026-09-10' }] as const;
+  expect(sides(pairOf([l, other], right, 0.5, halves('hls', '2023-07-04')))).toEqual(['hls', '2', '3']);
+  expect(sides(pairOf([l, other], right, 0.5, halves('other', '2016-01-01')))).toEqual(['other', '7', '3']);
+  // This server does not have such a source.
+  expect(sides(pairOf([l, other], right, 0.5, halves('gone', '2023-07-04')))).toEqual(['hls', '1', '3']);
+});
+
+test('a side says the real date of the place, or that there is none', () => {
+  const l = layer();
+  const half = { layer: l, day: dayOf(l.raster, '3')! };
+  const say = (at2: [number, number], zoom: number, load: Parameters<typeof halfAt>[3]) => halfAt(half, at2, zoom, load, 'ru');
+  expect(say([77, 43.5], 10, { data: days, error: null })).toEqual({ text: pictureDate('ru', at('2023-07-04'), 'day'), at: at('2023-07-04') });
+  for (const x of [say([77, 43.5], 3, { data: days, error: null }), say([10, 10], 10, { data: days, error: null }), say([77, 43.5], 10, { data: [], error: null }), say([77, 43.5], 10, { error: null }), say([77, 43.5], 10, { error: new Error() })]) expect(x.at).toBeNull();
 });

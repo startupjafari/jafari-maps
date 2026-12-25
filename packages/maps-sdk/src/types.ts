@@ -60,9 +60,15 @@ export interface Relief {
   contours: boolean;
   /** Mountains rise when the map is tilted, from zoom 7. Not on the globe. */
   surface: boolean;
-  /** How many times higher the raised mountains are, 1..3. Default 1. */
+  /**
+   * How many times higher the raised mountains are, 1..3. Default 1. Buildings keep their height, `elevation` tells the true one: an
+   * application that sets this says so.
+   */
   exaggeration?: number;
-  /** Colours for how steep the ground is. */
+  /**
+   * Colours for how steep the ground is, from zoom 7.5: `SLOPE_CLASSES`. Counted from the heights of the dataset, true whatever
+   * `exaggeration` is. On a small map each height is an average of much ground, so slopes look gentler than they are.
+   */
   slopes?: boolean;
 }
 
@@ -315,17 +321,21 @@ export interface Shot {
   zoom?: number;
   bearing?: number;
   pitch?: number;
-  /** Of the way here. */
+  /** Of the way here, up to an hour; without it as long as the way needs, 0.6 to 9 s. 0: at once. */
   ms?: number;
-  /** Milliseconds to stay. */
+  /** Milliseconds to stay, up to an hour. Default 0, with `orbit` 80 for a degree. */
   hold?: number;
+  /** Where the Sun of `setAtmosphere` comes to on the way here. Within a day it moves there, to another day it changes at once. */
   sun?: Date;
-  /** Degrees to turn around the centre while it stays. */
+  /** Degrees to turn around the centre while it stays, clockwise. */
   orbit?: number;
 }
 export interface Playback {
+  /** `stopped`: by `stop`, a gesture, any other call that moves the camera, or another show. */
   done: Promise<'finished' | 'stopped'>;
+  /** The camera, and the Sun of the last shot, stay where they are. */
   stop(): void;
+  /** The camera stands and no frames are drawn; a gesture still ends the show. */
   pause(on: boolean): void;
 }
 
@@ -350,7 +360,7 @@ export interface ImageOverlay {
    * a Sun they are neither shown nor asked for. Default `always`.
    */
   light?: 'always' | 'night';
-  /** Of the divider that `setCompare` puts on the map. Default `both`. */
+  /** Of the divider that `setCompare` puts on the map; without one the layer is on the whole map. Default `both`. */
   side?: 'both' | 'left' | 'right';
 }
 
@@ -482,7 +492,6 @@ export interface JafariMap {
    * The data is a surface model: roofs and tree tops count as ground.
    */
   elevation(p: LngLat): number | null;
-  /** Methods marked "not yet" throw a `TypeError` in this version. */
   atmosphere(): Atmosphere;
   /** What is left out stays as it is. A wrong value is a `TypeError` and changes nothing. With `performance` there are no stars and no air. */
   setAtmosphere(a: Partial<Atmosphere>): void;
@@ -493,7 +502,10 @@ export interface JafariMap {
   setSpin(speed: number): void;
   /** The speed of `setSpin`; 0 when something has ended it. */
   spin(): number;
-  /** Not yet. Where the divider stands, 0..1 of the width; `null`: there is none. */
+  /**
+   * A divider at 0..1 of the width of the map: image overlays with a `side` end at it, on the globe and on raised mountains as well, where
+   * it stays a straight line of the screen. The map draws no line and no handle, the application does. `null`: there is none.
+   */
   setCompare(at: number | null): void;
   /**
    * Particles that go with the wind; with `prefers-reduced-motion` and with `performance` arrows. Their speed and length follow
@@ -501,8 +513,12 @@ export interface JafariMap {
    * default 800. `density` 0.1..3, default 1. Without `color` it suits the theme.
    */
   setWind(f: WindField | null, o?: { color?: string; density?: number; ms?: number }): void;
-  /** Not yet. Shows one shot after another until a gesture stops it. */
-  play(shots: readonly Shot[], o?: { loop?: boolean }): Playback;
+  /**
+   * Leads the camera from one shot to the next, the first one from where it is now. A gesture ends the show. While the camera stands no
+   * frames are drawn. With `prefers-reduced-motion` places change without a flight and nothing turns. 1..1000 shots; a wrong value is a
+   * `TypeError` and nothing moves. `onShot` is called when the camera sets off, with the number of the shot.
+   */
+  play(shots: readonly Shot[], o?: { loop?: boolean; onShot?(index: number): void }): Playback;
   /**
    * Buildings to stand out, whole, with all their parts; the id of a part stands for its building. Ids are those of `queryFeatures`; an
    * organisation that is mapped as a building shares its id. Other objects are left as they are. `[]`: none. A wrong id is a `TypeError`.

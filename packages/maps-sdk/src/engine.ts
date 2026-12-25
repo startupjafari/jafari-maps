@@ -14,6 +14,13 @@ export interface Engine {
   ease(lng: number, lat: number, zoom: number, bearing: number, pitch: number, now: number, ms: number): void;
   fly(lng: number, lat: number, zoom: number, bearing: number, pitch: number, now: number): void;
   stop(): void;
+  /** Puts the camera at a part of the time, 0..1, of the flight between two of them. */
+  travel(from: Float64Array, to: Float64Array, k: number): void;
+  travel_time(from: Float64Array, to: Float64Array): number;
+  /** The led camera stands. */
+  rest(): void;
+  /** False when something else has taken the camera since `travel`. */
+  guided(): boolean;
   drag(x0: number, y0: number, x1: number, y1: number): void;
   adjust(x: number, y: number, zoom: number, bearing: number, pitch: number): void;
   fling(vx: number, vy: number, zoom: number, bearing: number, x: number, y: number, now: number): void;
@@ -35,6 +42,9 @@ export interface Engine {
   set_globe(on: boolean): void;
   set_terrain(bbox: Float64Array, maxZoom: number): void;
   set_relief(shading: boolean, contours: boolean, surface: boolean): void;
+  set_slopes(on: boolean): void;
+  /** 1..3. */
+  set_exaggeration(times: number): void;
   /** NaN when not known. */
   elevation(lng: number, lat: number): number;
   set_reduced_motion(on: boolean): void;
@@ -45,7 +55,9 @@ export interface Engine {
   ring_overlay(id: string, ends: Uint32Array, partColors: Uint8Array, partCounts: Uint32Array, colors: Uint8Array, background: Float32Array, track: Float32Array): void;
   /** Lists are empty or have an entry for every part; `icons` counts from 1 in `names`. Before `cluster_overlay`. */
   style_overlay(id: string, counts: Uint32Array, colors: Uint8Array, widths: Float32Array, icons: Uint8Array, names: string[], ink: Float32Array, inks: Uint8Array): void;
-  set_picture(id: string, bbox: Float64Array, minZoom: number, maxZoom: number, opacity: number, order: number, night: boolean, fresh: boolean): void;
+  set_picture(id: string, bbox: Float64Array, minZoom: number, maxZoom: number, opacity: number, order: number, night: boolean, side: number, fresh: boolean): void;
+  /** NaN: no divider. */
+  set_compare(at: number): void;
   remove_picture(id: string): void;
   expire_picture(id: string): void;
   /** z, x, y, … */
@@ -183,6 +195,9 @@ export function standIn(camera: number[]): Engine {
     labels: () => [],
     needs_frame: () => false,
     moving: () => false,
+    // Nobody can take the camera now; a show goes on with the next engine.
+    guided: () => true,
+    travel_time: () => 1000,
     idle: () => false,
     elevation: () => NaN,
     spin: () => 0,

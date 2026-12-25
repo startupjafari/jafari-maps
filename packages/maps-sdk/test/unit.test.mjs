@@ -179,6 +179,8 @@ test('pictures: options are checked and only the own server is asked', () => {
   assert.equal(checkPicture(image(), 'https://maps.example.kz/', page).url(3, 1, 2), 'https://maps.example.kz/api/v1/i/1/3/1/2');
   assert.equal(checkPicture(image({ url: () => '/x' }), '', page).url(3, 1, 2), 'https://app.example.kz/x');
   const bad = [{ url: () => 'https://elsewhere.org/1' }, { url: () => '//elsewhere.org/1' }, { url: 'x' }, { minZoom: 7 }, { maxZoom: 23 }, { minZoom: 1.5 }, { bounds: [87, 40, 46, 55] }, { bounds: [1, 2, NaN, 3] }, { opacity: NaN }];
+  assert.deepEqual(['both', 'left', 'right', undefined].map((side) => checkPicture(image({ side }), '', page).side), [0, 1, 2, 0]);
+  assert.throws(() => checkPicture(image({ side: 'top' }), '', page), TypeError);
   for (const b of bad) assert.throws(() => checkPicture(image(b), 'https://maps.example.kz', page), TypeError, JSON.stringify(b));
   const make = (more) => checkPicture(image(more), 'https://maps.example.kz', page);
   assert.ok(sameTiles(make(), make({ opacity: 0.2, order: 4 })));

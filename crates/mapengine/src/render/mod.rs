@@ -13,12 +13,13 @@ use crate::cover::{Piece, Placement};
 use crate::effects::{Effects, Profile, Stage};
 use crate::labels::Quads;
 use crate::overlay::{Built, Marks};
+use crate::picture::Side;
 use crate::prepare::{Prepared, Range};
 use crate::shaders;
 use crate::style::{Look, ROWS, Row};
 use crate::sun::Sun;
 use crate::text::ATLAS;
-use flat::{Grids, Layers};
+use flat::{Cut, Grids, Layers, Onto, Slopes};
 use globals::{DrawData, Globals};
 pub use pipe::{DEPTH, Depth, Gpu, Paint, Stream, texture_layout, view_group};
 use pipe::{Maker, attachment};
@@ -72,6 +73,7 @@ pub struct Sheet<'a> {
     pub opacity: f32,
     /// Shines where the Sun is down.
     pub night: bool,
+    pub side: Side,
     /// Bounds of the layer, tile units of the place.
     pub bounds: [f32; 4],
     /// Width of the soft edge along them, tile units.
@@ -92,6 +94,8 @@ pub struct Renderer {
     quad: wgpu::RenderPipeline,
     grids: OnceCell<Grids>,
     shading: OnceCell<Shading>,
+    /// Made when slopes are first coloured.
+    slopes: Option<wgpu::RenderPipeline>,
     /// One texture for the fragment shader.
     picture_layout: wgpu::BindGroupLayout,
     raised: Option<Raised>,
@@ -118,6 +122,8 @@ pub struct Frame<'a> {
     pub growth: f32,
     /// Above land and water, the lowest first.
     pub sheets: Vec<Sheet<'a>>,
+    /// The divider between pictures of the two sides, 0..=1 of the width.
+    pub compare: Option<f64>,
     pub overlay: Option<&'a Built>,
     pub quads: &'a Quads,
     pub marks: &'a Marks,
@@ -132,6 +138,13 @@ impl Frame<'_> {
     /// The ground is a surface with pictures on it, not a plane.
     pub(crate) fn raised(&self) -> bool {
         self.view.ground().is_some() && self.relief.is_some()
+    }
+
+    /// The first pixel right of the divider, when it divides anything.
+    fn split(&self, width: u32) -> Option<u32> {
+        let at = self.compare?;
+        let sided = self.sheets.iter().any(|s| s.side != Side::Both);
+        sided.then(|| (at * f64::from(width)).round() as u32)
     }
 }
 
@@ -150,6 +163,8 @@ pub struct ReliefFrame<'a> {
     pub floors: Vec<Plot<'a>>,
     /// 0..=1.
     pub shade: f32,
+    /// Strength of the colours of slopes, 0..=1.
+    pub slopes: f32,
     pub exaggeration: f32,
     /// Changes whenever the flat layers look different.
     pub key: u64,
@@ -257,6 +272,7 @@ impl Renderer {
             quad: quads::pipeline(&maker),
             grids: OnceCell::new(),
             shading: OnceCell::new(),
+            slopes: None,
             raised: None,
             globals,
             rows,
@@ -411,7 +427,7 @@ impl Renderer {
         ];
         let slices = self.raised.as_ref().and_then(|r| r.target.as_ref());
         let slices = slices.map_or(0, |t| {
-            t.size[0] as usize * t.size[1] as usize * 4 * (SLICES + 4)
+            t.size[0] as usize * t.size[1] as usize * 4 * (SLICES * t.halves.len() + 4)
         });
         let grid = self
             .grids
@@ -466,8 +482,12 @@ impl Renderer {
     ) {
         self.target(size);
         let raised = f.raised();
+        let split = f.split(size[0]);
         if raised {
-            self.make_raised(f.view);
+            self.make_raised(f.view, if split.is_some() { 2 } else { 1 });
+        }
+        if f.relief.as_ref().is_some_and(|r| r.slopes > 0.0) {
+            self.make_slopes();
         }
         if f.pieces.iter().any(|p| p.1.paint.is_some()) {
             self.make_painted();
@@ -509,7 +529,13 @@ impl Renderer {
         effects.prepare(&self.gpu, &mut encoder, f);
         let effects = &*effects;
         if let Some(all) = &slices {
-            self.draw_slices(&mut encoder, f, effects, &globals, all);
+            let halves: &[Side] = match split {
+                Some(_) => &[Side::Left, Side::Right],
+                None => &[Side::Both],
+            };
+            for (i, half) in halves.iter().enumerate() {
+                self.draw_slices(&mut encoder, f, effects, &globals, all, (i, *half));
+            }
         }
         {
             let Some(t) = &self.targets else { return };
@@ -534,6 +560,14 @@ impl Renderer {
             pass.set_pipeline(&self.back);
             pass.draw(0..3, 0..1);
             let all_pieces = |_: Placement| true;
+            let onto = Onto {
+                group: &self.gpu.group,
+                shown: &all_pieces,
+                cut: match split {
+                    Some(at) => Cut::Screen { at, size },
+                    None => Cut::Half(Side::Both),
+                },
+            };
             let add = |stage, pass: &mut wgpu::RenderPass| {
                 effects.draw(stage, &self.gpu, &self.gpu.group, pass, f, &|_, _| {});
             };
@@ -555,7 +589,10 @@ impl Renderer {
             add(Stage::Sky, &mut pass);
             match (&self.raised, &f.relief) {
                 (Some(r), Some(relief)) if raised => {
-                    self.draw_ground(&mut pass, f, r, relief);
+                    onto.cut.each(&mut pass, |pass, half| {
+                        let i = usize::from(half == Side::Right);
+                        self.draw_ground(pass, f, r, relief, i);
+                    });
                     if f.growth > 0.0 {
                         let own = lit.and_then(|l| Some(&l.raised.as_ref()?.0));
                         solid(&mut pass, own, &r.mesh, true);
@@ -563,29 +600,18 @@ impl Renderer {
                     add(Stage::Solid, &mut pass);
                 }
                 _ => {
-                    let shade = f.relief.as_ref().map(|_| &self.shading().pipeline);
-                    self.flat_layers(
-                        &mut pass,
-                        f,
-                        &self.layers,
-                        shade,
-                        &self.gpu.group,
-                        &all_pieces,
-                    );
+                    let slopes = Slopes {
+                        shade: f.relief.as_ref().map(|_| &self.shading().pipeline),
+                        classes: self.slopes.as_ref(),
+                    };
+                    self.flat_layers(&mut pass, f, &self.layers, slopes, &onto);
                     add(Stage::Ground { slice: false }, &mut pass);
                     if f.growth > 0.0 {
                         solid(&mut pass, lit.map(|l| &l.flat), &self.layers.mesh, false);
                     }
                     add(Stage::Solid, &mut pass);
                     // Not before the night of the effects: that would put them out.
-                    self.sheets(
-                        &mut pass,
-                        f,
-                        &self.layers.lights,
-                        &self.gpu.group,
-                        true,
-                        &all_pieces,
-                    );
+                    self.sheets(&mut pass, f, &self.layers.lights, true, &onto);
                     self.overlay(&mut pass, f, &self.layers, &self.gpu.group);
                 }
             }

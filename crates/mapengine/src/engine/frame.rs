@@ -21,7 +21,7 @@ const PICTURE_SHARE: usize = 4;
 impl Engine {
     /// Identity of everything that lies on the ground, see
     /// [`ReliefFrame::key`].
-    fn flat_key(&self, view: &View, pieces: &[Piece], contours: &[Piece], shade: f32) -> u64 {
+    fn flat_key(&self, view: &View, pieces: &[Piece], contours: &[Piece], inks: [f32; 2]) -> u64 {
         let mut h = DefaultHasher::new();
         let c = &view.camera;
         let (v, p) = (&view.viewport, &view.viewport.padding);
@@ -36,7 +36,8 @@ impl Engine {
         }
         (self.edition, self.look.theme as u8).hash(&mut h);
         self.effects.ground().for_each(|v| v.hash(&mut h));
-        (shade.to_bits(), contours.len(), self.growth() > 0.0).hash(&mut h);
+        inks.map(f32::to_bits).hash(&mut h);
+        (contours.len(), self.growth() > 0.0).hash(&mut h);
         h.finish().max(1)
     }
 
@@ -47,7 +48,7 @@ impl Engine {
 
     /// A motion that comes to an end.
     fn gliding(&self) -> bool {
-        self.animation.is_some() || self.inertia.is_some()
+        self.animation.is_some() || self.inertia.is_some() || self.led()
     }
 
     /// False when the picture on the screen is up to date.
@@ -205,9 +206,10 @@ impl Engine {
         let rows = self.rows();
         let growth = self.growth() as f32;
         let shade = self.shade_strength(&view);
+        let slopes = self.slope_strength();
         let exaggeration = self.exaggeration();
         let shown = self.relief_shown();
-        let key = self.flat_key(&view, &pieces, &contours, shade);
+        let key = self.flat_key(&view, &pieces, &contours, [shade, slopes]);
         let relief = self
             .terrain
             .as_ref()
@@ -227,6 +229,7 @@ impl Engine {
                     .collect(),
                 floors: pieces.iter().map(|p| store.plot(p.place)).collect(),
                 shade,
+                slopes,
                 exaggeration,
                 key,
             });
@@ -266,6 +269,7 @@ impl Engine {
             overlay: self.built.as_ref().filter(|b| !b.steps.is_empty()),
             quads: &quads,
             sheets: self.pictures.sheets(&shown_pictures),
+            compare: self.compare,
             marks: &self.marks,
             sun: self.sun,
             time: self.ambient_ms / 1000.0,

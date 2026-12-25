@@ -55,10 +55,15 @@ describe('links', () => {
     expect(serialize({ ...EMPTY, ...look })).toBe('#st=tactical&t=2026-12-25T06:30Z&cmp=0.425');
     expect(round(look)).toMatchObject(look);
     expect(round({ compare: 0 }).compare).toBe(0);
+    const halves = [{ layer: 'hls', day: '2014-07-03' }, { layer: 'sentinel-2', day: '2026-07-10' }] as const;
+    expect(serialize({ ...EMPTY, compare: 0.5, halves })).toBe('#cmp=0.5,hls/2014-07-03,sentinel-2/2026-07-10');
+    expect(round({ compare: 0.5, halves }).halves).toEqual(halves);
+    for (const x of ['hls/2014-07-03', 'hls/2014-07-03,hls/2014-13-40', '../hls/2014-07-03,hls/2014-07-03', 'a/2014-07-03,b/2014-07-03,c/2014-07-03']) expect(parse(`#cmp=0.5,${x}`)).toMatchObject({ compare: 0.5, halves: null });
     for (const x of ['#st=noir&t=yesterday&cmp=2', '#st=constructor&t=2026-13-45T99:99Z&cmp=1.5', '#t=0001-01-01T00:00Z&cmp=-0.1']) expect(parse(x)).toMatchObject({ style: null, time: null, compare: null });
   });
-  it('do not open what is not ready yet', () => {
-    expect(parse('#p=tour').panel).toBeNull();
+  it('open the tour and nothing unknown', () => {
+    expect(parse('#p=nonsense').panel).toBeNull();
+    expect(parse('#p=tour').panel).toBe('tour');
   });
   it('carry what is counted by cells, with its own layers', () => {
     const hexes: Nav['hexes'] = { look: 'columns', measure: 'per_thousand', layers: { education: ['school'], food: true } };

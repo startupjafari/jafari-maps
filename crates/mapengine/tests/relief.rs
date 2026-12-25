@@ -6,6 +6,7 @@ use mapengine::camera::{Camera, Projection, World};
 use mapengine::contour::prepare_contours;
 use mapengine::cover::Coverage;
 use mapengine::overlay::{Overlay, OverlayKind};
+use mapengine::picture::{Picture, Side};
 use mapengine::relief::Relief;
 use mapengine::style::{Group, Theme};
 
@@ -520,4 +521,163 @@ fn a_flat_map_gives_back_the_memory_of_the_raised_one() {
     // Heights and contour lines of the tiles stay for the next time.
     let after = b.engine.gpu_bytes();
     assert!(raised > flat + 4_000_000 && after < flat + (raised - flat) / 2);
+}
+
+/// Tiles of two layers, red on the left of the divider and blue on the right.
+fn compared(b: &mut Bench, land: Land) {
+    let c = center();
+    let layer = |side| Picture {
+        data: Coverage {
+            min: World {
+                x: c.x - 0.02,
+                y: c.y - 0.02,
+            },
+            max: World {
+                x: c.x + 0.02,
+                y: c.y + 0.02,
+            },
+            min_zoom: 0,
+            max_zoom: 12,
+        },
+        opacity: 1.0,
+        order: 0,
+        night: false,
+        side,
+    };
+    for (id, side, rgba) in [
+        ("old", Side::Left, [255, 0, 0, 255]),
+        ("new", Side::Right, [0, 0, 255, 255]),
+    ] {
+        b.engine.set_picture(id, Some(layer(side)), true);
+        for _ in 0..60 {
+            b.frame(100.0);
+            for t in b.engine.picture_wanted(id).to_vec() {
+                b.engine.picture_ready(id, t, Some(rgba.repeat(256 * 256)));
+            }
+        }
+    }
+    settle(b, land);
+}
+
+#[test]
+fn the_divider_is_straight_over_mountains() {
+    for (bearing, pitch) in [(0.0, 60.0), (40.0, 45.0)] {
+        let mut b = bench(camera(12.0, bearing, pitch), SURFACE);
+        settle(&mut b, jagged);
+        let bare = b.engine.gpu_bytes();
+        compared(&mut b, jagged);
+        assert!(b.engine.view().ground().is_some());
+        let one = b.engine.gpu_bytes();
+        for share in [0.2, 0.75] {
+            b.engine.set_compare(Some(share));
+            settle(&mut b, jagged);
+            let px = b.picture();
+            let border = (share * SIZE as f64).round() as usize;
+            let mut rows = 0;
+            for y in SIZE / 3..SIZE {
+                let hue = |x: usize| {
+                    let [r, _, b] = at(&px, x as f64, y as f64);
+                    (r - b).signum()
+                };
+                // The software renderer may share the last pixel before it.
+                if hue(border - 2) == 0 || hue(border) == 0 {
+                    continue;
+                }
+                rows += 1;
+                assert!((0..border - 1).all(|x| hue(x) >= 0), "{share} {y}");
+                assert!((border..SIZE).all(|x| hue(x) <= 0), "{share} {y}");
+            }
+            assert!(rows > SIZE / 2, "{rows}");
+        }
+        // The second ground is there only while something is compared.
+        assert!(b.engine.gpu_bytes() > one);
+        b.engine.set_compare(None);
+        settle(&mut b, jagged);
+        assert_eq!(b.engine.gpu_bytes(), one);
+        for id in ["old", "new"] {
+            b.engine.set_picture(id, None, false);
+        }
+        settle(&mut b, jagged);
+        assert_eq!(b.engine.gpu_bytes(), bare);
+    }
+}
+
+#[test]
+fn mountains_grow_smoothly_and_stay_true_in_numbers() {
+    let mut b = bench(camera(11.0, 0.0, 60.0), SURFACE);
+    settle(&mut b, mountain);
+    let usual = b.picture();
+    let top = |b: &Bench| b.engine.view().project(center()).unwrap();
+    // The camera stands on the top: what moves is the plain below.
+    let foot = World {
+        x: center().x - 0.0003,
+        ..center()
+    };
+    let step = |b: &Bench| b.engine.view().project(foot).unwrap()[1] - top(b)[1];
+    let (low, height) = (step(&b), b.engine.elevation(center()).unwrap());
+    b.engine.set_exaggeration(3.0);
+    b.frame(16.0);
+    let first = step(&b);
+    assert!(first > low && first < low * 1.5, "{low} {first}");
+    settle(&mut b, mountain);
+    // Perspective makes near things larger still.
+    let high = step(&b);
+    assert!(high > low * 2.0 && high < low * 5.0, "{low} {high}");
+    assert_eq!(b.engine.elevation(center()), Some(height));
+    assert!(b.picture() != usual);
+    // The eye is not inside of a mountain.
+    let v = b.engine.view();
+    let e = v.eye();
+    assert!(e[2] > v.height([e[0], e[1]]));
+    b.engine.set_exaggeration(f64::NAN);
+    settle(&mut b, mountain);
+    // `clear` may have moved the eye away from the higher ground.
+    b.engine.jump(camera(11.0, 0.0, 60.0));
+    settle(&mut b, mountain);
+    assert!(b.picture() == usual);
+}
+
+/// Ground that rises to the east by `degrees`.
+fn ramp<const TENTHS: i32>([x, _]: [f64; 2]) -> f64 {
+    let rise = (f64::from(TENTHS) / 10.0).to_radians().tan();
+    (2000.0 + x * 1000.0 * rise).clamp(0.0, 6000.0)
+}
+
+#[test]
+fn slopes_have_the_colour_of_their_class() {
+    let lands: [(Land, usize); 6] = [
+        (ramp::<30>, 0),
+        (ramp::<100>, 1),
+        (ramp::<200>, 2),
+        (ramp::<300>, 3),
+        (ramp::<400>, 4),
+        (ramp::<500>, 5),
+    ];
+    for theme in [Theme::Dark, Theme::Light] {
+        let mut seen: Vec<[i32; 3]> = Vec::new();
+        for (land, class) in lands {
+            let mut b = bench(camera(12.0, 0.0, 0.0), Relief::default());
+            b.engine.set_theme(theme);
+            settle(&mut b, land);
+            let (bare, before) = (b.picture(), b.engine.gpu_bytes());
+            b.engine.set_slopes(true);
+            settle(&mut b, land);
+            assert!(b.engine.terrain_bytes() > 0);
+            let px = b.picture();
+            let c = at(&px, 200.0, 200.0);
+            assert_eq!(at(&px, 120.0, 260.0), c, "{class}");
+            if class == 0 {
+                assert_eq!(c, at(&bare, 200.0, 200.0));
+            } else {
+                assert!(!seen.contains(&c), "{class} {c:?}");
+            }
+            seen.push(c);
+            b.engine.set_slopes(false);
+            settle(&mut b, land);
+            assert!(b.picture() == bare);
+            // Only the grid that all slopes share stays.
+            assert_eq!(b.engine.terrain_bytes(), 0);
+            assert!(b.engine.gpu_bytes() < before + 300_000);
+        }
+    }
 }

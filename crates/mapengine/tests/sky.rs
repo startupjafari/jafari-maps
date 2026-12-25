@@ -4,7 +4,7 @@ use mapengine::camera::{Camera, Projection, World};
 use mapengine::cover::Coverage;
 use mapengine::effects::Profile;
 use mapengine::effects::sky::{SkyLook, Star};
-use mapengine::picture::Picture;
+use mapengine::picture::{Picture, Side};
 
 mod common;
 use common::Bench;
@@ -66,6 +66,7 @@ fn lights() -> Picture {
         opacity: 1.0,
         order: 0,
         night: true,
+        side: Side::Both,
     }
 }
 

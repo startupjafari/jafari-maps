@@ -51,13 +51,43 @@ fn fs_shade(in: ShadeOut) -> @location(0) vec4f {
     // Level ground keeps its colour; steep ground is a little darker anyway.
     let lit = (dot(n, g.light.xyz) - g.light.z) * 1.5 - (1.0 - n.z) * 0.3;
     // Below a slope of a few percent there is mostly noise of the model.
-    let v = lit * smoothstep(0.015, 0.09, steep) * g.relief.w;
+    // Under it the colours of slopes would no longer be those of the legend.
+    let quiet = 1.0 - 0.55 * g.light.w;
+    let v = lit * smoothstep(0.015, 0.09, steep) * g.relief.w * quiet;
     let ink = select(g.gleam, g.shade, v < 0.0);
     var alpha = min(abs(v), 1.0) * ink.a;
     if g.flat_map.w <= 0.0 {
         alpha *= 1.0 - smoothstep(FAR * 0.55, FAR * 0.98, in.depth.x / g.eye.w) * (1.0 - g.globe.x);
     }
     return vec4f(ink.rgb, alpha);
+}
+
+// Classes of steepness: where they begin, degrees, and their colours for the dark theme, then for the light one. The SDK
+// has the same table for legends (src/slopes.ts), a test compares them.
+const STEEP = array<f32, 5>(5.0, 15.0, 25.0, 35.0, 45.0);
+const STEEP_INK = array<vec3f, 10>(
+    vec3f(92.0, 74.0, 22.0), vec3f(150.0, 98.0, 24.0), vec3f(212.0, 112.0, 44.0), vec3f(244.0, 138.0, 112.0), vec3f(255.0, 204.0, 214.0),
+    vec3f(247.0, 224.0, 139.0), vec3f(240.0, 168.0, 60.0), vec3f(220.0, 95.0, 46.0), vec3f(168.0, 38.0, 63.0), vec3f(84.0, 16.0, 76.0));
+const STEEP_SHARE: f32 = 0.7;
+
+@fragment
+fn fs_slopes(in: ShadeOut) -> @location(0) vec4f {
+    // True slopes, whatever the light and the raised surface make of them.
+    let angle = degrees(atan(length(slope(in.uv))));
+    let pixel = clamp(fwidth(angle), 1e-3, 5.0);
+    if in.depth.y < 0.0 || angle < STEEP[0] - pixel {
+        discard;
+    }
+    let first = select(5, 0, g.more.z > 0.5);
+    var ink = STEEP_INK[first];
+    for (var i = 1; i < 5; i++) {
+        ink = mix(ink, STEEP_INK[first + i], clamp((angle - STEEP[i]) / pixel + 0.5, 0.0, 1.0));
+    }
+    var alpha = clamp((angle - STEEP[0]) / pixel + 0.5, 0.0, 1.0) * STEEP_SHARE * g.light.w;
+    if g.flat_map.w <= 0.0 {
+        alpha *= 1.0 - smoothstep(FAR * 0.55, FAR * 0.98, in.depth.x / g.eye.w) * (1.0 - g.globe.x);
+    }
+    return vec4f(ink / 255.0, alpha);
 }
 
 // Height above the sea at a place in the terrain tile.

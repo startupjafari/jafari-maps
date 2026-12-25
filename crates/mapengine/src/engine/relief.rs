@@ -17,6 +17,9 @@ const SURFACE_ZOOM: (f64, f64) = (7.0, 8.5);
 /// ... and between these tilts: from above there is nothing to see of it.
 const SURFACE_PITCH: (f64, f64) = (2.0, 20.0);
 
+/// Colours of slopes appear between these zooms.
+const SLOPE_ZOOM: (f64, f64) = (7.5, 8.5);
+
 /// The camera follows the height of the ground with this time constant, ms.
 const FOLLOW: f64 = 120.0;
 
@@ -24,7 +27,8 @@ const FOLLOW: f64 = 120.0;
 const CLEARANCE: f64 = 0.07;
 
 impl Engine {
-    /// 0 = the map is flat, 1 = mountains have their full height.
+    /// 0 = the map is flat, 1 = mountains have their full height, whatever that
+    /// is, see [`Engine::set_exaggeration`].
     pub(super) fn lift(&self, c: &Camera) -> f64 {
         if self.surface <= 0.0 || self.hills.is_empty() {
             return 0.0;
@@ -133,6 +137,34 @@ impl Engine {
         self.relief
     }
 
+    /// Colours the ground by how steep it is, see `fs_slopes`. Does nothing
+    /// without terrain.
+    pub fn set_slopes(&mut self, on: bool) {
+        if self.terrain.is_some() && on != self.steep {
+            self.steep = on;
+            self.dirty = true;
+        }
+    }
+
+    /// Makes the raised surface 1..=3 times as high. Buildings keep their
+    /// height, [`Engine::elevation`] tells the true one.
+    pub fn set_exaggeration(&mut self, times: f64) {
+        let times = if times.is_finite() {
+            times.clamp(1.0, 3.0)
+        } else {
+            1.0
+        };
+        if self.terrain.is_some() && times != self.tall {
+            self.tall = times;
+            self.dirty = true;
+        }
+    }
+
+    /// Tiles of heights are needed.
+    fn relief_on(&self) -> bool {
+        self.relief.any() || self.steep
+    }
+
     /// Metres above the sea from the loaded tiles.
     pub fn elevation(&self, w: World) -> Option<f64> {
         self.terrain.as_ref()?.elevation(w)
@@ -192,7 +224,8 @@ impl Engine {
 
     /// Anything of the relief is on the screen, or on its way out.
     pub(super) fn relief_shown(&self) -> bool {
-        self.terrain.is_some() && (self.relief.any() || self.shade > 0.0 || self.surface > 0.0)
+        self.terrain.is_some()
+            && (self.relief_on() || self.shade > 0.0 || self.surface > 0.0 || self.slopes > 0.0)
     }
 
     /// Chooses terrain and contours for a view, uploads what is new.
@@ -264,7 +297,14 @@ impl Engine {
 
     /// Slopes look flat on small maps, where each cell is an average.
     pub(super) fn exaggeration(&self) -> f32 {
-        ((12.0 - self.camera.zoom).clamp(0.0, 9.0) * 0.28).exp2() as f32
+        let small = ((12.0 - self.camera.zoom).clamp(0.0, 9.0) * 0.28).exp2();
+        // Light falls on the shape that is seen.
+        (small * (1.0 + (self.stretch - 1.0) * self.lift(&self.camera))) as f32
+    }
+
+    /// Averages of large cells say nothing about a slope.
+    pub(super) fn slope_strength(&self) -> f32 {
+        self.slopes * smoothstep(SLOPE_ZOOM.0, SLOPE_ZOOM.1, self.camera.zoom) as f32
     }
 
     /// Terrain textures on the GPU.
@@ -291,12 +331,21 @@ impl Engine {
         };
         let was = self.surface;
         let mut busy = to(self.relief.shading, &mut self.shade);
+        busy |= to(self.steep, &mut self.slopes);
         // Nothing rises before there is something to raise.
         if !self.relief.surface || !self.hills.is_empty() {
             busy |= to(self.relief.surface, &mut self.surface);
         }
+        let grown = self.stretch;
+        if self.surface <= 0.0 {
+            self.stretch = self.tall;
+        } else {
+            let most = f64::from(step) * 2.0;
+            self.stretch += (self.tall - self.stretch).clamp(-most, most);
+            busy |= self.stretch != self.tall;
+        }
         // Labels stand on the surface and move with it, the last step included.
-        self.place_again |= self.surface != was;
+        self.place_again |= self.surface != was || self.surface > 0.0 && self.stretch != grown;
         busy |= self.follow_ground(ms);
         if self.surface > 0.0 && self.animation.is_none() && self.follow {
             self.clear();
@@ -307,7 +356,9 @@ impl Engine {
 
     pub(super) fn shade_strength(&self, view: &View) -> f32 {
         // A raised surface without any light would not look raised.
-        let lift = view.ground().map_or(0.0, |g| g.lift as f32);
+        let lift = view
+            .ground()
+            .map_or(0.0, |g| (g.lift / self.stretch) as f32);
         let on = self.shade.max(0.6 * lift);
         // Streets need calm ground, and the data has no more to say there.
         on * (1.0 - 0.5 * smoothstep(13.5, 17.0, self.camera.zoom) as f32)

@@ -154,7 +154,7 @@ pub struct Ground {
     pub tiles: Arc<Vec<(TileId, Arc<Terrain>)>>,
     /// Height above the sea of the camera centre, metres.
     pub base: f64,
-    /// 0 = flat, 1 = true heights.
+    /// 0 = flat, 1 = true heights, more = higher than they are.
     pub lift: f64,
 }
 

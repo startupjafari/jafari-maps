@@ -16,7 +16,7 @@ import { ForecastPicture } from '../weather/ForecastPicture';
 import { isForecast, useForecasts } from '../weather/store';
 import { useMarkLoader, useMarks } from './marks';
 import { openGroup, openMark, openObject } from './pick';
-import { PictureOnMap } from './PictureOnMap';
+import { LayerPicture } from './PictureOnMap';
 import { asDrawn, asRing, type Card, cardOf, drawRings, gather, type Grid, type Look, type Ring, ringLayers, sharesOf, type Single, singlesOf, type Slice, slices, together } from './rings';
 import { followCatalog, isOn, opacityOf, useCatalog, useOpacities } from './store';
 
@@ -128,7 +128,7 @@ export function LayersOnMap() {
       const look = { layer: l, opacity: opacityOf(l, opacities) };
       if (l.statistics) return <StatisticsOnMap key={l.id} {...look} />;
       if (isForecast(l)) return <ForecastPicture key={l.id} {...look} />;
-      if (l.geometry === 'raster') return <PictureOnMap key={l.id} {...look} />;
+      if (l.geometry === 'raster') return <LayerPicture key={l.id} {...look} />;
       return <MarksOnMap key={l.id} {...look} marks={shown[l.id]} />;
     });
 }

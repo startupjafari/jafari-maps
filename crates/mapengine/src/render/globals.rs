@@ -77,7 +77,12 @@ impl Renderer {
                 r.map_or(1.0, |r| f64::from(r.exaggeration)),
                 r.map_or(0.0, |r| f64::from(r.shade)),
             ]),
-            light: q([light[0] / long, light[1] / long, light[2] / long, 0.0]),
+            light: q([
+                light[0] / long,
+                light[1] / long,
+                light[2] / long,
+                r.map_or(0.0, |r| f64::from(r.slopes)),
+            ]),
             shade: c4(SCENE.shade[t], SCENE.shade_alpha[t]),
             gleam: c4(SCENE.gleam[t], SCENE.gleam_alpha[t]),
             flat_map: [0.0; 4],
@@ -131,7 +136,8 @@ impl Renderer {
     /// Uniforms of all pieces: map tiles, the overlay, contours, terrain.
     pub(super) fn slots(f: &Frame) -> Vec<DrawData> {
         // Vertical drop of skirts: more than any step between two tiles.
-        let drop = |side: f64| (side * 0.08 + 150.0 * f.view.rise) as f32;
+        let taller = f.view.ground().map_or(1.0, |g| g.lift.max(1.0));
+        let drop = |side: f64| (side * 0.08 * taller + 150.0 * f.view.rise) as f32;
         let window = |plot: Option<&Plot>, side: f64| match plot {
             Some(p) if p.tile.is_some() => [p.window[0], p.window[1], p.window[2], drop(side)],
             _ => [0.0, 0.0, 0.0, -drop(side)],

@@ -3,9 +3,10 @@
 
 use super::pipe::{GRID, Maker};
 use super::solid::Solid;
-use super::{Frame, GpuTile, Renderer};
+use super::{Frame, GpuTile, ReliefFrame, Renderer};
 use crate::cover::{Piece, Placement};
 use crate::overlay::{AreaVertex, Step, Stroke};
+use crate::picture::Side;
 use crate::prepare::{FILL_WATER, FillVertex, LINE_BUILDING, LINE_ROAD, LINE_TUNNEL, LineInstance};
 use wgpu::util::DeviceExt;
 
@@ -22,6 +23,51 @@ pub(super) struct Layers {
     pub(super) picture: wgpu::RenderPipeline,
     /// Pictures of the night, added to what is below.
     pub(super) lights: wgpu::RenderPipeline,
+}
+
+/// Which pictures a pass shows.
+#[derive(Clone, Copy)]
+pub(super) enum Cut {
+    /// Those of one half of the map, everywhere; `Both`: all of them.
+    Half(Side),
+    /// Each half in its part of the screen, `at` is the first pixel of the
+    /// right one.
+    Screen { at: u32, size: [u32; 2] },
+}
+
+impl Cut {
+    /// Calls `draw` for every half with everything outside of it cut off.
+    pub(super) fn each(
+        self,
+        pass: &mut wgpu::RenderPass,
+        mut draw: impl FnMut(&mut wgpu::RenderPass, Side),
+    ) {
+        let (at, [w, h]) = match self {
+            Cut::Half(half) => return draw(pass, half),
+            Cut::Screen { at, size } => (at.min(size[0]), size),
+        };
+        for (half, from, to) in [(Side::Left, 0, at), (Side::Right, at, w)] {
+            if from < to {
+                pass.set_scissor_rect(from, 0, to - from, h);
+                draw(pass, half);
+            }
+        }
+        pass.set_scissor_rect(0, 0, w, h);
+    }
+}
+
+/// Where layers are drawn: uniforms of the frame, and what is seen there.
+pub(super) struct Onto<'a> {
+    pub(super) group: &'a wgpu::BindGroup,
+    pub(super) shown: &'a dyn Fn(Placement) -> bool,
+    pub(super) cut: Cut,
+}
+
+/// Pipelines that draw the slopes of the ground, as far as they are made.
+#[derive(Clone, Copy)]
+pub(super) struct Slopes<'a> {
+    pub(super) shade: Option<&'a wgpu::RenderPipeline>,
+    pub(super) classes: Option<&'a wgpu::RenderPipeline>,
 }
 
 /// Square grids of [`GRIDS`] cells; the last one has a skirt.
@@ -134,10 +180,10 @@ impl Renderer {
         pass: &mut wgpu::RenderPass,
         f: &Frame,
         p: &Layers,
-        shade: Option<&wgpu::RenderPipeline>,
-        group: &wgpu::BindGroup,
-        shown: &dyn Fn(Placement) -> bool,
+        slopes: Slopes,
+        onto: &Onto,
     ) {
+        let &Onto { group, shown, .. } = onto;
         let slot = |i: usize| [i as u32 * self.gpu.stride];
         let overlay = f.pieces.len();
         let fills = |pass: &mut wgpu::RenderPass, keys: std::ops::RangeInclusive<u32>| {
@@ -187,21 +233,38 @@ impl Renderer {
         keys.sort_unstable();
         keys.dedup();
 
+        let tilted = |pass: &mut wgpu::RenderPass, r: &ReliefFrame, pipeline| {
+            let first = overlay + 1 + r.contours.len();
+            let grid = self.set_grid(pass, f);
+            pass.set_pipeline(pipeline);
+            for (i, plot) in r.plots.iter().enumerate() {
+                if let Some(t) = plot.tile
+                    && shown(plot.place)
+                {
+                    pass.set_bind_group(0, group, &slot(first + i));
+                    pass.set_bind_group(1, &t.group, &[]);
+                    pass.draw_indexed(grid.clone(), 0, 0..1);
+                }
+            }
+        };
+        let classes = |pass: &mut wgpu::RenderPass| {
+            if let (Some(r), Some(pipeline)) = (&f.relief, slopes.classes)
+                && r.slopes > 0.0
+            {
+                tilted(pass, r, pipeline);
+            }
+        };
+        // Under a picture of the ground nobody would see them.
+        let covered = f.sheets.iter().any(|s| !s.night);
+
         fills(pass, 0..=0);
         if let Some(r) = &f.relief {
             let contours = overlay + 1;
-            if let (Some(pipeline), true) = (shade, r.shade > 0.0) {
-                let grid = self.set_grid(pass, f);
-                pass.set_pipeline(pipeline);
-                for (i, plot) in r.plots.iter().enumerate() {
-                    if let Some(t) = plot.tile
-                        && shown(plot.place)
-                    {
-                        pass.set_bind_group(0, group, &slot(contours + r.contours.len() + i));
-                        pass.set_bind_group(1, &t.group, &[]);
-                        pass.draw_indexed(grid.clone(), 0, 0..1);
-                    }
-                }
+            if !covered {
+                classes(pass);
+            }
+            if let (Some(pipeline), true) = (slopes.shade, r.shade > 0.0) {
+                tilted(pass, r, pipeline);
             }
             if !r.contours.is_empty() {
                 pass.set_pipeline(&p.line);
@@ -210,10 +273,13 @@ impl Renderer {
         }
         lines(pass, 0, false);
         fills(pass, FILL_WATER..=FILL_WATER + 1);
-        self.sheets(pass, f, &p.picture, group, false, shown);
+        self.sheets(pass, f, &p.picture, false, onto);
+        if covered {
+            classes(pass);
+        }
         // Elsewhere they come after the night, see `Renderer::draw`.
         if f.raised() {
-            self.sheets(pass, f, &p.lights, group, true, shown);
+            self.sheets(pass, f, &p.lights, true, onto);
         }
         let flat = f.growth <= 0.0;
         for key in keys.into_iter().filter(|k| *k > 0) {
@@ -238,9 +304,8 @@ impl Renderer {
         pass: &mut wgpu::RenderPass,
         f: &Frame,
         pipeline: &wgpu::RenderPipeline,
-        group: &wgpu::BindGroup,
         night: bool,
-        shown: &dyn Fn(Placement) -> bool,
+        onto: &Onto,
     ) {
         if f.sheets.iter().all(|s| s.night != night) {
             return;
@@ -248,13 +313,15 @@ impl Renderer {
         let first = Self::first_sheet(f);
         let grid = self.set_grid(pass, f);
         pass.set_pipeline(pipeline);
-        for (i, s) in f.sheets.iter().enumerate() {
-            if s.night == night && shown(s.place) {
-                pass.set_bind_group(0, group, &self.gpu.slot(first + i));
-                pass.set_bind_group(1, &s.gpu.group, &[]);
-                pass.draw_indexed(grid.clone(), 0, 0..1);
+        onto.cut.each(pass, |pass, half| {
+            for (i, s) in f.sheets.iter().enumerate() {
+                if s.night == night && s.side.on(half) && (onto.shown)(s.place) {
+                    pass.set_bind_group(0, onto.group, &self.gpu.slot(first + i));
+                    pass.set_bind_group(1, &s.gpu.group, &[]);
+                    pass.draw_indexed(grid.clone(), 0, 0..1);
+                }
             }
-        }
+        });
     }
 
     /// Cells of a tile that lies on the ground: more where that is bent.

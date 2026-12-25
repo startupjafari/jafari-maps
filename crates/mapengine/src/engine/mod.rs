@@ -6,6 +6,7 @@ mod buildings;
 mod effects;
 mod frame;
 mod relief;
+mod scene;
 mod shadow;
 mod sky;
 mod thematic;
@@ -48,6 +49,7 @@ pub struct Engine {
 
     animation: Option<Animation>,
     inertia: Option<Inertia>,
+    guide: scene::Guide,
 
     tiles: HashMap<TileId, Slot>,
     /// Bytes the loaded tiles may take before old ones are dropped.
@@ -65,8 +67,14 @@ pub struct Engine {
     built: Option<Built>,
     marks: Marks,
     pictures: Pictures,
+    /// Where the divider stands, 0..=1 of the width.
+    compare: Option<f64>,
 
     relief: Relief,
+    /// Colours for how steep the ground is.
+    steep: bool,
+    /// How many times higher the raised mountains are.
+    tall: f64,
     terrain: Option<Store>,
     contours: HashMap<TileId, Slot>,
     terrain_wanted: Vec<TileId>,
@@ -80,6 +88,9 @@ pub struct Engine {
     /// These two follow their switches smoothly.
     shade: f32,
     surface: f32,
+    /// These two follow `steep` and `tall`.
+    slopes: f32,
+    stretch: f64,
     /// Counts changes of tiles and overlays.
     edition: u64,
 
@@ -116,6 +127,7 @@ impl Engine {
             reduced_motion: false,
             animation: None,
             inertia: None,
+            guide: scene::Guide::None,
             tiles: HashMap::new(),
             budget: 256 << 20,
             frame: 0,
@@ -129,6 +141,9 @@ impl Engine {
             built: None,
             marks: Marks::default(),
             pictures: Pictures::default(),
+            compare: None,
+            steep: false,
+            tall: 1.0,
             relief: Relief::default(),
             terrain: None,
             contours: HashMap::new(),
@@ -139,6 +154,8 @@ impl Engine {
             follow: true,
             shade: 0.0,
             surface: 0.0,
+            slopes: 0.0,
+            stretch: 1.0,
             edition: 0,
             paints: buildings::Paints::default(),
             effects: Effects::default(),
@@ -174,7 +191,7 @@ impl Engine {
         view.on(Ground {
             tiles: self.hills.clone(),
             base: self.base,
-            lift,
+            lift: lift * self.stretch,
         })
     }
 
@@ -194,6 +211,7 @@ impl Engine {
     pub fn stop(&mut self) {
         self.animation = None;
         self.inertia = None;
+        self.leave_guide();
         self.set_spin(0.0);
     }
 
@@ -232,6 +250,7 @@ impl Engine {
 
     /// Moves so that the ground at `from` comes to `to` (CSS pixels).
     pub fn drag(&mut self, from: [f64; 2], to: [f64; 2]) {
+        self.leave_guide();
         self.set_spin(0.0);
         let view = self.view();
         if view.ground().is_some() {
@@ -243,6 +262,7 @@ impl Engine {
 
     /// Changes zoom, bearing and pitch while the ground at `at` stays put.
     pub fn adjust(&mut self, at: [f64; 2], zoom: f64, bearing: f64, pitch: f64) {
+        self.leave_guide();
         self.set_spin(0.0);
         let old = self.view();
         let mut c = self.camera;
