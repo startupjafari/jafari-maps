@@ -7,6 +7,7 @@ mod write;
 
 use crate::area::AreaBuilder;
 use crate::format::*;
+use crate::index::UNIT_SIZE;
 use crate::lexicon;
 use crate::text::{self, Kind};
 use geocore::{BBox, Class, Coord, Layer};
@@ -57,6 +58,18 @@ struct Draft {
 /// The names an object is known by here; the others are only for finding it.
 fn own(names: &Packed) -> impl Iterator<Item = (u8, &str)> {
     names.iter().filter(|n| n.0 != NAME_OTHER)
+}
+
+/// Has the settlement a name of the border without a word of its own in it?
+/// "Kansas City" is not Kansas.
+fn is_called(settlement: &Packed, border: &Packed) -> bool {
+    own(settlement).any(|(_, n)| {
+        let n = text::analyze(n);
+        own(border).any(|(_, b)| {
+            let b = text::analyze(b);
+            n.content() == b.content() && n.kinds & !b.kinds == 0
+        })
+    })
 }
 
 fn is_settlement(c: Class) -> bool {
@@ -277,6 +290,10 @@ impl Builder {
             };
             let kinds = own(&b.names).fold(0, |k, n| k | text::analyze(n.1).kinds);
             let unit = kinds & (Kind::Region.bit() | Kind::District.bit()) != 0;
+            // A region this large is no village, whatever they are called, and a
+            // city only by its very name, like «Москва».
+            let large = streets::metres(b.bbox.min, b.bbox.max) >= UNIT_SIZE;
+            let region = matches!(b.level, 3..=4) && large;
             let mut twins: Vec<u32> = own(&b.names)
                 .filter_map(|n| same.get(&text::analyze(n.1).content()))
                 .flatten()
@@ -287,6 +304,8 @@ impl Builder {
                         Class::REGION => matches!(b.level, 3..=4),
                         Class::DISTRICT => b.level >= 5,
                         Class::COUNTRY => b.level == 2,
+                        Class::VILLAGE | Class::HAMLET if region => false,
+                        c if is_settlement(c) && region => !unit && is_called(&d.names, &b.names),
                         c => is_settlement(c) && !unit && b.level > 2,
                     };
                     let inside = probe.view().contains(head, d.at);

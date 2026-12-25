@@ -152,6 +152,10 @@ impl<'a> Dict<'a> {
         })
     }
 
+    pub fn bytes(&self) -> &'a [u8] {
+        self.nodes
+    }
+
     fn arcs(&self, addr: u64) -> Result<Arcs<'a>> {
         let bytes = usize::try_from(addr)
             .ok()

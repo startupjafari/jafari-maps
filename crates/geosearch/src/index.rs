@@ -6,16 +6,35 @@ use crate::dict::Dict;
 use crate::format::*;
 use crate::lexicon;
 use crate::table::Table;
+use crate::text;
 use geocore::varint::{Corrupt, Cursor};
 use geocore::{Class, Coord, Layer};
 use geoformat::{Container, FileKind, Result};
 use std::path::Path;
+use std::sync::OnceLock;
 
 /// An open `search.jgf`. The file is mapped and read in place; the index is
 /// `Send + Sync` and needs no locks.
 pub struct SearchIndex {
     file: Container,
+    /// Found when somebody asks for the first time.
+    units: OnceLock<Vec<Unit>>,
 }
+
+/// A region whose border was given to a settlement of the same name when the
+/// index was built: "Illinois" to the hamlet "Illinois City". `build` does so
+/// no more, but in older files the two are told apart here.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Unit {
+    pub doc: u32,
+    /// The middle of the region; the document stands in the settlement.
+    pub at: Coord,
+}
+
+/// No village has a border this long from corner to corner, metres.
+pub(crate) const UNIT_SIZE: f64 = 100_000.0;
+/// The importance of a region, as `build` gives it.
+pub(crate) const UNIT_RANK: u16 = 61_602;
 
 /// A hit that still knows where it came from.
 pub(crate) struct Answer {
@@ -53,6 +72,8 @@ pub(crate) struct View<'a> {
     pub areas: Areas<'a>,
     pub places: &'a [Place],
     pub postcodes: &'a [Postcode],
+    /// Sorted by document.
+    pub units: &'a [Unit],
 }
 
 impl SearchIndex {
@@ -65,8 +86,11 @@ impl SearchIndex {
     }
 
     fn new(file: Container) -> Result<Self> {
-        let this = Self { file };
-        this.view()?;
+        let this = Self {
+            file,
+            units: OnceLock::new(),
+        };
+        this.plain_view()?;
         Ok(this)
     }
 
@@ -81,10 +105,29 @@ impl SearchIndex {
     }
 
     pub fn document_count(&self) -> usize {
-        self.view().map_or(0, |v| v.docs.len())
+        self.plain_view().map_or(0, |v| v.docs.len())
     }
 
     pub(crate) fn view(&self) -> Result<View<'_>> {
+        let mut v = self.plain_view()?;
+        // What is damaged is reported by those who need it.
+        let units = self
+            .units
+            .get_or_init(|| v.find_units().unwrap_or_default());
+        v.units = units;
+        Ok(v)
+    }
+
+    /// [`SearchIndex::view`] that does not look for units if nobody has: that
+    /// is some waits for the disk, too many for a promise.
+    pub(crate) fn quick_view(&self) -> Result<View<'_>> {
+        let mut v = self.plain_view()?;
+        v.units = self.units.get().map_or(&[], Vec::as_slice);
+        Ok(v)
+    }
+
+    /// The sections as they are in the file.
+    fn plain_view(&self) -> Result<View<'_>> {
         let f = &self.file;
         let table = |t: [[u8; 4]; 2]| -> Result<Table<'_>> {
             Ok(Table {
@@ -112,6 +155,7 @@ impl SearchIndex {
                 true => f.array(POSTCODES)?,
                 false => &[],
             },
+            units: &[],
         })
     }
 }
@@ -185,6 +229,124 @@ impl<'a> View<'a> {
         }
     }
 
+    fn find_units(&self) -> Result<Vec<Unit>> {
+        let mut out: Vec<Unit> = Vec::new();
+        for h in self.areas.heads.iter().filter(|h| matches!(h.level, 3 | 4)) {
+            let b = h.bbox();
+            let class = self.class(h.doc);
+            if metres(b.min, b.max) < UNIT_SIZE
+                || !is_settlement(class)
+                || out.iter().any(|u| u.doc == h.doc)
+            {
+                continue;
+            }
+            // «Алматы» and "New York" are what their borders say; a town or a
+            // city is doubted only when it adds a word to the name.
+            let small = matches!(class, Class::VILLAGE | Class::HAMLET);
+            if small || self.region_beside(&self.record(h.doc)?)?.is_some() {
+                out.push(Unit {
+                    doc: h.doc,
+                    at: b.center(),
+                });
+            }
+        }
+        out.sort_by_key(|u| u.doc);
+        Ok(out)
+    }
+
+    /// The first name without the word that the settlement adds: "Kansas" of
+    /// "Kansas City".
+    fn region_beside(&self, r: &Record) -> Result<Option<&'a str>> {
+        let Some(own) = r.names.iter().find(|n| n.0 == NAME) else {
+            return Ok(None);
+        };
+        let own = text::analyze(self.string(own.1)?);
+        if own.kinds == 0 {
+            return Ok(None);
+        }
+        for (_, at) in r.names.iter().filter(|n| n.0 == NAME_ALT) {
+            let name = self.string(*at)?;
+            let other = text::analyze(name);
+            if other.kinds == 0 && other.content() == own.content() {
+                return Ok(Some(name));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn unit(&self, doc: u32) -> Option<&'a Unit> {
+        let i = self.units.binary_search_by_key(&doc, |u| u.doc).ok()?;
+        self.units.get(i)
+    }
+
+    /// Is the region meant, when `doc` stands above something at `at`? Not in
+    /// the settlement itself; another settlement is never a part of it.
+    pub fn is_unit_for(&self, doc: u32, at: Coord, settled: bool) -> bool {
+        let reach = match self.class(doc) {
+            Class::CITY => 25_000.0,
+            Class::TOWN => 8_000.0,
+            Class::VILLAGE => 4_000.0,
+            _ => 2_000.0,
+        };
+        self.unit(doc).is_some()
+            && (settled
+                || self
+                    .docs
+                    .get(doc as usize)
+                    .is_none_or(|d| metres(d.coord(), at) > reach))
+    }
+
+    /// The name of the region of [`Unit`]. Its languages were not kept: the
+    /// names stand in the order local, Kazakh, Russian, English, other, and
+    /// those that the settlement has too are not repeated.
+    pub fn unit_name(&self, r: &Record, lang: usize) -> Result<String> {
+        let mut names: Vec<&str> = Vec::new();
+        for (_, at) in r.names.iter().filter(|n| n.0 == NAME_ALT) {
+            names.push(self.string(*at)?);
+        }
+        let own = |kind: u8| {
+            let at = r.names.iter().find(|n| n.0 == kind);
+            at.map(|n| self.string(n.1)).transpose()
+        };
+        let own_name = own(NAME)?.unwrap_or("");
+        let local = match (self.region_beside(r)?, names.first()) {
+            (Some(n), _) => n,
+            // «Краснодарский край» around the village «Кубань», but «Морелос»
+            // is a translation: the region is called like the village Morelos.
+            (None, Some(n)) if own_name.is_empty() || script(n) == script(own_name) => n,
+            _ => own_name,
+        };
+        let written = |wanted: u32| {
+            let fits = |n: &&str| !n.ends_with('.') && script(n) == wanted;
+            std::iter::once(local)
+                .chain(names.iter().copied())
+                .find(fits)
+        };
+        let name = match lang {
+            0 | 1 => written(script("а")).or(own(NAME_RU)?),
+            2 => written(script("a")).or(own(NAME_EN)?),
+            _ => None,
+        };
+        Ok(name.unwrap_or(local).to_owned())
+    }
+
+    /// A hit for the region of [`Unit`].
+    pub fn unit_hit(&self, u: &Unit, lang: usize, from: Option<Coord>, score: f32) -> Result<Hit> {
+        let r = self.record(u.doc)?;
+        let above = self.ancestors(u.doc);
+        Ok(Hit {
+            id: id_text(unpack_id(r.id)),
+            class: class_name(Class::REGION),
+            name: self.unit_name(&r, lang)?,
+            address: self.line(Class::REGION, u.at, above, NONE, None, lang)?,
+            position: degrees(u.at),
+            bbox: r.bbox.map(box_degrees),
+            distance: from.map(|f| metres(f, u.at)),
+            score: round(score),
+            source: None,
+        })
+    }
+
     pub fn name_of(&self, i: u32, lang: usize) -> Result<String> {
         self.name(&self.record(i)?, self.class(i), lang)
     }
@@ -192,13 +354,15 @@ impl<'a> View<'a> {
     /// Everything above the object, nearest first: "улица Абая 10,
     /// Бостандыкский район, Алматы".
     pub fn address(&self, i: u32, zone: u32, house: Option<&str>, lang: usize) -> Result<String> {
-        self.line(self.class(i), self.ancestors(i), zone, house, lang)
+        let at = self.doc(i)?.coord();
+        self.line(self.class(i), at, self.ancestors(i), zone, house, lang)
     }
 
-    /// The same for something of class `own` that stands under `above`.
+    /// The same for something of class `own` at `at` that stands under `above`.
     pub fn line(
         &self,
         own: Class,
+        at: Coord,
         above: impl Iterator<Item = u32>,
         mut zone: u32,
         mut house: Option<&str>,
@@ -206,8 +370,11 @@ impl<'a> View<'a> {
     ) -> Result<String> {
         let mut parts: Vec<String> = Vec::new();
         let mut town = own == Class::CITY;
+        let mut settled = is_settlement(own);
         for a in above {
-            let class = self.class(a);
+            let unit = self.is_unit_for(a, at, settled);
+            let class = if unit { Class::REGION } else { self.class(a) };
+            settled |= is_settlement(class);
             if town && class == Class::DISTRICT || class == Class::COUNTRY && !parts.is_empty() {
                 continue;
             }
@@ -215,11 +382,14 @@ impl<'a> View<'a> {
             if town && own != Class::CITY && class == Class::REGION {
                 continue;
             }
-            if zone != NONE && is_settlement(class) {
+            if zone != NONE && (unit || is_settlement(class)) {
                 parts.push(self.name_of(zone, lang)?);
                 zone = NONE;
             }
-            let mut name = self.name_of(a, lang)?;
+            let mut name = match unit {
+                true => self.unit_name(&self.record(a)?, lang)?,
+                false => self.name_of(a, lang)?,
+            };
             if let Some(h) = house.take() {
                 name = format!("{name} {h}");
             }
@@ -331,6 +501,18 @@ impl<'a> View<'a> {
 
     pub fn is_road(&self, i: u32) -> bool {
         self.class(i).layer() == Some(Layer::Road)
+    }
+}
+
+/// A number for the writing of a name, by its first letter.
+fn script(name: &str) -> u32 {
+    match name.chars().find(|c| c.is_alphabetic()).map(u32::from) {
+        None => 0,
+        Some(0..=0x24f | 0x1e00..=0x1eff) => 1,
+        Some(0x400..=0x52f) => 2,
+        // Chinese characters and both kinds of kana.
+        Some(0x3000..=0x9fff) => 3,
+        Some(c) => c >> 7,
     }
 }
 

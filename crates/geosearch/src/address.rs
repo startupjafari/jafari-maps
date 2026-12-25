@@ -102,7 +102,7 @@ pub(crate) fn of_place(v: &View, of: &Located, lang: usize) -> Result<Option<Str
             zone = NONE;
         }
     }
-    let line = v.line(Class::BUILDING, above.into_iter(), zone, None, lang)?;
+    let line = v.line(Class::BUILDING, of.at, above.into_iter(), zone, None, lang)?;
     Ok(join([street, &line], None))
 }
 

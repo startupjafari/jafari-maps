@@ -31,6 +31,18 @@ pub struct Table<'a> {
 }
 
 impl<'a> Table<'a> {
+    /// Where record `i` begins, nearly: up to fifteen others come before it.
+    /// `None` when there is no such record.
+    pub fn near(&self, i: u64) -> Option<&'a [u8]> {
+        let at = self.offsets.get(usize::try_from(i / STEP).ok()?)?;
+        self.data.get(usize::try_from(*at).ok()?..)
+    }
+
+    /// The index entry that leads to record `i`.
+    pub fn entry(i: u64) -> usize {
+        usize::try_from(i / STEP).unwrap_or(usize::MAX)
+    }
+
     pub fn get(&self, i: u64) -> Result<&'a [u8], Corrupt> {
         self.from(i)?.next().ok_or(Corrupt("record number"))?
     }

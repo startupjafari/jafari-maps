@@ -9,12 +9,14 @@ use crate::address::{self, Located};
 use crate::api::{Hit, SearchQuery};
 use crate::format::Record;
 use crate::index::{Answer, SearchIndex, View, What, is_settlement, lang_index, metres};
+use crate::promise::Promise;
 use crate::query::MAX_HITS;
 use crate::reverse::{self, around};
 use crate::text::{self, HouseNumber, Name};
 use geocore::varint::Cursor;
 use geocore::{BBox, Class, Coord, Layer};
 use geoformat::Result;
+use std::time::Duration;
 
 /// A hit of a layer needs this much more to stand above a main one: about
 /// the difference between a full match and one with a mistake.
@@ -50,6 +52,31 @@ impl Federated {
     /// Checks every checksum of every index.
     pub fn verify(&self) -> Result<()> {
         self.list.iter().try_for_each(|(_, i)| i.verify())
+    }
+
+    /// See [`SearchIndex::warm`].
+    pub fn warm(&self, more: &mut dyn FnMut(Duration) -> bool) -> Result<()> {
+        self.list.iter().try_for_each(|(_, i)| i.warm(more))
+    }
+
+    /// The best of the indexes, see [`SearchIndex::promise`].
+    pub fn promise(&self, q: &SearchQuery) -> Result<Promise> {
+        let mut best = Promise::default();
+        for (_, index) in &self.list {
+            let p = index.promise(q)?;
+            best.score = best.score.max(p.score);
+            best.complete |= p.complete;
+        }
+        Ok(best)
+    }
+
+    /// See [`SearchIndex::search_known`]; for one index without layers, with
+    /// them it is the same as [`Federated::search`].
+    pub fn search_known(&self, q: &SearchQuery) -> Result<Vec<Hit>> {
+        match &self.list[..] {
+            [(source, index)] if source.is_empty() => index.search_known(q),
+            _ => self.search(q),
+        }
     }
 
     pub fn search(&self, q: &SearchQuery) -> Result<Vec<Hit>> {

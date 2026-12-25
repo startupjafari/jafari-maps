@@ -883,3 +883,257 @@ fn damaged_files_do_not_panic() {
         assert!(SearchIndex::from_bytes(&good[..n]).is_err());
     }
 }
+
+fn of(list: World) -> impl Fn(&str, &str) -> Vec<Hit> {
+    asking(&build(&list.list).1)
+}
+
+fn asking(index: &[u8]) -> impl Fn(&str, &str) -> Vec<Hit> + use<> {
+    let index = SearchIndex::from_bytes(index).unwrap();
+    move |q, lang| {
+        let q = SearchQuery {
+            q: q.into(),
+            lang: lang.into(),
+            ..Default::default()
+        };
+        index.search(&q).unwrap()
+    }
+}
+
+/// The border of a state is not the one of a hamlet "Illinois City" in it, but
+/// files made before December 2026 say so: `old_illinois.search` is this very
+/// world, built then.
+#[test]
+fn a_region_under_the_name_of_a_village() {
+    let mut w = World { list: Vec::new() };
+    w.add(
+        SourceKind::Relation,
+        1,
+        Class::REGION_BORDER,
+        square(0.0, 0.0, 200_000.0),
+        &[
+            ("name", "Illinois"),
+            ("name:ru", "Иллинойс"),
+            ("name:en", "Illinois"),
+            ("short_name", "Ill."),
+            ("admin_level", "4"),
+        ],
+    );
+    w.node(
+        2,
+        Class::HAMLET,
+        -90_000.0,
+        0.0,
+        &[("name", "Illinois City")],
+    );
+    let elgin = [("name", "Elgin"), ("population", "100000")];
+    w.node(3, Class::TOWN, 80_000.0, 0.0, &elgin);
+    w.node(4, Class::CAFE, 80_100.0, 0.0, &[("name", "Lunch")]);
+    w.node(5, Class::CAFE, -90_100.0, 0.0, &[("name", "Supper")]);
+    for i in 0..5 {
+        let y = 1000.0 * f64::from(i);
+        let line = [(79_000.0, y), (81_000.0, y)];
+        let name = format!("Illinois {}", ["Street", "Road", "Lane"][i as usize % 3]);
+        w.road(
+            10 + i as u64,
+            Class::PRIMARY,
+            &line,
+            &[("name", name.as_str())],
+        );
+    }
+    let old = include_bytes!("data/old_illinois.search");
+    let old = &old[..];
+    let new = build(&w.list).1;
+    for (file, id) in [(&new[..], "r1"), (old, "n2")] {
+        let index = SearchIndex::from_bytes(file).unwrap();
+        let ask = asking(file);
+        let state = &ask("Illinois", "en")[0];
+        // The number of the state is lost in the old one.
+        assert_eq!(state.id, id);
+        assert_eq!(
+            (state.class.as_str(), state.name.as_str()),
+            ("region", "Illinois")
+        );
+        let middle = at(0.0, 0.0);
+        assert!((state.position[0] - middle.lon_deg()).abs() < 0.01);
+        assert_eq!(ask("Иллинойс", "ru")[0].name, "Иллинойс");
+        let hits = ask("Illinois City", "en");
+        let village = hits.iter().find(|h| h.id == "n2").unwrap();
+        assert_eq!(
+            (village.class.as_str(), village.name.as_str()),
+            ("hamlet", "Illinois City")
+        );
+        assert_eq!(ask("Elgin", "en")[0].address, "Illinois");
+        assert_eq!(ask("Elgin", "ru")[0].address, "Иллинойс");
+        assert_eq!(ask("Lunch", "en")[0].address, "Elgin, Illinois");
+        // In the village itself.
+        let supper = &ask("Supper", "en")[0];
+        // An old file does not know which state it is in.
+        let above = ["Illinois City", "Illinois City, Illinois"][usize::from(id == "r1")];
+        assert_eq!(supper.address, above);
+        let far = index.reverse(at(0.0, 90_000.0), "en", 5).unwrap();
+        let last = far.last().unwrap();
+        assert_eq!(
+            (last.class.as_str(), last.name.as_str()),
+            ("region", "Illinois")
+        );
+        let near = index.reverse(at(-90_000.0, 300.0), "en", 5).unwrap();
+        assert_eq!(near.last().unwrap().name, "Illinois City");
+    }
+}
+
+#[test]
+fn a_remark_in_the_name_is_not_missed_in_the_query() {
+    let mut w = World { list: Vec::new() };
+    let peak = [("name", "Table Mountain (Maclear's beacon)")];
+    w.node(1, Class::PEAK, 0.0, 0.0, &peak);
+    let hut = [("name", "Table Mountain Upper Cable Hut")];
+    w.node(2, Class::PEAK, 5000.0, 0.0, &hut);
+    let ask = of(w);
+    let hits = ask("Table Mountain", "en");
+    assert_eq!(hits[0].id, "n1");
+    assert!(hits[0].score > hits[1].score + 0.03, "{hits:?}");
+    assert_eq!(ask("maclears beacon", "en")[0].id, "n1");
+}
+
+#[test]
+fn known_in_many_languages_is_known_to_many() {
+    let mut w = World { list: Vec::new() };
+    let names: Vec<(String, String)> = (0..40)
+        .map(|i| {
+            let word = ["eifel", "torre", "wieza", "tower"][i % 4];
+            (
+                format!(
+                    "name:{}{}",
+                    char::from(b'a' + (i / 26) as u8 + 3),
+                    char::from(b'a' + (i % 26) as u8)
+                ),
+                format!(
+                    "{word} {}",
+                    char::from(b'a' + i as u8 % 26).to_string().repeat(4)
+                ),
+            )
+        })
+        .collect();
+    let mut all = vec![("name", "Tour Eiffel")];
+    all.extend(names.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    w.node(1, Class::MONUMENT, 0.0, 0.0, &[("name", "Tour Eiffel")]);
+    w.node(2, Class::MONUMENT, 9000.0, 0.0, &all);
+    let hits = of(w)("Tour Eiffel", "en");
+    assert_eq!(hits[0].id, "n2");
+    assert!(hits[0].score > hits[1].score, "{hits:?}");
+}
+
+/// "東京駅" is asked for, "東京" is what the station is called.
+#[test]
+fn a_station_with_the_word_for_it() {
+    let mut w = World { list: Vec::new() };
+    w.node(1, Class::TRAIN_STATION, 0.0, 0.0, &[("name", "東京")]);
+    w.node(2, Class::TOWN, 9000.0, 0.0, &[("name", "東京")]);
+    w.node(3, Class::MALL, 500.0, 0.0, &[("name", "東京駅一番街")]);
+    w.node(4, Class::TRAIN_STATION, 20_000.0, 0.0, &[("name", "서울")]);
+    let ask = of(w);
+    assert_eq!(ask("東京駅", "ja")[0].id, "n1");
+    assert_eq!(ask("東京", "ja")[0].id, "n2");
+    assert_eq!(ask("東京駅一", "ja")[0].id, "n3");
+    assert_eq!(ask("서울역", "ko")[0].id, "n4");
+}
+
+#[test]
+fn a_promise_tells_who_knows_the_words() {
+    let index = index();
+    let promise = |q: &str| {
+        let q = SearchQuery {
+            q: q.into(),
+            ..Default::default()
+        };
+        index.promise(&q).unwrap()
+    };
+    let town = promise("Алматы");
+    assert!(town.complete && town.score > 0.9, "{town:?}");
+    let house = promise("проспект Абая 10, Алматы");
+    assert!(house.complete && house.score < town.score, "{house:?}");
+    let half = promise("Абая Караганда");
+    assert!(!half.complete && half.score < house.score, "{half:?}");
+    assert!(!promise("алмтаы").complete);
+    assert_eq!(promise("qwxzv").score, 0.0);
+    assert_eq!(promise(""), Default::default());
+}
+
+/// The names of the region when the settlement has another one, or the same.
+#[test]
+fn which_name_belongs_to_the_region() {
+    let border = |own: &'static str, ru: &'static str| {
+        [
+            ("name", own),
+            ("name:ru", ru),
+            ("admin_level", "4"),
+            ("alt_name", "Kuban"),
+        ]
+    };
+    for (village, own, ru, local, old) in [
+        (
+            "Кубань",
+            "Краснодарский край",
+            "Краснодарский край",
+            "Краснодарский край",
+            &include_bytes!("data/old_kuban.search")[..],
+        ),
+        (
+            "Morelos",
+            "Morelos",
+            "Морелос",
+            "Morelos",
+            &include_bytes!("data/old_morelos.search")[..],
+        ),
+    ] {
+        let mut w = World { list: Vec::new() };
+        let g = square(0.0, 0.0, 100_000.0);
+        w.add(
+            SourceKind::Relation,
+            1,
+            Class::REGION_BORDER,
+            g,
+            &border(own, ru),
+        );
+        let names = [("name", village), ("name:en", "Kuban")];
+        w.node(2, Class::VILLAGE, 50_000.0, 0.0, &names);
+        w.node(3, Class::TOWN, -50_000.0, 0.0, &[("name", "Ейск")]);
+        for file in [&build(&w.list).1[..], old] {
+            let ask = asking(file);
+            assert_eq!(ask("Ейск", "")[0].address, local, "{village}");
+            assert_eq!(ask("Ейск", "ru")[0].address, ru, "{village}");
+        }
+    }
+}
+
+/// Which settlements are what a border of the fourth level says.
+#[test]
+fn a_city_keeps_its_own_border() {
+    for (class, name, border, half, same) in [
+        (Class::CITY, "Москва", "Москва", 100_000.0, true),
+        (Class::CITY, "Алматы", "город Алматы", 100_000.0, true),
+        (Class::CITY, "Kansas City", "Kansas", 200_000.0, false),
+        (
+            Class::VILLAGE,
+            "Minnesota Lake",
+            "Minnesota",
+            200_000.0,
+            false,
+        ),
+        (Class::HAMLET, "Indian Village", "Indiana", 200_000.0, false),
+        (Class::HAMLET, "Bayern", "Bayern", 200_000.0, false),
+        // The commune of a small country.
+        (Class::VILLAGE, "Triesen", "Triesen", 3000.0, true),
+        (Class::TOWN, "Foo City", "Foo", 3000.0, true),
+    ] {
+        let mut w = World { list: Vec::new() };
+        let g = square(0.0, 0.0, half);
+        let names = [("name", border), ("admin_level", "4")];
+        w.add(SourceKind::Relation, 1, Class::REGION_BORDER, g, &names);
+        w.node(2, class, 500.0, 0.0, &[("name", name)]);
+        let hits = of(w)(border, "");
+        let region = hits.iter().any(|h| h.id == "r1" && h.class == "region");
+        assert_eq!(region, !same, "{name}: {hits:?}");
+    }
+}

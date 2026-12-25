@@ -128,7 +128,10 @@ impl SearchIndex {
         if hits.len() < limit
             && let Some(place) = settlement(v, at)
         {
-            let a = v.answer(place, lang, Some(at), 0.3)?;
+            let mut a = v.answer(place, lang, Some(at), 0.3)?;
+            if let Some(u) = v.unit(place).filter(|_| v.is_unit_for(place, at, false)) {
+                a.hit = v.unit_hit(u, lang, Some(at), 0.3)?;
+            }
             if !hits.iter().any(|h| h.hit.id == a.hit.id) {
                 hits.push(a);
             }

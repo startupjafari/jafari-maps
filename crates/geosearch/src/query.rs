@@ -5,13 +5,17 @@ use crate::api::{self, Hit, SearchQuery, degrees, id_text};
 use crate::dict::Fuzzy;
 use crate::format::*;
 use crate::index::{
-    Answer, SearchIndex, View, What, class_name, is_settlement, lang_index, metres, round,
+    Answer, SearchIndex, UNIT_RANK, View, What, class_name, is_settlement, lang_index, metres,
+    round,
 };
 use crate::lexicon;
+use crate::pages::Pages;
+use crate::table::Table;
 use crate::text::{self, HouseNumber, Kind, Token};
 use geocore::varint::{Corrupt, Cursor};
 use geocore::{BBox, Class, Coord, Layer};
 use geoformat::Result;
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::ops::Range;
@@ -21,6 +25,11 @@ const MAX_CHARS: usize = 160;
 const MAX_WORDS: usize = 12;
 /// Postings read for the whole query.
 const MAX_POSTINGS: usize = 200_000;
+/// The same when the words are known and many countries are asked: every
+/// thousand may be a wait for the disk.
+const FEW_POSTINGS: usize = 60_000;
+/// And so many of the documents found are looked at.
+const LOOKED_AT: usize = 6_000;
 /// The longest list a search returns.
 pub const MAX_HITS: usize = 200;
 /// Documents compared word by word; three for every hit of a long list, as
@@ -33,6 +42,11 @@ const MAX_CROSSINGS: usize = 20_000;
 
 /// Share of the importance in the score.
 const RANK: f32 = 0.2;
+
+/// How much of the way to the greatest importance names in many languages
+/// bring, and how many languages are many.
+const FAME: f32 = 0.6;
+const FAMOUS: f32 = 60.0;
 
 /// Quality of the match per query word, 0..=255.
 type Words = [u8; MAX_WORDS];
@@ -55,19 +69,21 @@ impl Hasher for Mix {
 
 type Map<V> = HashMap<u32, V, BuildHasherDefault<Mix>>;
 
-struct Word {
-    t: Token,
+pub(crate) struct Word {
+    pub t: Token,
     /// Skeleton with its ending.
-    raw: String,
+    pub raw: String,
     /// Still being typed.
-    open: bool,
+    pub open: bool,
     /// Has to be found (not a role word or a link).
-    content: bool,
+    pub content: bool,
 }
 
-struct Query {
-    words: Vec<Word>,
+pub(crate) struct Query {
+    pub words: Vec<Word>,
     near: bool,
+    /// Words are found as they are written or not at all.
+    exact: bool,
     lang: usize,
     from: Option<Coord>,
     area: Option<BBox>,
@@ -100,6 +116,20 @@ impl SearchIndex {
         Ok(self.answers(q)?.into_iter().map(|a| a.hit).collect())
     }
 
+    /// `search` of an index that knows all the words as they are written, see
+    /// [`crate::Promise::complete`]: it does not look for mistakes in them,
+    /// which is most of the work.
+    pub fn search_known(&self, q: &SearchQuery) -> Result<Vec<Hit>> {
+        let from = q.from();
+        let query = Query {
+            exact: true,
+            ..Query::new(&q.q, lang_index(&q.lang), from, area_of(q))
+        };
+        let limit = q.limit.unwrap_or(10).clamp(1, MAX_HITS);
+        let list = run(&self.view()?, &query, limit)?;
+        Ok(list.into_iter().map(|a| a.hit).collect())
+    }
+
     pub(crate) fn answers(&self, q: &SearchQuery) -> Result<Vec<Answer>> {
         let v = self.view()?;
         let limit = q.limit.unwrap_or(10).clamp(1, MAX_HITS);
@@ -109,10 +139,7 @@ impl SearchIndex {
         if let Some(c) = self.coordinate(&text)? {
             return self.at_coordinate(&v, c, lang, limit.min(50), from);
         }
-        let area = q.bbox.map(|b| BBox {
-            min: Coord::from_degrees(b[0], b[1]),
-            max: Coord::from_degrees(b[2], b[3]),
-        });
+        let area = area_of(q);
         let (code, text) = take_postcode(&v, text);
         let mut best = run(&v, &Query::new(&text, lang, from, area), limit)?;
         // A poor result may mean the wrong keyboard layout.
@@ -208,6 +235,13 @@ impl SearchIndex {
     }
 }
 
+fn area_of(q: &SearchQuery) -> Option<BBox> {
+    q.bbox.map(|b| BBox {
+        min: Coord::from_degrees(b[0], b[1]),
+        max: Coord::from_degrees(b[2], b[3]),
+    })
+}
+
 /// Takes the postcode out of the text, known or not: it is no house number.
 fn take_postcode<'a>(v: &View<'a>, text: String) -> (Option<&'a Postcode>, String) {
     let mut code = None;
@@ -290,6 +324,24 @@ fn at_postcode(v: &View, p: &Postcode, lang: usize, from: Option<Coord>) -> Resu
     })
 }
 
+/// Stations are mapped without the word for a station, which Chinese,
+/// Japanese and Korean write together with the name: "東京駅" is "東京" there.
+fn station_apart(text: &str) -> String {
+    match text.char_indices().next_back() {
+        Some((i, '駅' | '站' | '역')) if text[..i].ends_with(char::is_alphabetic) => {
+            format!("{} {}", &text[..i], &text[i..])
+        }
+        _ => text.to_owned(),
+    }
+}
+
+/// Does the text only name a kind of places, as «аптека» does? Then those
+/// nearby are meant.
+pub fn is_category(text: &str) -> bool {
+    let q = Query::new(text, 0, None, None);
+    !q.words.is_empty() && q.only_category()
+}
+
 /// Flats, entrances and floors are not in the data: the word and its number
 /// are taken out when another number is left for the house.
 fn drop_flats(tokens: &mut Vec<Token>) {
@@ -329,8 +381,8 @@ fn drop_flats(tokens: &mut Vec<Token>) {
 }
 
 impl Query {
-    fn new(text: &str, lang: usize, from: Option<Coord>, area: Option<BBox>) -> Self {
-        let mut tokens = text::tokenize(text);
+    pub fn new(text: &str, lang: usize, from: Option<Coord>, area: Option<BBox>) -> Self {
+        let mut tokens = text::tokenize(&station_apart(text));
         tokens.retain(|t| !t.key.is_empty());
         drop_flats(&mut tokens);
         tokens.truncate(MAX_WORDS);
@@ -367,6 +419,7 @@ impl Query {
         Self {
             words,
             near,
+            exact: false,
             lang,
             from,
             area,
@@ -375,7 +428,7 @@ impl Query {
     }
 
     /// All words name a category: what counts is how close it is.
-    fn only_category(&self) -> bool {
+    pub fn only_category(&self) -> bool {
         let content = (0..self.words.len())
             .filter(|&i| self.words[i].content)
             .fold(0u16, |a, i| a | 1 << i);
@@ -479,14 +532,15 @@ impl Collector<'_, '_> {
 }
 
 fn collect<'v, 'a>(v: &'v View<'a>, q: &Query) -> Result<Collector<'v, 'a>> {
+    let budget = if q.exact { FEW_POSTINGS } else { MAX_POSTINGS };
     let mut c = Collector {
         v,
-        left: MAX_POSTINGS,
+        left: budget,
         found: Vec::new(),
         index: Map::default(),
     };
     let one = |r: u64| r..r.saturating_add(1);
-    let share = MAX_POSTINGS / (q.words.len() + 1).clamp(2, 6);
+    let share = budget / (q.words.len() + 1).clamp(2, 6);
     let mut nodes = FUZZY_NODES;
     for (id, mask, quality) in &q.categories {
         if let Some(t) = v.dict.get(lexicon::term(*id).as_bytes())? {
@@ -516,9 +570,13 @@ fn collect<'v, 'a>(v: &'v View<'a>, q: &Query) -> Result<Collector<'v, 'a>> {
         }
         // Three letters: one mistake is a third of the word, so only when
         // nothing else fits.
-        if key.len() < 3 || key.len() == 3 && known {
+        if key.len() < 3 || key.len() == 3 && known || q.exact && known {
             continue;
         }
+        // The walk goes all over the dictionary.
+        let mut pages = Pages::default();
+        pages.add(v.dict.bytes());
+        pages.read();
         for max in 1..=2u8 {
             if max == 2 && (known || key.len() < 6) {
                 break;
@@ -541,6 +599,7 @@ fn collect<'v, 'a>(v: &'v View<'a>, q: &Query) -> Result<Collector<'v, 'a>> {
             hits.sort_by_key(|h| h.1);
             hits.truncate(400);
             let n = hits.len().max(1);
+            read_lists(v, hits.iter().map(|h| h.0.start));
             for (r, d) in hits {
                 let quality = if d == 1 { 0.7 } else { 0.5 };
                 c.add(r, bit, quality, (share / 4 / n).max(16))?;
@@ -566,6 +625,78 @@ fn collect<'v, 'a>(v: &'v View<'a>, q: &Query) -> Result<Collector<'v, 'a>> {
         }
     }
     Ok(c)
+}
+
+/// Brings the beginnings of these posting lists into memory.
+fn read_lists(v: &View, terms: impl Iterator<Item = u64> + Clone) {
+    let mut pages = Pages::default();
+    pages.items(v.postings.offsets, terms.clone().map(Table::entry));
+    pages.read();
+    let mut pages = Pages::default();
+    terms.for_each(|t| pages.start(v.postings.near(t).unwrap_or(&[])));
+    pages.read();
+}
+
+/// The documents worth a look, as numbers in the list of those found. When
+/// the words are known, the best have most of them in the name and are among
+/// the most important; the others would be read from all over the disk.
+fn worth_a_look(q: &Query, found: &[Found]) -> Vec<u32> {
+    let mut all: Vec<u32> = (0..found.len() as u32).collect();
+    if q.exact && all.len() > LOOKED_AT {
+        let key = |i: &u32| {
+            let f = &found[*i as usize];
+            let words = f.words.iter().filter(|w| **w > 0).count() as u32;
+            (Reverse(words.max(f.category.0.count_ones())), f.doc)
+        };
+        all.select_nth_unstable_by_key(LOOKED_AT, key);
+        all.truncate(LOOKED_AT);
+        all.sort_unstable();
+    }
+    all
+}
+
+/// Brings into memory what stage one reads: the documents that were found
+/// and those right above them.
+fn read_documents(v: &View, docs: impl Iterator<Item = u32> + Clone) {
+    let mut pages = Pages::default();
+    pages.items(v.docs, docs.clone().map(|d| d as usize));
+    pages.read();
+    let above = docs
+        .filter_map(|d| v.docs.get(d as usize))
+        .flat_map(|d| [d.parent as usize, d.zone as usize]);
+    let mut pages = Pages::default();
+    pages.items(v.docs, above);
+    pages.read();
+}
+
+/// Brings into memory what stage two reads: records, names, lists of houses.
+fn read_records(v: &View, docs: impl Iterator<Item = u32> + Clone, houses: bool) {
+    let mut pages = Pages::default();
+    pages.items(
+        v.records.offsets,
+        docs.clone().map(|d| Table::entry(d.into())),
+    );
+    pages.read();
+    let mut pages = Pages::default();
+    docs.clone()
+        .for_each(|d| pages.start(v.records.near(d.into()).unwrap_or(&[])));
+    pages.read();
+    let mut pages = Pages::default();
+    let mut lists = Vec::new();
+    for r in docs.filter_map(|d| v.record(d).ok()) {
+        for (_, at) in &r.names {
+            let at = usize::try_from(*at).ok();
+            pages.start(at.and_then(|a| v.strings.get(a..)).unwrap_or(&[]));
+        }
+        lists.extend(r.houses.filter(|_| houses));
+    }
+    pages.items(v.houses.offsets, lists.iter().map(|l| Table::entry(*l)));
+    pages.read();
+    let mut pages = Pages::default();
+    lists
+        .iter()
+        .for_each(|l| pages.start(v.houses.near(*l).unwrap_or(&[])));
+    pages.read();
 }
 
 /// Matches of the words with the address above a document.
@@ -628,6 +759,8 @@ fn run(v: &View, q: &Query, limit: usize) -> Result<Vec<Answer>> {
         return Ok(Vec::new());
     }
     let c = collect(v, q)?;
+    let chosen = worth_a_look(q, &c.found);
+    read_documents(v, chosen.iter().map(|i| c.found[*i as usize].doc));
     let mut context = Context {
         c: &c,
         known: Map::default(),
@@ -638,7 +771,9 @@ fn run(v: &View, q: &Query, limit: usize) -> Result<Vec<Answer>> {
 
     // Words that are names of big cities: beside other words they say where.
     let mut towns = 0u16;
-    for f in &c.found {
+    // The greatest come first in the file: no need to read all the others.
+    let great = v.docs.partition_point(|d| d.rank > 52_000);
+    for f in c.found.iter().filter(|f| (f.doc as usize) < great) {
         let big = |d: &Doc| d.class == Class::CITY.0 && d.rank > 52_000;
         if v.docs.get(f.doc as usize).is_some_and(big) {
             let exact = |i: &usize| f.words[*i] >= 240;
@@ -654,8 +789,9 @@ fn run(v: &View, q: &Query, limit: usize) -> Result<Vec<Answer>> {
     let close = q.near || q.only_category();
 
     // Stage one: cheap score for every document found.
-    let mut scored: Vec<(f32, u32)> = Vec::with_capacity(c.found.len());
-    for (n, f) in c.found.iter().enumerate() {
+    let mut scored: Vec<(f32, u32)> = Vec::with_capacity(chosen.len());
+    for n in chosen {
+        let f = &c.found[n as usize];
         let Some(d) = v.docs.get(f.doc as usize) else {
             return Err(Corrupt("document number").into());
         };
@@ -688,12 +824,16 @@ fn run(v: &View, q: &Query, limit: usize) -> Result<Vec<Answer>> {
         } else {
             (own as f32 / f32::from(f.len.max(1))).min(1.0)
         };
-        let mut s = sum / total * (0.8 + 0.2 * cover) + 0.2 * f32::from(d.rank) / 65535.0;
+        let rank = match v.unit(f.doc) {
+            Some(_) => d.rank.max(UNIT_RANK),
+            None => d.rank,
+        };
+        let mut s = sum / total * (0.8 + 0.2 * cover) + RANK * f32::from(rank) / 65535.0;
         if let Some(from) = q.from {
             let weight = if close { 0.5 } else { 0.15 };
             s += weight * nearness(from, d.coord());
         }
-        scored.push((s, n as u32));
+        scored.push((s, n));
     }
     let refined = REFINE.max(limit * 3);
     if scored.len() > refined {
@@ -706,6 +846,8 @@ fn run(v: &View, q: &Query, limit: usize) -> Result<Vec<Answer>> {
     let mut out: Vec<Candidate> = Vec::new();
     let mut crossings_left = MAX_CROSSINGS;
     let numbers = house_numbers(q);
+    let docs = scored.iter().map(|s| c.found[s.1 as usize].doc);
+    read_records(v, docs, !numbers.is_empty());
     for (_, n) in scored {
         let f = &c.found[n as usize];
         let up = context.of(f.doc, 0);
@@ -896,7 +1038,7 @@ fn match_name(q: &Query, name: &str) -> Match {
 }
 
 /// Roles a document has by its class.
-fn class_kinds(c: Class) -> u32 {
+pub(crate) fn class_kinds(c: Class) -> u32 {
     match c {
         Class::CITY | Class::TOWN => Kind::City.bit(),
         Class::VILLAGE | Class::HAMLET => Kind::Village.bit(),
@@ -937,16 +1079,44 @@ fn refine(
         .iter()
         .any(|w| matches!(w.t.kind, Some(Kind::Region | Kind::District)));
     let mut best: Option<(f32, Match)> = None;
+    // A region that stands under the name of a settlement: which one is it?
+    let unit = v.unit(f.doc);
+    let (mut as_place, mut as_unit) = (0.0f32, 0.0f32);
+    let asked_place = q
+        .words
+        .iter()
+        .any(|w| matches!(w.t.kind, Some(Kind::City | Kind::Village)));
     let full: f32 = (0..q.words.len())
         .filter(|&i| q.words[i].content)
         .map(|i| weights[i])
         .sum();
+    let mut languages = 0u32;
     for (kind, at) in &r.names {
         // Well known places have dozens of these; the own name comes first.
-        if *kind == NAME_OTHER && best.as_ref().is_some_and(|b| b.0 >= 0.8 * full) {
+        if *kind == NAME_OTHER {
+            languages += 1;
+            if best.as_ref().is_some_and(|b| b.0 >= 0.8 * full) {
+                continue;
+            }
+        }
+        // The "brand" of an airport is the town that owns it.
+        if *kind == NAME_BRAND && class == Class::AIRPORT {
             continue;
         }
-        let mut m = match_name(q, v.string(*at)?);
+        let name = v.string(*at)?;
+        let mut m = match_name(q, name);
+        // "Table Mountain (Maclear's beacon)": the remark is a help for the
+        // reader, not a part of the name that is missing in the query. Of a
+        // street it tells which of several is meant.
+        if !road
+            && let Some((name, _)) = name.split_once('(')
+            && !name.trim().is_empty()
+        {
+            let short = match_name(q, name);
+            if sum(&short.words) >= sum(&m.words) {
+                m.cover = m.cover.max(short.cover * 0.95);
+            }
+        }
         kinds |= m.kinds;
         if *kind == NAME_BRAND || *kind == NAME_ALT {
             m.words.iter_mut().for_each(|w| *w *= 0.95);
@@ -960,10 +1130,17 @@ fn refine(
             m.words.iter_mut().for_each(|w| *w *= 0.9);
         }
         let s = sum(&m.words) * (0.8 + 0.2 * m.cover);
+        let side = if *kind < NAME_ALT {
+            &mut as_place
+        } else {
+            &mut as_unit
+        };
+        *side = side.max(s);
         if best.as_ref().is_none_or(|b| s > b.0) {
             best = Some((s, m));
         }
     }
+    let unit = unit.filter(|_| as_unit >= 0.9 * as_place && !asked_place);
     let mut m = best.map_or(
         Match {
             words: [0.0; MAX_WORDS],
@@ -1067,6 +1244,15 @@ fn refine(
         confusion += 0.03;
     }
 
+    // What people of many languages have a name for is what they look for:
+    // the tower in Paris, not a cafe called after it.
+    let known = ((1.0 + languages as f32).ln() / FAMOUS.ln()).min(1.0);
+    let rank = match unit {
+        Some(_) => d.rank.max(UNIT_RANK),
+        None => d.rank,
+    };
+    let rank = f32::from(rank) / 65535.0;
+    let rank = rank + (1.0 - rank) * FAME * known;
     let total: f32 = weights.iter().sum::<f32>().max(0.1);
     let score = |words: &[f32; MAX_WORDS], cover: f32, at: Coord| -> f32 {
         let text = sum(words) / total;
@@ -1080,7 +1266,6 @@ fn refine(
                 0.12
             };
         }
-        let rank = f32::from(d.rank) / 65535.0;
         let match_weight = 1.0 - RANK - near_weight;
         match_weight * text * (0.85 + 0.15 * cover) + RANK * rank + near_weight * near - confusion
     };
@@ -1248,10 +1433,14 @@ fn refine(
     if !allowed(d.coord()) {
         return Ok(());
     }
-    let s = score(&m.words, m.cover, d.coord());
+    let s = score(&m.words, m.cover, unit.map_or(d.coord(), |u| u.at));
+    let mut answer = v.answer(f.doc, q.lang, q.from, s)?;
+    if let Some(u) = unit {
+        answer.hit = v.unit_hit(u, q.lang, q.from, s)?;
+    }
     out.push(Candidate {
         score: s,
-        answer: v.answer(f.doc, q.lang, q.from, s)?,
+        answer,
         line: layer != Some(Layer::Poi) && !is_settlement(class),
     });
     Ok(())
