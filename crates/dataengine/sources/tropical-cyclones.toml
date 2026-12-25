@@ -1,0 +1,205 @@
+# Checked 2026-12-26: docs/SOURCES.md
+id = "tropical-cyclones"
+readiness = "ready"
+group = "live"
+theme = "storms"
+color = "#7048e8"
+icon = "cyclone"
+shape = "point"
+kind = "observation"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Дауылдар мен тайфундар"
+ru = "Ураганы и тайфуны"
+en = "Hurricanes and typhoons"
+
+[about]
+kk = "Барлық мұхиттардағы тропикалық циклондар: қазір қайда, қаншалықты күшті, қайдан келді және қайда барады деп күтіледі. Тұтас сызық — жүріп өткен жолы, үзік сызық — болжам. Болжам аймағы (орталық шығуы мүмкін жер) тек Атлантика мен Тынық мұхиттың шығысы мен ортасы үшін бар. Ресми ескерту емес."
+ru = "Тропические циклоны всех океанов: где сейчас, насколько сильны, откуда пришли и куда ожидаются. Сплошная линия — пройденный путь, пунктир — прогноз. Область прогноза (куда может прийти центр) есть только для Атлантики, востока и центра Тихого океана. Не официальное предупреждение."
+en = "Tropical cyclones of all oceans: where they are, how strong, where they came from and where they are expected. The solid line is the way behind, the dashed one the forecast. The area of the forecast (where the centre may go) is given only for the Atlantic, the east and the centre of the Pacific. Not an official warning."
+
+[nothing]
+kk = "Қазір дауыл жоқ"
+ru = "Сейчас ураганов нет"
+en = "No hurricanes now"
+
+[license]
+id = "LicenseRef-NWS-public-domain"
+attribution = "NOAA/NWS National Hurricane Center, Joint Typhoon Warning Center, NASA EONET"
+url = "https://www.weather.gov/disclaimer"
+store = true
+redistribute = true
+commercial = true
+notice = "Bulletins of NOAA/NWS and the Joint Typhoon Warning Center, converted for the map. Not an official product of the U.S. government; no endorsement is implied."
+
+# From 17 m/s (34 knots) a tropical storm, from 33 m/s (64 knots) a hurricane:
+# the definitions of the National Hurricane Center.
+[event]
+kind = "storm"
+severity = { path = "wind", steps = [[0.0, "info"], [17.0, "warning"], [33.0, "critical"]] }
+
+[request]
+format = "cyclones"
+# The last bulletin stays in its place until the next storm there, old ones are
+# left out by their time. Atlantic, east and centre of the Pacific: NHC.
+urls = [
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtnt21.knhc.tcm.at1.txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtnt22.knhc.tcm.at2.txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtnt23.knhc.tcm.at3.txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtnt24.knhc.tcm.at4.txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtnt25.knhc.tcm.at5.txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtpz21.knhc.tcm.ep1.txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtpz22.knhc.tcm.ep2.txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtpz23.knhc.tcm.ep3.txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtpz24.knhc.tcm.ep4.txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtpz25.knhc.tcm.ep5.txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtpa21.phfo.tcm.cp1.txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtpa22.phfo.tcm.cp2.txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtpa23.phfo.tcm.cp3.txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtpa24.phfo.tcm.cp4.txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtpa25.phfo.tcm.cp5.txt",
+  # North-west of the Pacific, Indian Ocean, south of both: JTWC.
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtpn31.pgtw..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtpn32.pgtw..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtpn33.pgtw..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtpn34.pgtw..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtpn35.pgtw..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtio31.pgtw..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtio32.pgtw..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtio33.pgtw..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtxs31.pgtw..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtxs32.pgtw..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtxs33.pgtw..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtps31.pgtw..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtps32.pgtw..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/wt/wtps33.pgtw..txt",
+  # The ways behind, and the cones of the NHC.
+  "https://eonet.gsfc.nasa.gov/api/v3/events?category=severeStorms&status=open",
+  "https://mapservices.weather.noaa.gov/tropical/rest/services/tropical/NHC_tropical_weather_summary/MapServer/7/query?where=1%3D1&outFields=*&f=geojson",
+]
+max_bytes = 20000000
+
+[schedule]
+every = "1h"
+fresh_for = "6h"
+at_least = "30m"
+
+[mapping]
+id = "id"
+name = { en = "name" }
+category = "part"
+observed = ["observed"]
+observed_format = "unix"
+until = "until"
+# A cone comes with thousands of vertices.
+simplify = 500.0
+# Saffir-Simpson, knots.
+classes = { path = "knots", steps = [[0.0, "depression"], [34.0, "storm"], [64.0, "h1"], [83.0, "h2"], [96.0, "h3"], [113.0, "h4"], [137.0, "h5"]] }
+
+[[mapping.props]]
+id = "wind"
+path = "wind"
+unit = "m/s"
+names = { kk = "Жел", ru = "Ветер", en = "Wind" }
+
+[[mapping.props]]
+id = "gust"
+path = "gust"
+unit = "m/s"
+names = { kk = "Екпіні", ru = "Порывы", en = "Gusts" }
+
+[[mapping.props]]
+id = "pressure"
+path = "pressure"
+unit = "hPa"
+names = { kk = "Орталықтағы қысым", ru = "Давление в центре", en = "Pressure at the centre" }
+
+[[mapping.props]]
+id = "wind_24"
+path = "wind_24"
+unit = "m/s"
+names = { kk = "Болжам: 24 сағаттан кейінгі жел", ru = "Прогноз: ветер через 24 ч", en = "Forecast: wind in 24 h" }
+
+[[mapping.props]]
+id = "wind_48"
+path = "wind_48"
+unit = "m/s"
+names = { kk = "Болжам: 48 сағаттан кейінгі жел", ru = "Прогноз: ветер через 48 ч", en = "Forecast: wind in 48 h" }
+
+[[mapping.props]]
+id = "wind_72"
+path = "wind_72"
+unit = "m/s"
+names = { kk = "Болжам: 72 сағаттан кейінгі жел", ru = "Прогноз: ветер через 72 ч", en = "Forecast: wind in 72 h" }
+
+[[mapping.props]]
+id = "forecast_to"
+path = "forecast_to"
+names = { kk = "Болжам мерзімі (UTC)", ru = "Прогноз до (UTC)", en = "Forecast until (UTC)" }
+
+[[mapping.props]]
+id = "center"
+path = "center"
+names = { kk = "Орталық", ru = "Центр наблюдения", en = "Centre" }
+
+[[categories]]
+id = "depression"
+names = { kk = "Тропикалық депрессия", ru = "Тропическая депрессия", en = "Tropical depression" }
+color = "#4dabf7"
+size = 26
+
+[[categories]]
+id = "storm"
+names = { kk = "Тропикалық дауыл", ru = "Тропический шторм", en = "Tropical storm" }
+color = "#12b886"
+size = 30
+
+[[categories]]
+id = "h1"
+names = { kk = "Күшті дауыл (тайфун), 1-санат", ru = "Ураган (тайфун), категория 1", en = "Hurricane (typhoon), category 1" }
+color = "#fcc419"
+size = 34
+
+[[categories]]
+id = "h2"
+names = { kk = "Күшті дауыл (тайфун), 2-санат", ru = "Ураган (тайфун), категория 2", en = "Hurricane (typhoon), category 2" }
+color = "#ff922b"
+size = 37
+
+[[categories]]
+id = "h3"
+names = { kk = "Күшті дауыл (тайфун), 3-санат", ru = "Ураган (тайфун), категория 3", en = "Hurricane (typhoon), category 3" }
+color = "#f76707"
+size = 40
+
+[[categories]]
+id = "h4"
+names = { kk = "Күшті дауыл (тайфун), 4-санат", ru = "Ураган (тайфун), категория 4", en = "Hurricane (typhoon), category 4" }
+color = "#e03131"
+size = 44
+
+[[categories]]
+id = "h5"
+names = { kk = "Күшті дауыл (тайфун), 5-санат", ru = "Ураган (тайфун), категория 5", en = "Hurricane (typhoon), category 5" }
+color = "#9c36b5"
+size = 48
+
+[[categories]]
+id = "behind"
+names = { kk = "Жүріп өткен жолы", ru = "Пройденный путь", en = "Way behind" }
+color = "#868e96"
+part = true
+
+[[categories]]
+id = "ahead"
+names = { kk = "Жол болжамы", ru = "Прогноз пути", en = "Forecast of the way" }
+color = "#7048e8"
+part = true
+dashed = true
+
+[[categories]]
+id = "cone"
+names = { kk = "Болжам аймағы", ru = "Область прогноза", en = "Area of the forecast" }
+color = "#7048e8"
+part = true

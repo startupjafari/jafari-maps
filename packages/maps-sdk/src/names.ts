@@ -15,7 +15,7 @@ export const OVERLAY_ICONS = Object.freeze([
   'school', 'cap', 'blocks', 'hospital', 'cross', 'pill', 'bank', 'columns', 'shield', 'flag', 'letter', 'case', 'building',
   'cart', 'bag', 'food', 'cup', 'glass', 'bed', 'star', 'eye', 'mask', 'film', 'obelisk', 'ball', 'tree', 'tent', 'mountain',
   'fuel', 'plug', 'bolt', 'parking', 'wrench', 'truck', 'bus', 'tram', 'metro', 'train', 'plane', 'ship', 'cone', 'camera',
-  'water', 'wave', 'fire', 'quake', 'sun', 'cloud', 'rain', 'snow', 'wind', 'thermometer', 'sensor', 'info', 'warning', 'dot',
+  'water', 'wave', 'fire', 'quake', 'sun', 'cloud', 'rain', 'snow', 'wind', 'thermometer', 'sensor', 'info', 'warning', 'dot', 'cyclone', 'volcano',
 ] as const);
 export type OverlayIcon = (typeof OVERLAY_ICONS)[number];
 

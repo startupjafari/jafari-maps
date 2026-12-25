@@ -39,3 +39,10 @@
 | `sondehub.json` | `ws-reader.v2.sondehub.org`, `api.v2.sondehub.org/sondes?last=3600` | 11 зондов 25.12.2026, половина уже замолчала; кто их принимал, убрано. SondeHub, CC BY-SA 2.0 |
 
 Условия использования — [docs/SOURCES.md](../../../../docs/SOURCES.md).
+
+Получено 25.12.2026 около 20:10 UTC (`jafari-maps/1.0`). Ответы нескольких адресов склеены, как их склеивает программа: перед каждым — байт `0x1e`.
+
+| Файл | Откуда | Что изменено |
+|---|---|---|
+| `cyclones.txt` | `tgftp.nws.noaa.gov/data/raw/wt/`: `wtps31`, `wtpn31`, `wtio31` (JTWC), `wtnt23`, `wtpa22` (NHC) — последние бюллетени закончившихся штормов; EONET `events?category=severeStorms`; конус `nhc.noaa.gov/gis/forecast/archive/ep152026_5day_057.zip` | бюллетени — ничего; EONET: 7 событий, у Nolo и Kaani убраны точки позже бюллетеня; конус переписан из Shapefile в GeoJSON, как его отдаёт служба карт NHC |
+| `volcanic_ash.txt` | `tgftp.nws.noaa.gov/data/raw/fv/` (8 бюллетеней), `aviationweather.gov/api/data/isigmet?format=json`, `volcanoes.usgs.gov/vsc/api/volcanoApi/geojson` | бюллетени — ничего; из SIGMET оставлены все о пепле и несколько других, из USGS — 4 вулкана |

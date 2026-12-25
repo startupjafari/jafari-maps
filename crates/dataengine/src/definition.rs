@@ -54,6 +54,18 @@ pub enum Format {
     Grib2,
     /// Only with [`Definition::statistics`].
     Xlsx,
+    /// Bulletins about tropical cyclones, see [`crate::formats`]. The answers
+    /// of all addresses are read together.
+    Cyclones,
+    /// The same about volcanoes and their ash.
+    VolcanicAsh,
+}
+
+impl Format {
+    /// Many small answers that are one: an address may have nothing (404).
+    pub fn together(self) -> bool {
+        matches!(self, Self::Cyclones | Self::VolcanicAsh)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +85,9 @@ pub struct Definition {
     pub names: Names,
     #[serde(default)]
     pub about: Names,
+    /// What no objects mean, where that is news: `There are no hurricanes now`.
+    #[serde(default, skip_serializing_if = "Names::is_empty")]
+    pub nothing: Names,
     pub readiness: Readiness,
     /// Why it is not `ready`.
     #[serde(default)]
@@ -183,6 +198,8 @@ pub enum EventKind {
     Air,
     Infrastructure,
     Internal,
+    Storm,
+    Volcano,
 }
 
 /// Ordered: a later level is more serious.
@@ -209,7 +226,7 @@ pub struct Severity {
 }
 
 impl EventKind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Earthquake,
         Self::Fire,
         Self::Flood,
@@ -217,6 +234,8 @@ impl EventKind {
         Self::Air,
         Self::Infrastructure,
         Self::Internal,
+        Self::Storm,
+        Self::Volcano,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -228,6 +247,8 @@ impl EventKind {
             Self::Air => "air",
             Self::Infrastructure => "infrastructure",
             Self::Internal => "internal",
+            Self::Storm => "storm",
+            Self::Volcano => "volcano",
         }
     }
 }
@@ -614,6 +635,13 @@ pub struct Category {
     /// Diameter of the mark, CSS pixels.
     #[serde(default)]
     pub size: Option<u16>,
+    /// Lines and areas that belong to another object of the source, like the
+    /// way of a storm: not counted, and not a mark where they are too small.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub part: bool,
+    /// Lines are drawn dashed: what is expected, not what was observed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dashed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

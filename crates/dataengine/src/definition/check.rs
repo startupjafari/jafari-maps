@@ -126,8 +126,8 @@ fn url(u: &str, internal: bool) -> Check {
 impl Request {
     /// `fixed`: `{day}` has a value without the window.
     fn check(&self, internal: bool, fixed: bool) -> Check {
-        if self.urls.is_empty() || self.urls.len() > 32 {
-            return Err("request: from 1 to 32 addresses".into());
+        if self.urls.is_empty() || self.urls.len() > 40 {
+            return Err("request: from 1 to 40 addresses".into());
         }
         for u in &self.urls {
             url(u, internal)?;
@@ -167,6 +167,9 @@ impl Request {
             if v.len() > 1000 || !v.bytes().all(|b| (b' '..0x7f).contains(&b)) {
                 return Err("headers: a wrong value".into());
             }
+        }
+        if self.format.together() && self.paging.is_some() {
+            return Err("paging: not for bulletins".into());
         }
         if let Some(p) = &self.paging {
             let name = (1..=64).contains(&p.param.len())
@@ -559,6 +562,7 @@ impl Definition {
         self.check_request()?;
         names("names", &self.names, 200, true, all)?;
         names("about", &self.about, 4000, false, all)?;
+        names("nothing", &self.nothing, 200, false, all)?;
         let explain = self.readiness != Readiness::Ready;
         names("reason", &self.reason, 2000, explain, all)?;
         if self.readiness == Readiness::NeedsKey

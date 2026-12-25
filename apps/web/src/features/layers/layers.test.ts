@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { joinMarks, NO_MARKS, readCatalog, readMarks } from '../../lib/catalog';
 import { MarkCache, widen } from './cache';
-import { classOpacity, draw } from './draw';
+import { classOpacity, dashes, draw } from './draw';
 import { textOn } from './paint';
 
 const marks = (n: number) => ({ ...NO_MARKS, total: n });
@@ -77,6 +77,22 @@ describe('drawing', () => {
     expect(draw(food, two, '#ffffff').points).toMatchObject(near);
     expect(draw(food, { ...two, grid: { zoom: 17, among: 1 } }, '#ffffff').points).toMatchObject(near);
     expect(draw(food, { ...two, grid: { zoom: 16, among: 1 } }, '#ffffff').points, 'farther they are among the rings').toBeNull();
+  });
+  it('draws a forecast in dashes that are as long at any zoom', () => {
+    const { layers: [storms] } = readCatalog({ layers: [{ id: 'storms', origin: 'source', geometry: 'point', categories: [{ id: 'behind', color: '#112233' }, { id: 'ahead', color: '#112233', dashed: true }] }] });
+    const line = [[60, 10], [70, 10]];
+    const two = readMarks({ layers: { storms: { total: 1, shapes: ['behind', 'ahead'].map((id) => ({ type: 'line', id, category: id, coordinates: [line] })) } } }).storms!;
+    const counts = [3, 4].map((zoom) => {
+      const { lines } = draw(storms!, { ...two, grid: { zoom, among: 1 } }, '#ffffff');
+      expect(lines!.coordinates[0]).toEqual(line);
+      return lines!.coordinates.length - 1;
+    });
+    // Ten degrees are 114 px at zoom 3: five dashes of 10 px with 14 px between them.
+    expect(counts).toEqual([5, 10]);
+    const [first, second] = dashes(line as [number, number][], 3);
+    expect(first![0]).toEqual([60, 10]);
+    expect(second![0]![0]).toBeCloseTo(60 + (24 / 4096) * 360, 6);
+    expect(dashes([], 3)).toEqual([]);
   });
   it('writes on a colour so that it reads', () => {
     const part = (c: string, i: number) => {

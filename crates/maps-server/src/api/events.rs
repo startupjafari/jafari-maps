@@ -54,7 +54,7 @@ fn kinds(s: &str) -> ApiResult<Vec<EventKind>> {
     let all: Option<Vec<_>> = s.split(',').map(one).collect();
     all.filter(|k| k.len() <= EventKind::ALL.len())
         .ok_or_else(|| {
-            bad("kinds is a list of earthquake, fire, flood, weather, air, infrastructure, internal")
+            bad("kinds is a list of earthquake, fire, flood, weather, air, infrastructure, internal, storm, volcano")
         })
 }
 

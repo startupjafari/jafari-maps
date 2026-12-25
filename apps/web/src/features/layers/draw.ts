@@ -1,6 +1,6 @@
 import type { FillOverlay, LineOverlay, LngLat, PointsOverlay } from '@jafari/maps';
 import { type CatalogLayer, isBase, type LayerMarks, ownClasses } from '../../lib/catalog';
-import { SINGLE_ZOOM } from '../../lib/grid';
+import { fromWorld, SINGLE_ZOOM, toWorld, worldPx } from '../../lib/grid';
 import { layerSign } from '../../lib/icons';
 import type { LayerChoices } from '../../lib/nav';
 import { painter, textOn } from './paint';
@@ -22,8 +22,40 @@ export interface Drawn {
 /** Rings are at 13. Below the route (20), above the files of the user (3). */
 const ORDER = 10;
 
+const DASH = 10;
+// The ends are round and have a rim: 4 px of this at each side.
+const SPACE = 14;
+/** The line in pieces that are as long on the screen at any zoom: what is expected must not look like what was. */
+export function dashes(line: readonly LngLat[], zoom: number): LngLat[][] {
+  const world = worldPx(zoom);
+  const out: LngLat[][] = [];
+  let piece: LngLat[] = line[0] ? [line[0]] : [];
+  let left = DASH;
+  let on = true;
+  for (let i = 1; i < line.length; i++) {
+    let [x, y] = toWorld(line[i - 1]!, world);
+    const [toX, toY] = toWorld(line[i]!, world);
+    let rest = Math.hypot(toX - x, toY - y);
+    while (rest > left) {
+      x += ((toX - x) * left) / rest;
+      y += ((toY - y) * left) / rest;
+      rest -= left;
+      const at = fromWorld(x, y, world);
+      if (on) out.push([...piece, at]);
+      piece = [at];
+      on = !on;
+      left = on ? DASH : SPACE;
+    }
+    left -= rest;
+    if (on) piece.push(line[i]!);
+  }
+  if (on && piece.length > 1) out.push(piece);
+  return out;
+}
+
 export function draw(l: CatalogLayer, m: LayerMarks, casing: string): Drawn {
   const paint = painter(l);
+  const dashed = new Set(l.categories.filter((c) => c.dashed).map((c) => c.id));
   const lineOf: number[] = [];
   const areaOf: number[] = [];
   const lines: LngLat[][] = [];
@@ -31,10 +63,11 @@ export function draw(l: CatalogLayer, m: LayerMarks, casing: string): Drawn {
   const rings: LngLat[][] = [];
   const ringColors: string[] = [];
   m.shapes.forEach((s, i) => {
-    for (const line of s.lines) {
-      lines.push(line);
-      lineOf.push(i);
-    }
+    for (const line of s.lines)
+      for (const part of dashed.has(s.category ?? '') ? dashes(line, m.grid?.zoom ?? 5) : [line]) {
+        lines.push(part);
+        lineOf.push(i);
+      }
     for (const area of s.areas) {
       areas.push(area);
       areaOf.push(i);

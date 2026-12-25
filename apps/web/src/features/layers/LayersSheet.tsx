@@ -172,7 +172,7 @@ function Theme({ layer: l, on, open, onOpen }: { layer: CatalogLayer; on: boolea
               {name}
             </span>
             <span id={`${id}-n`} className="theme__sub">
-              {l.count !== null && !l.statistics && l.geometry !== 'raster' && !(l.status === 'empty' && !l.count) && <span className="jm-num">{some ? c.totalSoFar(l.count) : c.total(l.count)}</span>}
+              {l.count !== null && !l.statistics && l.geometry !== 'raster' && !(l.status === 'empty' && !l.count) && <span className="jm-num">{l.count === 0 && l.status === 'current' && nameOf(l.nothing, lang, '') ? nameOf(l.nothing, lang, '') : some ? c.totalSoFar(l.count) : c.total(l.count)}</span>}
               {on && repeated > 0 && <span className="jm-num">{c.repeatedAll(repeated)}</span>}
               {l.time?.kind === 'forecast' && <span>{c.isForecast}</span>}
               {bad && <StatusTag status={l.status} />}

@@ -230,3 +230,139 @@ fn service_centres() {
     );
     assert_eq!(o.names["kk"], "A");
 }
+
+fn unix(s: &str) -> i64 {
+    s.parse::<jiff::Timestamp>().unwrap().as_second()
+}
+
+#[test]
+fn cyclones() {
+    use dataengine::Shape;
+    let all = sample("tropical-cyclones", "cyclones.txt");
+    // A storm is there once, whoever tells of it.
+    let storms = all.iter().map(|o| &*o.id).filter(|i| !i.contains('-'));
+    assert_eq!(
+        storms.collect::<Vec<_>>(),
+        [
+            "sh082027", "io062026", "wp312026", "ep152026", "al082026", "sh072027", "sh082026"
+        ]
+    );
+
+    // A warning of the JTWC and its way from EONET.
+    let o = find(&all, "io062026");
+    assert_eq!(o.names["en"], "Kaani");
+    assert_eq!(o.category.as_deref(), Some("h1"));
+    assert_eq!(o.geometry, Shape::Point([76.5, 1.5]));
+    assert_eq!(o.observed, Some(unix("2026-12-10T00:00:00Z")));
+    assert_eq!(o.until, Some(unix("2026-12-11T00:00:00Z")));
+    assert_eq!(
+        (&o.props["wind"], &o.props["gust"]),
+        (&33.0.into(), &41.0.into())
+    );
+    assert_eq!(o.props["pressure"], 985.0);
+    assert_eq!(o.props["wind_72"], 15.0);
+    // The way ends and the forecast begins where the storm is.
+    let line = |id: &str| match &find(&all, id).geometry {
+        Shape::LineString(l) => l.clone(),
+        g => panic!("{id}: {g:?}"),
+    };
+    assert_eq!(line("io062026-behind").last(), Some(&[76.5, 1.5]));
+    let ahead = line("io062026-ahead");
+    assert_eq!((ahead[0], ahead.last()), ([76.5, 1.5], Some(&[67.0, 3.2])));
+    // Nothing here is told as a hurricane but the storm itself.
+    assert!(!find(&all, "io062026-ahead").props.contains_key("wind"));
+
+    // The last warning: the storm is soon gone from the map.
+    let o = find(&all, "sh082027");
+    assert_eq!(o.names["en"], "Zita");
+    assert_eq!(o.until, Some(o.observed.unwrap() + 6 * 3600));
+
+    // Of the NHC, with the cone, over the 180th meridian.
+    let o = find(&all, "ep152026");
+    assert_eq!(o.category.as_deref(), Some("h3"));
+    assert_eq!(o.observed, Some(unix("2026-10-04T21:00:00Z")));
+    assert_eq!(
+        (&o.props["wind"], &o.props["wind_24"]),
+        (&51.0.into(), &57.0.into())
+    );
+    let end = Some(&[149.7, 29.4]);
+    assert_eq!(line("ep152026-ahead").last(), end);
+    assert_eq!(line("ep152026-ahead")[0], [180.0, 24.2]);
+    let Shape::MultiPolygon(cone) = &find(&all, "ep152026-cone").geometry else {
+        panic!("two parts of the cone");
+    };
+    assert_eq!(cone.len(), 2);
+
+    // No warning is there any more, but the way is; a storm of another
+    // season with the same number stays by itself.
+    assert_eq!(find(&all, "sh072027").props["center"], "NASA EONET");
+    assert_eq!(find(&all, "sh082026").names["en"], "08P");
+    assert!(all.iter().all(|o| o.id != "sh072027-ahead"));
+}
+
+#[test]
+fn volcanic_ash() {
+    use dataengine::Shape;
+    let read = {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+        let data = std::fs::read(dir.join("volcanic_ash.txt")).unwrap();
+        answer("erupting-volcanoes", &data)
+    };
+    // Two exercises, and one that only names another center.
+    assert_eq!(read.dropped["filtered"], 3);
+    assert_eq!(read.dropped.len(), 1, "{:?}", read.dropped);
+    let all: Vec<_> = read.records.into_iter().map(|r| r.object).collect();
+    let volcanoes = all.iter().map(|o| &*o.id).filter(|i| !i.contains('-'));
+    assert_eq!(
+        volcanoes.collect::<Vec<_>>(),
+        [
+            "311120",
+            "352090",
+            "300270",
+            "dukono",
+            "semeru",
+            "268030",
+            "reventador",
+            "purace",
+            "fuego",
+            "261140",
+            "357070"
+        ]
+    );
+    let kind = |id: &str| find(&all, id).category.clone().unwrap();
+
+    // In an advisory of Tokyo and in SIGMETs of Magadan and Anchorage.
+    let o = find(&all, "300270");
+    assert_eq!(
+        (&*o.names["en"], &*kind("300270")),
+        ("Sheveluch", "ash_high")
+    );
+    assert_eq!(o.geometry, Shape::Point([161.36667, 56.65]));
+    assert_eq!(o.observed, Some(unix("2026-12-25T18:00:00Z")));
+    assert_eq!(
+        (&o.props["ash_top"], &o.props["hazard"]),
+        (&10100.0.into(), &3.into())
+    );
+    assert!(matches!(
+        find(&all, "300270-cloud").geometry,
+        Shape::Polygon(_)
+    ));
+
+    // Only a SIGMET tells of it.
+    let o = find(&all, "dukono");
+    assert_eq!(kind("dukono"), "ash");
+    assert_eq!(o.observed, Some(unix("2026-12-25T17:00:00Z")));
+    assert_eq!(o.props["ash_top"], 2100.0);
+
+    // Lava without ash is known only from the USGS; ADVISORY is no eruption.
+    assert_eq!(kind("311120"), "alert");
+    assert!(all.iter().all(|o| o.id != "332010"));
+
+    // Over: a week on the map, and no event.
+    let o = find(&all, "261140");
+    assert_eq!(kind("261140"), "ended");
+    assert_eq!(o.until, Some(o.observed.unwrap() + 7 * 86400));
+    let event = definition("erupting-volcanoes").event.unwrap();
+    assert_eq!(event.level(o), None);
+    assert_eq!(event.level(find(&all, "300270-cloud")), None);
+}

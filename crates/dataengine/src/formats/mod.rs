@@ -1,6 +1,9 @@
 //! Readers of the formats: bytes and a [`crate::definition::Mapping`] become objects.
 
 mod aec;
+mod ash;
+mod bulletins;
+mod cyclones;
 mod geometry;
 pub mod gpkg;
 pub mod grib;
@@ -16,6 +19,8 @@ mod wkb;
 pub mod wms;
 mod xml;
 pub(crate) mod zip;
+
+pub use bulletins::NEXT;
 
 use crate::definition::{Format, Mapping, Paging};
 use crate::model::{Field, Object};
@@ -237,6 +242,8 @@ fn records(
         Format::Geopackage => gpkg::records(data, list, limits, each),
         Format::Wfs if is_json(data) => json::features(data, list, limits, each),
         Format::Wfs => wfs::records(data, limits, each),
+        Format::Cyclones => cyclones::records(data, limits, each),
+        Format::VolcanicAsh => ash::records(data, limits, each),
         Format::Wms | Format::Grib2 => Err(FormatError::Mapping("pictures have no records".into())),
         Format::Xlsx => Err(FormatError::Mapping("XLSX is for statistics".into())),
     }
@@ -249,7 +256,7 @@ fn is_json(data: &[u8]) -> bool {
 
 fn kind(format: Format, data: &[u8]) -> Kind {
     match format {
-        Format::Json | Format::Geoparquet => Kind::Json,
+        Format::Json | Format::Geoparquet | Format::Cyclones | Format::VolcanicAsh => Kind::Json,
         Format::Geojson => Kind::Feature,
         Format::Csv | Format::Shapefile | Format::Geopackage => Kind::Table,
         Format::Wfs if is_json(data) => Kind::Feature,

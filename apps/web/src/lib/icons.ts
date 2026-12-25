@@ -4,7 +4,21 @@ import {
   Drama, Dumbbell, Flame, Fuel, GraduationCap, Hospital, House, Hotel, Landmark, Mail, MapPin, Mountain, Plane, Route, School,
   Shield, ShoppingBag, ShoppingCart, SquareParking, Store, Tent, TrainFront, Trees, Utensils, Waves, Wrench, Droplet, MoonStar, Pill,
   Activity, Cloud, CloudRain, CloudSun, Construction, Gauge, Info, Radio, Snowflake, Sun, Thermometer, TriangleAlert, Truck, Video, Wind, Satellite, Database, ChartColumn, Map as MapIcon,
+  createLucideIcon,
 } from 'lucide-react';
+
+/** The same drawings as the signs on the map: the set has none of these. */
+export const Cyclone = createLucideIcon('cyclone', [
+  ['circle', { cx: 12, cy: 12, r: 4.5, key: 'eye' }],
+  ['path', { d: 'M7.5 12C7.5 6 11 3 17 2.5', key: 'north' }],
+  ['path', { d: 'M16.5 12c0 6-3.5 9-9.5 9.5', key: 'south' }],
+]);
+export const Volcano = createLucideIcon('volcano', [
+  ['path', { d: 'M2 21 9 11h1.5l1.5 2 1.5-2H15l7 10Z', key: 'cone' }],
+  ['path', { d: 'M12 7V3', key: 'middle' }],
+  ['path', { d: 'M8 7 6 4', key: 'left' }],
+  ['path', { d: 'm16 7 2-3', key: 'right' }],
+]);
 
 const BY_CLASS: Record<string, LucideIcon> = {
   coordinate: Crosshair, postcode: Mail,
@@ -37,7 +51,7 @@ const BY_NAME: Record<string, readonly [LucideIcon, string]> = {
   thermometer: [Thermometer, 'thermometer'], gauge: [Gauge, 'sensor'], radio: [Radio, 'sensor'], truck: [Truck, 'truck'], wrench: [Wrench, 'wrench'],
   'triangle-alert': [TriangleAlert, 'warning'], info: [Info, 'info'], shield: [Shield, 'shield'], mountain: [Mountain, 'mountain'], tent: [Tent, 'tent'],
   store: [Store, 'cart'], 'map-pin': [MapPin, 'dot'], satellite: [Satellite, 'dot'], database: [Database, 'dot'], 'chart-column': [ChartColumn, 'dot'], map: [MapIcon, 'dot'],
-  route: [Route, 'dot'],
+  route: [Route, 'dot'], cyclone: [Cyclone, 'cyclone'], volcano: [Volcano, 'volcano'],
 };
 /** Names of signs and of classes of the map are understood as well. */
 export const layerIcon = (name: string): LucideIcon => (Object.hasOwn(BY_NAME, name) ? BY_NAME[name]![0] : (Object.values(BY_NAME).find((x) => x[1] === name)?.[0] ?? classIcon(name)));

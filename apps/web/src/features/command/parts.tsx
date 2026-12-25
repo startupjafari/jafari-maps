@@ -5,6 +5,7 @@ import { useLang, useT } from '../../i18n';
 import { unitName } from '../../i18n/units';
 import { nameOf } from '../../lib/catalog';
 import { explain } from '../../lib/errors';
+import { Cyclone, Volcano } from '../../lib/icons';
 import { useFormat } from '../../lib/format';
 import { relative } from '../../lib/freshness';
 import { openAuth } from '../auth/store';
@@ -13,7 +14,7 @@ import { type Poll, useServerNow, useWords } from './store';
 
 /** The picture here and the sign on the map. */
 export const KIND_ICONS: Record<Kind, readonly [LucideIcon, string]> = {
-  earthquake: [Activity, 'quake'], fire: [Flame, 'fire'], flood: [Waves, 'wave'], weather: [Cloud, 'wind'], air: [Wind, 'sensor'], infrastructure: [Building2, 'building'], internal: [House, 'info'],
+  earthquake: [Activity, 'quake'], fire: [Flame, 'fire'], flood: [Waves, 'wave'], weather: [Cloud, 'wind'], air: [Wind, 'sensor'], infrastructure: [Building2, 'building'], internal: [House, 'info'], storm: [Cyclone, 'cyclone'], volcano: [Volcano, 'volcano'],
 };
 const TONES: Record<Level, StatusTone> = { info: 'neutral', warning: 'warning', critical: 'danger' };
 

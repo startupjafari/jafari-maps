@@ -673,6 +673,10 @@ pub fn source_marks(
     let (places, read) = source_places(engine, &d.id, w.cells_bbox(), categories, ask.words)?;
     let mut truncated = places.len() as u64 != read;
     let numbers: HashMap<&str, u16> = d.categories.iter().map(|c| &*c.id).zip(0..).collect();
+    let part = |c: &Option<Box<str>>| {
+        let id = c.as_deref();
+        d.categories.iter().any(|c| c.part && Some(&*c.id) == id)
+    };
     let (mut total, mut repeated) = (0, 0);
     let mut grouper = Grouper::new(w);
     let mut drawn = Vec::new();
@@ -687,8 +691,12 @@ pub fn source_marks(
             repeated += u64::from(inside);
             continue;
         }
-        total += u64::from(inside);
+        total += u64::from(inside && !part(&p.category));
         if !marks::shows(&b, w.zoom) {
+            // The way of a storm goes with its mark.
+            if part(&p.category) {
+                continue;
+            }
             let at = WorldPoint::from_coord(middle(p));
             if intersects(&w.cells, &[at.x, at.y, at.x, at.y]) {
                 let category = p.category.as_ref().and_then(|c| numbers.get(&**c));
@@ -884,7 +892,11 @@ pub fn source_layer(s: &SourceState, theme: Option<&Theme>) -> Value {
     let current = s.current.as_ref();
     let categories = d.categories.iter().filter(|c| shown(&c.id));
     let count = match only {
-        [] => current.map_or(0, |v| v.objects),
+        [] => {
+            let parts = d.categories.iter().filter(|c| c.part);
+            let parts: u64 = parts.filter_map(|c| s.by_category.get(&c.id)).sum();
+            current.map_or(0, |v| v.objects).saturating_sub(parts)
+        }
         only => only.iter().filter_map(|c| s.by_category.get(c)).sum(),
     };
     let legend: Vec<Value> = if d.legend.is_empty() {
@@ -903,6 +915,7 @@ pub fn source_layer(s: &SourceState, theme: Option<&Theme>) -> Value {
         "group": if known { d.group.as_str() } else { "other" },
         "names": d.names,
         "about": d.about,
+        "nothing": d.nothing,
         "theme": d.theme,
         "origin": "source",
         "geometry": d.shape,
@@ -912,7 +925,7 @@ pub fn source_layer(s: &SourceState, theme: Option<&Theme>) -> Value {
         "count": count,
         "categories": categories.map(|c| json!({
             "id": c.id, "names": c.names, "color": c.color, "size": c.size,
-            "count": s.by_category.get(&c.id).copied().unwrap_or(0),
+            "count": s.by_category.get(&c.id).copied().unwrap_or(0), "dashed": c.dashed,
         })).collect::<Vec<_>>(),
         "source": {
             "id": d.id,

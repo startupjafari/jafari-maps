@@ -48,6 +48,7 @@ fn every_text_is_in_three_languages() {
     for (name, d) in all() {
         assert!(whole(&d.names), "{name}: names");
         assert!(d.about.is_empty() || whole(&d.about), "{name}: about");
+        assert!(d.nothing.is_empty() || whole(&d.nothing), "{name}: nothing");
         if d.readiness == Readiness::Ready {
             assert!(d.reason.is_empty(), "{name}: reason");
         } else {

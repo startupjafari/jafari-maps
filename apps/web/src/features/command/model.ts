@@ -7,7 +7,7 @@ import type { Grid } from '../../lib/grid';
 import { isLngLat, isObject } from '../../lib/storage';
 
 /** Events, rules and alerts as docs/EVENTS.md tells them. The answers are read, not trusted: what does not fit is left out. */
-export const KINDS = ['earthquake', 'fire', 'flood', 'weather', 'air', 'infrastructure', 'internal'] as const;
+export const KINDS = ['earthquake', 'fire', 'flood', 'weather', 'air', 'infrastructure', 'internal', 'storm', 'volcano'] as const;
 export type Kind = (typeof KINDS)[number];
 /** From the least to the most. */
 export const LEVELS = ['info', 'warning', 'critical'] as const;
