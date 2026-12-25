@@ -18,6 +18,7 @@ const source = (id: string, kind: string, name: string, o: Json = {}): Json => (
 class Fake {
   events = [event('a', 'earthquake', 'warning', 5.1, 30, [76.9, 43.1], '20 km S of Almaty'), event('b', 'earthquake', 'info', 2.7, 90, [71.4, 51.1]), event('c', 'fire', 'info', 61.3, 200, [69.6, 42.3])];
   sources = [source('quakes', 'earthquake', 'Землетрясения'), source('firms', 'fire', 'Тепловые точки', { status: 'stale', rule: { prop: 'frp', names: { ru: 'Мощность излучения' }, unit: 'MW', steps: [[0, 'info'], [100, 'warning']] } })];
+  groups: Json[] = [];
   watches: Json[] = [];
   alerts: Json[] = [];
   tracks = { enabled: false, days: 30, most_days: 365 };
@@ -39,9 +40,12 @@ class Fake {
     const now = new Date().toISOString();
     const body = () => r.request().postDataJSON() as Json;
     const q = url.searchParams;
-    if (path === '/events') {
+    if (path === '/events' || path === '/events/marks') {
       const [kinds, from] = [q.get('kinds')?.split(','), ['info', 'warning', 'critical'].indexOf(q.get('severity') ?? 'info')];
-      return r.fulfill({ json: { events: this.events.filter((e) => (!kinds || kinds.includes(e.kind as string)) && ['info', 'warning', 'critical'].indexOf(e.severity as string) >= from), next: null, now } });
+      const all = this.events.filter((e) => (!kinds || kinds.includes(e.kind as string)) && ['info', 'warning', 'critical'].indexOf(e.severity as string) >= from);
+      if (path === '/events/marks') return r.fulfill({ json: { marks: [...all.map((e) => ({ at: e.position, n: 1, event: e })), ...this.groups], truncated: false, grid: { zoom: Math.floor(Number(q.get('zoom'))), among: 1 }, now } });
+      const [limit, start] = [Number(q.get('limit') ?? 100), Number(q.get('after') ?? 0)];
+      return r.fulfill({ json: { events: all.slice(start, start + limit), next: start + limit < all.length ? String(start + limit) : null, now } });
     }
     if (path === '/events/summary') {
       const kinds: Record<string, Record<string, number>> = {};
@@ -125,6 +129,21 @@ test.describe('on a wide screen', () => {
     await page.keyboard.press('Escape');
     await expect(mode(page)).toBeHidden();
     await expect(page.locator('#search-input')).toBeVisible();
+  });
+
+  test('thousands of events come page by page and are rings on the map', async ({ page }) => {
+    const fake = await open(page, null, (f) => {
+      f.events = Array.from({ length: 250 }, (_, i) => event(`f${i}`, 'fire', 'info', 5, i + 1, [20 + (i % 50), 5]));
+      f.groups = [{ at: [71, 48], n: 4100, bounds: [60, 42, 82, 54], by: { info: 4000, critical: 100 } }];
+    });
+    const rows = mode(page).getByRole('list', { name: 'События', exact: true }).getByRole('listitem');
+    await expect(rows).toHaveCount(100);
+    await mode(page).getByRole('button', { name: 'Показать ещё' }).click();
+    await expect(rows).toHaveCount(200);
+    await mode(page).getByRole('button', { name: 'Показать ещё' }).click();
+    await expect(rows).toHaveCount(250);
+    expect(fake.asked.filter((a) => a.includes('after=')).length).toBe(2);
+    expect(fake.asked.some((a) => /^GET \/events\/marks\?.*zoom=\d/.test(a))).toBe(true);
   });
 
   test('something critical is said aloud, once, and not when the mode opens', async ({ page }) => {

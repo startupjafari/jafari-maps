@@ -468,6 +468,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 |---|---|
 | `GET /api/v1/events?bbox=&kinds=&since=&severity=&limit=&after=` | как карта; ключ с `search` |
 | `GET /api/v1/events/summary?bbox=&kinds=&since=&severity=` | как карта; ключ с `search` |
+| `GET /api/v1/events/marks?zoom=&bbox=&kinds=&since=&severity=` | как карта; ключ с `search` |
 | `GET /api/v1/events/{source}/{object}/nearby?radius_km=&layers=&lang=` | viewer или ключ с `layers:read` и `search` |
 | `GET/POST /api/v1/watches`, `PATCH/DELETE /api/v1/watches/{id}` | editor |
 | `GET /api/v1/alerts?state=&limit=&before=` | viewer |
@@ -483,6 +484,9 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 { "events": [ { "id": "firms-viirs/…", "source": "firms-viirs", "object": "…", "kind": "fire", "severity": "warning", "value": 61.3,
     "names": {…}, "at": "2026-12-25T07:05:32Z", "position": [76.9, 43.2], "observed": "2026-12-25T07:05:32Z", "status": "live",
     "also": [ { "source": "…", "object": "…" } ] } ], "next": null, "now": "…" }
+// GET /events/marks — все события отбора: группы по сетке, одиночные целиком. bbox с западом больше востока идёт через 180-й меридиан
+{ "marks": [ { "at": [76.9, 43.2], "n": 1, "event": { … } }, { "at": [23.1, -4.0], "n": 5120, "bounds": […], "by": { "info": 5011, "warning": 109 } } ],
+  "truncated": false, "grid": { "zoom": 3, "among": 2 }, "now": "…" }
 // POST /watches — area: null (везде), многоугольник или свой слой с радиусом
 { "name": "Склады", "kinds": ["fire"], "severity": "warning", "area": { "layer": "…", "radius_km": 20 } }
 // POST /tracks/points

@@ -6,6 +6,7 @@
 use super::{nullable, sources, text, time};
 use crate::App;
 use crate::auth::{Ip, Principal, Toll};
+use crate::catalog::marks::{Grouper, Window};
 use crate::catalog::near::Neighbour;
 use crate::catalog::{LANGS, listed};
 use crate::crypto::new_id;
@@ -19,6 +20,8 @@ use axum::http::StatusCode;
 use axum::{Extension, Json};
 use dataengine::definition::{EventKind, Level};
 use dataengine::{Shape, SourceState};
+use geocore::Coord;
+use geocore::mercator::WorldPoint;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
@@ -55,14 +58,25 @@ fn kinds(s: &str) -> ApiResult<Vec<EventKind>> {
         })
 }
 
+/// A window whose west is more than its east goes over the 180th meridian.
+fn boxes(s: &str) -> Option<Vec<[f64; 4]>> {
+    if let Some(b) = super::geo::parse_bbox(s) {
+        return Some(vec![b]);
+    }
+    let v: Option<Vec<f64>> = s.split(',').map(|p| p.trim().parse().ok()).collect();
+    let [w, s, e, n]: [f64; 4] = v?.try_into().ok()?;
+    let ok = w <= 180.0 && e >= -180.0 && w > e && s >= -90.0 && n <= 90.0 && s <= n;
+    ok.then(|| vec![[w, s, 180.0, n], [-180.0, s, e, n]])
+}
+
 impl FeedParams {
     fn ask(&self) -> ApiResult<Ask> {
-        let bbox = self.bbox.as_deref().map(super::geo::parse_bbox);
+        let bbox = self.bbox.as_deref().map(boxes);
         let since = self.since.as_deref().map(sources::parse_time);
         Ok(Ask {
-            bbox: match bbox {
+            boxes: match bbox {
                 Some(None) => return Err(bad("bbox is west,south,east,north")),
-                b => b.flatten(),
+                b => b.flatten().unwrap_or_default(),
             },
             kinds: match self.kinds.as_deref() {
                 None | Some("") => Vec::new(),
@@ -92,8 +106,8 @@ fn event_json(p: &Part, i: &events::Item, seen: &[Arc<SourceState>]) -> Value {
     let same = p.same.iter().flat_map(|s| s.others(&d.id, &i.id));
     // Only of those the reader sees: the comparison was made among them.
     let also: Vec<Value> = same
-        .filter(|m| seen.iter().any(|s| s.definition.id == m.source))
-        .map(|m| json!({ "source": m.source, "object": m.id }))
+        .filter(|m| seen.iter().any(|s| *s.definition.id == *m.source))
+        .map(|m| json!({ "source": &*m.source, "object": &*m.id }))
         .collect();
     json!({
         "id": format!("{}/{}", d.id, i.id), "source": d.id, "object": i.id,
@@ -103,8 +117,8 @@ fn event_json(p: &Part, i: &events::Item, seen: &[Arc<SourceState>]) -> Value {
     })
 }
 
-/// Runs a question about the events the reader may see. Paid for by what is
-/// read from the sources: a version is read once.
+/// Runs a question about the events the reader may see. A version of a source
+/// is read once for everybody, so nobody pays for its objects.
 async fn ask<T: Send + 'static>(
     app: &Arc<App>,
     p: Principal,
@@ -119,11 +133,7 @@ async fn ask<T: Send + 'static>(
         toll.open(app)?;
         let shown = app.shown(&p)?.sources;
         let parts = match &app.engine {
-            Some(engine) => {
-                let (parts, read) = events::select(app, engine, &shown, &ask, now())?;
-                toll.pay_objects(app, read);
-                parts
-            }
+            Some(engine) => events::select(app, engine, &shown, &ask, now())?,
             None => Vec::new(),
         };
         f(app, parts, &shown)
@@ -221,6 +231,80 @@ pub async fn summary(
         Ok(Json(json!({
             "kinds": kinds.map(|(k, n)| (k, json!(levels(n)))).collect::<serde_json::Map<_, _>>(),
             "sources": sources.collect::<Vec<_>>(), "now": time(now()),
+        })))
+    })
+    .await
+}
+
+/// Larger cells for an overview, as the client asks for the other layers.
+fn among(zoom: f64) -> usize {
+    if zoom < 6.0 { 2 } else { 1 }
+}
+
+#[derive(Deserialize)]
+pub struct MarksParams {
+    zoom: f64,
+    bbox: Option<String>,
+    kinds: Option<String>,
+    since: Option<String>,
+    severity: Option<Level>,
+}
+
+/// The events of the feed on the map: tens of thousands of them are groups on
+/// a grid, and only a lone one is told in full.
+pub async fn marks(
+    State(app): State<Arc<App>>,
+    Extension(ip): Extension<Ip>,
+    Extension(p): Extension<Principal>,
+    Query(q): Query<MarksParams>,
+) -> ApiResult<Json<Value>> {
+    if !(0.0..=24.0).contains(&q.zoom) {
+        return Err(bad("zoom is 0 to 24"));
+    }
+    let mut asked = FeedParams {
+        bbox: q.bbox,
+        kinds: q.kinds,
+        since: q.since,
+        severity: q.severity,
+        limit: None,
+        after: None,
+    }
+    .ask()?;
+    if asked.boxes.is_empty() {
+        asked.boxes.push([-180.0, -90.0, 180.0, 90.0]);
+    }
+    let among = among(q.zoom);
+    let windows = asked.boxes.iter().map(|b| Window::new(*b, q.zoom, among));
+    let windows: Vec<Window> = windows.collect();
+    asked.boxes = windows.iter().map(Window::cells_bbox).collect();
+    let zoom = windows[0].zoom;
+    ask(&app, p, ip, asked, move |_, parts, shown| {
+        let all = parts.iter().flat_map(|p| p.items().map(move |i| (p, i)));
+        let all: Vec<_> = all.collect();
+        let mut grouper = Grouper::new(&windows[0]);
+        for (n, (_, i)) in all.iter().enumerate() {
+            let [x, y] = i.position;
+            let at = WorldPoint::from_coord(Coord::from_degrees(x, y));
+            grouper.add(at, n, Some(i.level as u16));
+        }
+        let groups = grouper.finish();
+        let marks = groups.list.iter().map(|g| {
+            if g.n == 1 {
+                let (p, i) = all[g.first];
+                return json!({ "at": i.position, "n": 1, "event": event_json(p, i, shown) });
+            }
+            let by = groups.by(g).map(|(l, n)| {
+                let level = Level::ALL[usize::from(l)];
+                (level.name().to_owned(), json!(n))
+            });
+            json!({
+                "at": g.at(), "n": g.n, "bounds": g.bounds(),
+                "by": by.collect::<serde_json::Map<_, _>>(),
+            })
+        });
+        Ok(Json(json!({
+            "marks": marks.collect::<Vec<_>>(), "truncated": groups.more,
+            "grid": { "zoom": zoom, "among": among }, "now": time(now()),
         })))
     })
     .await
@@ -741,6 +825,25 @@ pub async fn nearby(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_over_the_date_line() {
+        assert_eq!(boxes("1,2,3,4"), Some(vec![[1.0, 2.0, 3.0, 4.0]]));
+        assert_eq!(
+            boxes("170,-5,-175,5"),
+            Some(vec![[170.0, -5.0, 180.0, 5.0], [-180.0, -5.0, -175.0, 5.0]])
+        );
+        for bad in [
+            "",
+            "1,2,3",
+            "190,0,-170,1",
+            "170,5,-170,1",
+            "NaN,0,1,1",
+            "170,0,-190,1",
+        ] {
+            assert!(boxes(bad).is_none(), "{bad}");
+        }
+    }
 
     #[test]
     fn cursors_and_kinds() {

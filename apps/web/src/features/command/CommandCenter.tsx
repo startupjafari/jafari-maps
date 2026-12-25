@@ -13,7 +13,8 @@ import { Alerts } from './Alerts';
 import { Devices } from './Devices';
 import { EventDetail } from './EventDetail';
 import { Arrived, Feed } from './Feed';
-import { arrived, getAlerts, getFeed, getSummary, type Happening, LEVELS, MOST, type Summary, totals } from './model';
+import { useMarks } from '../layers/marks';
+import { addPage, arrived, follow, getAlerts, getEventMarks, getFeed, getSummary, type Feed as FeedData, type Happening, LEVELS, MOST, type Pages, type Summary, totals } from './model';
 import { EventsOnMap } from './OnMap';
 import { SignIn } from './parts';
 import { Rules } from './Rules';
@@ -37,14 +38,18 @@ function Center({ onClose }: { onClose(): void }) {
   const roomy = useWidth(1240);
   const user = useSession((s) => s.user);
   const { tab, filter, event } = useCommand((s) => s);
-  const [limit, setLimit] = useState(PAGE);
   const view = useView(filter.where === 'view');
   const ask = () => ({ bbox: view, since: serverNow() - PERIODS[filter.period] });
   const place = `${filter.period} ${filter.where} ${view?.join() ?? ''}`;
   const waiting = filter.where === 'view' && !view;
-  useEffect(() => setLimit(PAGE), [filter]);
+  const chosen = `${filter.level} ${filter.kinds.join()}`;
+  const key = waiting ? null : `${place} ${chosen}`;
+  const wanted = () => ({ ...ask(), kinds: filter.kinds, level: filter.level });
 
-  const feed = usePoll(waiting ? null : `${place} ${filter.level} ${filter.kinds.join()} ${limit}`, async (s) => told(await getFeed({ ...ask(), kinds: filter.kinds, level: filter.level }, limit, s)));
+  const feed = usePoll(key, async (s) => told(await getFeed(wanted(), PAGE, s)));
+  const pages = usePages(key, feed, (after, s) => getFeed(wanted(), PAGE, s, after));
+  const window = useMarks((s) => s.view);
+  const marks = usePoll(window ? `${filter.period} ${chosen} ${window.zoom} ${window.bbox.map((v) => v.toFixed(2)).join()}` : null, (s) => getEventMarks({ ...wanted(), bbox: window!.bbox }, window!.zoom, s));
   const summary = usePoll(waiting ? null : place, async (s) => told(await getSummary(ask(), s)));
   const alerts = usePoll(user ? 'open alerts' : null, (s) => getAlerts('open', 1, s));
   const { fresh, news, seen } = useNews();
@@ -58,7 +63,7 @@ function Center({ onClose }: { onClose(): void }) {
     { id: 'devices', icon: Truck, label: w.tabs.devices },
   ];
   const body = (id: Tab): ReactNode => {
-    if (id === 'feed') return event ? <EventDetail key={event.id} event={event} sources={sources} back /> : <Feed feed={feed} summary={summary} fresh={fresh} limit={limit} onMore={() => setLimit(MOST)} />;
+    if (id === 'feed') return event ? <EventDetail key={event.id} event={event} sources={sources} back /> : <Feed feed={feed} pages={pages} summary={summary} fresh={fresh} />;
     if (id === 'sources') return <Sources summary={summary} />;
     if (id === 'devices') return <Devices />;
     if (!user) return <SignIn text={w.signInText[id]} />;
@@ -83,7 +88,7 @@ function Center({ onClose }: { onClose(): void }) {
     </nav>
   );
   // The devices stand alone on the map: a hundred earthquakes over them would hide them.
-  const map = <EventsOnMap events={feed.data?.events ?? []} sources={sources} quiet={tab === 'devices'} />;
+  const map = <EventsOnMap marks={marks.data ?? null} sources={sources} quiet={tab === 'devices'} />;
   const news_ = <Arrived events={news} sources={sources} onClose={seen} />;
 
   if (phone)
@@ -123,16 +128,55 @@ function Center({ onClose }: { onClose(): void }) {
 
 const told = <T extends { now: number }>(v: T): T => (tellTime(v.now), v);
 
+export interface Paged extends Pages {
+  /** The next page is on its way. */
+  loading: boolean;
+  /** It did not come. */
+  failed: boolean;
+  more(): void;
+}
+/** The first page is polled, older ones are read when they are asked for. */
+function usePages(key: string | null, feed: Poll<FeedData>, get: (after: string, signal: AbortSignal) => Promise<FeedData>): Paged {
+  const [state, setState] = useState<{ key: string | null; pages: Pages }>({ key: null, pages: { events: [], next: null } });
+  const [loading, setLoading] = useState<'no' | 'yes' | 'failed'>('no');
+  const running = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (feed.data && !feed.old) setState((s) => ({ key, pages: follow(s.key === key ? s.pages : null, feed.data!) }));
+  }, [key, feed.data, feed.old]);
+  useEffect(() => {
+    setLoading('no');
+    return () => running.current?.abort();
+  }, [key]);
+  const { next } = state.pages;
+  const more = () => {
+    if (!next || loading === 'yes' || state.key !== key) return;
+    const ctl = (running.current = new AbortController());
+    setLoading('yes');
+    get(next, ctl.signal).then(
+      (page) => {
+        if (ctl.signal.aborted) return;
+        setState((s) => (s.pages.next === next ? { ...s, pages: addPage(s.pages, page) } : s));
+        setLoading('no');
+      },
+      () => ctl.signal.aborted || setLoading('failed'),
+    );
+  };
+  return { ...state.pages, loading: loading === 'yes', failed: loading === 'failed', more };
+}
+
 /** Everything critical that comes while the mode is open, whatever is chosen in the feed. */
 function useNews() {
   const known = useRef<Set<string> | null>(null);
+  const from = useRef(-Infinity);
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
   const [news, setNews] = useState<readonly Happening[]>([]);
   const poll = usePoll('critical', (s) => getFeed({ bbox: null, since: serverNow() - DAY, level: 'critical' }, MOST, s));
   const events = poll.data?.events;
   useEffect(() => {
     if (!events) return;
-    const come = arrived(known.current, events);
+    // More than one answer holds: the rest has been there before, but was not seen.
+    if (!known.current && poll.data!.next) from.current = events.at(-1)?.at ?? -Infinity;
+    const come = arrived(known.current, events, from.current);
     known.current = new Set([...(known.current ?? []), ...events.map((e) => e.id)]);
     if (!come.length) return;
     setNews((n) => [...come, ...n]);

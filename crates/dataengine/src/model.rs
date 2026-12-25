@@ -32,6 +32,20 @@ pub struct Object {
     pub props: BTreeMap<String, serde_json::Value>,
 }
 
+/// An object without what a list of tens of thousands has no use for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sighting {
+    pub id: String,
+    pub geometry: Shape,
+    pub names: Names,
+    pub category: Option<String>,
+    pub observed: Option<i64>,
+    pub until: Option<i64>,
+    /// The numbers that were asked for, in the order of the question. A text
+    /// with a number in it is a number too.
+    pub numbers: Vec<Option<f64>>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {

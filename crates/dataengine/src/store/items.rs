@@ -1,7 +1,8 @@
 //! Objects or tiles of one source by versions.
 
 use super::{connect, lock, prepare};
-use crate::model::Object;
+use crate::definition::Names;
+use crate::model::{Object, Sighting};
 use crate::quality::{bounds, fold};
 use crate::{Changes, Error, Place, Query, Result};
 use anyhow::Context;
@@ -629,6 +630,99 @@ pub fn query(c: &Connection, v: u64, q: &Query, now: i64) -> Result<(Vec<Object>
         }
     }
     Ok((out, total))
+}
+
+/// [`query`] one by one and only with the numbers of `props`: whoever looks at
+/// all fires of the world must not hold every word about them.
+pub fn sightings(
+    c: &Connection,
+    v: u64,
+    q: &Query,
+    props: &[&str],
+    now: i64,
+    f: &mut dyn FnMut(Sighting),
+) -> Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Slim<'a> {
+        id: String,
+        geometry: crate::Shape,
+        #[serde(default)]
+        names: Names,
+        #[serde(default)]
+        category: Option<String>,
+        #[serde(default)]
+        observed: Option<i64>,
+        #[serde(default)]
+        until: Option<i64>,
+        #[serde(default, borrow)]
+        props: Option<&'a serde_json::value::RawValue>,
+    }
+    let (from, args) = asked(v, q, now)?;
+    let words = Words::of(q);
+    let mut stmt = c.prepare(&format!("SELECT o.names, o.body {from}"))?;
+    let mut rows = stmt.query(params_from_iter(args))?;
+    while let Some(r) = rows.next()? {
+        if !words.fit(r, 0)? {
+            continue;
+        }
+        let raw = r.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?;
+        let o: Slim = serde_json::from_slice(raw).context("a damaged object")?;
+        let numbers = match o.props {
+            Some(raw) if !props.is_empty() => {
+                let mut de = serde_json::Deserializer::from_str(raw.get());
+                serde::de::DeserializeSeed::deserialize(Numbers(props), &mut de)
+                    .context("a damaged object")?
+            }
+            _ => vec![None; props.len()],
+        };
+        f(Sighting {
+            id: o.id,
+            geometry: o.geometry,
+            names: o.names,
+            category: o.category,
+            observed: o.observed,
+            until: o.until,
+            numbers,
+        });
+    }
+    Ok(())
+}
+
+/// Reads some numbers out of the properties and steps over the others.
+struct Numbers<'a>(&'a [&'a str]);
+
+impl<'de> serde::de::DeserializeSeed<'de> for Numbers<'_> {
+    type Value = Vec<Option<f64>>;
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+        d.deserialize_map(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for Numbers<'_> {
+    type Value = Vec<Option<f64>>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("properties")
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Self::Value, A::Error> {
+        let mut out = vec![None; self.0.len()];
+        while let Some(k) = m.next_key::<std::borrow::Cow<str>>()? {
+            if !self.0.contains(&&*k) {
+                m.next_value::<serde::de::IgnoredAny>()?;
+                continue;
+            }
+            let v: serde_json::Value = m.next_value()?;
+            let v = v.as_f64().or_else(|| v.as_str()?.trim().parse().ok());
+            for (p, out) in self.0.iter().zip(&mut out) {
+                if *p == k {
+                    *out = v;
+                }
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// Where the objects are, without reading them: a map of the whole world has

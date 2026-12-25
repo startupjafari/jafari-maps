@@ -8,7 +8,7 @@ color = "#0ca678"
 icon = "wind"
 shape = "point"
 kind = "observation"
-bbox = [46.0, 40.0, 88.0, 56.0]
+bbox = [-180.0, -90.0, 180.0, 90.0]
 
 [names]
 kk = "Ауа: PM2.5 (OpenAQ)"
@@ -41,7 +41,7 @@ kind = "air"
 severity = { path = "pm25", steps = [[75.0, "info"], [125.5, "warning"], [225.5, "critical"]] }
 
 # The service has no box for the latest values: all stations of the last day
-# are read, ours are kept. 60 requests a minute are allowed.
+# are read and kept. 60 requests a minute are allowed.
 [request]
 format = "json"
 urls = ["https://api.openaq.org/v3/parameters/2/latest?limit=1000&datetime_min={since}"]

@@ -212,6 +212,62 @@ async fn the_feed_is_what_the_sources_say() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn many_events_are_groups_on_the_map() {
+    let s = server().await;
+    s.org("owner").await;
+    let mut anybody = s.client();
+    let mut d = definition("a", "fire", 1);
+    d.bbox = [-180.0, -90.0, 180.0, 90.0];
+    add(&s, d, true).await;
+    let t = now();
+    install(
+        &s,
+        "a",
+        t,
+        &[
+            ("w", 10, -179.9, 60.0),
+            ("e", 20, 179.9, 5.0),
+            ("near1", 30, 76.0, 5.0),
+            ("near2", 40, 76.01, 400.0),
+        ],
+    )
+    .await;
+    let mut get = async |path: &str| {
+        let r = anybody.get(&format!("/api/v1/events{path}")).await;
+        assert_eq!(r.status, 200, "{path}: {r:?}");
+        r.json()
+    };
+    let r = get("/marks?zoom=5").await;
+    let marks = r["marks"].as_array().unwrap();
+    assert_eq!(
+        marks.iter().map(|m| m["n"].as_u64().unwrap()).sum::<u64>(),
+        4
+    );
+    assert_eq!(r["grid"], json!({"zoom": 5, "among": 2}));
+    let group = marks.iter().find(|m| m["n"] == 2).unwrap();
+    assert_eq!(group["by"], json!({"info": 1, "critical": 1}));
+    assert!(group["event"].is_null() && group["bounds"].is_array());
+    // A window over the 180th meridian, for the map and for the list.
+    let over = "bbox=170,30,-170,50";
+    let r = get(&format!("/marks?zoom=5&{over}")).await;
+    let mut lone: Vec<_> = r["marks"].as_array().unwrap().iter().collect();
+    lone.sort_by_key(|m| m["event"]["object"].to_string());
+    assert_eq!(lone.len(), 2);
+    assert_eq!(lone[0]["event"]["object"], "e");
+    assert_eq!(lone[1]["event"]["severity"], "warning");
+    let r = get(&format!("?{over}")).await;
+    assert_eq!(ids(&r["events"]), ["a/w", "a/e"]);
+    let r = get(&format!("/summary?{over}")).await;
+    assert_eq!(r["kinds"]["fire"]["warning"], 1);
+    let r = get("/marks?zoom=18&severity=critical").await;
+    assert_eq!(r["marks"][0]["event"]["object"], "near2");
+    for bad in ["zoom=99", "zoom=1&bbox=1,2", ""] {
+        let r = anybody.get(&format!("/api/v1/events/marks?{bad}")).await;
+        assert_eq!(r.status, 400, "{bad}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_rule_tells_once() {
     let s = server().await;
     let mut owner = s.org("owner").await;
@@ -447,6 +503,6 @@ fn built_in_sources_have_events() {
         *kinds.entry(kind.into()).or_default() += 1;
     }
     let kinds: Vec<_> = kinds.into_iter().collect();
-    let want = [("air", 2), ("earthquake", 2), ("fire", 3), ("weather", 2)];
+    let want = [("air", 2), ("earthquake", 2), ("fire", 4), ("weather", 2)];
     assert_eq!(kinds, want.map(|(k, n)| (k.to_owned(), n)));
 }

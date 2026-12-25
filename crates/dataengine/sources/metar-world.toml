@@ -31,8 +31,9 @@ notice = "Data of the NOAA/NWS Aviation Weather Center, converted for the map. N
 [same_event]
 group = "metar"
 rank = 2
-# The same report of the same station.
-within_seconds = 60
+# A station has one record in each: its last report. The two are read at other
+# minutes, so one may already have the next report of the hour.
+within_seconds = 3600
 within_km = 3.0
 
 # Our rule: Beaufort 7, 8 and 10. Weaker wind is no event.

@@ -1049,7 +1049,7 @@ pub async fn object(
         let shown = app.shown(&p)?.sources;
         if let Some(same) = app.same.get(engine, &shown, &s)? {
             for m in same.others(&id, &o.id) {
-                let other = shown.iter().find(|s| s.definition.id == m.source);
+                let other = shown.iter().find(|s| *s.definition.id == *m.source);
                 match (other, engine.object(&m.source, &m.id)) {
                     (Some(s), Ok(o)) => also.push(record(s, &o, lang)),
                     // Gone a moment ago.

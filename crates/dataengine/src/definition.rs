@@ -216,6 +216,14 @@ impl Event {
             serde_json::Value::String(t) => t.trim().parse().ok()?,
             _ => return None,
         };
+        self.level_of(value)
+    }
+
+    /// The same for the number itself.
+    pub fn level_of(&self, value: f64) -> Option<Level> {
+        let Some(s) = &self.severity else {
+            return Some(Level::Info);
+        };
         let reached = s.steps.iter().take_while(|(from, _)| value >= *from);
         reached.last().map(|(_, level)| *level)
     }

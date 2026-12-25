@@ -1,8 +1,9 @@
 import type { Bounds, LngLat } from '@jafari/maps';
 import { api } from '../../lib/api';
-import { type Names, STATUSES, type Status } from '../../lib/catalog';
+import { type Mark, type Names, STATUSES, type Status } from '../../lib/catalog';
 import { timeOf } from '../../lib/freshness';
-import { halves } from '../../lib/geo';
+import { onEarth } from '../../lib/geo';
+import type { Grid } from '../../lib/grid';
 import { isLngLat, isObject } from '../../lib/storage';
 
 /** Events, rules and alerts as docs/EVENTS.md tells them. The answers are read, not trusted: what does not fit is left out. */
@@ -31,7 +32,21 @@ export interface Happening {
 }
 export interface Feed {
   events: Happening[];
-  more: boolean;
+  /** Where the older ones begin; `null`: these are all. */
+  next: string | null;
+  now: number;
+}
+/** A place of the map: a lone event, or how many of each level there are. */
+export interface EventMark {
+  at: LngLat;
+  n: number;
+  bounds: Bounds | null;
+  by: Counts;
+  event: Happening | null;
+}
+export interface EventMarks {
+  marks: EventMark[];
+  grid: Grid;
   now: number;
 }
 export interface Rule {
@@ -83,8 +98,27 @@ function happening(e: Record<string, unknown>): Happening[] {
 
 export function readFeed(v: unknown): Feed {
   const o = isObject(v) ? v : {};
-  return { events: list(o.events).flatMap(happening), more: text(o.next) !== '', now: nowOf(o) };
+  return { events: list(o.events).flatMap(happening), next: text(o.next) || null, now: nowOf(o) };
 }
+
+const isBounds = (v: unknown): v is Bounds => Array.isArray(v) && v.length === 4 && v.every((x) => number(x) !== null);
+export function readEventMarks(v: unknown): EventMarks {
+  const o = isObject(v) ? v : {};
+  const grid = isObject(o.grid) ? o.grid : {};
+  return {
+    marks: list(o.marks).flatMap((m): EventMark[] => {
+      const n = number(m.n) ?? 0;
+      const event = isObject(m.event) ? (happening(m.event)[0] ?? null) : null;
+      if (!isLngLat(m.at) || n < 1 || (n === 1 && !event)) return [];
+      return [{ at: m.at, n, bounds: isBounds(m.bounds) ? m.bounds : null, by: event ? { ...NONE, [event.level]: 1 } : counts(m.by), event }];
+    }),
+    grid: { zoom: number(grid.zoom) ?? 0, among: number(grid.among) ?? 1 },
+    now: nowOf(o),
+  };
+}
+/** The same as marks of a layer whose categories are the levels. */
+export const asMarks = (marks: readonly EventMark[], sizes: Record<Level, number>): Mark[] =>
+  marks.map((m) => ({ at: m.at, n: m.n, id: m.event?.id ?? null, name: '', category: m.event?.level ?? null, color: null, size: m.event ? sizes[m.event.level] : null, bounds: m.bounds, by: { ...m.by } }));
 
 function rule(v: unknown): Rule | null {
   if (!isObject(v) || !Array.isArray(v.steps)) return null;
@@ -117,16 +151,24 @@ export const totals = (s: Summary) => Object.values(s.kinds).reduce(add, NONE);
 /** Newest first, as the server sorts them. */
 const order = (a: Happening, b: Happening) => b.at - a.at || (a.source < b.source ? -1 : a.source > b.source ? 1 : a.object < b.object ? -1 : 1);
 
-/** Two windows that meet at the 180th meridian. */
-export function joinFeeds(a: Feed, b: Feed, limit: number): Feed {
-  const seen = new Set(a.events.map((e) => e.id));
-  const events = [...a.events, ...b.events.filter((e) => !seen.has(e.id))].sort(order);
-  return { events: events.slice(0, limit), more: a.more || b.more || events.length > limit, now: a.now };
+/** The list as far as it was read. The first answer is asked for again and again, what is older stays as it came. */
+export interface Pages {
+  events: Happening[];
+  next: string | null;
 }
-export function joinSummaries(a: Summary, b: Summary): Summary {
-  const kinds = { ...a.kinds };
-  for (const [k, c] of Object.entries(b.kinds) as [Kind, Counts][]) kinds[k] = add(kinds[k] ?? NONE, c);
-  return { kinds, now: a.now, sources: a.sources.map((s) => ({ ...s, counts: add(s.counts, b.sources.find((x) => x.id === s.id)?.counts ?? NONE) })) };
+/** `first` is the newest answer to the same question, `known` what was on the screen before it. */
+export function follow(known: Pages | null, first: Feed): Pages {
+  const last = first.events.at(-1);
+  if (!known || !last || first.next === null) return { events: first.events, next: first.next };
+  const ids = new Set(first.events.map((e) => e.id));
+  const older = known.events.filter((e) => !ids.has(e.id) && order(last, e) < 0);
+  // So many have come that there may be a hole between the two: from the start again.
+  if (!older.length || !known.events.some((e) => ids.has(e.id))) return { events: first.events, next: first.next };
+  return { events: [...first.events, ...older], next: known.next };
+}
+export function addPage(known: Pages, page: Feed): Pages {
+  const ids = new Set(known.events.map((e) => e.id));
+  return { events: [...known.events, ...page.events.filter((e) => !ids.has(e.id))], next: page.next };
 }
 
 export interface Ask {
@@ -136,27 +178,29 @@ export interface Ask {
   kinds?: readonly Kind[];
   level?: Level;
 }
-const params = (a: Ask, bbox: Bounds | null) => ({
-  ...(bbox && { bbox: bbox.map((v) => +v.toFixed(4)).join(',') }),
+/** Over the 180th meridian the west is more than the east. */
+export const boxParam = (b: Bounds) => {
+  const [w, s, e, n] = onEarth(b).map((v) => +v.toFixed(4)) as Bounds;
+  return [w, Math.max(-90, s), e > 180 ? +(e - 360).toFixed(4) : e, Math.min(90, n)].join(',');
+};
+const params = (a: Ask): Record<string, string> => ({
+  ...(a.bbox && { bbox: boxParam(a.bbox) }),
   ...(a.since !== null && { since: new Date(a.since).toISOString() }),
   ...(a.kinds?.length && { kinds: a.kinds.join(',') }),
   ...(a.level && a.level !== 'info' && { severity: a.level }),
 });
-const parts = (b: Bounds | null) => (b ? halves(b) : [null]);
 
 /** As many as one answer may have. */
 export const MOST = 500;
-export async function getFeed(a: Ask, limit: number, signal: AbortSignal): Promise<Feed> {
-  const all = await Promise.all(parts(a.bbox).map((b) => api<unknown>(`/events?${new URLSearchParams({ ...params(a, b), limit: String(limit) })}`, { signal }).then(readFeed)));
-  return all.reduce((x, y) => joinFeeds(x, y, limit));
-}
-export async function getSummary(a: Ask, signal: AbortSignal): Promise<Summary> {
-  const all = await Promise.all(parts(a.bbox).map((b) => api<unknown>(`/events/summary?${new URLSearchParams(params(a, b))}`, { signal }).then(readSummary)));
-  return all.reduce(joinSummaries);
-}
+export const getFeed = (a: Ask, limit: number, signal: AbortSignal, after?: string) => api<unknown>(`/events?${new URLSearchParams({ ...params(a), limit: String(limit), ...(after && { after }) })}`, { signal }).then(readFeed);
+export const getSummary = (a: Ask, signal: AbortSignal) => api<unknown>(`/events/summary?${new URLSearchParams(params(a))}`, { signal }).then(readSummary);
+export const getEventMarks = (a: Ask, zoom: number, signal: AbortSignal) => api<unknown>(`/events/marks?${new URLSearchParams({ ...params(a), zoom: String(zoom) })}`, { signal }).then(readEventMarks);
 
-/** What has come since the last look. The first look has nothing new: the page has just been opened. */
-export const arrived = (known: ReadonlySet<string> | null, now: readonly Happening[]) => (known ? now.filter((e) => !known.has(e.id)) : []);
+/**
+ * What has come since the last look. The first look has nothing new: the page has just been opened. `from`: the first look did not reach
+ * further back, so what is older may only have come into sight.
+ */
+export const arrived = (known: ReadonlySet<string> | null, now: readonly Happening[], from = -Infinity) => (known ? now.filter((e) => e.at >= from && !known.has(e.id)) : []);
 
 // ------------------------------------------------------------------- near --
 

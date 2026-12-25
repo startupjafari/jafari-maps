@@ -283,6 +283,18 @@ impl Engine {
         self.core.query(id, q)
     }
 
+    /// All objects of the current version one by one, with only the numbers of
+    /// `props`; `limit` is not for this.
+    pub fn sightings(
+        &self,
+        id: &str,
+        q: &Query,
+        props: &[&str],
+        mut f: impl FnMut(Sighting),
+    ) -> Result<()> {
+        self.core.sightings(id, q, props, &mut f)
+    }
+
     /// Where the objects of [`Engine::query`] are, all of them, without
     /// reading them.
     pub fn places(&self, id: &str, q: &Query) -> Result<Vec<Place>> {

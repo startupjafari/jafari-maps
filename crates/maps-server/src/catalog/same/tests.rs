@@ -1,4 +1,5 @@
 use super::*;
+use dataengine::Object;
 use dataengine::definition::Definition;
 use serde_json::json;
 
@@ -19,6 +20,25 @@ fn rule(source: &str) -> SameEvent {
     let toml = SOURCES.iter().find(|s| s.0 == source).unwrap().1;
     let d: Definition = toml::from_str(toml).unwrap();
     d.same_event.unwrap()
+}
+
+fn made_of(sources: &[(&str, &SameEvent, &[Object])]) -> Same {
+    let props = props(sources.iter().map(|s| s.1));
+    let slim = |o: &Object| Sighting {
+        id: o.id.clone(),
+        geometry: o.geometry.clone(),
+        names: Default::default(),
+        category: o.category.clone(),
+        observed: o.observed,
+        until: o.until,
+        numbers: props.iter().map(|p| o.props.get(*p)?.as_f64()).collect(),
+    };
+    let slim: Vec<Vec<Sighting>> = sources
+        .iter()
+        .map(|s| s.2.iter().map(slim).collect())
+        .collect();
+    let all = sources.iter().zip(&slim).map(|(s, o)| (s.0, s.1, &o[..]));
+    Same::of(&all.collect::<Vec<_>>())
 }
 
 fn quake(id: &str, time: i64, at: [f64; 2], magnitude: f64) -> Object {
@@ -42,11 +62,12 @@ fn real(source: &str) -> Vec<Object> {
 
 fn same(usgs: &[Object], emsc: &[Object]) -> Same {
     let (u, e) = (rule("usgs"), rule("emsc"));
-    Same::of(&[("emsc", &e, emsc), ("usgs", &u, usgs)])
+    made_of(&[("emsc", &e, emsc), ("usgs", &u, usgs)])
 }
 
 fn ids(s: &Same) -> Vec<(&str, &str)> {
-    let two = |e: &'_ Vec<Member>| e.len() == 2 && e[0].source == "usgs" && e[1].source == "emsc";
+    let two =
+        |e: &'_ Vec<Member>| e.len() == 2 && &*e[0].source == "usgs" && &*e[1].source == "emsc";
     assert!(s.events.iter().all(two));
     s.events.iter().map(|e| (&*e[0].id, &*e[1].id)).collect()
 }
@@ -127,7 +148,7 @@ fn three_sources_and_chains() {
     (b.rank, c.rank) = (2, 3);
     let at = |id: &str, t| [quake(id, t, P, 4.0)];
     let of = |tb, tc| {
-        Same::of(&[
+        made_of(&[
             ("c", &c, &at("3", tc)),
             ("a", &a, &at("1", 0)),
             ("b", &b, &at("2", tb)),
@@ -144,7 +165,7 @@ fn three_sources_and_chains() {
     assert!(of(8, 16).events.is_empty());
     // The stricter of two rules counts.
     b.within_seconds = 3;
-    let s = Same::of(&[("a", &a, &at("1", 0)), ("b", &b, &at("2", 5))]);
+    let s = made_of(&[("a", &a, &at("1", 0)), ("b", &b, &at("2", 5))]);
     assert!(s.events.is_empty());
 }
 
