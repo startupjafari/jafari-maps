@@ -483,3 +483,129 @@ fn write(gpu: &Gpu, t: &wgpu::Texture, values: &[u8]) {
         },
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::camera::{Camera, Projection, Viewport};
+
+    fn view(globe: bool, center: [f64; 2], zoom: f64) -> View {
+        let camera = Camera {
+            center: World::from_lnglat(center[0], center[1]),
+            zoom,
+            bearing: 0.0,
+            pitch: 0.0,
+        };
+        let size = Viewport {
+            width: 800.0,
+            height: 600.0,
+            ratio: 1.0,
+            padding: Default::default(),
+        };
+        let p = if globe {
+            Projection::Globe
+        } else {
+            Projection::Mercator
+        };
+        View::new(camera, size, p)
+    }
+
+    #[test]
+    fn sums_give_the_same_as_the_kernel_itself() {
+        let points: Vec<[f64; 2]> = (0..300)
+            .map(|i| {
+                let i = f64::from(i);
+                [71.0 + (i * 1.7).sin() * 6.0, 51.0 + (i * 0.9).cos() * 3.0]
+            })
+            .collect();
+        let data = Points {
+            points,
+            weights: (0..300).map(|i| (i % 7) as f32).collect(),
+            radius: 60.0,
+            ..Points::default()
+        };
+        let v = view(false, [71.0, 51.0], 5.0);
+        let win = Window::new(&v, ROOM);
+        let fast = density(&data, &v, &win).unwrap();
+        let (w, h) = (win.max.x - win.min.x, win.max.y - win.min.y);
+        let r = data.radius / v.world_size;
+        let slow = |i: usize, j: usize| -> f64 {
+            let x = win.min.x + (i as f64 + 0.5) / SIDE as f64 * w;
+            let y = win.min.y + (j as f64 + 0.5) / SIDE as f64 * h;
+            let of = |(p, k): (&[f64; 2], &f32)| {
+                let at = world(p[0], p[1]);
+                let d = ((at.x - x).powi(2) + (at.y - y).powi(2)) / (r * r);
+                (1.0 - d).max(0.0) * f64::from(*k)
+            };
+            data.points.iter().zip(&data.weights).map(of).sum()
+        };
+        let all: Vec<[usize; 2]> = (0..64 * 64).map(|n| [n % 64 * 4, n / 64 * 4]).collect();
+        let exact: Vec<f64> = all.iter().map(|&[i, j]| slow(i, j)).collect();
+        let top = exact.iter().fold(0f64, |a, v| a.max(*v));
+        for (&[i, j], v) in all.iter().zip(&exact) {
+            let got = f64::from(fast[j * SIDE + i]) / 255.0;
+            assert!((got - v / top).abs() < 0.03, "{i} {j}: {got} {}", v / top);
+        }
+    }
+
+    #[test]
+    fn the_whole_world_has_no_seam() {
+        let v = view(false, [180.0, 0.0], 0.5);
+        let win = Window::new(&v, ROOM);
+        assert!(win.whole);
+        // The point is where both ends of the picture meet.
+        let data = Points {
+            points: vec![[0.0, 0.0]],
+            radius: 50.0,
+            ..Points::default()
+        };
+        let d = density(&data, &v, &win).unwrap();
+        let row = &d[SIDE / 2 * SIDE..][..SIDE];
+        assert!(row[0] > 200 && row[SIDE - 1] > 200 && row[SIDE / 2] == 0);
+    }
+
+    #[test]
+    fn nothing_near_the_window_is_no_picture() {
+        let v = view(false, [71.0, 51.0], 8.0);
+        let win = Window::new(&v, ROOM);
+        let mut data = Points {
+            points: vec![[-70.0, -30.0]],
+            radius: 30.0,
+            ..Points::default()
+        };
+        assert!(density(&data, &v, &win).is_none());
+        data.points = vec![[71.0, 51.0]];
+        data.weights = vec![0.0];
+        assert!(density(&data, &v, &win).is_none());
+        assert!(density(&Points::default(), &v, &win).is_none());
+    }
+
+    #[test]
+    fn the_window_takes_in_what_is_seen() {
+        for (globe, at, zoom) in [
+            (false, [71.0, 51.0], 5.0),
+            (true, [71.0, 51.0], 3.0),
+            (true, [71.0, 84.0], 2.0),
+            (true, [179.0, 0.0], 0.0),
+        ] {
+            let v = view(globe, at, zoom);
+            let win = Window::new(&v, 0.0);
+            for i in 0..100 {
+                let s = [f64::from(i % 10) * 88.8, f64::from(i / 10) * 66.6];
+                let Some(p) = v.unproject_local(s) else {
+                    continue;
+                };
+                let w = v.world(p);
+                let dx = w.x - (win.min.x + win.max.x) / 2.0;
+                let dx = (dx - dx.round()).abs();
+                let y = w.y.clamp(0.0, 1.0);
+                assert!(
+                    dx <= (win.max.x - win.min.x) / 2.0 + 1e-6
+                        && y >= win.min.y - 1e-4
+                        && y <= win.max.y + 1e-4,
+                    "{at:?} {s:?} {w:?} {win:?}"
+                );
+            }
+        }
+    }
+}

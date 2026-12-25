@@ -39,7 +39,11 @@ impl Engine {
     /// The same id again replaces the lines; `None` removes them.
     pub fn set_flows(&mut self, id: &str, data: Option<Flows>) {
         match data {
-            Some(d) => self.effect(Flow::new).set(id, d),
+            Some(d) => {
+                // Found by the pointer before the next frame.
+                let view = self.view();
+                self.effect(Flow::new).set(&view, id, d);
+            }
             None => self.take::<Flow>(id),
         }
     }

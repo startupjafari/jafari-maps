@@ -85,7 +85,6 @@ struct Layer {
     anchor: World,
     across: [f64; 2],
     down: [f64; 2],
-    built: bool,
     points: Vec<Point>,
     floors: Floors,
     /// Made before the first frame, like all that follows.
@@ -210,7 +209,6 @@ impl Layer {
     fn build(&mut self, view: &View) {
         self.seen.take();
         self.anchor = view.camera.center;
-        self.built = true;
         self.points.clear();
         (self.across, self.down) = ([f64::MAX, f64::MIN], [f64::MAX, f64::MIN]);
         for (i, l) in self.lines.iter().enumerate() {
@@ -382,7 +380,7 @@ impl Flow {
     }
 
     /// The same id again replaces the lines and keeps the opacity.
-    pub fn set(&mut self, id: &str, mut data: Flows) {
+    pub fn set(&mut self, view: &View, id: &str, mut data: Flows) {
         let old = self.layers.iter().position(|l| l.id == id);
         let old = old.map(|i| self.layers.remove(i));
         let n = data.lines.len();
@@ -390,7 +388,7 @@ impl Flow {
         data.colors.resize(n, [0; 4]);
         data.speeds.resize(n, 0.0);
         let top = data.speeds.iter().fold(0f32, |a, v| a.max(*v));
-        let layer = Layer {
+        let mut layer = Layer {
             id: id.to_owned(),
             opacity: old.as_ref().map_or(1.0, |l| l.opacity),
             lines: lines(&data),
@@ -400,7 +398,6 @@ impl Flow {
             anchor: World::default(),
             across: [0.0; 2],
             down: [0.0; 2],
-            built: false,
             points: Vec::new(),
             floors: Floors::default(),
             slots: None,
@@ -408,6 +405,10 @@ impl Flow {
             seen: RefCell::default(),
             data,
         };
+        layer.build(view);
+        if layer.floors.changed(view) {
+            layer.settle(view);
+        }
         let i = self
             .layers
             .partition_point(|l| l.data.order <= layer.data.order);
@@ -459,8 +460,7 @@ impl Effect for Flow {
             for (i, g) in l.gone.iter_mut().enumerate() {
                 *g = (*g + i as f64 * step / c.view.world_size) % around;
             }
-            let seen =
-                !l.built || level(c.view, l.down) && !copies(c.view, l.anchor, l.across).is_empty();
+            let seen = level(c.view, l.down) && !copies(c.view, l.anchor, l.across).is_empty();
             moves |= l.top > 0.0 && l.opacity > 0.0 && seen;
         }
         if moves && !self.still {
@@ -472,7 +472,7 @@ impl Effect for Flow {
 
     fn prepare(&mut self, gpu: &Gpu, _: &mut wgpu::CommandEncoder, f: &Frame) {
         for l in &mut self.layers {
-            let moved = !l.built || stale(f.view, l.anchor);
+            let moved = stale(f.view, l.anchor);
             if moved {
                 l.build(f.view);
             }
@@ -480,7 +480,7 @@ impl Effect for Flow {
             if ground || moved && f.view.ground().is_some() {
                 l.settle(f.view);
             }
-            if ground || moved {
+            if ground || moved || l.buffer.is_none() {
                 fit(
                     gpu,
                     &mut l.buffer,
@@ -534,5 +534,61 @@ impl Effect for Flow {
             .iter()
             .map(|l| l.slots.as_ref().map_or(0, Slots::bytes) + sized(&[&l.buffer]))
             .sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one(points: Vec<[f64; 2]>, arc: bool) -> Vec<Place> {
+        let all = lines(&Flows {
+            lines: vec![points],
+            arc,
+            height: 0.2,
+            ..Flows::default()
+        });
+        all.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn an_arc_is_the_shortest_way() {
+        let (a, b) = ([76.9, 43.2], [-74.0, 40.7]);
+        let l = one(vec![a, b], true);
+        let ends = [l[0].at.to_lnglat(), l[l.len() - 1].at.to_lnglat()];
+        assert!((ends[0].0 - a[0]).abs() < 1e-6 && (ends[0].1 - a[1]).abs() < 1e-6);
+        assert!((ends[1].0.rem_euclid(360.0) - 286.0).abs() < 1e-6);
+        let top = l.iter().map(|p| p.at.to_lnglat().1).fold(0.0, f64::max);
+        assert!(top > 70.0, "over the north: {top}");
+        assert!(l.windows(2).all(|w| w[1].way > w[0].way));
+        // About 10 300 km of way, a fifth of it high.
+        let high = l.iter().map(|p| p.metres).fold(0.0, f32::max);
+        assert!((1.9e6..2.3e6).contains(&high), "{high}");
+        assert!(l[0].metres == 0.0 && l[l.len() - 1].metres.abs() < 1.0);
+    }
+
+    #[test]
+    fn odd_arcs_have_no_odd_numbers() {
+        for l in [
+            vec![[0.0, 0.0], [180.0, 0.0]],
+            vec![[10.0, 50.0], [-170.0, -50.0]],
+            vec![[0.0, 90.0], [0.0, -90.0]],
+            vec![[5.0, 5.0], [5.0, 5.0]],
+            vec![[5.0, 5.0]],
+            vec![],
+        ] {
+            for arc in [true, false] {
+                for p in one(l.clone(), arc) {
+                    assert!(p.at.x.is_finite() && p.at.y.is_finite(), "{l:?}");
+                    assert!(p.metres.is_finite() && p.way.is_finite(), "{l:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_goes_the_short_way_over_the_180th_meridian() {
+        let l = one(vec![[170.0, 10.0], [-170.0, 10.0], [-160.0, 10.0]], false);
+        assert!((l[l.len() - 1].way - 30.0 / 360.0).abs() < 1e-9);
     }
 }

@@ -30,8 +30,9 @@
     "build": "node scripts/build.mjs",
     "build:ts": "node scripts/build.mjs --ts-only",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --test-timeout=10000 test/unit.test.mjs test/styles.test.mjs",
-    "test:browser": "node test/browser.mjs"
+    "test": "node --test --test-timeout=10000 test/unit.test.mjs test/styles.test.mjs test/effects.test.mjs",
+    "test:browser": "node test/browser.mjs",
+    "test:effects": "node test/effects.mjs"
   },
   "devDependencies": {
     "binaryen": "132.0.0",

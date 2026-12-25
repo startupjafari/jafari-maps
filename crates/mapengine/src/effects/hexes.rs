@@ -6,7 +6,7 @@ use crate::camera::{View, World, smoothstep};
 use crate::render::{Depth, Frame, Gpu, Paint, Stream};
 use bytemuck::{Pod, Zeroable, cast_slice};
 use geocore::Coord;
-use hexgrid::Cell;
+pub use hexgrid::Cell;
 use std::collections::HashMap;
 use wgpu::BufferUsages;
 
@@ -625,5 +625,53 @@ impl Effect for Hexes {
                 + sized(&[&l.vertices, &l.indices, &l.raise, &l.walls])
         };
         self.layers.iter().map(of).sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shapes_of_odd_cells() {
+        // All pentagons, cells with a pole in them and over the 180th meridian.
+        for r in [0u8, 2, 5] {
+            for (lng, lat) in [
+                (0.0, 90.0),
+                (0.0, -90.0),
+                (180.0, 0.0),
+                (-180.0, 66.0),
+                (10.536, 64.7),
+                (71.0, 51.0),
+            ] {
+                let c = Cell::at(Coord::from_degrees(lng, lat), r).unwrap();
+                let s = Shape::new(c);
+                let (mut n, mut corners) = (0u32, vec![]);
+                s.mesh(
+                    |w, m| {
+                        assert!(w.x.is_finite() && w.y.is_finite() && (0.0..=1.0).contains(&m));
+                        corners.push(w);
+                    },
+                    |t| n = t.into_iter().fold(n, u32::max),
+                );
+                assert_eq!(n as usize + 1, corners.len());
+                let wide = corners
+                    .iter()
+                    .fold(0f64, |a, w| a.max((w.x - s.middle.x).abs()));
+                assert!(
+                    wide <= if s.pole.is_some() { 1.5 } else { 0.5 },
+                    "{lng} {lat} {r}: {wide}"
+                );
+                assert_eq!(s.pole.is_some(), lat.abs() == 90.0, "{lat} {r}");
+            }
+        }
+        for c in ["821c07fffffffff", "8a1c00000007fff"] {
+            let c = Cell::parse(c).unwrap();
+            let s = Shape::new(c);
+            assert_eq!(
+                s.edges().count(),
+                c.boundary().len() * bends(c.resolution())
+            );
+        }
     }
 }

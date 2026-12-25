@@ -58,6 +58,10 @@ name = "effects"
 required-features = ["native"]
 
 [[test]]
+name = "thematic"
+required-features = ["native"]
+
+[[test]]
 name = "open_data"
 required-features = ["native"]
 

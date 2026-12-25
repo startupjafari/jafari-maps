@@ -1,3 +1,5 @@
+mod thematic;
+
 use super::error;
 use geocore::schema::CLASSES;
 use geocore::{Class, FeatureId, SourceKind, TileId};

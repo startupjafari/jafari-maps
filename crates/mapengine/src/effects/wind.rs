@@ -4,7 +4,7 @@
 
 use super::parts::{self, Slots, fit, floor, same, sized};
 use super::{Context, Effect, Profile, Pulse, Stage};
-use crate::camera::{View, World};
+use crate::camera::{Camera, View, World};
 use crate::render::{Depth, Frame, Gpu, Paint, Stream};
 use crate::style::Theme;
 use bytemuck::{Pod, Zeroable, cast_slice};
@@ -169,6 +169,8 @@ pub struct Wind {
     /// Longitude of the camera, worlds: it jumps at the 180th meridian.
     middle: f64,
     dice: u64,
+    /// The view that the particles are spread over.
+    spread: Option<Camera>,
     parts: Vec<Part>,
     /// Arrows have been laid out for the view `found`.
     still: bool,
@@ -209,6 +211,7 @@ impl Wind {
             part: 0.0,
             found: None,
             middle: 0.0,
+            spread: None,
             dice: 0x9E37_79B9_7F4A_7C15,
             parts: Vec::new(),
             still: false,
@@ -312,15 +315,19 @@ impl Wind {
             self.random() * view.viewport.height,
         ];
         let mut w = Self::ground(view, s)?;
-        let mut p = Particle::default();
-        // It has already come a little way: its tail is there at once.
-        for i in (0..=TAIL).rev() {
+        let mut v = self.at(w)?;
+        let mut p = Particle {
+            speed: v[0].hypot(v[1]) as f32,
+            ..Particle::default()
+        };
+        // It has already come a little way: its tail is there at once, but
+        // not over the edge of what is known.
+        for i in 0..=TAIL {
             p.trail[i] = w;
             p.floors[i] = floor(view, w) as f32;
-            let v = self.at(w)?;
-            p.speed = v[0].hypot(v[1]) as f32;
-            if i > 0 {
-                w = Self::carried(view, w, v, f64::from(TICK) / 1000.0);
+            let before = Self::carried(view, w, v, f64::from(-TICK) / 1000.0);
+            if let Some(there) = self.at(before) {
+                (w, v) = (before, there);
             }
         }
         p.zoom = view.camera.zoom as f32;
@@ -341,6 +348,24 @@ impl Wind {
         let tick = self.since >= TICK;
         if tick {
             self.since %= TICK;
+        }
+        let c = view.camera;
+        let apart = |o: &Camera| {
+            let [x, y] = view.local(o.center);
+            x.hypot(y) > view.viewport.width * 0.3
+                || (o.zoom - c.zoom).abs() > 0.4
+                || (o.pitch - c.pitch).abs() > 8.0
+        };
+        // Another place: those that are here gather where they were seen
+        // before, so all of them are spread again little by little.
+        let again = self.spread.as_ref().is_none_or(apart);
+        if again {
+            self.spread = Some(c);
+            for i in 0..self.particles.len() {
+                let left = FADE + 900.0 * self.random() as f32;
+                let p = &mut self.particles[i];
+                p.life = p.life.min(p.age + left);
+            }
         }
         let zoom = view.camera.zoom as f32;
         let (w, h) = (view.viewport.width + 30.0, view.viewport.height + 30.0);
@@ -630,5 +655,60 @@ impl Wind {
 
     pub fn count(&self) -> usize {
         self.particles.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn field(bounds: [f64; 4]) -> Option<Field> {
+        let east = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        let north = [0.0, 0.0, 0.0, 0.0, f32::NAN, 0.0];
+        Field::new(bounds, 3, 2, &east, &north)
+    }
+
+    #[test]
+    fn a_field_is_read_between_its_points() {
+        let f = field([10.0, 40.0, 30.0, 50.0]).unwrap();
+        assert_eq!(f.at(10.0, 50.0), Some([1.0, 0.0]));
+        assert_eq!(f.at(15.0, 50.0), Some([1.5, 0.0]));
+        assert_eq!(f.at(10.0, 40.0), Some([4.0, 0.0]));
+        assert_eq!(f.at(10.0, 45.0), Some([2.5, 0.0]));
+        assert_eq!(f.at(20.0, 41.0), None, "next to a gap");
+        assert_eq!(f.at(9.9, 45.0), None);
+        assert_eq!(f.at(15.0, 50.1), None);
+    }
+
+    #[test]
+    fn a_field_may_go_over_the_180th_meridian() {
+        let f = field([170.0, 40.0, 190.0, 50.0]).unwrap();
+        assert_eq!(f.at(-180.0, 50.0), Some([2.0, 0.0]));
+        assert_eq!(f.at(-170.0, 50.0), Some([3.0, 0.0]));
+        assert_eq!(f.at(-169.0, 50.0), None);
+        let whole = field([-180.0, -90.0, 180.0, 90.0]).unwrap();
+        assert!(whole.at(180.0, 90.0).is_some() && whole.at(-180.0, 90.0).is_some());
+    }
+
+    #[test]
+    fn wrong_fields_are_refused() {
+        for bounds in [
+            [f64::NAN, 40.0, 30.0, 50.0],
+            [30.0, 40.0, 10.0, 50.0],
+            [10.0, 50.0, 30.0, 40.0],
+            [10.0, 40.0, 371.0, 50.0],
+            [10.0, 40.0, 30.0, 91.0],
+            [1e300, 40.0, f64::INFINITY, 50.0],
+        ] {
+            assert!(field(bounds).is_none(), "{bounds:?}");
+        }
+        let b = [0.0, 0.0, 1.0, 1.0];
+        assert!(Field::new(b, 1, 6, &[0.0; 6], &[0.0; 6]).is_none());
+        assert!(Field::new(b, 2, 2, &[0.0; 4], &[0.0; 3]).is_none());
+        assert!(Field::new(b, usize::MAX, 2, &[], &[]).is_none());
+        // Impossible speeds are gaps.
+        let f = Field::new(b, 2, 2, &[f32::INFINITY, 1.0, 1e9, 1.0], &[0.0; 4]).unwrap();
+        assert_eq!(f.at(0.5, 0.5), None);
+        assert!(f.at(1.0, 0.5).is_some());
     }
 }

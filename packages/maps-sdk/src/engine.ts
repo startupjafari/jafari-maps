@@ -53,6 +53,21 @@ export interface Engine {
   /** Empty `rgba`: nothing here. */
   picture_ready(id: string, z: number, x: number, y: number, rgba: Uint8Array): void;
   set_overlay_opacity(id: string, opacity: number): void;
+  /** `bounds`: west, south, east, north. An empty `color` is that of the theme. */
+  set_wind(bounds: Float64Array, columns: number, rows: number, east: Float32Array, north: Float32Array, color: Float32Array, density: number, ms: number): void;
+  remove_wind(): void;
+  /** `ends`: where every line ends in `coords`. An empty `outlineColor`: none. */
+  set_flows(id: string, coords: Float64Array, ends: Uint32Array, arc: boolean, height: number, widths: Float32Array, colors: Uint8Array, speeds: Float32Array, outlineColor: Float32Array, outline: number, order: number): void;
+  /** `cells`: indexes with a space between them. */
+  set_hexes(id: string, cells: string, colors: Uint8Array, heights: Float32Array, outlineColor: Float32Array, outline: number, order: number): void;
+  /** Points are `coords` or, if there are any, the middles of `cells`. */
+  set_heat(id: string, coords: Float64Array, cells: string, weights: Float32Array, radius: number, ramp: Float32Array, order: number): void;
+  remove_thematic(id: string): void;
+  set_thematic_opacity(id: string, opacity: number): void;
+  /** Like `query_overlays`: kind 3 is a flow, 4 a cell. */
+  query_thematic(x: number, y: number, radius: number): unknown[];
+  /** 0 performance, 1 balanced, 2 ultra. */
+  set_profile(p: number): void;
   /** id, kind, count, index (-1: a group made by the engine), zoom (-1: none), lng, lat, west, south, east, north, points of a ring for every hit. */
   query_overlays(x: number, y: number, radius: number): unknown[];
   set_opacity(group: string, opacity: number): void;
@@ -147,6 +162,7 @@ export function standIn(camera: number[]): Engine {
     picture_wanted: () => new Uint32Array(),
     query: () => [],
     query_overlays: () => [],
+    query_thematic: () => [],
     labels: () => [],
     needs_frame: () => false,
     moving: () => false,
