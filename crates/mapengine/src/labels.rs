@@ -215,6 +215,10 @@ const FADE_MS: f32 = 200.0;
 const MARGIN: f32 = 80.0;
 /// A name farther from its dot does not look like the name of it.
 const MAX_PUSH: f32 = 24.0;
+/// People. Beside the place of a smaller country is another one.
+const LARGE_COUNTRY: i64 = 3_000_000;
+/// The farthest step of the name of a country.
+const MAX_NUDGE: f32 = 20.0;
 /// A step of a street name along its street, away from a mark.
 const SLIDE: f32 = 70.0;
 /// Sharper bends make a name hard to read, cosine.
@@ -328,6 +332,49 @@ impl Label {
         }
         self.push = best.map_or(0.0, |b| b.0);
         best.map(|b| b.1)
+    }
+
+    /// Moves a name without a dot off its place by as little as makes it free
+    /// of `taken`, names already placed relative to it. A country is large
+    /// enough for that, and Poland must not vanish because of Germany.
+    fn nudge(&mut self, size: f32, taken: &[Rect]) -> Option<Side> {
+        let [w, n, e, s] = self.text_rect(Side::Center, size);
+        let ways = [
+            (Side::Above, [0.0, -1.0]),
+            (Side::Below, [0.0, 1.0]),
+            (Side::Right, [1.0, 0.0]),
+            (Side::Left, [-1.0, 0.0]),
+        ];
+        let mut best: Option<(f32, Side)> = None;
+        for (side, [x, y]) in ways {
+            // Every step leaves at least one name behind.
+            let mut d = 0.0;
+            while d <= MAX_NUDGE && best.is_none_or(|b| d < b.0) {
+                let r = [w + x * d, n + y * d, e + x * d, s + y * d];
+                let step = taken
+                    .iter()
+                    .filter(|t| crosses(t, &r))
+                    .map(|t| match side {
+                        Side::Right => t[2] - r[0],
+                        Side::Left => r[2] - t[0],
+                        Side::Above => r[3] - t[1],
+                        _ => t[3] - r[1],
+                    })
+                    .fold(0.0, f32::max);
+                if step == 0.0 {
+                    best = Some((d, side));
+                    break;
+                }
+                d += step + 0.5;
+            }
+        }
+        let (d, side) = best?;
+        // `push` counts from a name that ends where its place is.
+        self.push = match side {
+            Side::Right | Side::Left => d - e,
+            _ => d - s,
+        };
+        Some(side)
     }
 
     fn icon_rect(&self) -> Option<Rect> {
@@ -539,7 +586,25 @@ impl Labels {
     }
 
     fn name<'a>(&self, s: &'a LabelSource, lang: Language) -> Option<&'a str> {
-        let order = [lang as usize, 0, 2, 3, 1];
+        const LOCAL: usize = 0;
+        let cyrillic = |n: &str| n.chars().any(|c| ('\u{400}'..='\u{52f}').contains(&c));
+        // A Kazakh name equal to the local one is left out of the tile, so the
+        // local one goes first. But "EESTI" is not a Kazakh name: a place
+        // abroad is read more easily in Russian, the way Kazakh borrows it.
+        // Of countries only one is called in Kazakh by itself: "Србија" is not.
+        let own = |n: &str| n.chars().any(|c| "әғқңөұүһі".contains(c));
+        let class = Class(s.class);
+        let abroad = lang == Language::Kk
+            && class.layer() == Some(Layer::Place)
+            && !match class {
+                Class::COUNTRY => own(&s.names[LOCAL].to_lowercase()),
+                _ => cyrillic(&s.names[LOCAL]),
+            };
+        let order = if abroad {
+            [1, 2, LOCAL, 3, 1]
+        } else {
+            [lang as usize, LOCAL, 2, 3, 1]
+        };
         order
             .iter()
             .map(|&i| s.names[i].trim())
@@ -682,6 +747,28 @@ impl Labels {
                                 && (vital || over.free(&shift(r, 0.0)))
                         };
                         all.find(free).copied()
+                    });
+                    let fit = fit.or_else(|| {
+                        let large = l.class == Class::COUNTRY && l.order.1 >= LARGE_COUNTRY;
+                        if !large || l.lines.is_empty() {
+                            return None;
+                        }
+                        let r = l.text_rect(Side::Center, size);
+                        let taken: Vec<Rect> = grid
+                            .near(&shift(r, MAX_NUDGE + pad))
+                            .into_iter()
+                            // Lines may be close, but two names in one line
+                            // would be read as one.
+                            .map(|t| {
+                                [
+                                    t[0] - at[0] - pad,
+                                    t[1] - at[1],
+                                    t[2] - at[0] + pad,
+                                    t[3] - at[1],
+                                ]
+                            })
+                            .collect();
+                        l.nudge(size, &taken)
                     });
                     match fit {
                         Some(s) => {
@@ -1254,6 +1341,8 @@ impl Labels {
                     for (i, line) in l.lines.iter().enumerate() {
                         let w = line.width * size;
                         let x = match l.side {
+                            // Lines of a name without a dot are centred.
+                            _ if l.kind == Kind::Text => (r[0] + r[2] - w) / 2.0,
                             Side::Right => r[0],
                             Side::Left => r[2] - w,
                             _ => (r[0] + r[2] - w) / 2.0,
@@ -1419,6 +1508,95 @@ mod tests {
         l.place(&scene, &[(piece(), s)]);
         l.fade(0.0, true);
         l.emit(&scene, true)
+    }
+
+    fn named(id: u64, class: Class, at: [i16; 2], names: [&str; 4]) -> Arc<LabelSource> {
+        Arc::new(LabelSource {
+            names: names.map(str::to_owned),
+            ..LabelSource::clone(&source(id, class, "", vec![at]))
+        })
+    }
+
+    #[test]
+    fn a_name_is_in_a_language_the_reader_knows() {
+        use Language::{En, Kk, Ru};
+        let l = Labels::default();
+        let name = |class, names, lang| {
+            let s = named(1, class, [0, 0], names);
+            l.name(&s, lang).map(str::to_owned).unwrap_or_default()
+        };
+        // Local, Kazakh, Russian, English, as they are in the tiles.
+        let can_tho = ["Cần Thơ", "", "Кантхо", ""];
+        assert_eq!(name(Class::CITY, can_tho, En), "Cần Thơ");
+        assert_eq!(name(Class::CITY, can_tho, Ru), "Кантхо");
+        assert_eq!(name(Class::CITY, can_tho, Kk), "Кантхо");
+        let estonia = ["Eesti", "", "Эстония", "Estonia"];
+        assert_eq!(name(Class::COUNTRY, estonia, Kk), "Эстония");
+        assert_eq!(name(Class::COUNTRY, estonia, En), "Estonia");
+        let serbia = ["Србија", "", "Сербия", "Serbia"];
+        assert_eq!(name(Class::COUNTRY, serbia, Kk), "Сербия");
+        assert_eq!(name(Class::COUNTRY, serbia, Ru), "Сербия");
+        let own = ["Қазақстан", "", "Казахстан", "Kazakhstan"];
+        assert_eq!(name(Class::COUNTRY, own, Kk), "Қазақстан");
+        assert_eq!(
+            name(Class::COUNTRY, ["Беларусь", "", "", "Belarus"], Kk),
+            "Беларусь"
+        );
+        // A town: "Арал" is "Аральск" in Russian only.
+        assert_eq!(name(Class::TOWN, ["Арал", "", "Аральск", ""], Kk), "Арал");
+        // The Kazakh name is the local one and is not repeated in the tile.
+        let home = ["Қарағанды", "", "Караганда", "Karaganda"];
+        assert_eq!(name(Class::CITY, home, Kk), "Қарағанды");
+        // Without a Russian name the sign on the spot is better than English.
+        assert_eq!(name(Class::TOWN, ["Põlva", "", "", ""], Kk), "Põlva");
+        // A sign over a door stays as it is.
+        let shop = ["Magnum", "", "Магнум", ""];
+        assert_eq!(name(Class::SUPERMARKET, shop, Kk), "Magnum");
+        assert_eq!(
+            name(Class::CITY, ["北京市", "", "", "Beijing"], Kk),
+            "Beijing"
+        );
+    }
+
+    #[test]
+    fn a_country_makes_way_for_its_neighbour() {
+        // As Germany and Poland at zoom 2: 50 pixels apart.
+        let v = view(2.0, 0.0);
+        let on = |id, x: i16, rank, name: &str| {
+            Arc::new(LabelSource {
+                rank,
+                ..LabelSource::clone(&source(id, Class::COUNTRY, name, vec![[x, 2048]]))
+            })
+        };
+        let both = [
+            on(1, 2048, 84_000_000, "Германия"),
+            on(2, 2148, 37_000_000, "Польша"),
+        ];
+        let mut l = Labels::default();
+        place(&mut l, &v, &both, Language::Ru);
+        assert_eq!(l.count(), 2);
+        let r: Vec<Rect> = l.visible().map(|l| l.2[0]).collect();
+        assert!(!crosses(&r[0], &r[1]), "{r:?}");
+        // The larger one stands on its place, the other close to its own.
+        let middle = |r: &Rect| [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0];
+        let (a, b) = (middle(&r[0]), middle(&r[1]));
+        assert!((a[0] - 400.0).abs() < 1.0 && (a[1] - 300.0).abs() < 1.0);
+        assert!((b[0] - 450.0).abs() <= MAX_NUDGE + 1.0 && (b[1] - 300.0).abs() <= MAX_NUDGE + 1.0);
+        // A small one is not moved into its neighbour.
+        let both = [
+            on(1, 2048, 47_000_000, "Испания"),
+            on(2, 2100, 32_000, "Гибралтар"),
+        ];
+        let mut l = Labels::default();
+        place(&mut l, &v, &both, Language::Ru);
+        assert_eq!(l.count(), 1);
+        // On the same spot there is no room for the second within reach.
+        let mut l = Labels::default();
+        let crowd: Vec<_> = (0..9)
+            .map(|i| on(i, 2048, 9_000_000 - i as i64, "Германия и её соседи"))
+            .collect();
+        place(&mut l, &v, &crowd, Language::Ru);
+        assert!(l.count() <= 3, "{}", l.count());
     }
 
     #[test]
