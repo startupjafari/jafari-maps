@@ -516,6 +516,12 @@ impl Wind {
                 {
                     continue;
                 }
+                // Far away the ground is narrow: fewer are left there.
+                let rare = (1.5 * (s[2] / view.distance).log2()).round();
+                let rare = rare.clamp(0.0, 6.0).exp2() as i64;
+                if i % rare != 0 || (j / skip) % rare != 0 {
+                    continue;
+                }
                 let Some(v) = self.at(w) else { continue };
                 let speed = v[0].hypot(v[1]);
                 if speed < 0.2 {

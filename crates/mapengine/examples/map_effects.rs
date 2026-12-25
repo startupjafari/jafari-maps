@@ -29,8 +29,8 @@ use common::Bench;
 
 /// One hue from the middle to its light or dark end: docs/MAP_ENGINE.md.
 const RAMPS: [[u32; 6]; 2] = [
-    [0x15457c, 0x1c63b0, 0x2c84d8, 0x5aa7ee, 0x94caf8, 0xd6ecff],
-    [0xb5d6f6, 0x7fb4ec, 0x4b90dc, 0x2a6cbe, 0x194c93, 0x0c2f63],
+    [0x1c5697, 0x2472c4, 0x3b8fe0, 0x67aff1, 0x9bcffa, 0xd6ecff],
+    [0x79abe8, 0x5792dd, 0x3a7acb, 0x2560af, 0x17488d, 0x0c2f63],
 ];
 
 fn bytes(v: u32, a: f32) -> [u8; 4] {
@@ -50,8 +50,10 @@ fn field(path: &str) -> Field {
     let [c, r] = [40, 42].map(|i| usize::from(u16::from_le_bytes([b[i], b[i + 1]])));
     let unit = f32::from_le_bytes(b[44..48].try_into().unwrap());
     let all: Vec<f32> = b[48..]
-        .chunks_exact(2)
-        .map(|p| match i16::from_le_bytes([p[0], p[1]]) {
+        .as_chunks()
+        .0
+        .iter()
+        .map(|p| match i16::from_le_bytes(*p) {
             i16::MIN => f32::NAN,
             v => f32::from(v) * unit,
         })

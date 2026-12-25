@@ -206,10 +206,12 @@ pub(super) fn stale(view: &View, anchor: World) -> bool {
     x.hypot(y) > 1e6
 }
 
+type Tiles = Arc<Vec<(TileId, Arc<Terrain>)>>;
+
 /// Remembers which tiles the heights were taken from.
 #[derive(Default)]
 pub(super) struct Floors {
-    tiles: Option<Arc<Vec<(TileId, Arc<Terrain>)>>>,
+    tiles: Option<Tiles>,
 }
 
 impl Floors {
