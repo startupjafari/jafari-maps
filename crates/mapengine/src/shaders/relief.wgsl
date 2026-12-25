@@ -51,7 +51,9 @@ fn fs_shade(in: ShadeOut) -> @location(0) vec4f {
     // Level ground keeps its colour; steep ground is a little darker anyway.
     let lit = (dot(n, g.light.xyz) - g.light.z) * 1.5 - (1.0 - n.z) * 0.3;
     // Below a slope of a few percent there is mostly noise of the model.
-    let v = lit * smoothstep(0.015, 0.09, steep) * g.relief.w;
+    // Under it the colours of slopes would no longer be those of the legend.
+    let quiet = 1.0 - 0.55 * g.light.w;
+    let v = lit * smoothstep(0.015, 0.09, steep) * g.relief.w * quiet;
     let ink = select(g.gleam, g.shade, v < 0.0);
     var alpha = min(abs(v), 1.0) * ink.a;
     if g.flat_map.w <= 0.0 {

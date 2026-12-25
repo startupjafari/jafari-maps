@@ -10,6 +10,8 @@ export interface FlatPicture {
   opacity: number;
   order: number;
   night: boolean;
+  /** Of the divider: 0 both, 1 left, 2 right. */
+  side: 0 | 1 | 2;
 }
 
 /** Fewer than for the map itself, which matters more. */
@@ -32,6 +34,8 @@ export function checkPicture(o: ImageOverlay, baseUrl: string, page = globalThis
   if (!Number.isFinite(opacity)) throw new TypeError('An opacity is a number from 0 to 1');
   const light = o.light ?? 'always';
   if (light !== 'always' && light !== 'night') throw new TypeError(`Unknown light: ${String(light)}`);
+  const side = (['both', 'left', 'right'] as const).indexOf(o.side ?? 'both') as 0 | 1 | 2 | -1;
+  if (side < 0) throw new TypeError(`Unknown side: ${String(o.side)}`);
   const home = new URL(`${baseUrl.replace(/\/+$/, '')}/`, page);
   const url = (z: number, x: number, y: number) => {
     const full = new URL(o.url(z, x, y), home);
@@ -39,7 +43,7 @@ export function checkPicture(o: ImageOverlay, baseUrl: string, page = globalThis
     return full.href;
   };
   url(minZoom, 0, 0);
-  return { url, bounds: Float64Array.from(o.bounds), minZoom, maxZoom, opacity: Math.min(Math.max(opacity, 0), 1), order: Math.round(o.order ?? 0), night: light === 'night' };
+  return { url, bounds: Float64Array.from(o.bounds), minZoom, maxZoom, opacity: Math.min(Math.max(opacity, 0), 1), order: Math.round(o.order ?? 0), night: light === 'night', side: side as 0 | 1 | 2 };
 }
 
 /** The same addresses: nothing has to be loaded again. */

@@ -303,8 +303,6 @@ try {
       await shot(page, `style-${style}`);
     }
     await page.evaluate(() => window.map.setTheme('dark'));
-    for (const call of ['setCompare(0.5)', 'play([])', 'setRelief({ slopes: true })'])
-      assert.match(await page.evaluate((c) => { try { return String(new Function('map', `map.${c}`)(window.map)); } catch (e) { return String(e); } }, call), /TypeError: not available/, call);
   });
   await check('a lost graphics device comes back with the same view', async () => {
     const before = await camera(page);
@@ -478,7 +476,7 @@ try {
       await page.evaluate(() => map.setRelief({ shading: true }));
       await idle(page);
       assert.ok(asked.length > 0 && asked.every((u) => /\/api\/v1\/terrain\/kazakhstan\/dev\/\d+\/\d+\/\d+$/.test(u)), asked[0]);
-      assert.deepEqual(await page.evaluate(() => map.relief()), { shading: true, contours: false, surface: false });
+      assert.deepEqual(await page.evaluate(() => map.relief()), { shading: true, contours: false, surface: false, exaggeration: 1, slopes: false });
       // The server gives 2289.9 m for this point.
       near(await page.evaluate(() => map.elevation([77.0806, 43.1283])), 2289.9, 2, 'elevation');
       assert.equal(await page.evaluate(() => map.elevation([70, 50])), null);

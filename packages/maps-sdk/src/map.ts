@@ -1,4 +1,4 @@
-import { Ambience, LEVEL, pace } from './atmosphere.js';
+import { Ambience, LEVEL, moment, pace } from './atmosphere.js';
 import { type Buildings, checkSelected, flattenColors, pushBuildings } from './buildings.js';
 import { type Backend, type Engine, choose, createEngine, standIn } from './engine.js';
 import { Gestures } from './gestures.js';
@@ -9,11 +9,12 @@ import { type Thematic, checkThematic, isThematic, pushThematic } from './themat
 import { type Wind, checkWind, pushWind } from './wind.js';
 import { type FlatPicture, PictureLoader, checkPicture, sameTiles } from './picture.js';
 import { type FlatPalette, flattenPalettes } from './palette.js';
+import { type PlayOptions, Player, checkShots } from './play.js';
 import { QUALITY_OF, Sharpness } from './quality.js';
 import { type StyleSheet, sheetOf } from './styles.js';
 import type {
   Atmosphere, Bounds, BuildingColors, Camera, ImageOverlay, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, MapStyle, Marker, MarkerOptions,
-  Overlay, OverlayHit, Padding, Palette, PickedFeature, Playback, Profile, Projection, Quality, Relief, Theme, WindField,
+  Overlay, OverlayHit, Padding, Palette, PickedFeature, Playback, Profile, Projection, Quality, Relief, Shot, Theme, WindField,
 } from './types.js';
 
 const LABEL: Record<Language, string> = { kk: 'Карта', ru: 'Карта', en: 'Map' };
@@ -45,6 +46,8 @@ interface Look {
   pictures: Map<string, FlatPicture>;
   quality: Quality;
   spin: number;
+  /** Where the divider stands. */
+  compare: number | null;
 }
 
 export async function createMap(options: MapOptions): Promise<JafariMap> {
@@ -61,11 +64,6 @@ export async function createMap(options: MapOptions): Promise<JafariMap> {
 function full(p: number | Padding | undefined): Required<Padding> {
   if (typeof p === 'number') return { top: p, right: p, bottom: p, left: p };
   return { top: p?.top ?? 0, right: p?.right ?? 0, bottom: p?.bottom ?? 0, left: p?.left ?? 0 };
-}
-
-/** For what the engine learns in a later version of this stage: docs/P2_IMMERSIVE.md. */
-function notYet(): never {
-  throw new TypeError('not available');
 }
 
 function qualityOf(p: Profile) {
@@ -101,6 +99,7 @@ class WebMap implements JafariMap {
   private readonly pictures = new Map<string, PictureLoader>();
   private readonly ambience: Ambience;
   private gestures: Gestures | null = null;
+  private show: Player | null = null;
   private readonly off = new AbortController();
   private observer: ResizeObserver | null = null;
   private size = { width: 1, height: 1, ratio: 1 };
@@ -144,7 +143,7 @@ class WebMap implements JafariMap {
       buildings: { selected: [], colors: null },
       disputedDashed: false,
       projection: 'mercator',
-      relief: { shading: false, contours: false, surface: false },
+      relief: { shading: false, contours: false, surface: false, exaggeration: 1, slopes: false },
       padding: full(0),
       overlays: new Map(),
       overlayOpacity: new Map(),
@@ -154,6 +153,7 @@ class WebMap implements JafariMap {
       pictures: new Map(),
       quality: 'auto',
       spin: 0,
+      compare: null,
     };
     if (o.profile !== undefined && o.quality !== undefined) throw new TypeError('Give either a profile or a quality');
     const quality = o.profile === undefined ? (o.quality ?? 'auto') : qualityOf(o.profile);
@@ -304,8 +304,10 @@ class WebMap implements JafariMap {
     if (l.wind) pushWind(engine, l.wind, 0);
     for (const [id, v] of l.overlayOpacity) this.pushOpacity(engine, id, v);
     this.ambience.push(engine);
-    // After the camera, whose movements end it.
+    if (l.compare !== null) engine.set_compare(l.compare);
+    // After the camera, whose movements end them.
     engine.set_spin(l.spin);
+    this.show?.resume(engine);
     return engine;
   }
 
@@ -353,6 +355,7 @@ class WebMap implements JafariMap {
   private giveUp(message: string): void {
     this.broken = true;
     this.recovering = false;
+    this.show?.stop();
     this.emit('error', { code: 'unsupported', message });
   }
 
@@ -372,6 +375,7 @@ class WebMap implements JafariMap {
     now = Math.max(now, performance.now() - 32);
     try {
       this.gestures?.step(now);
+      this.show?.step(now);
       if (this.engine.needs_frame()) {
         const resting = this.engine.idle();
         const background = !this.engine.changing() && !this.gestures?.active;
@@ -516,16 +520,19 @@ class WebMap implements JafariMap {
 
   jumpTo(c: Partial<Camera>): void {
     const v = this.merge(c, this.engine.camera());
+    this.show?.stop();
     this.set((e) => e.jump(...v));
   }
 
   easeTo(c: Partial<Camera>, ms = 500): void {
     const v = this.merge(c, this.engine.target());
+    this.show?.stop();
     this.set((e) => e.ease(...v, performance.now(), ms));
   }
 
   flyTo(c: Partial<Camera>): void {
     const v = this.merge(c, this.engine.target());
+    this.show?.stop();
     this.set((e) => e.fly(...v, performance.now()));
   }
 
@@ -671,13 +678,16 @@ class WebMap implements JafariMap {
   }
 
   setRelief(r: Partial<Relief>): void {
-    if ((r.exaggeration ?? 1) !== 1 || r.slopes) notYet();
+    const exaggeration = r.exaggeration ?? this.look.relief.exaggeration!;
+    if (!(typeof exaggeration === 'number' && exaggeration >= 1 && exaggeration <= 3)) throw new TypeError('exaggeration is a number from 1 to 3');
     if (!this.o.dataset.terrain) return;
     const old = this.look.relief;
     const next: Relief = {
       shading: r.shading ?? old.shading,
       contours: r.contours ?? old.contours,
       surface: r.surface ?? old.surface,
+      exaggeration,
+      slopes: r.slopes ?? old.slopes!,
     };
     this.look.relief = next;
     this.set((e) => this.pushRelief(e));
@@ -685,8 +695,10 @@ class WebMap implements JafariMap {
 
   private pushRelief(e: Engine): void {
     if (!this.o.dataset.terrain) return;
-    const { shading, contours, surface } = this.relief();
+    const { shading, contours, surface, exaggeration, slopes } = this.relief();
     e.set_relief(shading, contours, surface);
+    e.set_exaggeration(exaggeration!);
+    e.set_slopes(!!slopes);
   }
 
   relief(): Relief {
@@ -706,6 +718,7 @@ class WebMap implements JafariMap {
   setSpin(speed: number): void {
     finite(speed);
     if (this.dead) return;
+    this.show?.stop();
     this.set((e) => e.set_spin(speed));
     this.look.spin = this.recovering ? speed : this.engine.spin();
   }
@@ -714,8 +727,10 @@ class WebMap implements JafariMap {
     return this.look.spin;
   }
 
-  setCompare(): void {
-    notYet();
+  setCompare(at: number | null): void {
+    if (at !== null && !(typeof at === 'number' && at >= 0 && at <= 1)) throw new TypeError('The divider stands at a number from 0 to 1, or null');
+    this.look.compare = at;
+    this.set((e) => e.set_compare(at ?? NaN));
   }
 
   setWind(f: WindField | null, o?: { color?: string; density?: number; ms?: number }): void {
@@ -725,8 +740,26 @@ class WebMap implements JafariMap {
     this.set((e) => (next ? pushWind(e, next, next.ms) : e.remove_wind()));
   }
 
-  play(): Playback {
-    return notYet();
+  play(shots: readonly Shot[], o: PlayOptions = {}): Playback {
+    const list = checkShots(shots, o, moment);
+    this.show?.stop();
+    const show = new Player(list, o, {
+      engine: () => this.engine,
+      camera: () => this.camera(),
+      reduced: () => this.reduced,
+      sun: () => {
+        const { sun } = this.ambience.get();
+        return sun instanceof Date ? sun : null;
+      },
+      shine: (at) => this.ambience.shineAt(at),
+      wake: () => this.wake(),
+    });
+    if (this.dead || this.broken) show.stop();
+    else this.show = show;
+    void show.done.then(() => {
+      if (this.show === show) this.show = null;
+    });
+    return show;
   }
 
   setSelected(ids: readonly string[]): void {
@@ -782,12 +815,11 @@ class WebMap implements JafariMap {
   }
 
   setImageOverlay(id: string, o: ImageOverlay | null): void {
-    if ((o?.side ?? 'both') !== 'both') notYet();
     const old = this.look.pictures.get(id);
     const next = o && checkPicture(o, this.o.baseUrl);
     if (this.dead || (!old && !next)) return;
     if (next && old && sameTiles(old, next)) {
-      this.look.pictures.set(id, { ...old, opacity: next.opacity, order: next.order, night: next.night });
+      this.look.pictures.set(id, { ...old, opacity: next.opacity, order: next.order, night: next.night, side: next.side });
       return this.set((e) => this.pushPicture(e, id, next, false));
     }
     this.pictures.get(id)?.close();
@@ -816,7 +848,7 @@ class WebMap implements JafariMap {
   }
 
   private pushPicture(e: Engine, id: string, p: FlatPicture, fresh: boolean): void {
-    e.set_picture(id, p.bounds, p.minZoom, p.maxZoom, p.opacity, p.order, p.night, fresh);
+    e.set_picture(id, p.bounds, p.minZoom, p.maxZoom, p.opacity, p.order, p.night, p.side, fresh);
     const v = this.look.overlayOpacity.get(id);
     if (v !== undefined) e.set_overlay_opacity(id, v);
   }
@@ -937,6 +969,7 @@ class WebMap implements JafariMap {
 
   destroy(): void {
     if (this.dead) return;
+    this.show?.stop();
     this.dead = true;
     cancelAnimationFrame(this.raf);
     clearTimeout(this.hoverTimer);

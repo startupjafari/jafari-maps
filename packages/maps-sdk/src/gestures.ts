@@ -103,6 +103,8 @@ export class Gestures {
     const p = this.at(e);
     this.host.engine().stop();
     this.zoomLeft = 0;
+    // Who leads the camera learns that it is taken.
+    this.host.wake();
     this.host.hover(null);
     this.el.setPointerCapture(e.pointerId);
     this.fingers.set(e.pointerId, { start: p, now: p });
