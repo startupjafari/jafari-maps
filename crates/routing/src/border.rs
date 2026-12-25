@@ -3,9 +3,12 @@
 
 use crate::Profile;
 use crate::format::{TREE, class, node, tree_levels};
+use crate::reach::Spot;
 use crate::route::{RouteError, Router};
-use geocore::{BBox, Coord};
-use std::collections::BTreeSet;
+use crate::snap;
+use geocore::{BBox, Coord, geodesy};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 
 /// A road as [`Router::roads_in`] shows it.
 pub struct Road<'a> {
@@ -15,11 +18,42 @@ pub struct Road<'a> {
     /// Kilometres per hour or the like by profile, along the line and
     /// against it; 0: closed.
     speed: [u8; 8],
+    segment: u32,
+    ends: [u32; 2],
+    /// No through traffic, by profile.
+    closed: [bool; 4],
+    /// Whether the data show a border checkpoint at the first and the last
+    /// point.
+    pub checkpoint: [bool; 2],
 }
 
 impl Road<'_> {
     pub fn open(&self, p: Profile, against: bool) -> bool {
         self.speed[p as usize * 2 + usize::from(against)] > 0
+    }
+
+    /// Open to those who only pass through.
+    pub fn passes(&self, p: Profile, against: bool) -> bool {
+        self.open(p, against) && !self.closed[p as usize]
+    }
+
+    /// The place of the road nearest to a point.
+    pub fn spot(&self, at: Coord) -> Spot {
+        Spot {
+            snap: snap::on_line(self.segment, self.line, at),
+            ends: self.ends,
+        }
+    }
+
+    /// Where the line goes at a place, degrees clockwise from north.
+    pub fn bearing(&self, at: &Spot) -> f64 {
+        let v = at.snap.vertex;
+        geodesy::bearing(self.line[v], self.line[v + 1]).rem_euclid(360.0)
+    }
+
+    /// A motorway, a trunk or a primary road.
+    pub fn large(&self) -> bool {
+        self.class <= class::PRIMARY
     }
 
     /// Meant for driving from one place to another, unlike yards and tracks.
@@ -70,32 +104,56 @@ impl Router {
                     continue;
                 };
                 v.points(s as u32, &mut line)?;
+                let guard = |n| v.flags(n).is_ok_and(|f| f & node::BORDER != 0);
                 show(&Road {
                     line: &line,
                     class: seg.class,
                     speed: seg.speed,
+                    segment: s as u32,
+                    ends: [seg.from, seg.to],
+                    closed: Profile::ALL.map(|p| seg.restricted(p as usize)),
+                    checkpoint: [guard(seg.from), guard(seg.to)],
                 });
             }
         }
         Ok(())
     }
 
-    /// Junctions where the data show a border checkpoint.
-    pub fn checkpoints(&self) -> Result<Vec<Coord>, RouteError> {
+    /// Does a large road, followed from a place on it to both sides, come to
+    /// a border checkpoint within so many metres? Checkpoints often stand on
+    /// service roads beside it, so these are followed too, whatever their
+    /// direction.
+    pub fn has_checkpoint(&self, at: &Spot, metres: f64) -> Result<bool, RouteError> {
         let v = self.view()?;
-        let mut found = BTreeSet::new();
-        for d in (0..v.segs.len() as u32).map(|s| s * 2) {
-            // Numbers that are not used have no ends.
-            let Ok((a, b)) = v.ends(d) else { continue };
-            for n in [a, b] {
-                if v.flags(n).is_ok_and(|f| f & node::BORDER != 0) {
-                    found.insert(n);
+        let mut queue = BinaryHeap::new();
+        let mut known: HashMap<u32, u32> = HashMap::new();
+        let whole = v.seg(at.snap.segment * 2)?.metres();
+        for (n, share) in at
+            .ends
+            .into_iter()
+            .zip([at.snap.share, 1.0 - at.snap.share])
+        {
+            queue.push(Reverse(((whole * share) as u32, n)));
+        }
+        while let Some(Reverse((gone, n))) = queue.pop() {
+            if f64::from(gone) > metres {
+                break;
+            }
+            if known.get(&n).is_some_and(|k| *k <= gone) {
+                continue;
+            }
+            known.insert(n, gone);
+            if v.flags(n)? & node::BORDER != 0 {
+                return Ok(true);
+            }
+            for d in v.leaving(n)? {
+                let seg = v.seg(d)?;
+                if seg.class <= class::PRIMARY || seg.class == class::SERVICE {
+                    let next = gone.saturating_add(seg.metres() as u32 + 1);
+                    queue.push(Reverse((next, v.ends(d)?.1)));
                 }
             }
         }
-        found
-            .into_iter()
-            .map(|n| Ok(v.node(n)?))
-            .collect::<Result<_, RouteError>>()
+        Ok(false)
     }
 }

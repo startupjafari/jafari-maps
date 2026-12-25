@@ -4,11 +4,12 @@ use crate::cancel::Cancel;
 use crate::format::{TREE, View, tree_levels};
 use crate::query::Halt;
 use geocore::{Coord, geodesy};
+use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 /// A point moved to the nearest place of a road segment.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Snap {
     pub segment: u32,
     /// Share of the segment length before the point, along its geometry.
@@ -116,6 +117,12 @@ pub fn nearest(
         }
     }
     Ok(best)
+}
+
+/// The place of a line that is nearest to a point.
+pub fn on_line(segment: u32, line: &[Coord], p: Coord) -> Snap {
+    let (vertex, t, distance) = project(&Plane::new(p), line);
+    place(segment, line, vertex, t, distance)
 }
 
 /// Nearest place on a line: edge, position on the edge, distance.

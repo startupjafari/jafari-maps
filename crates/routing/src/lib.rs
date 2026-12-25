@@ -20,10 +20,12 @@ mod over;
 mod pages;
 mod phrases;
 mod query;
+mod reach;
 mod roads;
 mod route;
 mod slope;
 mod snap;
+mod spread;
 mod states;
 mod table;
 mod tags;
@@ -37,6 +39,7 @@ pub use cancel::Cancel;
 pub use gates::Gate;
 pub use heights::TerrainStats;
 pub use phrases::Lang;
+pub use reach::{Aim, Door, Found, Reach, Spot};
 pub use route::{
     Avoid, Leg, MAX_ALTERNATIVES, MAX_POINTS, MAX_SNAP, Maneuver, Modifier, Route, RouteError,
     RouteRequest, RouteResponse, Router, Step, Waypoint,

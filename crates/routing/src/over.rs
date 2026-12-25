@@ -6,7 +6,6 @@ use crate::format::{Damaged, NONE};
 use crate::heap::Labels;
 use crate::query::{self, Halt, Hop, PATIENCE, Path, SHARE, STRETCH, Seed, Space};
 use crate::roads::Step;
-use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 /// Alternatives checked for a request.
@@ -129,20 +128,15 @@ impl Search<'_> {
             moves.push((l.node, p.node, l.via, l.dist - p.dist));
             l = p;
         }
+        let mut fresh: Vec<Move> = moves.clone();
+        fresh.retain(|m| !known.contains_key(m));
+        let ready = self.net.unpack_all(&mut space.inner, &fresh, self.cancel)?;
+        for (m, steps) in fresh.into_iter().zip(ready) {
+            known.insert(m, steps.iter().map(|(a, b, s)| hop(*a, *b, s)).collect());
+        }
         let mut hops = Vec::new();
-        let mut steps = Vec::new();
-        let mut patience = self.patience();
         for m in moves {
-            let own = match known.entry(m) {
-                Entry::Occupied(o) => o.into_mut(),
-                Entry::Vacant(v) => {
-                    steps.clear();
-                    self.net
-                        .unpack(&mut space.inner, m, &mut steps, &mut patience)?;
-                    v.insert(steps.iter().map(|(a, b, s)| hop(*a, *b, s)).collect())
-                }
-            };
-            hops.extend_from_slice(own);
+            hops.extend_from_slice(known.get(&m).ok_or(Damaged)?);
         }
         Ok(Path {
             first,

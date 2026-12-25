@@ -12,6 +12,7 @@ use crate::query::{self, Halt, Path, Seed, Space};
 use crate::roads::Rules;
 use crate::roads::{Roads, phase_of};
 use crate::snap::{self, Snap};
+use crate::spread::spread;
 use crate::vehicle::{Load, Vehicle};
 use geocore::{Coord, geodesy};
 use geoformat::{Container, FileKind};
@@ -51,6 +52,19 @@ pub struct RouteRequest {
     /// Only for [`Profile::Truck`]; without it the usual truck is meant.
     #[serde(default)]
     pub vehicle: Option<Vehicle>,
+}
+
+impl RouteRequest {
+    /// Road kinds not to use, see `Seg::kinds`.
+    pub(crate) fn avoided(&self) -> u32 {
+        self.avoid.iter().fold(0, |m, a| {
+            m | match a {
+                Avoid::Unpaved => 1,
+                Avoid::Ferry => 2,
+                Avoid::Motorway => 4,
+            }
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -266,7 +280,7 @@ pub struct Cut {
 }
 
 impl Cut {
-    fn of(s: &Snap) -> Self {
+    pub(crate) fn of(s: &Snap) -> Self {
         Self {
             share: s.share,
             vertex: s.vertex,
@@ -274,7 +288,7 @@ impl Cut {
         }
     }
 
-    fn along(&self, d: u32) -> f64 {
+    pub(crate) fn along(&self, d: u32) -> f64 {
         if d & 1 == 0 {
             self.share
         } else {
@@ -294,6 +308,19 @@ pub struct Piece {
 }
 
 impl Piece {
+    pub(crate) fn new(segment: u32, start: Option<Cut>, end: Option<Cut>, junction: u32) -> Self {
+        Self {
+            segment,
+            start,
+            end,
+            junction,
+        }
+    }
+
+    pub(crate) fn finish(&mut self, end: Cut) {
+        self.end = Some(end);
+    }
+
     fn part(&self) -> f64 {
         let a = self.start.map_or(0.0, |c| c.along(self.segment));
         let b = self.end.map_or(1.0, |c| c.along(self.segment));
@@ -409,6 +436,10 @@ impl Router {
     /// Profiles this file can answer for: older graphs have no trucks.
     pub fn profiles(&self) -> Vec<Profile> {
         Profile::ALL.into_iter().filter(|p| self.has(*p)).collect()
+    }
+
+    pub(crate) fn has_cells(&self) -> bool {
+        !self.rules.is_empty()
     }
 
     fn has(&self, p: Profile) -> bool {
@@ -577,7 +608,7 @@ impl Engine<'_> {
         }
     }
 
-    fn weight(&self, d: u32) -> Result<u32, Damaged> {
+    pub(crate) fn weight(&self, d: u32) -> Result<u32, Damaged> {
         let s = &self.view.seg(d)?;
         let grade = self.view.grade(d, self.profile)?;
         cost::weight(s, self.profile, (d & 1) as usize, grade).ok_or(Damaged)
@@ -590,7 +621,7 @@ impl Engine<'_> {
     }
 
     /// Can this vehicle be on the segment at all?
-    fn passable(&self, d: u32) -> bool {
+    pub(crate) fn passable(&self, d: u32) -> bool {
         self.open(d)
             && (self.load.is_none()
                 || self.view.seg(d).is_ok_and(|s| {
@@ -629,6 +660,45 @@ impl Engine<'_> {
         };
         let p = Coord::from_degrees(p[0], p[1]);
         Ok(snap::nearest(&self.view, p, MAX_SNAP, cancel, allowed)?)
+    }
+
+    /// Does a directed segment go this way at a place, more or less?
+    pub(crate) fn heads(&self, at: &Snap, d: u32, bearing: f64) -> Result<bool, Damaged> {
+        let line = self.line(at.segment)?;
+        let ahead = geodesy::bearing(line[at.vertex], line[at.vertex + 1]);
+        let own = ahead + f64::from(d & 1) * 180.0;
+        Ok(crate::import::normalize(own - bearing).abs() <= 90.0)
+    }
+
+    /// Roads where a way may begin (`end == 0`) or finish (`end == 1`), the
+    /// directions there and how much farther than the nearest they are,
+    /// metres. A road cut off from the network of its graph may lead into
+    /// another graph, so it does not hide the network behind it.
+    pub(crate) fn near(
+        &self,
+        p: [f64; 2],
+        end: usize,
+        avoid: u32,
+        cancel: &Cancel,
+    ) -> Result<Vec<(Snap, Vec<u32>, f64)>, RouteError> {
+        let ends: &[usize] = if end == 0 { &[0] } else { &[1] };
+        let mut out: Vec<(Snap, Vec<u32>, f64)> = Vec::new();
+        for (islands, avoid) in [(true, 0), (false, 0), (false, avoid)] {
+            let known = out.iter().any(|(s, ..)| {
+                let good = self.view.seg(s.segment * 2);
+                (islands || !self.directions(s.segment, end, false).is_empty())
+                    && good.is_ok_and(|g| g.kinds() & avoid == 0)
+            });
+            if known {
+                continue;
+            }
+            if let Some(s) = self.snap(p, ends, islands, avoid, cancel)? {
+                let dirs = self.directions(s.segment, end, islands);
+                let first = out.first().map_or(s.distance, |f| f.0.distance);
+                out.push((s, dirs, s.distance - first));
+            }
+        }
+        Ok(out)
     }
 
     fn route(
@@ -692,13 +762,7 @@ impl Engine<'_> {
         islands: bool,
         cancel: &Cancel,
     ) -> Result<RouteResponse, RouteError> {
-        let avoid = r.avoid.iter().fold(0, |m, a| {
-            m | match a {
-                Avoid::Unpaved => 1,
-                Avoid::Ferry => 2,
-                Avoid::Motorway => 4,
-            }
-        });
+        let avoid = r.avoided();
         let more = if snaps.len() == 2 {
             r.alternatives.min(MAX_ALTERNATIVES)
         } else {
@@ -709,15 +773,14 @@ impl Engine<'_> {
             let mut from = self.directions(pair[0].segment, 0, islands);
             let to = self.directions(pair[1].segment, 1, islands);
             if let (0, Some(bearing)) = (i, r.depart_bearing) {
-                let line = self.line(pair[0].segment)?;
-                let v = pair[0].vertex;
-                let ahead = geodesy::bearing(line[v], line[v + 1]);
-                let fits = |d: &u32| {
-                    let b = ahead + f64::from(d & 1) * 180.0;
-                    crate::import::normalize(b - bearing).abs() <= 90.0
-                };
-                if from.iter().any(fits) {
-                    from.retain(fits);
+                let mut good = from.clone();
+                for d in &from {
+                    if !self.heads(&pair[0], *d, bearing)? {
+                        good.retain(|g| g != d);
+                    }
+                }
+                if !good.is_empty() {
+                    from = good;
                 }
             }
             let mut found = self.leg(
@@ -1003,7 +1066,24 @@ impl Engine<'_> {
         legs.iter().flatten().map(|p| self.gate(p)).sum()
     }
 
-    fn assemble(
+    /// Reads what [`Engine::assemble`] is going to need: many places of the
+    /// file at once, not one by one.
+    fn warm(&self, pieces: &[Piece]) -> Result<(), Damaged> {
+        let parts: Vec<&[Piece]> = pieces.chunks(16).collect();
+        spread(&parts, &mut Vec::new(), |line, part| {
+            for p in *part {
+                self.view.points(p.segment / 2, line)?;
+                self.view.name(self.view.seg(p.segment)?.name)?;
+                for d in self.view.leaving(self.view.ends(p.segment)?.1)? {
+                    self.view.bearing(d)?;
+                }
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    pub(crate) fn assemble(
         &self,
         r: &RouteRequest,
         legs: &[Vec<Piece>],
@@ -1029,6 +1109,7 @@ impl Engine<'_> {
             if cancel.is_cancelled() {
                 return Err(RouteError::Timeout);
             }
+            self.warm(&kept)?;
             let mut travelled = Vec::with_capacity(kept.len());
             let start = geometry.len().saturating_sub(1);
             if geometry.is_empty() {

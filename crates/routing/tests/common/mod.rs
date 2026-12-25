@@ -213,6 +213,12 @@ impl Map {
         out
     }
 
+    /// The same without forbidden turns.
+    pub fn without_rules(mut self) -> Self {
+        self.relations.clear();
+        self
+    }
+
     pub fn build(&self) -> Built {
         self.build_on(None)
     }
@@ -254,6 +260,10 @@ pub struct Built {
 }
 
 impl Built {
+    pub fn position(&self, x: f64, y: f64) -> [f64; 2] {
+        self.map.position(x, y)
+    }
+
     pub fn request(&self, profile: Profile, points: &[(f64, f64)]) -> RouteRequest {
         RouteRequest {
             profile,

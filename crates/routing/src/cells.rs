@@ -13,11 +13,13 @@
 //! request may not use them, the cell has either costs for its case or is
 //! looked into: the answer is always exact.
 
+use crate::cancel::Cancel;
 use crate::format::{Damaged, NONE, phase};
 use crate::heap::Labels;
 use crate::pages::{Bits, GROUP, Pages, ROWS, bits};
-use crate::query::Halt;
+use crate::query::{Halt, PATIENCE};
 use crate::roads::{Roads, Step, phase_of};
+use crate::spread::{Ahead, spread, together};
 use crate::vehicle::Limits;
 use geocore::Coord;
 use rayon::prelude::*;
@@ -254,12 +256,20 @@ impl Opened {
         Ok(())
     }
 
+    /// The cells of one more junction.
+    pub fn open(&mut self, net: &Net, junction: u32) -> Result<(), Damaged> {
+        self.add(&net.map, junction, net.levels.len())
+    }
+
     fn has(&self, level: usize, cell: u32) -> bool {
         self.0
             .get(level - 1)
             .is_some_and(|l| l.binary_search(&cell).is_ok())
     }
 }
+
+/// A move by road: from a state to a state, how.
+pub type Taken = (u32, u32, Step);
 
 /// What a junction belongs to in a search.
 type Place<'a> = Option<(usize, u32, Cell<'a>, Variant)>;
@@ -359,7 +369,7 @@ impl<'a> Net<'a> {
     }
 
     /// Everything reached from a state in one move: state, cost, [`Via`].
-    fn forward(
+    pub fn forward(
         &self,
         state: u32,
         opened: &Opened,
@@ -481,6 +491,7 @@ impl<'a> Net<'a> {
                 best = Some((l.node, d));
             }
         }
+        let mut disk = [Ahead::new(), Ahead::new()];
         loop {
             patience()?;
             let (f, b) = (fwd.peek(), bwd.peek());
@@ -514,11 +525,33 @@ impl<'a> Net<'a> {
                     best = Some((s, whole));
                 }
             };
+            let disk = &mut disk[usize::from(ahead)];
+            disk.begin();
             if ahead {
                 self.forward(state, opened, &mut add)?;
             } else {
                 self.backward(state, opened, &mut add)?;
             }
+            self.read(&disk.next(own), &mut (), |(), s| {
+                if ahead {
+                    self.forward(s, opened, |_, _, _| ())
+                } else {
+                    self.backward(s, opened, |_, _, _| ())
+                }
+            });
+        }
+    }
+
+    /// Has the places where a search goes next read by several threads. What
+    /// is damaged the search itself will find.
+    pub fn read<S: Default>(
+        &self,
+        states: &[u32],
+        own: &mut S,
+        f: impl Fn(&mut S, u32) -> Result<(), Damaged> + Sync,
+    ) {
+        if !states.is_empty() {
+            let _ = together(states, own, |own, s| f(own, *s));
         }
     }
 
@@ -569,7 +602,7 @@ impl<'a> Net<'a> {
         &self,
         labels: &mut Labels,
         whole: Move,
-        out: &mut Vec<(u32, u32, Step)>,
+        out: &mut Vec<Taken>,
         patience: &mut impl FnMut() -> Result<(), Halt>,
     ) -> Result<(), Halt> {
         let mut stack = vec![whole];
@@ -606,6 +639,27 @@ impl<'a> Net<'a> {
             }
         }
         Ok(())
+    }
+
+    /// The roads of several moves.
+    pub fn unpack_all(
+        &self,
+        labels: &mut Labels,
+        moves: &[Move],
+        cancel: &Cancel,
+    ) -> Result<Vec<Vec<Taken>>, Halt> {
+        spread(moves, labels, |labels, m| {
+            let mut steps = 0usize;
+            let mut out = Vec::new();
+            self.unpack(labels, *m, &mut out, &mut || {
+                steps += 1;
+                if steps.is_multiple_of(PATIENCE) && cancel.is_cancelled() {
+                    return Err(Halt::Stopped);
+                }
+                Ok(())
+            })?;
+            Ok(out)
+        })
     }
 }
 
