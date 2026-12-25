@@ -106,17 +106,21 @@ async function open(page: Page, role: Role | null, change?: (f: Fake) => void) {
   return fake;
 }
 const section = (p: Page, name: string) => p.getByRole('navigation', { name: 'Разделы' }).getByRole('button', { name });
-const mode = (p: Page) => p.getByRole('region', { name: 'Ситуационный центр' });
+const mode = (p: Page) => p.locator('#sheet');
+/** What stays on the map without the sheet. */
+const plate = (p: Page) => p.getByRole('region', { name: 'Ситуационный центр' }).and(p.locator('.over'));
 
 test.describe('on a wide screen', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test('the feed is chosen by kind and level, an event opens with what is near it, Escape leaves', async ({ page }) => {
+  test('the feed is chosen by kind and level, an event opens with what is near it, the map stays the usual one', async ({ page }) => {
     const fake = await open(page, 'editor');
     const feed = mode(page).getByRole('list', { name: 'События', exact: true });
     await expect(feed.getByRole('listitem')).toHaveCount(3);
     await expect(feed).toContainText('Тепловая точка, 61,3');
-    await expect(page.locator('#search-input')).toBeHidden();
+    // The usual map is still here: the centre is added to it.
+    await expect(page.locator('#search-input')).toBeVisible();
+    await expect(page.locator('#mode-layers')).toBeVisible();
     await expect(mode(page).getByText('Уровень — наше правило, а не официальное предупреждение.').first()).toBeVisible();
     await page.getByRole('button', { name: 'Тепловые точки', exact: true }).click();
     await expect(feed.getByRole('listitem')).toHaveCount(1);
@@ -128,7 +132,20 @@ test.describe('on a wide screen', () => {
     expect(fake.asked.some((a) => a.startsWith('GET /tracks/latest'))).toBe(false);
     await page.keyboard.press('Escape');
     await expect(mode(page)).toBeHidden();
-    await expect(page.locator('#search-input')).toBeVisible();
+    // Without its sheet the mode is on until it is switched off.
+    await expect(plate(page)).toContainText('Критическое');
+    await plate(page).getByRole('button', { name: /Внимание/ }).click();
+    await expect.poll(() => fake.asked.some((a) => /^GET \/events\/marks\?.*severity=warning/.test(a))).toBe(true);
+    await page.locator('#mode-layers').click();
+    await expect(page.locator('#sheet').getByRole('heading', { name: /^Слои/ })).toBeVisible();
+    await expect(plate(page)).toBeVisible();
+    await expect(page).toHaveURL(/ev=1&p=layers/);
+    await page.locator('#mode-command').click();
+    await expect(plate(page)).toBeHidden();
+    await expect(page.locator('#sheet').getByRole('heading', { name: /^Слои/ })).toBeVisible();
+    await expect(page).not.toHaveURL(/ev=1/);
+    await page.locator('#mode-command').click();
+    await expect(plate(page)).toBeVisible();
   });
 
   test('thousands of events come page by page and are rings on the map', async ({ page }) => {
@@ -181,6 +198,7 @@ test.describe('on a wide screen', () => {
 
   test('a rule with an area is made, changed, switched off and deleted; an alert is accepted', async ({ page }) => {
     const fake = await open(page, 'editor', (f) => f.alerts.push(alert(f.events[0]!)));
+    await section(page, 'Оповещения').click();
     await mode(page).getByRole('button', { name: /^Принять/ }).click();
     await expect(page.getByText('Новых оповещений нет')).toBeVisible();
     expect(fake.asked).toContain('POST /alerts/al1/ack');
@@ -271,6 +289,7 @@ test.describe('on a wide screen', () => {
       f.devices.push(device('TEST-1'), device('TEST-old'));
       f.alerts.push(alert(f.events[0]!));
     });
+    await section(page, 'Оповещения').click();
     await expect(mode(page).getByRole('list', { name: 'Оповещения' })).toBeVisible();
     await expect(mode(page).getByRole('button', { name: /^Принять/ })).toHaveCount(0);
     await section(page, 'Правила').click();

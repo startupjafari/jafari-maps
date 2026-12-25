@@ -57,6 +57,8 @@ test('no screen asks anyone but its own server', async ({ browser, baseURL }) =>
     await expect(page.locator(h.includes('admin') ? '.admin' : '#sheet')).toBeVisible();
     await expect(page.locator('.jm-skeleton')).toHaveCount(0);
   }
+  // The administration is a window over everything: the language is chosen on the map.
+  await page.evaluate((x) => (location.hash = x), AT);
   for (const language of ['Қазақша', 'English', 'Русский']) {
     await page.locator('.quick').getByRole('combobox').click();
     await page.getByRole('option', { name: language }).click();

@@ -7,7 +7,7 @@ import { KeyRound, LogIn, LogOut, ShieldCheck, Siren, Smartphone, UserRound } fr
 import { lazy, Suspense, useRef, useState } from 'react';
 import { LANGUAGE_NAMES, t as dict, useLang, useT } from '../../i18n';
 import { explain } from '../../lib/errors';
-import { go } from '../../lib/nav';
+import { go, openCentre } from '../../lib/nav';
 import { isAdmin, type User, signOut, useSession } from '../../lib/session';
 import { LANGUAGES, settings } from '../../lib/settings';
 import { PasswordDialog } from '../auth/PasswordDialog';
@@ -82,7 +82,7 @@ function Account({ user }: { user: User }) {
             {t.auth.roles[user.role]}, {organization}
           </span>
         </p>
-        <Button icon={Siren} block onClick={() => (close(), go({ panel: 'command' }))}>
+        <Button icon={Siren} block onClick={() => (close(), openCentre())}>
           {t.menu.command}
         </Button>
         {isAdmin(user) && (

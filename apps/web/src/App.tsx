@@ -5,6 +5,7 @@ import { type DragEvent, lazy, Suspense, useEffect, useMemo, useRef, useState } 
 import { Veil } from './features/start/Veil';
 import { openAuth, useAuthOpen } from './features/auth/store';
 import { Boundary } from './features/Boundary';
+import { closePanel } from './features/close';
 import { Console, MapControls, Position, ScaleBar } from './features/console/Console';
 import { Quick } from './features/console/Quick';
 import { Credits } from './features/DatasetFacts';
@@ -137,13 +138,6 @@ function Boot() {
     return () => v.removeEventListener('resize', fit);
   }, []);
   return null;
-}
-
-function closePanel() {
-  const { panel } = nav.get();
-  go({ panel: null, object: null, thing: null, here: null });
-  // Focus must not fall to the page body with the sheet it was in.
-  (document.getElementById(`mode-${panel}`) ?? document.querySelector<HTMLElement>('#map [tabindex]'))?.focus({ preventScroll: true });
 }
 
 /** Decides between the map and the reasons there is none. */

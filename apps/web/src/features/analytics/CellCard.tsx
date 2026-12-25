@@ -63,7 +63,7 @@ export function CellCard({ cell, hexes }: { cell: Picked; hexes: Hexes }) {
           {data.map(({ measure, answer, value }) => (
             <Fragment key={measure}>
               <div>
-                <dt>{c.measures[measure]}</dt>
+                <dt>{c.cellMeasures[measure]}</dt>
                 <dd className="jm-num">
                   {value !== null && answer ? valued(lang, answer.unit, value) : !answer ? c.noSource : measure === 'count' || measure === 'density' ? c.objects(0) : c.noPeopleHere}
                 </dd>
@@ -81,9 +81,12 @@ export function CellCard({ cell, hexes }: { cell: Picked; hexes: Hexes }) {
         </dl>
       )}
       {guessed && <p className="muted small">{c.estimated}</p>}
-      <p className="muted small jm-num wrap">
-        {c.centre}: {formatCoords(cell.centre)}. {c.index}: {cell.id}
-      </p>
+      <details className="small-print">
+        <summary>{c.where}</summary>
+        <p className="jm-num wrap">
+          {c.centre}: {formatCoords(cell.centre)}. {c.index}: {cell.id}
+        </p>
+      </details>
     </section>
   );
 }

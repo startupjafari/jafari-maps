@@ -55,6 +55,8 @@ export interface Nav {
   style: MapStyle | null;
   /** Where the divider between two pictures stands, 0..1 of the width. */
   compare: number | null;
+  /** The situation centre is on: its events lie over everything else, whatever panel is open. */
+  events: boolean;
   /** `null`: nothing is counted. */
   hexes: Hexes | null;
   /** What lies left and right of it; `null`: not said, features/satellite/store.ts takes the usual. */
@@ -96,6 +98,7 @@ export const EMPTY: Nav = {
   source: null,
   style: null,
   compare: null,
+  events: false,
   hexes: null,
   halves: null,
 };
@@ -203,6 +206,7 @@ export function parse(hash: string): Nav {
   // A panel without its subject cannot be shown; a subject without a panel opens it.
   if (panel === 'object' || panel === 'here' || panel === 'thing') nav.panel = nav[panel] ? panel : null;
   else nav.panel = panel ?? (nav.object ? 'object' : nav.thing ? 'thing' : nav.here ? 'here' : nav.via.some(Boolean) ? 'route' : nav.q ? 'search' : null);
+  nav.events = p.get('ev') === '1' || nav.panel === 'command';
   return nav;
 }
 
@@ -220,6 +224,7 @@ export function serialize(n: Nav): string {
   if (n.compare !== null) add('cmp', [+n.compare.toFixed(3), ...(n.halves ?? []).map((h) => `${h.layer}/${h.day}`)].join());
   if (n.hexes) add('an', `${n.hexes.look}.${n.hexes.measure}`);
   if (n.hexes && Object.keys(n.hexes.layers).length) add('al', layersText(n.hexes.layers));
+  if (n.events) add('ev', 1);
   if (n.admin) add('admin', n.admin);
   if (n.admin === 'sources' && n.source) add('src', n.source);
   if (n.panel) add('p', n.panel);
@@ -261,6 +266,14 @@ export function refine(patch: Partial<Nav>) {
   history.replaceState({ jm: depth }, '', url(nav.get()));
 }
 
+/** The situation centre with its sheet, where everything about it is. */
+export const openCentre = () => go({ panel: 'command', events: true });
+/** On and off, without leaving what is open. */
+export const toggleCentre = () => {
+  const { events, panel } = nav.get();
+  go({ events: !events, panel: events && panel === 'command' ? null : panel });
+};
+
 export function back(fallback: Partial<Nav>) {
   if (depth > 0) history.back();
   else refine(fallback);
@@ -275,7 +288,7 @@ function onPop() {
   // "Back" returns to the previous task on the same map: layers and looks switched since then stay.
   // An address typed or pasted by hand has no state and is taken as it is.
   const kept = history.state?.jm !== undefined;
-  if (kept) Object.assign(next, { layers: prev.layers, style: prev.style, compare: prev.compare, hexes: prev.hexes });
+  if (kept) Object.assign(next, { layers: prev.layers, style: prev.style, compare: prev.compare, hexes: prev.hexes, events: prev.events || next.panel === 'command' });
   if (kept) Object.assign(next, { layers: prev.layers, style: prev.style, compare: prev.compare, halves: prev.halves });
   // The address omits what the open panel does not need; keep it in memory.
   if (next.panel !== 'route') Object.assign(next, { via: prev.via, profile: prev.profile, avoid: prev.avoid, vehicle: prev.vehicle, alt: prev.alt });

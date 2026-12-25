@@ -73,7 +73,12 @@ describe('links', () => {
     for (const x of ['#an=cells', '#an=pie.count', '#an=cells.wealth', '#an=constructor.count', '#al=food']) expect(parse(x).hexes).toBeNull();
   });
   it('open the Data Hub', () => expect(round({ admin: 'hub' }).admin).toBe('hub'));
-  it('open the Command Center', () => expect(parse('#p=command').panel).toBe('command'));
+  it('keep the situation centre beside any panel', () => {
+    expect(parse('#p=command')).toMatchObject({ panel: 'command', events: true });
+    expect(parse('#ev=1&p=layers')).toMatchObject({ panel: 'layers', events: true });
+    expect(serialize({ ...EMPTY, events: true, panel: 'layers' })).toBe('#ev=1&p=layers');
+    expect(parse('#p=layers').events).toBe(false);
+  });
   it('take no more layers than the server answers for, and no nonsense', () => {
     expect(Object.keys(parse(`#l=${Array.from({ length: 40 }, (_, i) => `l${i}`).join(',')}`).layers)).toHaveLength(12);
     expect(parse('#l=,,a:,b:../x,<c>,__proto__,a,-,-d:e').layers).toEqual({ a: true, b: true, d: false });

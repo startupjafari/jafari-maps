@@ -239,8 +239,12 @@ function cardBody({ title, rows, more }: Card): HTMLElement[] {
   return [make('strong', title, 'jm-num'), list, ...(more ? [make('span', more, 'muted')] : [])];
 }
 
-/** Marks have no labels: the name of the one under the mouse. A finger opens the card at once. */
-export function useHoverName(map: JafariMap | null, nameAt: (p: [number, number]) => string | Card | null, any = () => onMap.size > 0, drawn?: unknown) {
+/** One name for the whole map: several parts may have something under one mouse, and the one that lies highest is named. */
+let sign: { el: HTMLElement; users: number; owner: object | null; rank: number } | null = null;
+
+/** Marks have no labels: the name of the one under the mouse. A finger opens the card at once. `rank`: events lie over marks, marks over
+ *  coloured cells. */
+export function useHoverName(map: JafariMap | null, nameAt: (p: [number, number]) => string | Card | null, any = () => onMap.size > 0, drawn?: unknown, rank = 1) {
   const fn = useRef(nameAt);
   fn.current = nameAt;
   const some = useRef(any);
@@ -251,14 +255,23 @@ export function useHoverName(map: JafariMap | null, nameAt: (p: [number, number]
   useEffect(() => {
     const el = document.getElementById('map');
     if (!map || !el) return;
-    const tip = document.createElement('div');
-    tip.className = 'jm-tip';
-    tip.popover = 'manual';
-    tip.setAttribute('aria-hidden', 'true');
-    el.append(tip);
+    if (!sign) {
+      const tip = document.createElement('div');
+      tip.className = 'jm-tip';
+      tip.popover = 'manual';
+      tip.setAttribute('aria-hidden', 'true');
+      el.append(tip);
+      sign = { el: tip, users: 0, owner: null, rank: 0 };
+    }
+    const one = sign;
+    const tip = one.el;
+    one.users += 1;
+    const me = {};
     let timer: ReturnType<typeof setTimeout> | undefined;
     const hide = () => {
       clearTimeout(timer);
+      if (one.owner !== me) return;
+      one.owner = null;
       if (tip.matches(':popover-open')) tip.hidePopover();
     };
     const move = (e: PointerEvent) => {
@@ -270,12 +283,14 @@ export function useHoverName(map: JafariMap | null, nameAt: (p: [number, number]
         if (!top || !el.contains(top) || top.closest('.pin')) return;
         const box = el.getBoundingClientRect();
         const name = fn.current([e.clientX - box.left, e.clientY - box.top]);
-        if (!name) return;
+        if (!name || (one.owner && one.owner !== me && one.rank > rank)) return;
+        one.owner = me;
+        one.rank = rank;
         const plain = typeof name === 'string';
         tip.classList.toggle('ring-card', !plain);
         if (plain) tip.textContent = name.length > 80 ? `${name.slice(0, 79)}…` : name;
         else tip.replaceChildren(...cardBody(name));
-        tip.showPopover();
+        if (!tip.matches(':popover-open')) tip.showPopover();
         const r = tip.getBoundingClientRect();
         tip.style.left = `${Math.max(8, Math.min(innerWidth - r.width - 8, e.clientX - r.width / 2))}px`;
         // The card stays off the ring it tells about.
@@ -287,7 +302,7 @@ export function useHoverName(map: JafariMap | null, nameAt: (p: [number, number]
     el.addEventListener('pointerdown', hide);
     el.addEventListener('pointerleave', hide);
     look.current = () => {
-      if (resting && !tip.matches(':popover-open')) move(resting);
+      if (resting && one.owner !== me) move(resting);
     };
     const off = [map.on('move', hide), map.on('moveend', () => look.current()), map.on('load', () => look.current())];
     return () => {
@@ -297,7 +312,9 @@ export function useHoverName(map: JafariMap | null, nameAt: (p: [number, number]
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerdown', hide);
       el.removeEventListener('pointerleave', hide);
+      if (--one.users) return;
       tip.remove();
+      sign = null;
     };
   }, [map]);
 }

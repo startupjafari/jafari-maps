@@ -208,7 +208,7 @@ function Marks({ items }: { items: readonly Item[] }) {
   useHoverName(map, (p) => {
     const d = find(p);
     return d ? `${d.name || d.id}. ${w.devices.last(relative(d.fix!.at, t, lang, serverNow()))}` : null;
-  }, () => seen.length > 0, overlay);
+  }, () => seen.length > 0, overlay, 2);
   return null;
 }
 

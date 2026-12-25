@@ -1,5 +1,6 @@
 import { PictureBar } from '../satellite/PictureBar';
 import { AnalyticsBar } from '../analytics/AnalyticsBar';
+import { Plate } from '../command/Plate';
 import { WeatherBar } from './WeatherBar';
 import { WindOnMap } from './WindOnMap';
 
@@ -7,6 +8,7 @@ import { WindOnMap } from './WindOnMap';
 export default function TimesOnMap() {
   return (
     <div className="overs">
+      <Plate />
       <WeatherBar />
       <PictureBar />
       <AnalyticsBar />

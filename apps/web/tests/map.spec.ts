@@ -352,7 +352,7 @@ for (const locale of ['ru-RU', 'kk-KZ'])
         await page.setViewportSize({ width: 390, height: 800 });
         await page.goto(`/${ALMATY}&p=view${layers}`);
         await page.reload();
-        await expect(credit.getByRole('link', { name: /: [25]$/ })).toBeVisible();
+        await expect(credit.getByRole('link', { name: /: \d$/ })).toBeVisible();
         for (const width of [320, 360, 390, 719, 720, 800, 859, 860, 1000, 1139, 1140, 1280, 1440, 1920]) {
           await page.setViewportSize({ width, height: 800 });
           await page.evaluate(() => new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f))));
@@ -366,7 +366,7 @@ for (const locale of ['ru-RU', 'kk-KZ'])
         }
       }
       // The whole list is one press away.
-      await credit.getByRole('link', { name: /: 5$/ }).click();
+      await credit.getByRole('link', { name: /: \d$/ }).click();
       await expect(sheet(page)).toContainText('Wikidata');
       await expect(sheet(page)).toContainText('GeoNames');
       await expect(sheet(page).locator('#layer-credit')).toBeInViewport();

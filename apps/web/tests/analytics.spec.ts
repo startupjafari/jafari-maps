@@ -45,10 +45,10 @@ async function open(page: Page, hash: string, extra: Json = {}) {
 test('objects are counted with the filters of their layers, and the legend has the numbers of the answer', async ({ page }) => {
   const counts = await open(page, '&p=layers&l=education:school');
   await sheet(page).getByRole('button', { name: /Аналитика/ }).click();
-  await expect(sheet(page)).toContainText('Выберите вид');
+  await expect(sheet(page)).toContainText('Что показать на карте?');
   expect(counts.asked).toHaveLength(0);
 
-  await sheet(page).getByRole('radio', { name: /Ячейки/ }).click();
+  await sheet(page).getByRole('button', { name: 'Посчитать то, что включено на карте' }).click();
   await expect.poll(() => counts.asked.length).toBe(1);
   // What was on the map is what is counted first.
   expect(counts.asked[0]).toMatchObject({ measure: 'count', resolution: 'auto', layers: [{ id: 'education', categories: ['school'] }] });
@@ -57,10 +57,11 @@ test('objects are counted with the filters of their layers, and the legend has t
   await expect(sheet(page)).toContainText('154 объекта');
   await expect(sheet(page)).toContainText('OpenStreetMap, 14 дек. 2026');
 
+  await sheet(page).getByText('Другие слои или несколько сразу').click();
   await sheet(page).getByRole('switch', { name: 'Аптеки' }).click();
   await expect.poll(() => counts.asked.at(-1)!.layers.map((l) => l.id)).toEqual(['education', 'pharmacies']);
-  await sheet(page).getByRole('radio', { name: /Объекты на жителей/ }).click();
-  await expect(sheet(page).getByRole('heading', { name: 'Легенда: объектов на 1000 жителей' })).toBeVisible();
+  await sheet(page).getByRole('radio', { name: /На 1000 жителей/ }).click();
+  await expect(sheet(page).getByRole('heading', { name: 'Цвета на карте: объектов на 1000 жителей' })).toBeVisible();
   await expect(page).toHaveURL(/an=cells\.per_thousand&al=education:school,pharmacies/);
 
   // Closed, the panel leaves its colours with their numbers on the map.
@@ -71,12 +72,24 @@ test('objects are counted with the filters of their layers, and the legend has t
   await expect(page).not.toHaveURL(/an=/);
 });
 
+test('one press answers the question, and the plate names what was asked', async ({ page }) => {
+  const counts = await open(page, '');
+  await page.locator('#mode-analytics').click();
+  await sheet(page).getByRole('radio', { name: 'Где живут люди' }).click();
+  await expect.poll(() => counts.asked.at(-1)?.measure).toBe('population');
+  await sheet(page).getByRole('radio', { name: 'Аптеки' }).click();
+  await expect.poll(() => counts.asked.at(-1)).toMatchObject({ measure: 'count', layers: [{ id: 'pharmacies' }] });
+  await expect(sheet(page)).toContainText('154 объекта');
+  await sheet(page).getByRole('button', { name: 'Закрыть' }).click();
+  await expect(bar(page).getByRole('button', { name: /^Аптеки/ })).toBeVisible();
+});
+
 test('the same question is asked with the tag of its answer', async ({ page }) => {
   const counts = await open(page, '&p=analytics&an=cells.count&al=food');
   await expect(sheet(page)).toContainText('154 объекта');
-  await sheet(page).getByRole('radio', { name: /^Плотность объектов/ }).click();
+  await sheet(page).getByRole('radio', { name: /^На км²/ }).click();
   await expect.poll(() => counts.asked.length).toBe(2);
-  await sheet(page).getByRole('radio', { name: /^Объекты.*сколько/ }).click();
+  await sheet(page).getByRole('radio', { name: /^Сколько всего/ }).click();
   await expect.poll(() => counts.tags).toEqual([undefined, undefined, '"1"']);
 });
 
@@ -84,7 +97,7 @@ test('heat has no numbers, and what the answer is not sure of is said', async ({
   await open(page, '&p=analytics&an=heat.population', { estimated: true, partial: true, truncated: true, without_people: 23 });
   await expect(sheet(page)).toContainText('Цвет относительный');
   await expect(sheet(page).getByRole('listitem').filter({ hasText: 'ячеек' })).toHaveCount(0);
-  await expect(sheet(page).getByRole('radio', { name: /^Плотность/ })).toHaveCount(0);
+  await expect(sheet(page).getByRole('radio', { name: /^На км²/ })).toHaveCount(0);
   for (const s of ['Оценка: источник знает жителей', 'Часть стран ещё готовится', 'посчитаны не все', 'Не показано: 23 объекта']) await expect(sheet(page)).toContainText(s);
 });
 
@@ -106,7 +119,7 @@ test('a click on a cell opens its numbers', async ({ page }) => {
   await expect(bar(page)).toContainText('Больше всего: 120 объектов');
   // The first cell, 43.2423 76.9295: 86 pixels to the east of the centre at zoom 11.
   const box = (await page.locator('#map').boundingBox())!;
-  const cell = sheet(page).getByRole('region', { name: 'Ячейка' });
+  const cell = sheet(page).getByRole('region', { name: 'Выбранная ячейка' });
   // The words are there a moment before the picture.
   await expect(async () => {
     await page.mouse.click(box.x + box.width / 2 + 86, box.y + box.height / 2 - 6);
@@ -120,6 +133,7 @@ test('a click on a cell opens its numbers', async ({ page }) => {
 
 test('without a layer of lines there are no flows, only what they need', async ({ page }) => {
   await open(page, '&p=analytics');
+  await sheet(page).getByText('Потоки из своих данных').click();
   await expect(sheet(page)).toContainText('Таких слоёв пока нет');
   await sheet(page).getByRole('button', { name: 'Открыть «Места»' }).click();
   await expect(sheet(page).getByRole('heading', { name: 'Места', exact: true })).toBeVisible();

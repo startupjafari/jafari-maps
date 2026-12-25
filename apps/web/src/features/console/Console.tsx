@@ -1,13 +1,14 @@
 import { IconButton, Mark, toast } from '@jafari/maps-ui';
-import { Bookmark, Clapperboard, Info, Layers, LocateFixed, Minus, Navigation2, Plus, Route, Ruler, SlidersHorizontal, type LucideIcon } from 'lucide-react';
+import { Bookmark, ChartColumn, Clapperboard, Info, Layers, LocateFixed, Minus, Navigation2, Plus, Route, Ruler, Siren, SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import { type CSSProperties, useState } from 'react';
 import { useLang, useT, t as dict } from '../../i18n';
+import { analyticsDict } from '../../i18n/analytics';
 import { tourDict } from '../../i18n/tour';
 import { num } from '../../i18n/plural';
 import { useDataset } from '../../lib/data';
 import { useFormat } from '../../lib/format';
 import { formatCoords, inBounds, scaleBar } from '../../lib/geo';
-import { go, type Panel, useNav } from '../../lib/nav';
+import { go, type Panel, toggleCentre, useNav } from '../../lib/nav';
 import { usePhone } from '../../lib/media';
 import { useStore } from '../../lib/store';
 import { cameraStore, fly, useMap } from '../../map/controller';
@@ -81,10 +82,28 @@ export function MapControls() {
         <LocateButton />
       </div>
       <div className="controls__group">
+        <AnalyticsButton />
+        <CentreButton />
         <TourButton />
       </div>
     </div>
   );
+}
+
+function AnalyticsButton() {
+  const label = analyticsDict[useLang()].title;
+  const map = useMap();
+  const on = useNav((n) => n.panel === 'analytics' || n.hexes !== null);
+  const open = useNav((n) => n.panel === 'analytics');
+  return <IconButton id="mode-analytics" label={label} icon={ChartColumn} disabled={!map} aria-pressed={on} aria-expanded={open} aria-controls={open ? 'sheet' : undefined} onClick={() => go({ panel: open ? null : 'analytics' })} />;
+}
+
+/** Adds what is happening to the map and takes it away again; the rest of the map stays as it is. */
+function CentreButton() {
+  const t = useT();
+  const map = useMap();
+  const on = useNav((n) => n.events);
+  return <IconButton id="mode-command" label={t.menu.command} icon={Siren} disabled={!map} aria-pressed={on} onClick={toggleCentre} />;
 }
 
 function TourButton() {

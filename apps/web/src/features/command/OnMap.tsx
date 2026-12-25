@@ -3,6 +3,7 @@ import { useEffect, useMemo } from 'react';
 import { useLang, useT } from '../../i18n';
 import { num } from '../../i18n/plural';
 import type { CatalogLayer } from '../../lib/catalog';
+import { useNav } from '../../lib/nav';
 import { useTheme } from '../../lib/settings';
 import { useMap, useMapClick, useMapColors, useOverlay, usePins } from '../../map/controller';
 import { useHoverName } from '../layers/LayersOnMap';
@@ -11,7 +12,7 @@ import { openGroup } from '../layers/pick';
 import { asDrawn, asRing, cardOf, drawRings, gather, type Look, singlesOf, slices, together } from '../layers/rings';
 import { asMarks, type EventMarks, type EventSource, type Happening, LEVELS, type Level } from './model';
 import { KIND_ICONS, useTitle } from './parts';
-import { command, openEvent, useCommand, useWords } from './store';
+import { command, showEvent, useCommand, useWords } from './store';
 
 const ID = 'command/events';
 /** Under 12 px a sign cannot be read; there are most of these and they must not cover the rest. */
@@ -78,18 +79,20 @@ export function EventsOnMap({ marks, sources, quiet }: { marks: EventMarks | nul
     const ring = together(members.flatMap((i) => rings[i] ?? (singles[i - rings.length] ? asRing(singles[i - rings.length]!) : [])));
     return ring && { ring };
   };
-  useMapClick((e) => {
+  const panel = useNav((n) => n.panel);
+  // The points of a route and of a line are set by presses anywhere.
+  useMapClick(panel === 'route' || panel === 'measure' ? null : (e) => {
     const found = find(e.point);
-    if (found?.event) openEvent(found.event);
+    if (found?.event) showEvent(found.event);
     else if (found?.ring) openGroup(found.ring);
-    // A press beside an event must not lead out of this mode to the card of a house; layers the user has switched on do open.
-    return !!found || !map?.queryOverlays(e.point, 3).some((h) => h.overlay.startsWith('cat/'));
+    // Beside an event the map answers as always: a house, a place, a layer.
+    return !!found;
   });
   useHoverName(map, (p) => {
     const found = find(p);
     if (!found) return null;
     if (found.event) return title(found.event);
     return cardOf(found.ring.n, asDrawn(slices(found.ring.parts, [layer], theme), theme), { title: w.total(found.ring.n), other: t.catalog.other, number: (v) => num(lang, v), more: t.catalog.moreKinds, name: (s) => w.levels[(s.category ?? 'info') as Level] });
-  }, () => !!overlay, overlay);
+  }, () => !!overlay, overlay, 2);
   return null;
 }

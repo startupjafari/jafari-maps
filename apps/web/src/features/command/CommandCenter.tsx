@@ -1,41 +1,41 @@
 import { IconButton } from '@jafari/maps-ui';
-import { Bell, type LucideIcon, ListChecks, Maximize, Minimize, Radio, Siren, Truck, X } from 'lucide-react';
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Bell, type LucideIcon, ListChecks, Maximize, Minimize, Radio, Siren, Truck } from 'lucide-react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { Bounds } from '@jafari/maps';
 import { useLang, useT } from '../../i18n';
-import { useFormat } from '../../lib/format';
 import { relative } from '../../lib/freshness';
-import { usePhone } from '../../lib/media';
+import { useNav } from '../../lib/nav';
 import { useSession } from '../../lib/session';
-import { cameraStore, setCovered, viewBounds } from '../../map/controller';
+import { cameraStore, viewBounds } from '../../map/controller';
+import { closePanel } from '../close';
 import { Sheet } from '../Sheet';
 import { Alerts } from './Alerts';
 import { Devices } from './Devices';
 import { EventDetail } from './EventDetail';
-import { Arrived, Feed } from './Feed';
+import { Feed } from './Feed';
 import { useMarks } from '../layers/marks';
-import { addPage, arrived, follow, getAlerts, getEventMarks, getFeed, getSummary, type Feed as FeedData, type Happening, LEVELS, MOST, type Pages, type Summary, totals } from './model';
+import { addPage, arrived, follow, getAlerts, getEventMarks, getFeed, getSummary, type Feed as FeedData, type Happening, MOST, type Pages, type Summary } from './model';
 import { EventsOnMap } from './OnMap';
 import { SignIn } from './parts';
 import { Rules } from './Rules';
 import { Sources } from './Sources';
-import { openTab, PERIODS, type Poll, serverNow, type Tab, tellTime, useCommand, usePoll, useServerNow, useWords } from './store';
+import { live, openTab, PERIODS, type Poll, serverNow, type Tab, tellTime, useCommand, usePoll, useServerNow, useWords } from './store';
 import './command.css';
 
 const PAGE = 100;
 const DAY = 86_400_000;
 
-/** Command Center, docs/P2_IMMERSIVE.md 6.5: what is happening, over the whole window. On a phone it is a sheet like the others. */
-export default function CommandCenter({ onClose }: { onClose(): void }) {
+/** The situation centre, docs/P2_IMMERSIVE.md 6.5: a mode over the usual map. It adds events and a plate; the details are a sheet like the others. */
+export default function CommandCenter() {
+  const on = useNav((n) => n.events);
   // What one person sees is not left for the next.
   const user = useSession((s) => s.user?.id ?? '');
-  return <Center key={user} onClose={onClose} />;
+  return on ? <Center key={user} /> : null;
 }
 
-function Center({ onClose }: { onClose(): void }) {
+function Center() {
   const w = useWords();
-  const phone = usePhone();
-  const roomy = useWidth(1240);
+  const open = useNav((n) => n.panel === 'command');
   const user = useSession((s) => s.user);
   const { tab, filter, event } = useCommand((s) => s);
   const view = useView(filter.where === 'view');
@@ -43,7 +43,8 @@ function Center({ onClose }: { onClose(): void }) {
   const place = `${filter.period} ${filter.where} ${view?.join() ?? ''}`;
   const waiting = filter.where === 'view' && !view;
   const chosen = `${filter.level} ${filter.kinds.join()}`;
-  const key = waiting ? null : `${place} ${chosen}`;
+  // The list is read only while somebody looks at it.
+  const key = waiting || !open ? null : `${place} ${chosen}`;
   const wanted = () => ({ ...ask(), kinds: filter.kinds, level: filter.level });
 
   const feed = usePoll(key, async (s) => told(await getFeed(wanted(), PAGE, s)));
@@ -87,42 +88,22 @@ function Center({ onClose }: { onClose(): void }) {
       ))}
     </nav>
   );
-  // The devices stand alone on the map: a hundred earthquakes over them would hide them.
-  const map = <EventsOnMap marks={marks.data ?? null} sources={sources} quiet={tab === 'devices'} />;
-  const news_ = <Arrived events={news} sources={sources} onClose={seen} />;
-
-  if (phone)
-    return (
-      <>
-        {map}
-        <Sheet id={`command-${tab}`} title={w.title} heading={<Checked summary={summary} />} mapFirst={event ?? undefined} onClose={onClose}>
-          {news_}
-          {switcher(tabs, tab)}
-          {body(tab)}
-        </Sheet>
-      </>
-    );
-  const right = tab === 'feed' ? 'alerts' : tab;
+  const count = alerts.data?.open ?? 0;
+  useEffect(() => live.set({ now: { summary, open: count, news, seen } }), [summary.data, summary.error, count, news]);
+  useEffect(() => () => live.set({ now: null }), []);
   return (
-    <section className="command" aria-label={w.title}>
-      {map}
-      <Bar summary={summary} onClose={onClose} />
-      <div className="command__news">{news_}</div>
-      {roomy ? (
-        <>
-          <Island side="left" label={w.tabs.feed} scroll={event?.id ?? ''}>
-            {body('feed')}
-          </Island>
-          <Island side="right" label={w.sections} head={switcher(tabs.slice(1), right)} scroll={right}>
-            {body(right)}
-          </Island>
-        </>
-      ) : (
-        <Island side="left" label={w.sections} head={switcher(tabs, tab)} scroll={`${tab} ${event?.id ?? ''}`}>
-          {body(tab)}
-        </Island>
+    <>
+      {/* The devices stand alone on the map: a hundred earthquakes over them would hide them. */}
+      <EventsOnMap marks={marks.data ?? null} sources={sources} quiet={open && tab === 'devices'} />
+      {open && (
+        <Sheet id={`command-${tab}`} title={w.title} heading={<Checked summary={summary} />} actions={<Full />} mapFirst={event ?? undefined} onClose={closePanel}>
+          <div className="command">
+            {switcher(tabs, tab)}
+            {body(tab)}
+          </div>
+        </Sheet>
       )}
-    </section>
+    </>
   );
 }
 
@@ -208,18 +189,6 @@ function useView(on: boolean): Bounds | null {
   return on ? box : null;
 }
 
-function useWidth(min: number) {
-  const [fits, setFits] = useState(() => innerWidth >= min);
-  useEffect(() => {
-    const query = matchMedia(`(min-width: ${min}px)`);
-    const look = () => setFits(query.matches);
-    look();
-    query.addEventListener('change', look);
-    return () => query.removeEventListener('change', look);
-  }, [min]);
-  return fits;
-}
-
 function Checked({ summary }: { summary: Poll<Summary> }) {
   const w = useWords();
   const t = useT();
@@ -228,79 +197,15 @@ function Checked({ summary }: { summary: Poll<Summary> }) {
   return summary.data ? <p className="muted small">{w.updated(relative(summary.at, t, lang, now))}</p> : null;
 }
 
-function Bar({ summary, onClose }: { summary: Poll<Summary>; onClose(): void }) {
+/** For a screen on the wall. Leaves with the sheet's button or Esc, not with the sheet. */
+function Full() {
   const w = useWords();
-  const t = useT();
-  const f = useFormat();
-  const title = useRef<HTMLHeadingElement>(null);
   const [full, setFull] = useState(!!document.fullscreenElement);
   useEffect(() => {
-    title.current?.focus({ preventScroll: true });
     const look = () => setFull(!!document.fullscreenElement);
     document.addEventListener('fullscreenchange', look);
     return () => document.removeEventListener('fullscreenchange', look);
   }, []);
-  // The window goes back with the mode that has taken it.
-  const mine = useRef(false);
-  useEffect(() => () => void (mine.current && document.fullscreenElement && document.exitFullscreen().catch(() => {})), []);
-  const all = summary.data?.sources.some((s) => s.loaded) ? totals(summary.data) : null;
-  return (
-    <header className="command__bar">
-      <h2 ref={title} tabIndex={-1}>
-        {w.title}
-      </h2>
-      {all && (
-        <ul className="command__totals" aria-label={w.table}>
-          {[...LEVELS].reverse().map((l) => (
-            <li key={l} data-level={l}>
-              <strong className="jm-num">{f.number(all[l])}</strong> {w.levels[l]}
-            </li>
-          ))}
-        </ul>
-      )}
-      <Checked summary={summary} />
-      {document.fullscreenEnabled && (
-        <IconButton
-          label={full ? w.unfull : w.full}
-          icon={full ? Minimize : Maximize}
-          onClick={() => {
-            if (full) return void document.exitFullscreen().catch(() => {});
-            mine.current = true;
-            void document.documentElement.requestFullscreen().catch(() => (mine.current = false));
-          }}
-        />
-      )}
-      <IconButton label={t.app.close} hint="Esc" icon={X} onClick={onClose} />
-    </header>
-  );
-}
-
-function Island({ side, label, head, scroll, children }: { side: 'left' | 'right'; label: string; head?: ReactNode; scroll: string; children: ReactNode }) {
-  const ref = useRef<HTMLElement>(null);
-  const body = useRef<HTMLDivElement>(null);
-  useEffect(() => void body.current?.scrollTo(0, 0), [scroll]);
-  // What the map shows next goes between the islands.
-  useLayoutEffect(() => {
-    const el = ref.current?.parentElement;
-    if (!el) return;
-    const measure = () => {
-      const [l, r] = [el.querySelector('.command__island[data-side=left]'), el.querySelector('.command__island[data-side=right]')];
-      setCovered({ left: l?.getBoundingClientRect().right ?? 0, right: r ? innerWidth - r.getBoundingClientRect().left : 0 });
-    };
-    const watch = new ResizeObserver(measure);
-    watch.observe(el);
-    measure();
-    return () => {
-      watch.disconnect();
-      setCovered({});
-    };
-  }, []);
-  return (
-    <section ref={ref} className="command__island" data-side={side} aria-label={label}>
-      {head}
-      <div ref={body} className="command__body">
-        {children}
-      </div>
-    </section>
-  );
+  if (!document.fullscreenEnabled) return null;
+  return <IconButton label={full ? w.unfull : w.full} icon={full ? Minimize : Maximize} onClick={() => void (full ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {})} />;
 }

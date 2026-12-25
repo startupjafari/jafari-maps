@@ -4,8 +4,9 @@ import { useLang } from '../../i18n';
 import { type CommandDict, commandDict } from '../../i18n/command';
 import { ApiError, isAbort } from '../../lib/api';
 import { isObject, load, save } from '../../lib/storage';
+import { openCentre } from '../../lib/nav';
 import { createStore, useStore } from '../../lib/store';
-import type { Area, Happening, Kind, Level } from './model';
+import type { Area, Happening, Kind, Level, Summary } from './model';
 import { KINDS, LEVELS } from './model';
 
 export const useWords = (): CommandDict => commandDict[useLang()];
@@ -62,7 +63,21 @@ export function setFilter(patch: Partial<Filter>) {
   command.set({ filter });
 }
 export const openEvent = (event: Happening | null) => command.set({ event, spot: null, ...(event && { tab: 'feed' as const }) });
+/** The event with its details, wherever it was pressed. */
+export const showEvent = (event: Happening) => {
+  openEvent(event);
+  openCentre();
+};
 export const openTab = (tab: Tab) => command.set({ tab, spot: null });
+
+/** What the plate on the map says; `null` while the mode is off. */
+export interface Live {
+  summary: Poll<Summary>;
+  open: number;
+  news: readonly Happening[];
+  seen(): void;
+}
+export const live = createStore<{ now: Live | null }>({ now: null });
 
 // -------------------------------------------------------------- the clock --
 

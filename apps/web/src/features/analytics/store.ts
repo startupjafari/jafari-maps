@@ -20,7 +20,7 @@ export const isPeople = (l: CatalogLayer) => l.origin === 'source' && l.theme ==
 
 // ------------------------------------------------------------------ choice --
 
-const NOTHING: Hexes = { look: 'cells', measure: 'count', layers: {} };
+export const NOTHING: Hexes = { look: 'cells', measure: 'count', layers: {} };
 /** What was chosen before it was taken off the map, and what is typed into the filters: not in the address. */
 const memory = createStore<{ last: Hexes | null; words: Readonly<Record<string, string>> }>({ last: null, words: {} });
 export const useWords = () => useStore(memory, (s) => s.words);
@@ -58,7 +58,8 @@ export function chooseLayer(hexes: Hexes, id: string, choice: LayerChoice) {
   const { [id]: _, ...rest } = hexes.layers;
   if (choice !== false && !(id in hexes.layers) && Object.keys(rest).length >= MAX_LAYERS) return void toast(t().catalog.limit(MAX_LAYERS), { tone: 'error' });
   // The order stays: the address does not change without a reason.
-  choose({ ...hexes, layers: choice === false ? rest : { ...hexes.layers, [id]: choice } });
+  const measure = ofObjects(hexes.measure) ? hexes.measure : 'count';
+  choose({ ...hexes, measure, layers: choice === false ? rest : { ...hexes.layers, [id]: choice } });
 }
 
 // ------------------------------------------------------------------ answer --

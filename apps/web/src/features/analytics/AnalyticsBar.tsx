@@ -2,10 +2,12 @@ import { IconButton } from '@jafari/maps-ui';
 import { ChevronRight, EyeOff, Hexagon } from 'lucide-react';
 import { useLang } from '../../i18n';
 import { analyticsDict } from '../../i18n/analytics';
-import { go, useNav } from '../../lib/nav';
+import { nameOf } from '../../lib/catalog';
+import { go, type Hexes, useNav } from '../../lib/nav';
+import { useCatalog } from '../layers/store';
 import { Strip } from './Legend';
 import { ofObjects } from './model';
-import { takeOff, useHexes } from './store';
+import { NOTHING, takeOff, useHexes } from './store';
 
 /** Over the map while something is counted on it: colours say nothing without their numbers. */
 export function AnalyticsBar() {
@@ -13,9 +15,8 @@ export function AnalyticsBar() {
   const hexes = useNav((n) => n.hexes);
   const panel = useNav((n) => n.panel);
   const { shown, loading, error } = useHexes((s) => s);
-  if (!hexes || panel === 'analytics' || panel === 'command') return null;
-  // The words belong to what is on the map now.
-  const name = c.measures[shown?.measure ?? hexes.measure];
+  const name = useSubject(hexes ?? NOTHING);
+  if (!hexes || panel === 'analytics') return null;
   const open = () => go({ panel: 'analytics' });
   return (
     <section className="over" aria-label={c.bar}>
@@ -41,4 +42,15 @@ export function AnalyticsBar() {
       )}
     </section>
   );
+}
+
+/** What the colours are about, in the words of the person who asked: `Pharmacies`, not `Objects`. */
+function useSubject(hexes: Pick<Hexes, 'measure' | 'layers'>): string {
+  const lang = useLang();
+  const c = analyticsDict[lang];
+  const layers = useCatalog((s) => s.catalog?.layers) ?? [];
+  if (!ofObjects(hexes.measure)) return c.livePeople;
+  const ids = Object.keys(hexes.layers);
+  const name = (id: string) => nameOf(layers.find((l) => l.id === id)?.names ?? {}, lang, id);
+  return !ids.length ? c.title : ids.length === 1 ? name(ids[0]!) : c.andMore(name(ids[0]!), ids.length - 1);
 }

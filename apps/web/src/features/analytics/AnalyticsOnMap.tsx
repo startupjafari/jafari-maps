@@ -22,7 +22,7 @@ const HEXES = 'an/hexes';
 const CHOSEN = '#f2b84b';
 const FLOWS = { arcs: 'an/arcs', ways: 'an/ways' } as const;
 /** Panels that want every click for themselves. */
-const BUSY = new Set(['route', 'measure', 'command']);
+const BUSY = new Set(['route', 'measure']);
 
 /** Counts and flows on the map, whatever panel is open. */
 export default function AnalyticsOnMap() {
@@ -30,10 +30,8 @@ export default function AnalyticsOnMap() {
   const lang = useLang();
   const theme = useTheme();
   const { casing } = useMapColors();
-  // The Command Center shows its events only.
-  const command = useNav((n) => n.panel === 'command');
   const hexes = useNav((n) => n.hexes);
-  useHexLoader(command ? null : hexes);
+  useHexLoader(hexes);
   const shown = useHexes((s) => s.shown);
   const cell = useHexes((s) => s.cell);
   const scale = useScale(shown);
@@ -42,12 +40,12 @@ export default function AnalyticsOnMap() {
   // Cells and heat are not of one kind, but one of them at a time has the id.
   useOverlay(
     'an/cell',
-    useMemo((): Overlay | null => (cell && !command && shown?.look !== 'columns' ? { type: 'hexes', cells: [cell.id], colors: [CHOSEN], color: CHOSEN, opacity: 0.85, order: ORDER + 1 } : null), [cell, command, shown?.look]),
+    useMemo((): Overlay | null => (cell && shown?.look !== 'columns' ? { type: 'hexes', cells: [cell.id], colors: [CHOSEN], color: CHOSEN, opacity: 0.85, order: ORDER + 1 } : null), [cell, shown?.look]),
   );
 
   const { data } = useFlowLayer();
   const { key } = useFlowChoice();
-  const flows = useMemo(() => (data && key && !command ? drawFlows(fitting(flowsOf(data, key).flows), theme, casing) : null), [data, key, theme, casing, command]);
+  const flows = useMemo(() => (data && key ? drawFlows(fitting(flowsOf(data, key).flows), theme, casing) : null), [data, key, theme, casing]);
   useOverlay(FLOWS.arcs, flows?.arcs ?? null);
   useOverlay(FLOWS.ways, flows?.ways ?? null);
 
@@ -77,7 +75,7 @@ export default function AnalyticsOnMap() {
         }
       : null,
   );
-  useHoverName(map, (p) => under(p, 3)?.name ?? null, () => some, counted ?? flows);
+  useHoverName(map, (p) => under(p, 3)?.name ?? null, () => some, counted ?? flows, 0);
   // Nothing on the map to be chosen: the card would tell of a cell nobody sees.
   useEffect(() => {
     if (!hexes || hexes.look === 'heat') hexStore.set({ cell: null });

@@ -52,7 +52,8 @@ test('the link shows its theme and leaves the settings alone', async ({ page }) 
   await page.goto(`/${AT}&p=view&st=tactical`);
   await ready(page);
   await expect(style(page, 'Тактическая')).toBeChecked();
-  expect((await saved(page)).style).toBe('system');
+  // Nothing was chosen here, so nothing is written down either.
+  expect((await saved(page)).style ?? 'system').toBe('system');
   await page.locator('#mode-layers').click();
   await page.goBack();
   await expect(style(page, 'Тактическая')).toBeChecked();

@@ -6,7 +6,7 @@ const part = <T,>(load: () => Promise<{ default: ComponentType<T> }>) => ({ load
 
 /**
  * What App.tsx shows for an open panel. A new one is a line here and a name less in `COMING` of lib/nav.ts. Loaded on demand and, once
- * the map is up, ahead of demand.
+ * the map is up, ahead of demand. `command` is not here: its sheet belongs to a mode that is on without it (ON_MAP).
  */
 export const PANELS: { readonly [P in Panel]?: { load(): Promise<{ default: Sheet }>; View: Sheet } } = {
   route: part(() => import('./route/RouteSheet')),
@@ -19,7 +19,6 @@ export const PANELS: { readonly [P in Panel]?: { load(): Promise<{ default: Shee
   measure: part(() => import('./measure/MeasureSheet')),
   view: part(() => import('./view/ViewSheet')),
   tour: part(() => import('./tour/TourSheet')),
-  command: part(() => import('./command/CommandCenter')),
   about: part(() => import('./about/AboutSheet')),
 };
 
@@ -32,6 +31,7 @@ export const ON_MAP: readonly { id: string; View: ComponentType }[] = [
   { id: 'sky', View: quiet(() => import('./atmosphere/SkyOnMap')) },
   { id: 'times', View: quiet(() => import('./weather/TimesOnMap')) },
   { id: 'analytics', View: quiet(() => import('./analytics/AnalyticsOnMap')) },
+  { id: 'command', View: quiet(() => import('./command/CommandCenter')) },
   { id: 'hub-area', View: quiet(() => import('./hub/AreaOnMap')) },
   { id: 'compare', View: quiet(() => import('./satellite/CompareOnMap')) },
   { id: 'tour', View: quiet(() => import('./tour/TourOnMap')) },

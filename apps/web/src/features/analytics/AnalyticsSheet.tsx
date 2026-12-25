@@ -1,13 +1,13 @@
 import { Button, IconButton, Note, Skeleton, State } from '@jafari/maps-ui';
-import { ChartColumn, ChevronDown, Database, EyeOff, Flame, Hexagon, Layers, SearchX } from 'lucide-react';
-import { useDeferredValue, useEffect, useId, useMemo, useState } from 'react';
+import { ChartColumn, ChevronDown, Database, EyeOff, Flame, Hexagon, Layers, SearchX, Users } from 'lucide-react';
+import { type ReactNode, useDeferredValue, useEffect, useId, useMemo, useState } from 'react';
 import { useLang, useT } from '../../i18n';
 import { analyticsDict } from '../../i18n/analytics';
 import { date } from '../../i18n/plural';
 import { type CatalogLayer, nameOf } from '../../lib/catalog';
 import { useFormat } from '../../lib/format';
 import { layerIcon } from '../../lib/icons';
-import { go, type Hexes, MAX_LAYERS, type Measure, MEASURES, nav, useNav } from '../../lib/nav';
+import { go, type Hexes, MAX_LAYERS, type Measure, useNav } from '../../lib/nav';
 import { isAdmin, useSession } from '../../lib/session';
 import { useSettings } from '../../lib/settings';
 import { useStore } from '../../lib/store';
@@ -20,7 +20,7 @@ import { ToggleTile } from '../ToggleTile';
 import { CellCard } from './CellCard';
 import { FlowSection } from './FlowSection';
 import { Classes } from './Legend';
-import { COLUMNS, HEAT_MEASURES, ofObjects, sideOf } from './model';
+import { COLUMNS, ofObjects, sideOf } from './model';
 import { choose, chooseLayer, countable, isPeople, retryHexes, setWords, takeOff, useChoice, useHexes, useWords } from './store';
 import { unitOf } from './words';
 import './analytics.css';
@@ -31,7 +31,13 @@ const LOOKS = [
   { id: 'heat', icon: Flame },
 ] as const;
 
-/** What there is and how dense it is by cells of the map, and flows of the organization's own layer. */
+/** What can be asked with one press, the most wanted first. Each is a layer of the catalogue under its own name. */
+const TOPICS = ['education', 'health', 'pharmacies', 'shops', 'food', 'transit', 'sport', 'fuel', 'parking'];
+const PEOPLE = 'people';
+/** How the same thing can be counted: the plain number first. */
+const WAYS = { objects: ['count', 'per_thousand', 'density'], people: ['population', 'population_density'] } as const;
+
+/** One question, one press, an answer on the map: what to show comes first, all the rest has a usual value and can be left alone. */
 export default function AnalyticsSheet({ onClose }: { onClose(): void }) {
   const lang = useLang();
   const c = analyticsDict[lang];
@@ -43,29 +49,86 @@ export default function AnalyticsSheet({ onClose }: { onClose(): void }) {
     // Seen from above a column is a cell.
     if (look === 'columns') tilt();
   };
-  const possible = (m: Measure) => hexes.look !== 'heat' || HEAT_MEASURES.includes(m);
+  const ways = ofObjects(hexes.measure) ? WAYS.objects : WAYS.people;
   return (
-    <Sheet id="analytics" title={c.title} onClose={onClose} mapFirst={cell?.id} actions={<IconButton label={c.off} icon={EyeOff} disabled={!on} onClick={takeOff} />}>
+    <Sheet id="analytics" title={c.title} onClose={onClose} mapFirst={cell?.id} actions={on && <IconButton label={c.off} icon={EyeOff} onClick={takeOff} />}>
       {on && cell && <CellCard cell={cell} hexes={hexes} />}
-      <div className="section">
-        <h3>{c.look}</h3>
-        <Choice label={c.look} value={on ? hexes.look : null} items={LOOKS.map(({ id, icon }) => ({ id, icon, label: c.looks[id], hint: c.lookHints[id] }))} onChange={(id) => pick(id as Hexes['look'])} />
-        {!on && <p className="muted small">{c.choose}</p>}
-      </div>
+      <Topics on={on} hexes={hexes} />
       {on && (
         <>
-          <div className="section">
-            <h3>{c.measure}</h3>
-            <Choice label={c.measure} value={hexes.measure} items={MEASURES.filter(possible).map((id) => ({ id, label: c.measures[id], hint: c.measureHints[id] }))} onChange={(id) => choose({ ...hexes, measure: id as Measure })} />
-            {hexes.look === 'heat' && <p className="muted small">{c.heatOnly}</p>}
-          </div>
           <Answer hexes={hexes} />
-          {ofObjects(hexes.measure) && <Picker hexes={hexes} />}
+          <div className="section">
+            <h3>{c.look}</h3>
+            <Choice label={c.look} value={hexes.look} items={LOOKS.map(({ id, icon }) => ({ id, icon, label: c.looks[id], hint: c.lookHints[id] }))} onChange={(id) => pick(id as Hexes['look'])} />
+          </div>
+          {hexes.look !== 'heat' && (
+            <div className="section">
+              <h3>{c.measure}</h3>
+              <Choice label={c.measure} value={hexes.measure} items={ways.map((id) => ({ id, label: c.measures[id], hint: c.measureHints[id] }))} onChange={(id) => choose({ ...hexes, measure: id as Measure })} />
+            </div>
+          )}
         </>
       )}
-      <FlowSection />
+      <More title={c.layers} note={on && ofObjects(hexes.measure) ? c.layersOn(Object.keys(hexes.layers).length, MAX_LAYERS) : c.layersHint}>
+        <Picker hexes={hexes} />
+      </More>
+      <More title={c.flows} note={c.flowsHint}>
+        <FlowSection />
+      </More>
     </Sheet>
   );
+}
+
+/** For those who need it: closed, it is one line. */
+function More({ title, note, children }: { title: string; note: string; children: ReactNode }) {
+  return (
+    <details className="more">
+      <summary>
+        <span className="row__text">
+          <span className="row__title">{title}</span>
+          <span className="row__sub">{note}</span>
+        </span>
+        <ChevronDown size={18} aria-hidden />
+      </summary>
+      {children}
+    </details>
+  );
+}
+
+function Topics({ on, hexes }: { on: boolean; hexes: Hexes }) {
+  const lang = useLang();
+  const c = analyticsDict[lang];
+  const layers = useCatalog((s) => s.catalog?.layers) ?? [];
+  const fromMap = useMapLayers(layers);
+  const items = [
+    { id: PEOPLE, icon: Users, label: c.livePeople },
+    ...TOPICS.flatMap((id) => {
+      const l = layers.find((x) => x.id === id && countable(x));
+      return l ? [{ id, icon: layerIcon(l.icon), label: nameOf(l.names, lang, id) }] : [];
+    }),
+  ];
+  const ids = Object.keys(hexes.layers);
+  const now = !on ? null : !ofObjects(hexes.measure) ? PEOPLE : ids.length === 1 && hexes.layers[ids[0]!] === true ? ids[0]! : null;
+  const ask = (id: string) => choose(id === PEOPLE ? { ...hexes, measure: 'population' } : { ...hexes, measure: ofObjects(hexes.measure) ? hexes.measure : 'count', layers: { [id]: true } });
+  return (
+    <div className="section">
+      <h3>{c.question}</h3>
+      {!on && <p className="muted small">{c.choose}</p>}
+      <Choice label={c.question} value={now} items={items} onChange={ask} />
+      {fromMap && JSON.stringify(fromMap) !== JSON.stringify(on && ofObjects(hexes.measure) ? hexes.layers : null) && (
+        <Button icon={Layers} block onClick={() => choose({ ...hexes, measure: ofObjects(hexes.measure) ? hexes.measure : 'count', layers: fromMap })}>
+          {c.fromMap}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** Of the map only what it was asked to show: rivers and forests are always there. */
+function useMapLayers(all: readonly CatalogLayer[]): Hexes['layers'] | null {
+  const map = useNav((n) => n.layers);
+  const on = all.filter((l) => countable(l) && !isPeople(l) && l.id in map && isOn(l, map)).slice(0, MAX_LAYERS);
+  return on.length ? Object.fromEntries(on.map((l) => [l.id, map[l.id]!])) : null;
 }
 
 /** From here on the globe is flat enough for columns to be seen only from the side. */
@@ -110,17 +173,7 @@ function Answer({ hexes }: { hexes: Hexes }) {
       {data.cells.length ? <Classes shown={shown} /> : <p className="muted small">{objects ? c.nothing : c.nobody}</p>}
       {look === 'heat' && data.cells.length > 0 && <p className="muted small">{c.relative}</p>}
       {look === 'columns' && <ColumnNotes cells={data.cells.length} />}
-      {data.cells.length > 0 && look !== 'heat' && (
-        <>
-          <p className="small">
-            {c.total}: <b className="jm-num">{objects ? c.objects(data.total) : c.people(data.total, f.number(data.total))}</b>
-          </p>
-          <p className="muted small">
-            {c.side(f.distance(sideOf(data.resolution)))}. {c.totalHint}
-          </p>
-          {!cell && <p className="muted small">{c.cellHint}</p>}
-        </>
-      )}
+      {data.cells.length > 0 && look !== 'heat' && !cell && <p className="muted small">{c.cellHint}</p>}
       {data.withoutPeople > 0 && <p className="small">{c.withoutPeople(data.withoutPeople)}</p>}
       {data.estimated && <Note>{c.estimated}</Note>}
       {data.partial && (
@@ -129,10 +182,25 @@ function Answer({ hexes }: { hexes: Hexes }) {
         </div>
       )}
       {data.truncated && <Note tone="warning">{c.truncated}</Note>}
-      {data.sources.length > 0 && (
-        <p className="muted small wrap">
-          {c.asOf}: {data.sources.map((s) => `${sourceName(s.id)}${s.observed ? `, ${date(lang, s.observed)}` : ''}`).join('; ')}
-        </p>
+      {data.cells.length > 0 && (
+        <details className="small-print">
+          <summary>{c.about}</summary>
+          {look !== 'heat' && (
+            <>
+              <p>
+                {c.total}: <b className="jm-num">{objects ? c.objects(data.total) : c.people(data.total, f.number(data.total))}</b>
+              </p>
+              <p>
+                {c.side(f.distance(sideOf(data.resolution)))}. {c.totalHint}
+              </p>
+            </>
+          )}
+          {data.sources.length > 0 && (
+            <p className="wrap">
+              {c.asOf}: {data.sources.map((s) => `${sourceName(s.id)}${s.observed ? `, ${date(lang, s.observed)}` : ''}`).join('; ')}
+            </p>
+          )}
+        </details>
       )}
       <p className="jm-sr" role="status">
         {loading ? c.counting : data.cells.length ? `${c.measures[measure]}: ${c.cells(data.cells.length)}` : t.app.loading && (objects ? c.nothing : c.nobody)}
@@ -184,7 +252,6 @@ function Picker({ hexes }: { hexes: Hexes }) {
   const lang = useLang();
   const c = analyticsDict[lang];
   const { catalog, error } = useCatalog((s) => s);
-  const map = useNav((n) => n.layers);
   const [text, setText] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   const q = useDeferredValue(text).trim().toLocaleLowerCase(lang);
@@ -194,20 +261,10 @@ function Picker({ hexes }: { hexes: Hexes }) {
     const known = catalog?.groups ?? [];
     return [...known.map((g) => ({ ...g, layers: found.filter((l) => l.group === g.id) })), { id: '', names: {}, layers: found.filter((l) => !known.some((g) => g.id === l.group)) }].filter((g) => g.layers.length);
   }, [all, catalog, q, lang]);
-  // Of the map only what it was asked to show: rivers and forests are always there.
-  const onMap = all.filter((l) => l.id in map && isOn(l, map)).slice(0, MAX_LAYERS);
-  const same = onMap.length === Object.keys(hexes.layers).length && onMap.every((l) => JSON.stringify(hexes.layers[l.id]) === JSON.stringify(map[l.id]));
   if (!catalog) return error && error.code !== 'preparing' ? <Failure error={error} retry={() => void refreshCatalog()} /> : <ListSkeleton rows={5} />;
   return (
-    <section aria-labelledby="hex-layers" className="hex-layers">
+    <section aria-label={c.layers}>
       <div className="section">
-        <h3 id="hex-layers">{c.layers}</h3>
-        <p className="muted small jm-num">{c.layersOn(Object.keys(hexes.layers).length, MAX_LAYERS)}</p>
-        {onMap.length > 0 && !same && (
-          <Button icon={Layers} block onClick={() => choose({ ...hexes, layers: Object.fromEntries(onMap.map((l) => [l.id, nav.get().layers[l.id]!])) })}>
-            {c.fromMap}
-          </Button>
-        )}
         <input className="jm-input" type="search" autoComplete="off" aria-label={c.find} placeholder={c.find} value={text} maxLength={60} onChange={(e) => setText(e.target.value)} />
       </div>
       {groups.map((g) => (

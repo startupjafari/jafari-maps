@@ -3,6 +3,11 @@ import { num, plural } from './plural';
 const n = (v: number, one: string, few: string, many: string) => plural('ru', v, { one, few, many, other: many });
 const ru = {
   title: 'Ситуационный центр',
+  off: 'Выключить ситуационный центр',
+  during: { day: 'За сутки', week: 'За 7 дней', month: 'За 30 дней' },
+  press: 'Нажмите на отметку, чтобы узнать больше.',
+  stale: 'Сервер сейчас не отвечает, числа прежние.',
+  loading: 'Узнаём, что происходит…',
   full: 'Во весь экран',
   unfull: 'Выйти из полного экрана',
   sections: 'Разделы',
@@ -95,6 +100,11 @@ export type CommandDict = typeof ru;
 const k = (v: number, word: string) => plural('kk', v, { other: word });
 const kk: CommandDict = {
   title: 'Жағдай орталығы',
+  off: 'Жағдай орталығын өшіру',
+  during: { day: 'Бір тәулікте', week: '7 күнде', month: '30 күнде' },
+  press: 'Толығырақ білу үшін белгіні басыңыз.',
+  stale: 'Сервер қазір жауап бермейді, сандар бұрынғы.',
+  loading: 'Не болып жатқанын біліп жатырмыз…',
   full: 'Бүкіл экранға',
   unfull: 'Толық экраннан шығу',
   sections: 'Бөлімдер',
@@ -186,6 +196,11 @@ const kk: CommandDict = {
 const e = (v: number, one: string, many = `${one}s`) => plural('en', v, { one, other: many });
 const en: CommandDict = {
   title: 'Command Center',
+  off: 'Turn the situation centre off',
+  during: { day: 'In 24 hours', week: 'In 7 days', month: 'In 30 days' },
+  press: 'Press a mark to learn more.',
+  stale: 'The server does not answer now, the numbers are older.',
+  loading: 'Finding out what is happening…',
   full: 'Full screen',
   unfull: 'Leave full screen',
   sections: 'Sections',

@@ -32,8 +32,7 @@ export function FlowSection() {
   const found = useMemo(() => (data && key ? flowsOf(data, key) : null), [data, key]);
   const known = items?.some((l) => l.id === layer);
   return (
-    <section className="section" aria-labelledby="flows">
-      <h3 id="flows">{c.flows}</h3>
+    <section className="section" aria-label={c.flows}>
       {!items?.length ? (
         <>
           <p className="muted small">{c.flowsNone}</p>

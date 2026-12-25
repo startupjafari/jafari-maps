@@ -9,7 +9,7 @@ import { type CatalogLayer, isBase, type LayerMarks, nameOf } from '../../lib/ca
 import { useFormat } from '../../lib/format';
 import { distance, inBounds } from '../../lib/geo';
 import { layerIcon } from '../../lib/icons';
-import { go, useNav } from '../../lib/nav';
+import { go, useNav, openCentre } from '../../lib/nav';
 import { useTheme } from '../../lib/settings';
 import { useStore } from '../../lib/store';
 import { markTitle } from '../../lib/thingName';
@@ -109,7 +109,7 @@ export default function LayersSheet({ onClose }: { onClose(): void }) {
             <Button icon={FolderOpen} block onClick={() => go({ panel: 'places' })}>
               {c.own}
             </Button>
-            <Button icon={Siren} block onClick={() => go({ panel: 'command' })}>
+            <Button icon={Siren} block onClick={openCentre}>
               {t.menu.command}
             </Button>
           </div>

@@ -11,7 +11,7 @@ import { Failure, ListSkeleton } from '../search/SearchSheet';
 import type { Paged } from './CommandCenter';
 import { type Feed as FeedData, type Happening, KINDS, type Kind, LEVELS, type Level, NONE, type Summary, sum, totals } from './model';
 import { KIND_ICONS, LevelTag, Rows, Trouble, useTitle } from './parts';
-import { FILTER, openEvent, PERIODS, type Period, type Poll, setFilter, useCommand, useServerNow, useWords } from './store';
+import { FILTER, openEvent, showEvent, PERIODS, type Period, type Poll, setFilter, useCommand, useServerNow, useWords } from './store';
 
 interface Props {
   feed: Poll<FeedData>;
@@ -238,7 +238,7 @@ export function Arrived({ events, sources, onClose }: { events: readonly Happeni
             {w.arrived([title(first), where].filter(Boolean).join(', '))} {events.length > 1 && w.arrivedMore(events.length - 1)}
           </p>
           <div className="command__arrived-do">
-            <Button onClick={() => (openEvent(first), onClose())}>{w.show}</Button>
+            <Button onClick={() => (showEvent(first), onClose())}>{w.show}</Button>
             <IconButton label={w.dismiss} icon={X} onClick={onClose} />
           </div>
         </Note>
