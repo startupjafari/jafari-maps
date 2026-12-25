@@ -23,6 +23,15 @@
 .command li.section + li.section {
   border-top: 1px solid var(--jf-border);
 }
+/* A section that has only one thing to say says it in the middle. */
+.command {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.command > .command__tabs + .jm-state:last-child {
+  flex: 1;
+}
 .command__tabs {
   position: sticky;
   z-index: 1;
@@ -221,8 +230,9 @@
   box-shadow: var(--jf-shadow-md);
   pointer-events: auto;
 }
+/* Out of the column: an empty line would still take a gap in it. */
 .command__arrived:empty {
-  margin-top: -8px;
+  position: absolute;
 }
 .command__arrived-do {
   display: flex;

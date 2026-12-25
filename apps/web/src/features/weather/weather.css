@@ -7,7 +7,8 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
-  width: min(360px, calc(100% - 2 * var(--gap)));
+  /* One column with the search field above it. */
+  width: min(max(var(--field-w, var(--search-w)), 320px), calc(100% - 2 * var(--gap)));
   pointer-events: none;
 }
 .over {
@@ -55,6 +56,12 @@
 .stage:has(> .sheet[data-side='right']) > .overs {
   right: auto;
   left: var(--gap);
+}
+/* Nor over one: on a narrow window the sheet and the column share the width. */
+@media (min-width: 720px) {
+  .stage:has(> .sheet[data-side='left']) > .overs {
+    max-width: calc(100% - var(--sheet-w) - 3 * var(--gap));
+  }
 }
 @media (max-width: 719px) {
   .overs {
