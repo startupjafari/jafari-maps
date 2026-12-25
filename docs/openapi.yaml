@@ -4458,6 +4458,7 @@ components:
           type: array
           description: 'Пары «от значения — уровень»; объект ниже первой ступени событием не считается.'
           items: { type: array, minItems: 2, maxItems: 2 }
+        below: { type: [number, 'null'], description: 'Конец шкалы прибора: с этого значения объект тоже не событие.' }
     EventSource:
       type: object
       required: [id, names, kind, data, status, enabled, version, observed, fetched, fresh_for, rule, counts, license, attribution]

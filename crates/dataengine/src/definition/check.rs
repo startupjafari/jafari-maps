@@ -234,6 +234,10 @@ impl Event {
         if !ok {
             return Err("event: severity: 1 to 3 steps, values and levels ascending".into());
         }
+        let last = s.steps.last().map_or(0.0, |(from, _)| *from);
+        if s.below.is_some_and(|end| !end.is_finite() || end <= last) {
+            return Err("event: severity: below goes after the last step".into());
+        }
         Ok(())
     }
 }
@@ -698,6 +702,7 @@ mod tests {
             severity: Some(Severity {
                 path: path.into(),
                 steps,
+                below: None,
             }),
         };
         let three = vec![
@@ -708,6 +713,17 @@ mod tests {
         let good = event(&prop, three.clone());
         d.event = Some(good.clone());
         d.check(false).unwrap();
+        // The end of a scale: a broken instrument, not the worst of days.
+        let mut ends = good.clone();
+        for (end, fits) in [(999.9, true), (300.0, false), (f64::NAN, false)] {
+            ends.severity.as_mut().unwrap().below = Some(end);
+            d.event = Some(ends.clone());
+            assert_eq!(d.check(false).is_ok(), fits, "{end}");
+        }
+        ends.severity.as_mut().unwrap().below = Some(999.9);
+        assert_eq!(ends.level_of(999.8), Some(Level::Critical));
+        assert_eq!(ends.level_of(999.9), None);
+        d.event = Some(good.clone());
         for bad in [
             event("nothing", three.clone()),
             event(&prop, vec![]),

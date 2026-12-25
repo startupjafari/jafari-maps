@@ -201,3 +201,31 @@ fn many_at_one_moment_end_soon() {
     };
     assert!(same(&many("u"), &many("e")).events.is_empty());
 }
+
+/// The files of a region and of the world and both answers of the API overlap.
+#[test]
+fn one_pixel_of_fire_is_one_event_whatever_gives_it() {
+    let ids = [
+        "firms-viirs-area",
+        "firms-viirs",
+        "firms-viirs-world-area",
+        "firms-viirs-world",
+    ];
+    let of = |id: &&str| dataengine::builtin_source(id)?.same_event;
+    let rules: Vec<SameEvent> = ids.iter().filter_map(of).collect();
+    assert_eq!(rules.len(), ids.len());
+    assert!(rules.is_sorted_by_key(|r| r.rank));
+    // The pixel beside it, 400 m away, and the next pass are other ones.
+    let seen = [
+        quake("one", 1000, P, 1.0),
+        quake("beside", 1000, [P[0] + 0.005, P[1]], 1.0),
+        quake("later", 1000 + 6000, P, 1.0),
+    ];
+    let sources = ids.iter().zip(&rules).map(|(i, r)| (*i, r, &seen[..]));
+    let s = made_of(&sources.collect::<Vec<_>>());
+    assert_eq!(s.events.len(), 3);
+    for e in &s.events {
+        assert_eq!(e.iter().map(|m| &*m.source).collect::<Vec<_>>(), ids);
+        assert!(e.iter().all(|m| m.id == e[0].id));
+    }
+}

@@ -212,7 +212,7 @@ pub async fn summary(
                 let prop = d.mapping.props.iter().find(|p| p.id == s.path);
                 json!({
                     "prop": s.path, "names": prop.map(|p| &p.names),
-                    "unit": prop.and_then(|p| p.unit.as_ref()), "steps": s.steps,
+                    "unit": prop.and_then(|p| p.unit.as_ref()), "steps": s.steps, "below": s.below,
                 })
             };
             let l = s.license(now());

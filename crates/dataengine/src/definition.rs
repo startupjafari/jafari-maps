@@ -167,6 +167,10 @@ pub struct Severity {
     /// From which value on, ascending. An object below the first one, or
     /// without the number, is no event.
     pub steps: Vec<(f64, Level)>,
+    /// From this value on it is no event either: the end of the scale, where
+    /// a broken instrument stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub below: Option<f64>,
 }
 
 impl EventKind {
@@ -224,6 +228,9 @@ impl Event {
         let Some(s) = &self.severity else {
             return Some(Level::Info);
         };
+        if s.below.is_some_and(|end| value >= end) {
+            return None;
+        }
         let reached = s.steps.iter().take_while(|(from, _)| value >= *from);
         reached.last().map(|(_, level)| *level)
     }
