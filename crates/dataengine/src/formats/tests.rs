@@ -1101,3 +1101,24 @@ fn addresses_of_pages() {
     );
     assert!(old.contains("typeName=r:road&srsName=EPSG:4326") && old.ends_with("bbox=46,40,88,56"));
 }
+
+#[test]
+fn a_point_of_a_picture_is_clear_or_not() {
+    // Noisy colors, so that every filter has something to do.
+    let seen = |x: usize, y: usize| (x * 7 + y * 13) % 11 > 4;
+    let data = crate::testing::picture_of(|x, y| {
+        let v = (x * x + 3 * y * y) as u8;
+        [
+            v,
+            v ^ 0x5a,
+            v.wrapping_mul(3),
+            if seen(x, y) { 255 } else { 0 },
+        ]
+    });
+    for y in 0..256 {
+        for x in (y % 9..256).step_by(9) {
+            assert_eq!(wms::is_clear_at(&data, x, y), !seen(x, y), "{x} {y}");
+        }
+    }
+    assert!(!wms::is_clear_at(b"not a picture", 0, 0));
+}

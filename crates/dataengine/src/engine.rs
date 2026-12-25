@@ -696,6 +696,19 @@ impl Core {
                         }
                     }
                 }
+                // A tile of the whole world is over every place; whether the
+                // place was photographed only its own point tells.
+                for v in &mut out {
+                    let Some((z, tile)) = ids.iter().find(|(z, _)| Some(*z) == v.zoom) else {
+                        continue;
+                    };
+                    let point = |w: u32| (u64::from(w) << (z + 8) >> 32) as usize % 256;
+                    if let Some((body, "image/png")) = items::tile(c, v.version, tile)?
+                        && crate::formats::wms::is_clear_at(&body, point(at.x), point(at.y))
+                    {
+                        v.zoom = None;
+                    }
+                }
                 Ok(())
             })?;
             out.retain(|v| v.zoom.is_some());
