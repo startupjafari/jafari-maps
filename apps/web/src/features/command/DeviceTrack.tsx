@@ -8,6 +8,7 @@ import { useFormat } from '../../lib/format';
 import { exact, relative } from '../../lib/freshness';
 import { boundsOf } from '../../lib/geo';
 import { framing, inView, reveal, useMap, useMapColors, useOverlay } from '../../map/controller';
+import { Direction } from '../analytics/Direction';
 import { Failure, ListSkeleton } from '../search/SearchSheet';
 import { command, serverNow, useWords } from './store';
 import { advance, getTrack, placeAt, type Playing, type Track } from './tracks';
@@ -160,6 +161,7 @@ function Player({ track, name }: { track: Track; name: string }) {
             </div>
           </>
         )}
+        {lines.length > 0 && <Direction id="command/way" lines={lines} order={32} />}
         <Button icon={Scan} onClick={whole}>
           {c.whole}
         </Button>

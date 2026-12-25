@@ -1,7 +1,8 @@
 import { Button, IconButton, Note, Range, State } from '@jafari/maps-ui';
-import { ChartColumn, ChevronDown, CloudSun, EyeOff, FolderOpen, Layers, Satellite, SearchX, Siren } from 'lucide-react';
+import { ChartColumn, ChevronDown, CloudSun, EyeOff, FolderOpen, Hexagon, Layers, Satellite, SearchX, Siren } from 'lucide-react';
 import { useDeferredValue, useEffect, useId, useMemo, useState } from 'react';
 import { useLang, useT } from '../../i18n';
+import { analyticsDict } from '../../i18n/analytics';
 import { satelliteDict } from '../../i18n/satellite';
 import { weatherDict } from '../../i18n/weather';
 import { type CatalogLayer, isBase, type LayerMarks, nameOf } from '../../lib/catalog';
@@ -13,6 +14,7 @@ import { settings, useSettings, useTheme } from '../../lib/settings';
 import { useStore } from '../../lib/store';
 import { markTitle } from '../../lib/thingName';
 import { cameraStore, mapState } from '../../map/controller';
+import { countable } from '../analytics/store';
 import { Failure, ListSkeleton } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { isPicture } from '../satellite/days';
@@ -117,12 +119,13 @@ export default function LayersSheet({ onClose }: { onClose(): void }) {
   );
 }
 
-/** Panels of their own for what has a time: the forecast and the pictures of days. Only for what the server has. */
+/** Panels of their own: for what has a time, the forecast and the pictures of days, and for what can be counted. Only for what the server has. */
 function Ways({ layers }: { layers: readonly CatalogLayer[] }) {
   const lang = useLang();
   const ways = [
     { panel: 'weather' as const, any: isForecast, icon: CloudSun, words: weatherDict[lang] },
     { panel: 'satellite' as const, any: isPicture, icon: Satellite, words: satelliteDict[lang] },
+    { panel: 'analytics' as const, any: countable, icon: Hexagon, words: analyticsDict[lang] },
   ].filter((w) => layers.some(w.any));
   if (!ways.length) return null;
   return (

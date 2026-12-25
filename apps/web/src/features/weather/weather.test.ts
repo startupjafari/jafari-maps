@@ -1,4 +1,6 @@
+import type { Bounds } from '@jafari/maps';
 import { expect, test } from 'vitest';
+import { within } from './box';
 import { labelled, scaleOf } from './scale';
 import { ageOf, assign, daysOf, mixed, NO_SLOTS, pagesOf, placeOf } from './time';
 
@@ -72,4 +74,14 @@ test('an old run is called old even if the server does not say it', () => {
   expect(ageOf(run, start + 96 * H, start + 37 * H)).toEqual({ old: true, over: false });
   expect(ageOf(run, start + 24 * H, start + 25 * H)).toEqual({ old: true, over: true });
   expect(ageOf({ ...run, status: 'stale' }, start + 96 * H, start + 5 * H).old).toBe(true);
+});
+
+test('the wind is asked for where the model is, on either side of the 180th meridian', () => {
+  const kz: Bounds = [46, 40, 88, 56];
+  expect(within([60, 30, 100, 50], kz)).toEqual([60, 40, 88, 50]);
+  expect(within([0, 40, 30, 56], kz)).toBeNull();
+  expect(within([-180, -85, 180, 85], kz)).toEqual(kz);
+  const world: Bounds = [-180, -90, 180, 90];
+  expect(within([170, 50, 195, 60], world)).toEqual([170, 50, 195, 60]);
+  expect(within([170, 50, 195, 60], [-179, 40, -160, 70])).toEqual([-179, 50, -165, 60]);
 });

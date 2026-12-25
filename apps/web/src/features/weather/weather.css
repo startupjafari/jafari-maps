@@ -61,7 +61,12 @@
     top: calc(102px + env(safe-area-inset-top));
   }
   /* Between the buttons and a sheet there is room for the time only. */
-  .stage:has(> .sheet) > .overs .color-scale {
+  .stage:has(> .sheet) > .overs .wind-key {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.color-scale {
     display: none;
   }
 }

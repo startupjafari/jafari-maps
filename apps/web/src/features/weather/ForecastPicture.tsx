@@ -15,7 +15,6 @@ const ORDER = 10;
 /**
  * The picture of a model for the chosen time. While the times are played there are two: the next one is loaded unseen and then takes
  * the place of this one. Sums over an interval are not blended, half of one and half of another is neither.
- * The moving particles of the wind belong here too, as soon as the engine draws them.
  */
 export function ForecastPicture({ layer: l, opacity }: { layer: CatalogLayer; opacity: number }) {
   const map = useMap();

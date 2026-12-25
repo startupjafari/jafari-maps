@@ -15,6 +15,7 @@ import { Sheet } from '../Sheet';
 import { ScaleKey } from './ScaleKey';
 import { fieldOf, modelsOf, useForecasts } from './store';
 import { Issue, Timeline } from './Timeline';
+import { WindSection } from './WindSection';
 import { hintOf, quantity, TIER } from './words';
 
 const ORDER = ['temperature', 'precipitation', 'wind', 'gusts', 'humidity', 'pressure', 'clouds', 'snow'];
@@ -92,6 +93,7 @@ function Model({ layers, on }: { layers: readonly CatalogLayer[]; on: readonly C
           <Issue layer={l} />
           <ScaleKey layer={l} />
           <Range label={c.opacity} value={opacityOf(l, opacities)} min={0.1} max={1} step={0.1} text={`${Math.round(opacityOf(l, opacities) * 100)}\u00A0%`} onChange={(v) => setOpacity(l.id, v)} />
+          <WindSection layer={l} layers={layers} />
         </div>
       ) : (
         <div className="section">

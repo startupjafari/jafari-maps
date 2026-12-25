@@ -1,0 +1,53 @@
+.hex-legend {
+  display: grid;
+  gap: 6px;
+  font-size: var(--jm-text-small);
+}
+.hex-legend > li {
+  display: grid;
+  grid-template-columns: 22px 1fr auto;
+  align-items: center;
+  gap: 10px;
+}
+.hex-legend i {
+  height: 14px;
+  border: 1px solid var(--jf-control-border);
+  border-radius: 3px;
+}
+.heat-key {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-small);
+}
+.heat-key > i {
+  height: 12px;
+  border: 1px solid var(--jf-control-border);
+  border-radius: 3px;
+}
+.hex-part > dt {
+  padding-left: 14px;
+  color: var(--jf-text-secondary);
+}
+.hex-layers {
+  border-top: 1px solid var(--jf-border);
+}
+.hex-layers + .section {
+  border-top: 1px solid var(--jf-border);
+}
+.flow-key {
+  display: grid;
+  gap: 8px;
+  font-size: var(--jm-text-small);
+}
+.flow-key > li {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  align-items: center;
+  gap: 12px;
+}
+.flow-key i {
+  border-radius: 7px;
+}

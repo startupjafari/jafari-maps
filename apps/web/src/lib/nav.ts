@@ -13,6 +13,16 @@ export interface Thing {
 export type LayerChoice = boolean | readonly string[];
 export type LayerChoices = Readonly<Record<string, LayerChoice>>;
 
+export const HEX_LOOKS = ['cells', 'columns', 'heat'] as const;
+export const MEASURES = ['count', 'density', 'per_thousand', 'population', 'population_density'] as const;
+export type Measure = (typeof MEASURES)[number];
+/** What is counted by cells of the map, features/analytics. Its layers are its own: the marks need not be on the map. */
+export interface Hexes {
+  look: (typeof HEX_LOOKS)[number];
+  measure: Measure;
+  layers: LayerChoices;
+}
+
 export interface Nav {
   dataset: string | null;
   camera: Camera | null;
@@ -42,10 +52,12 @@ export interface Nav {
   time: number | null;
   /** Where the divider between two pictures stands, 0..1 of the width. */
   compare: number | null;
+  /** `null`: nothing is counted. */
+  hexes: Hexes | null;
 }
 
 /** Parts that are being built: an address cannot open them. A part that is ready leaves the list. */
-const COMING: ReadonlySet<Panel | AdminTab> = new Set(['analytics', 'tour', 'hub'] as const);
+const COMING: ReadonlySet<Panel | AdminTab> = new Set(['tour', 'hub'] as const);
 
 const PANELS = (['search', 'object', 'thing', 'here', 'route', 'layers', 'measure', 'places', 'view', 'about', 'stats', 'weather', 'satellite', 'analytics', 'command', 'tour'] satisfies Panel[]).filter((p) => !COMING.has(p));
 const PROFILES: readonly Profile[] = ['car', 'truck', 'foot', 'bicycle'];
@@ -80,6 +92,7 @@ export const EMPTY: Nav = {
   style: null,
   time: null,
   compare: null,
+  hexes: null,
 };
 
 const point = (s: string | undefined): LngLat | null => {
@@ -118,6 +131,14 @@ export const layersText = (l: LayerChoices) =>
   Object.entries(l)
     .map(([id, c]) => (c === false ? `-${id}` : c === true ? id : `${id}:${c.join('.')}`))
     .join(',');
+
+/** `an=columns.per_thousand` and its layers in `al`, written as those of the map. */
+function parseHexes(an: string | null, al: string | null): Hexes | null {
+  const [a, b] = (an ?? '').split('.');
+  const look = HEX_LOOKS.find((x) => x === a);
+  const measure = MEASURES.find((x) => x === b);
+  return look && measure ? { look, measure, layers: Object.fromEntries(Object.entries(parseLayers(al ?? '')).filter(([, c]) => c !== false)) } : null;
+}
 
 /** The state lives in the fragment, not in the query: a fragment is never sent
  *  to the server, so coordinates cannot end up in anybody's access log. */
@@ -168,6 +189,7 @@ export function parse(hash: string): Nav {
   if (time >= TIMES[0] && time < TIMES[1]) nav.time = time;
   const compare = p.get('cmp');
   if (compare && /^[01](\.\d{1,4})?$/.test(compare) && Number(compare) <= 1) nav.compare = Number(compare);
+  nav.hexes = parseHexes(p.get('an'), p.get('al'));
   const panel = PANELS.find((x) => x === p.get('p')) ?? null;
   // A panel without its subject cannot be shown; a subject without a panel opens it.
   if (panel === 'object' || panel === 'here' || panel === 'thing') nav.panel = nav[panel] ? panel : null;
@@ -188,6 +210,8 @@ export function serialize(n: Nav): string {
   if (n.style) add('st', n.style);
   if (n.time !== null) add('t', `${new Date(n.time).toISOString().slice(0, 16)}Z`);
   if (n.compare !== null) add('cmp', +n.compare.toFixed(3));
+  if (n.hexes) add('an', `${n.hexes.look}.${n.hexes.measure}`);
+  if (n.hexes && Object.keys(n.hexes.layers).length) add('al', layersText(n.hexes.layers));
   if (n.admin) add('admin', n.admin);
   if (n.admin === 'sources' && n.source) add('src', n.source);
   if (n.panel) add('p', n.panel);
@@ -243,7 +267,7 @@ function onPop() {
   // "Back" returns to the previous task on the same map: layers and looks switched since then stay.
   // An address typed or pasted by hand has no state and is taken as it is.
   const kept = history.state?.jm !== undefined;
-  if (kept) Object.assign(next, { layers: prev.layers, style: prev.style, time: prev.time, compare: prev.compare });
+  if (kept) Object.assign(next, { layers: prev.layers, style: prev.style, time: prev.time, compare: prev.compare, hexes: prev.hexes });
   // The address omits what the open panel does not need; keep it in memory.
   if (next.panel !== 'route') Object.assign(next, { via: prev.via, profile: prev.profile, avoid: prev.avoid, vehicle: prev.vehicle, alt: prev.alt });
   if (next.panel !== 'search' && next.panel !== 'object') next.q = prev.q;

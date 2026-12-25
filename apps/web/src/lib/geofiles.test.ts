@@ -33,6 +33,13 @@ describe('reading', () => {
     expect(got.features[3]?.geometry.coordinates).toEqual([[[0, 0], [1, 0], [1, 1], [0, 0]]]);
     expect(got.features[1]).toMatchObject({ properties: { name: 'x' }, geometry: { coordinates: [3, 4] } });
   });
+  it('keeps the numbers of a GeoJSON, and no other properties', () => {
+    const properties = { name: 'Алматы — Астана', weight: 1250.5, tons: -3, note: '12', deep: { a: 1 }, 'stroke-width': 4, big: 1e400, '': 1, ['k'.repeat(65)]: 1 };
+    const [f] = parseGeoFile(JSON.stringify({ type: 'Feature', properties, geometry: { type: 'LineString', coordinates: [[76.9, 43.2], [71.4, 51.1]] } })).features;
+    expect(f!.properties).toEqual({ name: 'Алматы — Астана', weight: 1250.5, tons: -3 });
+    const many = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`p${i}`, i]));
+    expect(Object.keys(parseGeoFile(JSON.stringify({ type: 'Feature', properties: many, geometry: { type: 'Point', coordinates: [1, 2] } })).features[0]!.properties)).toHaveLength(LIMITS.numbers);
+  });
   it('reads GPX and KML with namespaces and CDATA', () => {
     const gpx = `<?xml version="1.0"?><gpx xmlns="http://www.topografix.com/GPX/1/1"><wpt lat="43.2" lon="76.9"><name>A</name></wpt>
       <trk><name>T</name><trkseg><trkpt lat="1" lon="2"/><trkpt lat="3" lon="4"/></trkseg><trkseg><trkpt lat="1" lon="2"/></trkseg></trk></gpx>`;

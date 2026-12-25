@@ -16,6 +16,7 @@ import { writeGeoFile } from '../../lib/geofiles';
 import { MAX_POINTS, refine, useNav } from '../../lib/nav';
 import { download } from '../../lib/share';
 import { fly, framing, inView, type PinSpec, useMap, useMapClick, useMapColors, useOverlay, usePins } from '../../map/controller';
+import { Direction } from '../analytics/Direction';
 import { Failure } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { ToggleTile } from '../ToggleTile';
@@ -135,6 +136,7 @@ function Planner({ onClose }: { onClose(): void }) {
       },
     [chosen, colors],
   );
+  const way = useMemo(() => (chosen ? [chosen.geometry] : []), [chosen]);
   const others = useMemo((): Overlay | null => {
     const rest = routes.filter((r) => r !== chosen).map((r) => r.geometry);
     return rest.length ? { type: 'line', coordinates: rest, color: colors.routeAlt, width: 5, order: 20, outline: { color: colors.casing, width: 1.5 } } : null;
@@ -271,6 +273,9 @@ function Planner({ onClose }: { onClose(): void }) {
             <Note>{truck ? `${t.route.noTrafficTruck}. ${t.route.vehicle.caution}` : profile === 'car' ? t.route.noTraffic : chosen.relief ? t.route.reliefFoot : t.route.noReliefFoot}</Note>
             {data?.crossings?.map((c, i) => <Border key={i} {...c} />)}
             {data?.waypoints.map((w, i) => w.distance > 60 && <OffRoad key={i} index={i} metres={w.distance} />)}
+          </div>
+          <div className="pad">
+            <Direction id="route-way" lines={way} order={21} />
           </div>
           {chosen.elevation && <Elevation profile={chosen.elevation} geometry={chosen.geometry} />}
           <Steps route={chosen} active={step} names={via.map((_, i) => nameOf(i))} onStep={setStep} />
