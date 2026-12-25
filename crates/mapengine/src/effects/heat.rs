@@ -73,7 +73,14 @@ impl Window {
             let r = view.radius;
             let seen = (r / (r + view.distance)).acos().to_degrees();
             let v = &view.viewport;
-            let screen = (v.width.hypot(v.height) * 0.75 / r).to_degrees();
+            let half = v.width.hypot(v.height) / 2.0;
+            // The angle at which the globe leaves the corner of the screen.
+            let on = |a: &i32| {
+                let (sin, cos) = f64::from(*a).to_radians().sin_cos();
+                let d = view.distance;
+                d * r * sin / (d + r * (1.0 - cos)) < half
+            };
+            let screen = (1..90).take_while(on).count() as f64 + 1.0;
             let tilt = 1.0 + view.camera.pitch / 35.0;
             let cap = (screen * tilt)
                 .min(seen + view.camera.pitch * 0.5)
