@@ -116,10 +116,9 @@ export default function ViewSheet({ onClose }: { onClose(): void }) {
               <ToggleTile
                 key={k}
                 label={k === 'slopes' ? v.slopes : t.view[k]}
-                hint={k === 'surface' ? t.view.buildings3dHint : ofStyle[k] ? v.partOf : k === 'slopes' ? v.slopesHint : undefined}
+                hint={k === 'surface' ? v.surfaceHint : ofStyle[k] ? v.partOf : k === 'slopes' ? v.slopesHint : undefined}
                 checked={s.relief[k] || !!ofStyle[k]}
-                // The engine keeps the globe smooth.
-                disabled={k === 'surface' ? s.projection === 'globe' : ofStyle[k]}
+                disabled={ofStyle[k]}
                 onChange={(on) => {
                   set({ relief: { ...s.relief, [k]: on } });
                   map?.setRelief({ [k]: on });
@@ -128,26 +127,25 @@ export default function ViewSheet({ onClose }: { onClose(): void }) {
             ))}
           </div>
           {s.relief.slopes && <SlopeLegend />}
-          {s.projection !== 'globe' &&
-            (s.relief.surface ? (
-              <>
-                <Range
-                  label={v.exaggeration}
-                  value={s.relief.exaggeration}
-                  min={1}
-                  max={3}
-                  step={0.25}
-                  text={s.relief.exaggeration === 1 ? v.trueHeight : `×${f.number(s.relief.exaggeration)}`}
-                  onChange={(exaggeration) => {
-                    set({ relief: { ...s.relief, exaggeration } });
-                    map?.setRelief({ exaggeration });
-                  }}
-                />
-                {s.relief.exaggeration > 1 && <p className="muted small">{v.exaggerated(f.number(s.relief.exaggeration))}</p>}
-              </>
-            ) : (
-              <p className="muted small">{v.needsSurface}</p>
-            ))}
+          {s.relief.surface ? (
+            <>
+              <Range
+                label={v.exaggeration}
+                value={s.relief.exaggeration}
+                min={1}
+                max={3}
+                step={0.25}
+                text={s.relief.exaggeration === 1 ? v.trueHeight : `×${f.number(s.relief.exaggeration)}`}
+                onChange={(exaggeration) => {
+                  set({ relief: { ...s.relief, exaggeration } });
+                  map?.setRelief({ exaggeration });
+                }}
+              />
+              {s.relief.exaggeration > 1 && <p className="muted small">{v.exaggerated(f.number(s.relief.exaggeration))}</p>}
+            </>
+          ) : (
+            <p className="muted small">{v.needsSurface}</p>
+          )}
         </div>
       )}
       <div className="section">
