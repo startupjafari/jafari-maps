@@ -6,6 +6,7 @@ import { useLoad } from '../../lib/data';
 import { explain } from '../../lib/errors';
 import { isAdmin, type User, useSession } from '../../lib/session';
 import { fail } from './actions';
+import type { Dict } from '../../i18n/ru';
 import type { LayerAccess } from './layers';
 
 const RANK = { viewer: 0, editor: 1, admin: 2, owner: 3 } as const;
@@ -17,14 +18,16 @@ interface Props {
   access: LayerAccess | null | undefined;
   /** Offers to open it to everyone who sees the map; then `save` may get null. */
   everyone?: boolean;
+  /** For what is not a layer. */
+  words?: Partial<Dict['layers']['access']>;
   save(access: LayerAccess | null): Promise<unknown>;
   onClose(): void;
 }
 type Choice = LayerAccess['role'] | 'everyone';
 
-export function AccessDialog({ name, access, everyone, save, onClose }: Props) {
+export function AccessDialog({ name, access, everyone, words, save, onClose }: Props) {
   const t = useT();
-  const a = t.layers.access;
+  const a = { ...t.layers.access, ...words };
   const me = useSession((s) => s.user)!;
   const [role, setRole] = useState<Choice>(access?.role ?? (everyone ? 'everyone' : 'viewer'));
   const [users, setUsers] = useState<string[] | null>(access?.users ?? null);

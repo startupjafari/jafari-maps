@@ -15,6 +15,7 @@ export const PANELS: { readonly [P in Panel]?: { load(): Promise<{ default: Shee
   places: part(() => import('./places/PlacesSheet')),
   measure: part(() => import('./measure/MeasureSheet')),
   view: part(() => import('./view/ViewSheet')),
+  command: part(() => import('./command/CommandCenter')),
   about: part(() => import('./about/AboutSheet')),
 };
 

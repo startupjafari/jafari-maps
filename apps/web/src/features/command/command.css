@@ -1,0 +1,367 @@
+/* Command Center: a bar and islands over the whole map. The search and the tools leave while it is open. */
+.app:has(> .stage > .command) > :is(.console, .skip) {
+  display: none;
+}
+/* The stage is not the containing block of clicks: between the islands the map is in reach. */
+.command {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  pointer-events: none;
+}
+.command__bar,
+.command__island {
+  position: absolute;
+  border: 1px solid var(--jf-border-strong);
+  background: var(--jf-surface);
+  box-shadow: var(--jf-shadow-md);
+  pointer-events: auto;
+}
+.command__bar {
+  top: var(--gap);
+  right: var(--gap);
+  left: var(--gap);
+  display: flex;
+  align-items: center;
+  gap: 8px 16px;
+  height: var(--island-h);
+  padding: 0 8px 0 var(--jm-gutter);
+  border-radius: var(--jf-radius-xl);
+}
+.command__bar h2 {
+  overflow: hidden;
+  font-size: var(--jm-text-title);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.command__bar h2:focus {
+  outline: none;
+}
+.command__bar > p {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.command__bar > .jm-iconbtn {
+  flex: none;
+}
+.command__bar > .jm-iconbtn + .jm-iconbtn {
+  margin-left: -12px;
+}
+.command__totals {
+  display: flex;
+  gap: 16px;
+  white-space: nowrap;
+}
+.command__totals li,
+.command__level {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+/* The colour of the level only repeats the word beside it. */
+.command__totals li::before,
+.command__level::before {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--command-level, var(--jf-text-secondary));
+  content: '';
+}
+[data-level='warning'] {
+  --command-level: var(--jf-warning);
+}
+[data-level='critical'] {
+  --command-level: var(--jf-danger);
+}
+.command__island {
+  top: var(--dock);
+  bottom: calc(var(--gap) + env(safe-area-inset-bottom));
+  left: var(--gap);
+  display: flex;
+  flex-direction: column;
+  width: var(--sheet-w);
+  overflow: clip;
+  border-radius: var(--jf-radius-xl);
+}
+.command__island[data-side='right'] {
+  right: var(--gap);
+  left: auto;
+}
+.command__body {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 0 8px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--jf-control-border) transparent;
+}
+.command .section + .section,
+.command li.section + li.section {
+  border-top: 1px solid var(--jf-border);
+}
+/* Controls and credit keep to the free part of the map. */
+.stage:has(> .command) > .credit {
+  right: calc(var(--gap) + var(--command-right, 0px));
+  max-width: calc(100% - var(--sheet-w) - 3 * var(--gap) - var(--command-right, 0px));
+}
+.stage:has(> .command) > .controls {
+  right: calc(var(--gap) + var(--command-right, 0px));
+}
+.stage:has(> .command .command__island[data-side='right']) {
+  --command-right: calc(var(--sheet-w) + var(--gap));
+}
+
+.stage:has(> .command) > .notice {
+  left: calc(var(--sheet-w) + 2 * var(--gap));
+  max-width: min(420px, calc(100% - var(--sheet-w) - 3 * var(--gap) - var(--command-right, 0px)));
+}
+
+.command__tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 6px;
+  border-bottom: 1px solid var(--jf-border);
+}
+.command__tabs button {
+  position: relative;
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  justify-items: center;
+  min-width: 0;
+  min-height: 52px;
+  padding: 6px 2px;
+  border-radius: var(--jf-radius-md);
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-caption);
+  line-height: 16px;
+}
+.command__tabs button > span:not(.command__badge) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.command__tabs button:hover {
+  background: var(--jf-surface-hover);
+}
+.command__tabs button[aria-current] {
+  background: var(--jf-accent-soft);
+  color: var(--jf-text);
+  font-weight: 600;
+}
+.command__badge {
+  position: absolute;
+  top: 2px;
+  left: calc(50% + 6px);
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--jf-text);
+  color: var(--jf-bg);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  line-height: 18px;
+  text-align: center;
+}
+.command__head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 52px;
+  padding: 4px var(--jm-gutter) 4px 6px;
+}
+.command__head h3 {
+  font-size: 1.0625rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.command .section,
+.command__filter {
+  grid-template-columns: minmax(0, 1fr);
+}
+.command__pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.command__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--jm-text-small);
+}
+.command__table :is(th, td) {
+  padding: 0;
+  font-weight: 400;
+  text-align: right;
+}
+.command__table :is(th, td) + :is(th, td) {
+  padding-left: 8px;
+}
+.command__table th:first-child {
+  text-align: left;
+}
+.command__table thead .command__level::before {
+  content: none;
+}
+.command__table tbody th {
+  overflow-wrap: anywhere;
+}
+.command__table thead th {
+  white-space: nowrap;
+  padding-block: 4px;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-caption);
+}
+.command__table tbody tr {
+  border-top: 1px solid var(--jf-border);
+}
+.command__table tbody button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+}
+.command__table tbody button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.command__table tbody button[aria-pressed='true'] {
+  font-weight: 650;
+}
+.command__table tr[data-off] {
+  color: var(--jf-text-secondary);
+}
+.command__table td[data-level] {
+  font-weight: 650;
+}
+.command__note {
+  padding: 0 var(--jm-gutter) 10px;
+}
+.command__list > li + li {
+  border-top: 1px solid var(--jf-border);
+}
+.command__event {
+  align-items: flex-start;
+}
+.command__event .row__title {
+  font-weight: 550;
+}
+.command__event .row__sub {
+  white-space: normal;
+}
+.command__event > svg {
+  margin-top: 2px;
+}
+.command__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-small);
+}
+.command__new {
+  padding: 1px 6px;
+  border-radius: var(--jf-radius-sm);
+  background: var(--jf-danger-soft);
+  color: var(--jf-danger-text);
+  font-size: var(--jm-text-caption);
+  font-weight: 600;
+}
+.command__still {
+  cursor: default;
+}
+.command__alert > .jm-btn {
+  margin: 0 var(--jm-gutter) 12px calc(var(--jm-gutter) + 32px);
+}
+.command__near {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+}
+:is(.command__source, .command__device) h3 {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+:is(.command__source, .command__device) h3 > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--jf-text-secondary);
+}
+.command__device[data-stale] h3 {
+  color: var(--jf-text-secondary);
+}
+.command__silent {
+  min-height: 2lh;
+}
+.command__reasons {
+  display: grid;
+  gap: 4px;
+}
+.command__news {
+  position: absolute;
+  top: var(--dock);
+  left: 50%;
+  width: min(420px, calc(100% - 2 * var(--sheet-w) - 5 * var(--gap)));
+  translate: -50% 0;
+  pointer-events: auto;
+}
+.command__arrived-do {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.command__news .jm-note {
+  background: var(--jf-surface);
+  box-shadow: var(--jf-shadow-md);
+}
+/* One island: the rest of the width belongs to the map and the message. */
+@media (max-width: 1239px) {
+  .command__news {
+    right: var(--gap);
+    left: calc(var(--sheet-w) + 2 * var(--gap));
+    width: auto;
+    max-width: 420px;
+    translate: none;
+  }
+}
+@media (max-width: 859px) {
+  .app:has(> .stage > .command) {
+    --sheet-w: 360px;
+  }
+}
+@media (max-width: 1023px) {
+  .command__totals {
+    gap: 10px;
+    font-size: var(--jm-text-small);
+  }
+  .command__bar > p {
+    display: none;
+  }
+  .command__bar > .jm-iconbtn:first-of-type {
+    margin-left: auto;
+  }
+}
+@media (max-width: 719px) {
+  .sheet .command__tabs {
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    padding: 4px;
+    background: var(--jf-surface);
+  }
+  .sheet .command__arrived > * {
+    margin: 0 var(--jm-gutter) 8px;
+  }
+}
