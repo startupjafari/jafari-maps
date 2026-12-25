@@ -93,7 +93,7 @@ export interface Definition {
   /** Millions of cells: they are moved by a package, not by GeoJSON. */
   cells?: { resolution: number; value: string } | null;
   /** Asked for only while somebody looks at the map. */
-  live?: 'satellites' | 'aircraft' | null;
+  live?: 'satellites' | 'aircraft' | 'ships' | null;
   categories?: { id: string; names: Names; color?: string | null }[];
   internal?: boolean;
   [more: string]: unknown;

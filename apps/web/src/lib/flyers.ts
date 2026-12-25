@@ -61,9 +61,9 @@ export interface Sight {
   source: LayerSource | null;
 }
 
-const number = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
-const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+export const number = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+export const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+export const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 export function readSatellites(v: unknown): Satellites {
   const o = isObject(v) ? v : {};
@@ -101,9 +101,10 @@ export function readSight(v: unknown): Sight {
 
 export const getSatellites = (signal?: AbortSignal) => api<unknown>('/live/satellites', { signal }).then(readSatellites);
 export const getSatellite = (id: string, signal?: AbortSignal) => api<unknown>(`/live/satellites/${encodeURIComponent(id)}`, { signal }).then(readFacts);
+/** The question about a place; without one it is about the whole world. */
+export const around = (a: { at: LngLat; radius: number } | null) => (a ? `?${new URLSearchParams({ lon: a.at[0].toFixed(2), lat: a.at[1].toFixed(2), radius: String(Math.ceil(a.radius)) })}` : '');
 /** Around a place, or the most common models of the whole world. */
-export const getAircraft = (around: { at: LngLat; radius: number } | null, signal?: AbortSignal) =>
-  api<unknown>(`/live/aircraft${around ? `?${new URLSearchParams({ lon: around.at[0].toFixed(2), lat: around.at[1].toFixed(2), radius: String(Math.ceil(around.radius)) })}` : ''}`, { signal }).then(readSight);
+export const getAircraft = (where: { at: LngLat; radius: number } | null, signal?: AbortSignal) => api<unknown>(`/live/aircraft${around(where)}`, { signal }).then(readSight);
 
 /** Along the orbit, m/s: what is meant by the speed of a satellite. Over the ground it is another one, and none at all for one that hangs over a place. */
 export function orbital(altitude: number, motion: number): number {

@@ -3,7 +3,7 @@ import { countryName } from './countries';
 import { plural } from './plural';
 
 const ru = {
-  group: 'Сейчас в небе',
+  group: 'Движется сейчас',
   satellites: 'Спутники',
   aircraft: 'Самолёты',
   off: { satellites: 'Убрать спутники', aircraft: 'Убрать самолёты' },
@@ -69,7 +69,7 @@ const ru = {
 export type FlyersDict = typeof ru;
 
 const kk: FlyersDict = {
-  group: 'Қазір аспанда',
+  group: 'Қазір қозғалыста',
   satellites: 'Жерсеріктер',
   aircraft: 'Ұшақтар',
   off: { satellites: 'Жерсеріктерді алып тастау', aircraft: 'Ұшақтарды алып тастау' },
@@ -134,7 +134,7 @@ const kk: FlyersDict = {
 };
 
 const en: FlyersDict = {
-  group: 'In the sky now',
+  group: 'Moving now',
   satellites: 'Satellites',
   aircraft: 'Aircraft',
   off: { satellites: 'Remove satellites', aircraft: 'Remove aircraft' },

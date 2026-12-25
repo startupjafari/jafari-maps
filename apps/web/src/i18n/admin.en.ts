@@ -20,7 +20,7 @@ export const sources: typeof Ru.sources = {
   internalShort: 'internal', builtin: 'built in', own: 'added by an administrator',
   kind: { observation: 'observations', forecast: 'forecast', reference: 'reference data' }, kindTitle: 'Kind of data',
   themes: { earthquakes: 'Earthquakes', fires: 'Fires', weather: 'Weather', floods: 'Floods', air: 'Air quality', cameras: 'Cameras', roads: 'Roads', transit: 'Public transport', satellite: 'Satellite imagery', snow: 'Snow cover', alerts: 'Warnings', government: 'Public services', statistics: 'Statistics', geoportal: 'Geoportal',
-    airports: 'Airports', energy: 'Energy', industry: 'Industry', geology: 'Geology', space: 'Space', heritage: 'Heritage', protected: 'Protected nature', water: 'Water', glaciers: 'Glaciers', population: 'Population', vegetation: 'Vegetation', soil: 'Soils', landcover: 'Land cover' },
+    airports: 'Airports', energy: 'Energy', industry: 'Industry', geology: 'Geology', space: 'Space', heritage: 'Heritage', protected: 'Protected nature', water: 'Water', glaciers: 'Glaciers', population: 'Population', vegetation: 'Vegetation', soil: 'Soils', landcover: 'Land cover', ships: 'Ships', balloons: 'Weather balloons' },
   groups: { services: 'Services and institutions', transport: 'Transport', nature: 'Nature', live: 'Current situation', other: 'Other' }, group: 'Section', color: 'Colour', from: 'Where the data comes from',
   sync: 'Update now', cancel: 'Stop', syncing: 'The update is queued', test: 'Test the connection', editSource: 'Edit the source',
   failedAt: (s) => `The update of ${s} failed.`,

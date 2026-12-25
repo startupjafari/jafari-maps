@@ -29,9 +29,9 @@ it('names owners and launch sites in three languages', () => {
 });
 
 it('keeps what flies in the address', () => {
-  for (const hash of ['#fly=satellites,aircraft', '#fly=satellites&p=flyer&fo=satellite/25544', '#fly=aircraft&p=flyer&fo=aircraft/3c6444']) expect(serialize(parse(hash))).toBe(hash);
+  for (const hash of ['#fly=satellites,aircraft', '#fly=satellites&p=flyer&fo=satellite/25544', '#fly=aircraft&p=flyer&fo=aircraft/3c6444', '#fly=satellites,aircraft,ships&p=flyer&fo=ship/230679000']) expect(serialize(parse(hash))).toBe(hash);
   expect(parse('#fo=aircraft/3c6444').panel).toBe('flyer');
-  for (const bad of ['#p=flyer', '#p=flyer&fo=satellite/x', '#p=flyer&fo=aircraft/<b>', '#fly=birds']) expect(parse(bad)).toMatchObject({ panel: null, flyer: null, sky: { satellites: false, aircraft: false } });
+  for (const bad of ['#p=flyer', '#p=flyer&fo=satellite/x', '#p=flyer&fo=aircraft/<b>', '#p=flyer&fo=ship/12', '#fly=birds']) expect(parse(bad)).toMatchObject({ panel: null, flyer: null, sky: { satellites: false, aircraft: false, ships: false } });
 });
 
 it('gives the speed along the orbit', () => {
