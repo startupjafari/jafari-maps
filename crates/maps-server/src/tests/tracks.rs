@@ -335,6 +335,34 @@ async fn time_and_people_erase_tracks() {
     assert_eq!(owner.get(&track).await.json()["points"], 1);
 }
 
+/// Grouping again for every point took 17 seconds for 8000 of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_track_with_a_step_is_quick() {
+    let s = TestServer::new().await;
+    let mut owner = s.org("owner").await;
+    on(&mut owner).await;
+    let mut key = s.key(&mut owner, json!({"scopes": ["tracks:write"]})).await;
+    let (base, mut sent) = (now() - 10, 0);
+    for part in 0..20 {
+        let points = (0..1000).map(|i| {
+            let t = crate::api::time(base - part * 1000 - i);
+            json!({"at": t, "position": [76.0, 43.0]})
+        });
+        let r = send(&mut key, "test-1", points.collect()).await;
+        assert_eq!(r.status, 200, "{r:?}");
+        sent += r.json()["accepted"].as_u64().unwrap();
+    }
+    assert_eq!(sent, 20_000);
+    let path = format!("/api/v1/tracks/test-1?from={}&step=60", at(30_000));
+    let start = std::time::Instant::now();
+    let r = owner.get(&path).await;
+    assert_eq!(r.status, 200, "{r:?}");
+    let n = r.json()["points"].as_u64().unwrap();
+    assert!((333..=335).contains(&n), "{n}");
+    let took = start.elapsed();
+    assert!(took.as_secs() < 3, "{took:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn looks_are_recorded_and_positions_are_nowhere() {
     let logs = captured_logs();
@@ -383,6 +411,15 @@ async fn looks_are_recorded_and_positions_are_nowhere() {
         "{entries}"
     );
     assert_eq!((seen("device.create"), seen("track.settings")), (1, 1));
+    // A longer time is another look.
+    for ago in [6 * 3600, 6 * 3600, 60] {
+        let path = format!("/api/v1/tracks/test-1?from={}", at(ago));
+        owner.get(&path).await;
+    }
+    let more = owner.get("/api/v1/audit?limit=500").await;
+    let text = String::from_utf8_lossy(&more.body).into_owned();
+    let reads = text.matches("\"track.read\"").count();
+    assert!((2..=3).contains(&reads), "{reads}: {text}");
     let metrics = owner.get("/metrics").await;
     let mut stored = Vec::new();
     for ext in ["", "-wal"] {

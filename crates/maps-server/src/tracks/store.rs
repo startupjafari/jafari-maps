@@ -351,7 +351,8 @@ impl Db {
     ) -> Result<(Device, Vec<Fix>, Option<i64>)> {
         let c = self.read();
         let (d, key) = self.visible(&c, org, who, id)?;
-        // Steps are fixed to the clock, so that pages fit together.
+        // Steps are fixed to the clock, so that pages fit together. `CROSS JOIN`
+        // keeps the order: the other way round every point groups them all again.
         let mut s = c.prepare_cached(match step {
             0 => {
                 "SELECT at, sealed FROM points WHERE device = ?1 AND at BETWEEN ?2 AND ?3
@@ -360,7 +361,7 @@ impl Db {
             _ => {
                 "SELECT p.at, p.sealed FROM (SELECT min(at) AS first FROM points
                  WHERE device = ?1 AND at BETWEEN ?2 AND ?3 GROUP BY at / ?5 ORDER BY 1 LIMIT ?4)
-                 JOIN points p ON p.device = ?1 AND p.at = first ORDER BY p.at"
+                 CROSS JOIN points p ON p.device = ?1 AND p.at = first ORDER BY p.at"
             }
         })?;
         let mut rows = s.query(params![d.row, from, to, limit as i64 + 1, step])?;

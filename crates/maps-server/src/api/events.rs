@@ -11,9 +11,9 @@ use crate::catalog::{LANGS, listed};
 use crate::crypto::new_id;
 use crate::error::{ApiError, ApiResult, Body, Path, Query};
 use crate::events::area::{bounds, distance, reach};
-use crate::events::store::{Alert, AlertState, Area, Rule, Watch};
+use crate::events::store::{Alert, AlertState, Allowed, Area, Rule, Watch};
 use crate::events::{self, Ask, Part};
-use crate::store::{Scope, StoreError, now};
+use crate::store::{Reader, Scope, StoreError, now};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::{Extension, Json};
@@ -21,7 +21,7 @@ use dataengine::definition::{EventKind, Level};
 use dataengine::{Shape, SourceState};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 const MOST: usize = 500;
@@ -461,6 +461,22 @@ fn visible(app: &App, p: &Principal) -> ApiResult<Vec<String>> {
     Ok(shown.iter().map(|s| s.definition.id.clone()).collect())
 }
 
+/// A rule around a layer that somebody may not see would tell where it is.
+fn told(app: &App, p: &Principal, org: &str) -> ApiResult<Allowed> {
+    let ids = |who: &Reader| -> ApiResult<HashSet<String>> {
+        let list = app.store.layers(org, who)?;
+        Ok(list.into_iter().map(|l| l.id).collect())
+    };
+    let (all, own) = (ids(&crate::events::check::SERVER)?, ids(&p.reader())?);
+    let hidden = app.store.watches(org)?.into_iter().filter(|w| {
+        matches!(&w.rule.area, Some(Area::Layer { layer, .. }) if all.contains(layer) && !own.contains(layer))
+    });
+    Ok(Allowed {
+        sources: visible(app, p)?,
+        hidden: hidden.map(|w| w.id).collect(),
+    })
+}
+
 fn watch_names(app: &App, org: &str) -> ApiResult<BTreeMap<String, String>> {
     let all = app.store.watches(org)?;
     Ok(all.into_iter().map(|w| (w.id, w.rule.name)).collect())
@@ -477,13 +493,13 @@ pub async fn alerts(
     }
     sources::blocking(&app, move |app| {
         let org = p.org()?;
-        let sources = visible(app, &p)?;
+        let from = told(app, &p, org)?;
         let state = q.state.unwrap_or(AlertState::Open);
-        let list = app.store.alerts(org, &sources, state, q.before, limit)?;
+        let list = app.store.alerts(org, &from, state, q.before, limit)?;
         let next = list.last().filter(|_| list.len() as u32 == limit);
         let names = watch_names(app, org)?;
         Ok(Json(json!({
-            "open": app.store.alerts_open(org, &sources)?,
+            "open": app.store.alerts_open(org, &from)?,
             "alerts": list.iter().map(|a| alert_json(a, &names)).collect::<Vec<_>>(),
             "next": next.map(|a| a.seq), "now": time(now()),
         })))
@@ -501,8 +517,8 @@ pub async fn alert_ack(
     sources::blocking(&app, move |app| {
         let org = p.org()?;
         let by = p.account()?.user.login.clone();
-        let sources = visible(app, &p)?;
-        let a = app.store.alert_ack(org, &sources, &id, &by, e)?;
+        let from = told(app, &p, org)?;
+        let a = app.store.alert_ack(org, &from, &id, &by, e)?;
         Ok(Json(alert_json(&a, &watch_names(app, org)?)))
     })
     .await

@@ -5,6 +5,13 @@ use crate::store::{AuditEvent, Result};
 use dataengine::definition::{EventKind, Level, Names};
 use serde::{Deserialize, Serialize};
 
+/// Whose alerts somebody may see.
+pub struct Allowed {
+    pub sources: Vec<String>,
+    /// Rules around layers that are closed to them.
+    pub hidden: Vec<String>,
+}
+
 /// Where a rule looks.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -127,21 +134,22 @@ pub trait EventStore {
     fn watch_delete(&self, org: &str, id: &str, e: AuditEvent) -> Result<()>;
 
     /// Newest first, only of `sources`.
+    /// Of the sources and rules in `from`.
     fn alerts(
         &self,
         org: &str,
-        sources: &[String],
+        from: &Allowed,
         state: AlertState,
         before: Option<i64>,
         limit: u32,
     ) -> Result<Vec<Alert>>;
     /// How many nobody has acknowledged.
-    fn alerts_open(&self, org: &str, sources: &[String]) -> Result<u64>;
+    fn alerts_open(&self, org: &str, from: &Allowed) -> Result<u64>;
     /// The first acknowledgement stays: a second one changes nothing.
     fn alert_ack(
         &self,
         org: &str,
-        sources: &[String],
+        from: &Allowed,
         id: &str,
         by: &str,
         e: AuditEvent,

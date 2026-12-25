@@ -132,7 +132,8 @@ impl Pictures {
         let mut c = Connection::open_with_flags(address(&file), flags).map_err(failed)?;
         let (opened, end) = (Instant::now(), Arc::new(AtomicU64::new(TIME)));
         let last = end.clone();
-        let stop = move || opened.elapsed().as_secs() > last.load(Relaxed);
+        let stop =
+            move || crate::net::cancelled() || opened.elapsed().as_secs() > last.load(Relaxed);
         c.progress_handler(STEPS, Some(stop)).map_err(failed)?;
         for (what, most) in [
             (Limit::SQLITE_LIMIT_LENGTH, MAX_TILE + 10_000),
@@ -255,6 +256,10 @@ impl Pictures {
     }
 
     pub fn each(&self, layer: &str, day: i64, raster: &Raster, f: Take) -> Result<(), FormatError> {
+        let failed = |e| match crate::net::cancelled() {
+            true => FormatError::Cancelled,
+            false => failed(e),
+        };
         for date in self.dates(layer, day, raster) {
             self.again();
             let sql = match date {

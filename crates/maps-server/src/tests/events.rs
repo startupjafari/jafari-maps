@@ -350,6 +350,21 @@ async fn rules_around_a_layer_and_what_is_near() {
     let app = s.handle.app.clone();
     round(&app).await;
     assert_eq!(ids(&alerts(&mut owner, "open").await), ["a/near"]);
+    // Who may not see the layer is not told where it is.
+    let set = |role: &str| json!({"access": {"role": role, "users": null}});
+    let path = format!("/api/v1/layers/{layer}");
+    assert_eq!(
+        alerts(&mut viewer, "open").await.as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(owner.json("PATCH", &path, set("admin")).await.status, 200);
+    let r = viewer.get("/api/v1/alerts?state=open").await.json();
+    assert_eq!((&r["alerts"], &r["open"]), (&json!([]), &json!(0)));
+    assert_eq!(
+        alerts(&mut owner, "open").await.as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(owner.json("PATCH", &path, set("viewer")).await.status, 200);
 
     let near = "/api/v1/events/a/near/nearby?radius_km=50";
     let r = viewer.get(near).await.json();

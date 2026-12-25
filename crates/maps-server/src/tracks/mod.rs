@@ -25,6 +25,9 @@ pub const SWEEP: Duration = Duration::from_secs(3600);
 /// Looking again at the same within this time is the same look: a page asks
 /// for the last positions every few seconds.
 const LOOK: i64 = 600;
+
+/// When somebody looked, and at which time of the device, milliseconds.
+type Look = (i64, (i64, i64));
 /// Free space below which nothing is collected any more.
 const SPACE: u64 = 1 << 30;
 const SPACE_EVERY: Duration = Duration::from_secs(30);
@@ -34,7 +37,7 @@ pub struct Tracks {
     /// Writes one request after another; what does not fit in its queue is
     /// refused, so that a flood of points stops nothing else.
     pub writer: Pool,
-    looks: Mutex<HashMap<(String, String), i64>>,
+    looks: Mutex<HashMap<(String, String), Look>>,
     space: Mutex<Option<(Instant, bool)>>,
     state_dir: PathBuf,
 }
@@ -113,22 +116,24 @@ impl App {
         ))
     }
 
-    /// Records a look at positions before they are given out.
-    pub fn track_look(&self, e: AuditEvent) -> ApiResult<()> {
+    /// Records a look at positions before they are given out. A longer time than
+    /// the recorded one is another look; `to` that moves with the clock is not.
+    pub fn track_look(&self, e: AuditEvent, span: (i64, i64)) -> ApiResult<()> {
         let who = e.actor_id.clone().unwrap_or_default();
         let what = format!("{} {}", e.action, e.target.as_deref().unwrap_or_default());
         let key = (who, what);
         let now = now();
         {
             let mut all = self.tracks.looks.lock().unwrap_or_else(|e| e.into_inner());
-            all.retain(|_, t| now - *t < LOOK);
-            if all.contains_key(&key) {
+            all.retain(|_, l| now - l.0 < LOOK);
+            let more = LOOK * 1000;
+            if (all.get(&key)).is_some_and(|(_, l)| span.0 >= l.0 - more && span.1 <= l.1 + more) {
                 return Ok(());
             }
         }
         self.store.audit(e)?;
         let mut all = self.tracks.looks.lock().unwrap_or_else(|e| e.into_inner());
-        all.insert(key, now);
+        all.insert(key, (now, span));
         Ok(())
     }
 

@@ -3,7 +3,7 @@
 use super::{SqliteStore, changed, watch_context};
 use crate::crypto::new_id;
 use crate::events::store::{
-    Alert, AlertState, Applied, EventStore, Found, Rule, TrackSettings, Watch,
+    Alert, AlertState, Allowed, Applied, EventStore, Found, Rule, TrackSettings, Watch,
 };
 use crate::store::{AuditEvent, Result, StoreError};
 use anyhow::Context;
@@ -181,7 +181,7 @@ impl EventStore for SqliteStore {
     fn alerts(
         &self,
         org: &str,
-        sources: &[String],
+        from: &Allowed,
         state: AlertState,
         before: Option<i64>,
         limit: u32,
@@ -194,18 +194,29 @@ impl EventStore for SqliteStore {
         let c = self.read();
         let mut s = c.prepare_cached(&format!(
             "SELECT {ALERT} FROM alerts WHERE org = ?1 AND seq < ?2 {state}
-             AND source IN (SELECT value FROM json_each(?3)) ORDER BY seq DESC LIMIT ?4"
+             AND source IN (SELECT value FROM json_each(?3))
+             AND watch NOT IN (SELECT value FROM json_each(?5)) ORDER BY seq DESC LIMIT ?4"
         ))?;
         let before = before.unwrap_or(i64::MAX);
-        let rows = s.query_map(params![org, before, json(&sources)?, limit], alert_row)?;
+        let rows = s.query_map(
+            params![
+                org,
+                before,
+                json(&from.sources)?,
+                limit,
+                json(&from.hidden)?
+            ],
+            alert_row,
+        )?;
         rows.map(|r| alert(r?)).collect()
     }
 
-    fn alerts_open(&self, org: &str, sources: &[String]) -> Result<u64> {
+    fn alerts_open(&self, org: &str, from: &Allowed) -> Result<u64> {
         let n: i64 = self.read().query_row(
             "SELECT count(*) FROM alerts WHERE org = ?1 AND acked IS NULL
-             AND source IN (SELECT value FROM json_each(?2))",
-            params![org, json(&sources)?],
+             AND source IN (SELECT value FROM json_each(?2))
+             AND watch NOT IN (SELECT value FROM json_each(?3))",
+            params![org, json(&from.sources)?, json(&from.hidden)?],
             |r| r.get(0),
         )?;
         Ok(n as u64)
@@ -214,7 +225,7 @@ impl EventStore for SqliteStore {
     fn alert_ack(
         &self,
         org: &str,
-        sources: &[String],
+        from: &Allowed,
         id: &str,
         by: &str,
         e: AuditEvent,
@@ -225,8 +236,7 @@ impl EventStore for SqliteStore {
                 let sql = format!("SELECT {ALERT} FROM alerts WHERE org = ?1 AND id = ?2");
                 let row = tx.query_row(&sql, [org, id], alert_row).optional()?;
                 let a = alert(row.ok_or(StoreError::NotFound)?)?;
-                sources
-                    .contains(&a.source)
+                (from.sources.contains(&a.source) && !from.hidden.contains(&a.watch))
                     .then_some(a)
                     .ok_or(StoreError::NotFound)
             };

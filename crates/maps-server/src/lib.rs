@@ -362,6 +362,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
     ));
     let watcher = tokio::spawn(watch_files(app.clone(), certs, stopped.clone()));
     let people = tokio::spawn(watch_people(app.clone(), stopped.clone()));
+    tokio::spawn(sweep_tracks(app.clone(), stopped.clone()));
     let events = tokio::spawn(watch_events(app.clone(), stopped));
     tracing::info!(%addr, tls = app.config.tls.is_some(), "listening");
     if !app.config.https() && !addr.ip().is_loopback() {
@@ -425,19 +426,30 @@ async fn watch_people(app: Arc<App>, mut stop: watch::Receiver<bool>) {
     }
 }
 
-/// Compares events with the rules of organizations and forgets old tracks.
-async fn watch_events(app: Arc<App>, mut stop: watch::Receiver<bool>) {
-    let mut seen = events::check::Seen::default();
-    let mut swept: Option<Instant> = None;
+/// Forgets old tracks; apart from the rules, which may take their time.
+async fn sweep_tracks(app: Arc<App>, mut stop: watch::Receiver<bool>) {
     loop {
         let a = app.clone();
-        let sweep = swept.is_none_or(|t| t.elapsed() >= tracks::SWEEP);
+        match tokio::task::spawn_blocking(move || a.sweep_tracks()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => tracing::error!(error = %format!("{e:#}"), "cannot forget old tracks"),
+            Err(e) => tracing::error!(error = %e, "forgetting old tracks failed"),
+        }
+        tokio::select! {
+            () = tokio::time::sleep(tracks::SWEEP) => {}
+            () = serve::stopped(&mut stop) => return,
+        }
+    }
+}
+
+/// Compares events with the rules of organizations.
+async fn watch_events(app: Arc<App>, mut stop: watch::Receiver<bool>) {
+    let mut seen = events::check::Seen::default();
+    loop {
+        let a = app.clone();
         let done = tokio::task::spawn_blocking(move || {
             if let Err(e) = a.check_events(&mut seen) {
                 tracing::error!(error = %format!("{e:#}"), "cannot check the events");
-            }
-            if sweep && let Err(e) = a.sweep_tracks() {
-                tracing::error!(error = %format!("{e:#}"), "cannot forget old tracks");
             }
             seen
         });
@@ -448,9 +460,6 @@ async fn watch_events(app: Arc<App>, mut stop: watch::Receiver<bool>) {
                 events::check::Seen::default()
             }
         };
-        if sweep {
-            swept = Some(Instant::now());
-        }
         tokio::select! {
             () = tokio::time::sleep(app.config.reload_interval) => {}
             () = serve::stopped(&mut stop) => return,

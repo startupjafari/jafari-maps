@@ -128,13 +128,144 @@ pub fn reach(b: [f64; 4], km: f64) -> [f64; 4] {
     }
 }
 
+/// So many edges are looked at together.
+const EDGES: usize = 64;
+
+/// A part of a line or a ring.
+pub struct Piece {
+    points: Vec<Point>,
+    /// South and north.
+    lat: [f64; 2],
+    /// Outside of it nothing is near.
+    reach: [f64; 4],
+}
+
+/// An object cut into pieces: a border of 300 000 vertices is asked about ten
+/// thousand events. Says the same as [`between`].
+pub enum Pieces {
+    Point(Shape),
+    Lines(Vec<Piece>),
+    /// Of every polygon all rings.
+    Areas(Vec<Vec<Piece>>),
+}
+
+fn holds(b: &[f64; 4], p: Point) -> bool {
+    b[0] <= p[0] && p[0] <= b[2] && b[1] <= p[1] && p[1] <= b[3]
+}
+
+impl Pieces {
+    fn new(s: Shape, km: f64) -> Self {
+        let cut = |lines: Vec<Vec<Point>>, closed: bool| {
+            let mut out = Vec::new();
+            for mut l in lines {
+                if closed && let Some(p) = l.first().copied() {
+                    l.push(p);
+                }
+                let mut from = 0;
+                while from < l.len() {
+                    // The next piece begins where this one ends.
+                    let to = (from + EDGES + 1).min(l.len());
+                    let points = l[from..to].to_vec();
+                    let shape = Shape::LineString(points.clone());
+                    let b = bounds(&shape);
+                    out.push(Piece {
+                        points,
+                        lat: [b[1], b[3]],
+                        reach: reach(b, km),
+                    });
+                    if to == l.len() {
+                        break;
+                    }
+                    from = to - 1;
+                }
+            }
+            out
+        };
+        match s {
+            Shape::Point(_) => Self::Point(s),
+            Shape::LineString(l) => Self::Lines(cut(vec![l], false)),
+            Shape::MultiLineString(l) => Self::Lines(cut(l, false)),
+            Shape::Polygon(r) => Self::Areas(vec![cut(r, true)]),
+            Shape::MultiPolygon(all) => {
+                Self::Areas(all.into_iter().map(|r| cut(r, true)).collect())
+            }
+        }
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Piece> {
+        let (lines, areas) = match self {
+            Self::Point(_) => (&[][..], &[][..]),
+            Self::Lines(l) => (&l[..], &[][..]),
+            Self::Areas(a) => (&[][..], &a[..]),
+        };
+        lines.iter().chain(areas.iter().flatten())
+    }
+
+    fn near(&self, p: Point, km: f64) -> bool {
+        if let Self::Point(s) = self {
+            return distance(p, s) <= km;
+        }
+        if let Self::Areas(all) = self {
+            let inside = |rings: &Vec<Piece>| {
+                let mut odd = false;
+                for r in rings {
+                    if r.lat[0] <= p[1] && p[1] <= r.lat[1] {
+                        odd ^= crosses(p, &r.points);
+                    }
+                }
+                odd
+            };
+            if all.iter().any(inside) {
+                return true;
+            }
+        }
+        self.all()
+            .any(|r| holds(&r.reach, p) && to_line(p, &r.points, false) <= km)
+    }
+
+    /// `event` with its box.
+    fn within(&self, position: Point, event: Option<(&Shape, [f64; 4])>, km: f64) -> bool {
+        if self.near(position, km) {
+            return true;
+        }
+        let Some((e, b)) = event else { return false };
+        let mut found = false;
+        each(e, &mut |p| found = found || self.near(p, km));
+        if found {
+            return true;
+        }
+        if let Self::Point(Shape::Point(p)) = self {
+            return distance(*p, e) <= km;
+        }
+        let touch = |r: &Piece| {
+            r.reach[0] <= b[2] && b[0] <= r.reach[2] && r.reach[1] <= b[3] && b[1] <= r.reach[3]
+        };
+        self.all()
+            .filter(|r| touch(r))
+            .any(|r| r.points.iter().any(|p| distance(*p, e) <= km))
+    }
+}
+
+/// Whether a ray to the east crosses the line an odd number of times.
+fn crosses(p: Point, line: &[Point]) -> bool {
+    let mut odd = false;
+    for w in line.windows(2) {
+        let (last, q) = (w[0], w[1]);
+        if (q[1] > p[1]) != (last[1] > p[1]) {
+            let x = (last[0] - q[0]) * (p[1] - q[1]) / (last[1] - q[1]) + q[0];
+            odd ^= p[0] < x;
+        }
+    }
+    odd
+}
+
 /// Where a rule looks, ready for many questions.
 pub enum Region {
     Everywhere,
     Near {
         km: f64,
         /// With the boxes outside of which it cannot be near.
-        shapes: Vec<([f64; 4], Shape)>,
+        shapes: Vec<([f64; 4], Pieces)>,
     },
 }
 
@@ -143,14 +274,14 @@ impl Region {
         let s = Shape::Polygon(vec![ring.to_vec()]);
         Self::Near {
             km: 0.0,
-            shapes: vec![(bounds(&s), s)],
+            shapes: vec![(bounds(&s), Pieces::new(s, 0.0))],
         }
     }
 
     pub fn near(shapes: Vec<Shaped>, km: f64) -> Self {
         let shapes = shapes
             .into_iter()
-            .map(|s| (reach(bounds(&s.shape), km), s.shape));
+            .map(|s| (reach(bounds(&s.shape), km), Pieces::new(s.shape, km)));
         Self::Near {
             km,
             shapes: shapes.collect(),
@@ -167,7 +298,7 @@ impl Region {
                 && e[0] <= b[2]
                 && b[1] <= e[3]
                 && e[1] <= b[3]
-                && between(position, event, s) <= *km
+                && s.within(position, event.map(|s| (s, e)), *km)
         })
     }
 }
@@ -213,6 +344,48 @@ mod tests {
         let l = Shape::LineString(vec![[179.9, 0.0], [179.9, 1.0]]);
         let d = distance([-179.9, 0.5], &l);
         assert!((22.0..22.5).contains(&d), "{d}");
+    }
+
+    #[test]
+    fn pieces_say_the_same_as_the_whole() {
+        // A border with bays and a hole, and an event at every place around.
+        let ring = |n: usize, r: f64, x: f64| -> Vec<Point> {
+            let at = |i| {
+                let a = i as f64 / n as f64 * std::f64::consts::TAU;
+                let r = r * (1.0 + 0.3 * (a * 17.0).sin());
+                [x + r * a.cos(), 48.0 + r * a.sin()]
+            };
+            (0..n).map(at).collect()
+        };
+        let area = vec![ring(3000, 4.0, 67.0), ring(500, 1.0, 67.0)];
+        let shapes = [
+            Shape::MultiPolygon(vec![area.clone(), vec![ring(200, 1.0, 75.0)]]),
+            Shape::Polygon(area),
+            Shape::LineString(ring(1000, 3.0, 67.0)),
+            Shape::LineString(ring(1000, 3.0, 179.0)),
+            Shape::Point([67.0, 48.0]),
+        ];
+        let (mut near, mut far) = (0, 0);
+        for s in shapes {
+            for km in [0.0, 25.0, 300.0] {
+                let one = Shaped {
+                    index: 0,
+                    name: None,
+                    shape: s.clone(),
+                };
+                let r = Region::near(vec![one], km);
+                for i in 0..400 {
+                    let p = [60.0 + (i % 20) as f64 * 0.91, 41.0 + (i / 20) as f64 * 0.73];
+                    let e = Shape::Polygon(vec![square(p[0], p[1], 0.4)]);
+                    for e in [None, Some(&e)] {
+                        let is = between(p, e, &s) <= km;
+                        assert_eq!(r.has(p, e), is, "{p:?} {km} {}", e.is_some());
+                        *(if is { &mut near } else { &mut far }) += 1;
+                    }
+                }
+            }
+        }
+        assert!(near > 1000 && far > 1000, "{near} {far}");
     }
 
     #[test]

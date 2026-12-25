@@ -11,6 +11,7 @@ use crate::store::{Reader, Role, StoreError, now};
 use dataengine::SourceState;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// An event that is older than its rule by more than this makes no alert:
 /// a new rule must not begin with a month of old earthquakes.
@@ -19,17 +20,32 @@ const BEFORE: i64 = 86_400;
 const FORGET: i64 = 365 * 86_400;
 /// Everything again after this, also what ended by its own time.
 const AGAIN: i64 = 600;
+/// What the rules of one organization may take in a round. The rest waits for
+/// the next one, those that have waited longest first.
+const TURN: Duration = Duration::from_secs(5);
 
 /// What was compared last: rule and source → their versions.
 #[derive(Default)]
 pub struct Seen {
-    done: HashMap<(String, String), String>,
-    all: i64,
+    done: HashMap<(String, String), (String, i64)>,
+    forgot: i64,
+}
+
+impl Seen {
+    /// When a rule was compared last, with the source that waits longest.
+    fn last(&self) -> HashMap<String, i64> {
+        let mut out = HashMap::new();
+        for ((w, _), (_, at)) in &self.done {
+            let t = out.entry(w.clone()).or_insert(*at);
+            *t = (*at).min(*t);
+        }
+        out
+    }
 }
 
 /// For work of the server itself: who may see an alert is asked when it is
 /// shown.
-const SERVER: Reader = Reader {
+pub const SERVER: Reader = Reader {
     role: Role::Owner,
     user: None,
 };
@@ -110,13 +126,12 @@ impl App {
         let Some(engine) = &self.engine else {
             return Ok(());
         };
-        let watches = self.store.watches_on()?;
+        let mut watches = self.store.watches_on()?;
         let state = self.layer_state()?;
         self.events.cache.keep(&state.sources);
         let now = now();
-        if now - seen.all >= AGAIN || now < seen.all {
-            seen.all = now;
-            seen.done.clear();
+        if now - seen.forgot >= AGAIN || now < seen.forgot {
+            seen.forgot = now;
             self.store.alerts_forget(now - FORGET)?;
         }
         let live: HashSet<&str> = watches.iter().map(|(_, w)| &w.id[..]).collect();
@@ -129,6 +144,9 @@ impl App {
         skipped.retain(|(w, _), _| live.contains(&w[..]));
         drop(skipped);
 
+        let last = seen.last();
+        watches.sort_by_key(|(_, w)| last.get(&w.id).copied().unwrap_or(0));
+        let mut spent: HashMap<&str, Duration> = HashMap::new();
         let mut layers = Layers::default();
         for (org, w) in &watches {
             let layer = match &w.rule.area {
@@ -156,9 +174,14 @@ impl App {
                 }
                 let place = (w.id.clone(), s.definition.id.clone());
                 let key = format!("{} {layer} {}", w.updated, version(s));
-                if seen.done.get(&place) == Some(&key) {
+                let same = |(k, at): &(String, i64)| *k == key && (0..AGAIN).contains(&(now - at));
+                if seen.done.get(&place).is_some_and(same) {
                     continue;
                 }
+                if spent.get(&org[..]).is_some_and(|t| *t >= TURN) {
+                    break;
+                }
+                let start = Instant::now();
                 let (items, _) = match self.events.cache.get(engine, s) {
                     Ok(i) => i,
                     Err(dataengine::Error::NotFound) => continue,
@@ -196,7 +219,8 @@ impl App {
                     Err(StoreError::NotFound) => break,
                     Err(e) => return Err(e.into()),
                 }
-                seen.done.insert(place, key);
+                seen.done.insert(place, (key, now));
+                *spent.entry(org).or_default() += start.elapsed();
             }
         }
         Ok(())

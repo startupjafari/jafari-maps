@@ -1047,6 +1047,8 @@ impl Core {
         }
         let cancel = self.begin(id)?;
         let out = self.run_of_file(id, |r| {
+            // A file without an index is read through for every day.
+            let _flag = crate::net::Cancelling::new(Some(cancel.clone()));
             let done = self.take_pictures(&e, file, r, &mut |done, all| {
                 go(done, all) && !cancel.load(Relaxed)
             });

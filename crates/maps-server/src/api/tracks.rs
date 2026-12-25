@@ -344,7 +344,7 @@ pub async fn latest(
         let app = &*shared;
         let org = p.org()?;
         let days = app.tracks_on(org)?.days;
-        app.track_look(p.event("track.latest", ip))?;
+        app.track_look(p.event("track.latest", ip), (0, 0))?;
         let list = match app.track_db(false).map_err(ApiError::internal)? {
             Some(db) => db.latest(org, &p.reader(), cutoff(days))?,
             None => Vec::new(),
@@ -417,7 +417,8 @@ pub async fn track(
         // Nobody has looked at what does not exist.
         let id = db.device(org, &who, &device)?.id;
         let e = p.event("track.read", ip).target(&id);
-        app.track_look(e.details(json!({ "from": time_ms(from), "to": time_ms(to) })))?;
+        let e = e.details(json!({ "from": time_ms(from), "to": time_ms(to) }));
+        app.track_look(e, (from, to))?;
         let span = (from.max(oldest), to);
         let (d, points, next) =
             db.track(org, &who, &device, span, i64::from(step) * 1000, limit)?;
