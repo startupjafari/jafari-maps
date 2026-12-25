@@ -40,6 +40,9 @@ test('both are switched beside the looks of the map and stay in the address', as
   await expect(page).toHaveURL(/fly=satellites,aircraft/);
   await expect(plate(page, 'Спутники')).toContainText('3 спутника');
   await expect(plate(page, 'Самолёты')).toContainText('1 самолёт');
+  // The column lies over the plates until the mouse leaves it.
+  await page.mouse.move(600, 500);
+  await expect(page.locator('#styles')).toBeHidden();
   await plate(page, 'Спутники').getByRole('button', { name: /Интернет/ }).click();
   await expect(plate(page, 'Спутники')).toContainText('1 спутник');
   await plate(page, 'Спутники').getByRole('button', { name: /Казахстан/ }).click();

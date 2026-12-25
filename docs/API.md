@@ -421,6 +421,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `GET …/{id}/forecast?lon=&lat=` | прогноз модели в точке: `issued` — начало выпуска, `fields` — поля и единицы, `times` — значения по срокам; `scope` ключа — `search` |
 | `GET /api/v1/live/satellites` | действующие спутники: `names`, `kind` (номера в `kinds`), `orbits` — строки чисел для SGP4; `ETag`; `scope` ключа — `tiles` |
 | `GET /api/v1/live/satellites/{id}` | карточка по номеру NORAD: владелец, запуск, орбита; `scope` ключа — `search` |
+| `GET /api/v1/live/passes?lon=&lat=&satellite=` | пролёты выше 10°: станции и спутники Казахстана на 48 ч или один спутник на 5 суток. `lit` — освещён в тёмном небе, `eye` — видно глазом (только станции), `always` — не заходят, `outdated` — орбиты устарели; `scope` ключа — `search` |
 | `GET /api/v1/live/aircraft?lon=&lat=&radius=` | самолёты вокруг места, до 4000 км; без параметров — самые частые модели по всему миру. `next` — через сколько секунд спросить снова, `unknown` — участков ещё не запрошено, `spent` — норма источника исчерпана; `scope` ключа — `search` |
 | `GET /api/v1/themes`, `POST`, `PATCH …/{id}`, `DELETE …/{id}` | свои тематические слои |
 
