@@ -19,7 +19,7 @@ function useLayerSources(): LayerSource[] {
   const hexes = useNav((n) => n.hexes);
   const dataset = useDataset();
   const style = useStyle();
-  const { day, night } = useGlobePictures();
+  const { far, day, night } = useGlobePictures();
   return useMemo(() => {
     const ground = STYLE_FACTS[style].picture ? groundPictures(list ?? []) : [];
     const own = new Set((dataset?.attribution ?? []).map((a) => a.text));
@@ -27,9 +27,9 @@ function useLayerSources(): LayerSource[] {
     // What the cells of the analytics are counted from.
     const people = !!hexes && hexes.measure !== 'count' && hexes.measure !== 'density';
     const counted = (l: CatalogLayer) => !!hexes && (l.theme === 'population' ? people && l.status !== 'empty' : isOn(l, hexes.layers));
-    for (const l of list ?? []) if (l.origin === 'source' && l.source && (isOn(l, choices) || counted(l) || ground.includes(l) || l === day || l === night) && !own.has(l.source.attribution)) found.set(l.source.attribution, l.source);
+    for (const l of list ?? []) if (l.origin === 'source' && l.source && (isOn(l, choices) || counted(l) || ground.includes(l) || (far && (l === day || l === night))) && !own.has(l.source.attribution)) found.set(l.source.attribution, l.source);
     return [...found.values()];
-  }, [list, choices, hexes, dataset, style, day, night]);
+  }, [list, choices, hexes, dataset, style, far, day, night]);
 }
 
 /** The other sources of the map and those of the layers. Without room for the names, one link leads to all of them. */

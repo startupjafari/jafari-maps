@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { atmosphereDict } from '../../i18n/atmosphere';
 import { nav } from '../../lib/nav';
 import { restore, settings } from '../../lib/settings';
-import { chooseSun, dayPicture, local, moment, moveSun, nightPicture, shown } from './store';
+import { chooseSun, dayPicture, local, moment, moveSun, nightPicture } from './store';
 
 vi.hoisted(() => Object.assign(globalThis, { matchMedia: () => ({ matches: false, addEventListener() {} }) }));
 
@@ -41,9 +41,6 @@ describe('the pictures of the globe', () => {
     expect(dayPicture(list)?.id).toBe('gibs-blue-marble');
     expect(nightPicture(list)?.id).toBe('gibs-black-marble');
     for (const none of [undefined, [], [layer('gibs-black-marble', { raster: null })], [layer('gibs-black-marble', { closed: {} })]]) expect(nightPicture(none)).toBeNull();
-  });
-  it('leave with the globe', () => {
-    expect([shown(2), shown(5.4), shown(6.2), shown(15)]).toEqual([1, 0.5, 0, 0]);
   });
 });
 

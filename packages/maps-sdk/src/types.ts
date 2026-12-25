@@ -351,8 +351,16 @@ export interface ImageOverlay {
   maxZoom: number;
   /** Nothing is asked for or drawn outside. */
   bounds: Bounds;
+  /** A part of `bounds` that has deeper tiles, down to its own `maxZoom`. Around it, and where it has nothing, the last tiles of the rest are stretched. */
+  detail?: { bounds: Bounds; maxZoom: number } | null;
   /** 0..1, default 1. */
   opacity?: number;
+  /**
+   * Two zooms of the map: at the first the layer is not there, at the second it is whole, and in between it comes in evenly. The second may
+   * be the smaller one. It is part of the frame, so it never lags behind a fast zoom. The tiles of zooms 0 to 2 of a layer that is there from
+   * afar are loaded in advance and kept, at most 21 of them, 5.5 MB.
+   */
+  fade?: readonly [none: number, all: number] | null;
   /** Among pictures: larger is above. Default 0. */
   order?: number;
   /**

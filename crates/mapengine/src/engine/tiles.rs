@@ -1,14 +1,19 @@
 //! Tiles of the map: arrival, choice for a view, eviction.
 
 use super::Engine;
-use crate::camera::View;
-use crate::cover::{Piece, Placement, WORLD_ZOOM, cover, resolve};
+use crate::camera::{View, World};
+use crate::cover::{Coverage, Piece, Placement, WORLD_ZOOM, base, cover, resolve};
 use crate::prepare::{Block, LabelSource, Prepared, prepare_blob};
 use crate::relief;
 use crate::render::GpuTile;
 use geocore::TileId;
 use geoformat::tile::Tile;
 use std::sync::Arc;
+
+/// Tiles of the map and of the heights down to this zoom are loaded before they
+/// are seen and never leave: a fast zoom out ends on a whole globe. Five of
+/// each kind.
+pub(super) const BASE: u8 = 1;
 
 pub(super) enum Slot {
     Ready(Box<Loaded>),
@@ -39,6 +44,30 @@ impl Engine {
     /// this list is no longer needed: its download may be cancelled.
     pub fn wanted(&self) -> &[TileId] {
         &self.wanted
+    }
+
+    /// Coarse tiles of the map that no view needs yet; [`Engine::idle`] does
+    /// not wait for them.
+    pub fn ahead(&self) -> Vec<TileId> {
+        // The overview is of the whole planet, whatever the bounds are.
+        let world = Coverage {
+            min: World { x: 0.0, y: 0.0 },
+            max: World { x: 1.0, y: 1.0 },
+            ..self.data
+        };
+        base(&world, BASE)
+            .filter(|id| !self.tiles.contains_key(id) && !self.wanted.contains(id))
+            .collect()
+    }
+
+    /// The same for the heights.
+    pub fn terrain_ahead(&self) -> Vec<TileId> {
+        let store = self.terrain.as_ref().filter(|_| self.relief_shown());
+        store.map_or(Vec::new(), |s| {
+            base(&s.data, BASE)
+                .filter(|id| !s.tiles.contains_key(id) && !self.terrain_wanted.contains(id))
+                .collect()
+        })
     }
 
     /// A tile prepared by [`crate::prepare::prepare`] elsewhere.
@@ -81,9 +110,14 @@ impl Engine {
     }
 
     pub(super) fn arrived(&mut self, id: TileId, s: Slot) {
+        // One that is loaded ahead changes nothing on the screen.
+        let unseen = self.wanted.is_empty() && !self.dirty && id.z <= BASE;
         self.wanted.retain(|w| *w != id);
         self.tiles.insert(id, s);
         self.decoded.retain(|d| d.0 != id);
+        if unseen {
+            return;
+        }
         self.edition += 1;
         self.dirty = true;
         self.place_again = true;
@@ -141,7 +175,7 @@ impl Engine {
                     continue;
                 };
                 total += t.bytes();
-                if t.used < self.frame {
+                if t.used < self.frame && (kind != 0 || id.z > BASE) {
                     old.push((t.used, kind, *id, t.bytes()));
                 }
             }
@@ -152,7 +186,7 @@ impl Engine {
                 continue;
             };
             total += h.bytes();
-            if h.used < self.frame {
+            if h.used < self.frame && id.z > BASE {
                 old.push((h.used, 2, *id, h.bytes()));
             }
         }

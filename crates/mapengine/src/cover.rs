@@ -32,11 +32,37 @@ impl Coverage {
         }
     }
 
+    /// As [`Coverage::touches`], but a common edge is not enough.
+    pub fn overlaps(&self, id: TileId) -> bool {
+        let n = f64::from(1u32 << id.z);
+        let (x, y) = (f64::from(id.x) / n, f64::from(id.y) / n);
+        let gap = 1e-9 / n;
+        x + gap < self.max.x
+            && x + 1.0 / n > self.min.x + gap
+            && y + gap < self.max.y
+            && y + 1.0 / n > self.min.y + gap
+    }
+
     pub fn touches(&self, id: TileId) -> bool {
         let n = f64::from(1u32 << id.z);
         let (x, y) = (f64::from(id.x) / n, f64::from(id.y) / n);
         x <= self.max.x && x + 1.0 / n >= self.min.x && y <= self.max.y && y + 1.0 / n >= self.min.y
     }
+}
+
+/// Every tile of the zooms from `min_zoom` of the data to `last` that has a
+/// part of it, coarse ones first: what a view of the whole globe needs.
+pub fn base(data: &Coverage, last: u8) -> impl Iterator<Item = TileId> + '_ {
+    (data.min_zoom..=last.min(data.max_zoom)).flat_map(move |z| {
+        let n = 1u32 << z;
+        (0..n * n)
+            .map(move |i| TileId {
+                z,
+                x: i % n,
+                y: i / n,
+            })
+            .filter(|id| data.overlaps(*id))
+    })
 }
 
 /// Datasets carry an overview of the whole planet up to this zoom; deeper

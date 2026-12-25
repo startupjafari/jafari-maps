@@ -475,15 +475,25 @@ impl Engine {
         self.pictures.wanted(id)
     }
 
+    /// Coarse tiles of a layer that no view needs yet; [`Engine::idle`] does
+    /// not wait for them.
+    pub fn picture_ahead(&self, id: &str) -> &[TileId] {
+        self.pictures.ahead(id)
+    }
+
     /// A square of RGBA with straight alpha; `None`: nothing here. False when
     /// the picture has a wrong size.
     pub fn picture_ready(&mut self, id: &str, tile: TileId, rgba: Option<Vec<u8>>) -> bool {
         let given = rgba.is_some();
         let gpu = rgba.and_then(|p| self.renderer.upload_picture(p));
         let good = gpu.is_some() == given;
+        // One that is loaded ahead changes nothing on the screen.
+        let unseen = self.pictures.wanted(id).is_empty() && !self.dirty;
         self.pictures.arrived(id, tile, gpu, self.frame);
-        self.edition += 1;
-        self.dirty = true;
+        if !unseen {
+            self.edition += 1;
+            self.dirty = true;
+        }
         good
     }
 

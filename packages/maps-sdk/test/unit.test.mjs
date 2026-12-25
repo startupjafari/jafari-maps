@@ -186,6 +186,13 @@ test('pictures: options are checked and only the own server is asked', () => {
   assert.ok(sameTiles(make(), make({ opacity: 0.2, order: 4 })));
   assert.ok(!sameTiles(make(), make({ url: (z, x, y) => `api/v1/i/2/${z}/${x}/${y}` })));
   assert.ok(!sameTiles(make(), make({ maxZoom: 7 })));
+  // The part with deeper tiles belongs to the layer: it does not come and go with the view. Fading asks for nothing.
+  const detail = { bounds: [60, 41, 70, 50], maxZoom: 9 };
+  assert.deepEqual([...make({ detail }).detail], [60, 41, 70, 50, 9]);
+  assert.ok(sameTiles(make({ detail }), make({ detail: { ...detail }, fade: [5.5, 6.5] })));
+  assert.ok(!sameTiles(make(), make({ detail })) && !sameTiles(make({ detail }), make({ detail: { ...detail, maxZoom: 8 } })));
+  assert.deepEqual([[...make({ fade: [6.2, 4.6] }).fade], [...make().fade]], [[6.2, 4.6], []]);
+  for (const b of [{ fade: [1] }, { fade: [1, NaN] }, { detail: { bounds: [2, 0, 1, 1], maxZoom: 9 } }, { detail: { ...detail, maxZoom: 40 } }]) assert.throws(() => make(b), TypeError, JSON.stringify(b));
 });
 
 test('pictures: tiles, gaps, damage, and silence after the layer is gone', async () => {

@@ -83,6 +83,7 @@ map.setOverlay('banks', {
 map.setImageOverlay('rain', {
   url: (z, x, y) => `/api/v1/sources/rain/images/3/${z}/${x}/${y}`, // только тот же сервер
   minZoom: 3, maxZoom: 6, bounds: [46, 40, 88, 56], opacity: 0.6,
+  // detail: { bounds: [66, 42, 72, 46], maxZoom: 9 } — часть, где тайлы глубже; fade: [5.5, 6.5] — появляется между этими масштабами
 });
 
 map.setClassOpacity(['river', 'lake'], 0.3); // имена — CLASS_NAMES; 0 — скрыть, 1 — вернуть
