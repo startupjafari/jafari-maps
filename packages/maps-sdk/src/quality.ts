@@ -1,4 +1,7 @@
-import type { Quality } from './types.js';
+import type { Profile, Quality } from './types.js';
+
+/** What a profile means for sharpness and memory. */
+export const QUALITY_OF: Readonly<Record<Profile, Quality>> = { performance: 'low', balanced: 'auto', ultra: 'high' };
 
 export interface Device {
   /** `devicePixelRatio`. */
@@ -25,10 +28,6 @@ const median = (v: readonly number[]) => [...v].sort((a, b) => a - b)[v.length >
  * map count, and only if the processor is not what takes the time: sharpness would not help it.
  */
 export class Sharpness {
-  /** Bytes for tiles. */
-  readonly budget: number;
-  /** Samples per pixel for edges of areas. */
-  readonly samples: 1 | 4;
   private level = 0;
   /** Levels that were tried again and failed again. */
   private readonly hopeless = new Set<number>();
@@ -38,10 +37,29 @@ export class Sharpness {
   private costs: number[] = [];
   private good = 0;
 
-  constructor(private readonly mode: Quality, private device: Device) {
-    const weak = mode === 'low' || (mode === 'auto' && (device.memory ?? 4) <= 2);
-    this.samples = weak ? 1 : 4;
-    this.budget = (weak ? 96 : (device.memory ?? 4) <= 4 && mode !== 'high' ? 192 : 320) * 2 ** 20;
+  constructor(private mode: Quality, private device: Device) {}
+
+  private get weak(): boolean {
+    return this.mode === 'low' || (this.mode === 'auto' && (this.device.memory ?? 4) <= 2);
+  }
+
+  /** Bytes for tiles. */
+  get budget(): number {
+    return (this.weak ? 96 : (this.device.memory ?? 4) <= 4 && this.mode !== 'high' ? 192 : 320) * 2 ** 20;
+  }
+
+  /** Samples per pixel for edges of areas. */
+  get samples(): 1 | 4 {
+    return this.weak ? 1 : 4;
+  }
+
+  /** What was learnt about the device under another mode does not hold. */
+  use(mode: Quality): void {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    this.level = 0;
+    this.hopeless.clear();
+    this.forget();
   }
 
   /** Pixels per CSS pixel. */

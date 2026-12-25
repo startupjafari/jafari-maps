@@ -88,9 +88,11 @@ map.setImageOverlay('rain', {
 map.setClassOpacity(['river', 'lake'], 0.3); // имена — CLASS_NAMES; 0 — скрыть, 1 — вернуть
 ```
 
-## Цвета, прозрачность, слабые устройства
+## Оформления, цвета, прозрачность, слабые устройства
 
 ```ts
+map.setStyle('terrain'); // midnight, light, satellite, tactical, terrain, mono; снимок для satellite подключают сами: setImageOverlay
+map.setProfile('performance'); // balanced, ultra
 map.setPalette({
   light: { ocean: '#a8d5ff', lake: '#a8d5ff', motorway: { color: '#ffb347', outline: '#d98a1f' }, city: { label: '#222244' } },
   dark: { land: '#101418' },
@@ -101,6 +103,8 @@ map.setDisputedBorders('dashed'); // как их отмечает источни
 ```
 
 Имена — в `PALETTE_NAMES`. Опечатка в имени или цвете — `TypeError`, карта остаётся прежней.
+
+`setPalette` ложится поверх оформления, `setTheme` его снимает.
 
 `quality: 'auto'` (по умолчанию) снижает чёткость, если видеокарта не успевает, и возвращает её, когда может; `'high'` не
 снижает никогда, `'low'` сразу бережёт память и видеокарту. Что происходит сейчас — `map.stats().pixelRatio`.

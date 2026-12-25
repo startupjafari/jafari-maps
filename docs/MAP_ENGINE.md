@@ -180,7 +180,15 @@ JafariMap.setPalette(p: { dark?: Palette; light?: Palette } | null): void;  // n
 MapOptions.palette?: { dark?: Palette; light?: Palette };
 const PALETTE_NAMES: readonly PaletteName[];
 
-// Слабые устройства
+// Оформления: тема, цвета и то, что включается вместе с ними. setPalette ложится поверх, setTheme оформление снимает
+type MapStyle = 'midnight' | 'light' | 'satellite' | 'tactical' | 'terrain' | 'mono';
+JafariMap.setStyle(s: MapStyle): void;
+MapOptions.style?: MapStyle;                                             // важнее theme
+const STYLES: Record<MapStyle, { theme: Theme; relief: Partial<Relief>; picture: boolean /* рассчитано на снимок под линиями */ }>;
+
+// Слабые устройства. profile — то же, что quality, но меняется и на ходу; вместе — TypeError
+MapOptions.profile?: 'performance' | 'balanced' | 'ultra';               // low, auto, high
+JafariMap.setProfile(p: Profile): void;                                  // сглаживание краёв — как при создании карты
 MapOptions.quality?: 'auto' | 'high' | 'low';                            // по умолчанию auto
 MapStats.pixelRatio: number;                                             // с какой плотностью карта рисуется сейчас
 
@@ -239,6 +247,13 @@ class MapsApiError extends Error { code: string; status: number; retryAfter: num
   Полупрозрачные здания сначала рисуются только в глубину, иначе стены просвечивали бы друг через друга.
 - **Палитра.** Имена и допустимые части (`color`, `outline`, `label`) перечислены в `src/palette.ts`; тест в `style.rs` сверяет
   список со стилем движка. `building` без `building_wall` задаёт и цвет стен. Дорожные щитки и значки мест не перекрашиваются.
+- **Оформления** (`src/styles.ts`) — данные: палитра и включённый рельеф. `midnight` и `light` берут цвета темы движка, меняя только подписи. Тест
+  `test/styles.test.mjs` держит контраст каждой подписи не ниже 4,5 к ореолу, к земле, застройке и зданиям (воды — к воде, парков — к зелени) и 3 у
+  линий маршрута и измерения. Свой цвет движка остаётся у дорожных щитков, сияния глобуса и подписей горизонталей (на белом у них 4,46).
+  Рельеф оформления включён, пока оно действует; `setRelief` хранит своё состояние под ним. `satellite` снимок не подключает: это
+  делает приложение через `setImageOverlay`.
+- **Ещё не работает.** `setAtmosphere`, `setSpin`, `setCompare`, `setWind`, `play`, `setSelected`, наложения `flows`, `hexes`, `heat`, поля `light` и
+  `side` растров, `exaggeration` и `slopes` рельефа описаны в типах и отвечают `TypeError('not available')` до своей волны (P2_IMMERSIVE.md).
 - **Чёткость** (`src/quality.ts`). При `auto`, если половина кадров движения идёт реже 30 в секунду, а процессор занят
   меньше половины этого времени, плотность снижается ступенями до 0,75 и 0,55 от исходной, но не ниже 0,75 точки на пиксель CSS.
   Через 180 быстрых кадров подряд — одна попытка вернуться; ступень, которая снова не удалась, больше не пробуется. Память тайлов: 96, 192 или

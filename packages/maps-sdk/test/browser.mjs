@@ -284,6 +284,24 @@ try {
     assert.equal(await page.evaluate(() => document.querySelector('canvas').width), 700);
     await shot(page, 'light-tilted');
   });
+  await check('a style, its colours under those of the application, and the way back', async () => {
+    const land = () => page.evaluate(async () => {
+      await new Promise((r) => (window.map.on('idle', r), window.map.setBuildings3d(true)));
+      return window.map.stats().ambient;
+    });
+    assert.equal(await land(), false);
+    await clear(page);
+    assert.match(await page.evaluate(() => { try { window.map.setStyle('noir'); } catch (e) { return String(e); } }), /TypeError/);
+    for (const style of ['tactical', 'satellite', 'terrain', 'mono', 'midnight', 'light']) {
+      await clear(page);
+      await page.evaluate((s) => window.map.setStyle(s), style);
+      await idle(page);
+      await shot(page, `style-${style}`);
+    }
+    await page.evaluate(() => window.map.setTheme('dark'));
+    for (const call of ["setAtmosphere({ stars: true })", 'setSpin(1)', 'setCompare(0.5)', 'setWind(null)', 'play([])', "setSelected(['w1'])", 'setRelief({ slopes: true })', "setOverlay('f', { type: 'flows', color: '#fff', coordinates: [] })"])
+      assert.match(await page.evaluate((c) => { try { return String(new Function('map', `map.${c}`)(window.map)); } catch (e) { return String(e); } }, call), /TypeError: not available/, call);
+  });
   await check('a lost graphics device comes back with the same view', async () => {
     const before = await camera(page);
     await clear(page);
