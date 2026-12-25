@@ -8,6 +8,7 @@ mod contract;
 mod data_center;
 mod directory;
 mod factor;
+mod fields;
 mod layers;
 mod maintenance;
 mod mapdata;

@@ -1226,6 +1226,26 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/data/pictures:
+    get:
+      tags: [data]
+      operationId: pictureFiles
+      summary: Файлы снимков в каталоге сервера
+      x-role: admin
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/PictureFile' } }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/data/packages/{file}:
     delete:
       tags: [data]
@@ -1862,12 +1882,18 @@ paths:
         - session: []
       parameters:
         - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SyncSource' }
       responses:
         '202':
           description: В очереди
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SourceState' }
+        '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
@@ -2063,6 +2089,7 @@ paths:
       tags: [sources]
       operationId: sourceImage
       summary: Тайл растрового источника
+      description: 'Заголовок X-Picture-Day — день самого снимка. У источника мест (raster.places) он бывает раньше дня версии: показан последний снимок места на этот день.'
       x-scope: "tiles"
       security:
         - session: []
@@ -2084,6 +2111,72 @@ paths:
               schema: { type: string, format: binary }
         '204':
           description: Пустой тайл
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/sources/{id}/fields/{version}/{field}:
+    get:
+      tags: [sources]
+      operationId: sourceField
+      summary: Числа поля прогноза в окне на один срок
+      description: 'Двоичный ответ JFL1, порядок байт — от младшего; устройство — в docs/API.md. Число в точке то же, что у /forecast.'
+      x-scope: "tiles"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/SourceVersionNumber'
+        - { name: field, in: path, required: true, description: 'raster.field из каталога или id поля из /forecast.', schema: { type: string } }
+        - { name: time, in: query, required: true, description: 'Одно из raster.times[].at.', schema: { type: string, format: date-time } }
+        - { name: bbox, in: query, required: true, description: 'запад,юг,восток,север; восток может быть больше 180 — окно через 180-й меридиан.', schema: { type: string }, example: '46,40,88,56' }
+        - { name: size, in: query, description: Отсчётов по длинной стороне., schema: { type: integer, minimum: 16, maximum: 512, default: 256 } }
+      responses:
+        '200':
+          description: Готово
+          headers: { ETag: { schema: { type: string } } }
+          content:
+            application/x-jafari-field:
+              schema: { type: string, format: binary }
+        '204':
+          description: Такого срока или места в версии нет
+        '304':
+          description: Не изменилось
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/sources/{id}/dates:
+    get:
+      tags: [sources]
+      operationId: sourceDates
+      summary: Даты снимков растрового источника
+      description: 'С lon и lat — только те, где в этом месте есть снимок.'
+      x-scope: "tiles"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - { name: lon, in: query, schema: { type: number, minimum: -180, maximum: 180 } }
+        - { name: lat, in: query, schema: { type: number, minimum: -90, maximum: 90 } }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SourceDates' }
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
@@ -2286,7 +2379,7 @@ components:
                 q: { type: string, maxLength: 200, description: Отбор по названию в этом слое. }
           example: [{ layer: usgs-earthquakes, categories: [m4, m5] }]
     NameFilter: { name: q, in: query, description: 'Слова, которые все есть в одном из названий объекта.', schema: { type: string, maxLength: 200 } }
-    PackageFile: { name: file, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-][A-Za-z0-9._-]*[.]jmp$' }, example: kazakhstan-261221.jmp }
+    PackageFile: { name: file, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-][A-Za-z0-9._-]*[.](jmp|sqlite)$' }, example: kazakhstan-261221.jmp }
     StatisticsSource: { name: source, in: path, required: true, description: Идентификатор источника., schema: { type: string } }
     SourceObjectId: { name: object, in: path, required: true, schema: { type: string } }
     SourceVersionNumber: { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
@@ -2621,7 +2714,20 @@ components:
             min_zoom: { type: integer }
             max_zoom: { type: integer }
             bbox: { $ref: '#/components/schemas/Box' }
+            dated: { type: string, enum: [day, month, year], description: 'Только у снимков: что значит дата. year — двенадцать месяцев с неё.' }
+            places: { type: boolean, description: 'Только у снимков: у каждой даты сняты лишь некоторые места, на остальных видны прежние снимки; день снимка — в X-Picture-Day.' }
+            versions:
+              type: array
+              description: 'Только у снимков: даты, от новых к старым. version подставляется в адрес тайла.'
+              items:
+                type: object
+                required: [version, at, current]
+                properties:
+                  version: { type: integer }
+                  at: { type: string, format: date }
+                  current: { type: boolean }
             layer: { type: string, description: 'Только у прогнозов модели: какую картинку просить.' }
+            field: { type: string, description: 'Только у прогнозов модели: поле для /fields.' }
             times:
               type: array
               description: Только у прогнозов модели. Прошедшие сроки остаются в списке.
@@ -2630,7 +2736,7 @@ components:
                 required: [at, since]
                 properties:
                   at: { type: string, format: date-time, description: На какое время прогноз. }
-                  since: { type: [string, 'null'], format: date-time, description: 'У сумм, например осадков: начало промежутка, который кончается в at.' }
+                  since: { type: [string, 'null'], format: date-time, description: 'У сумм и наибольших значений, например осадков и порывов: начало промежутка, который кончается в at.' }
             detail:
               description: 'Часть рамки, для которой есть и более глубокие масштабы.'
               type: [object, 'null']
@@ -2663,11 +2769,12 @@ components:
           type: array
           items:
             type: object
-            required: [id, names, unit]
+            required: [id, names, unit, calculated]
             properties:
               id: { type: string }
               names: { $ref: '#/components/schemas/Texts' }
               unit: { type: string }
+              calculated: { type: boolean, description: 'Рассчитано нами из других полей, у источника его нет.' }
         times:
           type: array
           items:
@@ -2684,7 +2791,7 @@ components:
                   properties:
                     value: { type: number }
                     from: { type: number, description: 'Ветер: откуда дует, градусы от севера.' }
-                    since: { type: string, format: date-time, description: 'Сумма: начало промежутка.' }
+                    since: { type: string, format: date-time, description: 'Сумма или наибольшее: начало промежутка.' }
         source:
           type: object
           required: [id, names, license, attribution, url, notice]
@@ -2695,6 +2802,61 @@ components:
             attribution: { type: string }
             url: { type: string }
             notice: { type: string }
+    SourceDates:
+      type: object
+      required: [id, dated, places, days]
+      properties:
+        id: { type: string }
+        dated: { type: string, enum: [day, month, year] }
+        places: { type: boolean }
+        days:
+          type: array
+          description: От новых к старым.
+          items:
+            type: object
+            required: [version, at, current, tiles, zoom, cloud, covered]
+            properties:
+              version: { type: integer }
+              at: { type: string, format: date }
+              current: { type: boolean }
+              tiles: { type: integer }
+              zoom: { type: [integer, 'null'], description: 'Самый глубокий масштаб в спрошенном месте.' }
+              cloud: { type: [number, 'null'], description: 'Доля облаков, 0–1: худшее из мест этой даты; null — неизвестно.' }
+              covered: { type: [number, 'null'], description: 'Доля снятого, 0–1: худшее из мест этой даты.' }
+    PictureFile:
+      type: object
+      required: [file, bytes, changed, layers, sources, error]
+      properties:
+        file: { type: string }
+        bytes: { type: integer }
+        changed: { type: [string, 'null'], format: date-time }
+        layers:
+          type: array
+          items:
+            type: object
+            required: [layer, days, first, last, tiles, bytes]
+            properties:
+              layer: { type: string }
+              days: { type: integer }
+              first: { type: [string, 'null'], description: 'Как в файле; null — снимки без даты.' }
+              last: { type: [string, 'null'] }
+              tiles: { type: integer }
+              bytes: { type: integer }
+        sources: { type: array, items: { type: string }, description: Источники с такими слоями. }
+        error: { type: [string, 'null'], description: Почему файл не читается. }
+    ModelDepth:
+      type: object
+      required: [hours, usual, most, extra, has_extra]
+      properties:
+        hours: { type: integer, description: Глубина следующего прогноза. }
+        usual: { type: integer }
+        most: { type: integer }
+        extra: { type: boolean, description: 'Загружать и дополнительные поля, например ярусы облаков.' }
+        has_extra: { type: boolean }
+    SyncSource:
+      type: object
+      additionalProperties: false
+      properties: { day: { type: [string, 'null'], format: date, description: 'Снимки этого дня вместо последних.' } }
     CatalogObjects:
       type: object
       required: [layers]
@@ -3150,6 +3312,10 @@ components:
             activate: { type: boolean, default: false, description: Сразу включить карту; слои включаются всегда. }
         - type: object
           additionalProperties: false
+          required: [kind, file, source]
+          properties: { kind: { const: pictures }, file: { type: string, description: Имя файла из /data/pictures. }, source: { type: string } }
+        - type: object
+          additionalProperties: false
           required: [kind, package]
           properties: { kind: { const: download }, package: { type: string, description: Имя файла из /data/updates. } }
         - type: object
@@ -3170,7 +3336,7 @@ components:
       required: [id, kind, target, state, done, total, error, created]
       properties:
         id: { type: string }
-        kind: { type: string, enum: [install, download, verify, export] }
+        kind: { type: string, enum: [install, pictures, download, verify, export] }
         target: { type: string, description: Имя пакета или набор/версия. }
         state: { type: string, enum: [queued, running, paused, done, failed, cancelled] }
         done: { type: integer, description: Байты. }
@@ -3201,6 +3367,11 @@ components:
         area:
           description: 'Рамка данных внутри bbox описания; null — вернуть рамку описания. Данные приходят со следующим обновлением.'
           oneOf: [{ $ref: '#/components/schemas/Box' }, { type: 'null' }]
+        model:
+          description: 'Только у прогнозов модели: сколько часов вперёд загружать (один из сроков описания; null — как в описании) и нужны ли дополнительные поля. null — вернуть обычное.'
+          type: [object, 'null']
+          additionalProperties: false
+          properties: { hours: { type: [integer, 'null'] }, extra: { type: boolean } }
         access: { $ref: '#/components/schemas/LayerAccessOrAll' }
         definition: { $ref: '#/components/schemas/SourceDefinition' }
     SourceKey: { type: object, additionalProperties: false, required: [key], properties: { key: { type: string, minLength: 1, maxLength: 2048, writeOnly: true } } }
@@ -3252,6 +3423,9 @@ components:
         last_run: { oneOf: [{ $ref: '#/components/schemas/SourceRun' }, { type: 'null' }] }
         next_run: { type: [string, 'null'], format: date-time }
         bytes_on_disk: { type: integer }
+        times: { type: array, items: { type: integer }, description: 'Только у прогнозов модели: сроки, секунды с 1970 года.' }
+        model: { $ref: '#/components/schemas/ModelDepth' }
+        tiles: { type: integer, description: 'Только у снимков: тайлов в одной загрузке по сети.' }
         by_category: { type: object, additionalProperties: { type: integer } }
         access: { $ref: '#/components/schemas/LayerAccessOrAll' }
     TestReport:

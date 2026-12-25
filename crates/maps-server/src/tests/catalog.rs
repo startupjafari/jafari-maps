@@ -1069,7 +1069,7 @@ async fn a_forecast_has_times_pictures_and_numbers() {
         let d = engine.source(id).unwrap().definition;
         let g = d.grid.clone().unwrap();
         let mut out = Vec::new();
-        let head = json!({"schema": 2, "version": 5, "base": null, "observed": run,
+        let head = json!({"schema": 3, "version": 5, "base": null, "observed": run,
             "fetched": now(), "definition": d});
         writeln!(out, "{head}").unwrap();
         let mut put = 0;
@@ -1077,8 +1077,8 @@ async fn a_forecast_has_times_pictures_and_numbers() {
             for step in [6, 12] {
                 let at = run + step * 3600;
                 let mut from = at;
-                if f.sum {
-                    from -= 6 * 3600;
+                if f.lasts() {
+                    from -= if f.sum { 6 } else { 1 } * 3600;
                 }
                 let data = grid::Body {
                     run,
@@ -1090,7 +1090,7 @@ async fn a_forecast_has_times_pictures_and_numbers() {
                     columns: 10,
                     rows: 7,
                     precision: f.precision,
-                    planes: vec![vec![step as i16 * 10; 70]; f.params.len()],
+                    planes: vec![vec![step as i16 * 10; 70]; f.planes()],
                 };
                 let data = base64::engine::general_purpose::STANDARD.encode(data.encode());
                 let line = json!({"grid": {"id": grid::item_id(&f.id, at, 13), "data": data}});

@@ -3,6 +3,7 @@
 pub mod account;
 pub mod catalog;
 pub mod data_center;
+pub mod fields;
 pub mod geo;
 pub mod manage;
 pub mod personal;

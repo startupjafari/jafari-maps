@@ -9,6 +9,7 @@ use crate::api::data_center::Refusal;
 use crate::crypto;
 use crate::error::ApiError;
 use crate::store::{AuditEvent, Change, Job, JobState, Store, now};
+use dataengine::RunState;
 use datahub::repo::RepoError;
 use mappackage::{Control, Error, InstallOptions, PackOptions, PackageInfo, PackageKind, Run};
 use mappackage::{SigningKey, TrustStore};
@@ -31,6 +32,11 @@ pub enum Spec {
         /// Switch to the new version of a map. Layers always switch at once.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         activate: bool,
+    },
+    /// A database of tiles by days as versions of a source.
+    Pictures {
+        file: String,
+        source: String,
     },
     /// A file of the repository of updates.
     Download {
@@ -55,6 +61,7 @@ impl Spec {
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Install { .. } => "install",
+            Self::Pictures { .. } => "pictures",
             Self::Download { .. } => "download",
             Self::Verify { .. } => "verify",
             Self::Export { .. } => "export",
@@ -63,7 +70,9 @@ impl Spec {
 
     pub fn target(&self) -> String {
         match self {
-            Self::Install { file, .. } | Self::Download { package: file } => file.clone(),
+            Self::Install { file, .. }
+            | Self::Pictures { file, .. }
+            | Self::Download { package: file } => file.clone(),
             Self::Verify { dataset, version }
             | Self::Export {
                 dataset, version, ..
@@ -74,12 +83,13 @@ impl Spec {
     }
 
     pub fn uses_file(&self, name: &str) -> bool {
-        matches!(self, Self::Install { file, .. } | Self::Download { package: file } if file == name)
+        matches!(self, Self::Install { file, .. } | Self::Pictures { file, .. }
+            | Self::Download { package: file } if file == name)
     }
 
     pub fn uses_version(&self, id: &str, v: &str) -> bool {
         match self {
-            Self::Install { .. } | Self::Download { .. } => false,
+            Self::Install { .. } | Self::Pictures { .. } | Self::Download { .. } => false,
             Self::Verify { dataset, version } => dataset == id && version == v,
             Self::Export {
                 dataset,
@@ -315,7 +325,7 @@ impl Jobs {
         }
         // Under the lock, so that nothing named here is deleted meanwhile.
         match &spec {
-            Spec::Install { file, .. } => {
+            Spec::Install { file, .. } | Spec::Pictures { file, .. } => {
                 if !self.packages().join(file).is_file() {
                     return Err(Refusal::NotFound);
                 }
@@ -618,6 +628,62 @@ impl Jobs {
         Ok(())
     }
 
+    fn pictures(
+        &self,
+        app: &App,
+        job: &Job,
+        (file, source): (&str, &str),
+        c: &Steer,
+    ) -> Result<(), Stop> {
+        let engine = app.engine()?;
+        let path = self.packages().join(file);
+        let io = |source| Error::Io {
+            path: path.clone(),
+            source,
+        };
+        let bytes = std::fs::metadata(&path).map_err(io)?.len();
+        // The file stays, and its pictures become as much again.
+        let need = bytes.saturating_add(RESERVE);
+        let free = disk(&self.data).map_err(io)?.1;
+        if need > free {
+            return Err(Error::NoSpace { need, free }.into());
+        }
+        let now_in_use = || Some(engine.source(source).ok()?.current?.version.to_string());
+        let previous = now_in_use();
+        // Tiles are counted there and bytes here.
+        let mut go = |done: u64, all: u64| {
+            let part = u128::from(bytes) * u128::from(done) / u128::from(all.max(1));
+            c.progress(part as u64, bytes);
+            c.state() == Run::Go
+        };
+        let run = engine.import_pictures(source, &path, &mut go);
+        app.layers_changed();
+        let error = match run.map_err(|e| Stop::from(ApiError::from(e)))? {
+            r if matches!(r.state, RunState::Done | RunState::Unchanged) => None,
+            // Nothing is there of the beginning: it starts again.
+            r if r.state == RunState::Cancelled => {
+                return Err(Stop::Package(match c.state() {
+                    Run::Pause => Error::Paused,
+                    _ => Error::Cancelled,
+                }));
+            }
+            r => Some(r.error.unwrap_or_else(|| "rejected".into())),
+        };
+        app.remember(Change {
+            time: now(),
+            actor: job.actor.clone(),
+            kind: "layers".into(),
+            action: "install".into(),
+            target: source.to_owned(),
+            version: now_in_use(),
+            previous,
+            package: Some(file.to_owned()),
+            error: error.clone(),
+            ..Change::default()
+        });
+        error.map_or(Ok(()), |e| Err(Stop::Code(e)))
+    }
+
     fn save(&self, job: &Job, e: Option<AuditEvent>) {
         if let Err(e) = self.store.job_put(job, e) {
             tracing::error!(error = %e, "cannot record the state of a job");
@@ -635,6 +701,7 @@ impl Jobs {
                 allow_older,
                 activate,
             } => self.install(&*app()?, job, file, *allow_older, *activate, c),
+            Spec::Pictures { file, source } => self.pictures(&*app()?, job, (file, source), c),
             Spec::Download { package } => app()?.download(package, c).map_err(|e| match e {
                 RepoError::Package(e) => Stop::Package(e),
                 e => {
@@ -698,6 +765,9 @@ fn details(j: &Job) -> serde_json::Value {
     {
         d["allow_older"] = (*allow_older).into();
         d["activate"] = (*activate).into();
+    }
+    if let Spec::Pictures { source, .. } = &j.spec {
+        d["source"] = source.as_str().into();
     }
     d
 }

@@ -832,6 +832,19 @@ pub fn source_layer(s: &SourceState, theme: Option<&Theme>) -> Value {
     {
         v["raster"]["detail"] = json!(detail);
     }
+    // Of a picture without a known day there is nothing to choose.
+    if let Some(r) = d.raster.as_ref().filter(|_| !s.days.is_empty())
+        && let Some(v) = v["raster"].as_object_mut()
+    {
+        let day = |x: &dataengine::Day| {
+            json!({
+                "version": x.version, "at": dataengine::time::date(x.at), "current": x.current,
+            })
+        };
+        v.insert("dated".into(), json!(r.dated));
+        v.insert("places".into(), json!(r.places));
+        v.insert("versions".into(), s.days.iter().map(day).collect());
+    }
     if unattainable(d) {
         v["readiness"] = json!(d.readiness);
         v["reason"] = json!(d.reason);
@@ -864,21 +877,26 @@ pub fn model_layers(s: &SourceState) -> Vec<Value> {
         v["legend"] = legend
             .map(|e| json!({"color": e.color, "size": null, "names": e.names}))
             .collect();
-        let sum = g.fields.iter().any(|f| f.id == l.field && f.sum);
-        let before = run.into_iter().chain(s.times.iter().copied());
-        let times = before.zip(&s.times);
-        if let Some(c) = current.filter(|_| !s.times.is_empty()) {
+        let times = s.fields.get(&l.field);
+        if let (Some(c), Some(times)) = (current, times) {
             v["raster"] = json!({
                 "version": c.version, "min_zoom": g.min_zoom, "max_zoom": g.max_zoom,
                 "bbox": s.definition.bbox, "layer": l.id,
-                "times": times.map(|(before, at)| json!({
-                    "at": time(*at), "since": sum.then(|| time(before)),
+                "field": l.field,
+                "times": times.iter().map(|(at, from)| json!({
+                    "at": time(*at), "since": (from < at).then(|| time(*from)),
                 })).collect::<Vec<_>>(),
             });
         }
         v
     };
-    g.layers.iter().map(one).collect()
+    // What the installed run does not have, or nobody asks for, is no layer.
+    let extra = s.model.is_some_and(|m| m.extra);
+    let there = |l: &&GridLayer| match current {
+        Some(_) => s.fields.contains_key(&l.field),
+        None => extra || !g.fields.iter().any(|f| f.id == l.field && f.extra),
+    };
+    g.layers.iter().filter(there).map(one).collect()
 }
 
 /// Groups in their order, only those with layers.

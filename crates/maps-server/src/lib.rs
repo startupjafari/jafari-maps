@@ -97,6 +97,7 @@ struct App {
     jobs: Arc<jobs::Jobs>,
     uploads: uploads::Uploads,
     packages: api::data_center::PackageCache,
+    pictures: api::fields::PicturesCache,
     /// Switching and deleting versions of datasets, one at a time.
     versions: std::sync::Mutex<()>,
 }
@@ -283,6 +284,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         jobs,
         uploads,
         packages: Default::default(),
+        pictures: Default::default(),
         versions: Default::default(),
         catalog,
         engine,

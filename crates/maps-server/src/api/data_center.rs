@@ -110,6 +110,18 @@ pub fn package_file(name: &str) -> ApiResult<()> {
     }
 }
 
+/// A database of pictures for [`Spec::Pictures`].
+pub fn pictures_file(name: &str) -> ApiResult<()> {
+    let stem = name.strip_suffix(".sqlite");
+    if plain(name, 200) && stem.is_some_and(|s| !s.is_empty()) {
+        Ok(())
+    } else {
+        Err(ApiError::bad_request(
+            "pictures are in a file named with latin letters, digits, . _ - and ending in .sqlite",
+        ))
+    }
+}
+
 /// A name that cannot be one of ours is not there; nothing is looked up.
 fn version_name(dataset: &str, version: &str) -> Result<(), Refusal> {
     if plain(dataset, 100) && plain(version, 100) && version != "current" {
@@ -447,7 +459,9 @@ pub async fn package_delete(
     Extension(p): Extension<Principal>,
     Path(file): Path<String>,
 ) -> ApiResult<StatusCode> {
-    package_file(&file).map_err(|_| ApiError::not_found())?;
+    package_file(&file)
+        .or_else(|_| pictures_file(&file))
+        .map_err(|_| ApiError::not_found())?;
     let e = p.event("data.package.delete", ip).target(&file);
     app.files(move |app| {
         app.jobs.unless_used(
@@ -484,7 +498,9 @@ pub async fn upload_create(
     Extension(p): Extension<Principal>,
     Body(b): Body<NewUpload>,
 ) -> ApiResult<Response> {
-    package_file(&b.file)?;
+    if pictures_file(&b.file).is_err() {
+        package_file(&b.file)?;
+    }
     if b.bytes == 0 {
         return Err(ApiError::bad_request("the file is empty"));
     }
@@ -575,6 +591,7 @@ pub async fn job_create(
 ) -> ApiResult<Response> {
     match &spec {
         Spec::Install { file, .. } => package_file(file)?,
+        Spec::Pictures { file, .. } => pictures_file(file)?,
         Spec::Download { package } => {
             package_file(package)?;
             if app.config.updates_url.is_none() {

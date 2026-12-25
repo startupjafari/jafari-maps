@@ -553,7 +553,7 @@ pub async fn cors(State(app): State<Arc<App>>, mut req: Request, next: Next) -> 
         h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
         h.insert(
             header::ACCESS_CONTROL_EXPOSE_HEADERS,
-            HeaderValue::from_static("etag, retry-after, x-request-id"),
+            HeaderValue::from_static("etag, retry-after, x-picture-day, x-request-id"),
         );
         if preflight {
             h.insert(

@@ -63,22 +63,6 @@ offset = -273.15
 precision = 0.1
 names = { kk = "Температура, 2 м", ru = "Температура, 2 м", en = "Temperature, 2 m" }
 
-[[grid.fields]]
-id = "dew-point"
-unit = "°C"
-params = ["2d"]
-codes = [[0, 0, 6]]
-offset = -273.15
-precision = 0.1
-names = { kk = "Шық нүктесі, 2 м", ru = "Точка росы, 2 м", en = "Dew point, 2 m" }
-
-[[grid.fields]]
-id = "humidity"
-unit = "%"
-derived = { of = ["temperature", "dew-point"], rule = "relative_humidity" }
-precision = 1.0
-names = { kk = "Салыстырмалы ылғалдылық (есептелген)", ru = "Относительная влажность (расчёт)", en = "Relative humidity (calculated)" }
-
 # Metres in the source.
 [[grid.fields]]
 id = "precipitation"
@@ -98,17 +82,6 @@ codes = [[0, 2, 2], [0, 2, 3]]
 precision = 0.1
 names = { kk = "Жел, 10 м", ru = "Ветер, 10 м", en = "Wind, 10 m" }
 
-# The most of an hour or of three: which, the file says.
-[[grid.fields]]
-id = "gusts"
-unit = "m/s"
-params = ["10fg"]
-or = ["10fg3"]
-codes = [[0, 2, 22]]
-peak = true
-precision = 0.1
-names = { kk = "Жел екпіні, 10 м", ru = "Порывы ветра, 10 м", en = "Wind gusts, 10 m" }
-
 # Pascals in the source.
 [[grid.fields]]
 id = "pressure"
@@ -127,6 +100,43 @@ codes = [[0, 6, 192]]
 scale = 100.0
 precision = 1.0
 names = { kk = "Бұлттылық", ru = "Облачность", en = "Cloud cover" }
+
+# Metres of water in the source.
+[[grid.fields]]
+id = "snow"
+unit = "mm"
+params = ["sd"]
+codes = [[0, 1, 254]]
+scale = 1000.0
+precision = 1.0
+names = { kk = "Қардағы су қоры", ru = "Запас воды в снеге", en = "Water in snow" }
+
+[[grid.fields]]
+id = "dew-point"
+unit = "°C"
+params = ["2d"]
+codes = [[0, 0, 6]]
+offset = -273.15
+precision = 0.1
+names = { kk = "Шық нүктесі, 2 м", ru = "Точка росы, 2 м", en = "Dew point, 2 m" }
+
+[[grid.fields]]
+id = "humidity"
+unit = "%"
+derived = { of = ["temperature", "dew-point"], rule = "relative_humidity" }
+precision = 1.0
+names = { kk = "Салыстырмалы ылғалдылық (есептелген)", ru = "Относительная влажность (расчёт)", en = "Relative humidity (calculated)" }
+
+# The most of an hour or of three: which, the file says.
+[[grid.fields]]
+id = "gusts"
+unit = "m/s"
+params = ["10fg"]
+or = ["10fg3"]
+codes = [[0, 2, 22]]
+peak = true
+precision = 0.1
+names = { kk = "Жел екпіні, 10 м", ru = "Порывы ветра, 10 м", en = "Wind gusts, 10 m" }
 
 [[grid.fields]]
 id = "clouds-low"
@@ -157,16 +167,6 @@ scale = 100.0
 precision = 1.0
 extra = true
 names = { kk = "Жоғарғы бұлттар", ru = "Облака верхнего яруса", en = "High clouds" }
-
-# Metres of water in the source.
-[[grid.fields]]
-id = "snow"
-unit = "mm"
-params = ["sd"]
-codes = [[0, 1, 254]]
-scale = 1000.0
-precision = 1.0
-names = { kk = "Қардағы су қоры", ru = "Запас воды в снеге", en = "Water in snow" }
 
 [[grid.layers]]
 id = "temperature"
