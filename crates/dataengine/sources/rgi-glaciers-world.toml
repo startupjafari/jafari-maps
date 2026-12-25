@@ -1,5 +1,5 @@
 # Checked 2026-12-25: docs/SOURCES.md
-# 464 MB: runs when the administrator wants it.
+# 488 MB: runs when the administrator wants it.
 id = "rgi-glaciers-world"
 readiness = "ready"
 group = "nature"

@@ -703,3 +703,29 @@ fn a_directory_of_an_older_program() {
     assert_eq!(e.source("a").unwrap().area, None);
     assert_eq!(all(&e, "a").len(), 3);
 }
+
+/// One connection may be a hundred times slower than the next one: a large
+/// file that seldom changes is asked for again.
+#[test]
+fn a_slow_archive_is_asked_for_again() {
+    use std::sync::atomic::AtomicUsize;
+    for (kind, asked, state) in [
+        (definition::Kind::Reference, 3, RunState::Done),
+        (definition::Kind::Observation, 1, RunState::Failed),
+    ] {
+        let b = Bench::new(Mode::Online);
+        let e = b.open();
+        let mut d = definition("a");
+        d.kind = kind;
+        e.add(d).unwrap();
+        e.update("a", on()).unwrap();
+        let n = std::sync::Arc::new(AtomicUsize::new(0));
+        let count = n.clone();
+        b.answers(move |_| match count.fetch_add(1, SeqCst) {
+            0 | 1 => Err(NetError::Timeout),
+            _ => Ok(reply(list(&row(5, 1)))),
+        });
+        assert_eq!(e.sync("a", "manual").unwrap().state, state);
+        assert_eq!(n.load(SeqCst), asked);
+    }
+}

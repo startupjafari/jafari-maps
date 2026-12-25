@@ -219,10 +219,10 @@ impl Job<'_> {
             max_bytes: self.r.max_bytes.unwrap_or(MAX_BYTES),
             etag: old.and_then(|o| o.0.clone()),
             last_modified: old.and_then(|o| o.1.clone()),
-            // The large archives of science stand on slow servers.
-            timeout: Some(Duration::from_secs(match self.d.kind {
-                crate::definition::Kind::Reference => 1800,
-                _ => 120,
+            timeout: Some(Duration::from_secs(if self.is_reference() {
+                300
+            } else {
+                120
             })),
             cancel: Some(self.cancel.clone()),
             range: None,
@@ -233,7 +233,21 @@ impl Job<'_> {
         if self.cancel.load(Relaxed) {
             return Err(Failure::CANCELLED);
         }
-        Ok(self.core.fetch.get(get)?)
+        let mut answer = self.core.fetch.get(get);
+        // The archives of science stand on servers where one connection is a
+        // hundred times slower than the next one.
+        for _ in 0..PATIENCE {
+            let slow = matches!(answer, Err(NetError::Timeout)) && self.is_reference();
+            if !slow || self.cancel.load(Relaxed) {
+                break;
+            }
+            answer = self.core.fetch.get(get);
+        }
+        Ok(answer?)
+    }
+
+    fn is_reference(&self) -> bool {
+        self.d.kind == crate::definition::Kind::Reference
     }
 
     /// Reads the answer of the address with this number.
@@ -510,6 +524,8 @@ pub struct Content {
     pub asked: bool,
 }
 
+/// Attempts more for a large file that came too slowly.
+const PATIENCE: usize = 5;
 /// A day may be asked for so soon after another run.
 const BETWEEN: i64 = 60;
 
