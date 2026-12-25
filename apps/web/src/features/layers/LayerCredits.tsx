@@ -8,7 +8,7 @@ import { STYLE_FACTS, useStyle } from '../../lib/settings';
 import { openCredit } from '../about/store';
 import { useGlobePictures } from '../atmosphere/store';
 import { otherCredits } from '../DatasetFacts';
-import { groundPicture } from '../view/ground';
+import { groundPictures } from '../view/ground';
 import { SourceLine } from './Fresh';
 import { followCatalog, isOn, useCatalog } from './store';
 
@@ -20,10 +20,10 @@ function useLayerSources(): LayerSource[] {
   const style = useStyle();
   const { day, night } = useGlobePictures();
   return useMemo(() => {
-    const ground = STYLE_FACTS[style].picture ? groundPicture(list ?? []) : null;
+    const ground = STYLE_FACTS[style].picture ? groundPictures(list ?? []) : [];
     const own = new Set((dataset?.attribution ?? []).map((a) => a.text));
     const found = new Map<string, LayerSource>();
-    for (const l of list ?? []) if (l.origin === 'source' && l.source && (isOn(l, choices) || l === ground || l === day || l === night) && !own.has(l.source.attribution)) found.set(l.source.attribution, l.source);
+    for (const l of list ?? []) if (l.origin === 'source' && l.source && (isOn(l, choices) || ground.includes(l) || l === day || l === night) && !own.has(l.source.attribution)) found.set(l.source.attribution, l.source);
     return [...found.values()];
   }, [list, choices, dataset, style, day, night]);
 }

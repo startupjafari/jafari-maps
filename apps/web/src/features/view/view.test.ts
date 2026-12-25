@@ -5,7 +5,7 @@ import { viewDict } from '../../i18n/view';
 import { readCatalog } from '../../lib/catalog';
 import { MAP_STYLES } from '../../lib/nav';
 import { restore, STYLE_FACTS } from '../../lib/settings';
-import { groundPicture } from './ground';
+import { groundPictures } from './ground';
 
 vi.hoisted(() => Object.assign(globalThis, { matchMedia: () => ({ matches: false, addEventListener() {} }) }));
 
@@ -53,12 +53,23 @@ describe('settings', () => {
 describe('the picture below the map', () => {
   const raster = (o = {}) => ({ version: 1, min_zoom: 0, max_zoom: 4, bbox: [-180, -85, 180, 85], ...o });
   const layer = (id: string, o = {}) => ({ id, theme: 'satellite', geometry: 'raster', source: { id }, time: { kind: 'observation' }, raster: raster(), ...o });
-  const pick = (...layers: object[]) => groundPicture(readCatalog({ layers }).layers)?.id ?? null;
+  const pick = (...layers: object[]) => groundPictures(readCatalog({ layers }).layers).map((l) => l.id);
   it('is a mosaic before the picture of a day, and the world before a part of it', () => {
-    expect(pick(layer('day'), layer('mosaic', { time: { kind: 'reference' } }))).toBe('mosaic');
-    expect(pick(layer('city', { raster: raster({ bbox: [76, 43, 77, 44], max_zoom: 14 }) }), layer('day'))).toBe('day');
+    expect(pick(layer('day'), layer('mosaic', { time: { kind: 'reference' } }))).toEqual(['mosaic']);
+    expect(pick(layer('city', { raster: raster({ bbox: [76, 43, 77, 44], max_zoom: 14 }) }), layer('day'))).toEqual(['day']);
   });
   it('is neither lights of the night, nor another map, nor a layer without data', () => {
-    expect(pick(layer('gibs-night-lights'), layer('snow', { theme: 'snow' }), layer('empty', { raster: null }), layer('closed', { readiness: 'needs_agreement' }))).toBeNull();
+    expect(pick(layer('gibs-night-lights'), layer('snow', { theme: 'snow' }), layer('empty', { raster: null }), layer('closed', { readiness: 'needs_agreement' }))).toEqual([]);
+  });
+  it('is sharper where a mosaic of a part of the world is, unless that is an old one', () => {
+    const mosaic = (id: string, observed: string, max_zoom: number, o = {}) => layer(id, { time: { kind: 'reference', observed: `${observed}T00:00:00Z` }, raster: raster({ max_zoom, ...o }) });
+    const bbox = [46, 40, 88, 56];
+    const world = mosaic('world', '2004-08-01', 5, { detail: { bbox, max_zoom: 8 } });
+    const country = mosaic('country', '2021-01-01', 11, { bbox });
+    const archive = mosaic('archive', '2000-12-01', 8, { bbox, detail: { bbox, max_zoom: 12 } });
+    expect(pick(country, archive, layer('day'), world)).toEqual(['world', 'country']);
+    expect(pick(archive, world)).toEqual(['world']);
+    expect(pick(country, layer('day'))).toEqual(['day', 'country']);
+    expect(pick(country)).toEqual(['country']);
   });
 });

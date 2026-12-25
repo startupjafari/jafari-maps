@@ -1,7 +1,8 @@
-//! Reader of tiled float32 GeoTIFF files (TIFF 6.0, Adobe Technical Note 3
-//! for the floating point predictor, OGC 19-008r4 for the georeference): the
-//! subset that elevation models use. Files are not trusted: whatever they
-//! say ends in a value or an error, and never in a large allocation.
+//! Reader of tiled GeoTIFF files (TIFF 6.0, Adobe Technical Note 3 for the
+//! floating point predictor, OGC 19-008r4 for the georeference): the subset
+//! that elevation models (one float32) and satellite mosaics (several uint8
+//! or uint16, pixel by pixel) use. Files are not trusted: whatever they say
+//! ends in a value or an error, and never in a large allocation.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -26,8 +27,28 @@ const MAX_BLOCK: usize = 4096;
 /// Values of one directory entry: enough for the block table of any
 /// elevation file.
 const MAX_VALUES: usize = 1 << 20;
+/// Channels of a picture: Sentinel-2 has 13.
+const MAX_CHANNELS: usize = 16;
+/// Bytes of one unpacked block: 1024 × 1024 pixels of 16 channels.
+const MAX_RAW: usize = 32 << 20;
 /// Heights outside of this are not heights on Earth, metres.
 const MAX_HEIGHT: f32 = 12_000.0;
+
+/// What a pixel is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pixel {
+    Height,
+    Colors { channels: usize, bytes: usize },
+}
+
+impl Pixel {
+    const fn size(self) -> usize {
+        match self {
+            Self::Height => 4,
+            Self::Colors { channels, bytes } => channels * bytes,
+        }
+    }
+}
 
 /// The full-resolution image of a file. Reduced copies are ignored.
 pub struct GeoTiff {
@@ -37,6 +58,7 @@ pub struct GeoTiff {
     pub height: usize,
     /// Size of a block; those at the right and lower edge are padded to it.
     pub block: (usize, usize),
+    pixel: Pixel,
     deflate: bool,
     predictor: bool,
     nodata: Option<f32>,
@@ -139,7 +161,7 @@ fn directory(f: &mut File, len: u64) -> Result<Ifd> {
         let n = number(&e[4..8], big) as usize;
         // Only what is used below: a file cannot make us read more.
         let used = [
-            256, 257, 258, 259, 277, 317, 322, 323, 324, 325, 339, 33550, 33922, 34735, 42113,
+            256, 257, 258, 259, 277, 284, 317, 322, 323, 324, 325, 339, 33550, 33922, 34735, 42113,
         ];
         let size = match kind {
             _ if !used.contains(&tag) => continue,
@@ -209,8 +231,55 @@ fn georeference(ifd: &Ifd) -> Result<((f64, f64), (f64, f64))> {
     Ok((origin, (scale[0], scale[1])))
 }
 
+/// Channels of whole numbers, all of one size.
+fn colors(ifd: &Ifd) -> Result<Pixel> {
+    let channels = usize::try_from(ifd.one(277, Some(1))?)
+        .ok()
+        .filter(|n| (1..=MAX_CHANNELS).contains(n))
+        .ok_or(TiffError::Unsupported("the number of channels"))?;
+    let bits = ifd.whole(258).unwrap_or(&[1]);
+    let bytes = match bits.first() {
+        Some(8) => 1,
+        Some(16) => 2,
+        _ => {
+            return Err(TiffError::Unsupported(
+                "samples other than uint8 and uint16",
+            ));
+        }
+    };
+    let same = |v: &[u64], want| v.len() == channels && v.iter().all(|x| *x == want);
+    if !same(bits, bits[0]) || !ifd.whole(339).is_none_or(|v| same(v, 1)) {
+        return Err(TiffError::Unsupported(
+            "samples other than uint8 and uint16",
+        ));
+    }
+    if ifd.one(284, Some(1))? != 1 {
+        return Err(TiffError::Unsupported("channels apart from each other"));
+    }
+    Ok(Pixel::Colors { channels, bytes })
+}
+
+fn height(ifd: &Ifd) -> Result<Pixel> {
+    for (tag, want) in [(277, 1), (258, 32), (339, 3)] {
+        if ifd.one(tag, Some(1))? != want {
+            return Err(TiffError::Unsupported("samples other than one float32"));
+        }
+    }
+    Ok(Pixel::Height)
+}
+
 impl GeoTiff {
+    /// Heights: one float32 in a pixel.
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_as(path, height)
+    }
+
+    /// A picture: uint8 or uint16, one channel or several.
+    pub fn open_colors(path: &Path) -> Result<Self> {
+        Self::open_as(path, colors)
+    }
+
+    fn open_as(path: &Path, pixel: fn(&Ifd) -> Result<Pixel>) -> Result<Self> {
         let mut file = File::open(path)?;
         let len = file.metadata()?.len();
         let ifd = directory(&mut file, len)?;
@@ -219,20 +288,19 @@ impl GeoTiff {
             return Err(TiffError::Unsupported("strips instead of tiles"));
         }
         let block = (ifd.size(322, MAX_BLOCK)?, ifd.size(323, MAX_BLOCK)?);
-        let sample = [(277, 1), (258, 32), (339, 3)];
-        for (tag, want) in sample {
-            if ifd.one(tag, Some(1))? != want {
-                return Err(TiffError::Unsupported("samples other than one float32"));
-            }
+        let pixel = pixel(&ifd)?;
+        let raw = block.0 * block.1 * pixel.size();
+        if pixel != Pixel::Height && raw > MAX_RAW {
+            return Err(TiffError::Unsupported("the size of a block"));
         }
         let deflate = match ifd.one(259, Some(1))? {
             1 => false,
             8 | 32946 => true,
             _ => return Err(TiffError::Unsupported("compression")),
         };
-        let predictor = match ifd.one(317, Some(1))? {
-            1 => false,
-            3 => true,
+        let predictor = match (ifd.one(317, Some(1))?, pixel) {
+            (1, _) => false,
+            (3, Pixel::Height) | (2, Pixel::Colors { .. }) => true,
             _ => return Err(TiffError::Unsupported("predictor")),
         };
         let count = width.div_ceil(block.0) * height.div_ceil(block.1);
@@ -245,7 +313,7 @@ impl GeoTiff {
         let blocks = at.iter().zip(size).map(|(a, n)| (*a, *n as usize));
         let blocks: Vec<_> = blocks.collect();
         // Data that does not compress grows by far less than this.
-        let most = block.0 * block.1 * 8 + 1024;
+        let most = raw * 2 + 1024;
         if blocks.iter().any(|(a, n)| *n > most || a + *n as u64 > len) {
             return Err(TiffError::Broken("a block outside of the file"));
         }
@@ -265,6 +333,7 @@ impl GeoTiff {
             width,
             height,
             block,
+            pixel,
             deflate,
             predictor,
             nodata,
@@ -272,6 +341,27 @@ impl GeoTiff {
             origin,
             step,
         })
+    }
+
+    /// Values in a pixel of a picture; one for heights.
+    pub const fn channels(&self) -> usize {
+        match self.pixel {
+            Pixel::Height => 1,
+            Pixel::Colors { channels, .. } => channels,
+        }
+    }
+
+    /// Bits of a sample.
+    pub const fn depth(&self) -> usize {
+        match self.pixel {
+            Pixel::Height => 32,
+            Pixel::Colors { bytes, .. } => bytes * 8,
+        }
+    }
+
+    /// The value of a channel that means nothing is known, if there is one.
+    pub fn nodata(&self) -> Option<f32> {
+        self.nodata
     }
 
     /// Blocks in a row and in a column.
@@ -282,8 +372,8 @@ impl GeoTiff {
         )
     }
 
-    /// Heights of a block, row by row, padding included. `NaN`: no data.
-    pub fn read_block(&self, col: usize, row: usize) -> Result<Vec<f32>> {
+    /// The bytes of a block; `None`: the file has left it out.
+    fn unpack(&self, col: usize, row: usize) -> Result<Option<Vec<u8>>> {
         let (across, down) = self.grid();
         if col >= across || row >= down {
             return Err(TiffError::Broken("no such block"));
@@ -291,7 +381,7 @@ impl GeoTiff {
         let (w, h) = self.block;
         let (at, len) = self.blocks[row * across + col];
         if len == 0 {
-            return Ok(vec![f32::NAN; w * h]); // A sparse file.
+            return Ok(None); // A sparse file.
         }
         let mut stored = vec![0; len];
         {
@@ -299,8 +389,8 @@ impl GeoTiff {
             f.seek(SeekFrom::Start(at))?;
             f.read_exact(&mut stored)?;
         }
-        let size = w * h * 4;
-        let mut raw = if self.deflate {
+        let size = w * h * self.pixel.size();
+        let raw = if self.deflate {
             // Grows with what is really there, not with what is promised.
             let mut raw = Vec::with_capacity(size.min(len * 8) + 1);
             flate2::read::ZlibDecoder::new(&stored[..])
@@ -314,6 +404,52 @@ impl GeoTiff {
         if raw.len() != size {
             return Err(TiffError::Broken("the size of a block"));
         }
+        Ok(Some(raw))
+    }
+
+    /// All channels of a block as they are stored, pixel by pixel, padding
+    /// included. A block that is not in the file has the value for no data.
+    pub fn read_colors(&self, col: usize, row: usize) -> Result<Vec<u16>> {
+        let Pixel::Colors { channels, bytes } = self.pixel else {
+            return Err(TiffError::Unsupported("heights instead of a picture"));
+        };
+        let line = self.block.0 * channels;
+        let Some(raw) = self.unpack(col, row)? else {
+            let none = self.nodata.unwrap_or(0.0) as u16;
+            return Ok(vec![none; line * self.block.1]);
+        };
+        let mut out: Vec<u16> = match (bytes, self.big_endian) {
+            (1, _) => raw.iter().map(|b| u16::from(*b)).collect(),
+            (_, big) => {
+                let one = if big {
+                    u16::from_be_bytes
+                } else {
+                    u16::from_le_bytes
+                };
+                raw.as_chunks::<2>().0.iter().map(|c| one(*c)).collect()
+            }
+        };
+        if self.predictor {
+            // Differences to the same channel of the pixel before.
+            let mask = if bytes == 1 { 0xff } else { 0xffff };
+            for line in out.chunks_exact_mut(line) {
+                for i in channels..line.len() {
+                    line[i] = line[i].wrapping_add(line[i - channels]) & mask;
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Heights of a block, row by row, padding included. `NaN`: no data.
+    pub fn read_block(&self, col: usize, row: usize) -> Result<Vec<f32>> {
+        if self.pixel != Pixel::Height {
+            return Err(TiffError::Unsupported("a picture instead of heights"));
+        }
+        let (w, h) = self.block;
+        let Some(mut raw) = self.unpack(col, row)? else {
+            return Ok(vec![f32::NAN; w * h]);
+        };
         let mut out = Vec::with_capacity(w * h);
         for line in raw.chunks_exact_mut(w * 4) {
             if self.predictor {
@@ -546,6 +682,111 @@ mod tests {
         ));
     }
 
+    /// Little endian, one block of 16 × 16 pixels and `channels` channels.
+    fn picture(channels: usize, bytes: usize, tag: Option<(u16, u32)>) -> Vec<u8> {
+        let mut raw = Vec::new();
+        for y in 0..16 {
+            let line: Vec<u16> = (0..16 * channels).map(|i| color(i, y, bytes)).collect();
+            for i in 0..line.len() {
+                let before = if i < channels { 0 } else { line[i - channels] };
+                raw.extend(&line[i].wrapping_sub(before).to_le_bytes()[..bytes]);
+            }
+        }
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::Write::write_all(&mut z, &raw).unwrap();
+        let data = z.finish().unwrap();
+        let mut tail = data.clone();
+        let mut place = |d: Vec<u8>| {
+            tail.extend(&d);
+            (8 + tail.len() - d.len()) as u32
+        };
+        let shorts = |v: &[u16]| v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+        let reals = |v: &[f64]| v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+        let n = channels as u32;
+        let bits = place(shorts(&vec![bytes as u16 * 8; channels]));
+        let format = place(shorts(&vec![1; channels]));
+        let scale = place(reals(&[0.1, 0.1, 0.0]));
+        let tie = place(reals(&[0.0, 0.0, 0.0, 70.0, 50.0, 0.0]));
+        let keys = place(shorts(&[1, 1, 0, 2, 1024, 0, 1, 2, 2048, 0, 1, 4326]));
+        let mut tags = vec![
+            (256, 4, 1, 16),
+            (257, 4, 1, 16),
+            (258, 3, n, bits),
+            (259, 4, 1, 8),
+            (277, 4, 1, n),
+            (284, 4, 1, 1),
+            (317, 4, 1, 2),
+            (322, 4, 1, 16),
+            (323, 4, 1, 16),
+            (324, 4, 1, 8),
+            (325, 4, 1, data.len() as u32),
+            (339, 3, n, format),
+            (33550, 12, 3, scale),
+            (33922, 12, 6, tie),
+            (34735, 3, 12, keys),
+        ];
+        if let Some((which, value)) = tag {
+            tags.iter_mut().find(|t| t.0 == which).unwrap().3 = value;
+        }
+        let mut out = b"II\x2a\0".to_vec();
+        out.extend((8 + tail.len() as u32).to_le_bytes());
+        out.extend(tail);
+        out.extend((tags.len() as u16).to_le_bytes());
+        for (tag, kind, n, value) in tags {
+            out.extend(u16::to_le_bytes(tag));
+            out.extend(u16::to_le_bytes(kind));
+            out.extend(u32::to_le_bytes(n));
+            out.extend(u32::to_le_bytes(value));
+        }
+        out.extend([0; 4]);
+        out
+    }
+
+    fn color(i: usize, y: usize, bytes: usize) -> u16 {
+        let v = (i * 7919 + y * 104_729) as u16;
+        if bytes == 1 { v & 0xff } else { v }
+    }
+
+    fn colors_of(d: &[u8]) -> Result<Vec<u16>> {
+        let mut f = tempfile::NamedTempFile::new().unwrap();
+        std::io::Write::write_all(&mut f, d).unwrap();
+        let t = GeoTiff::open_colors(f.path())?;
+        assert!(t.read_block(0, 0).is_err());
+        t.read_colors(0, 0)
+    }
+
+    #[test]
+    fn reads_the_channels_of_pictures() {
+        for (channels, bytes) in [(4, 2), (3, 1), (5, 2)] {
+            let got = colors_of(&picture(channels, bytes, None)).unwrap();
+            let want = (0..16).flat_map(|y| (0..16 * channels).map(move |i| color(i, y, bytes)));
+            assert!(got.into_iter().eq(want), "{channels} × {bytes}");
+        }
+    }
+
+    #[test]
+    fn damaged_pictures_are_errors() {
+        // Channels apart, too many of them, another predictor, no such size.
+        for wrong in [(284, 2), (277, 17), (277, 3), (317, 3), (322, 4096)] {
+            assert!(colors_of(&picture(4, 2, Some(wrong))).is_err(), "{wrong:?}");
+        }
+        let good = picture(4, 2, None);
+        let mut f = tempfile::NamedTempFile::new().unwrap();
+        std::io::Write::write_all(&mut f, &good).unwrap();
+        assert!(GeoTiff::open(f.path()).is_err());
+        // The last four bytes only say that no other directory follows.
+        for cut in (0..good.len() - 4).step_by(11) {
+            assert!(colors_of(&good[..cut]).is_err(), "{cut}");
+        }
+        for i in 0..good.len() {
+            for flip in [0x01, 0x80, 0xff] {
+                let mut bad = good.clone();
+                bad[i] ^= flip;
+                let _ = colors_of(&bad); // An error or other colors, no panic.
+            }
+        }
+    }
+
     #[test]
     fn blocks_that_inflate_too_far_are_refused() {
         // The block promises 1 KiB and holds 64 MiB of zeros.
@@ -560,6 +801,7 @@ mod tests {
             width: 16,
             height: 16,
             block: (16, 16),
+            pixel: Pixel::Height,
             deflate: true,
             predictor: true,
             nodata: None,

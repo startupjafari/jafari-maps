@@ -343,7 +343,8 @@ impl DerivedField {
 }
 
 impl Raster {
-    fn check(&self, bbox: [f64; 4]) -> Check {
+    /// `file`: the pictures come only that way, and it has limits of its own.
+    fn check(&self, bbox: [f64; 4], file: bool) -> Check {
         text("raster", &self.layer, 500)?;
         text("raster", &self.style, 200)?;
         if self.layer.is_empty() || self.also.len() > 8 {
@@ -362,6 +363,12 @@ impl Raster {
         }
         if self.keep.is_some_and(|k| !(2..=MAX_KEEP).contains(&k)) {
             return Err(format!("raster: keep: 2 to {MAX_KEEP}"));
+        }
+        if file && self.detail.is_none() {
+            if self.min_zoom > self.max_zoom || self.max_zoom > 22 {
+                return Err("raster: zooms".into());
+            }
+            return Ok(());
         }
         wms::tiles(self, bbox).map_err(|e| format!("raster: {e}"))?;
         Ok(())
@@ -471,7 +478,7 @@ impl Definition {
             }
         }
         if let Some(r) = &self.raster {
-            r.check(self.bbox)?;
+            r.check(self.bbox, self.request.is_none())?;
         }
         Ok(())
     }

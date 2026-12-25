@@ -682,6 +682,20 @@ pub fn ids(c: &Connection, v: u64) -> Result<Vec<String>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// The last zoom of the tiles of a version.
+pub fn deepest(c: &Connection, v: u64, most: u8) -> Result<Option<u8>> {
+    let mut q = c.prepare_cached(
+        "SELECT 1 FROM items WHERE id > ?1 || '/' AND id < ?1 || '0'
+             AND since <= ?2 AND till > ?2 LIMIT 1",
+    )?;
+    for z in (0..=most).rev() {
+        if q.exists(params![z.to_string(), v as i64])? {
+            return Ok(Some(z));
+        }
+    }
+    Ok(None)
+}
+
 /// The versions that have an item with this id.
 pub fn spans(c: &Connection, id: &str) -> Result<Vec<std::ops::Range<u64>>> {
     let mut q = c.prepare_cached("SELECT since, till FROM items WHERE id = ?1")?;

@@ -133,6 +133,11 @@ pub const TEXTS: clitext::Table = &[
         "Каталог для выгрузок. Может быть на большом медленном диске",
     ),
     (
+        "Directory with GeoTIFF sheets of one degree: red, green and blue, 16 bits",
+        "Бір градустық GeoTIFF парақтары бар каталог: қызыл, жасыл, көк, 16 бит",
+        "Каталог с листами GeoTIFF в один градус: красный, зелёный, синий, 16 бит",
+    ),
+    (
         "Directory with `sources/` and `datasets/`",
         "`sources/` және `datasets/` бар қалта",
         "Каталог с `sources/` и `datasets/`",
@@ -176,6 +181,11 @@ pub const TEXTS: clitext::Table = &[
         "Extracts, as `jmaps world split` makes them: names with the date, `malta-261214.osm.pbf`. A file `….md5` next to one is checked",
         "`jmaps world split` жасайтын үзінділер: атауында күні бар, `malta-261214.osm.pbf`. Жанындағы `….md5` файлы тексеріледі",
         "Выгрузки, какие делает `jmaps world split`: имена с датой, `malta-261214.osm.pbf`. Файл `….md5` рядом проверяется",
+    ),
+    (
+        "File to write. A stopped run goes on from `<file>.part`",
+        "Жазылатын файл. Тоқтатылған іс `<файл>.part` файлынан жалғасады",
+        "Файл результата. Прерванная работа продолжится с `<файл>.part`",
     ),
     (
         "Forget the token instead",
@@ -271,6 +281,11 @@ pub const TEXTS: clitext::Table = &[
         "Maintain the server's own database",
         "Сервердің өз дерекқорына қызмет көрсету",
         "Обслуживание базы самого сервера",
+    ),
+    (
+        "Make a file of pictures for the map out of a satellite mosaic; the server takes it in the Data Center",
+        "Жерсерік мозаикасынан картаға арналған суреттер файлын жасау; сервер оны «Деректер орталығында» қабылдайды",
+        "Сделать из спутниковой мозаики файл снимков для карты; сервер принимает его в «Центре данных»",
     ),
     (
         "Make a larger update, for servers older than 0.3 and for those that answer `cannot_rebuild`",
@@ -388,6 +403,11 @@ pub const TEXTS: clitext::Table = &[
         "Пересобрать только эти части; остальные уже должны быть",
     ),
     (
+        "Region of `jmaps regions`: outside of it the picture ends softly. Otherwise it ends with the sheets",
+        "`jmaps regions` тізіміндегі өңір: оның сыртында сурет біртіндеп жоғалады. Онсыз ол парақтармен бірге бітеді",
+        "Регион из `jmaps regions`: за его границей снимок плавно сходит на нет. Без него он кончается вместе с листами",
+    ),
+    (
         "Remove the old keys: older backups become unreadable",
         "Ескі кілттерді жою: бұрынғы көшірмелер оқылмайтын болады",
         "Удалить старые ключи: прежние копии станет не прочесть",
@@ -464,6 +484,11 @@ pub const TEXTS: clitext::Table = &[
         "Подписанные пакеты карт (.jmp): переносить карты и обновления между серверами",
     ),
     (
+        "Source the pictures are for, such as `esa-worldcover-s2`",
+        "Суреттер арналған дереккөз, мысалы `esa-worldcover-s2`",
+        "Источник, для которого снимки, например `esa-worldcover-s2`",
+    ),
+    (
         "Sources of one batch, megabytes. A batch is a place to stop and look",
         "Бір топтың үзінділері, мегабайт. Топ аяқталғанда тоқтап қарауға болады",
         "Исходники одной пачки, мегабайты. После пачки удобно остановиться и посмотреть",
@@ -517,6 +542,11 @@ pub const TEXTS: clitext::Table = &[
         "The dataset that has the heights: its directory with `manifest.json`, here or in the data of another installation. By default the newest other version of the region",
         "Биіктіктері бар жинақ: осындағы немесе басқа орнату деректеріндегі `manifest.json` бар каталогы. Әдепкіде — өңірдің ең жаңа басқа нұсқасы",
         "Набор, в котором есть высоты: его каталог с `manifest.json`, здесь или в данных другой установки. По умолчанию — самая новая другая версия региона",
+    ),
+    (
+        "The deepest zoom; by default as deep as the sheets go",
+        "Ең терең масштаб; әдепкіде парақтардың дәлдігіне сай",
+        "Самый подробный масштаб; по умолчанию — насколько хватает листов",
     ),
     (
         "The planet, `planet-<YYMMDD>.osm.pbf`. The MD5 in `….md5` next to it is checked on the way",

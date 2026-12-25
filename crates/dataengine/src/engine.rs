@@ -104,6 +104,11 @@ fn builtin() -> BTreeMap<String, Definition> {
     out
 }
 
+/// A description this program comes with.
+pub fn builtin_source(id: &str) -> Option<Definition> {
+    builtin().remove(id)
+}
+
 /// The description with the area the administrator wants.
 fn within(mut d: Definition, area: Option<[f64; 4]>) -> Definition {
     let Some(a) = area else { return d };
@@ -695,6 +700,14 @@ impl Core {
                 Ok(())
             })?;
             out.retain(|v| v.zoom.is_some());
+        } else if place.is_none() && e.definition.request.is_none() {
+            // A file has the zooms it has, not all that the source may have.
+            self.items(id).read(|c| {
+                for v in &mut out {
+                    v.zoom = items::deepest(c, v.version, raster.deepest())?;
+                }
+                Ok(())
+            })?;
         }
         out.sort_by_key(|v| std::cmp::Reverse((v.at, v.current, v.version)));
         out.dedup_by_key(|v| v.at);

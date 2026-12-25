@@ -11,6 +11,7 @@ pub mod formats;
 pub mod grid;
 mod layers;
 pub mod model;
+pub mod mosaic;
 pub mod net;
 mod pictures;
 mod quality;
@@ -25,6 +26,7 @@ mod tests;
 pub mod time;
 
 pub use definition::Definition;
+pub use engine::builtin_source;
 pub use model::*;
 pub use pictures::{Contents, Pictures, inspect as inspect_pictures};
 pub use store::{reseal, snapshot};

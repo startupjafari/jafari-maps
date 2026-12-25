@@ -1154,7 +1154,8 @@ impl Core {
             true => RunState::Unchanged,
             false => RunState::Done,
         };
-        let newer = current.is_none_or(|c| c.observed < Some(day));
+        // Of one day the last file counts: it may be sharper.
+        let newer = current.is_none_or(|c| c.observed <= Some(day));
         let oldest = self.db.write(|tx| {
             for v in &new {
                 central::add_version(tx, id, v, Origin::File)?;
