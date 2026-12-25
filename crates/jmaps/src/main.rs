@@ -5,6 +5,7 @@ mod data;
 mod help;
 mod jobs;
 mod package;
+mod pictures;
 mod server;
 mod split;
 mod world;
@@ -87,6 +88,9 @@ enum Command {
     /// Signed map packages (.jmp): to carry maps and updates between servers.
     #[command(subcommand)]
     Package(package::Package),
+    /// Make a file of pictures for the map out of a satellite mosaic; the
+    /// server takes it in the Data Center.
+    Pictures(pictures::Pictures),
     /// Run the server.
     Serve(Box<server::Serve>),
     /// Maintain the server's own database.
@@ -122,6 +126,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Use { region, version } => {
             geobuild::manifest::set_current(&data::region_dir(&cli.data, &region)?, &version)
         }
+        Command::Pictures(o) => pictures::make(&o),
         Command::Package(p) => package::run(&cli.data, p),
         Command::Serve(s) => server::serve(cli.data, cli.mode, *s),
         Command::State(s) => server::state(cli.data, s),
