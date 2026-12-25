@@ -1,12 +1,14 @@
-//! What flies: satellites and aircraft. Unlike other sources these are asked
+//! What flies, satellites and aircraft, and magnetic storms. Unlike other sources these are asked
 //! only while somebody has them on the map, and all who look share an answer.
 //! The limits of the sources are kept over restarts.
 
 mod aircraft;
 mod satellites;
+mod storms;
 
 pub use aircraft::{Aircraft, Sight};
 pub use satellites::{Kind, Satellite, SatelliteCard, Satellites};
+pub use storms::{Field, Storms, Window};
 
 use crate::definition::Live;
 use crate::engine::{Core, Entry};
@@ -22,6 +24,7 @@ use std::time::Duration;
 pub struct Sky {
     satellites: Mutex<satellites::Shelf>,
     aircraft: Mutex<aircraft::Air>,
+    storms: Mutex<storms::Shelf>,
 }
 
 /// When a file was asked for and when it came, seconds since 1970.
@@ -106,6 +109,7 @@ impl Core {
         match live {
             Live::Satellites => lock(&self.sky.satellites).facts(self.sky_dir().ok()),
             Live::Aircraft => lock(&self.sky.aircraft).facts(),
+            Live::Storms => lock(&self.sky.storms).facts(self.sky_dir().ok()),
         }
     }
 

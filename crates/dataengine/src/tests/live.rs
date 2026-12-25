@@ -290,3 +290,42 @@ fn too_fast_is_a_short_pause() {
     let s = e.aircraft(AIRCRAFT, None).unwrap();
     assert_eq!((s.spent, s.next, b.requests()), (true, 900, 2));
 }
+
+const STORMS: &str = "noaa-magnetic-storms";
+
+#[test]
+fn storms_now_and_ahead() {
+    use crate::live::Field;
+    let b = Bench::new(Mode::Online);
+    b.answers(|_| {
+        Ok(reply(
+            include_bytes!("../../tests/data/storms.json").to_vec(),
+        ))
+    });
+    let e = b.open();
+    // 2026-12-25 20:00 UTC.
+    b.pass(1_798_228_800 - NOW);
+    let s = e.storms(STORMS).unwrap();
+    let now = s.now.unwrap();
+    assert_eq!((now.kp, now.field, now.storm), (2.33, Field::Calm, None));
+    assert!(!now.predicted && s.ahead[1].predicted);
+    // Kp 5- is a storm for NOAA already.
+    let next = &s.ahead[0];
+    assert_eq!(
+        (next.kp, next.field, next.storm),
+        (4.67, Field::Storm, Some(1))
+    );
+    assert_eq!(s.ahead.len(), 18);
+    e.storms(STORMS).unwrap();
+    assert_eq!(b.requests(), 1, "one answer for everybody");
+    // Damage does not take away what there is; what is over is not now.
+    b.answers(|_| Ok(reply("[]")));
+    b.pass(4 * 86400);
+    let s = e.storms(STORMS).unwrap();
+    assert!(s.now.is_none() && s.ahead.is_empty());
+    assert_eq!(e.source(STORMS).unwrap().status, Status::Unavailable);
+
+    let shut = Bench::new(Mode::AirGapped);
+    let e = shut.open();
+    assert_eq!(code(e.storms(STORMS).unwrap_err()), "air_gapped");
+}

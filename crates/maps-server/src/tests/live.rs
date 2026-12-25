@@ -70,3 +70,97 @@ async fn a_place_far_away_or_none_is_refused() {
         assert_eq!(r.status, 400, "{q}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn storms_from_a_file() {
+    let s = server(|_, c| c.mode = crate::Mode::AirGapped).await;
+    let mut guest = s.client();
+    let r = guest.get(&format!("{LIVE}/storms")).await;
+    assert_eq!(code(&r), refusal(409, "air_gapped"));
+    let dir = s.config.engine_dir().join("live");
+    std::fs::create_dir_all(&dir).unwrap();
+    let hour = |h: i64| crate::api::time(crate::store::now() + h * 3600);
+    std::fs::write(
+        dir.join("storms.json"),
+        json!([
+            {"time_tag": hour(-1), "kp": 2.0, "observed": "estimated", "noaa_scale": null},
+            {"time_tag": hour(2), "kp": 6.0, "observed": "predicted", "noaa_scale": "G2"},
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let v = guest.get(&format!("{LIVE}/storms")).await.json();
+    assert_eq!(v["now"]["field"], "calm");
+    assert_eq!(
+        (&v["ahead"][0]["field"], &v["ahead"][0]["storm"]),
+        (&json!("storm"), &json!(2))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn launches_from_one_pad_are_all_at_hand() {
+    use super::sources::{Site, add, definition, sync};
+    let site = Site::new().await;
+    let one = |id: &str, net: &str, status: &str, lon: f64| {
+        json!({
+            "id": id, "lon": lon, "lat": 43.0, "name": format!("Rocket {id}"),
+            "net": net, "exact": "7", "status": status,
+        })
+    };
+    site.put(
+        "/launches",
+        json!({"list": [
+            one("late", "2031-03-31T00:00:00Z", "go", 76.0),
+            one("past", "2026-12-20T10:00:00Z", "done", 76.0),
+            one("soon", "2031-01-31T00:00:00Z", "go", 76.0),
+            one("else", "2031-01-01T00:00:00Z", "go", 80.0),
+        ]})
+        .to_string(),
+    );
+    let s = server(|_, _| ()).await;
+    let mut admin = s.org("admin").await;
+    let mut d = definition("launches", &site.url("/launches"));
+    let name = |s: &str| json!({ "ru": s });
+    d["mapping"]["category"] = json!("status");
+    d["mapping"]["props"] = json!([
+        {"id": "net", "path": "net", "names": name("Время")},
+        {"id": "exact", "path": "exact", "names": name("Точность")},
+    ]);
+    d["categories"] =
+        json!([{"id": "go", "names": name("Готов")}, {"id": "done", "names": name("Успешно")}]);
+    d["planned"] = json!({
+        "at": "net", "precision": "exact", "precisions": {"7": "month"}, "over": ["done"],
+    });
+    add(&mut admin, &d).await;
+    admin
+        .json(
+            "PATCH",
+            "/api/v1/sources/launches",
+            json!({"enabled": true}),
+        )
+        .await;
+    sync(&mut admin, "launches").await;
+    let r = admin
+        .get("/api/v1/catalog/objects?layers=launches&bbox=70,40,85,50&zoom=5")
+        .await
+        .json();
+    let marks = r["layers"]["launches"]["marks"].as_array().unwrap();
+    let group = marks.iter().find(|m| m["n"] == 3).unwrap();
+    assert_eq!(group["id"], "soon", "the next one, not one that is over");
+    let card = admin
+        .get("/api/v1/sources/launches/objects/soon")
+        .await
+        .json();
+    assert_eq!(
+        card["planned"],
+        json!({"at": "2031-01-31T00:00:00Z", "precision": "month", "over": false})
+    );
+    // Told once, and not as a bare number.
+    assert_eq!(card["props"], json!([]));
+    let beside: Vec<_> = card["beside"].as_array().unwrap().iter().collect();
+    assert_eq!(beside.len(), 2);
+    assert_eq!(
+        (&beside[0]["id"], &beside[1]["id"]),
+        (&json!("past"), &json!("late"))
+    );
+}

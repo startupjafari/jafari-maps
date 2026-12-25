@@ -573,3 +573,70 @@ fn a_field_is_what_the_forecast_says() {
     let row: Vec<bool> = v[0][..columns].iter().map(Option::is_some).collect();
     assert_eq!(row, (0..33).map(|i| i >= 16).collect::<Vec<_>>());
 }
+
+const AURORA: &str = "noaa-aurora";
+
+/// As SWPC sends it, longitudes from 0 to 359.
+fn aurora(run: i64, f: impl Fn(i32, i32) -> i32) -> String {
+    let t = |s: i64| crate::time::utc(s).unwrap().strftime("%Y-%m-%dT%H:%M:%SZ");
+    let of = |i: i32| (0..181).map(move |k| (i, k - 90));
+    let all = (0..360).flat_map(of).map(|(x, y)| vec![x, y, f(x, y)]);
+    serde_json::json!({
+        "Observation Time": t(run).to_string(), "Forecast Time": t(run + 2700).to_string(),
+        "coordinates": all.collect::<Vec<_>>(),
+    })
+    .to_string()
+}
+
+#[test]
+fn one_answer_is_a_whole_world() {
+    let b = Bench::new(Mode::Online);
+    // A row that came to the equator by mistake.
+    b.answers(|_| {
+        Ok(reply(aurora(NOW - 600, |x, y| match y {
+            0 => 6,
+            60..=70 => 40 + (x == 180) as i32 * 10,
+            _ => 0,
+        })))
+    });
+    let e = b.open();
+    let r = e.sync(AURORA, "manual").unwrap();
+    assert_eq!((r.state, r.error), (RunState::Done, None));
+    let s = e.source(AURORA).unwrap();
+    assert_eq!(s.times, [NOW + 2100]);
+    assert_eq!(s.current.as_ref().unwrap().observed, Some(NOW - 600));
+    assert!(s.model.is_none(), "nothing to choose");
+    let at = |lon, lat| {
+        let f = e.forecast(AURORA, [lon, lat]).unwrap();
+        f.times.first().map(|t| t.values[0].as_ref().unwrap().value)
+    };
+    // Both sides of the seam are one place.
+    assert_eq!(
+        (at(180.0, 65.0), at(-180.0, 65.0)),
+        (Some(50.0), Some(50.0))
+    );
+    assert_eq!(
+        (at(179.0, 65.0), at(-179.0, 65.0)),
+        (Some(40.0), Some(40.0))
+    );
+    assert_eq!((at(10.0, 0.0), at(10.0, 40.0)), (None, Some(0.0)));
+
+    // Beyond the tiles nothing is seen, as at the poles themselves.
+    let poles = ["#1fd18a00".to_owned(), "#1fd18a00".to_owned()];
+    assert_eq!(e.poles(AURORA).unwrap(), [Some(poles)]);
+
+    let png = e.field_image(AURORA, 1, "oval", NOW + 2100, (1, 0, 0));
+    let png = png.unwrap().unwrap().0;
+    // An opacity for every shade, and nothing for what is not there.
+    let i = png.windows(4).position(|w| w == b"tRNS").unwrap();
+    let n = u32::from_be_bytes(png[i - 4..i].try_into().unwrap());
+    let faint = &png[i + 4..][..n as usize];
+    assert_eq!((n, faint[0], faint[1]), (256, 0, 0));
+    assert!(faint[1..].is_sorted() && faint[255] == 0xe6);
+
+    b.pass(HOUR);
+    // A part of the world is not taken for the whole.
+    b.answers(|_| Ok(reply(aurora(NOW, |_, _| 1).replacen("[0,-90,1],", "", 1))));
+    let r = e.sync(AURORA, "manual").unwrap();
+    assert_eq!(r.error.as_deref(), Some("no_records"));
+}

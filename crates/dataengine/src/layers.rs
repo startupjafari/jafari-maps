@@ -87,6 +87,7 @@ fn schema(d: &Definition) -> u32 {
         || d.raster.as_ref().is_some_and(|r| r.is_new())
         || d.event.is_some()
         || d.cells.is_some()
+        || d.planned.is_some()
         || d.mapping.notable.is_some()
         || d.mapping.simplify.is_some()
         || d.statistics

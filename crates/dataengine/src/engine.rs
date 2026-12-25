@@ -972,7 +972,10 @@ impl Core {
             b.max.lon_deg().min(d.bbox[2]),
             b.max.lat_deg().min(d.bbox[3]),
         ];
-        let numbers = grid::parts(of).into_iter().map(|p| p.0).collect();
+        let numbers = match g.now.as_ref().filter(|_| layer.smooth) {
+            Some(now) => grid::parts_beside(of, now.step),
+            None => grid::parts(of).into_iter().map(|p| p.0).collect(),
+        };
         let parts = self.parts(id, version, (&layer.field, at), numbers)?;
         if parts.is_empty() {
             return Ok(None);

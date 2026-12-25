@@ -740,6 +740,7 @@ fn imported(q: &Import, file: &[u8]) -> ApiResult<Definition> {
         event: None,
         cells: None,
         live: None,
+        planned: None,
     })
 }
 
@@ -989,7 +990,14 @@ fn record(s: &SourceState, o: &Object, lang: &str) -> Value {
             "color": known.and_then(|x| x.color.clone()),
         })
     });
+    // Told apart, as exact as it is known.
+    let when = |id: &String| {
+        d.planned
+            .as_ref()
+            .is_some_and(|p| *id == p.at || *id == p.precision)
+    };
     let props: Vec<Value> = shown_props(d, o)
+        .filter(|(p, _)| !when(&p.id))
         .map(|(p, v)| {
             let mut out = json!({ "id": p.id, "names": p.names, "unit": p.unit, "value": v });
             if let Some(words) = p.code.and_then(|c| metar::describe(c, v)) {
@@ -1038,6 +1046,46 @@ fn page(d: &Definition, id: &str) -> Option<String> {
     Some(template.replacen("{id}", &safe, 1))
 }
 
+/// When something is to be: for the card and for the list of its place.
+fn planned(d: &Definition, o: &Object) -> Value {
+    let Some(p) = &d.planned else {
+        return Value::Null;
+    };
+    match p.of(o) {
+        Some((at, precision)) => json!({
+            "at": time(at), "precision": precision, "over": p.is_over(o),
+        }),
+        None => Value::Null,
+    }
+}
+
+/// Of one place at most: a pad has some twenty.
+const AT_ONE_PLACE: usize = 50;
+
+/// What else is planned at the place of an object, by time.
+fn beside(engine: &Engine, d: &Definition, o: &Object) -> ApiResult<Vec<Value>> {
+    let (Some(p), Shape::Point([x, y])) = (&d.planned, &o.geometry) else {
+        return Ok(Vec::new());
+    };
+    let near = 1e-5;
+    let (all, _) = engine.query(
+        &d.id,
+        &dataengine::Query {
+            bbox: Some([x - near, y - near, x + near, y + near]),
+            limit: AT_ONE_PLACE,
+            ..dataengine::Query::default()
+        },
+    )?;
+    let mut all: Vec<&Object> = all.iter().filter(|x| x.id != o.id).collect();
+    all.sort_by_key(|o| (p.of(o).map(|t| t.0), o.id.clone()));
+    let one = |o: &&Object| {
+        json!({
+            "id": o.id, "names": o.names, "category": o.category, "planned": planned(d, o),
+        })
+    };
+    Ok(all.iter().map(one).collect())
+}
+
 pub async fn object(
     State(app): State<Arc<App>>,
     Extension(p): Extension<Principal>,
@@ -1066,6 +1114,8 @@ pub async fn object(
             }
         }
         card["also"] = json!(also);
+        card["planned"] = planned(&s.definition, &o);
+        card["beside"] = json!(beside(engine, &s.definition, &o)?);
         Ok(Json(card))
     })
     .await

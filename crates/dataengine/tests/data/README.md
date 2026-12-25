@@ -38,3 +38,10 @@
 | `metar_world.xml` | `aviationweather.gov/data/cache/metars.cache.xml.gz` | 10 станций `UA…` |
 
 Условия использования — [docs/SOURCES.md](../../../../docs/SOURCES.md).
+
+Получено 26.12.2026 (UTC 25.12 вечером), `jafari-maps/1.0`.
+
+| Файл | Откуда | Что оставлено |
+|---|---|---|
+| `launches.json` | `ll.thespacedevs.com/2.3.0/launches/?mode=normal&ordering=net` | 6 запусков и только поля, которые читает описание. The Space Devs, Launch Library 2 |
+| `storms.json` | `services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json` | с 24.12 03:00 до конца прогноза. NOAA SWPC, общественное достояние |

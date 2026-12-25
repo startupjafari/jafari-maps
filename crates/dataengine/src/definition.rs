@@ -133,6 +133,57 @@ pub struct Definition {
     /// Only built-in sources.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live: Option<Live>,
+    /// The objects are things to come, like the launches of rockets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned: Option<Planned>,
+}
+
+/// When something is planned, and how exactly that is known: a month is not
+/// told as its last midnight.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Planned {
+    /// Id of the prop with the time, RFC 3339.
+    pub at: String,
+    /// Id of the prop that says how exact it is.
+    pub precision: String,
+    /// What the values of that one mean.
+    pub precisions: BTreeMap<String, Precision>,
+    /// Categories of what has happened already.
+    #[serde(default)]
+    pub over: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Precision {
+    Second,
+    Minute,
+    Hour,
+    Day,
+    Week,
+    Month,
+    Quarter,
+    HalfYear,
+    Year,
+    FiscalYear,
+    Decade,
+}
+
+impl Planned {
+    /// Seconds since 1970, and `None` for a precision nobody has explained.
+    pub fn of(&self, o: &crate::Object) -> Option<(i64, Option<Precision>)> {
+        let at = crate::time::iso(o.props.get(&self.at)?.as_str()?)?;
+        let precision = o.props.get(&self.precision).and_then(|v| match v {
+            serde_json::Value::String(s) => self.precisions.get(s),
+            v => self.precisions.get(&v.to_string()),
+        });
+        Some((at, precision.copied()))
+    }
+
+    pub fn is_over(&self, o: &crate::Object) -> bool {
+        o.category.as_ref().is_some_and(|c| self.over.contains(c))
+    }
 }
 
 /// What of [`crate::live`] a source is.
@@ -141,6 +192,8 @@ pub struct Definition {
 pub enum Live {
     Satellites,
     Aircraft,
+    /// Magnetic storms.
+    Storms,
 }
 
 /// Instead of polygons only indexes and numbers are kept, see [`crate::cells`].
@@ -488,7 +541,8 @@ pub struct Schedule {
 /// Where the parts of an object are in a record. A path is `a.b.0.c`; for CSV
 /// it is the name of a column, for XML names of elements, `@name` an attribute.
 /// In a list `[key=value]` takes the first item with that value, for example
-/// `values.[type=P2].value`. The record of GeoJSON is the whole feature:
+/// `values.[type=P2].value`; in a prop `*` takes the texts of all items,
+/// `agencies.*.name`. The record of GeoJSON is the whole feature:
 /// `id`, `properties.mag`, `geometry.coordinates.2`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -696,13 +750,20 @@ pub struct Detail {
 #[serde(deny_unknown_fields)]
 pub struct Grid {
     /// Address of the index of a file: JSON lines of ECMWF.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub index: String,
     /// Hours of the day the wanted runs start at, UTC.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub runs: Vec<u8>,
     /// So long after its start a run is not asked for.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ready_after: String,
     /// Hours from the start of the run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<u16>,
+    /// Instead of the four above: one answer with one time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<GridNow>,
     /// So many of them are downloaded unless the administrator wants another
     /// depth; without it, all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -713,13 +774,30 @@ pub struct Grid {
     pub layers: Vec<GridLayer>,
 }
 
+/// JSON with a number for every point of the whole world, `[lon, lat, value]`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GridNow {
+    /// Where the list is.
+    pub records: String,
+    /// Name of the time the model has begun with.
+    pub observed: String,
+    /// Name of the time the numbers are for.
+    pub at: String,
+    /// Degrees between the points.
+    pub step: f64,
+    /// Latitudes, from and to, whose numbers are known to be wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wrong: Vec<[f64; 2]>,
+}
+
 impl Grid {
     /// What programs before 1.1 do not know.
     pub fn is_new(&self) -> bool {
         let new = |f: &GridField| {
             f.extra || f.peak || !f.or.is_empty() || f.derived.is_some() || f.params.is_empty()
         };
-        self.hours.is_some() || self.fields.iter().any(new)
+        self.now.is_some() || self.hours.is_some() || self.fields.iter().any(new)
     }
 }
 
@@ -803,10 +881,15 @@ pub struct GridLayer {
     pub color: String,
     pub icon: String,
     pub field: String,
-    /// Lower limit and color, ascending. Of a vector its length counts.
+    /// Lower limit and color, ascending. Of a vector its length counts. If it
+    /// is `smooth`, a color may end with its opacity, `#rrggbbaa`.
     pub bands: Vec<(f64, String)>,
     /// The first band has everything below it too; without this nothing is
     /// drawn there.
     #[serde(default)]
     pub open: bool,
+    /// The colors flow into each other, and so do the points of the grid. Only
+    /// with [`Grid::now`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth: bool,
 }

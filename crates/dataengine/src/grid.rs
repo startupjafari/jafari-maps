@@ -376,6 +376,9 @@ pub fn tile(
 ) -> Vec<u8> {
     let side = 256.0 * f64::from(1u32 << z);
     let place = |i: u32, k: u32| (f64::from(i) * 256.0 + f64::from(k) + 0.5) / side;
+    if l.smooth {
+        return soft(parts, l, bbox, (z, x, y));
+    }
     let [w, s, e, n] = bbox;
     let columns: Vec<f64> = (0..256).map(|k| place(x, k) * 360.0 - 180.0).collect();
     let mut pixels = Vec::with_capacity(257 * 256);
@@ -400,7 +403,146 @@ pub fn tile(
             pixels.push(v.map_or(0, |v| band(l, v)));
         }
     }
-    png(&pixels, &l.bands)
+    png(&pixels, &palette(l))
+}
+
+/// Points of the grid beside a place that a smooth picture looks at.
+const BESIDE: f64 = 2.0;
+
+/// The box a picture needs, with the points beyond its edges and on the other
+/// side of the 180th meridian.
+pub fn parts_beside([w, s, e, n]: [f64; 4], step: f64) -> Vec<usize> {
+    let more = BESIDE * step;
+    let turn = |by: f64| {
+        parts([
+            (w - more + by).max(-180.0),
+            (s - more).max(-90.0),
+            (e + more + by).min(180.0),
+            (n + more).min(90.0),
+        ])
+    };
+    let all = [0.0, 360.0, -360.0].into_iter().flat_map(turn);
+    let mut out: Vec<usize> = all.map(|p| p.0).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// [`tile`] of a smooth layer. Between whole numbers on a coarse grid straight
+/// lines leave teeth along the edges: a cubic B-spline does not.
+fn soft(
+    parts: &BTreeMap<usize, Body>,
+    l: &GridLayer,
+    bbox: [f64; 4],
+    (z, x, y): (u8, u32, u32),
+) -> Vec<u8> {
+    let Some(step) = parts.values().next().map(|b| b.step) else {
+        return png(&[0; 257 * 256], &palette(l));
+    };
+    let side = 256.0 * f64::from(1u32 << z);
+    let place = |i: u32, k: u32| (f64::from(i) * 256.0 + f64::from(k) + 0.5) / side;
+    let [w, s, e, n] = bbox;
+    let lons: Vec<f64> = (0..256).map(|k| place(x, k) * 360.0 - 180.0).collect();
+    let lat = |k: u32| (PI * (1.0 - 2.0 * place(y, k))).sinh().atan().to_degrees();
+    let lats: Vec<f64> = (0..256).map(lat).collect();
+    // The first of four points and their weights.
+    let spline = |v: f64, step: f64| {
+        let v = v / step;
+        let t = v - v.floor();
+        let u = 1.0 - t;
+        let near = |t: f64| (3.0 * t * t * t - 6.0 * t * t + 4.0) / 6.0;
+        (
+            v.floor() as i64 - 1,
+            [u * u * u / 6.0, near(t), near(u), t * t * t / 6.0],
+        )
+    };
+    let across: Vec<_> = lons.iter().map(|v| spline(*v, step[0])).collect();
+    let down: Vec<_> = lats.iter().map(|v| spline(*v, step[1])).collect();
+    let (left, right) = (across[0].0, across[255].0 + 4);
+    let node = |i: i64, j: i64| {
+        let lon = (i as f64 * step[0] + 180.0).rem_euclid(360.0) - 180.0;
+        // Over a pole there is nothing.
+        let lat = (j as f64 * step[1]).clamp(-90.0, 90.0);
+        let b = parts.get(&part_of(lon, lat))?;
+        let (x, y) = b.cell(lon, lat);
+        b.size(x, y)
+    };
+    let mut rows: BTreeMap<i64, Vec<Option<f64>>> = BTreeMap::new();
+    let mut pixels = Vec::with_capacity(257 * 256);
+    for (lat, (top, wy)) in lats.iter().zip(&down) {
+        // No filter.
+        pixels.push(0);
+        for j in *top..top + 4 {
+            rows.entry(j)
+                .or_insert_with(|| (left..right).map(|i| node(i, j)).collect());
+        }
+        // To the south the numbers grow smaller.
+        rows.retain(|j, _| (*top..top + 4).contains(j));
+        let four: Vec<&Vec<Option<f64>>> = rows.values().collect();
+        for (lon, (first, wx)) in lons.iter().zip(&across) {
+            let at = (first - left) as usize;
+            let inside = (w..=e).contains(lon) && (s..=n).contains(lat);
+            let v = inside.then(|| {
+                (0..4).try_fold(0.0, |sum, k| {
+                    let row = &four[k][at..at + 4];
+                    let of = row.iter().zip(wx);
+                    let row = of.map(|(v, w)| Some((*v)? * w)).sum::<Option<f64>>()?;
+                    Some(sum + row * wy[k])
+                })
+            });
+            pixels.push(v.flatten().map_or(0, |v| shade(l, v)));
+        }
+    }
+    png(&pixels, &palette(l))
+}
+
+/// Shades from the first band of a smooth layer to its last one.
+const SHADES: usize = 255;
+
+/// Number of the shade from 1; 0 is nothing.
+fn shade(l: &GridLayer, v: f64) -> u8 {
+    let (first, last) = (l.bands[0].0, l.bands[l.bands.len() - 1].0);
+    if v < first {
+        return 0;
+    }
+    let share = ((v - first) / (last - first)).min(1.0);
+    1 + (share * (SHADES - 1) as f64).round() as u8
+}
+
+/// Red, green, blue and opacity of the numbers from 1.
+fn palette(l: &GridLayer) -> Vec<[u8; 4]> {
+    let parts = |c: &str| {
+        let part = |i: usize| c.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok());
+        [part(1), part(3), part(5), part(7).or(Some(255))].map(|v| v.unwrap_or(0))
+    };
+    let bands: Vec<(f64, [u8; 4])> = l.bands.iter().map(|(v, c)| (*v, parts(c))).collect();
+    if !l.smooth {
+        return bands.into_iter().map(|b| b.1).collect();
+    }
+    let (first, last) = (bands[0].0, bands[bands.len() - 1].0);
+    let of = |i: usize| {
+        let v = first + (last - first) * i as f64 / (SHADES - 1) as f64;
+        let next = bands.partition_point(|b| b.0 <= v).min(bands.len() - 1);
+        let (a, b) = (&bands[next - 1], &bands[next]);
+        let t = ((v - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
+        [0, 1, 2, 3].map(|k| {
+            let (a, b) = (f64::from(a.1[k]), f64::from(b.1[k]));
+            (a + (b - a) * t).round() as u8
+        })
+    };
+    (0..SHADES).map(of).collect()
+}
+
+/// Of the ground beyond the tiles, `#rrggbbaa`: the mean of what is around a
+/// pole. Only of a smooth layer.
+pub fn color(l: &GridLayer, around: &[f64]) -> Option<String> {
+    if !l.smooth || around.is_empty() {
+        return None;
+    }
+    let mean = around.iter().sum::<f64>() / around.len() as f64;
+    let i = shade(l, mean).max(1);
+    let [r, g, b, a] = palette(l)[usize::from(i) - 1];
+    Some(format!("#{r:02x}{g:02x}{b:02x}{a:02x}"))
 }
 
 /// Number of the band from 1; 0 is nothing.
@@ -410,7 +552,7 @@ fn band(l: &GridLayer, v: f64) -> u8 {
 }
 
 /// 256×256, color 0 is transparent. <https://www.w3.org/TR/png-3/>
-fn png(pixels: &[u8], bands: &[(f64, String)]) -> Vec<u8> {
+fn png(pixels: &[u8], colors: &[[u8; 4]]) -> Vec<u8> {
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut chunk = |name: &[u8; 4], data: &[u8]| {
         out.extend((data.len() as u32).to_be_bytes());
@@ -424,12 +566,13 @@ fn png(pixels: &[u8], bands: &[(f64, String)]) -> Vec<u8> {
     // 8 bits, a palette.
     chunk(b"IHDR", &[0, 0, 1, 0, 0, 0, 1, 0, 8, 3, 0, 0, 0]);
     let mut palette = vec![0; 3];
-    for (_, c) in bands {
-        let part = |i: usize| c.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok());
-        palette.extend([1, 3, 5].map(|i| part(i).unwrap_or(0)));
-    }
+    palette.extend(colors.iter().flat_map(|c| [c[0], c[1], c[2]]));
     chunk(b"PLTE", &palette);
-    chunk(b"tRNS", &[0]);
+    let mut opacity = vec![0];
+    if colors.iter().any(|c| c[3] < 255) {
+        opacity.extend(colors.iter().map(|c| c[3]));
+    }
+    chunk(b"tRNS", &opacity);
     let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
     z.write_all(pixels).expect("written to memory");
     chunk(b"IDAT", &z.finish().expect("written to memory"));
@@ -467,7 +610,8 @@ pub fn legend(g: &Grid, l: &GridLayer) -> Vec<LegendEntry> {
             }
         };
         LegendEntry {
-            color: color.clone(),
+            // How faint it is belongs to the map.
+            color: color[..7].to_owned(),
             names: texts([text(0), text(1), text(2)]),
         }
     };

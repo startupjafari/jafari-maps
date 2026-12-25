@@ -83,7 +83,8 @@ fn only_what_can_run_has_a_request() {
                 let key = r.key_header.is_some() || r.urls.iter().any(|u| u.contains("{key}"));
                 assert_eq!(key, d.readiness == Readiness::NeedsKey, "{name}: key");
                 assert_eq!(r.format == Format::Wms, d.raster.is_some(), "{name}");
-                assert_eq!(r.format == Format::Grib2, d.grid.is_some(), "{name}");
+                let model = d.grid.as_ref().is_some_and(|g| g.now.is_none());
+                assert_eq!(r.format == Format::Grib2, model, "{name}");
                 let pictures = d.raster.is_some() || d.grid.is_some();
                 assert_eq!(pictures, d.shape == Shape::Raster, "{name}");
             }

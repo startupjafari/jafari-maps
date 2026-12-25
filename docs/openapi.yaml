@@ -2401,6 +2401,31 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/live/storms:
+    get:
+      tags: [sources]
+      operationId: liveStorms
+      summary: Магнитное поле Земли сейчас и прогноз на три дня
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Storms' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/themes:
     get:
       tags: [sources]
@@ -3524,6 +3549,8 @@ components:
                   current: { type: boolean }
             layer: { type: string, description: 'Только у прогнозов модели: какую картинку просить.' }
             field: { type: string, description: 'Только у прогнозов модели: поле для /fields.' }
+            now: { type: boolean, description: 'Только у прогнозов модели: один срок на ближайшее время, выбирать нечего.' }
+            poles: { type: [array, 'null'], items: { type: string }, minItems: 2, maxItems: 2, description: 'Вместе с now: цвета северного и южного полюсов, #rrggbbaa. Там тайлов нет.' }
             times:
               type: array
               description: Только у прогнозов модели. Прошедшие сроки остаются в списке.
@@ -3599,6 +3626,33 @@ components:
         perigee_height: { type: [number, 'null'], description: Километры над Землёй. }
         radar: { type: [number, 'null'], description: 'Радиолокационное сечение, м².' }
         source: { $ref: '#/components/schemas/LiveSource' }
+    Storms:
+      type: object
+      required: [fetched, now, ahead, source]
+      properties:
+        fetched: { type: string, format: date-time }
+        now:
+          description: 'Три часа, которые идут сейчас; null — данные старые и до них не доходят.'
+          anyOf: [{ $ref: '#/components/schemas/StormWindow' }, { type: 'null' }]
+        ahead: { type: array, items: { $ref: '#/components/schemas/StormWindow' }, description: 'Прогноз по три часа, по времени.' }
+        source: { $ref: '#/components/schemas/LiveSource' }
+    StormWindow:
+      type: object
+      required: [from, kp, field, storm, predicted]
+      properties:
+        from: { type: string, format: date-time }
+        kp: { type: number, description: 'Планетарный индекс Kp, 0–9.' }
+        field: { type: string, enum: [calm, restless, storm] }
+        storm: { type: [integer, 'null'], minimum: 1, maximum: 5, description: 'Уровень бури по шкале G NOAA, как его назвал источник.' }
+        predicted: { type: boolean, description: 'Прогноз: не измерено и не оценено по измерениям.' }
+    Planned:
+      description: 'Только у источников с planned: на когда намечено и насколько точно это известно.'
+      type: [object, 'null']
+      required: [at, precision, over]
+      properties:
+        at: { type: string, format: date-time, description: 'При точности грубее часа — любой момент внутри названного срока.' }
+        precision: { type: [string, 'null'], enum: [second, minute, hour, day, week, month, quarter, half_year, year, fiscal_year, decade, null] }
+        over: { type: boolean, description: Уже произошло. }
     AircraftAround:
       type: object
       required: [aircraft, cells, unknown, next, spent, source]
@@ -4362,6 +4416,18 @@ components:
           type: array
           description: 'То же событие в других источниках: полные записи со своими лицензиями, ничего не усреднено. Недоступные источники не упоминаются. У вложенных записей этого поля нет.'
           items: { type: object }
+        planned: { $ref: '#/components/schemas/Planned' }
+        beside:
+          type: array
+          description: 'Что ещё намечено на том же месте, по времени; только у источников с planned.'
+          items:
+            type: object
+            required: [id, names, category, planned]
+            properties:
+              id: { type: string }
+              names: { $ref: '#/components/schemas/Names' }
+              category: { type: [string, 'null'] }
+              planned: { $ref: '#/components/schemas/Planned' }
     Theme:
       type: object
       required: [id, names, group, color, icon, classes, source, filter, min_zoom, access]

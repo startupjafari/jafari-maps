@@ -1,4 +1,4 @@
-//! What flies: satellites and aircraft for whoever has them on the map. A
+//! Satellites, aircraft and magnetic storms for whoever has them on the map. A
 //! person causes a request to the outside here; the data engine counts them
 //! and shares every answer.
 
@@ -13,13 +13,14 @@ use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::{Extension, Json};
 use dataengine::SourceState;
-use dataengine::live::Kind;
+use dataengine::live::{Kind, Window};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, PoisonError};
 
 const SATELLITES: &str = "celestrak-satellites";
 const AIRCRAFT: &str = "adsb-lol-aircraft";
+const STORMS: &str = "noaa-magnetic-storms";
 /// In the order of the numbers in the answer.
 const KINDS: [Kind; 6] = [
     Kind::Other,
@@ -162,4 +163,27 @@ pub async fn aircraft(
     })
     .await?;
     Ok(answer.send(&headers))
+}
+
+pub async fn storms(
+    State(app): State<Arc<App>>,
+    Extension(p): Extension<Principal>,
+) -> ApiResult<Json<Value>> {
+    work(&app, move |app| {
+        let s = app.shown_source(STORMS, &p)?;
+        let storms = app.engine()?.storms(STORMS)?;
+        let one = |w: &Window| {
+            json!({
+                "from": time(w.from), "kp": w.kp, "field": w.field, "storm": w.storm,
+                "predicted": w.predicted,
+            })
+        };
+        Ok(Json(json!({
+            "fetched": time(storms.fetched),
+            "now": storms.now.as_ref().map(one),
+            "ahead": storms.ahead.iter().map(one).collect::<Vec<_>>(),
+            "source": source(&s),
+        })))
+    })
+    .await
 }

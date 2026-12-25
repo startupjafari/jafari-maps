@@ -119,6 +119,11 @@ impl Group {
         [c.lon_deg(), c.lat_deg()]
     }
 
+    /// Several objects that no zoom takes apart.
+    pub fn in_one_place(&self) -> bool {
+        self.n > 1 && self.bounds[0] == self.bounds[2] && self.bounds[1] == self.bounds[3]
+    }
+
     /// West, south, east, north; nothing for a lone object.
     pub fn bounds(&self) -> Option<[f64; 4]> {
         let [x0, y0, x1, y1] = self.bounds;

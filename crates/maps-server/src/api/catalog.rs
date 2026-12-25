@@ -251,7 +251,14 @@ pub async fn catalog(
             let preparing = waiting > 0 && (counted == 0 || !some_later);
             for s in shown.sources.iter().filter(|s| catalog::listed(s)) {
                 if s.definition.grid.is_some() {
-                    layers.extend(catalog::model_layers(s));
+                    let mut list = catalog::model_layers(s);
+                    let poles = shared.engine()?.poles(&s.definition.id).unwrap_or_default();
+                    for (l, p) in list.iter_mut().zip(poles) {
+                        if l["raster"].is_object() {
+                            l["raster"]["poles"] = json!(p);
+                        }
+                    }
+                    layers.extend(list);
                     continue;
                 }
                 layers.push(catalog::source_layer(s, None));

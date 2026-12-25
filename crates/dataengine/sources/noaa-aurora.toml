@@ -1,0 +1,67 @@
+# Checked 2026-12-26: docs/SOURCES.md
+id = "noaa-aurora"
+readiness = "ready"
+group = "live"
+theme = "space"
+color = "#20c997"
+icon = "sparkles"
+shape = "raster"
+kind = "forecast"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Полярлық шұғыла (NOAA)"
+ru = "Полярные сияния (NOAA)"
+en = "Aurora (NOAA)"
+
+[about]
+kk = "OVATION моделінің таяудағы 30–90 минутқа болжамы, бақылау емес: төбеде шұғыла болу ықтималдығы, тор 1°. Күндіз және бұлт астында оны көру мүмкін емес. Полюске таяу соңғы бес градустың түсі шеттегі және полюстегі мәндер арасында біртіндеп өзгереді."
+ru = "Прогноз модели OVATION на ближайшие 30–90 минут, не наблюдение: вероятность сияния над головой, сетка 1°. Днём и под облаками его не видно. Последние пять градусов у полюсов закрашены плавным переходом от их края к значению на полюсе."
+en = "Forecast of the model OVATION for the next 30–90 minutes, not an observation: the probability of aurora overhead, on a grid of 1°. By day and under clouds it is not seen. The last five degrees at the poles go over evenly from their edge to the value of the pole."
+
+[license]
+id = "LicenseRef-NOAA-public-domain"
+attribution = "NOAA / NWS Space Weather Prediction Center"
+url = "https://www.weather.gov/disclaimer"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "json"
+urls = ["https://services.swpc.noaa.gov/json/ovation_aurora_latest.json"]
+max_bytes = 5_000_000
+
+# A new one comes every five minutes, for half an hour ahead or more.
+[schedule]
+every = "10m"
+fresh_for = "2h"
+at_least = "5m"
+
+[grid]
+min_zoom = 0
+max_zoom = 4
+
+# The row of 88 to 90° S comes misplaced: 89° S is empty and the equator has
+# its numbers.
+[grid.now]
+records = "coordinates"
+observed = "Observation Time"
+at = "Forecast Time"
+step = 1.0
+wrong = [[-89.5, -88.5], [-20.0, 20.0]]
+
+[[grid.fields]]
+id = "probability"
+unit = "%"
+precision = 1.0
+names = { kk = "Шұғыла ықтималдығы", ru = "Вероятность сияния", en = "Probability of aurora" }
+
+[[grid.layers]]
+id = "oval"
+field = "probability"
+color = "#20c997"
+icon = "sparkles"
+smooth = true
+names = { kk = "Полярлық шұғыла", ru = "Полярные сияния", en = "Aurora" }
+bands = [[2.0, "#1fd18a00"], [10.0, "#22e08a8c"], [30.0, "#7df04ab4"], [50.0, "#f7e23ccd"], [70.0, "#ff9430dc"], [90.0, "#f03e3ee6"]]

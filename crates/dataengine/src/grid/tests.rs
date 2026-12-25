@@ -209,3 +209,48 @@ fn a_box_has_the_parts_of_its_edges() {
         }
     }
 }
+
+#[test]
+fn a_smooth_picture_has_no_seam_and_makes_nothing_up() {
+    let mut l = model("m").grid.unwrap().layers[0].clone();
+    l.smooth = true;
+    l.bands = vec![(0.0, "#00000000".into()), (127.0, "#ffffff".into())];
+    let whole = [-180.0, -90.0, 180.0, 90.0];
+    // A hill on the 180th meridian at 45° N, and nothing between 1° S and 1° N.
+    let height = |lon: f64, lat: f64| match lat.abs() {
+        v if v <= 1.0 => MISSING,
+        _ => (100.0 - (180.0 - lon.abs()).hypot(lat - 45.0)).max(20.0) as i16,
+    };
+    let of = |b: [f64; 4]| {
+        let points = (0..=30).flat_map(|j| (0..=45).map(move |i| (f64::from(i), f64::from(j))));
+        Body {
+            west: b[0],
+            north: b[3],
+            step: [1.0, 1.0],
+            columns: 46,
+            rows: 31,
+            precision: 1.0,
+            planes: vec![points.map(|(i, j)| height(b[0] + i, b[3] - j)).collect()],
+            ..body()
+        }
+    };
+    let all: BTreeMap<_, _> = parts(whole).into_iter().map(|(n, b)| (n, of(b))).collect();
+    let tile = |x| {
+        let under = parts_beside([x as f64 * 180.0 - 180.0, 0.0, x as f64 * 180.0, 85.1], 1.0);
+        let some = all.iter().filter(|(n, _)| under.contains(n));
+        let some = some.map(|(n, b)| (*n, b.clone())).collect();
+        pixels(&tile(&some, &l, whole, (1, x, 0)))
+    };
+    let (west, east) = (tile(0), tile(1));
+    for y in 0..256 {
+        let (a, b) = (west[y * 256], east[y * 256 + 255]);
+        assert_eq!(a, b, "row {y}: both sides of the line are one place");
+    }
+    // Every shade between the neighbours: no steps of whole numbers.
+    let column: Vec<u8> = (0..250).map(|y| west[y * 256]).collect();
+    assert!(column.windows(2).all(|w| w[0].abs_diff(w[1]) <= 3));
+    // Its height is that of the hill, a little lower at the very top.
+    let top = *column.iter().max().unwrap();
+    assert!((195..=201).contains(&top), "{top}");
+    assert!(west[255 * 256..].iter().all(|v| *v == 0), "at the equator");
+}
