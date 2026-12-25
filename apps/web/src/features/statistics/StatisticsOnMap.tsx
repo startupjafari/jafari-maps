@@ -26,21 +26,24 @@ export function StatisticsOnMap({ layer, opacity }: { layer: CatalogLayer; opaci
   const values = useLoad(at && `${at} ${layer.version}`, (s) => getStatistics(source, dataset!.id, s), { keep: true });
   const shapes = useLoad(at, (s) => getBorders(source, dataset!.id, s), { keep: true });
   useEffect(() => {
-    statsStore.set({ layer: layer.id, data: values.data ?? null, borders: shapes.data ?? null, error: values.error, bordersError: shapes.error });
-  }, [layer.id, values.data, shapes.data, values.error, shapes.error]);
+    statsStore.set({ layer: layer.id, data: values.data ?? null, borders: shapes.data ?? null, error: values.error, bordersError: shapes.error, waiting: values.waiting, bordersWaiting: shapes.waiting });
+  }, [layer.id, values.data, shapes.data, values.error, shapes.error, values.waiting, shapes.waiting]);
   useEffect(() => forget, []);
-  const failed = values.error ?? shapes.error;
+  // `useLoad` itself comes again while the server prepares the borders.
+  const failed = [values.error, shapes.error].find((e) => e && e.code !== 'preparing');
   useEffect(() => {
-    const again = () => {
+    setRetry(() => {
       if (values.error) values.reload();
       if (shapes.error) shapes.reload();
-    };
-    setRetry(again);
-    // The server may still be reading the map: it says when to come again.
+    });
     if (!failed) return;
-    const timer = setTimeout(again, failed.code === 'preparing' ? 4000 : Math.max(30, failed.retryAfter ?? 0) * 1000);
+    const again = () => {
+      if (values.error && !values.waiting) values.reload();
+      if (shapes.error && !shapes.waiting) shapes.reload();
+    };
+    const timer = setTimeout(again, Math.max(30, failed.retryAfter ?? 0) * 1000);
     return () => clearTimeout(timer);
-  }, [failed]);
+  }, [failed, values.error, shapes.error, values.waiting, shapes.waiting]);
 
   const { borders } = useStats();
   const view = useView(layer);

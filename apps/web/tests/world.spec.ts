@@ -28,7 +28,7 @@ test('lists the countries and goes to one without changing the map', async ({ pa
   await monaco.locator('summary').click();
   await expect(monaco.getByText('ODbL')).toBeVisible();
   await look(page, 'world-about');
-  await monaco.getByRole('button', { name: 'Перейти к стране' }).click();
+  await monaco.getByRole('button', { name: 'Показать на карте' }).click();
   await expect.poll(() => center(page)[1]).toBeCloseTo(7.42, 0);
 });
 
@@ -41,6 +41,13 @@ test('an old link to a country opens the world there', async ({ page }) => {
 });
 
 test('says when a country is not installed, but not at sea', async ({ page }) => {
+  // A server with the whole world lacks no country, so there the answer about Paris is that of a server without France.
+  await page.route('**/api/v1/world/at?*', async (r) => {
+    const answer = await r.fetch();
+    const region = await answer.json();
+    const paris = new URL(r.request().url()).searchParams.get('lat')!.startsWith('48.8');
+    await r.fulfill({ response: answer, json: paris && region.dataset ? { dataset: null, names: null, country: { ru: 'Франция', kk: 'Франция', en: 'France' }, routing: false } : region });
+  });
   await ready(page, '#at=48.8566,2.3522,11');
   await expect(page.getByText(/Франция: подробной карты нет/)).toBeVisible();
   await look(page, 'world-missing');
@@ -67,4 +74,32 @@ test('goes over the border and says what is not known about it', async ({ page }
   await expect(sheet(page).getByText(/Граница: Казахстан → Кыргызстан/)).toBeVisible({ timeout: 60_000 });
   await expect(sheet(page).getByText(/проверьте до поездки/i)).toBeVisible();
   await look(page, 'world-route');
+});
+
+test('a link to a missing object says so in the title too', async ({ page }) => {
+  await ready(page, '#at=43.24,76.9,10&o=n1&p=object');
+  await expect(sheet(page).getByRole('heading', { name: 'Объект не найден' })).toBeVisible();
+  await expect(sheet(page)).not.toContainText('Сервер не смог ответить');
+  await look(page, 'world-gone');
+});
+
+test('a bicycle is not offered to avoid motorways, and the choice waits for the car', async ({ page }) => {
+  await ready(page, '#at=43.24,76.93,13&p=route&by=bicycle&no=motorway&via=43.2389,76.9455;43.2565,76.9285');
+  const tile = sheet(page).getByRole('switch', { name: 'Автомагистрали' });
+  await expect(tile).toBeDisabled();
+  const asked = page.waitForRequest((r) => r.url().includes('/route') && r.method() === 'POST');
+  await sheet(page).getByText('Авто', { exact: true }).click();
+  expect((await asked).postDataJSON().avoid).toEqual(['motorway']);
+  await expect(tile).toBeEnabled();
+});
+
+test('counts of only some of the maps say so', async ({ page }) => {
+  await page.route('**/api/v1/catalog?*', async (r) => {
+    const answer = await r.fetch();
+    await r.fulfill({ response: answer, json: { ...(await answer.json()), preparing: false, counted: [3, 218] } });
+  });
+  await ready(page, '#at=43.24,76.9,12&p=layers');
+  await expect(sheet(page).getByText('Объекты посчитаны на картах: 3 из 218.')).toBeVisible();
+  await expect(sheet(page).getByText(/^пока \d/).first()).toBeVisible();
+  await look(page, 'world-counted');
 });

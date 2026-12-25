@@ -133,8 +133,35 @@ test('builds, reorders and restores a route', async ({ page }) => {
 test('says honestly that there is no route', async ({ page }) => {
   // Outside the country, over the Caspian and China.
   await ready(page, '#p=route&via=43.238,76.945;41,87.2');
-  await expect(sheet(page).getByText(/Маршрут не найден|Точка вне набора данных|Страна точки не установлена/).first()).toBeVisible();
+  await expect(sheet(page).getByText(/Маршрут не найден|Точка вне набора данных|Для этого места нет данных о дорогах/).first()).toBeVisible();
 });
+
+for (const [locale, sea, slow, again] of [
+  ['ru-RU', /Для этого места нет данных о дорогах.*Это море или страна, которая не установлена/s, 'Маршрут считается слишком долго', 'Повторить'],
+  ['kk-KZ', /Бұл жер үшін жол деректері жоқ.*теңіз немесе орнатылмаған/s, 'Бағытты есептеу тым ұзаққа созылды', 'Қайталау'],
+  ['en-GB', /There is no road data for this place.*It is the sea, or a country that is not installed/s, 'The route takes too long to calculate', 'Try again'],
+] as const)
+  test.describe(locale, () => {
+    test.use({ locale });
+    test('a point at sea and a long calculation are not "no route"', async ({ page }) => {
+      let [asked, answer] = [0, [404, 'no_routing_data'] as [number, string]];
+      await page.route('**/*.wasm', (r) => r.abort());
+      await page.route(/\/api\/v1\/route(\?|$)/, (r) => {
+        asked += 1;
+        return r.fulfill({ status: answer[0], headers: { 'retry-after': '1' }, json: { error: { code: answer[1], message: '' } } });
+      });
+      await page.goto('/#p=route&via=43.238,76.945;42,50.5');
+      await expect(sheet(page)).toContainText(sea);
+      answer = [503, 'timeout'];
+      await page.reload();
+      await expect(sheet(page).locator('.jm-state')).toContainText(slow);
+      // The same question costs the server as much again: only the reader repeats it.
+      await page.waitForTimeout(3000);
+      expect(asked).toBe(2);
+      await sheet(page).getByRole('button', { name: again }).click();
+      await expect.poll(() => asked).toBe(3);
+    });
+  });
 
 test('answers "what is here" on right click', async ({ page }) => {
   await ready(page);
@@ -308,11 +335,16 @@ for (const locale of ['ru-RU', 'kk-KZ'])
       await page.route('**/*.wasm', (r) => r.abort());
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await new FakeLayers().install(page);
-      const more = [['© Unicode, Inc. (CLDR)', 'https://www.unicode.org/license.txt'], ['Wikidata', 'https://www.wikidata.org/'], ['GeoNames', 'https://www.geonames.org/about.html'], ['Another owner of data', 'https://example.org/']];
+      // Whatever this server has: the line is tested at its longest, with all three sources that must be named.
+      const must = [['© OpenStreetMap contributors', 'https://www.openstreetmap.org/copyright'], ['Overture Maps Foundation', 'https://docs.overturemaps.org/attribution/'], ['Copernicus WorldDEM-30', 'https://example.org/terrain']];
+      const more = [...must, ['© Unicode, Inc. (CLDR)', 'https://www.unicode.org/license.txt'], ['Wikidata', 'https://www.wikidata.org/'], ['GeoNames', 'https://www.geonames.org/about.html'], ['Another owner of data', 'https://example.org/']];
       await page.route('**/api/v1/datasets', async (r) => {
         const res = await r.fetch();
         const list = await res.json();
-        for (const d of list) d.attribution = [...d.attribution, ...more.filter(([text]) => !d.attribution.some((a: { text: string }) => a.text === text)).map(([text, url]) => ({ text, url }))];
+        for (const d of list) {
+          d.attribution = [...d.attribution, ...more.filter(([text]) => !d.attribution.some((a: { text: string }) => a.text === text)).map(([text, url]) => ({ text, url }))];
+          d.terrain ??= { max_zoom: 11 };
+        }
         await r.fulfill({ json: list });
       });
       const credit = page.locator('.credit');

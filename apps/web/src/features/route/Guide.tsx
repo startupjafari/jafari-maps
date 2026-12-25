@@ -86,7 +86,7 @@ export function Guide({ onClose }: { onClose(): void }) {
                     ? d.outside
                     : detour.code === 'no_route' || detour.code === 'point_too_far'
                       ? d.none
-                      : d.failed(explain(detour).title)}
+                      : d.failed(detour.code === 'timeout' ? t.route.slow : explain(detour).title)}
             </Note>
           )}
         </div>

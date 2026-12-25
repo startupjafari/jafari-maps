@@ -55,9 +55,9 @@ export function UsersTab() {
             ),
           },
           { key: 'login', label: u.login, cell: (r) => r.login },
-          { key: 'role', label: u.role, cell: (r) => t.auth.roles[r.role] },
+          { key: 'role', label: u.role, word: true, cell: (r) => t.auth.roles[r.role] },
           { key: 'last', label: u.lastLogin, num: true, cell: (r) => (r.last_login ? f.date(r.last_login, true) : u.never) },
-          { key: 'created', label: u.created, num: true, cell: (r) => f.date(r.created) },
+          { key: 'created', label: u.created, num: true, cell: (r) => <span className="line">{f.date(r.created)}</span> },
         ]}
         actions={(r) =>
           manages(r) && (

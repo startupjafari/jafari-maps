@@ -6,6 +6,7 @@ import { type CatalogLayer, getMarks, isBase, type LayerMarks, layerParam, NO_MA
 import { useDataset } from '../../lib/data';
 import { seen } from '../../lib/geo';
 import { MAX_LAYERS, useNav } from '../../lib/nav';
+import { nextTry, PAUSES } from '../../lib/retry';
 import { createStore, useStore } from '../../lib/store';
 import { mapArea, useMap } from '../../map/controller';
 import { MarkCache, type View, widen } from './cache';
@@ -16,10 +17,12 @@ interface State {
   shown: Readonly<Record<string, LayerMarks>>;
   loading: boolean;
   error: ApiError | null;
+  /** After an error: the next attempt comes without a press. */
+  waiting: boolean;
   /** The window the map stands at. */
   view: View | null;
 }
-export const marksStore = createStore<State>({ shown: {}, loading: false, error: null, view: null });
+export const marksStore = createStore<State>({ shown: {}, loading: false, error: null, waiting: false, view: null });
 export const useMarks = <R>(select: (s: State) => R) => useStore(marksStore, select);
 
 /** The window of the whole map, under the sheet as well: closing it must not show a hole. */
@@ -88,6 +91,7 @@ export function useMarkLoader() {
   useEffect(() => {
     if (!view || !dataset || signature === null) return;
     clearTimeout(retry.current);
+    let tries = 0;
     const run = () => {
       const shown: Record<string, LayerMarks> = {};
       const missing: CatalogLayer[] = [];
@@ -143,20 +147,26 @@ export function useMarkLoader() {
           if (running.current === mine) running.current = null;
           if (ctl.signal.aborted) return;
           marksStore.set({ loading: false, error: null });
-          if (partial) retry.current = setTimeout(run, 4000);
+          // The rest of the map is still being counted. It is a good answer, so asking goes on, but seldom.
+          if (partial) retry.current = setTimeout(run, (PAUSES[tries++] ?? 60) * 1000);
         },
         (e: unknown) => {
           if (running.current === mine) running.current = null;
           if (ctl.signal.aborted || isAbort(e)) return;
           const error = e instanceof ApiError ? e : new ApiError('client', 0, String(e));
-          marksStore.set({ loading: false, error });
+          const pause = error.code === 'preparing' ? nextTry(error, tries++) : Math.max(20, error.retryAfter ?? 0) * 1000;
+          marksStore.set({ loading: false, error, waiting: pause !== null });
           // What is on the map stays; the next attempt comes by itself.
-          retry.current = setTimeout(run, error.code === 'preparing' ? 4000 : Math.max(20, error.retryAfter ?? 0) * 1000);
+          if (pause !== null) retry.current = setTimeout(run, pause);
         },
       );
     };
     run();
-    retryNow = run;
+    retryNow = () => {
+      clearTimeout(retry.current);
+      tries = 0;
+      run();
+    };
     return () => clearTimeout(retry.current);
     // `signature` stands for the layers, their choices, filters and versions.
   }, [view, signature, dataset]);

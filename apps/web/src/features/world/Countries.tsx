@@ -4,7 +4,7 @@ import { useLang, useT } from '../../i18n';
 import { can, CAPABILITIES } from '../../lib/data';
 import { useFormat } from '../../lib/format';
 import { sourceName } from '../../lib/sources';
-import { nameIn, useRegion, type WorldInfo, type WorldMember } from '../../lib/world';
+import { landsOf, nameIn, useRegion, type WorldInfo, type WorldMember } from '../../lib/world';
 
 /** What the one map is made of: every country with its date, size and licences, and what is not there. */
 export function Countries({ info, onGo }: { info: WorldInfo; onGo?(m: WorldMember): void }) {
@@ -21,7 +21,7 @@ export function Countries({ info, onGo }: { info: WorldInfo; onGo?(m: WorldMembe
   return (
     <>
       <p className="muted small">
-        {members.length ? `${w.installed(members.length)}. ${w.size}: ${f.bytes(total)}.` : w.none}
+        {members.length ? `${w.installed(members.length, landsOf(members))}. ${w.size}: ${f.bytes(total)}.` : w.none}
       </p>
       {onGo && members.length > 1 && (
         <Select
@@ -66,7 +66,7 @@ export function Countries({ info, onGo }: { info: WorldInfo; onGo?(m: WorldMembe
                 </div>
               </dl>
               {onGo && m !== info.base && (
-                <Button onClick={() => onGo(m)}>{w.country}</Button>
+                <Button onClick={() => onGo(m)}>{w.go}</Button>
               )}
             </details>
           </li>

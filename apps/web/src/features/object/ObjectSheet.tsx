@@ -32,7 +32,7 @@ export function ObjectSheet({ id, onClose }: { id: string; onClose(): void }) {
   // The id alone does not tell the country; the object was seen here or found by the search.
   const seen = useRef<LngLat>(cameraStore.get().center);
   if (seenId.current !== id) [seenId.current, seen.current] = [id, whereSeen(id) ?? cameraStore.get().center];
-  const { data, error, reload } = useLoad(dataset && `${dataset.id} ${dataset.version} ${id} ${lang}`, (s) => getFeature(dataset!.id, id, lang, isWorld(dataset) ? seen.current : undefined, s));
+  const { data, error, waiting, reload } = useLoad(dataset && `${dataset.id} ${dataset.version} ${id} ${lang}`, (s) => getFeature(dataset!.id, id, lang, isWorld(dataset) ? seen.current : undefined, s));
 
   // Opened from a link: the camera may be elsewhere or absent.
   const shown = useRef<string | null>(null);
@@ -47,13 +47,14 @@ export function ObjectSheet({ id, onClose }: { id: string; onClose(): void }) {
   usePins(useMemo((): PinSpec[] => (data ? [{ key: data.id, position: data.position, label: name, kind: 'pin' }] : []), [data, name]));
 
   const onBack = q ? () => back({ panel: 'search', object: null }) : undefined;
+  const gone = error instanceof ApiError && error.status === 404;
   if (error)
     return (
-      <Sheet id={id} title={t.errors.server} onClose={onClose} onBack={onBack}>
-        {error instanceof ApiError && error.status === 404 ? (
+      <Sheet id={id} title={gone ? t.object.missing : explain(error).title} onClose={onClose} onBack={onBack}>
+        {gone ? (
           <State icon={MapPinOff} title={t.object.gone} text={t.object.goneText} />
         ) : (
-          <Failure error={error} retry={reload} />
+          <Failure error={error} retry={reload} waiting={waiting} />
         )}
       </Sheet>
     );

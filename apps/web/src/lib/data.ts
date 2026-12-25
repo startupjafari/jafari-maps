@@ -2,6 +2,7 @@ import type { DatasetInfo, LngLat } from '@jafari/maps';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, getDatasets, getElevations, isAbort, type Profile } from './api';
 import type { Bounds } from '@jafari/maps';
+import { nextTry } from './retry';
 import { createStore, useStore } from './store';
 import { frameOf, getWorld, homeOf, isWorld, world } from './world';
 
@@ -9,13 +10,16 @@ export interface Loaded<T> {
   data: T | undefined;
   error: ApiError | null;
   loading: boolean;
+  /** The server prepares its data and will be asked again without a press. */
+  waiting: boolean;
   reload(): void;
 }
 
 /** Runs `load` whenever `key` changes; the previous request is aborted, so a
- *  slow old answer can never replace a new one. `key === null` means idle. */
+ *  slow old answer can never replace a new one. `key === null` means idle.
+ *  While the server prepares its data the request is repeated, see `nextTry`. */
 export function useLoad<T>(key: string | null, load: (signal: AbortSignal) => Promise<T>, o: { keep?: boolean; delay?: number } = {}): Loaded<T> {
-  const [state, setState] = useState<{ key: string | null; data?: T; error: ApiError | null }>({ key: null, error: null });
+  const [state, setState] = useState<{ key: string | null; data?: T; error: ApiError | null; waiting?: boolean }>({ key: null, error: null });
   const [round, setRound] = useState(0);
   const fn = useRef(load);
   fn.current = load;
@@ -23,15 +27,19 @@ export function useLoad<T>(key: string | null, load: (signal: AbortSignal) => Pr
   useEffect(() => {
     if (key === null) return;
     const ctl = new AbortController();
-    const timer = setTimeout(() => {
+    let tries = 0;
+    const run = () => {
       fn.current(ctl.signal).then(
         (data) => !ctl.signal.aborted && setState({ key, data, error: null }),
         (e: unknown) => {
           if (ctl.signal.aborted || isAbort(e)) return;
-          setState({ key, error: e instanceof ApiError ? e : new ApiError('client', 0, String(e)) });
+          const pause = nextTry(e, tries++);
+          if (pause !== null) timer = setTimeout(run, pause);
+          setState({ key, error: e instanceof ApiError ? e : new ApiError('client', 0, String(e)), waiting: pause !== null });
         },
       );
-    }, delay);
+    };
+    let timer = setTimeout(run, delay);
     return () => {
       clearTimeout(timer);
       ctl.abort();
@@ -42,7 +50,7 @@ export function useLoad<T>(key: string | null, load: (signal: AbortSignal) => Pr
     setRound((r) => r + 1);
   }, []);
   const fresh = state.key === key && key !== null;
-  return { data: key !== null && (fresh || keep) ? state.data : undefined, error: fresh ? state.error : null, loading: key !== null && !fresh, reload };
+  return { data: key !== null && (fresh || keep) ? state.data : undefined, error: fresh ? state.error : null, loading: key !== null && !fresh, waiting: fresh && !!state.waiting, reload };
 }
 
 export const CAPABILITIES = ['tiles', 'search', 'routing', 'terrain'] as const;

@@ -1,10 +1,12 @@
-import { plural } from './plural';
+import { num } from './plural';
 
 const ru = {
   countries: 'Страны на карте',
-  country: 'Перейти к стране',
-  choose: 'Выберите страну',
-  installed: (n: number) => `Установлено: ${plural('ru', n, { one: 'страна', few: 'страны', many: 'стран', other: 'страны' })}`,
+  country: 'Перейти к стране или её части',
+  choose: 'Выберите страну или её часть',
+  go: 'Показать на карте',
+  /** Large countries are installed in parts, and one map may hold several countries. */
+  installed: (maps: number, lands: number) => `Установлено карт: ${num('ru', maps)}. Стран и территорий на них: ${num('ru', lands)}`,
   none: 'Ни одна страна ещё не установлена. Видна только обзорная карта мира.',
   missing: 'Не установлены',
   missingText: 'Эти страны видны на обзорной карте мира, но без улиц, адресов, поиска и маршрутов.',
@@ -16,8 +18,8 @@ const ru = {
   sources: 'Источники и лицензии',
   has: 'Есть',
   noDetails: (name: string) => (name ? `${name}: подробной карты нет, страна не установлена. Показана обзорная карта мира.` : 'Подробной карты этого места нет: показана обзорная карта мира.'),
-  noRoads: 'Страна точки не установлена',
-  noRoadsText: 'Либо в ней нет данных о дорогах. Маршрут строится только между странами, дороги которых есть на сервере.',
+  noRoads: 'Для этого места нет данных о дорогах',
+  noRoadsText: 'Это море или страна, которая не установлена или установлена без дорог. Переставьте точку туда, где дороги есть.',
   noWay: 'Маршрут через границу не найден',
   noWayText: 'Дороги установленных стран не соединяют эти точки. Возможно, страна между ними не установлена.',
   crossing: (from: string, to: string) => `Граница: ${from} → ${to}`,
@@ -29,9 +31,10 @@ export type WorldDict = typeof ru;
 
 const kk: WorldDict = {
   countries: 'Картадағы елдер',
-  country: 'Елге өту',
-  choose: 'Елді таңдаңыз',
-  installed: (n) => `Орнатылған елдер: ${n}`,
+  country: 'Елге немесе оның бөлігіне өту',
+  choose: 'Елді немесе оның бөлігін таңдаңыз',
+  go: 'Картада көрсету',
+  installed: (maps, lands) => `Орнатылған карталар: ${num('kk', maps)}. Олардағы елдер мен аумақтар: ${num('kk', lands)}`,
   none: 'Әзірге бірде-бір ел орнатылмаған. Тек әлемнің шолу картасы көрінеді.',
   missing: 'Орнатылмаған',
   missingText: 'Бұл елдер әлемнің шолу картасында көрінеді, бірақ көшелері, мекенжайлары, іздеуі мен маршруттары жоқ.',
@@ -43,8 +46,8 @@ const kk: WorldDict = {
   sources: 'Дереккөздер мен лицензиялар',
   has: 'Бар',
   noDetails: (name) => (name ? `${name}: егжей-тегжейлі карта жоқ, ел орнатылмаған. Әлемнің шолу картасы көрсетілген.` : 'Бұл жердің егжей-тегжейлі картасы жоқ: әлемнің шолу картасы көрсетілген.'),
-  noRoads: 'Нүкте орналасқан ел орнатылмаған',
-  noRoadsText: 'Немесе онда жол деректері жоқ. Маршрут тек жолдары серверде бар елдер арасында құрылады.',
+  noRoads: 'Бұл жер үшін жол деректері жоқ',
+  noRoadsText: 'Бұл — теңіз немесе орнатылмаған не жолдарсыз орнатылған ел. Нүктені жолдары бар жерге жылжытыңыз.',
   noWay: 'Шекара арқылы өтетін маршрут табылмады',
   noWayText: 'Орнатылған елдердің жолдары бұл нүктелерді қоспайды. Арасындағы ел орнатылмаған болуы мүмкін.',
   crossing: (from, to) => `Шекара: ${from} → ${to}`,
@@ -55,9 +58,10 @@ const kk: WorldDict = {
 
 const en: WorldDict = {
   countries: 'Countries on the map',
-  country: 'Go to a country',
-  choose: 'Choose a country',
-  installed: (n) => `Installed: ${n} ${n === 1 ? 'country' : 'countries'}`,
+  country: 'Go to a country or a part of it',
+  choose: 'Choose a country or a part of it',
+  go: 'Show on the map',
+  installed: (maps, lands) => `Maps installed: ${num('en', maps)}. Countries and territories on them: ${num('en', lands)}`,
   none: 'No country is installed yet. Only the overview of the world is shown.',
   missing: 'Not installed',
   missingText: 'These countries are on the overview of the world, but without streets, addresses, search and routes.',
@@ -69,8 +73,8 @@ const en: WorldDict = {
   sources: 'Sources and licences',
   has: 'Has',
   noDetails: (name) => (name ? `${name}: there is no detailed map, the country is not installed. This is the overview of the world.` : 'There is no detailed map of this place: this is the overview of the world.'),
-  noRoads: 'The country of a point is not installed',
-  noRoadsText: 'Or it has no road data. Routes are built only between countries whose roads are on the server.',
+  noRoads: 'There is no road data for this place',
+  noRoadsText: 'It is the sea, or a country that is not installed or is installed without roads. Move the point to where there are roads.',
   noWay: 'No route across the border was found',
   noWayText: 'The roads of the installed countries do not join these points. A country between them may not be installed.',
   crossing: (from, to) => `Border: ${from} → ${to}`,

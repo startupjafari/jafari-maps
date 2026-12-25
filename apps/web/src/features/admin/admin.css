@@ -66,6 +66,7 @@
   overflow-wrap: anywhere;
 }
 /* A number broken in two reads as two numbers. */
+.table td.table__word,
 .table td.jm-num {
   overflow-wrap: normal;
 }

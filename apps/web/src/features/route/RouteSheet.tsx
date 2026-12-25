@@ -24,10 +24,11 @@ import { start, useTrip } from './follow';
 import { Guide } from './Guide';
 import { PointField } from './PointField';
 import { VehicleForm } from './VehicleForm';
-import { letter, reorder, resetRoute, setLabel, setPoints, useLabels } from './store';
+import { avoidable, letter, reorder, resetRoute, setLabel, setPoints, useLabels } from './store';
 
 const AVOID: readonly Avoid[] = ['motorway', 'unpaved', 'ferry'];
 const PROFILE_ICONS: Record<Profile, LucideIcon> = { car: Car, truck: Truck, foot: Footprints, bicycle: Bike };
+const START = { car: 'drive', truck: 'drive', bicycle: 'ride', foot: 'walk' } as const satisfies Record<Profile, string>;
 const NO_ROUTE = new Set(['no_route', 'point_too_far', 'outside_coverage']);
 
 /** The trip the map has already shown: opening the panel again must not move it. */
@@ -54,7 +55,8 @@ function Planner({ onClose }: { onClose(): void }) {
   const map = useMap();
   const colors = useMapColors();
   const f = useFormat();
-  const { via, profile, avoid, vehicle, alt } = useNav((n) => n);
+  const { via, profile, avoid: chosenAvoid, vehicle, alt } = useNav((n) => n);
+  const avoid = avoidable(profile, chosenAvoid);
   const profiles = profilesOf(dataset);
   // A link may name a mode this dataset does not have.
   const known = profiles.includes(profile);
@@ -217,7 +219,7 @@ function Planner({ onClose }: { onClose(): void }) {
         </Button>
       </div>
       {truck && known && <VehicleForm value={vehicle} rejected={error?.code === 'bad_vehicle'} />}
-      <AvoidList value={avoid} foot={profile === 'foot'} />
+      <AvoidList value={chosenAvoid} profile={profile} />
       {!known ? (
         <State icon={RouteOff} title={t.route.noProfile} text={t.route.noProfileText} />
       ) : !ready ? (
@@ -261,7 +263,7 @@ function Planner({ onClose }: { onClose(): void }) {
                 )
               }
             >
-              {profile === 'foot' ? t.follow.walk : t.follow.drive}
+              {t.follow[START[profile]]}
             </Button>
             {!isSecureContext ? <Note tone="warning">{t.follow.insecure}</Note> : !navigator.geolocation && <Note tone="warning">{t.follow.noDevice}</Note>}
           </div>
@@ -314,21 +316,21 @@ function OffRoad({ index, metres }: { index: number; metres: number }) {
   return <Note tone="warning">{t.route.offRoad(letter(index), f.distance(metres))}</Note>;
 }
 
-function AvoidList({ value, foot }: { value: Avoid[]; foot: boolean }) {
+function AvoidList({ value, profile }: { value: Avoid[]; profile: Profile }) {
   const t = useT();
   return (
     <div className="section">
       <h3>{t.route.avoid}</h3>
       <div className="tiles" role="group" aria-label={t.route.avoid}>
         {AVOID.map((a) => {
+          const possible = avoidable(profile, [a]).length > 0;
           const on = value.includes(a);
           return (
             <ToggleTile
               key={a}
               label={t.route[a]}
-              checked={on}
-              // Nobody walks along a motorway anyway.
-              disabled={foot && a === 'motorway'}
+              checked={on && possible}
+              disabled={!possible}
               onChange={() => refine({ avoid: on ? value.filter((x) => x !== a) : [...value, a], alt: 0 })}
             />
           );

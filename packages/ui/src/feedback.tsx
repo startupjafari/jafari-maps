@@ -161,7 +161,8 @@ const setToasts = (t: readonly ToastItem[]) => {
   toastSubs.forEach((f) => f());
 };
 
-export function toast(text: string, o: { tone?: 'info' | 'error'; action?: ToastItem['action'] } = {}) {
+/** Returns the way to take the message away before its time. */
+export function toast(text: string, o: { tone?: 'info' | 'error'; action?: ToastItem['action'] } = {}): () => void {
   const id = nextToast++;
   setToasts([...toasts.filter((t) => t.text !== text).slice(-2), { id, text, tone: o.tone ?? 'info', action: o.action }]);
   // Never under the pointer or the focus: someone may be about to press "Undo".
@@ -170,6 +171,7 @@ export function toast(text: string, o: { tone?: 'info' | 'error'; action?: Toast
     else setToasts(toasts.filter((t) => t.id !== id));
   };
   setTimeout(expire, o.action ? 20_000 : o.tone === 'error' ? 8000 : 4000);
+  return () => setToasts(toasts.filter((t) => t.id !== id));
 }
 
 export function Toaster({ closeLabel }: { closeLabel: string }) {

@@ -85,6 +85,26 @@ test('a layer of statistics colours the map and says everything in words', async
   expect(asked, 'the values and the borders once').toEqual(['/api/v1/statistics/stat', '/api/v1/statistics/stat/borders']);
 });
 
+test('borders that are still being prepared come by themselves', async ({ page }) => {
+  await page.route('**/*.wasm', (r) => r.abort());
+  await new FakeLayers().install(page);
+  await page.route('**/api/v1/catalog?*', (r) => r.fulfill({ json: { groups: [{ id: 'other', names: names('Другое') }], layers: [LAYER], preparing: false } }));
+  let [values, borders] = [0, 0];
+  await page.route('**/api/v1/statistics/**', (r) => {
+    const first = r.request().url().includes('/borders') ? borders++ < 2 : values++ < 1;
+    if (first) return r.fulfill({ status: 503, headers: { 'retry-after': '2' }, json: { error: { code: 'preparing', message: '' } } });
+    return r.fulfill({ json: r.request().url().includes('/borders') ? BORDERS : VALUES });
+  });
+  await page.goto(`/${AT}&p=stats&l=stat`);
+  await expect(sheet(page).getByText('Карта повторит запрос сама')).toBeVisible();
+  await expect(sheet(page).getByRole('button', { name: /Восточная область/ })).toBeVisible();
+  // The list is there before the borders, and a wait for them is no failure.
+  await expect(sheet(page).getByText('Границы не загрузились')).toHaveCount(0);
+  await expect.poll(() => borders).toBe(3);
+  await page.waitForTimeout(5000);
+  expect([values, borders]).toEqual([2, 3]);
+});
+
 test('a territory under the mouse says its name and value', async ({ page }) => {
   await open(page, `${AT}&l=stat`);
   await expect(page.locator('.stat-key')).toBeVisible();

@@ -10,7 +10,9 @@ const plain = (s: string) => s.replace(/\u00a0/g, ' ');
 
 describe('the catalogue', () => {
   it('survives an answer it does not know', () => {
-    expect(readCatalog(null)).toEqual({ preparing: false, groups: [], layers: [] });
+    expect(readCatalog(null)).toEqual({ preparing: false, counted: null, groups: [], layers: [] });
+    expect(readCatalog({ counted: [3, 218] }).counted).toEqual({ of: 3, all: 218 });
+    for (const counted of [[218, 218], [3], ['3', 218], 3, null]) expect(readCatalog({ counted }).counted).toBeNull();
     const { layers } = readCatalog({ layers: [{ id: 'quakes', status: 'exploded', geometry: 'cube', color: 'red', time: { kind: 'x', observed: 'never' }, categories: 7 }, { id: '../x' }, 5] });
     expect(layers).toHaveLength(1);
     expect(layers[0]).toMatchObject({ id: 'quakes', status: 'local', geometry: 'point', color: '#6ca8ff', categories: [], count: null, time: { kind: 'reference', observed: null } });

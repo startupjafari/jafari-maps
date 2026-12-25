@@ -71,6 +71,11 @@ export default function LayersSheet({ onClose }: { onClose(): void }) {
                 <Note tone="warning">{c.offline}</Note>
               </div>
             )}
+            {catalog.counted && (
+              <div role="status">
+                <Note>{c.counted(catalog.counted.of, catalog.counted.all)}</Note>
+              </div>
+            )}
             {catalog.preparing && (
               <div role="status">
                 <Note>
@@ -149,6 +154,8 @@ function Theme({ layer: l, on, open, onOpen }: { layer: CatalogLayer; on: boolea
   // A source nobody has connected yet: the settings say why.
   const nothing = !on && l.origin === 'source' && l.status === 'empty';
   const repeated = useMarks((s) => s.shown[l.id]?.repeatedAll ?? 0);
+  // A source knows all its objects; those of the map are counted map by map.
+  const some = useCatalog((s) => l.origin === 'map' && !!s.catalog?.counted);
   return (
     <li className="theme" data-on={on || undefined}>
       <div className="theme__head">
@@ -161,7 +168,7 @@ function Theme({ layer: l, on, open, onOpen }: { layer: CatalogLayer; on: boolea
               {name}
             </span>
             <span id={`${id}-n`} className="theme__sub">
-              {l.count !== null && !l.statistics && l.geometry !== 'raster' && !(l.status === 'empty' && !l.count) && <span className="jm-num">{c.total(l.count)}</span>}
+              {l.count !== null && !l.statistics && l.geometry !== 'raster' && !(l.status === 'empty' && !l.count) && <span className="jm-num">{some ? c.totalSoFar(l.count) : c.total(l.count)}</span>}
               {on && repeated > 0 && <span className="jm-num">{c.repeatedAll(repeated)}</span>}
               {l.time?.kind === 'forecast' && <span>{c.isForecast}</span>}
               {bad && <StatusTag status={l.status} />}
@@ -308,7 +315,7 @@ function Visible({ layer: l }: { layer: CatalogLayer }) {
       <h4>{c.shown}</h4>
       <input className="jm-input" type="search" autoComplete="off" aria-label={`${c.filter}. ${c.filterHint}`} placeholder={c.filter} value={text} maxLength={100} onChange={(e) => setText(e.target.value)} />
       <p className="muted small jm-num" role="status">
-        {marks ? (marks.total ? c.inView(marks.total) : loading ? c.loading : c.nothing) : error ? c.failed : c.loading}
+        {marks ? (marks.total ? c.inView(marks.total) : loading ? c.loading : c.nothing) : error ? (error.code === 'preparing' ? t.errors.preparing : c.failed) : c.loading}
         {marks?.truncated && ` ${c.truncated}`}
         {!!marks?.repeated && <span className="cap">{c.repeated(marks.repeated)}</span>}
       </p>

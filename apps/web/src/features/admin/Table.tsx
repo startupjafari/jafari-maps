@@ -7,6 +7,8 @@ export interface Column<T> {
   label: string;
   cell(row: T): ReactNode;
   num?: boolean;
+  /** One of a few short words: it is never broken in the middle, long names of the neighbours are. */
+  word?: boolean;
 }
 
 /** A table that becomes a list of cards on a narrow screen (labels come from data-label). */
@@ -27,7 +29,7 @@ export function Table<T>({ label, rows, columns, rowKey, actions }: { label: str
         {rows.map((r) => (
           <tr key={rowKey(r)}>
             {columns.map((c) => (
-              <td key={c.key} data-label={c.label} className={c.num ? 'jm-num' : undefined}>
+              <td key={c.key} data-label={c.label} className={c.num ? 'jm-num' : c.word ? 'table__word' : undefined}>
                 <div>{c.cell(r)}</div>
               </td>
             ))}

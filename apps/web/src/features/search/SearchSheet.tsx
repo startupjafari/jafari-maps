@@ -1,5 +1,5 @@
 import { Button, Skeleton, State } from '@jafari/maps-ui';
-import { Banknote, Coffee, Crosshair, Fuel, History, Hospital, Hotel, Landmark, type LucideIcon, MapPin, Pill, SearchX, ShoppingCart, SquareParking, Utensils, WifiOff } from 'lucide-react';
+import { Banknote, Coffee, Crosshair, Fuel, History, Hospital, Hotel, Hourglass, Landmark, type LucideIcon, MapPin, Pill, SearchX, ShoppingCart, SquareParking, Utensils, WifiOff } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useLang, useT } from '../../i18n';
 import { className } from '../../i18n/classes';
@@ -184,10 +184,18 @@ export function ListSkeleton({ rows }: { rows: number }) {
   );
 }
 
-export function Failure({ error, retry }: { error: unknown; retry?(): void }) {
+/** `waiting`: the request is repeated without a press, which is no error yet. */
+export function Failure({ error, retry, waiting }: { error: unknown; retry?(): void; waiting?: boolean }) {
   const t = useT();
   const { title, text } = explain(error);
-  return <State icon={WifiOff} tone="error" title={title} text={text} action={retry && <Button onClick={retry}>{t.app.retry}</Button>} />;
+  const action = retry && <Button onClick={retry}>{t.app.retry}</Button>;
+  if (waiting)
+    return (
+      <div role="status">
+        <State icon={Hourglass} title={title} text={t.errors.preparingAgain} action={action} />
+      </div>
+    );
+  return <State icon={WifiOff} tone="error" title={title} text={text} action={action} />;
 }
 
 /** The most the server returns; the dictionaries name it as well. */

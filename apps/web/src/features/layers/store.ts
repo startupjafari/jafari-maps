@@ -5,6 +5,7 @@ import { type Catalog, type CatalogLayer, getCatalog, isBase } from '../../lib/c
 import { datasets } from '../../lib/data';
 import { type LayerChoice, type LayerChoices, MAX_LAYERS, nav, refine } from '../../lib/nav';
 import { session } from '../../lib/session';
+import { nextTry, PAUSES } from '../../lib/retry';
 import { isObject, load, save } from '../../lib/storage';
 import { createStore, useStore } from '../../lib/store';
 
@@ -21,6 +22,8 @@ let ctl: AbortController | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let asked = 0;
 let users = 0;
+/** Answers in a row that the catalogue is being prepared. */
+let tries = 0;
 
 /** Cheap: numbers, times and versions only. Objects are asked for again only where a version has changed. */
 export async function refreshCatalog() {
@@ -35,11 +38,13 @@ export async function refreshCatalog() {
     const catalog = await getCatalog(dataset.id, mine.signal);
     if (mine.signal.aborted) return;
     catalogStore.set({ catalog, error: null });
-    if (catalog.preparing) next = 4000;
+    // After the last of the pauses the usual minute is enough.
+    if (catalog.preparing) next = (PAUSES[tries++] ?? 60) * 1000;
+    else tries = 0;
   } catch (e) {
     if (mine.signal.aborted || isAbort(e)) return;
     catalogStore.set({ error: e instanceof ApiError ? e : new ApiError('client', 0, String(e)) });
-    if (e instanceof ApiError && e.code === 'preparing') next = 4000;
+    if (e instanceof ApiError && e.code === 'preparing') next = nextTry(e, tries++) ?? MINUTE;
   }
   if (users && !document.hidden) timer = setTimeout(() => void refreshCatalog(), next);
 }
@@ -73,6 +78,7 @@ const changed = () => {
   const now = `${datasets.get().current?.id} ${datasets.get().current?.version} ${session.get().user?.id}`;
   if (now === about) return;
   about = now;
+  tries = 0;
   ctl?.abort();
   catalogStore.set({ catalog: null, error: null });
   if (users) void refreshCatalog();

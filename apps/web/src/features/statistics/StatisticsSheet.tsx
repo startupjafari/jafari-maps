@@ -27,7 +27,7 @@ export default function StatisticsSheet({ onClose }: { onClose(): void }) {
   useEffect(() => {
     if (layer && !isOn(layer, nav.get().layers)) choose(layer, true);
   }, [layer?.id]);
-  const { data, error } = useStats();
+  const { data, error, waiting } = useStats();
   const view = useView(layer);
   const unit = data?.units.find((u) => u.code === area && u.level !== 'country');
 
@@ -38,8 +38,8 @@ export default function StatisticsSheet({ onClose }: { onClose(): void }) {
         <Overview layer={layer} view={view} />
       ) : catalog && !catalog.preparing && !layer ? (
         <State icon={ChartColumn} title={t.stats.off} text={t.stats.offText} />
-      ) : error && error.code !== 'preparing' ? (
-        <Failure error={error} retry={retryStats} />
+      ) : error ? (
+        <Failure error={error} retry={retryStats} waiting={waiting} />
       ) : (
         <div className="pad stack" role="status" aria-label={t.app.loading}>
           <Skeleton height={44} />
@@ -57,7 +57,7 @@ function Overview({ layer, view }: { layer: CatalogLayer; view: View }) {
   const lang = useLang();
   const v = useValue();
   const id = useId();
-  const { borders, bordersError } = useStats();
+  const { borders, bordersError, bordersWaiting } = useStats();
   const [text, setText] = useState('');
   const q = useDeferredValue(text).trim().toLocaleLowerCase(lang);
   const { indicator, year, level, ranked, missing, data } = view;
@@ -103,8 +103,11 @@ function Overview({ layer, view }: { layer: CatalogLayer; view: View }) {
           {s.country}: <span className="jm-num">{whole === null ? s.noData : v.full(indicator, whole)}</span>
         </p>
         <About indicator={indicator} borders={data.borders} />
-        {bordersError && bordersError.code !== 'preparing' ? (
-          <Note tone="warning">{s.bordersFailed}</Note>
+        {bordersError && !bordersWaiting ? (
+          <>
+            <Note tone="warning">{s.bordersFailed}</Note>
+            <Button onClick={retryStats}>{t.app.retry}</Button>
+          </>
         ) : (
           borders && !Object.keys(borders).length && <Note>{s.borders}</Note>
         )}

@@ -17,8 +17,11 @@ interface State {
   borders: Borders | null;
   error: ApiError | null;
   bordersError: ApiError | null;
+  /** What failed is asked for again without a press. */
+  waiting: boolean;
+  bordersWaiting: boolean;
 }
-const NOTHING: State = { layer: null, data: null, borders: null, error: null, bordersError: null };
+const NOTHING: State = { layer: null, data: null, borders: null, error: null, bordersError: null, waiting: false, bordersWaiting: false };
 /** Filled by the layer on the map, read by the sheet. */
 export const statsStore = createStore<State>(NOTHING);
 export const useStats = () => useStore(statsStore, (s) => s);

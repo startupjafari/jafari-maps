@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { worldDict } from '../i18n/world';
 import { datasets, loadDatasets } from './data';
 import { createStore } from './store';
-import { followRegion, ownerOf, world } from './world';
+import { followRegion, landsOf, ownerOf, world } from './world';
 
 const set = (id: string, version: string, bbox: DatasetInfo['bbox'], more = {}): DatasetInfo => ({ id, version, bbox, min_zoom: 0, max_zoom: 14, capabilities: ['tiles'], ...more });
 const kz = set('kazakhstan', '261221', [46, 40, 88, 56]);
@@ -61,9 +61,17 @@ it('works as before without a world', async () => {
   expect(asked).toEqual(['/api/v1/datasets']);
 });
 
-it('counts countries once', () => {
-  expect(worldDict.ru.installed(4).replace(/\s/g, ' ')).toBe('Установлено: 4 страны');
-  expect(worldDict.ru.installed(21).replace(/\s/g, ' ')).toBe('Установлено: 21 страна');
+it('does not call parts of a country countries', () => {
+  const maps = [
+    { id: 'us-west', countries: ['US'] },
+    { id: 'us-south', countries: ['US'] },
+    { id: 'israel-and-palestine', countries: ['IL', 'PS'] },
+    { id: 'old', countries: null },
+    { id: 'older', countries: [] },
+  ];
+  expect(landsOf(maps)).toBe(5);
+  expect(landsOf([])).toBe(0);
+  expect(worldDict.ru.installed(218, 250)).toBe('Установлено карт: 218. Стран и территорий на них: 250');
 });
 
 it('knows whose object it is', () => {

@@ -77,6 +77,8 @@ export interface Catalog {
   layers: CatalogLayer[];
   /** The server is still counting the objects of the map: the list is not complete. */
   preparing: boolean;
+  /** Of the world: on how many of its maps the objects are counted. `null`: on all of them. */
+  counted: { of: number; all: number } | null;
 }
 
 /** Rivers, lakes, forests and parks are drawn by the map: such a layer changes how they look and asks for nothing. */
@@ -140,11 +142,17 @@ function layer(l: Record<string, unknown>): CatalogLayer {
   };
 }
 
+const counted = (v: unknown): Catalog['counted'] => {
+  const [of, all] = Array.isArray(v) ? v.map(number) : [];
+  return typeof of === 'number' && typeof all === 'number' && of < all ? { of, all } : null;
+};
+
 /** The server is ours but may be newer: a value we do not know is replaced, a layer without a usable id is left out. */
 export function readCatalog(v: unknown): Catalog {
   const o = isObject(v) ? v : {};
   return {
     preparing: o.preparing === true,
+    counted: counted(o.counted),
     groups: list(o.groups).map((g) => ({ id: text(g.id), names: names(g.names) })),
     layers: list(o.layers)
       .filter((l) => /^[a-z0-9][a-z0-9_-]{0,63}$/.test(text(l.id)))

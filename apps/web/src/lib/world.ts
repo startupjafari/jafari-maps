@@ -38,6 +38,12 @@ export const useRegion = () => use(world, (s) => s.region);
 export const isWorld = (d: DatasetInfo | null | undefined): boolean => !!d?.composite;
 export const nameIn = (names: Names | null | undefined, lang: Language, id = '') => names?.[lang] ?? names?.en ?? id;
 
+/** Countries and territories on the maps: a large country comes in parts, and one map may hold several of them. */
+export function landsOf(members: readonly Pick<WorldMember, 'id' | 'countries'>[]): number {
+  // A map that does not name its land is still a map of some.
+  return new Set(members.flatMap((m) => (m.countries?.length ? m.countries : [m.id]))).size;
+}
+
 export const getWorld = (signal?: AbortSignal) => api<WorldInfo>('/world', { signal });
 const getRegion = ([lon, lat]: LngLat, signal: AbortSignal) => api<Region>(`/world/at?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`, { signal });
 

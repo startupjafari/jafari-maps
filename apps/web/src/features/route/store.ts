@@ -1,4 +1,5 @@
 import type { LngLat } from '@jafari/maps';
+import type { Avoid, Profile } from '../../lib/api';
 import { EMPTY, go, MAX_POINTS, nav, refine } from '../../lib/nav';
 import { createStore, useStore } from '../../lib/store';
 
@@ -36,5 +37,8 @@ export const reorder = <T>(list: readonly T[], from: number, to: number): T[] =>
   if (x !== undefined) next.splice(to, 0, x);
   return next;
 };
+
+/** What the choice means for this way to travel: routes on foot and by bicycle have no motorways anyway. The choice itself waits for the car. */
+export const avoidable = (profile: Profile, avoid: readonly Avoid[]): Avoid[] => avoid.filter((a) => a !== 'motorway' || profile === 'car' || profile === 'truck');
 
 export const resetRoute = () => refine({ via: EMPTY.via, avoid: EMPTY.avoid, vehicle: EMPTY.vehicle, alt: 0 });
