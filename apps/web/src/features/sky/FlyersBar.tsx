@@ -76,7 +76,7 @@ function OfAircraft() {
   );
 }
 
-function Head({ icon: Icon, title, off, onOff }: { icon: typeof Plane; title: string; off: string; onOff(): void }) {
+export function Head({ icon: Icon, title, off, onOff }: { icon: typeof Plane; title: string; off: string; onOff(): void }) {
   return (
     <div className="over__head">
       <span className="over__open sky-title">

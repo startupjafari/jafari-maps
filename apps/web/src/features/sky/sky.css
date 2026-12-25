@@ -63,3 +63,52 @@
     display: none;
   }
 }
+.storms {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.storms > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.storms dt {
+  color: var(--jf-text-secondary);
+}
+.storms dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: end;
+}
+.sky-now.launch {
+  grid-template-columns: 1fr;
+}
+.beside {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.beside button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 0;
+  border: 0;
+  border-bottom: 1px solid var(--jf-border);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.beside button:hover {
+  background: var(--jf-surface-hover);
+}
+.beside__all {
+  min-height: 44px;
+  margin-top: 8px;
+}

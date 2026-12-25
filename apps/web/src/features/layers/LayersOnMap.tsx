@@ -13,7 +13,7 @@ import { OPENS } from '../object/subject';
 import { classOpacity, draw, type Drawn } from './draw';
 import { StatisticsOnMap } from '../statistics/StatisticsOnMap';
 import { ForecastPicture } from '../weather/ForecastPicture';
-import { isForecast, useForecasts } from '../weather/store';
+import { isForecast, isNearFuture, useForecasts } from '../weather/store';
 import { useMarkLoader, useMarks } from './marks';
 import { openGroup, openMark, openObject } from './pick';
 import { PictureOnMap } from './PictureOnMap';
@@ -53,7 +53,9 @@ function find(hits: readonly OverlayHit[], lang: 'kk' | 'ru' | 'en', t: Dict): F
       if (layer) return ofMark(layer, one.mark, lang, t);
       const found = together(members.flatMap((i) => rings[i] ?? (singles[i - rings.length] ? asRing(singles[i - rings.length]!) : [])));
       if (!found) continue;
-      return { name: cardOf(found.n, asDrawn(slices(found.parts, layers, look.theme), look.theme), words(layers, found.n, lang, t)), open: () => openGroup(found), above: true };
+      const whole = members.length === 1 ? rings[members[0]!]?.one : undefined;
+      const of = whole && layers.find((l) => l.id === whole.layer);
+      return { name: cardOf(found.n, asDrawn(slices(found.parts, layers, look.theme), look.theme), words(layers, found.n, lang, t)), open: () => (of ? openMark(of, whole!.mark) : openGroup(found)), above: true };
     }
     const [ours, id = '', part] = h.overlay.split('/');
     const s = ours === 'cat' ? onMap.get(id) : undefined;
@@ -128,6 +130,8 @@ export function LayersOnMap() {
       const look = { layer: l, opacity: opacityOf(l, opacities) };
       if (l.statistics) return <StatisticsOnMap key={l.id} {...look} />;
       if (isForecast(l)) return <ForecastPicture key={l.id} {...look} />;
+      // The night of the map would put out what shines at night: there its colours are added once more.
+      if (isNearFuture(l)) return [<PictureOnMap key={l.id} {...look} />, <PictureOnMap key={`${l.id}/night`} {...look} id={`cat/${l.id}/night`} order={1} light="night" />];
       if (l.geometry === 'raster') return <PictureOnMap key={l.id} {...look} />;
       return <MarksOnMap key={l.id} {...look} marks={shown[l.id]} />;
     });

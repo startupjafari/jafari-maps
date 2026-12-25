@@ -1,5 +1,6 @@
 import { AnalyticsBar } from '../analytics/AnalyticsBar';
 import { Plate } from '../command/Plate';
+import { AuroraBar } from '../sky/AuroraBar';
 import { FlyersBar } from '../sky/FlyersBar';
 import { TimeDock } from './TimeDock';
 import { ValueUnderMouse } from './ValueUnderMouse';
@@ -16,6 +17,7 @@ export default function TimesOnMap() {
         <AnalyticsBar />
         <WindOnMap />
         <FlyersBar />
+        <AuroraBar />
       </div>
       <TimeDock />
       <ValueUnderMouse />

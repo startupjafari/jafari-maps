@@ -37,6 +37,8 @@ export interface Ring {
   r: number;
   bounds: Bounds;
   parts: Part[];
+  /** All of it is this group of one place. */
+  one?: { layer: string; mark: Mark };
 }
 export interface Gathered {
   rings: Ring[];
@@ -134,7 +136,7 @@ export function gather(layers: Readonly<Record<string, readonly Mark[]>>, grid: 
       p.n += m.n;
       for (const [id, k] of Object.entries(kindsOf(m))) p.by[id] = (p.by[id] ?? 0) + k;
     }
-    rings.push({ at: fromWorld(inside(mean('x'), c.left, c.right, r), inside(mean('y'), c.top, c.bottom, r), world), n, r, bounds: bounds!, parts: [...parts.values()] });
+    rings.push({ at: fromWorld(inside(mean('x'), c.left, c.right, r), inside(mean('y'), c.top, c.bottom, r), world), n, r, bounds: bounds!, parts: [...parts.values()], ...(items.length === 1 && items[0]!.mark.id && { one: { layer: items[0]!.layer, mark: items[0]!.mark } }) });
   }
   return { rings, lone };
 }

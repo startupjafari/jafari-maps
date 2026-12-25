@@ -14,7 +14,7 @@ import { cameraStore, mapState } from '../../map/controller';
 import { Failure, ListSkeleton } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { ToggleTile } from '../ToggleTile';
-import { isForecast } from '../weather/store';
+import { isForecast, isNearFuture } from '../weather/store';
 import { ScaleKey } from '../weather/ScaleKey';
 import { Issue } from '../weather/Timeline';
 import { Fresh, SourceLine, StatusTag } from './Fresh';
@@ -235,7 +235,7 @@ function Details({ layer: l, on, far }: { layer: CatalogLayer; on: boolean; far:
         {about && <p className="muted small">{about}</p>}
       </div>
       {base && <p className="muted small">{c.base}</p>}
-      {l.geometry === 'raster' && <p className="muted small">{c.coverage}</p>}
+      {l.geometry === 'raster' && !isNearFuture(l) && <p className="muted small">{c.coverage}</p>}
       {on && !base && !l.statistics && l.geometry !== 'raster' && !far && <Visible layer={l} />}
       {l.categories.length > 1 && !l.statistics && (
         <div className="stack stack--tight">
@@ -272,7 +272,8 @@ function Details({ layer: l, on, far }: { layer: CatalogLayer; on: boolean; far:
           <ScaleKey layer={l} />
         </>
       )}
-      {l.legend.length > 0 && !isForecast(l) && !(colored && l.legend.length === l.categories.length) && (
+      {isNearFuture(l) && <ScaleKey layer={l} />}
+      {l.legend.length > 0 && !isForecast(l) && !isNearFuture(l) && !(colored && l.legend.length === l.categories.length) && (
         <div className="stack stack--tight">
           <h4>{c.legend}</h4>
           <ul className="legend">

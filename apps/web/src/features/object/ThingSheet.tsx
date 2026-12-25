@@ -2,6 +2,7 @@ import { Button, IconButton, Note, Skeleton, State } from '@jafari/maps-ui';
 import { CameraOff, Copy, MapPinOff, RefreshCw, Route, Share2 } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLang, useT } from '../../i18n';
+import { spaceDict } from '../../i18n/space';
 import { unitName } from '../../i18n/units';
 import { ApiError, nearestSettlement } from '../../lib/api';
 import { getSnapshot, getThing, nameOf, type ThingCard, type ThingProp, webLink } from '../../lib/catalog';
@@ -18,6 +19,7 @@ import { followCatalog, useCatalog } from '../layers/store';
 import { routeWith } from '../route/store';
 import { Failure } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
+import { Beside, inWords, Launch } from './Launch';
 import { SaveButton } from './ObjectSheet';
 
 /** The card of an object of a data source: an earthquake, a weather station, a camera. */
@@ -77,6 +79,8 @@ export default function ThingSheet({ thing, onClose }: { thing: Thing; onClose()
         </Button>
         <SaveButton position={card.position} name={name} />
       </div>
+      {card.planned && <Launch key={card.id} card={card} planned={card.planned} />}
+      <Beside key={`${id}/beside`} card={card} layer={layer} />
       {card.snapshot && <Snapshot thing={thing} name={name} />}
       <Facts card={card} original={own?.original} near={!!own?.original || !nameOf(card.names, lang, '')} />
       {card.source && (
@@ -154,13 +158,14 @@ function Facts({ card, original = '', near = false, flush = false }: { card: Thi
       )}
       {near && <Near card={card} />}
       {observed !== null && (
-        <Row label={{ observation: c.thing.observed, forecast: c.thing.forecast, reference: c.thing.reference }[kind]}>
+        <Row label={card.planned ? spaceDict[lang].updated : { observation: c.thing.observed, forecast: c.thing.forecast, reference: c.thing.reference }[kind]}>
           {exact(observed, lang)}
-          {kind !== 'reference' && !isDay(observed) && <span className="cap muted small">{relative(observed, t, lang)}</span>}
+          {/* Long ago it is the date once more. */}
+          {kind !== 'reference' && !isDay(observed) && !exact(observed, lang).startsWith(relative(observed, t, lang)) && <span className="cap muted small">{relative(observed, t, lang)}</span>}
         </Row>
       )}
       {card.until !== null && <Row label={c.thing.until}>{exact(card.until, lang)}</Row>}
-      {card.props.map((p) => (
+      {(card.planned ? inWords(card.props, spaceDict[lang]) : card.props).map((p) => (
         <Row key={p.id} label={nameOf(p.names, lang, p.id)}>
           <Value prop={p} />
         </Row>

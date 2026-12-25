@@ -19,7 +19,9 @@ export const time = createStore<Time>({ at: null, ahead: null, half: false, play
 /** How much of the next picture is seen, 0..1. Apart: it changes with every frame and only the map looks at it. */
 export const mix = createStore<{ t: number }>({ t: 0 });
 
-export const isForecast = (l: CatalogLayer) => l.geometry === 'raster' && !!l.raster?.times.length && !l.closed;
+export const isForecast = (l: CatalogLayer) => l.geometry === 'raster' && !!l.raster?.times.length && !l.raster.now && !l.closed;
+/** One picture for the next hour or so: there is no time to choose, and it is not the weather. */
+export const isNearFuture = (l: CatalogLayer) => l.geometry === 'raster' && !!l.raster?.now && l.raster.times.length > 0 && !l.closed;
 /** The sources of forecasts with their layers. */
 export function modelsOf(layers: readonly CatalogLayer[]): Map<string, CatalogLayer[]> {
   const out = new Map<string, CatalogLayer[]>();
@@ -42,6 +44,12 @@ export function useForecasts(): CatalogLayer[] {
   const layers = useCatalog((s) => s.catalog?.layers) ?? [];
   const choices = useNav((n) => n.layers);
   return layers.filter((l) => isForecast(l) && isOn(l, choices));
+}
+
+export function useNearFuture(): CatalogLayer[] {
+  const layers = useCatalog((s) => s.catalog?.layers) ?? [];
+  const choices = useNav((n) => n.layers);
+  return layers.filter((l) => isNearFuture(l) && isOn(l, choices));
 }
 
 export function chooseTime(at: number) {
