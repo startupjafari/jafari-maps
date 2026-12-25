@@ -365,6 +365,7 @@ fn marks_have_their_own_colours_sizes_and_signs() {
             widths: vec![40.0, 80.0, 40.0],
             icons: vec![None, Some(Icon::Dot), None],
             ink: [1.0; 4],
+            ..Styles::default()
         },
     );
     settle(&mut b, "", |_| None);

@@ -9,6 +9,8 @@ pub mod cluster;
 pub mod contour;
 pub mod cover;
 #[cfg(feature = "render")]
+pub mod effects;
+#[cfg(feature = "render")]
 pub mod engine;
 pub mod icons;
 pub mod labels;
@@ -23,7 +25,11 @@ pub mod relief;
 pub mod render;
 pub mod rings;
 pub mod sdf;
+#[cfg(feature = "render")]
+pub mod shaders;
 pub mod style;
+#[cfg(feature = "render")]
+pub mod sun;
 pub mod terrain;
 pub mod text;
 pub mod triangulate;

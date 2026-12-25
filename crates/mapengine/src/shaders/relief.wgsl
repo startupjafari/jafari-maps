@@ -1,0 +1,113 @@
+// ----------------------------------------------------------------- relief --
+
+@group(1) @binding(0) var slopes: texture_2d<f32>;
+@group(1) @binding(1) var heights: texture_2d<f32>;
+@group(2) @binding(0) var flat_layers: texture_2d_array<f32>;
+
+const CELLS: f32 = 256.0;
+const RIM: f32 = 2.0;
+
+struct ShadeOut {
+    @builtin(position) clip: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) depth: vec2f,
+}
+
+@vertex
+fn vs_shade(@location(0) pos: vec4i) -> ShadeOut {
+    let p = vec2f(pos.xy);
+    let at = place(draw.offset + p * draw.scale, 0.0);
+    return ShadeOut(at.clip, draw.relief.xy + p * draw.relief.z, vec2f(at.clip.w, at.facing));
+}
+
+// Cubic B-spline from four bilinear samples (Sigg, Hadwiger, GPU Gems 2,
+// chapter 20): large cells do not show as facets.
+fn slope(uv: vec2f) -> vec2f {
+    let size = CELLS + 2.0 * RIM;
+    let x = uv * CELLS + RIM - 0.5;
+    let i = floor(x);
+    let t = x - i;
+    let u = 1.0 - t;
+    let w0 = u * u * u / 6.0;
+    let w1 = (3.0 * t * t * t - 6.0 * t * t + 4.0) / 6.0;
+    let w3 = t * t * t / 6.0;
+    let low = w0 + w1;
+    let high = 1.0 - low;
+    let a = (i - 0.5 + w1 / low) / size;
+    let b = (i + 1.5 + w3 / high) / size;
+    let top = textureSampleLevel(slopes, smooth_sampler, vec2f(a.x, a.y), 0.0).rg * low.x + textureSampleLevel(slopes, smooth_sampler, vec2f(b.x, a.y), 0.0).rg * high.x;
+    let bottom = textureSampleLevel(slopes, smooth_sampler, vec2f(a.x, b.y), 0.0).rg * low.x + textureSampleLevel(slopes, smooth_sampler, vec2f(b.x, b.y), 0.0).rg * high.x;
+    return top * low.y + bottom * high.y;
+}
+
+@fragment
+fn fs_shade(in: ShadeOut) -> @location(0) vec4f {
+    if in.depth.y < 0.0 {
+        discard;
+    }
+    let s = slope(in.uv) * g.relief.z;
+    let steep = length(s);
+    let n = vec3f(-s, 1.0) / sqrt(1.0 + steep * steep);
+    // Level ground keeps its colour; steep ground is a little darker anyway.
+    let lit = (dot(n, g.light.xyz) - g.light.z) * 1.5 - (1.0 - n.z) * 0.3;
+    // Below a slope of a few percent there is mostly noise of the model.
+    let v = lit * smoothstep(0.015, 0.09, steep) * g.relief.w;
+    let ink = select(g.gleam, g.shade, v < 0.0);
+    var alpha = min(abs(v), 1.0) * ink.a;
+    if g.flat_map.w <= 0.0 {
+        alpha *= 1.0 - smoothstep(FAR * 0.55, FAR * 0.98, in.depth.x / g.eye.w) * (1.0 - g.globe.x);
+    }
+    return vec4f(ink.rgb, alpha);
+}
+
+// Height above the sea at a place in the terrain tile.
+fn ground(uv: vec2f) -> f32 {
+    if draw.relief.w < 0.0 {
+        return g.relief.x;
+    }
+    let x = clamp(uv, vec2f(0.0), vec2f(1.0)) * CELLS;
+    let i = min(vec2i(x), vec2i(255));
+    let t = x - vec2f(i);
+    let a = textureLoad(heights, i, 0).r;
+    let b = textureLoad(heights, i + vec2i(1, 0), 0).r;
+    let c = textureLoad(heights, i + vec2i(0, 1), 0).r;
+    let d = textureLoad(heights, i + vec2i(1, 1), 0).r;
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+}
+
+struct GroundOut {
+    @builtin(position) clip: vec4f,
+    @location(0) at: vec2f,
+    @location(1) depth: f32,
+}
+
+@vertex
+fn vs_ground(@location(0) pos: vec4i) -> GroundOut {
+    let p = vec2f(pos.xy);
+    let at = draw.offset + p * draw.scale;
+    let h = (ground(draw.relief.xy + p * draw.relief.z) - g.relief.x) * g.relief.y;
+    // Skirts hang down from the edges and close the cracks between tiles.
+    let clip = g.matrix * vec4f(at, h - f32(pos.z) * abs(draw.relief.w), 1.0);
+    return GroundOut(clip, at, clip.w);
+}
+
+@fragment
+fn fs_ground(in: GroundOut) -> @location(0) vec4f {
+    let ahead = vec2f(g.angles.z, -g.angles.w);
+    let right = vec2f(g.angles.w, g.angles.z);
+    let p = vec2f(dot(in.at, right), dot(in.at, ahead));
+    let dx = dpdx(p);
+    let dy = dpdy(p);
+    let i = i32(p.y > g.splits.x) + i32(p.y > g.splits.y) + i32(p.y > g.splits.z);
+    let s = g.slices[i];
+    let uv = vec2f((p.x - s.x) * s.y, (s.z - p.y) * s.w);
+    // Ground seen at a flat angle: four samples along the longer side of the
+    // footprint of the pixel.
+    let scale = vec2f(s.y, -s.w);
+    let long = select(dy, dx, dot(dx, dx) > dot(dy, dy)) * scale / 4.0;
+    var c = textureSampleLevel(flat_layers, smooth_sampler, uv - long * 1.5, i, 0.0).rgb;
+    c += textureSampleLevel(flat_layers, smooth_sampler, uv - long * 0.5, i, 0.0).rgb;
+    c += textureSampleLevel(flat_layers, smooth_sampler, uv + long * 0.5, i, 0.0).rgb;
+    c += textureSampleLevel(flat_layers, smooth_sampler, uv + long * 1.5, i, 0.0).rgb;
+    return vec4f(haze(c / 4.0, in.depth), 1.0);
+}
