@@ -7,17 +7,24 @@ use std::io::Read;
 
 /// Of all zooms together.
 pub const MAX_TILES: usize = 1000;
+/// Of pictures of places: the overview of the world and an area with room for
+/// a large country.
+const MAX_PLACES: usize = 1200;
 /// Of pictures that never change and are downloaded once.
 const MAX_STILL: usize = 2500;
 
 /// The most tiles the pyramid may have.
 pub fn most(raster: &Raster) -> usize {
-    if raster.day.is_some() && !raster.places {
+    if raster.places {
+        MAX_PLACES
+    } else if raster.day.is_some() {
         MAX_STILL
     } else {
         MAX_TILES
     }
 }
+/// The edge of the square map.
+const NORTH: f64 = 85.051_128;
 const EDGE: f64 = 20_037_508.342_789_244;
 
 /// `GetMap` for a Mercator tile. `base` is the address of the service; its own
@@ -97,11 +104,15 @@ pub fn tiles(raster: &Raster, bbox: [f64; 4]) -> Result<Vec<(u8, u32, u32)>, For
 }
 
 /// The detail as far as there are tiles for it. Places come from files too,
-/// with all their zooms.
+/// with all their zooms and from anywhere in the box, as far as Mercator goes.
 pub fn detail(raster: &Raster, bbox: [f64; 4]) -> Option<Detail> {
     let d = raster.detail.as_ref()?;
     if raster.places {
-        return Some(d.clone());
+        let [w, s, e, n] = bbox;
+        return Some(Detail {
+            bbox: [w, s.max(-NORTH), e, n.min(NORTH)],
+            max_zoom: d.max_zoom,
+        });
     }
     let deepest = tiles(raster, bbox).ok()?.last()?.0;
     (deepest > raster.max_zoom).then_some(Detail {
@@ -120,7 +131,7 @@ fn add(out: &mut Vec<(u8, u32, u32)>, z: u8, [w, s, e, n]: [f64; 4], most: usize
     let cell = |v: f64| (v * side).floor().clamp(0.0, side - 1.0) as u32;
     let col = |lon: f64| cell((lon + 180.0) / 360.0);
     let row = |lat: f64| {
-        let r = lat.clamp(-85.051_128, 85.051_128).to_radians();
+        let r = lat.clamp(-NORTH, NORTH).to_radians();
         cell((1.0 - r.tan().asinh() / std::f64::consts::PI) / 2.0)
     };
     let (x0, x1, y0, y1) = (col(w), col(e), row(n), row(s));
@@ -174,15 +185,88 @@ pub fn check_whole(data: &[u8]) -> Result<(&'static str, bool), FormatError> {
     if media != "image/png" {
         return Ok((media, false));
     }
-    let seen = png(data).ok_or(FormatError::Picture)?;
+    let seen = unpack(data).ok_or(FormatError::Picture)?.has_something();
     Ok((media, !seen))
 }
 
-/// Whether a PNG has something to see; `None`: it is damaged.
-/// <https://www.w3.org/TR/png-3/>
-fn png(data: &[u8]) -> Option<bool> {
+/// Whether nothing is seen at a point of a tile, `x` and `y` in 0..256.
+/// What cannot be told so simply counts as seen.
+pub fn is_clear_at(data: &[u8], x: usize, y: usize) -> bool {
+    unpack(data).and_then(|p| p.alpha(x, y)) == Some(0)
+}
+
+/// The points of a PNG of 256×256, still as differences.
+struct Png {
+    bits: u8,
+    color: u8,
+    interlaced: bool,
+    /// Bytes of a row, with that of its filter.
+    row: usize,
+    raw: Vec<u8>,
+    /// How much of each color of the palette is seen.
+    alphas: Vec<u8>,
+}
+
+impl Png {
+    fn has_something(&self) -> bool {
+        if self.interlaced {
+            return true;
+        }
+        // Differences of zeros are zeros whatever the filter is: transparent
+        // black, or the first color of a palette that begins with nothing.
+        let clear = self.alphas.first() == Some(&0);
+        let nothing = [4, 6].contains(&self.color) || self.color == 3 && clear;
+        let zero = |r: &[u8]| r[1..].iter().all(|b| *b == 0);
+        !(nothing && self.raw.chunks(self.row).all(zero))
+    }
+
+    fn alpha(&self, x: usize, y: usize) -> Option<u8> {
+        let wide = match (self.color, self.bits, self.interlaced) {
+            (3, 8, false) => 1,
+            (4, 8, false) => 2,
+            (6, 8, false) => 4,
+            _ => return None,
+        };
+        let mut above = vec![0; self.row - 1];
+        for r in self.raw.chunks(self.row).take(y + 1) {
+            let mut line = r[1..].to_vec();
+            for i in 0..line.len() {
+                let left = if i < wide { 0 } else { line[i - wide] };
+                let corner = if i < wide { 0 } else { above[i - wide] };
+                let (a, b, c) = (i32::from(left), i32::from(above[i]), i32::from(corner));
+                let guess = match r[0] {
+                    0 => 0,
+                    1 => a,
+                    2 => b,
+                    3 => (a + b) / 2,
+                    4 => {
+                        let far = |v: i32| (a + b - c - v).abs();
+                        if far(a) <= far(b) && far(a) <= far(c) {
+                            a
+                        } else if far(b) <= far(c) {
+                            b
+                        } else {
+                            c
+                        }
+                    }
+                    _ => return None,
+                };
+                line[i] = line[i].wrapping_add(guess as u8);
+            }
+            above = line;
+        }
+        let last = *above.get(x * wide + wide - 1)?;
+        Some(match self.color {
+            3 => self.alphas.get(usize::from(last)).copied().unwrap_or(255),
+            _ => last,
+        })
+    }
+}
+
+/// `None`: it is damaged. <https://www.w3.org/TR/png-3/>
+fn unpack(data: &[u8]) -> Option<Png> {
     let mut rest = data.get(8..)?;
-    let (mut head, mut packed, mut clear) = (None, Vec::new(), false);
+    let (mut head, mut packed, mut alphas) = (None, Vec::new(), Vec::new());
     loop {
         let len = u32::from_be_bytes(*rest.first_chunk()?) as usize;
         let body = rest.get(4..len.checked_add(8)?)?;
@@ -201,7 +285,7 @@ fn png(data: &[u8]) -> Option<bool> {
             }
             _ if head.is_none() => return None,
             b"IDAT" => packed.extend_from_slice(body),
-            b"tRNS" => clear = body.first() == Some(&0),
+            b"tRNS" => alphas = body.to_vec(),
             b"IEND" => break,
             _ => {}
         }
@@ -228,17 +312,19 @@ fn png(data: &[u8]) -> Option<bool> {
     std::io::Read::take(flate2::read::ZlibDecoder::new(&packed[..]), most as u64 + 1)
         .read_to_end(&mut raw)
         .ok()?;
-    if interlaced == 1 {
-        return (raw.len() > row * 128 && raw.len() <= most).then_some(true);
-    }
-    if raw.len() != most {
-        return None;
-    }
-    // Differences of zeros are zeros whatever the filter is: transparent
-    // black, or the first color of a palette that begins with nothing.
-    let nothing = [4, 6].contains(&color) || color == 3 && clear;
-    let zero = || raw.chunks(row).all(|r| r[1..].iter().all(|b| *b == 0));
-    Some(!(nothing && zero()))
+    let whole = if interlaced == 1 {
+        raw.len() > row * 128 && raw.len() <= most
+    } else {
+        raw.len() == most
+    };
+    whole.then_some(Png {
+        bits,
+        color,
+        interlaced: interlaced == 1,
+        row,
+        raw,
+        alphas,
+    })
 }
 
 fn jpeg_size(data: &[u8]) -> Option<(u32, u32)> {

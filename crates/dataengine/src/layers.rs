@@ -86,7 +86,12 @@ fn schema(d: &Definition) -> u32 {
     let newer = d.grid.as_ref().is_some_and(|g| g.is_new())
         || d.raster.as_ref().is_some_and(|r| r.is_new())
         || d.event.is_some()
-        || d.cells.is_some();
+        || d.cells.is_some()
+        || d.mapping.notable.is_some()
+        || d.mapping.simplify.is_some()
+        || d.statistics
+            .as_ref()
+            .is_some_and(|s| s.territories != Default::default());
     if newer {
         return 3;
     }
@@ -553,7 +558,8 @@ fn short(id: &str) -> [u8; 16] {
 /// Where a source has pictures of a zoom.
 pub fn area_of(d: &Definition, r: &Raster, z: u8) -> [f64; 4] {
     match &r.detail {
-        Some(x) if z > r.max_zoom => x.bbox,
+        // Files bring places from anywhere.
+        Some(x) if z > r.max_zoom && !r.places => x.bbox,
         _ => d.bbox,
     }
 }

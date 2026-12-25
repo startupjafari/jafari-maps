@@ -697,7 +697,7 @@ paths:
       tags: [map]
       operationId: statisticsBorders
       summary: Границы территорий для картограммы
-      description: Упрощены до 200 м; у соседей общая линия. id — код КАТО. Пусто, если в наборе границ нет.
+      description: Упрощены до 200 м; у соседей общая линия. id — код территории. Страны мира — контуры обзорной карты, до 1 км, только при dataset=world. Пусто, если границ нет.
       x-scope: "search"
       security:
         - session: []
@@ -3331,7 +3331,7 @@ components:
               period: { type: string, enum: [start, year, end, school, unknown], description: 'На начало года, за год, на конец года, учебный год с этого года, не указан Бюро.' }
               about: { $ref: '#/components/schemas/Texts' }
               page: { type: string, description: Страница таблицы у владельца данных. }
-              total: { type: boolean, description: 'Количество: складывается в итог по стране.' }
+              total: { type: boolean, description: 'Количество: складывается в итог по стране или по миру.' }
               derived:
                 type: [object, 'null']
                 description: 'Расчётный показатель: of × times ÷ per. У самого источника — null.'
@@ -3341,19 +3341,19 @@ components:
                   per: { type: string, enum: [area, people_at_end, people_on_average] }
                   times: { type: number }
               years: { type: array, items: { type: integer } }
-              levels: { type: array, items: { type: string, enum: [country, region, city, district] } }
+              levels: { type: array, items: { type: string, enum: [world, country, region, city, district] } }
         units:
           type: array
           items:
             type: object
             required: [code, level, parent, names, at, object, area, values]
             properties:
-              code: { type: string, description: Код КАТО. }
-              level: { type: string, enum: [country, region, city, district] }
+              code: { type: string, description: 'Код КАТО; у стран мира — ISO 3166-1 alpha-3, WLD — весь мир.' }
+              level: { type: string, enum: [world, country, region, city, district] }
               parent: { type: [string, 'null'] }
               names: { $ref: '#/components/schemas/Texts' }
               at: { type: array, items: { type: number }, description: 'Точка внутри: долгота, широта.' }
-              object: { type: string, description: Граница как объект карты. }
+              object: { type: [string, 'null'], description: 'Граница как объект карты; у стран мира — null.' }
               area: { type: [number, 'null'], description: 'км²; у области — сумма её районов.' }
               values:
                 type: object
@@ -3417,6 +3417,7 @@ components:
         version: { type: [string, 'null'], description: Меняется вместе с объектами слоя. }
         same_event: { type: [string, 'null'], description: 'Только у источников: в слоях с одним и тем же словом бывают записи об одних и тех же событиях.' }
         statistics: { type: boolean, description: 'Значения по территориям: слой берут из /statistics/{source}, а не отметками.' }
+        territories: { type: [string, 'null'], enum: [kato, countries, null], description: 'Чьи это значения: частей Казахстана или стран мира.' }
         readiness: { type: string, enum: [needs_agreement, unavailable], description: Источник получить нельзя; причина — в reason. }
         reason: { $ref: '#/components/schemas/Texts' }
         raster:

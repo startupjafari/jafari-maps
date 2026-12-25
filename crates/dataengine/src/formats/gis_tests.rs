@@ -479,7 +479,7 @@ fn members_that_share_their_bytes() {
 
 #[test]
 fn deleted_rows_are_work_too() {
-    let [shp, dbf] = deleted(1_000_001);
+    let [shp, dbf] = deleted(2_000_001);
     let z = archive(&[("a.shp", shp, None), ("a.dbf", dbf, None)]);
     assert_eq!(soon(Format::Shapefile, z, seconds(60)), "too_many_records");
     // All layers together.
@@ -631,4 +631,44 @@ fn files_of_a_folder() {
         println!("{:?} {r:?}", f.file_name().unwrap());
         eprintln!("{:?}", start.elapsed());
     }
+}
+
+/// Of a table with very many rows only what has a name or is worth it, from
+/// the named file of an archive.
+#[test]
+fn the_notable_rows_of_one_table() {
+    let map = m(r#"
+        records = "all(1)"
+        id = "id"
+        lon = "x"
+        lat = "y"
+        name = { en = "n" }
+        notable = { path = "d", from = 10 }
+    "#);
+    let rows = "id,n,x,y,d\n1,,1,1,9.9\n2,,1,1,10\n3,Shallow,1,1,2\n4,,1,1,\n5, ,1,1,1\n";
+    let files = [
+        ("a/part.csv", b"id,n,x,y,d\n9,,1,1,99\n".to_vec(), None),
+        ("a/all(1).csv", rows.as_bytes().to_vec(), None),
+    ];
+    let r = read(Format::Csv, &archive(&files), &map).unwrap();
+    let ids: Vec<_> = r.records.iter().map(|r| r.object.id.as_str()).collect();
+    assert_eq!((ids, r.dropped["filtered"]), (vec!["2", "3"], 3));
+    let e = read(Format::Csv, &archive(&files[..1]), &map).unwrap_err();
+    assert_eq!(e.code(), "no_records");
+}
+
+#[test]
+fn outlines_with_fewer_vertices() {
+    let z = sample("rgi_altai.zip");
+    let count = |map| {
+        let r = read(Format::Shapefile, &z, &map).unwrap();
+        assert_eq!(r.records.len(), 32);
+        let n = r
+            .records
+            .iter()
+            .map(|r| crate::formats::geometry::vertices(&r.object.geometry));
+        n.sum::<usize>()
+    };
+    let (all, few) = (count(m("")), count(m("simplify = 15")));
+    assert!(few * 2 < all, "{few} of {all}");
 }

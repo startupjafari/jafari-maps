@@ -216,3 +216,67 @@ async fn datasets_by_turns_hold_nobody() {
         assert_eq!((r.status, r.code().as_str()), (503, "preparing"));
     }
 }
+
+/// Values of countries: their outlines are those of the overview, and only
+/// the map of the world has it.
+#[tokio::test(flavor = "multi_thread")]
+async fn countries_of_the_world() {
+    let site = Site::new().await;
+    let table = include_bytes!("../../../dataengine/tests/data/wb_population.zip");
+    site.put("/people", &table[..]);
+    let s = server(|d, _| {
+        let data = d.join("data");
+        for side in super::world::sides() {
+            super::world::publish_side(&data, &side, "1", false);
+        }
+        super::world::publish_base(&data);
+    })
+    .await;
+    let mut c = s.org("owner").await;
+    let mut d = doctors(&site.url("/people"));
+    d["id"] = json!("lands");
+    d["request"]["format"] = json!("csv");
+    let names = json!({ "ru": "Население" });
+    d["mapping"] =
+        json!({ "props": [{"id": "population", "path": "", "unit": "people", "names": names}] });
+    d["statistics"] = json!({ "territories": "countries",
+        "tables": [{"id": "population", "page": "", "sheet": "SP.POP.TOTL",
+            "layout": "years", "from": 2020, "period": "year", "decimals": 0, "total": true}] });
+    add(&mut c, &d).await;
+    let run = sync(&mut c, "lands").await;
+    assert_eq!(run["state"], "done", "{run}");
+
+    let r = c.get("/api/v1/statistics/lands?dataset=world").await;
+    assert_eq!(r.status, 200, "{r:?}");
+    let v = r.json();
+    assert_eq!(v["map"]["sources"][0]["id"], "naturalearth");
+    assert_eq!(v["indicators"][0]["years"].as_array().unwrap().len(), 6);
+    let all = v["units"].as_array().unwrap();
+    let unit = |code: &str| all.iter().find(|u| u["code"] == code).unwrap();
+    assert_eq!((&unit("WLD")["level"], all.len()), (&json!("world"), 232));
+    let kz = unit("KAZ");
+    assert_eq!(kz["values"]["population"][5], 20_843_754.0);
+    assert_eq!(
+        (&kz["parent"], &kz["area"], &kz["object"]),
+        (&json!("WLD"), &Value::Null, &Value::Null)
+    );
+    // The Bank has no row for it: it is there without a value.
+    assert_eq!(unit("TWN")["values"], json!({}));
+
+    let r = c
+        .get("/api/v1/statistics/lands/borders?dataset=world")
+        .await;
+    let b = r.json();
+    let ids: Vec<_> = b["features"].as_array().unwrap().iter().collect();
+    assert_eq!((ids.len(), &ids[0]["id"]), (1, &json!("FRA")));
+    // A map of one country: values, but no outlines.
+    let r = c.get("/api/v1/statistics/lands/borders?dataset=west").await;
+    assert_eq!((r.status, &r.json()["features"]), (200, &json!([])));
+    let r = c.get("/api/v1/statistics/lands?dataset=west").await.json();
+    assert_eq!(r["map"], Value::Null);
+
+    let all = c.get("/api/v1/catalog?dataset=world").await.json();
+    let l = all["layers"].as_array().unwrap().iter();
+    let l = l.clone().find(|l| l["id"] == "lands").unwrap();
+    assert_eq!(l["territories"], "countries");
+}

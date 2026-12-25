@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { choiceOf, colors, compared, picked, rank, readBorders, readStatistics } from './statistics';
+import { choiceOf, colors, compared, frameOfShape, picked, rank, readBorders, readStatistics } from './statistics';
 
 const indicator = (id: string, years: number[], o = {}) => ({ id, names: { ru: id }, unit: 'people', decimals: 0, period: 'year', years, levels: ['country', 'region', 'city', 'district'], ...o });
 const unit = (code: string, level: string, density: (number | null)[], o = {}) => ({ code, level, parent: null, names: { ru: code }, at: [70, 50], area: 10, values: { density }, ...o });
@@ -14,7 +14,7 @@ describe('statistics', () => {
     expect(s.units).toHaveLength(5);
     expect(s.indicators.map((i) => [i.id, i.derived])).toEqual([['milk', false], ['density', true], ['beds', false]]);
     expect(s.borders).toBe('© OSM');
-    expect(readStatistics(null)).toEqual({ indicators: [], units: [], fetched: null, borders: '' });
+    expect(readStatistics(null)).toEqual({ indicators: [], units: [], whole: null, world: false, fetched: null, borders: '' });
     expect(readStatistics({ units: 7, indicators: [{ id: 'a', years: 'x' }] }).indicators).toEqual([]);
   });
   it('understands the address and writes it back', () => {
@@ -68,5 +68,34 @@ describe('statistics', () => {
     const b = readBorders({ features: [{ id: 'a', geometry: { coordinates: [[ring], [[[1, 2]]], 'x'] } }, { id: 'b', geometry: { coordinates: [] } }, { id: 3 }, null] });
     expect(b).toEqual({ a: [[ring]] });
     expect(readBorders('x')).toEqual({});
+  });
+});
+
+describe('statistics of the world', () => {
+  const years = [2023, 2024, 2025];
+  const country = (code: string, density: (number | null)[]) => unit(code, 'country', density, { parent: 'WLD' });
+  const s = readStatistics({
+    indicators: [indicator('density', years, { levels: ['country', 'world'] })],
+    units: [unit('WLD', 'world', [50, 60, 61]), country('AAA', [1, 2, null]), country('BBB', [-3, 0, 4]), country('CCC', [5, 6, null]), country('DDD', [null, null, null])],
+    map: { sources: [{ attribution: '© OpenStreetMap contributors' }, { attribution: 'Made with Natural Earth' }] },
+  });
+  it('has countries below the world, and their own outlines', () => {
+    expect([s.world, s.whole?.code, s.borders]).toEqual([true, 'WLD', 'Made with Natural Earth']);
+  });
+  it('begins with the last year most countries have', () => {
+    const p = picked(s, true)!;
+    expect([p.year, p.level, choiceOf(p)]).toEqual([2024, 'country', ['density']]);
+    expect(choiceOf(picked(s, ['density', 'y2025', 'district'])!)).toEqual(['density', 'y2025']);
+  });
+  it('ranks countries only and tells a zero from nothing', () => {
+    const r = rank(s, picked(s, true)!);
+    expect(r.ranked.map((x) => [x.unit.code, x.value])).toEqual([['CCC', 6], ['AAA', 2], ['BBB', 0]]);
+    expect(r.missing.map((u) => u.code)).toEqual(['DDD']);
+  });
+  it('frames the main part of a country and what is near', () => {
+    const box = (w: number, so: number, e: number, n: number): [number, number][][] => [[[w, so], [e, so], [e, n], [w, n], [w, so]]];
+    expect(frameOfShape([box(-5, 42, 8, 51), box(9, 41, 10, 43), box(-54, 2, -51, 6)])).toEqual([-5, 41, 10, 51]);
+    expect(frameOfShape([])).toBeNull();
+    expect(frameOfShape(undefined)).toBeNull();
   });
 });

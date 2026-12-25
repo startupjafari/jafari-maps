@@ -41,6 +41,11 @@ const en: Dict = {
     camera: { alt: (s) => `Camera picture: ${s}`, taken: (s) => `Received ${s}`, refresh: 'Refresh the picture', none: 'The camera is unavailable now', noneText: 'Its owner has not returned a picture. Try again later.', page: 'Page of the owner' },
   },
   stats: {
+    scope: 'Whose indicators', kazakhstan: 'Kazakhstan', countries: 'Countries of the world',
+    world: {
+      country: 'Whole world', countryOf: (s: string) => `whole world ${s}`, share: (s: string) => `${s} of the world`, more: (s: string) => `${s} above the world`, less: (s: string) => `${s} below the world`, same: 'same as the world', noCountry: 'no value for the world',
+      code: 'ISO 3166 code', table: 'Table of the World Bank', borders: 'Only the map of the world has outlines of countries: no colours are shown here, the values are in the list.', outlines: (s: string) => `The outlines are those of the overview of the world of this map (${s}), simplified to 1 km. Parts without a row in the tables of the Bank are not coloured.`,
+    },
     title: 'Official statistics', open: 'Indicators and territories', off: 'The statistics layer is not available', offText: 'An administrator can turn on the source "Official statistics" in the settings.', indicator: 'Indicator', year: 'Year', level: 'Territories', region: 'Regions and cities', district: 'Districts',
     noData: 'no data', noDataCount: (v: number) => `No data: ${num('en', v)}`, country: 'Whole country', countryOf: (s: string) => `whole country ${s}`, list: 'Territories by value', all: 'Show all', legend: 'Legend', none: 'There is no data for this year', find: 'Find a territory',
     derived: 'Calculated figure', derivedText: 'Calculated on this map; the Bureau does not publish it.', areaSource: (s: string) => `Borders and areas: ${s}`, total: 'This is a count, not a rate: where more people live, the value is usually larger.', borders: 'The map dataset has no borders of these territories: no colours are shown, the values are in the list.', bordersFailed: 'The borders did not load. The values are in the list.', coast: 'On the map the borders of Atyrau and Mangystau regions run through the sea; the sea is not part of the area.',

@@ -9,12 +9,13 @@ pub mod metar;
 mod parquet;
 mod record;
 mod shapefile;
+mod simplify;
 mod table;
 pub mod wfs;
 mod wkb;
 pub mod wms;
 mod xml;
-mod zip;
+pub(crate) mod zip;
 
 use crate::definition::{Format, Mapping, Paging};
 use crate::model::{Field, Object};
@@ -63,7 +64,7 @@ impl Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            records: 1_000_000,
+            records: 2_000_000,
             vertices: 200_000,
             depth: 64,
             bytes: 100_000_000,
@@ -155,7 +156,19 @@ pub fn read_within(
     mapping: &Mapping,
     limits: &Limits,
 ) -> Result<Read, FormatError> {
-    let data = unpack(format, data, limits)?;
+    let finer;
+    let limits = match mapping.simplify {
+        // The vertices are counted once more when they are fewer.
+        Some(_) => {
+            finer = Limits {
+                vertices: 5 * limits.vertices,
+                ..*limits
+            };
+            &finer
+        }
+        None => limits,
+    };
+    let data = unpack(format, data, mapping.records.as_deref(), limits)?;
     let mapping = with_usual_times(format, &data, mapping);
     let mut mapper = Mapper::new(&mapping, kind(format, &data), limits)?;
     if matches!(format, Format::Csv | Format::Geoparquet) {
@@ -271,6 +284,7 @@ fn memchr(data: &[u8], word: &[u8]) -> bool {
 fn unpack<'d>(
     format: Format,
     data: &'d [u8],
+    table: Option<&str>,
     limits: &Limits,
 ) -> Result<Cow<'d, [u8]>, FormatError> {
     let out = if data.starts_with(&[0x1f, 0x8b]) {
@@ -294,9 +308,13 @@ fn unpack<'d>(
             _ => &[".kml"],
         };
         let all = zip::members(data)?;
+        let named = |stem: &str| table.is_none_or(|t| stem.rsplit('/').next() == Some(t));
+        let named = |m: &&zip::Member, e: &str| {
+            m.stem(e).is_some_and(|s| format != Format::Csv || named(s))
+        };
         let one = endings
             .iter()
-            .find_map(|e| all.iter().find(|m| m.stem(e).is_some()));
+            .find_map(|e| all.iter().find(|m| named(m, e)));
         one.ok_or(FormatError::NoRecords)?.whole(limits.bytes)?
     } else {
         return Ok(Cow::Borrowed(data));
@@ -376,7 +394,7 @@ const LISTS: usize = 10;
 /// Works with an empty and a wrong mapping, only its `records` matters.
 pub fn inspect(format: Format, data: &[u8], mapping: &Mapping) -> Inspect {
     let limits = Limits::default();
-    let Ok(data) = unpack(format, data, &limits) else {
+    let Ok(data) = unpack(format, data, None, &limits) else {
         return Inspect::default();
     };
     let mut lists = match format {

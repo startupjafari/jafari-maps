@@ -8,7 +8,7 @@ icon = "satellite"
 shape = "raster"
 kind = "observation"
 optional = true
-bbox = [46.0, 40.0, 88.0, 56.0]
+bbox = [-180.0, -90.0, 180.0, 90.0]
 
 [names]
 kk = "Күндер бойынша суреттер: Landsat және Sentinel-2 (HLS)"
@@ -16,9 +16,9 @@ ru = "Снимки по датам: Landsat и Sentinel-2 (HLS)"
 en = "Pictures by days: Landsat and Sentinel-2 (HLS)"
 
 [about]
-kk = "Landsat 8/9 және Sentinel-2 серіктерінің бір түске келтірілген суреттері, 30 м, 2013 жылдан. Әр сурет бір күнгі: бұлт болуы мүмкін, ал көрші қалалар әр күні түсірілген. Орынның нақты күні көрсетіледі. Қалалардың толық суреттері (12-масштабқа дейін) файлдан келеді."
-ru = "Снимки спутников Landsat 8/9 и Sentinel-2, приведённые к одному цвету, 30 м, с 2013 года. Каждый снимок — за один день: на нём бывают облака, а соседние города сняты в разные дни. Показывается настоящая дата для места. Подробные снимки городов (до масштаба 12) приходят файлом."
-en = "Images of Landsat 8/9 and Sentinel-2 brought to the same colors, 30 m, since 2013. Every picture is of one day: there may be clouds, and neighbouring cities are of different days. The real date of a place is shown. Detailed pictures of cities (to zoom 12) come as a file."
+kk = "Landsat 8/9 және Sentinel-2 серіктерінің бір түске келтірілген суреттері, 30 м, 2013 жылдан. Әр сурет бір күнгі: бұлт болуы мүмкін, ал көрші қалалар әр күні түсірілген. Орынның нақты күні көрсетіледі. Алыстан — бүкіл әлем: сол күнгі ұшу жолақтары. Жақыннан — таңдалған аумақ; кез келген жердің толық суреттері (12-масштабқа дейін) файлдан да келеді."
+ru = "Снимки спутников Landsat 8/9 и Sentinel-2, приведённые к одному цвету, 30 м, с 2013 года. Каждый снимок — за один день: на нём бывают облака, а соседние города сняты в разные дни. Показывается настоящая дата для места. Издали — весь мир: полосы пролётов за этот день. Вблизи — выбранная область; подробные снимки любых мест (до масштаба 12) приходят и файлом."
+en = "Images of Landsat 8/9 and Sentinel-2 brought to the same colors, 30 m, since 2013. Every picture is of one day: there may be clouds, and neighbouring cities are of different days. The real date of a place is shown. From afar it is the whole world: the swaths of that day. Closer it is the chosen area; detailed pictures of any place (to zoom 12) come as a file too."
 
 [license]
 id = "LicenseRef-NASA-open-data"
@@ -46,7 +46,7 @@ also = ["HLS_L30_Nadir_BRDF_Adjusted_Reflectance"]
 since = "2015-11-28"
 places = true
 keep = 200
-min_zoom = 8
-max_zoom = 8
-# From files.
+min_zoom = 0
+max_zoom = 4
+# By the network to 8; the administrator moves it to any other place. Deeper and elsewhere: from files.
 detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 12 }

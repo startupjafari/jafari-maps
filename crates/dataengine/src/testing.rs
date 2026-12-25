@@ -189,10 +189,28 @@ pub const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\x01\0\0\0\x01\0\x08
 
 /// A whole picture of one color.
 pub fn picture(rgba: [u8; 4]) -> Vec<u8> {
+    picture_of(|_, _| rgba)
+}
+
+/// A whole picture of these colors; its rows take the five filters in turn.
+pub fn picture_of(color: impl Fn(usize, usize) -> [u8; 4]) -> Vec<u8> {
     let mut raw = Vec::new();
-    for _ in 0..256 {
-        raw.push(0);
-        raw.extend(rgba.repeat(256));
+    let mut above = vec![0_u8; 1024];
+    for y in 0..256 {
+        let line: Vec<u8> = (0..256).flat_map(|x| color(x, y)).collect();
+        raw.push((y % 5) as u8);
+        for i in 0..line.len() {
+            let (a, c) = if i < 4 {
+                (0, 0)
+            } else {
+                (i32::from(line[i - 4]), i32::from(above[i - 4]))
+            };
+            let b = i32::from(above[i]);
+            let paeth = [a, b, c].into_iter().min_by_key(|v| (a + b - c - v).abs());
+            let guess = [0, a, b, (a + b) / 2, paeth.unwrap()][y % 5];
+            raw.push(line[i].wrapping_sub(guess as u8));
+        }
+        above = line;
     }
     let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
     std::io::Write::write_all(&mut z, &raw).unwrap();

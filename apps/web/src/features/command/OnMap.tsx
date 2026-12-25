@@ -36,7 +36,7 @@ export function EventsOnMap({ marks, sources, quiet }: { marks: EventMarks | nul
     return {
       id: LAYER, group: '', theme: null, names: {}, origin: 'source', geometry: 'point', color: colors.info, icon: 'info', minZoom: 0, count: null, version: '', classes: [],
       categories: LEVELS.map((id) => ({ id, names: {}, count: null, color: colors[id] })),
-      source: null, time: null, status: 'local', raster: null, legend: [], about: {}, closed: null, statistics: false, sameEvent: null,
+      source: null, time: null, status: 'local', raster: null, legend: [], about: {}, closed: null, statistics: false, countries: false, sameEvent: null,
     };
   }, [theme, surface]);
   const { rings, singles, events } = useMemo(() => {

@@ -8,7 +8,7 @@ icon = "satellite"
 shape = "raster"
 kind = "reference"
 optional = true
-bbox = [46.0, 40.0, 88.0, 56.0]
+bbox = [-180.0, -90.0, 180.0, 90.0]
 
 [names]
 kk = "Landsat мұрағаты: 1984–2001 жылдар (NASA/USGS)"
@@ -16,9 +16,9 @@ ru = "Архив Landsat: 1984–2001 годы (NASA/USGS)"
 en = "Landsat archive: 1984–2001 (NASA/USGS)"
 
 [about]
-kk = "Landsat 4, 5 және 7 суреттерінен жылдық жинақ. Күні — климаттық жылдың басы: 1 желтоқсаннан келесі жылдың қарашасына дейін. Деректер жоқ жерде сурет бос. Желіден шолу масштабы ғана алынады, қалалардың толық суреттері (12-масштабқа дейін) файлдан келеді."
-ru = "Годовые сборки из снимков Landsat 4, 5 и 7. Дата — начало климатического года: с 1 декабря по ноябрь следующего. Где съёмки не было, картинка пустая. По сети берётся только обзорный масштаб, подробные снимки городов (до масштаба 12) приходят файлом."
-en = "Yearly composites of images of Landsat 4, 5 and 7. The date is the start of a climate year: 1 December to the next November. There is nothing where nothing was imaged. Only the overview comes from the network, detailed pictures of cities (to zoom 12) come as a file."
+kk = "Landsat 4, 5 және 7 суреттерінен жылдық жинақ. Күні — климаттық жылдың басы: 1 желтоқсаннан келесі жылдың қарашасына дейін. Деректер жоқ жерде сурет бос. Алыстан — бүкіл әлем, жақыннан — таңдалған аумақ; кез келген жердің толық суреттері (12-масштабқа дейін) файлдан да келеді."
+ru = "Годовые сборки из снимков Landsat 4, 5 и 7. Дата — начало климатического года: с 1 декабря по ноябрь следующего. Где съёмки не было, картинка пустая. Издали — весь мир, вблизи — выбранная область; подробные снимки любых мест (до масштаба 12) приходят и файлом."
+en = "Yearly composites of images of Landsat 4, 5 and 7. The date is the start of a climate year: 1 December to the next November. There is nothing where nothing was imaged. From afar it is the whole world, closer the chosen area; detailed pictures of any place (to zoom 12) come as a file too."
 
 [license]
 id = "LicenseRef-NASA-open-data"
@@ -45,7 +45,7 @@ day = "2000-12-01"
 dated = "year"
 since = "1983-12-01"
 places = true
-min_zoom = 8
-max_zoom = 8
-# From files.
+min_zoom = 0
+max_zoom = 4
+# By the network to 8; the administrator moves it to any other place. Deeper and elsewhere: from files.
 detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 12 }

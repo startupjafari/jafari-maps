@@ -229,7 +229,11 @@ impl Job<'_> {
             max_bytes: self.r.max_bytes.unwrap_or(MAX_BYTES),
             etag: old.and_then(|o| o.0.clone()),
             last_modified: old.and_then(|o| o.1.clone()),
-            timeout: Some(Duration::from_secs(120)),
+            timeout: Some(Duration::from_secs(if self.is_reference() {
+                300
+            } else {
+                120
+            })),
             cancel: Some(self.cancel.clone()),
             range: None,
         }
@@ -239,7 +243,21 @@ impl Job<'_> {
         if self.cancel.load(Relaxed) {
             return Err(Failure::CANCELLED);
         }
-        Ok(self.core.fetch.get(get)?)
+        let mut answer = self.core.fetch.get(get);
+        // The archives of science stand on servers where one connection is a
+        // hundred times slower than the next one.
+        for _ in 0..PATIENCE {
+            let slow = matches!(answer, Err(NetError::Timeout)) && self.is_reference();
+            if !slow || self.cancel.load(Relaxed) {
+                break;
+            }
+            answer = self.core.fetch.get(get);
+        }
+        Ok(answer?)
+    }
+
+    fn is_reference(&self) -> bool {
+        self.d.kind == crate::definition::Kind::Reference
     }
 
     /// Reads the answer of the address with this number.
@@ -525,9 +543,13 @@ fn read(
     data: &[u8],
     d: &Definition,
 ) -> Result<formats::Read, FormatError> {
+    let usual = Limits::default();
+    let most = d.request.as_ref().and_then(|r| r.max_bytes);
     let limits = Limits {
         area: Some(d.bbox),
-        ..Limits::default()
+        // A table of text is packed to a third.
+        bytes: usual.bytes.max(3 * most.unwrap_or(0)),
+        ..usual
     };
     formats::read_within(format, data, &d.mapping, &limits)
 }
@@ -565,6 +587,8 @@ pub struct Content {
     pub asked: bool,
 }
 
+/// Attempts more for a large file that came too slowly.
+const PATIENCE: usize = 5;
 /// A day may be asked for so soon after another run.
 const BETWEEN: i64 = 60;
 

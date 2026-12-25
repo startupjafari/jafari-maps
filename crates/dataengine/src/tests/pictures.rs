@@ -395,3 +395,45 @@ fn a_picture_is_read_to_its_end() {
         assert!(wms::check_whole(&c).is_err(), "{n}");
     }
 }
+
+/// The administrator moves the closer pictures; the world stays, and a file
+/// brings places from anywhere.
+#[test]
+fn an_area_moves_the_detail_only() {
+    let b = Bench::new(Mode::AirGapped);
+    let e = b.open();
+    let mut d = places("a");
+    d.bbox = [-180.0, -90.0, 180.0, 90.0];
+    (
+        d.raster.as_mut().unwrap().min_zoom,
+        d.raster.as_mut().unwrap().max_zoom,
+    ) = (0, 3);
+    add(&e, d);
+    let paris = [2.0, 48.0, 3.0, 49.0];
+    let p = Patch {
+        area: Some(Some(paris)),
+        ..Patch::default()
+    };
+    e.update("a", p).unwrap();
+    let s = e.source("a").unwrap();
+    let raster = s.definition.raster.unwrap();
+    assert_eq!(s.definition.bbox, [-180.0, -90.0, 180.0, 90.0]);
+    assert_eq!(raster.detail.as_ref().unwrap().bbox, paris);
+    let all = crate::formats::wms::tiles(&raster, s.definition.bbox).unwrap();
+    assert_eq!(all.iter().filter(|t| t.0 < 4).count(), 85);
+    assert!(
+        all[85..]
+            .iter()
+            .all(|t| t.0 == 4 && t.1 == 8 || t.0 == 5 && t.1 == 16)
+    );
+    // The map may look for pictures of files closer everywhere.
+    let shown = crate::formats::wms::detail(&raster, s.definition.bbox).unwrap();
+    assert_eq!(
+        (shown.bbox[0], shown.bbox[2], shown.max_zoom),
+        (-180.0, 180.0, 5)
+    );
+    let home = tile(5);
+    let f = file(&b, "f", &[("l", "2021-06-28", home, color(1))]);
+    let r = import(&e, &f);
+    assert_eq!((r.added, r.dropped.len()), (1, 0));
+}

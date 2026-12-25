@@ -119,12 +119,11 @@ pub fn builtin_source(id: &str) -> Option<Definition> {
 /// The description with the area the administrator wants.
 fn within(mut d: Definition, area: Option<[f64; 4]>) -> Definition {
     let Some(a) = area else { return d };
-    d.bbox = a;
-    if let Some(r) = &mut d.raster {
-        // All its zooms, as far as the limit allows, are for this area.
-        if let Some(x) = &mut r.detail {
-            x.bbox = a;
-        }
+    // The overview stays: it is small, and without it the map would be empty
+    // from afar. The deeper zooms, as far as the limit allows, are for the area.
+    match d.raster.as_mut().and_then(|r| r.detail.as_mut()) {
+        Some(x) => x.bbox = a,
+        None => d.bbox = a,
     }
     d
 }
@@ -808,6 +807,19 @@ impl Core {
                         if spans.iter().any(|s| s.contains(&v.version)) {
                             v.zoom = Some(*z);
                         }
+                    }
+                }
+                // A tile of the whole world is over every place; whether the
+                // place was photographed only its own point tells.
+                for v in &mut out {
+                    let Some((z, tile)) = ids.iter().find(|(z, _)| Some(*z) == v.zoom) else {
+                        continue;
+                    };
+                    let point = |w: u32| (u64::from(w) << (z + 8) >> 32) as usize % 256;
+                    if let Some((body, "image/png")) = items::tile(c, v.version, tile)?
+                        && crate::formats::wms::is_clear_at(&body, point(at.x), point(at.y))
+                    {
+                        v.zoom = None;
                     }
                 }
                 Ok(())
