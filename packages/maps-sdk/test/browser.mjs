@@ -596,7 +596,8 @@ try {
     const page = await browser.newPage({ viewport: { width: 200, height: 200 } });
     await page.clock.install();
     await page.goto(`http://127.0.0.1:${port}/test/page.html?backend=${backend}&${sky}`);
-    await page.waitForFunction(() => window.map || window.failure, null, { timeout: 60_000 });
+    // Until it is made, the name belongs to its box in the page.
+    await page.waitForFunction(() => window.map?.setSpin || window.failure, null, { timeout: 60_000 });
     await page.evaluate(() => map.setSpin(1));
     await page.clock.runFor(1000);
     assert.equal(await page.evaluate(() => map.stats().ambient), true);
