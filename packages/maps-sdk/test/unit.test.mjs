@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { nextAtmosphere, sunAt } from '../dist/atmosphere.js';
+import { checkSelected, flattenColors } from '../dist/buildings.js';
 import { BadTile, TileLoader } from '../dist/loader.js';
 import { MapsApiError, createClient } from '../dist/client.js';
 import { flatten, parseColor } from '../dist/overlay.js';
@@ -315,5 +316,16 @@ test('a wrong atmosphere changes nothing', () => {
   const next = nextAtmosphere(off, { sun: at });
   at.setTime(0);
   assert.equal(next.sun.toISOString(), '2026-12-25T06:00:00.000Z', 'its own date');
-  for (const bad of [{ sun: 'noon' }, { sun: new Date(NaN) }, { stars: 1 }, { shadows: true }]) assert.throws(() => nextAtmosphere(off, bad), TypeError);
+  for (const bad of [{ sun: 'noon' }, { sun: new Date(NaN) }, { stars: 1 }, { shadows: 'yes' }]) assert.throws(() => nextAtmosphere(off, bad), TypeError);
+});
+
+test('buildings: heights and ids are checked before anything changes', () => {
+  assert.equal(flattenColors(null), null);
+  const c = flattenColors({ steps: [{ from: 0, color: '#123' }, { from: 9.5, color: '#ff8000' }], unknown: '#808080' });
+  assert.deepEqual([[...c.from], [...c.colors], c.unknown], [[0, 95], [0x112233, 0xff8000], 0x808080]);
+  const step = (from, color = '#fff') => ({ from, color });
+  for (const steps of [[], [step(-1)], [step(NaN)], [step(5), step(5)], [step(0, 'red')], [step(0, '#ffffff80')], Array.from({ length: 17 }, (_, i) => step(i))])
+    assert.throws(() => flattenColors({ steps, unknown: '#808080' }), TypeError);
+  assert.deepEqual(checkSelected(['w1', 'o4611686018427387903', 'w1']), ['w1', 'o4611686018427387903']);
+  for (const bad of ['w1', [1], ['x1'], ['w'], ['w1 '], ['o4611686018427387904'], Array(1001).fill('w1')]) assert.throws(() => checkSelected(bad), TypeError);
 });

@@ -3,6 +3,7 @@ import { Button, IconButton, Note, Skeleton, State, toast } from '@jafari/maps-u
 import { Bookmark, BookmarkCheck, ChevronDown, Copy, MapPinOff, Route, Share2 } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { t as dict, useLang, useT } from '../../i18n';
+import { buildingsDict } from '../../i18n/buildings';
 import { className } from '../../i18n/classes';
 import { ApiError, type FeatureCard, getFeature, reverse } from '../../lib/api';
 import { can, datasetDate, useDataset, useLoad } from '../../lib/data';
@@ -15,6 +16,7 @@ import { copy, share } from '../../lib/share';
 import { sourceName, sourceUrl } from '../../lib/sources';
 import { isWorld, ownerOf } from '../../lib/world';
 import { cameraStore, type PinSpec, reveal, useMap, usePins } from '../../map/controller';
+import { bottomOf, heightOf, isBuilding, useOf } from '../buildings/facts';
 import { addPlace, placeAt, removePlace, usePlaces } from '../places/store';
 import { routeWith } from '../route/store';
 import { Failure } from '../search/SearchSheet';
@@ -41,6 +43,13 @@ export function ObjectSheet({ id, onClose }: { id: string; onClose(): void }) {
     shown.current = id;
     reveal(data.position, { bbox: data.bbox });
   }, [data, map, id]);
+
+  // A building stands out whole while its card is open.
+  useEffect(() => {
+    if (!map || !data) return;
+    map.setSelected([data.id]);
+    return () => map.setSelected([]);
+  }, [map, data]);
 
   const kind = data ? className(data.class, lang) : '';
   const name = data?.name || kind;
@@ -178,7 +187,6 @@ function Facts({ data }: { data: FeatureCard }) {
   const email = [a.email, a['contact:email']].find((s) => s && /^[^\s@:/?]+@[^\s@:/?]+$/.test(s));
   const population = Number(a.population);
   const ele = measureOf(a.ele);
-  const height = measureOf(a.height);
   const others = [...new Set(['local', 'kk', 'ru', 'en'].filter((l) => l !== lang).map((l) => data.names[l]))].filter((n) => n && n !== data.name);
   const coords = formatCoords(data.position);
   // The card knows only the address tags of the object itself, in the local language.
@@ -231,7 +239,7 @@ function Facts({ data }: { data: FeatureCard }) {
         {population > 0 && <Fact label={o.population} from={from('population')}>{o.people(population)}</Fact>}
         {/* A surveyed height beats the model, and two numbers would only raise questions. */}
         {ele !== null ? <Fact label={o.elevation} from={from('ele')}>{`${f.number(ele)}\u00A0${t.units.m}`}</Fact> : <ElevationFact point={data.position} />}
-        {height !== null && <Fact label={o.height} from={from('height')}>{`${f.number(height, 1)}\u00A0${t.units.m}`}</Fact>}
+        <BuildingFacts data={data} from={from} />
         {a['building:levels'] && <Fact label={o.levels} from={from('building:levels')}>{a['building:levels']}</Fact>}
         {a.cuisine && <Fact label={o.cuisine}>{split(a.cuisine).join(', ').replace(/_/g, ' ')}</Fact>}
         {a.brand && a.brand !== data.name && <Fact label={o.brand} from={from('brand')}>{a.brand}</Fact>}
@@ -249,6 +257,37 @@ function Facts({ data }: { data: FeatureCard }) {
           <Note>{o.unverified}</Note>
         </div>
       )}
+    </>
+  );
+}
+
+/** What is known of a building; the height is always said, or that it is not known. */
+function BuildingFacts({ data, from }: { data: FeatureCard; from(key: string): string | undefined }) {
+  const t = useT();
+  const f = useFormat();
+  const b = buildingsDict[useLang()];
+  const a = data.attrs;
+  const height = heightOf(a);
+  const bottom = bottomOf(a);
+  const use = useOf(a.kind, b.uses);
+  const metres = (v: number) => `${f.number(v, 1)}\u00A0${t.units.m}`;
+  if (height.from === 'unknown' && !isBuilding(data)) return null;
+  return (
+    <>
+      {use && <Fact label={b.use}>{use}</Fact>}
+      {height.from === 'unknown' ? (
+        <Fact label={t.object.height}>
+          {b.unknown}
+          <span className="cap muted small">{b.drawn}</span>
+        </Fact>
+      ) : (
+        <Fact label={t.object.height} from={from(height.from === 'given' ? 'height' : 'building:levels')}>
+          {height.from === 'levels' && '≈\u00A0'}
+          {metres(height.metres)}
+          <span className="cap muted small">{height.from === 'given' ? b.given : b.counted}</span>
+        </Fact>
+      )}
+      {bottom !== null && <Fact label={b.bottom}>{metres(bottom)}</Fact>}
     </>
   );
 }

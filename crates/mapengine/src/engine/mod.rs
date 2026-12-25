@@ -2,12 +2,16 @@
 //! [`Engine::needs_frame`] says so, fetches [`Engine::wanted`] tiles and hands
 //! them over; nothing here blocks or does I/O.
 
+mod buildings;
 mod effects;
 mod frame;
 mod relief;
+mod shadow;
 mod sky;
 mod thematic;
 mod tiles;
+
+pub use buildings::HeightColors;
 
 use crate::anim::{Animation, Inertia};
 use crate::camera::{Camera, Ground, Padding, Projection, View, Viewport, World};
@@ -79,6 +83,7 @@ pub struct Engine {
     /// Counts changes of tiles and overlays.
     edition: u64,
 
+    paints: buildings::Paints,
     effects: Effects,
     sun: Option<Sun>,
     profile: Profile,
@@ -135,6 +140,7 @@ impl Engine {
             shade: 0.0,
             surface: 0.0,
             edition: 0,
+            paints: buildings::Paints::default(),
             effects: Effects::default(),
             sun: None,
             profile: Profile::default(),

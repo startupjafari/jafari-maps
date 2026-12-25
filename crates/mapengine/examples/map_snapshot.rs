@@ -5,6 +5,7 @@
 //!          [terrain=TERRAIN.jgf] [shading] [contours] [surface]
 //!          [color=CLASS:RRGGBB]… [buildings=OPACITY] [points]
 //!          [sun=SECONDS] [haze] [stars=FILE] [profile=ultra|performance]
+//!          [shadows] [select=ID,ID] (w123, r5) [heights]
 //!          [day=DIR] [lights=DIR]  (world pictures: Z/X/Y.png, zooms 0..5)
 //!          [marks] [rings[=MS]] [icons] [picture] [class=NAME:OPACITY]…
 
@@ -13,7 +14,7 @@ use mapengine::camera::{Camera, Projection, World};
 use mapengine::cluster::Clustering;
 use mapengine::cover::Coverage;
 use mapengine::effects::{self, sky::SkyLook};
-use mapengine::engine::Engine;
+use mapengine::engine::{Engine, HeightColors};
 use mapengine::icons::Icon;
 use mapengine::labels::Language;
 use mapengine::overlay::{Overlay, OverlayKind, Styles};
@@ -285,6 +286,30 @@ fn main() {
                 sky.stars = true;
                 stars = effects::sky::stars(&std::fs::read(v).expect("stars")).expect("stars");
             }
+            ("shadows", _) => setup.push(Box::new(|e| e.set_shadows(true))),
+            ("select", v) => {
+                let id = |s: &str| {
+                    let kind = match s.as_bytes()[0] {
+                        b'n' => geocore::SourceKind::Node,
+                        b'w' => geocore::SourceKind::Way,
+                        b'r' => geocore::SourceKind::Relation,
+                        _ => geocore::SourceKind::Other,
+                    };
+                    geocore::FeatureId::new(kind, s[1..].parse().expect("a number"))
+                };
+                let ids = v.split(',').map(id).collect();
+                setup.push(Box::new(move |e| e.set_selected(ids)));
+            }
+            ("heights", _) => setup.push(Box::new(|e| {
+                let steps = vec![
+                    (0, 0x4c78a8),
+                    (100, 0x59a89c),
+                    (200, 0xe0b040),
+                    (400, 0xd9603b),
+                ];
+                let unknown = 0x7f8896;
+                e.set_height_colors(Some(HeightColors { steps, unknown }));
+            })),
             ("sun", v) => sun = Some(num(v)),
             ("profile", v) => {
                 let p = match v {
@@ -406,7 +431,11 @@ fn main() {
         bench.engine.set_sky(Some(sky));
         bench.engine.set_stars(stars);
         bench.engine.set_moment(sun.unwrap_or(0.0), sun.is_some());
-        bench.frame(0.0);
+        // Shadows ask for the tiles beside the picture.
+        match &terrain {
+            Some(t) => bench.settle_relief(Some(&file), t),
+            None => bench.settle(&file),
+        }
     }
     for (night, dir) in worlds {
         let world = Picture {

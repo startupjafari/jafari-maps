@@ -707,6 +707,9 @@ const LINES: &[LineStyle] = &[
 /// Dash and gap of disputed borders in widths of the line.
 const DISPUTED: [f32; 2] = [4.0, 3.0];
 
+/// Buildings that the application has selected.
+pub const SELECTED: Ink = [0x4d8dff, 0x2f6fe0];
+
 const BUILDING_OUTLINE: Ink = [0x33476a, 0xc7cfdc];
 
 /// Styled classes are the first ones of the schema, up to the borders.

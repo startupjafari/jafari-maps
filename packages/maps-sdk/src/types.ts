@@ -80,8 +80,22 @@ export interface Atmosphere {
    * With a Sun the map is dark where it is down, on the plane as well. Labels, markers and overlays are not.
    */
   sun: 'off' | 'now' | Date;
-  /** Not yet: `true` is a `TypeError`. */
+  /**
+   * Buildings throw shadows from where the Sun is and are lit by it, from zoom 14.2 on a tilted map. Needs a Sun: with `sun: 'off'` nothing
+   * changes. When it is lower than 3° there are none, below 8° they are faint. With `performance` there are none.
+   */
   shadows: boolean;
+}
+
+/** For `setBuildingColors`. */
+export interface BuildingColors {
+  /** Metres and the colour from there up to the next step, ascending, 1..16 of them. */
+  steps: readonly { from: number; color: string }[];
+  /**
+   * Of buildings without a height in the data. The map draws them 6.5 m high. A height counted from storeys, 3 m each, is known: tiles do
+   * not tell it from a measured one.
+   */
+  unknown: string;
 }
 
 /** Where the Sun is, `sunAt`. Degrees. */
@@ -489,8 +503,13 @@ export interface JafariMap {
   setWind(f: WindField | null, o?: { color?: string; density?: number; ms?: number }): void;
   /** Not yet. Shows one shot after another until a gesture stops it. */
   play(shots: readonly Shot[], o?: { loop?: boolean }): Playback;
-  /** Not yet. Objects of the map to stand out. */
+  /**
+   * Buildings to stand out, whole, with all their parts; the id of a part stands for its building. Ids are those of `queryFeatures`; an
+   * organisation that is mapped as a building shares its id. Other objects are left as they are. `[]`: none. A wrong id is a `TypeError`.
+   */
   setSelected(ids: readonly string[]): void;
+  /** Colours buildings by their height; `null`: as the style has them. A wrong value is a `TypeError` and changes nothing. */
+  setBuildingColors(c: BuildingColors | null): void;
   /** The same id again replaces the overlay at once, without a frame in between, and keeps its place among those of the same `order`. */
   setOverlay(id: string, o: Overlay | null): void;
   /**

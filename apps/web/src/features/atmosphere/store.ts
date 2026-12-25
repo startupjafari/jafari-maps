@@ -54,6 +54,9 @@ export const spinning = createStore<{ on: boolean }>({ on: false });
 export const SPIN = 3;
 export const SPIN_ZOOM = 5;
 
+/** Buildings rise from here on, and with them their shadows. */
+export const SHADOW_ZOOM = 14.2;
+
 const bySource = (list: readonly CatalogLayer[] | undefined, id: string) => list?.find((l) => (l.source?.id ?? l.id) === id && l.raster && !l.closed) ?? null;
 /** The pictures the globe wears, if the server has them. */
 export const dayPicture = (list?: readonly CatalogLayer[]) => bySource(list, 'gibs-blue-marble');

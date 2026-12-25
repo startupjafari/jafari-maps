@@ -11,6 +11,7 @@ import { isWorld } from '../../lib/world';
 import { cameraStore, mapState, useMap } from '../../map/controller';
 import { SkySection } from '../atmosphere/SkySection';
 import { Sheet } from '../Sheet';
+import { HeightLegend, HeightTile } from '../buildings/HeightColors';
 import { ToggleTile } from '../ToggleTile';
 import { StylePicker } from './StylePicker';
 
@@ -89,6 +90,7 @@ export default function ViewSheet({ onClose }: { onClose(): void }) {
               map?.setBuildings3d(on);
             }}
           />
+          <HeightTile />
           <ToggleTile
             label={t.view.disputed}
             hint={t.view.disputedHint}
@@ -99,6 +101,7 @@ export default function ViewSheet({ onClose }: { onClose(): void }) {
             }}
           />
         </div>
+        <HeightLegend />
       </div>
       {dataset?.terrain && (
         <div className="section">

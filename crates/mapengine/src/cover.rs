@@ -133,7 +133,7 @@ pub fn ground(view: &View) -> [[f64; 2]; 4] {
         .map(|s| view.unproject_plane(s, 0.0).unwrap_or([0.0, 0.0]))
 }
 
-fn overlaps(quad: &[[f64; 2]; 4], o: [f64; 2], side: f64) -> bool {
+pub(crate) fn overlaps(quad: &[[f64; 2]; 4], o: [f64; 2], side: f64) -> bool {
     let rect = [
         [o[0], o[1]],
         [o[0] + side, o[1]],

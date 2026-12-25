@@ -53,7 +53,7 @@ impl Maker<'_> {
             ),
             line: self.make("vs_line", "fs_line", line_buffer, false),
             casing: self.make("vs_casing", "fs_line", line_buffer, false),
-            mesh: self.meshes(),
+            mesh: Renderer::usual(self.shader, self.samples, self.depth, self.layouts).make(self.gpu),
             user_area: self.make(
                 "vs_user_area",
                 "fs_area",

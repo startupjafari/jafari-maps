@@ -3,7 +3,7 @@
 use super::flat::Layers;
 use super::globals::Globals;
 use super::pipe::{GRID, Maker, SLICE_SAMPLES, attachment, texture_layout, view_group};
-use super::solid::Solid;
+use super::solid::{Lit, Solid, no_terrain, terrain_layout};
 use super::{Frame, GpuTerrain, ReliefFrame, Renderer};
 use crate::camera::View;
 use crate::cover::{Placement, Reach, local_rect};
@@ -135,7 +135,7 @@ impl Slice {
 impl Renderer {
     pub(super) fn shading(&self) -> &Shading {
         self.shading.get_or_init(|| {
-            let layout = texture_layout(&self.gpu.device, &[(true, false), (false, false)]);
+            let layout = terrain_layout(&self.gpu.device);
             let pipeline = Maker {
                 gpu: &self.gpu,
                 shader: &self.shader,
@@ -144,15 +144,9 @@ impl Renderer {
                 layouts: &[Some(&self.gpu.layout), Some(&layout)],
             }
             .make("vs_shade", "fs_shade", GRID, false);
-            let blank = |format| {
-                self.gpu
-                    .texture([1, 1], format)
-                    .create_view(&Default::default())
-            };
-            let level = blank(wgpu::TextureFormat::Rg16Float);
-            let blank = blank(wgpu::TextureFormat::R32Float);
+            let (nothing, blank) = no_terrain(&self.gpu, &layout);
             Shading {
-                nothing: view_group(&self.gpu.device, &layout, &[&level, &blank]),
+                nothing,
                 layout,
                 pipeline,
                 blank,
@@ -285,8 +279,38 @@ impl Renderer {
                 &shown,
             );
             let stage = Stage::Ground { slice: true };
-            effects.draw(stage, &self.gpu, &r.groups[i], &mut pass, f);
+            let drape = |pass: &mut wgpu::RenderPass, lit: &Lit| {
+                self.drape(pass, f, lit, &r.groups[i], &shown);
+            };
+            effects.draw(stage, &self.gpu, &r.groups[i], &mut pass, f, &drape);
             self.overlay(&mut pass, f, &r.layers, &r.groups[i]);
+        }
+    }
+
+    /// Shadows on the ground of a slice, which knows no heights by itself.
+    fn drape(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        f: &Frame,
+        lit: &Lit,
+        group: &wgpu::BindGroup,
+        shown: &dyn Fn(Placement) -> bool,
+    ) {
+        let (Some((_, pipeline)), Some(relief)) = (&lit.raised, &f.relief) else {
+            return;
+        };
+        let (s, g) = (self.shading(), self.grids());
+        pass.set_pipeline(pipeline);
+        pass.set_vertex_buffer(0, g.vertices.slice(..));
+        pass.set_index_buffer(g.indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.set_bind_group(2, &lit.group, &[]);
+        let first = f.pieces.len() + 1 + relief.contours.len();
+        for (i, plot) in relief.plots.iter().enumerate() {
+            if shown(plot.place) {
+                pass.set_bind_group(0, group, &self.gpu.slot(first + i));
+                pass.set_bind_group(1, plot.tile.map_or(&s.nothing, |t| &t.group), &[]);
+                pass.draw_indexed(g.ranges[2].clone(), 0, 0..1);
+            }
         }
     }
 
@@ -320,7 +344,13 @@ impl Renderer {
                     &[main, Some(textures), Some(&layout)],
                 )
                 .make("vs_ground", "fs_ground", GRID, true),
-                mesh: maker(self.gpu.samples, true, &[main, Some(textures)]).raised_meshes(),
+                mesh: Self::usual(
+                    &self.shader,
+                    self.gpu.samples,
+                    true,
+                    &[main, Some(textures)],
+                )
+                .make(&self.gpu),
                 groups: globals.iter().map(|g| self.group_for(g)).collect(),
                 globals,
                 layout,

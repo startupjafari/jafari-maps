@@ -15,10 +15,10 @@ function OfGlobe({ layer, id, order, night }: { layer: CatalogLayer; id: string;
 /** Air, stars, the Sun and the pictures of the globe, as the settings and the address have them. */
 export default function SkyOnMap() {
   const map = useMap();
-  const { haze, stars } = useSettings((s) => s.atmosphere);
+  const { haze, stars, shadows } = useSettings((s) => s.atmosphere);
   const { choice, time } = useSun();
   const { day, night, wanted } = useGlobePictures();
-  useEffect(() => map?.setAtmosphere({ haze, stars, sun: choice === 'at' ? new Date(time!) : choice }), [map, haze, stars, choice, time]);
+  useEffect(() => map?.setAtmosphere({ haze, stars, shadows, sun: choice === 'at' ? new Date(time!) : choice }), [map, haze, stars, shadows, choice, time]);
   useEffect(() => (wanted ? followCatalog() : undefined), [wanted]);
   // A hand on the map ends the turning, and so does a new projection.
   useEffect(() => {

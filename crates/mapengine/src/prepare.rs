@@ -48,6 +48,22 @@ pub struct MeshVertex {
     pub foot: [i16; 2],
 }
 
+/// One building or part of it in [`Prepared::mesh_vertices`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+pub struct Block {
+    pub id: u64,
+    /// Of a part: the building whose outline it lies in, otherwise 0.
+    pub owner: u64,
+    pub start: u32,
+    pub count: u32,
+    /// Decimetres; [`UNKNOWN`] when the data has none.
+    pub height: u32,
+    pub pad: u32,
+}
+
+pub const UNKNOWN: u32 = u32::MAX;
+
 /// Consecutive elements with the same drawing order.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
@@ -103,6 +119,7 @@ pub struct Prepared {
     pub line_ranges: Vec<Range>,
     pub mesh_vertices: Vec<MeshVertex>,
     pub mesh_indices: Vec<u32>,
+    pub blocks: Vec<Block>,
     pub labels: Vec<LabelSource>,
     /// Polygons that could not be triangulated (hopelessly tangled input).
     pub failed_polygons: u32,
@@ -267,6 +284,8 @@ impl Builder {
             return;
         };
         let dm = |v: i64| v.clamp(0, 30_000) as u16;
+        let known = f.int(keys::HEIGHT).map_or(UNKNOWN, |v| u32::from(dm(v)));
+        let first = self.out.mesh_vertices.len() as u32;
         let top = dm(f.int(keys::HEIGHT).unwrap_or(DEFAULT_HEIGHT));
         let base = dm(f.int(keys::MIN_HEIGHT).unwrap_or(0));
         let (top, base) = if extrude && top > base {
@@ -316,6 +335,14 @@ impl Builder {
                 }
             }
         }
+        self.out.blocks.push(Block {
+            id: f.id.0,
+            owner: 0,
+            start: first,
+            count: self.out.mesh_vertices.len() as u32 - first,
+            height: known,
+            pad: 0,
+        });
         self.stroke(LINE_BUILDING, 0, row, &f.parts, 0, false, true);
     }
 
@@ -358,17 +385,15 @@ fn push_range(ranges: &mut Vec<Range>, key: u32, start: u32, count: u32) {
     }
 }
 
-/// Is one of `points`, sorted by x, inside?
-fn has_any(rings: &[Vec<Pt>], points: &[Pt]) -> bool {
-    let Some(ring) = rings.first() else {
-        return false;
-    };
-    let [lo, hi] = bounds(ring);
-    let from = points.partition_point(|p| p[0] < lo[0]);
+/// Those of `points`, sorted by x, that are inside.
+fn within<'a>(rings: &'a [Vec<Pt>], points: &'a [(Pt, u64)]) -> impl Iterator<Item = u64> + 'a {
+    let [lo, hi] = rings.first().map_or([[0; 2], [-1; 2]], |r| bounds(r));
+    let from = points.partition_point(|p| p.0[0] < lo[0]);
     points[from..]
         .iter()
-        .take_while(|p| p[0] <= hi[0])
-        .any(|p| (lo[1]..=hi[1]).contains(&p[1]) && contains(rings, *p))
+        .take_while(move |p| p.0[0] <= hi[0])
+        .filter(move |p| (lo[1]..=hi[1]).contains(&p.0[1]) && contains(rings, p.0))
+        .map(|p| p.1)
 }
 
 fn bounds(ring: &[Pt]) -> [Pt; 2] {
@@ -638,14 +663,17 @@ fn point_labels(tile: &Tile, out: &mut Vec<LabelSource>) {
     }
 }
 
-/// Outlines of buildings that are described by parts stay flat: the parts
-/// carry the real shape.
-fn has_parts(tile: &Tile) -> Vec<Pt> {
+/// A place inside every part of a building. Outlines of buildings that are
+/// described by parts stay flat: the parts carry the real shape.
+fn parts_of(tile: &Tile) -> Vec<(Pt, u64)> {
     tile.layer(Layer::Building).map_or(Vec::new(), |l| {
         l.features
             .iter()
             .filter(|f| f.class == Class::BUILDING_PART)
-            .filter_map(|f| polygons(f).next().and_then(roomy_point).map(|p| p.0))
+            .filter_map(|f| {
+                let p = polygons(f).next().and_then(roomy_point)?;
+                Some((p.0, f.id.0))
+            })
             .collect()
     })
 }
@@ -677,8 +705,9 @@ pub fn prepare(zoom: u8, tile: &Tile) -> Prepared {
         lines: Vec::new(),
         fills: Vec::new(),
     };
-    let mut parts = has_parts(tile);
+    let mut parts = parts_of(tile);
     parts.sort_unstable();
+    let mut owners: HashMap<u64, u64> = HashMap::new();
     for l in &tile.layers {
         for f in &l.features {
             let polygon = f.geom == TileGeom::Polygon;
@@ -715,7 +744,13 @@ pub fn prepare(zoom: u8, tile: &Tile) -> Prepared {
                 Layer::Road if f.geom != TileGeom::Point => b.road(f, false),
                 Layer::Rail if f.geom != TileGeom::Point => b.road(f, true),
                 Layer::Building if polygon => {
-                    let outline = f.class == Class::BUILDING && has_any(&f.parts, &parts);
+                    let mut outline = false;
+                    if f.class == Class::BUILDING {
+                        for part in within(&f.parts, &parts) {
+                            outline = true;
+                            owners.entry(part).or_insert(f.id.0);
+                        }
+                    }
                     b.building(f, !outline);
                 }
                 _ => {}
@@ -723,6 +758,15 @@ pub fn prepare(zoom: u8, tile: &Tile) -> Prepared {
         }
     }
     let mut out = b.finish();
+    if !owners.is_empty() {
+        for b in &mut out.blocks {
+            b.owner = owners
+                .get(&b.id)
+                .copied()
+                .filter(|o| *o != b.id)
+                .unwrap_or(0);
+        }
+    }
     line_labels(tile, &mut out.labels);
     point_labels(tile, &mut out.labels);
     out
@@ -759,6 +803,7 @@ impl Prepared {
         put_pod(&mut o, &self.line_ranges);
         put_pod(&mut o, &self.mesh_vertices);
         put_pod(&mut o, &self.mesh_indices);
+        put_pod(&mut o, &self.blocks);
         varint::put(&mut o, u64::from(self.failed_polygons));
         varint::put(&mut o, self.labels.len() as u64);
         for l in &self.labels {
@@ -786,9 +831,11 @@ impl Prepared {
             line_ranges: get_pod(&mut c)?,
             mesh_vertices: get_pod(&mut c)?,
             mesh_indices: get_pod(&mut c)?,
+            blocks: get_pod(&mut c)?,
             failed_polygons: c.varint()? as u32,
             labels: Vec::new(),
         };
+        let vertices = p.mesh_vertices.len() as u64;
         let within = |r: &[Range], n: usize| {
             r.iter()
                 .all(|r| u64::from(r.start) + u64::from(r.count) <= n as u64)
@@ -801,6 +848,7 @@ impl Prepared {
             || p.mesh_indices
                 .iter()
                 .any(|&i| i as usize >= p.mesh_vertices.len())
+            || (p.blocks.iter()).any(|b| u64::from(b.start) + u64::from(b.count) > vertices)
         {
             return Err(Corrupt("range"));
         }
@@ -981,6 +1029,13 @@ mod tests {
         };
         assert_eq!(top(style::row_of(Class::BUILDING).unwrap()), Some(0));
         assert_eq!(top(style::row_of(Class::BUILDING_PART).unwrap()), Some(500));
+        // The part belongs to the building around it.
+        let id = |i| FeatureId::new(SourceKind::Way, i).0;
+        let blocks: Vec<_> = p.blocks.iter().map(|b| (b.id, b.owner, b.height)).collect();
+        assert_eq!(blocks, [(id(6), 0, 300), (id(7), id(6), 500)]);
+        let last = p.blocks[1];
+        assert_eq!(p.blocks[0].count, last.start);
+        assert_eq!((last.start + last.count) as usize, p.mesh_vertices.len());
     }
 
     #[test]

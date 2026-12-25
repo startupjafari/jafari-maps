@@ -76,3 +76,7 @@ required-features = ["native"]
 [[example]]
 name = "map_serve"
 required-features = ["native"]
+
+[[test]]
+name = "shadow"
+required-features = ["native"]

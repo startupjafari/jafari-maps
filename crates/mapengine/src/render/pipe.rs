@@ -115,6 +115,66 @@ impl Gpu {
         })
     }
 
+    /// Buildings into a map of heights, without colours. Group 1 is `None`
+    /// where nothing of it is used.
+    pub(crate) fn depth_pipeline(
+        &self,
+        shader: &wgpu::ShaderModule,
+        vs: &str,
+        layouts: &[Option<&wgpu::BindGroupLayout>],
+        raised: bool,
+    ) -> wgpu::RenderPipeline {
+        let layouts: Vec<_> = layouts.iter().map(|l| l.or(Some(&self.empty))).collect();
+        let layout = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(vs),
+                bind_group_layouts: &layouts,
+                immediate_size: 0,
+            });
+        self.device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(vs),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: shader,
+                    entry_point: Some(vs),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(super::solid::vertices(raised))],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                fragment: None,
+                multiview_mask: None,
+                cache: None,
+            })
+    }
+
+    /// Over the ground of a slice, with the heights of group 1.
+    pub(crate) fn drape_pipeline(
+        &self,
+        shader: &wgpu::ShaderModule,
+        vs: &str,
+        fs: &str,
+        layouts: &[Option<&wgpu::BindGroupLayout>],
+    ) -> wgpu::RenderPipeline {
+        let maker = Maker {
+            gpu: self,
+            shader,
+            samples: SLICE_SAMPLES,
+            depth: false,
+            layouts,
+        };
+        maker.make(vs, fs, GRID, false)
+    }
+
     /// Offset of a piece of [`Frame::pieces`](super::Frame) in group 0.
     pub fn slot(&self, i: usize) -> [u32; 1] {
         [i as u32 * self.stride]
@@ -165,12 +225,13 @@ impl Gpu {
         );
     }
 
-    fn assemble(&self, r: &Recipe) -> wgpu::RenderPipeline {
+    pub(super) fn assemble(&self, r: &Recipe) -> wgpu::RenderPipeline {
+        let layouts: Vec<_> = r.layouts.iter().map(|l| l.or(Some(&self.empty))).collect();
         let layout = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("map"),
-                bind_group_layouts: r.layouts,
+                bind_group_layouts: &layouts,
                 immediate_size: 0,
             });
         self.device
@@ -214,17 +275,17 @@ impl Gpu {
     }
 }
 
-struct Recipe<'a> {
-    shader: &'a wgpu::ShaderModule,
-    vs: &'a str,
-    fs: &'a str,
-    buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
-    layouts: &'a [Option<&'a wgpu::BindGroupLayout>],
-    samples: u32,
+pub(super) struct Recipe<'a> {
+    pub(super) shader: &'a wgpu::ShaderModule,
+    pub(super) vs: &'a str,
+    pub(super) fs: &'a str,
+    pub(super) buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
+    pub(super) layouts: &'a [Option<&'a wgpu::BindGroupLayout>],
+    pub(super) samples: u32,
     /// `None` when the target has no depth.
-    depth: Option<Depth>,
-    blend: wgpu::BlendState,
-    mask: wgpu::ColorWrites,
+    pub(super) depth: Option<Depth>,
+    pub(super) blend: wgpu::BlendState,
+    pub(super) mask: wgpu::ColorWrites,
 }
 
 /// Makes pipelines of the map that differ only in their entry points.
