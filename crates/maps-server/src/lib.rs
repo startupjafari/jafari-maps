@@ -94,7 +94,7 @@ struct App {
     source_permits: Arc<Semaphore>,
     /// Frames of cameras: each may wait for a slow camera.
     frame_permits: Arc<Semaphore>,
-    /// Satellites and aircraft: the same.
+    /// Satellites, aircraft and ships: the same.
     live_permits: Arc<Semaphore>,
     satellites: api::live::Ready,
     updates: api::updates::Cache,

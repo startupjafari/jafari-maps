@@ -2,6 +2,7 @@
 
 use super::geometry::{self, Geo};
 use super::{FormatError, Limits, Read, Record, metar};
+use crate::definition::check::seconds;
 use crate::definition::{Code, Mapping};
 use crate::model::{Object, Shape};
 use crate::time;
@@ -438,6 +439,9 @@ impl<'a> Mapper<'a> {
             }
             None => None,
         };
+        let gone = self.mapping.gone_after.as_deref().and_then(seconds);
+        let gone = observed.zip(gone).map(|(t, s)| t.saturating_add(s as i64));
+        let until = until.into_iter().chain(gone).min();
         let mut props = BTreeMap::new();
         for p in &self.props {
             // -99 of a table may come as -99.0.

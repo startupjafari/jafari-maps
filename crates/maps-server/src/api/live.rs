@@ -1,4 +1,4 @@
-//! What flies: satellites and aircraft for whoever has them on the map. A
+//! What moves: satellites, aircraft and ships for whoever has them on the map. A
 //! person causes a request to the outside here; the data engine counts them
 //! and shares every answer.
 
@@ -20,6 +20,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 const SATELLITES: &str = "celestrak-satellites";
 const AIRCRAFT: &str = "adsb-lol-aircraft";
+/// The first one is the world, the other its addition near Finland.
+const SHIPS: [&str; 2] = ["aishub-ships", "digitraffic-ships"];
 /// In the order of the numbers in the answer.
 const KINDS: [Kind; 6] = [
     Kind::Other,
@@ -123,27 +125,32 @@ pub struct Around {
     radius: Option<f64>,
 }
 
+impl Around {
+    /// `None` is the whole world.
+    fn checked(&self) -> ApiResult<Option<([f64; 2], f64)>> {
+        match (self.lon, self.lat, self.radius) {
+            (None, None, None) => Ok(None),
+            (Some(lon), Some(lat), Some(radius))
+                if (-180.0..=180.0).contains(&lon)
+                    && (-90.0..=90.0).contains(&lat)
+                    && (0.0..=FARTHEST).contains(&radius) =>
+            {
+                Ok(Some(([lon, lat], radius.max(1.0))))
+            }
+            _ => Err(ApiError::bad_request(
+                "lon, lat and radius up to 4000000 metres, or none of them for the whole world",
+            )),
+        }
+    }
+}
+
 pub async fn aircraft(
     State(app): State<Arc<App>>,
     Extension(p): Extension<Principal>,
     Query(q): Query<Around>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    let (around, fits) = match (q.lon, q.lat, q.radius) {
-        (None, None, None) => (None, true),
-        (Some(lon), Some(lat), Some(radius)) => (
-            Some(([lon, lat], radius.max(1.0))),
-            (-180.0..=180.0).contains(&lon)
-                && (-90.0..=90.0).contains(&lat)
-                && (0.0..=FARTHEST).contains(&radius),
-        ),
-        _ => (None, false),
-    };
-    if !fits {
-        return Err(ApiError::bad_request(
-            "lon, lat and radius up to 4000000 metres, or none of them for the whole world",
-        ));
-    }
+    let around = q.checked()?;
     // The world is megabytes: packed.
     let answer = work(&app, move |app| {
         let s = app.shown_source(AIRCRAFT, &p)?;
@@ -156,6 +163,53 @@ pub async fn aircraft(
                 "next": sight.next,
                 "spent": sight.spent,
                 "source": source(&s),
+            }),
+            None,
+        )
+    })
+    .await?;
+    Ok(answer.send(&headers))
+}
+
+pub async fn ships(
+    State(app): State<Arc<App>>,
+    Extension(p): Extension<Principal>,
+    Query(q): Query<Around>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let around = q.checked()?;
+    let answer = work(&app, move |app| {
+        let mut sources = Vec::new();
+        let mut refused = None;
+        for id in SHIPS {
+            match app.shown_source(id, &p) {
+                // To show the places on a map is allowed, to hand them on to
+                // programs of others is not.
+                Ok(s) if matches!(p, Principal::Key(_)) && !s.definition.license.redistribute => {
+                    refused = refused.or(Some(ApiError::forbidden()));
+                }
+                Ok(s) => sources.push(s),
+                Err(e) => refused = refused.or(Some(e.into())),
+            }
+        }
+        if let (true, Some(e)) = (sources.is_empty(), refused) {
+            return Err(e);
+        }
+        let ids: Vec<&str> = sources.iter().map(|s| &*s.definition.id).collect();
+        let sea = app.engine()?.ships(&ids, around)?;
+        let source = |s: &Arc<SourceState>| {
+            let mut v = source(s);
+            let missing = sea.missing.iter().find(|m| m.0 == s.definition.id);
+            v["missing"] = json!(missing.map(|m| m.1));
+            v
+        };
+        Answer::new(
+            &json!({
+                "ships": sea.ships,
+                "total": sea.total,
+                "next": sea.next,
+                "waiting": sea.waiting,
+                "sources": sources.iter().map(source).collect::<Vec<_>>(),
             }),
             None,
         )

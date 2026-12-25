@@ -391,6 +391,13 @@ impl Engine {
         self.core.aircraft(id, around)
     }
 
+    /// Ships within so many metres of a longitude and latitude, or of the
+    /// whole world, as these sources have heard them. [`Error::Blocked`]: none
+    /// of them may be asked.
+    pub fn ships(&self, ids: &[&str], around: Option<([f64; 2], f64)>) -> Result<live::Sea> {
+        self.core.ships(ids, around)
+    }
+
     /// A file of the administrator as a new version of a source without `request`.
     pub fn import_file(&self, id: &str, format: definition::Format, file: &Path) -> Result<Run> {
         self.core.import_file(id, format, file)

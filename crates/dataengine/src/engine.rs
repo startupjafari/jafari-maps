@@ -311,7 +311,7 @@ impl Core {
             .db
             .read(|c| Ok((central::current(c, id)?, central::runs(c, id, 1)?.pop())))?;
         let (enabled, blocked) = (self.enabled(&e), self.blocked(&e));
-        let live = e.definition.live.map(|l| self.live_facts(l));
+        let live = e.definition.live.map(|l| self.live_facts(id, l));
         let runs = enabled && blocked.is_none() && e.definition.request.is_some() && live.is_none();
         // A run of a model grows old by itself, however often it is found
         // to be the last one.

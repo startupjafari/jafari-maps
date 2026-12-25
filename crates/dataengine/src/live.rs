@@ -1,12 +1,14 @@
-//! What flies: satellites and aircraft. Unlike other sources these are asked
+//! What moves: satellites, aircraft and ships. Unlike other sources these are asked
 //! only while somebody has them on the map, and all who look share an answer.
 //! The limits of the sources are kept over restarts.
 
 mod aircraft;
 mod satellites;
+mod ships;
 
 pub use aircraft::{Aircraft, Sight};
 pub use satellites::{Kind, Satellite, SatelliteCard, Satellites};
+pub use ships::{Missing, Sea, Ship};
 
 use crate::definition::Live;
 use crate::engine::{Core, Entry};
@@ -22,6 +24,7 @@ use std::time::Duration;
 pub struct Sky {
     satellites: Mutex<satellites::Shelf>,
     aircraft: Mutex<aircraft::Air>,
+    ships: Mutex<ships::Harbors>,
 }
 
 /// When a file was asked for and when it came, seconds since 1970.
@@ -102,23 +105,27 @@ impl Core {
             .or_else(|| (!self.enabled(e)).then_some("disabled"))
     }
 
-    pub fn live_facts(&self, live: Live) -> Facts {
+    pub fn live_facts(&self, id: &str, live: Live) -> Facts {
         match live {
             Live::Satellites => lock(&self.sky.satellites).facts(self.sky_dir().ok()),
             Live::Aircraft => lock(&self.sky.aircraft).facts(),
+            Live::Ships => lock(&self.sky.ships).facts(id),
         }
     }
 
     /// One request, never repeated by itself.
     fn ask(&self, e: &Entry, url: String) -> Result<Vec<u8>, Asking> {
         let request = e.definition.request.as_ref();
-        let key = match self.key(e) {
-            Ok(k) => request.and_then(|r| r.key_header.clone()).zip(k),
-            Err(e) => return Err(Asking::Own(e)),
+        let key = self.key(e).map_err(Asking::Own)?;
+        let url = match &key {
+            Some(k) => url.replace("{key}", &crate::sync::percent(k)),
+            None => url,
         };
+        let headers = request.iter().flat_map(|r| &r.headers);
         let got = self.fetch.get(&Get {
             url,
-            key,
+            headers: headers.map(|(k, v)| (k.clone(), v.clone())).collect(),
+            key: request.and_then(|r| r.key_header.clone()).zip(key),
             once: true,
             max_bytes: request.and_then(|r| r.max_bytes).unwrap_or(0),
             timeout: Some(Duration::from_secs(40)),

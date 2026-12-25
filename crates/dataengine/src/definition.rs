@@ -141,6 +141,7 @@ pub struct Definition {
 pub enum Live {
     Satellites,
     Aircraft,
+    Ships,
 }
 
 /// Instead of polygons only indexes and numbers are kept, see [`crate::cells`].
@@ -461,6 +462,20 @@ pub struct Request {
     /// Limit of the answer after decompression; 100 MB is the most.
     #[serde(default)]
     pub max_bytes: Option<u64>,
+    /// The address is a broker that sends by itself, MQTT over WebSocket: it
+    /// is listened to for a while, and the last message of every topic is a
+    /// record of a JSON list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listen: Option<Listen>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Listen {
+    /// A filter of MQTT, for example `sondes/#`.
+    pub topic: String,
+    /// From the moment the broker has agreed, for example `30s`.
+    pub time: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -517,6 +532,10 @@ pub struct Mapping {
     pub observed_format: Option<String>,
     /// After this time the object is gone.
     pub until: Option<String>,
+    /// The object is gone so long after `observed`, for example `20m`: what
+    /// moves is not there any more when nobody has heard of it since.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gone_after: Option<String>,
     pub props: Vec<Prop>,
     /// What stands in `props` where nothing is known: `-99`, `None`.
     #[serde(skip_serializing_if = "Vec::is_empty")]

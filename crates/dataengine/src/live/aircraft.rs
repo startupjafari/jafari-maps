@@ -167,7 +167,7 @@ fn middle((row, column): (i32, i32)) -> [f64; 2] {
     ]
 }
 
-fn metres(a: [f64; 2], b: [f64; 2]) -> f64 {
+pub(super) fn metres(a: [f64; 2], b: [f64; 2]) -> f64 {
     let [(x, y), (u, v)] = [a, b].map(|p| (p[0].to_radians(), p[1].to_radians()));
     let h = ((v - y) / 2.0).sin().powi(2) + y.cos() * v.cos() * ((u - x) / 2.0).sin().powi(2);
     2.0 * h.min(1.0).sqrt().asin() * DEGREE.to_degrees()
@@ -368,7 +368,7 @@ fn save(dir: &Path, notes: &Notes) -> Result<()> {
 }
 
 const FOOT: f64 = 0.3048;
-const KNOT: f64 = 0.514_444;
+pub(super) const KNOT: f64 = 0.514_444;
 
 fn read_aircraft(bytes: &[u8], now: i64) -> Option<Vec<Aircraft>> {
     let v: Value = serde_json::from_slice(bytes).ok()?;

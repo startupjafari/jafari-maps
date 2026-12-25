@@ -2401,6 +2401,35 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/live/ships:
+    get:
+      tags: [sources]
+      operationId: liveShips
+      summary: Корабли вокруг места, а без места — всего мира
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - { name: lon, in: query, schema: { type: number, minimum: -180, maximum: 180 } }
+        - { name: lat, in: query, schema: { type: number, minimum: -90, maximum: 90 } }
+        - { name: radius, in: query, description: Метры., schema: { type: number, minimum: 0, maximum: 4000000 } }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShipsAround' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/themes:
     get:
       tags: [sources]
@@ -3633,6 +3662,46 @@ components:
         next: { type: integer, description: Через сколько секунд стоит спросить снова. }
         spent: { type: boolean, description: Суточная норма запросов к источнику исчерпана или он попросил паузу. }
         source: { $ref: '#/components/schemas/LiveSource' }
+    ShipsAround:
+      type: object
+      required: [ships, total, next, waiting, sources]
+      properties:
+        ships:
+          type: array
+          description: 'Не больше 5000. Если кораблей больше, из каждой клетки карты взят один, прежде всего идущий.'
+          items:
+            type: object
+            required: [mmsi, time, lon, lat, speed, course, heading, status, kind, name, callsign, imo, length, width, draught, destination, eta]
+            properties:
+              mmsi: { type: integer, description: 'Номер судна; первые три цифры — флаг.' }
+              time: { type: number, description: 'Когда услышан, секунды с 1970.' }
+              lon: { type: number }
+              lat: { type: number }
+              speed: { type: [number, 'null'], description: м/с. }
+              course: { type: [number, 'null'] }
+              heading: { type: [number, 'null'], description: Куда смотрит нос. }
+              status: { type: [integer, 'null'], description: 'Код состояния из МСЭ-R M.1371, 0–14.' }
+              kind: { type: [integer, 'null'], description: 'Код типа судна из МСЭ-R M.1371, 1–99.' }
+              name: { type: [string, 'null'] }
+              callsign: { type: [string, 'null'] }
+              imo: { type: [integer, 'null'] }
+              length: { type: [number, 'null'], description: Метры. }
+              width: { type: [number, 'null'], description: Метры. }
+              draught: { type: [number, 'null'], description: Метры. }
+              destination: { type: [string, 'null'], description: Как набрал экипаж. }
+              eta: { type: [string, 'null'], description: '«ММ-ДД ЧЧ:ММ», всемирное время; года судно не сообщает.' }
+        total: { type: integer, description: Сколько кораблей в круге на самом деле. }
+        next: { type: integer, description: Через сколько секунд стоит спросить снова. }
+        waiting: { type: boolean, description: Источник ещё ни разу не ответил. }
+        sources:
+          type: array
+          items:
+            allOf:
+              - { $ref: '#/components/schemas/LiveSource' }
+              - type: object
+                required: [missing]
+                properties:
+                  missing: { type: [string, 'null'], enum: [needs_key, key_refused, disabled, air_gapped, silent, blocked, null], description: Почему от этого источника ничего нет. }
     PointForecast:
       type: object
       required: [id, names, kind, position, issued, fetched, fresh_for, status, fields, times, source]

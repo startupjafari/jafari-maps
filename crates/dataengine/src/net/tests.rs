@@ -867,3 +867,182 @@ fn a_part_is_the_part_that_was_asked_for() {
         Err(NetError::Http(404))
     ));
 }
+
+/// A broker: agrees to everything, sends the packets, then hangs up or stays
+/// silent. What it was sent is kept.
+struct Broker {
+    at: SocketAddr,
+    got: Arc<Mutex<Vec<Vec<u8>>>>,
+    head: Arc<Mutex<String>>,
+}
+
+fn broker(packets: Vec<Vec<u8>>, hangs_up: bool) -> Broker {
+    use tungstenite::protocol::{Message, Role, WebSocket};
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = socket.local_addr().unwrap();
+    let (got, head) = (Arc::new(Mutex::new(Vec::new())), Arc::default());
+    let (log, first): (_, Arc<Mutex<String>>) = (got.clone(), Arc::clone(&head));
+    std::thread::spawn(move || {
+        let (mut stream, _) = socket.accept().unwrap();
+        let mut head = String::new();
+        let mut r = BufReader::new(stream.try_clone().unwrap());
+        while r.read_line(&mut head).is_ok_and(|n| n > 2) {}
+        let key = |l: &str| {
+            let (name, v) = l.split_once(": ")?;
+            let it = name.eq_ignore_ascii_case("sec-websocket-key");
+            it.then(|| v.trim().to_owned())
+        };
+        let key = head.lines().find_map(key).unwrap();
+        let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
+        *first.lock().unwrap() = head;
+        let answer = format!(
+            "HTTP/1.1 101 X\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\
+             sec-websocket-protocol: mqtt\r\nsec-websocket-accept: {accept}\r\n\r\n"
+        );
+        stream.write_all(answer.as_bytes()).unwrap();
+        let mut ws = WebSocket::from_raw_socket(stream, Role::Server, None);
+        while let Ok(m) = ws.read() {
+            let m = m.into_data().to_vec();
+            let kind = m.first().map_or(0, |b| b >> 4);
+            log.lock().unwrap().push(m);
+            let _ = match kind {
+                1 => ws.send(Message::binary(vec![0x20, 2, 0, 0])),
+                8 => {
+                    let _ = ws.send(Message::binary(vec![0x90, 3, 0, 1, 0]));
+                    for p in &packets {
+                        let _ = ws.send(Message::binary(p.clone()));
+                    }
+                    if hangs_up {
+                        return;
+                    }
+                    Ok(())
+                }
+                _ => Ok(()),
+            };
+        }
+    });
+    Broker { at, got, head }
+}
+
+fn published(topic: &str, text: &str) -> Vec<u8> {
+    let mut body = (topic.len() as u16).to_be_bytes().to_vec();
+    body.extend(topic.as_bytes());
+    body.extend(text.as_bytes());
+    let n = body.len();
+    let mut out = vec![0x30, (n % 128) as u8 | 128, (n / 128) as u8];
+    out.extend(body);
+    out
+}
+
+fn listening(at: SocketAddr, ms: u64) -> Get {
+    Get {
+        listen: Some(Listen {
+            topic: "sondes/#".into(),
+            time: Duration::from_millis(ms),
+        }),
+        ..inside(format!("http://{at}/feed?a=1"))
+    }
+}
+
+#[test]
+fn a_broker_is_listened_to_for_a_while() {
+    let long = format!(r#"{{"n":3,"t":"{}"}}"#, "x".repeat(500));
+    // A packet may come in pieces, and several in one frame.
+    let (one, two) = (
+        published("sondes/a", r#"{"n":1}"#),
+        published("sondes/b", &long),
+    );
+    let packets = vec![
+        one[..5].to_vec(),
+        [&one[5..], &two[..]].concat(),
+        published("sondes/a", r#"{"n":2}"#),
+        published("sondes/c", "not json"),
+    ];
+    for hangs_up in [false, true] {
+        let b = broker(packets.clone(), hangs_up);
+        let start = Instant::now();
+        let r = client(loopback()).get(&listening(b.at, 300)).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(2));
+        let mut all: Vec<serde_json::Value> = serde_json::from_slice(&r.bytes).unwrap();
+        all.sort_by_key(|v| v["n"].as_u64());
+        assert_eq!(all.len(), 2, "{all:?}");
+        assert_eq!((&all[0]["n"], &all[1]["n"]), (&2.into(), &3.into()));
+        assert!(r.transferred > 500);
+        let got = b.got.lock().unwrap();
+        assert_eq!(
+            got[0][..10],
+            [0x10, got[0][1], 0, 4, b'M', b'Q', b'T', b'T', 4, 2]
+        );
+        assert_eq!(got[1], b"\x82\x0d\x00\x01\x00\x08sondes/#\x00");
+        let head = b.head.lock().unwrap().to_lowercase();
+        assert!(head.starts_with("get /feed?a=1 http/1.1"), "{head}");
+        assert!(head.contains("sec-websocket-protocol: mqtt"));
+        assert!(head.contains("user-agent: jafari-maps/"));
+    }
+}
+
+#[test]
+fn listening_keeps_the_rules_of_a_request() {
+    // Not an address of the outside, no way out, no broker at all.
+    let c = client(Policy::default());
+    let outside = |url: &str| Get {
+        internal: false,
+        url: url.into(),
+        ..listening("127.0.0.1:1".parse().unwrap(), 100)
+    };
+    for bad in [
+        "http://example.org/",
+        "https://127.0.0.1/",
+        "https://intranet/",
+    ] {
+        assert_eq!(
+            c.get(&outside(bad)).unwrap_err().code(),
+            "address_forbidden"
+        );
+    }
+    let (lookup, _) = fixed(&["10.0.0.7"]);
+    let c = Client::build(Policy::default(), FAST, lookup);
+    let e = c.get(&outside("https://example.org/")).unwrap_err();
+    assert_eq!(e.code(), "address_forbidden");
+    let shut = client(Policy {
+        air_gapped: true,
+        ..Policy::default()
+    });
+    let e = shut.get(&outside("https://example.org/")).unwrap_err();
+    assert_eq!(e.code(), NetError::AirGapped.code());
+    let s = Server::answering(status(403, ""));
+    let e = client(loopback()).get(&listening(s.at, 100)).unwrap_err();
+    assert!(matches!(e, NetError::Http(403)), "{e:?}");
+    // Through the gateway, which alone finds the address.
+    let proxy = Server::answering(status(403, ""));
+    let (lookup, _) = fixed(&["127.0.0.1"]);
+    let policy = Policy {
+        gateway: Some(format!("http://gate.example:{}", proxy.at.port())),
+        ..loopback()
+    };
+    let c = Client::build(policy, FAST, lookup);
+    assert!(c.get(&outside("https://example.org/")).is_err());
+    assert!(proxy.heads()[0].starts_with("connect example.org:443 http/1.1"));
+}
+
+#[test]
+fn a_broker_that_sends_too_much_is_cut() {
+    let big = format!(r#"{{"t":"{}"}}"#, "x".repeat(10_000));
+    let packets = (0..50)
+        .map(|i| published(&format!("s/{i}"), &big))
+        .collect();
+    let b = broker(packets, false);
+    let get = Get {
+        max_bytes: 100_000,
+        ..listening(b.at, 3000)
+    };
+    let start = Instant::now();
+    let r = client(loopback()).get(&get).unwrap();
+    let all: Vec<serde_json::Value> = serde_json::from_slice(&r.bytes).unwrap();
+    assert!((5..20).contains(&all.len()), "{}", all.len());
+    assert!(start.elapsed() < Duration::from_secs(2));
+    // A length that no record has.
+    let b = broker(vec![vec![0x30, 0xff, 0xff, 0xff, 0x7f]], false);
+    let e = client(loopback()).get(&listening(b.at, 3000)).unwrap_err();
+    assert_eq!(e.code(), NetError::TooLarge.code());
+}
