@@ -311,8 +311,9 @@ fn flood(w: &Water, (across, down): (usize, usize), inset: f64, rows: &mut [Vec<
             let ((x0, y0), (x1, y1)) = ((x(*a), y(*a)), (x(*b), y(*b)));
             // Rows from the upper end on, before the lower one.
             let row = |y: f64| (y.ceil().max(0.0) as usize).min(rows.len());
-            for r in row(y0.min(y1))..row(y0.max(y1)) {
-                crossings[r].push(x0 + (r as f64 - y0) / (y1 - y0) * (x1 - x0));
+            let rows = row(y0.min(y1))..row(y0.max(y1));
+            for (r, at) in rows.clone().zip(&mut crossings[rows]) {
+                at.push(x0 + (r as f64 - y0) / (y1 - y0) * (x1 - x0));
             }
         }
     }

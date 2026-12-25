@@ -282,14 +282,14 @@ fn every_region_has_whole_ways_and_areas_and_nothing_else() {
     assert_eq!(left.len(), 2, "{left:?}");
 
     // An extract knows by itself which nodes are its own.
-    for n in 0..cuts.len() {
+    for (n, count) in done.counts.iter().enumerate() {
         let inside = geobuild::split::Inside::new(&cuts, n);
         let own: BTreeSet<i64> = (p.nodes.iter())
             .filter(|(_, c)| inside.contains(**c))
             .map(|(id, _)| *id)
             .collect();
         assert!(own.is_subset(&expected(&p, &cuts, n)[0]));
-        let all = done.counts[n].nodes - done.counts[n].nodes_outside;
+        let all = count.nodes - count.nodes_outside;
         assert_eq!(own.len() as u64, all);
     }
 

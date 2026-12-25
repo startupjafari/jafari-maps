@@ -193,13 +193,14 @@ fn numbers_and_times_of_files() {
 // ------------------------------------------------- a slow and simple way --
 
 type Texts = Vec<(String, String)>;
+type Member = (MemberKind, i64, String);
 
 /// Any objects of OpenStreetMap, whole.
 #[derive(Clone, Default, PartialEq, Debug)]
 struct World {
     nodes: BTreeMap<i64, (Coord, Texts)>,
     ways: BTreeMap<i64, (Vec<i64>, Texts)>,
-    relations: BTreeMap<i64, (Vec<(MemberKind, i64, String)>, Texts)>,
+    relations: BTreeMap<i64, (Vec<Member>, Texts)>,
 }
 
 impl World {
@@ -233,7 +234,7 @@ impl World {
         let mut ways = core.clone();
         for (members, tags) in self.relations.values() {
             let has = |k: &str, v: &str| tags.contains(&(k.into(), v.into()));
-            let own = |m: &&(MemberKind, i64, String)| m.0 == MemberKind::Way;
+            let own = |m: &&Member| m.0 == MemberKind::Way;
             if has("type", "multipolygon")
                 && !has("place", "ocean")
                 && !has("place", "continent")
@@ -246,7 +247,7 @@ impl World {
         loop {
             let before = relations.len();
             for (id, (members, _)) in &self.relations {
-                let here = |m: &(MemberKind, i64, String)| match m.0 {
+                let here = |m: &Member| match m.0 {
                     MemberKind::Node => inside.contains(&m.1),
                     MemberKind::Way => core.contains(&m.1),
                     MemberKind::Relation => {

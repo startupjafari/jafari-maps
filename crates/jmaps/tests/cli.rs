@@ -467,3 +467,92 @@ fn daily_changes_make_a_new_extract_without_a_connection() {
     let e = fails(d, &["--mode", "air-gapped", "osm", "update", "malta"]);
     assert!(e.contains("air-gapped"), "{e}");
 }
+
+/// Finished heights are taken by another version, and a failure leaves nothing.
+#[test]
+fn heights_of_another_dataset_are_connected() {
+    use geobuild::manifest::{Manifest, add_files, read, write};
+    let dir = tempfile::tempdir().unwrap();
+    let make = |path: &str, id: &str, version: &str, heights: Option<&[u8]>| {
+        let d = dir.path().join(path);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("tiles.jgf"), version).unwrap();
+        let mut sources = vec![serde_json::json!({"id": "osm", "version": version,
+            "license": "ODbL-1.0", "attribution": "©", "url": "https://example.org"})];
+        let mut files = vec!["tiles.jgf"];
+        if let Some(h) = heights {
+            std::fs::write(d.join("terrain.jgf"), h).unwrap();
+            files.push("terrain.jgf");
+            sources.push(
+                serde_json::json!({"id": "copernicus-dem", "version": "220509",
+                "license": "LicenseRef-Copernicus-WorldDEM-30", "attribution": "©", "url": "https://example.org"}),
+            );
+        }
+        let mut m: Manifest = serde_json::from_value(serde_json::json!({
+            "schema": 1, "id": id, "version": version, "names": {}, "bbox": [0, 0, 1, 1],
+            "min_zoom": 0, "max_zoom": 1, "created": "2026-12-14T00:00:00Z", "sources": sources,
+        }))
+        .unwrap();
+        add_files(&mut m, &d, &files).unwrap();
+        write(&d, &m).unwrap();
+        d
+    };
+    let region = dir.path().join("data/datasets/malta");
+    make("data/datasets/malta/1", "malta", "1", None);
+    std::fs::write(region.join("current"), "1\n").unwrap();
+    let there = || {
+        let list = std::fs::read_dir(&region).unwrap();
+        let mut v: Vec<_> = list.map(|e| e.unwrap().file_name()).collect();
+        v.sort();
+        v
+    };
+    let before = there();
+    let bad = |from: &str, word: &str| {
+        let e = fails(
+            dir.path(),
+            &["terrain", "malta", "--as", "2", "--from", from],
+        );
+        assert!(e.contains(word), "{e}");
+        assert_eq!(there(), before, "{word}");
+    };
+    make("other", "gozo", "1", Some(b"heights"));
+    bad("other", "the heights of gozo");
+    make("flat", "malta", "7", None);
+    bad("flat", "no terrain.jgf");
+    let good = make("good", "malta", "7", Some(b"heights"));
+    std::fs::write(good.join("terrain.jgf"), b"heightz").unwrap();
+    bad("good", "differs from its manifest");
+    let e = fails(dir.path(), &["terrain", "malta", "--as", "2"]);
+    assert!(e.contains("no other version with heights"), "{e}");
+    assert_eq!(there(), before);
+    for name in ["../2", ".."] {
+        fails(
+            dir.path(),
+            &["terrain", "malta", "--as", name, "--from", "good"],
+        );
+        assert_eq!(there(), before);
+    }
+
+    std::fs::write(good.join("terrain.jgf"), b"heights").unwrap();
+    // What a break left is not in the way.
+    std::fs::create_dir(region.join(".2.new")).unwrap();
+    ok(
+        dir.path(),
+        &["terrain", "malta", "--as", "2", "--from", "good"],
+    );
+    let (old, new) = (region.join("1"), region.join("2"));
+    assert!(!region.join(".2.new").exists());
+    assert_eq!(std::fs::read(new.join("terrain.jgf")).unwrap(), b"heights");
+    let (a, b) = (read(&old).unwrap(), read(&new).unwrap());
+    assert!(a.heights().is_none() && b.heights().unwrap().version == "220509");
+    assert_eq!((&b.version[..], b.files.len()), ("2", 2));
+    assert_eq!(a.files["tiles.jgf"].blake3, b.files["tiles.jgf"].blake3);
+    let e = fails(
+        dir.path(),
+        &["terrain", "malta", "--as", "2", "--from", "good"],
+    );
+    assert!(e.contains("2"), "{e}");
+    // Into the version itself, from the one just made.
+    ok(dir.path(), &["terrain", "malta"]);
+    assert!(read(&old).unwrap().heights().is_some());
+}

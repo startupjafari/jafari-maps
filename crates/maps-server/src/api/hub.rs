@@ -440,7 +440,7 @@ pub struct Filter {
 fn words<T: serde::de::DeserializeOwned>(text: Option<&str>, what: &str) -> ApiResult<Vec<T>> {
     let one = |w: &str| {
         serde_json::from_value(json!(w.trim()))
-            .map_err(|_| ApiError::bad_request(&format!("{what} has an unknown word")))
+            .map_err(|_| ApiError::bad_request(format!("{what} has an unknown word")))
     };
     let text = text.filter(|t| !t.is_empty());
     text.map_or(Ok(Vec::new()), |t| t.split(',').map(one).collect())

@@ -185,24 +185,35 @@ pub fn heights(data: &Path, o: &Heights) -> Result<()> {
                 en: "{id} has no other version with heights; name a dataset with --from")
         })
     };
-    let record = if dir == old {
-        take(&dir)?
-    } else {
+    // A new version is put together aside, so that a failure or a break leaves
+    // nothing in the way of the next try.
+    let new = region.join(format!(".{name}.new"));
+    let at = if dir == old { &dir } else { &new };
+    if dir != old {
         ensure!(!dir.exists(), crate::package::exists(&dir));
-        // The manifest comes last: without it this is not a dataset.
-        std::fs::create_dir_all(&dir)?;
+        if new.exists() {
+            std::fs::remove_dir_all(&new)?;
+        }
+        std::fs::create_dir_all(&new)?;
         for f in m.files.keys().filter(|f| *f != manifest::TERRAIN) {
-            crate::data::share(&old.join(f), &dir.join(f))?;
+            crate::data::share(&old.join(f), &new.join(f))?;
         }
         m.version = name.to_owned();
         m.created = manifest::now();
-        take(&dir)?
-    };
+    }
+    let record = take(at).inspect_err(|_| {
+        if dir != old {
+            let _ = std::fs::remove_dir_all(&new);
+        }
+    })?;
     m.sources
         .retain(|s| !geosource::registry::HEIGHTS.contains(&s.id.as_str()));
     m.sources.push(record);
-    manifest::add_files(&mut m, &dir, &[manifest::TERRAIN])?;
-    manifest::write(&dir, &m)?;
+    manifest::add_files(&mut m, at, &[manifest::TERRAIN])?;
+    manifest::write(at, &m)?;
+    if dir != old {
+        std::fs::rename(&new, &dir)?;
+    }
     let (id, size) = (&m.id, m.files[manifest::TERRAIN].bytes as f64 / 1e6);
     say!(
         kk: "{id} {name}: биіктіктер қосылды, {size:.1} МБ", ru: "{id} {name}: высоты подключены, {size:.1} МБ",
