@@ -45,8 +45,8 @@ describe('settings', () => {
     expect(kept({ theme: 'light', style: 'tactical' }).style).toBe('light');
     expect(kept({ theme: 'system', style: 'tactical' }).style).toBe('system');
   });
-  it('drop what is no style, no profile and no light', () => {
-    expect(kept({ theme: 'dark', style: 'noir', profile: 'max', atmosphere: { sun: 'yesterday', stars: 1 } })).toMatchObject({ style: 'midnight', profile: 'balanced', atmosphere: { sun: 'off', stars: false } });
+  it('drop what is no style', () => {
+    expect(kept({ theme: 'dark', style: 'noir' })).toMatchObject({ style: 'midnight' });
   });
 });
 

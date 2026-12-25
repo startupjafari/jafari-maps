@@ -6,8 +6,6 @@ import { isLngLat, isObject } from '../../lib/storage';
 export interface Scene extends Camera {
   id: string;
   name: string;
-  /** It was seen on the globe. */
-  globe: boolean;
   /** Seconds of the way here; `null`: as long as the way needs. */
   way: number | null;
   /** Seconds to stay; with an orbit, of the orbit, and 0 is its usual pace. */
@@ -34,7 +32,6 @@ export function readScene(v: unknown): Scene | null {
     zoom: number(v.zoom, 0, 22, 0),
     bearing: ((number(v.bearing, -3600, 3600, 0) % 360) + 360) % 360,
     pitch: number(v.pitch, 0, 70, 0),
-    globe: v.globe === true,
     way: v.way === null || v.way === undefined ? null : number(v.way, 1, WAY, 5),
     hold: number(v.hold, 0, HOLD, 3),
     orbit: number(v.orbit, 0, 360, 0),
@@ -66,14 +63,14 @@ export const shotOf = (s: Scene): Shot => ({
   ...(s.sun !== null && { sun: new Date(s.sun) }),
 });
 
-const scene = (name: string, center: LngLat, more: Partial<Scene>): Scene => ({ id: newId(), name, center, zoom: 13, bearing: 0, pitch: 0, globe: false, way: null, hold: 0, orbit: 0, sun: null, ...more });
+const scene = (name: string, center: LngLat, more: Partial<Scene>): Scene => ({ id: newId(), name, center, zoom: 13, bearing: 0, pitch: 0, way: null, hold: 0, orbit: 0, sun: null, ...more });
 
 /** Down from space to what is on the map now, and around it. */
 export function fromSpace(name: string, at: Camera): Scene[] {
   const near = Math.max(at.zoom, 12);
   // Aside of the place, so that the flight is seen to go somewhere.
   const away: LngLat = [((at.center[0] - 40 + 540) % 360) - 180, Math.max(-50, Math.min(50, at.center[1] - 15))];
-  return [scene(name, away, { zoom: 2, globe: true, way: 2, hold: 1 }), scene(name, at.center, { zoom: near, bearing: at.bearing, pitch: Math.max(at.pitch, 50), globe: true, orbit: 90, hold: 8 })];
+  return [scene(name, away, { zoom: 2, way: 2, hold: 1 }), scene(name, at.center, { zoom: near, bearing: at.bearing, pitch: Math.max(at.pitch, 50), orbit: 90, hold: 8 })];
 }
 export const aroundHere = (name: string, at: Camera): Scene[] => [scene(name, at.center, { zoom: at.zoom, bearing: at.bearing, pitch: Math.max(at.pitch, 55), orbit: 360, hold: 30, way: 1 })];
 /** Any places with names, one after another. */

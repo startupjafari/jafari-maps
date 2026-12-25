@@ -53,8 +53,6 @@ export interface Nav {
   source: string | null;
   /** A look the link asks for; `null`: that of the settings. */
   style: MapStyle | null;
-  /** Time of the scene, milliseconds: where the Sun stands. Not the time of a forecast. */
-  time: number | null;
   /** Where the divider between two pictures stands, 0..1 of the width. */
   compare: number | null;
   /** `null`: nothing is counted. */
@@ -97,7 +95,6 @@ export const EMPTY: Nav = {
   admin: null,
   source: null,
   style: null,
-  time: null,
   compare: null,
   hexes: null,
   halves: null,
@@ -111,8 +108,6 @@ const point = (s: string | undefined): LngLat | null => {
 };
 const text = (p: LngLat, d = 5) => `${+p[1].toFixed(d)},${+p[0].toFixed(d)}`;
 
-/** Years a scene may be of. */
-const TIMES = [Date.UTC(1900, 0), Date.UTC(2100, 0)] as const;
 
 const LAYER_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
@@ -198,8 +193,6 @@ export function parse(hash: string): Nav {
   const source = p.get('src');
   if (nav.admin === 'sources' && source && /^[a-z0-9-]{1,64}$/.test(source)) nav.source = source;
   nav.style = MAP_STYLES.find((x) => x === p.get('st')) ?? null;
-  const time = /^\d{4}-\d\d-\d\dT\d\d:\d\dZ$/.test(p.get('t') ?? '') ? Date.parse(p.get('t')!) : NaN;
-  if (time >= TIMES[0] && time < TIMES[1]) nav.time = time;
   // `cmp=0.5,hls/2014-07-03,hls/2026-07-10`
   const [compare, left, right, more] = (p.get('cmp') ?? '').split(',');
   if (compare && /^[01](\.\d{1,4})?$/.test(compare) && Number(compare) <= 1) nav.compare = Number(compare);
@@ -224,7 +217,6 @@ export function serialize(n: Nav): string {
   if (n.dataset) add('d', n.dataset);
   if (Object.keys(n.layers).length) add('l', layersText(n.layers));
   if (n.style) add('st', n.style);
-  if (n.time !== null) add('t', `${new Date(n.time).toISOString().slice(0, 16)}Z`);
   if (n.compare !== null) add('cmp', [+n.compare.toFixed(3), ...(n.halves ?? []).map((h) => `${h.layer}/${h.day}`)].join());
   if (n.hexes) add('an', `${n.hexes.look}.${n.hexes.measure}`);
   if (n.hexes && Object.keys(n.hexes.layers).length) add('al', layersText(n.hexes.layers));
@@ -283,8 +275,8 @@ function onPop() {
   // "Back" returns to the previous task on the same map: layers and looks switched since then stay.
   // An address typed or pasted by hand has no state and is taken as it is.
   const kept = history.state?.jm !== undefined;
-  if (kept) Object.assign(next, { layers: prev.layers, style: prev.style, time: prev.time, compare: prev.compare, hexes: prev.hexes });
-  if (kept) Object.assign(next, { layers: prev.layers, style: prev.style, time: prev.time, compare: prev.compare, halves: prev.halves });
+  if (kept) Object.assign(next, { layers: prev.layers, style: prev.style, compare: prev.compare, hexes: prev.hexes });
+  if (kept) Object.assign(next, { layers: prev.layers, style: prev.style, compare: prev.compare, halves: prev.halves });
   // The address omits what the open panel does not need; keep it in memory.
   if (next.panel !== 'route') Object.assign(next, { via: prev.via, profile: prev.profile, avoid: prev.avoid, vehicle: prev.vehicle, alt: prev.alt });
   if (next.panel !== 'search' && next.panel !== 'object') next.q = prev.q;

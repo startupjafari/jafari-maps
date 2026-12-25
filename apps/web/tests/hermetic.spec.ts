@@ -57,19 +57,6 @@ test('no screen asks anyone but its own server', async ({ browser, baseURL }) =>
     await expect(page.locator(h.includes('admin') ? '.admin' : '#sheet')).toBeVisible();
     await expect(page.locator('.jm-skeleton')).toHaveCount(0);
   }
-  await page.evaluate((x) => (location.hash = x), `${AT}&p=view`);
-  // By name: some switches exist only while another one is on.
-  const names = await page.locator('#sheet [role=switch]').allInnerTexts();
-  let switched = 0;
-  for (const name of names) {
-    const tile = page.locator('#sheet').getByRole('switch', { name, exact: true });
-    if ((await tile.count()) && (await tile.isEnabled())) {
-      await tile.click();
-      switched += 1;
-    }
-  }
-  expect(switched).toBeGreaterThan(4);
-  await page.getByRole('radio', { name: 'Глобус' }).click();
   for (const language of ['Қазақша', 'English', 'Русский']) {
     await page.locator('.quick').getByRole('combobox').click();
     await page.getByRole('option', { name: language }).click();

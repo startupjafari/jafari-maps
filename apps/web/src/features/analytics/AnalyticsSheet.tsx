@@ -9,7 +9,7 @@ import { useFormat } from '../../lib/format';
 import { layerIcon } from '../../lib/icons';
 import { go, type Hexes, MAX_LAYERS, type Measure, MEASURES, nav, useNav } from '../../lib/nav';
 import { isAdmin, useSession } from '../../lib/session';
-import { settings, useSettings } from '../../lib/settings';
+import { useSettings } from '../../lib/settings';
 import { useStore } from '../../lib/store';
 import { cameraStore, mapState } from '../../map/controller';
 import { Choice } from '../Choice';
@@ -68,9 +68,11 @@ export default function AnalyticsSheet({ onClose }: { onClose(): void }) {
   );
 }
 
+/** From here on the globe is flat enough for columns to be seen only from the side. */
+const FLAT = 5;
 function tilt() {
   const { map } = mapState.get();
-  if (map && settings.get().projection !== 'globe' && map.camera().pitch < 20) map.easeTo({ pitch: 50 }, 700);
+  if (map && map.camera().zoom >= FLAT && map.camera().pitch < 20) map.easeTo({ pitch: 50 }, 700);
 }
 
 function Answer({ hexes }: { hexes: Hexes }) {
@@ -143,14 +145,13 @@ function Answer({ hexes }: { hexes: Hexes }) {
 function ColumnNotes({ cells }: { cells: number }) {
   const c = analyticsDict[useLang()];
   const profile = useSettings((s) => s.profile);
-  const globe = useSettings((s) => s.projection === 'globe');
-  const above = useStore(cameraStore, (x) => x.pitch < 1);
+  const above = useStore(cameraStore, (x) => x.pitch < 1 && x.zoom >= FLAT);
   const most = COLUMNS[profile];
   if (!most) return <p className="muted small">{c.economy}</p>;
   return (
     <>
       <p className="muted small">{c.height}</p>
-      {above && !globe && (
+      {above && (
         <div className="theme__far">
           <span>{c.flat}</span>
           <Button variant="ghost" onClick={tilt}>

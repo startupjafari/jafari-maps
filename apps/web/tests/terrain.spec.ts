@@ -23,24 +23,6 @@ async function bare(page: Page, hash: string) {
   await page.goto(`/${hash}`);
 }
 
-test('terrain switches are remembered; shading is on from the start', async ({ page }) => {
-  await ready(page, `${ALMATY}&p=view`);
-  const group = sheet(page).getByRole('group', { name: 'Рельеф' });
-  const of = (name: string) => group.getByRole('switch', { name });
-  await expect(of('Затенение склонов')).toBeChecked();
-  await expect(of('Горизонтали')).not.toBeChecked();
-  await expect(of('Объёмные горы')).not.toBeChecked();
-  await expect(of('Объёмные горы')).toContainText('Видны при наклоне карты');
-  await of('Затенение склонов').click();
-  await of('Горизонтали').click();
-  await page.reload();
-  await expect(of('Затенение склонов')).not.toBeChecked();
-  await expect(of('Горизонтали')).toBeChecked();
-  // The globe is always smooth.
-  await sheet(page).getByRole('radio', { name: 'Глобус' }).click();
-  await expect(of('Объёмные горы')).toBeDisabled();
-});
-
 test('a dataset without terrain says nothing about it', async ({ page }) => {
   await page.route('**/api/v1/datasets', async (r) => {
     const list = await (await r.fetch()).json();
@@ -53,8 +35,6 @@ test('a dataset without terrain says nothing about it', async ({ page }) => {
   let asked = 0;
   page.on('request', (r) => void (asked += Number(r.url().includes('/elevation'))));
   await bare(page, `${ALMATY}&p=view`);
-  await expect(sheet(page).getByRole('group', { name: 'Показывать' })).toBeVisible();
-  await expect(sheet(page).getByRole('group', { name: 'Рельеф' })).toHaveCount(0);
   await expect(page.locator('.credit')).not.toContainText('Copernicus');
   await page.locator('#mode-about').click();
   await expect(sheet(page)).toContainText('OpenStreetMap');

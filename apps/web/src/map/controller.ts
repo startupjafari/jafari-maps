@@ -8,7 +8,6 @@ import type {
   MapPointerEvent,
   Overlay,
   Padding,
-  Profile,
 } from '@jafari/maps';
 import { useEffect, useMemo, useRef } from 'react';
 import { centreFor, inBounds, seen } from '../lib/geo';
@@ -17,16 +16,15 @@ import { isPhone } from '../lib/media';
 import { nav, refine } from '../lib/nav';
 import { resolved, settings, useTheme } from '../lib/settings';
 import { createStore, useStore } from '../lib/store';
+import { AutoQuality, remembered, watchQuality } from './quality';
 
 interface MapState {
   map: JafariMap | null;
   /** The first complete picture is on the screen. */
   loaded: boolean;
   error: MapError | null;
-  /** The map was made with it: only smoothing of edges stays so when the setting changes. */
-  profile: Profile;
 }
-export const mapState = createStore<MapState>({ map: null, loaded: false, error: null, profile: 'balanced' });
+export const mapState = createStore<MapState>({ map: null, loaded: false, error: null });
 export const useMap = () => useStore(mapState, (s) => s.map);
 
 /** Follows every frame of a gesture; only the instruments subscribe to it. */
@@ -65,6 +63,8 @@ export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Ha
   let map: JafariMap | null = null;
   const off: (() => void)[] = [];
   const s = settings.get();
+  const auto = new AutoQuality(remembered());
+  settings.set({ profile: auto.learnt.profile });
   const start = nav.get().camera;
   // Searches ask for the centre before the engine is there, or when it never will be.
   const [west, south, east, north] = home;
@@ -79,20 +79,21 @@ export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Ha
       // Ours stays in view above the sheet on a phone.
       attribution: false,
       style: resolved.get().style,
-      profile: s.profile,
+      profile: auto.learnt.profile,
       language: s.language,
       ...(start ?? {}),
     });
     if (gone) return m.destroy();
     map = m;
     if (!start) m.fitBounds(home, { padding: framing(32) });
-    m.setBuildings3d(s.buildings3d);
-    if (s.disputedDashed) m.setDisputedBorders('dashed');
-    if (s.projection === 'globe') m.setProjection('globe');
-    for (const [g, on] of Object.entries(s.groups)) if (!on) m.setGroupVisible(g as keyof typeof s.groups, false);
-    if (dataset.terrain) m.setRelief(s.relief);
+    m.setBuildings3d(true);
+    m.setDisputedBorders('dashed');
+    // Always the Earth itself: closer to the ground the engine makes it flat.
+    m.setProjection('globe');
+    if (dataset.terrain) m.setRelief({ shading: true, contours: true, surface: true, slopes: true });
     cameraStore.set(m.camera());
     off.push(
+      watchQuality(m, auto),
       m.on('move', (c) => cameraStore.set(c)),
       m.on('moveend', (c) => {
         cameraStore.set(c);
@@ -114,7 +115,7 @@ export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Ha
       settings.subscribe(() => m.setLanguage(settings.get().language)),
       resolved.subscribe(() => m.setStyle(resolved.get().style)),
     );
-    mapState.set({ map: m, error: null, profile: s.profile });
+    mapState.set({ map: m, error: null });
     // `load` waits for everything that moves, also for the layers over the map, and those may come one after another.
     // The map itself is there when its tiles are and no more of them come.
     let [tiles, same, since] = [0, 0, 0];

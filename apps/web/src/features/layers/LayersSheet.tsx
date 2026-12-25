@@ -10,7 +10,7 @@ import { useFormat } from '../../lib/format';
 import { distance, inBounds } from '../../lib/geo';
 import { layerIcon } from '../../lib/icons';
 import { go, useNav } from '../../lib/nav';
-import { settings, useSettings, useTheme } from '../../lib/settings';
+import { useTheme } from '../../lib/settings';
 import { useStore } from '../../lib/store';
 import { markTitle } from '../../lib/thingName';
 import { cameraStore, mapState } from '../../map/controller';
@@ -247,7 +247,6 @@ function Details({ layer: l, on, far }: { layer: CatalogLayer; on: boolean; far:
   const f = useFormat();
   const choice = useNav((n) => n.layers[l.id]);
   const opacity = opacityOf(l, useOpacities());
-  const landHidden = useSettings((s) => !s.groups.landcover);
   const base = isBase(l);
   const about = nameOf(l.about, lang, '');
   const colored = l.categories.some((k) => k.color);
@@ -270,20 +269,6 @@ function Details({ layer: l, on, far }: { layer: CatalogLayer; on: boolean; far:
       </div>
       {base && <p className="muted small">{c.base}</p>}
       {l.geometry === 'raster' && <p className="muted small">{c.coverage}</p>}
-      {base && landHidden && l.classes.some((x) => x === 'forest' || x === 'park') && (
-        <div className="theme__far">
-          <span>{c.baseOff}</span>
-          <Button
-            variant="ghost"
-            onClick={() => {
-              settings.set({ groups: { ...settings.get().groups, landcover: true } });
-              mapState.get().map?.setGroupVisible('landcover', true);
-            }}
-          >
-            {c.baseShow}
-          </Button>
-        </div>
-      )}
       {on && !base && !l.statistics && l.geometry !== 'raster' && !far && <Visible layer={l} />}
       {l.categories.length > 1 && !l.statistics && (
         <div className="stack stack--tight">

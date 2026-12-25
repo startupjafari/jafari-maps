@@ -3,7 +3,9 @@
   inset: 0;
   z-index: 1;
   display: grid;
-  place-items: center;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
   overflow: hidden;
   background: var(--jf-bg-subtle);
   color: var(--jf-text-secondary);
@@ -14,51 +16,28 @@
   opacity: 0;
   pointer-events: none;
 }
-.veil > * {
-  grid-area: 1 / 1;
-}
-.veil__hill {
-  width: max(100%, 900px);
+.veil__globe {
+  width: min(78vw, 58vh, 520px);
   aspect-ratio: 1;
-  fill: none;
-  stroke: var(--jf-brand);
-  stroke-width: 1;
-  mask-image: radial-gradient(closest-side, #000 25%, transparent 92%);
-}
-.veil__hill > path {
-  vector-effect: non-scaling-stroke;
-  opacity: 0.16;
-  animation: veil-wave 2.6s var(--jf-ease-standard) infinite;
-}
-.veil__pin {
-  display: grid;
   color: var(--jf-brand);
-  /* The tip, not the middle of the mark, stands on the top of the hill. */
-  translate: 2px -20px;
+  transition: scale 300ms var(--jf-ease-standard);
+}
+/* As if coming closer. */
+.veil[data-done] > .veil__globe {
+  scale: 1.12;
 }
 .veil__text {
-  translate: 0 34px;
-  padding: 2px 10px;
-  border-radius: var(--jf-radius-full);
-  background: var(--jf-bg-subtle);
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: var(--jm-text-small);
 }
-@keyframes veil-wave {
-  0%,
-  70%,
-  100% {
-    opacity: 0.16;
-  }
-  25% {
-    opacity: 0.6;
-  }
+.veil__text > svg {
+  color: var(--jf-brand);
 }
 @media (prefers-reduced-motion: reduce) {
-  .veil {
+  .veil,
+  .veil__globe {
     transition: none;
-  }
-  .veil__hill > path {
-    animation: none;
-    opacity: 0.28;
   }
 }

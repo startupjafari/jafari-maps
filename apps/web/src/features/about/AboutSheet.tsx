@@ -8,7 +8,7 @@ import { settings, useSettings } from '../../lib/settings';
 import { useStore } from '../../lib/store';
 import { frameOf, isWorld, useWorld } from '../../lib/world';
 import { framing, useMap } from '../../map/controller';
-import { StarCredit } from '../atmosphere/SkySection';
+import { StarCredit } from '../atmosphere/StarCredit';
 import { Countries } from '../world/Countries';
 import { DatasetFacts, TerrainCredit } from '../DatasetFacts';
 import { LayerSources } from '../layers/LayerCredits';

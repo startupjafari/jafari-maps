@@ -92,20 +92,15 @@ test('a hand on the map ends a show', async ({ page }) => {
   await expect(page.getByText('Показ остановлен: карта ваша.')).toBeVisible();
 });
 
-test('slopes have a legend, and higher mountains say so', async ({ page, request }) => {
-  const list = (await (await request.get('/api/v1/datasets')).json()) as { terrain?: unknown }[];
-  test.skip(!list[0]?.terrain, 'no heights in the dataset');
+test('the show opens from the map, and the view has nothing but the theme', async ({ page }) => {
   await ready(page, '/#at=43.1,77.05,10,0,50&p=view');
-  await expect(sheet(page).getByText('Крутизна склонов')).toBeHidden();
-  await sheet(page).getByRole('switch', { name: /Уклоны/ }).click();
-  await expect(sheet(page).getByText('круче 45°')).toBeVisible();
-  await expect(sheet(page).getByText('Включите «Объёмные горы»')).toBeVisible();
-  await sheet(page).getByRole('switch', { name: /Объёмные горы/ }).click();
-  const height = sheet(page).getByRole('slider', { name: /Высота гор/ });
-  await height.focus();
-  await page.keyboard.press('End');
-  await expect(sheet(page).getByText('в 3 раза выше настоящих')).toBeVisible();
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('jm.settings')!).relief)).toMatchObject({ slopes: true, surface: true, exaggeration: 3 });
+  await expect(sheet(page).getByRole('heading', { level: 3 })).toHaveText(['Тема']);
+  await expect(sheet(page).getByRole('switch')).toHaveCount(0);
+  const button = page.locator('.controls').getByRole('button', { name: 'Показ карты' });
+  await button.click();
+  await expect(page).toHaveURL(/p=tour/);
+  await button.click();
+  await expect(page).not.toHaveURL(/p=tour/);
 });
 
 for (const theme of THEMES)

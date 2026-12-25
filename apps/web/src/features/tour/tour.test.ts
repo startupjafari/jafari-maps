@@ -7,10 +7,10 @@ import { aroundHere, fromSpace, MOST, placeByPlace, readScene, readScenes, shotO
 const camera = { center: [76.9453, 43.2383] as [number, number], zoom: 11, bearing: 30, pitch: 20 };
 
 test('what is kept in the browser is not trusted', () => {
-  expect(readScene({ ...camera, id: 'a', name: 'Алматы', globe: true, way: 4, hold: 5, orbit: 90, sun: Date.UTC(2026, 5, 21) })).toEqual({ ...camera, id: 'a', name: 'Алматы', globe: true, way: 4, hold: 5, orbit: 90, sun: Date.UTC(2026, 5, 21) });
+  expect(readScene({ ...camera, id: 'a', name: 'Алматы', way: 4, hold: 5, orbit: 90, sun: Date.UTC(2026, 5, 21) })).toEqual({ ...camera, id: 'a', name: 'Алматы', way: 4, hold: 5, orbit: 90, sun: Date.UTC(2026, 5, 21) });
   for (const bad of [null, 'x', [], {}, { center: [1] }, { center: [76, 143], zoom: 3 }, { center: [76, 43], zoom: 'near' }]) expect(readScene(bad)).toBeNull();
   const s = readScene({ center: [76, 43, 9], zoom: 99, bearing: -90, pitch: 1e9, way: 'long', hold: -5, orbit: NaN, sun: 1e300, name: 'я'.repeat(500) })!;
-  expect(s).toMatchObject({ center: [76, 43], zoom: 22, bearing: 270, pitch: 70, way: 5, hold: 0, orbit: 0, sun: null, globe: false });
+  expect(s).toMatchObject({ center: [76, 43], zoom: 22, bearing: 270, pitch: 70, way: 5, hold: 0, orbit: 0, sun: null });
   expect(s.name).toHaveLength(80);
   expect(readScenes('x')).toEqual([]);
   expect(readScenes(Array(200).fill({ ...camera, id: 'same' }))).toHaveLength(MOST);
@@ -27,8 +27,8 @@ test('a scene is a shot of the map', () => {
 });
 
 test('ready shows are of the place that is on the map', () => {
-  const [globe, here] = fromSpace('x', camera);
-  expect([globe!.globe, globe!.zoom]).toEqual([true, 2]);
+  const [away, here] = fromSpace('x', camera);
+  expect(away!.zoom).toBe(2);
   expect(here).toMatchObject({ center: camera.center, zoom: 12, bearing: 30, pitch: 50 });
   expect(fromSpace('x', { ...camera, center: [-170, 80] })[0]!.center).toEqual([150, 50]);
   expect(aroundHere('x', camera)).toMatchObject([{ ...camera, pitch: 55, orbit: 360 }]);

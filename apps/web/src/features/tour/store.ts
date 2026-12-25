@@ -4,7 +4,6 @@ import { tourDict } from '../../i18n/tour';
 import { nearestSettlement } from '../../lib/api';
 import { datasets } from '../../lib/data';
 import { newId } from '../../lib/id';
-import { nav, refine } from '../../lib/nav';
 import { settings } from '../../lib/settings';
 import { isObject, load, save } from '../../lib/storage';
 import { createStore, useStore } from '../../lib/store';
@@ -35,12 +34,12 @@ export const patchScene = (id: string, patch: Partial<Scene>) => change({ scenes
 
 const words = () => tourDict[settings.get().language];
 
-/** What is seen now, with the Sun if its time is chosen. */
+/** What is seen now. */
 const view = () => {
   const { map } = mapState.get();
   if (!map) return null;
   const { center, zoom, bearing, pitch } = map.camera();
-  return { center, zoom, bearing, pitch, globe: settings.get().projection === 'globe', sun: nav.get().time };
+  return { center, zoom, bearing, pitch, sun: null };
 };
 export function addScene(): Scene | null {
   const now = view();
@@ -86,16 +85,12 @@ let show: Playback | null = null;
 /** Ended by its button, not by a hand on the map. */
 let asked = false;
 
-/** Closer than this the globe and the flat map are the same picture. */
-const SAME = 7;
-
 export function play(scenes: readonly Scene[], o: { loop: boolean; wide: boolean }) {
   const { map } = mapState.get();
   if (!map || !scenes.length) return;
   show?.stop();
   // A trip leads the camera as well.
   holdCamera(false);
-  if (scenes.some((s) => s.globe) && settings.get().projection !== 'globe') map.setProjection('globe');
   asked = false;
   playing.set({ now: { scenes, index: 0, paused: false } });
   const mine = (show = map.play(scenes.map(shotOf), {
@@ -111,19 +106,9 @@ export function play(scenes: readonly Scene[], o: { loop: boolean; wide: boolean
   void mine.done.then((how) => {
     if (show !== mine) return;
     show = null;
-    const seen = playing.get().now;
     playing.set({ now: null });
     delete document.documentElement.dataset.show;
     if (document.fullscreenElement === document.documentElement) void document.exitFullscreen().catch(() => {});
-    // The map of another dataset, or none any more.
-    if (mapState.get().map !== map) return;
-    const sun = scenes.slice(0, (seen?.index ?? 0) + 1).findLast((s) => s.sun !== null)?.sun;
-    if (sun !== undefined && sun !== null) refine({ time: sun });
-    if (settings.get().projection !== 'globe' && scenes.some((s) => s.globe)) {
-      if (map.camera().zoom >= SAME) map.setProjection('mercator');
-      // It stays the globe it is, and "View" says so.
-      else settings.set({ projection: 'globe' });
-    }
     if (how === 'stopped' && !asked) toast(words().hand);
   });
 }

@@ -52,7 +52,6 @@ test('the link shows its theme and leaves the settings alone', async ({ page }) 
   await page.goto(`/${AT}&p=view&st=tactical`);
   await ready(page);
   await expect(style(page, 'Тактическая')).toBeChecked();
-  await sheet(page).getByRole('radio', { name: 'Глобус' }).click();
   expect((await saved(page)).style).toBe('system');
   await page.locator('#mode-layers').click();
   await page.goBack();
@@ -78,16 +77,6 @@ for (const [theme, name] of [['light', 'Светлая'], ['dark', 'Тёмная
     await expect(style(page, name)).toBeChecked();
     await expect(html(page)).toHaveAttribute('data-theme', theme === 'light' ? 'light' : 'dark');
   });
-
-test('the quality of the picture changes at once', async ({ page }) => {
-  await page.goto(`/${AT}&p=view`);
-  await ready(page);
-  await sheet(page).getByRole('radio', { name: 'Экономное' }).click();
-  await expect(sheet(page)).toContainText('Сглаживание краёв изменится');
-  await sheet(page).getByRole('radio', { name: 'Высокое' }).click();
-  await expect(sheet(page)).not.toContainText('Сглаживание краёв изменится');
-  expect(await saved(page)).toMatchObject({ profile: 'ultra' });
-});
 
 for (const theme of THEMES)
   for (const [width, height] of SIZES)

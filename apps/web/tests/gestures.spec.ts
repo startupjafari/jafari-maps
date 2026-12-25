@@ -59,15 +59,17 @@ test('keyboard focus brings a marker into view and moves no other', async ({ pag
   await expect(pin).toBeInViewport();
 });
 
-test('the globe and the tilt are drawn', async ({ page }) => {
+test('the map is a globe and is tilted by hand', async ({ page }) => {
   await ready(page, '#at=48,67,2&p=view');
-  await page.waitForTimeout(1500);
-  const flat = await page.locator('#map canvas').screenshot();
-  await sheet(page).getByRole('radio', { name: 'Глобус' }).click();
-  await page.waitForTimeout(3000);
-  expect((await page.locator('#map canvas').screenshot()).equals(flat)).toBe(false);
-  await sheet(page).getByRole('radio', { name: 'Под углом' }).click();
-  await expect(sheet(page).getByRole('radio', { name: 'Под углом' })).toBeChecked();
+  for (const gone of ['Глобус', 'Плоская', 'Под углом', 'Сейчас']) await expect(sheet(page).getByRole('radio', { name: gone })).toHaveCount(0);
+  const box = (await page.locator('#map').boundingBox())!;
+  const [x, y] = [box.x + box.width - 200, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(x, y - 120, { steps: 6 });
+  await page.mouse.up({ button: 'right' });
+  // The fifth number of the address is the tilt.
+  await expect(page).toHaveURL(/#at=[^&]*,[^&]*,[^&]*,[^&]*,[1-9]/);
 });
 
 test.describe('touch', () => {

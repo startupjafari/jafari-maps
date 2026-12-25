@@ -1,4 +1,4 @@
-import type { JafariMap, MapStyle } from '@jafari/maps';
+import type { MapStyle } from '@jafari/maps';
 import { Check, Monitor } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId } from 'react';
 import { useLang, useT } from '../../i18n';
@@ -6,8 +6,7 @@ import { viewDict } from '../../i18n/view';
 import { nameOf } from '../../lib/catalog';
 import { useDataset } from '../../lib/data';
 import { MAP_STYLES } from '../../lib/nav';
-import { chooseStyle, type Settings, STYLE_FACTS, settings, useStyle, useWantedStyle } from '../../lib/settings';
-import { useMap } from '../../map/controller';
+import { chooseStyle, type Settings, STYLE_FACTS, useStyle, useWantedStyle } from '../../lib/settings';
 import { Fresh } from '../layers/Fresh';
 import { followCatalog, useCatalog } from '../layers/store';
 import { groundPictures } from './ground';
@@ -24,21 +23,12 @@ const PREVIEWS: Record<MapStyle, string> = { midnight, light, satellite, tactica
 type Choice = Settings['style'];
 const CHOICES: readonly Choice[] = ['system', ...MAP_STYLES];
 
-/** Who asks for the terrain expects mountains; they can be switched off below. */
-function choose(style: Choice, map: JafariMap | null) {
-  chooseStyle(style);
-  if (style !== 'terrain') return;
-  settings.set({ relief: { ...settings.get().relief, surface: true } });
-  map?.setRelief({ surface: true });
-}
-
 /** Six looks of the map with small pictures of it, and the one that follows the device. */
 export function StylePicker() {
   const t = useT();
   const lang = useLang();
   const v = viewDict[lang];
   const why = useId();
-  const map = useMap();
   const wanted = useWantedStyle();
   const shown = useStyle();
   const dataset = useDataset();
@@ -55,7 +45,7 @@ export function StylePicker() {
     e.preventDefault();
     const open = CHOICES.filter((c) => !closed(c));
     const next = open[(Math.max(0, open.indexOf(value)) + step + open.length) % open.length]!;
-    choose(next, map);
+    chooseStyle(next);
     e.currentTarget.querySelector<HTMLElement>(`[data-style="${next}"]`)?.focus();
   };
   const item = (c: Choice) => ({
@@ -66,7 +56,7 @@ export function StylePicker() {
     'aria-describedby': closed(c) ? why : undefined,
     disabled: closed(c),
     tabIndex: c === value ? 0 : -1,
-    onClick: () => choose(c, map),
+    onClick: () => chooseStyle(c),
   });
 
   return (

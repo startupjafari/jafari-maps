@@ -44,15 +44,6 @@ const ru = {
   bottom: 'Начинается на высоте',
   use: 'Назначение',
   uses,
-  colors: 'Здания по высоте',
-  colorsHint: 'Цвет вместо обычного',
-  hidden: 'Здания выключены',
-  legend: 'Высота зданий',
-  noData: 'Нет данных',
-  /** The last step has no end. */
-  from: (a: string) => `от ${a} м`,
-  between: (a: string, b: string) => `${a}–${b} м`,
-  about: 'Если высоты в данных нет, но известны этажи, считаем по 3 м на этаж. Видно с масштаба 14.',
 };
 export type BuildingsDict = typeof ru;
 
@@ -98,14 +89,6 @@ const kk: BuildingsDict = {
     construction: 'салынып жатыр',
     ruins: 'қирандылар',
   },
-  colors: 'Ғимараттар биіктігі бойынша',
-  colorsHint: 'Әдеттегі түстің орнына',
-  hidden: 'Ғимараттар өшірілген',
-  legend: 'Ғимараттардың биіктігі',
-  noData: 'Дерек жоқ',
-  from: (a) => `${a} м және одан биік`,
-  between: (a, b) => `${a}–${b} м`,
-  about: 'Деректерде биіктік болмай, қабат саны белгілі болса, қабатына 3 м деп есептейміз. 14 масштабтан бастап көрінеді.',
 };
 
 const en: BuildingsDict = {
@@ -150,14 +133,6 @@ const en: BuildingsDict = {
     construction: 'under construction',
     ruins: 'ruins',
   },
-  colors: 'Buildings by height',
-  colorsHint: 'Instead of the usual colour',
-  hidden: 'Buildings are off',
-  legend: 'Height of buildings',
-  noData: 'No data',
-  from: (a) => `${a} m and more`,
-  between: (a, b) => `${a}–${b} m`,
-  about: 'Where the data has no height but knows the storeys, each counts as 3 m. Seen from zoom 14.',
 };
 
 export const buildingsDict = { kk, ru, en };

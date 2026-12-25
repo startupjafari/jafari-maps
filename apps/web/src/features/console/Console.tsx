@@ -1,7 +1,8 @@
 import { IconButton, Mark, toast } from '@jafari/maps-ui';
-import { Bookmark, Info, Layers, LocateFixed, Minus, Navigation2, Plus, Route, Ruler, SlidersHorizontal, type LucideIcon } from 'lucide-react';
+import { Bookmark, Clapperboard, Info, Layers, LocateFixed, Minus, Navigation2, Plus, Route, Ruler, SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import { type CSSProperties, useState } from 'react';
 import { useLang, useT, t as dict } from '../../i18n';
+import { tourDict } from '../../i18n/tour';
 import { num } from '../../i18n/plural';
 import { useDataset } from '../../lib/data';
 import { useFormat } from '../../lib/format';
@@ -79,8 +80,18 @@ export function MapControls() {
         <CompassButton hideNorth={phone} />
         <LocateButton />
       </div>
+      <div className="controls__group">
+        <TourButton />
+      </div>
     </div>
   );
+}
+
+function TourButton() {
+  const label = tourDict[useLang()].title;
+  const map = useMap();
+  const open = useNav((n) => n.panel === 'tour');
+  return <IconButton label={label} icon={Clapperboard} disabled={!map} aria-pressed={open} aria-expanded={open} aria-controls={open ? 'sheet' : undefined} onClick={() => go({ panel: open ? null : 'tour' })} />;
 }
 
 function Zoom() {
