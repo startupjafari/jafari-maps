@@ -1,4 +1,5 @@
-# Checked 2026-12-23: docs/SOURCES.md. The answer has the columns of the open files.
+# Checked with a key 2026-12-25: docs/SOURCES.md. A satellite costs 2 of the 5000 transactions for each of the 5 days.
+# Suomi NPP is not asked: NASA has had nothing of it since 2026-11-02.
 id = "firms-viirs-area"
 readiness = "needs_key"
 group = "live"
@@ -41,14 +42,13 @@ severity = { path = "frp", steps = [[0.0, "info"], [50.0, "warning"], [300.0, "c
 [request]
 format = "csv"
 urls = [
-  "https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/VIIRS_SNPP_NRT/{west},{south},{east},{north}/5",
   "https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/VIIRS_NOAA20_NRT/{west},{south},{east},{north}/5",
   "https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/VIIRS_NOAA21_NRT/{west},{south},{east},{north}/5",
 ]
 max_bytes = 60000000
 
 [schedule]
-every = "1h"
+every = "15m"
 fresh_for = "12h"
 at_least = "10m"
 
