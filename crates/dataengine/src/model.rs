@@ -105,7 +105,8 @@ pub struct Day {
     pub current: bool,
     pub tiles: u64,
     pub view: Option<View>,
-    /// The deepest picture of a place, if one was asked about.
+    /// The deepest picture of a place, if one was asked about; of a source
+    /// whose pictures come only from files, the deepest one there is.
     pub zoom: Option<u8>,
 }
 

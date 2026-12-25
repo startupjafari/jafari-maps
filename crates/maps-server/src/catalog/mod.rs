@@ -863,6 +863,10 @@ pub fn source_layer(s: &SourceState, theme: Option<&Theme>) -> Value {
     {
         v["raster"]["detail"] = json!(detail);
     }
+    // Of a file: what it has. The map must not ask for more.
+    if let Some(z) = s.days.iter().find(|x| x.current).and_then(|x| x.zoom) {
+        v["raster"]["max_zoom"] = json!(z);
+    }
     // Of a picture without a known day there is nothing to choose.
     if let Some(r) = d.raster.as_ref().filter(|_| !s.days.is_empty())
         && let Some(v) = v["raster"].as_object_mut()

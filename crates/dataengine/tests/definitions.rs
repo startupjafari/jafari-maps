@@ -70,8 +70,15 @@ fn only_what_can_run_has_a_request() {
     for (name, d) in all() {
         match d.readiness {
             Readiness::Ready | Readiness::NeedsKey => {
-                let r = d.request.as_ref().unwrap_or_else(|| panic!("{name}"));
                 assert!(d.license.store, "{name}: may not be stored");
+                let Some(r) = d.request.as_ref() else {
+                    // Only pictures come from files alone; of what day they
+                    // are is known here.
+                    let day = d.raster.as_ref().and_then(|r| r.fixed_day());
+                    assert!(day.is_some() && d.optional, "{name}: no request");
+                    assert!(d.shape == Shape::Raster, "{name}");
+                    continue;
+                };
                 assert!(r.urls.iter().all(|u| u.starts_with("https://")), "{name}");
                 let key = r.key_header.is_some() || r.urls.iter().any(|u| u.contains("{key}"));
                 assert_eq!(key, d.readiness == Readiness::NeedsKey, "{name}: key");
