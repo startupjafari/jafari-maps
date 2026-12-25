@@ -50,6 +50,17 @@ describe('links', () => {
     expect(serialize({ ...EMPTY, area: '110000000' })).toBe('');
     expect(parse('#p=stats&area=../x').area).toBeNull();
   });
+  it('carry the style, the time of the scene and the divider', () => {
+    const look = { style: 'tactical', time: Date.UTC(2026, 11, 25, 6, 30), compare: 0.425 } as const;
+    expect(serialize({ ...EMPTY, ...look })).toBe('#st=tactical&t=2026-12-25T06:30Z&cmp=0.425');
+    expect(round(look)).toMatchObject(look);
+    expect(round({ compare: 0 }).compare).toBe(0);
+    for (const x of ['#st=noir&t=yesterday&cmp=2', '#st=constructor&t=2026-13-45T99:99Z&cmp=1.5', '#t=0001-01-01T00:00Z&cmp=-0.1']) expect(parse(x)).toMatchObject({ style: null, time: null, compare: null });
+  });
+  it('do not open what is not ready yet', () => {
+    for (const p of ['analytics', 'satellite', 'command', 'tour']) expect(parse(`#p=${p}`).panel).toBeNull();
+    expect(parse('#admin=hub').admin).toBeNull();
+  });
   it('take no more layers than the server answers for, and no nonsense', () => {
     expect(Object.keys(parse(`#l=${Array.from({ length: 40 }, (_, i) => `l${i}`).join(',')}`).layers)).toHaveLength(12);
     expect(parse('#l=,,a:,b:../x,<c>,__proto__,a,-,-d:e').layers).toEqual({ a: true, b: true, d: false });

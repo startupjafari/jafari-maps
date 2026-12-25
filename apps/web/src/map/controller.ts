@@ -8,13 +8,14 @@ import type {
   MapPointerEvent,
   Overlay,
   Padding,
+  Profile,
 } from '@jafari/maps';
 import { useEffect, useMemo, useRef } from 'react';
 import { centreFor, inBounds, seen } from '../lib/geo';
 import { frameOf } from '../lib/world';
 import { isPhone } from '../lib/media';
 import { nav, refine } from '../lib/nav';
-import { resolvedTheme, settings, useTheme } from '../lib/settings';
+import { resolved, settings, useTheme } from '../lib/settings';
 import { createStore, useStore } from '../lib/store';
 
 interface MapState {
@@ -22,8 +23,10 @@ interface MapState {
   /** The first complete picture is on the screen. */
   loaded: boolean;
   error: MapError | null;
+  /** The map was made with it: only smoothing of edges stays so when the setting changes. */
+  profile: Profile;
 }
-export const mapState = createStore<MapState>({ map: null, loaded: false, error: null });
+export const mapState = createStore<MapState>({ map: null, loaded: false, error: null, profile: 'balanced' });
 export const useMap = () => useStore(mapState, (s) => s.map);
 
 /** Follows every frame of a gesture; only the instruments subscribe to it. */
@@ -75,7 +78,8 @@ export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Ha
       dataset,
       // Ours stays in view above the sheet on a phone.
       attribution: false,
-      theme: resolvedTheme.get().theme,
+      style: resolved.get().style,
+      profile: s.profile,
       language: s.language,
       ...(start ?? {}),
     });
@@ -108,9 +112,9 @@ export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Ha
         if (error.code === 'unsupported') mapState.set({ error });
       }),
       settings.subscribe(() => m.setLanguage(settings.get().language)),
-      resolvedTheme.subscribe(() => m.setTheme(resolvedTheme.get().theme)),
+      resolved.subscribe(() => m.setStyle(resolved.get().style)),
     );
-    mapState.set({ map: m, error: null });
+    mapState.set({ map: m, error: null, profile: s.profile });
   })().catch((e: unknown) => {
     if (gone) return;
     const code = (e as Partial<MapError> | null)?.code;

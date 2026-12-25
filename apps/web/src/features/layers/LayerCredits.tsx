@@ -4,22 +4,26 @@ import type { LayerSource } from '../../lib/catalog';
 import { useDataset } from '../../lib/data';
 import { useCreditRoom } from '../../lib/media';
 import { useNav } from '../../lib/nav';
+import { STYLE_FACTS, useStyle } from '../../lib/settings';
 import { openCredit } from '../about/store';
 import { otherCredits } from '../DatasetFacts';
+import { groundPicture } from '../view/ground';
 import { SourceLine } from './Fresh';
 import { followCatalog, isOn, useCatalog } from './store';
 
-/** Sources of the layers that are on, each once, without those the map itself already names. */
+/** Sources of the layers that are on and of the picture under the map, each once, without those the map itself already names. */
 function useLayerSources(): LayerSource[] {
   const list = useCatalog((s) => s.catalog?.layers);
   const choices = useNav((n) => n.layers);
   const dataset = useDataset();
+  const style = useStyle();
   return useMemo(() => {
+    const ground = STYLE_FACTS[style].picture ? groundPicture(list ?? []) : null;
     const own = new Set((dataset?.attribution ?? []).map((a) => a.text));
     const found = new Map<string, LayerSource>();
-    for (const l of list ?? []) if (l.origin === 'source' && l.source && isOn(l, choices) && !own.has(l.source.attribution)) found.set(l.source.attribution, l.source);
+    for (const l of list ?? []) if (l.origin === 'source' && l.source && (isOn(l, choices) || l === ground) && !own.has(l.source.attribution)) found.set(l.source.attribution, l.source);
     return [...found.values()];
-  }, [list, choices, dataset]);
+  }, [list, choices, dataset, style]);
 }
 
 /** The other sources of the map and those of the layers. Without room for the names, one link leads to all of them. */

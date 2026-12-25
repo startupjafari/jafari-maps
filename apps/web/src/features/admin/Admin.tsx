@@ -24,7 +24,7 @@ const TABS = [
 export default function Admin({ tab }: { tab: AdminTab }) {
   const t = useT();
   const user = useSession((s) => s.user);
-  const Body = TABS.find((x) => x.id === tab)!.body;
+  const { id: open, body: Body } = TABS.find((x) => x.id === tab)!;
   const strip = useRef<HTMLElement>(null);
   useEffect(() => {
     // On a phone the strip of tabs is wider than the screen; a new tab starts from its top.
@@ -56,7 +56,7 @@ export default function Admin({ tab }: { tab: AdminTab }) {
         </nav>
       }
     >
-      <section className="admin" aria-label={t.admin.tabs[tab]}>
+      <section className="admin" aria-label={t.admin.tabs[open]}>
         {isAdmin(user) ? (
           <Body />
         ) : (

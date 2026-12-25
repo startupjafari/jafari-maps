@@ -35,6 +35,13 @@ export interface ModelTime {
   at: number;
   since: number | null;
 }
+/** A picture of one day that the server keeps, `raster.versions`. */
+export interface PictureVersion {
+  version: string;
+  at: number;
+  /** The one that is shown unless another is asked for. */
+  current: boolean;
+}
 export interface LayerCategory {
   id: string;
   names: Names;
@@ -48,6 +55,8 @@ export interface LegendEntry {
 export interface CatalogLayer {
   id: string;
   group: string;
+  /** What the source is about, `satellite` or `weather`; `null` for the map itself. */
+  theme: string | null;
   names: Names;
   origin: 'map' | 'source';
   geometry: 'point' | 'line' | 'area' | 'raster';
@@ -62,7 +71,7 @@ export interface CatalogLayer {
   source: LayerSource | null;
   time: LayerTime | null;
   status: Status;
-  raster: { version: string; minZoom: number; maxZoom: number; bbox: Bounds; detail: { bbox: Bounds; maxZoom: number } | null; layer: string | null; times: ModelTime[] } | null;
+  raster: { version: string; minZoom: number; maxZoom: number; bbox: Bounds; detail: { bbox: Bounds; maxZoom: number } | null; layer: string | null; times: ModelTime[]; versions: PictureVersion[] } | null;
   legend: LegendEntry[];
   /** What the data is and is not, in the words of the description of the source. */
   about: Names;
@@ -114,6 +123,16 @@ const modelTimes = (v: unknown): ModelTime[] =>
     .flatMap((x) => (timeOf(x.at) === null ? [] : [{ at: timeOf(x.at)!, since: timeOf(x.since) }]))
     .sort((a, b) => a.at - b.at);
 
+/** Newest first. */
+const pictureVersions = (v: unknown): PictureVersion[] =>
+  list(v)
+    .flatMap((x) => {
+      const at = timeOf(x.at);
+      const version = typeof x.version === 'number' ? String(x.version) : text(x.version);
+      return at === null || !version ? [] : [{ version, at, current: x.current === true }];
+    })
+    .sort((a, b) => b.at - a.at);
+
 function layer(l: Record<string, unknown>): CatalogLayer {
   const raster = isObject(l.raster) && isBounds(l.raster.bbox) ? l.raster : null;
   const t = time(l.time);
@@ -121,6 +140,7 @@ function layer(l: Record<string, unknown>): CatalogLayer {
   return {
     id: text(l.id),
     group: text(l.group),
+    theme: text(l.theme) || null,
     names: names(l.names),
     origin: oneOf(l.origin, ['map', 'source'], 'source'),
     geometry: oneOf(l.geometry, ['point', 'line', 'area', 'raster'], 'point'),
@@ -134,7 +154,7 @@ function layer(l: Record<string, unknown>): CatalogLayer {
     source: source(l.source),
     time: t,
     status: oneOf(l.status, STATUSES, 'local'),
-    raster: raster && { version: String(raster.version ?? ''), minZoom: number(raster.min_zoom) ?? 0, maxZoom: number(raster.max_zoom) ?? 0, bbox: raster.bbox as Bounds, detail: isObject(raster.detail) && isBounds(raster.detail.bbox) ? { bbox: raster.detail.bbox, maxZoom: number(raster.detail.max_zoom) ?? 0 } : null, layer: text(raster.layer) || null, times: modelTimes(raster.times) },
+    raster: raster && { version: String(raster.version ?? ''), minZoom: number(raster.min_zoom) ?? 0, maxZoom: number(raster.max_zoom) ?? 0, bbox: raster.bbox as Bounds, detail: isObject(raster.detail) && isBounds(raster.detail.bbox) ? { bbox: raster.detail.bbox, maxZoom: number(raster.detail.max_zoom) ?? 0 } : null, layer: text(raster.layer) || null, times: modelTimes(raster.times), versions: pictureVersions(raster.versions) },
     legend: list(l.legend).flatMap((e) => (hex(e.color) ? [{ color: hex(e.color)!, names: names(e.names) }] : [])),
     about: names(l.about),
     closed: l.readiness === 'needs_agreement' || l.readiness === 'unavailable' ? { by: l.readiness, reason: names(l.reason) } : null,

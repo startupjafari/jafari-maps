@@ -17,6 +17,13 @@ describe('the catalogue', () => {
     expect(layers).toHaveLength(1);
     expect(layers[0]).toMatchObject({ id: 'quakes', status: 'local', geometry: 'point', color: '#6ca8ff', categories: [], count: null, time: { kind: 'reference', observed: null } });
   });
+  it('reads the pictures of other days, newest first, and lives without them', () => {
+    const raster = { version: 41, min_zoom: 0, max_zoom: 4, bbox: [-180, -85, 180, 85] };
+    const versions = [{ version: 40, at: '2026-12-23', current: false }, { version: 41, at: '2026-12-24', current: true }, { version: 39, at: 'x' }, { at: '2026-12-22' }, 7];
+    const [a, b] = readCatalog({ layers: [{ id: 'day', theme: 'satellite', geometry: 'raster', raster: { ...raster, versions } }, { id: 'old', geometry: 'raster', raster }] }).layers;
+    expect(a).toMatchObject({ theme: 'satellite', raster: { versions: [{ version: '41', at: Date.UTC(2026, 11, 24), current: true }, { version: '40', current: false }] } });
+    expect(b).toMatchObject({ theme: null, raster: { versions: [] } });
+  });
   it('has the name of a source in every language, or the only one', () => {
     const { layers } = readCatalog({ layers: [{ id: 'a', source: { id: 'a', name: 'Snow', names: { ru: 'Снег', xx: 'no' } } }, { id: 'b', source: { id: 'osm', name: 'OpenStreetMap' } }] });
     expect(layers.map((l) => nameOf(l.source!.names, 'ru', l.source!.name))).toEqual(['Снег', 'OpenStreetMap']);
