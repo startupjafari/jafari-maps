@@ -393,6 +393,7 @@ async fn watch_files(
             if let Some(c) = c {
                 c.refresh();
             }
+            api::analytics::prepare(&a);
         });
         if let Err(e) = done.await {
             tracing::error!(error = %e, "refreshing the data failed");

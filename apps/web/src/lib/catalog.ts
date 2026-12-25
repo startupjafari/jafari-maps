@@ -330,6 +330,20 @@ function oneOfCell(marks: readonly Mark[], grid: Grid): Mark[] {
   return [...cells.values()];
 }
 
+/** Each window has only its own side of a shape that lies over the line; what both have must not be painted twice. */
+function joinShapes(a: readonly MapShape[], b: readonly MapShape[]): MapShape[] {
+  const out = new Map(a.map((s) => [s.id, s]));
+  const more = <T,>(x: T[], y: T[]) => {
+    const has = new Set(x.map((v) => JSON.stringify(v)));
+    return [...x, ...y.filter((v) => !has.has(JSON.stringify(v)))];
+  };
+  for (const s of b) {
+    const old = out.get(s.id);
+    out.set(s.id, old ? { ...old, lines: more(old.lines, s.lines), areas: more(old.areas, s.areas) } : s);
+  }
+  return [...out.values()];
+}
+
 /** Two windows that meet at the 180th meridian. */
 export function joinMarks(a: Record<string, LayerMarks>, b: Record<string, LayerMarks>, grid: Grid): Record<string, LayerMarks> {
   const out = { ...a };
@@ -348,7 +362,7 @@ export function joinMarks(a: Record<string, LayerMarks>, b: Record<string, Layer
       // Of the whole layer: the same in both.
       repeatedAll: Math.max(x.repeatedAll ?? 0, y.repeatedAll ?? 0),
       marks: grid.zoom < SINGLE_ZOOM ? oneOfCell([...x.marks, ...y.marks], grid) : [...x.marks, ...y.marks.filter((m) => !m.id || !seen.has(m.id))],
-      shapes: [...x.shapes, ...y.shapes.filter((s) => !seen.has(s.id))],
+      shapes: joinShapes(x.shapes, y.shapes),
       ...((x.partial || y.partial) && { partial: true }),
     };
   }

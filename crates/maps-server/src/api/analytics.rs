@@ -228,8 +228,27 @@ fn counting(all: Vec<&Arc<SourceState>>, window: Bounds) -> Vec<&Arc<SourceState
     all
 }
 
+/// Blocking. Reads packed cells before anybody asks for them: millions of them
+/// take a second. What is read already costs nothing.
+pub fn prepare(app: &App) {
+    if app.engine.is_none() {
+        return;
+    }
+    let done = app.layer_state().map_err(ApiError::from).and_then(|s| {
+        let all: Vec<_> = s.sources.iter().filter(|s| counts_people(s)).collect();
+        let packed = |s: &&Arc<SourceState>| s.definition.cells.is_some();
+        if !all.iter().any(packed) {
+            return Ok(());
+        }
+        people(app, &counting(all, [-180.0, -90.0, 180.0, 90.0]), None).map(drop)
+    });
+    if let Err(e) = done {
+        tracing::warn!(code = e.code, "people are not counted in advance");
+    }
+}
+
 /// Blocking. The cells are read once for a version of the sources.
-fn people(app: &App, sources: &[&Arc<SourceState>], toll: &Toll) -> ApiResult<Arc<People>> {
+fn people(app: &App, sources: &[&Arc<SourceState>], toll: Option<&Toll>) -> ApiResult<Arc<People>> {
     let key = sources
         .iter()
         .map(|s| state(s))
@@ -263,7 +282,9 @@ fn people(app: &App, sources: &[&Arc<SourceState>], toll: &Toll) -> ApiResult<Ar
             Err(dataengine::Error::NotFound) => continue,
             Err(e) => return Err(ApiError::internal(e)),
         };
-        toll.pay_objects(app, objects.len() as u64);
+        if let Some(t) = toll {
+            t.pay_objects(app, objects.len() as u64);
+        }
         let before = all.len();
         all.extend(objects.iter().filter_map(|o| {
             let n = o.props.get("population")?.as_f64()?;
@@ -711,7 +732,7 @@ pub async fn hexes(
         toll.open(app)?;
         let people = match known.is_empty() {
             true => None,
-            false => Some((people(app, &known, &toll)?, &known[..])),
+            false => Some((people(app, &known, Some(&toll))?, &known[..])),
         };
         let work = Work {
             app,
