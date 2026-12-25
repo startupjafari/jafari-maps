@@ -5,7 +5,7 @@ use crate::App;
 use crate::data::{Dataset, DatasetInfo, TileSet};
 use crate::error::{ApiError, ApiResult, Body, Path, Query};
 use crate::features;
-use crate::terrain::{self, Elevation, Sampler, TerrainSet};
+use crate::terrain::{self, Elevation, Sampler};
 use crate::web::none_match;
 use crate::world::World;
 use crate::world::route::Crossing;
@@ -597,9 +597,19 @@ pub struct RouteWithHeights {
 }
 
 /// Damaged heights cost the profile and not the route.
-fn elevation_of(app: &App, d: &Dataset, t: &TerrainSet, r: &Route) -> Option<Elevation> {
-    let mut sampler = Sampler::new(t, &app.heights);
-    terrain::profile(&mut sampler, &r.geometry, &r.structures).unwrap_or_else(|e| {
+fn elevation_of(
+    app: &App,
+    d: &Dataset,
+    base: Option<&Arc<Dataset>>,
+    r: &Route,
+) -> Option<Elevation> {
+    let sets = [Some(d), base.map(|b| &**b)].into_iter().flatten();
+    let sets = sets.filter_map(|d| d.terrain.as_ref());
+    let mut samplers: Vec<Sampler> = sets.map(|t| Sampler::new(t, &app.heights)).collect();
+    if samplers.is_empty() {
+        return None;
+    }
+    terrain::profile(&mut samplers, &r.geometry, &r.structures).unwrap_or_else(|e| {
         corrupted(d, "terrain.jgf", e);
         None
     })
@@ -646,7 +656,7 @@ pub async fn route(
             for d in &list {
                 let Some(router) = &d.router else { continue };
                 match router.route_with(&r, cancel) {
-                    Ok(found) => return Ok(Json(own_answer(&shared, d, &r, found))),
+                    Ok(found) => return Ok(Json(own_answer(&shared, d, None, &r, found))),
                     Err(e) => {
                         let e = route_error(d, e, r.lang);
                         if e.status != StatusCode::NOT_FOUND {
@@ -661,15 +671,16 @@ pub async fn route(
         .await?
 }
 
-/// The answer of one dataset.
+/// The answer of one dataset. `base` has the heights where it has none.
 pub fn own_answer(
     app: &App,
     d: &Dataset,
+    base: Option<&Arc<Dataset>>,
     r: &RouteRequest,
     found: routing::RouteResponse,
 ) -> RouteAnswer {
     let relief = d.router.as_ref().is_some_and(|x| x.uses_relief(r.profile));
-    let heights = |route: &Route| elevation_of(app, d, d.terrain.as_ref()?, route);
+    let heights = |route: &Route| elevation_of(app, d, base, route);
     let routes = found.routes.into_iter().map(|route| RouteWithHeights {
         elevation: heights(&route),
         relief,

@@ -1053,21 +1053,27 @@ async fn what_is_here_does_not_wait_behind_searches() {
 
 /// The same height everywhere, on the zooms 0 to `max_zoom`.
 fn write_level(path: &Path, height: f32, max_zoom: u8, bbox: Value) {
-    use geoformat::raster::{BLOBS, HeightTile, SAMPLES};
+    use geoformat::raster::{HeightTile, SAMPLES};
     let tile = HeightTile::new(vec![height; SAMPLES * SAMPLES]).unwrap();
     let blob = tile.encode(30, 3).unwrap();
+    write_heights(path, max_zoom, bbox, |_| Some(blob.clone()));
+}
+
+fn write_heights(path: &Path, max_zoom: u8, bbox: Value, f: impl Fn(TileId) -> Option<Vec<u8>>) {
+    use geoformat::raster::BLOBS;
     let mut w = ContainerWriter::create(path, FileKind::Raster).unwrap();
     let meta = json!({"max_zoom": max_zoom, "bbox": bbox}).to_string();
     w.section(*b"META", meta.as_bytes()).unwrap();
     let mut keys = Vec::new();
     for z in 0..=max_zoom {
         for (x, y) in (0..1u32 << z).flat_map(|x| (0..1u32 << z).map(move |y| (x, y))) {
-            keys.push(TileId { z, x, y }.key());
+            let t = TileId { z, x, y };
+            keys.extend(f(t).map(|blob| (t.key(), blob)));
         }
     }
     keys.sort_unstable();
     let mut b = w.blobs(BLOBS).unwrap();
-    keys.iter().for_each(|k| b.push(*k, &blob).unwrap());
+    keys.iter().for_each(|(k, blob)| b.push(*k, blob).unwrap());
     b.finish().unwrap();
     w.finish().unwrap();
 }
@@ -1151,6 +1157,87 @@ async fn heights_of_the_overview_lie_under_those_of_countries() {
     assert_eq!(r["heights"][1], Value::Null);
     assert_eq!(r["heights"][0].as_f64().unwrap().round(), 500.0);
     assert_eq!(SAMPLES, 257);
+}
+
+/// Puts heights into a dataset that is there; the rest of it stays.
+fn add_heights(dir: &Path, id: &str, write: impl FnOnce(&Path)) {
+    let m = std::fs::read(dir.join("manifest.json")).unwrap();
+    let before: Value = serde_json::from_slice(&m).unwrap();
+    write(&dir.join("terrain.jgf"));
+    write_manifest(dir, id, "1");
+    edit(dir, |v| {
+        for k in ["names", "bbox", "max_zoom", "sources"] {
+            v[k] = before[k].clone();
+        }
+    });
+}
+
+/// Beyond the border of a country with deeper heights than the overview the
+/// ground must not end.
+#[tokio::test(flavor = "multi_thread")]
+async fn heights_go_on_over_a_border() {
+    use geoformat::raster::{HeightTile, SAMPLES};
+    let t = {
+        let p = geocore::WorldPoint::from_coord(Coord::from_degrees(70.0, 45.0));
+        TileId::containing(p, 4)
+    };
+    let s = TestServer::with(|d, _| {
+        let data = d.join("data");
+        for side in sides() {
+            let dir = publish_side(&data, &side, "1", false);
+            if side.id == "west" {
+                // The west half of a tile that goes over the border.
+                let half = |i: usize| if i % SAMPLES <= 128 { 500.0 } else { f32::NAN };
+                let half = HeightTile::new((0..SAMPLES * SAMPLES).map(half).collect());
+                let half = half.unwrap().encode(30, 3).unwrap();
+                add_heights(&dir, side.id, |f| {
+                    write_heights(f, 4, json!([60, 40, 77, 50]), |_| Some(half.clone()));
+                });
+            }
+        }
+        publish_base(&data);
+        add_heights(&data.join("datasets").join(BASE).join("1"), BASE, |f| {
+            write_level(f, 100.0, 3, json!([-180, -90, 180, 90]));
+        });
+    })
+    .await;
+    let mut c = s.client();
+    let list = c.get("/api/v1/datasets").await.json();
+    let world = list.as_array().unwrap().iter().find(|d| d["id"] == "world");
+    let version = world.unwrap()["version"].as_str().unwrap();
+    let url = format!("/api/v1/terrain/world/{version}/{}/{}/{}", t.z, t.x, t.y);
+    let got = HeightTile::decode(&c.get(&url).await.body).unwrap();
+    for (i, h) in got.heights().iter().enumerate() {
+        let want = if i % SAMPLES <= 128 { 500.0 } else { 100.0 };
+        assert!((h - want).abs() < 0.2, "{i}: {h}");
+    }
+}
+
+/// An overview with detailed heights answers for countries without their own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_detailed_overview_tells_heights() {
+    use geoformat::raster::{HeightTile, SAMPLES};
+    let s = TestServer::with(|d, _| {
+        let data = d.join("data");
+        for side in sides() {
+            publish_side(&data, &side, "1", false);
+        }
+        publish_base(&data);
+        let tile = HeightTile::new(vec![250.0; SAMPLES * SAMPLES]).unwrap();
+        let blob = tile.encode(30, 3).unwrap();
+        let p = geocore::WorldPoint::from_coord(Coord::from_degrees(65.0, 45.0));
+        add_heights(&data.join("datasets").join(BASE).join("1"), BASE, |f| {
+            write_heights(f, 10, json!([-180, -90, 180, 90]), |t| {
+                (t == TileId::containing(p, t.z)).then(|| blob.clone())
+            });
+        });
+    })
+    .await;
+    let mut c = s.client();
+    let ask = json!({"points": [[65.0, 45.0], [2.35, 48.85]]});
+    let r = c.post("/api/v1/elevation?dataset=world", ask).await.json();
+    assert!((r["heights"][0].as_f64().unwrap() - 250.0).abs() < 0.2);
+    assert_eq!(r["heights"][1], Value::Null);
 }
 
 /// To find what a large tile is made of takes seconds, so the next start of

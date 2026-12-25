@@ -69,6 +69,10 @@ describe('the picture below the map', () => {
     const archive = mosaic('archive', '2000-12-01', 8, { bbox, detail: { bbox, max_zoom: 12 } });
     expect(pick(country, archive, layer('day'), world)).toEqual(['world', 'country']);
     expect(pick(archive, world)).toEqual(['world']);
+    const land = (zoom: number) => mosaic('land', '2021-01-01', zoom, { bbox: [-180, -60, 180, 83] });
+    expect(pick(country, land(10), world)).toEqual(['world', 'land', 'country']);
+    // The country has nothing to add then.
+    expect(pick(country, land(11), world)).toEqual(['world', 'land']);
     expect(pick(country, layer('day'))).toEqual(['day', 'country']);
     expect(pick(country)).toEqual(['country']);
   });

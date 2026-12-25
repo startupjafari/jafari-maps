@@ -247,7 +247,7 @@ pub async fn route(
                     return Err(no_roads(r.lang, 0));
                 };
                 match router.route_with(&r, cancel) {
-                    Ok(found) => return Ok(Json(own_answer(&shared, d, &r, found))),
+                    Ok(found) => return Ok(Json(own_answer(&shared, d, w.fine_base(), &r, found))),
                     // Perhaps there is a way around through a neighbour.
                     Err(e @ RouteError::NoRoute) => alone = Some(route_error(d, e, r.lang)),
                     Err(e) => return Err(route_error(d, e, r.lang)),
@@ -263,8 +263,11 @@ pub async fn route(
                 router.is_some_and(|x| x.uses_relief(r.profile))
             });
             let used: Vec<_> = found.sets.iter().map(|n| &w.members[*n]).collect();
+            let base = w.fine_base().into_iter();
             let mut heights: Vec<Sampler> = used
                 .iter()
+                .copied()
+                .chain(base)
                 .filter_map(|d| d.terrain.as_ref())
                 .map(|t| Sampler::new(t, &shared.heights))
                 .collect();
