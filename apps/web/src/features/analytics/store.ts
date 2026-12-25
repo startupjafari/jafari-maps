@@ -49,6 +49,8 @@ export function choose(hexes: Hexes) {
   memory.set({ last: next });
   refine({ hexes: next });
 }
+/** Objects of no layer: there is nothing to count, so nothing is on the map. */
+export const isEmpty = (h: Hexes) => ofObjects(h.measure) && !Object.keys(h.layers).length;
 export function takeOff() {
   memory.set({ last: nav.get().hexes ?? memory.get().last });
   refine({ hexes: null });
@@ -59,7 +61,11 @@ export function chooseLayer(hexes: Hexes, id: string, choice: LayerChoice) {
   if (choice !== false && !(id in hexes.layers) && Object.keys(rest).length >= MAX_LAYERS) return void toast(t().catalog.limit(MAX_LAYERS), { tone: 'error' });
   // The order stays: the address does not change without a reason.
   const measure = ofObjects(hexes.measure) ? hexes.measure : 'count';
-  choose({ ...hexes, measure, layers: choice === false ? rest : { ...hexes.layers, [id]: choice } });
+  const next = { ...hexes, measure, layers: choice === false ? rest : { ...hexes.layers, [id]: choice } };
+  if (!isEmpty(next)) return choose(next);
+  // The last layer is off: the plate leaves the map with it.
+  takeOff();
+  memory.set({ last: next });
 }
 
 // ------------------------------------------------------------------ answer --

@@ -2,6 +2,7 @@ import { IconButton, Mark, toast } from '@jafari/maps-ui';
 import { Bookmark, ChartColumn, Clapperboard, Info, Layers, LocateFixed, Minus, Navigation2, Plus, Route, Ruler, Siren, SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import { type CSSProperties, useState } from 'react';
 import { useLang, useT, t as dict } from '../../i18n';
+import { isEmpty } from '../analytics/store';
 import { analyticsDict } from '../../i18n/analytics';
 import { tourDict } from '../../i18n/tour';
 import { num } from '../../i18n/plural';
@@ -93,7 +94,7 @@ export function MapControls() {
 function AnalyticsButton() {
   const label = analyticsDict[useLang()].title;
   const map = useMap();
-  const on = useNav((n) => n.panel === 'analytics' || n.hexes !== null);
+  const on = useNav((n) => n.panel === 'analytics' || (n.hexes !== null && !isEmpty(n.hexes)));
   const open = useNav((n) => n.panel === 'analytics');
   return <IconButton id="mode-analytics" label={label} icon={ChartColumn} disabled={!map} aria-pressed={on} aria-expanded={open} aria-controls={open ? 'sheet' : undefined} onClick={() => go({ panel: open ? null : 'analytics' })} />;
 }

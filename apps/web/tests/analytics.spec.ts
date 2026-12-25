@@ -84,6 +84,19 @@ test('one press answers the question, and the plate names what was asked', async
   await expect(bar(page).getByRole('button', { name: /^Аптеки/ })).toBeVisible();
 });
 
+test('with nothing to count there is no plate on the map', async ({ page }) => {
+  await open(page, '&an=cells.count');
+  await expect(page.locator('#mode-analytics')).toHaveAttribute('aria-pressed', 'false');
+  await expect(bar(page)).toBeHidden();
+  await page.goto(AT + '&p=analytics&an=cells.count&al=pharmacies');
+  await expect(sheet(page)).toContainText('154 объекта');
+  await sheet(page).getByText('Другие слои или несколько сразу').click();
+  await sheet(page).getByRole('switch', { name: 'Аптеки' }).click();
+  await expect(page).not.toHaveURL(/an=/);
+  await sheet(page).getByRole('button', { name: 'Закрыть' }).click();
+  await expect(bar(page)).toBeHidden();
+});
+
 test('the same question is asked with the tag of its answer', async ({ page }) => {
   const counts = await open(page, '&p=analytics&an=cells.count&al=food');
   await expect(sheet(page)).toContainText('154 объекта');

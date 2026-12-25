@@ -7,7 +7,7 @@ import { go, type Hexes, useNav } from '../../lib/nav';
 import { useCatalog } from '../layers/store';
 import { Strip } from './Legend';
 import { ofObjects } from './model';
-import { NOTHING, takeOff, useHexes } from './store';
+import { isEmpty, NOTHING, takeOff, useHexes } from './store';
 
 /** Over the map while something is counted on it: colours say nothing without their numbers. */
 export function AnalyticsBar() {
@@ -16,7 +16,7 @@ export function AnalyticsBar() {
   const panel = useNav((n) => n.panel);
   const { shown, loading, error } = useHexes((s) => s);
   const name = useSubject(hexes ?? NOTHING);
-  if (!hexes || panel === 'analytics') return null;
+  if (!hexes || isEmpty(hexes) || panel === 'analytics') return null;
   const open = () => go({ panel: 'analytics' });
   return (
     <section className="over" aria-label={c.bar}>
