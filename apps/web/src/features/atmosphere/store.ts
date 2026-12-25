@@ -4,7 +4,7 @@ import { type Settings, settings, STYLE_FACTS, useSettings, useStyle } from '../
 import { createStore, useStore } from '../../lib/store';
 import { cameraStore } from '../../map/controller';
 import { useCatalog } from '../layers/store';
-import { groundPicture } from '../view/ground';
+import { groundPictures } from '../view/ground';
 
 /** `at`: a moment of its own, from the address; it goes before what is kept in the browser. */
 export type SunChoice = 'off' | 'now' | 'at';
@@ -71,7 +71,7 @@ export function useGlobePictures(): { day: CatalogLayer | null; night: CatalogLa
   const globe = useSettings((s) => s.projection === 'globe');
   const far = useStore(cameraStore, (c) => shown(c.zoom) > 0);
   const picture = useSettings((s) => s.atmosphere.picture);
-  const own = STYLE_FACTS[useStyle()].picture && !!groundPicture(list ?? []);
+  const own = STYLE_FACTS[useStyle()].picture && groundPictures(list ?? []).length > 0;
   const sun = useSun().choice !== 'off';
   return { day: globe && far && picture && !own ? dayPicture(list) : null, night: globe && far && sun ? nightPicture(list) : null, wanted: globe && (picture || sun) };
 }

@@ -9,7 +9,7 @@ import { MAP_STYLES } from '../../lib/nav';
 import { chooseStyle, type Settings, STYLE_FACTS, useStyle, useWantedStyle } from '../../lib/settings';
 import { Fresh } from '../layers/Fresh';
 import { followCatalog, useCatalog } from '../layers/store';
-import { groundPicture } from './ground';
+import { groundPictures } from './ground';
 import light from './previews/light.webp';
 import midnight from './previews/midnight.webp';
 import mono from './previews/mono.webp';
@@ -34,9 +34,10 @@ export function StylePicker() {
   const dataset = useDataset();
   const { catalog, error } = useCatalog((s) => s);
   useEffect(followCatalog, []);
-  const picture = catalog && groundPicture(catalog.layers);
+  // The sharpest first.
+  const pictures = catalog ? groundPictures(catalog.layers).reverse() : [];
   const value = wanted === 'system' ? wanted : shown;
-  const closed = (c: Choice) => c === 'satellite' && !picture;
+  const closed = (c: Choice) => c === 'satellite' && !pictures.length;
 
   const keys = (e: KeyboardEvent<HTMLElement>) => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
@@ -74,13 +75,14 @@ export function StylePicker() {
           </button>
         ))}
       </div>
-      {STYLE_FACTS[shown].picture && picture?.raster && (
-        <p className="muted small">
-          {v.picture}: {nameOf(picture.names, lang, picture.id)}. <Fresh time={picture.time} />. {v.blurred(Math.max(picture.raster.maxZoom, picture.raster.detail?.maxZoom ?? 0))}
-        </p>
-      )}
+      {STYLE_FACTS[shown].picture &&
+        pictures.map((l) => (
+          <p className="muted small" key={l.id}>
+            {v.picture}: {nameOf(l.names, lang, l.id)}. <Fresh time={l.time} />. {v.blurred(Math.max(l.raster!.maxZoom, l.raster!.detail?.maxZoom ?? 0))}
+          </p>
+        ))}
       {Object.keys(STYLE_FACTS[shown].relief).length > 0 && dataset && !dataset.terrain && <p className="muted small">{v.noHeights}</p>}
-      {!picture && (
+      {!pictures.length && (
         <p className="muted small" id={why}>
           {catalog && !catalog.preparing ? v.noPicture : error && error.code !== 'preparing' ? v.unknown : v.looking}
           {wanted === 'satellite' && shown !== 'satellite' && ` ${v.instead}`}
