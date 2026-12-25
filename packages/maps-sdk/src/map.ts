@@ -629,8 +629,10 @@ class WebMap implements JafariMap {
   private pushOverlay(e: Engine, id: string, o: FlatOverlay): void {
     e.set_overlay(id, o.kind, o.coords, o.parts, o.polygons, o.color, o.width, o.outlineColor, o.outline, o.order);
     const s = o.style;
-    if (s) e.style_overlay(id, s.counts, s.colors, s.widths, s.icons, s.names, s.ink);
+    if (s) e.style_overlay(id, s.counts, s.colors, s.widths, s.icons, s.names, s.ink, s.inks);
     if (o.cluster) e.cluster_overlay(id, o.cluster.radius, o.cluster.maxZoom, o.cluster.minPoints, o.cluster.textColor);
+    const r = o.rings;
+    if (r) e.ring_overlay(id, r.ends, r.partColors, r.partCounts, r.colors, r.background, r.track);
   }
 
   setImageOverlay(id: string, o: ImageOverlay | null): void {
@@ -683,13 +685,14 @@ class WebMap implements JafariMap {
     finite(...point, radius);
     const v = this.engine.query_overlays(point[0], point[1], radius);
     const out: OverlayHit[] = [];
-    for (let i = 0; i + 10 < v.length; i += 11) {
+    for (let i = 0; i + 11 < v.length; i += 12) {
       const [kind, count, index, zoom, lng, lat, w, s, e, n] = v.slice(i + 1, i + 11) as [number, number, number, number, number, number, number, number, number, number];
       out.push({
         overlay: v[i] as string,
         type: kind === 0 ? 'line' : kind === 1 ? 'area' : count > 1 ? 'cluster' : 'point',
         index: index < 0 ? null : index,
         count,
+        members: Array.from(v[i + 11] as Uint32Array),
         position: [lng, lat],
         bounds: [w, s, e, n],
         zoom: zoom < 0 ? null : zoom,

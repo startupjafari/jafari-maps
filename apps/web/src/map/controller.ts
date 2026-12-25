@@ -283,6 +283,8 @@ export function useMapColors() {
       routeAlt: hex('--jm-route-alt'),
       measure: hex('--jm-measure'),
       casing: hex('--jf-bg'),
+      surface: hex('--jf-surface'),
+      track: hex('--jf-border-strong'),
       text: hex('--jf-text'),
     };
   }, [theme]);

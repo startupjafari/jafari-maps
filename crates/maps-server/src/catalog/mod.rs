@@ -21,7 +21,7 @@ use index::{Columns, LayerIndex, WorldBox, intersects};
 use marks::{Drawn, Group, Grouper, MAX_SHAPES, MAX_VERTICES, Window, draw};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use table::{CategoryDef, LAYERS, LayerDef, Names3};
 
 pub const LANGS: [&str; 3] = ["kk", "ru", "en"];
@@ -213,10 +213,13 @@ pub struct Mark {
     size: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     bounds: Option<[f64; 4]>,
+    /// Objects of a group by category; those without one are left out.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    by: BTreeMap<String, u32>,
 }
 
 impl Mark {
-    fn group(g: &Group) -> Self {
+    fn group(g: &Group, by: BTreeMap<String, u32>) -> Self {
         Self {
             at: g.at(),
             n: g.n,
@@ -226,6 +229,7 @@ impl Mark {
             color: None,
             size: None,
             bounds: g.bounds(),
+            by,
         }
     }
 }
@@ -330,7 +334,11 @@ pub fn map_marks(parts: &[Part], ask: &Ask) -> geoformat::Result<Marks> {
             match extent.filter(|e| shapes && marks::shows(e, w.zoom)) {
                 Some(e) if inside => drawn.push(((e[2] - e[0]).max(e[3] - e[1]), n, i)),
                 Some(_) => {}
-                None if intersects(&w.cells, &[x, y, x, y]) => grouper.add(at, n << PART | i),
+                None if intersects(&w.cells, &[x, y, x, y]) => {
+                    // Categories of a layer are the same in every dataset.
+                    let known = usize::from(category) < wanted.len();
+                    grouper.add(at, n << PART | i, known.then_some(category.into()));
+                }
                 None => {}
             }
         });
@@ -349,16 +357,24 @@ pub fn map_marks(parts: &[Part], ask: &Ask) -> geoformat::Result<Marks> {
     };
     let id_of =
         |n: usize, i: usize| crate::features::format_id(geocore::FeatureId(columns[n].ids[i]));
-    let (groups, mut truncated) = grouper.finish();
+    let groups = grouper.finish();
+    let mut truncated = groups.more;
     for (n, (p, c)) in parts.iter().zip(&columns).enumerate() {
-        let alone = groups.iter().filter(|g| g.n == 1 && g.first >> PART == n);
+        let alone = groups
+            .list
+            .iter()
+            .filter(|g| g.n == 1 && g.first >> PART == n);
         let alone: Vec<usize> = alone.map(|g| g.first & ((1 << PART) - 1)).collect();
         p.index.names_ahead(c, &alone);
     }
+    let all = parts.first().map_or(&[][..], |p| &p.view.categories);
     let marks = groups
+        .list
         .iter()
         .map(|g| {
-            let mut m = Mark::group(g);
+            let by = groups.by(g);
+            let by = by.filter_map(|(c, n)| Some((all.get(usize::from(c))?.id.to_owned(), n)));
+            let mut m = Mark::group(g, by.collect());
             if g.n == 1 {
                 let (n, i) = (g.first >> PART, g.first & ((1 << PART) - 1));
                 m.id = Some(id_of(n, i));
@@ -533,6 +549,7 @@ pub fn source_marks(
     let read = places.len() as u64;
     let mut truncated = places.len() > SOURCE_LIMIT;
     places.truncate(SOURCE_LIMIT);
+    let numbers: HashMap<&str, u16> = d.categories.iter().map(|c| &*c.id).zip(0..).collect();
     let (mut total, mut repeated) = (0, 0);
     let mut grouper = Grouper::new(w);
     let mut drawn = Vec::new();
@@ -552,7 +569,8 @@ pub fn source_marks(
             let middle = Coord::from_degrees((west + east) / 2.0, (south + north) / 2.0);
             let at = WorldPoint::from_coord(middle);
             if intersects(&w.cells, &[at.x, at.y, at.x, at.y]) {
-                grouper.add(at, i);
+                let category = p.category.as_ref().and_then(|c| numbers.get(&**c));
+                grouper.add(at, i, category.copied());
             }
         } else if inside {
             drawn.push(((b[2] - b[0]).max(b[3] - b[1]), i));
@@ -588,12 +606,14 @@ pub fn source_marks(
             id: o.id,
         });
     }
-    let (groups, more) = grouper.finish();
-    let single: Vec<_> = groups.iter().filter(|g| g.n == 1).collect();
+    let groups = grouper.finish();
+    let single: Vec<_> = groups.list.iter().filter(|g| g.n == 1).collect();
     let wanted: Vec<_> = single.iter().map(|g| &places[g.first]).collect();
     let mut single = engine.objects_at(&d.id, &wanted)?.into_iter();
-    let marks = groups.iter().map(|g| {
-        let mut m = Mark::group(g);
+    let marks = groups.list.iter().map(|g| {
+        let by = groups.by(g);
+        let by = by.map(|(c, n)| (d.categories[usize::from(c)].id.clone(), n));
+        let mut m = Mark::group(g, by.collect());
         if g.n == 1
             && let Some(o) = single.next().flatten()
         {
@@ -607,7 +627,7 @@ pub fn source_marks(
     });
     Ok(Marks {
         total,
-        truncated: truncated || more,
+        truncated: truncated || groups.more,
         repeated,
         repeated_all: 0,
         read,

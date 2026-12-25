@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { joinMarks, type Mark, NO_MARKS, readCatalog, readMarks } from '../../lib/catalog';
+import { joinMarks, NO_MARKS, readCatalog, readMarks } from '../../lib/catalog';
 import { MarkCache, widen } from './cache';
-import { classOpacity, draw, textOn } from './draw';
-import { markRadius, spread } from './spread';
+import { classOpacity, draw } from './draw';
+import { textOn } from './paint';
 
 const marks = (n: number) => ({ ...NO_MARKS, total: n });
 
@@ -35,42 +35,20 @@ describe('the cache of marks', () => {
     expect(c.find('a', { bbox: [-179, -18, -178, -16], zoom: 6 })?.total).toBe(1);
     expect(c.find('a', { bbox: [-170, -18, -169, -16], zoom: 6 })).toBeNull();
     const one = { ...NO_MARKS, total: 1, repeatedAll: 5 };
-    expect(joinMarks({ a: one, b: one }, { a: { ...one, partial: true } })).toEqual({ a: { ...one, total: 2, repeated: 0, partial: true }, b: one });
+    expect(joinMarks({ a: one, b: one }, { a: { ...one, partial: true } }, { zoom: 3, among: 2 })).toEqual({ a: { ...one, total: 2, repeated: 0, partial: true }, b: one });
+  });
+  it('takes a group that came with both sides of the 180th meridian once, the fuller one', () => {
+    const side = (...m: object[]) => readMarks({ layers: { a: { total: 1, marks: m } } });
+    // A cell of 136 px at zoom 0 is 95 degrees.
+    const [east, west] = [side({ at: [20, 10], n: 990, bounds: [0, 0, 20, 20] }, { at: [170, 10], n: 5 }), side({ at: [22, 11], n: 1000, bounds: [0, 0, 21, 20] }, { at: [-170, 10], id: 'n1' })];
+    const grid = { zoom: 0, among: 2 };
+    expect(joinMarks(east, west, grid).a!.marks.map((m) => m.n).sort((a, b) => a - b)).toEqual([1, 5, 1000]);
+    // One by one: only the same objects are repeated.
+    const lone = [side({ at: [180, 1], id: 'n1' }), side({ at: [180, 1], id: 'n1' }, { at: [180, 1], id: 'n2' })] as const;
+    expect(joinMarks(...lone, { zoom: 17, among: 1 }).a!.marks.map((m) => m.id)).toEqual(['n1', 'n2']);
   });
   it('does not leave the world', () => {
     expect(widen([-179, -84, 179, 84])).toEqual([-180, -85.0511, 180, 85.0511]);
-  });
-});
-
-describe('marks are moved apart', () => {
-  const grid = { zoom: 14, among: 4 };
-  const world = 512 * 2 ** 14;
-  const px = ([lon, lat]: readonly [number, number]) => [((lon + 180) / 360) * world, (0.5 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / (2 * Math.PI)) * world] as const;
-  const at = (x: number, y: number): [number, number] => [(x / world) * 360 - 180, (Math.atan(Math.sinh((0.5 - y / world) * 2 * Math.PI)) * 180) / Math.PI];
-  const mark = (x: number, y: number, n = 1): Mark => ({ at: at(x, y), n, id: n === 1 ? 'n1' : null, name: '', category: null, color: null, size: null, bounds: null });
-  // The corner of a cell of 192 px somewhere in the middle of the world.
-  const [X, Y] = [192 * 30000, 192 * 15000];
-  const layers = Array.from({ length: 4 }, (_, l) =>
-    Array.from({ length: 6 }, (_, i) => mark(X + 192 * (i % 3) + ((l * 37 + i * 61) % 190), Y + 192 * Math.floor(i / 3) + ((l * 53 + i * 17) % 190), 2 + ((l * 7 + i) % 40))),
-  );
-
-  it('so that no group lies on another, not even across cells', () => {
-    const out = spread(layers, grid);
-    const all = out.flatMap((l, i) => l.map((p, k) => ({ p: px(p), r: markRadius(layers[i]![k]!) })));
-    for (const [i, a] of all.entries()) for (const b of all.slice(0, i)) expect(Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1])).toBeGreaterThan(a.r + b.r);
-  });
-  it('the same way in every window', () => {
-    const whole = spread(layers, grid);
-    // Only the first column of cells is loaded, in another order.
-    const part = spread(layers.map((l) => [l[3]!, l[0]!]), grid);
-    part.forEach((l, i) => expect(l).toEqual([whole[i]![3], whole[i]![0]]));
-  });
-  it('and a lone object still covers its place', () => {
-    const lone = [[mark(X + 1, Y + 1)], [mark(X + 3, Y + 3, 9)]];
-    const [[a], [b]] = spread(lone, grid) as [[[number, number]], [[number, number]]];
-    expect(Math.hypot(px(a)[0] - X - 1, px(a)[1] - Y - 1)).toBeLessThan(markRadius(lone[0]![0]!) + 2);
-    expect(Math.hypot(px(a)[0] - px(b)[0], px(a)[1] - px(b)[1])).toBeGreaterThan(markRadius(lone[0]![0]!) + markRadius(lone[1]![0]!));
-    expect(spread(lone, { ...grid, zoom: 17 })).toEqual(lone.map((l) => l.map((m) => m.at)));
   });
 });
 
@@ -84,10 +62,12 @@ describe('drawing', () => {
   const food = layers[0]!;
   const m = readMarks({ layers: { food: { total: 38, marks: [{ at: [76, 43], n: 1, id: 'n1', category: 'cafe' }, { at: [77, 43], n: 37, bounds: [76, 42, 78, 44] }] } } });
   it('gives the map one value for every point', () => {
-    // A dark mark has a white sign, a light one a black number: two overlays, each with its own marks.
-    const [black, white] = draw(food, m.food!, '#ffffff').points;
-    expect(black).toMatchObject({ of: [1], overlay: { counts: [37], colors: ['#ea580c'], icons: [''], widths: [24], textColor: '#000000' } });
-    expect(white).toMatchObject({ of: [0], overlay: { counts: [1], colors: ['#112233'], icons: ['food'], widths: [24], textColor: '#ffffff' } });
+    // A dark mark has a white sign, a light one a black one.
+    const two = readMarks({ layers: { food: { marks: [{ at: [76, 43], id: 'n1', category: 'cafe' }, { at: [77, 43], id: 'n2' }] } } }).food!;
+    const near = { colors: ['#112233', '#ea580c'], icons: ['food', 'food'], widths: [24, 24], textColors: ['#ffffff', '#000000'] };
+    expect(draw(food, two, '#ffffff').points).toMatchObject(near);
+    expect(draw(food, { ...two, grid: { zoom: 17, among: 1 } }, '#ffffff').points).toMatchObject(near);
+    expect(draw(food, { ...two, grid: { zoom: 16, among: 1 } }, '#ffffff').points, 'farther they are among the rings').toBeNull();
   });
   it('writes on a colour so that it reads', () => {
     const part = (c: string, i: number) => {

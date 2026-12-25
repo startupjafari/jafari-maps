@@ -137,7 +137,7 @@ export class FakeLayers {
         const shift = (id.length % 5) * 0.002;
         const marks = [
           { at: [76.94 + shift, 43.2435], n: 1, id: 'n1', name: `Первый (${id})`, category: only?.split('+')[0] ?? 'school', color: null },
-          { at: [76.95 + shift, 43.2425], n: 37, id: null, bounds: [76.945 + shift, 43.24, 76.955 + shift, 43.245] },
+          { at: [76.95 + shift, 43.2425], n: 37, id: null, bounds: [76.945 + shift, 43.24, 76.955 + shift, 43.245], by: id === 'education' ? { school: 20, kindergarten: 12, college: 4 } : undefined },
         ].filter((m) => !q || (m.name ?? '').toLowerCase().includes(q));
         layers[id] = { total: marks.reduce((s, m) => s + m.n, 0), truncated: id === 'food', marks, shapes: [] };
       }

@@ -134,6 +134,35 @@ test('a mark opens its card, a group comes apart', async ({ page }) => {
   await expect(page).toHaveURL(/at=43\.24\d*,76\.95\d*,1[5-8]/);
 });
 
+test('groups of all layers are one ring, which tells what it is made of and comes closer', async ({ page }) => {
+  const fake = new FakeLayers();
+  await fake.install(page);
+  // The groups of the fake server, from the middle of the map at zoom 14.
+  const over = async () => {
+    const box = (await page.locator('#map').boundingBox())!;
+    return [box.x + box.width / 2 + 291, box.y + box.height / 2 - 115] as const;
+  };
+  const card = page.locator('#map > .jm-tip');
+  await page.goto(`/${AT}&l=education`);
+  await ready(page);
+  await expect.poll(() => fake.objects.length).toBe(1);
+  await page.waitForTimeout(700);
+  await page.mouse.move(...(await over()));
+  await expect(card).toContainText(/Образование: 37\sобъектов/);
+  await expect(card.locator('li')).toHaveText([/Школы20\D*54\s%/, /12\D*32\s%/, /4\D*11\s%/, /Другое1\D*3\s%/]);
+
+  await page.mouse.move(0, 0);
+  await page.goto(`/${AT}&l=education,food`);
+  await expect.poll(() => fake.objects.at(-1)?.get('layers')).toMatch(/food/);
+  expect(fake.objects.at(-1)!.get('among'), 'the grid does not grow with the layers').toBe('1');
+  await page.waitForTimeout(700);
+  await page.mouse.move(...(await over()));
+  await expect(card).toContainText(/74\sобъекта/);
+  await expect(card.locator('li')).toHaveCount(2);
+  await page.mouse.click(...(await over()));
+  await expect(page).toHaveURL(/at=43\.24\d*,76\.9[56]\d*,1[5-8]/);
+});
+
 test('an earthquake has a title in the language of the reader, a distance that is ours and the words of the source', async ({ page }) => {
   const fake = new FakeLayers();
   fake.layers.find((l) => l.id === 'quakes')!.same_event = 'earthquakes';

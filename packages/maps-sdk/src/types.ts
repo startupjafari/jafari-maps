@@ -154,8 +154,40 @@ export interface PointsOverlay extends OverlayBase {
   icons?: readonly (OverlayIcon | ClassName | (string & {}))[];
   /** Colour of numbers and signs, default white. */
   textColor?: string;
+  /**
+   * One for every point instead of `textColor`. A ring made of points alone (see `rings`) keeps `textColor`: its number lies on the
+   * background of the rings.
+   */
+  textColors?: readonly string[];
   /** Crowded points become one disc with their number, which falls apart as the map comes closer. */
   cluster?: boolean | ClusterOptions;
+  /**
+   * Ready groups (`counts` above 1) as rings that show what they are made of. `counts` are full numbers, the map shortens them:
+   * `539K`; `widths` are outer diameters, `textColor` colours the number, the outline is not used. Rings never lie on each other:
+   * when the view brings them together, the larger one takes the other in. Another `setOverlay` with the same id moves the old rings
+   * into the new ones. Not together with `cluster`.
+   */
+  rings?: RingOptions;
+}
+export interface RingPart {
+  /** Number in `RingOptions.colors`. */
+  color: number;
+  count: number;
+}
+export interface RingOptions {
+  /**
+   * One list for every point, clockwise from the top. What lacks to its `counts` stays track.
+   *
+   * A point with the count 1 is drawn as without `rings`. With one part `{ color, count: 1 }` it also gives way: a ring that comes to lie on
+   * it takes it in, and such points that lie on each other become a ring. With an empty list it stays wherever it is.
+   */
+  parts: readonly (readonly RingPart[])[];
+  /** Up to 255, `#rrggbbaa` is possible. */
+  colors: readonly string[];
+  /** Below the number. */
+  background: string;
+  /** Below the parts and between them. */
+  track: string;
 }
 export interface ClusterOptions {
   /** CSS pixels around a point that its group takes in, 1..512, default 48. */
@@ -196,9 +228,11 @@ export interface OverlayHit {
   index: number | null;
   /** Points in a group; otherwise 1. */
   count: number;
+  /** Of a ring: numbers of all points in it, `index` and those it has taken in, lone ones too. Otherwise empty. */
+  members: readonly number[];
   /** Of the point or the group; the nearest place of the line; the asked place in the area. */
   position: LngLat;
-  /** Box around the points, the line or the polygon, for `fitBounds`. A ready group knows only its own place. */
+  /** Box around the points, the line or the polygon, for `fitBounds`. A ready group knows only its own place, a ring also those of its `members`. */
   bounds: Bounds;
   /** Zoom at which a group made by `cluster` falls apart, otherwise `null`. */
   zoom: number | null;

@@ -115,6 +115,22 @@ test('kinds of tiles with the same place are different tiles', async () => {
   s.loader.close();
 });
 
+test('rings: parts are flattened and checked', () => {
+  const rings = { parts: [[{ color: 1, count: 6 }, { color: 0, count: 4 }], [], [{ color: 0, count: 2 }]], colors: ['#fff', '#ff000080'], background: '#0f1622d0', track: '#ffffff40' };
+  const base = { type: 'points', coordinates: [[1, 2], [3, 4], [5, 6]], counts: [10, 1, 2], color: '#fff' };
+  const r = flatten({ ...base, rings }).rings;
+  assert.deepEqual([[...r.ends], [...r.partColors], [...r.partCounts]], [[2, 2, 3], [1, 0, 0], [6, 4, 2]]);
+  assert.deepEqual([...r.colors], [255, 255, 255, 255, 255, 0, 0, 128]);
+  assert.equal(flatten(base).rings, null);
+  const bad = [{ parts: [[]] }, { colors: ['#fff'] }, { parts: [[{ color: 0, count: -1 }], [], []] }, { track: 'red' }];
+  for (const b of bad) assert.throws(() => flatten({ ...base, rings: { ...rings, ...b } }), TypeError);
+  const inks = flatten({ ...base, textColors: ['#fff', '#000', '#ff0000'] }).style.inks;
+  assert.deepEqual([...inks], [255, 255, 255, 255, 0, 0, 0, 255, 255, 0, 0, 255]);
+  assert.throws(() => flatten({ ...base, textColors: ['#fff'] }), TypeError);
+  assert.throws(() => flatten({ ...base, rings, cluster: true }), TypeError);
+  assert.throws(() => flatten({ ...base, counts: undefined, rings }), TypeError);
+});
+
 test('groups of points: options are checked', () => {
   const points = (cluster) => flatten({ type: 'points', coordinates: [[71, 51]], color: '#fff', cluster });
   assert.equal(points(undefined).cluster, null);

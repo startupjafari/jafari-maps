@@ -30,6 +30,10 @@ use std::sync::Arc;
 const MAX_LAYERS: usize = 12;
 const MAX_CATEGORIES: usize = 64;
 
+/// Changes with the form of the answer about objects: a browser must not be
+/// told that its old one is still good.
+pub const OBJECTS_FORMAT: &[u8] = b"objects 2";
+
 /// Datasets asked to get ready by one request.
 const WANTED: usize = 4;
 
@@ -375,12 +379,13 @@ pub async fn objects(
     }
     let lang = lang(q.lang)?;
     let lang = LANGS.iter().position(|l| *l == lang).unwrap_or(1);
-    let maps = maps(&app, q.dataset.as_deref(), Some(bbox))?;
     let among = q.among.unwrap_or(asked.len());
     if !(1..=MAX_LAYERS).contains(&among) {
         return Err(ApiError::bad_request("among is 1 to 12"));
     }
     let window = Window::new(bbox, q.zoom, among);
+    // Groups are of whole cells: a country that only reaches one of them counts.
+    let maps = maps(&app, q.dataset.as_deref(), Some(window.cells_bbox()))?;
     let with = parse_with(q.with.as_deref().unwrap_or("[]")).ok_or_else(|| {
         ApiError::bad_request("with is a JSON list of up to 12 {layer, categories, q}")
     })?;
@@ -398,6 +403,7 @@ pub async fn objects(
     let etag = match maps.list.is_empty() {
         false if same_for_all && waiting == 0 => {
             let mut h = blake3::Hasher::new();
+            h.update(OBJECTS_FORMAT);
             if let Some(w) = &maps.world {
                 h.update(w.version.as_bytes());
             }

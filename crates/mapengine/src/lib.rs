@@ -21,6 +21,7 @@ pub mod prepare;
 pub mod relief;
 #[cfg(feature = "render")]
 pub mod render;
+pub mod rings;
 pub mod sdf;
 pub mod style;
 pub mod terrain;

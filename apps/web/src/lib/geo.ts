@@ -169,3 +169,11 @@ export function centreFor(p: LngLat, zoom: number, bearing: number, [dx, dy]: re
   const y = 0.5 - Math.asinh(Math.tan((p[1] * Math.PI) / 180)) / (2 * Math.PI) - (dx * Math.sin(a) + dy * Math.cos(a)) / world;
   return [((((x * 360) % 360) + 360) % 360) - 180, (Math.atan(Math.sinh((0.5 - y) * 2 * Math.PI)) * 180) / Math.PI];
 }
+
+/** The zoom at which the box, seen on a map turned by `bearing`, is as large as this many pixels: `View::fit` of the engine. */
+export function zoomFor([w, s, e, n]: Bounds, width: number, height: number, bearing = 0): number {
+  const y = (lat: number) => Math.asinh(Math.tan(lat * rad)) / (2 * Math.PI);
+  const [bx, by] = [(e - w) / 360, y(n) - y(s)];
+  const [sin, cos] = [Math.abs(Math.sin(bearing * rad)), Math.abs(Math.cos(bearing * rad))];
+  return Math.log2(Math.min(Math.max(32, width) / (bx * cos + by * sin), Math.max(32, height) / (bx * sin + by * cos)) / 512);
+}

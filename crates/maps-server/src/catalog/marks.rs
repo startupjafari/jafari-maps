@@ -6,6 +6,7 @@ use geocore::mercator::WorldPoint;
 use geocore::{BBox, Coord, Geometry};
 use serde::Serialize;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 /// Marks of one layer in one answer.
 pub const MAX_MARKS: usize = 2000;
@@ -101,6 +102,8 @@ impl Window {
 pub struct Group {
     pub n: u32,
     pub first: usize,
+    /// Its first [`Tally`]; [`NONE`]: no object has a category.
+    tally: u32,
     sum: [u64; 2],
     bounds: WorldBox,
 }
@@ -126,75 +129,149 @@ impl Group {
         (self.n > 1).then(|| [nw.lon_deg(), se.lat_deg(), se.lon_deg(), nw.lat_deg()])
     }
 
-    fn join(&mut self, o: &Self) {
-        self.n += o.n;
-        self.first = self.first.min(o.first);
-        self.sum = [self.sum[0] + o.sum[0], self.sum[1] + o.sum[1]];
-        let (a, b) = (self.bounds, o.bounds);
-        self.bounds = [
-            a[0].min(b[0]),
-            a[1].min(b[1]),
-            a[2].max(b[2]),
-            a[3].max(b[3]),
-        ];
+    fn take(&mut self, p: WorldPoint, object: usize) {
+        self.n += 1;
+        self.first = self.first.min(object);
+        self.sum = [self.sum[0] + u64::from(p.x), self.sum[1] + u64::from(p.y)];
+        let b = self.bounds;
+        self.bounds = [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)];
+    }
+}
+
+/// Objects of one category in one group, and the next category of the group.
+/// Lists in one array: a window may have as many cells as objects, and most
+/// of them have one category.
+struct Tally {
+    category: u16,
+    n: u32,
+    next: u32,
+}
+
+const NONE: u32 = u32::MAX;
+
+/// The groups, the largest first.
+pub struct Groups {
+    pub list: Vec<Group>,
+    /// Some did not fit.
+    pub more: bool,
+    tallies: Vec<Tally>,
+}
+
+impl Groups {
+    /// Categories of a group and their objects; nothing for a lone object.
+    pub fn by(&self, g: &Group) -> impl Iterator<Item = (u16, u32)> {
+        let first = if g.n > 1 { g.tally } else { NONE };
+        let of = |i: u32| self.tallies.get(i as usize);
+        std::iter::successors(of(first), move |t| of(t.next)).map(|t| (t.category, t.n))
     }
 }
 
 pub struct Grouper {
     cell: u32,
-    cells: HashMap<u64, Group>,
+    groups: Vec<Group>,
+    /// Cell to its group.
+    cells: HashMap<u64, u32>,
     /// Neighbours in the index are mostly in one cell.
-    last: Option<(u64, Group)>,
-    alone: Vec<Group>,
+    last: Option<(u64, u32)>,
+    /// Categories of the neighbours, and which of them there are: counted
+    /// here first, for the lists are slow.
+    run: [u32; 64],
+    seen: u64,
+    tallies: Vec<Tally>,
 }
 
 impl Grouper {
     pub fn new(w: &Window) -> Self {
         Self {
             cell: w.cell,
+            groups: Vec::new(),
             cells: HashMap::new(),
             last: None,
-            alone: Vec::new(),
+            run: [0; 64],
+            seen: 0,
+            tallies: Vec::new(),
         }
     }
 
-    pub fn add(&mut self, p: WorldPoint, object: usize) {
+    pub fn add(&mut self, p: WorldPoint, object: usize, category: Option<u16>) {
         let one = Group {
             n: 1,
             first: object,
+            tally: NONE,
             sum: [p.x.into(), p.y.into()],
             bounds: [p.x, p.y, p.x, p.y],
         };
         if self.cell == 1 {
-            self.alone.push(one);
+            self.groups.push(one);
             return;
         }
         let cell = u64::from(p.y / self.cell) << 32 | u64::from(p.x / self.cell);
-        match &mut self.last {
-            Some((c, g)) if *c == cell => g.join(&one),
-            last => {
-                if let Some((c, g)) = last.replace((cell, one)) {
-                    Self::put(&mut self.cells, c, g);
-                }
+        match self.last {
+            Some((c, at)) if c == cell => self.groups[at as usize].take(p, object),
+            _ => {
+                self.end_run();
+                let at = match self.cells.entry(cell) {
+                    Entry::Occupied(e) => {
+                        self.groups[*e.get() as usize].take(p, object);
+                        *e.get()
+                    }
+                    Entry::Vacant(e) => {
+                        self.groups.push(one);
+                        *e.insert(self.groups.len() as u32 - 1)
+                    }
+                };
+                self.last = Some((cell, at));
+            }
+        }
+        if let Some(c) = category {
+            if let Some(n) = self.run.get_mut(usize::from(c)) {
+                *n += 1;
+                self.seen |= 1 << c;
+            } else if let Some((_, at)) = self.last {
+                self.tally(at, c, 1);
             }
         }
     }
 
-    fn put(cells: &mut HashMap<u64, Group>, cell: u64, g: Group) {
-        cells.entry(cell).and_modify(|x| x.join(&g)).or_insert(g);
+    fn end_run(&mut self) {
+        let Some((_, at)) = self.last else { return };
+        while self.seen != 0 {
+            let c = self.seen.trailing_zeros();
+            self.seen &= self.seen - 1;
+            let n = std::mem::take(&mut self.run[c as usize]);
+            self.tally(at, c as u16, n);
+        }
     }
 
-    /// The groups, the largest first, and whether some did not fit.
-    pub fn finish(mut self) -> (Vec<Group>, bool) {
-        if let Some((c, g)) = self.last.take() {
-            Self::put(&mut self.cells, c, g);
+    fn tally(&mut self, group: u32, category: u16, n: u32) {
+        let first = self.groups[group as usize].tally;
+        let mut i = first;
+        while let Some(t) = self.tallies.get_mut(i as usize) {
+            if t.category == category {
+                t.n += n;
+                return;
+            }
+            i = t.next;
         }
-        let mut all = self.alone;
-        all.extend(self.cells.into_values());
-        all.sort_unstable_by_key(|g| (std::cmp::Reverse(g.n), g.first));
-        let more = all.len() > MAX_MARKS;
-        all.truncate(MAX_MARKS);
-        (all, more)
+        self.groups[group as usize].tally = self.tallies.len() as u32;
+        self.tallies.push(Tally {
+            category,
+            n,
+            next: first,
+        });
+    }
+
+    pub fn finish(mut self) -> Groups {
+        self.end_run();
+        let mut list = self.groups;
+        list.sort_unstable_by_key(|g| (std::cmp::Reverse(g.n), g.first));
+        let more = list.len() > MAX_MARKS;
+        list.truncate(MAX_MARKS);
+        Groups {
+            list,
+            more,
+            tallies: self.tallies,
+        }
     }
 }
 
@@ -426,6 +503,32 @@ mod tests {
             assert!(p.has(WorldPoint::from_coord(c(76.9, 43.2))));
             assert!(shows(&[0, 0, u32::MAX, 1], zoom));
         }
+    }
+
+    #[test]
+    fn categories_of_a_group() {
+        let w = Window::new([70.0, 40.0, 80.0, 50.0], 4.0, 1);
+        let mut g = Grouper::new(&w);
+        let p = |lon, lat| WorldPoint::from_coord(c(lon, lat));
+        // The cells alternate: a group goes on after another one.
+        for i in 0..30u16 {
+            g.add(p(76.9, 43.2), i.into(), (i % 3 > 0).then_some(i % 3));
+            // More categories than are counted ahead.
+            g.add(p(-76.9, -43.2), 100 + usize::from(i), Some(63 + i % 2));
+        }
+        g.add(p(0.1, 0.1), 500, Some(7));
+        let g = g.finish();
+        let got = g.list.iter().map(|x| {
+            let mut by: Vec<_> = g.by(x).collect();
+            by.sort_unstable();
+            (x.n, x.first, by)
+        });
+        let want = [
+            (30, 0, vec![(1, 10), (2, 10)]),
+            (30, 100, vec![(63, 15), (64, 15)]),
+            (1, 500, vec![]),
+        ];
+        assert_eq!(got.collect::<Vec<_>>(), want);
     }
 
     #[test]

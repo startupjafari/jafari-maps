@@ -13,6 +13,7 @@ use crate::picture::{Picture, Pictures};
 use crate::prepare::{LabelSource, Prepared, prepare_blob};
 use crate::relief::{self, Relief, Store};
 use crate::render::{Frame, GpuTile, ReliefFrame, Renderer};
+use crate::rings::Rings;
 use crate::style::{self, Group, Look, Palette, Row, Theme};
 use crate::terrain::{Terrain, prepare_terrain};
 use geocore::{Class, FeatureId, TileId};
@@ -506,6 +507,13 @@ impl Engine {
         self.dirty = true;
     }
 
+    /// Draws the ready groups of an overlay as rings; comes after its looks.
+    pub fn ring_overlay(&mut self, id: &str, r: Rings) {
+        self.overlays.ring(id, r);
+        self.names_give_way();
+        self.dirty = true;
+    }
+
     pub fn set_overlay_opacity(&mut self, id: &str, opacity: f32) {
         self.overlays.set_opacity(id, opacity);
         self.names_give_way();
@@ -978,6 +986,7 @@ impl Engine {
             .pictures
             .update(&view, self.frame, self.budget / PICTURE_SHARE);
 
+        let turning = self.overlays.animate(&view, ms, self.reduced_motion);
         let moved = self.placed_view != Some(self.camera);
         let waiting =
             (self.place_again || moved) && now - self.placed_at < PLACE_EVERY && self.moving();
@@ -1013,6 +1022,7 @@ impl Engine {
         let fading = self.labels.fade(ms, self.reduced_motion);
         // Another frame is due while labels fade or wait for placement.
         self.fading = fading
+            || turning
             || rising
             || waiting
             || self.place_again

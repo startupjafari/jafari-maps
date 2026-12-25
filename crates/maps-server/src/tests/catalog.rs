@@ -305,6 +305,29 @@ async fn marks_search_and_shapes() {
         .map(|m| m["n"].as_u64().unwrap())
         .sum();
     assert_eq!(n, 402);
+    // The categories of the groups and of the lone objects are all of them.
+    let mut by = std::collections::BTreeMap::<String, u64>::new();
+    for m in e["marks"].as_array().unwrap() {
+        assert_eq!(m.get("by").is_some(), m["n"] != 1, "{m}");
+        for (c, n) in m["by"].as_object().into_iter().flatten() {
+            *by.entry(c.clone()).or_default() += n.as_u64().unwrap();
+        }
+        if let Some(c) = m["category"].as_str() {
+            *by.entry(c.to_owned()).or_default() += 1;
+        }
+    }
+    assert_eq!(
+        json!(by),
+        json!({"school": 400, "college": 1, "university": 1})
+    );
+    // Only what was asked for.
+    let few = c
+        .get(&url("education:college+university", KZ, 0.0, ""))
+        .await
+        .json();
+    for m in get(&few, "education")["marks"].as_array().unwrap() {
+        assert_eq!(m["by"].get("school"), None, "{m}");
+    }
     assert_eq!(get(&r, "health")["total"], 2);
 
     // One school, close.
@@ -547,6 +570,25 @@ async fn hostile_requests() {
     let mut again = s.client().header("if-none-match", &tag);
     assert_eq!(again.get(&path).await.status, 304);
     assert_eq!(again.get(&url("education", KZ, 6.0, "")).await.status, 200);
+    // The tag of the same answer before groups had `by` is not good any more.
+    let data = s.handle.app.catalog.all();
+    let tag_with = |format: &[u8]| {
+        let mut h = blake3::Hasher::new();
+        h.update(format);
+        for d in &data {
+            h.update(d.signature().as_bytes());
+        }
+        let asked = vec![("education".to_owned(), Vec::<String>::new())];
+        let bbox = [46.0f64, 40.0, 88.0, 56.0].map(f64::to_bits);
+        let words = Vec::<String>::new();
+        let version = env!("CARGO_PKG_VERSION");
+        let rest = (version, &asked, bbox, (5u32, 1usize), &words, 1usize);
+        h.update(format!("{rest:?}").as_bytes());
+        format!("\"{}\"", &h.finalize().to_hex()[..32])
+    };
+    assert_eq!(tag, tag_with(crate::api::catalog::OBJECTS_FORMAT));
+    let mut stale = s.client().header("if-none-match", &tag_with(b""));
+    assert_eq!(stale.get(&path).await.status, 200);
     let r = c.get(&url("education,nothing", KZ, 5.0, "")).await;
     assert_eq!(r.header("cache-control"), "no-store");
 }
@@ -751,6 +793,26 @@ async fn sources_themes_and_who_sees_them() {
     let r = anybody.get(&url("quakes", KZ, 3.0, "")).await.json();
     let groups = r["layers"]["quakes"]["marks"].as_array().unwrap();
     assert_eq!((groups.len(), &groups[0]["n"]), (2, &json!(2)));
+    assert_eq!(groups[0]["by"], json!({"weak": 1, "strong": 1}));
+    assert_eq!(groups[1].get("by"), None);
+    for (layers, more, by) in [
+        ("quakes", "&q=place", json!({"weak": 1, "strong": 2})),
+        ("quakes:strong", "", json!({"strong": 2})),
+        ("theme-strong", "", json!({"strong": 2})),
+    ] {
+        // All in one cell.
+        let r = anybody
+            .get(&url(
+                layers,
+                "59,42,78,51",
+                0.0,
+                &format!("&among=12{more}"),
+            ))
+            .await
+            .json();
+        let id = layers.split(':').next().unwrap();
+        assert_eq!(r["layers"][id]["marks"][0]["by"], by, "{layers}: {r}");
+    }
 
     // Closed to all but administrators, a layer looks like one that is not there.
     let r = restrict.clone();

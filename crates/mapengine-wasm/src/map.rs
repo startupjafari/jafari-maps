@@ -12,6 +12,7 @@ use mapengine::picture::Picture;
 use mapengine::prepare::Prepared;
 use mapengine::relief::Relief;
 use mapengine::render::Renderer;
+use mapengine::rings::Rings;
 use mapengine::style::{Group, Palette, Part, Theme};
 use mapengine::terrain::Terrain;
 use std::cell::RefCell;
@@ -565,19 +566,24 @@ impl Map {
         icons: &[u8],
         names: Vec<String>,
         ink: &[f32],
+        inks: &[u8],
     ) -> Result<(), JsError> {
         let ink = ink
             .try_into()
             .map_err(|_| error("a colour needs four numbers"))?;
         let signs: Vec<Option<Icon>> = names.iter().map(|n| Icon::named(n)).collect();
         let sign = |i: &u8| *signs.get(usize::from(*i).checked_sub(1)?)?;
-        let colors = colors.as_chunks::<4>().0.iter();
+        let paint = |c: &[u8]| -> Vec<[f32; 4]> {
+            let c = c.as_chunks::<4>().0.iter();
+            c.map(|c| c.map(|v| f32::from(v) / 255.0)).collect()
+        };
         let styles = Styles {
             counts,
-            colors: colors.map(|c| c.map(|v| f32::from(v) / 255.0)).collect(),
+            colors: paint(colors),
             widths: widths.iter().map(|w| w.clamp(0.0, 512.0)).collect(),
             icons: icons.iter().map(sign).collect(),
             ink,
+            inks: paint(inks),
         };
         self.engine.style_overlay(id, styles);
         Ok(())
@@ -672,6 +678,36 @@ impl Map {
         Ok(())
     }
 
+    /// Draws the ready groups of an overlay that is already there as rings.
+    #[expect(clippy::too_many_arguments)]
+    pub fn ring_overlay(
+        &mut self,
+        id: &str,
+        ends: Vec<u32>,
+        part_colors: &[u8],
+        part_counts: &[u32],
+        colors: &[u8],
+        background: &[f32],
+        track: &[f32],
+    ) -> Result<(), JsError> {
+        let color = |c: &[f32]| {
+            c.try_into()
+                .map_err(|_| error("a colour needs four numbers"))
+        };
+        let colors = colors.as_chunks::<4>().0.iter();
+        let rings = Rings {
+            ends,
+            parts: (part_colors.iter().copied())
+                .zip(part_counts.iter().copied())
+                .collect(),
+            colors: colors.map(|c| c.map(|v| f32::from(v) / 255.0)).collect(),
+            background: color(background)?,
+            track: color(track)?,
+        };
+        self.engine.ring_overlay(id, rings);
+        Ok(())
+    }
+
     pub fn set_overlay_opacity(&mut self, id: &str, opacity: f32) {
         self.engine.set_overlay_opacity(id, opacity);
     }
@@ -679,7 +715,8 @@ impl Map {
     // ----------------------------------------------------------- queries --
 
     /// Overlay id, kind (as in `set_overlay`), count, index (-1 for a group
-    /// made here), zoom where such a group falls apart (otherwise -1), lng, lat, west, south, east, north for every hit.
+    /// made here), zoom where such a group falls apart (otherwise -1), lng, lat,
+    /// west, south, east, north, the points of a ring for every hit.
     pub fn query_overlays(&self, x: f64, y: f64, radius: f64) -> js_sys::Array {
         let out = js_sys::Array::new();
         for t in self.engine.overlays_at([x, y], radius) {
@@ -700,6 +737,7 @@ impl Map {
             ] {
                 out.push(&v.into());
             }
+            out.push(&js_sys::Uint32Array::from(&t.members[..]).into());
         }
         out
     }

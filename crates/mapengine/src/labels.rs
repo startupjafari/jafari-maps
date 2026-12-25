@@ -37,6 +37,8 @@ pub struct Quad {
     pub edge: [u8; 4],
     /// Glyph: field range in CSS pixels, halo width (0 = the glyph itself), 0.
     /// Box: corner radius, edge width, 1.
+    /// Arc around the top of a disc, `turn` moves its middle: half of its
+    /// angle, thickness, 2. Above π: the whole ring.
     pub shape: [f32; 3],
 }
 

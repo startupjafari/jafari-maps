@@ -13,3 +13,12 @@ export function nextTry(e: unknown, tries: number): number | null {
   if (pause === undefined || (e.retryAfter ?? 0) > PATIENCE) return null;
   return Math.max(pause, e.retryAfter ?? 0) * 1000;
 }
+
+const HOUR = 3600;
+/** Milliseconds before the catalogue is asked for again. Without one there is not a single layer, so also a server that is busy or
+ *  out of reach is asked soon, but later each time and never before it wants to be; `spread` 0..1 keeps the clients apart. */
+export function catalogTry(e: ApiError, tries: number, known: boolean, spread = Math.random()): number {
+  const passing = e.code === 'preparing' || (!known && (e.status >= 500 || e.status === 429 || e.code === 'offline'));
+  const pause = (passing && PAUSES[tries]) || 60;
+  return Math.max(pause * (1 + spread / 4), Math.min(HOUR, e.retryAfter ?? 0)) * 1000;
+}

@@ -1965,3 +1965,39 @@ button.row:hover,
     display: none;
   }
 }
+
+/* What a ring on the map is made of; a tooltip, see `.jm-tip`. */
+.ring-card {
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 10px 12px;
+}
+.ring-card ul {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 4px 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.ring-card li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+.ring-card li > .jm-num {
+  text-align: right;
+}
+.ring-card li > i {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--jf-radius-full);
+}
+.ring-card__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ring-card > .muted {
+  display: block;
+  margin-top: 4px;
+}

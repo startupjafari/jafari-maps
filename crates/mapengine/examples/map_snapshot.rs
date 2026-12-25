@@ -4,7 +4,7 @@
 //!          [lang=ru] [size=1280x800] [ratio=1] [globe] [route]
 //!          [terrain=TERRAIN.jgf] [shading] [contours] [surface]
 //!          [color=CLASS:RRGGBB]… [buildings=OPACITY] [points]
-//!          [marks] [icons] [picture] [class=NAME:OPACITY]…
+//!          [marks] [rings[=MS]] [icons] [picture] [class=NAME:OPACITY]…
 
 use geoformat::{Container, FileKind};
 use mapengine::camera::{Camera, Projection, World};
@@ -16,6 +16,7 @@ use mapengine::labels::Language;
 use mapengine::overlay::{Overlay, OverlayKind, Styles};
 use mapengine::picture::Picture;
 use mapengine::relief::Relief;
+use mapengine::rings::Rings;
 use mapengine::style::{Group, Palette, Part, Theme};
 
 #[path = "../tests/common/mod.rs"]
@@ -100,8 +101,88 @@ fn marks(e: &mut Engine, c: Camera, all: bool) {
             .map(Some)
             .collect(),
         ink: [1.0; 4],
+        ..Styles::default()
     };
     e.style_overlay("marks", styles);
+}
+
+/// `n` groups as rings, 96 pixels apart at the whole zoom.
+fn rings(e: &mut Engine, c: Camera, n: usize, theme: Theme) {
+    let whole = Camera {
+        zoom: c.zoom.floor(),
+        ..c
+    };
+    let counts: Vec<u32> = (0..n as u32)
+        .map(|i| [7, 48, 312, 1234, 12_345, 539_323, 1_234_567, 88][i as usize % 8] + i)
+        .zip(0..)
+        // Lone points as well.
+        .map(|(n, i)| if i % 3 == 1 { 1 } else { n })
+        .collect();
+    let points = Overlay {
+        kind: OverlayKind::Points,
+        parts: vec![grid(whole, n, 96.0)],
+        polygons: vec![],
+        color: [1.0; 4],
+        width: 40.0,
+        outline_color: [1.0; 4],
+        outline: 1.5,
+        order: 0,
+    };
+    e.set_overlay("rings", Some(points));
+    let color = |v: u32, a: f32| {
+        let [r, g, b] = mapengine::style::rgb(v);
+        [r, g, b, a]
+    };
+    let dark = matches!(theme, Theme::Dark);
+    let styles = Styles {
+        widths: counts
+            .iter()
+            .map(|n| match n {
+                1 => 24.0,
+                _ => 32.0 + 7.0 * (*n as f32).log10(),
+            })
+            .collect(),
+        icons: (0..n)
+            .map(|i| Some(Icon::ALL[i % Icon::ALL.len()]))
+            .collect(),
+        colors: vec![color(0xdb2777, 1.0); n],
+        inks: (counts.iter())
+            .map(|n| match (*n, dark) {
+                (1, _) | (_, true) => color(0xffffff, 1.0),
+                _ => color(0x0f1622, 1.0),
+            })
+            .collect(),
+        ink: color(if dark { 0xe8eefb } else { 0x0f1622 }, 1.0),
+        counts: counts.clone(),
+    };
+    e.style_overlay("rings", styles);
+    // From one part to all of them, some hardly there.
+    let of = |i: usize, n: u32| (0..=i % 7).map(move |k| (k as u8, (n >> k).max(1)));
+    let parts: Vec<Vec<(u8, u32)>> = counts
+        .iter()
+        .enumerate()
+        .map(|(i, n)| match n {
+            1 => vec![(3, 1)],
+            _ => of(i, *n).collect(),
+        })
+        .collect();
+    let hues = [
+        0x3b82f6, 0xea580c, 0x16a34a, 0xdb2777, 0xca8a04, 0x7c3aed, 0x0891b2,
+    ];
+    let rings = Rings {
+        ends: parts
+            .iter()
+            .scan(0, |n, p| {
+                *n += p.len() as u32;
+                Some(*n)
+            })
+            .collect(),
+        parts: parts.concat(),
+        colors: hues.iter().map(|h| color(*h, 1.0)).collect(),
+        background: color(if dark { 0x0f1622 } else { 0xffffff }, 0.82),
+        track: color(if dark { 0x94a3b8 } else { 0x64748b }, 0.25),
+    };
+    e.ring_overlay("rings", rings);
 }
 
 /// A made-up field of colours: only to look at the drawing.
@@ -142,6 +223,8 @@ fn main() {
     let (mut relief, mut terrain) = (Relief::default(), None);
     let mut palette = Palette::default();
     let mut pictures = false;
+    // The rings, and how long ago they have fallen apart.
+    let (mut ringed, mut theme) = (None, Theme::Dark);
     for a in &args[5..] {
         match a.split_once('=').unwrap_or((a, "")) {
             ("terrain", v) => {
@@ -178,6 +261,7 @@ fn main() {
                 let v = num(v) as f32;
                 setup.push(Box::new(move |e| e.set_class_opacity(class, v)));
             }
+            ("rings", v) => ringed = Some(v.parse::<f64>().ok()),
             ("picture", _) => pictures = true,
             ("theme", v) => {
                 let t = if v == "light" {
@@ -185,6 +269,7 @@ fn main() {
                 } else {
                     Theme::Dark
                 };
+                theme = t;
                 setup.push(Box::new(move |e| e.set_theme(t)));
             }
             ("lang", v) => {
@@ -283,6 +368,21 @@ fn main() {
                 bench.engine.picture_ready("field", t, Some(field(t)));
             }
         }
+    }
+    if let Some(ago) = ringed {
+        let before = Camera {
+            zoom: camera.zoom.floor() - 1.0,
+            ..camera
+        };
+        if ago.is_some() {
+            rings(&mut bench.engine, before, 9, theme);
+            bench.settle(&file);
+        }
+        rings(&mut bench.engine, camera, 49, theme);
+        match ago {
+            Some(ms) => [0.0, ms].map(|ms| bench.frame(ms)),
+            None => [(); 2].map(|()| bench.settle(&file)),
+        };
     }
     let px = bench.picture();
     common::write_png(args[1].as_ref(), px, bench.pixels());

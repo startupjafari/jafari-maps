@@ -625,6 +625,17 @@ fn vs_quad(@builtin(vertex_index) i: u32, @location(0) center_half: vec4f, @loca
 @fragment
 fn fs_quad(in: QuadOut) -> @location(0) vec4f {
     let value = textureSampleLevel(atlas, smooth_sampler, in.uv, 0.0).r;
+    if in.shape.z > 1.5 {
+        let far = length(in.rel);
+        let thick = in.shape.y * 0.5;
+        var d = abs(far - in.half_size.x + thick) - thick;
+        if in.shape.x < 3.1415927 {
+            // From the straight cut at the end of the arc.
+            let past = atan2(abs(in.rel.x), -in.rel.y) - in.shape.x;
+            d = max(d, far * sin(clamp(past, -1.5707963, 1.5707963)));
+        }
+        return vec4f(in.color.rgb, in.color.a * clamp(0.5 - d * g.misc.z, 0.0, 1.0));
+    }
     if in.shape.z > 0.5 {
         let q = abs(in.rel) - in.half_size + in.shape.x;
         let d = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - in.shape.x;

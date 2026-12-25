@@ -7,7 +7,7 @@ import { useFormat } from '../../lib/format';
 import { distance, inBounds } from '../../lib/geo';
 import { layerIcon } from '../../lib/icons';
 import { go, useNav } from '../../lib/nav';
-import { settings, useSettings } from '../../lib/settings';
+import { settings, useSettings, useTheme } from '../../lib/settings';
 import { useStore } from '../../lib/store';
 import { markTitle } from '../../lib/thingName';
 import { cameraStore, mapState } from '../../map/controller';
@@ -18,6 +18,7 @@ import { ToggleTile } from '../ToggleTile';
 import { Fresh, SourceLine, StatusTag } from './Fresh';
 import { retryMarks, useMarks } from './marks';
 import { openMark, openObject, shapePoints } from './pick';
+import { categoryColor, ringLayers } from './rings';
 import { allOff, choose, countOn, followCatalog, isOn, opacityOf, refreshCatalog, setFilter, setOpacity, toggleKind, useCatalog, useFilters, useOpacities } from './store';
 
 export default function LayersSheet({ onClose }: { onClose(): void }) {
@@ -202,6 +203,7 @@ function Theme({ layer: l, on, open, onOpen }: { layer: CatalogLayer; on: boolea
   );
 }
 
+const NONE: readonly CatalogLayer[] = [];
 function Details({ layer: l, on, far }: { layer: CatalogLayer; on: boolean; far: boolean }) {
   const t = useT();
   const c = t.catalog;
@@ -213,6 +215,11 @@ function Details({ layer: l, on, far }: { layer: CatalogLayer; on: boolean; far:
   const base = isBase(l);
   const about = nameOf(l.about, lang, '');
   const colored = l.categories.some((k) => k.color);
+  const theme = useTheme();
+  const choices = useNav((n) => n.layers);
+  const list = useCatalog((s) => s.catalog?.layers) ?? NONE;
+  // Alone on the map, its rings are made of categories: the tiles are the key to their colours.
+  const ringed = useMarks((s) => ringLayers(list, s.shown, (x) => isOn(x, choices)).map((x) => x.id).join()) === l.id;
   return (
     <>
       <div className="stack stack--tight">
@@ -261,7 +268,7 @@ function Details({ layer: l, on, far }: { layer: CatalogLayer; on: boolean; far:
                   key={k.id}
                   label={nameOf(k.names, lang, k.id)}
                   hint={k.count !== null ? f.number(k.count) : undefined}
-                  dot={colored ? (k.color ?? l.color) : undefined}
+                  dot={colored ? (k.color ?? l.color) : ringed ? categoryColor(l, k.id, theme) : undefined}
                   checked={on && (typeof choice === 'object' ? choice.includes(k.id) : true)}
                   disabled={!on}
                   onChange={() => toggleKind(l, k.id)}

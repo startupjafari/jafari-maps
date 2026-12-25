@@ -2,6 +2,7 @@ import type { Bounds, Language, LngLat } from '@jafari/maps';
 import { api } from './api';
 import { timeOf } from './freshness';
 import { halves } from './geo';
+import { cellOf, type Grid, SINGLE_ZOOM } from './grid';
 import type { LayerChoice, Thing } from './nav';
 import { isLngLat, isObject } from './storage';
 
@@ -172,6 +173,8 @@ export interface Mark {
   color: string | null;
   size: number | null;
   bounds: Bounds | null;
+  /** Objects of a group by category; those without one are not counted. An older server does not say. */
+  by: Record<string, number> | null;
 }
 export interface MapShape {
   id: string;
@@ -201,6 +204,8 @@ const isLine = (v: unknown): v is LngLat[] => Array.isArray(v) && v.length > 1 &
 const isLines = (v: unknown): v is LngLat[][] => Array.isArray(v) && v.length > 0 && v.every(isLine);
 const isAreas = (v: unknown): v is LngLat[][][] => Array.isArray(v) && v.length > 0 && v.every(isLines);
 
+const counts = (v: unknown) => (isObject(v) ? Object.fromEntries(Object.entries(v).filter((e): e is [string, number] => (number(e[1]) ?? 0) > 0)) : null);
+
 /** `line` is a MultiLineString and `area` a MultiPolygon, as in GeoJSON. */
 function shape(s: Record<string, unknown>): MapShape[] {
   const c = s.coordinates;
@@ -219,7 +224,7 @@ export function readMarks(v: unknown): Record<string, LayerMarks> {
       const marks = list(o.marks).flatMap((m): Mark[] => {
         if (!isLngLat(m.at)) return [];
         const n = Math.max(1, Math.trunc(number(m.n) ?? 1));
-        return [{ at: m.at, n, id: text(m.id) || null, name: text(m.name), category: text(m.category) || null, color: hex(m.color), size: number(m.size), bounds: isBounds(m.bounds) ? m.bounds : null }];
+        return [{ at: m.at, n, id: text(m.id) || null, name: text(m.name), category: text(m.category) || null, color: hex(m.color), size: number(m.size), bounds: isBounds(m.bounds) ? m.bounds : null, by: counts(m.by) }];
       });
       const shapes = list(o.shapes).flatMap(shape);
       return [id, { total: number(o.total) ?? marks.reduce((s, m) => s + m.n, shapes.length), truncated: o.truncated === true, repeated: number(o.repeated) ?? 0, repeatedAll: number(o.repeated_all) ?? 0, marks, shapes, ...(partial && { partial }) }];
@@ -235,7 +240,7 @@ export interface MarksRequest {
   layers: string[];
   bbox: Bounds;
   zoom: number;
-  /** How many layers are on the map: with several of them groups are larger. */
+  /** Size of the cells the marks are gathered in: the more "layers", the larger, see `amongAt`. */
   among: number;
   /** Layers on the map that may have the same events and are asked for apart. */
   beside: { layer: string; categories: readonly string[]; q: string }[];
@@ -258,10 +263,20 @@ const askMarks = (p: MarksRequest, bbox: Bounds, signal?: AbortSignal) =>
   ).then(readMarks);
 
 export const getMarks = async (p: MarksRequest, signal?: AbortSignal) =>
-  (await Promise.all(halves(p.bbox).map((b) => askMarks(p, b, signal)))).reduce(joinMarks);
+  (await Promise.all(halves(p.bbox).map((b) => askMarks(p, b, signal)))).reduce((a, b) => joinMarks(a, b, p));
+
+/** An answer has one mark of a layer in a cell. */
+function oneOfCell(marks: readonly Mark[], grid: Grid): Mark[] {
+  const cells = new Map<string, Mark>();
+  for (const m of marks) {
+    const cell = cellOf(m.at, grid).join();
+    if (m.n > (cells.get(cell)?.n ?? 0)) cells.set(cell, m);
+  }
+  return [...cells.values()];
+}
 
 /** Two windows that meet at the 180th meridian. */
-export function joinMarks(a: Record<string, LayerMarks>, b: Record<string, LayerMarks>): Record<string, LayerMarks> {
+export function joinMarks(a: Record<string, LayerMarks>, b: Record<string, LayerMarks>, grid: Grid): Record<string, LayerMarks> {
   const out = { ...a };
   for (const [id, y] of Object.entries(b)) {
     const x = out[id];
@@ -269,7 +284,7 @@ export function joinMarks(a: Record<string, LayerMarks>, b: Record<string, Layer
       out[id] = y;
       continue;
     }
-    // What lies over the line comes with both.
+    // What lies over the line comes with both, and a group in a cell between the windows as well: the fuller one is right.
     const seen = new Set([...x.marks.flatMap((m) => m.id ?? []), ...x.shapes.map((s) => s.id)]);
     out[id] = {
       total: x.total + y.total,
@@ -277,7 +292,7 @@ export function joinMarks(a: Record<string, LayerMarks>, b: Record<string, Layer
       repeated: (x.repeated ?? 0) + (y.repeated ?? 0),
       // Of the whole layer: the same in both.
       repeatedAll: Math.max(x.repeatedAll ?? 0, y.repeatedAll ?? 0),
-      marks: [...x.marks, ...y.marks.filter((m) => !m.id || !seen.has(m.id))],
+      marks: grid.zoom < SINGLE_ZOOM ? oneOfCell([...x.marks, ...y.marks], grid) : [...x.marks, ...y.marks.filter((m) => !m.id || !seen.has(m.id))],
       shapes: [...x.shapes, ...y.shapes.filter((s) => !seen.has(s.id))],
       ...((x.partial || y.partial) && { partial: true }),
     };

@@ -6,7 +6,7 @@ use crate::camera::{FAR, View, World};
 use crate::cluster::{self, ALONE, Clustering, Node};
 use crate::icons::Icon;
 use crate::labels::{Cover, Labels, Quad};
-use crate::text::Sprite;
+use crate::rings::{Cluster, Disc, ICON_FROM, Lone, Paint, Rings, Sprites, Stage, layout};
 use crate::triangulate::{Pt, subdivide, triangulate};
 use bytemuck::{Pod, Zeroable};
 
@@ -44,6 +44,8 @@ pub struct Styles {
     pub icons: Vec<Option<Icon>>,
     /// Of numbers and icons.
     pub ink: [f32; 4],
+    /// Instead of `ink`.
+    pub inks: Vec<[f32; 4]>,
 }
 
 #[repr(C)]
@@ -102,6 +104,9 @@ struct Entry {
     /// Multiplies the opacity of the colours.
     opacity: f32,
     clusters: Option<(Clustering, Vec<Node>)>,
+    rings: Option<Rings>,
+    /// Rings on the screen; the next data of the layer take them over.
+    stage: Stage,
 }
 
 impl Entry {
@@ -127,15 +132,64 @@ impl Entry {
             .map_or(1, |n| (*n).max(1))
     }
 
-    fn icon(&self, m: &Mark) -> Option<Icon> {
-        if m.node.is_group() || m.r * 2.0 < ICON_FROM {
-            return None;
-        }
-        *self.styles.icons.get(m.node.index as usize)?
+    fn ink(&self, i: u32) -> [f32; 4] {
+        let own = self.styles.inks.get(i as usize);
+        own.copied().unwrap_or(self.styles.ink)
     }
 
-    /// Points and groups on the screen or close to it, the lowest first.
-    fn marks<'a>(&'a self, view: &'a View) -> impl Iterator<Item = Mark> + 'a {
+    fn icon(&self, m: &Mark) -> Option<Icon> {
+        self.icon_of(m.node.index, m.r)
+            .filter(|_| !m.node.is_group())
+    }
+
+    fn icon_of(&self, index: u32, r: f32) -> Option<Icon> {
+        let icons = self.styles.icons.get(index as usize);
+        *icons.filter(|_| r * 2.0 >= ICON_FROM)?
+    }
+
+    /// Looks without the opacity of the overlay.
+    fn lone(&self, index: u32, r: f32) -> Lone {
+        let colors = self.styles.colors.get(index as usize);
+        Lone {
+            color: colors.copied().unwrap_or(self.overlay.color),
+            edge: self.overlay.outline_color,
+            ink: self.ink(index),
+            outline: self.overlay.outline,
+            icon: self.icon_of(index, r),
+        }
+    }
+
+    /// Drawn by the stage: groups and the points that rings take in.
+    fn is_staged(&self, n: &Node) -> bool {
+        let rings = self.rings.as_ref();
+        rings.is_some_and(|r| n.is_group() || !r.of(n.index).is_empty())
+    }
+
+    /// Rings and their points on the screen and around it. The same for the
+    /// same view, so that the pointer finds what is drawn.
+    fn staged(&self, view: &View) -> Vec<Cluster> {
+        if self.rings.is_none() {
+            return Vec::new();
+        }
+        let marks = self.marks(view, RING_MARGIN);
+        let marks = marks.filter(|m| self.is_staged(&m.node));
+        let disc = |m: Mark| Disc {
+            index: m.node.index,
+            world: m.node.at,
+            at: m.at,
+            r: if m.node.is_group() {
+                m.r
+            } else {
+                m.r + self.overlay.outline
+            },
+            count: m.node.count,
+        };
+        layout(marks.map(disc).collect(), self.stage.taken())
+    }
+
+    /// Points and groups on the screen or `margin` pixels from it, the lowest
+    /// first.
+    fn marks<'a>(&'a self, view: &'a View, margin: f32) -> impl Iterator<Item = Mark> + 'a {
         let o = &self.overlay;
         let level = self
             .clusters
@@ -182,12 +236,14 @@ impl Entry {
                 let own = self.styles.widths.get(node.index as usize);
                 own.copied().unwrap_or(o.width)
             };
-            let r = if node.is_group() {
+            let r = if node.is_group() && self.rings.is_some() {
+                (width / 2.0).max(RING_LEAST)
+            } else if node.is_group() {
                 group_radius(width, node.count)
             } else {
                 width / 2.0
             };
-            let far = r + o.outline + 2.0;
+            let far = r + o.outline + 2.0 + margin;
             let inside = |i: usize| at[i] >= -far && at[i] <= screen[i] as f32 + far;
             (inside(0) && inside(1)).then_some(Mark { node, at, r })
         })
@@ -210,6 +266,8 @@ pub struct Touched {
     /// Of the point, the line or the polygon; `None` for a group made here.
     pub index: Option<u32>,
     pub count: u32,
+    /// All points of a ring, also those it has taken in.
+    pub members: Vec<u32>,
     pub at: World,
     pub min: World,
     pub max: World,
@@ -237,10 +295,10 @@ impl Marks {
 }
 
 const GROUP_TEXT: f32 = 12.0;
-/// Icons in smaller points could not be told apart.
-const ICON_FROM: f32 = 12.0;
-/// Side of an icon, share of the diameter.
-const ICON: f32 = 0.62;
+/// Radius with room for a number.
+const RING_LEAST: f32 = 12.0;
+/// Rings just out of sight take in the ones at the edge as well.
+const RING_MARGIN: f32 = 100.0;
 
 /// `12 345`: digits read the same in every language of the map.
 fn group_text(count: u32) -> String {
@@ -358,8 +416,12 @@ impl Overlays {
             } else {
                 Default::default()
             };
+            let (old, stage) = match old {
+                Some((i, e)) => (Some((i, e.overlay.order)), e.stage),
+                None => (None, Stage::default()),
+            };
             let at = match old {
-                Some((i, e)) if e.overlay.order == overlay.order => i,
+                Some((i, order)) if order == overlay.order => i,
                 _ => self
                     .entries
                     .partition_point(|e| e.overlay.order <= overlay.order),
@@ -373,6 +435,8 @@ impl Overlays {
                     mesh,
                     opacity,
                     clusters: None,
+                    rings: None,
+                    stage,
                 },
             );
         }
@@ -394,6 +458,39 @@ impl Overlays {
                 e.clusters = Some((c, cluster::build(&points, &e.styles.counts, &c)));
             }
         }
+    }
+
+    /// Draws the ready groups as rings; comes after [`Overlays::style`].
+    pub fn ring(&mut self, id: &str, r: Rings) {
+        for e in &mut self.entries {
+            if e.id == id && e.overlay.kind == OverlayKind::Points {
+                e.rings = Some(r.clone());
+                e.stage.renew();
+            }
+        }
+    }
+
+    /// Moves the rings on by `ms`. Whether another frame is due.
+    pub fn animate(&mut self, view: &View, ms: f32, still: bool) -> bool {
+        let mut moves = false;
+        for e in &mut self.entries {
+            let clusters = e.staged(view);
+            let mut stage = std::mem::take(&mut e.stage);
+            if let Some(rings) = &e.rings {
+                let paint = Paint {
+                    rings,
+                    lone: &|d| e.lone(d.index, d.r - e.overlay.outline),
+                    // The colours of the points are those of their signs.
+                    ink: &|c| match c.is_formed() {
+                        true => e.styles.ink,
+                        false => e.ink(c.lead.index),
+                    },
+                };
+                moves |= stage.step(view, &clusters, &paint, ms, still);
+                e.stage = stage;
+            }
+        }
+        moves
     }
 
     pub fn set_opacity(&mut self, id: &str, opacity: f32) {
@@ -492,44 +589,46 @@ impl Overlays {
 
     /// Points are drawn as upright discs, above all lines.
     pub fn points(&self, view: &View, labels: &mut Labels, out: &mut Marks) {
-        let mut sprites = [None::<Sprite>; Icon::ALL.len()];
+        let mut sprites: Sprites = [None; Icon::ALL.len()];
         for e in &self.entries {
             let o = &e.overlay;
             if o.kind != OverlayKind::Points || e.opacity <= 0.0 {
                 continue;
             }
-            let edge = bytes(e.color(o.outline_color));
-            let ink = bytes(e.color(e.styles.ink));
-            for m in e.marks(view) {
+            for m in e.marks(view, 0.0) {
+                let n = &m.node;
+                if e.is_staged(n) {
+                    continue;
+                }
                 let r = m.r + o.outline;
-                let disc = Quad {
+                if !n.is_group() {
+                    let look = e.lone(n.index, m.r);
+                    look.draw(m.at, r, e.opacity, labels, &mut sprites, out);
+                    continue;
+                }
+                out.groups.push(Quad {
                     center: m.at,
                     half: [r; 2],
                     turn: [1.0, 0.0],
                     uv: [0; 4],
-                    color: bytes(if m.node.is_made() {
+                    color: bytes(if n.is_made() {
                         e.color(o.color)
                     } else {
-                        e.part_color(m.node.index as usize)
+                        e.part_color(n.index as usize)
                     }),
-                    edge,
+                    edge: bytes(e.color(o.outline_color)),
                     shape: [r, o.outline, 1.0],
+                });
+                let ink = match &e.clusters {
+                    Some((c, _)) => c.text_color,
+                    None => e.ink(n.index),
                 };
-                if m.node.is_group() {
-                    out.groups.push(disc);
-                    let ink = match &e.clusters {
-                        Some((c, _)) => bytes(e.color(c.text_color)),
-                        None => ink,
-                    };
-                    let text = group_text(m.node.count);
-                    labels.number(&text, m.at, GROUP_TEXT, ink, &mut out.groups);
-                } else if let Some(i) = e.icon(&m) {
-                    out.signs.push(disc);
-                    let s = sprites[i as usize].get_or_insert_with(|| labels.icon(i));
-                    out.signs.push(Quad::icon(s, m.at, m.r * 2.0 * ICON, ink));
-                } else {
-                    out.points.push(disc);
-                }
+                let text = group_text(n.count);
+                let ink = bytes(e.color(ink));
+                labels.number(&text, m.at, GROUP_TEXT, ink, &mut out.groups);
+            }
+            if let Some(r) = &e.rings {
+                e.stage.draw(view, r, e.opacity, labels, &mut sprites, out);
             }
         }
     }
@@ -542,14 +641,23 @@ impl Overlays {
             .filter(|e| e.overlay.kind == OverlayKind::Points && e.opacity > 0.3);
         shown
             .flat_map(|e| {
-                e.marks(view).map(|m| {
-                    let ([x, y], r) = (m.at, m.r + e.overlay.outline);
-                    Cover {
-                        rect: [x - r, y - r, x + r, y + r],
-                        // Plain points lie below the labels.
-                        above: m.node.is_group() || e.icon(&m).is_some(),
-                    }
-                })
+                let cover = |[x, y]: [f32; 2], r: f32, above| Cover {
+                    rect: [x - r, y - r, x + r, y + r],
+                    above,
+                };
+                let above = move |c: &Cluster| {
+                    let l = &c.lead;
+                    c.is_ring() || e.icon_of(l.index, l.r - e.overlay.outline).is_some()
+                };
+                let staged = e.staged(view).into_iter();
+                let rings = staged.map(move |c| cover(c.lead.at, c.lead.r, above(&c)));
+                let marks = e.marks(view, 0.0).filter(|m| !e.is_staged(&m.node));
+                // Plain points lie below the labels.
+                let marks = marks.map(move |m| {
+                    let above = m.node.is_group() || e.icon(&m).is_some();
+                    cover(m.at, m.r + e.overlay.outline, above)
+                });
+                rings.chain(marks)
             })
             .filter(|c| c.rect[2] - c.rect[0] >= 12.0)
             .collect()
@@ -571,7 +679,41 @@ impl Overlays {
                 }
                 continue;
             }
-            for m in e.marks(view) {
+            for c in e.staged(view) {
+                let l = c.lead;
+                if (l.at[0] - at[0]).hypot(l.at[1] - at[1]) > l.r + radius {
+                    continue;
+                }
+                let of = |f: fn(f64, f64) -> f64| {
+                    c.others.iter().fold(l.world, |a, d| World {
+                        x: f(a.x, d.world.x),
+                        y: f(a.y, d.world.y),
+                    })
+                };
+                let level = match e.icon_of(l.index, l.r - e.overlay.outline) {
+                    _ if c.is_ring() => 3,
+                    Some(_) => 2,
+                    None => 1,
+                };
+                out.push((
+                    level,
+                    Touched {
+                        overlay: e.id.clone(),
+                        kind: OverlayKind::Points,
+                        index: Some(l.index),
+                        count: c.count(),
+                        members: c.members().filter(|_| c.is_ring()).collect(),
+                        at: l.world,
+                        min: of(f64::min),
+                        max: of(f64::max),
+                        splits: None,
+                    },
+                ));
+            }
+            for m in e.marks(view, 0.0) {
+                if e.is_staged(&m.node) {
+                    continue;
+                }
                 let d = (m.at[0] - at[0]).hypot(m.at[1] - at[1]);
                 if d > m.r + e.overlay.outline + radius {
                     continue;
@@ -582,6 +724,7 @@ impl Overlays {
                     kind: OverlayKind::Points,
                     index: (!n.is_made()).then_some(n.index),
                     count: n.count,
+                    members: Vec::new(),
                     at: n.at,
                     min: n.min,
                     max: n.max,
@@ -713,6 +856,7 @@ impl Pointer {
                 kind: o.kind,
                 index: Some(i as u32),
                 count: 1,
+                members: Vec::new(),
                 at: view.world(place),
                 min,
                 max,
@@ -974,6 +1118,7 @@ mod tests {
             widths: vec![24.0, 60.0, 8.0],
             colors: vec![[1.0; 4], [0.0, 1.0, 0.0, 1.0]],
             ink: [1.0; 4],
+            ..Styles::default()
         };
         let mut o = Overlays::default();
         o.set("p", Some(points(vec![near, far, c])));
@@ -1001,6 +1146,64 @@ mod tests {
         o.cluster("p", GROUPS);
         let hit = &o.touched(&view(1.0), [400.0, 300.0], 9.0)[0];
         assert_eq!((hit.index, hit.count), (None, 42));
+    }
+
+    #[test]
+    fn lone_points_are_found_alone_and_in_a_ring() {
+        let c = view(9.0).camera.center;
+        let aside = |px: f64| World {
+            x: c.x + px / (512.0 * 9f64.exp2()),
+            ..c
+        };
+        let mut o = Overlays::default();
+        // A ring, a point that gives way to it, and one that does not.
+        o.set("p", Some(points(vec![c, aside(60.0), aside(-60.0)])));
+        let styles = Styles {
+            counts: vec![9, 1, 1],
+            icons: vec![None, Some(Icon::Book), Some(Icon::Book)],
+            widths: vec![40.0, 24.0, 24.0],
+            ink: [1.0; 4],
+            inks: vec![[1.0; 4], [0.0, 0.0, 0.0, 1.0], [1.0; 4]],
+            ..Styles::default()
+        };
+        o.style("p", styles);
+        let rings = Rings {
+            ends: vec![1, 2, 2],
+            parts: vec![(0, 9), (0, 1)],
+            colors: vec![[1.0; 4]],
+            ..Rings::default()
+        };
+        o.ring("p", rings);
+        let mut labels = Labels::default();
+        let mut draw = |o: &mut Overlays, zoom| {
+            o.animate(&view(zoom), 0.0, true);
+            let mut m = Marks::default();
+            o.points(&view(zoom), &mut labels, &mut m);
+            (
+                m.signs.iter().map(|q| q.color).collect::<Vec<_>>(),
+                m.groups.len(),
+            )
+        };
+        let (signs, ring) = draw(&mut o, 9.0);
+        assert_eq!((signs.len(), ring), (4, 4));
+        assert!(
+            signs.contains(&[0, 0, 0, 255]),
+            "its own colour of the sign"
+        );
+        let hit = |o: &Overlays, zoom, x| {
+            let h = o.touched(&view(zoom), [x, 300.0], 1.0);
+            h.first().map(|h| (h.index, h.count, h.members.clone()))
+        };
+        assert_eq!(hit(&o, 9.0, 460.0), Some((Some(1), 1, vec![])));
+        assert_eq!(hit(&o, 9.0, 400.0), Some((Some(0), 9, vec![0])));
+        assert_eq!(o.covered(&view(9.0)).len(), 3);
+        // Half as far: only the first point goes in.
+        assert_eq!(draw(&mut o, 7.5).0.len(), 2);
+        assert_eq!(hit(&o, 7.5, 400.0), Some((Some(0), 10, vec![0, 1])));
+        assert_eq!(hit(&o, 7.5, 372.0), Some((Some(2), 1, vec![])));
+        assert_eq!(o.covered(&view(7.5)).len(), 2);
+        let h = &o.touched(&view(7.5), [400.0, 300.0], 1.0)[0];
+        assert!((h.max.x - aside(60.0).x).abs() < 1e-12 && h.min == h.at);
     }
 
     #[test]

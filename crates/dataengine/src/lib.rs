@@ -104,6 +104,7 @@ pub struct Place {
     pub id: Box<str>,
     /// West, south, east, north; of a point both corners are the same.
     pub bounds: [f64; 4],
+    pub category: Option<Box<str>>,
 }
 
 #[derive(Clone, Debug, Default)]

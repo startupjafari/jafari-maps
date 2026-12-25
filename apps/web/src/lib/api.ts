@@ -128,18 +128,19 @@ export async function api<T>(path: string, { method = 'GET', body, signal }: Opt
     throw new ApiError('offline', 0, 'network error');
   }
   const text = await res.text();
+  const after = Number(res.headers.get('retry-after'));
+  const wait = after > 0 ? after : null;
   let json: unknown;
   try {
     json = text ? JSON.parse(text) : undefined;
   } catch {
     // A proxy or a dead upstream answers with HTML.
-    throw new ApiError(res.ok ? 'bad_response' : 'server', res.status, res.statusText);
+    throw new ApiError(res.ok ? 'bad_response' : 'server', res.status, res.statusText, wait);
   }
   if (!res.ok) {
     const err = (json as { error?: { code?: string; message?: string } } | undefined)?.error;
     if (res.status === 401 && !path.startsWith('/auth/')) onUnauthorized();
-    const wait = Number(res.headers.get('retry-after'));
-    throw new ApiError(err?.code ?? 'server', res.status, err?.message ?? res.statusText, wait > 0 ? wait : null);
+    throw new ApiError(err?.code ?? 'server', res.status, err?.message ?? res.statusText, wait);
   }
   return json as T;
 }

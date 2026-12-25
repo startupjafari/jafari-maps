@@ -5,7 +5,7 @@ import { type Catalog, type CatalogLayer, getCatalog, isBase } from '../../lib/c
 import { datasets } from '../../lib/data';
 import { type LayerChoice, type LayerChoices, MAX_LAYERS, nav, refine } from '../../lib/nav';
 import { session } from '../../lib/session';
-import { nextTry, PAUSES } from '../../lib/retry';
+import { catalogTry, PAUSES } from '../../lib/retry';
 import { isObject, load, save } from '../../lib/storage';
 import { createStore, useStore } from '../../lib/store';
 
@@ -20,9 +20,10 @@ export const useCatalog = <R>(select: (s: State) => R) => useStore(catalogStore,
 const MINUTE = 60_000;
 let ctl: AbortController | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
-let asked = 0;
+/** When the next request is due. */
+let due = 0;
 let users = 0;
-/** Answers in a row that the catalogue is being prepared. */
+/** Answers in a row without a whole catalogue. */
 let tries = 0;
 
 /** Cheap: numbers, times and versions only. Objects are asked for again only where a version has changed. */
@@ -32,8 +33,8 @@ export async function refreshCatalog() {
   ctl?.abort();
   clearTimeout(timer);
   const mine = (ctl = new AbortController());
-  asked = Date.now();
   let next = MINUTE;
+  due = Date.now() + next;
   try {
     const catalog = await getCatalog(dataset.id, mine.signal);
     if (mine.signal.aborted) return;
@@ -43,16 +44,20 @@ export async function refreshCatalog() {
     else tries = 0;
   } catch (e) {
     if (mine.signal.aborted || isAbort(e)) return;
-    catalogStore.set({ error: e instanceof ApiError ? e : new ApiError('client', 0, String(e)) });
-    if (e instanceof ApiError && e.code === 'preparing') next = nextTry(e, tries++) ?? MINUTE;
+    const error = e instanceof ApiError ? e : new ApiError('client', 0, String(e));
+    catalogStore.set({ error });
+    next = catalogTry(error, tries++, catalogStore.get().catalog !== null);
   }
+  due = Date.now() + next;
   if (users && !document.hidden) timer = setTimeout(() => void refreshCatalog(), next);
 }
 
 const wake = () => {
-  if (document.hidden) clearTimeout(timer);
-  else if (Date.now() - asked >= MINUTE || catalogStore.get().error) void refreshCatalog();
-  else timer = setTimeout(() => void refreshCatalog(), MINUTE - (Date.now() - asked));
+  clearTimeout(timer);
+  if (document.hidden) return;
+  // The network is back: the pause was for a server out of reach. A busy one is left alone as long as it asked.
+  if (catalogStore.get().error?.code === 'offline') void refreshCatalog();
+  else timer = setTimeout(() => void refreshCatalog(), Math.max(0, due - Date.now()));
 };
 
 /** Keeps the catalogue fresh while somebody needs it and the page is seen. */

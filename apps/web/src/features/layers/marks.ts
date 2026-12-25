@@ -2,7 +2,7 @@ import type { JafariMap, LngLat } from '@jafari/maps';
 import { useEffect, useRef } from 'react';
 import { useLang } from '../../i18n';
 import { ApiError, isAbort } from '../../lib/api';
-import { type CatalogLayer, getMarks, isBase, type LayerMarks, layerParam, NO_MARKS } from '../../lib/catalog';
+import { type CatalogLayer, getMarks, type LayerMarks, layerParam, NO_MARKS } from '../../lib/catalog';
 import { useDataset } from '../../lib/data';
 import { seen } from '../../lib/geo';
 import { MAX_LAYERS, useNav } from '../../lib/nav';
@@ -10,6 +10,7 @@ import { nextTry, PAUSES } from '../../lib/retry';
 import { createStore, useStore } from '../../lib/store';
 import { mapArea, useMap } from '../../map/controller';
 import { MarkCache, type View, widen } from './cache';
+import { amongAt, hasMarks } from './rings';
 import { isOn, useCatalog, useFilters } from './store';
 
 interface State {
@@ -77,9 +78,9 @@ export function useMarkLoader() {
     };
   }, [map]);
 
-  const wanted = (list ?? []).filter((l) => !isBase(l) && !l.statistics && l.geometry !== 'raster' && isOn(l, choices)).slice(0, MAX_LAYERS);
-  // Layers that are not shown from here take no place.
-  const among = Math.max(1, wanted.filter((l) => view && view.zoom >= Math.floor(l.minZoom)).length);
+  const wanted = (list ?? []).filter((l) => hasMarks(l) && isOn(l, choices)).slice(0, MAX_LAYERS);
+  // One grid for all layers: their marks of a cell become one ring.
+  const among = amongAt(view?.zoom ?? 0);
   const lookOf = (l: CatalogLayer) => [l.id, l.version, choices[l.id], (filters[l.id] ?? '').trim()];
   const besides = (l: CatalogLayer) => wanted.filter((o) => o !== l && l.sameEvent && o.sameEvent === l.sameEvent && view && view.zoom >= Math.floor(o.minZoom));
   // What a layer shows depends on the layers that may show the same events.

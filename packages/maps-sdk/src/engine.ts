@@ -41,8 +41,10 @@ export interface Engine {
   set_overlay(id: string, kind: number, coords: Float64Array, parts: Uint32Array, polygons: Uint32Array, color: Float32Array, width: number, outlineColor: Float32Array, outline: number, order: number): void;
   remove_overlay(id: string): void;
   cluster_overlay(id: string, radius: number, maxZoom: number, minPoints: number, textColor: Float32Array): void;
+  /** `ends`: where the parts of every point end in `partColors` and `partCounts`. After `style_overlay`. */
+  ring_overlay(id: string, ends: Uint32Array, partColors: Uint8Array, partCounts: Uint32Array, colors: Uint8Array, background: Float32Array, track: Float32Array): void;
   /** Lists are empty or have an entry for every part; `icons` counts from 1 in `names`. Before `cluster_overlay`. */
-  style_overlay(id: string, counts: Uint32Array, colors: Uint8Array, widths: Float32Array, icons: Uint8Array, names: string[], ink: Float32Array): void;
+  style_overlay(id: string, counts: Uint32Array, colors: Uint8Array, widths: Float32Array, icons: Uint8Array, names: string[], ink: Float32Array, inks: Uint8Array): void;
   set_picture(id: string, bbox: Float64Array, minZoom: number, maxZoom: number, opacity: number, order: number, fresh: boolean): void;
   remove_picture(id: string): void;
   expire_picture(id: string): void;
@@ -51,7 +53,7 @@ export interface Engine {
   /** Empty `rgba`: nothing here. */
   picture_ready(id: string, z: number, x: number, y: number, rgba: Uint8Array): void;
   set_overlay_opacity(id: string, opacity: number): void;
-  /** id, kind, count, index (-1: a group made by the engine), zoom (-1: none), lng, lat, west, south, east, north for every hit. */
+  /** id, kind, count, index (-1: a group made by the engine), zoom (-1: none), lng, lat, west, south, east, north, points of a ring for every hit. */
   query_overlays(x: number, y: number, radius: number): unknown[];
   set_opacity(group: string, opacity: number): void;
   set_class_opacity(names: string[], opacity: number): void;

@@ -638,7 +638,7 @@ pub fn places(c: &Connection, v: u64, q: &Query, now: i64) -> Result<Vec<Place>>
     let (from, args) = asked(v, q, now)?;
     let words = Words::of(q);
     let names = if words.0.is_empty() { "''" } else { "o.names" };
-    let sql = format!("SELECT {names}, o.row, o.id, o.w, o.s, o.e, o.n {from}");
+    let sql = format!("SELECT {names}, o.row, o.id, o.w, o.s, o.e, o.n, o.category {from}");
     let mut stmt = c.prepare(&sql)?;
     let mut rows = stmt.query(params_from_iter(args))?;
     let mut out = Vec::new();
@@ -648,6 +648,7 @@ pub fn places(c: &Connection, v: u64, q: &Query, now: i64) -> Result<Vec<Place>>
                 row: r.get(1)?,
                 id: r.get::<_, String>(2)?.into(),
                 bounds: [r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?],
+                category: r.get::<_, Option<String>>(7)?.map(Into::into),
             });
         }
     }

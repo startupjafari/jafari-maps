@@ -1,5 +1,5 @@
 //! CPU time of preparing tiles and frames on real data.
-//! map_bench TILES.jgf [TERRAIN.jgf | marks [none|plain|icons|groups]]
+//! map_bench TILES.jgf [TERRAIN.jgf | rings | marks [none|plain|icons|groups]]
 
 use geocore::{Coord, TileId, WorldPoint};
 use geoformat::{Container, FileKind, tile};
@@ -158,6 +158,7 @@ fn marks(tiles: &Container) {
             colors: vec![[0.2, 0.6, 0.4, 1.0]; 2000],
             widths: vec![],
             ink: [1.0; 4],
+            ..Styles::default()
         };
         b.engine.style_overlay(&id, styles);
     };
@@ -188,11 +189,103 @@ fn marks(tiles: &Container) {
     }
 }
 
+/// 2000 rings of six parts on the screen: at rest, while they fall apart and
+/// join, and on a tilted map, where many lie on each other.
+fn rings(tiles: &Container) {
+    use mapengine::overlay::{Overlay, OverlayKind, Styles};
+    use mapengine::rings::Rings;
+    const N: u32 = 2000;
+    println!("2000 rings of 6 parts, CPU side, 1440x900");
+    for (name, pitch, turns) in [
+        ("none", 0.0, false),
+        ("still", 0.0, false),
+        ("all replaced every 8th frame", 0.0, true),
+        ("tilted", 60.0, false),
+        ("half lone, tilted", 60.0, false),
+    ] {
+        // Few pixels: a software GPU would take minutes for the rest.
+        let mut b = common::Bench::new([1440, 900], 0.25);
+        let mut c = Camera {
+            center: World::from_lnglat(71.43, 51.13),
+            zoom: 11.0,
+            bearing: 0.0,
+            pitch,
+        };
+        b.engine.jump(c);
+        b.settle(tiles);
+        b.finish();
+        let unit = 1.0 / (512.0 * c.zoom.exp2());
+        let middle = c.center;
+        let set = |b: &mut common::Bench, odd: bool| {
+            let at = |i: u32| World {
+                x: middle.x + (f64::from(i % 57) * 25.0 - 700.0) * unit,
+                y: middle.y + (f64::from(i / 57) * 25.0 - 437.0) * unit,
+            };
+            let n = if odd { N / 2 } else { N };
+            let points = Overlay {
+                kind: OverlayKind::Points,
+                parts: vec![(0..n).map(at).collect()],
+                polygons: vec![],
+                color: [1.0; 4],
+                width: 24.0,
+                outline_color: [0.0; 4],
+                outline: 0.0,
+                order: 0,
+            };
+            b.engine.set_overlay("rings", Some(points));
+            let styles = Styles {
+                counts: (0..n)
+                    .map(|i| match name.starts_with("half") && i % 2 == 0 {
+                        true => 1,
+                        false => 600 + i * 97 + u32::from(odd),
+                    })
+                    .collect(),
+                ink: [1.0; 4],
+                ..Styles::default()
+            };
+            b.engine.style_overlay("rings", styles);
+            let rings = Rings {
+                ends: (1..=n).map(|i| i * 6).collect(),
+                parts: (0..n * 6).map(|i| ((i % 6) as u8, 100 + i % 700)).collect(),
+                colors: vec![[0.2, 0.6, 0.4, 1.0]; 6],
+                background: [0.1, 0.1, 0.1, 0.8],
+                track: [0.5, 0.5, 0.5, 0.3],
+            };
+            b.engine.ring_overlay("rings", rings);
+        };
+        if name != "none" {
+            set(&mut b, false);
+            b.settle(tiles);
+        }
+        let (mut frames, mut setting) = (vec![], vec![]);
+        for i in 0..48 {
+            if turns && i % 8 == 0 {
+                let t = Instant::now();
+                set(&mut b, i % 16 == 0);
+                setting.push(t.elapsed().as_secs_f64() * 1e3);
+            }
+            c.center.x += 0.5 * unit;
+            b.engine.ease(c, b.now, 1000.0);
+            let t = Instant::now();
+            b.frame(16.6);
+            frames.push(t.elapsed().as_secs_f64() * 1e3);
+            b.finish();
+        }
+        line(&format!("  frame, {name}"), frames);
+        if turns {
+            line("    replaced", setting);
+        }
+    }
+}
+
 fn main() {
     let path = std::env::args().nth(1).expect("TILES.jgf");
     let file = Container::open(path.as_ref(), FileKind::Tiles).expect("tiles.jgf");
     if std::env::args().nth(2).as_deref() == Some("marks") {
         return marks(&file);
+    }
+    if std::env::args().nth(2).as_deref() == Some("rings") {
+        return rings(&file);
     }
     if let Some(t) = std::env::args().nth(2) {
         let t = Container::open(t.as_ref(), FileKind::Raster).expect("terrain.jgf");

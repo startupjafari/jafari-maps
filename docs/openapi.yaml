@@ -2725,6 +2725,11 @@ components:
         category: { type: string }
         color: { type: string }
         size: { type: integer }
+        by:
+          type: object
+          description: 'Только у группы: сколько в ней объектов каждой подкатегории. Объектов без подкатегории здесь нет, поэтому сумма не больше n.'
+          minProperties: 1
+          additionalProperties: { type: integer, minimum: 1 }
     Shape:
       type: object
       required: [id, type, coordinates]

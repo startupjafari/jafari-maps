@@ -562,6 +562,17 @@ async fn layers_of_all_countries() {
     // Three cafes; the one both countries have is counted once.
     assert_eq!(food["total"], 3, "{food}");
     assert_eq!(food["marks"].as_array().unwrap().len(), 3);
+    // From afar the cafes of both countries are one group with one count.
+    let far = marks.replace("zoom=17", "zoom=0&among=12");
+    let r = c.get(&far).await.json();
+    let far = r["layers"]["food"]["marks"].as_array().unwrap();
+    assert_eq!((far.len(), &far[0]["n"]), (1, &json!(3)), "{far:?}");
+    assert_eq!(far[0]["by"], json!({"cafe": 3}));
+    // The same group in a window that touches only one of the countries.
+    let west = marks.replace("60,42,89,44", "60,42,70,44");
+    let west = west.replace("zoom=17", "zoom=0&among=12");
+    let r = c.get(&west).await.json();
+    assert_eq!(r["layers"]["food"]["marks"][0]["n"], 3, "{r}");
     let l = c.get("/api/v1/catalog?dataset=world").await.json();
     let layers = l["layers"].as_array().unwrap();
     let food = layers.iter().filter(|l| l["id"] == "food");

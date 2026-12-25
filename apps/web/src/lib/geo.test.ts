@@ -1,6 +1,6 @@
 import type { LngLat } from '@jafari/maps';
 import { describe, expect, it } from 'vitest';
-import { centreFor, densify, distance, formatCoords, halves, inBounds, parseCoords, ringArea, scaleBar, seen, selfIntersects } from './geo';
+import { centreFor, densify, distance, formatCoords, halves, inBounds, parseCoords, ringArea, scaleBar, seen, selfIntersects, zoomFor } from './geo';
 
 describe('geodesy', () => {
   it('matches the published Vincenty example, like geocore', () => {
@@ -34,6 +34,19 @@ describe('geodesy', () => {
     // The great circle bows towards the pole.
     expect(Math.max(...l.map((p) => p[1]))).toBeGreaterThan(45.5);
     expect(densify([[76.9, 43.2], [76.91, 43.2]])).toHaveLength(2);
+  });
+});
+
+describe('the zoom that shows a box', () => {
+  // Four times as wide as it is high, on the equator.
+  const box = [-20, -5, 20, 5] as [number, number, number, number];
+  it('is that of the map when it is turned', () => {
+    const flat = zoomFor(box, 800, 200);
+    expect(zoomFor(box, 800, 200, 180)).toBeCloseTo(flat, 9);
+    // On its side the long edge has to go into the short one.
+    expect(flat - zoomFor(box, 800, 200, 90)).toBeCloseTo(2, 1);
+    expect(zoomFor(box, 200, 800, 90)).toBeCloseTo(flat, 1);
+    expect(zoomFor(box, 800, 200, 45)).toBeLessThan(flat);
   });
 });
 

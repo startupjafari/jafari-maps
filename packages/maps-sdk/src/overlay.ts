@@ -1,5 +1,5 @@
 import { parseColor } from './color.js';
-import type { ClusterOptions, LngLat, Overlay } from './types.js';
+import type { ClusterOptions, LngLat, Overlay, RingOptions } from './types.js';
 
 export { parseColor };
 
@@ -15,8 +15,9 @@ export interface FlatOverlay {
   order: number;
   /** Radius, deepest zoom, fewest points, then the colour of the number. */
   /** Looks of single parts; lists are empty or complete. */
-  style: { counts: Uint32Array; colors: Uint8Array; widths: Float32Array; icons: Uint8Array; names: string[]; ink: Float32Array } | null;
+  style: { counts: Uint32Array; colors: Uint8Array; widths: Float32Array; icons: Uint8Array; names: string[]; ink: Float32Array; inks: Uint8Array } | null;
   cluster: { radius: number; maxZoom: number; minPoints: number; textColor: Float32Array } | null;
+  rings: { ends: Uint32Array; partColors: Uint8Array; partCounts: Uint32Array; colors: Uint8Array; background: Float32Array; track: Float32Array } | null;
 }
 
 const isPoint = (v: unknown): v is LngLat => Array.isArray(v) && typeof v[0] === 'number';
@@ -50,13 +51,14 @@ export function flatten(o: Overlay): FlatOverlay {
     order: Math.round(o.order ?? 0),
     style: styling(o, o.type === 'points' ? o.coordinates.length : o.type === 'line' ? parts.length : polygons.length),
     cluster: o.type === 'points' && o.cluster ? grouping(o.cluster === true ? {} : o.cluster, o.textColor) : null,
+    rings: o.type === 'points' && o.rings ? composing(o.rings, o) : null,
   };
 }
 
 /** Layers of thousands of points come anew with every move of the map: few colours and names repeat many times. */
 function styling(o: Overlay, n: number): FlatOverlay['style'] {
   const p = o.type === 'points' ? o : null;
-  if (!o.colors && !p?.counts && !p?.widths && !p?.icons) return null;
+  if (!o.colors && !p?.counts && !p?.widths && !p?.icons && !p?.textColors) return null;
   const list = <T>(name: string, v: readonly T[] | undefined): readonly T[] => {
     if (v && v.length !== n) throw new TypeError(`${name} has ${v.length} entries for ${n}`);
     return v ?? [];
@@ -66,12 +68,15 @@ function styling(o: Overlay, n: number): FlatOverlay['style'] {
     return v;
   };
   const known = new Map<string, Uint8Array>();
-  const colors = new Uint8Array(list('colors', o.colors).length * 4);
-  o.colors?.forEach((text, i) => {
-    let c = known.get(text);
-    if (!c) known.set(text, (c = Uint8Array.from(parseColor(text, o.opacity), (v) => Math.round(v * 255))));
-    colors.set(c, i * 4);
-  });
+  const paint = (name: string, v: readonly string[] | undefined) => {
+    const out = new Uint8Array(list(name, v).length * 4);
+    v?.forEach((text, i) => {
+      let c = known.get(text);
+      if (!c) known.set(text, (c = bytes(text, o.opacity)));
+      out.set(c, i * 4);
+    });
+    return out;
+  };
   const names: string[] = [];
   const places = new Map<string, number>([['', 0]]);
   const icons = Uint8Array.from(list('icons', p?.icons), (name) => {
@@ -85,12 +90,38 @@ function styling(o: Overlay, n: number): FlatOverlay['style'] {
   });
   return {
     counts: Uint32Array.from(list('counts', p?.counts), number('counts', 0, 0xffffffff)),
-    colors,
+    colors: paint('colors', o.colors),
     widths: Float32Array.from(list('widths', p?.widths), number('widths', 0, 512)),
     icons,
     names,
     ink: parseColor(p?.textColor ?? '#ffffff', o.opacity),
+    inks: paint('textColors', p?.textColors),
   };
+}
+
+const bytes = (color: string, opacity?: number) => Uint8Array.from(parseColor(color, opacity), (v) => Math.round(v * 255));
+
+function composing(r: RingOptions, o: Extract<Overlay, { type: 'points' }>): NonNullable<FlatOverlay['rings']> {
+  const n = o.coordinates.length;
+  if (o.cluster) throw new TypeError('rings and cluster exclude each other');
+  if (!o.counts) throw new TypeError('rings need counts');
+  if (r.parts.length !== n) throw new TypeError(`rings.parts has ${r.parts.length} entries for ${n}`);
+  if (r.colors.length > 255) throw new TypeError('rings.colors has more than 255 entries');
+  const total = r.parts.reduce((s, p) => s + p.length, 0);
+  const out = { ends: new Uint32Array(n), partColors: new Uint8Array(total), partCounts: new Uint32Array(total) };
+  let at = 0;
+  r.parts.forEach((parts, i) => {
+    for (const { color, count } of parts) {
+      if (!(Number.isInteger(color) && color >= 0 && color < r.colors.length)) throw new TypeError(`rings.colors has no entry ${color}`);
+      if (!(count >= 0 && count <= 0xffffffff)) throw new TypeError('A count in rings.parts is not a number from 0 to 4294967295');
+      out.partColors[at] = color;
+      out.partCounts[at++] = count;
+    }
+    out.ends[i] = at;
+  });
+  const colors = new Uint8Array(r.colors.length * 4);
+  r.colors.forEach((c, i) => colors.set(bytes(c, o.opacity), i * 4));
+  return { ...out, colors, background: parseColor(r.background, o.opacity), track: parseColor(r.track, o.opacity) };
 }
 
 function grouping(c: ClusterOptions, ink = '#ffffff'): NonNullable<FlatOverlay['cluster']> {
