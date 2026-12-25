@@ -18,7 +18,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use dataengine::definition::{self, Definition, Format, Names, Readiness};
 use dataengine::formats::metar;
-use dataengine::{Engine, Error, Object, Patch, RunState, Shape, SourceState};
+use dataengine::{Engine, Error, Object, Patch, RunState, Shape, SourceState, Wish};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -265,6 +265,9 @@ pub struct EditSource {
     /// `null` returns to the area of the description.
     #[serde(default, deserialize_with = "nullable")]
     area: Option<Option<[f64; 4]>>,
+    /// Of a forecast: how deep it is; `null` returns to the usual depth.
+    #[serde(default, deserialize_with = "nullable")]
+    model: Option<Option<Wish>>,
     #[serde(default, deserialize_with = "nullable")]
     access: Option<Option<LayerAccess>>,
     definition: Option<Definition>,
@@ -305,10 +308,15 @@ pub async fn update(
             app.store.source_access_set(&org, &id, a.as_ref(), e)?;
             app.layers_changed();
         }
-        if b.enabled.is_some() || b.every.is_some() || b.definition.is_some() || b.area.is_some() {
+        let wish = b.model.map(Option::unwrap_or_default);
+        let changes = [b.enabled.is_some(), b.every.is_some(), b.area.is_some()];
+        if changes.contains(&true) || b.definition.is_some() || wish.is_some() {
             let mut details = json!({ "enabled": b.enabled, "every": b.every });
             if let Some(a) = &b.area {
                 details["area"] = json!(a);
+            }
+            if let Some(w) = &wish {
+                details["model"] = json!(w);
             }
             if let Some(d) = &b.definition {
                 details["hosts"] = json!(hosts(d));
@@ -319,6 +327,7 @@ pub async fn update(
                 every: b.every,
                 definition: b.definition,
                 area: b.area,
+                wish,
             };
             app.recorded(changed.details(details), || engine.update(&id, patch))?;
         }
@@ -453,17 +462,41 @@ pub async fn test(
     .await
 }
 
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sync {
+    /// Pictures of this day, `2026-08-01`, instead of the newest ones.
+    day: Option<String>,
+}
+
 pub async fn sync(
     State(app): State<Arc<App>>,
     Extension(ip): Extension<Ip>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
+    Raw(body): Raw,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    let e = p.event("source.sync", ip).target(&id);
+    // There was no body before there were days.
+    let b: Sync = match body.is_empty() {
+        true => Sync::default(),
+        false => serde_json::from_slice(&body)
+            .map_err(|_| ApiError::bad_request("the JSON body is malformed or has wrong fields"))?,
+    };
+    let mut e = p.event("source.sync", ip).target(&id);
+    if let Some(day) = b.day.as_deref() {
+        // It goes into the log.
+        if day.len() != 10 || !day.bytes().all(|b| b == b'-' || b.is_ascii_digit()) {
+            return Err(ApiError::bad_request("day is a date like 2026-08-01"));
+        }
+        e = e.details(json!({ "day": day }));
+    }
     blocking(&app, move |app| {
         let engine = app.engine()?;
         engine.source(&id)?;
-        app.recorded(e, || engine.request_sync(&id))?;
+        app.recorded(e, || match &b.day {
+            Some(day) => engine.request_day(&id, day),
+            None => engine.request_sync(&id),
+        })?;
         Ok((StatusCode::ACCEPTED, Json(app.source_json(&id)?)))
     })
     .await
@@ -1047,7 +1080,9 @@ pub async fn image(
         let open = effective(&s, set).is_none() && app.config.public_access;
         let engine = app.engine()?;
         if s.definition.grid.is_none() {
-            return Ok((engine.image(&id, version, z, x, y)?, open));
+            let p = engine.picture(&id, version, (z, x, y))?;
+            let day = p.as_ref().and_then(|p| p.at);
+            return Ok((p.map(|p| (p.bytes, p.media)), day, open));
         }
         let at = q.time.as_deref().and_then(parse_time);
         let (Some(layer), Some(at)) = (&q.layer, at) else {
@@ -1056,28 +1091,34 @@ pub async fn image(
             ));
         };
         let image = engine.field_image(&id, version, layer, at, (z, x, y))?;
-        Ok((image, open))
+        Ok((image, None, open))
     };
     // Many at a time while the map moves: those nobody waits for any more are
     // dropped in the queue.
-    let (image, open) = app.picture_pool.run(work).await??;
+    let (image, day, open) = app.picture_pool.run(work).await??;
     let mut r = match image {
         Some((bytes, kind)) => ([(header::CONTENT_TYPE, kind)], bytes).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
     };
-    // Access may be taken away later, so an answer is not kept for ever.
-    r.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static(if open {
-            "public, max-age=86400"
-        } else {
-            "private, max-age=600"
-        }),
-    );
+    // Of a source of places it may be older than the version.
+    let day = day.map(dataengine::time::date);
+    if let Some(day) = day.and_then(|d| HeaderValue::from_str(&d).ok()) {
+        r.headers_mut().insert("x-picture-day", day);
+    }
+    r.headers_mut().insert(header::CACHE_CONTROL, kept(open));
     Ok(r)
 }
 
-fn parse_time(s: &str) -> Option<i64> {
+/// Access may be taken away later, so an answer is not kept for ever.
+pub(super) fn kept(open: bool) -> HeaderValue {
+    HeaderValue::from_static(if open {
+        "public, max-age=86400"
+    } else {
+        "private, max-age=600"
+    })
+}
+
+pub(super) fn parse_time(s: &str) -> Option<i64> {
     Some(s.parse::<jiff::Timestamp>().ok()?.as_second())
 }
 
@@ -1135,8 +1176,9 @@ pub async fn forecast(
             "id": d.id, "names": d.names, "kind": d.kind, "position": [q.lon, q.lat],
             "issued": f.run.map(time), "fetched": v.map(|v| time(v.fetched)),
             "fresh_for": s.fresh_for, "status": s.status,
-            "fields": g.fields.iter().map(|f| json!({
-                "id": f.id, "names": f.names, "unit": f.unit,
+            // Older runs have fewer of them.
+            "fields": g.fields.iter().filter(|f| s.fields.contains_key(&f.id)).map(|f| json!({
+                "id": f.id, "names": f.names, "unit": f.unit, "calculated": f.derived.is_some(),
             })).collect::<Vec<_>>(),
             "times": times.collect::<Vec<_>>(),
             "source": {

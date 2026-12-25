@@ -32,6 +32,9 @@ impl Fetch for net::Client {
 
 mod model;
 
+pub use model::Wish;
+use model::wanted;
+
 pub const WORKERS: usize = 4;
 const HOUR: u64 = 3600;
 /// The most a server may ask us to wait.
@@ -40,16 +43,19 @@ const PAUSE: u64 = 7 * 24 * HOUR;
 #[derive(Default)]
 pub struct Scheduler {
     /// Sources with their waiting runs.
-    queue: VecDeque<(String, i64)>,
+    queue: VecDeque<Waiting>,
     running: HashMap<String, Arc<AtomicBool>>,
     stopping: bool,
     /// Grows with every change: a thread that was looking looks again.
     epoch: u64,
 }
 
+/// A source, its run and the day it asks for if it is not the usual one.
+type Waiting = (String, i64, Option<i64>);
+
 /// What a thread does now.
 enum Next {
-    Run(String, i64, Arc<AtomicBool>),
+    Run(Waiting, Arc<AtomicBool>),
     /// For so long.
     Nothing(Duration),
 }
@@ -149,6 +155,8 @@ struct Job<'a> {
     r: &'a Request,
     key: Option<Zeroizing<String>>,
     now: i64,
+    /// The pictures of this day.
+    day: Option<i64>,
     cancel: Arc<AtomicBool>,
 }
 
@@ -169,6 +177,12 @@ impl Job<'_> {
         self.r.window.as_deref().and_then(seconds).unwrap_or(0) as i64
     }
 
+    /// Of pictures: the one that is asked for, or the only one there is.
+    fn day(&self) -> Option<i64> {
+        let raster = self.d.raster.as_ref();
+        self.day.or_else(|| raster?.fixed_day())
+    }
+
     fn url(&self, template: &str) -> String {
         let [w, s, e, n] = self.d.bbox;
         let since = jiff::Timestamp::from_second(self.now - self.window())
@@ -180,7 +194,13 @@ impl Job<'_> {
             .replace("{east}", &e.to_string())
             .replace("{north}", &n.to_string())
             .replace("{since}", &since)
-            .replace("{day}", since.get(..10).unwrap_or(""));
+            .replace(
+                "{day}",
+                &match self.day() {
+                    Some(day) => crate::time::date(day),
+                    None => since.get(..10).unwrap_or_default().to_owned(),
+                },
+            );
         // Last: braces inside a key are not ours. They are escaped anyway.
         if let Some(k) = &self.key {
             u = u.replace("{key}", &percent(k));
@@ -329,7 +349,9 @@ impl Job<'_> {
         };
         // Pictures of a time we ask for. A window of whole days means pictures
         // of days: the hour of the request says nothing.
-        if definition::moves(base) {
+        if let Some(day) = self.day() {
+            got.observed = Some(day);
+        } else if definition::moves(base) {
             let since = self.now - self.window();
             let whole = self.window() % 86400 == 0;
             got.observed = Some(since - if whole { since.rem_euclid(86400) } else { 0 });
@@ -359,6 +381,11 @@ impl Job<'_> {
             let media = wms::check_tile(&r.bytes)?;
             got.bytes += r.transferred;
             got.read += 1;
+            // Days of a place are those one can see it on.
+            if raster.places && wms::check_whole(&r.bytes)?.1 {
+                quality::count(&mut got.dropped, "empty", 1);
+                continue;
+            }
             if got.tiles.iter().map(|t| t.body.len()).sum::<usize>() + r.bytes.len()
                 > MAX_BYTES as usize
             {
@@ -470,13 +497,19 @@ pub struct Content {
     pub observed: Option<i64>,
     pub validators: Option<String>,
     pub from: Origin,
+    /// The pictures of a day somebody asked for: older than the current ones,
+    /// they do not take their place.
+    pub asked: bool,
 }
+
+/// A day may be asked for so soon after another run.
+const BETWEEN: i64 = 60;
 
 impl Core {
     /// Takes the only place for a run of this source.
     fn begin(&self, id: &str) -> Result<Arc<AtomicBool>> {
         let mut s = lock(&self.sched);
-        if s.stopping || s.running.contains_key(id) || s.queue.iter().any(|q| q.0 == id) {
+        if s.stopping || s.running.contains_key(id) || waits(&s, id) {
             return Err(Error::Busy);
         }
         let cancel = Arc::new(AtomicBool::new(false));
@@ -542,15 +575,53 @@ impl Core {
         next.max(self.earliest(e))
     }
 
-    pub fn sync(&self, id: &str, cause: &str) -> Result<Run> {
+    /// The usual pause between runs is not for a day of the past: people ask
+    /// for a few, one after another.
+    fn may_ask(&self, e: &Entry, day: &str) -> Result<i64> {
+        let d = &e.definition;
+        let bad = |s: &str| Err(Error::Invalid(s.into()));
+        let has_days = |r: &Request| r.urls.first().is_some_and(|u| u.contains("{day}"));
+        let raster = d.raster.as_ref();
+        let Some(raster) = raster.filter(|_| d.request.as_ref().is_some_and(has_days)) else {
+            return bad("day: the source has no pictures by days");
+        };
+        let Some(at) = crate::time::day(day) else {
+            return bad("day: a date like 2026-08-01");
+        };
+        if at > self.now() || raster.first_day().is_some_and(|f| at < f) {
+            return bad("day: the source has no pictures of it");
+        }
+        if let Some(why) = self.blocked(e) {
+            return Err(Error::Blocked(why));
+        }
+        let id = d.id.as_str();
+        let last = self.db.read(|c| central::runs(c, id, 1))?.pop();
+        let last = last.map_or(i64::MIN, |r| {
+            r.started.min(self.now()).saturating_add(BETWEEN)
+        });
+        if last.max(e.row.not_before.unwrap_or(i64::MIN)) > self.now() {
+            return Err(Error::Blocked("too_soon"));
+        }
+        Ok(at)
+    }
+
+    /// Whether this may run, and the day if there is one.
+    fn allowed(&self, e: &Entry, day: Option<&str>) -> Result<Option<i64>> {
+        match day {
+            Some(day) => self.may_ask(e, day).map(Some),
+            None => self.may_run(e).map(|()| None),
+        }
+    }
+
+    pub fn sync(&self, id: &str, cause: &str, day: Option<&str>) -> Result<Run> {
         let e = self.entry(id)?;
         let cancel = self.begin(id)?;
         let run = self
-            .may_run(&e)
-            .and_then(|()| self.new_run(id, cause, RunState::Running));
+            .allowed(&e, day)
+            .and_then(|day| Ok((self.new_run(id, cause, RunState::Running)?, day)));
         match run {
-            Ok(run) => {
-                let out = self.execute(id, run, cancel);
+            Ok((run, day)) => {
+                let out = self.execute(id, run, day, cancel);
                 self.end(id);
                 out
             }
@@ -569,14 +640,14 @@ impl Core {
         })
     }
 
-    pub fn request_sync(&self, id: &str) -> Result<()> {
-        self.may_run(&self.entry(id)?)?;
+    pub fn request_sync(&self, id: &str, day: Option<&str>) -> Result<()> {
+        let day = self.allowed(&self.entry(id)?, day)?;
         let mut s = lock(&self.sched);
-        if s.stopping || s.running.contains_key(id) || s.queue.iter().any(|q| q.0 == id) {
+        if s.stopping || s.running.contains_key(id) || waits(&s, id) {
             return Err(Error::Busy);
         }
         let run = self.new_run(id, "manual", RunState::Queued)?;
-        s.queue.push_back((id.into(), run));
+        s.queue.push_back((id.into(), run, day));
         s.epoch += 1;
         self.wake.notify_all();
         Ok(())
@@ -592,7 +663,7 @@ impl Core {
             at.and_then(|i| s.queue.remove(i))
         };
         match queued {
-            Some((_, run)) => self.drop_queued(run),
+            Some((_, run, _)) => self.drop_queued(run),
             None => Ok(()),
         }
     }
@@ -609,10 +680,20 @@ impl Core {
     }
 
     /// Does the run and writes down how it ended.
-    fn execute(&self, id: &str, run: i64, cancel: Arc<AtomicBool>) -> Result<Run> {
+    fn execute(
+        &self,
+        id: &str,
+        run: i64,
+        day: Option<i64>,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Run> {
         let started = self.now();
         self.db.write(|c| {
             central::start_run(c, run, started)?;
+            // The schedule does not know about days of the past.
+            if day.is_some() {
+                return Ok(());
+            }
             c.execute(
                 "UPDATE sources SET attempted = ?2, not_before = NULL WHERE id = ?1",
                 rusqlite::params![id, started],
@@ -635,7 +716,7 @@ impl Core {
             error: None,
         };
         // Answers of strangers are parsed inside.
-        let done = catch_unwind(AssertUnwindSafe(|| self.attempt(id, &mut r, cancel)))
+        let done = catch_unwind(AssertUnwindSafe(|| self.attempt(id, &mut r, day, cancel)))
             .unwrap_or_else(|_| Err(Failure::new("internal")));
         if let Err(f) = done {
             r.finished = Some(self.now());
@@ -645,13 +726,14 @@ impl Core {
             };
             r.error = f.code;
             tracing::warn!(source = id, code = r.error, "no new data");
-            let stopped = r.state == RunState::Cancelled && lock(&self.sched).stopping;
+            let usual = day.is_none();
+            let stopped = usual && r.state == RunState::Cancelled && lock(&self.sched).stopping;
             let later = f.pause.map(|p| self.now().saturating_add(p as i64));
             self.db.write(|c| {
                 central::finish_run(c, &r)?;
                 c.execute(
                     "UPDATE sources SET failures = failures + ?2, not_before = ?3 WHERE id = ?1",
-                    rusqlite::params![id, r.error.is_some(), later],
+                    rusqlite::params![id, usual && r.error.is_some(), later],
                 )?;
                 if stopped {
                     central::cut_short(c, id, run, self.now())?;
@@ -664,21 +746,29 @@ impl Core {
         all.into_iter().find(|x| x.id == run).ok_or(Error::NotFound)
     }
 
-    fn attempt(&self, id: &str, r: &mut Run, cancel: Arc<AtomicBool>) -> Result<(), Failure> {
+    fn attempt(
+        &self,
+        id: &str,
+        r: &mut Run,
+        day: Option<i64>,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<(), Failure> {
         let e = self.entry(id)?;
+        let of = wanted(&e.definition, e.row.wish);
         // A setting may have changed while the run was in the queue.
         if let Some(why) = self.blocked(&e) {
             return Err(Failure::new(why));
         }
         let job = Job {
             core: self,
-            d: &e.definition,
+            d: &of,
             r: e.definition
                 .request
                 .as_ref()
                 .ok_or(Failure::new("no_request"))?,
             key: self.key(&e).map_err(|_| Failure::new("key"))?,
             now: self.now(),
+            day,
             cancel: cancel.clone(),
         };
         let old = e
@@ -702,6 +792,7 @@ impl Core {
             tiles: got.tiles,
             validators: got.validators,
             from: Origin::Network,
+            asked: day.is_some(),
         };
         Ok(self.install(id, &e.definition, content, r, Some(&cancel))?)
     }
@@ -752,6 +843,9 @@ impl Core {
         }
         let (changes, objects, digest) = stage.finish()?;
         let now = self.now();
+        // Another day stands on the map and stays there.
+        let past = current.as_ref();
+        let past = past.is_some_and(|c| new.asked && c.observed > new.observed);
         central::put_changes(r, changes);
         r.finished = Some(now);
         let stored = Stored {
@@ -763,9 +857,17 @@ impl Core {
             digest,
             local: false,
             area: None,
+            view: None,
         };
 
-        if let Some(c) = current.as_ref().filter(|c| c.digest == stored.digest) {
+        let same = |v: &&Stored| v.digest == stored.digest && v.observed == stored.observed;
+        if past && let Some(v) = all.iter().find(same) {
+            drop(stage);
+            r.state = RunState::Unchanged;
+            r.version = Some(v.version);
+            return self.db.write(|tx| central::finish_run(tx, r));
+        }
+        if !past && let Some(c) = current.as_ref().filter(|c| c.digest == stored.digest) {
             drop(stage);
             r.state = RunState::Unchanged;
             r.version = Some(c.version);
@@ -779,7 +881,11 @@ impl Core {
         let before = current.as_ref().map_or(0, |c| c.objects);
         let resized = self.db.read(|c| central::source(c, id))?;
         let resized = resized.is_some_and(|s| s.resized);
-        if new.from == Origin::Network && !resized && quality::fell(d, before, objects) {
+        if new.from == Origin::Network
+            && !resized
+            && !new.asked
+            && quality::fell(d, before, objects)
+        {
             // Kept, but not installed: the administrator switches to it if the
             // source is right.
             r.state = RunState::Rejected;
@@ -809,8 +915,12 @@ impl Core {
         let oldest = self.db.write(|tx| {
             self.ensure(tx, id)?;
             central::add_version(tx, id, &stored, new.from)?;
-            central::switch(tx, id, Some(n), new.validators.as_deref())?;
-            succeed(tx, id, r)?;
+            if past {
+                central::finish_run(tx, r)?;
+            } else {
+                central::switch(tx, id, Some(n), new.validators.as_deref())?;
+                succeed(tx, id, r)?;
+            }
             central::prune(tx, id, self.kept(d))
         })?;
         tracing::info!(source = id, version = n, objects, "new data");
@@ -819,6 +929,9 @@ impl Core {
 
     /// Old runs of a model are of little use, and large.
     pub fn kept(&self, d: &Definition) -> u32 {
+        if let Some(k) = d.raster.as_ref().and_then(|r| r.keep) {
+            return k;
+        }
         match d.grid {
             Some(_) => self.keep.min(3),
             None => self.keep,
@@ -874,7 +987,9 @@ impl Core {
             return Err(Error::Blocked("license_forbids"));
         }
         if e.definition.shape == crate::definition::Shape::Raster {
-            return Err(Error::Invalid("a raster source takes no files".into()));
+            return Err(Error::Invalid(
+                "pictures come as a database of tiles, not as a file of objects".into(),
+            ));
         }
         // One file is one table of many: a version of it would lose the others.
         if e.definition.statistics.is_some() {
@@ -883,12 +998,21 @@ impl Core {
             ));
         }
         let cancel = self.begin(id)?;
-        let out = self.new_run(id, "file", RunState::Running).and_then(|run| {
+        let out = self.run_of_file(id, |r| self.read_file(&e, format, file, r, cancel.clone()));
+        self.end(id);
+        out
+    }
+
+    /// A run that takes a file, and what became of it.
+    fn run_of_file(
+        &self,
+        id: &str,
+        read: impl FnOnce(&mut Run) -> Result<(), Failure>,
+    ) -> Result<Run> {
+        self.new_run(id, "file", RunState::Running).and_then(|run| {
             let mut r = blank(run, self.now());
-            let done = catch_unwind(AssertUnwindSafe(|| {
-                self.read_file(&e, format, file, &mut r, cancel.clone())
-            }))
-            .unwrap_or_else(|_| Err(Failure::new("internal")));
+            let done = catch_unwind(AssertUnwindSafe(|| read(&mut r)))
+                .unwrap_or_else(|_| Err(Failure::new("internal")));
             if let Err(f) = done {
                 r.state = match f.code {
                     Some(_) => RunState::Failed,
@@ -900,9 +1024,154 @@ impl Core {
             }
             r.cause = "file".into();
             Ok(r)
+        })
+    }
+
+    /// See [`crate::Engine::import_pictures`].
+    pub fn import_pictures(
+        &self,
+        id: &str,
+        file: &std::path::Path,
+        go: &mut dyn FnMut(u64, u64) -> bool,
+    ) -> Result<Run> {
+        let e = self.entry(id)?;
+        let d = &e.definition;
+        if !d.has_data() {
+            return Err(Error::Blocked("unavailable"));
+        }
+        if !d.license.store {
+            return Err(Error::Blocked("license_forbids"));
+        }
+        if d.raster.is_none() {
+            return Err(Error::Invalid("the source has no pictures".into()));
+        }
+        let cancel = self.begin(id)?;
+        let out = self.run_of_file(id, |r| {
+            let done = self.take_pictures(&e, file, r, &mut |done, all| {
+                go(done, all) && !cancel.load(Relaxed)
+            });
+            if done.is_err() {
+                // Days that were written before the one that failed.
+                let newest = self.db.read(|c| central::versions(c, id))?;
+                let newest = newest.first().map_or(0, |v| v.version);
+                let items = self.items(id);
+                let _w = items.writing();
+                items.recover(newest)?;
+            }
+            done
         });
         self.end(id);
         out
+    }
+
+    fn take_pictures(
+        &self,
+        e: &Entry,
+        file: &std::path::Path,
+        r: &mut Run,
+        go: &mut dyn FnMut(u64, u64) -> bool,
+    ) -> Result<(), Failure> {
+        let (id, d) = (e.definition.id.as_str(), &e.definition);
+        let raster = d.raster.as_ref().ok_or(Failure::new("bad_mapping"))?;
+        let pictures = crate::Pictures::open(file)?;
+        r.bytes = pictures.bytes;
+        let days = pictures.days_for(raster, self.now(), &mut r.dropped)?;
+        let keep = self.kept(d);
+        if days.len() > keep as usize {
+            return Err(Failure::new("too_many_days"));
+        }
+        let all: u64 = days.values().flat_map(|l| l.iter().map(|x| x.1)).sum();
+        let items = self.items(id);
+        let _w = items.writing();
+        let (current, known) = self
+            .db
+            .read(|c| Ok((central::current(c, id)?, central::versions(c, id)?)))?;
+        let mut newest = known.first().map_or(0, |v| v.version);
+        let mut new: Vec<Stored> = Vec::new();
+        // The last day of the file, new or known.
+        let mut last = None;
+        for (day, layers) in &days {
+            let mut stage = items.stage(None, newest, newest + 1, None)?;
+            let mut ids = HashSet::new();
+            for (layer, _) in layers {
+                pictures.each(layer, *day, raster, &mut |(z, x, y), data| {
+                    r.read += 1;
+                    if !go(r.read.min(all), all) {
+                        return Err(FormatError::Cancelled);
+                    }
+                    let mut drop = |why| quality::count(&mut r.dropped, why, 1);
+                    let area = crate::layers::area_of(d, raster, z);
+                    let deep = (raster.min_zoom..=raster.deepest()).contains(&z);
+                    let (media, blank) = wms::check_whole(data)?;
+                    let item = Item::tile((z, x, y), media, data.to_vec());
+                    let item = item.ok_or(FormatError::Picture)?;
+                    if !deep || !quality::touches(&item.bounds, &area) {
+                        drop("outside");
+                    } else if raster.places && blank {
+                        drop("empty");
+                    } else if !ids.insert((z, x, y)) {
+                        drop("duplicate");
+                    } else {
+                        stage.put(&item).map_err(|e| {
+                            tracing::error!(source = id, "pictures: {e:#}");
+                            FormatError::Storage
+                        })?;
+                    }
+                    Ok(())
+                })?;
+            }
+            if ids.is_empty() {
+                continue;
+            }
+            let (_, objects, digest) = stage.finish()?;
+            let same = |v: &&Stored| v.digest == digest && v.observed == Some(*day);
+            if let Some(v) = known.iter().find(same) {
+                last = Some((*day, v.version));
+                continue;
+            }
+            stage.commit()?;
+            newest += 1;
+            r.added += objects;
+            last = Some((*day, newest));
+            let now = self.now();
+            new.push(Stored {
+                version: newest,
+                created: now,
+                observed: Some(*day),
+                fetched: now,
+                objects,
+                digest,
+                local: true,
+                area: None,
+                view: pictures.view(*day, layers),
+            });
+        }
+        // An empty file of a person is a mistake, not news.
+        let (day, version) = last.ok_or(Failure::new("nothing_readable"))?;
+        r.version = Some(version);
+        r.finished = Some(self.now());
+        r.state = match new.is_empty() {
+            true => RunState::Unchanged,
+            false => RunState::Done,
+        };
+        let newer = current.is_none_or(|c| c.observed < Some(day));
+        let oldest = self.db.write(|tx| {
+            for v in &new {
+                central::add_version(tx, id, v, Origin::File)?;
+            }
+            if newer {
+                central::switch(tx, id, Some(version), None)?;
+            }
+            central::finish_run(tx, r)?;
+            central::prune(tx, id, keep)
+        })?;
+        tracing::info!(
+            source = id,
+            days = new.len(),
+            tiles = r.added,
+            "pictures of a file"
+        );
+        Ok(self.forget(id, oldest)?)
     }
 
     fn read_file(
@@ -944,6 +1213,7 @@ impl Core {
             r: &request,
             key: None,
             now: self.now(),
+            day: None,
             cancel: cancel.clone(),
         };
         let objects = job.locate(all.records, &mut got.dropped)?;
@@ -960,6 +1230,7 @@ impl Core {
             tiles: Vec::new(),
             validators: None,
             from: Origin::File,
+            asked: false,
         };
         Ok(self.install(&e.definition.id, &e.definition, content, r, Some(&cancel))?)
     }
@@ -996,7 +1267,7 @@ impl Core {
     }
 
     fn try_out(&self, e: &Entry, t: &mut TestReport) -> Result<(), Failure> {
-        let d = &e.definition;
+        let d = &wanted(&e.definition, e.row.wish);
         if let Some(why) = self.blocked(e) {
             return Err(Failure::new(why));
         }
@@ -1006,6 +1277,7 @@ impl Core {
             r: d.request.as_ref().ok_or(Failure::new("no_request"))?,
             key: self.key(e).map_err(|_| Failure::new("key"))?,
             now: self.now(),
+            day: None,
             cancel: Arc::default(),
         };
         if let Some(g) = &d.grid {
@@ -1050,10 +1322,10 @@ impl Core {
     /// The next run to do, or how long there is nothing.
     fn pick(&self) -> Result<Next> {
         let mut s = lock(&self.sched);
-        if let Some((id, run)) = s.queue.pop_front() {
+        if let Some(w) = s.queue.pop_front() {
             let cancel = Arc::new(AtomicBool::new(false));
-            s.running.insert(id.clone(), cancel.clone());
-            return Ok(Next::Run(id, run, cancel));
+            s.running.insert(w.0.clone(), cancel.clone());
+            return Ok(Next::Run(w, cancel));
         }
         let busy: HashSet<String> = s.running.keys().cloned().collect();
         let now = self.now();
@@ -1082,7 +1354,7 @@ impl Core {
                 let cancel = Arc::new(AtomicBool::new(false));
                 let run = self.new_run(&id, "schedule", RunState::Running)?;
                 s.running.insert(id.clone(), cancel.clone());
-                Ok(Next::Run(id, run, cancel))
+                Ok(Next::Run((id, run, None), cancel))
             }
             // Not longer: the clock of the machine may be set meanwhile.
             best => Ok(Next::Nothing(Duration::from_secs(
@@ -1101,8 +1373,8 @@ impl Core {
                 s.epoch
             };
             let wait = match self.pick() {
-                Ok(Next::Run(id, run, cancel)) => {
-                    if let Err(e) = self.execute(&id, run, cancel) {
+                Ok(Next::Run((id, run, day), cancel)) => {
+                    if let Err(e) = self.execute(&id, run, day, cancel) {
                         tracing::error!(source = id, "a run was not written down: {e:#}");
                     }
                     self.end(&id);
@@ -1134,7 +1406,7 @@ impl Core {
             std::mem::take(&mut s.queue)
         };
         self.wake.notify_all();
-        for (id, run) in queued {
+        for (id, run, _) in queued {
             if let Err(e) = self.drop_queued(run) {
                 tracing::error!(source = id, "{e:#}");
             }
@@ -1144,6 +1416,10 @@ impl Core {
             s = self.wake.wait(s).unwrap_or_else(|e| e.into_inner());
         }
     }
+}
+
+fn waits(s: &Scheduler, id: &str) -> bool {
+    s.queue.iter().any(|q| q.0 == id)
 }
 
 /// A run that has done its work.

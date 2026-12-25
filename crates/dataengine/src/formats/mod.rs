@@ -2,7 +2,7 @@
 
 mod aec;
 mod geometry;
-mod gpkg;
+pub mod gpkg;
 pub mod grib;
 mod json;
 pub mod metar;
@@ -93,6 +93,8 @@ pub enum FormatError {
     Picture,
     #[error("cancelled")]
     Cancelled,
+    #[error("the storage of the engine or the file itself failed")]
+    Storage,
 }
 
 impl FormatError {
@@ -108,6 +110,7 @@ impl FormatError {
             Self::Mapping(_) => "bad_mapping",
             Self::Picture => "bad_picture",
             Self::Cancelled => "cancelled",
+            Self::Storage => "storage",
         }
     }
 }

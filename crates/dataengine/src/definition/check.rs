@@ -8,6 +8,8 @@ pub const LANGS: [&str; 3] = ["kk", "ru", "en"];
 /// Answer after decompression.
 pub const MAX_BYTES: u64 = 100_000_000;
 const GROUPS: [&str; 5] = ["services", "transport", "nature", "live", "other"];
+/// Days of pictures kept of one source.
+pub const MAX_KEEP: u32 = 200;
 const YEAR: u64 = 366 * 86400;
 
 type Check<T = ()> = Result<T, String>;
@@ -120,7 +122,8 @@ fn url(u: &str, internal: bool) -> Check {
 }
 
 impl Request {
-    fn check(&self, internal: bool) -> Check {
+    /// `fixed`: `{day}` has a value without the window.
+    fn check(&self, internal: bool, fixed: bool) -> Check {
         if self.urls.is_empty() || self.urls.len() > 32 {
             return Err("request: from 1 to 32 addresses".into());
         }
@@ -132,7 +135,7 @@ impl Request {
             Some(w) if seconds(w).is_none_or(|s| s == 0 || s > 10 * YEAR) => {
                 return Err("window: not a duration like 30d".into());
             }
-            None if since => return Err("window: needed for {since} and {day}".into()),
+            None if since && !fixed => return Err("window: needed for {since} and {day}".into()),
             _ => {}
         }
         if self.headers.len() > 16 {
@@ -237,21 +240,30 @@ impl Grid {
             return bad("1 to 16 fields and layers");
         }
         let mut ids = BTreeSet::new();
-        for f in &self.fields {
+        if self.hours.is_some_and(|h| h < steps[0]) {
+            return bad("hours: before the first step");
+        }
+        for (n, f) in self.fields.iter().enumerate() {
+            let before = &self.fields[..n];
             if !slug(&f.id, 32) || !ids.insert(&f.id) {
                 return bad("a wrong or repeated field");
             }
             let param = |p: &String| {
                 (1..=16).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric())
             };
-            if ![1, 2].contains(&f.params.len())
+            if let Some(of) = &f.derived {
+                of.check(f, before)?;
+            } else if ![1, 2].contains(&f.params.len())
                 || f.codes.len() != f.params.len()
-                || !f.params.iter().all(param)
+                || !f.params.iter().chain(&f.or).all(param)
             {
                 return bad("params: one or two, each with its code");
             }
-            if f.sum && f.params.len() != 1 {
-                return bad("sum: not of a vector");
+            if f.lasts() && f.params.len() != 1 || f.sum && f.peak {
+                return bad("sum, peak: one of them, not of a vector");
+            }
+            if !f.or.is_empty() && f.params.len() != 1 || f.or.len() > 4 {
+                return bad("or: up to 4 names, not of a vector");
             }
             text("unit", &f.unit, 16)?;
             let numbers = [f.scale, f.offset, f.precision];
@@ -284,6 +296,51 @@ impl Grid {
     /// Id of a layer in the catalogue. Ids of sources have no `_`.
     pub fn layer_id(source: &str, layer: &GridLayer) -> String {
         format!("{source}_{}", layer.id)
+    }
+}
+
+impl DerivedField {
+    fn check(&self, f: &GridField, before: &[GridField]) -> Check {
+        let part = |id: &String| {
+            before.iter().any(|b| {
+                // Where the parts are not downloaded, this one is not either.
+                b.id == *id && b.params.len() == 1 && !b.lasts() && (f.extra || !b.extra)
+            })
+        };
+        let count = match self.rule {
+            Rule::RelativeHumidity => 2,
+        };
+        let own = f.params.is_empty() && f.codes.is_empty() && f.or.is_empty() && !f.lasts();
+        if !own || self.of.len() != count || !self.of.iter().all(part) {
+            return Err("grid: derived: only of plain fields before it, without params".into());
+        }
+        Ok(())
+    }
+}
+
+impl Raster {
+    fn check(&self, bbox: [f64; 4]) -> Check {
+        text("raster", &self.layer, 500)?;
+        text("raster", &self.style, 200)?;
+        if self.layer.is_empty() || self.also.len() > 8 {
+            return Err("raster: no layer, or more than 8 others".into());
+        }
+        for l in &self.also {
+            text("raster", l, 500)?;
+        }
+        for (day, read) in [
+            (&self.day, self.fixed_day()),
+            (&self.since, self.first_day()),
+        ] {
+            if day.is_some() && read.is_none() {
+                return Err("raster: day, since: a date like 2004-08-01".into());
+            }
+        }
+        if self.keep.is_some_and(|k| !(2..=MAX_KEEP).contains(&k)) {
+            return Err(format!("raster: keep: 2 to {MAX_KEEP}"));
+        }
+        wms::tiles(self, bbox).map_err(|e| format!("raster: {e}"))?;
+        Ok(())
     }
 }
 
@@ -360,7 +417,8 @@ impl Definition {
             return Err("bbox: west, south, east, north in degrees".into());
         }
         if let Some(r) = &self.request {
-            r.check(self.internal)?;
+            let fixed = self.raster.as_ref().is_some_and(|r| r.day.is_some());
+            r.check(self.internal, fixed)?;
             let pictures = matches!(r.format, Format::Wms | Format::Grib2);
             if pictures != (self.shape == Shape::Raster) {
                 return Err("shape: raster goes with wms and grib2".into());
@@ -389,12 +447,7 @@ impl Definition {
             }
         }
         if let Some(r) = &self.raster {
-            text("raster", &r.layer, 500)?;
-            text("raster", &r.style, 200)?;
-            if r.layer.is_empty() {
-                return Err("raster: no layer".into());
-            }
-            wms::tiles(r, self.bbox).map_err(|e| format!("raster: {e}"))?;
+            r.check(self.bbox)?;
         }
         Ok(())
     }
@@ -678,7 +731,7 @@ mod tests {
                     style: String::new(),
                     min_zoom: 0,
                     max_zoom: 12,
-                    detail: None,
+                    ..crate::testing::raster("r").raster.unwrap()
                 });
             },
         ];

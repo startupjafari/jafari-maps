@@ -3,12 +3,13 @@
 use crate::definition::check::{self, host, seconds};
 use crate::definition::{Definition, Readiness, Shape};
 use crate::grid;
-use crate::model::{Run, SourceState, Version};
+use crate::model::{Day, Depth, Picture, Run, SourceState, Version};
 use crate::store::central::{self, Central, Source};
 use crate::store::items::{self, Items};
 use crate::store::{self, lock};
-use crate::sync::{Fetch, Scheduler};
+use crate::sync::{Fetch, Scheduler, Wish};
 use crate::{Error, Geocoder, Mode, Options, Patch, Place, Query, Result, Secrets};
+use geocore::{Coord, TileId, WorldPoint};
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::path::PathBuf;
@@ -24,8 +25,22 @@ struct Counts {
     until: i64,
     all: u64,
     by: BTreeMap<String, u64>,
-    /// Of a model.
-    times: Vec<i64>,
+    /// Of a model, see [`SourceState::fields`].
+    fields: BTreeMap<String, Vec<(i64, i64)>>,
+}
+
+/// How deep the forecast of a source is and may be.
+fn depth(d: &Definition, w: Wish) -> Option<Depth> {
+    let g = d.grid.as_ref()?;
+    let most = g.steps.last().copied()?;
+    let usual = g.hours.unwrap_or(most).min(most);
+    Some(Depth {
+        hours: w.hours.map_or(usual, |h| h.min(most)),
+        usual,
+        most,
+        extra: w.extra,
+        has_extra: g.fields.iter().any(|f| f.extra),
+    })
 }
 
 pub struct Core {
@@ -290,19 +305,33 @@ impl Core {
             now,
         });
         let mut current = installed.map(|v| v.public(e.row.current));
-        let (mut by_category, mut times) = (BTreeMap::new(), Vec::new());
+        let (mut by_category, mut fields) = (BTreeMap::new(), BTreeMap::new());
         if let Some(v) = &mut current {
             match self.counts(id, v.version, now) {
-                Ok(n) => (v.objects, by_category, times) = (n.all, n.by, n.times),
+                Ok(n) => (v.objects, by_category, fields) = (n.all, n.by, n.fields),
                 Err(e) => tracing::error!(source = id, "cannot count objects: {e:#}"),
             }
         }
+        let mut times: Vec<i64> = fields
+            .values()
+            .flatten()
+            .map(|t: &(i64, i64)| t.0)
+            .collect();
+        times.sort_unstable();
+        times.dedup();
+        let days = self.days_of(&e, None)?;
+        let tiles = e.definition.raster.as_ref();
+        let tiles = tiles.and_then(|r| crate::formats::wms::tiles(r, e.definition.bbox).ok());
         let fresh_for = e.fresh_for();
         let next_run = runs.then(|| self.next_run(&e));
         let (every, has_key) = (e.every(), e.row.key.is_some());
         let builtin = e.builtin;
         let mut s = SourceState {
             times,
+            fields,
+            model: depth(&e.definition, e.row.wish),
+            tiles: tiles.map(|t| t.len() as u64),
+            days,
             hides_builtin: !e.builtin && self.is_builtin(id),
             builtin,
             enabled,
@@ -335,15 +364,28 @@ impl Core {
             return Ok(c.clone());
         }
         let (by, all, until) = self.items(id).read(|c| items::count(c, version, now))?;
-        let mut times = Vec::new();
+        let mut fields: BTreeMap<String, Vec<(i64, i64)>> = BTreeMap::new();
         if self.entry(id)?.definition.grid.is_some() {
-            let ids = self.items(id).read(|c| items::ids(c, version))?;
-            times.extend(ids.iter().filter_map(|i| Some(grid::parse_id(i)?.1)));
-            times.sort_unstable();
-            times.dedup();
+            self.items(id).read(|c| {
+                // One part tells about all of the same field and time.
+                let mut seen = std::collections::BTreeSet::new();
+                for item in items::ids(c, version)? {
+                    let Some((field, at, _)) = grid::parse_id(&item) else {
+                        continue;
+                    };
+                    if !seen.insert((field.to_owned(), at)) {
+                        continue;
+                    }
+                    let start = items::start(c, version, &item, grid::START)?;
+                    let from = start.and_then(|b| grid::since(&b)).unwrap_or(at);
+                    fields.entry(field.into()).or_default().push((at, from));
+                }
+                Ok(())
+            })?;
+            fields.values_mut().for_each(|t| t.sort_unstable());
         }
         let c = Counts {
-            times,
+            fields,
             version,
             until,
             all,
@@ -436,6 +478,17 @@ impl Core {
                 )));
             }
         }
+        if let Some(w) = &p.wish {
+            let g = d.grid.as_ref();
+            let g = g.ok_or_else(|| Error::Invalid("model: only of a model".into()))?;
+            if w.hours.is_some_and(|h| !g.steps.contains(&h)) {
+                return Err(Error::Invalid(format!(
+                    "model: hours: one of {:?}",
+                    g.steps
+                )));
+            }
+        }
+        let wish = p.wish.filter(|w| *w != e.row.wish);
         let area = p.area.filter(|a| *a != e.row.area);
         self.db.write(|c| {
             self.ensure(c, id)?;
@@ -444,6 +497,14 @@ impl Core {
                 c.execute(
                     "UPDATE sources SET area = ?2, resized = 1, validators = NULL WHERE id = ?1",
                     rusqlite::params![id, a],
+                )?;
+                forgive(c, id)?;
+            }
+            if let Some(w) = &wish {
+                let w = serde_json::to_string(w).map_err(anyhow::Error::new)?;
+                c.execute(
+                    "UPDATE sources SET wish = ?2, resized = 1, validators = NULL WHERE id = ?1",
+                    [id, &w],
                 )?;
                 forgive(c, id)?;
             }
@@ -466,7 +527,7 @@ impl Core {
             }
             Ok(())
         })?;
-        if p.definition.is_some() || p.enabled == Some(false) || area.is_some() {
+        if p.definition.is_some() || p.enabled == Some(false) || area.is_some() || wish.is_some() {
             self.cancel(id)?;
         }
         self.changed();
@@ -580,20 +641,162 @@ impl Core {
         self.items(id).read(|c| items::object(c, v, object, now))
     }
 
-    pub fn image(
+    /// Days of pictures, the newest first; of the same day the last version.
+    /// With a place, only those that have a picture of it.
+    pub fn days(&self, id: &str, place: Option<[f64; 2]>) -> Result<Vec<Day>> {
+        let e = self.entry(id)?;
+        if e.definition.raster.is_none() {
+            return Err(Error::NotFound);
+        }
+        self.days_of(&e, place)
+    }
+
+    fn days_of(&self, e: &Entry, place: Option<[f64; 2]>) -> Result<Vec<Day>> {
+        let (id, d) = (e.definition.id.as_str(), &e.definition);
+        let Some(raster) = &d.raster else {
+            return Ok(Vec::new());
+        };
+        let (mut all, rejected) = self
+            .db
+            .read(|c| Ok((central::versions(c, id)?, central::rejected(c, id)?)))?;
+        all.retain(|v| !rejected.contains(&v.version) || Some(v.version) == e.row.current);
+        let mut out: Vec<Day> = all
+            .iter()
+            .filter_map(|v| {
+                Some(Day {
+                    version: v.version,
+                    at: v.observed?,
+                    current: Some(v.version) == e.row.current,
+                    tiles: v.objects,
+                    view: v.view,
+                    zoom: None,
+                })
+            })
+            .collect();
+        if let Some([lon, lat]) = place
+            && !out.is_empty()
+        {
+            let at = WorldPoint::from_coord(Coord::from_degrees(lon, lat));
+            let deepest = raster.deepest();
+            // From above: the deepest one that is found stays.
+            let tiles = (raster.min_zoom..=deepest).map(|z| TileId::containing(at, z));
+            let ids: Vec<(u8, String)> = tiles
+                .map(|t| (t.z, format!("{}/{}/{}", t.z, t.x, t.y)))
+                .collect();
+            self.items(id).read(|c| {
+                for (z, tile) in &ids {
+                    let spans = items::spans(c, tile)?;
+                    for v in &mut out {
+                        if spans.iter().any(|s| s.contains(&v.version)) {
+                            v.zoom = Some(*z);
+                        }
+                    }
+                }
+                Ok(())
+            })?;
+            out.retain(|v| v.zoom.is_some());
+        }
+        out.sort_by_key(|v| std::cmp::Reverse((v.at, v.current, v.version)));
+        out.dedup_by_key(|v| v.at);
+        Ok(out)
+    }
+
+    /// A picture of a version. Of a source of places, the last one there is
+    /// up to the day of the version.
+    pub fn picture(
         &self,
         id: &str,
         version: u64,
         (z, x, y): (u8, u32, u32),
-    ) -> Result<Option<(Vec<u8>, &'static str)>> {
-        if self.entry(id)?.definition.shape != Shape::Raster {
+    ) -> Result<Option<Picture>> {
+        let d = self.entry(id)?.definition;
+        if d.shape != Shape::Raster {
             return Err(Error::NotFound);
+        }
+        let tile = format!("{z}/{x}/{y}");
+        let asked = self.db.read(|c| central::version(c, id, version))?;
+        let asked = asked.ok_or(Error::NotFound)?;
+        let get = |v: u64| self.items(id).read(|c| items::tile(c, v, &tile));
+        let made = |(bytes, media), at| Picture { bytes, media, at };
+        if let Some(found) = get(version)? {
+            return Ok(Some(made(found, asked.observed)));
+        }
+        let places = d.raster.is_some_and(|r| r.places);
+        let Some(day) = asked.observed.filter(|_| places) else {
+            return Ok(None);
+        };
+        let spans = self.items(id).read(|c| items::spans(c, &tile))?;
+        if spans.is_empty() {
+            return Ok(None);
+        }
+        let (all, rejected) = self
+            .db
+            .read(|c| Ok((central::versions(c, id)?, central::rejected(c, id)?)))?;
+        let before = all
+            .iter()
+            .filter(|v| !rejected.contains(&v.version))
+            .filter(|v| spans.iter().any(|s| s.contains(&v.version)))
+            .filter_map(|v| Some((v.observed.filter(|t| *t <= day)?, v.version)))
+            .max();
+        let Some((at, v)) = before else {
+            return Ok(None);
+        };
+        Ok(get(v)?.map(|found| made(found, Some(at))))
+    }
+
+    /// Numbers of a field in a box, see [`grid::field`].
+    pub fn field(
+        &self,
+        id: &str,
+        version: u64,
+        (field, at): (&str, i64),
+        bbox: [f64; 4],
+        size: u16,
+    ) -> Result<Option<Vec<u8>>> {
+        let d = self.entry(id)?.definition;
+        let g = d.grid.as_ref().ok_or(Error::NotFound)?;
+        let f = g.fields.iter().find(|f| f.id == field);
+        let f = f.ok_or(Error::NotFound)?;
+        let [w, s, e, n] = bbox;
+        let fits = bbox.iter().all(|v| v.is_finite())
+            && (-180.0..=180.0).contains(&w)
+            && w < e
+            && e <= w + 360.0
+            && -90.0 <= s
+            && s < n
+            && n <= 90.0
+            && grid::FIELD_SIZES.contains(&size);
+        if !fits {
+            return Err(Error::Invalid("bbox, size".into()));
         }
         self.db
             .read(|c| central::version(c, id, version))?
             .ok_or(Error::NotFound)?;
-        let tile = format!("{z}/{x}/{y}");
-        self.items(id).read(|c| items::tile(c, version, &tile))
+        let parts = self.parts(id, version, (field, at), grid::parts_under(bbox, d.bbox))?;
+        if parts.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(grid::field(&parts, f, d.bbox, bbox, size)))
+    }
+
+    /// A package for a country has only some of them.
+    fn parts(
+        &self,
+        id: &str,
+        version: u64,
+        (field, at): (&str, i64),
+        numbers: Vec<usize>,
+    ) -> Result<BTreeMap<usize, grid::Body>> {
+        let mut out = BTreeMap::new();
+        for n in numbers {
+            let item = grid::item_id(field, at, n);
+            if let Some((body, _)) = self.items(id).read(|c| items::tile(c, version, &item))? {
+                let body = grid::Body::decode(&body);
+                let body = body.ok_or_else(|| anyhow::anyhow!("a damaged field of {id}"))?;
+                out.insert(n, body);
+            }
+        }
+        Ok(out)
     }
 
     /// The same for a model: drawn from its numbers.
@@ -622,22 +825,8 @@ impl Core {
             b.max.lon_deg().min(d.bbox[2]),
             b.max.lat_deg().min(d.bbox[3]),
         ];
-        let numbers = grid::parts(of);
-        if numbers.is_empty() {
-            return Ok(None);
-        }
-        let mut parts = BTreeMap::new();
-        for (n, _) in numbers {
-            let item = grid::item_id(&layer.field, at, n);
-            // A package for a country has only some of them.
-            if let Some((body, _)) = self.items(id).read(|c| items::tile(c, version, &item))? {
-                let body = grid::Body::decode(&body);
-                parts.insert(
-                    n,
-                    body.ok_or_else(|| anyhow::anyhow!("a damaged field of {id}"))?,
-                );
-            }
-        }
+        let numbers = grid::parts(of).into_iter().map(|p| p.0).collect();
+        let parts = self.parts(id, version, (&layer.field, at), numbers)?;
         if parts.is_empty() {
             return Ok(None);
         }

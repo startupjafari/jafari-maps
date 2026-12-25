@@ -423,8 +423,25 @@ pub struct LegendEntry {
     pub names: Names,
 }
 
+/// What the day of a picture means: the first day of what it shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Dated {
+    #[default]
+    Day,
+    Month,
+    /// Twelve months from that day.
+    Year,
+}
+
+impl Dated {
+    fn is_day(&self) -> bool {
+        *self == Self::Day
+    }
+}
+
 /// A small pyramid of 256 pixel Mercator tiles, downloaded whole: 1000 tiles
-/// at most, see [`crate::formats::wms::MAX_TILES`].
+/// at most, see [`crate::formats::wms::most`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Raster {
@@ -436,6 +453,52 @@ pub struct Raster {
     /// Deeper zooms of a part of the box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<Detail>,
+    /// The same pictures of other instruments, for files: of one day and
+    /// place those of `layer` count, then these in their order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
+    /// `2004-08-01`: the day of pictures that do not change, also that of
+    /// `{day}` when nobody asks for another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day: Option<String>,
+    #[serde(default, skip_serializing_if = "Dated::is_day")]
+    pub dated: Dated,
+    /// First day the source has, for requests of a day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+    /// A day has pictures of some places only. Where a version has none, the
+    /// last one before it is shown.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub places: bool,
+    /// Versions kept instead of the usual number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep: Option<u32>,
+}
+
+impl Raster {
+    /// Beginning of [`Raster::day`], seconds since 1970.
+    pub fn fixed_day(&self) -> Option<i64> {
+        crate::time::day(self.day.as_deref()?)
+    }
+
+    pub fn first_day(&self) -> Option<i64> {
+        crate::time::day(self.since.as_deref()?)
+    }
+
+    /// The last zoom there may be a picture of.
+    pub fn deepest(&self) -> u8 {
+        self.detail.as_ref().map_or(self.max_zoom, |d| d.max_zoom)
+    }
+
+    /// What programs before 1.1 do not know.
+    pub fn is_new(&self) -> bool {
+        !self.also.is_empty()
+            || self.day.is_some()
+            || self.since.is_some()
+            || self.places
+            || self.keep.is_some()
+            || !self.dated.is_day()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -459,10 +522,24 @@ pub struct Grid {
     pub ready_after: String,
     /// Hours from the start of the run.
     pub steps: Vec<u16>,
+    /// So many of them are downloaded unless the administrator wants another
+    /// depth; without it, all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hours: Option<u16>,
     pub min_zoom: u8,
     pub max_zoom: u8,
     pub fields: Vec<GridField>,
     pub layers: Vec<GridLayer>,
+}
+
+impl Grid {
+    /// What programs before 1.1 do not know.
+    pub fn is_new(&self) -> bool {
+        let new = |f: &GridField| {
+            f.extra || f.peak || !f.or.is_empty() || f.derived.is_some() || f.params.is_empty()
+        };
+        self.hours.is_some() || self.fields.iter().any(new)
+    }
 }
 
 /// What is known in every point.
@@ -474,9 +551,15 @@ pub struct GridField {
     /// After `scale` and `offset`.
     pub unit: String,
     /// Names in the index: one, or the parts of a vector to the east and north.
+    #[serde(default)]
     pub params: Vec<String>,
     /// Discipline, category and number of each: another one has another unit.
+    #[serde(default)]
     pub codes: Vec<[u8; 3]>,
+    /// Other names of the only param at some times: the first one that is
+    /// there is taken.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub or: Vec<String>,
     #[serde(default = "one")]
     pub scale: f64,
     #[serde(default)]
@@ -486,6 +569,43 @@ pub struct GridField {
     /// Summed up from the start of the run; kept as sums between the steps.
     #[serde(default)]
     pub sum: bool,
+    /// The most in an interval; the file says in which one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub peak: bool,
+    /// Counted by us instead of `params`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub derived: Option<DerivedField>,
+    /// Downloaded only if the administrator wants it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extra: bool,
+}
+
+impl GridField {
+    /// Numbers in every point.
+    pub fn planes(&self) -> usize {
+        self.params.len().max(1)
+    }
+
+    /// Whether a value is of an interval, not of a moment.
+    pub fn lasts(&self) -> bool {
+        self.sum || self.peak
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DerivedField {
+    /// Ids of fields before this one.
+    pub of: Vec<String>,
+    pub rule: Rule,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rule {
+    /// Percent, of the temperature and the dew point in °C, see
+    /// [`crate::grid::relative_humidity`].
+    RelativeHumidity,
 }
 
 fn one() -> f64 {

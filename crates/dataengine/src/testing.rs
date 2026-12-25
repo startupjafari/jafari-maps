@@ -181,6 +181,30 @@ impl Bench {
 
 pub const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\x01\0\0\0\x01\0\x08\x06\0\0\0\0\0\0\0\0\0\0\0IEND\xae\x42\x60\x82";
 
+/// A whole picture of one color.
+pub fn picture(rgba: [u8; 4]) -> Vec<u8> {
+    let mut raw = Vec::new();
+    for _ in 0..256 {
+        raw.push(0);
+        raw.extend(rgba.repeat(256));
+    }
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut z, &raw).unwrap();
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut chunk = |name: &[u8], body: &[u8]| {
+        let body = [name, body].concat();
+        out.extend((body.len() as u32 - 4).to_be_bytes());
+        let mut c = flate2::Crc::new();
+        c.update(&body);
+        out.extend(body);
+        out.extend(c.sum().to_be_bytes());
+    };
+    chunk(b"IHDR", &[0, 0, 1, 0, 0, 0, 1, 0, 8, 6, 0, 0, 0]);
+    chunk(b"IDAT", &z.finish().unwrap());
+    chunk(b"IEND", b"");
+    out
+}
+
 /// Pictures in two zooms instead of objects.
 pub fn raster(id: &str) -> Definition {
     let mut d = definition(id);
@@ -192,6 +216,12 @@ pub fn raster(id: &str) -> Definition {
         min_zoom: 3,
         max_zoom: 4,
         detail: None,
+        also: Vec::new(),
+        day: None,
+        dated: Default::default(),
+        since: None,
+        places: false,
+        keep: None,
     });
     d.request.as_mut().unwrap().format = definition::Format::Wms;
     d
@@ -200,6 +230,17 @@ pub fn raster(id: &str) -> Definition {
 /// A GRIB2 message as a model would send it: the whole world by 10°, from
 /// 180° E like the files of ECMWF, 16 bits, thousandths.
 pub fn grib(code: [u8; 3], run: i64, hours: u8, sum: bool, f: impl Fn(f64, f64) -> f64) -> Vec<u8> {
+    message(code, run, (hours, sum.then_some((hours, 1))), f)
+}
+
+/// The same with a number of the last hours: how many, and what it is of
+/// them by the table 4.10.
+pub fn message(
+    code: [u8; 3],
+    run: i64,
+    (hours, stat): (u8, Option<(u8, u8)>),
+    f: impl Fn(f64, f64) -> f64,
+) -> Vec<u8> {
     let time = |t: i64| {
         let t = crate::time::utc(t).unwrap();
         let mut b = (t.year() as u16).to_be_bytes().to_vec();
@@ -237,7 +278,7 @@ pub fn grib(code: [u8; 3], run: i64, hours: u8, sum: bool, f: impl Fn(f64, f64) 
         0,
         0,
         0,
-        if sum { 8 } else { 0 },
+        if stat.is_some() { 8 } else { 0 },
         code[1],
         code[2],
         2,
@@ -248,11 +289,11 @@ pub fn grib(code: [u8; 3], run: i64, hours: u8, sum: bool, f: impl Fn(f64, f64) 
         0,
         1,
     ];
-    s.extend(u32::from(if sum { 0 } else { hours }).to_be_bytes());
+    s.extend(u32::from(hours - stat.map_or(0, |s| s.0)).to_be_bytes());
     s.extend([1, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0]);
-    if sum {
+    if let Some((last, what)) = stat {
         s.extend(time(run + i64::from(hours) * 3600));
-        s.extend([1, 0, 0, 0, 0, 1, 2, 1, 0, 0, 0, hours, 255, 0, 0, 0, 0]);
+        s.extend([1, 0, 0, 0, 0, what, 2, 1, 0, 0, 0, last, 255, 0, 0, 0, 0]);
     }
     section(4, &s);
     let mut s = 684u32.to_be_bytes().to_vec();

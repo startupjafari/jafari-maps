@@ -101,6 +101,23 @@ fn seconds(t: &BrokenDownTime) -> Option<i64> {
     TimeZone::UTC.to_timestamp(at.ok()?).ok().map(whole)
 }
 
+/// The beginning of a day written like 2026-12-24 and in no other way.
+pub(crate) fn day(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    let shape = b.len() == 10
+        && b.iter().enumerate().all(|(i, b)| match i {
+            4 | 7 => *b == b'-',
+            _ => b.is_ascii_digit(),
+        });
+    if !shape { None } else { pattern(s, "%Y-%m-%d") }
+}
+
+/// The day of a moment, 2026-12-24.
+pub fn date(t: i64) -> String {
+    let day = utc(t).map(|t| t.strftime("%Y-%m-%d").to_string());
+    day.unwrap_or_default()
+}
+
 /// Seconds since 1970 as a date and time in UTC, unless that is out of all bounds.
 pub(crate) fn utc(t: i64) -> Option<jiff::civil::DateTime> {
     let t = Timestamp::from_second(t).ok()?;

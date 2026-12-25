@@ -86,6 +86,49 @@ pub struct Version {
     pub current: bool,
 }
 
+/// How much one can see on the pictures of a day, as whoever chose them says.
+/// Shares of one.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct View {
+    /// Not more than so much is clouds.
+    pub cloud: f64,
+    /// Not less than so much is covered at all.
+    pub covered: f64,
+}
+
+/// A version of a source of pictures by the day of its pictures.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Day {
+    pub version: u64,
+    /// The first moment of what [`crate::definition::Dated`] says.
+    pub at: i64,
+    pub current: bool,
+    pub tiles: u64,
+    pub view: Option<View>,
+    /// The deepest picture of a place, if one was asked about.
+    pub zoom: Option<u8>,
+}
+
+/// A picture and its day.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picture {
+    pub bytes: Vec<u8>,
+    pub media: &'static str,
+    pub at: Option<i64>,
+}
+
+/// How much of a model is downloaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Depth {
+    /// Set by the administrator, or `usual`.
+    pub hours: u16,
+    pub usual: u16,
+    pub most: u16,
+    pub extra: bool,
+    /// Whether there are fields for `extra`.
+    pub has_extra: bool,
+}
+
 /// Everything the administrator sees about a source.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SourceState {
@@ -112,6 +155,18 @@ pub struct SourceState {
     /// Of a model: the times its installed run is for.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub times: Vec<i64>,
+    /// Of a model: its times by fields, and the start of the interval of each
+    /// (the time itself for a moment). Older runs have fewer fields.
+    #[serde(skip)]
+    pub fields: BTreeMap<String, Vec<(i64, i64)>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<Depth>,
+    /// Of pictures: tiles of one download, and the days there are, the newest
+    /// first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tiles: Option<u64>,
+    #[serde(skip)]
+    pub days: Vec<Day>,
 }
 
 impl SourceState {

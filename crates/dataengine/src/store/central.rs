@@ -1,7 +1,8 @@
 //! `engine.db`: sources, their settings, installed versions and runs.
 
 use super::{lock, prepare};
-use crate::model::{Run, RunState, Version};
+use crate::model::{Run, RunState, Version, View};
+use crate::sync::Wish;
 use crate::{Changes, Error, Result};
 use anyhow::Context;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
@@ -54,6 +55,10 @@ CREATE INDEX runs_source ON runs(source, id);
 ALTER TABLE sources ADD COLUMN area TEXT; -- JSON [w, s, e, n] instead of that of the description
 ALTER TABLE sources ADD COLUMN resized INTEGER NOT NULL DEFAULT 0; -- no version of this area yet
 ",
+    "
+ALTER TABLE sources ADD COLUMN wish TEXT; -- JSON, how much of a model is downloaded
+ALTER TABLE versions ADD COLUMN view TEXT; -- JSON, how good the pictures of a day are
+",
 ];
 
 /// Runs kept of every source.
@@ -74,6 +79,7 @@ pub struct Source {
     pub area: Option<[f64; 4]>,
     /// The next version may be of any size: the area is another one.
     pub resized: bool,
+    pub wish: Wish,
 }
 
 /// Where the data of a version came from.
@@ -104,6 +110,7 @@ pub struct Stored {
     pub digest: String,
     pub local: bool,
     pub area: Option<String>,
+    pub view: Option<View>,
 }
 
 impl Stored {
@@ -213,7 +220,7 @@ pub fn ensure(c: &Connection, id: &str) -> Result<()> {
 pub fn source(c: &Connection, id: &str) -> Result<Option<Source>> {
     Ok(c.prepare_cached(
         "SELECT definition, origin, enabled, every, key, current, attempted, failures, not_before,
-             validators, area, resized FROM sources WHERE id = ?1",
+             validators, area, resized, wish FROM sources WHERE id = ?1",
     )?
     .query_row([id], |r| {
         Ok(Source {
@@ -231,6 +238,10 @@ pub fn source(c: &Connection, id: &str) -> Result<Option<Source>> {
                 .get::<_, Option<String>>(10)?
                 .and_then(|a| serde_json::from_str(&a).ok()),
             resized: r.get(11)?,
+            wish: r
+                .get::<_, Option<String>>(12)?
+                .and_then(|w| serde_json::from_str(&w).ok())
+                .unwrap_or_default(),
         })
     })
     .optional()?)
@@ -252,13 +263,16 @@ fn stored(r: &Row) -> rusqlite::Result<Stored> {
         digest: r.get(5)?,
         local: r.get::<_, String>(6)? != "network",
         area: r.get(7)?,
+        view: r
+            .get::<_, Option<String>>(8)?
+            .and_then(|v| serde_json::from_str(&v).ok()),
     })
 }
 
 /// The newest first.
 pub fn versions(c: &Connection, id: &str) -> Result<Vec<Stored>> {
     let mut q = c.prepare_cached(
-        "SELECT version, created, observed, fetched, objects, digest, cause, area FROM versions
+        "SELECT version, created, observed, fetched, objects, digest, cause, area, view FROM versions
          WHERE source = ?1 ORDER BY version DESC",
     )?;
     let rows = q.query_map([id], stored)?;
@@ -267,7 +281,7 @@ pub fn versions(c: &Connection, id: &str) -> Result<Vec<Stored>> {
 
 pub fn version(c: &Connection, id: &str, v: u64) -> Result<Option<Stored>> {
     Ok(c.prepare_cached(
-        "SELECT version, created, observed, fetched, objects, digest, cause, area FROM versions
+        "SELECT version, created, observed, fetched, objects, digest, cause, area, view FROM versions
          WHERE source = ?1 AND version = ?2",
     )?
     .query_row(params![id, v as i64], stored)
@@ -284,7 +298,7 @@ pub fn current(c: &Connection, id: &str) -> Result<Option<Stored>> {
 pub fn add_version(c: &Connection, id: &str, v: &Stored, from: From) -> Result<()> {
     c.execute(
         "INSERT INTO versions (source, version, created, observed, fetched, objects, digest, cause,
-             area) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             area, view) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             id,
             v.version as i64,
@@ -294,10 +308,26 @@ pub fn add_version(c: &Connection, id: &str, v: &Stored, from: From) -> Result<(
             v.objects as i64,
             v.digest,
             from.name(),
-            v.area
+            v.area,
+            v.view
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .context("view")?
         ],
     )?;
     Ok(())
+}
+
+/// Versions the check of quality did not let in and nobody has chosen since.
+pub fn rejected(c: &Connection, id: &str) -> Result<Vec<u64>> {
+    let mut q = c.prepare_cached(
+        "SELECT version FROM runs r WHERE source = ?1 AND state = 'rejected' AND version IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM runs l WHERE l.source = ?1 AND l.version = r.version
+                 AND l.id > r.id AND l.state = 'done')",
+    )?;
+    let rows = q.query_map([id], |r| int(r, 0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// The data was compared with the source again and is the same. Pictures of

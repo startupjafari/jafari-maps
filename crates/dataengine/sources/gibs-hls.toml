@@ -1,0 +1,52 @@
+# Checked 2026-12-25: docs/SOURCES.md
+id = "gibs-hls"
+readiness = "ready"
+group = "nature"
+theme = "satellite"
+color = "#0ca678"
+icon = "satellite"
+shape = "raster"
+kind = "observation"
+optional = true
+bbox = [46.0, 40.0, 88.0, 56.0]
+
+[names]
+kk = "Күндер бойынша суреттер: Landsat және Sentinel-2 (HLS)"
+ru = "Снимки по датам: Landsat и Sentinel-2 (HLS)"
+en = "Pictures by days: Landsat and Sentinel-2 (HLS)"
+
+[about]
+kk = "Landsat 8/9 және Sentinel-2 серіктерінің бір түске келтірілген суреттері, 30 м, 2013 жылдан. Әр сурет бір күнгі: бұлт болуы мүмкін, ал көрші қалалар әр күні түсірілген. Орынның нақты күні көрсетіледі. Қалалардың толық суреттері (12-масштабқа дейін) файлдан келеді."
+ru = "Снимки спутников Landsat 8/9 и Sentinel-2, приведённые к одному цвету, 30 м, с 2013 года. Каждый снимок — за один день: на нём бывают облака, а соседние города сняты в разные дни. Показывается настоящая дата для места. Подробные снимки городов (до масштаба 12) приходят файлом."
+en = "Images of Landsat 8/9 and Sentinel-2 brought to the same colors, 30 m, since 2013. Every picture is of one day: there may be clouds, and neighbouring cities are of different days. The real date of a place is shown. Detailed pictures of cities (to zoom 12) come as a file."
+
+[license]
+id = "LicenseRef-NASA-open-data"
+attribution = "NASA LP DAAC, HLS; contains modified Copernicus Sentinel data"
+url = "https://www.earthdata.nasa.gov/learn/use-data/data-use-policy"
+store = true
+redistribute = true
+commercial = true
+notice = "We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Science Data and Information System (ESDIS). Harmonized Landsat and Sentinel-2 (HLS) of NASA LP DAAC. Contains modified Copernicus Sentinel data 2015–{year}; Landsat data courtesy of the U.S. Geological Survey. NASA does not endorse this map."
+
+[request]
+format = "wms"
+urls = ["https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/HLS_S30_Nadir_BRDF_Adjusted_Reflectance/default/{day}/GoogleMapsCompatible_Level12/{z}/{y}/{x}.png"]
+window = "5d"
+max_bytes = 3000000
+
+[schedule]
+every = "5d"
+fresh_for = "3650d"
+at_least = "6h"
+
+[raster]
+layer = "HLS_S30_Nadir_BRDF_Adjusted_Reflectance"
+also = ["HLS_L30_Nadir_BRDF_Adjusted_Reflectance"]
+since = "2015-11-28"
+places = true
+keep = 200
+min_zoom = 8
+max_zoom = 8
+# From files.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 12 }

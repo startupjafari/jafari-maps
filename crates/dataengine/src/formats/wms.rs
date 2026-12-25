@@ -3,9 +3,21 @@
 
 use super::{FormatError, with_params};
 use crate::definition::{Detail, Raster};
+use std::io::Read;
 
-/// Zooms together, see [`Raster`].
+/// Of all zooms together.
 pub const MAX_TILES: usize = 1000;
+/// Of pictures that never change and are downloaded once.
+const MAX_STILL: usize = 2500;
+
+/// The most tiles the pyramid may have.
+pub fn most(raster: &Raster) -> usize {
+    if raster.day.is_some() && !raster.places {
+        MAX_STILL
+    } else {
+        MAX_TILES
+    }
+}
 const EDGE: f64 = 20_037_508.342_789_244;
 
 /// `GetMap` for a Mercator tile. `base` is the address of the service; its own
@@ -56,7 +68,7 @@ pub fn tile_url(base: &str, raster: &Raster, z: u8, x: u32, y: u32) -> String {
 }
 
 /// Tiles `(z, x, y)` of the pyramid that touch the box, then those of the
-/// detail; an error above [`MAX_TILES`].
+/// detail; an error above [`most`].
 pub fn tiles(raster: &Raster, bbox: [f64; 4]) -> Result<Vec<(u8, u32, u32)>, FormatError> {
     let bad = |s: &str| Err(FormatError::Mapping(s.into()));
     if !valid(&bbox) {
@@ -65,10 +77,10 @@ pub fn tiles(raster: &Raster, bbox: [f64; 4]) -> Result<Vec<(u8, u32, u32)>, For
     if raster.min_zoom > raster.max_zoom || raster.max_zoom > 22 {
         return bad("raster zooms");
     }
-    let mut out = Vec::new();
+    let (mut out, most) = (Vec::new(), most(raster));
     for z in raster.min_zoom..=raster.max_zoom {
-        if !add(&mut out, z, bbox) {
-            return bad("more than 1000 tiles");
+        if !add(&mut out, z, bbox, most) {
+            return bad(&format!("more than {most} tiles"));
         }
     }
     if let Some(d) = &raster.detail {
@@ -76,7 +88,7 @@ pub fn tiles(raster: &Raster, bbox: [f64; 4]) -> Result<Vec<(u8, u32, u32)>, For
             return bad("raster detail");
         }
         for z in raster.max_zoom + 1..=d.max_zoom {
-            if !add(&mut out, z, d.bbox) {
+            if !add(&mut out, z, d.bbox, most) {
                 break;
             }
         }
@@ -84,9 +96,13 @@ pub fn tiles(raster: &Raster, bbox: [f64; 4]) -> Result<Vec<(u8, u32, u32)>, For
     Ok(out)
 }
 
-/// The detail as far as there are tiles for it.
+/// The detail as far as there are tiles for it. Places come from files too,
+/// with all their zooms.
 pub fn detail(raster: &Raster, bbox: [f64; 4]) -> Option<Detail> {
     let d = raster.detail.as_ref()?;
+    if raster.places {
+        return Some(d.clone());
+    }
     let deepest = tiles(raster, bbox).ok()?.last()?.0;
     (deepest > raster.max_zoom).then_some(Detail {
         bbox: d.bbox,
@@ -99,7 +115,7 @@ fn valid([w, s, e, n]: &[f64; 4]) -> bool {
 }
 
 /// `false`: there is no place for this zoom.
-fn add(out: &mut Vec<(u8, u32, u32)>, z: u8, [w, s, e, n]: [f64; 4]) -> bool {
+fn add(out: &mut Vec<(u8, u32, u32)>, z: u8, [w, s, e, n]: [f64; 4], most: usize) -> bool {
     let side = f64::from(1u32 << z);
     let cell = |v: f64| (v * side).floor().clamp(0.0, side - 1.0) as u32;
     let col = |lon: f64| cell((lon + 180.0) / 360.0);
@@ -109,7 +125,7 @@ fn add(out: &mut Vec<(u8, u32, u32)>, z: u8, [w, s, e, n]: [f64; 4]) -> bool {
     };
     let (x0, x1, y0, y1) = (col(w), col(e), row(n), row(s));
     let count = u64::from(x1 - x0 + 1) * u64::from(y1 - y0 + 1);
-    if out.len() as u64 + count > MAX_TILES as u64 {
+    if out.len() as u64 + count > most as u64 {
         return false;
     }
     for y in y0..=y1 {
@@ -148,6 +164,81 @@ pub fn picture(data: &[u8]) -> Result<(&'static str, (u32, u32)), FormatError> {
             .ok_or(FormatError::Picture);
     }
     Err(super::xml::service_error(data).unwrap_or(FormatError::Picture))
+}
+
+/// [`check_tile`] for a file of a stranger: every part of a PNG is where it
+/// has to be, whole, and as large as the head says. Tells also whether
+/// nothing at all can be seen.
+pub fn check_whole(data: &[u8]) -> Result<(&'static str, bool), FormatError> {
+    let media = check_tile(data)?;
+    if media != "image/png" {
+        return Ok((media, false));
+    }
+    let seen = png(data).ok_or(FormatError::Picture)?;
+    Ok((media, !seen))
+}
+
+/// Whether a PNG has something to see; `None`: it is damaged.
+/// <https://www.w3.org/TR/png-3/>
+fn png(data: &[u8]) -> Option<bool> {
+    let mut rest = data.get(8..)?;
+    let (mut head, mut packed, mut clear) = (None, Vec::new(), false);
+    loop {
+        let len = u32::from_be_bytes(*rest.first_chunk()?) as usize;
+        let body = rest.get(4..len.checked_add(8)?)?;
+        let crc = rest.get(len + 8..len + 12)?;
+        let mut c = flate2::Crc::new();
+        c.update(body);
+        if c.sum().to_be_bytes() != crc {
+            return None;
+        }
+        let (name, body) = body.split_at(4);
+        rest = &rest[len + 12..];
+        match name {
+            b"IHDR" if head.is_none() => {
+                let h: &[u8; 13] = body.try_into().ok()?;
+                head = Some((h[8], h[9], h[12]));
+            }
+            _ if head.is_none() => return None,
+            b"IDAT" => packed.extend_from_slice(body),
+            b"tRNS" => clear = body.first() == Some(&0),
+            b"IEND" => break,
+            _ => {}
+        }
+    }
+    if !rest.is_empty() {
+        return None;
+    }
+    let (bits, color, interlaced) = head?;
+    let (channels, fits): (usize, &[u8]) = match color {
+        0 => (1, &[1, 2, 4, 8, 16]),
+        2 => (3, &[8, 16]),
+        3 => (1, &[1, 2, 4, 8]),
+        4 => (2, &[8, 16]),
+        6 => (4, &[8, 16]),
+        _ => return None,
+    };
+    if !fits.contains(&bits) || interlaced > 1 {
+        return None;
+    }
+    let row = 1 + (256 * channels * usize::from(bits)).div_ceil(8);
+    // Seven passes have more filters and more rounding, but not twice.
+    let most = row * 256 * if interlaced == 1 { 2 } else { 1 };
+    let mut raw = Vec::new();
+    std::io::Read::take(flate2::read::ZlibDecoder::new(&packed[..]), most as u64 + 1)
+        .read_to_end(&mut raw)
+        .ok()?;
+    if interlaced == 1 {
+        return (raw.len() > row * 128 && raw.len() <= most).then_some(true);
+    }
+    if raw.len() != most {
+        return None;
+    }
+    // Differences of zeros are zeros whatever the filter is: transparent
+    // black, or the first color of a palette that begins with nothing.
+    let nothing = [4, 6].contains(&color) || color == 3 && clear;
+    let zero = || raw.chunks(row).all(|r| r[1..].iter().all(|b| *b == 0));
+    Some(!(nothing && zero()))
 }
 
 fn jpeg_size(data: &[u8]) -> Option<(u32, u32)> {

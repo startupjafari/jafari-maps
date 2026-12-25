@@ -2,8 +2,8 @@
 
 use crate::App;
 use crate::api::{
-    account, catalog, data_center, geo, manage, personal, sources, statistics, system, updates,
-    world,
+    account, catalog, data_center, fields, geo, manage, personal, sources, statistics, system,
+    updates, world,
 };
 use crate::auth::{Access, guard};
 use crate::store::{Role, Scope};
@@ -157,6 +157,7 @@ pub fn routes() -> Vec<Route> {
             data,
             data_center::package_delete,
         ),
+        route(GET, "/api/v1/data/pictures", data, fields::pictures),
         route(GET, "/api/v1/data/uploads", data, data_center::uploads),
         route(
             POST,
@@ -255,6 +256,13 @@ pub fn routes() -> Vec<Route> {
             tiles,
             sources::image,
         ),
+        route(
+            GET,
+            "/api/v1/sources/{id}/fields/{version}/{field}",
+            tiles,
+            fields::field,
+        ),
+        route(GET, "/api/v1/sources/{id}/dates", tiles, fields::dates),
         route(
             GET,
             "/api/v1/sources/{id}/forecast",

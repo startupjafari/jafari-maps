@@ -969,10 +969,9 @@ fn png(w: u32, h: u32) -> Vec<u8> {
 fn wms_tiles() {
     let raster = Raster {
         layer: "Flood 1,b".into(),
-        style: String::new(),
         min_zoom: 3,
         max_zoom: 6,
-        detail: None,
+        ..crate::testing::raster("r").raster.unwrap()
     };
     let url = wms::tile_url(
         "https://e.org/ows?TIME=2026-12-22&layers=x",

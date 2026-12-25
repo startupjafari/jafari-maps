@@ -3,7 +3,7 @@
 //! end, a computed column may be larger than the memory. So it is opened out
 //! of memory and read only, and
 //! - every table that is read, also those of the standard, is an ordinary one
-//!   and has no computed columns, see [`File::plain`];
+//!   and has no computed columns, see [`plain`];
 //! - SQLite itself refuses functions, recursion, views and all that is not
 //!   reading of an ordinary table;
 //! - the time and the size of a value and of a row have limits.
@@ -35,7 +35,7 @@ fn bad<E>(_: E) -> FormatError {
     }
 }
 
-fn failed(e: rusqlite::Error) -> FormatError {
+pub fn failed(e: rusqlite::Error) -> FormatError {
     match e.sqlite_error_code() {
         Some(ErrorCode::OperationInterrupted) if crate::net::cancelled() => FormatError::Cancelled,
         Some(ErrorCode::OperationInterrupted | ErrorCode::TooBig) => FormatError::TooLarge,
@@ -49,14 +49,22 @@ struct File {
     tables: HashMap<String, usize>,
 }
 
-/// Lets through the reading of these tables and nothing else.
-fn guard(c: &mut Connection, tables: HashSet<String>) -> Result<(), FormatError> {
+/// Lets through the reading of these tables, these functions of SQLite and
+/// nothing else.
+pub fn guard(
+    c: &mut Connection,
+    tables: HashSet<String>,
+    functions: &'static [&'static str],
+) -> Result<(), FormatError> {
     let may = move |x: AuthContext<'_>| match x.action {
         AuthAction::Select => Authorization::Allow,
         // The accessor is a view.
         AuthAction::Read { table_name, .. }
             if x.accessor.is_none() && tables.contains(&table_name.to_ascii_lowercase()) =>
         {
+            Authorization::Allow
+        }
+        AuthAction::Function { function_name } if functions.contains(&function_name) => {
             Authorization::Allow
         }
         AuthAction::Pragma {
@@ -102,14 +110,14 @@ fn open(data: &[u8], limits: &Limits) -> Result<File, FormatError> {
     c.pragma_update(None, "cell_size_check", true)
         .map_err(bad)?;
     let schema = ["sqlite_master", "sqlite_schema"].map(str::to_owned);
-    guard(&mut c, schema.into())?;
+    guard(&mut c, schema.into(), &[])?;
     let tables = tables(&c).map_err(failed)?;
-    guard(&mut c, tables.keys().cloned().collect())?;
+    guard(&mut c, tables.keys().cloned().collect(), &[])?;
     Ok(File { c, tables })
 }
 
 /// Views have another type; virtual tables have this one and no page.
-fn tables(c: &Connection) -> rusqlite::Result<HashMap<String, usize>> {
+pub fn tables(c: &Connection) -> rusqlite::Result<HashMap<String, usize>> {
     let mut q = c.prepare("SELECT type, name, rootpage, sql FROM sqlite_schema")?;
     let mut rows = q.query([])?;
     let mut out = HashMap::new();
@@ -143,20 +151,9 @@ impl File {
         self.tables.get(&table.to_ascii_lowercase()).copied()
     }
 
-    /// An error if the table is computed, as a whole or in a column. The guard
-    /// does not see the functions of a column: SQLite read them earlier.
     fn plain(&self, table: &str) -> Result<(), FormatError> {
         self.place(table).ok_or_else(|| bad(()))?;
-        let sql = format!("PRAGMA table_xinfo({})", quoted(table));
-        let mut q = self.c.prepare(&sql).map_err(failed)?;
-        let mut rows = q.query([]).map_err(failed)?;
-        while let Some(r) = rows.next().map_err(failed)? {
-            // 2 and 3: a generated column, virtual and stored.
-            if r.get::<_, i64>("hidden").map_err(failed)? != 0 {
-                return Err(bad(()));
-            }
-        }
-        Ok(())
+        plain(&self.c, table)
     }
 
     fn layers(&self) -> Result<Vec<Layer>, FormatError> {
@@ -185,6 +182,21 @@ impl File {
         }
         Ok(out.into_values().collect())
     }
+}
+
+/// An error if a column of a known table is computed. The guard does not see
+/// the functions of a column: SQLite read them earlier.
+pub fn plain(c: &Connection, table: &str) -> Result<(), FormatError> {
+    let sql = format!("PRAGMA table_xinfo({})", quoted(table));
+    let mut q = c.prepare(&sql).map_err(failed)?;
+    let mut rows = q.query([]).map_err(failed)?;
+    while let Some(r) = rows.next().map_err(failed)? {
+        // 2 and 3: a generated column, virtual and stored.
+        if r.get::<_, i64>("hidden").map_err(failed)? != 0 {
+            return Err(bad(()));
+        }
+    }
+    Ok(())
 }
 
 pub fn layers(data: &[u8], limits: &Limits) -> Result<Vec<String>, FormatError> {
