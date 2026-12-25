@@ -1,8 +1,10 @@
 import { IconButton, Mark, toast } from '@jafari/maps-ui';
-import { Bookmark, ChartColumn, Clapperboard, Info, Layers, LocateFixed, Minus, Navigation2, Plus, Route, Ruler, Siren, SlidersHorizontal, type LucideIcon } from 'lucide-react';
+import { Bookmark, ChartColumn, Clapperboard, CloudSun, Info, Layers, LocateFixed, Minus, Navigation2, Plus, Route, Ruler, Siren, SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import { type CSSProperties, useState } from 'react';
 import { useLang, useT, t as dict } from '../../i18n';
 import { isEmpty } from '../analytics/store';
+import { useForecasts } from '../weather/store';
+import { weatherDict } from '../../i18n/weather';
 import { analyticsDict } from '../../i18n/analytics';
 import { tourDict } from '../../i18n/tour';
 import { num } from '../../i18n/plural';
@@ -83,12 +85,21 @@ export function MapControls() {
         <LocateButton />
       </div>
       <div className="controls__group">
+        <WeatherButton />
         <AnalyticsButton />
         <CentreButton />
         <TourButton />
       </div>
     </div>
   );
+}
+
+function WeatherButton() {
+  const label = weatherDict[useLang()].title;
+  const map = useMap();
+  const open = useNav((n) => n.panel === 'weather');
+  const on = useForecasts().length > 0;
+  return <IconButton id="mode-weather" label={label} icon={CloudSun} disabled={!map} aria-pressed={open || on} aria-expanded={open} aria-controls={open ? 'sheet' : undefined} onClick={() => go({ panel: open ? null : 'weather' })} />;
 }
 
 function AnalyticsButton() {

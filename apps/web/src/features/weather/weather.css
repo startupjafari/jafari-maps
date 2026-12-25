@@ -7,6 +7,10 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  /* The buttons of the map stay free, however many plates there are. */
+  max-height: max(150px, calc(100% - var(--dock) - 478px));
+  overflow: hidden auto;
+  scrollbar-width: thin;
   /* One column with the search field above it. */
   width: min(max(var(--field-w, var(--search-w)), 320px), calc(100% - 2 * var(--gap)));
   pointer-events: none;
@@ -66,6 +70,7 @@
 @media (max-width: 719px) {
   .overs {
     top: calc(102px + env(safe-area-inset-top));
+    max-height: max(150px, calc(100% - 370px));
   }
   /* Between the buttons and a sheet there is room for the time only. */
   .stage:has(> .sheet) > .overs .wind-key {

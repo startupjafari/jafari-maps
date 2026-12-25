@@ -7,6 +7,14 @@ export const SIZES = [[390, 844], [820, 1180], [1920, 1080]] as const;
 
 /** WCAG 2.2 AA by axe, 44 px targets, nothing wider than the screen. With SHOTS a picture is left there. */
 export async function look(page: Page, name: string) {
+  // After a change of the width the sheet of a phone finds its height, and the buttons stand by it: only what stands still is judged.
+  let before = '';
+  for (let i = 0; i < 20; i++) {
+    const now = await page.evaluate(() => JSON.stringify(document.getElementById('sheet')?.getBoundingClientRect() ?? null));
+    if (now === before) break;
+    before = now;
+    await page.waitForTimeout(200);
+  }
   // A window that is still fading in has pale text. Endless ones, a spinner, are not waited for.
   await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished)));
   const { violations } = await new AxeBuilder({ page })

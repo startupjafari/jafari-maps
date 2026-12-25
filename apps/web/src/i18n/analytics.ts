@@ -4,8 +4,6 @@ import { plural } from './plural';
 const objects = (n: number) => plural('ru', n, { one: 'объект', few: 'объекта', many: 'объектов', other: 'объекта' });
 const ru = {
   title: 'Аналитика',
-  open: 'Аналитика',
-  openHint: 'где больше людей, школ, магазинов',
   bar: 'Аналитика на карте',
   settings: (s: string) => `${s}: настроить аналитику на карте`,
   off: 'Убрать подсчёт с карты',
@@ -101,8 +99,6 @@ export type AnalyticsDict = typeof ru;
 const kkObjects = (n: number) => plural('kk', n, { other: 'нысан' });
 const kk: AnalyticsDict = {
   title: 'Талдау',
-  open: 'Талдау',
-  openHint: 'адам, мектеп, дүкен қай жерде көп',
   bar: 'Картадағы талдау',
   settings: (s) => `${s}: картадағы талдауды баптау`,
   off: 'Есепті картадан алып тастау',
@@ -198,8 +194,6 @@ const enObjects = (n: number) => plural('en', n, { one: 'object', other: 'object
 const lines = (n: number) => plural('en', n, { one: 'line', other: 'lines' });
 const en: AnalyticsDict = {
   title: 'Analytics',
-  open: 'Analytics',
-  openHint: 'where there are more people, schools, shops',
   bar: 'Analytics on the map',
   settings: (s) => `${s}: set up the analytics on the map`,
   off: 'Take the count off the map',

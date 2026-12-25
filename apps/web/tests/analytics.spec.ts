@@ -44,7 +44,7 @@ async function open(page: Page, hash: string, extra: Json = {}) {
 
 test('objects are counted with the filters of their layers, and the legend has the numbers of the answer', async ({ page }) => {
   const counts = await open(page, '&p=layers&l=education:school');
-  await sheet(page).getByRole('button', { name: /Аналитика/ }).click();
+  await page.locator('#mode-analytics').click();
   await expect(sheet(page)).toContainText('Что показать на карте?');
   expect(counts.asked).toHaveLength(0);
 

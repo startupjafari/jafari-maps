@@ -59,8 +59,8 @@ test('the times are played one after another to the last one', async ({ page }) 
 });
 
 test('one quantity is chosen of those the server has', async ({ page }) => {
-  await open(page, '/#at=46.9,68.4,6&p=layers');
-  await sheet(page).getByRole('button', { name: /^Погода/ }).click();
+  await open(page, '/#at=46.9,68.4,6');
+  await page.locator('#mode-weather').click();
   const what = sheet(page).getByRole('radiogroup', { name: 'Что показать на карте' });
   await expect(what.getByRole('radio')).toHaveText([/Температура/, /Осадки/, /Облачность/]);
   await what.getByRole('radio', { name: 'Облачность' }).click();
@@ -99,19 +99,18 @@ test('an old forecast says so', async ({ page }) => {
   await expect(bar(page)).toContainText(/Данные от .+, устарели/);
 });
 
-test('the date of a picture is that of the place', async ({ page }) => {
-  const fake = await open(page, '/#at=43.24,76.92,9&l=days&p=satellite');
-  await expect(sheet(page)).toContainText('В центре карты снимок от 4 июл. 2023');
-  await expect(sheet(page)).toContainText('10 сент. 2026 г.: это место не снимали');
-  await expect(sheet(page)).toContainText('до масштаба 12');
-  await sheet(page).getByRole('radio', { name: /25 июн. 2019/ }).click();
-  await expect.poll(() => fake.versions.at(-1)).toBe('1');
-  await expect(sheet(page)).toContainText('В центре карты снимок от 25 июн. 2019');
-  await expect(sheet(page)).not.toContainText('это место не снимали');
-  await sheet(page).getByRole('radio', { name: 'Все даты' }).click();
-  await expect(sheet(page).getByRole('radiogroup', { name: 'Дата', exact: true }).getByRole('radio')).toHaveCount(3);
-  await sheet(page).getByRole('button', { name: 'Закрыть' }).click();
-  await expect(page.getByRole('region', { name: 'Снимок на карте' })).toContainText('25 июн. 2019');
+test('weather opens from the map, and pictures from space are not among the layers', async ({ page }) => {
+  await open(page, '/#at=43.24,76.92,9&l=days');
+  const button = page.locator('#mode-weather');
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await button.click();
+  await expect(sheet(page).getByRole('heading', { name: 'Погода', exact: true })).toBeVisible();
+  await button.click();
+  await expect(sheet(page)).toBeHidden();
+  await page.locator('#mode-layers').click();
+  await expect(sheet(page).getByRole('switch').first()).toBeVisible();
+  await expect(sheet(page)).not.toContainText('Снимки');
+  for (const name of ['Аналитика', 'Ситуационный центр', 'Погода']) await expect(sheet(page).getByRole('button', { name, exact: true })).toHaveCount(0);
 });
 
 for (const theme of THEMES)
@@ -122,7 +121,7 @@ for (const theme of THEMES)
       const page = await context.newPage();
       await open(page);
       await look(page, 'weather-bar');
-      for (const [name, hash] of Object.entries({ weather: '#at=46.9,68.4,6&l=model_clouds&p=weather', 'weather-here': '#at=46.9,68.4,6&l=model_rain&here=46.9,68.4', satellite: '#at=43.24,76.92,9&l=days&p=satellite', 'satellite-bar': '#at=43.24,76.92,9&l=days' })) {
+      for (const [name, hash] of Object.entries({ weather: '#at=46.9,68.4,6&l=model_clouds&p=weather', 'weather-here': '#at=46.9,68.4,6&l=model_rain&here=46.9,68.4' })) {
         await page.evaluate((h) => (location.hash = h), hash);
         if (!name.endsWith('bar')) await expect(sheet(page)).toBeVisible();
         await expect(page.locator('.jm-skeleton')).toHaveCount(0);

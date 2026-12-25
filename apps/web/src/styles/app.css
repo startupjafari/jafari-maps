@@ -409,11 +409,11 @@ button.pin {
 .controls {
   position: absolute;
   z-index: 4;
-  top: 50%;
+  /* Below, over the credit: the plates come from above. */
   right: var(--gap);
+  bottom: 52px;
   display: grid;
   gap: 8px;
-  translate: 0 -50%;
 }
 .controls__group {
   display: grid;
@@ -1558,6 +1558,12 @@ button.row:hover,
   }
   .fact {
     grid-template-columns: 104px minmax(0, 1fr);
+  }
+}
+/* All four groups need 460 px of height: the wheel and two fingers zoom as well. */
+@media (max-height: 540px) and (min-width: 720px) {
+  .controls > .controls__group:has(> .zoom) {
+    display: none;
   }
 }
 /* A phone on its side: every pixel of height counts. */

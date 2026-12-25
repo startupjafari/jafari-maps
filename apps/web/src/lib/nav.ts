@@ -2,17 +2,12 @@ import type { Camera, LngLat, MapStyle } from '@jafari/maps';
 import type { Avoid, Profile, Vehicle } from './api';
 import { createStore, useStore } from './store';
 
-export type Panel = 'search' | 'object' | 'thing' | 'here' | 'route' | 'layers' | 'measure' | 'places' | 'view' | 'about' | 'stats' | 'weather' | 'satellite' | 'analytics' | 'command' | 'tour';
+export type Panel = 'search' | 'object' | 'thing' | 'here' | 'route' | 'layers' | 'measure' | 'places' | 'view' | 'about' | 'stats' | 'weather' | 'analytics' | 'command' | 'tour';
 export type AdminTab = 'updates' | 'sources' | 'hub' | 'users' | 'keys' | 'audit';
 
 export interface Thing {
   source: string;
   id: string;
-}
-/** A picture on one side of the divider: its layer and day, `YYYY-MM-DD`. Every server has the same days, the numbers of versions are its own. */
-export interface Half {
-  layer: string;
-  day: string;
 }
 /** `true`: on, whole; a list: on, only these subcategories; `false`: a part of the map itself is hidden. */
 export type LayerChoice = boolean | readonly string[];
@@ -53,20 +48,16 @@ export interface Nav {
   source: string | null;
   /** A look the link asks for; `null`: that of the settings. */
   style: MapStyle | null;
-  /** Where the divider between two pictures stands, 0..1 of the width. */
-  compare: number | null;
   /** The situation centre is on: its events lie over everything else, whatever panel is open. */
   events: boolean;
   /** `null`: nothing is counted. */
   hexes: Hexes | null;
-  /** What lies left and right of it; `null`: not said, features/satellite/store.ts takes the usual. */
-  halves: readonly [Half, Half] | null;
 }
 
 /** Parts that are being built: an address cannot open them. A part that is ready leaves the list. */
 const COMING: ReadonlySet<Panel | AdminTab> = new Set();
 
-const PANELS = (['search', 'object', 'thing', 'here', 'route', 'layers', 'measure', 'places', 'view', 'about', 'stats', 'weather', 'satellite', 'analytics', 'command', 'tour'] satisfies Panel[]).filter((p) => !COMING.has(p));
+const PANELS = (['search', 'object', 'thing', 'here', 'route', 'layers', 'measure', 'places', 'view', 'about', 'stats', 'weather', 'analytics', 'command', 'tour'] satisfies Panel[]).filter((p) => !COMING.has(p));
 const PROFILES: readonly Profile[] = ['car', 'truck', 'foot', 'bicycle'];
 const AVOID: readonly Avoid[] = ['motorway', 'unpaved', 'ferry'];
 const ADMIN = (['updates', 'sources', 'hub', 'users', 'keys', 'audit'] satisfies AdminTab[]).filter((x) => !COMING.has(x));
@@ -97,10 +88,8 @@ export const EMPTY: Nav = {
   admin: null,
   source: null,
   style: null,
-  compare: null,
   events: false,
   hexes: null,
-  halves: null,
 };
 
 const point = (s: string | undefined): LngLat | null => {
@@ -146,10 +135,6 @@ function parseHexes(an: string | null, al: string | null): Hexes | null {
   return look && measure ? { look, measure, layers: Object.fromEntries(Object.entries(parseLayers(al ?? '')).filter(([, c]) => c !== false)) } : null;
 }
 
-const half = (s: string | undefined): Half | null => {
-  const [layer = '', day = '', extra] = (s ?? '').split('/');
-  return extra === undefined && LAYER_ID.test(layer) && /^\d{4}-\d\d-\d\d$/.test(day) && Number.isFinite(Date.parse(day)) ? { layer, day } : null;
-};
 
 /** The state lives in the fragment, not in the query: a fragment is never sent
  *  to the server, so coordinates cannot end up in anybody's access log. */
@@ -196,12 +181,7 @@ export function parse(hash: string): Nav {
   const source = p.get('src');
   if (nav.admin === 'sources' && source && /^[a-z0-9-]{1,64}$/.test(source)) nav.source = source;
   nav.style = MAP_STYLES.find((x) => x === p.get('st')) ?? null;
-  // `cmp=0.5,hls/2014-07-03,hls/2026-07-10`
-  const [compare, left, right, more] = (p.get('cmp') ?? '').split(',');
-  if (compare && /^[01](\.\d{1,4})?$/.test(compare) && Number(compare) <= 1) nav.compare = Number(compare);
   nav.hexes = parseHexes(p.get('an'), p.get('al'));
-  const [before, after] = [half(left), half(right)];
-  if (nav.compare !== null && before && after && more === undefined) nav.halves = [before, after];
   const panel = PANELS.find((x) => x === p.get('p')) ?? null;
   // A panel without its subject cannot be shown; a subject without a panel opens it.
   if (panel === 'object' || panel === 'here' || panel === 'thing') nav.panel = nav[panel] ? panel : null;
@@ -221,7 +201,6 @@ export function serialize(n: Nav): string {
   if (n.dataset) add('d', n.dataset);
   if (Object.keys(n.layers).length) add('l', layersText(n.layers));
   if (n.style) add('st', n.style);
-  if (n.compare !== null) add('cmp', [+n.compare.toFixed(3), ...(n.halves ?? []).map((h) => `${h.layer}/${h.day}`)].join());
   if (n.hexes) add('an', `${n.hexes.look}.${n.hexes.measure}`);
   if (n.hexes && Object.keys(n.hexes.layers).length) add('al', layersText(n.hexes.layers));
   if (n.events) add('ev', 1);
@@ -288,8 +267,7 @@ function onPop() {
   // "Back" returns to the previous task on the same map: layers and looks switched since then stay.
   // An address typed or pasted by hand has no state and is taken as it is.
   const kept = history.state?.jm !== undefined;
-  if (kept) Object.assign(next, { layers: prev.layers, style: prev.style, compare: prev.compare, hexes: prev.hexes, events: prev.events || next.panel === 'command' });
-  if (kept) Object.assign(next, { layers: prev.layers, style: prev.style, compare: prev.compare, halves: prev.halves });
+  if (kept) Object.assign(next, { layers: prev.layers, style: prev.style, hexes: prev.hexes, events: prev.events || next.panel === 'command' });
   // The address omits what the open panel does not need; keep it in memory.
   if (next.panel !== 'route') Object.assign(next, { via: prev.via, profile: prev.profile, avoid: prev.avoid, vehicle: prev.vehicle, alt: prev.alt });
   if (next.panel !== 'search' && next.panel !== 'object') next.q = prev.q;

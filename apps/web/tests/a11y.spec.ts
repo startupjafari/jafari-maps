@@ -11,7 +11,6 @@ const SCREENS: Record<string, string> = {
   measure: `${AT}&p=measure`,
   layers: `${AT}&p=layers&l=education`,
   weather: `${AT}&p=weather`,
-  satellite: `${AT}&p=satellite`,
   places: `${AT}&p=places`,
   view: `${AT}&p=view`,
   about: `${AT}&p=about`,

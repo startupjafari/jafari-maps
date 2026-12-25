@@ -1,7 +1,5 @@
 const ru = {
   title: 'Погода',
-  open: 'Погода',
-  openHint: 'прогноз по часам',
   bar: 'Прогноз погоды на карте',
   what: 'Что показать на карте',
   fields: { temperature: 'Температура', precipitation: 'Осадки', wind: 'Ветер', gusts: 'Порывы ветра', humidity: 'Влажность', pressure: 'Давление', clouds: 'Облачность', snow: 'Снег', 'clouds-low': 'Нижние облака', 'clouds-mid': 'Средние облака', 'clouds-high': 'Верхние облака', 'dew-point': 'Точка росы' } as Record<string, string>,
@@ -62,8 +60,6 @@ export type WeatherDict = typeof ru;
 
 const kk: WeatherDict = {
   title: 'Ауа райы',
-  open: 'Ауа райы',
-  openHint: 'сағаттар бойынша болжам',
   bar: 'Картадағы ауа райы болжамы',
   what: 'Картада не көрсету керек',
   fields: { temperature: 'Температура', precipitation: 'Жауын-шашын', wind: 'Жел', gusts: 'Жел екпіні', humidity: 'Ылғалдылық', pressure: 'Қысым', clouds: 'Бұлттылық', snow: 'Қар', 'clouds-low': 'Төменгі бұлттар', 'clouds-mid': 'Ортаңғы бұлттар', 'clouds-high': 'Жоғарғы бұлттар', 'dew-point': 'Шық нүктесі' },
@@ -123,8 +119,6 @@ const kk: WeatherDict = {
 
 const en: WeatherDict = {
   title: 'Weather',
-  open: 'Weather',
-  openHint: 'forecast by hours',
   bar: 'Weather forecast on the map',
   what: 'What to show on the map',
   fields: { temperature: 'Temperature', precipitation: 'Precipitation', wind: 'Wind', gusts: 'Wind gusts', humidity: 'Humidity', pressure: 'Pressure', clouds: 'Cloud cover', snow: 'Snow', 'clouds-low': 'Low clouds', 'clouds-mid': 'Medium clouds', 'clouds-high': 'High clouds', 'dew-point': 'Dew point' },

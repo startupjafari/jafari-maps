@@ -484,32 +484,12 @@ export function readForecast(v: unknown): PointForecast {
 export const getForecast = (id: string, [lon, lat]: LngLat, signal?: AbortSignal) =>
   api<unknown>(`/sources/${encodeURIComponent(id)}/forecast?${new URLSearchParams({ lon: lon.toFixed(4), lat: lat.toFixed(4) })}`, { signal }).then(readForecast);
 
-/** A day the server has pictures of; with a point, of that place. */
-export interface PictureDay extends PictureVersion {
-  /** The deepest zoom of the place on that day. */
-  zoom: number | null;
-  /** Shares of the country or of the place, 0..1. */
-  cloud: number | null;
-  covered: number | null;
-}
-const share = (v: unknown) => {
-  const n = number(v);
-  return n !== null && n >= 0 && n <= 1 ? n : null;
-};
-/** Newest first. */
-export function readDates(v: unknown): PictureDay[] {
-  const days = new Map(list(isObject(v) ? v.days : null).map((d) => [String(d.version), d]));
-  return pictureVersions([...days.values()]).map((p) => {
-    const d = days.get(p.version)!;
-    return { ...p, zoom: number(d.zoom), cloud: share(d.cloud), covered: share(d.covered) };
-  });
-}
-export const getDates = (id: string, at: LngLat | null, signal?: AbortSignal) =>
-  api<unknown>(`/sources/${encodeURIComponent(id)}/dates${at ? `?${new URLSearchParams({ lon: at[0].toFixed(3), lat: at[1].toFixed(3) })}` : ''}`, { signal }).then(readDates);
-
 /** `at` is one of the times of the layer, for those of a model; `version` is one of its days. */
 export const imageUrl = (l: CatalogLayer, at: number | null = null, version: string = l.raster?.version ?? '') => {
   const base = `/api/v1/sources/${encodeURIComponent(l.source?.id ?? l.id)}/images/${encodeURIComponent(version)}`;
   const which = at !== null && l.raster?.layer ? `?${new URLSearchParams({ layer: l.raster.layer, time: new Date(at).toISOString() })}` : '';
   return (z: number, x: number, y: number) => `${base}/${z}/${x}/${y}${which}`;
 };
+
+/** A picture from space: the ground of the look “Satellite”, never a layer of its own. */
+export const isPicture = (l: Pick<CatalogLayer, 'geometry' | 'raster' | 'theme'>) => l.theme === 'satellite' && l.geometry === 'raster' && !l.raster?.times.length;

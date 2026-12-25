@@ -1,7 +1,7 @@
 import { toast } from '@jafari/maps-ui';
 import { t } from '../../i18n';
 import { ApiError, isAbort } from '../../lib/api';
-import { type Catalog, type CatalogLayer, getCatalog, isBase } from '../../lib/catalog';
+import { type Catalog, type CatalogLayer, getCatalog, isBase, isPicture } from '../../lib/catalog';
 import { datasets } from '../../lib/data';
 import { type LayerChoice, type LayerChoices, MAX_LAYERS, nav, refine } from '../../lib/nav';
 import { session } from '../../lib/session';
@@ -94,7 +94,8 @@ session.subscribe(changed);
 // ------------------------------------------------------------------ choices --
 
 /** Parts of the map are shown until they are hidden, everything else is off until it is asked for. */
-export const isOn = (l: Pick<CatalogLayer, 'id' | 'origin' | 'geometry'>, choices: LayerChoices) => {
+export const isOn = (l: Pick<CatalogLayer, 'id' | 'origin' | 'geometry' | 'raster' | 'theme'>, choices: LayerChoices) => {
+  if (isPicture(l)) return false;
   const c = choices[l.id];
   return isBase(l) ? c !== false : c !== undefined && c !== false;
 };

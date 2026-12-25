@@ -1,23 +1,18 @@
 import { Button, IconButton, Note, Range, State } from '@jafari/maps-ui';
-import { ChartColumn, ChevronDown, CloudSun, EyeOff, FolderOpen, Hexagon, Layers, Satellite, SearchX, Siren } from 'lucide-react';
+import { ChartColumn, ChevronDown, EyeOff, FolderOpen, Layers, SearchX } from 'lucide-react';
 import { useDeferredValue, useEffect, useId, useMemo, useState } from 'react';
 import { useLang, useT } from '../../i18n';
-import { analyticsDict } from '../../i18n/analytics';
-import { satelliteDict } from '../../i18n/satellite';
-import { weatherDict } from '../../i18n/weather';
-import { type CatalogLayer, isBase, type LayerMarks, nameOf } from '../../lib/catalog';
+import { type CatalogLayer, isBase, isPicture, type LayerMarks, nameOf } from '../../lib/catalog';
 import { useFormat } from '../../lib/format';
 import { distance, inBounds } from '../../lib/geo';
 import { layerIcon } from '../../lib/icons';
-import { go, useNav, openCentre } from '../../lib/nav';
+import { go, useNav } from '../../lib/nav';
 import { useTheme } from '../../lib/settings';
 import { useStore } from '../../lib/store';
 import { markTitle } from '../../lib/thingName';
 import { cameraStore, mapState } from '../../map/controller';
-import { countable } from '../analytics/store';
 import { Failure, ListSkeleton } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
-import { isPicture } from '../satellite/days';
 import { ToggleTile } from '../ToggleTile';
 import { isForecast } from '../weather/store';
 import { ScaleKey } from '../weather/ScaleKey';
@@ -40,7 +35,8 @@ export default function LayersSheet({ onClose }: { onClose(): void }) {
   useEffect(followCatalog, []);
 
   const { groups, closed } = useMemo(() => {
-    const all = catalog?.layers ?? [];
+    // Pictures from space are the look “Satellite”, not layers.
+    const all = (catalog?.layers ?? []).filter((l) => !isPicture(l));
     const known = catalog?.groups ?? [];
     // A layer is found by its own name, its subcategories and its group, in any of the three languages.
     const words = (l: CatalogLayer) => [l.names, known.find((g) => g.id === l.group)?.names ?? {}, ...l.categories.map((k) => k.names)].flatMap((x) => Object.values(x)).join(' ').toLocaleLowerCase(lang);
@@ -92,7 +88,6 @@ export default function LayersSheet({ onClose }: { onClose(): void }) {
               </div>
             )}
           </div>
-          {!q && <Ways layers={catalog.layers} />}
           {groups.map((g) => (
             <section key={g.id} aria-labelledby={`layers-${g.id}`} className="themes">
               <h3 id={`layers-${g.id}`}>{nameOf(g.names, lang, c.other)}</h3>
@@ -109,38 +104,10 @@ export default function LayersSheet({ onClose }: { onClose(): void }) {
             <Button icon={FolderOpen} block onClick={() => go({ panel: 'places' })}>
               {c.own}
             </Button>
-            <Button icon={Siren} block onClick={openCentre}>
-              {t.menu.command}
-            </Button>
           </div>
         </>
       )}
     </Sheet>
-  );
-}
-
-/** Panels of their own: for what has a time, the forecast and the pictures of days, and for what can be counted. Only for what the server has. */
-function Ways({ layers }: { layers: readonly CatalogLayer[] }) {
-  const lang = useLang();
-  const ways = [
-    { panel: 'weather' as const, any: isForecast, icon: CloudSun, words: weatherDict[lang] },
-    { panel: 'satellite' as const, any: isPicture, icon: Satellite, words: satelliteDict[lang] },
-    { panel: 'analytics' as const, any: countable, icon: Hexagon, words: analyticsDict[lang] },
-  ].filter((w) => layers.some(w.any));
-  if (!ways.length) return null;
-  return (
-    <div className="pad tiles">
-      {ways.map(({ panel, icon: Icon, words }) => (
-        <button key={panel} type="button" className="tile choice" onClick={() => go({ panel })}>
-          <Icon size={18} aria-hidden />
-          <span>
-            {words.open}
-            <span className="jm-sr">. </span>
-            <small>{words.openHint}</small>
-          </span>
-        </button>
-      ))}
-    </div>
   );
 }
 
@@ -305,11 +272,6 @@ function Details({ layer: l, on, far }: { layer: CatalogLayer; on: boolean; far:
           <Issue layer={l} />
           <ScaleKey layer={l} />
         </>
-      )}
-      {isPicture(l) && l.raster!.versions.length > 1 && (
-        <Button icon={Satellite} onClick={() => (on || choose(l, true), go({ panel: 'satellite' }))}>
-          {satelliteDict[lang].all}
-        </Button>
       )}
       {l.legend.length > 0 && !isForecast(l) && !(colored && l.legend.length === l.categories.length) && (
         <div className="stack stack--tight">

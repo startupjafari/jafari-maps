@@ -2,7 +2,6 @@ import type { ImageOverlay } from '@jafari/maps';
 import { useEffect } from 'react';
 import { type CatalogLayer, imageUrl, type LayerRaster } from '../../lib/catalog';
 import { useMap } from '../../map/controller';
-import { useDay, usePair } from '../satellite/store';
 
 /** The bounds of the tiles and the part that goes deeper, for `setImageOverlay`: the same objects while the numbers are the same. */
 export function areaOf(r: LayerRaster | null | undefined): Pick<ImageOverlay, 'bounds' | 'maxZoom' | 'detail'> {
@@ -27,31 +26,23 @@ interface Props {
   id?: string;
   /** `night`: only where the Sun is down. */
   light?: 'always' | 'night';
-  /** Of the divider «before and after». */
-  side?: ImageOverlay['side'];
   /** Zooms of the map: not there at the first, whole at the second. */
   fade?: ImageOverlay['fade'];
-  /** Instead of the chosen day. */
+  /** Instead of that day. */
   of?: string;
 }
 
-/** A picture that is on as a layer; while two are compared it is the right one. */
-export function LayerPicture(p: Pick<Props, 'layer' | 'opacity'>) {
-  const pair = usePair();
-  return <PictureOnMap {...p} side={pair?.right.layer.id === p.layer.id ? 'right' : 'both'} />;
-}
-
-/** A picture of a source, of the chosen day if there are several. */
-export function PictureOnMap({ layer, opacity, id = `cat/${layer.id}`, order = 0, light = 'always', side = 'both', fade = null, of }: Props) {
+/** A picture of a source, of the day the server shows by itself if there are several. */
+export function PictureOnMap({ layer, opacity, id = `cat/${layer.id}`, order = 0, light = 'always', fade = null, of }: Props) {
   const map = useMap();
   const r = layer.raster;
-  const day = useDay(layer)?.version;
+  const day = r?.versions.find((v) => v.current)?.version;
   const version = of ?? day ?? r?.version;
   const area = areaOf(r);
   useEffect(() => {
-    if (r) map?.setImageOverlay(id, { url: imageUrl(layer, null, version), minZoom: r.minZoom, ...area, opacity, order, light, side, fade });
+    if (r) map?.setImageOverlay(id, { url: imageUrl(layer, null, version), minZoom: r.minZoom, ...area, opacity, order, light, fade });
     // Another version has other addresses.
-  }, [map, id, version, area, opacity, order, light, side, fade?.[0], fade?.[1]]);
+  }, [map, id, version, area, opacity, order, light, fade?.[0], fade?.[1]]);
   useEffect(() => () => map?.setImageOverlay(id, null), [map, id]);
   return null;
 }

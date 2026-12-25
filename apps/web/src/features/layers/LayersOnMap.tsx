@@ -16,7 +16,7 @@ import { ForecastPicture } from '../weather/ForecastPicture';
 import { isForecast, useForecasts } from '../weather/store';
 import { useMarkLoader, useMarks } from './marks';
 import { openGroup, openMark, openObject } from './pick';
-import { LayerPicture } from './PictureOnMap';
+import { PictureOnMap } from './PictureOnMap';
 import { asDrawn, asRing, type Card, cardOf, drawRings, gather, type Grid, type Look, type Ring, ringLayers, sharesOf, type Single, singlesOf, type Slice, slices, together } from './rings';
 import { followCatalog, isOn, opacityOf, useCatalog, useOpacities } from './store';
 
@@ -128,7 +128,7 @@ export function LayersOnMap() {
       const look = { layer: l, opacity: opacityOf(l, opacities) };
       if (l.statistics) return <StatisticsOnMap key={l.id} {...look} />;
       if (isForecast(l)) return <ForecastPicture key={l.id} {...look} />;
-      if (l.geometry === 'raster') return <LayerPicture key={l.id} {...look} />;
+      if (l.geometry === 'raster') return <PictureOnMap key={l.id} {...look} />;
       return <MarksOnMap key={l.id} {...look} marks={shown[l.id]} />;
     });
 }
@@ -277,9 +277,11 @@ export function useHoverName(map: JafariMap | null, nameAt: (p: [number, number]
     const move = (e: PointerEvent) => {
       hide();
       if (e.pointerType !== 'mouse' || e.buttons || !some.current()) return;
-      timer = setTimeout(() => {
+      const say = () => {
         // Another thing may lie over the map here by now: a pin, a button, the veil of a map that is not drawn yet.
         const top = document.elementFromPoint(e.clientX, e.clientY);
+        // The veil goes by itself, and nothing tells of it.
+        if (top?.closest('.veil')) return void (timer = setTimeout(say, 200));
         if (!top || !el.contains(top) || top.closest('.pin')) return;
         const box = el.getBoundingClientRect();
         const name = fn.current([e.clientX - box.left, e.clientY - box.top]);
@@ -296,7 +298,8 @@ export function useHoverName(map: JafariMap | null, nameAt: (p: [number, number]
         // The card stays off the ring it tells about.
         const off = plain ? 18 : 44;
         tip.style.top = `${e.clientY - r.height - off > 4 ? e.clientY - r.height - off : e.clientY + off}px`;
-      }, 90);
+      };
+      timer = setTimeout(say, 90);
     };
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerdown', hide);
