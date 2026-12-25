@@ -56,6 +56,7 @@ MAPS_DATA=$PWD/.deploy/data docker compose -f deployments/docker/compose.yml up 
 | `crates/geocore`, `geoformat` | координаты, геометрия, контейнер `.jgf` |
 | `crates/geosource`, `geobuild` | чтение OSM и Natural Earth, сборка тайлов |
 | `crates/geofusion` | слияние источников |
+| `crates/hexgrid` | сетка шестиугольников, совместимая с H3 |
 | `crates/mappackage` | пакеты карт `.jmp` |
 | `crates/dataengine`, `datahub` | внешние источники, программа `jmaps-hub` |
 | `crates/geosearch`, `routing` | поиск и маршруты |
@@ -63,7 +64,7 @@ MAPS_DATA=$PWD/.deploy/data docker compose -f deployments/docker/compose.yml up 
 | `crates/maps-server`, `jmaps` | HTTP API и командная строка |
 | `packages/maps-sdk`, `packages/ui`, `apps/web` | SDK, дизайн-система, приложение |
 
-Подробно: [архитектура](docs/ARCHITECTURE.md), [слияние](docs/GEOFUSION.md), [пакеты](docs/PACKAGES.md), [источники](docs/DATA_ENGINE.md), [Data Hub](docs/DATA_HUB.md), [API](docs/API.md), [безопасность](docs/SECURITY.md).
+Подробно: [архитектура](docs/ARCHITECTURE.md), [слияние](docs/GEOFUSION.md), [пакеты](docs/PACKAGES.md), [источники](docs/DATA_ENGINE.md), [Data Hub](docs/DATA_HUB.md), [аналитика](docs/ANALYTICS.md), [API](docs/API.md), [безопасность](docs/SECURITY.md).
 
 ## Лицензия
 
