@@ -58,8 +58,15 @@ describe('links', () => {
     for (const x of ['#st=noir&t=yesterday&cmp=2', '#st=constructor&t=2026-13-45T99:99Z&cmp=1.5', '#t=0001-01-01T00:00Z&cmp=-0.1']) expect(parse(x)).toMatchObject({ style: null, time: null, compare: null });
   });
   it('do not open what is not ready yet', () => {
-    for (const p of ['analytics', 'tour']) expect(parse(`#p=${p}`).panel).toBeNull();
+    expect(parse('#p=tour').panel).toBeNull();
     expect(parse('#admin=hub').admin).toBeNull();
+  });
+  it('carry what is counted by cells, with its own layers', () => {
+    const hexes: Nav['hexes'] = { look: 'columns', measure: 'per_thousand', layers: { education: ['school'], food: true } };
+    expect(serialize({ ...EMPTY, panel: 'analytics', layers: { health: true }, hexes })).toBe('#l=health&an=columns.per_thousand&al=education:school,food&p=analytics');
+    expect(round({ hexes }).hexes).toEqual(hexes);
+    expect(parse('#an=heat.count&al=-water,shops').hexes).toEqual({ look: 'heat', measure: 'count', layers: { shops: true } });
+    for (const x of ['#an=cells', '#an=pie.count', '#an=cells.wealth', '#an=constructor.count', '#al=food']) expect(parse(x).hexes).toBeNull();
   });
   it('open the Command Center', () => expect(parse('#p=command').panel).toBe('command'));
   it('take no more layers than the server answers for, and no nonsense', () => {

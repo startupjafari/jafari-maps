@@ -55,7 +55,7 @@ export function chooseTime(at: number) {
 const STEP = 1100;
 /** A slow server does not stop the clock for ever. */
 const WAIT = 8000;
-const BLEND = 600;
+export const BLEND = 600;
 let running: AbortController | null = null;
 
 export function stop() {
