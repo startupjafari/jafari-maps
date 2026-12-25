@@ -444,7 +444,8 @@ pub struct Schedule {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Mapping {
-    /// Path to the list of records (JSON), or the element of a record (XML).
+    /// Path to the list of records (JSON), the element of a record (XML), or
+    /// the name of the table in a ZIP (CSV).
     pub records: Option<String>,
     /// Without it the id is a hash of the position, the time and the name.
     pub id: Option<String>,
@@ -473,10 +474,24 @@ pub struct Mapping {
     pub missing: Vec<String>,
     /// Records are kept only if all match: path → allowed values.
     pub only: BTreeMap<String, Vec<String>>,
+    /// Of very many, those without a name are kept only from a number on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notable: Option<Notable>,
+    /// Lines and outlines lose vertices nearer than so many metres to the line
+    /// without them. For sources finer than a map can show.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub simplify: Option<f64>,
     /// Records of the same place at different times: only the newest stays.
     pub latest_by: Option<String>,
     /// Category from a number: for magnitudes and concentrations.
     pub classes: Option<NumberClasses>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Notable {
+    pub path: String,
+    pub from: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -112,12 +112,11 @@ pub fn builtin_source(id: &str) -> Option<Definition> {
 /// The description with the area the administrator wants.
 fn within(mut d: Definition, area: Option<[f64; 4]>) -> Definition {
     let Some(a) = area else { return d };
-    d.bbox = a;
-    if let Some(r) = &mut d.raster {
-        // All its zooms, as far as the limit allows, are for this area.
-        if let Some(x) = &mut r.detail {
-            x.bbox = a;
-        }
+    // The overview stays: it is small, and without it the map would be empty
+    // from afar. The deeper zooms, as far as the limit allows, are for the area.
+    match d.raster.as_mut().and_then(|r| r.detail.as_mut()) {
+        Some(x) => x.bbox = a,
+        None => d.bbox = a,
     }
     d
 }

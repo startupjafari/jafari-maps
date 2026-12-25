@@ -264,6 +264,7 @@ pub struct Mapper<'a> {
     props: Vec<Prop>,
     only: Vec<(Path, &'a [String])>,
     latest_by: Option<Path>,
+    notable: Option<(Path, f64)>,
     classes: Option<Path>,
     newest: HashMap<String, usize>,
     pub out: Read,
@@ -323,6 +324,10 @@ impl<'a> Mapper<'a> {
             props: props.collect::<Result<_, FormatError>>()?,
             only: only.collect::<Result<_, FormatError>>()?,
             latest_by: opt(&mapping.latest_by)?,
+            notable: match &mapping.notable {
+                Some(n) => Some((Path::parse(&n.path)?, n.from)),
+                None => None,
+            },
             classes: match &mapping.classes {
                 Some(c) => Some(Path::parse(&c.path)?),
                 None => None,
@@ -379,12 +384,21 @@ impl<'a> Mapper<'a> {
                 return Err("filtered");
             }
         }
+        if let Some((path, from)) = &self.notable
+            && !self.names.iter().any(|(_, p)| p.text(r, kind).is_some())
+            && path
+                .find(r, kind)
+                .and_then(number)
+                .is_none_or(|n| n < *from)
+        {
+            return Err("filtered");
+        }
         let address: Vec<String> = self
             .address
             .iter()
             .filter_map(|p| p.text(r, kind))
             .collect();
-        let (geometry, address) = match self.locate(r, own)? {
+        let (mut geometry, address) = match self.locate(r, own)? {
             Some(g) => (g, None),
             None if !address.is_empty() => (Shape::Point([f64::NAN; 2]), Some(address.join(", "))),
             None => return Err("no_geometry"),
@@ -394,6 +408,9 @@ impl<'a> Mapper<'a> {
             && !crate::quality::touches(&crate::quality::bounds(&geometry), area)
         {
             return Err("outside");
+        }
+        if let Some(m) = self.mapping.simplify {
+            super::simplify::simplify(&mut geometry, m);
         }
         if geometry::vertices(&geometry) > self.limits.vertices {
             return Err("too_many_vertices");

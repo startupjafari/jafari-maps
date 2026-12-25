@@ -7,6 +7,8 @@ use std::collections::BTreeSet;
 pub const LANGS: [&str; 3] = ["kk", "ru", "en"];
 /// Answer after decompression.
 pub const MAX_BYTES: u64 = 100_000_000;
+/// The same for a source that says it needs more.
+const MOST_BYTES: u64 = 2 * MAX_BYTES;
 const GROUPS: [&str; 5] = ["services", "transport", "nature", "live", "other"];
 /// Days of pictures kept of one source.
 pub const MAX_KEEP: u32 = 200;
@@ -178,8 +180,8 @@ impl Request {
                 return Err("paging: from 1 to 1000 requests".into());
             }
         }
-        if self.max_bytes.is_some_and(|m| m == 0 || m > MAX_BYTES) {
-            return Err("max_bytes: 100 MB is the most".into());
+        if self.max_bytes.is_some_and(|m| m == 0 || m > MOST_BYTES) {
+            return Err("max_bytes: 200 MB is the most".into());
         }
         Ok(())
     }
@@ -640,6 +642,12 @@ impl Definition {
         if m.missing.len() > 16 || m.missing.iter().any(|v| v.len() > 64) {
             return Err("mapping: missing has more than 16 values or a long one".into());
         }
+        if m.notable.as_ref().is_some_and(|n| !n.from.is_finite()) {
+            return Err("mapping: notable: a wrong number".into());
+        }
+        if m.simplify.is_some_and(|s| !(1.0..=1000.0).contains(&s)) {
+            return Err("mapping: simplify: 1 to 1000 metres".into());
+        }
         let mut ids = BTreeSet::new();
         for p in &m.props {
             if !slug(&p.id, 64) || !ids.insert(&p.id) {
@@ -819,7 +827,7 @@ mod tests {
             |d| d.request.as_mut().unwrap().urls[0] = "https://example.org/{user}".into(),
             |d| d.request.as_mut().unwrap().urls[0] = "https://example.org/?t={since}".into(),
             |d| d.request.as_mut().unwrap().urls.clear(),
-            |d| d.request.as_mut().unwrap().max_bytes = Some(MAX_BYTES + 1),
+            |d| d.request.as_mut().unwrap().max_bytes = Some(MOST_BYTES + 1),
             |d| d.request.as_mut().unwrap().key_header = Some("Host".into()),
             |d| {
                 let r = d.request.as_mut().unwrap();

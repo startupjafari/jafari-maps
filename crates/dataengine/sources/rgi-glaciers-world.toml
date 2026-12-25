@@ -1,0 +1,100 @@
+# Checked 2026-12-25: docs/SOURCES.md
+# 464 MB: runs when the administrator wants it.
+id = "rgi-glaciers-world"
+readiness = "ready"
+group = "nature"
+theme = "glaciers"
+color = "#22b8cf"
+icon = "snowflake"
+shape = "area"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+min_zoom = 2
+optional = true
+
+[names]
+kk = "Әлем мұздықтары (RGI 7.0)"
+ru = "Ледники мира (RGI 7.0)"
+en = "Glaciers of the world (RGI 7.0)"
+
+[about]
+kk = "Рандольф тізілімінің барлық 19 бөлігі: Гренландия мен Антарктида мұз қалқандарынан басқа мұздықтар, 2000 жылға жуық контурлар, 15 метрге дейін жеңілдетілген. Содан бері мұздықтар кішірейді."
+ru = "Все 19 частей каталога Рандольфа: ледники мира, кроме ледниковых щитов Гренландии и Антарктиды. Контуры примерно на 2000 год, упрощены до 15 м; с тех пор ледники уменьшились."
+en = "All 19 parts of the Randolph inventory: the glaciers of the world but for the ice sheets of Greenland and Antarctica. Outlines for about the year 2000, simplified to 15 m; glaciers have shrunk since."
+
+[license]
+id = "CC-BY-4.0"
+attribution = "RGI 7.0 Consortium, 2023. Randolph Glacier Inventory, Version 7.0, https://doi.org/10.5067/f6jmovy5navz"
+url = "https://www.glims.org/rgi_user_guide/welcome.html"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "shapefile"
+urls = [
+    "https://cluster.klima.uni-bremen.de/~fmaussion/misc/rgi7_data/rgi70_official/RGI2000-v7.0-G-global/RGI2000-v7.0-G-01_alaska.zip",
+    "https://cluster.klima.uni-bremen.de/~fmaussion/misc/rgi7_data/rgi70_official/RGI2000-v7.0-G-global/RGI2000-v7.0-G-02_western_canada_usa.zip",
+    "https://cluster.klima.uni-bremen.de/~fmaussion/misc/rgi7_data/rgi70_official/RGI2000-v7.0-G-global/RGI2000-v7.0-G-03_arctic_canada_north.zip",
+    "https://cluster.klima.uni-bremen.de/~fmaussion/misc/rgi7_data/rgi70_official/RGI2000-v7.0-G-global/RGI2000-v7.0-G-04_arctic_canada_south.zip",
+    "https://cluster.klima.uni-bremen.de/~fmaussion/misc/rgi7_data/rgi70_official/RGI2000-v7.0-G-global/RGI2000-v7.0-G-05_greenland_periphery.zip",
+    "https://cluster.klima.uni-bremen.de/~fmaussion/misc/rgi7_data/rgi70_official/RGI2000-v7.0-G-global/RGI2000-v7.0-G-06_iceland.zip",
+    "https://cluster.klima.uni-bremen.de/~fmaussion/misc/rgi7_data/rgi70_official/RGI2000-v7.0-G-global/RGI2000-v7.0-G-07_svalbard_jan_mayen.zip",
+    "https://cluster.klima.uni-bremen.de/~fmaussion/misc/rgi7_data/rgi70_official/RGI2000-v7.0-G-global/RGI2000-v7.0-G-08_scandinavia.zip",
+    "https://cluster.klima.uni-bremen.de/~fmaussion/misc/rgi7_data/rgi70_official/RGI2000-v7.0-G-global/RGI2000-v7.0-G-09_russian_arctic.zip",
+    "https://cluster.klima.uni-bremen.de/~fmaussion/misc/rgi7_data/rgi70_official/RGI2000-v7.0-G-global/RGI2000-v7.0-G-10_north_asia.zip",
+    "https://cluster.klima.uni-bremen.de/~fmaussion/misc/rgi7_data/rgi70_official/RGI2000-v7.0-G-global/RGI2000-v7.0-G-11_central_europe.zip",
+    "https://cluster.klima.uni-bremen.de/~fmaussion/misc/rgi7_data/rgi70_official/RGI2000-v7.0-G-global/RGI2000-v7.0-G-12_caucasus_middle_east.zip",
+    "https://cluster.klima.uni-bremen.de/~fmaussion/misc/rgi7_data/rgi70_official/RGI2000-v7.0-G-global/RGI2000-v7.0-G-13_central_asia.zip",
+    "https://cluster.klima.uni-bremen.de/~fmaussion/misc/rgi7_data/rgi70_official/RGI2000-v7.0-G-global/RGI2000-v7.0-G-14_south_asia_west.zip",
+    "https://cluster.klima.uni-bremen.de/~fmaussion/misc/rgi7_data/rgi70_official/RGI2000-v7.0-G-global/RGI2000-v7.0-G-15_south_asia_east.zip",
+    "https://cluster.klima.uni-bremen.de/~fmaussion/misc/rgi7_data/rgi70_official/RGI2000-v7.0-G-global/RGI2000-v7.0-G-16_low_latitudes.zip",
+    "https://cluster.klima.uni-bremen.de/~fmaussion/misc/rgi7_data/rgi70_official/RGI2000-v7.0-G-global/RGI2000-v7.0-G-17_southern_andes.zip",
+    "https://cluster.klima.uni-bremen.de/~fmaussion/misc/rgi7_data/rgi70_official/RGI2000-v7.0-G-global/RGI2000-v7.0-G-18_new_zealand.zip",
+    "https://cluster.klima.uni-bremen.de/~fmaussion/misc/rgi7_data/rgi70_official/RGI2000-v7.0-G-global/RGI2000-v7.0-G-19_subantarctic_antarctic_islands.zip",
+]
+
+[schedule]
+every = "90d"
+fresh_for = "3650d"
+at_least = "1h"
+
+[mapping]
+id = "rgi_id"
+simplify = 15.0
+name = { en = "glac_name" }
+
+[[mapping.props]]
+id = "area"
+path = "area_km2"
+unit = "km²"
+names = { kk = "Ауданы", ru = "Площадь", en = "Area" }
+
+[[mapping.props]]
+id = "low"
+path = "zmin_m"
+unit = "m"
+names = { kk = "Төменгі шегі", ru = "Нижняя граница", en = "Lowest point" }
+
+[[mapping.props]]
+id = "high"
+path = "zmax_m"
+unit = "m"
+names = { kk = "Жоғарғы шегі", ru = "Верхняя граница", en = "Highest point" }
+
+[[mapping.props]]
+id = "length"
+path = "lmax_m"
+unit = "m"
+names = { kk = "Ең үлкен ұзындығы", ru = "Наибольшая длина", en = "Greatest length" }
+
+[[mapping.props]]
+id = "slope"
+path = "slope_deg"
+unit = "°"
+names = { kk = "Орташа еңісі", ru = "Средний уклон", en = "Mean slope" }
+
+[[mapping.props]]
+id = "imaged"
+path = "src_date"
+names = { kk = "Сурет күні", ru = "Дата снимка", en = "Date of the image" }

@@ -1,5 +1,7 @@
 import { Button, ConfirmDialog, Dialog, Note, Select, Switch, TextField, toast } from '@jafari/maps-ui';
-import { ArrowLeft, Check, Download, FileUp, KeyRound, Pencil, PlugZap, RefreshCw, Trash2, Users, X } from 'lucide-react';
+import { ArrowLeft, Check, Download, FileUp, KeyRound, Pencil, PlugZap, RefreshCw, Scan, Trash2, Users, X } from 'lucide-react';
+import { mapState } from '../../../map/controller';
+import { windowOf } from '../../layers/marks';
 import { useEffect, useRef, useState } from 'react';
 import { useLang, useT } from '../../../i18n';
 import { pictureDate } from '../../../i18n/satellite';
@@ -36,6 +38,14 @@ interface Props {
 /** Which part of the world is kept. */
 function AreaField({ source: s, disabled, onSave }: { source: SourceState; disabled: boolean; onSave(area: SourceState['definition']['bbox'] | null): void }) {
   const d = useT().admin.sources;
+  // Pictures keep their overview of the world: only what is closer moves.
+  const closer = !!s.definition.raster?.detail;
+  const fromMap = () => {
+    const map = mapState.get().map;
+    const v = map && windowOf(map)?.bbox;
+    const box = v && [Math.max(-180, v[0]), v[1], Math.min(180, v[2]), v[3]].map((x) => +x.toFixed(2));
+    if (box && readArea(box.join())) setText(box.join(', '));
+  };
   const now = s.area?.join(', ') ?? '';
   const [text, setText] = useState(now);
   const [error, setError] = useState<string>();
@@ -51,7 +61,10 @@ function AreaField({ source: s, disabled, onSave }: { source: SourceState; disab
         onSave(area);
       }}
     >
-      <TextField label={d.areaOf} hint={d.areaHint} error={error} value={text} placeholder={s.definition.bbox.join(', ')} disabled={disabled} onChange={(e) => setText(e.target.value)} />
+      <TextField label={d.areaOf} hint={closer ? d.areaCloser : d.areaHint} error={error} value={text} placeholder={(s.definition.raster?.detail?.bbox ?? s.definition.bbox).join(', ')} disabled={disabled} onChange={(e) => setText(e.target.value)} />
+      <Button variant="ghost" icon={Scan} disabled={disabled} onClick={fromMap}>
+        {d.areaFromMap}
+      </Button>
       {text.trim() !== now && (
         <Button type="submit" icon={Check} disabled={disabled}>
           {d.change}

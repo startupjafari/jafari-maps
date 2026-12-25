@@ -7,17 +7,24 @@ use std::io::Read;
 
 /// Of all zooms together.
 pub const MAX_TILES: usize = 1000;
+/// Of pictures of places: the overview of the world and an area with room for
+/// a large country.
+const MAX_PLACES: usize = 1200;
 /// Of pictures that never change and are downloaded once.
 const MAX_STILL: usize = 2500;
 
 /// The most tiles the pyramid may have.
 pub fn most(raster: &Raster) -> usize {
-    if raster.day.is_some() && !raster.places {
+    if raster.places {
+        MAX_PLACES
+    } else if raster.day.is_some() {
         MAX_STILL
     } else {
         MAX_TILES
     }
 }
+/// The edge of the square map.
+const NORTH: f64 = 85.051_128;
 const EDGE: f64 = 20_037_508.342_789_244;
 
 /// `GetMap` for a Mercator tile. `base` is the address of the service; its own
@@ -97,11 +104,15 @@ pub fn tiles(raster: &Raster, bbox: [f64; 4]) -> Result<Vec<(u8, u32, u32)>, For
 }
 
 /// The detail as far as there are tiles for it. Places come from files too,
-/// with all their zooms.
+/// with all their zooms and from anywhere in the box, as far as Mercator goes.
 pub fn detail(raster: &Raster, bbox: [f64; 4]) -> Option<Detail> {
     let d = raster.detail.as_ref()?;
     if raster.places {
-        return Some(d.clone());
+        let [w, s, e, n] = bbox;
+        return Some(Detail {
+            bbox: [w, s.max(-NORTH), e, n.min(NORTH)],
+            max_zoom: d.max_zoom,
+        });
     }
     let deepest = tiles(raster, bbox).ok()?.last()?.0;
     (deepest > raster.max_zoom).then_some(Detail {
@@ -120,7 +131,7 @@ fn add(out: &mut Vec<(u8, u32, u32)>, z: u8, [w, s, e, n]: [f64; 4], most: usize
     let cell = |v: f64| (v * side).floor().clamp(0.0, side - 1.0) as u32;
     let col = |lon: f64| cell((lon + 180.0) / 360.0);
     let row = |lat: f64| {
-        let r = lat.clamp(-85.051_128, 85.051_128).to_radians();
+        let r = lat.clamp(-NORTH, NORTH).to_radians();
         cell((1.0 - r.tan().asinh() / std::f64::consts::PI) / 2.0)
     };
     let (x0, x1, y0, y1) = (col(w), col(e), row(n), row(s));

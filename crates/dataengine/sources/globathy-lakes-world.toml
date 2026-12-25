@@ -1,0 +1,80 @@
+# Checked 2026-12-25: docs/SOURCES.md
+# 116 MB: runs when the administrator wants it.
+id = "globathy-lakes-world"
+readiness = "ready"
+group = "nature"
+theme = "water"
+color = "#1c7ed6"
+icon = "waves"
+shape = "point"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+min_zoom = 2
+optional = true
+
+[names]
+kk = "Әлем көлдерінің тереңдігі (GLOBathy)"
+ru = "Глубины озёр мира (GLOBathy)"
+en = "Depths of the lakes of the world (GLOBathy)"
+
+[about]
+kk = "Аты бар немесе есептік тереңдігі 12,5 м-ден асатын 490 мың көл мен су қоймасы; тізімдегі қалған 937 мың ұсақ көл мұнда жоқ. Тереңдіктің көбі — есептік баға, өлшем емес. Белгі көлден су ағып шығатын жерде тұр."
+ru = "490 тысяч озёр и водохранилищ: все с названием и все, где расчётная глубина не меньше 12,5 м; остальных 937 тысяч мелких озёр каталога здесь нет. Глубина большинства — расчётная оценка, а не измерение. Отметка стоит там, где из озера вытекает вода."
+en = "490 thousand lakes and reservoirs: all with a name and all with an estimated depth of 12.5 m or more; the other 937 thousand shallow ones of the catalogue are not here. Most depths are estimates, not measurements. The mark stands where the water leaves the lake."
+
+[license]
+id = "CC0-1.0"
+attribution = "GLOBathy, Khazaei et al. (2022), Scientific Data; lakes of HydroLAKES, Messager et al. (2016)"
+url = "https://doi.org/10.6084/m9.figshare.13402070"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "csv"
+urls = ["https://ndownloader.figshare.com/files/28919991"]
+max_bytes = 130000000
+
+[schedule]
+every = "90d"
+fresh_for = "3650d"
+at_least = "1h"
+
+[mapping]
+records = "GLOBathy_basic_parameters(ALL_LAKES)"
+id = "Hylak_id"
+lon = "Pour_long"
+lat = "Pour_lat"
+name = { en = "Lake_name" }
+notable = { path = "Dmax_use_m", from = 12.5 }
+classes = { path = "Dmax_use_m", steps = [[0.0, "shallow"], [30.0, "middle"], [100.0, "deep"]] }
+
+[[mapping.props]]
+id = "depth"
+path = "Dmax_use_m"
+unit = "m"
+names = { kk = "Ең үлкен тереңдігі, баға", ru = "Наибольшая глубина, оценка", en = "Greatest depth, estimate" }
+
+[[mapping.props]]
+id = "mean-depth"
+path = "Dmax_box_m"
+unit = "m"
+names = { kk = "Орташа тереңдігі, баға", ru = "Средняя глубина, оценка", en = "Mean depth, estimate" }
+
+[[categories]]
+id = "deep"
+names = { kk = "100 м және тереңірек", ru = "100 м и глубже", en = "100 m and deeper" }
+color = "#0b3d91"
+size = 13
+
+[[categories]]
+id = "middle"
+names = { kk = "30–100 м", ru = "30–100 м", en = "30–100 m" }
+color = "#1c7ed6"
+size = 11
+
+[[categories]]
+id = "shallow"
+names = { kk = "30 м-ден таяз", ru = "Мельче 30 м", en = "Shallower than 30 m" }
+color = "#4dabf7"
+size = 8

@@ -219,7 +219,11 @@ impl Job<'_> {
             max_bytes: self.r.max_bytes.unwrap_or(MAX_BYTES),
             etag: old.and_then(|o| o.0.clone()),
             last_modified: old.and_then(|o| o.1.clone()),
-            timeout: Some(Duration::from_secs(120)),
+            // The large archives of science stand on slow servers.
+            timeout: Some(Duration::from_secs(match self.d.kind {
+                crate::definition::Kind::Reference => 1800,
+                _ => 120,
+            })),
             cancel: Some(self.cancel.clone()),
             range: None,
         }
@@ -464,9 +468,13 @@ fn read(
     data: &[u8],
     d: &Definition,
 ) -> Result<formats::Read, FormatError> {
+    let usual = Limits::default();
+    let most = d.request.as_ref().and_then(|r| r.max_bytes);
     let limits = Limits {
         area: Some(d.bbox),
-        ..Limits::default()
+        // A table of text is packed to a third.
+        bytes: usual.bytes.max(3 * most.unwrap_or(0)),
+        ..usual
     };
     formats::read_within(format, data, &d.mapping, &limits)
 }
