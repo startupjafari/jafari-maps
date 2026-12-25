@@ -17,7 +17,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use ureq::ResponseExt;
 
 #[derive(Debug, thiserror::Error)]
@@ -108,6 +108,42 @@ pub struct Client {
     /// Attempts without any new data before giving up.
     attempts: u32,
     pause: Duration,
+    pace: Option<Pace>,
+}
+
+/// Keeps all downloads of a client together below a speed.
+struct Pace {
+    /// Bytes per second.
+    most: f64,
+    /// When the bytes that were taken so far are paid for.
+    free: std::sync::Mutex<Instant>,
+}
+
+impl Pace {
+    fn take(&self, bytes: usize) {
+        let wait = {
+            let mut free = self.free.lock().unwrap_or_else(|e| e.into_inner());
+            let now = Instant::now();
+            let from = (*free).max(now);
+            *free = from + Duration::from_secs_f64(bytes as f64 / self.most);
+            from - now
+        };
+        std::thread::sleep(wait);
+    }
+}
+
+/// A body that arrives no faster than the client may load.
+struct Paced<'a, R>(R, Option<&'a Pace>);
+
+impl<R: Read> Read for Paced<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let part = buf.len().min(1 << 16);
+        let n = self.0.read(&mut buf[..part])?;
+        if let Some(p) = self.1 {
+            p.take(n);
+        }
+        Ok(n)
+    }
 }
 
 impl Default for Client {
@@ -140,7 +176,17 @@ impl Client {
             agent,
             attempts,
             pause,
+            pace: None,
         }
+    }
+
+    /// Loads at most so many bytes per second, everything together.
+    pub fn at_most(mut self, bytes: Option<u64>) -> Self {
+        self.pace = bytes.map(|b| Pace {
+            most: b.max(1) as f64,
+            free: Instant::now().into(),
+        });
+        self
     }
 
     #[cfg(test)]
@@ -160,6 +206,54 @@ impl Client {
             // Another version of the file will not come back by itself.
             if tries > self.attempts || matches!(e, FetchError::Changed(_)) {
                 return Err(e);
+            }
+            std::thread::sleep(self.pause * 2u32.pow(tries.min(5)));
+        }
+    }
+
+    /// The first bytes of a file, and what is said about it. `None`: there is
+    /// no such file.
+    pub(crate) fn beginning(&self, url: &str, bytes: u64) -> Result<Option<(Vec<u8>, Head)>> {
+        let fail = |reason: String| FetchError::Http {
+            url: url.into(),
+            reason,
+        };
+        let once = || {
+            let mut a = self
+                .agent
+                .get(url)
+                .header("range", format!("bytes=0-{}", bytes - 1))
+                .call()
+                .map_err(|e| fail(e.to_string()))?;
+            let status = a.status().as_u16();
+            match status {
+                404 => return Ok(None),
+                206 => {}
+                s => return Err(fail(format!("status {s} for a part of the file"))),
+            }
+            let all = header(&a, "content-range").and_then(|v| v.split_once('/')?.1.parse().ok());
+            let head = Head {
+                status,
+                url: url.into(),
+                bytes: all,
+                etag: header(&a, "etag"),
+                modified: header(&a, "last-modified"),
+            };
+            let mut body = Vec::new();
+            let mut reader = Paced(a.body_mut().as_reader(), self.pace.as_ref()).take(bytes + 1);
+            reader
+                .read_to_end(&mut body)
+                .map_err(|e| fail(e.to_string()))?;
+            if body.len() as u64 != bytes.min(all.unwrap_or(bytes)) {
+                return Err(fail("the connection was closed early".into()));
+            }
+            Ok(Some((body, head)))
+        };
+        let mut tries = 0;
+        loop {
+            match once() {
+                Err(_) if tries < self.attempts => tries += 1,
+                other => return other,
             }
             std::thread::sleep(self.pause * 2u32.pow(tries.min(5)));
         }
@@ -188,7 +282,7 @@ impl Client {
         }
         let size = r.end - r.start;
         let mut body = Vec::with_capacity(size as usize);
-        let mut reader = a.body_mut().as_reader().take(size + 1);
+        let mut reader = Paced(a.body_mut().as_reader(), self.pace.as_ref()).take(size + 1);
         reader
             .read_to_end(&mut body)
             .map_err(|e| fail(e.to_string()))?;
@@ -237,9 +331,9 @@ pub(crate) struct Head {
     status: u16,
     /// After redirects.
     url: String,
-    bytes: Option<u64>,
+    pub(crate) bytes: Option<u64>,
     pub(crate) etag: Option<String>,
-    modified: Option<String>,
+    pub(crate) modified: Option<String>,
 }
 
 impl Head {
@@ -401,7 +495,7 @@ pub fn plan_cells(
 }
 
 /// `Mon, 09 May 2022 14:23:38 GMT` as `220509`.
-fn yymmdd(http_date: &str) -> Option<String> {
+pub(crate) fn yymmdd(http_date: &str) -> Option<String> {
     let mut parts = http_date.split_ascii_whitespace().skip(1);
     let day: u8 = parts
         .next()?
@@ -857,7 +951,7 @@ fn transfer(client: &Client, f: &Remote, file: &mut File, progress: &dyn Fn(u64)
     }
     file.set_len(have)?;
     file.seek(SeekFrom::Start(have))?;
-    let mut body = r.body_mut().as_reader();
+    let mut body = Paced(r.body_mut().as_reader(), client.pace.as_ref());
     let mut buf = vec![0; 1 << 17];
     loop {
         let n = match body.read(&mut buf) {
@@ -1267,5 +1361,16 @@ mod tests {
         for bad in ["", "Mon, 09", "Mon, 09 anF 2022 1", "Mon, 32 Jan 2022 1"] {
             assert_eq!(d(bad), None);
         }
+    }
+
+    #[test]
+    fn no_faster_than_told() {
+        let c = Client::for_tests().at_most(Some(1_000_000));
+        let began = Instant::now();
+        let mut all = Vec::new();
+        let mut body = Paced(&[7u8; 300_000][..], c.pace.as_ref());
+        body.read_to_end(&mut all).unwrap();
+        assert_eq!(all.len(), 300_000);
+        assert!(began.elapsed() >= Duration::from_millis(200));
     }
 }
