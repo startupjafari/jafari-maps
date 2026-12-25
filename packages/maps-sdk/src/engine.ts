@@ -96,7 +96,9 @@ export interface Engine {
   set_satellites(numbers: Float64Array, colors: Uint8Array): void;
   /** Eight numbers and four bytes for each. */
   set_aircraft(numbers: Float64Array, colors: Uint8Array): void;
-  /** Kind 0 satellite, 1 aircraft, 255 none. */
+  /** Seven numbers for each, -1 for a course or heading that is not known. */
+  set_ships(numbers: Float64Array, colors: Uint8Array): void;
+  /** Kind 0 satellite, 1 aircraft, 2 ship, 255 none. */
   choose_flyer(kind: number, key: number): void;
   renew_flyers(): void;
   /** Kind and key of each. */

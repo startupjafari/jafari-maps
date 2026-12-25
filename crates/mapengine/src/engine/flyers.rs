@@ -1,4 +1,4 @@
-//! Satellites and aircraft.
+//! Satellites, aircraft and ships.
 
 use super::Engine;
 use crate::effects::flyers::{Elements, Flyers, Heard, Kind, Place};
@@ -19,6 +19,10 @@ impl Engine {
 
     pub fn set_aircraft(&mut self, all: &[Heard], now: f64) {
         self.change_flyers(all.is_empty(), now, |f| f.set_aircraft(all));
+    }
+
+    pub fn set_ships(&mut self, all: &[Heard], now: f64) {
+        self.change_flyers(all.is_empty(), now, |f| f.set_ships(all));
     }
 
     fn change_flyers(&mut self, nothing: bool, now: f64, change: impl FnOnce(&mut Flyers)) {
