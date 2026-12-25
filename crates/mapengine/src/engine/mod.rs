@@ -5,6 +5,7 @@
 mod effects;
 mod frame;
 mod relief;
+mod thematic;
 mod tiles;
 
 use crate::anim::{Animation, Inertia};

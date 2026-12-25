@@ -13,7 +13,7 @@ mod tables;
 mod vector;
 
 pub use cover::cover;
-pub use outline::Boundary;
+pub use outline::{Boundary, unroll};
 
 use geocore::Coord;
 use ij::{Ij, LEFT, RIGHT, STEPS};

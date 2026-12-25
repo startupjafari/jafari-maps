@@ -160,6 +160,8 @@ fn near(lon: f64, to: f64) -> f64 {
     lon - 360.0 * ((lon - to) / 360.0).round()
 }
 
+/// Points around a cell for a flat map, see [`Boundary::ring`]. Around a pole
+/// three points more close the ring along it.
 pub fn unroll(all: impl Iterator<Item = [f64; 2]>, middle: [f64; 2]) -> Vec<[f64; 2]> {
     let mut out: Vec<[f64; 2]> = Vec::new();
     for [lon, lat] in all {

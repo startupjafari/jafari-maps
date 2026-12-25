@@ -13,10 +13,11 @@ default = ["native"]
 # Desktop graphics APIs, the fast zstd decoder and shader compilation.
 native = ["render", "geoformat/native", "wgpu/vulkan", "wgpu/metal", "wgpu/dx12"]
 # The renderer itself. Without it only tile preparation is built (web worker).
-render = ["dep:wgpu", "wgpu/std", "wgpu/wgsl"]
+render = ["dep:wgpu", "dep:hexgrid", "wgpu/std", "wgpu/wgsl"]
 
 [dependencies]
 geocore.workspace = true
+hexgrid = { workspace = true, optional = true }
 geoformat = { path = "../geoformat", default-features = false }
 bytemuck.workspace = true
 thiserror.workspace = true
@@ -34,6 +35,10 @@ workspace = true
 
 [[example]]
 name = "map_snapshot"
+required-features = ["native"]
+
+[[example]]
+name = "map_effects"
 required-features = ["native"]
 
 [[example]]
