@@ -144,7 +144,7 @@
   justify-items: center;
   min-width: 0;
   min-height: 52px;
-  padding: 6px 2px;
+  padding: 6px 1px;
   border-radius: var(--jf-radius-md);
   color: var(--jf-text-secondary);
   font-size: var(--jm-text-caption);
@@ -347,7 +347,7 @@
 }
 @media (max-width: 859px) {
   .app:has(> .stage > .command) {
-    --sheet-w: 360px;
+    --sheet-w: 384px;
   }
 }
 @media (max-width: 1023px) {

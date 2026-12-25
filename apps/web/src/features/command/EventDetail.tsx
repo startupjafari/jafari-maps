@@ -12,7 +12,7 @@ import { formatCoords, inBounds } from '../../lib/geo';
 import { go, MAX_LAYERS } from '../../lib/nav';
 import { useSession } from '../../lib/session';
 import { copy } from '../../lib/share';
-import { useWorld } from '../../lib/world';
+import { getRegion, isWorld } from '../../lib/world';
 import { reveal } from '../../map/controller';
 import { StatusTag } from '../layers/Fresh';
 import { followCatalog, useCatalog } from '../layers/store';
@@ -125,7 +125,6 @@ function Nearby({ event: e }: { event: Happening }) {
   const items = useLayers((s) => s.items);
   const own = items?.length ?? 0;
   const dataset = useDataset();
-  const info = useWorld();
   const [asked, setAsked] = useState<readonly string[] | null>(null);
   useEffect(followCatalog, []);
   const layers = useCatalog((s) => s.catalog?.layers) ?? [];
@@ -140,7 +139,8 @@ function Nearby({ event: e }: { event: Happening }) {
   const cut = chosen.includes(OWN) && mapped.length > 0 && own > room;
   const { data, error, loading, reload } = useLoad(chosen.length ? `${e.id} ${km} ${lang} ${chosen.join()} ${ids.join()}` : null, (s) => getNear(e, Number(km), ids, lang, s), { keep: true, delay: 200 });
   // Without the map of the country "nothing is near" would be a guess.
-  const unmapped = mapped.length > 0 && !!dataset && !(info?.members ?? [dataset]).some((m) => inBounds(e.position, m.bbox));
+  const region = useLoad(isWorld(dataset) ? `region ${e.id}` : null, (s) => getRegion(e.position, s)).data;
+  const unmapped = mapped.length > 0 && !!dataset && (region ? !region.dataset : !isWorld(dataset) && !inBounds(e.position, dataset.bbox));
   const layerName = (id: string, name: string) => name || nameOf(layers.find((l) => l.id === id)?.names ?? {}, lang, id);
   const found = data?.layers.filter((l) => l.count > 0) ?? [];
   const gone = error instanceof ApiError && error.status === 404;
