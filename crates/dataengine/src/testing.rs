@@ -58,6 +58,12 @@ impl Fetch for Arc<FakeNet> {
         let answer = store::lock(&self.answer).clone();
         answer(get)
     }
+
+    fn download(&self, get: &Get, file: &mut std::fs::File) -> Result<u64, NetError> {
+        let r = self.get(get)?;
+        std::io::Write::write_all(file, &r.bytes).map_err(NetError::File)?;
+        Ok(r.bytes.len() as u64)
+    }
 }
 
 pub fn reply(bytes: impl Into<Vec<u8>>) -> Reply {

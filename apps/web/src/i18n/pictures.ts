@@ -30,6 +30,8 @@ const ru = {
   deleteText: (s: string) => `${s} будет удалён с сервера. Установленные снимки останутся.`,
   job: 'Установка снимков',
   done: (s: string) => `${s}: снимки установлены`,
+  cellsJob: 'Установка населения',
+  cellsDone: (s: string) => `${s}: население установлено`,
   problems: {
     bad_format: 'Это не файл снимков или он повреждён: в нём нет читаемой таблицы tiles. Возьмите файл заново.',
     bad_mapping: 'Этот источник не хранит снимки. Выберите другой.',
@@ -88,6 +90,8 @@ const kk: PicturesDict = {
   deleteText: (s) => `${s} серверден жойылады. Орнатылған суреттер қалады.`,
   job: 'Суреттерді орнату',
   done: (s) => `${s}: суреттер орнатылды`,
+  cellsJob: 'Халық деректерін орнату',
+  cellsDone: (s) => `${s}: халық деректері орнатылды`,
   problems: {
     bad_format: 'Бұл сурет файлы емес немесе ол бүлінген: оқылатын tiles кестесі жоқ. Файлды қайта алыңыз.',
     bad_mapping: 'Бұл дереккөз суреттерді сақтамайды. Басқасын таңдаңыз.',
@@ -145,6 +149,8 @@ const en: PicturesDict = {
   deleteText: (s) => `${s} will be deleted from the server. The installed pictures stay.`,
   job: 'Installing pictures',
   done: (s) => `${s}: pictures installed`,
+  cellsJob: 'Installing population',
+  cellsDone: (s) => `${s}: population installed`,
   problems: {
     bad_format: 'This is not a file of pictures, or it is damaged: it has no readable table tiles. Get the file again.',
     bad_mapping: 'This source does not keep pictures. Choose another one.',

@@ -1,5 +1,6 @@
 //! The engine as a whole, on real files with a network of the tests.
 
+mod cells;
 mod files;
 mod pictures;
 mod runs;

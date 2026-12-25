@@ -170,7 +170,7 @@ export interface PictureFileLayer {
   tiles: number;
   bytes: number;
 }
-export type JobKind = 'install' | 'pictures' | 'verify' | 'export' | 'download';
+export type JobKind = 'install' | 'pictures' | 'cells' | 'verify' | 'export' | 'download';
 export type JobState = 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
 export interface Job {
   id: string;
@@ -184,7 +184,7 @@ export interface Job {
 }
 export type JobRequest =
   | { kind: 'install'; file: string; allow_older?: boolean; activate?: boolean }
-  | { kind: 'pictures'; file: string; source: string }
+  | { kind: 'pictures' | 'cells'; file: string; source: string }
   | { kind: 'download'; package: string }
   | { kind: 'verify'; dataset: string; version: string }
   | { kind: 'export'; dataset: string; version: string; files?: string[]; base?: string };

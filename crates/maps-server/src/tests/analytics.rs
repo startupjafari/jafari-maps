@@ -492,3 +492,94 @@ async fn access_and_limits() {
     }
     assert_eq!(last, 429);
 }
+
+const WORLD: &str = "kontur-population-world-400m";
+
+/// Uploads the sample of the world and installs it by a job.
+async fn install_world(owner: &mut Client) -> Value {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../dataengine/tests/data/kontur_cells.gpkg.gz"
+    );
+    let data = std::fs::read(path).unwrap();
+    let body = json!({ "file": "world.gpkg.gz", "bytes": data.len() });
+    let r = owner.post("/api/v1/data/uploads", body).await;
+    assert_eq!(r.status, 201, "{r:?}");
+    let id = r.json()["id"].as_str().unwrap().to_owned();
+    let to = format!("/api/v1/data/uploads/{id}?offset=0");
+    let r = owner
+        .send("PUT", &to, "application/octet-stream", data)
+        .await;
+    assert_eq!(r.status, 200, "{r:?}");
+    let body = json!({ "kind": "cells", "file": "world.gpkg.gz", "source": WORLD });
+    let r = owner.post("/api/v1/data/jobs", body).await;
+    assert_eq!(r.status, 202, "{r:?}");
+    let id = r.json()["id"].clone();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let all = owner.get("/api/v1/data/jobs").await.json();
+        let j = all.as_array().unwrap().iter().find(|j| j["id"] == id);
+        let j = j.unwrap().clone();
+        if !["queued", "running"].contains(&j["state"].as_str().unwrap()) {
+            return j;
+        }
+        assert!(std::time::Instant::now() < end, "{j}");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+/// Packed cells of the whole world together with a national set.
+#[tokio::test(flavor = "multi_thread")]
+async fn people_of_packed_cells() {
+    let s = TestServer::with(|_, c| {
+        c.sources = true;
+        c.manage_data = true;
+        c.limits.ip_per_min = 0;
+    })
+    .await;
+    let mut owner = s.org("owner").await;
+    let j = install_world(&mut owner).await;
+    assert_eq!((&j["state"], &j["error"]), (&json!("done"), &json!(null)));
+
+    let ask = |measure: &str, bbox: Value, zoom: f64| json!({ "bbox": bbox, "zoom": zoom, "measure": measure });
+    let globe = json!([-180.0, -90.0, 180.0, 90.0]);
+    let v = hexes(&mut owner, ask("population", globe.clone(), 1.0)).await;
+    assert_eq!(
+        (&v["total"], &v["estimated"]),
+        (&json!(485_859), &json!(false))
+    );
+    assert_eq!(v["sources"][0]["id"], WORLD);
+    let city = json!([76.85, 43.18, 77.0, 43.29]);
+    let v = hexes(&mut owner, ask("population", city.clone(), 12.0)).await;
+    assert_eq!((sum(&v), &v["estimated"]), (346_575.0, &json!(false)));
+    let v = hexes(&mut owner, ask("population", city.clone(), 15.0)).await;
+    assert_eq!(v["estimated"], true, "finer than the source");
+    let over = json!([179.0, -19.0, -179.0, -15.5]);
+    let v = hexes(&mut owner, ask("population", over, 7.0)).await;
+    assert!(sum(&v) > 90_000.0, "{}", sum(&v));
+
+    // A source that knows more people of a cell wins there, and both are named.
+    let home = values(&hexes(&mut owner, ask("population", city.clone(), 12.0)).await);
+    let least = home.iter().min_by(|a, b| a.1.total_cmp(b.1)).unwrap();
+    let c = Cell::parse(least.0).unwrap();
+    let c = if c.resolution() < 8 {
+        c.children(8).next().unwrap()
+    } else {
+        c
+    };
+    let own = point(&c.to_string(), c.center(), json!({"population": 7000}));
+    install(&s, people(), json!([own]), None).await;
+    let v = hexes(&mut owner, ask("population", city.clone(), 12.0)).await;
+    assert!(sum(&v) > 346_575.0 && sum(&v) <= 353_575.0);
+    assert_eq!(v["sources"].as_array().unwrap().len(), 2);
+
+    // People are not objects, and millions of them are no GeoJSON.
+    let v = hexes(
+        &mut owner,
+        json!({ "bbox": city, "zoom": 12, "measure": "count", "layers": layers(&[WORLD]) }),
+    )
+    .await;
+    assert_eq!(v["total"], 0);
+    let r = owner.get(&format!("/api/v1/sources/{WORLD}/export")).await;
+    assert_eq!(r.status, 400, "{r:?}");
+}

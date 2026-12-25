@@ -89,6 +89,8 @@ export interface Definition {
   raster?: { layer: string; style?: string; min_zoom: number; max_zoom: number; detail?: { bbox: [number, number, number, number]; max_zoom: number }; dated?: 'day' | 'month' | 'year'; /** The first day there are pictures of. */ since?: string | null } | null;
   /** Of a model: the hours ahead it is counted for. */
   grid?: { steps: number[]; [more: string]: unknown } | null;
+  /** Millions of cells: they are moved by a package, not by GeoJSON. */
+  cells?: { resolution: number; value: string } | null;
   categories?: { id: string; names: Names; color?: string | null }[];
   internal?: boolean;
   [more: string]: unknown;

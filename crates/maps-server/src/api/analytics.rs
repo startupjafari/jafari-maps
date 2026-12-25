@@ -7,7 +7,9 @@ use super::catalog::{
 use super::geo::corrupted;
 use super::statistics::Answer;
 use crate::App;
-use crate::analytics::{Bounds, Frame, MAX_CELLS, People, Tally, resolution_at, short, sound};
+use crate::analytics::{
+    Bounds, Frame, MAX_CELLS, Packed, People, Tally, resolution_at, short, sound,
+};
 use crate::auth::{Ip, Principal, Toll};
 use crate::catalog::table::LAYERS;
 use crate::catalog::{self, Matching};
@@ -18,7 +20,7 @@ use axum::Extension;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use dataengine::SourceState;
+use dataengine::{Definition, SourceState};
 use geocore::mercator::WorldPoint;
 use hexgrid::{Cell, FINEST};
 use routing::Cancel;
@@ -202,6 +204,30 @@ fn state(s: &SourceState) -> ApiResult<String> {
     Ok(blake3::hash(&v).to_hex().to_string())
 }
 
+/// Which of the sources count in a window: of the packed ones only the finest
+/// that has all of it, or else the finest that has some.
+fn counting(all: Vec<&Arc<SourceState>>, window: Bounds) -> Vec<&Arc<SourceState>> {
+    let [w, s, e, n] = window;
+    let rank = |d: &Definition| {
+        let [west, south, east, north] = d.bbox;
+        let turned = e < w;
+        let across = match turned {
+            true => west <= -180.0 && east >= 180.0,
+            false => west <= w && e <= east,
+        };
+        let whole = across && south <= s && n <= north;
+        let some = south <= n && s <= north && (turned || west <= e && w <= east);
+        let resolution = d.cells.as_ref().map(|c| c.resolution);
+        (whole, some, resolution)
+    };
+    let packed = all.iter().filter(|s| s.definition.cells.is_some());
+    let best = packed.max_by_key(|s| rank(&s.definition));
+    let best = best.map(|s| s.definition.id.clone());
+    let mut all = all;
+    all.retain(|s| s.definition.cells.is_none() || Some(&s.definition.id) == best.as_ref());
+    all
+}
+
 /// Blocking. The cells are read once for a version of the sources.
 fn people(app: &App, sources: &[&Arc<SourceState>], toll: &Toll) -> ApiResult<Arc<People>> {
     let key = sources
@@ -215,7 +241,17 @@ fn people(app: &App, sources: &[&Arc<SourceState>], toll: &Toll) -> ApiResult<Ar
         return Ok(p.1.clone());
     }
     let mut all = Vec::new();
+    let mut fine: Option<Box<dyn Packed>> = None;
+    let mut others = Vec::new();
     for s in sources {
+        if s.definition.cells.is_some() {
+            match app.engine()?.cells(&s.definition.id) {
+                Ok(c) => fine = c.map(|c| Box::new(c) as _),
+                Err(dataengine::Error::NotFound) => {}
+                Err(e) => return Err(ApiError::internal(e)),
+            }
+            continue;
+        }
         let everything = dataengine::Query {
             limit: usize::MAX,
             ..Default::default()
@@ -228,17 +264,36 @@ fn people(app: &App, sources: &[&Arc<SourceState>], toll: &Toll) -> ApiResult<Ar
             Err(e) => return Err(ApiError::internal(e)),
         };
         toll.pay_objects(app, objects.len() as u64);
+        let before = all.len();
         all.extend(objects.iter().filter_map(|o| {
             let n = o.props.get("population")?.as_f64()?;
             Some((Cell::parse(&o.id)?, n))
         }));
+        let finest = all[before..].iter().map(|c| c.0.resolution()).max();
+        others.push((s.definition.id.clone(), finest));
     }
-    let p = Arc::new(People::new(all));
+    let packed = fine.as_ref().map(|f| f.resolution());
+    let mut p = People::new(all, fine).map_err(ApiError::internal)?;
+    if packed.is_some() {
+        // Those whose people are all in the packed one.
+        let (fine, coarse) = (p.takes_fine(), p.takes_coarse());
+        let idle = others.into_iter().filter(|o| match o.1 < packed {
+            true => !coarse,
+            false => !fine,
+        });
+        p.idle = idle.map(|o| o.0).collect();
+    }
+    let p = Arc::new(p);
     if kept.len() > 1 {
         kept.remove(0);
     }
     kept.push((key, p.clone()));
     Ok(p)
+}
+
+/// Fields of a model have none, and packed cells are people, not objects.
+fn has_objects(d: &Definition) -> bool {
+    d.grid.is_none() && d.cells.is_none()
 }
 
 fn on_map(shown: &Shown, id: &str) -> bool {
@@ -384,7 +439,7 @@ impl Work<'_> {
                     let (Some(s), Some(engine)) = (found, &app.engine) else {
                         continue; // hidden, unknown
                     };
-                    let Some(v) = s.current.as_ref().filter(|_| s.definition.grid.is_none()) else {
+                    let Some(v) = s.current.as_ref().filter(|_| has_objects(&s.definition)) else {
                         continue; // without objects
                     };
                     let (on_map, same, now) = (&together.on_map, together.same.get(source), now());
@@ -442,13 +497,19 @@ impl Work<'_> {
     ) -> ApiResult<(Value, bool)> {
         let task = self.task;
         let mut sources = BTreeMap::new();
-        for s in people.iter().flat_map(|p| p.1) {
+        let used = people.iter().flat_map(|(p, all)| {
+            let idle = |s: &&&Arc<SourceState>| p.idle.contains(&s.definition.id);
+            all.iter().filter(move |s| !idle(s))
+        });
+        for s in used {
             if let Some(v) = &s.current {
                 let at = v.observed.unwrap_or(v.fetched);
                 older(&mut sources, &s.definition.id, Some(at));
             }
         }
         let people = people.map(|p| p.0);
+        let mut reader = people.as_ref().map(|p| p.reader());
+        let failed = |e: dataengine::Error| ApiError::internal(e);
         let mut resolution = task.resolution;
         let (mut estimated, mut left_out) = (false, 0);
         let mut found: Vec<(Cell, f64)>;
@@ -464,40 +525,47 @@ impl Work<'_> {
             };
             total = c.cells.iter().map(|c| c.1 as f64).sum();
             found = c.cells.iter().map(|(c, n)| (*c, *n as f64)).collect();
-            if let Some(p) = &people {
+            if let (Some(p), Some(reader)) = (&people, &mut reader) {
                 estimated = p.guessed(resolution);
-                found.retain_mut(|(c, n)| {
-                    let (of, share) = p.of(*c);
+                let mut lived = Vec::with_capacity(found.len());
+                for (c, n) in found {
+                    let (of, share) = reader.of(c).map_err(failed)?;
                     estimated |= share;
                     // Less than one person is no measure of anything.
-                    let lived = of >= 1.0;
-                    if lived {
-                        *n *= 1000.0 / of;
+                    if of >= 1.0 {
+                        lived.push((c, n * 1000.0 / of));
                     } else {
-                        left_out += *n as u64;
+                        left_out += n as u64;
                     }
-                    lived
-                });
+                }
+                found = lived;
             }
             counted = Some(c);
         } else {
             let p = people.as_ref().ok_or_else(ApiError::not_found)?;
+            let reader = reader.as_mut().ok_or_else(ApiError::not_found)?;
             let cells = loop {
                 let frame = Frame::new(task.bbox, resolution);
-                match p.cells(&frame, resolution) {
+                if self.cancel.is_cancelled() {
+                    return Err(ApiError::internal("nobody waits for the cells"));
+                }
+                match reader.cells(&frame, resolution).map_err(failed)? {
                     Some(c) => break c,
                     None => resolution = resolution.saturating_sub(1),
                 }
             };
             estimated = p.guessed(resolution);
-            let one = |c: Cell| {
-                let (n, share) = p.of(c);
+            found = Vec::with_capacity(cells.len());
+            for c in cells {
+                let (n, share) = reader.of(c).map_err(failed)?;
                 estimated |= share;
-                (c, n)
-            };
-            found = cells.into_iter().map(one).collect();
+                found.push((c, n));
+            }
             total = found.iter().map(|c| c.1).sum::<f64>().round();
         }
+        // A cell of a block costs a small part of what an object does.
+        let read = reader.map_or(0, |r| r.read);
+        self.toll.pay_objects(self.app, read / 20);
         if matches!(task.measure, Measure::Density | Measure::PopulationDensity) {
             for (c, n) in &mut found {
                 *n /= c.area_km2();
@@ -619,7 +687,10 @@ pub async fn hexes(
         let app = &*shared;
         let shown = app.shown(&p)?;
         let known: Vec<_> = match task.measure.people() {
-            true => shown.sources.iter().filter(|s| counts_people(s)).collect(),
+            true => {
+                let all = shown.sources.iter().filter(|s| counts_people(s));
+                counting(all.collect(), task.bbox)
+            }
             false => Vec::new(),
         };
         if task.measure.people() && known.is_empty() {

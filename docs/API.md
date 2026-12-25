@@ -324,7 +324,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `POST /api/v1/data/uploads` | `{file, bytes}` → `201 {id, file, bytes, offset}` |
 | `PUT …/uploads/{id}?offset=` | тело — очередная часть до 8 МиБ → `{offset}`; последняя публикует файл |
 | `GET …/uploads`, `DELETE …/uploads/{id}` | незаконченные загрузки |
-| `POST /api/v1/data/jobs` | `{kind: "install", file, allow_older?, activate?}`, `{kind: "pictures", file, source}`, `{kind: "download", package}`, `{kind: "verify", dataset, version}`, `{kind: "export", dataset, version, files?, base?}` → `202 Job` |
+| `POST /api/v1/data/jobs` | `{kind: "install", file, allow_older?, activate?}`, `{kind: "pictures", file, source}`, `{kind: "cells", file, source}`, `{kind: "download", package}`, `{kind: "verify", dataset, version}`, `{kind: "export", dataset, version, files?, base?}` → `202 Job` |
 | `GET …/jobs`, `POST …/jobs/{id}/pause`, `/resume`, `/cancel` | задания, от новых к старым; `done` и `total` — байты |
 | `POST /api/v1/data/datasets/{id}/{version}/activate` | `204`, когда версия уже отдаётся |
 | `DELETE /api/v1/data/datasets/{id}/{version}` | `204`; действующую — `409 dataset_active` |
@@ -339,10 +339,12 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 
 - **Загрузка** продолжается после обрыва связи и перезапуска сервера: `GET /data/uploads` называет `offset`. Часть не с того места
   ничего не меняет и получает `409 wrong_offset`, рядом с `error` — верный `offset`. Имя — латинские буквы, цифры, `.`, `_`, `-`, с
-  окончанием `.jmp` или `.sqlite`; занятое — `409 file_exists`. Место проверяется заранее с учётом других загрузок (`507`). Одновременно
+  окончанием `.jmp`, `.sqlite`, `.gpkg` или `.gpkg.gz`; занятое — `409 file_exists`. Место проверяется заранее с учётом других загрузок (`507`). Одновременно
   открытых загрузок — до 16.
 - **Файл снимков** — SQLite с таблицей `tiles(layer, date, z, x, y, data)`; устройство и пределы — в [`DATA_ENGINE.md`](DATA_ENGINE.md). Задание `pictures` делает из каждой
   даты версию источника: либо весь файл, либо ничего. Ошибка файла — в `error` задания (`bad_picture`, `bad_format`, `too_many_days`…).
+- **Файл населения** — GeoPackage целиком или в `gzip`. Задание `cells` делает из него версию источника, у которого есть раздел `[cells]`
+  ([`DATA_ENGINE.md`](DATA_ENGINE.md)). Свободного места нужно вчетверо больше сжатого файла: на время установки он распаковывается. `GET /sources/{id}/export` таких источников отвечает `400`: их переносит пакет.
 - **Задания** идут по одному. После перезапуска незаконченные — `paused`, их продолжает человек. Установка продолжается с того же
   места, проверка и экспорт — с начала. Приостановка и отмена работающего задания наступают через доли секунды: ответ ещё
   показывает `running`. Причина отказа — `error`: коды из `PACKAGES.md`, `no_space` или `internal`.

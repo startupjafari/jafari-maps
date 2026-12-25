@@ -11,12 +11,16 @@
 use super::geometry::{Geo, Project};
 use super::shapefile::whole;
 use super::{Each, FormatError, Limits, wkb};
+use hexgrid::Cell;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::limits::Limit;
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, ErrorCode, OptionalExtension};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::Read;
+use std::path::Path;
+use std::time::Instant;
 
 const MAGIC: &[u8] = b"SQLite format 3\0";
 /// One value: five times a geometry of 200 000 vertices with Z and M.
@@ -114,6 +118,118 @@ fn open(data: &[u8], limits: &Limits) -> Result<File, FormatError> {
     let tables = tables(&c).map_err(failed)?;
     guard(&mut c, tables.keys().cloned().collect(), &[])?;
     Ok(File { c, tables })
+}
+
+/// The path as an address: nothing in it is an option for SQLite.
+fn address(file: &Path) -> String {
+    let mut out = "file:".to_owned();
+    for b in file.as_os_str().as_encoded_bytes() {
+        match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' => {
+                out.push(char::from(*b));
+            }
+            b => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out + "?immutable=1"
+}
+
+/// A large file of a stranger, that stays on the disk: opened for reading only
+/// and as if it never changed, so SQLite looks for no journal beside it and
+/// makes no files. Nothing but the schema may be read yet, see [`guard`].
+/// `stop` is asked often; also the size of the file.
+pub fn on_disk(
+    file: &Path,
+    most: u64,
+    value: i32,
+    stop: impl FnMut() -> bool + Send + 'static,
+) -> Result<(Connection, u64), FormatError> {
+    let io = FormatError::from_disk;
+    let mut head = [0; 100];
+    let mut f = std::fs::File::open(file).map_err(io)?;
+    let bytes = f.metadata().map_err(io)?.len();
+    f.read_exact(&mut head).map_err(bad)?;
+    let page = match u16::from_be_bytes([head[16], head[17]]) {
+        1 => 65_536,
+        n => u64::from(n),
+    };
+    let pages = u32::from_be_bytes([head[28], head[29], head[30], head[31]]);
+    // Also a file that was cut.
+    if !head.starts_with(MAGIC) || bytes < u64::from(pages) * page {
+        return Err(bad(()));
+    }
+    if bytes > most {
+        return Err(FormatError::TooLarge);
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX
+        | OpenFlags::SQLITE_OPEN_URI;
+    let file = std::path::absolute(file).map_err(io)?;
+    let mut c = Connection::open_with_flags(address(&file), flags).map_err(failed)?;
+    c.progress_handler(STEPS, Some(stop)).map_err(failed)?;
+    for (what, most) in [
+        (Limit::SQLITE_LIMIT_LENGTH, value),
+        (Limit::SQLITE_LIMIT_COLUMN, COLUMNS),
+    ] {
+        c.set_limit(what, most).map_err(failed)?;
+    }
+    c.pragma_update(None, "trusted_schema", false)
+        .map_err(failed)?;
+    c.pragma_update(None, "cell_size_check", true)
+        .map_err(failed)?;
+    let schema = ["sqlite_master", "sqlite_schema"].map(str::to_owned);
+    guard(&mut c, schema.into(), &[])?;
+    Ok((c, bytes))
+}
+
+/// Takes a cell of H3 and its number; `None` for what is not one.
+type Pair<'a> = &'a mut dyn FnMut(Option<Cell>, Option<f64>) -> Result<(), FormatError>;
+
+/// Two columns of a layer of a file on the disk: an index of H3 and a number.
+/// The outlines are not looked at: the index says all.
+pub fn pairs(
+    file: &Path,
+    layer: Option<&str>,
+    columns: [&str; 2],
+    until: Instant,
+    each: Pair,
+) -> Result<(), FormatError> {
+    let stop = move || crate::net::cancelled() || Instant::now() > until;
+    let (mut c, _) = on_disk(file, u64::MAX, VALUE, stop)?;
+    let tables = tables(&c).map_err(failed)?;
+    guard(&mut c, tables.keys().cloned().collect(), &[])?;
+    let file = File { c, tables };
+    let mut all = file.layers()?;
+    if let Some(l) = layer {
+        all.retain(|x| x.table == l);
+    }
+    let l = all.first().ok_or(FormatError::NoRecords)?;
+    file.plain(&l.table)?;
+    let [id, value] = columns.map(quoted);
+    // Of a column that is not there SQLite would make a text.
+    let known = format!("SELECT * FROM {}", quoted(&l.table));
+    let known = file.c.prepare(&known).map_err(failed)?;
+    let has = |c: &str| known.column_names().any(|n| n.eq_ignore_ascii_case(c));
+    if let Some(c) = columns.iter().find(|c| !has(c)) {
+        return Err(FormatError::Mapping(format!("no column {c}")));
+    }
+    let sql = format!("SELECT {id}, {value} FROM {}", quoted(&l.table));
+    let mut q = file.c.prepare(&sql).map_err(failed)?;
+    let mut rows = q.query([]).map_err(failed)?;
+    while let Some(r) = rows.next().map_err(failed)? {
+        let cell = match r.get_ref(0).map_err(bad)? {
+            ValueRef::Text(t) => std::str::from_utf8(t).ok().and_then(Cell::parse),
+            ValueRef::Integer(n) => u64::try_from(n).ok().and_then(Cell::new),
+            _ => None,
+        };
+        let n = match r.get_ref(1).map_err(bad)? {
+            ValueRef::Integer(n) => Some(n as f64),
+            ValueRef::Real(n) => Some(n),
+            _ => None,
+        };
+        each(cell, n)?;
+    }
+    Ok(())
 }
 
 /// Views have another type; virtual tables have this one and no page.

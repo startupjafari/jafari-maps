@@ -95,9 +95,18 @@ pub enum FormatError {
     Cancelled,
     #[error("the storage of the engine or the file itself failed")]
     Storage,
+    #[error("no space on the disk")]
+    NoSpace,
 }
 
 impl FormatError {
+    pub(crate) fn from_disk(e: std::io::Error) -> Self {
+        match e.kind() {
+            std::io::ErrorKind::StorageFull => Self::NoSpace,
+            _ => Self::Storage,
+        }
+    }
+
     /// Stable code for the journal and the API.
     pub fn code(&self) -> &'static str {
         match self {
@@ -111,6 +120,7 @@ impl FormatError {
             Self::Picture => "bad_picture",
             Self::Cancelled => "cancelled",
             Self::Storage => "storage",
+            Self::NoSpace => "no_space",
         }
     }
 }

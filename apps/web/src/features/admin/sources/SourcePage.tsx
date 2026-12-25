@@ -314,7 +314,7 @@ export function SourcePage({ source: s, taken, manageable, onChange, onBack }: P
         </ul>
         {license.notice && <p className="muted">{license.notice}</p>}
         {!closed && !license.redistribute && <p className="muted">{d.noExport}</p>}
-        {license.redistribute && s.current && def.shape !== 'raster' && (
+        {license.redistribute && s.current && def.shape !== 'raster' && !def.cells && (
           <a className="jm-btn jm-btn--secondary" href={exportUrl(id)} download={`${id}.geojson`}>
             <Download size={18} aria-hidden />
             {d.export}

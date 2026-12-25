@@ -37,6 +37,8 @@ enum Line {
     Tile(Tile),
     /// The numbers of a model, in files of the schema 2.
     Grid(Field),
+    /// A block of cells, in files of the schema 3; its id is a cell of H3.
+    Cells(Field),
     Del(String),
     End(End),
 }
@@ -53,7 +55,7 @@ struct Tile {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Field {
-    /// Field, time and part, see [`grid::parse_id`].
+    /// Field, time and part, see [`grid::parse_id`], or of a block.
     id: String,
     data: String,
 }
@@ -83,7 +85,8 @@ fn bad(what: &str) -> Error {
 fn schema(d: &Definition) -> u32 {
     let newer = d.grid.as_ref().is_some_and(|g| g.is_new())
         || d.raster.as_ref().is_some_and(|r| r.is_new())
-        || d.event.is_some();
+        || d.event.is_some()
+        || d.cells.is_some();
     if newer {
         return 3;
     }
@@ -328,8 +331,12 @@ impl Core {
             }
         }
         let raster = d.shape == Shape::Raster;
+        let known = ours.as_ref().map(|o| o.cells.clone());
         if ours.is_some_and(|o| (o.shape == Shape::Raster) != raster) {
             return Err(bad("pictures instead of objects"));
+        }
+        if known.is_some_and(|c| c != d.cells) {
+            return Err(bad("other cells than those of the source"));
         }
         let (current, all) = self
             .db
@@ -360,7 +367,10 @@ impl Core {
         if from.is_some_and(|(_, e)| e != end) {
             return Err(bad("it changes while it is read"));
         }
-        let (changes, objects, digest) = stage.finish()?;
+        let (changes, mut objects, digest) = stage.finish()?;
+        if d.cells.is_some() {
+            objects = stage.cells()?;
+        }
         if end.digest.as_ref().is_some_and(|e| *e != digest) {
             return Err(bad("the content is not what it says"));
         }
@@ -411,7 +421,7 @@ impl Core {
             let line: Line = serde_json::from_slice(&line).map_err(|_| bad("a wrong line"))?;
             let item = match line {
                 Line::Put(mut o) => {
-                    if d.shape == Shape::Raster {
+                    if d.shape == Shape::Raster || d.cells.is_some() {
                         return Err(bad("an object of a raster source"));
                     }
                     quality::check(d, &mut o, now)
@@ -425,6 +435,12 @@ impl Core {
                         .and_then(|data| grid::item(d, &f.id, data))
                         .filter(|i| touches(&i.bounds, &d.bbox))
                         .ok_or_else(|| bad("a wrong field"))?
+                }
+                Line::Cells(f) => {
+                    let body = STANDARD.decode(&f.data).ok();
+                    body.and_then(|b| crate::cells::checked(d, &f.id, b))
+                        .filter(|i| touches(&i.bounds, &d.bbox))
+                        .ok_or_else(|| bad("a wrong block of cells"))?
                 }
                 Line::Del(id) => {
                     if head.base.is_none() {
@@ -632,6 +648,7 @@ fn write(c: &rusqlite::Connection, head: &LayerHead, out: &Path) -> Result<Chang
     let tx = c.unchecked_transaction()?;
     let raster = head.definition.shape == Shape::Raster;
     let model = head.definition.grid.is_some();
+    let cells = head.definition.cells.is_some();
     let bbox = Some(head.definition.bbox);
     let io = |e: std::io::Error| Error::from(anyhow::Error::new(e).context("layer file"));
     let mut w = BufWriter::new(File::create(out).map_err(io)?);
@@ -645,12 +662,13 @@ fn write(c: &rusqlite::Connection, head: &LayerHead, out: &Path) -> Result<Chang
     let (mut put, mut del) = (0, 0);
     items::each_new(&tx, head.base, head.version, bbox, &mut |id, body| {
         put += 1;
-        if model {
+        if model || cells {
             let data = STANDARD.encode(body);
-            let f = Line::Grid(Field {
-                id: id.into(),
-                data,
-            });
+            let id = id.into();
+            let f = match cells {
+                true => Line::Cells(Field { id, data }),
+                false => Line::Grid(Field { id, data }),
+            };
             return line(&mut w, &|w| serde_json::to_writer(w, &f));
         }
         if raster {
