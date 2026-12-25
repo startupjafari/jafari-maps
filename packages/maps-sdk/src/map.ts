@@ -1,4 +1,5 @@
 import { Ambience, LEVEL, pace } from './atmosphere.js';
+import { type Buildings, checkSelected, flattenColors, pushBuildings } from './buildings.js';
 import { type Backend, type Engine, choose, createEngine, standIn } from './engine.js';
 import { Gestures } from './gestures.js';
 import { TileLoader, WorkerPool } from './loader.js';
@@ -9,7 +10,7 @@ import { type FlatPalette, flattenPalettes } from './palette.js';
 import { QUALITY_OF, Sharpness } from './quality.js';
 import { type StyleSheet, sheetOf } from './styles.js';
 import type {
-  Atmosphere, Bounds, Camera, ImageOverlay, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, MapStyle, Marker, MarkerOptions,
+  Atmosphere, Bounds, BuildingColors, Camera, ImageOverlay, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, MapStyle, Marker, MarkerOptions,
   Overlay, OverlayHit, Padding, Palette, PickedFeature, Playback, Profile, Projection, Quality, Relief, Theme,
 } from './types.js';
 
@@ -29,6 +30,7 @@ interface Look {
   opacity: Map<LayerGroup, number>;
   palettes: Record<Theme, FlatPalette>;
   buildings3d: boolean;
+  buildings: Buildings;
   disputedDashed: boolean;
   projection: Projection;
   relief: Relief;
@@ -135,6 +137,7 @@ class WebMap implements JafariMap {
       opacity: new Map(),
       palettes: flattenPalettes(o.palette),
       buildings3d: true,
+      buildings: { selected: [], colors: null },
       disputedDashed: false,
       projection: 'mercator',
       relief: { shading: false, contours: false, surface: false },
@@ -271,6 +274,7 @@ class WebMap implements JafariMap {
     for (const [g, v] of l.opacity) engine.set_opacity(g, v);
     this.pushPalettes(engine);
     engine.set_buildings_3d(l.buildings3d);
+    pushBuildings(engine, l.buildings);
     engine.set_disputed_dashed(l.disputedDashed);
     engine.set_globe(l.projection === 'globe');
     const t = this.o.dataset.terrain;
@@ -714,8 +718,14 @@ class WebMap implements JafariMap {
     return notYet();
   }
 
-  setSelected(): void {
-    notYet();
+  setSelected(ids: readonly string[]): void {
+    this.look.buildings.selected = checkSelected(ids);
+    this.set((e) => pushBuildings(e, this.look.buildings));
+  }
+
+  setBuildingColors(c: BuildingColors | null): void {
+    this.look.buildings.colors = flattenColors(c);
+    this.set((e) => pushBuildings(e, this.look.buildings));
   }
 
   elevation(p: LngLat): number | null {

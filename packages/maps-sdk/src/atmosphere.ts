@@ -53,7 +53,6 @@ export function nextAtmosphere(old: Atmosphere, change: Partial<Atmosphere>): At
     return v;
   };
   const next = { stars: flag('stars'), haze: flag('haze'), sun: change.sun ?? old.sun, shadows: flag('shadows') };
-  if (next.shadows) throw new TypeError('not available');
   if (next.sun !== 'off' && next.sun !== 'now') next.sun = new Date(moment(next.sun));
   return next;
 }
@@ -119,10 +118,12 @@ export class Ambience {
 
   /** Everything again, for a new engine as well. */
   push(e: Engine): void {
-    const { stars, haze, sun } = this.atmosphere;
+    const { stars, haze, sun, shadows } = this.atmosphere;
     e.set_background(this.seen);
     e.set_sky(stars || haze || sun !== 'off', haze, stars);
     this.shine(e);
+    // Without a Sun nothing would be seen of them.
+    e.set_shadows(shadows && sun !== 'off');
     if (!stars) return;
     if (this.stars) return e.set_stars(this.stars);
     // Only a map with stars pays for them.

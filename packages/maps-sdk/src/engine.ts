@@ -65,6 +65,11 @@ export interface Engine {
   set_stars(bytes: Uint8Array): void;
   /** Seconds since 1970; without `lit` the light is even. */
   set_sun(time: number, lit: boolean): void;
+  /** Seen with a Sun. */
+  set_shadows(on: boolean): void;
+  set_selected(ids: string[]): void;
+  /** Decimetres and `0xRRGGBB`; empty: the colours of the style. */
+  set_height_colors(from: Uint32Array, colors: Uint32Array, unknown: number): void;
   set_spin(speed: number): void;
   /** 0 after any other movement of the camera. */
   spin(): number;

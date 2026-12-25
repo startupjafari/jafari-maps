@@ -4,6 +4,7 @@
 // Headless Chromium draws in software here: nothing about speed follows from this test.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, globSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -302,7 +303,7 @@ try {
       await shot(page, `style-${style}`);
     }
     await page.evaluate(() => window.map.setTheme('dark'));
-    for (const call of ['setAtmosphere({ shadows: true })', 'setCompare(0.5)', 'setWind(null)', 'play([])', "setSelected(['w1'])", 'setRelief({ slopes: true })', "setOverlay('f', { type: 'flows', color: '#fff', coordinates: [] })"])
+    for (const call of ['setCompare(0.5)', 'setWind(null)', 'play([])', 'setRelief({ slopes: true })', "setOverlay('f', { type: 'flows', color: '#fff', coordinates: [] })"])
       assert.match(await page.evaluate((c) => { try { return String(new Function('map', `map.${c}`)(window.map)); } catch (e) { return String(e); } }, call), /TypeError: not available/, call);
   });
   await check('a lost graphics device comes back with the same view', async () => {
@@ -624,6 +625,59 @@ try {
     await idle(page);
     await page.waitForTimeout(500);
     assert.equal((await page.screenshot()).toString('base64'), before);
+    await page.close();
+  });
+  await check('city: shadows, a whole building selected, colours by height, and back again', async () => {
+    const page = await open('zoom=16.4&pitch=55&theme=light', { width: 700, height: 500 });
+    const picture = async () => createHash('sha256').update(await page.screenshot()).digest('hex');
+    const set = async (code) => {
+      await clear(page);
+      await page.evaluate((c) => new Function('map', c)(window.map), code);
+      await idle(page);
+      await page.waitForTimeout(300);
+      return picture();
+    };
+    // Which labels win depends on the order in which tiles arrive.
+    const usual = await set("for (const g of ['labels', 'poi', 'transit']) map.setGroupVisible(g, false)");
+    const memory = () => page.evaluate(() => map.stats().gpuMemory);
+    const before = await memory();
+    // Shadows wait for a Sun.
+    assert.equal(await set('map.setTheme("dark"); map.setTheme("light"); map.setAtmosphere({ shadows: true })'), usual);
+    const lit = await set("map.setAtmosphere({ sun: new Date('2026-12-25T05:00Z') })");
+    await shot(page, 'city-shadows');
+    assert.notEqual(lit, usual);
+    const more = (await memory()) - before;
+    assert.ok(more > 8e6 && more < 9.5e6, `${more} bytes`);
+    await page.waitForTimeout(1200);
+    assert.deepEqual(await page.evaluate(() => [map.stats().fps, map.stats().ambient]), [0, false], 'shadows stand still');
+    const id = await page.evaluate(() => {
+      for (let y = 480; y > 100; y -= 10) for (let x = 20; x < 680; x += 20) {
+        const f = map.queryFeatures([x, y], 0).find((o) => o.layer === 'building');
+        if (f) return f.id;
+      }
+    });
+    const selected = await set(`map.setSelected(['${id}'])`);
+    await shot(page, 'city-selected');
+    assert.notEqual(selected, lit);
+    const colored = await set("map.setBuildingColors({ steps: [{ from: 0, color: '#f3d98b' }, { from: 20, color: '#983a6b' }], unknown: '#b9bfca' })");
+    await shot(page, 'city-heights');
+    assert.notEqual(colored, selected);
+    for (const bad of ["setSelected(['x1'])", "setBuildingColors({ steps: [], unknown: '#fff' })"])
+      assert.match(await page.evaluate((c) => { try { return String(new Function('map', `map.${c}`)(window.map)); } catch (e) { return String(e); } }, bad), /TypeError/, bad);
+
+    // All of it is there again after the device is lost.
+    await clear(page);
+    await page.evaluate((b) => {
+      if (b === 'webgpu') window.device.destroy();
+      else document.querySelector('canvas').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+    }, backend);
+    await page.waitForFunction(() => window.events.some((e) => e[0] === 'error' && e[1].code === 'gpu'));
+    await idle(page);
+    await page.waitForTimeout(500);
+    await shot(page, 'city-again');
+    assert.equal(await picture(), colored);
+
+    assert.equal(await set("map.setSelected([]); map.setBuildingColors(null); map.setAtmosphere({ sun: 'off', shadows: false })"), usual, 'nothing is left');
     await page.close();
   });
   await check('nothing outside the own server is asked', () => assert.deepEqual([...hosts], [`127.0.0.1:${port}`]));
