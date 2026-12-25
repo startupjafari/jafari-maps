@@ -1,3 +1,4 @@
+import { sunAt } from '@jafari/maps';
 import { Range, Segmented, TextField } from '@jafari/maps-ui';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useLang } from '../../i18n';
@@ -7,7 +8,7 @@ import { useStore } from '../../lib/store';
 import { cameraStore, useMap } from '../../map/controller';
 import { followCatalog, useCatalog } from '../layers/store';
 import { ToggleTile } from '../ToggleTile';
-import { chooseSun, dayPicture, local, moment, moveSun, nightPicture, setSky, SPIN, SPIN_ZOOM, spinning, useSun } from './store';
+import { chooseSun, dayPicture, local, moment, moveSun, nightPicture, setSky, SHADOW_ZOOM, SPIN, SPIN_ZOOM, spinning, useSun } from './store';
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const useCalm = () =>
@@ -54,6 +55,9 @@ export function SkySection() {
   const { choice, time } = useSun();
   const { catalog, error } = useCatalog((x) => x);
   useEffect(followCatalog, []);
+  // Without a map to see them on, the tile says what is missing.
+  const flat = useStore(cameraStore, (c) => c.zoom < SHADOW_ZOOM || c.pitch < 2);
+  const low = useStore(cameraStore, (c) => choice !== 'off' && sunAt(new Date(time ?? Date.now())).elevation(c.center) < 3);
   const near = useStore(cameraStore, (c) => c.zoom >= SPIN_ZOOM);
   const on = useStore(spinning, (x) => x.on);
   const reduced = useCalm();
@@ -68,6 +72,7 @@ export function SkySection() {
   /** Why something of the globe cannot be had now. */
   const why = globe ? (economy ? a.economy : undefined) : a.onGlobe;
   const noPicture = !globe ? a.onGlobe : satellite ? a.ofStyle : day ? undefined : known ? a.absent : lost ? a.unknown : a.asking;
+  const noShadows = economy ? a.economy : choice === 'off' ? a.needsSun : !s.buildings3d || !s.groups.buildings ? a.needsBuildings : undefined;
   const noSpin = why ?? (reduced ? a.still : near && !on ? a.farther : undefined);
 
   return (
@@ -77,6 +82,15 @@ export function SkySection() {
       <p className="muted small">{a.about[choice]}</p>
       {choice === 'at' && time !== null && <Moment time={time} />}
       {globe && choice !== 'off' && (night || known) && <p className="muted small">{night ? a.lights(night.time?.observed != null ? new Date(night.time.observed).getUTCFullYear() : null) : a.noLights}</p>}
+      <div className="tiles" role="group" aria-label={a.ground}>
+        <ToggleTile
+          label={a.shadows}
+          hint={noShadows ?? (low ? a.lowSun : flat ? a.tilt : undefined)}
+          checked={s.atmosphere.shadows && !noShadows}
+          disabled={!!noShadows}
+          onChange={(shadows) => setSky({ shadows })}
+        />
+      </div>
       <div className="tiles" role="group" aria-label={a.globe}>
         <ToggleTile label={a.haze} hint={why} checked={s.atmosphere.haze && !why} disabled={!!why} onChange={(haze) => setSky({ haze })} />
         <ToggleTile label={a.stars} hint={why} checked={s.atmosphere.stars && !why} disabled={!!why} onChange={(stars) => setSky({ stars })} />

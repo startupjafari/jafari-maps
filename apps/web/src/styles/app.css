@@ -1824,6 +1824,9 @@ button.row:hover,
   gap: 6px;
   font-size: var(--jm-text-small);
 }
+.legend--columns {
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+}
 .legend li {
   display: flex;
   align-items: center;

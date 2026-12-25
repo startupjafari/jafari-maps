@@ -13,6 +13,8 @@ export interface Settings {
   /** Only what stays from visit to visit: a chosen time is in the address. `picture`: the globe wears the picture of the Earth. */
   atmosphere: Omit<Atmosphere, 'sun'> & { sun: 'off' | 'now'; picture: boolean };
   buildings3d: boolean;
+  /** Buildings have the colour of their height. */
+  heights: boolean;
   projection: Projection;
   groups: Record<LayerGroup, boolean>;
   /** Applies where the dataset has terrain. */
@@ -50,6 +52,7 @@ const defaults = (): Settings => ({
   profile: 'balanced',
   atmosphere: { stars: false, haze: false, sun: 'off', shadows: false, picture: false },
   buildings3d: true,
+  heights: false,
   projection: 'mercator',
   groups: { poi: true, buildings: true, labels: true, transit: true, landcover: true },
   // Shading is quiet, lies under everything and explains the empty parts of the map.
@@ -78,6 +81,7 @@ export function restore(): Settings {
     profile: PROFILES.find((x) => x === s.profile) ?? d.profile,
     atmosphere: { stars: bool(a.stars, false), haze: bool(a.haze, false), sun: a.sun === 'now' ? 'now' : 'off', shadows: bool(a.shadows, false), picture: bool(a.picture, false) },
     buildings3d: bool(s.buildings3d, d.buildings3d),
+    heights: bool(s.heights, d.heights),
     projection: s.projection === 'globe' ? 'globe' : 'mercator',
     groups: {
       poi: bool(g.poi, true),
