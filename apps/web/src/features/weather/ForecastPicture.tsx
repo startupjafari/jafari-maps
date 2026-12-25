@@ -3,7 +3,7 @@ import { type CatalogLayer, imageUrl, timeFor } from '../../lib/catalog';
 import { useStore } from '../../lib/store';
 import { useMap } from '../../map/controller';
 import { useNow } from '../layers/Fresh';
-import { useSpot } from '../layers/PictureOnMap';
+import { areaOf } from '../layers/PictureOnMap';
 import { mix, time } from './store';
 import { assign, mixed, NO_SLOTS } from './time';
 
@@ -24,7 +24,7 @@ export function ForecastPicture({ layer: l, opacity }: { layer: CatalogLayer; op
   const next = useStore(time, (s) => s.ahead);
   const ahead = r.times.some((x) => x.at === next) && next !== at ? next : null;
   const sums = r.times.some((x) => x.since !== null);
-  const { bounds, maxZoom } = useSpot(r);
+  const area = areaOf(r);
   const slots = useRef(NO_SLOTS);
   const id = (i: number) => `cat/${l.id}${i ? '/2' : ''}`;
 
@@ -43,12 +43,12 @@ export function ForecastPicture({ layer: l, opacity }: { layer: CatalogLayer; op
     s.times.forEach((x, i) => {
       const seen = i === s.main;
       if (x === null) return map.setImageOverlay(id(i), null);
-      map.setImageOverlay(id(i), { url: imageUrl(l, x), minZoom: r.minZoom, maxZoom, bounds, opacity: 1, order: seen ? ORDER : ORDER + 1 });
+      map.setImageOverlay(id(i), { url: imageUrl(l, x), minZoom: r.minZoom, ...area, opacity: 1, order: seen ? ORDER : ORDER + 1 });
       // The two opacities are multiplied: all of it is in the one that can change without the picture.
       map.setOverlayOpacity(id(i), seen ? under : over);
     });
     // Another version has other addresses.
-  }, [map, l.id, r.version, at, ahead, bounds, maxZoom, opacity]);
+  }, [map, l.id, r.version, at, ahead, area, opacity]);
 
   useEffect(() => {
     if (!map || ahead === null) return;

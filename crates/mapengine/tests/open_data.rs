@@ -49,7 +49,9 @@ fn picture(min_zoom: u8, max_zoom: u8) -> Picture {
             min_zoom,
             max_zoom,
         },
+        detail: None,
         opacity: 1.0,
+        fade: None,
         order: 0,
         night: false,
         side: Side::Both,
@@ -521,4 +523,175 @@ fn a_divider_shows_each_picture_on_its_side() {
         assert!(b.picture() == whole);
         assert!(b.engine.idle());
     }
+}
+
+fn world(max_zoom: u8) -> Picture {
+    Picture {
+        data: Coverage {
+            min: World { x: 0.0, y: 0.0 },
+            max: World { x: 1.0, y: 1.0 },
+            min_zoom: 0,
+            max_zoom,
+        },
+        ..picture(0, max_zoom)
+    }
+}
+
+/// Answers what is loaded ahead of any view.
+fn load_ahead(b: &mut Bench, id: &str, rgba: [u8; 4]) -> usize {
+    let list = b.engine.picture_ahead(id).to_vec();
+    assert!(list.iter().all(|t| t.z <= 2), "{list:?}");
+    for t in &list {
+        assert!(b.engine.picture_ready(id, *t, Some(plain(rgba))));
+    }
+    list.len()
+}
+
+#[test]
+fn a_fast_zoom_out_ends_on_a_whole_globe() {
+    let mut b = Bench::new([400, 400], 1.0);
+    b.engine.set_projection(Projection::Globe);
+    b.engine.jump(camera(7.0));
+    // Deeper only around the camera, as mosaics of a country are.
+    let p = Picture {
+        detail: Some(Coverage {
+            max_zoom: 8,
+            ..picture(0, 8).data
+        }),
+        ..world(5)
+    };
+    b.engine.set_picture("p", Some(p), true);
+    let mut deep = 0;
+    settle(&mut b, "p", |t| {
+        deep += usize::from(t.z == 8);
+        Some(plain(RED))
+    });
+    assert!(deep > 0, "the detail");
+    // The view was complete without them, and they do not disturb it.
+    assert_eq!(load_ahead(&mut b, "p", RED), 21);
+    assert!(b.engine.idle());
+    // Nothing of the next view has come yet.
+    for zoom in [4.0, 2.5, 1.2, 0.0] {
+        b.engine.jump(camera(zoom));
+        b.frame(16.0);
+        let px = b.picture();
+        let view = b.engine.view();
+        for (lng, lat) in [(68.0, 48.0), (68.0, 5.0), (20.0, 40.0), (110.0, 40.0)] {
+            let Some(p) = view.project(World::from_lnglat(lng, lat)) else {
+                continue;
+            };
+            let (x, y) = (p[0] as usize, p[1] as usize);
+            if x < SIDE && y < SIDE {
+                assert_eq!(at(&px, x, y), [255, 0, 0], "{zoom}: {lng} {lat}");
+            }
+        }
+    }
+    // They stay however little memory there is.
+    b.engine.budget = 1;
+    b.engine.jump(camera(7.0));
+    b.frame(16.0);
+    b.frame(16.0);
+    assert!(b.engine.picture_ahead("p").is_empty());
+    // ... until the layer is off.
+    b.engine.set_overlay_opacity("p", 0.0);
+    b.frame(16.0);
+    b.frame(16.0);
+    b.engine.set_overlay_opacity("p", 1.0);
+    b.frame(16.0);
+    assert_eq!(b.engine.picture_ahead("p").len(), 21);
+}
+
+#[test]
+fn the_detail_ends_where_it_ends_and_its_holes_show_the_rest() {
+    let mut b = Bench::new([400, 400], 1.0);
+    b.engine.jump(Camera {
+        // The edge of the last tile that has a part of the detail.
+        center: World::from_lnglat(77.34375, 48.0),
+        ..camera(7.0)
+    });
+    let p = Picture {
+        detail: Some(Coverage {
+            max_zoom: 8,
+            ..picture(0, 8).data
+        }),
+        ..world(5)
+    };
+    b.engine.set_picture("p", Some(p), true);
+    let east = |t: TileId| f64::from(t.x) / f64::from(1u32 << t.z) * 360.0 - 180.0;
+    settle(&mut b, "p", |t| {
+        assert!(t.z <= 5 || east(t) < 76.0, "{t:?}");
+        Some(plain(if t.z > 5 { GREEN } else { RED }))
+    });
+    let px = b.picture();
+    assert_eq!(at(&px, 100, 200), [0, 255, 0]);
+    assert_eq!(at(&px, 300, 200), [255, 0, 0]);
+    let mut b = Bench::new([400, 400], 1.0);
+    b.engine.jump(camera(7.0));
+    b.engine.set_picture("p", Some(p), true);
+    settle(&mut b, "p", |t| (t.z <= 5).then(|| plain(RED)));
+    assert_eq!(at(&b.picture(), 200, 200), [255, 0, 0]);
+}
+
+#[test]
+fn a_picture_fades_with_the_zoom_in_the_same_frame() {
+    let mut b = Bench::new([400, 400], 1.0);
+    b.engine.jump(camera(7.0));
+    let p = Picture {
+        fade: Some([5.5, 6.5]),
+        ..picture(0, 8)
+    };
+    b.engine.set_picture("p", Some(p), true);
+    settle(&mut b, "p", |_| Some(plain(RED)));
+    assert_eq!(at(&b.picture(), 200, 200), [255, 0, 0]);
+    assert!(
+        b.engine.picture_ahead("p").is_empty(),
+        "never seen from afar"
+    );
+    b.engine.jump(camera(6.0));
+    b.frame(16.0);
+    let half = land().map(|v| v / 2);
+    let c = at(&b.picture(), 200, 200);
+    assert!(close(c, [half[0] + 128, half[1], half[2]]), "{c:?}");
+    b.engine.jump(camera(5.5));
+    b.frame(16.0);
+    assert_eq!(at(&b.picture(), 200, 200), land());
+    assert!(b.engine.picture_wanted("p").is_empty());
+    // The other way round: only from afar, but ready before.
+    let p = Picture {
+        fade: Some([6.2, 4.6]),
+        ..world(5)
+    };
+    b.engine.jump(camera(8.0));
+    b.engine.set_picture("p", Some(p), true);
+    b.frame(16.0);
+    assert!(b.engine.picture_wanted("p").is_empty());
+    assert_eq!(load_ahead(&mut b, "p", GREEN), 21);
+    b.engine.jump(camera(1.2));
+    b.frame(16.0);
+    assert_eq!(at(&b.picture(), 200, 200), [0, 255, 0]);
+}
+
+#[test]
+fn coarse_tiles_of_the_map_come_ahead_and_stay() {
+    let mut b = Bench::new([400, 400], 1.0);
+    b.engine.jump(camera(9.0));
+    settle(&mut b, "", |_| None);
+    let list = b.engine.ahead();
+    assert_eq!(list.len(), 5, "{list:?}");
+    assert_eq!(list[0].z, 0);
+    let tile = Tile { layers: vec![] };
+    for t in list {
+        b.engine
+            .tile_ready(t, prepare(t.z, &tile), tile.to_blob().unwrap());
+    }
+    assert!(b.engine.idle(), "nothing on the screen has changed");
+    b.engine.budget = 1;
+    for _ in 0..3 {
+        b.engine.jump(camera(8.0));
+        b.frame(16.0);
+    }
+    assert!(b.engine.ahead().is_empty());
+    b.engine.jump(camera(1.2));
+    b.frame(16.0);
+    assert!(b.engine.wanted().is_empty(), "all of the globe is there");
 }

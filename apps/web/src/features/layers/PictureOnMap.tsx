@@ -3,23 +3,22 @@ import { useEffect } from 'react';
 import { type CatalogLayer, imageUrl, type LayerRaster } from '../../lib/catalog';
 import { useMap } from '../../map/controller';
 import { useDay, usePair } from '../satellite/store';
-import { useMarks } from './marks';
 
-/** A part of the picture is there closer than the rest: outside it has nothing at those zooms. */
-export function useSpot(r: LayerRaster | null | undefined) {
-  const closer = useMarks((s) => {
-    const v = s.view?.bbox;
-    const b = r?.detail?.bbox;
-    return !!v && !!b && v[0] >= b[0] && v[1] >= b[1] && v[2] <= b[2] && v[3] <= b[3];
-  });
-  const part = closer ? r?.detail : null;
+/** The bounds of the tiles and the part that goes deeper, for `setImageOverlay`: the same objects while the numbers are the same. */
+export function areaOf(r: LayerRaster | null | undefined): Pick<ImageOverlay, 'bounds' | 'maxZoom' | 'detail'> {
   // The catalogue comes anew every minute with the same numbers.
-  const key = (part?.bbox ?? r?.bbox ?? []).join();
-  const known = SPOTS.get(key) ?? part?.bbox ?? r?.bbox ?? [0, 0, 0, 0];
-  SPOTS.set(key, known);
-  return { bounds: known, maxZoom: part?.maxZoom ?? r?.maxZoom ?? 0 };
+  const key = JSON.stringify([r?.bbox, r?.maxZoom, r?.detail]);
+  let area = AREAS.get(key);
+  if (!area) {
+    const d = r?.detail;
+    // All of the layer goes deeper: a hole there is a hole, not a place for something coarser.
+    const all = !!r && !!d && d.bbox.every((v, i) => v === r.bbox[i]);
+    area = { bounds: r?.bbox ?? [0, 0, 0, 0], maxZoom: (all ? d?.maxZoom : r?.maxZoom) ?? 0, detail: d && !all ? { bounds: d.bbox, maxZoom: d.maxZoom } : null };
+    AREAS.set(key, area);
+  }
+  return area;
 }
-const SPOTS = new Map<string, LayerRaster['bbox']>();
+const AREAS = new Map<string, ReturnType<typeof areaOf>>();
 
 interface Props {
   layer: CatalogLayer;
@@ -30,6 +29,8 @@ interface Props {
   light?: 'always' | 'night';
   /** Of the divider «before and after». */
   side?: ImageOverlay['side'];
+  /** Zooms of the map: not there at the first, whole at the second. */
+  fade?: ImageOverlay['fade'];
   /** Instead of the chosen day. */
   of?: string;
 }
@@ -41,16 +42,16 @@ export function LayerPicture(p: Pick<Props, 'layer' | 'opacity'>) {
 }
 
 /** A picture of a source, of the chosen day if there are several. */
-export function PictureOnMap({ layer, opacity, id = `cat/${layer.id}`, order = 0, light = 'always', side = 'both', of }: Props) {
+export function PictureOnMap({ layer, opacity, id = `cat/${layer.id}`, order = 0, light = 'always', side = 'both', fade = null, of }: Props) {
   const map = useMap();
   const r = layer.raster;
   const day = useDay(layer)?.version;
   const version = of ?? day ?? r?.version;
-  const { bounds, maxZoom } = useSpot(r);
+  const area = areaOf(r);
   useEffect(() => {
-    if (r) map?.setImageOverlay(id, { url: imageUrl(layer, null, version), minZoom: r.minZoom, maxZoom, bounds, opacity, order, light, side });
+    if (r) map?.setImageOverlay(id, { url: imageUrl(layer, null, version), minZoom: r.minZoom, ...area, opacity, order, light, side, fade });
     // Another version has other addresses.
-  }, [map, id, version, bounds, maxZoom, opacity, order, light, side]);
+  }, [map, id, version, area, opacity, order, light, side, fade?.[0], fade?.[1]]);
   useEffect(() => () => map?.setImageOverlay(id, null), [map, id]);
   return null;
 }

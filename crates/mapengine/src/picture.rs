@@ -2,7 +2,7 @@
 //! world: which ones a view needs and what stands in for the missing ones.
 
 use crate::camera::{View, World};
-use crate::cover::{Coverage, Placement, cover, local_rect};
+use crate::cover::{Coverage, Placement, base, cover, local_rect};
 use crate::render::{GpuPicture, Sheet};
 use crate::sun::Sun;
 use geocore::TileId;
@@ -30,7 +30,12 @@ impl Side {
 pub struct Picture {
     /// Bounds and zooms of the tiles, 256 pixels each.
     pub data: Coverage,
+    /// A part with deeper tiles, down to its `max_zoom`.
+    pub detail: Option<Coverage>,
     pub opacity: f32,
+    /// Not there at the first of these zooms of the map, whole at the second,
+    /// which may be the smaller one.
+    pub fade: Option<[f64; 2]>,
     pub order: i32,
     /// Lights: added to the map where the Sun is down, not there otherwise.
     pub night: bool,
@@ -54,8 +59,12 @@ struct Layer {
     picture: Picture,
     /// Multiplies the opacity.
     share: f32,
+    /// What the zoom leaves of it, 0..=1.
+    here: f32,
     tiles: HashMap<TileId, Slot>,
     wanted: Vec<TileId>,
+    /// Of [`BASE`], still to come. The view does not wait for them.
+    ahead: Vec<TileId>,
 }
 
 /// Part of a loaded tile and the place it covers.
@@ -79,6 +88,11 @@ const EDGE_SHARE: f64 = 0.08;
 /// A layer is hidden when its first zoom is this much too detailed.
 const SQUEEZE: f64 = 1.0;
 
+/// Tiles down to this zoom are loaded before they are seen and stay while the
+/// layer is on: after a fast zoom out the globe is whole at once. At most 21
+/// tiles, 5.5 MB.
+const BASE: u8 = 2;
+
 /// Whether the Sun may be down somewhere in a tile.
 fn dark(id: TileId, sun: Option<Sun>) -> bool {
     let Some(sun) = sun else { return false };
@@ -100,14 +114,41 @@ fn up(id: TileId, levels: u8) -> TileId {
     }
 }
 
+impl Picture {
+    fn at(&self, zoom: f64) -> f32 {
+        let Some([none, all]) = self.fade else {
+            return 1.0;
+        };
+        if none == all {
+            return f32::from(u8::from(zoom >= all));
+        }
+        ((zoom - none) / (all - none)).clamp(0.0, 1.0) as f32
+    }
+
+    /// Deepest zoom of the files at a place.
+    fn deepest(&self, id: TileId) -> u8 {
+        let last = self.data.max_zoom;
+        match self.detail {
+            Some(d) if id.z > last && d.overlaps(id) => d.max_zoom.max(last),
+            _ => last,
+        }
+    }
+}
+
 impl Layer {
+    /// Its coarse tiles stay loaded: from afar it is there. A layer that only
+    /// waits for its turn, almost transparent, loads what the view needs.
+    fn based(&self) -> bool {
+        self.picture.opacity * self.share > 0.01 && self.picture.at(0.0) > 0.0
+    }
+
     fn ready(&self, id: TileId) -> bool {
         matches!(self.tiles.get(&id), Some(Slot::Ready { .. }))
     }
 
     fn places(&self, view: &View, sun: Option<Sun>) -> Vec<Placement> {
         let zoom = view.camera.zoom + SHARPER;
-        if self.picture.opacity * self.share <= 0.0
+        if self.picture.opacity * self.share * self.here <= 0.0
             || zoom.floor() < f64::from(self.picture.data.min_zoom) - SQUEEZE
         {
             return Vec::new();
@@ -126,13 +167,22 @@ impl Layer {
     }
 
     fn file(&self, id: TileId) -> TileId {
-        up(id, id.z.saturating_sub(self.picture.data.max_zoom))
+        up(id, id.z.saturating_sub(self.picture.deepest(id)))
     }
 
-    fn update_wanted(&mut self, places: &[Placement]) {
+    /// Not a tile of the detail. Where the detail has nothing the shallow tiles
+    /// are seen; where these have nothing there is nothing.
+    fn shallow(&self, id: TileId) -> bool {
+        id.z <= self.picture.data.max_zoom
+    }
+
+    fn update_wanted(&mut self, places: &[Placement], sun: Option<Sun>) {
         let mut list: Vec<TileId> = Vec::new();
         for p in places {
-            let id = self.file(p.id);
+            let mut id = self.file(p.id);
+            while !self.shallow(id) && matches!(self.tiles.get(&id), Some(Slot::Empty)) {
+                id = up(id, 1);
+            }
             let known = match self.tiles.get(&id) {
                 Some(Slot::Ready { stale, .. }) => !stale,
                 Some(Slot::Empty) => true,
@@ -152,6 +202,19 @@ impl Layer {
             list.push(id);
         }
         self.wanted = list;
+        self.ahead.clear();
+        // Without the Sun lights are not there at all.
+        if self.based() && (!self.picture.night || sun.is_some()) {
+            let fresh = |id: &TileId| {
+                let known = match self.tiles.get(id) {
+                    Some(Slot::Ready { stale, .. }) => !stale,
+                    Some(Slot::Empty) => true,
+                    None => false,
+                };
+                !known && !self.wanted.contains(id)
+            };
+            self.ahead = base(&self.picture.data, BASE).filter(fresh).collect();
+        }
     }
 
     /// Covers a place once: with its tile, with loaded finer ones, or with a
@@ -165,8 +228,8 @@ impl Layer {
                     source: first,
                 });
             }
-            Some(Slot::Empty) => return,
-            None => {}
+            Some(Slot::Empty) if self.shallow(first) => return,
+            _ => {}
         }
         let finer = |id: TileId| {
             let kids = id.children();
@@ -176,7 +239,7 @@ impl Layer {
                         .iter()
                         .any(|k| k.children().iter().any(|g| self.ready(*g)))
         };
-        if deeper > 0 && first == place.id && first.z < self.picture.data.max_zoom && finer(first) {
+        if deeper > 0 && first == place.id && finer(first) {
             for id in first.children() {
                 self.patches(Placement { id, ..place }, deeper - 1, out);
             }
@@ -187,8 +250,8 @@ impl Layer {
             id = up(id, 1);
             match self.tiles.get(&id) {
                 Some(Slot::Ready { .. }) => return out.push(Patch { place, source: id }),
-                Some(Slot::Empty) => return,
-                None => {}
+                Some(Slot::Empty) if self.shallow(id) => return,
+                _ => {}
             }
         }
     }
@@ -213,13 +276,15 @@ impl Pictures {
                     id: id.to_owned(),
                     picture,
                     share: 1.0,
+                    here: 1.0,
                     tiles: HashMap::new(),
                     wanted: Vec::new(),
+                    ahead: Vec::new(),
                 };
                 (None, l)
             }
         };
-        if layer.picture.data != picture.data {
+        if layer.picture.data != picture.data || layer.picture.detail != picture.detail {
             layer.tiles.clear();
         } else if fresh {
             layer.tiles.retain(|_, s| match s {
@@ -255,6 +320,7 @@ impl Pictures {
     pub fn arrived(&mut self, id: &str, tile: TileId, gpu: Option<GpuPicture>, frame: u64) {
         if let Some(l) = self.find(id) {
             l.wanted.retain(|w| *w != tile);
+            l.ahead.retain(|w| *w != tile);
             let slot = gpu.map_or(Slot::Empty, |gpu| Slot::Ready {
                 gpu,
                 used: frame,
@@ -267,6 +333,12 @@ impl Pictures {
     pub fn wanted(&self, id: &str) -> &[TileId] {
         let layer = self.layers.iter().find(|l| l.id == id);
         layer.map_or(&[], |l| &l.wanted)
+    }
+
+    /// Coarse tiles that no view needs yet.
+    pub fn ahead(&self, id: &str) -> &[TileId] {
+        let layer = self.layers.iter().find(|l| l.id == id);
+        layer.map_or(&[], |l| &l.ahead)
     }
 
     pub fn complete(&self) -> bool {
@@ -293,8 +365,9 @@ impl Pictures {
     ) -> Vec<Vec<Shown>> {
         let mut all = Vec::with_capacity(self.layers.len());
         for l in &mut self.layers {
+            l.here = l.picture.at(view.camera.zoom);
             let places = l.places(view, sun);
-            l.update_wanted(&places);
+            l.update_wanted(&places, sun);
             let mut list = Vec::new();
             for p in places {
                 l.patches(p, 2, &mut list);
@@ -324,9 +397,10 @@ impl Pictures {
         }
         let mut old: Vec<(u64, usize, TileId, usize)> = Vec::new();
         for (i, l) in self.layers.iter().enumerate() {
+            let based = l.based();
             for (id, s) in &l.tiles {
                 match s {
-                    Slot::Ready { gpu, used, .. } if *used < frame => {
+                    Slot::Ready { gpu, used, .. } if *used < frame && !(based && id.z <= BASE) => {
                         old.push((*used, i, *id, gpu.bytes));
                     }
                     _ => {}
@@ -368,7 +442,7 @@ impl Pictures {
                     .map(|v| v as f32),
                     night: l.picture.night,
                     side: l.picture.side,
-                    opacity: (l.picture.opacity * l.share).clamp(0.0, 1.0),
+                    opacity: (l.picture.opacity * l.share * l.here).clamp(0.0, 1.0),
                 });
             }
         }

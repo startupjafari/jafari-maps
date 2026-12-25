@@ -12,6 +12,10 @@ export interface FlatPicture {
   night: boolean;
   /** Of the divider: 0 both, 1 left, 2 right. */
   side: 0 | 1 | 2;
+  /** West, south, east, north and the last zoom; or empty. */
+  detail: Float64Array;
+  /** The zooms of nothing and of all; or empty. */
+  fade: Float64Array;
 }
 
 /** Fewer than for the map itself, which matters more. */
@@ -28,8 +32,15 @@ export function checkPicture(o: ImageOverlay, baseUrl: string, page = globalThis
   };
   const [minZoom, maxZoom] = [whole('minZoom', o.minZoom), whole('maxZoom', o.maxZoom)];
   if (minZoom > maxZoom) throw new TypeError('minZoom is larger than maxZoom');
-  const [w, s, e, n] = o.bounds;
-  if (!o.bounds.every(Number.isFinite) || !(w < e && s < n)) throw new TypeError('bounds are west, south, east, north');
+  const box = (b: ImageOverlay['bounds']) => {
+    const [w, s, e, n] = b;
+    if (!b.every(Number.isFinite) || !(w < e && s < n)) throw new TypeError('bounds are west, south, east, north');
+    return b;
+  };
+  box(o.bounds);
+  const detail = o.detail ? [...box(o.detail.bounds), whole('maxZoom', o.detail.maxZoom)] : [];
+  const fade = o.fade ?? [];
+  if (o.fade && (fade.length !== 2 || !fade.every(Number.isFinite))) throw new TypeError('fade is two zooms');
   const opacity = o.opacity ?? 1;
   if (!Number.isFinite(opacity)) throw new TypeError('An opacity is a number from 0 to 1');
   const light = o.light ?? 'always';
@@ -43,7 +54,7 @@ export function checkPicture(o: ImageOverlay, baseUrl: string, page = globalThis
     return full.href;
   };
   url(minZoom, 0, 0);
-  return { url, bounds: Float64Array.from(o.bounds), minZoom, maxZoom, opacity: Math.min(Math.max(opacity, 0), 1), order: Math.round(o.order ?? 0), night: light === 'night', side: side as 0 | 1 | 2 };
+  return { url, bounds: Float64Array.from(o.bounds), minZoom, maxZoom, opacity: Math.min(Math.max(opacity, 0), 1), order: Math.round(o.order ?? 0), night: light === 'night', side: side as 0 | 1 | 2, detail: Float64Array.from(detail), fade: Float64Array.from(fade) };
 }
 
 /** The same addresses: nothing has to be loaded again. */
@@ -51,6 +62,7 @@ export function sameTiles(a: FlatPicture, b: FlatPicture): boolean {
   const [z, last] = [a.minZoom, 2 ** a.minZoom - 1];
   return (
     a.minZoom === b.minZoom && a.maxZoom === b.maxZoom && a.bounds.every((v, i) => v === b.bounds[i]) &&
+    a.detail.length === b.detail.length && a.detail.every((v, i) => v === b.detail[i]) &&
     a.url(z, 0, 0) === b.url(z, 0, 0) && a.url(z, last, last) === b.url(z, last, last)
   );
 }

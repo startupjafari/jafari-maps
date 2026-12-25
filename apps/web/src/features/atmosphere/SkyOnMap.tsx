@@ -1,15 +1,13 @@
 import { useEffect } from 'react';
 import type { CatalogLayer } from '../../lib/catalog';
 import { useSettings } from '../../lib/settings';
-import { useStore } from '../../lib/store';
-import { cameraStore, mapState, useMap } from '../../map/controller';
+import { mapState, useMap } from '../../map/controller';
 import { PictureOnMap } from '../layers/PictureOnMap';
 import { followCatalog } from '../layers/store';
-import { shown, spinning, useGlobePictures, useSun } from './store';
+import { FADE, spinning, useGlobePictures, useSun } from './store';
 
 function OfGlobe({ layer, id, order, night }: { layer: CatalogLayer; id: string; order: number; night?: boolean }) {
-  const opacity = useStore(cameraStore, (c) => shown(c.zoom));
-  return opacity ? <PictureOnMap layer={layer} opacity={opacity} id={id} order={order} light={night ? 'night' : 'always'} /> : null;
+  return <PictureOnMap layer={layer} opacity={1} fade={FADE} id={id} order={order} light={night ? 'night' : 'always'} />;
 }
 
 /** Air, stars, the Sun and the pictures of the globe, as the settings and the address have them. */

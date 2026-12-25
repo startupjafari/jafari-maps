@@ -819,7 +819,7 @@ class WebMap implements JafariMap {
     const next = o && checkPicture(o, this.o.baseUrl);
     if (this.dead || (!old && !next)) return;
     if (next && old && sameTiles(old, next)) {
-      this.look.pictures.set(id, { ...old, opacity: next.opacity, order: next.order, night: next.night, side: next.side });
+      this.look.pictures.set(id, { ...old, opacity: next.opacity, order: next.order, night: next.night, side: next.side, fade: next.fade });
       return this.set((e) => this.pushPicture(e, id, next, false));
     }
     this.pictures.get(id)?.close();
@@ -848,7 +848,7 @@ class WebMap implements JafariMap {
   }
 
   private pushPicture(e: Engine, id: string, p: FlatPicture, fresh: boolean): void {
-    e.set_picture(id, p.bounds, p.minZoom, p.maxZoom, p.opacity, p.order, p.night, p.side, fresh);
+    e.set_picture(id, p.bounds, p.minZoom, p.maxZoom, p.opacity, p.order, p.night, p.side, p.detail, p.fade, fresh);
     const v = this.look.overlayOpacity.get(id);
     if (v !== undefined) e.set_overlay_opacity(id, v);
   }

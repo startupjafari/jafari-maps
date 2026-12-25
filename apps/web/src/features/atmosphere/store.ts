@@ -62,16 +62,19 @@ const bySource = (list: readonly CatalogLayer[] | undefined, id: string) => list
 export const dayPicture = (list?: readonly CatalogLayer[]) => bySource(list, 'gibs-blue-marble');
 export const nightPicture = (list?: readonly CatalogLayer[]) => bySource(list, 'gibs-black-marble');
 
-/** The pictures belong to the globe: they leave before it has become a plane, where the map itself says more. */
-export const shown = (zoom: number) => Math.round(Math.min(Math.max((6.2 - zoom) / 1.6, 0), 1) * 20) / 20;
+/** The pictures belong to the globe: they leave between these zooms, before it has become a plane, where the map itself says more. */
+export const FADE = [6.2, 4.6] as const;
 
-/** What of them is asked for now. The satellite style has a ground of its own. */
-export function useGlobePictures(): { day: CatalogLayer | null; night: CatalogLayer | null; wanted: boolean } {
+/**
+ * What of them the map has now. Close to the ground they are not seen (`far` is false), but their coarse tiles are there for a fast zoom out.
+ * The satellite style has a ground of its own.
+ */
+export function useGlobePictures(): { far: boolean; day: CatalogLayer | null; night: CatalogLayer | null; wanted: boolean } {
   const list = useCatalog((s) => s.catalog?.layers);
   const globe = useSettings((s) => s.projection === 'globe');
-  const far = useStore(cameraStore, (c) => shown(c.zoom) > 0);
+  const far = useStore(cameraStore, (c) => c.zoom < FADE[0]);
   const picture = useSettings((s) => s.atmosphere.picture);
   const own = STYLE_FACTS[useStyle()].picture && groundPictures(list ?? []).length > 0;
   const sun = useSun().choice !== 'off';
-  return { day: globe && far && picture && !own ? dayPicture(list) : null, night: globe && far && sun ? nightPicture(list) : null, wanted: globe && (picture || sun) };
+  return { far, day: globe && picture && !own ? dayPicture(list) : null, night: globe && sun ? nightPicture(list) : null, wanted: globe && (picture || sun) };
 }

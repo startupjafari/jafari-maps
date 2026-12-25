@@ -353,7 +353,9 @@ impl Map {
     // ------------------------------------------------------------- tiles --
 
     /// z, x, y of the tiles to load, the most important first. The zoom also
-    /// tells the kind of the tile: plus 32 terrain, plus 64 contour lines.
+    /// tells the kind of the tile: plus 32 terrain, plus 64 contour lines. The
+    /// coarse tiles that no view needs yet come last, but the one of the whole
+    /// world first of all.
     pub fn wanted(&self) -> Vec<u32> {
         let lists = [
             self.engine.wanted(),
@@ -361,13 +363,16 @@ impl Map {
             self.engine.contours_wanted(),
         ];
         let longest = lists.iter().map(|l| l.len()).max().unwrap_or(0);
+        let ahead = |kind: u32, list: Vec<TileId>| list.into_iter().map(move |t| (kind, t));
+        let ahead = ahead(0, self.engine.ahead()).chain(ahead(1, self.engine.terrain_ahead()));
+        let (first, last): (Vec<_>, Vec<_>) = ahead.partition(|(_, t)| t.z == 0);
         // In turns, so that no kind waits for all tiles of another one.
-        (0..longest)
-            .flat_map(|i| {
-                (0u32..)
-                    .zip(lists)
-                    .filter_map(move |(k, l)| Some((k, l.get(i)?)))
-            })
+        let seen = (0..longest).flat_map(|i| {
+            (0u32..)
+                .zip(lists)
+                .filter_map(move |(k, l)| Some((k, *l.get(i)?)))
+        });
+        (first.into_iter().chain(seen).chain(last))
             .flat_map(|(kind, t)| [kind * KIND + u32::from(t.z), t.x, t.y])
             .collect()
     }
@@ -610,8 +615,10 @@ impl Map {
     // ---------------------------------------------------------- pictures --
 
     /// `bbox` is west, south, east, north. `night`: lights where the Sun is
-    /// down. `side` of the divider: 1 left, 2 right, else both. `fresh`: other
-    /// contents than before.
+    /// down. `side` of the divider: 1 left, 2 right, else both. `detail`: west,
+    /// south, east, north and the last zoom of a part with deeper tiles, or
+    /// nothing. `fade`: the zooms where it is not there and where it is whole,
+    /// or nothing. `fresh`: other contents than before.
     #[expect(clippy::too_many_arguments)]
     pub fn set_picture(
         &mut self,
@@ -623,19 +630,30 @@ impl Map {
         order: i32,
         night: bool,
         side: u8,
+        detail: &[f64],
+        fade: &[f64],
         fresh: bool,
     ) -> Result<(), JsError> {
         let &[w, s, e, n] = bbox else {
             return Err(error("bbox needs four numbers"));
         };
+        let part = |[w, s, e, n]: [f64; 4], min: u8, max: u8| Coverage {
+            min: World::from_lnglat(w, n),
+            max: World::from_lnglat(e, s),
+            min_zoom: min.min(max),
+            max_zoom: max.min(geocore::mercator::MAX_ZOOM),
+        };
         let p = Picture {
-            data: Coverage {
-                min: World::from_lnglat(w, n),
-                max: World::from_lnglat(e, s),
-                min_zoom: min_zoom.min(max_zoom),
-                max_zoom: max_zoom.min(geocore::mercator::MAX_ZOOM),
+            data: part([w, s, e, n], min_zoom, max_zoom),
+            detail: match *detail {
+                [w, s, e, n, last] => Some(part([w, s, e, n], min_zoom, last as u8)),
+                _ => None,
             },
             opacity,
+            fade: match *fade {
+                [none, all] => Some([none, all]),
+                _ => None,
+            },
             order,
             night,
             side: match side {
@@ -656,9 +674,13 @@ impl Map {
         self.engine.expire_picture(id);
     }
 
-    /// z, x, y of the tiles to load, the most important first.
+    /// z, x, y of the tiles to load, the most important first; see
+    /// [`Map::wanted`] for those that no view needs yet.
     pub fn picture_wanted(&self, id: &str) -> Vec<u32> {
-        let list = self.engine.picture_wanted(id).iter();
+        let (first, last): (Vec<&TileId>, Vec<&TileId>) =
+            (self.engine.picture_ahead(id).iter()).partition(|t| t.z == 0);
+        let seen = self.engine.picture_wanted(id).iter();
+        let list = first.into_iter().chain(seen).chain(last);
         list.flat_map(|t| [u32::from(t.z), t.x, t.y]).collect()
     }
 
