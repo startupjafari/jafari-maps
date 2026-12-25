@@ -22,4 +22,7 @@ export const PANELS: { readonly [P in Panel]?: { load(): Promise<{ default: Shee
 const quiet = (load: () => Promise<{ default: ComponentType }>) => lazy(() => load().catch(() => ({ default: () => null })));
 
 /** What draws on the map or over it whatever panel is open. Each part decides itself whether it has something to show. */
-export const ON_MAP: readonly { id: string; View: ComponentType }[] = [{ id: 'style', View: quiet(() => import('./view/StyleOnMap')) }];
+export const ON_MAP: readonly { id: string; View: ComponentType }[] = [
+  { id: 'style', View: quiet(() => import('./view/StyleOnMap')) },
+  { id: 'sky', View: quiet(() => import('./atmosphere/SkyOnMap')) },
+];

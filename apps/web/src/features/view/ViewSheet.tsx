@@ -9,6 +9,7 @@ import { type Settings, settings, STYLE_FACTS, useSettings, useStyle } from '../
 import { useStore } from '../../lib/store';
 import { isWorld } from '../../lib/world';
 import { cameraStore, mapState, useMap } from '../../map/controller';
+import { SkySection } from '../atmosphere/SkySection';
 import { Sheet } from '../Sheet';
 import { ToggleTile } from '../ToggleTile';
 import { StylePicker } from './StylePicker';
@@ -51,6 +52,7 @@ export default function ViewSheet({ onClose }: { onClose(): void }) {
           ]}
         />
       </div>
+      <SkySection />
       <div className="section">
         <h3>{t.view.angle}</h3>
         <Segmented
