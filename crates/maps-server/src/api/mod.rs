@@ -7,6 +7,7 @@ pub mod data_center;
 pub mod events;
 pub mod fields;
 pub mod geo;
+pub mod hub;
 pub mod manage;
 pub mod personal;
 pub mod sources;

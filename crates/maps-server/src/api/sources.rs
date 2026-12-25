@@ -97,7 +97,11 @@ impl App {
 
     /// First the record, then the change: nothing happens unseen. A change
     /// that fails is recorded too.
-    fn recorded<T>(&self, e: AuditEvent, f: impl FnOnce() -> Result<T, Error>) -> ApiResult<T> {
+    pub(super) fn recorded<T>(
+        &self,
+        e: AuditEvent,
+        f: impl FnOnce() -> Result<T, Error>,
+    ) -> ApiResult<T> {
         self.store.audit(e.clone())?;
         let r = f().map_err(ApiError::from);
         self.layers_changed();

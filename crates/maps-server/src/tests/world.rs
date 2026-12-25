@@ -1024,6 +1024,11 @@ fn write_level(path: &Path, height: f32, max_zoom: u8, bbox: Value) {
 #[tokio::test(flavor = "multi_thread")]
 async fn heights_of_the_overview_lie_under_those_of_countries() {
     use geoformat::raster::{HeightTile, SAMPLES};
+    let at = |lon, lat, z| {
+        let p = geocore::WorldPoint::from_coord(Coord::from_degrees(lon, lat));
+        let t = TileId::containing(p, z);
+        (t.z, t.x, t.y)
+    };
     let s = TestServer::with(|d, _| {
         let data = d.join("data");
         for side in sides() {
@@ -1076,20 +1081,18 @@ async fn heights_of_the_overview_lie_under_those_of_countries() {
         first.round() as i32
     };
     // Paris: only the overview, and only as deep as that goes.
-    let paris = <(u8, u32, u32)>::from_point_at(2.35, 48.85, 3);
+    let paris = at(2.35, 48.85, 3);
     let r = c.get(&url(paris)).await;
     assert_eq!((r.status, heights(&r.body)), (200, 100));
-    let deep = <(u8, u32, u32)>::from_point_at(2.35, 48.85, 4);
+    let deep = at(2.35, 48.85, 4);
     assert_eq!(c.get(&url(deep)).await.status, 204);
     // A tile with both countries, of which one has heights of its own.
     for z in [3, 4] {
-        let r = c
-            .get(&url(<(u8, u32, u32)>::from_point_at(70.0, 45.0, z)))
-            .await;
+        let r = c.get(&url(at(70.0, 45.0, z))).await;
         assert_eq!((r.status, heights(&r.body)), (200, 500), "{z}");
     }
     // The other country has the overview.
-    let east = <(u8, u32, u32)>::from_point_at(100.0, 45.0, 3);
+    let east = at(100.0, 45.0, 3);
     assert_eq!(heights(&c.get(&url(east)).await.body), 100);
     // Heights of a place are never those of a square of two kilometres.
     let ask = json!({"points": [[65.0, 45.0], [2.35, 48.85]]});
