@@ -26,7 +26,7 @@
 | 403 | `forbidden`, `csrf`, `origin_not_allowed`, `scope_missing`, `data_locked` |
 | 404 | `not_found`, `unknown_dataset`, `unknown_version`, `no_search_data`, `no_routing_data`, `no_terrain_data`, `outside_coverage`, `point_too_far`, `no_route`, `no_profile`, `no_border_route` |
 | 405 | `method_not_allowed` |
-| 409 | `already_configured`, `login_taken`, `last_owner`, `quota_exceeded`, `managed_by_directory`, `use_password_change`, `totp_enabled`, `totp_disabled`, `dataset_active`, `dataset_rejected`, `in_use`, `job_state`, `file_exists`, `wrong_offset`, `no_signing_key`, `no_updates`, `key_exists`, `id_taken`, `older`, `wrong_base`, `builtin`, `busy`, `too_soon`, `no_request`, `air_gapped`, `needs_key`, `needs_contact`, `needs_agreement`, `unavailable`, `license_forbids`, `sources_off`, `disabled`, `cancelled`, `not_package`, `package_format`, `package_damaged`, `bad_signature`, `platform_too_old`, `wrong_kind`, `bad_dataset` |
+| 409 | `already_configured`, `login_taken`, `last_owner`, `quota_exceeded`, `managed_by_directory`, `use_password_change`, `totp_enabled`, `totp_disabled`, `dataset_active`, `dataset_rejected`, `in_use`, `job_state`, `file_exists`, `wrong_offset`, `no_signing_key`, `no_updates`, `key_exists`, `id_taken`, `older`, `wrong_base`, `builtin`, `busy`, `too_soon`, `no_request`, `air_gapped`, `needs_key`, `needs_contact`, `needs_agreement`, `unavailable`, `license_forbids`, `sources_off`, `disabled`, `cancelled`, `not_package`, `package_format`, `package_damaged`, `bad_signature`, `platform_too_old`, `wrong_kind`, `bad_dataset`, `no_population_data` |
 | 413 | `too_large` |
 | 415 | `unsupported_media_type` |
 | 429 | `rate_limited` (есть `Retry-After`) |
@@ -108,6 +108,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `GET /api/v1/terrain/{dataset}/{version}/{z}/{x}/{y}`, `POST /api/v1/elevation` | `tiles` |
 | `GET /api/v1/search`, `/reverse`, `/features/{dataset}/{id}` | `search` |
 | `GET /api/v1/catalog`, `/catalog/objects`, `/statistics/{source}`, `/statistics/{source}/borders` | `search` |
+| `POST /api/v1/analytics/hexes` | `search` |
 | `POST /api/v1/route` | `routing` |
 
 - **Наборы данных.** `capabilities` перечисляет только то, что построено и открылось: `tiles`, `search`, `routing`,
@@ -166,6 +167,29 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 - **`q`** — все слова должны быть в одном из названий объекта на любом языке; регистр не важен, `ё` = `е`.
 - **Недоступный слой** неотличим от несуществующего: его просто нет в ответе. Встроенные слои карты одинаковы для всех, поэтому ответ
   только с ними имеет `ETag` и `private, no-cache` (права проверяются при каждом запросе); всё остальное — `no-store`.
+
+### Аналитика по шестиугольникам
+
+`POST /analytics/hexes` — объекты слоёв и население по ячейкам сетки H3. Способ, проверка и точность — [`ANALYTICS.md`](ANALYTICS.md).
+
+```json
+{ "dataset": "world", "bbox": [76.6, 43.0, 77.2, 43.5], "resolution": "auto", "zoom": 9.4, "measure": "count",
+  "layers": [{ "id": "health", "categories": ["hospital"], "q": "" }] }
+```
+
+- **`measure`**: `count` — объекты, `density` — объекты на км², `per_thousand` — объекты на 1000 жителей, `population` — жители, `population_density` —
+  жители на км². Для двух последних `layers` не нужны. Источника населения нет или он не виден — `409 no_population_data`.
+- **`resolution`** — 0–15 или `auto` (по умолчанию): самая мелкая сетка, у которой сторона ячейки на экваторе не короче 12 пикселей при `zoom` (0–24).
+  Больше 20 000 ячеек — сетка грубее; какая получилась, сказано в ответе. Это не ошибка.
+- **`bbox`** — запад, юг, восток, север. Запад больше востока — окно через 180-й меридиан.
+- **Ячейки** — все, что задевают окно, и каждая посчитана целиком: при сдвиге карты число в ячейке не меняется. Поэтому `total` бывает больше, чем `total`
+  у `/catalog/objects` для того же окна, и равен ему для окна, в которое слой помещается весь. Пустых ячеек в ответе нет.
+- **`total`** — сумма по ячейкам: объекты или жители, какая бы мера ни была. Объект двух слоёв запроса в ней один раз, в `layers[].total` — в каждом.
+- **`estimated`** — население хотя бы части ячеек получено делением более крупной ячейки источника поровну. **`without_people`** (у `per_thousand`) — сколько
+  объектов в ячейках, где источник населения не знает жителей: на ноль не делим, таких ячеек в `cells` нет.
+- **`partial`** — часть стран ещё готовится, спросите ещё раз. **`truncated`** — у источника больше 500 000 объектов в окне, взяты первые.
+- **Права** — те же, что у `/catalog/objects`: недоступного слоя просто нет в `layers`. Ответ имеет `ETag` и `private, no-cache`, сжимается gzip;
+  с тем же `If-None-Match` приходит `304`, хотя запрос — `POST`.
 
 ### Официальная статистика
 
@@ -398,7 +422,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 ## Пределы частоты
 
 У ключа — свой `rate_per_min`; у пользователя и у адреса — общий предел и отдельный, меньший, для поиска, маршрутов и высот.
-Чтение внешних источников (`/catalog/objects` со слоями источников, `/sources/{id}/forecast`, `/statistics/…`) считается ещё отдельно и по объёму: 100 000 прочитанных
+Чтение внешних источников (`/catalog/objects` со слоями источников, `/sources/{id}/forecast`, `/statistics/…`, `/analytics/hexes`) считается ещё отдельно и по объёму: 100 000 прочитанных
 объектов или один прогноз в точке — как один тяжёлый запрос. Небольшие окна при перетаскивании карты почти ничего не стоят; кто прочитал много, получит `429` на следующем
 таком запросе и подождёт не дольше минуты.
 IPv6 считается по сети /64. Превышение — `429` и `Retry-After`. Тяжёлые запросы идут через ограниченную очередь:

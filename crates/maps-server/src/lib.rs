@@ -4,6 +4,7 @@
 //! [`run`] serves until a signal; [`start`] returns a [`Handle`] for tests and
 //! for embedding. Maintenance is in [`backup`](mod@backup).
 
+mod analytics;
 mod api;
 mod auth;
 pub mod backup;
@@ -65,6 +66,7 @@ struct App {
     /// Which records of several sources are of one event.
     same: catalog::same::Cache,
     statistics: api::statistics::Cache,
+    analytics: api::analytics::Cache,
     heights: terrain::HeightCache,
     /// Tiles where countries meet.
     world_tiles: Arc<world::tiles::TileCache>,
@@ -289,6 +291,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         shown: Default::default(),
         same: Default::default(),
         statistics: Default::default(),
+        analytics: Default::default(),
         heights: terrain::HeightCache::new(l.height_cache_bytes),
         cache: AuthCache::default(),
         origins,

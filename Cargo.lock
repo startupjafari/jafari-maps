@@ -1829,6 +1829,7 @@ dependencies = [
  "geosearch",
  "geosource",
  "getrandom 0.4.4",
+ "hexgrid",
  "http-body-util",
  "hyper",
  "hyper-util",

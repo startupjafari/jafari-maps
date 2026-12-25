@@ -27,24 +27,24 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-const MAX_LAYERS: usize = 12;
-const MAX_CATEGORIES: usize = 64;
+pub(super) const MAX_LAYERS: usize = 12;
+pub(super) const MAX_CATEGORIES: usize = 64;
 
 /// Changes with the form of the answer about objects: a browser must not be
 /// told that its old one is still good.
 pub const OBJECTS_FORMAT: &[u8] = b"objects 2";
 
 /// Datasets asked to get ready by one request.
-const WANTED: usize = 4;
+pub(super) const WANTED: usize = 4;
 
 /// What the layers of the map are made of.
-struct Maps {
-    list: Vec<Arc<Dataset>>,
-    world: Option<Arc<World>>,
+pub(super) struct Maps {
+    pub list: Vec<Arc<Dataset>>,
+    pub world: Option<Arc<World>>,
 }
 
 /// The named dataset or the most specific; in the world, those in the box.
-fn maps(app: &App, id: Option<&str>, area: Option<[f64; 4]>) -> ApiResult<Maps> {
+pub(super) fn maps(app: &App, id: Option<&str>, area: Option<[f64; 4]>) -> ApiResult<Maps> {
     if let Some(w) = whole(app, id)? {
         let list = match area {
             None => w.members.clone(),
@@ -96,7 +96,7 @@ pub(super) fn dataset(
 }
 
 impl Maps {
-    fn ready(&self) -> impl Iterator<Item = (&Arc<Dataset>, &LayerIndex)> {
+    pub fn ready(&self) -> impl Iterator<Item = (&Arc<Dataset>, &LayerIndex)> {
         self.list.iter().filter_map(|d| match ready(d) {
             Ready::Yes(i) => Some((d, i)),
             _ => None,
@@ -104,7 +104,7 @@ impl Maps {
     }
 
     /// How many are not ready yet; they are asked to be.
-    fn wait(&self, app: &App, most: usize) -> usize {
+    pub fn wait(&self, app: &App, most: usize) -> usize {
         let soon = self.list.iter().filter(|d| matches!(ready(d), Ready::Soon));
         let soon: Vec<_> = soon.collect();
         for d in soon.iter().filter(|d| d.on_demand()).take(most) {
@@ -112,6 +112,50 @@ impl Maps {
         }
         soon.len()
     }
+
+    /// A layer of the map or a theme over it in the datasets that are ready;
+    /// `names` are what matches in each of them. An object near a border is
+    /// taken from one dataset only.
+    pub fn parts<'a>(
+        &'a self,
+        ready: &[(&'a Arc<Dataset>, &'a LayerIndex)],
+        names: &'a [catalog::Matching],
+        id: &str,
+        theme: Option<&Theme>,
+    ) -> Vec<catalog::Part<'a>> {
+        let several = self.list.len() > 1;
+        let builtin = LAYERS.iter().find(|l| l.id == id);
+        let one = |((d, index), names): (&(&'a Arc<Dataset>, &'a LayerIndex), &'a _)| {
+            let view = match (theme, builtin) {
+                (Some(t), _) => View::theme(t, index),
+                (None, l) => View::builtin(l?, index),
+            };
+            let own = self.world.as_deref().filter(|_| several).map(|w| {
+                let id = &d.manifest.id;
+                let me = w.members.iter().position(|m| m.manifest.id == *id);
+                let own = move |p: WorldPoint| w.partition.owner(p.to_coord()) == me;
+                Box::new(own) as Box<dyn Fn(WorldPoint) -> bool>
+            });
+            Some(catalog::Part {
+                index,
+                view,
+                names,
+                own,
+            })
+        };
+        ready.iter().zip(names).filter_map(one).collect()
+    }
+}
+
+/// Names of every dataset that have the words.
+pub(super) fn matching(
+    ready: &[(&Arc<Dataset>, &LayerIndex)],
+    words: &[String],
+) -> ApiResult<Vec<catalog::Matching>> {
+    let one = |(d, index): &(&Arc<Dataset>, &LayerIndex)| {
+        catalog::matching(index, words).map_err(|e| corrupted(d, "layer index", e))
+    };
+    ready.iter().map(one).collect()
 }
 
 enum Ready<'a> {
@@ -210,7 +254,7 @@ pub struct ObjectParams {
 /// A layer as it is on the map.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Beside {
+pub(super) struct Beside {
     layer: String,
     #[serde(default)]
     categories: Vec<String>,
@@ -229,12 +273,12 @@ fn parse_with(s: &str) -> Option<Vec<Beside>> {
     (all.len() <= MAX_LAYERS && all.iter().all(ok)).then_some(all)
 }
 
-fn words(q: &str) -> Vec<String> {
+pub(super) fn words(q: &str) -> Vec<String> {
     let q = geosearch::normalize(q);
     q.split_whitespace().map(str::to_owned).collect()
 }
 
-fn word(s: &str) -> bool {
+pub(super) fn word(s: &str) -> bool {
     (1..=64).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
@@ -242,7 +286,7 @@ fn word(s: &str) -> bool {
 
 /// The source of a layer and what a theme takes from it; `None` for the map
 /// and for what may not be seen.
-fn source_of<'a>(shown: &'a Shown, id: &'a str) -> Option<(&'a str, &'a [String])> {
+pub(super) fn source_of<'a>(shown: &'a Shown, id: &'a str) -> Option<(&'a str, &'a [String])> {
     match shown.themes.iter().find(|t| t.id == id) {
         Some(t) => Some((t.source.as_deref()?, &t.filter.categories)),
         None if LAYERS.iter().any(|l| l.id == id) => None,
@@ -250,29 +294,31 @@ fn source_of<'a>(shown: &'a Shown, id: &'a str) -> Option<(&'a str, &'a [String]
     }
 }
 
-fn count(s: &SourceState) -> u64 {
+pub(super) fn count(s: &SourceState) -> u64 {
     s.current.as_ref().map_or(0, |v| v.objects)
 }
 
+/// A layer that is asked for: its id, categories and words.
+pub(super) type Asked<'a> = (&'a String, &'a Vec<String>, &'a [String]);
+
 /// What the layers on the map show of the events their sources share.
 #[derive(Default)]
-struct Together {
-    on_map: Vec<Peer>,
+pub(super) struct Together {
+    pub on_map: Vec<Peer>,
     /// Layer that is asked for → its place in `on_map`.
     own: BTreeMap<String, usize>,
     /// By source; only where another one on the map may have the same events.
-    same: BTreeMap<String, Arc<Same>>,
+    pub same: BTreeMap<String, Arc<Same>>,
     /// Objects gone through for the words.
-    read: u64,
+    pub read: u64,
 }
 
 impl Together {
     /// Blocking.
-    fn of(
+    pub fn of(
         app: &App,
         shown: &Shown,
-        asked: &[(String, Vec<String>)],
-        text: &[String],
+        asked: &[Asked],
         with: &[Beside],
     ) -> dataengine::Result<Self> {
         let mut out = Self::default();
@@ -280,10 +326,10 @@ impl Together {
             return Ok(out);
         };
         let beside: Vec<_> = with.iter().map(|b| (b, words(&b.q))).collect();
-        let layers = asked.iter().map(|(id, c)| (id, c, text, true));
+        let layers = asked.iter().map(|(id, c, q)| (*id, *c, *q, true));
         let beside = beside
             .iter()
-            .filter(|(b, _)| asked.iter().all(|a| a.0 != b.layer))
+            .filter(|(b, _)| asked.iter().all(|a| *a.0 != b.layer))
             .map(|(b, q)| (&b.layer, &b.categories, &q[..], false));
         // Layer, its source and group, what it shows, whether it is asked for.
         let layers: Vec<_> = layers
@@ -445,12 +491,12 @@ pub async fn objects(
             }
             let shown = shared.shown(&p)?;
             let ready: Vec<_> = maps.ready().collect();
-            let several = maps.list.len() > 1;
             // The words are looked for once for all layers.
             let mut names: Option<Vec<catalog::Matching>> = None;
             let mut out: BTreeMap<String, Marks> = BTreeMap::new();
             let mut missing = false;
-            let together = match Together::of(&shared, &shown, &asked, &words, &with) {
+            let all: Vec<Asked> = asked.iter().map(|(id, c)| (id, c, &words[..])).collect();
+            let together = match Together::of(&shared, &shown, &all, &with) {
                 Ok(t) => t,
                 // Removed a moment ago.
                 Err(dataengine::Error::NotFound) => Together::default(),
@@ -506,34 +552,10 @@ pub async fn objects(
                             continue;
                         }
                         if names.is_none() {
-                            let all = ready.iter().map(|(d, index)| {
-                                catalog::matching(index, &words)
-                                    .map_err(|e| corrupted(d, "layer index", e))
-                            });
-                            names = Some(all.collect::<ApiResult<_>>()?);
+                            names = Some(matching(&ready, &words)?);
                         }
-                        let mut parts = Vec::new();
-                        for ((d, index), names) in ready.iter().zip(names.iter().flatten()) {
-                            let view = match (theme, builtin(id)) {
-                                (Some(t), _) => View::theme(t, index),
-                                (None, Some(l)) => View::builtin(l, index),
-                                (None, None) => continue,
-                            };
-                            let own = maps.world.as_deref().filter(|_| several);
-                            let own = own.map(|w| {
-                                let id = &d.manifest.id;
-                                let me = w.members.iter().position(|m| m.manifest.id == *id);
-                                let own =
-                                    move |p: WorldPoint| w.partition.owner(p.to_coord()) == me;
-                                Box::new(own) as Box<dyn Fn(WorldPoint) -> bool>
-                            });
-                            parts.push(catalog::Part {
-                                index,
-                                view,
-                                names,
-                                own,
-                            });
-                        }
+                        let names = names.as_deref().unwrap_or_default();
+                        let parts = maps.parts(&ready, names, id, theme.map(|t| &**t));
                         if parts.is_empty() {
                             continue;
                         }
