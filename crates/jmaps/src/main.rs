@@ -2,6 +2,7 @@
 
 mod batch;
 mod data;
+mod ground;
 mod help;
 mod jobs;
 mod osm;
@@ -119,7 +120,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Territory(o) => world::territory(&cli.data, &o),
         Command::Base(o) => world::base(&cli.data, &o),
         Command::Terrain(o) => world::heights(&cli.data, &o),
-        Command::World(w) => batch::run(&cli.data, w),
+        Command::World(w) => batch::run(&cli.data, w, || may_connect(cli.mode)),
         Command::Osm(o) => osm::run(&cli.data, &o, || may_connect(cli.mode)),
         Command::Diff {
             region,

@@ -26,6 +26,33 @@ const DISK: u64 = 256 << 20;
 /// Heights that are put together are written with this step, centimetres.
 const STEP: u16 = 30;
 
+/// Fills what a tile lacks from the deepest tile above it that a dataset has.
+fn fill_from_above(heights: &mut [f32], tile: TileId, d: &Arc<Dataset>) -> Result<()> {
+    let Some(t) = d.terrain.as_ref().filter(|t| t.info.max_zoom < tile.z) else {
+        return Ok(());
+    };
+    let n = tile.z - t.info.max_zoom;
+    let above = TileId {
+        z: t.info.max_zoom,
+        x: tile.x >> n,
+        y: tile.y >> n,
+    };
+    let Some(blob) = t.tiles.get(above).map_err(damage(d))? else {
+        return Ok(());
+    };
+    let coarse = HeightTile::decode(&blob).map_err(damage(d))?;
+    let side = f64::from(1u32 << n);
+    let place = |t: u32, i: usize| {
+        let inside = f64::from(t % (1 << n)) + i as f64 / (SAMPLES - 1) as f64;
+        inside / side
+    };
+    for (i, h) in heights.iter_mut().enumerate().filter(|(_, h)| h.is_nan()) {
+        let (u, v) = (place(tile.x, i % SAMPLES), place(tile.y, i / SAMPLES));
+        *h = coarse.sample(u, v).unwrap_or(f32::NAN);
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Map,
@@ -419,6 +446,14 @@ impl World {
                 .as_ref()
                 .is_none_or(|h| h.len() == SAMPLES * SAMPLES)
         );
+        if let Some(h) = heights.as_mut().filter(|h| h.iter().any(|v| v.is_nan())) {
+            // Beside the detailed heights of a country the coarser ones of the
+            // others: a hole would be a cliff down to the sea.
+            let own = owners.iter().flatten().map(|n| &self.members[*n]);
+            for d in own.chain([&self.base]) {
+                fill_from_above(h, m.tile, d)?;
+            }
+        }
         let Some(tile) = heights
             .and_then(HeightTile::new)
             .filter(HeightTile::has_data)

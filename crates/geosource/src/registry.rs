@@ -70,6 +70,25 @@ pub const COPERNICUS_DEM: Source = Source {
              delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
 };
 
+/// The same model with a sample every 90 m, for the whole world without a gap.
+/// The PDF that lies beside its files in the bucket is that of another, closed
+/// instance; the license of this one is in the document below, checked
+/// 25.12.2026, and has the same rights and duties as that of 30 m.
+pub const COPERNICUS_DEM_90: Source = Source {
+    id: "copernicus-dem-90",
+    name: "Copernicus DEM GLO-90",
+    license: "LicenseRef-Copernicus-WorldDEM-90",
+    attribution: "Copernicus DEM © DLR, Airbus",
+    url: "https://dataspace.copernicus.eu/sites/default/files/media/files/2025-06/copernicus_contributing_mission_data_access_v2_cop_dem_licenses.pdf",
+    share_alike: false,
+    mergeable: false,
+    namespace: 0,
+    notice: "produced using Copernicus WorldDEM™-90 © DLR e.V. 2010-2014 and © Airbus Defence and \
+             Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all \
+             rights reserved. The organisations in charge of the Copernicus programme by law or by \
+             delegation do not incur any liability for any use of the Copernicus WorldDEM™-90",
+};
+
 /// Heights of the whole world for small scales, one value per minute of arc.
 pub const ETOPO: Source = Source {
     id: "etopo",
@@ -90,7 +109,7 @@ pub const ETOPO_VERSION: &str = "2022.1";
 pub const ETOPO_URL: &str = "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/60s/60s_surface_elev_gtif/ETOPO_2022_v1_60s_N90W180_surface.tif";
 
 /// Sources of `terrain.jgf`.
-pub const HEIGHTS: [&str; 2] = [COPERNICUS_DEM.id, ETOPO.id];
+pub const HEIGHTS: [&str; 3] = [COPERNICUS_DEM.id, COPERNICUS_DEM_90.id, ETOPO.id];
 
 /// Overture Maps. The license belongs to a record, not to the whole: the
 /// field `sources` of each names it, and [`terms`] decides what may be merged.
@@ -159,6 +178,7 @@ pub const SOURCES: &[Source] = &[
     OSM,
     NATURAL_EARTH,
     COPERNICUS_DEM,
+    COPERNICUS_DEM_90,
     ETOPO,
     OVERTURE,
     OPENADDRESSES,
@@ -303,6 +323,9 @@ impl Region {
 
 /// Bucket of the AWS Open Data programme with the cells of one degree.
 pub const COPERNICUS_DEM_URL: &str = "https://copernicus-dem-30m.s3.amazonaws.com";
+pub const COPERNICUS_DEM_90_URL: &str = "https://copernicus-dem-90m.s3.amazonaws.com";
+/// Files of the source `esa-worldcover-s2-world` of the Data Engine.
+pub const WORLDCOVER_S2_URL: &str = "https://esa-worldcover-s2.s3.eu-central-1.amazonaws.com";
 
 /// A file of a source that is pinned to one version: `(name, address, size,
 /// SHA-256)`.

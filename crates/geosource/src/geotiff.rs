@@ -50,7 +50,10 @@ impl Pixel {
     }
 }
 
-/// The full-resolution image of a file. Reduced copies are ignored.
+/// Copies of a picture that a file may hold after it.
+const MAX_LEVELS: usize = 12;
+
+/// One image of a file: the full one, or a reduced copy of it.
 pub struct GeoTiff {
     file: Mutex<File>,
     big_endian: bool,
@@ -129,8 +132,9 @@ fn number(d: &[u8], big: bool) -> u64 {
     }
 }
 
-/// Reads the first directory. Entries that do not matter here are skipped.
-fn directory(f: &mut File, len: u64) -> Result<Ifd> {
+/// Reads the first directory, or the one after `skip` others, and where the
+/// next one is, 0 after the last. Entries that do not matter here are skipped.
+fn directory(f: &mut (impl Read + Seek), len: u64, skip: usize) -> Result<(Ifd, u64)> {
     let mut read = |at: u64, n: usize| -> Result<Vec<u8>> {
         if at.checked_add(n as u64).is_none_or(|end| end > len) {
             return Err(TiffError::Broken("data outside of the file"));
@@ -151,9 +155,17 @@ fn directory(f: &mut File, len: u64) -> Result<Ifd> {
         43 => return Err(TiffError::Unsupported("BigTIFF")),
         _ => return Err(TiffError::Broken("not a TIFF file")),
     }
-    let at = number(&head[4..8], big);
+    let mut at = number(&head[4..8], big);
+    for _ in 0..skip {
+        let count = number(&read(at, 2)?, big);
+        at = number(&read(at + 2 + count * 12, 4)?, big);
+        if at == 0 {
+            return Err(TiffError::Broken("no such directory"));
+        }
+    }
     let count = number(&read(at, 2)?, big) as usize;
     let table = read(at + 2, count * 12)?;
+    let next = number(&read(at + 2 + count as u64 * 12, 4)?, big);
     let mut entries = Vec::new();
     for e in table.as_chunks::<12>().0 {
         let tag = number(&e[..2], big) as u16;
@@ -161,7 +173,8 @@ fn directory(f: &mut File, len: u64) -> Result<Ifd> {
         let n = number(&e[4..8], big) as usize;
         // Only what is used below: a file cannot make us read more.
         let used = [
-            256, 257, 258, 259, 277, 284, 317, 322, 323, 324, 325, 339, 33550, 33922, 34735, 42113,
+            254, 256, 257, 258, 259, 277, 284, 317, 322, 323, 324, 325, 339, 33550, 33922, 34735,
+            42113,
         ];
         let size = match kind {
             _ if !used.contains(&tag) => continue,
@@ -187,10 +200,76 @@ fn directory(f: &mut File, len: u64) -> Result<Ifd> {
         };
         entries.push((tag, values));
     }
-    Ok(Ifd {
+    let ifd = Ifd {
         big_endian: big,
         entries,
-    })
+    };
+    Ok((ifd, next))
+}
+
+/// The directory of the copy that is `reduced` times smaller than the full
+/// image, and its number; the full image itself for 1.
+fn level(f: &mut (impl Read + Seek), len: u64, first: &Ifd, reduced: usize) -> Result<Ifd> {
+    let full = (first.size(256, MAX_SIDE)?, first.size(257, MAX_SIDE)?);
+    if reduced == 0 || full.0 % reduced != 0 || full.1 % reduced != 0 {
+        return Err(TiffError::Unsupported(
+            "a level that does not divide the image",
+        ));
+    }
+    for n in 1..=MAX_LEVELS {
+        let (ifd, next) = directory(f, len, n)?;
+        // Bit 0: a reduced copy; the others are masks.
+        if ifd.one(254, Some(0))? == 1
+            && (ifd.size(256, MAX_SIDE)?, ifd.size(257, MAX_SIDE)?)
+                == (full.0 / reduced, full.1 / reduced)
+        {
+            return Ok(ifd);
+        }
+        if next == 0 {
+            break;
+        }
+    }
+    Err(TiffError::Broken("no such level"))
+}
+
+/// Offset and stored length of the blocks, row by row.
+fn blocks(ifd: &Ifd) -> Result<Vec<(u64, usize)>> {
+    let (width, height) = (ifd.size(256, MAX_SIDE)?, ifd.size(257, MAX_SIDE)?);
+    if ifd.whole(322).is_none() {
+        return Err(TiffError::Unsupported("strips instead of tiles"));
+    }
+    let block = (ifd.size(322, MAX_BLOCK)?, ifd.size(323, MAX_BLOCK)?);
+    let count = width.div_ceil(block.0) * height.div_ceil(block.1);
+    let (Some(at), Some(size)) = (ifd.whole(324), ifd.whole(325)) else {
+        return Err(TiffError::Broken("no block table"));
+    };
+    if at.len() != count || size.len() != count {
+        return Err(TiffError::Broken("the block table"));
+    }
+    Ok(at
+        .iter()
+        .zip(size)
+        .map(|(a, n)| (*a, *n as usize))
+        .collect())
+}
+
+/// Where the blocks of a level are in a file of `len` bytes that begins with
+/// `head`: all that is needed of the file besides its head. An error of
+/// [`std::io::ErrorKind::UnexpectedEof`]: the head is longer.
+pub fn part_of_level(head: &[u8], len: u64, reduced: usize) -> Result<std::ops::Range<u64>> {
+    let mut f = std::io::Cursor::new(head);
+    let (first, _) = directory(&mut f, len, 0)?;
+    let all = match reduced {
+        1 => blocks(&first)?,
+        n => blocks(&level(&mut f, len, &first, n)?)?,
+    };
+    let there = || all.iter().filter(|(_, n)| *n > 0);
+    let from = there().map(|(a, _)| *a).min();
+    let to = there().map(|(a, n)| a.saturating_add(*n as u64)).max();
+    match (from, to) {
+        (Some(from), Some(to)) if from < to && to <= len => Ok(from..to),
+        _ => Err(TiffError::Broken("a block outside of the file")),
+    }
 }
 
 /// Position of the first pixel's centre and the steps, in degrees.
@@ -271,24 +350,40 @@ fn height(ifd: &Ifd) -> Result<Pixel> {
 impl GeoTiff {
     /// Heights: one float32 in a pixel.
     pub fn open(path: &Path) -> Result<Self> {
-        Self::open_as(path, height)
+        Self::open_as(path, 1, height)
+    }
+
+    /// Heights of the copy that is `reduced` times smaller. The file needs to
+    /// have no more than its head and the blocks of that copy, which has to be
+    /// made of averages: see [`GeoTiff::origin`].
+    pub fn open_reduced(path: &Path, reduced: usize) -> Result<Self> {
+        Self::open_as(path, reduced, height)
     }
 
     /// A picture: uint8 or uint16, one channel or several.
     pub fn open_colors(path: &Path) -> Result<Self> {
-        Self::open_as(path, colors)
+        Self::open_as(path, 1, colors)
     }
 
-    fn open_as(path: &Path, pixel: fn(&Ifd) -> Result<Pixel>) -> Result<Self> {
+    /// A picture `reduced` times smaller, as [`GeoTiff::open_reduced`].
+    pub fn open_reduced_colors(path: &Path, reduced: usize) -> Result<Self> {
+        Self::open_as(path, reduced, colors)
+    }
+
+    fn open_as(path: &Path, reduced: usize, pixel: fn(&Ifd) -> Result<Pixel>) -> Result<Self> {
         let mut file = File::open(path)?;
         let len = file.metadata()?.len();
-        let ifd = directory(&mut file, len)?;
+        let (first, _) = directory(&mut file, len, 0)?;
+        let copy = match reduced {
+            // Also a file whose other copies are unlike anything here.
+            1 => None,
+            n => Some(level(&mut file, len, &first, n)?),
+        };
+        let ifd = copy.as_ref().unwrap_or(&first);
         let (width, height) = (ifd.size(256, MAX_SIDE)?, ifd.size(257, MAX_SIDE)?);
-        if ifd.whole(322).is_none() {
-            return Err(TiffError::Unsupported("strips instead of tiles"));
-        }
+        let blocks = blocks(ifd)?;
         let block = (ifd.size(322, MAX_BLOCK)?, ifd.size(323, MAX_BLOCK)?);
-        let pixel = pixel(&ifd)?;
+        let pixel = pixel(ifd)?;
         let raw = block.0 * block.1 * pixel.size();
         if pixel != Pixel::Height && raw > MAX_RAW {
             return Err(TiffError::Unsupported("the size of a block"));
@@ -303,21 +398,12 @@ impl GeoTiff {
             (3, Pixel::Height) | (2, Pixel::Colors { .. }) => true,
             _ => return Err(TiffError::Unsupported("predictor")),
         };
-        let count = width.div_ceil(block.0) * height.div_ceil(block.1);
-        let (Some(at), Some(size)) = (ifd.whole(324), ifd.whole(325)) else {
-            return Err(TiffError::Broken("no block table"));
-        };
-        if at.len() != count || size.len() != count {
-            return Err(TiffError::Broken("the block table"));
-        }
-        let blocks = at.iter().zip(size).map(|(a, n)| (*a, *n as usize));
-        let blocks: Vec<_> = blocks.collect();
         // Data that does not compress grows by far less than this.
         let most = raw * 2 + 1024;
         if blocks.iter().any(|(a, n)| *n > most || a + *n as u64 > len) {
             return Err(TiffError::Broken("a block outside of the file"));
         }
-        let nodata = match ifd.text(42113) {
+        let nodata = match ifd.text(42113).or_else(|| first.text(42113)) {
             Some(t) => Some(
                 String::from_utf8_lossy(t)
                     .trim_matches(|c: char| c == '\0' || c.is_whitespace())
@@ -326,7 +412,11 @@ impl GeoTiff {
             ),
             None => None,
         };
-        let (origin, step) = georeference(&ifd)?;
+        // The first pixel of a copy covers several of the full image.
+        let (origin, step) = georeference(&first)?;
+        let half = (reduced as f64 - 1.0) / 2.0;
+        let origin = (origin.0 + half * step.0, origin.1 - half * step.1);
+        let step = (step.0 * reduced as f64, step.1 * reduced as f64);
         Ok(Self {
             file: Mutex::new(file),
             big_endian: ifd.big_endian,

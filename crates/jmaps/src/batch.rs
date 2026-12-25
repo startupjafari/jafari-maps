@@ -1,7 +1,8 @@
 //! `jmaps world`: makes the countries of the world one after another.
 //!
 //! `split` cuts the planet file of OpenStreetMap into extracts, `run` builds
-//! them. Nothing here downloads: the planet is one file that anybody can get.
+//! them. Neither downloads: the planet is one file that anybody can get.
+//! `relief` and `pictures` do, see `ground.rs`.
 //! A country is built and checked before the copy of its extract is deleted.
 //! What was done stands in a journal, so a run can stop at any moment and the
 //! next one goes on. One country that fails does not stop the others; a disk
@@ -48,6 +49,14 @@ pub enum World {
         #[arg(long, value_delimiter = ',')]
         only: Vec<String>,
     },
+    /// Detailed relief for the overview of the world, or for a part of it
+    /// (Copernicus DEM). Heights are downloaded piece by piece and deleted when
+    /// they are used. After a break the same command goes on.
+    Relief(crate::ground::Relief),
+    /// A cloudless satellite mosaic of the world, or of a part of it
+    /// (Sentinel-2, 2021), as a file for the Data Center. After a break the
+    /// same command goes on.
+    Pictures(crate::ground::Pictures),
 }
 
 #[derive(clap::Args)]
@@ -424,8 +433,16 @@ pub fn gb(bytes: u64) -> f64 {
     bytes as f64 / 1e9
 }
 
-pub fn run(data: &Path, command: World) -> Result<()> {
+pub fn run(data: &Path, command: World, connect: impl Fn() -> Result<()>) -> Result<()> {
     match command {
+        World::Relief(o) => {
+            connect()?;
+            crate::ground::relief(data, &o)
+        }
+        World::Pictures(o) => {
+            connect()?;
+            crate::ground::pictures(data, &o)
+        }
         World::Split(o) => crate::split::run(data, &o),
         World::Plan(o) => plan(data, &o),
         World::Status => status(data),
@@ -1011,18 +1028,25 @@ fn short(dir: &Path, free: u64, keep: u64, need: u64) -> anyhow::Error {
         en: "{have:.1} GB are free on the disk of {dir}, {keep:.1} GB have to stay free and {need:.1} GB are needed"))
 }
 
-/// Is there room for so much more everywhere?
-fn room(data: &Path, o: &Choice, need: Need) -> Result<()> {
+/// Is there room for so much more on the disk of `dir`, and on the real disks
+/// behind it?
+pub fn room_for(dir: &Path, reserve: &[Reserve], need: u64) -> Result<()> {
     let own = Reserve {
-        dir: data.into(),
+        dir: dir.into(),
         bytes: SPARE,
     };
-    for r in o.reserve.iter().chain([&own]) {
+    for r in reserve.iter().chain([&own]) {
         let free = free(&r.dir)?;
-        if free < r.bytes.saturating_add(need.disk) {
-            return Err(short(&r.dir, free, r.bytes, need.disk));
+        if free < r.bytes.saturating_add(need) {
+            return Err(short(&r.dir, free, r.bytes, need));
         }
     }
+    Ok(())
+}
+
+/// Is there room for so much more everywhere?
+fn room(data: &Path, o: &Choice, need: Need) -> Result<()> {
+    room_for(data, &o.reserve, need.disk)?;
     if let Some(store) = o.store.as_ref().filter(|_| need.store > 0) {
         std::fs::create_dir_all(store)?;
         let free = free(store)?;
@@ -1427,6 +1451,16 @@ fn tidy(dir: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// [`settle`] for a version that nothing else is made beside.
+pub fn keep_in(dir: &Path, store: &Path, region: &str, version: &str) -> Result<()> {
+    std::fs::create_dir_all(store)?;
+    match settle(dir, store, region, version, &Slot::default()) {
+        Ok(()) => Ok(()),
+        Err(Stop::Region(e)) => Err(e),
+        Err(Stop::Halted) => bail!("stopped"),
+    }
 }
 
 /// Moves a finished version to another disk and leaves a link in its place.

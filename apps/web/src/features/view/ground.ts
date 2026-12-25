@@ -10,8 +10,8 @@ const taken = (l: CatalogLayer) => l.time?.observed ?? 0;
 
 /**
  * What the style Satellite stands on: pictures from space that the server has, the lowest first. A finished mosaic goes before the
- * picture of a day, which has clouds; then the one that covers more, then the one that goes deeper. A mosaic of a part of the world
- * that is sharper and not older lies on it, and shows it wherever it has nothing itself.
+ * picture of a day, which has clouds; then the one that covers more, then the one that goes deeper. Mosaics that are sharper and not
+ * older lie on it, each on those that cover more, and show them wherever they have nothing themselves.
  */
 export function groundPictures(layers: readonly CatalogLayer[]): CatalogLayer[] {
   const all = layers
@@ -19,8 +19,11 @@ export function groundPictures(layers: readonly CatalogLayer[]): CatalogLayer[] 
     .sort((a, b) => Number(finished(b)) - Number(finished(a)) || area(b) - area(a) || depth(b) - depth(a));
   const best = all[0];
   if (!best) return [];
-  const [sharper] = all.filter((l) => finished(l) && depth(l) > depth(best) && taken(l) >= taken(best)).sort((a, b) => depth(b) - depth(a));
-  if (sharper) return [best, sharper];
+  const sharper = all
+    .filter((l) => finished(l) && taken(l) >= taken(best))
+    .sort((a, b) => area(b) - area(a) || depth(b) - depth(a))
+    .reduce((kept, l) => (depth(l) > depth(kept[kept.length - 1]!) ? [...kept, l] : kept), [best]);
+  if (sharper.length > 1) return sharper;
   // The only mosaic is of a part: around it there is at least the picture of a day.
   const [wider] = all.filter((l) => area(l) > area(best)).sort((a, b) => area(b) - area(a));
   return wider ? [wider, best] : [best];

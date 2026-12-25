@@ -35,6 +35,9 @@ pub struct World {
     known: tiles::Known,
 }
 
+/// From this zoom of the heights on a sample is about 100 m wide.
+const FINE: u8 = 10;
+
 impl World {
     pub fn new(base: Arc<Dataset>, members: Vec<Arc<Dataset>>, border_dir: PathBuf) -> Self {
         let sets: Vec<_> = members
@@ -112,9 +115,18 @@ impl World {
         self.partition.owner(c).map(|n| &self.members[n])
     }
 
-    /// Heights at any of these places, the best source first. Those of the
-    /// overview are not among them: they are for drawing, a sample of theirs
-    /// is the mean of a square of two kilometres.
+    /// The overview, if its heights are good enough to be told as numbers.
+    /// Those of ETOPO are for drawing only: a sample is the mean of a square
+    /// of two kilometres.
+    pub fn fine_base(&self) -> Option<&Arc<Dataset>> {
+        let fine = |b: &&Arc<Dataset>| {
+            let t = b.terrain.as_ref();
+            t.is_some_and(|t| t.info.max_zoom >= FINE)
+        };
+        Some(&self.base).filter(fine)
+    }
+
+    /// Heights at any of these places, the best source first.
     pub fn grounds(&self, points: &[[f64; 2]]) -> Vec<Arc<Dataset>> {
         let mut out: Vec<usize> = Vec::new();
         for p in points {
@@ -124,8 +136,9 @@ impl World {
                 }
             }
         }
-        let all = out.into_iter().map(|n| self.members[n].clone());
-        all.filter(|d| d.terrain.is_some()).collect()
+        let all = out.into_iter().map(|n| &self.members[n]);
+        let all = all.filter(|d| d.terrain.is_some());
+        all.chain(self.fine_base()).cloned().collect()
     }
 
     fn all(&self) -> impl Iterator<Item = &Arc<Dataset>> {

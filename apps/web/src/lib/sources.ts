@@ -11,6 +11,7 @@ const NAMES: Record<string, string> = {
   openaddresses: 'OpenAddresses',
   geonames: 'GeoNames',
   'copernicus-dem': 'Copernicus DEM',
+  'copernicus-dem-90': 'Copernicus DEM',
   etopo: 'ETOPO 2022',
   cldr: 'Unicode CLDR',
   wikidata: 'Wikidata',

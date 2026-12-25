@@ -756,9 +756,9 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
                     say!(kk: "{file}: сол күйі қалды", ru: "{file}: оставлен прежний", en: "{file}: kept");
                     continue;
                 }
-                if let Some(record) =
-                    manifest::reuse_terrain(&region_dir(data, region)?, &version, newest)?
-                {
+                // A country has one source of them.
+                let taken = manifest::reuse_terrain(&region_dir(data, region)?, &version, newest)?;
+                if let Some(record) = taken.into_iter().next() {
                     let file = part.file();
                     say!(kk: "{file}: басқа нұсқадан алынды", ru: "{file}: взят из другой версии", en: "{file}: taken from another version");
                     manifest::add_files(&mut m, &dir, &[part.file()])?;

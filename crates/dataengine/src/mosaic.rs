@@ -21,6 +21,7 @@ use anyhow::{Context, Result, bail, ensure};
 use encode::SIDE;
 use geocore::{Polygon, TileId};
 use rusqlite::{Connection, OptionalExtension, params};
+pub use sheets::Later;
 use sheets::{Light, Picture, Sheets};
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -84,6 +85,27 @@ static TONES: LazyLock<Vec<u8>> = LazyLock::new(|| {
     (0..=u16::MAX).map(tone).collect()
 });
 
+/// Brings the sheets of [`Later`]. A branch is everything under one tile.
+pub trait Feed: Sync {
+    /// Called once before the work begins, with the branches that are left.
+    fn plan(&mut self, branches: &[TileId]) -> Result<()>;
+    /// The sheets under a branch, and a little around it, are here afterwards.
+    fn bring(&self, branch: TileId) -> Result<()>;
+    /// A branch is finished: names the sheets that were deleted.
+    fn finish(&self, branch: TileId) -> Vec<(i32, i32)>;
+}
+
+/// Where the sheets are.
+pub enum Input<'a> {
+    Directory(&'a Path),
+    /// `id` stands for the content of all sheets.
+    Later {
+        sheets: Later,
+        id: String,
+        feed: &'a mut dyn Feed,
+    },
+}
+
 type Tile = (TileId, Vec<u8>);
 
 /// All of a branch: its tiles and the light of the first one.
@@ -96,7 +118,7 @@ struct Branch {
 /// `told` hears how many parts of the work are done and how many there are.
 pub fn make(
     d: &Definition,
-    dir: &Path,
+    from: Input,
     to: &Path,
     o: &Options,
     told: &mut dyn FnMut(usize, usize),
@@ -107,7 +129,13 @@ pub fn make(
     let raster = raster.with_context(|| format!("{}: not pictures of one day", d.id))?;
     ensure!(!to.exists(), "{} is there already", to.display());
     let original = THINNED.iter().find(|t| t.0 == raster.layer).map(|t| t.1);
-    let sheets = Sheets::open(dir, edge::Edge::new(&o.within), original)?;
+    let edge = edge::Edge::new(&o.within);
+    let (sheets, id, mut feed) = match from {
+        Input::Directory(dir) => (Sheets::open(dir, edge, original)?, listing(dir)?, None),
+        Input::Later { sheets, id, feed } => {
+            (Sheets::later(&sheets, edge, original)?, id, Some(feed))
+        }
+    };
     let deepest = o
         .max_zoom
         .unwrap_or(sheets.best_zoom().min(raster.deepest()));
@@ -133,7 +161,7 @@ pub fn make(
         .clamp(raster.min_zoom, DEEPEST_ROOT.max(raster.min_zoom));
     let roots = sheets.tiles(first, usize::MAX).unwrap_or_default();
     let part = beside(to, ".part");
-    let plan = plan(dir, &o.within, &raster.layer, raster.min_zoom, deepest)?;
+    let plan = plan(&id, &o.within, &raster.layer, raster.min_zoom, deepest);
     let mut c = open(&part, &plan)?;
     let known = parts(&c)?;
     let left: Vec<TileId> = roots
@@ -143,24 +171,35 @@ pub fn make(
         .collect();
     let (kept, count) = (roots.len() - left.len(), roots.len() + 1);
     told(kept, count);
-    grow(&sheets, &left, deepest, o.threads, &mut |b: Branch| {
-        let tx = c.transaction()?;
-        for t in &b.tiles {
-            put(&tx, &raster.layer, t)?;
-        }
-        tx.execute(
-            "INSERT INTO work.parts VALUES (?1, ?2)",
-            params![b.root.key() as i64, b.light.as_deref().map(pack)],
-        )?;
-        tx.commit()?;
-        let bytes = std::fs::metadata(&part)?.len();
-        ensure!(
-            bytes <= MAX_FILE,
-            "more than {MAX_FILE} bytes: take fewer sheets"
-        );
-        told(parts(&c)?.len(), count);
-        Ok(())
-    })?;
+    if let Some(f) = &mut feed {
+        f.plan(&left)?;
+    }
+    let feed = feed.as_deref();
+    grow(
+        &sheets,
+        feed,
+        &left,
+        deepest,
+        o.threads,
+        &mut |b: Branch| {
+            let tx = c.transaction()?;
+            for t in &b.tiles {
+                put(&tx, &raster.layer, t)?;
+            }
+            tx.execute(
+                "INSERT INTO work.parts VALUES (?1, ?2)",
+                params![b.root.key() as i64, b.light.as_deref().map(pack)],
+            )?;
+            tx.commit()?;
+            let bytes = std::fs::metadata(&part)?.len();
+            ensure!(
+                bytes <= MAX_FILE,
+                "more than {MAX_FILE} bytes: take fewer sheets"
+            );
+            told(parts(&c)?.len(), count);
+            Ok(())
+        },
+    )?;
 
     // What is above the branches.
     let mut lights = HashMap::new();
@@ -218,7 +257,12 @@ fn work(part: &Path) -> PathBuf {
 }
 
 /// Of which files with which settings a half-finished file is.
-fn plan(dir: &Path, within: &[Polygon], layer: &str, from: u8, to: u8) -> Result<String> {
+fn plan(id: &str, within: &[Polygon], layer: &str, from: u8, to: u8) -> String {
+    let text = format!("{RECIPE} {layer:?} {from} {to} {within:?}\n{id}");
+    blake3::hash(text.as_bytes()).to_string()
+}
+
+fn listing(dir: &Path) -> Result<String> {
     let mut all = Vec::new();
     for e in std::fs::read_dir(dir)? {
         let e = e?;
@@ -234,11 +278,7 @@ fn plan(dir: &Path, within: &[Polygon], layer: &str, from: u8, to: u8) -> Result
         }
     }
     all.sort();
-    let text = format!(
-        "{RECIPE} {layer:?} {from} {to} {within:?}\n{}",
-        all.join("\n")
-    );
-    Ok(blake3::hash(text.as_bytes()).to_string())
+    Ok(all.join("\n"))
 }
 
 /// The unfinished file: that of the last run if it is of the same work.
@@ -321,6 +361,7 @@ fn zooms(c: &Connection) -> Result<Vec<Zoom>> {
 /// Makes the branches in several threads and gives them away one by one.
 fn grow(
     sheets: &Sheets,
+    feed: Option<&dyn Feed>,
     roots: &[TileId],
     deepest: u8,
     threads: usize,
@@ -335,14 +376,24 @@ fn grow(
             s.spawn(move || {
                 while let Some(root) = roots.get(next.fetch_add(1, Relaxed)) {
                     let mut tiles = Vec::new();
-                    let light = branch(sheets, *root, deepest, stop, &mut tiles);
+                    let ready = match feed {
+                        Some(f) if !stop.load(Relaxed) => f.bring(*root),
+                        _ => Ok(()),
+                    };
+                    let light =
+                        ready.and_then(|()| branch(sheets, *root, deepest, stop, &mut tiles));
                     let done = light.map(|light| Branch {
                         root: *root,
                         tiles,
                         light,
                     });
+                    let whole = done.is_ok();
+                    // It is taken, and so in the file, or nobody waits for it.
                     if send.send(done).is_err() {
                         return;
+                    }
+                    for cell in feed.filter(|_| whole).iter().flat_map(|f| f.finish(*root)) {
+                        sheets.close(cell);
                     }
                 }
             });

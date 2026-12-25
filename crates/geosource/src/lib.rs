@@ -13,5 +13,6 @@ pub mod patient;
 pub mod pbf;
 pub mod registry;
 pub mod shapefile;
+pub mod supply;
 pub mod wikidata;
 pub mod wkb;

@@ -1,0 +1,45 @@
+# Checked 2026-12-25: docs/SOURCES.md
+# No request: the tiles are made of the sheets of the mosaic with `jmaps world pictures`.
+id = "esa-worldcover-s2-world"
+readiness = "ready"
+group = "nature"
+theme = "satellite"
+color = "#2f9e44"
+icon = "satellite"
+shape = "raster"
+kind = "reference"
+optional = true
+# The land it has; the ice of the Antarctic and the open sea are not in it.
+bbox = [-180.0, -60.0, 180.0, 83.0]
+
+[names]
+kk = "Әлем бұлтсыз: Sentinel-2, 2021"
+ru = "Мир без облаков: Sentinel-2, 2021 год"
+en = "The world without clouds: Sentinel-2, 2021"
+
+[about]
+kk = "ESA WorldCover жобасының Sentinel-2 суреттерінен жиналған 2021 жылғы медианалық көрінісі: әр нүкте — бір жылдағы орташа жағдай, белгілі бір күн емес. Дәлдігі орнатылған файлға байланысты: 160, 80 немесе 40 м. Ашық теңізде, Антарктидада және кей тауларда дерек жоқ, ол жерлер мөлдір. Файлдан ғана келеді."
+ru = "Медиана снимков Sentinel-2 за 2021 год проекта ESA WorldCover: каждая точка — обычный вид места за год, а не определённый день. Подробность зависит от установленного файла: 160, 80 или 40 м. В открытом море, в Антарктиде и местами в горах данных нет, там прозрачно. Приходит только файлом."
+en = "The median of the Sentinel-2 images of 2021 by the ESA WorldCover project: every point is what a place usually looked like in that year, not on a certain day. The detail depends on the installed file: 160, 80 or 40 m. The open sea, the Antarctic and some mountains have no data; they are transparent. Comes only as a file."
+
+[license]
+id = "CC-BY-4.0"
+attribution = "© ESA WorldCover project / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium"
+url = "https://esa-worldcover.org/en/data-access"
+store = true
+redistribute = true
+commercial = true
+notice = "Sentinel-2 RGBNIR composite 2021 v200 of the ESA WorldCover project, CC BY 4.0. Changed by us: brought to the Mercator projection, averaged for smaller scales and turned from reflectance into colors with one curve."
+
+[schedule]
+every = "365d"
+fresh_for = "3650d"
+at_least = "1d"
+
+[raster]
+layer = "ESA_WorldCover_10m_2021_v200_S2RGBNIR"
+day = "2021-01-01"
+dated = "year"
+min_zoom = 0
+# 40 m; the catalogue tells how deep the installed file goes.
+max_zoom = 12

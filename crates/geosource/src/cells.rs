@@ -1,7 +1,8 @@
 //! Which cells of one degree a country needs.
 
 use crate::shapefile::{Shape, ShapeError, Table, shapes, unzip};
-use geocore::Coord;
+use geocore::mercator::unproject;
+use geocore::{Coord, TileId};
 use std::collections::BTreeSet;
 
 /// Kept around a country, degrees: shading and routes look over the border,
@@ -128,6 +129,27 @@ pub fn file_stem(west: i32, south: i32) -> String {
     )
 }
 
+/// `N46E007`, as many collections call a cell.
+pub fn short(west: i32, south: i32) -> String {
+    let side = |v: i32, plus, minus| if v < 0 { minus } else { plus };
+    let (ns, ew) = (side(south, 'N', 'S'), side(west, 'E', 'W'));
+    format!("{ns}{:02}{ew}{:03}", south.abs(), west.abs())
+}
+
+/// Cells of one degree that touch a tile or come within `margin` degrees of
+/// it, by their west and south edges.
+pub fn around(tile: TileId, margin: f64) -> Vec<(i32, i32)> {
+    let n = f64::from(1u32 << tile.z);
+    let (west, north) = unproject(f64::from(tile.x) / n, f64::from(tile.y) / n);
+    let (east, south) = unproject(f64::from(tile.x + 1) / n, f64::from(tile.y + 1) / n);
+    let range = |a: f64, b: f64| (a - margin).floor() as i32..=(b + margin).ceil() as i32 - 1;
+    let mut out = BTreeSet::new();
+    for s in range(south, north).filter(|s| (-90..90).contains(s)) {
+        out.extend(range(west, east).map(|w| ((w + 180).rem_euclid(360) - 180, s)));
+    }
+    out.into_iter().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,5 +191,19 @@ mod tests {
             file_stem(-5, -1),
             "Copernicus_DSM_COG_10_S01_00_W005_00_DEM"
         );
+    }
+
+    #[test]
+    fn cells_around_a_tile() {
+        let of = |z, x, y, m| around(TileId::new(z, x, y).unwrap(), m);
+        // 5.6 degrees wide, across the equator and the antimeridian with a margin.
+        assert_eq!(of(6, 32, 31, 0.0).len(), 6 * 6);
+        let edge = of(6, 0, 31, 0.01);
+        assert!(edge.contains(&(179, 0)) && edge.contains(&(-180, -1)));
+        assert!(!of(6, 0, 31, 0.0).contains(&(179, 0)));
+        // Nothing beyond the pole.
+        assert!(of(0, 0, 0, 9.0).iter().all(|c| (-90..90).contains(&c.1)));
+        assert_eq!(short(-17, 28), "N28W017");
+        assert_eq!(short(55, -22), "S22E055");
     }
 }

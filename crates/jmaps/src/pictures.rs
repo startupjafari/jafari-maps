@@ -53,17 +53,27 @@ pub fn make(o: &Pictures) -> Result<()> {
             last = percent;
         }
     };
-    let made = mosaic::make(&source, &o.sheets, &o.to, &options, &mut told)?;
+    let made = mosaic::make(
+        &source,
+        mosaic::Input::Directory(&o.sheets),
+        &o.to,
+        &options,
+        &mut told,
+    )?;
+    report(&o.to, &made);
+    Ok(())
+}
+
+pub fn report(to: &std::path::Path, made: &mosaic::Made) {
     for z in &made.zooms {
         let (zoom, tiles, size) = (z.zoom, z.tiles, z.bytes as f64 / 1e6);
         println!("z{zoom:<2} {tiles:7} {size:9.1} MB");
     }
-    let (file, sheets) = (o.to.display(), made.sheets);
+    let (file, sheets) = (to.display(), made.sheets);
     let tiles: u64 = made.zooms.iter().map(|z| z.tiles).sum();
     let (size, time) = (made.bytes as f64 / 1e6, made.seconds);
     say!(
         kk: "{file}: {sheets} парақтан {tiles} тайл, {size:.0} МБ, {time:.0} с. Серверге «Деректер орталығы» арқылы орнатылады",
         ru: "{file}: {tiles} тайлов из {sheets} листов, {size:.0} МБ, {time:.0} с. На сервер ставится в «Центре данных»",
         en: "{file}: {tiles} tiles of {sheets} sheets, {size:.0} MB, {time:.0} s. Install it on the server in the Data Center");
-    Ok(())
 }
