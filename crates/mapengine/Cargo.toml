@@ -49,6 +49,10 @@ name = "render"
 required-features = ["native"]
 
 [[test]]
+name = "effects"
+required-features = ["native"]
+
+[[test]]
 name = "open_data"
 required-features = ["native"]
 

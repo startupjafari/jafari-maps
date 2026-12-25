@@ -80,7 +80,7 @@ impl Renderer {
                 let textures = floor.map_or(&self.shading().nothing, |t| &t.group);
                 pass.set_bind_group(1, textures, &[]);
             }
-            pass.set_bind_group(0, group, &[i as u32 * self.draw_stride]);
+            pass.set_bind_group(0, group, &[i as u32 * self.gpu.stride]);
             pass.set_vertex_buffer(0, v.slice(..));
             pass.set_index_buffer(idx.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..*n, 0, 0..1);

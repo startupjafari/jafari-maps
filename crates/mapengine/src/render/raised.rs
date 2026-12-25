@@ -2,11 +2,12 @@
 
 use super::flat::Layers;
 use super::globals::Globals;
-use super::pipe::{GRID, Maker, attachment, texture_layout, view_group};
+use super::pipe::{GRID, Maker, SLICE_SAMPLES, attachment, texture_layout, view_group};
 use super::solid::Solid;
 use super::{Frame, GpuTerrain, ReliefFrame, Renderer};
 use crate::camera::View;
 use crate::cover::{Placement, Reach, local_rect};
+use crate::effects::{Effects, Stage};
 use crate::terrain::{RIM, SLOPE_SIDE, Slope, Terrain};
 use geoformat::raster::{CELLS, SAMPLES};
 
@@ -134,24 +135,24 @@ impl Slice {
 impl Renderer {
     pub(super) fn shading(&self) -> &Shading {
         self.shading.get_or_init(|| {
-            let layout = texture_layout(&self.device, &[(true, false), (false, false)]);
+            let layout = texture_layout(&self.gpu.device, &[(true, false), (false, false)]);
             let pipeline = Maker {
-                device: &self.device,
+                gpu: &self.gpu,
                 shader: &self.shader,
-                format: self.format,
-                samples: self.samples,
+                samples: self.gpu.samples,
                 depth: true,
-                layouts: &[Some(&self.layout), Some(&layout)],
+                layouts: &[Some(&self.gpu.layout), Some(&layout)],
             }
             .make("vs_shade", "fs_shade", GRID, false);
             let blank = |format| {
-                self.texture([1, 1], format)
+                self.gpu
+                    .texture([1, 1], format)
                     .create_view(&Default::default())
             };
             let level = blank(wgpu::TextureFormat::Rg16Float);
             let blank = blank(wgpu::TextureFormat::R32Float);
             Shading {
-                nothing: view_group(&self.device, &layout, &[&level, &blank]),
+                nothing: view_group(&self.gpu.device, &layout, &[&level, &blank]),
                 layout,
                 pipeline,
                 blank,
@@ -162,23 +163,26 @@ impl Renderer {
     pub fn upload_terrain(&self, t: &Terrain, raised: bool) -> GpuTerrain {
         let s = self.shading();
         let side = SLOPE_SIDE as u32;
-        let slopes = self.texture([side; 2], wgpu::TextureFormat::Rg16Float);
-        self.write(
+        let slopes = self.gpu.texture([side; 2], wgpu::TextureFormat::Rg16Float);
+        self.gpu.write(
             &slopes,
             [0; 2],
             [SLOPE_SIDE; 2],
             bytemuck::cast_slice(&t.slope_texture()),
         );
         let heights = raised.then(|| {
-            let h = self.texture([SAMPLES as u32; 2], wgpu::TextureFormat::R32Float);
-            self.write(&h, [0; 2], [SAMPLES; 2], bytemuck::cast_slice(&t.heights));
+            let h = self
+                .gpu
+                .texture([SAMPLES as u32; 2], wgpu::TextureFormat::R32Float);
+            self.gpu
+                .write(&h, [0; 2], [SAMPLES; 2], bytemuck::cast_slice(&t.heights));
             h
         });
         let view = slopes.create_view(&Default::default());
         let high = heights.as_ref().map(|h| h.create_view(&Default::default()));
         GpuTerrain {
             group: view_group(
-                &self.device,
+                &self.gpu.device,
                 &s.layout,
                 &[&view, high.as_ref().unwrap_or(&s.blank)],
             ),
@@ -195,7 +199,8 @@ impl Renderer {
             _ => (RIM, CELLS),
         };
         let ((x, w), (y, h)) = (span(dx), span(dy));
-        self.write(&t.slopes, [x, y], [w, h], bytemuck::cast_slice(rim));
+        self.gpu
+            .write(&t.slopes, [x, y], [w, h], bytemuck::cast_slice(rim));
     }
 
     pub(super) fn draw_ground(
@@ -214,7 +219,7 @@ impl Renderer {
         let first = f.pieces.len() + 1 + relief.contours.len();
         for (i, plot) in relief.plots.iter().enumerate() {
             let textures = plot.tile.map_or(&s.nothing, |t| &t.group);
-            pass.set_bind_group(0, &self.group, &[(first + i) as u32 * self.draw_stride]);
+            pass.set_bind_group(0, &self.gpu.group, &[(first + i) as u32 * self.gpu.stride]);
             pass.set_bind_group(1, textures, &[]);
             pass.draw_indexed(g.ranges[2].clone(), 0, 0..1);
         }
@@ -225,6 +230,7 @@ impl Renderer {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         f: &Frame,
+        effects: &Effects,
         globals: &Globals,
         slices: &[Slice; SLICES],
     ) {
@@ -252,7 +258,8 @@ impl Renderer {
             let slant = f.view.camera.pitch.to_radians().sin() / f.view.distance;
             let (sb, cb) = f.view.camera.bearing.to_radians().sin_cos();
             g.flat_map = [(sb * slant) as f32, (-cb * slant) as f32, 0.0, 1.0];
-            self.queue
+            self.gpu
+                .queue
                 .write_buffer(&r.globals[i], 0, bytemuck::bytes_of(&g));
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("slice"),
@@ -277,6 +284,8 @@ impl Renderer {
                 &r.groups[i],
                 &shown,
             );
+            let stage = Stage::Ground { slice: true };
+            effects.draw(stage, &self.gpu, &r.groups[i], &mut pass, f);
             self.overlay(&mut pass, f, &r.layers, &r.groups[i]);
         }
     }
@@ -284,18 +293,17 @@ impl Renderer {
     pub(super) fn make_raised(&mut self, view: &View) {
         if self.raised.is_none() {
             let textures = &self.shading().layout;
-            let layout = texture_layout(&self.device, &[(true, true)]);
+            let layout = texture_layout(&self.gpu.device, &[(true, true)]);
             let maker = |samples, depth, layouts| Maker {
-                device: &self.device,
+                gpu: &self.gpu,
                 shader: &self.shader,
-                format: self.format,
                 samples,
                 depth,
                 layouts,
             };
-            let main = Some(&self.layout);
+            let main = Some(&self.gpu.layout);
             let globals = [0; SLICES].map(|_| {
-                self.device.create_buffer(&wgpu::BufferDescriptor {
+                self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("slice"),
                     size: size_of::<Globals>() as u64,
                     usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -303,23 +311,23 @@ impl Renderer {
                 })
             });
             self.raised = Some(Raised {
-                layers: maker(4, false, &[main]).layers(&self.picture_layout),
-                shade: maker(4, false, &[main, Some(textures)])
+                layers: maker(SLICE_SAMPLES, false, &[main]).layers(&self.picture_layout),
+                shade: maker(SLICE_SAMPLES, false, &[main, Some(textures)])
                     .make("vs_shade", "fs_shade", GRID, false),
-                ground: maker(self.samples, true, &[main, Some(textures), Some(&layout)]).make(
-                    "vs_ground",
-                    "fs_ground",
-                    GRID,
+                ground: maker(
+                    self.gpu.samples,
                     true,
-                ),
-                mesh: maker(self.samples, true, &[main, Some(textures)]).raised_meshes(),
+                    &[main, Some(textures), Some(&layout)],
+                )
+                .make("vs_ground", "fs_ground", GRID, true),
+                mesh: maker(self.gpu.samples, true, &[main, Some(textures)]).raised_meshes(),
                 groups: globals.iter().map(|g| self.group_for(g)).collect(),
                 globals,
                 layout,
                 target: None,
             });
         }
-        let limit = self.device.limits().max_texture_dimension_2d.min(4096);
+        let limit = self.gpu.device.limits().max_texture_dimension_2d.min(4096);
         let wish = Slice::texture(view).map(f64::from);
         // On sharp screens the ground is drawn a little softer instead of
         // taking hundreds of megabytes.
@@ -330,7 +338,7 @@ impl Renderer {
             return;
         }
         let make = |layers, samples| {
-            self.device.create_texture(&wgpu::TextureDescriptor {
+            self.gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("slices"),
                 size: wgpu::Extent3d {
                     width: size[0],
@@ -340,7 +348,7 @@ impl Renderer {
                 mip_level_count: 1,
                 sample_count: samples,
                 dimension: wgpu::TextureDimension::D2,
-                format: self.format,
+                format: self.gpu.format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                     | if samples == 1 {
                         wgpu::TextureUsages::TEXTURE_BINDING
@@ -358,7 +366,7 @@ impl Renderer {
         });
         r.target = Some(SliceTarget {
             size,
-            color: make(1, 4).create_view(&Default::default()),
+            color: make(1, SLICE_SAMPLES).create_view(&Default::default()),
             layers: (0..SLICES as u32)
                 .map(|i| {
                     pictures.create_view(&wgpu::TextureViewDescriptor {
@@ -369,7 +377,7 @@ impl Renderer {
                     })
                 })
                 .collect(),
-            group: view_group(&self.device, &r.layout, &[&all]),
+            group: view_group(&self.gpu.device, &r.layout, &[&all]),
             key: 0,
         });
     }

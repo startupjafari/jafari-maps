@@ -39,7 +39,7 @@ pub(super) fn pipeline(maker: &Maker) -> wgpu::RenderPipeline {
 impl Renderer {
     pub fn update_atlas(&self, atlas: &mut Atlas) {
         for (r, data) in atlas.pending.drain(..) {
-            self.queue.write_texture(
+            self.gpu.queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &self.atlas,
                     mip_level: 0,
@@ -74,14 +74,17 @@ impl Renderer {
             &m.points, &q.plates, &q.halos, &q.glyphs, &m.signs, &m.groups,
         ];
         let all: Vec<Quad> = parts.concat();
-        self.quads
-            .write(&self.device, &self.queue, bytemuck::cast_slice(&all));
+        self.quads.write(
+            &self.gpu.device,
+            &self.gpu.queue,
+            bytemuck::cast_slice(&all),
+        );
         all.len() as u32
     }
 
     pub(super) fn draw_quads(&self, pass: &mut wgpu::RenderPass, count: u32) {
         if count > 0 {
-            pass.set_bind_group(0, &self.group, &[0]);
+            pass.set_bind_group(0, &self.gpu.group, &[0]);
             pass.set_pipeline(&self.quad);
             pass.set_vertex_buffer(0, self.quads.buffer.slice(..));
             pass.draw(0..6, 0..count);

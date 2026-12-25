@@ -189,7 +189,11 @@ impl Engine {
                 }
             })
             .sum();
-        tiles + self.terrain_bytes() + self.pictures.bytes() + self.renderer.shared_bytes()
+        tiles
+            + self.terrain_bytes()
+            + self.pictures.bytes()
+            + self.effects.bytes()
+            + self.renderer.shared_bytes()
     }
 
     pub(super) fn decode(&mut self, id: TileId) -> Option<Arc<Tile>> {

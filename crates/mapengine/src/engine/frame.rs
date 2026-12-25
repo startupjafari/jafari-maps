@@ -4,6 +4,7 @@ use super::Engine;
 use super::tiles::Slot;
 use crate::camera::{View, smoothstep};
 use crate::cover::Piece;
+use crate::effects::Context;
 use crate::labels::Scene;
 use crate::prepare::LabelSource;
 use crate::render::{Frame, ReliefFrame};
@@ -34,6 +35,7 @@ impl Engine {
             (p.place, p.clip.map(f32::to_bits)).hash(&mut h);
         }
         (self.edition, self.look.theme as u8).hash(&mut h);
+        self.effects.ground().for_each(|v| v.hash(&mut h));
         (shade.to_bits(), contours.len(), self.growth() > 0.0).hash(&mut h);
         h.finish().max(1)
     }
@@ -45,6 +47,10 @@ impl Engine {
 
     /// False when the picture on the screen is up to date.
     pub fn needs_frame(&self) -> bool {
+        self.changing() || self.ambient()
+    }
+
+    fn changing(&self) -> bool {
         self.dirty || self.fading || self.moving()
     }
 
@@ -145,8 +151,21 @@ impl Engine {
             self.place_again = false;
         }
         let fading = self.labels.fade(ms, self.reduced_motion);
+        let ambient = if self.background_runs() { ms } else { 0.0 };
+        let context = Context {
+            view: &view,
+            look: &self.look,
+            sun: self.sun,
+            profile: self.profile,
+            reduced_motion: self.reduced_motion,
+            ambient,
+        };
+        let (busy, endless) = self.effects.step(&context, ms);
+        self.ambient = endless;
+        self.ambient_ms += f64::from(ambient);
         // Another frame is due while labels fade or wait for placement.
         self.fading = fading
+            || busy
             || turning
             || rising
             || waiting
@@ -221,13 +240,17 @@ impl Engine {
             quads: &quads,
             sheets: self.pictures.sheets(&shown_pictures),
             marks: &self.marks,
+            sun: self.sun,
+            time: self.ambient_ms / 1000.0,
+            profile: self.profile,
         };
-        self.renderer.draw(&frame, target, size);
+        self.renderer.draw(&frame, &mut self.effects, target, size);
     }
 
-    /// True when everything the view needs is loaded and drawn.
+    /// True when everything the view needs is loaded and drawn. Motion of the
+    /// background does not matter.
     pub fn idle(&self) -> bool {
-        !self.needs_frame()
+        !self.changing()
             && self.wanted.is_empty()
             && self.terrain_wanted.is_empty()
             && self.contours_wanted.is_empty()

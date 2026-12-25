@@ -2,6 +2,7 @@
 //! [`Engine::needs_frame`] says so, fetches [`Engine::wanted`] tiles and hands
 //! them over; nothing here blocks or does I/O.
 
+mod effects;
 mod frame;
 mod relief;
 mod tiles;
@@ -10,6 +11,7 @@ use crate::anim::{Animation, Inertia};
 use crate::camera::{Camera, Ground, Padding, Projection, View, Viewport, World};
 use crate::cluster::Clustering;
 use crate::cover::Coverage;
+use crate::effects::{Effects, Profile};
 use crate::labels::{Labels, Language};
 use crate::overlay::{Built, Marks, Overlay, Overlays, Styles, Touched};
 use crate::pick::{self, Picked};
@@ -18,6 +20,7 @@ use crate::relief::{Relief, Store};
 use crate::render::Renderer;
 use crate::rings::Rings;
 use crate::style::{Group, Look, Palette, Theme};
+use crate::sun::Sun;
 use crate::terrain::Terrain;
 use geocore::{Class, FeatureId, TileId};
 use geoformat::tile::Tile;
@@ -74,6 +77,16 @@ pub struct Engine {
     /// Counts changes of tiles and overlays.
     edition: u64,
 
+    effects: Effects,
+    sun: Option<Sun>,
+    profile: Profile,
+    /// Set by the host.
+    background: bool,
+    /// Some effect moves without an end.
+    ambient: bool,
+    /// How long the background has moved, ms.
+    ambient_ms: f64,
+
     renderer: Renderer,
     dirty: bool,
     fading: bool,
@@ -118,6 +131,12 @@ impl Engine {
             shade: 0.0,
             surface: 0.0,
             edition: 0,
+            effects: Effects::default(),
+            sun: None,
+            profile: Profile::default(),
+            background: true,
+            ambient: false,
+            ambient_ms: 0.0,
             renderer,
             dirty: true,
             fading: false,
@@ -351,6 +370,7 @@ impl Engine {
     }
 
     pub fn set_reduced_motion(&mut self, on: bool) {
+        self.effects_changed();
         self.reduced_motion = on;
     }
 

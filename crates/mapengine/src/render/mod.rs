@@ -10,26 +10,29 @@ mod solid;
 
 use crate::camera::View;
 use crate::cover::{Piece, Placement};
+use crate::effects::{Effects, Profile, Stage};
 use crate::labels::Quads;
 use crate::overlay::{Built, Marks};
 use crate::prepare::{Prepared, Range};
 use crate::shaders;
 use crate::style::{Look, ROWS, Row};
+use crate::sun::Sun;
 use crate::text::ATLAS;
 use flat::{Grids, Layers};
 use globals::{DrawData, Globals};
-use pipe::{DEPTH, Maker, Stream, attachment, texture_layout, view_group};
+pub use pipe::{DEPTH, Depth, Gpu, Paint, Stream, texture_layout, view_group};
+use pipe::{Maker, attachment};
 use raised::{Raised, SLICES, Shading, Slice};
 use std::cell::OnceCell;
 use wgpu::util::DeviceExt;
 
 /// Buffers of one tile.
 pub struct GpuTile {
-    fills: Option<(wgpu::Buffer, wgpu::Buffer)>,
-    fill_ranges: Vec<Range>,
-    lines: Option<wgpu::Buffer>,
-    line_ranges: Vec<Range>,
-    mesh: Option<(wgpu::Buffer, wgpu::Buffer, u32)>,
+    pub(crate) fills: Option<(wgpu::Buffer, wgpu::Buffer)>,
+    pub(crate) fill_ranges: Vec<Range>,
+    pub(crate) lines: Option<wgpu::Buffer>,
+    pub(crate) line_ranges: Vec<Range>,
+    pub(crate) mesh: Option<(wgpu::Buffer, wgpu::Buffer, u32)>,
     pub bytes: usize,
 }
 
@@ -68,10 +71,7 @@ struct Targets {
 }
 
 pub struct Renderer {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    format: wgpu::TextureFormat,
-    samples: u32,
+    gpu: Gpu,
     shader: wgpu::ShaderModule,
     back: wgpu::RenderPipeline,
     layers: Layers,
@@ -81,12 +81,9 @@ pub struct Renderer {
     /// One texture for the fragment shader.
     picture_layout: wgpu::BindGroupLayout,
     raised: Option<Raised>,
-    layout: wgpu::BindGroupLayout,
-    group: wgpu::BindGroup,
     globals: wgpu::Buffer,
     rows: wgpu::Buffer,
     draws: Stream,
-    draw_stride: u32,
     atlas: wgpu::Texture,
     quads: Stream,
     strokes: Stream,
@@ -109,6 +106,10 @@ pub struct Frame<'a> {
     pub quads: &'a Quads,
     pub marks: &'a Marks,
     pub relief: Option<ReliefFrame<'a>>,
+    pub sun: Option<Sun>,
+    /// Seconds the background has moved.
+    pub time: f64,
+    pub profile: Profile,
 }
 
 /// Terrain tile behind a placement, and which part of it.
@@ -132,6 +133,10 @@ pub struct ReliefFrame<'a> {
 }
 
 impl Renderer {
+    pub fn gpu(&self) -> &Gpu {
+        &self.gpu
+    }
+
     /// Smallest limits the engine works with: those of WebGL 2.
     pub fn limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
         wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
@@ -182,15 +187,6 @@ impl Renderer {
                 },
             ],
         });
-        let picture_layout = texture_layout(&device, &[(true, false)]);
-        let maker = Maker {
-            device: &device,
-            shader: &shader,
-            format,
-            samples,
-            depth: true,
-            layouts: &[Some(&layout)],
-        };
         let buffer = |size: usize| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("uniform"),
@@ -203,14 +199,34 @@ impl Renderer {
             buffer(size_of::<Globals>()),
             buffer(ROWS * size_of::<Row>()),
         );
-        let draw_stride = (size_of::<DrawData>() as u32)
+        let stride = (size_of::<DrawData>() as u32)
             .next_multiple_of(device.limits().min_uniform_buffer_offset_alignment);
-        let draws = Stream::new(
-            &device,
-            wgpu::BufferUsages::UNIFORM,
-            u64::from(draw_stride) * 64,
-        );
+        let draws = Stream::new(&device, wgpu::BufferUsages::UNIFORM, u64::from(stride) * 64);
         let atlas = quads::atlas(&device);
+        let empty = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("empty"),
+            entries: &[],
+        });
+        let gpu = Gpu {
+            group: Self::group(&device, &layout, &globals, &rows, &draws.buffer, &atlas),
+            nothing: view_group(&device, &empty, &[]),
+            empty,
+            layout,
+            stride,
+            device,
+            queue,
+            format,
+            samples,
+        };
+        let picture_layout = texture_layout(&gpu.device, &[(true, false)]);
+        let maker = Maker {
+            gpu: &gpu,
+            shader: &shader,
+            samples,
+            depth: true,
+            layouts: &[Some(&gpu.layout)],
+        };
+        let stream = |usage, size| Stream::new(&gpu.device, usage, size);
         let vertex = wgpu::BufferUsages::VERTEX;
         Self {
             back: maker.make("vs_back", "fs_back", None, false),
@@ -218,25 +234,19 @@ impl Renderer {
             quad: quads::pipeline(&maker),
             grids: OnceCell::new(),
             shading: OnceCell::new(),
-            picture_layout,
             raised: None,
-            group: Self::group(&device, &layout, &globals, &rows, &draws.buffer, &atlas),
-            layout,
             globals,
             rows,
             draws,
-            draw_stride,
             atlas,
-            quads: Stream::new(&device, vertex, 1 << 16),
-            strokes: Stream::new(&device, vertex, 1 << 12),
-            user_vertices: Stream::new(&device, vertex, 1 << 12),
-            user_indices: Stream::new(&device, wgpu::BufferUsages::INDEX, 1 << 12),
+            quads: stream(vertex, 1 << 16),
+            strokes: stream(vertex, 1 << 12),
+            user_vertices: stream(vertex, 1 << 12),
+            user_indices: stream(wgpu::BufferUsages::INDEX, 1 << 12),
             targets: None,
+            picture_layout,
             shader,
-            device,
-            queue,
-            format,
-            samples,
+            gpu,
         }
     }
 
@@ -289,7 +299,8 @@ impl Renderer {
 
     pub fn upload(&self, p: &Prepared) -> GpuTile {
         let make = |usage, data: &[u8]| {
-            self.device
+            self.gpu
+                .device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("tile"),
                     contents: data,
@@ -332,73 +343,39 @@ impl Renderer {
                 *v = ((u16::from(*v) * a + 127) / 255) as u8;
             }
         }
-        let t = self.texture([side as u32; 2], wgpu::TextureFormat::Rgba8Unorm);
-        self.write(&t, [0; 2], [side; 2], &rgba);
+        let t = self
+            .gpu
+            .texture([side as u32; 2], wgpu::TextureFormat::Rgba8Unorm);
+        self.gpu.write(&t, [0; 2], [side; 2], &rgba);
         let view = t.create_view(&Default::default());
         Some(GpuPicture {
-            group: view_group(&self.device, &self.picture_layout, &[&view]),
+            group: view_group(&self.gpu.device, &self.picture_layout, &[&view]),
             bytes: rgba.len(),
         })
     }
 
-    fn texture(&self, size: [u32; 2], format: wgpu::TextureFormat) -> wgpu::Texture {
-        self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("terrain"),
-            size: wgpu::Extent3d {
-                width: size[0],
-                height: size[1],
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        })
-    }
-
-    /// All texels here take four bytes.
-    fn write(&self, texture: &wgpu::Texture, at: [usize; 2], size: [usize; 2], data: &[u8]) {
-        self.queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d {
-                    x: at[0] as u32,
-                    y: at[1] as u32,
-                    z: 0,
-                },
-                aspect: wgpu::TextureAspect::All,
-            },
-            data,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(size[0] as u32 * 4),
-                rows_per_image: Some(size[1] as u32),
-            },
-            wgpu::Extent3d {
-                width: size[0] as u32,
-                height: size[1] as u32,
-                depth_or_array_layers: 1,
-            },
-        );
-    }
-
     pub fn update_overlay(&mut self, b: &Built) {
-        self.strokes
-            .write(&self.device, &self.queue, bytemuck::cast_slice(&b.strokes));
-        self.user_vertices
-            .write(&self.device, &self.queue, bytemuck::cast_slice(&b.vertices));
-        self.user_indices
-            .write(&self.device, &self.queue, bytemuck::cast_slice(&b.indices));
+        self.strokes.write(
+            &self.gpu.device,
+            &self.gpu.queue,
+            bytemuck::cast_slice(&b.strokes),
+        );
+        self.user_vertices.write(
+            &self.gpu.device,
+            &self.gpu.queue,
+            bytemuck::cast_slice(&b.vertices),
+        );
+        self.user_indices.write(
+            &self.gpu.device,
+            &self.gpu.queue,
+            bytemuck::cast_slice(&b.indices),
+        );
     }
 
     /// Bytes in textures and shared buffers, without tiles.
     pub fn shared_bytes(&self) -> usize {
         let t = self.targets.as_ref().map_or(0, |t| {
-            let px = t.size[0] as usize * t.size[1] as usize * self.samples as usize;
+            let px = t.size[0] as usize * t.size[1] as usize * self.gpu.samples as usize;
             px * if t.color.is_some() { 8 } else { 4 }
         });
         let streams = [
@@ -430,7 +407,8 @@ impl Renderer {
             return;
         }
         let make = |format| {
-            self.device
+            self.gpu
+                .device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some("target"),
                     size: wgpu::Extent3d {
@@ -439,7 +417,7 @@ impl Renderer {
                         depth_or_array_layers: 1,
                     },
                     mip_level_count: 1,
-                    sample_count: self.samples,
+                    sample_count: self.gpu.samples,
                     dimension: wgpu::TextureDimension::D2,
                     format,
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -450,12 +428,18 @@ impl Renderer {
         };
         self.targets = Some(Targets {
             size,
-            color: (self.samples > 1).then(|| make(self.format)),
+            color: (self.gpu.samples > 1).then(|| make(self.gpu.format)),
             depth: make(DEPTH),
         });
     }
 
-    pub fn draw(&mut self, f: &Frame, target: &wgpu::TextureView, size: [u32; 2]) {
+    pub fn draw(
+        &mut self,
+        f: &Frame,
+        effects: &mut Effects,
+        target: &wgpu::TextureView,
+        size: [u32; 2],
+    ) {
         self.target(size);
         let raised = f.view.ground().is_some() && f.relief.is_some();
         if raised {
@@ -471,19 +455,21 @@ impl Renderer {
                 globals.splits[i] = s.until as f32;
             }
         }
-        self.queue
+        self.gpu
+            .queue
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
-        self.queue
+        self.gpu
+            .queue
             .write_buffer(&self.rows, 0, bytemuck::cast_slice(f.rows));
 
         let slots = Self::slots(f);
-        let stride = self.draw_stride as usize;
+        let stride = self.gpu.stride as usize;
         let mut raw = vec![0u8; slots.len() * stride];
         for (chunk, s) in raw.chunks_exact_mut(stride).zip(&slots) {
             chunk[..size_of::<DrawData>()].copy_from_slice(bytemuck::bytes_of(s));
         }
-        if self.draws.write(&self.device, &self.queue, &raw) {
-            self.group = self.group_for(&self.globals);
+        if self.draws.write(&self.gpu.device, &self.gpu.queue, &raw) {
+            self.gpu.group = self.group_for(&self.globals);
             if let Some(mut r) = self.raised.take() {
                 r.groups = r.globals.iter().map(|g| self.group_for(g)).collect();
                 self.raised = Some(r);
@@ -492,9 +478,11 @@ impl Renderer {
 
         let quads = self.write_quads(f);
 
-        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+        effects.prepare(&self.gpu, &mut encoder, f);
+        let effects = &*effects;
         if let Some(all) = &slices {
-            self.draw_slices(&mut encoder, f, &globals, all);
+            self.draw_slices(&mut encoder, f, effects, &globals, all);
         }
         {
             let Some(t) = &self.targets else { return };
@@ -515,42 +503,58 @@ impl Renderer {
                 }),
                 ..Default::default()
             });
-            pass.set_bind_group(0, &self.group, &[0]);
+            pass.set_bind_group(0, &self.gpu.group, &[0]);
             pass.set_pipeline(&self.back);
             pass.draw(0..3, 0..1);
+            let add = |stage, pass: &mut wgpu::RenderPass| {
+                effects.draw(stage, &self.gpu, &self.gpu.group, pass, f);
+            };
+            add(Stage::Sky, &mut pass);
             let all_pieces = |_: Placement| true;
             match (&self.raised, &f.relief) {
                 (Some(r), Some(relief)) if raised => {
                     self.draw_ground(&mut pass, f, r, relief);
                     if f.growth > 0.0 {
-                        self.meshes(&mut pass, f, &r.mesh, &self.group, &all_pieces, true);
+                        self.meshes(&mut pass, f, &r.mesh, &self.gpu.group, &all_pieces, true);
                     }
+                    add(Stage::Solid, &mut pass);
                 }
                 _ => {
                     let shade = f.relief.as_ref().map(|_| &self.shading().pipeline);
-                    self.flat_layers(&mut pass, f, &self.layers, shade, &self.group, &all_pieces);
+                    self.flat_layers(
+                        &mut pass,
+                        f,
+                        &self.layers,
+                        shade,
+                        &self.gpu.group,
+                        &all_pieces,
+                    );
+                    add(Stage::Ground { slice: false }, &mut pass);
                     if f.growth > 0.0 {
                         self.meshes(
                             &mut pass,
                             f,
                             &self.layers.mesh,
-                            &self.group,
+                            &self.gpu.group,
                             &all_pieces,
                             false,
                         );
                     }
-                    self.overlay(&mut pass, f, &self.layers, &self.group);
+                    add(Stage::Solid, &mut pass);
+                    self.overlay(&mut pass, f, &self.layers, &self.gpu.group);
                 }
             }
+            add(Stage::Above, &mut pass);
             self.draw_quads(&mut pass, quads);
+            add(Stage::Top, &mut pass);
         }
-        self.queue.submit([encoder.finish()]);
+        self.gpu.queue.submit([encoder.finish()]);
     }
 
     fn group_for(&self, globals: &wgpu::Buffer) -> wgpu::BindGroup {
         Self::group(
-            &self.device,
-            &self.layout,
+            &self.gpu.device,
+            &self.gpu.layout,
             globals,
             &self.rows,
             &self.draws.buffer,

@@ -4,6 +4,7 @@ use super::raised::SLICES;
 use super::{Frame, Plot, Renderer};
 use crate::cover::{Placement, local_rect};
 use crate::style::{self, SCENE, Surface, Theme, rgb};
+use crate::sun::TWILIGHT;
 use bytemuck::{Pod, Zeroable};
 use geocore::Class;
 
@@ -31,6 +32,9 @@ pub(super) struct Globals {
     pub(super) flat_map: [f32; 4],
     pub(super) slices: [[f32; 4]; SLICES],
     pub(super) splits: [f32; 4],
+    pub(super) sun: [f32; 4],
+    pub(super) sun_globe: [f32; 4],
+    pub(super) time: [f32; 4],
 }
 
 #[repr(C)]
@@ -78,6 +82,16 @@ impl Renderer {
             flat_map: [0.0; 4],
             slices: [[0.0; 4]; SLICES],
             splits: [0.0; 4],
+            sun: q(f.sun.map_or([0.0, 0.0, 1.0, 1.0], |s| {
+                let at = v.camera.center;
+                let [x, y, z] = s.local(at);
+                [x, y, z, s.daylight(at)]
+            })),
+            sun_globe: q(f.sun.map_or([0.0; 4], |s| {
+                let [x, y, z] = s.globe();
+                [x, y, z, TWILIGHT]
+            })),
+            time: q([f.time, f64::from(f.profile as u8), 0.0, 0.0]),
             matrix: v.matrix(),
             eye: q([e[0], e[1], e[2], v.distance]),
             globe: q([v.globe, v.radius, v.world_size, v.camera.center.y]),

@@ -109,7 +109,8 @@ impl Renderer {
         self.grids.get_or_init(|| {
             let (vertices, indices, ranges) = grids();
             let make = |usage, contents| {
-                self.device
+                self.gpu
+                    .device
                     .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("grid"),
                         contents,
@@ -134,7 +135,7 @@ impl Renderer {
         group: &wgpu::BindGroup,
         shown: &dyn Fn(Placement) -> bool,
     ) {
-        let slot = |i: usize| [i as u32 * self.draw_stride];
+        let slot = |i: usize| [i as u32 * self.gpu.stride];
         let overlay = f.pieces.len();
         let fills = |pass: &mut wgpu::RenderPass, keys: std::ops::RangeInclusive<u32>| {
             pass.set_pipeline(&p.area);
@@ -257,7 +258,7 @@ impl Renderer {
         group: &wgpu::BindGroup,
     ) {
         let Some(b) = f.overlay else { return };
-        pass.set_bind_group(0, group, &[f.pieces.len() as u32 * self.draw_stride]);
+        pass.set_bind_group(0, group, &[f.pieces.len() as u32 * self.gpu.stride]);
         for step in &b.steps {
             match *step {
                 Step::Area { start, count } => {
