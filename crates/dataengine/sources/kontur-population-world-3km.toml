@@ -1,0 +1,90 @@
+# Checked 2026-12-25: docs/SOURCES.md
+# 188 MB to download, 2 million hexagons: runs when the administrator wants it.
+# The owner puts a new file at a new address.
+id = "kontur-population-world-3km"
+readiness = "ready"
+group = "other"
+theme = "population"
+color = "#c81f2d"
+icon = "building-2"
+shape = "area"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+min_zoom = 3
+optional = true
+
+[names]
+kk = "Дүние жүзі халқы, алтыбұрыштар 3 км (Kontur)"
+ru = "Население мира, шестиугольники 3 км (Kontur)"
+en = "Population of the world, hexagons of 3 km (Kontur)"
+
+[about]
+kk = "Алтыбұрыштағы адам саны: санақ, ғимараттар мен спутник деректерінен есептелген баға, 2026 жылғы желтоқсан. Санақ нәтижесі емес. Алыстан қарағанда ұсақ ұяшықтар іріге қосылады."
+ru = "Число людей в шестиугольнике: оценка по переписям, зданиям и спутниковым данным, декабрь 2026 года. Это не результат переписи. Издали мелкие ячейки складываются в крупные."
+en = "People in a hexagon: estimate from censuses, buildings and satellite data, December 2026. Not a result of a census. From afar small cells are added up into large ones."
+
+[license]
+id = "CC-BY-4.0"
+attribution = "Kontur Population: Global Population Density, Kontur, 2026-12-01"
+url = "https://data.humdata.org/dataset/kontur-population-dataset"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "geopackage"
+urls = ["https://geodata-eu-central-1-kontur-public.s3.amazonaws.com/kontur_datasets/kontur_population_20261201_r6.gpkg.gz"]
+
+[schedule]
+every = "90d"
+fresh_for = "3650d"
+at_least = "1h"
+
+[cells]
+resolution = 6
+value = "population"
+
+[mapping]
+records = "population"
+id = "h3"
+classes = { path = "population", steps = [[0.0, "p0"], [10.0, "p10"], [100.0, "p100"], [1000.0, "p1000"], [10000.0, "p10000"], [100000.0, "p100000"], [1000000.0, "p1000000"]] }
+
+[[mapping.props]]
+id = "population"
+path = "population"
+names = { kk = "Халқы, баға", ru = "Население, оценка", en = "Population, estimate" }
+
+[[categories]]
+id = "p0"
+names = { kk = "10 дейін", ru = "До 10", en = "Up to 10" }
+color = "#ffe8a3"
+
+[[categories]]
+id = "p10"
+names = { kk = "10–100", ru = "10–100", en = "10–100" }
+color = "#ffd36b"
+
+[[categories]]
+id = "p100"
+names = { kk = "100–1 000", ru = "100–1 000", en = "100–1,000" }
+color = "#ffb52e"
+
+[[categories]]
+id = "p1000"
+names = { kk = "1 000–10 000", ru = "1 000–10 000", en = "1,000–10,000" }
+color = "#ff8a1c"
+
+[[categories]]
+id = "p10000"
+names = { kk = "10 000–100 000", ru = "10 000–100 000", en = "10,000–100,000" }
+color = "#ec5a1f"
+
+[[categories]]
+id = "p100000"
+names = { kk = "100 000–1 000 000", ru = "100 000–1 000 000", en = "100,000–1,000,000" }
+color = "#c81f2d"
+
+[[categories]]
+id = "p1000000"
+names = { kk = "1 000 000 және көп", ru = "1 000 000 и более", en = "1,000,000 and more" }
+color = "#7f0b38"

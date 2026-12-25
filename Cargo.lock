@@ -696,6 +696,7 @@ dependencies = [
  "flate2",
  "geocore",
  "geosource",
+ "hexgrid",
  "jiff",
  "parquet",
  "quick-xml",

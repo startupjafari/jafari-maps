@@ -234,3 +234,28 @@ fn boxes_are_covered() {
         assert_eq!(cover(bad, 3, 9), Some(Vec::new()));
     }
 }
+
+/// Every place there is belongs to one part, those between them to none.
+#[test]
+fn places_of_parts() {
+    let of = |lon, lat, r| Cell::at(Coord::from_degrees(lon, lat), r).unwrap();
+    let five = all(3).find(|c| c.is_pentagon()).unwrap();
+    for parent in [
+        of(76.9, 43.2, 3),
+        of(179.99, -17.0, 3),
+        of(0.0, 90.0, 3),
+        five,
+    ] {
+        for r in 3..=6 {
+            let parts: Vec<Cell> = parent.children(r).collect();
+            let found = (0..1 << (3 * (r - 3))).filter_map(|n| parent.part_at(r, n));
+            assert!(found.eq(parts.iter().copied()), "{parent} {r}");
+            for c in &parts {
+                assert_eq!(parent.part_at(r, c.place_in(3)), Some(*c));
+            }
+        }
+        assert_eq!(parent.part_at(4, 8), None);
+        assert_eq!(parent.part_at(2, 0), None);
+        assert_eq!(parent.part_at(16, 0), None);
+    }
+}

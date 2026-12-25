@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 
 /// Raise it when layer files start to need a newer reader.
 const PLATFORM: &str = "0.3.0";
-/// Of layer files with statistics, schema 2: no program released before this
-/// one reads them.
+/// Of layer files with statistics, schema 2, or packed cells, schema 3: no
+/// program released before this one reads them.
 const PLATFORM_2: &str = env!("CARGO_PKG_VERSION");
 const MAX_LAYERS: usize = 500;
 /// The first line of a layer file: a description of a source.
@@ -235,7 +235,7 @@ fn check_head(path: &Path, l: &LayerRecord) -> Result<u64, String> {
     }
     let head: Value = serde_json::from_slice(&line).map_err(|e| bad(&e.to_string()))?;
     let d = &head["definition"];
-    let schema = head["schema"].as_u64().filter(|s| (1..=2).contains(s));
+    let schema = head["schema"].as_u64().filter(|s| (1..=3).contains(s));
     let schema = schema.ok_or_else(|| bad("another format of the layer"))?;
     if d["id"] != l.source.as_str()
         || head["version"] != l.version

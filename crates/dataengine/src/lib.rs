@@ -5,6 +5,7 @@
 //! per directory, shared between threads.
 
 mod camera;
+pub mod cells;
 pub mod definition;
 mod engine;
 pub mod formats;
@@ -376,6 +377,24 @@ impl Engine {
     /// A file of the administrator as a new version of a source without `request`.
     pub fn import_file(&self, id: &str, format: definition::Format, file: &Path) -> Result<Run> {
         self.core.import_file(id, format, file)
+    }
+
+    /// The current version of a source of cells to count with; `None`: there is
+    /// none yet. The first time for a version reads all of it.
+    pub fn cells(&self, id: &str) -> Result<Option<cells::Counted>> {
+        self.core.cells(id)
+    }
+
+    /// A GeoPackage as a new version of a source of cells, `.gz` or not. It
+    /// may have gigabytes: it is read from the disk, unpacked beside the
+    /// engine. `false` of `go` stops it, and nothing is installed then.
+    pub fn import_cells(
+        &self,
+        id: &str,
+        file: &Path,
+        go: &mut (dyn FnMut() -> bool + Send),
+    ) -> Result<Run> {
+        self.core.import_cells(id, file, go)
     }
 
     /// A database of tiles as versions of a source of pictures, one for each

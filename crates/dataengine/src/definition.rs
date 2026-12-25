@@ -125,6 +125,28 @@ pub struct Definition {
     /// The objects are events that people may want to be told about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<Event>,
+    /// The objects are cells of H3 with a number, too many to be kept as
+    /// objects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cells: Option<Cells>,
+}
+
+/// Instead of polygons only indexes and numbers are kept, see [`crate::cells`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cells {
+    /// Of all cells.
+    pub resolution: u8,
+    /// Id of the only prop: what is counted.
+    pub value: String,
+}
+
+impl Cells {
+    /// Where the number is in a record.
+    pub fn path<'a>(&self, d: &'a Definition) -> Option<&'a str> {
+        let prop = d.mapping.props.iter().find(|p| p.id == self.value)?;
+        Some(&prop.path)
+    }
 }
 
 /// What kind of events a source has and how serious one is. The levels are a

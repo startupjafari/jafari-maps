@@ -1,5 +1,6 @@
 //! The registry: which sources there are, their settings and state.
 
+use crate::cells;
 use crate::definition::check::{self, host, seconds};
 use crate::definition::{Definition, Readiness, Shape};
 use crate::grid;
@@ -29,6 +30,10 @@ struct Counts {
     fields: BTreeMap<String, Vec<(i64, i64)>>,
 }
 
+/// A version and its sums; whoever makes them holds the lock, for all the
+/// others need the same.
+type Overview = Arc<Mutex<Option<(u64, Arc<cells::Overview>)>>>;
+
 /// How deep the forecast of a source is and may be.
 fn depth(d: &Definition, w: Wish) -> Option<Depth> {
     let g = d.grid.as_ref()?;
@@ -57,6 +62,8 @@ pub struct Core {
     pub db: Central,
     items: Mutex<HashMap<String, Arc<Items>>>,
     counts: Mutex<HashMap<String, Counts>>,
+    /// Of the version that was asked for last.
+    overviews: Mutex<HashMap<String, Overview>>,
     pub sched: Mutex<Scheduler>,
     pub wake: Condvar,
     pub frames: crate::camera::Frames,
@@ -156,6 +163,7 @@ impl Core {
             builtin: builtin(),
             items: Mutex::default(),
             counts: Mutex::default(),
+            overviews: Mutex::default(),
             sched: Mutex::default(),
             wake: Condvar::new(),
             frames: Default::default(),
@@ -167,6 +175,7 @@ impl Core {
 
     /// Removes what a crash left. A damaged file stops its source only.
     fn recover(&self) -> Result<()> {
+        self.clear_parts()?;
         for id in self.db.read(central::ids)? {
             if self.is_builtin(&id) && self.entry(&id).is_ok_and(|e| !e.builtin) {
                 tracing::warn!(
@@ -368,9 +377,15 @@ impl Core {
         {
             return Ok(c.clone());
         }
-        let (by, all, until) = self.items(id).read(|c| items::count(c, version, now))?;
+        let d = self.entry(id)?.definition;
+        let (by, all, until) = if d.cells.is_some() {
+            let o = self.overview(&d, version)?;
+            (o.by.clone(), o.cells, i64::MAX)
+        } else {
+            self.items(id).read(|c| items::count(c, version, now))?
+        };
         let mut fields: BTreeMap<String, Vec<(i64, i64)>> = BTreeMap::new();
-        if self.entry(id)?.definition.grid.is_some() {
+        if d.grid.is_some() {
             self.items(id).read(|c| {
                 // One part tells about all of the same field and time.
                 let mut seen = std::collections::BTreeSet::new();
@@ -432,6 +447,7 @@ impl Core {
         // Left if the program stopped in the middle of a removal.
         items.delete().map_err(anyhow::Error::new)?;
         lock(&self.counts).remove(&d.id);
+        lock(&self.overviews).remove(&d.id);
         Ok(())
     }
 
@@ -450,6 +466,9 @@ impl Core {
             }
             if (d.shape == Shape::Raster) != (e.definition.shape == Shape::Raster) {
                 return Err(Error::Invalid("shape: raster stays raster".into()));
+            }
+            if d.cells != e.definition.cells {
+                return Err(Error::Invalid("cells: cannot be changed".into()));
             }
         }
         let d = p.definition.as_ref().unwrap_or(&e.definition);
@@ -549,6 +568,7 @@ impl Core {
         self.db.write(|c| central::delete(c, id))?;
         items.delete().map_err(anyhow::Error::new)?;
         lock(&self.counts).remove(id);
+        lock(&self.overviews).remove(id);
         Ok(())
     }
 
@@ -614,6 +634,13 @@ impl Core {
         if e.definition.shape == Shape::Raster {
             return Ok((Vec::new(), 0));
         }
+        if e.definition.cells.is_some() {
+            let all = self.counted(&e.definition, v)?;
+            let places = all.places(&e.definition, q)?;
+            let ids = places.iter().take(q.limit).map(|p| &*p.id);
+            let found = all.objects(&e.definition, ids)?;
+            return Ok((found.into_iter().flatten().collect(), places.len() as u64));
+        }
         let now = self.now();
         self.items(id).read(|c| items::query(c, v, q, now))
     }
@@ -635,6 +662,61 @@ impl Core {
         self.items(id).read(read)
     }
 
+    /// The sums of a version of cells, made once.
+    fn overview(&self, d: &Definition, version: u64) -> Result<Arc<cells::Overview>> {
+        let own = lock(&self.overviews)
+            .entry(d.id.clone())
+            .or_default()
+            .clone();
+        let mut own = lock(&own);
+        if let Some((v, o)) = &*own
+            && *v == version
+        {
+            return Ok(o.clone());
+        }
+        // The old one goes first: two are twice the memory.
+        *own = None;
+        let o = Arc::new(cells::Overview::of(d, &self.items(&d.id), version)?);
+        *own = Some((version, o.clone()));
+        Ok(o)
+    }
+
+    fn counted(&self, d: &Definition, version: u64) -> Result<cells::Counted> {
+        Ok(cells::Counted {
+            items: self.items(&d.id),
+            version,
+            overview: self.overview(d, version)?,
+        })
+    }
+
+    pub fn cells(&self, id: &str) -> Result<Option<cells::Counted>> {
+        let e = self.entry(id)?;
+        if e.definition.cells.is_none() {
+            return Err(Error::NotFound);
+        }
+        let current = e.row.current;
+        current.map(|v| self.counted(&e.definition, v)).transpose()
+    }
+
+    /// Files of a download or an import that was broken off.
+    fn clear_parts(&self) -> Result<()> {
+        let dir = store::sources_dir(&self.dir);
+        for e in std::fs::read_dir(&dir).map_err(anyhow::Error::new)? {
+            let path = e.map_err(anyhow::Error::new)?.path();
+            if path.extension().is_some_and(|e| e == "part") {
+                std::fs::remove_file(&path).map_err(anyhow::Error::new)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn part(&self, id: &str, what: &str) -> Result<Part> {
+        let path = store::sources_dir(&self.dir).join(format!("{id}-{what}.part"));
+        let _ = std::fs::remove_file(&path);
+        let file = store::create_private(&path)?;
+        Ok(Part { path, file })
+    }
+
     pub fn places(&self, id: &str, q: &Query) -> Result<Vec<Place>> {
         let e = self.entry(id)?;
         let Some(v) = e
@@ -644,11 +726,20 @@ impl Core {
         else {
             return Ok(Vec::new());
         };
+        if e.definition.cells.is_some() {
+            return self.counted(&e.definition, v)?.places(&e.definition, q);
+        }
         let now = self.now();
         self.items(id).read(|c| items::places(c, v, q, now))
     }
 
     pub fn objects_at(&self, id: &str, places: &[&Place]) -> Result<Vec<Option<crate::Object>>> {
+        let e = self.entry(id)?;
+        if e.definition.cells.is_some() {
+            let v = e.row.current.ok_or(Error::NotFound)?;
+            let all = self.counted(&e.definition, v)?;
+            return all.objects(&e.definition, places.iter().map(|p| &*p.id));
+        }
         let rows: Vec<i64> = places.iter().map(|p| p.row).collect();
         self.items(id).read(|c| items::at(c, &rows))
     }
@@ -658,6 +749,11 @@ impl Core {
         let v = e.row.current.ok_or(Error::NotFound)?;
         if e.definition.shape == Shape::Raster {
             return Err(Error::NotFound);
+        }
+        if e.definition.cells.is_some() {
+            let all = self.counted(&e.definition, v)?;
+            let found = all.objects(&e.definition, std::iter::once(object))?.pop();
+            return found.flatten().ok_or(Error::NotFound);
         }
         let now = self.now();
         self.items(id).read(|c| items::object(c, v, object, now))
@@ -884,6 +980,20 @@ impl Core {
             Ok(out)
         })?;
         Ok(grid::forecast(&e.definition, at[0], at[1], &bodies))
+    }
+}
+
+/// A large file while it is worked on; it goes with this.
+pub struct Part {
+    pub path: PathBuf,
+    pub file: File,
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::remove_file(&self.path) {
+            tracing::warn!("{} stays on the disk: {e}", self.path.display());
+        }
     }
 }
 

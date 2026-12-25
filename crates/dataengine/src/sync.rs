@@ -22,11 +22,16 @@ use zeroize::Zeroizing;
 /// What the engine needs from the network; tests have their own.
 pub trait Fetch: Send + Sync {
     fn get(&self, get: &Get) -> Result<Reply, NetError>;
+    /// A large answer into an empty file; its length.
+    fn download(&self, get: &Get, file: &mut std::fs::File) -> Result<u64, NetError>;
 }
 
 impl Fetch for net::Client {
     fn get(&self, get: &Get) -> Result<Reply, NetError> {
         net::Client::get(self, get)
+    }
+    fn download(&self, get: &Get, file: &mut std::fs::File) -> Result<u64, NetError> {
+        self.download_with(get, file, 0, &mut |_| {})
     }
 }
 
@@ -98,7 +103,10 @@ impl From<FormatError> for Failure {
     fn from(e: FormatError) -> Self {
         match e {
             FormatError::Cancelled => Self::CANCELLED,
-            e => Self::new(e.code()),
+            e => {
+                tracing::debug!("data engine: {e}");
+                Self::new(e.code())
+            }
         }
     }
 }
@@ -146,6 +154,8 @@ struct Got {
     validators: Option<String>,
     /// Of pictures; objects have their own.
     observed: Option<i64>,
+    /// How many are in the tiles, if they are blocks.
+    cells: Option<u64>,
 }
 
 /// Everything the requests of one run have in common.
@@ -248,6 +258,9 @@ impl Job<'_> {
         if let Some(g) = &self.d.grid {
             return self.model(g, old);
         }
+        if let Some(c) = &self.d.cells {
+            return self.cells(c, old);
+        }
         let mut got = Got::default();
         let mut all = Reader::default();
         // A page or a moving time is another address every time.
@@ -308,6 +321,54 @@ impl Job<'_> {
             }
         }
         got.objects = self.locate(all.records, &mut got.dropped)?;
+        Ok(got)
+    }
+
+    /// The validators of a large file, asked for by its first bytes; none if
+    /// the server does not give parts.
+    fn head(&self, url: &str) -> Result<(u64, Option<String>, Option<String>), Failure> {
+        let get = Get {
+            range: Some((0, 0)),
+            ..self.get(url.to_owned(), None)
+        };
+        match self.fetch(&get) {
+            Ok(r) => Ok((r.transferred, r.etag, r.last_modified)),
+            Err(f) if f.code.as_deref() == Some("damaged_answer") => Ok((0, None, None)),
+            Err(f) => Err(f),
+        }
+    }
+
+    /// The file is larger than the memory: it goes to the disk and from there.
+    fn cells(&self, c: &definition::Cells, old: Option<&str>) -> Result<Got, Failure> {
+        let url = self.r.urls.first().ok_or(Failure::new("bad_mapping"))?;
+        let url = self.url(url);
+        let (bytes, etag, modified) = self.head(&url)?;
+        let fresh = Validators {
+            made_by: made_by(self.d)?,
+            urls: vec![(etag, modified)],
+        };
+        let known = fresh.urls[0].0.is_some() || fresh.urls[0].1.is_some();
+        let old: Option<Validators> = old.and_then(|t| serde_json::from_str(t).ok());
+        if known && old.is_some_and(|o| o.made_by == fresh.made_by && o.urls == fresh.urls) {
+            return Ok(Got {
+                bytes,
+                not_modified: true,
+                ..Got::default()
+            });
+        }
+        let mut part = self.core.part(&self.d.id, "download")?;
+        let get = Get {
+            max_bytes: crate::cells::MAX_FILE,
+            // Only a connection that stands still ends it.
+            timeout: None,
+            etag: fresh.urls[0].0.clone(),
+            ..self.get(url, None)
+        };
+        let bytes = bytes + self.core.fetch.download(&get, &mut part.file)?;
+        let _flag = net::Cancelling::new(Some(self.cancel.clone()));
+        let mut got = self.core.blocks(self.d, c, &mut part.file, &part.path)?;
+        got.bytes = bytes;
+        got.validators = known.then(|| serde_json::to_string(&fresh).ok()).flatten();
         Ok(got)
     }
 
@@ -493,6 +554,8 @@ fn all_bad(read: u64, dropped: &Dropped) -> bool {
 pub struct Content {
     pub objects: Vec<Object>,
     pub tiles: Vec<Item>,
+    /// How many are in the tiles, if they are blocks.
+    pub cells: Option<u64>,
     /// Of the newest object or of the pictures.
     pub observed: Option<i64>,
     pub validators: Option<String>,
@@ -790,6 +853,7 @@ impl Core {
             observed: got.observed.or_else(|| newest(&objects)),
             objects,
             tiles: got.tiles,
+            cells: got.cells,
             validators: got.validators,
             from: Origin::Network,
             asked: day.is_some(),
@@ -842,6 +906,7 @@ impl Core {
             stage.put(t)?;
         }
         let (changes, objects, digest) = stage.finish()?;
+        let objects = new.cells.unwrap_or(objects);
         let now = self.now();
         // Another day stands on the map and stays there.
         let past = current.as_ref();
@@ -991,6 +1056,12 @@ impl Core {
                 "pictures come as a database of tiles, not as a file of objects".into(),
             ));
         }
+        if let Some(c) = &e.definition.cells {
+            if format != crate::definition::Format::Geopackage {
+                return Err(Error::Invalid("cells come as a GeoPackage".into()));
+            }
+            return self.file_of_cells(&e, c, file, &mut || true);
+        }
         // One file is one table of many: a version of it would lose the others.
         if e.definition.statistics.is_some() {
             return Err(Error::Invalid(
@@ -1025,6 +1096,102 @@ impl Core {
             r.cause = "file".into();
             Ok(r)
         })
+    }
+
+    /// See [`crate::Engine::import_cells`].
+    pub fn import_cells(
+        &self,
+        id: &str,
+        file: &std::path::Path,
+        go: &mut (dyn FnMut() -> bool + Send),
+    ) -> Result<Run> {
+        let e = self.entry(id)?;
+        if !e.definition.has_data() {
+            return Err(Error::Blocked("unavailable"));
+        }
+        if !e.definition.license.store {
+            return Err(Error::Blocked("license_forbids"));
+        }
+        let Some(c) = &e.definition.cells else {
+            return Err(Error::Invalid("the source has no cells".into()));
+        };
+        self.file_of_cells(&e, c, file, go)
+    }
+
+    fn file_of_cells(
+        &self,
+        e: &Entry,
+        c: &definition::Cells,
+        file: &std::path::Path,
+        go: &mut (dyn FnMut() -> bool + Send),
+    ) -> Result<Run> {
+        let (id, d) = (e.definition.id.as_str(), &e.definition);
+        let cancel = self.begin(id)?;
+        let done = AtomicBool::new(false);
+        // The reading looks only at its flag; somebody has to ask `go`.
+        let out = std::thread::scope(|s| {
+            s.spawn(|| {
+                while !done.load(Relaxed) {
+                    if !go() {
+                        cancel.store(true, Relaxed);
+                    }
+                    std::thread::park_timeout(Duration::from_millis(200));
+                }
+            });
+            let out = self.run_of_file(id, |r| {
+                let _flag = net::Cancelling::new(Some(cancel.clone()));
+                let io = |e: std::io::Error| Failure::from(Error::Other(e.into()));
+                let mut from = std::fs::File::open(file).map_err(io)?;
+                r.bytes = from.metadata().map_err(io)?.len();
+                if r.bytes > 4 * crate::cells::MAX_FILE {
+                    return Err(Failure::new("too_large"));
+                }
+                let got = self.blocks(d, c, &mut from, file);
+                let got = got.inspect_err(|_| r.finished = Some(self.now()))?;
+                (r.read, r.dropped) = (got.read, got.dropped);
+                if got.tiles.is_empty() {
+                    return Err(Failure::new("nothing_readable"));
+                }
+                let content = Content {
+                    objects: Vec::new(),
+                    tiles: got.tiles,
+                    cells: got.cells,
+                    observed: None,
+                    validators: None,
+                    from: Origin::File,
+                    asked: false,
+                };
+                Ok(self.install(id, d, content, r, Some(&cancel))?)
+            });
+            done.store(true, Relaxed);
+            out
+        });
+        self.end(id);
+        out
+    }
+
+    /// Reads a GeoPackage, `.gz` or not, from the disk.
+    fn blocks(
+        &self,
+        d: &Definition,
+        c: &definition::Cells,
+        file: &mut std::fs::File,
+        path: &std::path::Path,
+    ) -> Result<Got, Failure> {
+        let io = |e: std::io::Error| Failure::from(Error::Other(e.into()));
+        let mut got = Got::default();
+        let pack = |path: &std::path::Path, got: &mut Got| {
+            crate::cells::pack(d, c, path, &mut got.read, &mut got.dropped)
+        };
+        let (tiles, cells) = if crate::cells::is_packed(file).map_err(io)? {
+            let mut whole = self.part(&d.id, "unpacked")?;
+            crate::cells::unpack(file, &mut whole.file)?;
+            pack(&whole.path, &mut got)?
+        } else {
+            pack(path, &mut got)?
+        };
+        (got.tiles, got.cells) = (tiles, Some(cells));
+        Ok(got)
     }
 
     /// See [`crate::Engine::import_pictures`].
@@ -1231,6 +1398,7 @@ impl Core {
             observed: newest(&objects),
             objects,
             tiles: Vec::new(),
+            cells: None,
             validators: None,
             from: Origin::File,
             asked: false,
@@ -1286,6 +1454,12 @@ impl Core {
         if let Some(g) = &d.grid {
             let got = job.try_model(g)?;
             (t.bytes, t.read) = (got.bytes, got.read);
+            return Ok(());
+        }
+        if d.cells.is_some() {
+            // Gigabytes: only whether the file is there.
+            let url = job.r.urls.first().ok_or(Failure::new("no_request"))?;
+            t.bytes = job.head(&job.url(url))?.0;
             return Ok(());
         }
         let first = job.r.urls.first().ok_or(Failure::new("no_request"))?;

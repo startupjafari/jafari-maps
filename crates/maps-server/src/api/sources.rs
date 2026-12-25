@@ -609,6 +609,11 @@ pub async fn export(
         if d.shape == definition::Shape::Raster {
             return Err(ApiError::bad_request("pictures are not exported"));
         }
+        if d.cells.is_some() {
+            return Err(ApiError::bad_request(
+                "packed cells are too many for GeoJSON: take the package",
+            ));
+        }
         app.store.audit(e)?;
         let all = dataengine::Query {
             limit: usize::MAX,
@@ -733,6 +738,7 @@ fn imported(q: &Import, file: &[u8]) -> ApiResult<Definition> {
         same_event: None,
         statistics: None,
         event: None,
+        cells: None,
     })
 }
 

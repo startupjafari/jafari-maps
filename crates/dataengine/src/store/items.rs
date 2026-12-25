@@ -45,6 +45,7 @@ pub struct Item {
     pub category: Option<String>,
     pub until: Option<i64>,
     pub bounds: [f64; 4],
+    /// Of a block of cells: how many there are.
     pub names: String,
     pub body: Vec<u8>,
 }
@@ -409,6 +410,13 @@ impl Stage {
         Ok((changes, count, digest))
     }
 
+    /// Of blocks: how many cells all of them have.
+    pub fn cells(&self) -> Result<u64> {
+        let sql = "SELECT coalesce(sum(CAST(names AS INTEGER)), 0) FROM items WHERE till = ?1";
+        let n: i64 = self.c.query_row(sql, [OPEN], |r| r.get(0))?;
+        Ok(n.max(0) as u64)
+    }
+
     pub fn commit(self) -> Result<()> {
         Ok(self.c.execute_batch("COMMIT")?)
     }
@@ -766,6 +774,40 @@ pub fn object(c: &Connection, v: u64, id: &str, now: i64) -> Result<Object> {
     )?;
     let mut rows = q.query(params![id, v as i64, now])?;
     parse(rows.next()?.ok_or(Error::NotFound)?, 0)
+}
+
+/// From the first row to the one behind the last, of all versions.
+pub fn rows(c: &Connection) -> Result<std::ops::Range<i64>> {
+    let sql = "SELECT coalesce(min(row), 0), coalesce(max(row), 0) + 1 FROM items";
+    Ok(c.query_row(sql, [], |r| Ok(r.get(0)?..r.get(1)?))?)
+}
+
+/// Id and body of what a version has in these rows, in no order.
+pub fn each(
+    c: &Connection,
+    v: u64,
+    rows: std::ops::Range<i64>,
+    f: &mut dyn FnMut(&str, &[u8]) -> Result<()>,
+) -> Result<()> {
+    let mut q = c.prepare(
+        "SELECT id, body FROM items WHERE row >= ?2 AND row < ?3 AND since <= ?1 AND till > ?1",
+    )?;
+    let mut rows = q.query([v as i64, rows.start, rows.end])?;
+    while let Some(r) = rows.next()? {
+        f(
+            r.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?,
+            r.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?,
+        )?;
+    }
+    Ok(())
+}
+
+pub fn body(c: &Connection, v: u64, id: &str) -> Result<Option<Vec<u8>>> {
+    Ok(
+        c.prepare_cached("SELECT body FROM items WHERE id = ?1 AND since <= ?2 AND till > ?2")?
+            .query_row(params![id, v as i64], |r| r.get(0))
+            .optional()?,
+    )
 }
 
 /// Ids of what is in a version, for sources with few items.

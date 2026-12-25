@@ -10,16 +10,14 @@
 
 use crate::definition::Raster;
 use crate::formats::FormatError;
-use crate::formats::gpkg::{failed, guard, plain, tables};
+use crate::formats::gpkg::{failed, guard, on_disk, plain, tables};
 use crate::model::View;
 use crate::quality::{Dropped, count};
 use crate::time;
-use rusqlite::limits::Limit;
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, OpenFlags, Row};
+use rusqlite::{Connection, Row};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
-use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -35,8 +33,6 @@ const MAX_GROUPS: usize = 2000;
 const MAX_PICKS: u64 = 100_000;
 /// Seconds of one query.
 const TIME: u64 = 600;
-/// Steps of SQLite between two looks at the clock.
-const STEPS: i32 = 10_000;
 /// A day is over there earlier than here.
 const FUTURE: i64 = 86_400;
 
@@ -79,20 +75,6 @@ pub fn inspect(file: &Path) -> Result<Vec<Contents>, &'static str> {
     Ok(p.contents)
 }
 
-/// The path as an address: nothing in it is an option for SQLite.
-fn address(file: &Path) -> String {
-    let mut out = "file:".to_owned();
-    for b in file.as_os_str().as_encoded_bytes() {
-        match b {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' => {
-                out.push(char::from(*b));
-            }
-            b => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out + "?immutable=1"
-}
-
 fn text<'a>(r: &'a Row, i: usize) -> Result<&'a str, FormatError> {
     match r.get_ref(i).map_err(failed)? {
         ValueRef::Text(t) => std::str::from_utf8(t).map_err(|_| bad()),
@@ -108,45 +90,11 @@ fn number<T: TryFrom<i64>>(r: &Row, i: usize) -> Result<T, FormatError> {
 
 impl Pictures {
     pub fn open(file: &Path) -> Result<Self, FormatError> {
-        let io = |_| FormatError::Storage;
-        let mut head = [0; 100];
-        let mut f = std::fs::File::open(file).map_err(io)?;
-        let bytes = f.metadata().map_err(io)?.len();
-        f.read_exact(&mut head).map_err(|_| bad())?;
-        let page = match u16::from_be_bytes([head[16], head[17]]) {
-            1 => 65_536,
-            n => u64::from(n),
-        };
-        let pages = u32::from_be_bytes([head[28], head[29], head[30], head[31]]);
-        // Also a file that was cut.
-        if !head.starts_with(b"SQLite format 3\0") || bytes < u64::from(pages) * page {
-            return Err(bad());
-        }
-        if bytes > MAX_FILE {
-            return Err(FormatError::TooLarge);
-        }
-        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
-            | OpenFlags::SQLITE_OPEN_NO_MUTEX
-            | OpenFlags::SQLITE_OPEN_URI;
-        let file = std::path::absolute(file).map_err(io)?;
-        let mut c = Connection::open_with_flags(address(&file), flags).map_err(failed)?;
         let (opened, end) = (Instant::now(), Arc::new(AtomicU64::new(TIME)));
         let last = end.clone();
         let stop =
             move || crate::net::cancelled() || opened.elapsed().as_secs() > last.load(Relaxed);
-        c.progress_handler(STEPS, Some(stop)).map_err(failed)?;
-        for (what, most) in [
-            (Limit::SQLITE_LIMIT_LENGTH, MAX_TILE + 10_000),
-            (Limit::SQLITE_LIMIT_COLUMN, 100),
-        ] {
-            c.set_limit(what, most).map_err(failed)?;
-        }
-        c.pragma_update(None, "trusted_schema", false)
-            .map_err(failed)?;
-        c.pragma_update(None, "cell_size_check", true)
-            .map_err(failed)?;
-        let schema = ["sqlite_master", "sqlite_schema"].map(str::to_owned);
-        guard(&mut c, schema.into(), &[])?;
+        let (mut c, bytes) = on_disk(file, MAX_FILE, MAX_TILE + 10_000, stop)?;
         let known = tables(&c).map_err(failed)?;
         let picks = known.contains_key("picks");
         if !known.contains_key("tiles") {

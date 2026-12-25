@@ -122,6 +122,19 @@ pub fn pictures_file(name: &str) -> ApiResult<()> {
     }
 }
 
+/// A table of packed cells for [`Spec::Cells`].
+pub fn cells_file(name: &str) -> ApiResult<()> {
+    let stem = name.strip_suffix(".gz").unwrap_or(name);
+    let stem = stem.strip_suffix(".gpkg");
+    if plain(name, 200) && stem.is_some_and(|s| !s.is_empty()) {
+        Ok(())
+    } else {
+        Err(ApiError::bad_request(
+            "cells are in a file named with latin letters, digits, . _ - and ending in .gpkg or .gpkg.gz",
+        ))
+    }
+}
+
 /// A name that cannot be one of ours is not there; nothing is looked up.
 fn version_name(dataset: &str, version: &str) -> Result<(), Refusal> {
     if plain(dataset, 100) && plain(version, 100) && version != "current" {
@@ -461,6 +474,7 @@ pub async fn package_delete(
 ) -> ApiResult<StatusCode> {
     package_file(&file)
         .or_else(|_| pictures_file(&file))
+        .or_else(|_| cells_file(&file))
         .map_err(|_| ApiError::not_found())?;
     let e = p.event("data.package.delete", ip).target(&file);
     app.files(move |app| {
@@ -498,7 +512,7 @@ pub async fn upload_create(
     Extension(p): Extension<Principal>,
     Body(b): Body<NewUpload>,
 ) -> ApiResult<Response> {
-    if pictures_file(&b.file).is_err() {
+    if pictures_file(&b.file).is_err() && cells_file(&b.file).is_err() {
         package_file(&b.file)?;
     }
     if b.bytes == 0 {
@@ -595,6 +609,7 @@ pub async fn job_create(
             after.as_deref().map_or(Ok(()), package_file)?;
         }
         Spec::Pictures { file, .. } => pictures_file(file)?,
+        Spec::Cells { file, .. } => cells_file(file)?,
         Spec::Download { package } => {
             package_file(package)?;
             if app.config.updates_url.is_none() {

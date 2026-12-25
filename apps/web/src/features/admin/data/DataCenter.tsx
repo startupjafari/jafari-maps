@@ -66,7 +66,7 @@ export function DataCenter({ status }: { status: Live<DataStatus> & { data: Data
   // A job that has just ended changes what is on the disk, and the person may be reading another part of the page.
   useEnded(jobs.data, (ended) => {
     for (const j of ended)
-      if (j.state === 'done') toast({ install: d.doneInstall, pictures: c.done, verify: d.doneVerify, export: d.doneExport, download: u.doneDownload }[j.kind](j.target));
+      if (j.state === 'done') toast({ install: d.doneInstall, pictures: c.done, cells: c.cellsDone, verify: d.doneVerify, export: d.doneExport, download: u.doneDownload }[j.kind](j.target));
       else if (j.state === 'failed') toast(`${d.failedJob(j.target)}. ${j.kind === 'pictures' ? pictureProblem(t, lang, j.error) : problem(t, j.error)}`, { tone: 'error' });
     void refresh();
   });

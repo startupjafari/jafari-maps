@@ -379,6 +379,46 @@ impl Raster {
     }
 }
 
+impl Cells {
+    fn check(&self, d: &Definition) -> Check {
+        let bad = |what: &str| Err(format!("cells: {what}"));
+        let all = crate::cells::RESOLUTIONS;
+        if !all.contains(&self.resolution) {
+            return bad(&format!("resolution: {} to {}", all.start(), all.end()));
+        }
+        let steady = |r: &Request| {
+            r.format == Format::Geopackage
+                && r.urls.len() == 1
+                && r.paging.is_none()
+                && !r.urls.iter().any(|u| u.contains('{'))
+        };
+        if !d.request.as_ref().is_none_or(steady) {
+            return bad("only for one fixed address of the format geopackage");
+        }
+        if d.shape != Shape::Area || d.kind != Kind::Reference {
+            return bad("the shape is area and the kind is reference");
+        }
+        let m = &d.mapping;
+        let path = self.path(d);
+        let own = path.is_some() && m.props.len() == 1 && m.props[0].scale.is_none();
+        if !own || m.id.is_none() || m.classes.as_ref().is_some_and(|c| Some(&*c.path) != path) {
+            return bad("the mapping has an id, one prop without a scale and classes of it");
+        }
+        // Cells have nothing else, and it would be lost without a word.
+        let known = Mapping {
+            records: m.records.clone(),
+            id: m.id.clone(),
+            props: m.props.clone(),
+            classes: m.classes.clone(),
+            ..Mapping::default()
+        };
+        if *m != known || d.event.is_some() || d.statistics.is_some() || d.dedupe_metres.is_some() {
+            return bad("no names, times, filters, events or statistics");
+        }
+        Ok(())
+    }
+}
+
 impl Statistics {
     fn check(&self, d: &Definition, all: bool) -> Check {
         let bad = |what: &str| Err(format!("statistics: {what}"));
@@ -555,6 +595,9 @@ impl Definition {
         }
         if let Some(s) = &self.same_event {
             s.check(&self.mapping, self.shape)?;
+        }
+        if let Some(c) = &self.cells {
+            c.check(self)?;
         }
         if let Some(s) = &self.statistics {
             s.check(self, all)?;

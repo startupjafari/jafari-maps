@@ -22,4 +22,4 @@ export const pictureProblem = (t: Dict, lang: 'kk' | 'ru' | 'en', code: string |
   return code && Object.hasOwn(own, code) ? own[code]! : problem(t, code);
 };
 export const isPictureFile = (file: string | null | undefined) => !!file && /\.sqlite$/.test(file);
-export const jobName = (t: Dict, lang: 'kk' | 'ru' | 'en', kind: Job['kind']) => (kind === 'pictures' ? picturesDict[lang].job : (t.admin.center.job[kind] ?? kind));
+export const jobName = (t: Dict, lang: 'kk' | 'ru' | 'en', kind: Job['kind']) => (kind === 'pictures' ? picturesDict[lang].job : kind === 'cells' ? picturesDict[lang].cellsJob : (t.admin.center.job[kind] ?? kind));

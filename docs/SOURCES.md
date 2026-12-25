@@ -74,6 +74,8 @@
 | Global Dam Watch | `global-dam-watch`, выкл. | 141 | CC BY 4.0 | высота, объём, назначение |
 | HydroLAKES (LakeATLAS) | `hydrolakes-kazakhstan`, выкл. | 12 439, только Казахстан | CC BY 4.0 | глубина, объём |
 | Kontur, 22 км | `kontur-population-world` | да | CC BY 4.0 | население шестиугольниками |
+| Kontur, 3 км | `kontur-population-world-3km`, выкл. | да | CC BY 4.0 | то же, 2 млн ячеек, скачать 188 МБ |
+| Kontur, 400 м | `kontur-population-world-400m`, выкл. | да | CC BY 4.0 | то же, 36 млн ячеек, скачать 2,6 ГБ |
 | Kontur, 400 м | `kontur-population-kazakhstan`, выкл. | 190 663, только Казахстан | CC BY 4.0 | то же, подробно |
 | RGI 7.0 | `rgi-glaciers-central-asia`, выкл. | Тянь-Шань и Джунгарский Алатау | CC BY 4.0 | контур и площадь на ~2000 год |
 | NASA FIRMS, весь мир | `firms-viirs-world` | да | открытые данные NASA | один спутник (NOAA-20) раз в 3 ч |
@@ -298,6 +300,7 @@ WMS `ows.globalfloods.eu/glofas-ows/ows.py`, слой `FloodSummary1_30` («Floo
 - **Global Dam Watch** — <https://www.globaldamwatch.org/database>: «distributed under a free CC BY license».
 - **HydroLAKES / LakeATLAS** — CC BY 4.0, <https://www.hydrosheds.org/hydroatlas>.
 - **Kontur Population** — CC BY, <https://data.humdata.org/dataset/kontur-population-dataset>. Это модель на основе GHSL, зданий и переписей, а не перепись.
+  Наборы 3 км и 400 м — файлы того же выпуска 01.12.2026. При их добавлении 25.12.2026 страница HDX ответила программе `403`, поэтому условия взяты из прежней проверки, сделанной для набора 22 км.
 - **RGI 7.0** — <https://www.glims.org/rgi_user_guide/welcome.html>: «© RGI Consortium – CC BY 4.0». Взят регион 13 (Центральная Азия); Казахстанский Алтай — в регионе 10, его пока нет.
 - **GIBS** — те же условия NASA, что у снега и снимка выше.
 - **GWIS** — CC BY 4.0, <https://gwis.jrc.ec.europa.eu/about-gwis/data-license>.
@@ -356,6 +359,8 @@ CC BY-SA (GEM, рудники, ЮНЕСКО): изменённые данные 
 | `jrc-surface-water` | 441 тайлов | 2,2 | 2,6 | 194,2 | 90 сут |
 | `kontur-population-kazakhstan` | 190 663 | 16,1 | 101,4 | 9,9 | 90 сут |
 | `kontur-population-world` | 70 877 | 6,7 | 38,5 | 6,0 | 90 сут |
+| `kontur-population-world-3km` | 2 043 414 | 188,4 | 9,2 | 4,6 без сети | 90 сут |
+| `kontur-population-world-400m` | 36 056 857 | 2 646,0 | 89,9 | 74 без сети | 90 сут |
 | `metar-weather` | 41 | <0,1 | <0,1 | 1,7 | 30 мин |
 | `metar-world` | 5 142 | 0,4 | 3,1 | 0,7 | 30 мин |
 | `ncei-significant-earthquakes` | 6 637 | 0,4 | 3,0 | 35,1 | 30 сут |
@@ -469,7 +474,7 @@ API v4: <https://data.egov.kz/pages/samples>; без ключа — `403 API key
 Казахстанские порталы проверены бегло: только первые страницы. Panoramax и citybikes не оценивались.
 
 **Больше 100 МБ, нужны согласие и место:** RiverATLAS Казахстана 124,7 МБ, BasinATLAS Казахстана 272 МБ (CC BY 4.0), покрытие дорог HeiGIT 270–686 МБ (ODbL),
-HydroLAKES всего мира около 800 МБ, Kontur всего мира 3 км — 188 МБ и 400 м — 2,6 ГБ, RGI всех регионов около 464 МБ.
+HydroLAKES всего мира около 800 МБ, RGI всех регионов около 464 МБ.
 
 ## Уже в карте
 

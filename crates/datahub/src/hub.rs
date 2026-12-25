@@ -282,6 +282,8 @@ impl Hub {
                 observed: head.observed,
                 fetched: head.fetched,
                 objects: match (head.base, had) {
+                    // The changes are those of blocks.
+                    _ if d.cells.is_some() => self.cells(id, o.bbox)?,
                     (Some(_), Some(h)) => {
                         (h.objects + changes.added).saturating_sub(changes.removed)
                     }
@@ -320,6 +322,16 @@ impl Hub {
         };
         let i = mappackage::create_layers(&files, &records, &meta, &out, key, c)?;
         Ok((out, i))
+    }
+
+    /// How many packed cells a layer has, or its blocks around a box.
+    fn cells(&self, id: &str, bbox: Option<[f64; 4]>) -> Result<u64> {
+        let Some(all) = self.engine.cells(id)? else {
+            return Ok(0);
+        };
+        let blocks = all.overview.level(dataengine::cells::BLOCK).iter();
+        let taken = blocks.filter(|s| bbox.is_none_or(|b| s.cell.touches(b)));
+        Ok(taken.map(|s| u64::from(s.cells)).sum())
     }
 
     pub fn pack_map(

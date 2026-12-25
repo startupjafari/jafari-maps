@@ -325,6 +325,40 @@ impl Cell {
         }
     }
 
+    /// Where among all the parts of its parent of `resolution` this cell is:
+    /// three bits for each resolution between, in the order of the indexes.
+    pub fn place_in(self, resolution: u8) -> u64 {
+        let own = self.resolution();
+        let bits = 3 * u32::from(own.saturating_sub(resolution));
+        self.0 >> (3 * u32::from(FINEST - own)) & ((1 << bits) - 1)
+    }
+
+    /// The cell with this [`Cell::place_in`]; `None`: there is none. Much
+    /// quicker than reading an index.
+    pub fn part_at(self, resolution: u8, place: u64) -> Option<Self> {
+        /// The lowest bit of every digit.
+        const ONES: u64 = 0o111_111_111_111_111;
+        let own = self.resolution();
+        let steps = resolution
+            .checked_sub(own)
+            .filter(|_| resolution <= FINEST)?;
+        let bits = 3 * u32::from(steps);
+        if place >> bits != 0 || place & place >> 1 & place >> 2 & ONES != 0 {
+            return None; // 7 is no digit
+        }
+        // The first digit of a part of a pentagon is never 1.
+        let first = (u64::BITS - place.leading_zeros()).saturating_sub(1) / 3 * 3;
+        if place >> first == 1 && self.is_pentagon() {
+            return None;
+        }
+        let at = 3 * u32::from(FINEST - resolution);
+        let digits = ((1 << bits) - 1) << at;
+        let cleared = self.0 & !(15 << RESOLUTION_AT) & !digits;
+        Some(Self(
+            cleared | u64::from(resolution) << RESOLUTION_AT | place << at,
+        ))
+    }
+
     /// The five or six cells that share an edge with this one.
     pub fn neighbors(self) -> impl Iterator<Item = Self> {
         let (middle, r) = (self.middle(), self.resolution());

@@ -47,6 +47,15 @@ describe('the cache of marks', () => {
     const lone = [side({ at: [180, 1], id: 'n1' }), side({ at: [180, 1], id: 'n1' }, { at: [180, 1], id: 'n2' })] as const;
     expect(joinMarks(...lone, { zoom: 17, among: 1 }).a!.marks.map((m) => m.id)).toEqual(['n1', 'n2']);
   });
+  it('joins the sides of an area that is cut at the 180th meridian', () => {
+    const box = (w: number, e: number) => [[[w, 1], [e, 1], [e, 2], [w, 1]]];
+    const side = (...areas: number[][][][]) => readMarks({ layers: { a: { total: 1, shapes: [{ type: 'area', id: 'n1', coordinates: areas }] } } });
+    const grid = { zoom: 5, among: 1 };
+    const areas = (x: ReturnType<typeof side>, y: ReturnType<typeof side>) => joinMarks(x, y, grid).a!.shapes.map((s) => s.areas);
+    expect(areas(side(box(179, 180)), side(box(-180, -179)))).toEqual([[box(179, 180), box(-180, -179)]]);
+    // A whole one that came twice stays one.
+    expect(areas(side(box(179, 180), box(-180, -179)), side(box(179, 180), box(-180, -179)))).toEqual([[box(179, 180), box(-180, -179)]]);
+  });
   it('does not leave the world', () => {
     expect(widen([-179, -84, 179, 84])).toEqual([-180, -85.0511, 180, 85.0511]);
   });

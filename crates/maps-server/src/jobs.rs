@@ -41,6 +41,11 @@ pub enum Spec {
         file: String,
         source: String,
     },
+    /// A GeoPackage of packed cells as a version of a source.
+    Cells {
+        file: String,
+        source: String,
+    },
     /// A file of the repository of updates.
     Download {
         package: String,
@@ -65,6 +70,7 @@ impl Spec {
         match self {
             Self::Install { .. } => "install",
             Self::Pictures { .. } => "pictures",
+            Self::Cells { .. } => "cells",
             Self::Download { .. } => "download",
             Self::Verify { .. } => "verify",
             Self::Export { .. } => "export",
@@ -75,6 +81,7 @@ impl Spec {
         match self {
             Self::Install { file, .. }
             | Self::Pictures { file, .. }
+            | Self::Cells { file, .. }
             | Self::Download { package: file } => file.clone(),
             Self::Verify { dataset, version }
             | Self::Export {
@@ -87,12 +94,15 @@ impl Spec {
 
     pub fn uses_file(&self, name: &str) -> bool {
         matches!(self, Self::Install { file, .. } | Self::Pictures { file, .. }
-            | Self::Download { package: file } if file == name)
+            | Self::Cells { file, .. } | Self::Download { package: file } if file == name)
     }
 
     pub fn uses_version(&self, id: &str, v: &str) -> bool {
         match self {
-            Self::Install { .. } | Self::Pictures { .. } | Self::Download { .. } => false,
+            Self::Install { .. }
+            | Self::Pictures { .. }
+            | Self::Cells { .. }
+            | Self::Download { .. } => false,
             Self::Verify { dataset, version } => dataset == id && version == v,
             Self::Export {
                 dataset,
@@ -390,7 +400,7 @@ impl Jobs {
     /// named here is deleted meanwhile.
     fn can_do(&self, spec: &Spec) -> Result<(), Refusal> {
         match spec {
-            Spec::Install { file, .. } | Spec::Pictures { file, .. } => {
+            Spec::Install { file, .. } | Spec::Pictures { file, .. } | Spec::Cells { file, .. } => {
                 if !self.packages().join(file).is_file() {
                     return Err(Refusal::NotFound);
                 }
@@ -711,7 +721,8 @@ impl Jobs {
         Ok(())
     }
 
-    fn pictures(
+    /// A file with pictures or cells becomes a version of a source.
+    fn source_from_file(
         &self,
         app: &App,
         job: &Job,
@@ -725,8 +736,11 @@ impl Jobs {
             source,
         };
         let bytes = std::fs::metadata(&path).map_err(io)?.len();
-        // The file stays, and its pictures become as much again.
-        let need = bytes.saturating_add(RESERVE);
+        let cells = matches!(job.spec, Spec::Cells { .. });
+        // The file stays, and its pictures become as much again. A packed
+        // table of cells is about three times as large while it is read.
+        let more = if cells && file.ends_with(".gz") { 4 } else { 1 };
+        let need = bytes.saturating_mul(more).saturating_add(RESERVE);
         let free = disk(&self.data).map_err(io)?.1;
         if need > free {
             return Err(Error::NoSpace { need, free }.into());
@@ -739,7 +753,10 @@ impl Jobs {
             c.progress(part as u64, bytes);
             c.state() == Run::Go
         };
-        let run = engine.import_pictures(source, &path, &mut go);
+        let run = match cells {
+            true => engine.import_cells(source, &path, &mut || go(0, 1)),
+            false => engine.import_pictures(source, &path, &mut go),
+        };
         app.layers_changed();
         let error = match run.map_err(|e| Stop::from(ApiError::from(e)))? {
             r if matches!(r.state, RunState::Done | RunState::Unchanged) => None,
@@ -785,7 +802,9 @@ impl Jobs {
                 activate,
                 ..
             } => self.install(&*app()?, job, file, *allow_older, *activate, c),
-            Spec::Pictures { file, source } => self.pictures(&*app()?, job, (file, source), c),
+            Spec::Pictures { file, source } | Spec::Cells { file, source } => {
+                self.source_from_file(&*app()?, job, (file, source), c)
+            }
             Spec::Download { package } => app()?.download(package, c).map_err(|e| match e {
                 RepoError::Package(e) => Stop::Package(e),
                 e => {
@@ -850,7 +869,7 @@ fn details(j: &Job) -> serde_json::Value {
         d["allow_older"] = (*allow_older).into();
         d["activate"] = (*activate).into();
     }
-    if let Spec::Pictures { source, .. } = &j.spec {
+    if let Spec::Pictures { source, .. } | Spec::Cells { source, .. } = &j.spec {
         d["source"] = source.as_str().into();
     }
     d

@@ -33,6 +33,7 @@
 | `rgi_altai.zip` | RGI 7.0, область 10 | 32 ледника у Белухи, слой упакован заново. CC BY 4.0 |
 | `mining_polygons.gpkg` | PANGAEA 942325 | 12 участков Казахстана; индекс и триггеры убраны. Maus et al., CC BY-SA 4.0 |
 | `kontur_population.gpkg` | Kontur Population, H3 r4, 01.12.2026 | 8 самых населённых шестиугольников; индекс и триггеры убраны. CC BY 4.0 |
+| `kontur_cells.gpkg.gz` | Kontur Population, H3 r8, 01.12.2026 | 4988 ячеек без контуров: Фиджи по обе стороны 180°, центр Алматы, окрестность пятиугольника `830800fffffffff`, 40 самых северных и 40 самых южных. CC BY 4.0 |
 | `metar_world.xml` | `aviationweather.gov/data/cache/metars.cache.xml.gz` | 10 станций `UA…` |
 
 Условия использования — [docs/SOURCES.md](../../../../docs/SOURCES.md).

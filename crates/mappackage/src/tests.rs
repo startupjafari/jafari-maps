@@ -745,7 +745,7 @@ fn layers_round_trip() {
 /// Layer files with statistics are of schema 2: only programs that read them
 /// may take the package. Files of a later schema are not packed at all.
 #[test]
-fn layers_of_the_second_schema() {
+fn layers_of_later_schemas() {
     let w = World::new();
     let pack = |schema: u64| {
         let (id, p) = layer(&w, &definition("stat"), None, b"{}\n");
@@ -760,11 +760,13 @@ fn layers_of_the_second_schema() {
     };
     let (one, _) = pack(1).unwrap();
     assert_eq!(one.platform, "0.3.0");
-    let (two, p) = pack(2).unwrap();
-    assert_eq!(two.platform, env!("CARGO_PKG_VERSION"));
-    let staging = w.b().join("staging");
-    unpack_layers(&p, &staging, &w.trust, &()).unwrap();
-    for schema in [0, 3] {
+    for schema in [2, 3] {
+        let (new, p) = pack(schema).unwrap();
+        assert_eq!(new.platform, env!("CARGO_PKG_VERSION"));
+        let staging = w.b().join("staging").join(schema.to_string());
+        unpack_layers(&p, &staging, &w.trust, &()).unwrap();
+    }
+    for schema in [0, 4] {
         let e = pack(schema).err().unwrap().to_string();
         assert!(e.contains("another format of the layer"), "{e}");
     }
