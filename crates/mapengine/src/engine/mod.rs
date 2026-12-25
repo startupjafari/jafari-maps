@@ -1,0 +1,493 @@
+//! The map: state, tiles and frames. The host calls [`Engine::frame`] when
+//! [`Engine::needs_frame`] says so, fetches [`Engine::wanted`] tiles and hands
+//! them over; nothing here blocks or does I/O.
+
+mod frame;
+mod relief;
+mod tiles;
+
+use crate::anim::{Animation, Inertia};
+use crate::camera::{Camera, Ground, Padding, Projection, View, Viewport, World};
+use crate::cluster::Clustering;
+use crate::cover::Coverage;
+use crate::labels::{Labels, Language};
+use crate::overlay::{Built, Marks, Overlay, Overlays, Styles, Touched};
+use crate::pick::{self, Picked};
+use crate::picture::{Picture, Pictures};
+use crate::relief::{Relief, Store};
+use crate::render::Renderer;
+use crate::rings::Rings;
+use crate::style::{Group, Look, Palette, Theme};
+use crate::terrain::Terrain;
+use geocore::{Class, FeatureId, TileId};
+use geoformat::tile::Tile;
+use std::collections::HashMap;
+use std::sync::Arc;
+use tiles::Slot;
+
+pub struct Engine {
+    camera: Camera,
+    viewport: Viewport,
+    projection: Projection,
+    look: Look,
+    language: Language,
+    data: Coverage,
+    buildings_3d: bool,
+    /// Follows `buildings_3d` smoothly.
+    raise: f32,
+    reduced_motion: bool,
+
+    animation: Option<Animation>,
+    inertia: Option<Inertia>,
+
+    tiles: HashMap<TileId, Slot>,
+    /// Bytes the loaded tiles may take before old ones are dropped.
+    pub budget: usize,
+    frame: u64,
+    wanted: Vec<TileId>,
+    decoded: Vec<(TileId, Arc<Tile>)>,
+
+    labels: Labels,
+    placed_at: f64,
+    placed_view: Option<Camera>,
+    place_again: bool,
+
+    overlays: Overlays,
+    built: Option<Built>,
+    marks: Marks,
+    pictures: Pictures,
+
+    relief: Relief,
+    terrain: Option<Store>,
+    contours: HashMap<TileId, Slot>,
+    terrain_wanted: Vec<TileId>,
+    contours_wanted: Vec<TileId>,
+    /// Terrain drawn in the last frame, the most detailed first.
+    hills: Arc<Vec<(TileId, Arc<Terrain>)>>,
+    /// Height of the camera centre above the sea, metres.
+    base: f64,
+    /// False while the camera keeps the height that a gesture gave it.
+    follow: bool,
+    /// These two follow their switches smoothly.
+    shade: f32,
+    surface: f32,
+    /// Counts changes of tiles and overlays.
+    edition: u64,
+
+    renderer: Renderer,
+    dirty: bool,
+    fading: bool,
+    last: f64,
+}
+
+impl Engine {
+    pub fn new(renderer: Renderer, viewport: Viewport, data: Coverage) -> Self {
+        Self {
+            camera: Camera::default().sanitized(&viewport, Projection::Mercator),
+            viewport,
+            projection: Projection::Mercator,
+            look: Look::default(),
+            language: Language::Ru,
+            data,
+            buildings_3d: true,
+            raise: 1.0,
+            reduced_motion: false,
+            animation: None,
+            inertia: None,
+            tiles: HashMap::new(),
+            budget: 256 << 20,
+            frame: 0,
+            wanted: Vec::new(),
+            decoded: Vec::new(),
+            labels: Labels::default(),
+            placed_at: f64::MIN,
+            placed_view: None,
+            place_again: true,
+            overlays: Overlays::default(),
+            built: None,
+            marks: Marks::default(),
+            pictures: Pictures::default(),
+            relief: Relief::default(),
+            terrain: None,
+            contours: HashMap::new(),
+            terrain_wanted: Vec::new(),
+            contours_wanted: Vec::new(),
+            hills: Arc::default(),
+            base: 0.0,
+            follow: true,
+            shade: 0.0,
+            surface: 0.0,
+            edition: 0,
+            renderer,
+            dirty: true,
+            fading: false,
+            last: 0.0,
+        }
+    }
+
+    // ------------------------------------------------------------- state --
+
+    pub fn camera(&self) -> Camera {
+        self.camera
+    }
+
+    pub fn view(&self) -> View {
+        self.view_of(self.camera)
+    }
+
+    fn view_of(&self, c: Camera) -> View {
+        let view = View::new(c, self.viewport, self.projection);
+        let lift = self.lift(&c);
+        if lift <= 0.0 || view.globe > 0.0 {
+            return view;
+        }
+        view.on(Ground {
+            tiles: self.hills.clone(),
+            base: self.base,
+            lift,
+        })
+    }
+
+    pub fn viewport(&self) -> Viewport {
+        self.viewport
+    }
+
+    fn set(&mut self, c: Camera) {
+        let c = c.sanitized(&self.viewport, self.projection);
+        if c != self.camera {
+            self.camera = c;
+            self.dirty = true;
+        }
+    }
+
+    /// Stops every motion, for example when a finger touches the map.
+    pub fn stop(&mut self) {
+        self.animation = None;
+        self.inertia = None;
+    }
+
+    pub fn jump(&mut self, c: Camera) {
+        self.stop();
+        self.follow = true;
+        self.set(c);
+    }
+
+    pub fn ease(&mut self, c: Camera, now: f64, ms: f64) {
+        self.stop();
+        self.follow = true;
+        let c = c.sanitized(&self.viewport, self.projection);
+        if self.reduced_motion || ms <= 0.0 {
+            return self.set(c);
+        }
+        self.animation = Some(Animation::ease(self.camera, c, now, ms));
+        self.dirty = true;
+    }
+
+    pub fn fly(&mut self, c: Camera, now: f64) {
+        self.stop();
+        self.follow = true;
+        let c = c.sanitized(&self.viewport, self.projection);
+        if self.reduced_motion {
+            return self.set(c);
+        }
+        self.animation = Some(Animation::fly(self.camera, c, now, self.viewport.width));
+        self.dirty = true;
+    }
+
+    /// Where a running animation goes, or the current camera.
+    pub fn target(&self) -> Camera {
+        self.animation.map_or(self.camera, |a| a.target())
+    }
+
+    /// Moves so that the ground at `from` comes to `to` (CSS pixels).
+    pub fn drag(&mut self, from: [f64; 2], to: [f64; 2]) {
+        let view = self.view();
+        if view.ground().is_some() {
+            return self.hold(&view, from, self.camera, to);
+        }
+        let anchor = view.unproject_any(from);
+        self.set(view.center_for_anchor(anchor, to, self.projection));
+    }
+
+    /// Changes zoom, bearing and pitch while the ground at `at` stays put.
+    pub fn adjust(&mut self, at: [f64; 2], zoom: f64, bearing: f64, pitch: f64) {
+        let old = self.view();
+        let mut c = self.camera;
+        c.zoom += zoom;
+        c.bearing += bearing;
+        c.pitch += pitch;
+        let c = c.sanitized(&self.viewport, self.projection);
+        if old.ground().is_some() {
+            return self.hold(&old, at, c, at);
+        }
+        let anchor = old.unproject_any(at);
+        let view = View::new(c, self.viewport, self.projection);
+        self.set(view.center_for_anchor(anchor, at, self.projection));
+    }
+
+    /// Camera `c`, moved so that the ground that `old` shows at `from` comes to
+    /// `to`.
+    fn hold(&mut self, old: &View, from: [f64; 2], mut c: Camera, to: [f64; 2]) {
+        let found = old.cast(from).map_or(0.0, |(p, _)| old.height(p));
+        // A plane near the height of the eye would send the map flying.
+        let height = found.min(old.eye()[2] * 0.6);
+        let metres = height / old.rise.max(1e-12);
+        let anchor = old.unproject_plane(from, height).map(|p| old.world(p));
+        if let Some(anchor) = anchor {
+            for _ in 0..3 {
+                let view = self.view_of(c);
+                let Some(p) = view.unproject_plane(to, metres * view.rise) else {
+                    break;
+                };
+                let at = view.world(p);
+                let dx = anchor.x - at.x;
+                c.center.x += dx - dx.round();
+                c.center.y = (c.center.y + anchor.y - at.y).clamp(0.02, 0.98);
+                c = c.sanitized(&self.viewport, self.projection);
+            }
+        }
+        self.set(c);
+        self.land();
+        self.clear();
+    }
+
+    /// Lets the map glide on; speeds are per millisecond.
+    pub fn fling(&mut self, pan: [f64; 2], zoom: f64, bearing: f64, anchor: [f64; 2], now: f64) {
+        self.stop();
+        if !self.reduced_motion {
+            self.inertia = Some(Inertia {
+                pan,
+                zoom,
+                anchor,
+                bearing,
+                last: now,
+            });
+            self.dirty = true;
+        }
+    }
+
+    pub fn resize(&mut self, width: f64, height: f64, ratio: f64) {
+        let ok = |v: f64| {
+            if v.is_finite() {
+                v.clamp(1.0, 16384.0)
+            } else {
+                1.0
+            }
+        };
+        self.viewport.width = ok(width);
+        self.viewport.height = ok(height);
+        self.viewport.ratio = ratio.clamp(0.5, 8.0);
+        self.dirty = true;
+        self.place_again = true;
+        self.set(self.camera);
+    }
+
+    pub fn set_padding(&mut self, p: Padding) {
+        self.viewport.padding = p;
+        self.dirty = true;
+        self.place_again = true;
+        self.set(self.camera);
+    }
+
+    pub fn set_theme(&mut self, t: Theme) {
+        self.dirty |= t != self.look.theme;
+        self.look.theme = t;
+    }
+
+    pub fn set_language(&mut self, l: Language) {
+        if l != self.language {
+            self.language = l;
+            self.dirty = true;
+            self.place_again = true;
+        }
+    }
+
+    pub fn set_visible(&mut self, g: Group, on: bool) {
+        self.look.visible.0[g as usize] = on;
+        self.restyled();
+    }
+
+    /// 0 hides a group, 1 shows it as it is.
+    pub fn set_opacity(&mut self, g: Group, opacity: f32) {
+        self.look.opacity[g as usize] = opacity.clamp(0.0, 1.0);
+        self.restyled();
+    }
+
+    /// Multiplies the opacity of the group; 0 also hides labels and answers.
+    pub fn set_class_opacity(&mut self, class: Class, opacity: f32) {
+        self.look.set_class_alpha(class, opacity);
+        self.restyled();
+    }
+
+    /// Colours of the application instead of those of a theme.
+    pub fn set_palette(&mut self, t: Theme, p: Palette) {
+        self.look.palettes[t as usize] = p;
+        self.restyled();
+    }
+
+    fn restyled(&mut self) {
+        self.edition += 1;
+        self.dirty = true;
+        self.place_again = true;
+    }
+
+    pub fn set_buildings_3d(&mut self, on: bool) {
+        self.buildings_3d = on;
+        self.dirty = true;
+    }
+
+    /// Borders that the data marks as disputed: dashed or, as at the start,
+    /// like any other.
+    pub fn set_disputed_dashed(&mut self, on: bool) {
+        self.look.disputed_dashed = on;
+        self.dirty = true;
+    }
+
+    pub fn set_projection(&mut self, p: Projection) {
+        self.projection = p;
+        self.dirty = true;
+        self.place_again = true;
+        self.set(self.camera);
+    }
+
+    pub fn set_reduced_motion(&mut self, on: bool) {
+        self.reduced_motion = on;
+    }
+
+    /// Marks have changed: names have to step out of them, and those they hid
+    /// may come back.
+    fn names_give_way(&mut self) {
+        self.place_again |= self.tiles.values().any(|s| matches!(s, Slot::Ready(_)));
+    }
+
+    pub fn set_overlay(&mut self, id: &str, o: Option<Overlay>) {
+        if o.as_ref()
+            .is_none_or(|o| o.kind == crate::overlay::OverlayKind::Points)
+        {
+            self.names_give_way();
+        }
+        self.overlays.set(id, o);
+        self.dirty = true;
+    }
+
+    /// Looks of single parts of an overlay that is already there.
+    pub fn style_overlay(&mut self, id: &str, s: Styles) {
+        self.overlays.style(id, s);
+        self.names_give_way();
+        self.dirty = true;
+    }
+
+    /// Groups crowded points of an overlay that is already there; comes last.
+    pub fn cluster_overlay(&mut self, id: &str, c: Clustering) {
+        self.overlays.cluster(id, c);
+        self.names_give_way();
+        self.dirty = true;
+    }
+
+    /// Draws the ready groups of an overlay as rings; comes after its looks.
+    pub fn ring_overlay(&mut self, id: &str, r: Rings) {
+        self.overlays.ring(id, r);
+        self.names_give_way();
+        self.dirty = true;
+    }
+
+    pub fn set_overlay_opacity(&mut self, id: &str, opacity: f32) {
+        self.overlays.set_opacity(id, opacity);
+        self.names_give_way();
+        if self.pictures.set_opacity(id, opacity) {
+            self.edition += 1;
+        }
+        self.dirty = true;
+    }
+
+    // ---------------------------------------------------------- pictures --
+
+    /// `fresh`: the tiles have other contents than before.
+    pub fn set_picture(&mut self, id: &str, p: Option<Picture>, fresh: bool) {
+        self.pictures.set(id, p, fresh);
+        self.edition += 1;
+        self.dirty = true;
+    }
+
+    /// Drops what is left from before the last change of a layer.
+    pub fn expire_picture(&mut self, id: &str) {
+        self.pictures.expire(id);
+        self.edition += 1;
+        self.dirty = true;
+    }
+
+    /// Tiles of a layer to load, the most important first.
+    pub fn picture_wanted(&self, id: &str) -> &[TileId] {
+        self.pictures.wanted(id)
+    }
+
+    /// A square of RGBA with straight alpha; `None`: nothing here. False when
+    /// the picture has a wrong size.
+    pub fn picture_ready(&mut self, id: &str, tile: TileId, rgba: Option<Vec<u8>>) -> bool {
+        let given = rgba.is_some();
+        let gpu = rgba.and_then(|p| self.renderer.upload_picture(p));
+        let good = gpu.is_some() == given;
+        self.pictures.arrived(id, tile, gpu, self.frame);
+        self.edition += 1;
+        self.dirty = true;
+        good
+    }
+
+    /// Points and groups of overlays near a place on the screen.
+    pub fn overlays_at(&self, at: [f64; 2], radius: f64) -> Vec<Touched> {
+        let at = at.map(|v| v as f32);
+        self.overlays.touched(&self.view(), at, radius as f32)
+    }
+
+    // ----------------------------------------------------------- queries --
+
+    /// Features at a point, topmost first, without repeats.
+    pub fn query(&mut self, at: [f64; 2], radius: f64) -> Vec<Picked> {
+        let view = self.view();
+        let mut out: Vec<Picked> = self
+            .labels
+            .pick(&view, at.map(|v| v as f32), radius as f32)
+            .into_iter()
+            .map(|h| Picked {
+                id: FeatureId(h.id),
+                class: h.class,
+                name: h.name,
+                world: h.world,
+            })
+            .collect();
+        if let Some(ground) = view.unproject_local(at) {
+            let (_, pieces) = self.pieces(&view);
+            let found = pieces.into_iter().rev().find(|p| {
+                let (o, side) = crate::cover::local_rect(&view, p.place);
+                let u = [0, 1].map(|i| ((ground[i] - o[i]) / side * 4096.0) as f32);
+                u[0] >= p.clip[0] && u[1] >= p.clip[1] && u[0] < p.clip[2] && u[1] < p.clip[3]
+            });
+            if let Some(p) = found
+                && let Some(tile) = self.decode(p.place.id)
+            {
+                out.extend(pick::pick(
+                    &view,
+                    &p,
+                    &tile,
+                    &self.rows(),
+                    self.growth(),
+                    at,
+                    radius,
+                    self.language,
+                ));
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        out.retain(|p| self.look.class_alpha(p.class) > 0.0 && seen.insert((p.id, p.class)));
+        out
+    }
+
+    /// Texts on the screen now.
+    pub fn visible_labels(&self) -> Vec<String> {
+        self.labels.visible().map(|l| l.0.to_owned()).collect()
+    }
+
+    pub fn world_at(&self, at: [f64; 2]) -> World {
+        self.view().unproject_any(at)
+    }
+}

@@ -1,0 +1,209 @@
+//! Tiles of the map: arrival, choice for a view, eviction.
+
+use super::Engine;
+use crate::camera::View;
+use crate::cover::{Piece, Placement, WORLD_ZOOM, cover, resolve};
+use crate::prepare::{LabelSource, Prepared, prepare_blob};
+use crate::relief;
+use crate::render::GpuTile;
+use geocore::TileId;
+use geoformat::tile::Tile;
+use std::sync::Arc;
+
+pub(super) enum Slot {
+    Ready(Box<Loaded>),
+    /// The server has nothing here.
+    Empty,
+    /// The data is damaged; asking again would not help.
+    Broken,
+}
+
+pub(super) struct Loaded {
+    pub(super) gpu: GpuTile,
+    pub(super) labels: Vec<Arc<LabelSource>>,
+    pub(super) blob: Vec<u8>,
+    pub(super) used: u64,
+}
+
+impl Loaded {
+    fn bytes(&self) -> usize {
+        self.gpu.bytes + self.blob.len()
+    }
+}
+
+impl Engine {
+    /// Tiles to load, the most important first. A tile that disappears from
+    /// this list is no longer needed: its download may be cancelled.
+    pub fn wanted(&self) -> &[TileId] {
+        &self.wanted
+    }
+
+    /// A tile prepared by [`crate::prepare::prepare`] elsewhere.
+    pub fn tile_ready(&mut self, id: TileId, p: Prepared, blob: Vec<u8>) {
+        let slot = self.loaded(p, blob);
+        self.arrived(id, slot);
+    }
+
+    pub(super) fn loaded(&self, p: Prepared, blob: Vec<u8>) -> Slot {
+        Slot::Ready(Box::new(Loaded {
+            gpu: self.renderer.upload(&p),
+            labels: p.labels.into_iter().map(Arc::new).collect(),
+            blob,
+            used: self.frame,
+        }))
+    }
+
+    /// A blob as the server sent it; prepared on this thread.
+    pub fn tile_blob(&mut self, id: TileId, blob: Vec<u8>) -> geoformat::Result<()> {
+        match prepare_blob(id.z, &blob) {
+            Ok(p) => {
+                self.tile_ready(id, p, blob);
+                Ok(())
+            }
+            Err(e) => {
+                self.tile_broken(id);
+                Err(e)
+            }
+        }
+    }
+
+    pub fn tile_empty(&mut self, id: TileId) {
+        self.arrived(id, Slot::Empty);
+    }
+
+    pub fn tile_broken(&mut self, id: TileId) {
+        self.arrived(id, Slot::Broken);
+    }
+
+    pub(super) fn arrived(&mut self, id: TileId, s: Slot) {
+        self.wanted.retain(|w| *w != id);
+        self.tiles.insert(id, s);
+        self.decoded.retain(|d| d.0 != id);
+        self.edition += 1;
+        self.dirty = true;
+        self.place_again = true;
+    }
+
+    fn drawable(&self, id: TileId) -> bool {
+        match self.tiles.get(&id) {
+            Some(Slot::Ready(_)) => true,
+            // An empty overview tile means no data, not empty land.
+            Some(Slot::Empty) => id.z > WORLD_ZOOM && self.data.touches(id),
+            _ => false,
+        }
+    }
+
+    pub(super) fn pieces(&self, view: &View) -> (Vec<Placement>, Vec<Piece>) {
+        let want = cover(view, &self.data);
+        let mut pieces = resolve(&want, |id| self.drawable(id));
+        pieces.retain(|p| matches!(self.tiles.get(&p.place.id), Some(Slot::Ready(_))));
+        (want, pieces)
+    }
+
+    pub(super) fn update_wanted(&mut self, want: &[Placement]) {
+        let mut list: Vec<TileId> = Vec::new();
+        for p in want {
+            let id = self.data.source(p.id);
+            if self.tiles.contains_key(&id) || list.contains(&id) {
+                continue;
+            }
+            // With nothing at all to show here, a coarse tile comes first.
+            let up = |n: u8| TileId {
+                z: id.z - n,
+                x: id.x >> n,
+                y: id.y >> n,
+            };
+            let known = (1..=id.z.min(6)).any(|n| self.drawable(up(n)));
+            if !known && id.z >= self.data.min_zoom + 3 {
+                let coarse = up(3);
+                if !self.tiles.contains_key(&coarse) && !list.contains(&coarse) {
+                    list.insert(0, coarse);
+                }
+            }
+            list.push(id);
+        }
+        self.wanted = list;
+    }
+
+    pub(super) fn evict(&mut self) {
+        let mut total = 0;
+        // Last use, kind, tile, size.
+        let mut old: Vec<(u64, u8, TileId, usize)> = Vec::new();
+        for (kind, map) in [(0, &self.tiles), (1, &self.contours)] {
+            for (id, s) in map {
+                let Slot::Ready(t) = s else {
+                    total += 64;
+                    continue;
+                };
+                total += t.bytes();
+                if t.used < self.frame {
+                    old.push((t.used, kind, *id, t.bytes()));
+                }
+            }
+        }
+        for (id, s) in self.terrain.iter().flat_map(|t| &t.tiles) {
+            let relief::Slot::Ready(h) = s else {
+                total += 64;
+                continue;
+            };
+            total += h.bytes();
+            if h.used < self.frame {
+                old.push((h.used, 2, *id, h.bytes()));
+            }
+        }
+        if total <= self.budget {
+            return;
+        }
+        old.sort_unstable();
+        for (_, kind, id, bytes) in old {
+            if total <= self.budget {
+                break;
+            }
+            total -= bytes;
+            match (kind, &mut self.terrain) {
+                (0, _) => drop(self.tiles.remove(&id)),
+                (1, _) => drop(self.contours.remove(&id)),
+                (_, Some(t)) => drop(t.tiles.remove(&id)),
+                _ => {}
+            }
+        }
+    }
+
+    pub fn tile_count(&self) -> usize {
+        self.tiles
+            .values()
+            .filter(|s| matches!(s, Slot::Ready(_)))
+            .count()
+    }
+
+    pub fn gpu_bytes(&self) -> usize {
+        let tiles: usize = self
+            .tiles
+            .values()
+            .chain(self.contours.values())
+            .map(|s| {
+                if let Slot::Ready(t) = s {
+                    t.gpu.bytes
+                } else {
+                    0
+                }
+            })
+            .sum();
+        tiles + self.terrain_bytes() + self.pictures.bytes() + self.renderer.shared_bytes()
+    }
+
+    pub(super) fn decode(&mut self, id: TileId) -> Option<Arc<Tile>> {
+        if let Some((_, t)) = self.decoded.iter().find(|d| d.0 == id) {
+            return Some(t.clone());
+        }
+        let Some(Slot::Ready(t)) = self.tiles.get(&id) else {
+            return None;
+        };
+        let tile = Arc::new(Tile::from_blob(&t.blob).ok()?);
+        if self.decoded.len() >= 4 {
+            self.decoded.remove(0);
+        }
+        self.decoded.push((id, tile.clone()));
+        Some(tile)
+    }
+}

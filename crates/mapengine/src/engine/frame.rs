@@ -1,0 +1,236 @@
+//! One frame: what moves, what is due, and what the renderer gets.
+
+use super::Engine;
+use super::tiles::Slot;
+use crate::camera::{View, smoothstep};
+use crate::cover::Piece;
+use crate::labels::Scene;
+use crate::prepare::LabelSource;
+use crate::render::{Frame, ReliefFrame};
+use crate::style::{self, Row};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
+
+/// Labels are placed again at most this often while the map moves, ms.
+const PLACE_EVERY: f64 = 180.0;
+
+/// Pictures may take this part of the budget, on top of it.
+const PICTURE_SHARE: usize = 4;
+
+impl Engine {
+    /// Identity of everything that lies on the ground, see
+    /// [`ReliefFrame::key`].
+    fn flat_key(&self, view: &View, pieces: &[Piece], contours: &[Piece], shade: f32) -> u64 {
+        let mut h = DefaultHasher::new();
+        let c = &view.camera;
+        let (v, p) = (&view.viewport, &view.viewport.padding);
+        for f in [
+            c.center.x, c.center.y, c.zoom, c.bearing, c.pitch, v.width, v.height, v.ratio, p.top,
+            p.right, p.bottom, p.left, self.base, view.rise,
+        ] {
+            f.to_bits().hash(&mut h);
+        }
+        for p in pieces.iter().chain(contours) {
+            (p.place, p.clip.map(f32::to_bits)).hash(&mut h);
+        }
+        (self.edition, self.look.theme as u8).hash(&mut h);
+        (shade.to_bits(), contours.len(), self.growth() > 0.0).hash(&mut h);
+        h.finish().max(1)
+    }
+
+    /// True while the camera moves by itself.
+    pub fn moving(&self) -> bool {
+        self.animation.is_some() || self.inertia.is_some()
+    }
+
+    /// False when the picture on the screen is up to date.
+    pub fn needs_frame(&self) -> bool {
+        self.dirty || self.fading || self.moving()
+    }
+
+    fn advance(&mut self, now: f64) {
+        if let Some(a) = self.animation {
+            self.set(a.at(now));
+            self.clear();
+            if a.finished(now) {
+                self.animation = None;
+            }
+            self.dirty = true;
+        }
+        if let Some(mut i) = self.inertia {
+            if let Some((pan, zoom, bearing)) = i.step(now) {
+                if pan != [0.0; 2] {
+                    self.drag(i.anchor, [i.anchor[0] + pan[0], i.anchor[1] + pan[1]]);
+                }
+                if zoom != 0.0 || bearing != 0.0 {
+                    self.adjust(i.anchor, zoom, bearing, 0.0);
+                }
+                self.inertia = Some(i);
+            } else {
+                self.inertia = None;
+            }
+        }
+    }
+
+    pub(super) fn growth(&self) -> f64 {
+        let c = &self.camera;
+        smoothstep(14.2, 15.4, c.zoom) * smoothstep(1.0, 24.0, c.pitch) * f64::from(self.raise)
+    }
+
+    pub(super) fn rows(&self) -> Vec<Row> {
+        style::rows(&self.look, self.camera.zoom as f32)
+    }
+
+    /// Draws one frame. `now` is any monotonic clock in milliseconds.
+    pub fn frame(&mut self, now: f64, target: &wgpu::TextureView, size: [u32; 2]) {
+        let ms = (now - self.last).clamp(0.0, 100.0) as f32;
+        self.last = now;
+        self.advance(now);
+        self.frame += 1;
+        self.dirty = false;
+
+        let goal = f32::from(u8::from(self.buildings_3d));
+        let step = if self.reduced_motion { 1.0 } else { ms / 350.0 };
+        self.raise += (goal - self.raise).clamp(-step, step);
+        let mut rising = self.raise != goal;
+        rising |= self.step_relief(step, f64::from(ms));
+
+        let view = self.view();
+        let contours = self.update_relief(&view);
+        // The ground may have just appeared.
+        let view = self.view();
+        let (want, pieces) = self.pieces(&view);
+        self.update_wanted(&want);
+        for p in &pieces {
+            if let Some(Slot::Ready(t)) = self.tiles.get_mut(&p.place.id) {
+                t.used = self.frame;
+            }
+        }
+        self.evict();
+        let shown_pictures = self
+            .pictures
+            .update(&view, self.frame, self.budget / PICTURE_SHARE);
+
+        let turning = self.overlays.animate(&view, ms, self.reduced_motion);
+        let moved = self.placed_view != Some(self.camera);
+        let waiting =
+            (self.place_again || moved) && now - self.placed_at < PLACE_EVERY && self.moving();
+        let placing = (self.place_again || moved)
+            && now - self.placed_at
+                >= PLACE_EVERY.min(if self.moving() { PLACE_EVERY } else { 60.0 });
+        let marks = if placing {
+            self.overlays.covered(&view)
+        } else {
+            Vec::new()
+        };
+        let scene = Scene {
+            view: &view,
+            look: &self.look,
+            language: self.language,
+            marks: &marks,
+        };
+        if placing {
+            let sources: Vec<(Piece, &[Arc<LabelSource>])> = pieces
+                .iter()
+                .map(|p| (p, &self.tiles))
+                .chain(contours.iter().map(|p| (p, &self.contours)))
+                .filter_map(|(p, from)| match from.get(&p.place.id) {
+                    Some(Slot::Ready(t)) => Some((*p, &t.labels[..])),
+                    _ => None,
+                })
+                .collect();
+            self.labels.place(&scene, &sources);
+            self.placed_at = now;
+            self.placed_view = Some(self.camera);
+            self.place_again = false;
+        }
+        let fading = self.labels.fade(ms, self.reduced_motion);
+        // Another frame is due while labels fade or wait for placement.
+        self.fading = fading
+            || turning
+            || rising
+            || waiting
+            || self.place_again
+            || self.placed_view != Some(self.camera);
+
+        let still = !self.moving() && !moved;
+        let mut quads = self.labels.emit(&scene, still);
+        for attempt in 0..2 {
+            if attempt > 0 {
+                quads = self.labels.emit(&scene, still);
+            }
+            self.marks.clear();
+            self.overlays
+                .points(&view, &mut self.labels, &mut self.marks);
+            // Sprites found before a restart are stale: lay out again.
+            if !std::mem::take(&mut self.labels.atlas.restarted) {
+                break;
+            }
+        }
+        self.renderer.update_atlas(&mut self.labels.atlas);
+
+        if let Some(b) = self.overlays.rebuild(&view, self.built.as_ref()) {
+            self.renderer.update_overlay(&b);
+            self.built = Some(b);
+            self.edition += 1;
+        }
+
+        let rows = self.rows();
+        let growth = self.growth() as f32;
+        let shade = self.shade_strength(&view);
+        let exaggeration = self.exaggeration();
+        let shown = self.relief_shown();
+        let key = self.flat_key(&view, &pieces, &contours, shade);
+        let relief = self
+            .terrain
+            .as_ref()
+            .filter(|_| shown)
+            .map(|store| ReliefFrame {
+                plots: store
+                    .places(&view, view.ground().is_some())
+                    .into_iter()
+                    .map(|p| store.plot(p))
+                    .collect(),
+                contours: contours
+                    .iter()
+                    .filter_map(|p| match self.contours.get(&p.place.id) {
+                        Some(Slot::Ready(t)) => Some((*p, &t.gpu)),
+                        _ => None,
+                    })
+                    .collect(),
+                floors: pieces.iter().map(|p| store.plot(p.place)).collect(),
+                shade,
+                exaggeration,
+                key,
+            });
+        let tiles = &self.tiles;
+        let frame = Frame {
+            relief,
+            view: &view,
+            look: &self.look,
+            rows: &rows,
+            pieces: pieces
+                .iter()
+                .filter_map(|p| match tiles.get(&p.place.id) {
+                    Some(Slot::Ready(t)) => Some((*p, &t.gpu)),
+                    _ => None,
+                })
+                .collect(),
+            growth,
+            overlay: self.built.as_ref().filter(|b| !b.steps.is_empty()),
+            quads: &quads,
+            sheets: self.pictures.sheets(&shown_pictures),
+            marks: &self.marks,
+        };
+        self.renderer.draw(&frame, target, size);
+    }
+
+    /// True when everything the view needs is loaded and drawn.
+    pub fn idle(&self) -> bool {
+        !self.needs_frame()
+            && self.wanted.is_empty()
+            && self.terrain_wanted.is_empty()
+            && self.contours_wanted.is_empty()
+            && self.pictures.complete()
+    }
+}
