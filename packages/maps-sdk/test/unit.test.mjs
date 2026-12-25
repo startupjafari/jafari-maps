@@ -63,6 +63,22 @@ test('empty, ready and damaged tiles', async () => {
   assert.deepEqual(s.log.toSorted(), [['broken', 1, 0, 1], ['empty', 1, 0, 0], ['error', 'tile'], ['ready', 1, 1, 0]]);
 });
 
+test('a server that limits its clients is left alone for the time it names', async () => {
+  let limited = true;
+  const s = setup(() => (limited ? new Response('', { status: 429, headers: { 'retry-after': '2' } }) : body(1)));
+  s.loader.update(Uint32Array.from([1, 0, 0]));
+  await tick();
+  s.time.now = 1900;
+  s.loader.update(Uint32Array.from([1, 0, 0, 1, 1, 0]));
+  assert.deepEqual([s.calls.length, s.log], [1, []], 'nor for other tiles, and it is not an outage');
+  limited = false;
+  s.time.now = 2001;
+  s.loader.update(Uint32Array.from([1, 0, 0, 1, 1, 0]));
+  await tick();
+  assert.deepEqual(s.log.toSorted(), [['ready', 1, 0, 0], ['ready', 1, 1, 0]]);
+  s.loader.close();
+});
+
 test('failures are retried later and reported once', async () => {
   let up = false;
   const s = setup(() => (up ? body(1) : new Response('', { status: 503 })));

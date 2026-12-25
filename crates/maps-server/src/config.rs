@@ -87,6 +87,10 @@ pub struct Limits {
     /// Search and routing requests per minute from one address.
     pub ip_heavy_per_min: u32,
     pub user_per_min: u32,
+    /// Tiles, pictures and terrain of the map. Counted apart: one turn of the
+    /// globe asks for hundreds of them, and that must not stop the search.
+    pub ip_tiles_per_min: u32,
+    pub user_tiles_per_min: u32,
     pub user_heavy_per_min: u32,
     /// Failed sign-ins from one address before it has to wait.
     pub login_failures: u32,
@@ -148,6 +152,8 @@ impl Default for Limits {
             ip_per_min: 6000,
             ip_heavy_per_min: 300,
             user_per_min: 12_000,
+            ip_tiles_per_min: 60_000,
+            user_tiles_per_min: 60_000,
             user_heavy_per_min: 600,
             login_failures: 10,
             max_connections: 4096,

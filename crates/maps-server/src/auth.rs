@@ -366,9 +366,21 @@ fn limited(app: &App, seconds: u64) -> ApiError {
 fn check_limits(app: &App, p: &Principal, ip: IpAddr, access: Access) -> ApiResult<()> {
     let l = &app.config.limits;
     let heavy = matches!(access, Access::Map { heavy: true, .. });
+    let tile = matches!(
+        access,
+        Access::Map {
+            scope: Some(Scope::Tiles),
+            heavy: false
+        }
+    );
     let ip = ip_bucket(ip);
     let take = |c, n| app.limiter.take(c, n).map_err(|s| limited(app, s));
     match p {
+        Principal::Anonymous if tile => take(Client::IpTiles(ip), l.ip_tiles_per_min)?,
+        Principal::User { account, .. } if tile => {
+            let id = account.user.id.clone();
+            take(Client::UserTiles(id), l.user_tiles_per_min)?;
+        }
         Principal::Anonymous => {
             take(Client::Ip(ip), l.ip_per_min)?;
             if heavy {

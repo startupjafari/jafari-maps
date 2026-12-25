@@ -15,10 +15,13 @@ it('waits longer each time, as long as the server asks, and not for ever', () =>
   expect(nextTry(preparing(3600), 0)).toBeNull();
 });
 
-it('does not come back by itself to a server that is overloaded or limits its clients', () => {
-  for (const [code, status] of [['rate_limited', 429], ['overloaded', 503], ['timeout', 503], ['source_unavailable', 503], ['offline', 0], ['not_found', 404]] as const)
+it('does not come back by itself to a server that is overloaded', () => {
+  for (const [code, status] of [['overloaded', 503], ['timeout', 503], ['source_unavailable', 503], ['offline', 0], ['not_found', 404]] as const)
     expect(nextTry(new ApiError(code, status, '', 1), 0), code).toBeNull();
   expect(nextTry(new Error('preparing'), 0)).toBeNull();
+  const limited = (after: number | null) => new ApiError('rate_limited', 429, '', after);
+  expect([0, 2, 3].map((n) => nextTry(limited(1), n))).toEqual([1000, 1000, null]);
+  expect([nextTry(limited(null), 0), nextTry(limited(60), 0)]).toEqual([null, null]);
 });
 
 it('asks for the first catalogue soon but later each time, and not before the server wants to be asked', () => {
@@ -87,11 +90,26 @@ it('stops when another thing is chosen or the card is closed', async () => {
 });
 
 it('asks once when the answer is another error, also after a wait', async () => {
-  const load = vi.fn().mockRejectedValueOnce(preparing()).mockRejectedValue(new ApiError('rate_limited', 429, '', 1));
+  const load = vi.fn().mockRejectedValueOnce(preparing()).mockRejectedValue(new ApiError('overloaded', 503, '', 1));
   const { result } = await hook(load);
   await pass(600_000);
   expect(load).toHaveBeenCalledTimes(2);
-  expect(result.current).toMatchObject({ waiting: false, error: { code: 'rate_limited' } });
+  expect(result.current).toMatchObject({ waiting: false, error: { code: 'overloaded' } });
+});
+
+it('waits for a short limit without a word, and tells only when it does not end', async () => {
+  const limited = new ApiError('rate_limited', 429, '', 1);
+  const load = vi.fn().mockRejectedValueOnce(limited).mockResolvedValue('found');
+  const { result } = await hook(load);
+  await pass(500);
+  expect(result.current).toMatchObject({ loading: true, error: null });
+  await pass(1000);
+  expect(result.current).toMatchObject({ loading: false, error: null, data: 'found' });
+  load.mockRejectedValue(limited);
+  act(() => result.current.reload());
+  await pass(60_000);
+  expect(load).toHaveBeenCalledTimes(6);
+  expect(result.current).toMatchObject({ loading: false, error: { code: 'rate_limited' } });
 });
 
 it('marks that ran out of time are asked for soon, a busy server is not', () => {

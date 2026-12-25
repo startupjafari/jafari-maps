@@ -607,6 +607,25 @@ async fn addresses_are_limited_separately() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_map_full_of_tiles_does_not_stop_the_search() {
+    let s = TestServer::with(|_, c| {
+        (c.limits.ip_tiles_per_min, c.limits.user_tiles_per_min) = (12, 12); // a burst of 2
+    })
+    .await;
+    let tile = "/api/v1/tiles/none/1/0/0/0";
+    for mut c in [s.client(), s.org("owner").await] {
+        let mut codes = Vec::new();
+        for _ in 0..3 {
+            codes.push(c.get(tile).await.status);
+        }
+        assert_eq!(codes, [404, 404, 429]);
+        // The search has a limit of its own, and so has everything else.
+        assert_eq!(c.get("/api/v1/search?q=x").await.status, 404);
+        assert_eq!(c.get("/api/v1/datasets").await.status, 200);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn own_password_and_factor_are_not_changed_as_an_administrator() {
     let s = TestServer::new().await;
     let mut owner = s.org("owner").await;

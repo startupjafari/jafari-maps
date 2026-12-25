@@ -40,6 +40,8 @@ export class TileLoader {
   private wanted: Uint32Array = new Uint32Array();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
+  /** The server asked to wait: until then nothing is asked for, not only the refused tile. */
+  private quiet = 0;
   /** One report per outage, not one per tile. */
   private failing = false;
 
@@ -72,6 +74,7 @@ export class TileLoader {
   /** The network is back or the user signed in: do not wait any longer. */
   retryNow(): void {
     for (const a of this.retry.values()) a.after = 0;
+    this.quiet = 0;
     this.pump();
   }
 
@@ -87,6 +90,10 @@ export class TileLoader {
     if (this.closed) return;
     clearTimeout(this.timer);
     const now = this.clock();
+    if (this.quiet > now) {
+      this.timer = setTimeout(() => this.pump(), Math.max(this.quiet - now, 20));
+      return;
+    }
     let next = Infinity;
     for (let i = 0; i < this.wanted.length && this.active.size < this.parallel; i += 3) {
       const [z, x, y] = [this.wanted[i]!, this.wanted[i + 1]!, this.wanted[i + 2]!];
@@ -107,6 +114,14 @@ export class TileLoader {
       const res = await this.request(this.url(z, x, y), { headers: this.headers, signal: abort.signal });
       if (res.status === 204 || res.status === 404) {
         if (current()) this.done(key, () => this.sink.empty(z, x, y));
+        return;
+      }
+      if (res.status === 429) {
+        const wait = Number(res.headers.get('retry-after')) || 1;
+        this.quiet = Math.max(this.quiet, this.clock() + Math.min(wait, 60) * 1000);
+        // Not a failure of the tile, and nothing to report: it comes a little later.
+        if (current()) this.active.delete(key);
+        this.pump();
         return;
       }
       if (!res.ok) throw new HttpError(res.status);

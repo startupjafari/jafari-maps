@@ -2,7 +2,7 @@ import type { DatasetInfo, LngLat } from '@jafari/maps';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, getDatasets, getElevations, isAbort, type Profile } from './api';
 import type { Bounds } from '@jafari/maps';
-import { nextTry } from './retry';
+import { isMoment, nextTry } from './retry';
 import { createStore, useStore } from './store';
 import { frameOf, getWorld, homeOf, isWorld, world } from './world';
 
@@ -35,6 +35,8 @@ export function useLoad<T>(key: string | null, load: (signal: AbortSignal) => Pr
           if (ctl.signal.aborted || isAbort(e)) return;
           const pause = nextTry(e, tries++);
           if (pause !== null) timer = setTimeout(run, pause);
+          // It is still loading, only a little longer.
+          if (pause !== null && isMoment(e)) return;
           setState({ key, error: e instanceof ApiError ? e : new ApiError('client', 0, String(e)), waiting: pause !== null });
         },
       );

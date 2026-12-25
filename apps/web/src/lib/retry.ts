@@ -4,10 +4,17 @@ import { ApiError } from './api';
 export const PAUSES = [2, 4, 8, 15, 30, 45, 60, 60];
 /** A server that wants to be left alone for longer is asked by the reader only. */
 const PATIENCE = 300;
+/** A limit that ends so soon is waited for in silence, a few times. */
+const MOMENT = 10;
+const MOMENTS = 3;
+
+/** The server named a short time after which it answers again: the reader need not press anything. */
+export const isMoment = (e: unknown): e is ApiError => e instanceof ApiError && e.code === 'rate_limited' && e.retryAfter !== null && e.retryAfter <= MOMENT;
 
 /** Milliseconds before the next try by itself, `null` when there is none. Only `preparing` is worth
- *  it: a server that is overloaded or limits its clients must not be asked more often. */
+ *  it, and a limit that ends in seconds: a server that is overloaded must not be asked more often. */
 export function nextTry(e: unknown, tries: number): number | null {
+  if (isMoment(e)) return tries < MOMENTS ? e.retryAfter! * 1000 : null;
   if (!(e instanceof ApiError) || e.code !== 'preparing') return null;
   const pause = PAUSES[tries];
   if (pause === undefined || (e.retryAfter ?? 0) > PATIENCE) return null;

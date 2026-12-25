@@ -214,10 +214,12 @@ fn make_room<K: Clone + Eq + std::hash::Hash, V>(
 pub enum Client {
     Ip(IpAddr),
     IpHeavy(IpAddr),
+    IpTiles(IpAddr),
     /// Requests with a bad cookie or key.
     IpBadAuth(IpAddr),
     User(String),
     UserHeavy(String),
+    UserTiles(String),
     Key(String),
     /// Work paid for by its size: see [`crate::auth::Toll`].
     IpWork(IpAddr),
