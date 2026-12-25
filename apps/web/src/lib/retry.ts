@@ -22,3 +22,11 @@ export function catalogTry(e: ApiError, tries: number, known: boolean, spread = 
   const pause = (passing && PAUSES[tries]) || 60;
   return Math.max(pause * (1 + spread / 4), Math.min(HOUR, e.retryAfter ?? 0)) * 1000;
 }
+
+/** Milliseconds before the marks are asked for again, `null` when not by itself. An answer that ran out of time has left what it read
+ *  in memory, so the next one is quick: it is asked for soon, then ever more seldom. Other failures wait 20 s or longer. */
+export function marksTry(e: ApiError, tries: number, spread = Math.random()): number | null {
+  if (e.code === 'preparing') return nextTry(e, tries);
+  const pause = e.code === 'timeout' ? Math.min(20, 5 * 2 ** tries) * (1 + spread / 4) : 20;
+  return Math.max(pause, e.retryAfter ?? 0) * 1000;
+}

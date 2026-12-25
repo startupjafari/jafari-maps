@@ -6,7 +6,7 @@ import { type CatalogLayer, getMarks, type LayerMarks, layerParam, NO_MARKS } fr
 import { useDataset } from '../../lib/data';
 import { seen } from '../../lib/geo';
 import { MAX_LAYERS, useNav } from '../../lib/nav';
-import { nextTry, PAUSES } from '../../lib/retry';
+import { marksTry, PAUSES } from '../../lib/retry';
 import { createStore, useStore } from '../../lib/store';
 import { mapArea, useMap } from '../../map/controller';
 import { MarkCache, type View, widen } from './cache';
@@ -155,7 +155,7 @@ export function useMarkLoader() {
           if (running.current === mine) running.current = null;
           if (ctl.signal.aborted || isAbort(e)) return;
           const error = e instanceof ApiError ? e : new ApiError('client', 0, String(e));
-          const pause = error.code === 'preparing' ? nextTry(error, tries++) : Math.max(20, error.retryAfter ?? 0) * 1000;
+          const pause = marksTry(error, tries++);
           marksStore.set({ loading: false, error, waiting: pause !== null });
           // What is on the map stays; the next attempt comes by itself.
           if (pause !== null) retry.current = setTimeout(run, pause);

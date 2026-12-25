@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from './api';
-import { catalogTry, nextTry, PAUSES } from './retry';
+import { catalogTry, marksTry, nextTry, PAUSES } from './retry';
 
 const preparing = (after: number | null = null) => new ApiError('preparing', 503, '', after);
 
@@ -92,4 +92,11 @@ it('asks once when the answer is another error, also after a wait', async () => 
   await pass(600_000);
   expect(load).toHaveBeenCalledTimes(2);
   expect(result.current).toMatchObject({ waiting: false, error: { code: 'rate_limited' } });
+});
+
+it('marks that ran out of time are asked for soon, a busy server is not', () => {
+  const failed = (code: string, after: number | null = null) => new ApiError(code, 503, '', after);
+  expect([0, 1, 2, 3, 50].map((n) => marksTry(failed('timeout', 5), n, 0))).toEqual([5000, 10_000, 20_000, 20_000, 20_000]);
+  expect([marksTry(failed('timeout', 90), 0, 0), marksTry(failed('overloaded', 1), 0, 0), marksTry(failed('rate_limited', 60), 0, 0)]).toEqual([90_000, 20_000, 60_000]);
+  expect([marksTry(failed('preparing', 5), 0), marksTry(failed('preparing', 5), 99)]).toEqual([5000, null]);
 });
