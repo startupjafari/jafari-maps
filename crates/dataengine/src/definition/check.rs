@@ -214,6 +214,30 @@ impl SameEvent {
     }
 }
 
+impl Event {
+    fn check(&self, m: &Mapping, shape: Shape) -> Check {
+        if shape == Shape::Raster {
+            return Err("event: pictures have no events".into());
+        }
+        let Some(s) = &self.severity else {
+            return Ok(());
+        };
+        if !m.props.iter().any(|p| p.id == s.path) {
+            return Err(format!("event: severity: no prop {:.64}", s.path));
+        }
+        let ascending = s
+            .steps
+            .is_sorted_by(|(a, low), (b, high)| a < b && low < high);
+        let ok = (1..=Level::ALL.len()).contains(&s.steps.len())
+            && s.steps.iter().all(|(from, _)| from.is_finite())
+            && ascending;
+        if !ok {
+            return Err("event: severity: 1 to 3 steps, values and levels ascending".into());
+        }
+        Ok(())
+    }
+}
+
 impl Grid {
     fn check(&self, internal: bool) -> Check {
         let bad = |s: &str| Err(format!("grid: {s}"));
@@ -512,6 +536,12 @@ impl Definition {
                 return Err("page: {id} only after the host".into());
             }
         }
+        if let Some(e) = &self.event {
+            e.check(&self.mapping, self.shape)?;
+            if self.statistics.is_some() {
+                return Err("event: statistics have no events".into());
+            }
+        }
         if let Some(s) = &self.same_event {
             s.check(&self.mapping, self.shape)?;
         }
@@ -647,6 +677,62 @@ mod tests {
         let d = definition("own");
         d.check(false).unwrap();
         assert!(d.check(true).is_err());
+    }
+
+    #[test]
+    fn events_and_their_levels() {
+        let mut d = crate::testing::definition("a");
+        let old = serde_json::to_value(&d).unwrap();
+        assert!(old.get("event").is_none());
+        let prop = d.mapping.props[0].id.clone();
+        let step = |v, l| (v, l);
+        let event = |path: &str, steps: Vec<(f64, Level)>| Event {
+            kind: EventKind::Fire,
+            severity: Some(Severity {
+                path: path.into(),
+                steps,
+            }),
+        };
+        let three = vec![
+            step(0.0, Level::Info),
+            step(50.0, Level::Warning),
+            step(300.0, Level::Critical),
+        ];
+        let good = event(&prop, three.clone());
+        d.event = Some(good.clone());
+        d.check(false).unwrap();
+        for bad in [
+            event("nothing", three.clone()),
+            event(&prop, vec![]),
+            event(&prop, vec![step(f64::NAN, Level::Info)]),
+            event(&prop, three.iter().rev().copied().collect()),
+            event(&prop, vec![step(1.0, Level::Info), step(2.0, Level::Info)]),
+        ] {
+            d.event = Some(bad.clone());
+            assert!(d.check(false).is_err(), "{bad:?}");
+        }
+        let mut o = crate::Object {
+            id: "a".into(),
+            geometry: crate::Shape::Point([1.0, 1.0]),
+            names: Names::new(),
+            category: None,
+            observed: None,
+            until: None,
+            props: BTreeMap::new(),
+        };
+        assert_eq!(good.level(&o), None);
+        for (value, level) in [
+            (serde_json::json!(-1), None),
+            (serde_json::json!(0), Some(Level::Info)),
+            (serde_json::json!(49.9), Some(Level::Info)),
+            (serde_json::json!("50"), Some(Level::Warning)),
+            (serde_json::json!(1e9), Some(Level::Critical)),
+            (serde_json::json!("many"), None),
+            (serde_json::json!("NaN"), None),
+        ] {
+            o.props.insert(prop.clone(), value.clone());
+            assert_eq!(good.level(&o), level, "{value}");
+        }
     }
 
     #[test]

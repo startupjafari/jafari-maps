@@ -27,6 +27,12 @@ store = true
 redistribute = true
 commercial = true
 
+# Our rule: the first WHO target and two breakpoints of the U.S. EPA, which
+# are for 24-hour means. Below 75 a reading is no event.
+[event]
+kind = "air"
+severity = { path = "pm25", steps = [[75.0, "info"], [125.5, "warning"], [225.5, "critical"]] }
+
 [request]
 format = "json"
 # South, west, north, east. The world is 2 MB, Kazakhstan alone 0.02 MB.

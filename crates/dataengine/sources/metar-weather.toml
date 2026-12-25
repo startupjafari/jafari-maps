@@ -35,6 +35,11 @@ rank = 1
 within_seconds = 60
 within_km = 3.0
 
+# Our rule: Beaufort 7, 8 and 10. Weaker wind is no event.
+[event]
+kind = "weather"
+severity = { path = "wind_speed", steps = [[13.9, "info"], [17.2, "warning"], [24.5, "critical"]] }
+
 [request]
 format = "geojson"
 # Order of the service: south, west, north, east.

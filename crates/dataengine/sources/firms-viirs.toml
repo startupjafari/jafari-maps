@@ -36,6 +36,11 @@ rank = 1
 within_seconds = 60
 within_km = 0.05
 
+# Our rule by the radiated power, not a warning of NASA.
+[event]
+kind = "fire"
+severity = { path = "frp", steps = [[0.0, "info"], [50.0, "warning"], [300.0, "critical"]] }
+
 [request]
 format = "csv"
 urls = [

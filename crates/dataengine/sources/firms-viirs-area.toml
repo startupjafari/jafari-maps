@@ -33,6 +33,11 @@ kk = "FIRMS сайтында тегін берілетін MAP_KEY кілті қ
 ru = "Нужен бесплатный ключ MAP_KEY с сайта FIRMS. Без ключа последние 48 часов даёт источник «Тепловые аномалии (NASA FIRMS)»."
 en = "Needs a free MAP_KEY from the FIRMS site. Without a key the source “Thermal anomalies (NASA FIRMS)” gives the last 48 hours."
 
+# Our rule by the radiated power, not a warning of NASA.
+[event]
+kind = "fire"
+severity = { path = "frp", steps = [[0.0, "info"], [50.0, "warning"], [300.0, "critical"]] }
+
 [request]
 format = "csv"
 urls = [

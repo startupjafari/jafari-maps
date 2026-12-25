@@ -122,6 +122,103 @@ pub struct Definition {
     /// The objects are values of territories by years.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub statistics: Option<Statistics>,
+    /// The objects are events that people may want to be told about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<Event>,
+}
+
+/// What kind of events a source has and how serious one is. The levels are a
+/// rule of this program, not a warning of the source.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Event {
+    pub kind: EventKind,
+    /// Absent: every object is an event of the lowest level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity: Option<Severity>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventKind {
+    Earthquake,
+    Fire,
+    Flood,
+    Weather,
+    Air,
+    Infrastructure,
+    Internal,
+}
+
+/// Ordered: a later level is more serious.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    Info,
+    Warning,
+    Critical,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Severity {
+    /// Id of the prop with a number.
+    pub path: String,
+    /// From which value on, ascending. An object below the first one, or
+    /// without the number, is no event.
+    pub steps: Vec<(f64, Level)>,
+}
+
+impl EventKind {
+    pub const ALL: [Self; 7] = [
+        Self::Earthquake,
+        Self::Fire,
+        Self::Flood,
+        Self::Weather,
+        Self::Air,
+        Self::Infrastructure,
+        Self::Internal,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Earthquake => "earthquake",
+            Self::Fire => "fire",
+            Self::Flood => "flood",
+            Self::Weather => "weather",
+            Self::Air => "air",
+            Self::Infrastructure => "infrastructure",
+            Self::Internal => "internal",
+        }
+    }
+}
+
+impl Level {
+    pub const ALL: [Self; 3] = [Self::Info, Self::Warning, Self::Critical];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Info => "info",
+            Self::Warning => "warning",
+            Self::Critical => "critical",
+        }
+    }
+}
+
+impl Event {
+    /// `None`: the object is no event.
+    pub fn level(&self, o: &crate::Object) -> Option<Level> {
+        let Some(s) = &self.severity else {
+            return Some(Level::Info);
+        };
+        let value = match o.props.get(&s.path)? {
+            serde_json::Value::Number(n) => n.as_f64()?,
+            serde_json::Value::String(t) => t.trim().parse().ok()?,
+            _ => return None,
+        };
+        let reached = s.steps.iter().take_while(|(from, _)| value >= *from);
+        reached.last().map(|(_, level)| *level)
+    }
 }
 
 /// Official statistics: what the tables have and what is counted from it.
