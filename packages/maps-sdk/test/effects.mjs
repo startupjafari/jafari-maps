@@ -44,8 +44,8 @@ async function check(name, f) {
 }
 const idle = () => page.waitForFunction(() => window.events.some((e) => e[0] === 'idle'), null, { timeout: 60_000 });
 const after = async (f, ...a) => {
-  await page.evaluate(() => void (window.events = []));
-  const v = await page.evaluate(f, ...a);
+  // In one go: an `idle` of what was before must not come in between.
+  const v = await page.evaluate(`window.events = []; (${f})(${a.map((x) => JSON.stringify(x)).join()})`);
   await idle();
   return v;
 };
