@@ -31,7 +31,11 @@ commercial = true
 
 [request]
 format = "json"
-urls = ["https://api.adsb.lol/v2/lat/{lat}/lon/{lon}/dist/250"]
+urls = [
+    "https://api.adsb.lol/v2/lat/{lat}/lon/{lon}/dist/250",
+    # The whole world at once, model by model.
+    "https://api.adsb.lol/v2/type/{model}",
+]
 key_header = "x-api-key"
 max_bytes = 20_000_000
 

@@ -2376,16 +2376,16 @@ paths:
     get:
       tags: [sources]
       operationId: liveAircraft
-      summary: Самолёты вокруг места
+      summary: Самолёты вокруг места, а без места — всего мира
       x-scope: "search"
       security:
         - session: []
         - apiKey: []
         - {}
       parameters:
-        - { name: lon, in: query, required: true, schema: { type: number, minimum: -180, maximum: 180 } }
-        - { name: lat, in: query, required: true, schema: { type: number, minimum: -90, maximum: 90 } }
-        - { name: radius, in: query, required: true, description: Метры., schema: { type: number, minimum: 0, maximum: 4000000 } }
+        - { name: lon, in: query, schema: { type: number, minimum: -180, maximum: 180 } }
+        - { name: lat, in: query, schema: { type: number, minimum: -90, maximum: 90 } }
+        - { name: radius, in: query, description: Метры., schema: { type: number, minimum: 0, maximum: 4000000 } }
       responses:
         '200':
           description: Готово
@@ -3628,7 +3628,7 @@ components:
               squawk: { type: [string, 'null'] }
               outside: { type: [number, 'null'], description: 'Температура за бортом, °C.' }
               military: { type: boolean }
-        cells: { type: integer, description: Участков в запрошенном круге. }
+        cells: { type: integer, description: 'Частей ответа: участков в круге, для всего мира — моделей.' }
         unknown: { type: integer, description: Из них ещё не запрошенных. }
         next: { type: integer, description: Через сколько секунд стоит спросить снова. }
         spent: { type: boolean, description: Суточная норма запросов к источнику исчерпана или он попросил паузу. }

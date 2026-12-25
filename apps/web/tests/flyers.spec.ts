@@ -21,7 +21,7 @@ async function open(page: Page, hash: string, o: { satellites?: [number, object]
   });
   await page.route(/\/api\/v1\/live\/satellites\/\d+$/, (r) =>
     r.fulfill({ json: { id: 25544, name: 'ISS (ZARYA)', kind: 'station', designator: '1998-067A', epoch: new Date().toISOString(), period: 92.9, inclination: 51.63, object: 'PAY', status: '+', owner: 'ISS', launched: '1998-11-20', site: 'TYMSC', apogee: 421, perigee_height: 413, radar: null } }));
-  await page.route(/\/api\/v1\/live\/aircraft\?/, (r) => {
+  await page.route(/\/api\/v1\/live\/aircraft(\?|$)/, (r) => {
     asked.aircraft.push(new URL(r.request().url()).searchParams);
     const one = { id: '3c6444', key: 0x3c6444, time: Date.now() / 1000, lon: 68.4, lat: 46.9, altitude: 10972.8, ground: false, speed: 230, course: 92, climb: 0, flight: 'DLH4AB', registration: 'D-AIBD', model: 'A319', description: 'AIRBUS A-319', operator: 'Lufthansa', category: 'A3', squawk: '1000', outside: -54, military: false };
     return r.fulfill({ json: { aircraft: [one], cells: 4, unknown: 0, next: 60, spent: false, source: source('adsb-lol-aircraft', 'adsb.lol', 'ODbL-1.0'), ...o.aircraft } });
@@ -87,11 +87,10 @@ test('why there is nothing is said in words', async ({ page }) => {
   await expect(plate(page, 'Самолёты')).toContainText('Здесь нет приёмников');
   await plate(page, 'Самолёты').getByRole('button', { name: 'Показать Европу' }).click();
   await expect.poll(() => Number(asked.aircraft.at(-1)?.get('lat')), { timeout: 30_000 }).toBeCloseTo(50, 0);
-  // The whole Earth is not asked about.
-  const n = asked.aircraft.length;
+  // The whole Earth is asked about without a place.
   await page.goto('/#at=46.9,68.4,1.5&fly=aircraft');
-  await expect(plate(page, 'Самолёты')).toContainText('Приблизьте карту', { timeout: 20_000 });
-  expect(asked.aircraft.length).toBeLessThanOrEqual(n + 1);
+  await expect(plate(page, 'Самолёты')).toContainText('Издали видны самые частые модели', { timeout: 20_000 });
+  await expect.poll(() => [...asked.aircraft.at(-1)!.keys()], { timeout: 20_000 }).toEqual([]);
 });
 
 for (const theme of THEMES)

@@ -385,9 +385,10 @@ impl Engine {
         self.core.satellite(id, number)
     }
 
-    /// Aircraft within `reach` metres of a longitude and latitude.
-    pub fn aircraft(&self, id: &str, lon_lat: [f64; 2], reach: f64) -> Result<live::Sight> {
-        self.core.aircraft(id, lon_lat, reach)
+    /// Aircraft within so many metres of a longitude and latitude; without them,
+    /// the most common models of the whole world.
+    pub fn aircraft(&self, id: &str, around: Option<([f64; 2], f64)>) -> Result<live::Sight> {
+        self.core.aircraft(id, around)
     }
 
     /// A file of the administrator as a new version of a source without `request`.

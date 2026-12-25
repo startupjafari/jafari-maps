@@ -17,7 +17,8 @@ const ru = {
   loading: 'Загружаем.',
   silent: 'Здесь нет приёмников adsb.lol или они никого не слышат. Самолёты в небе могут быть.',
   partly: 'Часть этой области ещё не запрошена, самолёты появятся постепенно.',
-  closer: 'Приблизьте карту: для такой большой области самолёты не запрашиваются.',
+  gathering: (n: number, all: number) => `Собираем самолёты со всего мира: ${n} из ${all}.`,
+  closer: 'Издали видны самые частые модели. Приблизьте карту, чтобы увидеть все самолёты.',
   spent: 'Запросы к adsb.lol на время закончились. Самолёты обновятся позже.',
   europe: 'Показать Европу',
   why: {
@@ -82,7 +83,8 @@ const kk: FlyersDict = {
   loading: 'Жүктеп жатырмыз.',
   silent: 'Мұнда adsb.lol қабылдағыштары жоқ немесе олар ешкімді естімейді. Аспанда ұшақтар болуы мүмкін.',
   partly: 'Бұл аумақтың бір бөлігі әлі сұралған жоқ, ұшақтар біртіндеп пайда болады.',
-  closer: 'Картаны жақындатыңыз: мұндай үлкен аумақ үшін ұшақтар сұралмайды.',
+  gathering: (n, all) => `Дүние жүзіндегі ұшақтарды жинап жатырмыз: ${n} / ${all}.`,
+  closer: 'Алыстан ең көп тараған модельдер көрінеді. Барлық ұшақты көру үшін картаны жақындатыңыз.',
   spent: 'adsb.lol қызметіне сұраныстар уақытша таусылды. Ұшақтар кейінірек жаңарады.',
   europe: 'Еуропаны көрсету',
   why: {
@@ -146,7 +148,8 @@ const en: FlyersDict = {
   loading: 'Loading.',
   silent: 'There are no adsb.lol receivers here, or they hear nobody. There may still be aircraft in the sky.',
   partly: 'A part of this area has not been asked for yet; aircraft will appear one by one.',
-  closer: 'Zoom in: aircraft are not requested for an area this large.',
+  gathering: (n, all) => `Gathering aircraft of the whole world: ${n} of ${all}.`,
+  closer: 'From afar the most common models are seen. Zoom in to see all aircraft.',
   spent: 'Requests to adsb.lol are used up for now. Aircraft will be updated later.',
   europe: 'Show Europe',
   why: {

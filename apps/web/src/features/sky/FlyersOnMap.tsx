@@ -9,7 +9,7 @@ import { useHoverName } from '../layers/LayersOnMap';
 import { AIRCRAFT_COLORS, pressed, SAT_COLORS, sky, useSky } from './store';
 
 const HOUR = 3_600_000;
-/** Metres from the middle to a corner. A larger view would spend the requests of a day in minutes. */
+/** Metres from the middle to a corner. A larger view is asked about as the whole world. */
 export const FAR = 1_600_000;
 /** The map has to rest this long before a new area is asked about. */
 const REST = 900;
@@ -81,11 +81,11 @@ function useAircraft(on: boolean) {
       stop();
       stop = () => {};
       sky.set({ far: next === 'far' });
-      if (next === 'far') return;
       const [lon, lat, reach] = next.split(',').map(Number) as [number, number, number];
+      const around = next === 'far' ? null : { at: [lon, lat] as [number, number], radius: reach };
       stop = repeat(async (signal) => {
         try {
-          const sight = await getAircraft([lon, lat], reach, signal);
+          const sight = await getAircraft(around, signal);
           const old = Date.now() / 1000 - 1800;
           sky.set({ sight, noAircraft: null, known: new Map([...sky.get().known, ...sight.aircraft.map((a) => [a.id, a] as const)].filter(([, a]) => a.time > old)) });
           return sight.next * 1000;

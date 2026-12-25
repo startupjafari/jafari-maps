@@ -1,5 +1,7 @@
 //! Aircraft around a place. The world is divided into cells that fit into the
 //! circle of one request; everybody who looks at a cell gets the same answer.
+//! For the whole world that would be a thousand requests: it is asked by the
+//! most common models instead, each of which comes from everywhere at once.
 
 use super::{Asking, Facts, pause, read, write};
 use crate::definition::Live;
@@ -19,6 +21,21 @@ const REACH: f64 = 463_000.0;
 const DEGREE: f64 = 111_195.0;
 /// Where nobody hears anything it is not asked again soon.
 const QUIET: i64 = 1800;
+/// A model of the whole world; until the next answer its aircraft go straight
+/// on, and seen from so far away that is near enough.
+const EVERY_MODEL: i64 = 900;
+const LONGEST_WORLD: i64 = 1200;
+/// adsb.lol allows ten in a row and then wants them slower: whoever looks asks
+/// again after seconds.
+const MODELS_AT_ONCE: usize = 1;
+/// Too fast is not too much: such a short pause is made, seconds.
+const BREATH: i64 = 30;
+/// The most common in the air first: they fill the map soonest.
+const MODELS: [&str; 28] = [
+    "B738", "A320", "A321", "A20N", "A21N", "B38M", "A319", "E75L", "B77W", "B789", "A359", "A333",
+    "B739", "B39M", "CRJ9", "E190", "BCS3", "B737", "A332", "B788", "B763", "AT76", "B772", "B752",
+    "E195", "B77L", "DH8D", "B744",
+];
 /// Older places are worth nothing: 6 minutes are 90 km.
 const LONGEST: i64 = 360;
 /// Cells in one answer and requests for one of them.
@@ -34,8 +51,8 @@ struct Purse {
     daily: f64,
 }
 const EVERYBODY: Purse = Purse {
-    full: 140.0,
-    daily: 350.0,
+    full: 240.0,
+    daily: 250.0,
 };
 const KEYED: Purse = Purse {
     full: 1000.0,
@@ -75,9 +92,9 @@ pub struct Aircraft {
 #[derive(Clone, Debug, Default)]
 pub struct Sight {
     pub aircraft: Vec<Aircraft>,
-    /// Cells nobody has been asked about yet.
+    /// Parts nobody has been asked about yet.
     pub unknown: usize,
-    /// All cells of the area.
+    /// All parts: cells of the area, or models for the whole world.
     pub cells: usize,
     /// Seconds until another request may bring something new.
     pub next: i64,
@@ -85,8 +102,15 @@ pub struct Sight {
     pub spent: bool,
 }
 
+/// What one request asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Part {
+    Cell(i32, i32),
+    Model(&'static str),
+}
+
 #[derive(Default)]
-struct Cell {
+struct Answered {
     asked: i64,
     came: bool,
     aircraft: Vec<Aircraft>,
@@ -105,7 +129,7 @@ struct Notes {
 #[derive(Default)]
 pub struct Air {
     notes: Option<Notes>,
-    cells: HashMap<(i32, i32), Cell>,
+    parts: HashMap<Part, Answered>,
 }
 
 impl Air {
@@ -172,9 +196,17 @@ fn cells(at: [f64; 2], reach: f64) -> Vec<(i32, i32)> {
     out.into_iter().map(|c| c.2).take(CELLS).collect()
 }
 
+fn cell_of([lon, lat]: [f64; 2]) -> Part {
+    let row = (((lat + 90.0) / TALL) as i32).clamp(0, (180.0 / TALL) as i32 - 1);
+    let n = columns(row);
+    let column = ((lon + 180.0) / 360.0 * f64::from(n)) as i32;
+    Part::Cell(row, column.clamp(0, n - 1))
+}
+
 impl Core {
-    /// Aircraft within `reach` metres of a longitude and latitude.
-    pub fn aircraft(&self, id: &str, at: [f64; 2], reach: f64) -> Result<Sight> {
+    /// Aircraft within so many metres of a longitude and latitude; without
+    /// them, those of the whole world.
+    pub fn aircraft(&self, id: &str, around: Option<([f64; 2], f64)>) -> Result<Sight> {
         let e = self.live_entry(id, Live::Aircraft)?;
         if let Some(why) = self.shut(&e) {
             return Err(Error::Blocked(why));
@@ -183,11 +215,17 @@ impl Core {
         let now = self.now();
         let keyed = e.row.key.is_some();
         let every = if keyed { 60 } else { e.every() as i64 }.max(60);
-        let all = cells(at, reach);
+        let all: Vec<Part> = match around {
+            Some((at, reach)) => cells(at, reach)
+                .into_iter()
+                .map(|(row, column)| Part::Cell(row, column))
+                .collect(),
+            None => MODELS.map(Part::Model).to_vec(),
+        };
         let mut air = lock(&self.sky.aircraft);
         let air = &mut *air;
-        if air.cells.len() > KEPT {
-            air.cells.retain(|_, c| now - c.asked < QUIET);
+        if air.parts.len() > KEPT {
+            air.parts.retain(|_, c| now - c.asked < QUIET);
         }
         let mut notes = *air.notes.get_or_insert_with(|| read(&dir.join(NOTES)));
         let purse = if keyed { KEYED } else { EVERYBODY };
@@ -196,41 +234,48 @@ impl Core {
         (notes.left, notes.counted) = (Some(left.min(purse.full)), now);
 
         // How long until a cell may be asked again.
-        let wait = |c: Option<&Cell>| match c {
-            None => 0,
-            Some(c) if c.came && c.aircraft.is_empty() => c.asked + QUIET - now,
-            Some(c) => c.asked + every - now,
+        let wait = |p: &Part, air: &Air| match (air.parts.get(p), p) {
+            (None, _) => 0,
+            (Some(a), _) if a.came && a.aircraft.is_empty() => a.asked + QUIET - now,
+            (Some(a), Part::Cell(..)) => a.asked + every - now,
+            (Some(a), Part::Model(_)) => a.asked + EVERY_MODEL.max(every) - now,
         };
         // A clock that was set back does not close it for long.
         let shut = |n: &Notes| now < n.closed && n.closed - now <= 86400;
-        let mut due: Vec<(i32, i32)> = all
-            .iter()
-            .copied()
-            .filter(|c| wait(air.cells.get(c)) <= 0)
-            .collect();
+        let mut due: Vec<Part> = all.iter().copied().filter(|p| wait(p, air) <= 0).collect();
         // Those that have waited longest; the order of equals stays.
-        due.sort_by_key(|c| air.cells.get(c).map_or(0, |c| c.asked));
-        for c in due.into_iter().take(AT_ONCE) {
+        due.sort_by_key(|p| air.parts.get(p).map_or(0, |a| a.asked));
+        let at_once = around.map_or(MODELS_AT_ONCE, |_| AT_ONCE);
+        for p in due.into_iter().take(at_once) {
             if shut(&notes) || notes.left.unwrap_or(0.0) < 1.0 {
                 break;
             }
             notes.left = notes.left.map(|l| l - 1.0);
             // Counted before it is sent: a crash must not forget it.
             save(&dir, &notes)?;
-            match self.look(&e, middle(c), now) {
+            match self.look(&e, p, now) {
                 Ok(aircraft) => {
                     (notes.came, notes.failed) = (Some(now), false);
-                    let cell = Cell {
+                    let answered = Answered {
                         asked: now,
                         came: true,
                         aircraft,
                     };
-                    air.cells.insert(c, cell);
+                    air.parts.insert(p, answered);
                 }
                 Err(Asking::Own(e)) => return Err(e),
                 Err(Asking::Net(why)) => {
+                    // Once; when it goes on, something else is wrong.
+                    let hurried = !notes.failed
+                        && matches!(&why, crate::net::NetError::RetryLater { after, .. }
+                            if after.as_secs() < BREATH as u64);
                     notes.failed = true;
-                    notes.closed = now + pause(&why).min(86400);
+                    notes.closed = now
+                        + if hurried {
+                            BREATH
+                        } else {
+                            pause(&why).min(86400)
+                        };
                     if !matches!(why, crate::net::NetError::RetryLater { .. }) {
                         notes.closed = notes.closed.min(now + 600);
                     }
@@ -243,32 +288,51 @@ impl Core {
         air.notes = Some(notes);
 
         let mut newest: HashMap<u32, &Aircraft> = HashMap::new();
-        for a in all
-            .iter()
-            .filter_map(|c| air.cells.get(c))
-            .flat_map(|c| &c.aircraft)
-        {
-            if now as f64 - a.time > LONGEST as f64 {
+        for (part, answered) in &air.parts {
+            let whole = matches!(part, Part::Model(_));
+            let longest = if whole { LONGEST_WORLD } else { LONGEST };
+            if around.is_some() && !whole && !all.contains(part) {
                 continue;
             }
-            let known = newest.entry(a.key).or_insert(a);
-            if known.time < a.time {
-                *known = a;
+            for a in &answered.aircraft {
+                if now as f64 - a.time > longest as f64 {
+                    continue;
+                }
+                if let (true, Some((at, reach))) = (whole, around) {
+                    // Its cell has answered since and does not know it: it has gone.
+                    let since = air.parts.get(&cell_of([a.lon, a.lat]));
+                    let gone = since.is_some_and(|c| c.came && c.asked as f64 > a.time);
+                    if gone || metres(at, [a.lon, a.lat]) > reach {
+                        continue;
+                    }
+                }
+                let known = newest.entry(a.key).or_insert(a);
+                if known.time < a.time {
+                    *known = a;
+                }
             }
         }
-        let spent = shut(&notes) || notes.left.unwrap_or(0.0) < 1.0;
-        let next = all.iter().map(|c| wait(air.cells.get(c))).min();
-        let mut next = next.unwrap_or(QUIET).max(5);
+        let spent =
+            (shut(&notes) && notes.closed - now > BREATH) || notes.left.unwrap_or(0.0) < 1.0;
+        let unknown = all
+            .iter()
+            .filter(|p| !air.parts.get(p).is_some_and(|a| a.came));
+        let unknown = unknown.count();
+        // Ten at once are allowed, then one in about four seconds.
+        let step = match around {
+            Some(_) => 5,
+            None if all.len() - unknown < 8 => 2,
+            None => 4,
+        };
+        let next = all.iter().map(|p| wait(p, air)).min();
+        let mut next = next.unwrap_or(QUIET).max(step);
         if shut(&notes) {
             next = next.max(notes.closed - now);
         } else if spent {
             next = next.max((86400.0 / purse.daily) as i64);
         }
-        let unknown = all
-            .iter()
-            .filter(|c| !air.cells.get(c).is_some_and(|c| c.came));
         Ok(Sight {
-            unknown: unknown.count(),
+            unknown,
             cells: all.len(),
             aircraft: newest.into_values().cloned().collect(),
             next: next.min(QUIET),
@@ -276,12 +340,23 @@ impl Core {
         })
     }
 
-    fn look(&self, e: &Entry, at: [f64; 2], now: i64) -> Result<Vec<Aircraft>, Asking> {
-        let url = e.definition.request.iter().flat_map(|r| &r.urls).next();
+    fn look(&self, e: &Entry, part: Part, now: i64) -> Result<Vec<Aircraft>, Asking> {
+        let url = e.definition.request.iter().flat_map(|r| &r.urls);
+        let mark = if matches!(part, Part::Model(_)) {
+            "{model}"
+        } else {
+            "{lat}"
+        };
+        let url = url.clone().find(|u| u.contains(mark));
         let url = url.ok_or(Asking::Own(Error::NotFound))?;
-        let url = url
-            .replace("{lat}", &format!("{:.4}", at[1]))
-            .replace("{lon}", &format!("{:.4}", at[0]));
+        let url = match part {
+            Part::Model(model) => url.replace("{model}", model),
+            Part::Cell(row, column) => {
+                let [lon, lat] = middle((row, column));
+                url.replace("{lat}", &format!("{lat:.4}"))
+                    .replace("{lon}", &format!("{lon:.4}"))
+            }
+        };
         let bytes = self.ask(e, url)?;
         read_aircraft(&bytes, now).ok_or(Asking::Net(crate::net::NetError::Damaged))
     }
@@ -359,6 +434,11 @@ mod tests {
                 let near = cells([lon, lat], 1.0);
                 let d = metres([lon, lat], middle(near[0]));
                 assert!(d < REACH, "{lon} {lat}: {d}");
+                // One that is on a line belongs to the cells on both sides.
+                let Part::Cell(row, column) = cell_of([lon, lat]) else {
+                    unreachable!()
+                };
+                assert!(metres([lon, lat], middle((row, column))) < REACH);
             }
         }
         let world: i32 = (0..32).map(columns).sum();

@@ -9,7 +9,7 @@ interface Sky {
   hidden: readonly SatKind[];
   sight: Sight | null;
   noAircraft: ApiError | null;
-  /** The area in view is larger than what is asked about. */
+  /** So much is in view that the aircraft are those of the whole world. */
   far: boolean;
   /** Heard lately, by the address: a card stays readable when the map has moved on. */
   known: ReadonlyMap<string, Aircraft>;

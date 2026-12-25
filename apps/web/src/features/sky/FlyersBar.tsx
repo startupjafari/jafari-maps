@@ -59,14 +59,14 @@ function OfAircraft() {
   const map = useMap();
   const { sight, noAircraft: error, far } = useSky((x) => x);
   const n = sight?.aircraft.length ?? 0;
-  const text = far ? c.closer : error ? why(error, c) : !sight ? c.loading : sight.spent ? c.spent : n ? c.pressAircraft : sight.unknown ? c.partly : c.silent;
+  const text = error ? why(error, c) : !sight ? c.loading : sight.spent ? c.spent : far ? (sight.unknown ? c.gathering(sight.cells - sight.unknown, sight.cells) : c.closer) : n ? c.pressAircraft : sight.unknown ? c.partly : c.silent;
   return (
     <section className="over" aria-label={c.aircraft}>
-      <Head icon={Plane} title={sight && !far ? c.heard(n) : c.aircraft} off={c.off.aircraft} onOff={() => toggleSky('aircraft')} />
+      <Head icon={Plane} title={sight ? c.heard(n) : c.aircraft} off={c.off.aircraft} onOff={() => toggleSky('aircraft')} />
       <p className="muted small sky-said" role="status">
         {text}
       </p>
-      {!error && (far || (sight && !n && !sight.unknown)) && (
+      {!error && !far && sight && !n && !sight.unknown && (
         // Most receivers are there.
         <Button variant="secondary" className="sky-europe" onClick={() => map?.flyTo({ center: [8.6, 50.1], zoom: 6, bearing: 0, pitch: 0 })}>
           {c.europe}

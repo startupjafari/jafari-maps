@@ -573,7 +573,7 @@ export interface JafariMap {
    * left out. `null` or an empty list: none.
    */
   setSatellites(list: readonly SatelliteOrbit[] | null): void;
-  /** Aircraft as they were heard; they go on in a straight line for 6 minutes at most. The same `key` again corrects the place smoothly. */
+  /** Aircraft as they were heard; they go on in a straight line for 20 minutes at most. The same `key` again corrects the place smoothly. */
   setAircraft(list: readonly AircraftFix[] | null): void;
   /** A ring around it; of a satellite the way of the next revolution, of an aircraft the places it was heard at since it is on the map. */
   chooseFlyer(f: FlyerRef | null): void;

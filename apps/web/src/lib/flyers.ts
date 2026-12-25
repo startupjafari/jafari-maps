@@ -96,13 +96,14 @@ export function readSight(v: unknown): Sight {
       registration: text(a.registration), model: text(a.model), description: text(a.description), operator: text(a.operator), squawk: text(a.squawk), outside: number(a.outside), military: a.military === true,
     }];
   });
-  return { aircraft, cells: number(o.cells) ?? 0, unknown: number(o.unknown) ?? 0, next: Math.max(5, number(o.next) ?? 60), spent: o.spent === true, source: readSource(o.source) };
+  return { aircraft, cells: number(o.cells) ?? 0, unknown: number(o.unknown) ?? 0, next: Math.max(2, number(o.next) ?? 60), spent: o.spent === true, source: readSource(o.source) };
 }
 
 export const getSatellites = (signal?: AbortSignal) => api<unknown>('/live/satellites', { signal }).then(readSatellites);
 export const getSatellite = (id: string, signal?: AbortSignal) => api<unknown>(`/live/satellites/${encodeURIComponent(id)}`, { signal }).then(readFacts);
-export const getAircraft = ([lon, lat]: LngLat, radius: number, signal?: AbortSignal) =>
-  api<unknown>(`/live/aircraft?${new URLSearchParams({ lon: lon.toFixed(2), lat: lat.toFixed(2), radius: String(Math.ceil(radius)) })}`, { signal }).then(readSight);
+/** Around a place, or the most common models of the whole world. */
+export const getAircraft = (around: { at: LngLat; radius: number } | null, signal?: AbortSignal) =>
+  api<unknown>(`/live/aircraft${around ? `?${new URLSearchParams({ lon: around.at[0].toFixed(2), lat: around.at[1].toFixed(2), radius: String(Math.ceil(around.radius)) })}` : ''}`, { signal }).then(readSight);
 
 /** Along the orbit, m/s: what is meant by the speed of a satellite. Over the ground it is another one, and none at all for one that hangs over a place. */
 export function orbital(altitude: number, motion: number): number {

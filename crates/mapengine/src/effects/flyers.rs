@@ -24,7 +24,7 @@ const LEG: f64 = 30.0;
 /// Places found in one frame: a millisecond or two in a browser.
 const BUDGET: usize = 700;
 /// An aircraft not heard for longer is not guessed any further.
-const GUESS: f64 = 360.0;
+const GUESS: f64 = 1200.0;
 /// What a new report corrects is made up for in so many seconds.
 const CATCH_UP: f64 = 1.5;
 /// Places on the way of the chosen satellite.

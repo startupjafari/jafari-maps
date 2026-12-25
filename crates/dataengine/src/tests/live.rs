@@ -108,7 +108,7 @@ fn an_air_gapped_server_shows_the_file_it_was_given() {
     let err = e.satellites(SATELLITES).unwrap_err();
     assert_eq!(code(err), "air_gapped");
     assert_eq!(
-        code(e.aircraft(AIRCRAFT, [8.0, 50.0], 1e5).unwrap_err()),
+        code(e.aircraft(AIRCRAFT, Some(([8.0, 50.0], 1e5))).unwrap_err()),
         "air_gapped"
     );
     std::fs::write(b.dir.path().join("engine/live/satellites.csv"), orbits(120)).unwrap();
@@ -123,7 +123,7 @@ fn switched_off_is_off() {
     let e = b.open();
     assert_eq!(code(e.satellites(SATELLITES).unwrap_err()), "disabled");
     assert_eq!(
-        code(e.aircraft(AIRCRAFT, [8.0, 50.0], 1e5).unwrap_err()),
+        code(e.aircraft(AIRCRAFT, Some(([8.0, 50.0], 1e5))).unwrap_err()),
         "disabled"
     );
     e.update(SATELLITES, on()).unwrap();
@@ -150,7 +150,7 @@ fn aircraft_are_shared_and_the_day_is_not_overspent() {
         Ok(reply(plane(time.load(SeqCst))))
     });
     let e = b.open();
-    let s = e.aircraft(AIRCRAFT, [8.0, 50.0], 1000.0).unwrap();
+    let s = e.aircraft(AIRCRAFT, Some(([8.0, 50.0], 1000.0))).unwrap();
     assert_eq!(s.aircraft.len(), 2);
     let a = s.aircraft.iter().find(|a| a.id == "485a82").unwrap();
     assert_eq!((a.key, a.flight.as_deref()), (0x48_5a82, Some("TFL6MV")));
@@ -164,7 +164,7 @@ fn aircraft_are_shared_and_the_day_is_not_overspent() {
     let asked = b.requests();
     assert!((1..=2).contains(&asked));
     // Another who looks at the same place.
-    e.aircraft(AIRCRAFT, [8.1, 50.1], 1000.0).unwrap();
+    e.aircraft(AIRCRAFT, Some(([8.1, 50.1], 1000.0))).unwrap();
     assert!(b.requests() <= 2);
 
     // Somebody who looks at Europe all day long.
@@ -172,13 +172,17 @@ fn aircraft_are_shared_and_the_day_is_not_overspent() {
     let mut seen = 0;
     for _ in 0..24 * 60 {
         b.pass(60);
-        let s = e.aircraft(AIRCRAFT, [10.0, 50.0], 1_500_000.0).unwrap();
+        let s = e
+            .aircraft(AIRCRAFT, Some(([10.0, 50.0], 1_500_000.0)))
+            .unwrap();
         seen += usize::from(!s.aircraft.is_empty());
     }
     let day = b.requests() - before;
     assert!((400..=490).contains(&day), "{day}");
     assert!(seen > 1000, "{seen}");
-    let s = e.aircraft(AIRCRAFT, [10.0, 50.0], 1_500_000.0).unwrap();
+    let s = e
+        .aircraft(AIRCRAFT, Some(([10.0, 50.0], 1_500_000.0)))
+        .unwrap();
     assert!(s.next >= 60);
 }
 
@@ -188,7 +192,7 @@ fn an_empty_sky_and_a_refusal_cost_little() {
     b.answers(|_| Ok(reply(r#"{"ac":[],"now":0}"#)));
     let e = b.open();
     for _ in 0..25 {
-        let s = e.aircraft(AIRCRAFT, [71.4, 51.1], 1000.0).unwrap();
+        let s = e.aircraft(AIRCRAFT, Some(([71.4, 51.1], 1000.0))).unwrap();
         assert!(s.aircraft.is_empty());
         b.pass(60);
     }
@@ -201,7 +205,7 @@ fn an_empty_sky_and_a_refusal_cost_little() {
         })
     });
     for _ in 0..100 {
-        let s = e.aircraft(AIRCRAFT, [8.0, 50.0], 1000.0).unwrap();
+        let s = e.aircraft(AIRCRAFT, Some(([8.0, 50.0], 1000.0))).unwrap();
         assert!(s.spent && s.unknown > 0);
         b.pass(60);
     }
@@ -219,10 +223,70 @@ fn a_key_goes_into_its_header() {
     let e = b.open();
     e.set_key(AIRCRAFT, Some("secret")).unwrap();
     assert_eq!(
-        e.aircraft(AIRCRAFT, [8.0, 50.0], 1.0)
+        e.aircraft(AIRCRAFT, Some(([8.0, 50.0], 1.0)))
             .unwrap()
             .aircraft
             .len(),
         2
     );
+}
+
+#[test]
+fn the_whole_world_is_asked_by_models() {
+    let b = Bench::new(Mode::Online);
+    let time = b.time.clone();
+    b.answers(move |g| {
+        let now = time.load(SeqCst);
+        if g.url.ends_with("/type/B738") {
+            return Ok(reply(plane(now)));
+        }
+        assert!(g.url.contains("/type/") || g.url.contains("/dist/"));
+        Ok(reply(&*json!({ "ac": [], "now": now * 1000 }).to_string()))
+    });
+    let e = b.open();
+    let s = e.aircraft(AIRCRAFT, None).unwrap();
+    assert_eq!((s.aircraft.len(), s.next), (2, 2));
+    assert_eq!(s.cells - s.unknown, b.requests());
+    for _ in 0..30 {
+        b.pass(2);
+        e.aircraft(AIRCRAFT, None).unwrap();
+    }
+    let s = e.aircraft(AIRCRAFT, None).unwrap();
+    assert_eq!((s.unknown, b.requests()), (0, s.cells));
+    assert!(s.next > 600);
+    // Near by they are there at once, until the place itself has answered.
+    let far = e
+        .aircraft(AIRCRAFT, Some(([-100.0, 40.0], 1000.0)))
+        .unwrap();
+    assert!(far.aircraft.is_empty());
+    b.answers(|_| Err(NetError::Connect));
+    let near = e.aircraft(AIRCRAFT, Some(([8.0, 50.0], 50_000.0))).unwrap();
+    assert_eq!(near.aircraft.len(), 2);
+    // The world all day long stays below the limit as well.
+    let time = b.time.clone();
+    b.answers(move |_| Ok(reply(plane(time.load(SeqCst)))));
+    let before = b.requests();
+    for _ in 0..24 * 60 {
+        b.pass(60);
+        e.aircraft(AIRCRAFT, None).unwrap();
+    }
+    assert!((b.requests() - before) <= 490, "{}", b.requests() - before);
+}
+
+#[test]
+fn too_fast_is_a_short_pause() {
+    let b = Bench::new(Mode::Online);
+    b.answers(|_| {
+        Err(NetError::RetryLater {
+            status: 429,
+            after: Duration::from_secs(1),
+        })
+    });
+    let e = b.open();
+    let s = e.aircraft(AIRCRAFT, None).unwrap();
+    assert_eq!((s.spent, s.next, b.requests()), (false, 30, 1));
+    b.pass(31);
+    // Again: now it is taken seriously.
+    let s = e.aircraft(AIRCRAFT, None).unwrap();
+    assert_eq!((s.spent, s.next, b.requests()), (true, 900, 2));
 }

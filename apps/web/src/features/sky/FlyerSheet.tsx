@@ -182,13 +182,13 @@ function OfAircraft({ id, onClose }: { id: string; onClose(): void }) {
   const c = flyersDict[lang];
   const u = useUnits();
   useNow();
-  const { sight, known, noAircraft, far } = useSky((s) => s);
+  const { sight, known, noAircraft } = useSky((s) => s);
   const a: Aircraft | undefined = known.get(id);
   const place = usePlace(a ? { kind: 'aircraft', key: a.key } : null);
   const find = useFind(id, place, (z) => Math.max(z, 7));
   const close = { id: `aircraft/${id}`, onClose };
   if (!a) {
-    if (!sight && !noAircraft && !far) return <Loading {...close} />;
+    if (!sight && !noAircraft) return <Loading {...close} />;
     return <Sheet {...close} title={c.aircraft}><State icon={SatelliteDish} title={c.gone} text={c.goneText} /></Sheet>;
   }
   const side = a.course === null ? null : c.sides[Math.round(a.course / 45) % 8];

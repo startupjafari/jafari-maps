@@ -16,7 +16,7 @@ it('reads the list of satellites and leaves out a broken row', () => {
 it('reads aircraft and does not invent what was not heard', () => {
   const v = readSight({ aircraft: [{ id: '3c6444', key: 3957828, time: 10, lon: 8, lat: 50, flight: ' DLH4AB ', ground: false }, { id: 'x' }], cells: 4, unknown: 1, next: 0, spent: false });
   expect(v.aircraft).toHaveLength(1);
-  expect(v.next).toBe(5);
+  expect(v.next).toBe(2);
   const a = v.aircraft[0]!;
   expect([title(a), a.altitude, a.model]).toEqual(['DLH4AB', null, null]);
   expect(title({ ...a, flight: null })).toBe('3C6444');

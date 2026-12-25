@@ -113,7 +113,7 @@ fn url(u: &str, internal: bool) -> Check {
         let end = tail.find('}').ok_or("address: an unclosed {")?;
         let known = [
             "west", "south", "east", "north", "since", "day", "key", "z", "x", "y", "date", "hour",
-            "step", "lat", "lon",
+            "step", "lat", "lon", "model",
         ];
         if !known.contains(&&tail[..end]) {
             return Err(format!("address: unknown {{{}}}", &tail[..end]));

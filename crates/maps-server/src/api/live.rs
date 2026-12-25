@@ -117,38 +117,49 @@ pub async fn satellite(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Around {
-    lon: f64,
-    lat: f64,
+    lon: Option<f64>,
+    lat: Option<f64>,
     /// Metres.
-    radius: f64,
+    radius: Option<f64>,
 }
 
 pub async fn aircraft(
     State(app): State<Arc<App>>,
     Extension(p): Extension<Principal>,
     Query(q): Query<Around>,
-) -> ApiResult<Json<Value>> {
-    let fits = (-180.0..=180.0).contains(&q.lon)
-        && (-90.0..=90.0).contains(&q.lat)
-        && (0.0..=FARTHEST).contains(&q.radius);
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let (around, fits) = match (q.lon, q.lat, q.radius) {
+        (None, None, None) => (None, true),
+        (Some(lon), Some(lat), Some(radius)) => (
+            Some(([lon, lat], radius.max(1.0))),
+            (-180.0..=180.0).contains(&lon)
+                && (-90.0..=90.0).contains(&lat)
+                && (0.0..=FARTHEST).contains(&radius),
+        ),
+        _ => (None, false),
+    };
     if !fits {
         return Err(ApiError::bad_request(
-            "lon and lat are degrees, radius is up to 4000000 metres",
+            "lon, lat and radius up to 4000000 metres, or none of them for the whole world",
         ));
     }
-    work(&app, move |app| {
+    // The world is megabytes: packed.
+    let answer = work(&app, move |app| {
         let s = app.shown_source(AIRCRAFT, &p)?;
-        let sight = app
-            .engine()?
-            .aircraft(AIRCRAFT, [q.lon, q.lat], q.radius.max(1.0))?;
-        Ok(Json(json!({
-            "aircraft": sight.aircraft,
-            "cells": sight.cells,
-            "unknown": sight.unknown,
-            "next": sight.next,
-            "spent": sight.spent,
-            "source": source(&s),
-        })))
+        let sight = app.engine()?.aircraft(AIRCRAFT, around)?;
+        Answer::new(
+            &json!({
+                "aircraft": sight.aircraft,
+                "cells": sight.cells,
+                "unknown": sight.unknown,
+                "next": sight.next,
+                "spent": sight.spent,
+                "source": source(&s),
+            }),
+            None,
+        )
     })
-    .await
+    .await?;
+    Ok(answer.send(&headers))
 }
