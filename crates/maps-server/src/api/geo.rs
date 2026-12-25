@@ -470,7 +470,7 @@ pub async fn reverse(
     if !settlement {
         list.truncate(inside);
     }
-    app.search_pool
+    app.reverse_pool
         .run(move || {
             if settlement {
                 let mut best: Option<geosearch::Hit> = None;

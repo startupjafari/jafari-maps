@@ -689,3 +689,302 @@ async fn checked_files_are_not_read_again() {
     handle.shutdown().await;
     drop(dir);
 }
+
+/// A cafe called after a city is not a reason to stop looking: the others
+/// say in advance that they know something greater, from wherever one asks.
+#[tokio::test(flavor = "multi_thread")]
+async fn search_goes_on_where_the_words_are_known() {
+    let s = TestServer::with(|d, _| {
+        let data = d.join("data");
+        let [mut west, mut east] = sides();
+        // The first in the order of the alphabet is `east`.
+        let cafe = place(21, Class::CAFE, "Самарканд", 85.2, 43.3);
+        east.features.push(cafe);
+        west.features
+            .push(place(22, Class::CITY, "Самарканд", 66.9, 43.3));
+        for s in [west, east] {
+            publish_side(&data, &s, "1", false);
+        }
+        publish_base(&data);
+    })
+    .await;
+    let mut c = s.client();
+    let q = "%D0%A1%D0%B0%D0%BC%D0%B0%D1%80%D0%BA%D0%B0%D0%BD%D0%B4";
+    for at in ["", "&lat=43.3&lon=85.2"] {
+        let r = c
+            .get(&format!("/api/v1/search?dataset=world&q={q}{at}"))
+            .await
+            .json();
+        let hits = r["hits"].as_array().unwrap();
+        let found = |id: &str| hits.iter().any(|h| h["id"] == id);
+        assert!(found("n22"), "{at}: {r}");
+        // The cafe matters to somebody beside it.
+        assert!(at.is_empty() || found("n21"), "{r}");
+        assert!(r.get("partial").is_none(), "{r}");
+        if at.is_empty() {
+            assert_eq!(hits[0]["dataset"], "west", "{r}");
+        }
+    }
+    // One country alone answers for itself.
+    let r = c
+        .get(&format!("/api/v1/search?dataset=east&q={q}"))
+        .await
+        .json();
+    assert_eq!(r["hits"][0]["id"], "n21");
+    // With a mistake nobody knows the word, and everybody is asked.
+    let q = q.replacen("%D0%BC", "%D0%BD", 1);
+    let r = c
+        .get(&format!("/api/v1/search?dataset=world&q={q}"))
+        .await
+        .json();
+    assert!(r["hits"].to_string().contains("n22"), "{r}");
+}
+
+/// Like `publish_side`, with roads of its own.
+fn publish_net(data: &Path, s: &Side, map: &Map) {
+    let dir = publish_side(data, s, "1", false);
+    let before = std::fs::read(dir.join("manifest.json")).unwrap();
+    let old: Value = serde_json::from_slice(&before).unwrap();
+    std::fs::write(dir.join("roads.pbf"), map.pbf()).unwrap();
+    let (pbf, graph) = (dir.join("roads.pbf"), dir.join("graph.jgf"));
+    routing::build(&pbf, None, &graph, "{}", &|_, _| ()).unwrap();
+    write_manifest(&dir, s.id, "1");
+    edit(&dir, |v| {
+        for k in ["names", "bbox", "max_zoom"] {
+            v[k] = old[k].clone();
+        }
+    });
+}
+
+async fn two_nets(codes: [&'static str; 2], nets: [Map; 2]) -> TestServer {
+    TestServer::with(|d, _| {
+        let data = d.join("data");
+        for ((mut side, code), net) in sides().into_iter().zip(codes).zip(&nets) {
+            side.code = code;
+            publish_net(&data, &side, net);
+        }
+        publish_base(&data);
+    })
+    .await
+}
+
+async fn ask(s: &TestServer, profile: &str, points: [[f64; 2]; 2]) -> Value {
+    let mut c = s.client();
+    let body = json!({"profile": profile, "points": points, "lang": "en"});
+    let r = c.post("/api/v1/route?dataset=world", body).await;
+    assert_eq!(r.status, 200, "{r:?}");
+    r.json()
+}
+
+/// A straight street over the border, and 8 km aside a road with a
+/// checkpoint. Both countries have both roads for a kilometre more.
+fn street_and_post() -> [Map; 2] {
+    let (mut west, mut east) = (Map::default(), Map::default());
+    for (map, from, to, end) in [(&mut west, 0, 6, 0), (&mut east, 2, 8, 8)] {
+        for (row, y) in [(100, 0.0), (200, 8000.0)] {
+            let refs: Vec<i64> = (from..=to).map(|i| row + i).collect();
+            for i in from..=to {
+                let post = row == 200 && i == 5;
+                let tags = if post { "barrier=border~control" } else { "" };
+                map.node(row + i, 500.0 * i as f64, y, tags);
+            }
+            map.way(row, &refs, "highway=unclassified");
+        }
+        map.way(300, &[100 + end, 200 + end], "highway=primary");
+    }
+    [west, east]
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guarded_border_is_passed_at_a_checkpoint_only() {
+    let at = |x: f64| Map::default().position(x, 0.0);
+    for (codes, metres, checkpoint) in [
+        (["KZ", "KG"], 20_000.0, true),
+        // Next to each other in the list, but not both in it.
+        (["FR", "GB"], 20_000.0, true),
+        // Posts of the past between France and Spain say nothing.
+        (["FR", "ES"], 4000.0, false),
+        (["GB", "IE"], 4000.0, false),
+    ] {
+        let s = two_nets(codes, street_and_post()).await;
+        for profile in ["car", "truck", "bicycle", "foot"] {
+            for points in [[at(0.0), at(4000.0)], [at(4000.0), at(0.0)]] {
+                let r = ask(&s, profile, points).await;
+                let d = r["routes"][0]["distance"].as_f64().unwrap();
+                assert!((d - metres).abs() < 50.0, "{codes:?} {profile}: {d}");
+                let all = r["crossings"].as_array().unwrap();
+                assert_eq!(all.len(), 1, "{codes:?} {profile}");
+                assert_eq!(all[0]["checkpoint"], checkpoint, "{codes:?} {profile}");
+            }
+        }
+    }
+}
+
+/// The best road is far from the straight line, along which there are many
+/// that are worse.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_best_road_over_a_border_need_not_be_the_nearest() {
+    let nets = [(-40_000.0, 3000.0), (1000.0, 44_000.0)].map(|(from, to)| {
+        let mut map = Map::default();
+        let west = from < 0.0;
+        let end = if west { from } else { to };
+        map.node(1, end, 0.0, "");
+        for k in -6..=6 {
+            let (a, b) = (100 + k, 200 + k);
+            map.node(a, from, 700.0 * k as f64 + 1.0, "");
+            map.node(b, to, 700.0 * k as f64 + 1.0, "");
+            map.way(100 + k, &[a, b], "highway=unclassified");
+            let own = if west { a } else { b };
+            map.way(200 + k, &[1, own], "highway=unclassified");
+        }
+        map.node(2, from, 9000.0, "");
+        map.node(3, to, 9000.0, "");
+        map.way(1, &[2, 3], "highway=trunk");
+        map.way(2, &[1, if west { 2 } else { 3 }], "highway=primary");
+        map
+    });
+    let s = two_nets(["KZ", "KG"], nets).await;
+    let at = |x: f64| Map::default().position(x, 0.0);
+    for points in [[at(-40_000.0), at(44_000.0)], [at(44_000.0), at(-40_000.0)]] {
+        let r = ask(&s, "car", points).await;
+        let d = r["routes"][0]["distance"].as_f64().unwrap();
+        assert!((d - 102_000.0).abs() < 200.0, "{d}");
+    }
+}
+
+/// Borders are looked through once: what was found is used after a start,
+/// and found again if the file is damaged.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_known_of_borders_is_kept() {
+    let s = server(true).await;
+    let at = |x: f64| Map::default().position(x, 0.0);
+    let points = [at(0.0), at(6000.0)];
+    let first = ask(&s, "car", points).await;
+    let dir = s.config.state_dir.join("borders");
+    let files = || -> Vec<PathBuf> {
+        let all = std::fs::read_dir(&dir).into_iter().flatten().flatten();
+        let mut all: Vec<_> = all.map(|f| f.path()).collect();
+        all.sort();
+        all
+    };
+    let before = files();
+    assert_eq!(before.len(), 2);
+    let times = || -> Vec<_> {
+        let time = |f: &PathBuf| std::fs::metadata(f).unwrap().modified().unwrap();
+        files().iter().map(time).collect()
+    };
+    let old = times();
+    let TestServer {
+        dir: temp,
+        config,
+        handle,
+    } = s;
+    handle.shutdown().await;
+    let mut b = std::fs::read(&before[0]).unwrap();
+    let middle = b.len() / 2;
+    b[middle] ^= 1;
+    std::fs::write(&before[0], &b).unwrap();
+    let handle = start(config.clone()).await.unwrap();
+    handle.reload().await;
+    let s = TestServer {
+        dir: temp,
+        config,
+        handle,
+    };
+    assert_eq!(ask(&s, "car", points).await, first);
+    assert_eq!(files(), before);
+    assert_ne!(std::fs::read(&before[0]).unwrap(), b, "written again");
+    assert_eq!(times()[1], old[1], "read and not written");
+}
+
+/// Two roads over a border 8 km from each other. The post is on the first
+/// one, 6.5 km behind the border.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_post_of_a_large_road_may_be_far_from_the_border() {
+    for (class, metres) in [("trunk", 12_000.0), ("unclassified", 28_000.0)] {
+        let nets = [(0, 6, 0), (2, 24, 24)].map(|(from, to, end)| {
+            let mut map = Map::default();
+            for (row, y) in [(100, 0.0), (200, 8000.0)] {
+                let refs: Vec<i64> = (from..=to).map(|i| row + i).collect();
+                for i in from..=to {
+                    let post = if row == 100 { i == 17 } else { i == 5 };
+                    let tags = if post { "barrier=border~control" } else { "" };
+                    map.node(row + i, 500.0 * i as f64, y, tags);
+                }
+                let own = if row == 100 { class } else { "unclassified" };
+                map.way(row, &refs, &format!("highway={own}"));
+            }
+            map.way(300, &[100 + end, 200 + end], "highway=primary");
+            map
+        });
+        let s = two_nets(["KZ", "KG"], nets).await;
+        let at = |x: f64| Map::default().position(x, 0.0);
+        for points in [[at(0.0), at(12_000.0)], [at(12_000.0), at(0.0)]] {
+            let r = ask(&s, "car", points).await;
+            let d = r["routes"][0]["distance"].as_f64().unwrap();
+            assert!((d - metres).abs() < 50.0, "{class}: {d}");
+            assert_eq!(r["crossings"][0]["checkpoint"], true);
+        }
+    }
+}
+
+/// Between the ends only a small road leads over the border: the large one,
+/// near which it is not looked at, goes nowhere.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_small_road_is_found_when_no_other_leads_there() {
+    let nets = [(-80_000.0, 3000.0), (1000.0, 84_000.0)].map(|(from, to)| {
+        let mut map = Map::default();
+        for (n, x, y) in [
+            (1, from, 0.0),
+            (2, to, 0.0),
+            (3, -3000.0, 5000.0),
+            (4, 7000.0, 5000.0),
+        ] {
+            map.node(n, x, y, "");
+        }
+        map.way(1, &[1, 2], "highway=unclassified");
+        map.way(2, &[3, 4], "highway=trunk");
+        map
+    });
+    let s = two_nets(["KZ", "KG"], nets).await;
+    let at = |x: f64| Map::default().position(x, 0.0);
+    let r = ask(&s, "car", [at(-80_000.0), at(84_000.0)]).await;
+    let d = r["routes"][0]["distance"].as_f64().unwrap();
+    assert!((d - 164_000.0).abs() < 500.0, "{d}");
+
+    let mut c = s.client();
+    let points = [at(0.0), [2.35, 48.85]];
+    let body = json!({"profile": "car", "points": points, "lang": "en"});
+    let r = c.post("/api/v1/route?dataset=world", body).await;
+    let text = r.json()["error"]["message"].to_string();
+    assert!(
+        text.contains("point 2") && text.contains("at sea"),
+        "{text}"
+    );
+}
+
+/// Long searches hold every thread of theirs, and "what is here" answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_here_does_not_wait_behind_searches() {
+    let s = server(true).await;
+    let app = s.handle.app.clone();
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let gate = std::sync::Arc::new(std::sync::Mutex::new(gate));
+    for _ in 0..s.config.limits.search_threads {
+        let (app, gate) = (app.clone(), gate.clone());
+        tokio::spawn(async move {
+            let wait = move || drop(gate.lock().map(|g| g.recv()));
+            let _ = app.search_pool.run(wait).await;
+        });
+    }
+    let mut c = s.client();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    for at in ["lat=43.25&lon=70", "lat=43.25&lon=70&kind=settlement"] {
+        let path = format!("/api/v1/reverse?{at}&dataset=");
+        for dataset in ["world", "west"] {
+            assert_eq!(c.get(&format!("{path}{dataset}")).await.status, 200);
+        }
+    }
+    assert!(std::time::Instant::now() < end);
+    drop(release);
+}

@@ -192,9 +192,13 @@ async fn datasets_by_turns_hold_nobody() {
         assert_eq!(c.get(&borders(id)).await.status, 200);
     }
     // More of them than there are threads.
-    let mut waiting = Vec::new();
+    // They come at once: making a user takes long, and nobody waits for ever.
+    let mut others = Vec::new();
     for i in 0..12 {
-        let mut other = s.user(&mut c, &format!("user{i}"), "viewer").await;
+        others.push(s.user(&mut c, &format!("user{i}"), "viewer").await);
+    }
+    let mut waiting = Vec::new();
+    for mut other in others {
         let path = borders("three");
         waiting.push(tokio::spawn(async move { other.get(&path).await }));
     }

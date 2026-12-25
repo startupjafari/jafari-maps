@@ -511,6 +511,8 @@ struct Wanted {
 pub struct Catalog {
     dir: PathBuf,
     index_dir: PathBuf,
+    /// What is known of the borders of countries.
+    border_dir: PathBuf,
     /// `None`: the sums are not looked at.
     checked: Option<Checked>,
     world: RwLock<Option<Arc<World>>>,
@@ -527,6 +529,7 @@ impl Catalog {
         Self {
             dir: data_dir.join("datasets"),
             index_dir: state_dir.join("index"),
+            border_dir: state_dir.join("borders"),
             checked: verify.then(|| Checked::open(state_dir.join("checked.json"))),
             world: RwLock::default(),
             wanted: Mutex::default(),
@@ -568,7 +571,7 @@ impl Catalog {
         let new = match (base, &old) {
             (Some(b), Some(w)) if w.is_of(&b, &members) => return,
             (None, None) => return,
-            (b, _) => b.map(|b| Arc::new(World::new(b, members))),
+            (b, _) => b.map(|b| Arc::new(World::new(b, members, self.border_dir.clone()))),
         };
         if let Some(w) = &new {
             tracing::info!(

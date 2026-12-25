@@ -1,42 +1,50 @@
 //! `world`: one map of the overview and all countries that are installed. It
 //! has no files of its own. The contract is `docs/WORLD.md`.
 
+mod border;
 pub mod route;
 pub mod search;
 pub mod tiles;
 
 use crate::data::{Attribution, Capability, Dataset, DatasetInfo};
 use crate::terrain::TerrainInfo;
-use geobuild::compose::Partition;
+use geobuild::compose::{Labels, Partition};
 use geobuild::territory::{BASE, WORLD};
 use geocore::Coord;
-use std::sync::{Arc, OnceLock};
+use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Changes when tiles are put together in another way.
-const EDITION: u32 = 2;
+const EDITION: u32 = 3;
 
 pub struct World {
     pub base: Arc<Dataset>,
     /// Datasets with a territory; the partition names them by position.
     pub members: Vec<Arc<Dataset>>,
     pub partition: Partition,
+    /// Where every member has labels of countries.
+    labels: Vec<Labels>,
     /// Also the `{version}` in the addresses of its tiles.
     pub version: String,
     /// Of what every tile may depend on: the overview.
     ground: blake3::Hash,
-    /// Roads out of every member, found when a route needs them.
-    exits: Vec<OnceLock<Vec<route::Exit>>>,
+    /// Where roads leave every member, found when a route needs them.
+    borders: Vec<border::Border>,
+    /// The directory where that is kept.
+    kept: PathBuf,
     known: tiles::Known,
 }
 
 impl World {
-    pub fn new(base: Arc<Dataset>, members: Vec<Arc<Dataset>>) -> Self {
+    pub fn new(base: Arc<Dataset>, members: Vec<Arc<Dataset>>, border_dir: PathBuf) -> Self {
         let sets: Vec<_> = members
             .iter()
             .filter_map(|d| Some((d.manifest.id.as_str(), &**d.territory.as_ref()?)))
             .collect();
         debug_assert_eq!(sets.len(), members.len());
         let partition = Partition::new(&sets);
+        // Damage is told to the one who asks for the tile.
+        let labels = |d| Labels::read(|t| tiles::part(d, t)).unwrap_or_default();
         let mut h = blake3::Hasher::new();
         h.update(&EDITION.to_le_bytes());
         h.update(base.signature().as_bytes());
@@ -48,7 +56,9 @@ impl World {
         Self {
             version: format!("w{}", &h.finalize().to_hex()[..16]),
             known: Default::default(),
-            exits: members.iter().map(|_| OnceLock::new()).collect(),
+            labels: members.iter().map(labels).collect(),
+            borders: members.iter().map(|_| Default::default()).collect(),
+            kept: border_dir,
             base,
             members,
             partition,

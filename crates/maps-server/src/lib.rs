@@ -75,6 +75,8 @@ struct App {
     metrics: Arc<Metrics>,
     started: i64,
     search_pool: Pool,
+    /// What is at a point: short work that must not wait behind searches.
+    reverse_pool: Pool,
     route_pool: Pool,
     /// Reads external sources: a large one must not hold the search.
     source_pool: Pool,
@@ -114,19 +116,29 @@ impl App {
         if before.as_ref() == Some(&world.version) {
             return;
         }
-        let (catalog, cache) = (Arc::downgrade(&self.catalog), self.world_tiles.clone());
+        // The server is gone, or there is another world.
+        let (catalog, version) = (Arc::downgrade(&self.catalog), world.version.clone());
+        let old = move || {
+            let now = catalog.upgrade().and_then(|c| c.world());
+            now.is_none_or(|w| w.version != version)
+        };
+        let (cache, tiles) = (self.world_tiles.clone(), (world.clone(), old.clone()));
+        let words = (world.clone(), old.clone());
         let work = std::thread::Builder::new().name("world".into());
         let made = work.spawn(move || {
             cache.tidy();
-            // The server is gone, or there is another world.
-            let old = || {
-                let now = catalog.upgrade().and_then(|c| c.world());
-                now.is_none_or(|w| w.version != world.version)
-            };
-            world.prepare(&cache, old);
+            tiles.0.prepare(&cache, tiles.1);
         });
         if let Err(e) = made {
             tracing::warn!(error = %e, "tiles of the world are not made in advance");
+        }
+        let work = std::thread::Builder::new().name("words".into());
+        if let Err(e) = work.spawn(move || words.0.warm_search(words.1)) {
+            tracing::warn!(error = %e, "dictionaries are not read in advance");
+        }
+        let work = std::thread::Builder::new().name("borders".into());
+        if let Err(e) = work.spawn(move || world.learn_borders(old)) {
+            tracing::warn!(error = %e, "borders are not looked through in advance");
         }
     }
 }
@@ -285,6 +297,12 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         metrics: Arc::default(),
         started: store::now(),
         search_pool: Pool::new("search", l.search_threads, l.search_queue, l.search_timeout)?,
+        reverse_pool: Pool::new(
+            "reverse",
+            (cores / 2).clamp(1, 4),
+            l.search_queue,
+            l.search_timeout,
+        )?,
         source_pool: Pool::new(
             "sources",
             (cores / 2).clamp(1, 4),

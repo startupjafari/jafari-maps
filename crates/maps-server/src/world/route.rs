@@ -1,42 +1,26 @@
 //! Routes through several countries. Every country has a road graph of its
 //! own; they are joined where a road passes the line between the
-//! territories: the point is on that road in both graphs. The way is the
-//! fastest one over such points among those that were tried.
+//! territories: the point is on that road in both graphs. All countries on
+//! the way are searched at the same time, as if they were one graph, so the
+//! way is the fastest of all over the roads that may be used.
 
 use super::World;
-use geobuild::compose;
-use geocore::{BBox, Coord, geodesy};
+use super::border::Way;
+use geocore::{Coord, geodesy};
 use routing::{
-    Cancel, Lang, Maneuver, Modifier, Profile, Route, RouteError, RouteRequest, RouteResponse,
-    Step, Waypoint,
+    Aim, Cancel, Door, Found, Lang, Maneuver, Modifier, Profile, Reach, Route, RouteError,
+    RouteRequest, RouteResponse, Step, Waypoint,
 };
 use serde::Serialize;
-use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashSet};
-use std::rc::Rc;
+use std::collections::btree_map::{BTreeMap, Entry};
 
-/// Searches in the graphs of countries for one pair of points.
-const CALLS: usize = 64;
-/// Roads out of a country that are tried from one place.
-const TRIED: usize = 8;
-/// A checkpoint this near belongs to the road, metres.
-const CHECKPOINT: f64 = 3_000.0;
-/// Of roads that leave a country so close together one is enough, metres.
-const TOGETHER: f64 = 500.0;
-/// The road must be this near to its own point in the other graph, metres.
-const SAME_ROAD: f64 = 60.0;
+/// How far the search in one country may go ahead of the others, 0.1 s: they
+/// take turns less often, and little is searched in vain.
+const AHEAD: u32 = 6_000;
 
-/// A road out of a country.
-#[derive(Clone, Debug)]
-pub struct Exit {
-    at: Coord,
-    to: usize,
-    class: u8,
-    through: bool,
-    /// The data show a border checkpoint on this road.
-    checkpoint: bool,
-    open: [bool; 4],
-}
+/// So near to an end of the way all roads over a border are looked at,
+/// farther only the main ones, metres.
+const NEAR: f64 = 50_000.0;
 
 /// Where a route passes from one country to another.
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -73,13 +57,14 @@ fn apart(a: [f64; 2], b: [f64; 2]) -> f64 {
     geodesy::distance(coord(a), coord(b))
 }
 
-/// Nobody is faster on a straight line, metres per second.
+/// Nobody comes nearer to the goal faster, metres per second. Those who walk
+/// are faster on ferries, but no walk is long enough for that to matter much.
 fn fastest(p: Profile) -> f64 {
     match p {
         Profile::Car => 36.0,
         Profile::Truck => 25.0,
         Profile::Bicycle => 8.0,
-        Profile::Foot => 1.6,
+        Profile::Foot => 3.0,
     }
 }
 
@@ -88,57 +73,20 @@ struct Hop {
     set: usize,
     answer: RouteResponse,
     /// The road it leaves by; `None`: it ends at the goal.
-    exit: Option<Exit>,
+    exit: Option<Way>,
 }
 
-/// How a place was reached.
-struct Trip {
-    at: [f64; 2],
-    set: usize,
-    spent: f64,
-    last: Option<(Rc<Trip>, Hop)>,
-}
-
-impl Trip {
-    fn visited(&self, set: usize) -> bool {
-        self.set == set || self.last.as_ref().is_some_and(|(t, _)| t.visited(set))
-    }
-
-    fn bearing(&self) -> Option<f64> {
-        let (_, hop) = self.last.as_ref()?;
-        end_bearing(hop.answer.routes.first()?)
-    }
+/// The search in one of the countries.
+struct Part<'a> {
+    reach: Reach<'a>,
+    /// By the number of the door.
+    ways: Vec<&'a Way>,
 }
 
 fn end_bearing(r: &Route) -> Option<f64> {
     let mut back = r.geometry.windows(2).rev();
     let w = back.find(|w| apart(w[0], w[1]) > 1.0)?;
     Some(geodesy::bearing(coord(w[0]), coord(w[1])).rem_euclid(360.0))
-}
-
-/// Something to try next: the least total time first.
-struct Try {
-    total: f64,
-    from: Rc<Trip>,
-    exit: Option<Exit>,
-    answer: Option<RouteResponse>,
-}
-
-impl PartialEq for Try {
-    fn eq(&self, o: &Self) -> bool {
-        self.cmp(o).is_eq()
-    }
-}
-impl Eq for Try {}
-impl PartialOrd for Try {
-    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
-        Some(self.cmp(o))
-    }
-}
-impl Ord for Try {
-    fn cmp(&self, o: &Self) -> Ordering {
-        o.total.total_cmp(&self.total)
-    }
 }
 
 /// The parts of an answer; one for the whole route.
@@ -158,101 +106,60 @@ impl World {
         sets.find(|n| self.members[*n].router.is_some())
     }
 
-    /// Roads out of a country. The first time all its border is looked
-    /// through.
-    fn exits(&self, set: usize) -> Result<&[Exit], RouteError> {
-        if let Some(e) = self.exits[set].get() {
-            return Ok(e);
+    /// Is it certain that no roads lead from one country to the other, as from
+    /// Europe to America? Otherwise a search would look at all the roads of a
+    /// continent to find that out.
+    fn apart(&self, [from, to]: [usize; 2], p: Profile) -> bool {
+        let mut seen = vec![false; self.members.len()];
+        let mut queue = vec![from];
+        while let Some(set) = queue.pop() {
+            if set == to {
+                return false;
+            }
+            if std::mem::replace(&mut seen[set], true) {
+                continue;
+            }
+            let Some(ways) = self.known_ways(set) else {
+                return false; // not certain yet
+            };
+            let open = ways.iter().filter(|w| w.open[p as usize]);
+            queue.extend(open.map(|w| w.to).filter(|n| !seen[*n]));
         }
-        let found = self.find_exits(set)?;
-        Ok(self.exits[set].get_or_init(|| found))
+        true
     }
 
-    fn find_exits(&self, set: usize) -> Result<Vec<Exit>, RouteError> {
+    /// Begins the search in a country.
+    fn part<'a>(
+        &'a self,
+        r: &RouteRequest,
+        set: usize,
+        [start, goal]: [Option<[f64; 2]>; 2],
+        all: bool,
+        cancel: &Cancel,
+    ) -> Result<Part<'a>, RouteError> {
         let Some(router) = &self.members[set].router else {
-            return Ok(Vec::new());
+            return Err(RouteError::NoRoute);
         };
-        let mut checkpoints = router.checkpoints()?;
-        // Where the territories do not meet nothing has to be read.
-        let border = |b: &BBox| self.partition.sets_in(b).len() > 1;
-        let mut out: Vec<Exit> = Vec::new();
-        router.roads_in(border, |road| {
-            for (at, a, b) in compose::crossing(&self.partition, road.line) {
-                let (to, against) = match (a == set, b == set) {
-                    (true, _) => (b, false),
-                    (_, true) => (a, true),
-                    _ => continue,
-                };
-                let open = Profile::ALL.map(|p| road.open(p, against));
-                if self.members[to].router.is_some() && open.contains(&true) {
-                    out.push(Exit {
-                        at,
-                        to,
-                        class: road.class,
-                        through: road.through(),
-                        checkpoint: false,
-                        open,
-                    });
-                }
-            }
-        })?;
-        for n in out.iter().map(|e| e.to).collect::<HashSet<_>>() {
-            if let Some(r) = &self.members[n].router {
-                checkpoints.extend(r.checkpoints()?);
-            }
-        }
-        checkpoints.sort_unstable_by_key(|c| c.lat);
-        // Millionths of a degree or finer: never less than the real reach.
-        let reach = (CHECKPOINT / 110_000.0 * geocore::coord::SCALE) as i32;
-        for e in &mut out {
-            let first = checkpoints.partition_point(|c| c.lat < e.at.lat.saturating_sub(reach));
-            e.checkpoint = checkpoints[first..]
-                .iter()
-                .take_while(|c| c.lat <= e.at.lat.saturating_add(reach))
-                .any(|c| geodesy::distance(*c, e.at) <= CHECKPOINT);
-        }
-        // The better road of those that are side by side.
-        out.sort_by_key(|e| (!e.checkpoint, e.class, e.at.lon, e.at.lat));
-        let mut kept: Vec<Exit> = Vec::new();
-        for e in out {
-            let known = kept.iter().any(|k| {
-                k.to == e.to
-                    && (0..4).all(|p| k.open[p] || !e.open[p])
-                    && geodesy::distance(k.at, e.at) < TOGETHER
-            });
-            if !known {
-                kept.push(e);
-            }
-        }
-        Ok(kept)
-    }
-
-    /// Roads worth trying. Where a border has checkpoints only roads with
-    /// one count: the others are tracks nobody may use to pass.
-    fn worth(&self, t: &Trip, goal: [f64; 2], p: Profile) -> Result<Vec<Exit>, RouteError> {
-        let all = self.exits(t.set)?;
-        let guarded: HashSet<usize> = all.iter().filter(|e| e.checkpoint).map(|e| e.to).collect();
-        let drives = matches!(p, Profile::Car | Profile::Truck);
-        let mut list: Vec<(f64, &Exit)> = all
+        let drives = matches!(r.profile, Profile::Car | Profile::Truck);
+        let ways: Vec<&Way> = self
+            .ways(set, cancel)?
             .iter()
-            .filter(|e| e.open[p as usize] && !t.visited(e.to))
-            .filter(|e| e.checkpoint || !guarded.contains(&e.to))
-            .filter(|e| e.checkpoint || e.through || !drives)
-            .map(|e| {
-                let at = degrees(e.at);
-                (apart(t.at, at) + apart(at, goal), e)
+            .filter(|w| w.open[r.profile as usize])
+            .filter(|w| w.checkpoint || w.through || !drives)
+            .filter(|w| {
+                let near = |p: &[f64; 2]| apart(degrees(w.at), *p) < NEAR;
+                all || w.main[usize::from(!drives)] || r.points.iter().any(near)
             })
             .collect();
-        list.sort_by(|a, b| a.0.total_cmp(&b.0));
-        // The nearest ones may all lead to one country.
-        let mut per = std::collections::HashMap::new();
-        list.retain(|(_, e)| {
-            let n = per.entry(e.to).or_insert(0);
-            *n += 1;
-            *n <= TRIED / 2 + 1
-        });
-        list.truncate(TRIED);
-        Ok(list.into_iter().map(|(_, e)| e.clone()).collect())
+        let aim = Aim {
+            goal: r.points[1],
+            speed: fastest(r.profile),
+        };
+        let doors: Vec<Door> = ways.iter().map(|w| w.out).collect();
+        Ok(Part {
+            reach: router.reach(r, &doors, start, goal, aim, cancel)?,
+            ways,
+        })
     }
 
     /// The way between two points in any countries.
@@ -264,126 +171,142 @@ impl World {
         bearing: Option<f64>,
         cancel: &Cancel,
     ) -> Result<Vec<Hop>, Trouble> {
-        let [start, goal] = points;
-        let speed = fastest(r.profile);
-        let mut queue = BinaryHeap::new();
-        let first = Rc::new(Trip {
-            at: start,
-            set: sets[0],
-            spent: 0.0,
-            last: None,
-        });
-        let mut done: HashSet<(usize, i32, i32)> = HashSet::new();
-        let damaged = |n: usize| move |e| Trouble::Route(Some(n), e);
-        let expand = |queue: &mut BinaryHeap<Try>, t: &Rc<Trip>| -> Result<(), Trouble> {
-            if t.set == sets[1] {
-                queue.push(Try {
-                    total: t.spent + apart(t.at, goal) / speed,
-                    from: t.clone(),
-                    exit: None,
-                    answer: None,
-                });
-            }
-            // A country is left only to get to another one.
-            if t.set == sets[1] && t.last.is_some() {
-                return Ok(());
-            }
-            for e in self.worth(t, goal, r.profile).map_err(damaged(t.set))? {
-                let at = degrees(e.at);
-                queue.push(Try {
-                    total: t.spent + (apart(t.at, at) + apart(at, goal)) / speed,
-                    from: t.clone(),
-                    exit: Some(e),
-                    answer: None,
-                });
-            }
-            Ok(())
+        let ask = RouteRequest {
+            points: points.to_vec(),
+            alternatives: 0,
+            depart_bearing: bearing,
+            ..r.clone()
         };
-        expand(&mut queue, &first)?;
-        let mut calls = 0;
-        let mut why = Trouble::NoWay;
-        while let Some(t) = queue.pop() {
-            let set = t.from.set;
-            let Some(answer) = t.answer else {
-                if calls == CALLS {
-                    break;
+        let damaged = |n: usize| move |e| Trouble::Route(Some(n), e);
+        if sets[0] == sets[1]
+            && let Some(router) = &self.members[sets[0]].router
+        {
+            // Nobody leaves the country without need.
+            match router.route_with(&ask, cancel) {
+                Err(RouteError::NoRoute) => {}
+                done => {
+                    return Ok(vec![Hop {
+                        set: sets[0],
+                        answer: done.map_err(damaged(sets[0]))?,
+                        exit: None,
+                    }]);
                 }
-                calls += 1;
-                let Some(router) = &self.members[set].router else {
+            }
+        }
+        if !sets.iter().all(|s| self.joins(*s)) || self.apart(sets, r.profile) {
+            return Err(Trouble::NoWay);
+        }
+        match self.seek(&ask, points, sets, false, cancel) {
+            // Before that is said, the small roads too.
+            Err(Trouble::NoWay) => self.seek(&ask, points, sets, true, cancel),
+            done => done,
+        }
+    }
+
+    /// The search over borders. `all`: also by small roads far from both ends.
+    fn seek(
+        &self,
+        ask: &RouteRequest,
+        points: [[f64; 2]; 2],
+        sets: [usize; 2],
+        all: bool,
+        cancel: &Cancel,
+    ) -> Result<Vec<Hop>, Trouble> {
+        let damaged = |n: usize| move |e| Trouble::Route(Some(n), e);
+        let ends = |set: usize| [0, 1].map(|i| (sets[i] == set).then_some(points[i]));
+        let mut parts: BTreeMap<usize, Part> = BTreeMap::new();
+        for s in sets {
+            if let Entry::Vacant(v) = parts.entry(s) {
+                v.insert(
+                    self.part(ask, s, ends(s), all, cancel)
+                        .map_err(damaged(s))?,
+                );
+            }
+        }
+        // Where ways passed from country to country: from which, by which door.
+        let mut passed: Vec<(usize, usize)> = Vec::new();
+        let mut best = u32::MAX;
+        let mut turn = sets[0];
+        loop {
+            // What was found leads into the neighbours, and there perhaps
+            // over the next border at once.
+            let mut fresh = vec![turn];
+            while let Some(set) = fresh.pop() {
+                let Some(part) = parts.get_mut(&set) else {
                     continue;
                 };
-                let to = t.exit.as_ref().map_or(goal, |e| degrees(e.at));
-                let ask = RouteRequest {
-                    points: vec![t.from.at, to],
-                    alternatives: 0,
-                    depart_bearing: t
-                        .from
-                        .bearing()
-                        .or(bearing.filter(|_| t.from.last.is_none())),
-                    ..r.clone()
-                };
-                let answer = match router.route_with(&ask, cancel) {
-                    Ok(a) => a,
-                    Err(e) => {
-                        let hopeless = match &e {
-                            // Which end of the whole way it is.
-                            RouteError::PointTooFar(0) => t.from.last.is_none(),
-                            RouteError::PointTooFar(_) => {
-                                if t.exit.is_none() {
-                                    why = Trouble::Route(None, RouteError::PointTooFar(1));
-                                }
-                                false
-                            }
-                            RouteError::NoRoute => false,
-                            _ => true,
-                        };
-                        if hopeless {
-                            return Err(Trouble::Route(Some(set), e));
+                for (what, cost) in part.reach.found() {
+                    let door = match what {
+                        Found::Goal => {
+                            best = best.min(cost);
+                            continue;
                         }
+                        Found::Door(n) => n,
+                    };
+                    if cost >= best {
                         continue;
                     }
-                };
-                let near = |i: usize| answer.waypoints[i].distance <= SAME_ROAD;
-                if t.from.last.is_some() && !near(0) || t.exit.is_some() && !near(1) {
-                    continue; // not the same road in this graph
+                    let way = parts[&set].ways[door];
+                    let next = match parts.entry(way.to) {
+                        Entry::Occupied(o) => o.into_mut(),
+                        Entry::Vacant(v) => v.insert(
+                            self.part(ask, way.to, [None; 2], all, cancel)
+                                .map_err(damaged(way.to))?,
+                        ),
+                    };
+                    let key = passed.len();
+                    passed.push((set, door));
+                    let entered = next.reach.enter(&way.into, cost, key);
+                    entered.map_err(damaged(way.to))?;
+                    fresh.push(way.to);
                 }
-                let took = answer.routes[0].duration;
-                queue.push(Try {
-                    total: t.from.spent + took + apart(to, goal) / speed,
-                    answer: Some(answer),
-                    ..t
-                });
-                continue;
-            };
-            let hop = Hop {
-                set,
-                exit: t.exit.clone(),
-                answer,
-            };
-            let Some(e) = t.exit else {
-                queue.clear();
-                let mut hops = vec![hop];
-                let mut trip = t.from;
-                // The queue held the only other references.
-                while let Some((before, hop)) = Rc::into_inner(trip).and_then(|t| t.last) {
-                    hops.push(hop);
-                    trip = before;
-                }
-                hops.reverse();
-                return Ok(hops);
-            };
-            if !done.insert((e.to, e.at.lon, e.at.lat)) {
-                continue;
             }
-            let trip = Rc::new(Trip {
-                at: degrees(e.at),
-                set: e.to,
-                spent: t.from.spent + hop.answer.routes[0].duration,
-                last: Some((t.from, hop)),
-            });
-            expand(&mut queue, &trip)?;
+            // The country that is behind goes on until it is ahead.
+            let mut fronts: Vec<(u32, usize)> = parts
+                .iter_mut()
+                .filter_map(|(s, p)| Some((p.reach.front()?, *s)))
+                .collect();
+            fronts.sort_unstable();
+            let Some(&(least, set)) = fronts.first() else {
+                break;
+            };
+            if least >= best {
+                break;
+            }
+            let until = fronts.get(1).map_or(least, |f| f.0);
+            let until = until.saturating_add(AHEAD).min(best);
+            if let Some(p) = parts.get_mut(&set) {
+                p.reach.run(until, cancel).map_err(damaged(set))?;
+            }
+            turn = set;
         }
-        Err(why)
+        if best == u32::MAX {
+            return Err(Trouble::NoWay);
+        }
+        // Back from the goal.
+        let mut hops = Vec::new();
+        let (mut set, mut what) = (sets[1], Found::Goal);
+        loop {
+            let part = &parts[&set];
+            let exit = match what {
+                Found::Goal => None,
+                Found::Door(n) => Some(part.ways[n].clone()),
+            };
+            let to = exit.as_ref().map_or(points[1], |w| degrees(w.at));
+            let from = |key: Option<usize>| match key {
+                None => points[0],
+                Some(k) => degrees(parts[&passed[k].0].ways[passed[k].1].at),
+            };
+            let answer = part.reach.way(what, ask, from, to, cancel);
+            let (key, answer) = answer.map_err(damaged(set))?;
+            hops.push(Hop { set, answer, exit });
+            let Some(k) = key else { break };
+            // Costs only fall on the way back, so it ends.
+            set = passed[k].0;
+            what = Found::Door(passed[k].1);
+        }
+        hops.reverse();
+        Ok(hops)
     }
 
     /// A route through all points, over borders where needed. `sets` are the
@@ -420,20 +343,16 @@ impl World {
         let mut crossings = Vec::new();
         let mut all: Option<(Route, Vec<Waypoint>)> = None;
         let mut sets = Vec::new();
-        let mut before: Option<(usize, Exit)> = None;
+        let mut before: Option<(usize, Way)> = None;
         for h in hops {
             let mut next = h.answer.routes.into_iter().next().unwrap_or(EMPTY);
             let border = before.take().and_then(|(from, e)| {
-                let (a, b) = (&self.members[from], &self.members[h.set]);
-                let one = |d: &crate::data::Dataset| {
-                    d.territory
-                        .as_ref()
-                        .map_or_else(Vec::new, |t| t.countries.clone())
-                };
                 // Parts of one country.
-                if one(a).iter().any(|c| one(b).contains(c)) {
+                let to = self.countries(h.set);
+                if self.countries(from).iter().any(|c| to.contains(c)) {
                     return None;
                 }
+                let (a, b) = (&self.members[from], &self.members[h.set]);
                 crossings.push(Crossing {
                     position: degrees(e.at),
                     from: a.manifest.id.clone(),

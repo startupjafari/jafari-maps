@@ -85,7 +85,7 @@ pub(super) fn damage(dataset: &Arc<Dataset>) -> impl Fn(geoformat::Error) -> Dam
 /// The tile of one dataset, from its deepest zoom if need be. Open sea is not
 /// written below open sea, see `docs/GEOFORMAT.md`: for a tile that is missing
 /// the nearest one above it tells what is there.
-fn part(d: &Arc<Dataset>, t: TileId) -> Result<Tile> {
+pub(super) fn part(d: &Arc<Dataset>, t: TileId) -> Result<Tile> {
     let Some(tiles) = &d.tiles else {
         return Ok(Tile::default());
     };
@@ -170,7 +170,9 @@ impl World {
                     _ => return Ok((Source::Nothing, Answer::Nothing)),
                 },
             };
-            if let Some(own) = own {
+            // The names of countries are the same wherever they come from.
+            let labelled = kind == Kind::Map && self.labels[n].touch(t);
+            if let Some(own) = own.filter(|_| !labelled) {
                 // Without one it may be open sea: see `part`.
                 if kind == Kind::Terrain || own.get(t).map_err(damage(d))?.is_some() {
                     return Ok((Source::Own(d.clone()), Answer::Own(n)));
@@ -224,7 +226,9 @@ impl World {
 
     fn make_map(&self, m: &Made, cover: &Cover) -> Result<Option<Vec<u8>>> {
         if let Cover::One(Some(n)) = cover {
-            return self.packed(&part(&self.members[*n], m.tile)?);
+            let mut tile = part(&self.members[*n], m.tile)?;
+            self.partition.relabel(*n, &mut tile);
+            return self.packed(&tile);
         }
         let base = part(&self.base, m.tile)?;
         let drawn = || {

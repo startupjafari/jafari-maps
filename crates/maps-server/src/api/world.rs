@@ -125,7 +125,7 @@ pub async fn reverse(
         };
         found.map_err(|e| corrupted(&e.dataset, "search.jgf", e.error))
     };
-    app.search_pool.run(work).await?.map(Json)
+    app.reverse_pool.run(work).await?.map(Json)
 }
 
 #[derive(Serialize)]
@@ -188,13 +188,13 @@ fn no_roads(lang: Lang, n: usize) -> ApiError {
     let n = n + 1;
     let text = match lang {
         Lang::Kk => format!(
-            "{n}-нүкте орналасқан ел орнатылмаған немесе оның жол деректері жоқ: ол жерде маршрут құрылмайды"
+            "{n}-нүктенің жанында жол деректері жоқ: ол теңізде тұр немесе оның елі орнатылмаған"
         ),
         Lang::Ru => format!(
-            "Страна, где стоит точка {n}, не установлена или в ней нет данных о дорогах: маршрут там не строится"
+            "Для места, где стоит точка {n}, нет данных о дорогах: это море или страна, которая не установлена"
         ),
         Lang::En => format!(
-            "The country of point {n} is not installed or has no road data: routes cannot be built there"
+            "There is no road data for the place of point {n}: it is at sea, or its country is not installed"
         ),
     };
     ApiError::new(StatusCode::NOT_FOUND, "no_routing_data", text)
