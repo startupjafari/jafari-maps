@@ -145,6 +145,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 
 `GET /catalog` — слои карты, источников и темы администратора в одном виде; `GET /catalog/objects` — что из них показать в окне.
 
+- У слоя источника `nothing` — слова для нуля объектов, у категории `dashed` — линии пунктиром.
 - **Слои карты** (`origin: "map"`) — отбор по классу и `kind` из `features.jgf`; таблица — `crates/maps-server/src/catalog/table.rs`.
   Слой без объектов в наборе не показывается. Набор — `dataset`, без него — самый мелкий из загруженных. Индекс строится при первом
   открытии набора и хранится в `<state>/index`; пока он строится — `preparing: true`, а `/catalog/objects` отвечает `503 preparing`.

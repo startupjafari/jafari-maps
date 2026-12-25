@@ -1,6 +1,6 @@
 //! Every built-in description, as it is in `sources/`.
 
-use dataengine::definition::{Definition, Format, Names, Readiness, Shape};
+use dataengine::definition::{Definition, Format, Live, Names, Readiness, Shape};
 use std::path::Path;
 
 fn all() -> Vec<(String, Definition)> {
@@ -82,7 +82,12 @@ fn only_what_can_run_has_a_request() {
                 };
                 assert!(r.urls.iter().all(|u| u.starts_with("https://")), "{name}");
                 let key = r.key_header.is_some() || r.urls.iter().any(|u| u.contains("{key}"));
-                assert_eq!(key, d.readiness == Readiness::NeedsKey, "{name}: key");
+                // Aircraft are told of without a key too; one only raises the limit.
+                let may = d.live == Some(Live::Aircraft) && d.readiness == Readiness::Ready;
+                assert!(
+                    may || key == (d.readiness == Readiness::NeedsKey),
+                    "{name}: key"
+                );
                 assert_eq!(r.format == Format::Wms, d.raster.is_some(), "{name}");
                 assert_eq!(r.format == Format::Grib2, d.grid.is_some(), "{name}");
                 let pictures = d.raster.is_some() || d.grid.is_some();
