@@ -11,7 +11,7 @@
 | OpenStreetMap (выгрузки Geofabrik, planet) | всё содержимое карты | ODbL 1.0; опубликованная производная база остаётся под ODbL | © OpenStreetMap contributors |
 | Natural Earth 5.1.1, 1:10 000 000 | океан, озёра, границы и подписи стран вокруг Казахстана на мелких масштабах | общественное достояние | Made with Natural Earth (по желанию) |
 | Copernicus DEM GLO-30 Public (AWS Open Data) | высоты поверхности, шаг около 30 м | своя, бесплатная (`LicenseRef-Copernicus-WorldDEM-30`), см. [LICENSING.md](LICENSING.md) | Copernicus DEM © DLR, Airbus |
-
+| Copernicus DEM GLO-90 (AWS Open Data) | высоты мира, шаг около 90 м: `jmaps world relief` | своя, бесплатная (`LicenseRef-Copernicus-WorldDEM-90`), см. [TERRAIN.md](TERRAIN.md) | Copernicus DEM © DLR, Airbus |
 | ETOPO 2022 (NOAA NCEI) | высоты всего мира, шаг 1,8 км, для основы | CC0 1.0 | NOAA NCEI, ETOPO 2022 |
 | Overture Maps | организации; адреса и здания, где они есть | своя у каждой записи: CDLA-Permissive-2.0, CC0, Apache-2.0, ODbL | Overture Maps Foundation |
 | OpenAddresses | адреса из файла, который принёс администратор | своя у каждого файла, называется при импорте | по файлу |
