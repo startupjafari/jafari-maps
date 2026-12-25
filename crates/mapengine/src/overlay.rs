@@ -380,6 +380,27 @@ fn mesh(o: &Overlay) -> Mesh {
     out
 }
 
+/// [`View::local`] of a line or an outline as a whole. Point by point it would
+/// be torn where the world ends on the other side of the centre, and lines
+/// across the whole map would join the pieces.
+fn unbroken(view: &View, part: &[World]) -> Vec<[f64; 2]> {
+    let mut out: Vec<[f64; 2]> = Vec::with_capacity(part.len());
+    let (mut min, mut max) = (f64::MAX, f64::MIN);
+    for w in part {
+        let mut p = view.local(*w);
+        if let Some(last) = out.last() {
+            p[0] -= ((p[0] - last[0]) / view.world_size).round() * view.world_size;
+        }
+        (min, max) = (min.min(p[0]), max.max(p[0]));
+        out.push(p);
+    }
+    let away = ((min + max) / 2.0 / view.world_size).round() * view.world_size;
+    if away != 0.0 {
+        out.iter_mut().for_each(|p| p[0] -= away);
+    }
+    out
+}
+
 /// Part of a segment inside the square of half side `r` around the origin.
 fn clip(a: [f64; 2], b: [f64; 2], r: f64) -> Option<([f64; 2], [f64; 2])> {
     let d = [b[0] - a[0], b[1] - a[1]];
@@ -532,10 +553,11 @@ impl Overlays {
                 for (i, &end) in e.mesh.ends.iter().enumerate() {
                     let color = bytes(e.part_color(i));
                     let points = &e.mesh.points[from..end];
-                    b.vertices.extend(points.iter().map(|w| AreaVertex {
-                        pos: view.local(*w).map(|v| v as f32),
-                        color,
-                    }));
+                    b.vertices
+                        .extend(unbroken(view, points).iter().map(|p| AreaVertex {
+                            pos: p.map(|v| v as f32),
+                            color,
+                        }));
                     from = end;
                 }
                 let start = b.indices.len() as u32;
@@ -819,10 +841,7 @@ impl Pointer {
         for (i, n) in sizes.iter().enumerate() {
             let (part, tail) = rest.split_at((*n).min(rest.len()));
             rest = tail;
-            let local: Vec<Vec<[f64; 2]>> = part
-                .iter()
-                .map(|r| r.iter().map(|w| view.local(*w)).collect())
-                .collect();
+            let local: Vec<Vec<[f64; 2]>> = part.iter().map(|r| unbroken(view, r)).collect();
             let reach = if closed {
                 f64::from(o.outline) / 2.0
             } else {
@@ -877,8 +896,7 @@ fn stroke(
     make: impl Fn(Stroke) -> Stroke,
 ) {
     let mut pts: Vec<[f64; 2]> = Vec::with_capacity(part.len());
-    for (i, w) in part.iter().enumerate() {
-        let p = view.local(*w);
+    for (i, p) in unbroken(view, part).into_iter().enumerate() {
         // Points closer than a fraction of a pixel add nothing.
         let near = pts
             .last()
@@ -1032,6 +1050,28 @@ mod tests {
         assert!(off.abs() < 0.01, "{off}");
         assert!(o.rebuild(&v, Some(&b)).is_none());
         assert!(o.rebuild(&view(18.0), Some(&b)).is_some());
+    }
+
+    /// From afar the end of the world is near: a country that lies there stays
+    /// one, whatever is in the middle.
+    #[test]
+    fn a_country_at_the_end_of_the_world_is_not_torn() {
+        for center in [0.05, 0.3, 0.5, 0.95] {
+            let mut v = view(2.0);
+            v.camera.center.x = center;
+            for from in [0.0, 0.4, 0.55, 0.9] {
+                let ring = [[0.0, 0.3], [0.1, 0.3], [0.1, 0.4], [0.0, 0.4]];
+                let ring = ring.map(|[x, y]| World { x: from + x, y });
+                let l = unbroken(&v, &ring);
+                let xs = || l.iter().map(|p| p[0] / v.world_size);
+                let (min, max) = (xs().fold(9.0, f64::min), xs().fold(-9.0, f64::max));
+                assert!(
+                    (max - min - 0.1).abs() < 1e-9,
+                    "{center} {from}: {min} {max}"
+                );
+                assert!((min + max).abs() <= 1.0 + 1e-9);
+            }
+        }
     }
 
     #[test]

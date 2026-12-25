@@ -663,7 +663,10 @@ fn outlines_with_fewer_vertices() {
     let count = |map| {
         let r = read(Format::Shapefile, &z, &map).unwrap();
         assert_eq!(r.records.len(), 32);
-        let n = r.records.iter().map(|r| crate::formats::geometry::vertices(&r.object.geometry));
+        let n = r
+            .records
+            .iter()
+            .map(|r| crate::formats::geometry::vertices(&r.object.geometry));
         n.sum::<usize>()
     };
     let (all, few) = (count(m("")), count(m("simplify = 15")));

@@ -269,7 +269,8 @@ fn outlines(d: &Dataset) -> Value {
 fn feature<'a>(code: &str, level: &str, shape: impl Iterator<Item = &'a Polygon>) -> Value {
     // 10 m: the lines have no more after they were simplified.
     let ring = |r: &Vec<Coord>| {
-        let at = |c: &Coord| json!([short(c.lon_deg()), short(c.lat_deg())]);
+        // To the map 180 degrees is -180: a line there would cross the world.
+        let at = |c: &Coord| json!([short(c.lon_deg()).min(179.9999), short(c.lat_deg())]);
         r.iter().chain(r.first()).map(at).collect::<Vec<_>>()
     };
     let polygon = |p: &Polygon| -> Vec<_> {
