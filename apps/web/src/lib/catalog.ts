@@ -133,7 +133,7 @@ export const isBounds = (v: unknown): v is Bounds => Array.isArray(v) && v.lengt
 /** Only links that lead to a page: the text comes from the description of a source. */
 export const webLink = (v: unknown): string | null => (typeof v === 'string' && /^https?:\/\//i.test(v) ? v : null);
 
-function source(v: unknown): LayerSource | null {
+export function readSource(v: unknown): LayerSource | null {
   if (!isObject(v) || !v.id) return null;
   const id = text(v.id);
   const name = text(v.name) || id;
@@ -176,7 +176,7 @@ function layer(l: Record<string, unknown>): CatalogLayer {
     version: String(l.version ?? `${t?.observed ?? ''}/${count ?? ''}`),
     classes: Array.isArray(l.classes) ? l.classes.filter((c) => typeof c === 'string') : [],
     categories: list(l.categories).map((c) => ({ id: text(c.id), names: names(c.names), count: number(c.count), color: hex(c.color) })),
-    source: source(l.source),
+    source: readSource(l.source),
     time: t && raster ? { ...t, dated: oneOf(raster.dated, DATED, 'day') } : t,
     status: oneOf(l.status, STATUSES, 'local'),
     raster: raster && {
@@ -419,7 +419,7 @@ export function readThing(v: unknown): ThingCard | null {
       if ((typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') || value === '' || (page && value === page)) return [];
       return [{ id: text(p.id), names: names(p.names), unit: text(p.unit) || null, value, texts: names(p.texts) }];
     }),
-    source: source(v.source),
+    source: readSource(v.source),
     time: time(v.time),
     status: oneOf(v.status, STATUSES, 'local'),
     snapshot: v.snapshot === true,
@@ -478,7 +478,7 @@ export function readForecast(v: unknown): PointForecast {
     status: oneOf(o.status, STATUSES, 'local'),
     fields: list(o.fields).map((f) => ({ id: text(f.id), names: names(f.names), unit: text(f.unit), calculated: f.calculated === true })),
     times: list(o.times).flatMap((x) => (timeOf(x.at) === null ? [] : [{ at: timeOf(x.at)!, values: values(x.values) }])),
-    source: source(o.source),
+    source: readSource(o.source),
   };
 }
 export const getForecast = (id: string, [lon, lat]: LngLat, signal?: AbortSignal) =>

@@ -26,6 +26,7 @@ const quiet = (load: () => Promise<{ default: ComponentType }>) => lazy(() => lo
 export const ON_MAP: readonly { id: string; View: ComponentType }[] = [
   { id: 'style', View: quiet(() => import('./view/StyleOnMap')) },
   { id: 'sky', View: quiet(() => import('./atmosphere/SkyOnMap')) },
+  { id: 'flyers', View: quiet(() => import('./sky/FlyersOnMap')) },
   { id: 'times', View: quiet(() => import('./weather/TimesOnMap')) },
   { id: 'analytics', View: quiet(() => import('./analytics/AnalyticsOnMap')) },
   { id: 'command', View: quiet(() => import('./command/CommandCenter')) },

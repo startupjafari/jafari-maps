@@ -8,6 +8,7 @@ import { STYLE_FACTS, useStyle } from '../../lib/settings';
 import { openCredit } from '../about/store';
 import { useGlobePictures } from '../atmosphere/store';
 import { otherCredits } from '../DatasetFacts';
+import { useSky } from '../sky/store';
 import { groundPictures } from '../view/ground';
 import { SourceLine } from './Fresh';
 import { followCatalog, isOn, useCatalog } from './store';
@@ -20,6 +21,9 @@ function useLayerSources(): LayerSource[] {
   const dataset = useDataset();
   const style = useStyle();
   const { far, day, night } = useGlobePictures();
+  const flying = useNav((n) => n.sky);
+  const orbits = useSky((s) => s.satellites?.source ?? null);
+  const heard = useSky((s) => s.sight?.source ?? null);
   return useMemo(() => {
     const ground = STYLE_FACTS[style].picture ? groundPictures(list ?? []) : [];
     const own = new Set((dataset?.attribution ?? []).map((a) => a.text));
@@ -28,8 +32,9 @@ function useLayerSources(): LayerSource[] {
     const people = !!hexes && hexes.measure !== 'count' && hexes.measure !== 'density';
     const counted = (l: CatalogLayer) => !!hexes && (l.theme === 'population' ? people && l.status !== 'empty' : isOn(l, hexes.layers));
     for (const l of list ?? []) if (l.origin === 'source' && l.source && (isOn(l, choices) || counted(l) || ground.includes(l) || (far && (l === day || l === night))) && !own.has(l.source.attribution)) found.set(l.source.attribution, l.source);
+    for (const s of [flying.satellites && orbits, flying.aircraft && heard]) if (s) found.set(s.attribution, s);
     return [...found.values()];
-  }, [list, choices, hexes, dataset, style, far, day, night]);
+  }, [list, choices, hexes, dataset, style, far, day, night, flying, orbits, heard]);
 }
 
 /** The other sources of the map and those of the layers. Without room for the names, one link leads to all of them. */

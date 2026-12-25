@@ -2,9 +2,18 @@ import type { Camera, LngLat, MapStyle } from '@jafari/maps';
 import type { Avoid, Profile, Vehicle } from './api';
 import { createStore, useStore } from './store';
 
-export type Panel = 'search' | 'object' | 'thing' | 'here' | 'route' | 'layers' | 'measure' | 'places' | 'about' | 'stats' | 'weather' | 'analytics' | 'command';
+export type Panel = 'search' | 'object' | 'thing' | 'here' | 'route' | 'layers' | 'measure' | 'places' | 'about' | 'stats' | 'weather' | 'analytics' | 'command' | 'flyer';
 export type AdminTab = 'updates' | 'sources' | 'hub' | 'users' | 'keys' | 'audit';
 
+/** Something that flies: a satellite by its catalogue number, an aircraft by the address of its transponder. */
+export interface Flyer {
+  kind: 'satellite' | 'aircraft';
+  id: string;
+}
+export interface Sky {
+  satellites: boolean;
+  aircraft: boolean;
+}
 export interface Thing {
   source: string;
   id: string;
@@ -50,6 +59,9 @@ export interface Nav {
   style: MapStyle | null;
   /** The situation centre is on: its events lie over everything else, whatever panel is open. */
   events: boolean;
+  /** What flies is on the map: features/sky. */
+  sky: Sky;
+  flyer: Flyer | null;
   /** `null`: nothing is counted. */
   hexes: Hexes | null;
 }
@@ -57,7 +69,7 @@ export interface Nav {
 /** Parts that are being built: an address cannot open them. A part that is ready leaves the list. */
 const COMING: ReadonlySet<Panel | AdminTab> = new Set();
 
-const PANELS = (['search', 'object', 'thing', 'here', 'route', 'layers', 'measure', 'places', 'about', 'stats', 'weather', 'analytics', 'command'] satisfies Panel[]).filter((p) => !COMING.has(p));
+const PANELS = (['search', 'object', 'thing', 'here', 'route', 'layers', 'measure', 'places', 'about', 'stats', 'weather', 'analytics', 'command', 'flyer'] satisfies Panel[]).filter((p) => !COMING.has(p));
 const PROFILES: readonly Profile[] = ['car', 'truck', 'foot', 'bicycle'];
 const AVOID: readonly Avoid[] = ['motorway', 'unpaved', 'ferry'];
 const ADMIN = (['updates', 'sources', 'hub', 'users', 'keys', 'audit'] satisfies AdminTab[]).filter((x) => !COMING.has(x));
@@ -89,6 +101,8 @@ export const EMPTY: Nav = {
   source: null,
   style: null,
   events: false,
+  sky: { satellites: false, aircraft: false },
+  flyer: null,
   hexes: null,
 };
 
@@ -182,10 +196,14 @@ export function parse(hash: string): Nav {
   if (nav.admin === 'sources' && source && /^[a-z0-9-]{1,64}$/.test(source)) nav.source = source;
   nav.style = MAP_STYLES.find((x) => x === p.get('st')) ?? null;
   nav.hexes = parseHexes(p.get('an'), p.get('al'));
+  const fly = (p.get('fly') ?? '').split(',');
+  nav.sky = { satellites: fly.includes('satellites'), aircraft: fly.includes('aircraft') };
+  const [, kind, flying] = /^(?:(satellite)\/\d{1,9}|(aircraft)\/~?[0-9a-f]{6})$/.exec(p.get('fo') ?? '') ?? [];
+  if (kind || flying) nav.flyer = { kind: kind ? 'satellite' : 'aircraft', id: p.get('fo')!.split('/')[1]! };
   const panel = PANELS.find((x) => x === p.get('p')) ?? null;
   // A panel without its subject cannot be shown; a subject without a panel opens it.
-  if (panel === 'object' || panel === 'here' || panel === 'thing') nav.panel = nav[panel] ? panel : null;
-  else nav.panel = panel ?? (nav.object ? 'object' : nav.thing ? 'thing' : nav.here ? 'here' : nav.via.some(Boolean) ? 'route' : nav.q ? 'search' : null);
+  if (panel === 'object' || panel === 'here' || panel === 'thing' || panel === 'flyer') nav.panel = nav[panel] ? panel : null;
+  else nav.panel = panel ?? (nav.object ? 'object' : nav.thing ? 'thing' : nav.flyer ? 'flyer' : nav.here ? 'here' : nav.via.some(Boolean) ? 'route' : nav.q ? 'search' : null);
   nav.events = p.get('ev') === '1' || nav.panel === 'command';
   return nav;
 }
@@ -204,12 +222,14 @@ export function serialize(n: Nav): string {
   if (n.hexes) add('an', `${n.hexes.look}.${n.hexes.measure}`);
   if (n.hexes && Object.keys(n.hexes.layers).length) add('al', layersText(n.hexes.layers));
   if (n.events) add('ev', 1);
+  if (n.sky.satellites || n.sky.aircraft) add('fly', [n.sky.satellites && 'satellites', n.sky.aircraft && 'aircraft'].filter(Boolean).join(','));
   if (n.admin) add('admin', n.admin);
   if (n.admin === 'sources' && n.source) add('src', n.source);
   if (n.panel) add('p', n.panel);
   if (n.q && (n.panel === 'search' || n.panel === 'object')) add('q', n.q);
   if (n.object && n.panel === 'object') add('o', n.object);
   if (n.thing && n.panel === 'thing') add('so', `${n.thing.source}/${n.thing.id}`);
+  if (n.flyer && n.panel === 'flyer') add('fo', `${n.flyer.kind}/${n.flyer.id}`);
   if (n.area && n.panel === 'stats') add('area', n.area);
   if (n.here && n.panel === 'here') add('here', text(n.here, 6));
   if (n.panel === 'route') {
@@ -253,6 +273,13 @@ export const toggleCentre = () => {
   go({ events: !events, panel: events && panel === 'command' ? null : panel });
 };
 
+/** Satellites or aircraft on and off; the card of one that is taken off closes. */
+export function toggleSky(what: keyof Sky) {
+  const { sky, panel, flyer } = nav.get();
+  const mine = panel === 'flyer' && (flyer?.kind === 'satellite') === (what === 'satellites');
+  go({ sky: { ...sky, [what]: !sky[what] }, ...(mine && sky[what] ? { panel: null, flyer: null } : {}) });
+}
+
 export function back(fallback: Partial<Nav>) {
   if (depth > 0) history.back();
   else refine(fallback);
@@ -267,7 +294,7 @@ function onPop() {
   // "Back" returns to the previous task on the same map: layers and looks switched since then stay.
   // An address typed or pasted by hand has no state and is taken as it is.
   const kept = history.state?.jm !== undefined;
-  if (kept) Object.assign(next, { layers: prev.layers, style: prev.style, hexes: prev.hexes, events: prev.events || next.panel === 'command' });
+  if (kept) Object.assign(next, { layers: prev.layers, style: prev.style, hexes: prev.hexes, sky: prev.sky, events: prev.events || next.panel === 'command' });
   // The address omits what the open panel does not need; keep it in memory.
   if (next.panel !== 'route') Object.assign(next, { via: prev.via, profile: prev.profile, avoid: prev.avoid, vehicle: prev.vehicle, alt: prev.alt });
   if (next.panel !== 'search' && next.panel !== 'object') next.q = prev.q;

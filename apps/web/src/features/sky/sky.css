@@ -1,0 +1,65 @@
+/* What flies: the plates over the map, the switches in the column of looks, the numbers of a card */
+.sky-title:hover {
+  background: none;
+}
+.quantities.sky-kinds {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.sky-kinds > button {
+  justify-items: start;
+  min-height: 48px;
+  padding-inline: 8px;
+}
+.sky-kinds > button > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.sky-kinds > button:not([aria-pressed='true']) i {
+  opacity: 0.35;
+}
+.sky-kinds i {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--jf-border-strong);
+}
+.sky-kinds strong {
+  font-size: var(--jm-text-small);
+}
+.sky-europe {
+  justify-self: start;
+  min-height: 44px;
+}
+.sky-switches {
+  display: grid;
+  gap: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--jf-border);
+}
+.sky-switches > .style > i {
+  color: var(--jf-text-secondary);
+}
+.sky-now {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 0 var(--jm-gutter) 12px;
+}
+.sky-now > div {
+  padding: 10px 12px;
+  border-radius: var(--jf-radius-lg);
+  background: var(--jf-surface-hover);
+}
+.sky-now strong {
+  display: block;
+  font-size: 20px;
+  line-height: 28px;
+}
+/* Under an open card of a phone only the names of the plates are left. */
+@media (max-width: 719px) {
+  .stage:has(> .sheet) > .overs :is(.sky-europe, .sky-said) {
+    display: none;
+  }
+}

@@ -4,6 +4,7 @@
 
 // One line per effect, in alphabetical order.
 pub mod flow;
+pub mod flyers;
 pub mod heat;
 pub mod hexes;
 pub mod shadow;
@@ -132,6 +133,13 @@ impl Effects {
     pub(crate) fn peek<T: Effect>(&self) -> Option<&T> {
         let e: &dyn Any = &*self.list[self.find::<T>()?].2;
         e.downcast_ref()
+    }
+
+    /// To tell it something that by itself changes nothing on the screen.
+    pub(crate) fn tell<T: Effect>(&mut self) -> Option<&mut T> {
+        let i = self.find::<T>()?;
+        let e: &mut dyn Any = &mut *self.list[i].2;
+        e.downcast_mut()
     }
 
     pub(crate) fn get<T: Effect>(&mut self, make: impl FnOnce() -> T) -> &mut T {

@@ -1,6 +1,7 @@
 import { Ambience, LEVEL, moment, pace } from './atmosphere.js';
 import { type Buildings, checkSelected, flattenColors, pushBuildings } from './buildings.js';
 import { type Backend, type Engine, choose, createEngine, standIn } from './engine.js';
+import { type FlatFlyers, flatAircraft, flatSatellites, kindOf, pushFlyers } from './flyers.js';
 import { Gestures } from './gestures.js';
 import { TileLoader, WorkerPool } from './loader.js';
 import { checkClasses } from './names.js';
@@ -13,8 +14,8 @@ import { type PlayOptions, Player, checkShots } from './play.js';
 import { QUALITY_OF, Sharpness } from './quality.js';
 import { type StyleSheet, sheetOf } from './styles.js';
 import type {
-  Atmosphere, Bounds, BuildingColors, Camera, ImageOverlay, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, MapStyle, Marker, MarkerOptions,
-  Overlay, OverlayHit, Padding, Palette, PickedFeature, Playback, Profile, Projection, Quality, Relief, Shot, Theme, WindField,
+  AircraftFix, Atmosphere, Bounds, BuildingColors, Camera, FlyerPlace, FlyerRef, ImageOverlay, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, MapStyle, Marker, MarkerOptions,
+  Overlay, OverlayHit, Padding, Palette, PickedFeature, Playback, Profile, Projection, Quality, Relief, SatelliteOrbit, Shot, Theme, WindField,
 } from './types.js';
 
 const LABEL: Record<Language, string> = { kk: 'Карта', ru: 'Карта', en: 'Map' };
@@ -42,6 +43,7 @@ interface Look {
   overlayOpacity: Map<string, number>;
   thematic: Map<string, Thematic>;
   wind: Wind | null;
+  flyers: FlatFlyers;
   classes: Map<string, number>;
   pictures: Map<string, FlatPicture>;
   quality: Quality;
@@ -116,6 +118,8 @@ class WebMap implements JafariMap {
   private readonly frames: number[] = [];
   private readonly costs: number[] = [];
 
+  private flyersTimer: ReturnType<typeof setInterval> | undefined;
+
   private hoverAt: Point | null = null;
   private hoverTimer: ReturnType<typeof setTimeout> | undefined;
   private hovered: PickedFeature | null = null;
@@ -149,6 +153,7 @@ class WebMap implements JafariMap {
       overlayOpacity: new Map(),
       thematic: new Map(),
       wind: null,
+      flyers: { satellites: null, aircraft: null, chosen: null },
       classes: new Map(),
       pictures: new Map(),
       quality: 'auto',
@@ -302,6 +307,7 @@ class WebMap implements JafariMap {
     engine.set_profile(LEVEL[l.quality]);
     for (const [id, o] of l.thematic) pushThematic(engine, id, o);
     if (l.wind) pushWind(engine, l.wind, 0);
+    pushFlyers(engine, l.flyers);
     for (const [id, v] of l.overlayOpacity) this.pushOpacity(engine, id, v);
     this.ambience.push(engine);
     if (l.compare !== null) engine.set_compare(l.compare);
@@ -740,6 +746,47 @@ class WebMap implements JafariMap {
     this.set((e) => (next ? pushWind(e, next, next.ms) : e.remove_wind()));
   }
 
+  setSatellites(list: readonly SatelliteOrbit[] | null): void {
+    this.putFlyers('satellites', list?.length ? flatSatellites(list) : null);
+  }
+
+  setAircraft(list: readonly AircraftFix[] | null): void {
+    this.putFlyers('aircraft', list?.length ? flatAircraft(list) : null);
+  }
+
+  private putFlyers(what: 'satellites' | 'aircraft', next: { numbers: Float64Array; colors: Uint8Array } | null): void {
+    const { flyers } = this.look;
+    if (this.dead || (!next && !flyers[what])) return;
+    flyers[what] = next;
+    const { numbers, colors } = next ?? { numbers: new Float64Array(), colors: new Uint8Array() };
+    this.set((e) => {
+      e[what === 'satellites' ? 'set_satellites' : 'set_aircraft'](numbers, colors);
+      // The first of them brings the layer, and the choice may be older.
+      if (flyers.chosen) e.choose_flyer(kindOf(flyers.chosen), flyers.chosen.key);
+    });
+    clearInterval(this.flyersTimer);
+    // Where nothing moves by itself they still have to be where they are.
+    if (flyers.satellites || flyers.aircraft) this.flyersTimer = setInterval(() => {
+      if (!this.engine.ambient() && document.visibilityState === 'visible') this.set((e) => e.renew_flyers());
+    }, 5000);
+  }
+
+  chooseFlyer(f: FlyerRef | null): void {
+    this.look.flyers.chosen = f && { ...f };
+    this.set((e) => e.choose_flyer(kindOf(f), f?.key ?? 0));
+  }
+
+  queryFlyers(point: Point, radius = 6): FlyerRef[] {
+    finite(...point, radius);
+    const v = this.engine.flyers_at(point[0], point[1], radius);
+    return Array.from({ length: v.length >> 1 }, (_, i) => ({ kind: v[i * 2] ? 'aircraft' : 'satellite', key: v[i * 2 + 1]! }));
+  }
+
+  flyer(f: FlyerRef): FlyerPlace | null {
+    const [lng, lat, altitude, speed] = this.engine.flyer(kindOf(f), f.key);
+    return speed === undefined ? null : { position: [lng!, lat!], altitude: altitude!, speed };
+  }
+
   play(shots: readonly Shot[], o: PlayOptions = {}): Playback {
     const list = checkShots(shots, o, moment);
     this.show?.stop();
@@ -980,6 +1027,7 @@ class WebMap implements JafariMap {
     this.pictures.clear();
     this.loader?.close();
     for (const m of [...this.markers]) m.remove();
+    clearInterval(this.flyersTimer);
     this.box.remove();
     try {
       this.engine?.free();

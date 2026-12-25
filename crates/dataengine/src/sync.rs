@@ -236,6 +236,7 @@ impl Job<'_> {
             })),
             cancel: Some(self.cancel.clone()),
             range: None,
+            once: false,
         }
     }
 
@@ -620,7 +621,7 @@ impl Core {
         if let Some(why) = self.blocked(e) {
             return Err(Error::Blocked(why));
         }
-        if e.definition.request.is_none() {
+        if e.definition.request.is_none() || e.definition.live.is_some() {
             return Err(Error::Blocked("no_request"));
         }
         if self.earliest(e) > self.now() {
@@ -1542,7 +1543,11 @@ impl Core {
                     continue;
                 }
             };
-            if e.definition.request.is_none() || !self.enabled(&e) || self.blocked(&e).is_some() {
+            let d = &e.definition;
+            if d.request.is_none() || d.live.is_some() {
+                continue;
+            }
+            if !self.enabled(&e) || self.blocked(&e).is_some() {
                 continue;
             }
             let at = self.next_run(&e);

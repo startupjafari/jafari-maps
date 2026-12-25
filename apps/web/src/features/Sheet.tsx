@@ -36,7 +36,7 @@ export function Sheet({ id, title, heading, actions, children, snap: initial = '
   const phone = usePhone();
   const side = useNav((n) => (n.panel === 'search' ? 'right' : 'left'));
   // A card is as high as what it tells; a tool uses the whole height.
-  const card = useNav((n) => n.panel === 'object' || n.panel === 'thing' || n.panel === 'here');
+  const card = useNav((n) => n.panel === 'object' || n.panel === 'thing' || n.panel === 'here' || n.panel === 'flyer');
   const ref = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);

@@ -739,6 +739,7 @@ fn imported(q: &Import, file: &[u8]) -> ApiResult<Definition> {
         statistics: None,
         event: None,
         cells: None,
+        live: None,
     })
 }
 

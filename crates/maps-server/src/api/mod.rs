@@ -8,6 +8,7 @@ pub mod events;
 pub mod fields;
 pub mod geo;
 pub mod hub;
+pub mod live;
 pub mod manage;
 pub mod personal;
 pub mod sources;

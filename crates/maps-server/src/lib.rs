@@ -94,6 +94,9 @@ struct App {
     source_permits: Arc<Semaphore>,
     /// Frames of cameras: each may wait for a slow camera.
     frame_permits: Arc<Semaphore>,
+    /// Satellites and aircraft: the same.
+    live_permits: Arc<Semaphore>,
+    satellites: api::live::Ready,
     updates: api::updates::Cache,
     connections: Arc<Semaphore>,
     setup_token: Option<blake3::Hash>,
@@ -330,6 +333,8 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         layer_permits: Arc::new(Semaphore::new(2)),
         source_permits: Arc::new(Semaphore::new(2)),
         frame_permits: Arc::new(Semaphore::new(8)),
+        live_permits: Arc::new(Semaphore::new(8)),
+        satellites: Default::default(),
         updates: Default::default(),
         connections: Arc::new(Semaphore::new(l.max_connections)),
         setup_token: setup_token.as_ref().map(|t| blake3::hash(t.as_bytes())),

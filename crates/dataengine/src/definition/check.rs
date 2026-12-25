@@ -113,7 +113,7 @@ fn url(u: &str, internal: bool) -> Check {
         let end = tail.find('}').ok_or("address: an unclosed {")?;
         let known = [
             "west", "south", "east", "north", "since", "day", "key", "z", "x", "y", "date", "hour",
-            "step",
+            "step", "lat", "lon",
         ];
         if !known.contains(&&tail[..end]) {
             return Err(format!("address: unknown {{{}}}", &tail[..end]));
@@ -610,6 +610,10 @@ impl Definition {
         if let Some(c) = &self.cells {
             c.check(self)?;
         }
+        // An administrator describes objects; these are read by the program.
+        if self.live.is_some() && (!all || self.request.is_none()) {
+            return Err("live: only for built-in sources with a request".into());
+        }
         if let Some(s) = &self.statistics {
             s.check(self, all)?;
         } else if self
@@ -713,7 +717,7 @@ impl Definition {
             || m.lat_lon.is_some()
             || m.lon.is_some() && m.lat.is_some()
             || !m.address.is_empty();
-        if table && self.has_data() && !place && self.statistics.is_none() {
+        if table && self.has_data() && !place && self.statistics.is_none() && self.live.is_none() {
             return Err("mapping: no coordinates, geometry or address".into());
         }
         Ok(())

@@ -419,6 +419,9 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `GET …/{id}/fields/{version}/{field}?time=&bbox=&size=` | числа поля прогноза в окне, двоично; `204` — такого срока или места нет; `scope` ключа — `tiles` |
 | `GET …/{id}/dates?lon=&lat=` | даты снимков; с точкой — только те, где в ней есть снимок; `scope` ключа — `tiles` |
 | `GET …/{id}/forecast?lon=&lat=` | прогноз модели в точке: `issued` — начало выпуска, `fields` — поля и единицы, `times` — значения по срокам; `scope` ключа — `search` |
+| `GET /api/v1/live/satellites` | действующие спутники: `names`, `kind` (номера в `kinds`), `orbits` — строки чисел для SGP4; `ETag`; `scope` ключа — `tiles` |
+| `GET /api/v1/live/satellites/{id}` | карточка по номеру NORAD: владелец, запуск, орбита; `scope` ключа — `search` |
+| `GET /api/v1/live/aircraft?lon=&lat=&radius=` | самолёты вокруг места, до 4000 км. `next` — через сколько секунд спросить снова, `unknown` — участков ещё не запрошено, `spent` — норма источника исчерпана; `scope` ключа — `search` |
 | `GET /api/v1/themes`, `POST`, `PATCH …/{id}`, `DELETE …/{id}` | свои тематические слои |
 
 - **Поле чисел** (`application/x-jafari-field`) — для частиц ветра и своих красок. Порядок байт — от младшего:

@@ -275,6 +275,7 @@ mod tests {
     fn the_shaders_are_valid() {
         for (name, text) in [
             ("flow", include_str!("../shaders/flow.wgsl")),
+            ("flyers", include_str!("../shaders/flyers.wgsl")),
             ("heat", include_str!("../shaders/heat.wgsl")),
             ("hexes", include_str!("../shaders/hexes.wgsl")),
             ("wind", include_str!("../shaders/wind.wgsl")),

@@ -373,6 +373,54 @@ export interface ImageOverlay {
 }
 
 /** A part of an overlay on the screen. */
+/** Mean elements of an orbit as catalogues publish them, degrees. */
+export interface SatelliteOrbit {
+  /** A whole number of your own, such as that of the catalogue. */
+  key: number;
+  /** Seconds since 1970. */
+  epoch: number;
+  /** Revolutions a day. */
+  motion: number;
+  eccentricity: number;
+  inclination: number;
+  node: number;
+  perigee: number;
+  anomaly: number;
+  /** B*. */
+  drag: number;
+  color: string;
+  large?: boolean;
+}
+
+export interface AircraftFix {
+  key: number;
+  /** When it was heard, seconds since 1970. */
+  time: number;
+  position: LngLat;
+  /** Metres. */
+  altitude: number;
+  /** m/s over the ground. */
+  speed: number;
+  /** Degrees from the north, clockwise. */
+  course: number;
+  /** m/s up. */
+  climb: number;
+  color: string;
+}
+
+export interface FlyerRef {
+  kind: 'satellite' | 'aircraft';
+  key: number;
+}
+
+export interface FlyerPlace {
+  position: LngLat;
+  /** Metres. */
+  altitude: number;
+  /** m/s over the ground below it. */
+  speed: number;
+}
+
 export interface OverlayHit {
   /** Id given to `setOverlay`. */
   overlay: string;
@@ -519,6 +567,20 @@ export interface JafariMap {
    * default 800. `density` 0.1..3, default 1. Without `color` it suits the theme.
    */
   setWind(f: WindField | null, o?: { color?: string; density?: number; ms?: number }): void;
+  /**
+   * Satellites where they are at the moment by the clock of the device, at their height over the globe; on a street map over the ground below
+   * them. The model SGP4 follows the orbits: with elements of today to a few kilometres, a week later to some tens. One that has come down is
+   * left out. `null` or an empty list: none.
+   */
+  setSatellites(list: readonly SatelliteOrbit[] | null): void;
+  /** Aircraft as they were heard; they go on in a straight line for 6 minutes at most. The same `key` again corrects the place smoothly. */
+  setAircraft(list: readonly AircraftFix[] | null): void;
+  /** A ring around it; of a satellite the way of the next revolution, of an aircraft the places it was heard at since it is on the map. */
+  chooseFlyer(f: FlyerRef | null): void;
+  /** Satellites and aircraft near a place of the container, the nearest first. */
+  queryFlyers(point: [number, number], radius?: number): FlyerRef[];
+  /** Where it is now; `null`: it is not on the map. */
+  flyer(f: FlyerRef): FlyerPlace | null;
   /**
    * Leads the camera from one shot to the next, the first one from where it is now. A gesture ends the show. While the camera stands no
    * frames are drawn. With `prefers-reduced-motion` places change without a flight and nothing turns. 1..1000 shots; a wrong value is a

@@ -5,7 +5,7 @@ use crate::api::{
     account, analytics, catalog, data_center, fields, geo, hub, manage, personal, sources,
     statistics, system, updates, world,
 };
-use crate::api::{events, tracks};
+use crate::api::{events, live, tracks};
 use crate::auth::{Access, guard};
 use crate::store::{Role, Scope};
 use axum::Router;
@@ -349,6 +349,9 @@ fn main_routes() -> Vec<Route> {
             card,
             sources::forecast,
         ),
+        route(GET, "/api/v1/live/satellites", tiles, live::satellites),
+        route(GET, "/api/v1/live/satellites/{id}", card, live::satellite),
+        route(GET, "/api/v1/live/aircraft", card, live::aircraft),
         route(GET, "/api/v1/themes", look, sources::themes),
         route(POST, "/api/v1/themes", data, sources::theme_create),
         route(PATCH, "/api/v1/themes/{id}", data, sources::theme_update),

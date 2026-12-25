@@ -67,6 +67,7 @@ pub struct Core {
     pub sched: Mutex<Scheduler>,
     pub wake: Condvar,
     pub frames: crate::camera::Frames,
+    pub sky: crate::live::Sky,
     _lock: File,
 }
 
@@ -166,6 +167,7 @@ impl Core {
             sched: Mutex::default(),
             wake: Condvar::new(),
             frames: Default::default(),
+            sky: Default::default(),
             _lock,
         };
         me.recover()?;
@@ -198,6 +200,10 @@ impl Core {
             }
         }
         Ok(())
+    }
+
+    pub fn dir(&self) -> &std::path::Path {
+        &self.dir
     }
 
     pub fn now(&self) -> i64 {
@@ -276,7 +282,9 @@ impl Core {
         } else if self.mode == Mode::AirGapped && !d.internal {
             Some("air_gapped")
         } else if e.row.key.is_none()
-            && (d.readiness == Readiness::NeedsKey || request.is_some_and(|r| r.takes_key()))
+            && (d.readiness == Readiness::NeedsKey
+                // Aircraft are there without a key as well, only not as often.
+                || d.live.is_none() && request.is_some_and(|r| r.takes_key()))
         {
             Some("needs_key")
         } else if request.is_some_and(|r| r.needs_contact) && !self.contact {
@@ -303,7 +311,8 @@ impl Core {
             .db
             .read(|c| Ok((central::current(c, id)?, central::runs(c, id, 1)?.pop())))?;
         let (enabled, blocked) = (self.enabled(&e), self.blocked(&e));
-        let runs = enabled && blocked.is_none() && e.definition.request.is_some();
+        let live = e.definition.live.map(|l| self.live_facts(l));
+        let runs = enabled && blocked.is_none() && e.definition.request.is_some() && live.is_none();
         // A run of a model grows old by itself, however often it is found
         // to be the last one.
         let age = |v: &central::Stored| match (&e.definition.grid, v.observed) {
@@ -311,10 +320,10 @@ impl Core {
             _ => v.fetched,
         };
         let status = crate::status::status(&crate::status::Facts {
-            fetched: installed.as_ref().map(age),
+            fetched: live.map_or_else(|| installed.as_ref().map(age), |l| l.fetched),
             fresh_for: e.fresh_for(),
-            failed: e.row.failures > 0,
-            local: !runs || installed.as_ref().is_some_and(|v| v.local),
+            failed: live.map_or(e.row.failures > 0, |l| l.failed),
+            local: !runs && live.is_none() || installed.as_ref().is_some_and(|v| v.local),
             now,
         });
         let mut current = installed.map(|v| v.public(e.row.current));

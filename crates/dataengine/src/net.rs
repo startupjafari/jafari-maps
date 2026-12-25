@@ -132,6 +132,8 @@ pub struct Get {
     /// For everything together, with redirects and repeats; `None` is a minute.
     pub timeout: Option<Duration>,
     pub cancel: Option<Arc<AtomicBool>>,
+    /// Not repeated after a failure: the source counts requests.
+    pub once: bool,
 }
 
 impl fmt::Debug for Get {
@@ -283,7 +285,7 @@ impl Client {
                     _ => read_reply(r, max),
                 });
             match result {
-                Err(e) if e.repeat && tries < REPEATS => {
+                Err(e) if e.repeat && !get.once && tries < REPEATS => {
                     let wait = self.inner.pace.pause * 2u32.pow(tries);
                     tries += 1;
                     pause(e.after.unwrap_or(wait), Some(end))?;

@@ -92,6 +92,17 @@ export interface Engine {
   set_sun(time: number, lit: boolean): void;
   /** Seen with a Sun. */
   set_shadows(on: boolean): void;
+  /** Ten numbers and four bytes for each, see `flyers.rs`. */
+  set_satellites(numbers: Float64Array, colors: Uint8Array): void;
+  /** Eight numbers and four bytes for each. */
+  set_aircraft(numbers: Float64Array, colors: Uint8Array): void;
+  /** Kind 0 satellite, 1 aircraft, 255 none. */
+  choose_flyer(kind: number, key: number): void;
+  renew_flyers(): void;
+  /** Kind and key of each. */
+  flyers_at(x: number, y: number, radius: number): Uint32Array;
+  /** Longitude, latitude, metres, m/s; empty when not known. */
+  flyer(kind: number, key: number): Float64Array;
   set_selected(ids: string[]): void;
   /** Decimetres and `0xRRGGBB`; empty: the colours of the style. */
   set_height_colors(from: Uint32Array, colors: Uint32Array, unknown: number): void;
@@ -191,6 +202,8 @@ export function standIn(camera: number[]): Engine {
     picture_wanted: () => new Uint32Array(),
     query: () => [],
     query_overlays: () => [],
+    flyers_at: () => new Uint32Array(),
+    flyer: () => new Float64Array(),
     query_thematic: () => [],
     labels: () => [],
     needs_frame: () => false,

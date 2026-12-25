@@ -129,6 +129,18 @@ pub struct Definition {
     /// objects.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cells: Option<Cells>,
+    /// Not kept as objects and not on a schedule: asked while somebody looks.
+    /// Only built-in sources.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<Live>,
+}
+
+/// What of [`crate::live`] a source is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Live {
+    Satellites,
+    Aircraft,
 }
 
 /// Instead of polygons only indexes and numbers are kept, see [`crate::cells`].

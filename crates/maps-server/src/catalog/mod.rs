@@ -577,7 +577,8 @@ pub fn add_layers(all: &mut Vec<Value>, more: Vec<Value>) {
 /// off it is only a line in the administration; what cannot be had at all
 /// stays here with the reason.
 pub fn listed(s: &SourceState) -> bool {
-    s.enabled || s.current.is_some() || unattainable(&s.definition)
+    // What flies has a place of its own on the map.
+    s.definition.live.is_none() && (s.enabled || s.current.is_some() || unattainable(&s.definition))
 }
 
 fn unattainable(d: &Definition) -> bool {

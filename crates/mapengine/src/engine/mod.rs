@@ -4,6 +4,7 @@
 
 mod buildings;
 mod effects;
+mod flyers;
 mod frame;
 mod relief;
 mod scene;

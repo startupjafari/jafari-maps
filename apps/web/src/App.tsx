@@ -40,6 +40,8 @@ import { useMe } from './map/me';
 const Admin = lazy(() => import('./features/admin/Admin'));
 const loadThing = () => import('./features/object/ThingSheet');
 const ThingSheet = lazy(loadThing);
+const loadFlyer = () => import('./features/sky/FlyerSheet');
+const FlyerSheet = lazy(loadFlyer);
 const TripOnMap = lazy(() => import('./features/route/Guide').then((m) => ({ default: m.TripOnMap })));
 const AuthDialog = lazy(() => import('./features/auth/AuthForm').then((m) => ({ default: m.AuthDialog })));
 const AuthForm = lazy(() => import('./features/auth/AuthForm').then((m) => ({ default: m.AuthForm })));
@@ -230,7 +232,7 @@ function Workspace() {
           sawAt(f.id, f.position ?? e.lngLat);
           go({ panel: 'object', object: f.id, q: '' });
         }
-        else if (['object', 'thing', 'here'].includes(nav.get().panel ?? '')) closePanel();
+        else if (['object', 'thing', 'here', 'flyer'].includes(nav.get().panel ?? '')) closePanel();
       },
       contextmenu(e) {
         e.originalEvent.preventDefault();
@@ -241,7 +243,7 @@ function Workspace() {
 
   const loaded = useStore(mapState, (s) => s.loaded);
   useEffect(() => {
-    if (loaded) for (const load of [loadThing, ...Object.values(PANELS).map((p) => p.load)]) void load().catch(() => {});
+    if (loaded) for (const load of [loadThing, loadFlyer, ...Object.values(PANELS).map((p) => p.load)]) void load().catch(() => {});
   }, [loaded]);
 
   const drag = {
@@ -356,7 +358,7 @@ function MapThings() {
 }
 
 function ActiveSheet() {
-  const { panel, object, thing, here } = useNav((n) => n);
+  const { panel, object, thing, here, flyer } = useNav((n) => n);
   switch (panel) {
     case 'search':
       return <SearchSheet onClose={closePanel} />;
@@ -364,6 +366,8 @@ function ActiveSheet() {
       return object && <ObjectSheet id={object} onClose={closePanel} />;
     case 'thing':
       return thing && <ThingSheet thing={thing} onClose={closePanel} />;
+    case 'flyer':
+      return flyer && <FlyerSheet flyer={flyer} onClose={closePanel} />;
     case 'here':
       return here && <HereSheet point={here} onClose={closePanel} />;
     default: {

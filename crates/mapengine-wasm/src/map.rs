@@ -1,3 +1,4 @@
+mod flyers;
 mod scene;
 mod shadow;
 mod sky;
@@ -227,6 +228,7 @@ impl Map {
             _ => return false,
         };
         let view = texture.texture.create_view(&Default::default());
+        self.engine.set_flyers_clock(flyers::now());
         self.engine
             .frame(now, &view, [self.config.width, self.config.height]);
         self.queue.present(texture);

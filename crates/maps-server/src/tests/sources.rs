@@ -130,11 +130,11 @@ pub async fn server(more: impl FnOnce(&Path, &mut Config)) -> TestServer {
     .await
 }
 
-fn code(r: &Reply) -> (u16, String) {
+pub fn code(r: &Reply) -> (u16, String) {
     (r.status, r.code())
 }
 
-fn refusal(status: u16, code: &str) -> (u16, String) {
+pub fn refusal(status: u16, code: &str) -> (u16, String) {
     (status, code.to_owned())
 }
 

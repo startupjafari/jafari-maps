@@ -1,0 +1,89 @@
+import { Button, IconButton } from '@jafari/maps-ui';
+import { Plane, Satellite, X } from 'lucide-react';
+import { useLang, useT } from '../../i18n';
+import { type FlyersDict, flyersDict } from '../../i18n/flyers';
+import { num } from '../../i18n/plural';
+import type { ApiError } from '../../lib/api';
+import { SAT_KINDS } from '../../lib/flyers';
+import { relative } from '../../lib/freshness';
+import { toggleSky, useNav } from '../../lib/nav';
+import { useMap } from '../../map/controller';
+import { useNow } from '../layers/Fresh';
+import { SAT_COLORS, toggleKind, useSky } from './store';
+import './sky.css';
+
+export const why = (e: ApiError, c: FlyersDict) => (c.why as Record<string, string>)[e.code] ?? c.why.other;
+
+/** What flies over the map: how much of it, which kinds, and why there is nothing. */
+export function FlyersBar() {
+  const { satellites, aircraft } = useNav((n) => n.sky);
+  return (
+    <>
+      {satellites && <OfSatellites />}
+      {aircraft && <OfAircraft />}
+    </>
+  );
+}
+
+function OfSatellites() {
+  const t = useT();
+  const lang = useLang();
+  const c = flyersDict[lang];
+  useNow();
+  const { satellites: s, noSatellites: error, hidden } = useSky((x) => x);
+  return (
+    <section className="over" aria-label={c.satellites}>
+      <Head icon={Satellite} title={s ? c.onMap(s.all.filter((x) => !hidden.includes(x.kind)).length) : c.satellites} off={c.off.satellites} onOff={() => toggleSky('satellites')} />
+      {s && (
+        <div className="quantities sky-kinds" role="group" aria-label={c.satellites}>
+          {SAT_KINDS.map((k) => (
+            <button key={k} type="button" aria-pressed={!hidden.includes(k)} onClick={() => toggleKind(k)}>
+              <span>
+                <i style={{ background: SAT_COLORS[k] }} aria-hidden />
+                {c.kinds[k]}
+              </span>
+              <strong className="jm-num">{num(lang, s.all.reduce((n, x) => n + Number(x.kind === k), 0))}</strong>
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="muted small sky-said" role="status">
+        {s ? `${s.fetched !== null ? c.computed(relative(s.fetched, t, lang)) : ''} ${c.press}`.trim() : error ? why(error, c) : c.loading}
+      </p>
+    </section>
+  );
+}
+
+function OfAircraft() {
+  const c = flyersDict[useLang()];
+  const map = useMap();
+  const { sight, noAircraft: error, far } = useSky((x) => x);
+  const n = sight?.aircraft.length ?? 0;
+  const text = far ? c.closer : error ? why(error, c) : !sight ? c.loading : sight.spent ? c.spent : n ? c.pressAircraft : sight.unknown ? c.partly : c.silent;
+  return (
+    <section className="over" aria-label={c.aircraft}>
+      <Head icon={Plane} title={sight && !far ? c.heard(n) : c.aircraft} off={c.off.aircraft} onOff={() => toggleSky('aircraft')} />
+      <p className="muted small sky-said" role="status">
+        {text}
+      </p>
+      {!error && (far || (sight && !n && !sight.unknown)) && (
+        // Most receivers are there.
+        <Button variant="secondary" className="sky-europe" onClick={() => map?.flyTo({ center: [8.6, 50.1], zoom: 6, bearing: 0, pitch: 0 })}>
+          {c.europe}
+        </Button>
+      )}
+    </section>
+  );
+}
+
+function Head({ icon: Icon, title, off, onOff }: { icon: typeof Plane; title: string; off: string; onOff(): void }) {
+  return (
+    <div className="over__head">
+      <span className="over__open sky-title">
+        <Icon size={18} aria-hidden />
+        <span>{title}</span>
+      </span>
+      <IconButton label={off} icon={X} onClick={onOff} />
+    </div>
+  );
+}

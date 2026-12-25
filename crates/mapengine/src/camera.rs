@@ -375,7 +375,7 @@ impl View {
         ]
     }
 
-    fn to_screen(&self, p: [f64; 3]) -> [f64; 3] {
+    pub(crate) fn to_screen(&self, p: [f64; 3]) -> [f64; 3] {
         let x = p[0] * self.cos_b + p[1] * self.sin_b;
         let f = p[0] * self.sin_b - p[1] * self.cos_b;
         let y = f * self.cos_p + p[2] * self.sin_p;

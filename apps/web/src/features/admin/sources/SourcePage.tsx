@@ -126,7 +126,7 @@ export function SourcePage({ source: s, taken, manageable, onChange, onBack }: P
   const remote = !!def.request && s.blocked !== 'air_gapped';
   const can = manageable && !closed;
   const time = (x: number | null | undefined) => (x ? f.date(x * 1000, true) : '—');
-  const keyed = s.blocked !== 'air_gapped' && (def.readiness === 'needs_key' || s.has_key);
+  const keyed = s.blocked !== 'air_gapped' && (def.readiness === 'needs_key' || def.live === 'aircraft' || s.has_key);
 
   return (
     <>

@@ -11,6 +11,7 @@ mod engine;
 pub mod formats;
 pub mod grid;
 mod layers;
+pub mod live;
 pub mod model;
 pub mod mosaic;
 pub mod net;
@@ -372,6 +373,21 @@ impl Engine {
     /// A frame of a camera: only sources with the theme `cameras`.
     pub fn snapshot(&self, id: &str, object: &str) -> Result<(Vec<u8>, &'static str)> {
         self.core.snapshot(id, object)
+    }
+
+    /// Satellites at work with their orbits: only a source with `live`.
+    pub fn satellites(&self, id: &str) -> Result<Arc<live::Satellites>> {
+        self.core.satellites(id)
+    }
+
+    /// What is known of one of them.
+    pub fn satellite(&self, id: &str, number: u32) -> Result<live::SatelliteCard> {
+        self.core.satellite(id, number)
+    }
+
+    /// Aircraft within `reach` metres of a longitude and latitude.
+    pub fn aircraft(&self, id: &str, lon_lat: [f64; 2], reach: f64) -> Result<live::Sight> {
+        self.core.aircraft(id, lon_lat, reach)
     }
 
     /// A file of the administrator as a new version of a source without `request`.

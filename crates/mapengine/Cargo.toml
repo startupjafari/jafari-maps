@@ -13,13 +13,15 @@ default = ["native"]
 # Desktop graphics APIs, the fast zstd decoder and shader compilation.
 native = ["render", "geoformat/native", "wgpu/vulkan", "wgpu/metal", "wgpu/dx12"]
 # The renderer itself. Without it only tile preparation is built (web worker).
-render = ["dep:wgpu", "dep:hexgrid", "wgpu/std", "wgpu/wgsl"]
+render = ["dep:wgpu", "dep:hexgrid", "dep:sgp4", "wgpu/std", "wgpu/wgsl"]
 
 [dependencies]
 geocore.workspace = true
 hexgrid = { workspace = true, optional = true }
 geoformat = { path = "../geoformat", default-features = false }
 bytemuck.workspace = true
+# Orbits of satellites (MIT).
+sgp4 = { version = "2.4", default-features = false, features = ["std"], optional = true }
 thiserror.workspace = true
 ttf-parser = { version = "0.25.1", default-features = false, features = ["std"] }
 wgpu = { version = "31.0.1", default-features = false, optional = true }

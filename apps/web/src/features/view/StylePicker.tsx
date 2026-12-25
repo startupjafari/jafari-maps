@@ -1,11 +1,12 @@
 import type { MapStyle } from '@jafari/maps';
-import { Check, Monitor } from 'lucide-react';
+import { Check, Monitor, Plane, Satellite } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId } from 'react';
 import { useLang, useT } from '../../i18n';
+import { flyersDict } from '../../i18n/flyers';
 import { viewDict } from '../../i18n/view';
 import { nameOf } from '../../lib/catalog';
 import { useDataset } from '../../lib/data';
-import { MAP_STYLES } from '../../lib/nav';
+import { MAP_STYLES, toggleSky, useNav } from '../../lib/nav';
 import { chooseStyle, type Settings, STYLE_FACTS, useStyle, useWantedStyle } from '../../lib/settings';
 import { Fresh } from '../layers/Fresh';
 import { followCatalog, useCatalog } from '../layers/store';
@@ -16,6 +17,7 @@ import mono from './previews/mono.webp';
 import satellite from './previews/satellite.webp';
 import tactical from './previews/tactical.webp';
 import terrain from './previews/terrain.webp';
+import '../sky/sky.css';
 import './view.css';
 
 /** Taken from the map itself: apps/web/scripts/previews.mjs. */
@@ -77,6 +79,7 @@ export function StylePicker() {
           </button>
         ))}
       </div>
+      <SkySwitches />
       {STYLE_FACTS[shown].picture &&
         pictures.map((l) => (
           <p className="muted small" key={l.id}>
@@ -91,5 +94,24 @@ export function StylePicker() {
         </p>
       )}
     </>
+  );
+}
+
+/** Lies over any of the looks, so each is a switch of its own. */
+function SkySwitches() {
+  const c = flyersDict[useLang()];
+  const sky = useNav((n) => n.sky);
+  return (
+    <div className="sky-switches" role="group" aria-label={c.group}>
+      {([['satellites', Satellite], ['aircraft', Plane]] as const).map(([what, Icon]) => (
+        <button key={what} type="button" role="switch" className="style" aria-checked={sky[what]} onClick={() => toggleSky(what)}>
+          <i aria-hidden>
+            <Icon size={20} />
+          </i>
+          <span>{c[what]}</span>
+          {sky[what] && <Check size={16} aria-hidden />}
+        </button>
+      ))}
+    </div>
   );
 }

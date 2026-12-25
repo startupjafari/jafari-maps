@@ -1,0 +1,33 @@
+import type { ApiError } from '../../lib/api';
+import { type Aircraft, SAT_KINDS, type SatKind, type Satellites, type Sight } from '../../lib/flyers';
+import { createStore, useStore } from '../../lib/store';
+
+interface Sky {
+  satellites: Satellites | null;
+  noSatellites: ApiError | null;
+  /** Kinds taken off the map. */
+  hidden: readonly SatKind[];
+  sight: Sight | null;
+  noAircraft: ApiError | null;
+  /** The area in view is larger than what is asked about. */
+  far: boolean;
+  /** Heard lately, by the address: a card stays readable when the map has moved on. */
+  known: ReadonlyMap<string, Aircraft>;
+}
+export const sky = createStore<Sky>({ satellites: null, noSatellites: null, hidden: [], sight: null, noAircraft: null, far: false, known: new Map() });
+export const useSky = <R,>(select: (s: Sky) => R) => useStore(sky, select);
+
+/** From all of them a press leaves only that kind; further ones are added and taken away. Without any it is all of them again. */
+export function kindsAfter(hidden: readonly SatKind[], k: SatKind): SatKind[] {
+  if (!hidden.length) return SAT_KINDS.filter((x) => x !== k);
+  const next = hidden.includes(k) ? hidden.filter((x) => x !== k) : [...hidden, k];
+  return next.length === SAT_KINDS.length ? [] : next;
+}
+export const toggleKind = (k: SatKind) => sky.set({ hidden: kindsAfter(sky.get().hidden, k) });
+
+/** The one that was pressed on the map is in view: its card does not move the map. */
+export const pressed = { id: '' };
+
+/** On the plate and on the map alike; bright enough for a dark map, and the engine edges them for a light one. */
+export const SAT_COLORS: Record<SatKind, string> = { station: '#ffffff', kazakhstan: '#22d3ee', navigation: '#4ade80', weather: '#fb923c', internet: '#7c9cff', other: '#c4b5fd' };
+export const AIRCRAFT_COLORS = { air: '#fcc419', ground: '#a8b3c2', alarm: '#ff5d5d' };
