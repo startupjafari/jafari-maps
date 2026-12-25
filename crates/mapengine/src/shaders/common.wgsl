@@ -26,7 +26,7 @@ struct Globals {
     // Height of the centre above the sea, pixels per metre of ground height,
     // exaggeration of shaded slopes, strength of the shade.
     relief: vec4f,
-    // Direction to the light.
+    // Direction to the light, strength of the colours of slopes.
     light: vec4f,
     // Slopes away from the light and towards it.
     shade: vec4f,

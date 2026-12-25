@@ -1,0 +1,47 @@
+//! A camera led by the host, the divider between pictures, mountains made
+//! higher and colours of slopes.
+
+use super::{Map, camera};
+use wasm_bindgen::prelude::*;
+
+/// lng, lat, zoom, bearing, pitch.
+fn camera_of(c: &[f64]) -> mapengine::camera::Camera {
+    let at = |i: usize| c.get(i).copied().unwrap_or(f64::NAN);
+    camera(at(0), at(1), at(2), at(3), at(4))
+}
+
+#[wasm_bindgen]
+impl Map {
+    /// Puts the camera on the flight between two of them, `k` of the time.
+    pub fn travel(&mut self, from: &[f64], to: &[f64], k: f64) {
+        self.engine.travel(camera_of(from), camera_of(to), k);
+    }
+
+    /// How long that flight should take, ms.
+    pub fn travel_time(&self, from: &[f64], to: &[f64]) -> f64 {
+        self.engine.travel_time(camera_of(from), camera_of(to))
+    }
+
+    /// The led camera stands still.
+    pub fn rest(&mut self) {
+        self.engine.rest();
+    }
+
+    /// False when something else has taken the camera since `travel`.
+    pub fn guided(&self) -> bool {
+        self.engine.guided()
+    }
+
+    /// 0..1 of the width, NaN: no divider.
+    pub fn set_compare(&mut self, at: f64) {
+        self.engine.set_compare((!at.is_nan()).then_some(at));
+    }
+
+    pub fn set_exaggeration(&mut self, times: f64) {
+        self.engine.set_exaggeration(times);
+    }
+
+    pub fn set_slopes(&mut self, on: bool) {
+        self.engine.set_slopes(on);
+    }
+}

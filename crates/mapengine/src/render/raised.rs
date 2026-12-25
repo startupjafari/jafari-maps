@@ -1,6 +1,6 @@
 //! Shaded slopes and the raised surface.
 
-use super::flat::Layers;
+use super::flat::{Cut, Layers, Onto, Slopes};
 use super::globals::Globals;
 use super::pipe::{GRID, Maker, SLICE_SAMPLES, attachment, texture_layout, view_group};
 use super::solid::{Lit, Solid, no_terrain, terrain_layout};
@@ -8,6 +8,7 @@ use super::{Frame, GpuTerrain, ReliefFrame, Renderer};
 use crate::camera::View;
 use crate::cover::{Placement, Reach, local_rect};
 use crate::effects::{Effects, Stage};
+use crate::picture::Side;
 use crate::terrain::{RIM, SLOPE_SIDE, Slope, Terrain};
 use geoformat::raster::{CELLS, SAMPLES};
 
@@ -32,6 +33,7 @@ pub(super) struct Shading {
 pub(super) struct Raised {
     pub(super) layers: Layers,
     pub(super) shade: wgpu::RenderPipeline,
+    pub(super) slopes: Option<wgpu::RenderPipeline>,
     pub(super) ground: wgpu::RenderPipeline,
     pub(super) mesh: Solid,
     pub(super) layout: wgpu::BindGroupLayout,
@@ -44,6 +46,13 @@ pub(super) struct Raised {
 pub(super) struct SliceTarget {
     pub(super) size: [u32; 2],
     pub(super) color: wgpu::TextureView,
+    /// One; with a divider the ground as it is left and right of it. Each half
+    /// is cut on the screen: in the pictures, which know no heights, a line
+    /// that is straight on the screen would have to bend over every hill.
+    pub(super) halves: Vec<Half>,
+}
+
+pub(super) struct Half {
     pub(super) layers: Vec<wgpu::TextureView>,
     pub(super) group: wgpu::BindGroup,
     /// The state of the map these pictures show.
@@ -203,8 +212,11 @@ impl Renderer {
         f: &Frame,
         r: &Raised,
         relief: &ReliefFrame,
+        half: usize,
     ) {
-        let Some(t) = &r.target else { return };
+        let Some(t) = r.target.as_ref().and_then(|t| t.halves.get(half)) else {
+            return;
+        };
         let (s, g) = (self.shading(), self.grids());
         pass.set_pipeline(&r.ground);
         pass.set_vertex_buffer(0, g.vertices.slice(..));
@@ -227,20 +239,23 @@ impl Renderer {
         effects: &Effects,
         globals: &Globals,
         slices: &[Slice; SLICES],
+        (number, side): (usize, Side),
     ) {
         let key = f.relief.as_ref().map_or(0, |r| r.key);
-        let Some(t) = self.raised.as_mut().and_then(|r| r.target.as_mut()) else {
+        let target = self.raised.as_mut().and_then(|r| r.target.as_mut());
+        let Some(half) = target.and_then(|t| t.halves.get_mut(number)) else {
             return;
         };
         // Labels that fade do not change the ground.
-        if t.key == key {
+        if half.key == key {
             return;
         }
-        t.key = key;
+        half.key = key;
         let (Some(r), clear) = (&self.raised, globals.land.map(f64::from)) else {
             return;
         };
         let Some(t) = &r.target else { return };
+        let half = &t.halves[number];
         for (i, s) in slices.iter().enumerate() {
             let mut g = *globals;
             g.matrix = s.matrix(f.view);
@@ -259,7 +274,7 @@ impl Renderer {
                 label: Some("slice"),
                 color_attachments: &[Some(attachment(
                     &t.color,
-                    Some(&t.layers[i]),
+                    Some(&half.layers[i]),
                     wgpu::Color {
                         r: clear[0],
                         g: clear[1],
@@ -270,14 +285,16 @@ impl Renderer {
                 ..Default::default()
             });
             let shown = |p: Placement| s.touches(f.view, p);
-            self.flat_layers(
-                &mut pass,
-                f,
-                &r.layers,
-                Some(&r.shade),
-                &r.groups[i],
-                &shown,
-            );
+            let onto = Onto {
+                group: &r.groups[i],
+                shown: &shown,
+                cut: Cut::Half(side),
+            };
+            let slopes = Slopes {
+                shade: Some(&r.shade),
+                classes: r.slopes.as_ref(),
+            };
+            self.flat_layers(&mut pass, f, &r.layers, slopes, &onto);
             let stage = Stage::Ground { slice: true };
             let drape = |pass: &mut wgpu::RenderPass, lit: &Lit| {
                 self.drape(pass, f, lit, &r.groups[i], &shown);
@@ -314,7 +331,29 @@ impl Renderer {
         }
     }
 
-    pub(super) fn make_raised(&mut self, view: &View) {
+    /// Pipelines that colour slopes, on the screen and in the slices.
+    pub(super) fn make_slopes(&mut self) {
+        let make = |samples, depth| {
+            Maker {
+                gpu: &self.gpu,
+                shader: &self.shader,
+                samples,
+                depth,
+                layouts: &[Some(&self.gpu.layout), Some(&self.shading().layout)],
+            }
+            .make("vs_shade", "fs_slopes", GRID, false)
+        };
+        let flat = self.slopes.is_none().then(|| make(self.gpu.samples, true));
+        let raised = self.raised.as_ref().is_some_and(|r| r.slopes.is_none());
+        let raised = raised.then(|| make(SLICE_SAMPLES, false));
+        self.slopes = flat.or(self.slopes.take());
+        if let (Some(r), Some(p)) = (&mut self.raised, raised) {
+            r.slopes = Some(p);
+        }
+    }
+
+    /// `halves`: how many sets of slices, see [`SliceTarget::halves`].
+    pub(super) fn make_raised(&mut self, view: &View, halves: usize) {
         if self.raised.is_none() {
             let textures = &self.shading().layout;
             let layout = texture_layout(&self.gpu.device, &[(true, true)]);
@@ -338,6 +377,7 @@ impl Renderer {
                 layers: maker(SLICE_SAMPLES, false, &[main]).layers(&self.picture_layout),
                 shade: maker(SLICE_SAMPLES, false, &[main, Some(textures)])
                     .make("vs_shade", "fs_shade", GRID, false),
+                slopes: None,
                 ground: maker(
                     self.gpu.samples,
                     true,
@@ -364,7 +404,9 @@ impl Renderer {
         let less = (SLICE_PIXELS / (wish[0] * wish[1])).sqrt().min(1.0);
         let size = wish.map(|v| ((v * less) as u32).clamp(16, limit));
         let Some(r) = &mut self.raised else { return };
-        if r.target.as_ref().is_some_and(|t| t.size == size) {
+        let old = r.target.take_if(|t| t.size == size);
+        if old.as_ref().is_some_and(|t| t.halves.len() == halves) {
+            r.target = old;
             return;
         }
         let make = |layers, samples| {
@@ -389,27 +431,34 @@ impl Renderer {
                 texture_binding_view_dimension: None,
             })
         };
-        let pictures = make(SLICES as u32, 1);
-        let all = pictures.create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        });
-        r.target = Some(SliceTarget {
+        let mut target = old.unwrap_or_else(|| SliceTarget {
             size,
             color: make(1, SLICE_SAMPLES).create_view(&Default::default()),
-            layers: (0..SLICES as u32)
-                .map(|i| {
-                    pictures.create_view(&wgpu::TextureViewDescriptor {
-                        dimension: Some(wgpu::TextureViewDimension::D2),
-                        base_array_layer: i,
-                        array_layer_count: Some(1),
-                        ..Default::default()
-                    })
-                })
-                .collect(),
-            group: view_group(&self.gpu.device, &r.layout, &[&all]),
-            key: 0,
+            halves: Vec::new(),
         });
+        target.halves.truncate(halves);
+        while target.halves.len() < halves {
+            let pictures = make(SLICES as u32, 1);
+            let all = pictures.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            });
+            target.halves.push(Half {
+                layers: (0..SLICES as u32)
+                    .map(|i| {
+                        pictures.create_view(&wgpu::TextureViewDescriptor {
+                            dimension: Some(wgpu::TextureViewDimension::D2),
+                            base_array_layer: i,
+                            array_layer_count: Some(1),
+                            ..Default::default()
+                        })
+                    })
+                    .collect(),
+                group: view_group(&self.gpu.device, &r.layout, &[&all]),
+                key: 0,
+            });
+        }
+        r.target = Some(target);
     }
 
     /// Frees what only the raised surface needs.

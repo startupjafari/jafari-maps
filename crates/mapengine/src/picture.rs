@@ -9,6 +9,22 @@ use geocore::TileId;
 use geocore::mercator::MAX_ZOOM;
 use std::collections::HashMap;
 
+/// Of the divider that the application puts on the map.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Side {
+    #[default]
+    Both,
+    Left,
+    Right,
+}
+
+impl Side {
+    /// Whether a layer of this side is there on `half` of the map.
+    pub fn on(self, half: Side) -> bool {
+        self == Side::Both || half == Side::Both || self == half
+    }
+}
+
 /// What the application says about a layer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Picture {
@@ -18,6 +34,8 @@ pub struct Picture {
     pub order: i32,
     /// Lights: added to the map where the Sun is down, not there otherwise.
     pub night: bool,
+    /// Without a divider the layer is on the whole map.
+    pub side: Side,
 }
 
 enum Slot {
@@ -349,6 +367,7 @@ impl Pictures {
                     ]
                     .map(|v| v as f32),
                     night: l.picture.night,
+                    side: l.picture.side,
                     opacity: (l.picture.opacity * l.share).clamp(0.0, 1.0),
                 });
             }

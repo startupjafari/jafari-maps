@@ -1,3 +1,4 @@
+mod scene;
 mod shadow;
 mod sky;
 mod thematic;
@@ -12,7 +13,7 @@ use mapengine::engine::Engine;
 use mapengine::icons::Icon;
 use mapengine::labels::Language;
 use mapengine::overlay::{Overlay, OverlayKind, Styles};
-use mapengine::picture::Picture;
+use mapengine::picture::{Picture, Side};
 use mapengine::prepare::Prepared;
 use mapengine::relief::Relief;
 use mapengine::render::Renderer;
@@ -609,7 +610,8 @@ impl Map {
     // ---------------------------------------------------------- pictures --
 
     /// `bbox` is west, south, east, north. `night`: lights where the Sun is
-    /// down. `fresh`: other contents than before.
+    /// down. `side` of the divider: 1 left, 2 right, else both. `fresh`: other
+    /// contents than before.
     #[expect(clippy::too_many_arguments)]
     pub fn set_picture(
         &mut self,
@@ -620,6 +622,7 @@ impl Map {
         opacity: f32,
         order: i32,
         night: bool,
+        side: u8,
         fresh: bool,
     ) -> Result<(), JsError> {
         let &[w, s, e, n] = bbox else {
@@ -635,6 +638,11 @@ impl Map {
             opacity,
             order,
             night,
+            side: match side {
+                1 => Side::Left,
+                2 => Side::Right,
+                _ => Side::Both,
+            },
         };
         self.engine.set_picture(id, Some(p), fresh);
         Ok(())

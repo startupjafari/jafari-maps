@@ -18,7 +18,7 @@ use mapengine::engine::{Engine, HeightColors};
 use mapengine::icons::Icon;
 use mapengine::labels::Language;
 use mapengine::overlay::{Overlay, OverlayKind, Styles};
-use mapengine::picture::Picture;
+use mapengine::picture::{Picture, Side};
 use mapengine::relief::Relief;
 use mapengine::rings::Rings;
 use mapengine::style::{Group, Palette, Part, Theme};
@@ -236,6 +236,8 @@ fn main() {
     };
     let (mut size, mut ratio) = ([1280u32, 800u32], 1.0);
     let mut setup: Vec<Setup> = Vec::new();
+    // Only a map with terrain listens to these.
+    let mut ground: Vec<Setup> = Vec::new();
     let (mut relief, mut terrain) = (Relief::default(), None);
     let mut palette = Palette::default();
     let mut pictures = false;
@@ -251,6 +253,11 @@ fn main() {
             ("shading", _) => relief.shading = true,
             ("contours", _) => relief.contours = true,
             ("surface", _) => relief.surface = true,
+            ("slopes", _) => ground.push(Box::new(|e| e.set_slopes(true))),
+            ("tall", v) => {
+                let times = v.parse().expect("a number");
+                ground.push(Box::new(move |e| e.set_exaggeration(times)));
+            }
             ("bearing", v) => camera.bearing = num(v),
             ("pitch", v) => camera.pitch = num(v),
             ("ratio", v) => ratio = num(v),
@@ -402,6 +409,9 @@ fn main() {
         Some(t) => {
             common::use_terrain(&mut bench.engine, t);
             bench.engine.set_relief(relief);
+            for f in ground {
+                f(&mut bench.engine);
+            }
             bench.settle_relief(Some(&file), t);
         }
         None => bench.settle(&file),
@@ -418,6 +428,7 @@ fn main() {
             opacity: 0.7,
             order: 0,
             night: false,
+            side: Side::Both,
         };
         bench.engine.set_picture("field", Some(p), true);
         while !bench.engine.idle() {
@@ -448,6 +459,7 @@ fn main() {
             opacity: 1.0,
             order: i32::from(night),
             night,
+            side: Side::Both,
         };
         bench.engine.set_picture(&dir, Some(world), true);
         while !bench.engine.idle() {
