@@ -42,6 +42,9 @@ export function hushShow() {
   hush();
 }
 
+/** A show waits for the end of a phrase. */
+export const isSpeaking = () => !!speech;
+
 /** What Escape does before it touches the camera; `false`: nothing was sounding. */
 export function stopSpeaking(): boolean {
   const was = !!speech;
@@ -191,6 +194,7 @@ function follow() {
     return;
   }
   if (said === key) return;
+  if (stop.say) return tell(key, sentences(stop.title, stop.say));
   const fact = stop.facts[0];
   if (!fact && waited !== key) {
     clearTimeout(timer);

@@ -13,6 +13,8 @@ import { followCatalog } from '../layers/store';
 import { dropReport, useReport } from '../report/store';
 import AnswerCard from './AnswerCard';
 import { type Fact, factText } from './facts';
+import FilmPanel from './FilmPanel';
+import { isFilming, useFilm } from './film-store';
 import KeepButtons, { SavedList } from './KeepButtons';
 import { samplesOf } from './samples';
 import { again, closeNano, halt, isMoving, leaveShow, openLinked, pause, show, skip } from './show';
@@ -55,7 +57,7 @@ function Nano() {
       e.preventDefault();
       // First the microphone, then the voice, and only then the camera and the words.
       if (stopListening() || stopSpeaking()) return;
-      if (['idle', 'done'].includes(nano.get().phase) && !isMoving()) closeNano();
+      if (['idle', 'done'].includes(nano.get().phase) && !isMoving() && !isFilming()) closeNano();
       else halt();
     };
     // Before the keys of the map and of the sheets.
@@ -176,6 +178,7 @@ function Words() {
   const d = nanoDict[lang];
   const { stops, index, there, paused, phase, versus, text } = useNano((s) => s);
   const making = useReport((s) => s);
+  const filming = useFilm((s) => s.step !== null);
   const stop = stops[index];
   useBeacon(stop?.place && stop.place.class !== 'country' ? stop.place.at : null);
   if (!stop) return null;
@@ -209,13 +212,17 @@ function Words() {
             </p>
             <h2 aria-live="polite">{stop.title}</h2>
           </div>
+          {there && stop.say && <p className="nano__say">{stop.say}</p>}
           {there && stop.facts.length > 0 && <Facts key={`${stop.key} facts`} facts={stop.facts} />}
+          {there && stop.note && <p className="nano__source">{stop.note}</p>}
         </>
       )}
       {making.step && <p className="nano__making" role="status">{making.step === 'ready' ? d.pdf.ready : making.step === 'failed' ? d.pdf.failed : d.pdf[making.step]}</p>}
       </div>
       <div className="nano__do">
-        {done ? (
+        {done && filming ? (
+          <FilmPanel />
+        ) : done ? (
           <>
             {making.url && (
               <a className="jm-btn jm-btn--primary" href={making.url} download={making.file}>

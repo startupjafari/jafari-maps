@@ -1,6 +1,7 @@
 import type { Language } from '@jafari/maps';
 
 const ru = {
+  noFilm: 'Сначала попросите что-нибудь показать, а потом сохраните это как видео.',
   nothing: 'Повторять пока нечего. Скажите, что показать.',
   withWhat: 'С чем сравнить? Сначала назовите одно место, например «лети в Рим».',
   where: 'Не знаю, о каком месте речь. Назовите его, например «погода в Риме».',
@@ -13,6 +14,7 @@ const ru = {
 export type TalkDict = typeof ru;
 
 const kk: TalkDict = {
+  noFilm: 'Алдымен бірдеңе көрсетуді сұраңыз, содан кейін оны бейне етіп сақтаңыз.',
   nothing: 'Әзірге қайталайтын ештеңе жоқ. Не көрсетейін?',
   withWhat: 'Немен салыстырайын? Алдымен бір жерді атаңыз, мысалы «Римге ұш».',
   where: 'Қай жер туралы екенін білмеймін. Атын айтыңыз, мысалы «Римдегі ауа райы».',
@@ -24,6 +26,7 @@ const kk: TalkDict = {
 };
 
 const en: TalkDict = {
+  noFilm: 'First ask for something to be shown, then save it as a video.',
   nothing: 'There is nothing to repeat yet. Tell me what to show.',
   withWhat: 'Compare with what? Name one place first, for example “fly to Rome”.',
   where: 'I do not know which place you mean. Name it, for example “weather in Rome”.',

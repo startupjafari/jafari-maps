@@ -1,4 +1,4 @@
-import type { Bounds, JafariMap, Language, LngLat, Playback, Shot } from '@jafari/maps';
+import type { Bounds, Camera, JafariMap, Language, LngLat, Playback, Shot } from '@jafari/maps';
 import { t } from '../../i18n';
 import { talkDict } from '../../i18n/nano-talk';
 import { className } from '../../i18n/classes';
@@ -23,9 +23,11 @@ import { readMine } from './ask-mine';
 import { readSite } from './ask-site';
 import { readStory } from './ask-story';
 import { readWatch } from './ask-watch';
+import { readFilm } from './ask-film';
 import { moveShots, WHOLE } from './camera';
 import { readDialogue, readTalk } from './dialogue';
-import { eventName, type Fact, factsOf, find, happenings, magnitude, nearestHour, type Place, weatherAt } from './facts';
+import { dropFilm, isFilming } from './film-store';
+import { eventName, type Fact, factsOf, find, happenings, magnitude, nearestHour, type Place, squareAround, weatherAt } from './facts';
 import { hourOf, type Light } from './light';
 import { readOwn } from './own';
 import { type Known, type Plan, readSimply, type Topic, understand } from './plan';
@@ -34,8 +36,8 @@ import { sampleOf } from './samples';
 import { type Ask, cleanText, portable } from './saved';
 import { nano, type Problem, START, type Stop } from './store';
 import { turn } from './turn';
-import type { Doing, Reader, Turn } from './turns';
-import { hushShow } from './voice-speak';
+import type { Chapter, Doing, Reader, Reel, Turn } from './turns';
+import { hushShow, isSpeaking } from './voice-speak';
 
 /** Layers of a topic, the best first. Those a server does not have or that are empty are left out. */
 const LAYERS: Record<Topic, readonly string[]> = {
@@ -97,14 +99,18 @@ export function heading([a, b]: LngLat, [c, d]: LngLat): number {
 }
 
 const middle = ([w, s, e, n]: Bounds): LngLat => [(w + e) / 2, (s + n) / 2];
+/** A film has a picture of its own size, and its words another place. */
+let screen: { width: number; height: number; left: number; bottom: number } | null = null;
+export const setScreen = (s: typeof screen) => void (screen = s);
 const frame = (b: Bounds) => {
+  if (screen) return Math.min(11, Math.max(SPACE, zoomFor(b, (screen.width - screen.left) * 0.86, (screen.height - screen.bottom) * 0.84)));
   const a = mapArea();
   const left = panelRoom();
   return Math.min(11, Math.max(SPACE, zoomFor(b, (a.width - left) * 0.8, a.height * (left ? 0.76 : 0.62))));
 };
 
 /** How a place is flown to, and what the camera does there. Every shot is one unbroken movement: the planet turns, comes near, and goes on turning. */
-export function shotsOf(p: { at: LngLat; class: string; bounds: Bounds | null; known?: Known }, from: { center: LngLat; zoom: number }, over: boolean): Shot[] {
+export function shotsOf(p: { at: LngLat; class: string; bounds: Bounds | null; known?: Pick<Known, 'zoom' | 'bearing'> }, from: { center: LngLat; zoom: number }, over: boolean): Shot[] {
   const at = near(p.at, from.center[0]);
   const far = haversine(from.center, p.at) > 1_500_000;
   // Seen from space first, the place faces us before the dive.
@@ -123,7 +129,8 @@ export function shotsOf(p: { at: LngLat; class: string; bounds: Bounds | null; k
 const usable = (l: CatalogLayer | undefined): l is CatalogLayer => !!l && !l.closed && l.status !== 'empty' && l.status !== 'unavailable';
 export const layersOf = (topic: Topic, all: readonly CatalogLayer[]) => LAYERS[topic].map((id) => all.find((l) => l.id === id)).filter(usable).slice(0, 2);
 
-function dress(topic: Topic | null): boolean {
+/** `more`: a step inside of a show, which Back does not stop at. */
+function dress(topic: Topic | null, more = false): boolean {
   dayAgain();
   mapState.get().map?.setOverlay(ROUTE, null);
   before ??= { layers: nav.get().layers, sky: nav.get().sky };
@@ -132,7 +139,7 @@ function dress(topic: Topic | null): boolean {
   const layers: LayerChoices = Object.fromEntries(Object.entries(before.layers).filter(([, c]) => c === false));
   const list = topic ? layersOf(topic, catalog) : [];
   const flying = topic && SKY[topic];
-  go({ panel: null, object: null, thing: null, here: null, flyer: null, events: false, hexes: null, layers: { ...layers, ...Object.fromEntries(list.map((l) => [l.id, true])) }, sky: { satellites: false, aircraft: false, ships: false, ...(flying && { [flying]: true }) } });
+  (more ? refine : go)({ panel: null, object: null, thing: null, here: null, flyer: null, events: false, hexes: null, layers: { ...layers, ...Object.fromEntries(list.map((l) => [l.id, true])) }, sky: { satellites: false, aircraft: false, ships: false, ...(flying && { [flying]: true }) } });
   return !topic || list.length > 0 || !!flying;
 }
 
@@ -208,6 +215,8 @@ interface Scene {
   facts(signal: AbortSignal): Promise<Fact[]>;
   /** Then the planet turns for so long, ms. */
   turns?: number;
+  /** Layers of this scene, where a show has several; otherwise they stay as they are. */
+  topic?: Topic | null;
 }
 
 function sceneOf(p: Place, topic: Topic | null, lang: Language, known?: Known): Scene {
@@ -217,6 +226,25 @@ function sceneOf(p: Place, topic: Topic | null, lang: Language, known?: Known): 
     stop: { key: `${p.at}`, title: p.name, sub: topic ? nanoDict[lang].topics[topic] : subtitle(p, lang), facts: [], place: p },
     shots: (from) => shotsOf({ ...p, known }, from, over),
     facts: (signal) => facts(signal).catch(() => []),
+  };
+}
+
+/** A chapter of a story: its words and numbers are there before it begins. */
+function sceneOfChapter(c: Chapter, i: number): Scene {
+  const { place } = c;
+  return {
+    stop: { key: `chapter ${i}`, title: c.title, sub: c.sub, facts: c.facts, place, say: c.say, note: c.note },
+    topic: c.topic,
+    facts: async () => c.facts,
+    shots(from) {
+      if (c.far || !place) {
+        const center = place ? near(place.bounds ? middle(place.bounds) : place.at, from.center[0]) : near([from.center[0] + 30, 18], from.center[0]);
+        return [{ center, zoom: SPACE + (place ? 0.8 : 0), pitch: 0, bearing: 0, ms: 3000 }, { zoom: SPACE + (place ? 1 : 0.2), ms: 5500 }];
+      }
+      return shotsOf({ ...place, known: c.look }, from, place.class === 'region');
+    },
+    // The data of a theme are all round the planet.
+    turns: !place && !c.far ? 8000 : undefined,
   };
 }
 
@@ -304,6 +332,34 @@ export function lift(map: JafariMap, beside: 'words' | 'line' | null) {
   if (!on && middle.every(Number.isFinite)) map.jumpTo({ center: middle });
 }
 
+/** A phrase that has begun is said to its end, and meanwhile the camera goes on round the place. */
+async function untilSaid(map: JafariMap, signal: AbortSignal) {
+  while (isSpeaking() && !signal.aborted) {
+    const { bearing, zoom } = map.camera();
+    const p = map.play(still() || zoom < 3 ? [{ hold: 30_000 }] : [{ bearing: bearing + 40, ms: 20_000 }]);
+    const timer = setInterval(() => {
+      if (isSpeaking() || nano.get().paused) return;
+      skipping = true;
+      p.stop();
+    }, 100);
+    try {
+      if (!(await play(p, signal))) return;
+    } finally {
+      clearInterval(timer);
+    }
+  }
+}
+
+/** Where the camera will be in the next scene: its tiles come while this one is being looked at. From afar as well, for the dive. */
+export function aheadOf(shots: readonly Shot[]): Partial<Camera>[] {
+  const all: Partial<Camera>[] = [];
+  let c: Partial<Camera> = {};
+  for (const s of shots) all.push((c = { ...c, ...Object.fromEntries((['center', 'zoom', 'bearing', 'pitch'] as const).flatMap((k) => (s[k] === undefined ? [] : [[k, s[k]]]))) }));
+  const arrival = all[Math.max(0, all.length - 2)]!;
+  const steps = [3, 6, 9].flatMap((d) => ((arrival.zoom ?? 0) - d > SPACE ? [{ ...arrival, zoom: arrival.zoom! - d, pitch: 0 }] : []));
+  return [arrival, all.at(-1)!, ...steps, ...all.slice(0, -2)].slice(0, 12);
+}
+
 /** The scenes of the last show: "the next one" goes on with them. */
 let played: { scenes: Scene[]; versus: boolean } | null = null;
 
@@ -319,19 +375,42 @@ async function perform(map: JafariMap, scenes: Scene[], signal: AbortSignal, ver
   for (const [i, s] of scenes.entries()) {
     if (i < first || i >= end) continue;
     nano.set({ index: i, there: false });
+    if (s.topic !== undefined && i > first) dress(s.topic, true);
     const c = map.camera();
     const shots = s.shots(c);
     const arrive = s.stop.key === 'route' ? 0 : Math.max(0, shots.length - 2);
-    const on = await play(map.play(shots, { onShot: (n) => n >= arrive && nano.set({ there: true }) }), signal);
+    const led = map.play(shots, { onShot: (n) => n >= arrive && nano.set({ there: true }) });
+    const next = i + 1 < end ? scenes[i + 1] : undefined;
+    const last = shots.at(-1)!;
+    if (next && !still()) map.prepare(aheadOf(next.shots({ center: last.center ?? c.center, zoom: last.zoom ?? c.zoom })));
+    let on = await play(led, signal);
     nano.set({ there: true });
-    if (on && s.turns && !still()) await play(turn(map, TURN, s.turns), signal);
+    if (on && s.turns && !still()) on = await play(turn(map, TURN, s.turns), signal);
+    if (on) await untilSaid(map, signal);
   }
+}
+
+/** Layers of a scene while it is filmed. */
+export const dressScene = (topic: Topic | null) => dress(topic, true);
+/** The last show with the numbers that came with it; `null`: there is nothing to film. */
+export function reel(): Reel | null {
+  const { stops, answer } = nano.get();
+  if (answer) return answer.reel?.() ?? null;
+  if (!played || !stops.length) return null;
+  const { scenes } = played;
+  const names = stops.map((s) => s.title);
+  const told = scenes.some((s) => s.stop.say);
+  return {
+    title: scenes.length === 1 || told || scenes[0]!.stop.key === 'world' ? names[0]! : names.length > 4 ? `${names.slice(0, 3).join(' · ')} …` : names.join(' · '),
+    sub: scenes.length === 1 || told ? stops[0]!.sub : '',
+    scenes: scenes.map((s, i) => ({ ...s, stop: stops[i] ?? s.stop })),
+  };
 }
 
 const fail = (problem: Problem) => nano.set({ phase: 'idle', problem, stops: [] });
 
 /** The first that knows the request takes it. */
-const READERS: readonly Reader[] = [readWatch, readDay, readMine, readOwn, readSite, readStory, readHistory, readDialogue, readQuestion];
+const READERS: readonly Reader[] = [readFilm, readWatch, readDay, readMine, readOwn, readSite, readStory, readHistory, readDialogue, readQuestion];
 /** What these find out is about the user: it is not passed on. */
 const OWN: ReadonlySet<Reader> = new Set([readWatch, readMine, readOwn]);
 /** The last request that was shown; forgotten when Nano is closed. */
@@ -352,6 +431,7 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
   const { map } = mapState.get();
   if (!map) return;
   leaveShow();
+  dropFilm();
   const previous = asked;
   // Words of an example mean the same wherever they come from.
   ready ??= sampleOf(text);
@@ -442,6 +522,27 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
         nano.set({ ask });
         asked = [text, { ...plan, known, light }, ask];
         return carry(plan, known, light);
+      },
+      async stage(place) {
+        dress(null);
+        last = place && { text, plan: { do: 'fly', places: [place.name], topic: null }, places: [place], stops: [], answer: null };
+        const c = map.camera();
+        await play(map.play(place ? shotsOf({ ...place, bounds: place.bounds ?? squareAround(place.at, 600) }, c, true).slice(0, -1) : [{ zoom: SPACE, pitch: 0, bearing: 0, center: near([c.center[0], 12], c.center[0]), ms: 1500 }]), signal);
+      },
+      keep: () => keep(),
+      fail: () => fail('noLayer'),
+      async story(load) {
+        // The planet turns until everything is known: a story is not begun without its end.
+        load.catch(() => {});
+        turning = orbit(map, signal);
+        const chapters = await load;
+        if (signal.aborted) return;
+        if (!chapters.length) return fail('noLayer');
+        dress(chapters[0]!.topic ?? null);
+        const places = chapters.flatMap((c) => (c.place && c.place.class !== 'event' ? [c.place] : []));
+        const about = chapters[0]!.place;
+        last = about ? { text, plan: { do: 'fly', places: [about.name], topic: null }, places: [about], stops: [], answer: null } : places.length ? { text, plan: { do: 'tour', places: places.slice(0, 6).map((p) => p.name), topic: null }, places: places.slice(0, 6), stops: [], answer: null } : null;
+        await perform(map, chapters.map(sceneOfChapter), signal);
       },
       answer: (answer) => {
         if (!signal.aborted) nano.set({ answer });
@@ -570,6 +671,7 @@ export function leaveShow() {
   document.documentElement.toggleAttribute('data-show', false);
 }
 export function halt() {
+  if (isFilming()) return dropFilm();
   const { stops } = nano.get();
   leaveShow();
   hushShow();
@@ -578,6 +680,7 @@ export function halt() {
 /** Closes it, and the map has again what it had before. */
 export function closeNano() {
   leaveShow();
+  dropFilm();
   const { map } = mapState.get();
   if (map) {
     lift(map, null);

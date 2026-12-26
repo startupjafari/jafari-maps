@@ -11,6 +11,10 @@ export interface Stop {
   title: string;
   sub: string;
   facts: Fact[];
+  /** Said and written under the title: numbers of the data in ready sentences. */
+  say?: string;
+  /** Whose data these are. */
+  note?: string;
   /** What a report is made of; the world has none. */
   place: Place | null;
 }

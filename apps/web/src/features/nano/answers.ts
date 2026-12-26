@@ -110,7 +110,7 @@ const cityOf = (name: string) => {
   const as = new Set(forms(name).map(plain));
   return CITIES.find((c) => Object.values(c.names).some((n) => as.has(plain(n))));
 };
-async function placeOf(name: string, d: Doing): Promise<Place> {
+export async function placeOf(name: string, d: Doing): Promise<Place> {
   const summit = summitOf(name);
   if (summit) return summitPlace(summit, d);
   const city = cityOf(name);
@@ -128,7 +128,7 @@ async function hereOf(d: Doing): Promise<Place> {
 }
 const placeOr = (name: string | null, d: Doing) => (name ? placeOf(name, d) : hereOf(d));
 
-async function summitPlace(s: Summit, d: Doing): Promise<Place> {
+export async function summitPlace(s: Summit, d: Doing): Promise<Place> {
   const [lon, lat] = s.at;
   const box: Bounds = [lon - 0.06, lat - 0.06, lon + 0.06, lat + 0.06];
   const hits = (await twice(() => search({ q: s.q, lang: d.lang, limit: 5, bbox: box, dataset: datasetId() }, d.signal))).filter((h) => isSummit(h) || h.class === 'viewpoint');
@@ -164,12 +164,12 @@ function boxOf(shape: Shape, more = 0): Bounds {
   for (const [ring] of shape) for (const [x, y] of ring ?? []) [w, s, e, n] = [Math.min(w, x), Math.min(s, y), Math.max(e, x), Math.max(n, y)];
   return w > e ? [-180, -85, 180, 85] : [Math.max(-180, w - more), Math.max(-85, s - more), Math.min(180, e + more), Math.min(85, n + more)];
 }
-interface Area {
+export interface Area {
   box: Bounds;
   has(p: LngLat): boolean;
 }
 /** Where to count: a country within its borders and, for what happens in the sea, `coast` km around; another place as a circle of `km`. */
-async function areaOf(p: Place, km: number, coast = 0): Promise<Area> {
+export async function areaOf(p: Place, km: number, coast = 0): Promise<Area> {
   const shape = p.land && (await shapes())[p.land.code];
   if (shape) return { box: boxOf(shape, coast / 60), has: (x) => inside(x, shape) || (coast > 0 && near(x, shape, coast)) };
   return { box: squareAround(p.at, km * 2), has: (x) => haversine(p.at, x) <= km * 1000 };
@@ -250,7 +250,7 @@ async function rankCities(q: Extract<Question, { is: 'cities' }>, d: Doing): Pro
 }
 
 /** Of the tag of the place itself; a city without it is not in the row. */
-async function residents(name: string, at: LngLat | null, d: Doing): Promise<{ n: number; place: Place } | null> {
+export async function residents(name: string, at: LngLat | null, d: Doing): Promise<{ n: number; place: Place } | null> {
   const box: Bounds | undefined = at ? [at[0] - 0.6, at[1] - 0.6, at[0] + 0.6, at[1] + 0.6] : undefined;
   const hits = await twice(() => search({ q: name, lang: d.lang, limit: 6, bbox: box, dataset: datasetId() }, d.signal));
   // Places of other sources ("o…") have no card and no tag.
@@ -415,20 +415,20 @@ async function sourceOf(kind: Kind, d: Doing): Promise<{ note: string; world: nu
   return { note: at ? answersDict[d.lang].updated(who, dayTime(d.lang, at)) : who, world: c ? sum(c) : 0 };
 }
 /** Everything in an area, with its greatest ones: a page holds 500, and strong ones must not fall off it. */
-async function eventsIn(a: Area, kind: Kind, days: number, signal: AbortSignal): Promise<Happening[]> {
+export async function eventsIn(a: Area, kind: Kind, days: number, signal: AbortSignal): Promise<Happening[]> {
   const ask = { bbox: a.box, since: Date.now() - days * DAY, kinds: [kind] };
   const [some, strong] = await Promise.all([twice(() => getFeed(ask, MOST, signal)), twice(() => getFeed({ ...ask, level: 'warning' }, MOST, signal))]);
   const seen = new Set<string>();
   return [...some.events, ...strong.events].filter((e) => !seen.has(e.id) && seen.add(e.id) && a.has(e.position)).sort((x, y) => (y.value ?? 0) - (x.value ?? 0));
 }
-async function countEvents(a: Area, kind: Kind, days: number, signal: AbortSignal): Promise<number> {
+export async function countEvents(a: Area, kind: Kind, days: number, signal: AbortSignal): Promise<number> {
   const { marks } = await twice(() => getEventMarks({ bbox: a.box, since: Date.now() - days * DAY, kinds: [kind] }, ZOOM, signal));
   return marks.reduce((s, m) => s + (a.has(m.at) ? m.n : 0), 0);
 }
 const quakeName = (e: Happening, lang: Language) => [magnitude(e, lang), eventName(e, lang)].filter(Boolean).join(' · ');
 
 /** Sources name places in English; the nearest town of the map has its name in every language. */
-async function whereWas(e: Happening, d: Doing): Promise<string> {
+export async function whereWas(e: Happening, d: Doing): Promise<string> {
   const said = eventName(e, d.lang);
   if (d.lang === 'en' || e.names[d.lang]) return said;
   const town = await Promise.race([nearestSettlement(e.position, d.lang, datasetId(), d.signal).catch(() => null), new Promise<null>((r) => setTimeout(r, 2500, null))]);

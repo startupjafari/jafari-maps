@@ -9,6 +9,8 @@ import { useMap } from '../../map/controller';
 import { useReport } from '../report/store';
 import type { Place } from './facts';
 import { makeRoom } from './room';
+import FilmPanel from './FilmPanel';
+import { useFilm } from './film-store';
 import KeepButtons from './KeepButtons';
 import { again, halt, show } from './show';
 import { useNano } from './store';
@@ -29,6 +31,7 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
   const showing = useNano((s) => s.phase === 'show');
   const place = useNano((s) => s.stops.find((x) => x.place && x.place.class !== 'event')?.place);
   const making = useReport((s) => s.step);
+  const filming = useFilm((s) => s.step !== null);
   const card = useRef<HTMLElement>(null);
   // On a phone what is shown stands above the card, however tall it is. The points of a file are framed by themselves.
   useEffect(() => {
@@ -46,6 +49,7 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
     else map.flyTo({ center: p.at, zoom: zoomOf(p) });
   };
   const View = answer.view;
+  const Lead = answer.lead;
   return (
     <article ref={card} className="nano__answer" data-model={answer.model || undefined}>
       <div className="nano__scroll answer__scroll" tabIndex={0} role="group" aria-label={answer.title}>
@@ -59,6 +63,7 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
             {d.model}
           </p>
         )}
+        {Lead && <Lead />}
         {answer.text && <p>{answer.text}</p>}
         {!!answer.rows?.length && (
           <ol className="answer__rows">
@@ -92,7 +97,7 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
         {View && <View />}
         {answer.note && <p className="nano__source">{answer.note}</p>}
       </div>
-      <div className="nano__do answer__do">
+      {filming ? <div className="nano__do answer__do"><FilmPanel /></div> : <div className="nano__do answer__do">
         {!showing && answer.actions?.map((a, i) => (
           <Button key={a.label} variant={i ? 'secondary' : 'primary'} icon={a.icon} onClick={a.run}>
             {a.label}
@@ -106,7 +111,7 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
         {showing ? <IconButton label={d.stop} icon={X} onClick={halt} /> : <IconButton label={d.again} icon={RotateCcw} onClick={again} />}
         {!showing && <KeepButtons />}
         <IconButton label={d.copy} icon={Copy} onClick={() => void copy(asText(answer, d.model), d.copied)} />
-      </div>
+      </div>}
     </article>
   );
 }

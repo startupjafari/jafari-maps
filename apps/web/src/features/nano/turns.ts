@@ -1,9 +1,9 @@
-import type { JafariMap, Language } from '@jafari/maps';
+import type { JafariMap, Language, LngLat, Shot } from '@jafari/maps';
 import type { TalkDict } from '../../i18n/nano-talk';
 import type { LucideIcon } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { Move } from './camera';
-import type { Place } from './facts';
+import type { Fact, Place } from './facts';
 import type { Light } from './light';
 import type { Plan, Topic } from './plan';
 import type { Stop } from './store';
@@ -34,8 +34,47 @@ export interface Answer {
   own?: boolean;
   /** What else can be done with it, at the foot of the panel; the first is the main one. */
   actions?: readonly { label: string; icon: LucideIcon; run(): void }[];
+  /** How it is filmed: not every answer is a show. */
+  reel?(): Reel;
+  /** Stands right under the title: the clock of what is shown on the map. */
+  lead?: ComponentType;
   /** More than words and rows, between them and the note. Loaded with its answer. */
   view?: ComponentType;
+}
+
+/** One scene of a show as it is filmed. */
+export interface ReelScene {
+  stop: Stop;
+  shots(from: { center: LngLat; zoom: number }): Shot[];
+  /** Then the planet turns for so long, ms, by so many degrees a second. */
+  turns?: number;
+  speed?: number;
+  topic?: Topic | null;
+  /** Before every picture: how much of the scene has passed, from 0 to 1. */
+  tick?(k: number): void;
+}
+export interface Reel {
+  title: string;
+  sub: string;
+  scenes: readonly ReelScene[];
+  after?(): void;
+}
+
+/** A part of a story: what is seen, and what is said of it. */
+export interface Chapter {
+  /** `null`: the whole planet. */
+  place: Place | null;
+  title: string;
+  sub: string;
+  say: string;
+  facts: Fact[];
+  note?: string;
+  /** Layers that lie on the map here; without it nothing but the map. */
+  topic?: Topic | null;
+  /** How near and from what side; otherwise by the class of the place. */
+  look?: { zoom: number; bearing: number };
+  /** Seen from space. */
+  far?: boolean;
 }
 
 export interface Doing {
@@ -49,6 +88,14 @@ export interface Doing {
   /** Runs a plan as if the model had told it. `known`: places that need no search, beside their names in the plan. `light`: the time of day to see it at. */
   run(plan: Plan, known?: readonly (Place | undefined)[], light?: Light): Promise<void>;
   answer(a: Answer): void;
+  /** Clears the map of other layers and leads the camera over a place, or away from the planet. */
+  stage(place: Place | null): Promise<void>;
+  /** Everything as it was before these words. */
+  keep(): void;
+  /** There are no such data on this server. */
+  fail(): void;
+  /** Tells a story chapter by chapter; the planet turns while it is being put together. An empty one is not told. */
+  story(load: Promise<Chapter[]>): Promise<void>;
   /** Moves the camera and leaves everything that was said and shown. `far`: 1 is the usual step. */
   move(moves: readonly Move[], far: number): Promise<void>;
   /** The same place at another time of the day; `null`: as it is now. */

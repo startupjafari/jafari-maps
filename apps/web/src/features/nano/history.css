@@ -1,0 +1,22 @@
+/* The clock of a history of events, in the card of Nano. */
+.history { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--jf-border); border-radius: 14px; background: color-mix(in srgb, var(--jf-text) 4%, transparent); }
+.history__now { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.history__now > div { display: grid; gap: 2px; min-width: 0; }
+.history__now strong { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; }
+.history__now span { color: var(--jf-text-secondary); font-size: 13px; }
+.history__time { position: relative; display: grid; }
+.history__time svg { width: 100%; height: 36px; }
+.history__time rect { fill: var(--jf-border-strong); }
+.history__time rect[data-on] { fill: var(--jf-brand); }
+.history__time input { width: 100%; height: 28px; margin: 0; accent-color: var(--jf-brand); }
+.history__do { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.history__do > div { display: flex; overflow: hidden; border: 1px solid var(--jf-border-strong); border-radius: 999px; }
+.history__do div button { min-width: 48px; min-height: 44px; border: 0; background: none; color: var(--jf-text); font: inherit; font-weight: 600; }
+.history__do div button + button { border-left: 1px solid var(--jf-border-strong); }
+.history__do div button[aria-pressed='true'] { background: var(--jf-brand); color: var(--jf-brand-fg); }
+.history__do div button:focus-visible { outline: 2px solid var(--jf-brand); outline-offset: -4px; }
+@media (max-width: 719px) {
+  .history { gap: 8px; padding: 10px 12px; }
+  .history__now strong { font-size: 19px; }
+  .history__time svg { height: 24px; }
+}

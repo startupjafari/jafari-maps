@@ -3,6 +3,7 @@ import { Check, Link, Pencil, Star, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useLang } from '../../i18n';
 import { keepDict } from '../../i18n/nano-story';
+import { FilmButton } from './FilmPanel';
 import { canShare, isKept, LONGEST, removeSaved, rename, type Saved, shareAsk, toggleKept, useSaved } from './saved';
 import { show } from './show';
 import { useNano } from './store';
@@ -15,10 +16,11 @@ export default function KeepButtons() {
   const ask = useNano((s) => s.ask);
   const own = useNano((s) => !!s.answer?.own || s.stops.some((x) => x.place?.facts));
   const list = useSaved();
-  if (!ask) return null;
+  if (!ask) return <FilmButton />;
   const on = isKept(list, ask);
   return (
     <>
+      <FilmButton />
       <IconButton className="nano__star" label={on ? d.drop : d.keep} icon={Star} aria-pressed={on} onClick={() => toggleKept(ask)} />
       {canShare(ask) && !own && <IconButton label={d.share} icon={Link} onClick={() => void shareAsk(ask, lang)} />}
     </>
