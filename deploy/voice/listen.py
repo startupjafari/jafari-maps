@@ -1,6 +1,6 @@
 """Распознавание речи для Jafari Maps: небольшой сервер вокруг GigaAM Multilingual v2 (MIT) — казахский, русский, английский.
 
-python3 -I listen.py --root /папка/voice --port 8691   (первый запуск готовит модель, до минуты)
+python3 -I listen.py --root /папка/voice --port 8691   (первый запуск готовит модель и пишет 1 ГБ в ~/.cache/jafari-voice)
 GET  /health    -> {"status": "ok", "languages": ["en", "kk", "ru"], "sure": ["en", "kk", "ru"]}
 POST /inference (multipart/form-data, file: WAV 16 кГц, 16 бит, моно) -> {"text": "Астанаға ұш."}
 
@@ -17,6 +17,7 @@ import re
 import shutil
 import sys
 import threading
+import time
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -222,6 +223,8 @@ class Ear:
         kind = f"{onnxruntime.__version__} {about.st_size} {about.st_mtime_ns} {flags and flags[0]}"
         ready = cache / f"ready-{hashlib.sha256(kind.encode()).hexdigest()[:12]}"
         if not ready.exists():
+            print("Готовлю модель для этого процессора, это один раз", flush=True)
+            began = time.monotonic()
             for old in cache.glob("ready-*"):
                 shutil.rmtree(old)
             part = cache / f"ready-{os.getpid()}.part"
@@ -231,6 +234,9 @@ class Ear:
             session(part / "source.onnx", part / "encoder.onnx")
             (part / "source.onnx").unlink()
             part.rename(ready)
+            print(f"Модель готова за {time.monotonic() - began:.0f} с", flush=True)
+            # Подготовка оставляет за собой гигабайт занятой памяти: начинаем заново. Номер и имя процесса те же: по имени его находит run-voice.sh.
+            os.execv(sys.executable, ["python3", "-I", *sys.argv])
         self.encoder = session(ready / "encoder.onnx")
         self.decoder = session(ready / "decoder.onnx")
         lines = (models / "gigaam-vocab.txt").read_text("utf-8").split("\n")
@@ -313,7 +319,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.refuse(413, "too_large")
         try:
             samples = sound_of(self.rfile.read(int(size)), self.headers.get("Content-Type", ""))
-        except (ValueError, EOFError, wave.Error):
+        except (ValueError, EOFError, RuntimeError, wave.Error):  # RuntimeError — wave о неверной длине частей
             return self.refuse(400, "bad_request")
         try:
             with self.busy:

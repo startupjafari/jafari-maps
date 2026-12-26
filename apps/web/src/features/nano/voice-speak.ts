@@ -210,8 +210,8 @@ let ends: (() => void)[] | null = null;
 export function followShow() {
   if (ends) return;
   ends = [nano.subscribe(follow), voice.subscribe(follow)];
-  api<{ listen: string[]; speak: string[]; unsure: string[] }>('/voice').then(
-    ({ listen, speak, unsure }) => voice.set({ listen, speak, unsure }),
+  api<{ listen: string[]; speak: string[]; unsure?: string[] }>('/voice').then(
+    ({ listen, speak, unsure = ['kk'] }) => voice.set({ listen, speak, unsure }),
     () => voice.set({ listen: [], speak: [] }),
   );
   // Voices of the device come later than the page.

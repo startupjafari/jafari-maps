@@ -36,9 +36,10 @@ fi
 if [ -z "$(pid "$mouth")" ]; then
   setsid nohup python3 -I "$here/speak.py" --root "$V" --threads 4 --port "$speak" > "$V/speak.log" 2>&1 < /dev/null &
 fi
-# Первый запуск готовит модель
-for _ in {1..360}; do
+# Первый запуск готовит модель: обычно до полуминуты, на занятом компьютере — несколько минут.
+for _ in {1..1200}; do
   curl -sf -m 2 -o /dev/null "http://127.0.0.1:$listen/health" && curl -sf -m 2 -o /dev/null "http://127.0.0.1:$speak/health" && { echo "Готово: слушает $listen (pid $(pid "$ear")), говорит $speak (pid $(pid "$mouth"))"; exit; }
   sleep .5
+  [ -n "$(pid "$ear")" ] && [ -n "$(pid "$mouth")" ] || break
 done
 echo "Голос не ответил, смотрите $V/listen.log и $V/speak.log"; exit 1
