@@ -100,6 +100,15 @@ fn same(a: &str, b: &str) -> bool {
     fold(a) == fold(b)
 }
 
+/// The search always finds something; a name has to begin as was said.
+fn speaks_of(h: &Hit, form: &str) -> bool {
+    let known = format!("{} {}", h.name, h.address).to_lowercase();
+    let first = form.split([' ', '-']).next().unwrap_or_default();
+    let stem: String = first.to_lowercase().chars().take(4).collect();
+    let mut words = known.split(|c: char| !c.is_alphanumeric());
+    stem.chars().count() > 2 && words.any(|w| w.starts_with(&stem))
+}
+
 /// The place by its name in any case; `None`: only something else was found.
 async fn find(app: &Arc<App>, name: &str, l: Lang) -> ApiResult<Option<Hit>> {
     if let Some(w) = geosearch::parse_coordinates(name) {
@@ -124,7 +133,7 @@ async fn find(app: &Arc<App>, name: &str, l: Lang) -> ApiResult<Option<Hit>> {
         }
         // "Abay 10, Almaty" is called otherwise on the map.
         if near.is_none() && form.contains([' ', '-']) {
-            near = hits.into_iter().next();
+            near = hits.into_iter().find(|h| speaks_of(h, &form));
         }
     }
     Ok(near)
@@ -204,6 +213,10 @@ pub async fn reply(app: &Arc<App>, who: &Asker, text: &str, l: Lang) -> ApiResul
         return Ok(out);
     };
     if let Some(i) = found.iter().position(Option::is_none) {
+        // Without a word of what is asked it was no name at all.
+        if matches!(wish.topic, Topic::Place) {
+            return Ok(out);
+        }
         out.text = format!("{}{}.", words.nothing, wish.places[i]);
         return Ok(out);
     }

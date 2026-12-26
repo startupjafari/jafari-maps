@@ -92,7 +92,10 @@ const TOPICS: [(Topic, &[&str]); 7] = [
             "бағыт",
         ],
     ),
-    (Topic::Distance, &["расстояни", "distance", "far", "қашықт"]),
+    (
+        Topic::Distance,
+        &["расстояни", "distance", "far", "қашықт", "арасы"],
+    ),
     (
         Topic::Height,
         &["высот", "height", "elevation", "altitude", "биікт"],
@@ -142,7 +145,7 @@ pub fn read(text: &str, lang: Lang) -> Option<Wish> {
     // "Earthquakes near Almaty": the later words must not change it.
     let two = matches!(topic, Some(Topic::Route | Topic::Distance));
     let mut places = [Vec::new(), Vec::new()];
-    let mut now = 0;
+    let (mut now, mut backwards) = (0, false);
     for w in words {
         let low = w.to_lowercase();
         // A name begins with a capital letter: "Огненная Земля" is no fire.
@@ -152,7 +155,9 @@ pub fn read(text: &str, lang: Lang) -> Option<Wish> {
         }
         if two {
             if FROM.contains(&low.as_str()) {
-                now = 0;
+                // "How far is Almaty from Astana".
+                backwards = !places[0].is_empty();
+                now = usize::from(backwards);
                 continue;
             }
             if TO.contains(&low.as_str()) {
@@ -180,6 +185,9 @@ pub fn read(text: &str, lang: Lang) -> Option<Wish> {
         if !EMPTY.contains(&format!(" {low} ")) {
             places[now].push(w.to_owned());
         }
+    }
+    if backwards {
+        places.reverse();
     }
     let places: Vec<String> = places
         .into_iter()
@@ -292,6 +300,16 @@ mod tests {
         );
         is(
             "Алматыдан Астанаға дейін қашықтық",
+            Topic::Distance,
+            &["Алматы", "Астана"],
+        );
+        is(
+            "how far is Almaty from Astana",
+            Topic::Distance,
+            &["Astana", "Almaty"],
+        );
+        is(
+            "Алматы мен Астана арасы қанша",
             Topic::Distance,
             &["Алматы", "Астана"],
         );

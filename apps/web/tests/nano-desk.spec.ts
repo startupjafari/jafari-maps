@@ -34,7 +34,7 @@ test('commands of an organization, a skill that is closed, and what is kept', as
   await nano(page).getByRole('textbox').first().fill('Утренний обход');
   await nano(page).getByRole('textbox').nth(1).fill('светлая тема\nпокажи Астану');
   await look(page, 'command-new');
-  await nano(page).getByRole('button', { name: 'Сохранить' }).click();
+  await nano(page).getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect(nano(page)).toContainText('Утренний обход');
   await look(page, 'commands');
   await ask(page, 'утренний обход');
