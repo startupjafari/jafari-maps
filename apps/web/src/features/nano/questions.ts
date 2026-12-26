@@ -104,7 +104,7 @@ const MEASURES: readonly [Measure, RegExp][] = [
   ['area', /больш|крупн|маленьк|площад|территор|үлкен|кіші|аумақ|аумағ|жер көлем|big|large|small|area/],
 ];
 const LEAST = /сам\S* (маленьк|бедн|малонаселен|низк|мал)|меньше всего|наименьш|наименее|ең (кіші|аз|кедей|төмен|сирек)|smallest|poorest|lowest|fewest|least|shortest/;
-const SUPERLATIVE = /(^| )(сам(ый|ая|ое|ые|ых|ом|ой|ую)|наибольш\S*|наименьш\S*|топ\S*|top\S*|ең|most|least|(?!everest|forest|west)\S+est|больше всего|меньше всего|дольше всего|живут дольше)( |$)/;
+const SUPERLATIVE = /(^| )(сам(ый|ая|ое|ые|ых|ым|ыми|ом|ой|ую)|наибольш\S*|наименьш\S*|топ\S*|top\S*|ең|most|least|(?!everest|forest|west)\S+est|больше всего|меньше всего|дольше всего|живут дольше)( |$)/;
 
 /** What is explained in words of our own, in the order they are looked for. */
 export const EXPLAINED = [
@@ -211,7 +211,9 @@ function bySense(text: string): Question | null {
     case null: case 'none': return null;
     case 'hello': case 'thanks': case 'help': return low.split(' ').length < 10 && !plainTopic(low) ? { is } : null;
     case 'when': return { is, where, day: dayOf(low) };
-    case 'risk': case 'pack': return where || low.split(' ').length < 6 ? { is, where: where ?? nameIn(text) } : null;
+    // "Сарқаннан Үшаралға қалай баруға болады" is a way.
+    case 'risk': if (/(^| )қалай бар|(^| )калай бар|как (до)?(ехать|браться)|how (do|can) (i|we) get/.test(low)) return null; // falls through
+    case 'pack': return where || low.split(' ').length < 6 ? { is, where: where ?? nameIn(text) } : null;
     case 'summits': return { is, where };
     case 'far': return ROAD.test(low) || (plainTopic(low) && !/distance|расстоян|қашық/.test(low)) ? null : { is, names: places };
     case 'higher': return plainTopic(low) || !places.some((p) => SUMMITS.some((s) => Object.values(s.names).includes(p)) || /^(mount|mt|гора|пик|шыңы)/i.test(p)) ? null : { is, names: places, lower: /ниже|lower|аласа/.test(low) };
@@ -264,7 +266,7 @@ function byRules(text: string): Question | null {
     const names = pairIn(text, /^(лететь|долго|apart|away|road|қашықтық\S*|арақашықты\S*)$/);
     return names.length && !/(^| )(by (road|car)|на машине|на авто|көлікпен|машинамен)( |$)/.test(low) ? { is: 'far', names } : null;
   }
-  if (/(^| )(выше|ниже|биік|биігі|биігірек|higher|taller|lower)( |$)/.test(low) && !/(^| )ең( |$)/.test(low)) {
+  if (/(^| )(выше|ниже|биік|биігі|биігірек|higher|taller|lower)( |$)|(^| )(какая гора|which mountain|қай тау) (больше|крупнее|is bigger|үлкен)/.test(low) && !/(^| )ең( |$)/.test(low)) {
     const names = pairIn(text, /^(метр\S*|metres?|meters?)$/);
     if (names.length === 2) return { is: 'higher', names, lower: /ниже|lower/.test(low) };
   }

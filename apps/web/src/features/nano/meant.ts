@@ -53,6 +53,8 @@ function without(text: string): string {
   // "Не Москву, а Казань", "not London but Dublin": the part ends where the wish begins.
   s = s.replace(/(^|[\s,])((?:только |just )?не\s+\S+(?:\s+\S+){0,2}?)\s*,?\s+(?:а|но|лучше)\s+(?=\S)/gi, (m, before: string, no: string, at: number) => (ASKS.test(no) || !says(s.slice(at + m.length)) ? m : `${before}, `));
   s = s.replace(/(^|[\s,])(?:not|no)\s+(?:the\s+)?\S+(?:\s\S+)?\s*,?\s+but\s+(?=\S)/gi, '$1');
+  // "Швецияны іздеп едім, Швейцария емес".
+  s = s.replace(/\s*,\s*\S+(?:\s\S+)?\s+емес[\s.!]*$/i, (m, at: number) => (says(s.slice(0, at)) ? '' : m));
   // "Рим вместо Парижа", "Dublin instead of London".
   s = s.replace(/\s*,?\s+(?:вместо|а не|но не|instead of|rather than|but not|and not|без|кроме|without|except)\s+(?:the\s+)?[^,.;!?]+?(?=\s+(?:и|а|но|and|but|потом|then)\s|[,.;!?]|$)/gi, (m, at: number) => (says(s.slice(0, at)) ? '' : m));
   // "Нигерия мне не нужна, я просил Нигер."

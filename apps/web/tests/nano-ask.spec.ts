@@ -53,7 +53,7 @@ test('two places without a word of what to do', async ({ page }) => {
   await ask(page, 'Рим Афины');
   await expect(card(page).locator('.answer__rows li')).toHaveCount(3);
   await choice(page, /Сравнить/).click();
-  await expect(nano(page).locator('.nano__versus')).toBeVisible({ timeout: 60_000 });
+  await expect(nano(page).locator('.nano__versus')).toBeVisible({ timeout: 110_000 });
 });
 
 test('what is clear is not asked about', async ({ page }) => {

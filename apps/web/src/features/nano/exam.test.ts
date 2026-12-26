@@ -6,6 +6,7 @@ import { readTalk } from './dialogue';
 import exam from './exam.json';
 import { twoOf, wanted } from './meant';
 import { forms, meet, type Plan, understand } from './plan';
+import practice from './practice.json';
 import { asQuestion, type Question, readQuestionText } from './questions';
 
 vi.hoisted(() => Object.assign(globalThis, { matchMedia: () => ({ matches: false, addEventListener() {} }) }));
@@ -62,9 +63,9 @@ async function come(a: Asked): Promise<{ came: Came | null; ms: number | null; a
 }
 
 const { NANO_MAP: server, NANO_SAID: file, NANO_TELL: tell, NANO_SET: other, NANO_WRONG: wrong } = process.env;
-const list = (other ? JSON.parse(readFileSync(other, 'utf8')) : exam) as Asked[];
+const asked = (other ? JSON.parse(readFileSync(other, 'utf8')) : exam) as Asked[];
 
-async function sit(name: string) {
+async function sit(name: string, list: readonly Asked[] = asked) {
   const got: (Asked & Awaited<ReturnType<typeof come>> & { good: boolean })[] = [];
   for (const a of list) {
     const r = await come(a);
@@ -83,6 +84,14 @@ it('the rules alone', { timeout: 1_800_000 }, async () => {
   const r = await sit(server ? 'rules and the index' : 'rules');
   vi.unstubAllGlobals();
   if (!other) expect(r).toBeGreaterThan(0.6);
+});
+
+/** What the rules were made on: a change must not lose it. */
+it.runIf(!other)('what has been learnt', { timeout: 60_000 }, async () => {
+  vi.stubGlobal('fetch', async () => new Response('{}', { status: 503 }));
+  const r = await sit('practice', practice as Asked[]);
+  vi.unstubAllGlobals();
+  expect(r).toBeGreaterThan(0.97);
 });
 
 /** NANO_MAP=http://127.0.0.1:9270 NANO_TELL=/tmp/tell.txt NANO_SAID=/tmp/said.json npx vitest run src/features/nano/exam.test.ts */
