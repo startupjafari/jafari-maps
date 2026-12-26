@@ -13,6 +13,7 @@ import AnswerCard from './AnswerCard';
 import { type Fact, factText } from './facts';
 import { PEAKS, type Plan, WONDERS } from './plan';
 import { again, closeNano, halt, isMoving, leaveShow, pause, show, skip } from './show';
+import Next from './Next';
 import OwnFile, { OwnOnMap, OwnPlate } from './OwnFile';
 import { nano, type Stop, useNano } from './store';
 import VoiceButtons, { VoiceSwitch } from './VoiceButtons';
@@ -223,6 +224,7 @@ function Words() {
       <div className="nano__do">
         {done ? (
           <>
+            <Next />
             {making.url && (
               <a className="jm-btn jm-btn--primary" href={making.url} download={making.file}>
                 <Download size={18} aria-hidden />

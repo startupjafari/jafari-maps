@@ -3,6 +3,7 @@ import { t } from '../../i18n';
 import { talkDict } from '../../i18n/nano-talk';
 import { className } from '../../i18n/classes';
 import { nanoDict } from '../../i18n/nano';
+import { mindDict } from '../../i18n/nano-mind';
 import { getRoute, isAbort, nearestSettlement, type Route } from '../../lib/api';
 import type { CatalogLayer } from '../../lib/catalog';
 import { datasets } from '../../lib/data';
@@ -16,7 +17,7 @@ import { makeFormat } from '../../i18n/quantities';
 import type { Happening } from '../command/model';
 import { sky } from '../sky/store';
 import { chooseTime, isForecast, time } from '../weather/store';
-import { answerFreely, readQuestion } from './answers';
+import { answerFreely, countryOf, readQuestion } from './answers';
 import { readDay } from './ask-day';
 import { readHistory } from './ask-history';
 import { readMine } from './ask-mine';
@@ -25,8 +26,10 @@ import { readStory } from './ask-story';
 import { readWatch } from './ask-watch';
 import { moveShots, WHOLE } from './camera';
 import { readDialogue } from './dialogue';
+import { type Chosen, doubtIn, isChosen } from './doubt';
 import { eventName, type Fact, factsOf, find, happenings, magnitude, nearestHour, type Place, weatherAt } from './facts';
 import { hourOf, type Light } from './light';
+import { twoOf, wanted } from './meant';
 import { readOwn } from './own';
 import { type Known, type Plan, type Topic, understand } from './plan';
 import { makeRoom, panelRoom, roomFor } from './room';
@@ -98,7 +101,7 @@ const middle = ([w, s, e, n]: Bounds): LngLat => [(w + e) / 2, (s + n) / 2];
 const frame = (b: Bounds) => {
   const a = mapArea();
   const left = panelRoom();
-  return Math.min(11, Math.max(SPACE, zoomFor(b, (a.width - left) * 0.8, a.height * (left ? 0.76 : 0.62))));
+  return Math.min(11, Math.max(SPACE, zoomFor(b[2] < b[0] ? [b[0], b[1], b[2] + 360, b[3]] : b, (a.width - left) * 0.8, a.height * (left ? 0.76 : 0.62))));
 };
 
 /** How a place is flown to, and what the camera does there. Every shot is one unbroken movement: the planet turns, comes near, and goes on turning. */
@@ -329,7 +332,9 @@ async function perform(map: JafariMap, scenes: Scene[], signal: AbortSignal, ver
 const fail = (problem: Problem) => nano.set({ phase: 'idle', problem, stops: [] });
 
 /** The first that knows the request takes it. */
-const READERS: readonly Reader[] = [readWatch, readDay, readMine, readOwn, readSite, readStory, readHistory, readDialogue, readQuestion];
+const READERS: readonly Reader[] = [readWatch, readDay, readMine, readOwn, readSite, readStory, readHistory];
+/** These come after a doubt is cleared, and read what is meant instead of what was said. */
+const OWN: readonly Reader[] = [readDialogue, readQuestion];
 /** The last request that was shown; forgotten when Nano is closed. */
 let last: Turn | null = null;
 const ROUTE = 'nano-route';
@@ -343,12 +348,12 @@ export const again = () => asked && void show(...asked);
 type Asked = Plan & { known?: readonly (Place | undefined)[]; light?: Light };
 
 /** From the words to the end of the show. `ready`: a plan or places that need no thinking. */
-export async function show(text: string, ready?: Asked | { names: string; list: readonly Known[] }) {
+export async function show(text: string, ready?: Asked | { names: string; list: readonly Known[] }, chosen?: Chosen) {
   const { map } = mapState.get();
   if (!map) return;
   leaveShow();
   const previous = asked;
-  asked = [text, ready];
+  asked = [text, ready, chosen];
   const said = nano.get();
   // What came from a file of the user is not passed on.
   const before = last && { ...last, stops: said.stops.filter((s) => !s.place?.facts), answer: said.answer?.own ? null : said.answer };
@@ -359,11 +364,15 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
   nano.set({ ...START, open: true, down: nano.get().down, text, phase: 'thinking' });
   document.documentElement.toggleAttribute('data-show', true);
   lift(map, 'words');
+  /** The rest is offered when the first thing is done. */
+  const two = ready ? null : twoOf(wanted(text));
+  const meant = ready ? text : (two?.first ?? wanted(text));
+  const picked = (name: string) => (chosen?.place && isChosen(name, chosen) ? chosen.place : undefined);
   let turning: Promise<void> = Promise.resolve();
   /** From a plan to the end of its show. */
   const carry = async (plan: Plan, known: readonly (Place | undefined)[] = [], light?: Light) => {
     const { topic } = plan;
-    const found = await Promise.all(plan.places.map((p, i) => known[i] ?? find(p, lang, topic, signal).catch((e) => (isAbort(e) ? Promise.reject(e) : null))));
+    const found = await Promise.all(plan.places.map((p, i) => known[i] ?? picked(p) ?? find(p, lang, topic, signal).catch((e) => (isAbort(e) ? Promise.reject(e) : null))));
     if (signal.aborted) return;
     const places = found.filter((p) => p !== null);
     // What was added to the last request is what it is about: without it there is nothing new to show.
@@ -419,7 +428,7 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
       return nano.set({ phase: 'done' });
     }
     const doing: Doing = {
-      map, text, lang, signal, last: before,
+      map, text, lang, signal, last: before, chosen,
       async tour(places, topic, versus = false) {
         dress(topic);
         // What came from a file of the user is not gone on from: it would be passed on.
@@ -480,14 +489,37 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
     const finish = () => {
       if (!signal.aborted && !nano.get().problem) nano.set({ phase: 'done', there: true });
     };
-    const act = ready ? null : (READERS.map((r) => r(text, lang, before)).find((x) => x) ?? null);
+    const other = ready || chosen ? null : (READERS.map((r) => r(text, lang, before)).find((x) => x) ?? null);
+    if (other) {
+      nano.set({ phase: 'looking' });
+      await other(doing);
+      return finish();
+    }
+    doing.text = meant;
+    if (!ready && !chosen) {
+      const doubt = doubtIn(meant, lang);
+      if (doubt && 'chosen' in doubt) doing.chosen = chosen = doubt.chosen;
+      else if (doubt) {
+        const rows = doubt.rows.map((r) => ({ name: r.name, value: r.value, run: () => void show(text, r.plan, r.chosen) }));
+        nano.set({ answer: { title: mindDict[lang].which, text: '', rows } });
+        return finish();
+      }
+    }
+    if (chosen && !chosen.place) {
+      nano.set({ phase: 'looking' });
+      chosen = { ...chosen, place: await countryOf(chosen.name, lang) ?? (await find(chosen.name, lang, null, signal)) };
+      if (signal.aborted) return;
+      doing.chosen = chosen;
+    }
+    if (two) nano.set({ next: two.next });
+    const act = ready ? null : (OWN.map((r) => r(meant, lang, before)).find((x) => x) ?? null);
     if (act) {
       nano.set({ phase: 'looking' });
       await act(doing);
       return finish();
     }
     turning = orbit(map, signal);
-    const read = ready ? { plan: ready, ms: null, down: nano.get().down } : await understand(text, lang, signal, last);
+    const read = ready ? { plan: ready, ms: null, down: nano.get().down } : await understand(meant, lang, signal, last);
     if (signal.aborted) return;
     nano.set({ ms: read.ms, down: read.down ?? nano.get().down, phase: 'looking' });
     if (!read.plan) return (await answerFreely(doing)) ? finish() : fail('notUnderstood');

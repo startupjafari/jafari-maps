@@ -1,5 +1,6 @@
 import type { Bounds, Language, LngLat } from '@jafari/maps';
 import { nanoDict, type NanoDict } from '../../i18n/nano';
+import { mindDict } from '../../i18n/nano-mind';
 import { num } from '../../i18n/plural';
 import { unitName } from '../../i18n/units';
 import { getElevations, getFeature, type Hit, search } from '../../lib/api';
@@ -11,6 +12,7 @@ import { getHexes } from '../analytics/api';
 import { getFeed, getSummary, type Happening, type Kind } from '../command/model';
 import { catalogStore } from '../layers/store';
 import { modelsOf } from '../weather/store';
+import { type Kind as Part, namedAs } from './names';
 import { forms, type Topic } from './plan';
 
 /** A number with its words. It runs up on the screen, so it stays a number. */
@@ -40,6 +42,8 @@ export interface Place {
   facts?: Fact[];
   /** What stands over the name instead of the class. */
   sub?: string;
+  /** A sea, a range or a continent: the numbers of its middle say nothing of the whole. */
+  wide?: boolean;
 }
 export const isSummit = (p: { class: string }) => p.class === 'peak' || p.class === 'volcano';
 /** What people mean by a name rather than a shop that is called so. */
@@ -90,7 +94,19 @@ export function bestForm(words: readonly string[], lists: readonly (readonly Hit
   const own = list.filter((h) => NOTABLE.has(h.class) && alike(h.name, words[best]!));
   return own.length && best ? [...own, ...list.filter((h) => !own.includes(h))] : [...list];
 }
+/** Cities and parts of the world that need no search; the index takes the Alps for a village. */
+export function known(name: string, lang: Language): Place | null {
+  const n = namedAs(name);
+  if (!n?.at) return null;
+  const called = n.names[lang][0]!;
+  if (!n.bounds) return { name: called, at: n.at, class: 'city', bounds: null, land: null };
+  const [w, s, e, north] = n.bounds;
+  const kind = mindDict[lang].kinds[n.is as Part];
+  return { name: called, at: n.at, class: 'region', bounds: [w, s, e < w ? e + 360 : e, north], land: null, wide: true, sub: kind[0]!.toUpperCase() + kind.slice(1) };
+}
 export async function find(name: string, lang: Language, topic: Topic | null, signal: AbortSignal): Promise<Place | null> {
+  const own = known(name, lang);
+  if (own) return own;
   const dataset = datasets.get().current;
   if (!dataset) return null;
   const ask = async (q: string) => (await search({ q, lang, limit: 6, dataset: dataset.id }, signal)).filter((h) => h.score >= LEAST);
@@ -187,6 +203,7 @@ async function landFacts(land: Territory, lang: Language): Promise<Fact[]> {
 export async function factsOf(p: Place, lang: Language, signal: AbortSignal): Promise<Fact[]> {
   if (p.facts) return p.facts;
   if (p.land) return landFacts(p.land, lang);
+  if (p.wide) return [];
   const d = nanoDict[lang].facts;
   const dataset = datasets.get().current;
   const [height, forecast, people] = await Promise.all([

@@ -3,6 +3,7 @@ import type { TalkDict } from '../../i18n/nano-talk';
 import type { LucideIcon } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { Move } from './camera';
+import type { Chosen } from './doubt';
 import type { Place } from './facts';
 import type { Light } from './light';
 import type { Plan, Topic } from './plan';
@@ -24,8 +25,8 @@ export interface Answer {
   title: string;
   /** One to three sentences; also what is read aloud. */
   text: string;
-  /** A table, the best first; a press flies to the place, or asks what is written in `ask`. */
-  rows?: readonly { name: string; value: string; place?: Place; ask?: string }[];
+  /** A table, the best first; a press flies to the place, asks what is written in `ask`, or does `run`. */
+  rows?: readonly { name: string; value: string; place?: Place; ask?: string; run?: () => void }[];
   /** Whose data these are and how old, or a warning that a model has written it. */
   note?: string;
   /** Written by a model, not taken from the data. */
@@ -44,6 +45,8 @@ export interface Doing {
   lang: Language;
   signal: AbortSignal;
   last: Turn | null;
+  /** What was chosen for a name that several places have. */
+  chosen?: Chosen;
   /** Flies over the places with their numbers and layers of the topic. Throws when the user has left. */
   tour(places: readonly Place[], topic: Topic | null, versus?: boolean): Promise<void>;
   /** Runs a plan as if the model had told it. `known`: places that need no search, beside their names in the plan. `light`: the time of day to see it at. */
