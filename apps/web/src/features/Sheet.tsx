@@ -18,6 +18,8 @@ interface SheetProps {
   heading?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
+  /** Stands at the lower edge while the contents scroll. */
+  footer?: ReactNode;
   snap?: Snap;
   /** On a phone the field is below: the results nearest to it come first. */
   reversed?: boolean;
@@ -31,7 +33,7 @@ interface SheetProps {
 
 /** The one working surface. On wide screens the results hang under the search field on the
  *  right, all the rest is on the left: the plates of the map keep their place on the right; on phones it stands on the lower strip, where its height is dragged. */
-export function Sheet({ id, title, heading, actions, children, snap: initial = 'half', reversed, focus = true, mapFirst, onBack, onClose }: SheetProps) {
+export function Sheet({ id, title, heading, actions, children, footer, snap: initial = 'half', reversed, focus = true, mapFirst, onBack, onClose }: SheetProps) {
   const t = useT();
   const phone = usePhone();
   const side = useNav((n) => (n.panel === 'search' ? 'right' : 'left'));
@@ -144,6 +146,7 @@ export function Sheet({ id, title, heading, actions, children, snap: initial = '
       <div ref={scroller} className={reversed && phone ? 'sheet__body sheet__body--up' : 'sheet__body'}>
         {children}
       </div>
+      {footer && <footer className="sheet__foot">{footer}</footer>}
     </section>
   );
 }

@@ -57,6 +57,11 @@ export default function LayersSheet({ onClose }: { onClose(): void }) {
       heading={catalog && on > 0 && <p className="muted">{c.on(on)}</p>}
       onClose={onClose}
       actions={<IconButton label={c.off} icon={EyeOff} disabled={!Object.keys(choices).length} onClick={allOff} />}
+      footer={
+        <Button icon={FolderOpen} block onClick={() => go({ panel: 'places' })}>
+          {c.own}
+        </Button>
+      }
     >
       {!catalog ? (
         error && error.code !== 'preparing' ? (
@@ -100,11 +105,6 @@ export default function LayersSheet({ onClose }: { onClose(): void }) {
           ))}
           {!groups.length && !closed.length && q && <State icon={SearchX} title={c.none} text={c.noneText} />}
           {closed.length > 0 && <Closed key={String(!!q)} layers={closed} open={!!q} />}
-          <div className="section">
-            <Button icon={FolderOpen} block onClick={() => go({ panel: 'places' })}>
-              {c.own}
-            </Button>
-          </div>
         </>
       )}
     </Sheet>

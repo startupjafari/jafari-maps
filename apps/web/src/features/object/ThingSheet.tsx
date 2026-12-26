@@ -13,6 +13,7 @@ import { formatCoords } from '../../lib/geo';
 import type { Thing } from '../../lib/nav';
 import { thingTitle } from '../../lib/thingName';
 import { copy, share } from '../../lib/share';
+import { layerIcon } from '../../lib/icons';
 import { type PinSpec, reveal, useMap, usePins } from '../../map/controller';
 import { SourceLine, StatusTag, useNow } from '../layers/Fresh';
 import { followCatalog, useCatalog } from '../layers/store';
@@ -50,7 +51,7 @@ export default function ThingSheet({ thing, onClose }: { thing: Thing; onClose()
   const own = card && thingTitle(card, layer, lang, t, (v) => f.number(v, 1));
   const name = own?.title || kind || theme || thing.id;
   const under = [theme !== name && theme, kind !== name && kind].filter(Boolean).join(', ');
-  usePins(useMemo((): PinSpec[] => (card ? [{ key: id, position: card.position, label: name, kind: 'pin' }] : []), [card, id, name]));
+  usePins(useMemo((): PinSpec[] => (card ? [{ key: id, position: card.position, label: name, kind: 'pin', icon: layer ? layerIcon(layer.icon) : undefined }] : []), [card, id, name, layer]));
 
   // What was read stays readable when the next request fails.
   if (error && !card) {

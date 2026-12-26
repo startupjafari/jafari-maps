@@ -15,6 +15,7 @@ import { back, useNav } from '../../lib/nav';
 import { copy, share } from '../../lib/share';
 import { sourceName, sourceUrl } from '../../lib/sources';
 import { isWorld, ownerOf } from '../../lib/world';
+import { classIcon } from '../../lib/icons';
 import { cameraStore, type PinSpec, reveal, useMap, usePins } from '../../map/controller';
 import { bottomOf, heightOf, isBuilding, useOf } from '../buildings/facts';
 import { addPlace, placeAt, removePlace, usePlaces } from '../places/store';
@@ -53,7 +54,7 @@ export function ObjectSheet({ id, onClose }: { id: string; onClose(): void }) {
 
   const kind = data ? className(data.class, lang) : '';
   const name = data?.name || kind;
-  usePins(useMemo((): PinSpec[] => (data ? [{ key: data.id, position: data.position, label: name, kind: 'pin' }] : []), [data, name]));
+  usePins(useMemo((): PinSpec[] => (data ? [{ key: data.id, position: data.position, label: name, kind: 'pin', icon: classIcon(data.class) }] : []), [data, name]));
 
   const onBack = q ? () => back({ panel: 'search', object: null }) : undefined;
   const gone = error instanceof ApiError && error.status === 404;

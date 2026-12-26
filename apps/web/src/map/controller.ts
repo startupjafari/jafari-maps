@@ -9,7 +9,9 @@ import type {
   Overlay,
   Padding,
 } from '@jafari/maps';
-import { useEffect, useMemo, useRef } from 'react';
+import type { LucideIcon } from 'lucide-react';
+import { createElement, useEffect, useMemo, useRef } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import { centreFor, inBounds, seen } from '../lib/geo';
 import { frameOf } from '../lib/world';
 import { isPhone } from '../lib/media';
@@ -243,6 +245,8 @@ export interface PinSpec {
   label: string;
   kind: 'pin' | 'dot' | 'vertex' | 'me' | 'place' | 'track';
   text?: string;
+  /** What stands there, in the head of a `pin`. */
+  icon?: LucideIcon;
   color?: string;
   active?: boolean;
   onClick?(): void;
@@ -254,9 +258,10 @@ export function usePins(pins: readonly PinSpec[]) {
   const map = useMap();
   const latest = useRef(pins);
   latest.current = pins;
-  const signature = JSON.stringify(pins.map((p) => [p.key, p.position, p.label, p.kind, p.text, p.color, p.active, !!p.onClick, !!p.onDragEnd]));
+  const signature = JSON.stringify(pins.map((p) => [p.key, p.position, p.label, p.kind, p.text, p.icon?.displayName, p.color, p.active, !!p.onClick, !!p.onDragEnd]));
   useEffect(() => {
     if (!map) return;
+    const icons: Root[] = [];
     const markers = latest.current.map((spec) => {
       const find = () => latest.current.find((p) => p.key === spec.key);
       const el = document.createElement(spec.onClick || spec.onDragEnd ? 'button' : 'div');
@@ -272,7 +277,11 @@ export function usePins(pins: readonly PinSpec[]) {
       // Keyboard focus only: a press on a marker must not move the map under the finger.
       el.addEventListener('focus', () => el.matches(':focus-visible') && reveal(find()?.position ?? spec.position));
       const body = el.appendChild(document.createElement('span'));
-      body.textContent = spec.text ?? '';
+      if (spec.icon && !spec.text) {
+        const root = createRoot(body);
+        root.render(createElement(spec.icon, { size: 18, strokeWidth: 2.25, 'aria-hidden': true }));
+        icons.push(root);
+      } else body.textContent = spec.text ?? '';
       if (spec.onClick)
         el.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -286,7 +295,11 @@ export function usePins(pins: readonly PinSpec[]) {
         onDragEnd: (p) => find()?.onDragEnd?.(p),
       });
     });
-    return () => markers.forEach((m) => m.remove());
+    return () => {
+      markers.forEach((m) => m.remove());
+      // Not while React is drawing: it refuses that.
+      if (icons.length) queueMicrotask(() => icons.forEach((r) => r.unmount()));
+    };
   }, [map, signature]);
 }
 
