@@ -6,12 +6,22 @@ import { readMine } from './ask-mine';
 import { readSite } from './ask-site';
 import { readStory } from './ask-story';
 import { readWatch } from './ask-watch';
+import { readNear } from './ask-near';
+import { readRoad } from './ask-road';
+import { readFleet } from './ask-fleet';
+import { readRisk } from './ask-risk';
+import { readSky } from './ask-sky';
+import { readBiz } from './ask-biz';
+import { readLand } from './ask-land';
+import { readSheet } from './ask-sheet';
+import { readDeck } from './ask-deck';
+import { readSelf } from './ask-self';
 import type { Language } from '@jafari/maps';
 
 vi.hoisted(() => Object.assign(globalThis, { matchMedia: () => ({ matches: false, addEventListener() {} }) }));
 
 /** "Tell me about" a country is a story, and the words about any other place: both begin in `readStory`. */
-const READERS = { readFilm, readWatch, readDay, readMine, readSite, readStory, readHistory };
+const READERS = { readFilm, readWatch, readDay, readMine, readSite, readStory, readHistory, readNear, readRoad, readFleet, readRisk, readSky, readBiz, readLand, readSheet, readDeck, readSelf };
 /** Every phrase that was collected for the other kinds of requests. */
 const sets = import.meta.glob<{ text: string; lang: Language; want?: string[] }[]>('./*.json', { eager: true, import: 'default' });
 

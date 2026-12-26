@@ -25,6 +25,16 @@ import { readSite } from './ask-site';
 import { readStory } from './ask-story';
 import { readWatch } from './ask-watch';
 import { readFilm } from './ask-film';
+import { readNear } from './ask-near';
+import { readRoad } from './ask-road';
+import { readFleet } from './ask-fleet';
+import { readRisk } from './ask-risk';
+import { readSky } from './ask-sky';
+import { readBiz } from './ask-biz';
+import { readLand } from './ask-land';
+import { readSheet } from './ask-sheet';
+import { readDeck } from './ask-deck';
+import { readSelf } from './ask-self';
 import { moveShots, WHOLE } from './camera';
 import { readDialogue, readTalk } from './dialogue';
 import { type Chosen, doubtIn, isChosen } from './doubt';
@@ -432,9 +442,9 @@ export function reel(): Reel | null {
 const fail = (problem: Problem) => nano.set({ phase: 'idle', problem, stops: [] });
 
 /** The first that knows the request takes it. */
-const READERS: readonly Reader[] = [readFilm, readWatch, readDay, readMine, readOwn, readSite, readStory, readHistory];
+const READERS: readonly Reader[] = [readFilm, readSelf, readDeck, readWatch, readFleet, readRisk, readDay, readRoad, readSheet, readBiz, readMine, readOwn, readSite, readLand, readSky, readNear, readStory, readHistory];
 /** What these find out is about the user: it is not passed on. */
-const OWN: ReadonlySet<Reader> = new Set([readWatch, readMine, readOwn]);
+const OWN: ReadonlySet<Reader> = new Set([readWatch, readMine, readOwn, readFleet, readSheet, readBiz, readSelf]);
 /** These come after a doubt is cleared, and read what is meant instead of what was said. */
 const LATER: readonly Reader[] = [readDialogue, readQuestion];
 /** The last request that was shown; forgotten when Nano is closed. */
