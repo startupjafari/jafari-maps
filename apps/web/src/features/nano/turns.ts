@@ -2,6 +2,7 @@ import type { JafariMap, Language, LngLat, Shot } from '@jafari/maps';
 import type { TalkDict } from '../../i18n/nano-talk';
 import type { LucideIcon } from 'lucide-react';
 import type { ComponentType } from 'react';
+import type { LayerChoices, Sky } from '../../lib/nav';
 import type { Move } from './camera';
 import type { Chosen } from './doubt';
 import type { Fact, Place } from './facts';
@@ -121,6 +122,10 @@ export interface Doing {
   light(light: Light | null): Promise<void>;
   /** The last show all over again. */
   again(): Promise<void>;
+  /** Carries out several orders one after the other. */
+  steps(list: readonly string[]): void;
+  /** Layers of the user: they stay when Nano is closed, unlike those of a show. */
+  lasting(change: (now: { layers: LayerChoices; sky: Sky }) => { layers: LayerChoices; sky: Sky }): void;
   /** To the next stop of the last show, to the one before, or on to its end. */
   go(to: 'next' | 'back' | 'on'): Promise<void>;
   /** A short word instead of a show; what was said before stays. */

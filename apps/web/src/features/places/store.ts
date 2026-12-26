@@ -88,11 +88,15 @@ export async function updatePlace(id: string, d: Draft): Promise<void> {
   else commitLocal(items);
 }
 
-export async function removePlace(p: Place): Promise<void> {
+/** Without a word: for who tells of it in their own way. */
+export async function removePlaceQuietly(p: Pick<Place, 'id'>): Promise<void> {
   if (places.get().remote) await api(`/places/${p.id}`, { method: 'DELETE' });
   const items = (places.get().items ?? []).filter((x) => x.id !== p.id);
   if (places.get().remote) places.set({ items });
   else commitLocal(items);
+}
+export async function removePlace(p: Place): Promise<void> {
+  await removePlaceQuietly(p);
   const { id: _, ...draft } = p;
   toast(t().places.deleted(p.name), {
     action: { label: t().app.undo, run: () => void addPlace(draft).catch((e) => toast(explain(e).title, { tone: 'error' })) },

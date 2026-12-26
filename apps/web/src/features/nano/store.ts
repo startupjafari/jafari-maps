@@ -21,7 +21,7 @@ export interface Stop {
 export type Phase = 'idle' | 'thinking' | 'looking' | 'show' | 'done';
 export type Problem = keyof Pick<NanoDict, 'notUnderstood' | 'noLayer' | 'noRoute'> | { missing: string } | { say: string };
 
-interface State {
+export interface State {
   open: boolean;
   phase: Phase;
   text: string;
@@ -47,7 +47,17 @@ interface State {
   draft: string;
   /** The second thing that was asked for in the same words. */
   next: string | null;
+  /** Three or four orders of one request, and how far they are. */
+  steps: Steps | null;
 }
-export const START: State = { open: false, phase: 'idle', text: '', stops: [], index: 0, there: false, paused: false, versus: false, problem: null, ms: null, down: false, events: [], answer: null, ask: null, draft: '', next: null };
+export interface Steps {
+  list: readonly string[];
+  at: number;
+  /** Which of them could not be carried out. */
+  bad: readonly number[];
+}
+export const START: State = { open: false, phase: 'idle', text: '', stops: [], index: 0, there: false, paused: false, versus: false, problem: null, ms: null, down: false, events: [], answer: null, ask: null, draft: '', next: null, steps: null };
 export const nano = createStore<State>(START);
+/** What was on the screen when the present request was said: "why this answer?" and "undo" are about it. */
+export const prior: { state: State } = { state: START };
 export const useNano = <R>(select: (s: State) => R) => useStore(nano, select);

@@ -10,12 +10,14 @@ import { useReport } from '../report/store';
 import type { Place } from './facts';
 import { makeRoom } from './room';
 import FilmPanel from './FilmPanel';
+import Foot from './Foot';
 import { useFilm } from './film-store';
 import KeepButtons from './KeepButtons';
 import { again, halt, show } from './show';
 import Next from './Next';
 import { useNano } from './store';
 import type { Answer } from './turns';
+import { did } from './undo';
 import './answer.css';
 
 /** The whole answer as it is pasted into a letter. */
@@ -44,6 +46,8 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
   }, [map, answer]);
   const fly = (p: Place) => {
     if (!map) return;
+    const camera = map.camera();
+    did({ what: p.name, map: true, undo: () => map.flyTo(camera) });
     // The show would go on to its next place.
     if (showing) halt();
     if (p.bounds) map.fitBounds(p.bounds, { padding: 60 });
@@ -97,6 +101,7 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
         )}
         {View && <View />}
         {answer.note && <p className="nano__source">{answer.note}</p>}
+        <Foot />
       </div>
       {filming ? <div className="nano__do answer__do"><FilmPanel /></div> : <div className="nano__do answer__do">
         {!showing && <Next />}

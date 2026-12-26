@@ -115,11 +115,15 @@ export function choose(l: CatalogLayer, choice: LayerChoice) {
     toast(t().catalog.limit(MAX_LAYERS), { tone: 'error' });
     return;
   }
+  refine({ layers: withChoice(layers, l, choice) });
+}
+/** The choices with one of them changed. */
+export function withChoice(layers: LayerChoices, l: CatalogLayer, choice: LayerChoice): LayerChoices {
   let rest = without(layers, l.id);
   // Two maps of values in one place could not be told apart.
   if (l.statistics && choice !== false) for (const o of catalogStore.get().catalog?.layers ?? []) if (o.statistics) rest = without(rest, o.id);
   // Only what differs from the usual is written into the address.
-  refine({ layers: choice === base ? rest : { ...rest, [l.id]: choice } });
+  return choice === isBase(l) ? rest : { ...rest, [l.id]: choice };
 }
 
 /** One subcategory on or off. All of them is the whole layer; none of them is the layer turned off. */
