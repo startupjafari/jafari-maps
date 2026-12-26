@@ -25,6 +25,7 @@ import { forecastAt, nearestHour, type Place, squareAround } from './facts';
 import { hoursOf, judge, outlook, type Rank } from './judge';
 import { toCsv } from './own-table';
 import { taken } from './room';
+import { catalogStore } from '../layers/store';
 import { closeNano, heading, near } from './show';
 import { nano } from './store';
 import type { Answer, Doing } from './turns';
@@ -64,6 +65,15 @@ async function eachOf<T, R>(list: readonly T[], f: (x: T) => Promise<R>, atOnce 
     }
   }));
   return out;
+}
+
+/** Which forecast there is the catalogue tells, and right after the start it is still on its way. */
+function catalogued(): Promise<void> {
+  return new Promise((done) => {
+    const { catalog, error } = catalogStore.get();
+    if (catalog || error) return done();
+    const off = catalogStore.subscribe(() => (off(), done()));
+  });
 }
 
 export function weatherIn(f: PointForecast | null, at: number): Weather | null {
@@ -128,7 +138,7 @@ export async function carry(d: Doing, ask: DayAsk) {
 
   await d.tour([], null);
   nano.set({ phase: 'looking' });
-  const forecasts = eachOf(points, (p) => forecastAt(p.at, d.signal));
+  const forecasts = catalogued().then(() => eachOf(points, (p) => forecastAt(p.at, d.signal)));
   forecasts.catch(() => {});
   const now = Date.now();
   const { hours: zone, guessed } = zoneAt(points[0]!.at, now);

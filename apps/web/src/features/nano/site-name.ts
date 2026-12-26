@@ -2,6 +2,8 @@ import type { LngLat } from '@jafari/maps';
 import type { Hit } from '../../lib/api';
 import { fold } from './own-find';
 
+/** A region is not a district: in a small town only it is left of an address. */
+const REGION = /облыс|област|край$|oblast|region|province/i;
 const ROADS = /road|motorway|trunk|primary|secondary|tertiary|street|unclassified/;
 
 /** What people call it: the district and the street, or what stands there when no street is near. `null`: this is not in the town any more. */
@@ -14,7 +16,7 @@ export function nameSpot(hits: readonly Hit[], town: string, by: (name: string) 
   const known = house ?? road;
   const street = known?.name ?? '';
   // "улица, район, город": what is left and is not the street itself.
-  const part = (h: Hit) => (h.address ?? '').split(', ').filter((x) => x && fold(x) !== fold(town) && !street.includes(x)).at(-1);
+  const part = (h: Hit) => (h.address ?? '').split(', ').filter((x) => x && fold(x) !== fold(town) && !street.includes(x) && !REGION.test(x)).at(-1);
   // A road has no district of its own: what stands beside it has.
   const district = (known && part(known)) || (inside.map(part).find(Boolean) ?? '');
   const beside = known ? '' : (close.find((h) => h.name)?.name ?? '');
