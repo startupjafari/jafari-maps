@@ -253,7 +253,7 @@ export async function understand(text: string, lang: Language, signal: AbortSign
     return { plan: own && (own.do === 'report' || own.topic || own.places.some((p) => CAPITAL.test(p))) ? own : null, ms: null, down: false };
   } catch (e) {
     if (isAbort(e)) throw e;
-    return { plan: simple.plan, ms: null, down: true };
+    return { plan: certain(text, lang, simple.plan) ?? simple.plan, ms: null, down: true };
   }
 }
 

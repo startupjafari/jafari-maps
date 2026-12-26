@@ -36,6 +36,10 @@ export interface Place {
   land: Territory | null;
   /** Of a summit, as it was surveyed, m: a model of the relief smooths it away. */
   height?: number | null;
+  /** A row of the file of the user with its own numbers: such a place is never shown to a model. */
+  facts?: Fact[];
+  /** What stands over the name instead of the class. */
+  sub?: string;
 }
 export const isSummit = (p: { class: string }) => p.class === 'peak' || p.class === 'volcano';
 /** What people mean by a name rather than a shop that is called so. */
@@ -181,6 +185,7 @@ async function landFacts(land: Territory, lang: Language): Promise<Fact[]> {
 
 /** What is known of a place in numbers; what is not known is left out. */
 export async function factsOf(p: Place, lang: Language, signal: AbortSignal): Promise<Fact[]> {
+  if (p.facts) return p.facts;
   if (p.land) return landFacts(p.land, lang);
   const d = nanoDict[lang].facts;
   const dataset = datasets.get().current;

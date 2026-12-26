@@ -151,7 +151,7 @@ async function orbit(map: JafariMap, signal: AbortSignal) {
   if (how === 'finished' && !signal.aborted && ['thinking', 'looking'].includes(nano.get().phase)) playing = turn(map, TURN);
 }
 
-const subtitle = (p: Place, lang: Language) => (p.land || p.class === 'country' ? '' : className(p.class, lang));
+const subtitle = (p: Place, lang: Language) => p.sub ?? (p.land || p.class === 'country' ? '' : className(p.class, lang));
 
 /** The Sun and the forecast go by the clock again. */
 function dayAgain() {
@@ -164,18 +164,22 @@ function dayAgain() {
 const exchange = (place: Place, facts: readonly Fact[]) =>
   nano.set({ stops: nano.get().stops.map((s) => (s.place === place ? { ...s, facts: s.facts.map((x) => facts.find((y) => y.id === x.id) ?? x) } : s)) });
 
+/** Places with numbers of their own; those of a country are not of an hour, and those of a file of the user are the user's. */
+const toldOf = () => nano.get().stops.flatMap(({ place }) => (place && !place.land && !place.facts ? [place] : []));
+
 /** The Sun goes on to the next night, day, or edge of it at a place; the forecast and its numbers go with it. */
 async function lightAt(map: JafariMap, light: Light, place: Place | null, lang: Language, signal: AbortSignal) {
   const at = hourOf(light, place?.at ?? map.camera().center);
   const forecasts = (catalogStore.get().catalog?.layers ?? []).filter((l) => isForecast(l) && isOn(l, nav.get().layers));
   const hour = nearestHour(forecasts[0]?.raster?.times ?? [], at.getTime());
   if (hour) chooseTime(hour.at);
-  if (place) {
+  // Places beside each other are told of at the same hour.
+  for (const p of toldOf()) {
     // Within a day the hour says enough.
     const clock = new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit', hour12: false });
-    void weatherAt(place.at, at.getTime(), lang, (h) => talkDict[lang].at(clock.format(h)), signal).then((facts) => {
+    void weatherAt(p.at, at.getTime(), lang, (h) => talkDict[lang].at(clock.format(h)), signal).then((facts) => {
       if (signal.aborted || !facts.length) return;
-      exchange(place, facts);
+      exchange(p, facts);
     }, () => {});
   }
   const moves = !forecasts.length && !still();
@@ -278,11 +282,14 @@ function sceneOfRoute(r: Route, ends: readonly Place[], lang: Language): Scene {
   };
 }
 
+/** How much of the lower part the words take, px; 0: the map has it whole. */
+export let lifted = 0;
 /** The words lie over the lower part: what is shown stands above them. */
 export function lift(map: JafariMap, on: boolean) {
   const { width, height } = mapArea();
   const middle = map.unproject([width / 2, height / 2]);
-  map.setPadding(on ? { bottom: Math.round(height * (isPhone() ? 0.34 : 0.26)) } : {});
+  lifted = on ? Math.round(height * (isPhone() ? 0.34 : 0.26)) : 0;
+  map.setPadding({ bottom: lifted });
   // The colours of steepness are for planning a way; here they would hide the mountains.
   if (datasets.get().current?.terrain) map.setRelief({ slopes: !on });
   // Without the words the map stays where it is.
@@ -337,7 +344,8 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
   const previous = asked;
   asked = [text, ready];
   const said = nano.get();
-  const before = last && { ...last, stops: said.stops, answer: said.answer };
+  // What came from a file of the user is not passed on.
+  const before = last && { ...last, stops: said.stops.filter((s) => !s.place?.facts), answer: said.answer?.own ? null : said.answer };
   const mine = new AbortController();
   run = mine;
   const { signal } = mine;
@@ -408,7 +416,8 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
       map, text, lang, signal, last: before,
       async tour(places, topic, versus = false) {
         dress(topic);
-        last = { text, plan: { do: versus ? 'compare' : places.length > 1 ? 'tour' : topic ? 'show' : 'fly', places: places.map((x) => x.name), topic }, places, stops: [], answer: null };
+        // What came from a file of the user is not gone on from: it would be passed on.
+        last = places.some((x) => x.facts) ? null : { text, plan: { do: versus ? 'compare' : places.length > 1 ? 'tour' : topic ? 'show' : 'fly', places: places.map((x) => x.name), topic }, places, stops: [], answer: null };
         await perform(map, places.map((x) => sceneOf(x, topic, lang)), signal, versus);
       },
       run(plan, known, light) {
@@ -433,8 +442,10 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
         if (light) return lightAt(map, light, place, lang, signal);
         dayAgain();
         // The numbers of this hour come back as well.
-        const facts = place && !place.land ? await factsOf(place, lang, signal) : [];
-        if (place && !signal.aborted) exchange(place, facts);
+        await Promise.all(toldOf().map(async (p) => {
+          const facts = await factsOf(p, lang, signal);
+          if (!signal.aborted) exchange(p, facts);
+        }));
       },
       async again() {
         if (previous) void show(...previous);
