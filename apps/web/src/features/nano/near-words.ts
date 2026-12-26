@@ -1,6 +1,7 @@
 import type { Language } from '@jafari/maps';
 import { kindOf, NEAR, type NearId } from './near-kinds';
 import { guess, seen, topicOf } from './plan';
+import { plainTopic } from './topics';
 
 /** Where it is looked for. */
 export type NearWhere =
@@ -135,7 +136,7 @@ function kindsIn(s: string): Named[] {
     for (const m of s.matchAll(any(kindOf(id).words, 'giu'))) {
       const [start, end] = [m.index, m.index + m[0].length];
       // "Бар" is "there is".
-      if (kazakh && /^бар$/i.test(m[0])) continue;
+      if (/^бар$/i.test(m[0]) && (kazakh || /^\s+ма(?!\p{L})/iu.test(s.slice(end)))) continue;
       if (!out.some((o) => o.start < end && o.end > start)) out.push({ id, start, end });
     }
   return out.sort((a, b) => a.start - b.start);
@@ -148,6 +149,9 @@ const NAMED = /^\s+(\p{Lu}[\p{L}\d’'-]*(?:\s+\p{Lu}[\p{L}\d’'-]*){0,2})/u;
 /** Where to open one and where they are missing: ask-site. */
 const OTHER = any(`не\\s*хватает|нехватк${w}|недоста${w}|открыть|построить|жетіспе${w}|жетпе${w}|аш(?:у|са|сам|уға)|lack(?:s|ing)?|missing|to\\s+(?:open|build)`);
 
+/** The weather and events near a place are told by others. */
+const SKY: ReadonlySet<string> = new Set(['quakes', 'fires', 'volcanoes', 'storms', 'floods', 'satellites', 'launches', 'aircraft', 'cameras', 'population', 'air', 'rain', 'snow', 'wind', 'temperature', 'weather']);
+
 const tidy = (s: string) => s.replace(/[\s_,]+/g, ' ').trim();
 
 /** Requests about what is around, by the words that only they have. */
@@ -155,7 +159,7 @@ export function readNearText(text: string): NearAsk | null {
   const plain = tidy(text.replace(/[«»"“”?!;:()]/g, ' ').replace(/[.,](?=\s|$)/g, ' '));
   if (!plain || plain.length > 200) return null;
   if (THIS.test(plain)) return { is: 'this' };
-  if (OTHER.test(plain)) return null;
+  if (OTHER.test(plain) || SKY.has(plainTopic(plain) ?? '')) return null;
 
   let s = ` ${plain} `;
   const lacks: Lack[] = [];
@@ -241,6 +245,8 @@ export function readNearText(text: string): NearAsk | null {
   if (kinds.length > 1) return null;
   const kind = kinds[0];
   if (!kind && !cuisine) return null;
+  // "Pineapple on a pizza" is not a wish to go out.
+  if (!kind && ![SHOW, HERE, ME, DRAWN, DISTRICT, TOWN].some((r) => r.test(s))) return null;
   const id: NearId = kind?.id ?? 'food';
 
   const named = kind && NAMED.exec(s.slice(kind.end));

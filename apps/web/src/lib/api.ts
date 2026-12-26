@@ -24,6 +24,8 @@ export interface FeatureCard {
   bbox: Bounds | null;
   address: string | null;
   attrs: Record<string, string>;
+  /** Square metres of its outline on the map without islands; of waters and grounds only. */
+  area?: number;
 }
 export type Profile = 'car' | 'truck' | 'foot' | 'bicycle';
 /** Metres and tonnes. What is missing is taken from a typical truck (docs/ROUTING.md). */

@@ -389,7 +389,7 @@ async function wayTo(q: Extract<NearAsk, { is: 'way' }>, d: Doing) {
     ends = [a.name, b.name];
   } else if (via.length > 1 && via.every((p) => p)) points = (via as LngLat[]).map(turned);
   else throw new Said({ title: w.noWay, text: w.noWayText });
-  const route = await getRoute({ profile: 'car', points, alternatives: 0, lang: d.lang, avoid: [] }, idOf(), d.signal).catch((e): RouteResponse | null => (isAbort(e) ? Promise.reject(e) : null));
+  const route = await getRoute({ profile: 'car', points, alternatives: 0, lang: d.lang, avoid: [] }, idOf(), d.signal).catch((e: unknown): Promise<RouteResponse> | null => (isAbort(e) ? Promise.reject(e) : null));
   const r = route?.routes[0];
   if (d.signal.aborted) return;
   if (!r) throw new Said({ title: w.noRoad, text: w.notFoundText });

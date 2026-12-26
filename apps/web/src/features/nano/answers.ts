@@ -17,7 +17,7 @@ import { catalogStore } from '../layers/store';
 import { sky } from '../sky/store';
 import { fieldOf, modelsOf } from '../weather/store';
 import { CITIES, citiesOf, type City, GIANTS, isIn } from './cities';
-import { countries, eventName, eventsNear, type Fact, factsOf, factText, find, forecastAt, isSummit, magnitude, peopleIn, type Place, squareAround, WORLD_STATISTICS } from './facts';
+import { countries, eventName, eventsNear, type Fact, factsOf, factText, find, forecastAt, isLake, isSummit, magnitude, peopleIn, type Place, squareAround, WORLD_STATISTICS } from './facts';
 import { isChosen } from './doubt';
 import type { Told } from './known';
 import { ahead, DANGERS, type Event, type Hour, hoursOf, judge, type Known, outing, outlook, pack } from './judge';
@@ -686,9 +686,9 @@ async function about(where: string, d: Doing): Promise<Said> {
   const { lang, signal } = d;
   const say = answersDict[lang].place;
   const p = await placeOf(where, d);
-  if (p.wide) throw new Wide(p, null);
+  if (p.wide && !isLake(p)) throw new Wide(p, null);
   const facts: Fact[] = await factsOf(p, lang, signal);
-  const tag = p.land || isSummit(p) ? null : await residents(p.name, p.at, d).catch((e) => (isAbort(e) ? Promise.reject(e) : null));
+  const tag = p.land || p.wide || isSummit(p) || facts.some((f) => f.id === 'population') ? null : await residents(p.name, p.at, d).catch((e) => (isAbort(e) ? Promise.reject(e) : null));
   if (!facts.length && !tag) throw new NoData();
   return { answer: { title: p.name, text: say.text(className(p.class, lang).toLowerCase()), rows: [...(tag ? [{ name: `${nanoDict[lang].facts.population} (OpenStreetMap)`, value: num(lang, tag.n) }] : []), ...facts.map((f) => ({ name: f.label, value: minus(factText(f, lang)) }))], note: say.sources }, places: [p] };
 }

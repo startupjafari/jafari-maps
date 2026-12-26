@@ -4,6 +4,7 @@ import type { Language } from '@jafari/maps';
 const UNITS: Record<string, readonly [string, string, string]> = {
   m: ['м', 'м', 'm'],
   km: ['км', 'км', 'km'],
+  km2: ['км²', 'км²', 'km²'],
   mi: ['миля', 'мили', 'mi'],
   mm: ['мм', 'мм', 'mm'],
   cm: ['см', 'см', 'cm'],

@@ -2,9 +2,11 @@ import type { Bounds, Language, LngLat } from '@jafari/maps';
 import { nanoDict, type NanoDict } from '../../i18n/nano';
 import { mindDict } from '../../i18n/nano-mind';
 import { num } from '../../i18n/plural';
+import { nearDict } from '../../i18n/nano-near';
 import { unitName } from '../../i18n/units';
-import { getElevations, getFeature, type Hit, search } from '../../lib/api';
-import { getForecast, type PointForecast } from '../../lib/catalog';
+import { type FeatureCard, getElevations, getFeature, type Hit, search } from '../../lib/api';
+import { getAround } from '../../lib/around';
+import { getForecast, getMarks, getThing, type PointForecast } from '../../lib/catalog';
 import { datasets } from '../../lib/data';
 import { haversine } from '../../lib/geo';
 import { frameOfShape, getBorders, getStatistics, newest, type Statistics, type Territory } from '../../lib/statistics';
@@ -12,7 +14,7 @@ import { getHexes } from '../analytics/api';
 import { getFeed, getSummary, type Happening, type Kind } from '../command/model';
 import { catalogStore } from '../layers/store';
 import { modelsOf } from '../weather/store';
-import { type Kind as Part, namedAs } from './names';
+import { type Kind as Part, namedAs, NAMED } from './names';
 import { forms, type Topic } from './plan';
 
 /** A number with its words. It runs up on the screen, so it stays a number. */
@@ -36,6 +38,8 @@ export interface Place {
   bounds: Bounds | null;
   /** A country with its numbers. */
   land: Territory | null;
+  /** On the map, when it was found there. */
+  id?: string;
   /** Of a summit, as it was surveyed, m: a model of the relief smooths it away. */
   height?: number | null;
   /** A row of the file of the user with its own numbers: such a place is never shown to a model. */
@@ -119,7 +123,7 @@ export async function find(name: string, lang: Language, topic: Topic | null, si
   }
   const hit = (topic === 'volcanoes' && hits.find(isSummit)) || likeliest(hits);
   if (!hit) return null;
-  const place: Place = { name: hit.name || name, at: hit.position, class: hit.class, bounds: hit.bbox, land: null };
+  const place: Place = { name: hit.name || name, at: hit.position, class: hit.class, bounds: hit.bbox, land: null, id: hit.id };
   if (isSummit(hit)) {
     const card = await getFeature(dataset.id, hit.id, lang, hit.position, signal).catch(() => null);
     const ele = Number.parseFloat(card?.attrs.ele ?? '');
@@ -199,19 +203,87 @@ async function landFacts(land: Territory, lang: Language): Promise<Fact[]> {
   });
 }
 
+const WATER = new Set(['lake', 'reservoir']);
+const TOWNS = new Set(['city', 'town', 'village', 'hamlet', 'suburb']);
+/** A lake is as wide as a region, but it has numbers of its own. */
+export const isLake = (p: Place) => WATER.has(p.class) || (!!p.wide && NAMED.some((n) => n.is === 'lake' && n.at && n.at[0] === p.at[0] && n.at[1] === p.at[1]));
+/** What stands on the map under this name just there. */
+async function onMap(p: Place, classes: ReadonlySet<string>, lang: Language, signal: AbortSignal): Promise<FeatureCard | null> {
+  const dataset = datasets.get().current?.id;
+  if (!dataset) return null;
+  if (p.id && classes.has(p.class)) return getFeature(dataset, p.id, lang, p.at, signal).catch(() => null);
+  const near = p.bounds ?? squareAround(p.at, 120);
+  const bare = p.name.replace(/^(?:озеро|lake)\s+|\s+(?:көлі|lake)$/gi, '');
+  const lists = await Promise.all([...new Set([p.name, bare])].map((q) => search({ q, lang, limit: 8, dataset, bbox: near }, signal).catch(() => [])));
+  const hit = lists.flat().filter((h) => /^[nwr]\d/.test(h.id) && classes.has(h.class) && h.score > LEAST).sort((a, b) => Number(!!b.bbox) - Number(!!a.bbox) || b.score - a.score)[0];
+  return hit ? getFeature(dataset, hit.id, lang, hit.position, signal).catch(() => null) : null;
+}
+const GLOBATHY = 'globathy-lakes-world';
+/** Measured depths of the table are whole metres; the rest is worked out from the shores and may be ten times too much. */
+async function depthOf(card: FeatureCard, lang: Language, signal: AbortSignal): Promise<number | null> {
+  const dataset = datasets.get().current?.id;
+  const box = card.bbox;
+  if (!dataset || !box || !catalogStore.get().catalog?.layers.some((l) => l.id === GLOBATHY)) return null;
+  const all = await getMarks({ dataset, layers: [`${GLOBATHY}:deep`, GLOBATHY], bbox: [box[0] - 0.05, box[1] - 0.05, box[2] + 0.05, box[3] + 0.05], zoom: 14, among: 1, beside: [], q: '', lang }, signal).catch(() => null);
+  const marks = Object.values(all ?? {}).flatMap((l) => l.marks).filter((m) => m.id && m.n === 1).slice(0, 12);
+  const names = new Set([card.names.en, card.names.ru, card.names.kk, card.name].flatMap((n) => (n ? [n.toLowerCase().replace(/^lake |^озеро | lake$| көлі$/g, '')] : [])));
+  for (const m of marks) {
+    const c = await getThing({ source: GLOBATHY, id: m.id! }, lang, signal).catch(() => null);
+    const depth = c?.props.find((x) => x.id === 'depth')?.value;
+    // Two lakes may lie in one window: only the one that is called so.
+    if (typeof depth === 'number' && Number.isInteger(depth) && names.has((c!.names.en ?? '').toLowerCase().replace(/^lake | lake$/g, ''))) return depth;
+  }
+  return null;
+}
+async function waterFacts(p: Place, lang: Language, signal: AbortSignal): Promise<Fact[]> {
+  const w = nearDict[lang];
+  const river = p.class === 'river';
+  const card = await onMap(p, river ? new Set(['river']) : WATER, lang, signal);
+  const at = card?.position ?? p.at;
+  const dataset = datasets.get().current;
+  const [forecast, depth, long, height] = await Promise.all([
+    forecastAt(at, signal),
+    card && !river ? depthOf(card, lang, signal) : null,
+    // All of its pieces that have this name.
+    card?.name && river && dataset
+      ? getAround({ dataset: card.dataset ?? dataset.id, lang, layers: [{ id: 'water', categories: ['river'] }], where: { bbox: card.bbox ?? squareAround(at, 200) }, q: card.name, exact: true, limit: 1 }, signal, 3).then((r) => r.length, () => null)
+      : null,
+    dataset?.terrain && !card?.attrs.ele ? getElevations([at], dataset.id, signal).then((h) => h[0] ?? null, () => null) : null,
+  ]);
+  const ele = Number.parseFloat(card?.attrs.ele ?? '');
+  const out: Fact[] = [];
+  if (card?.area && !river) out.push({ id: 'area', label: w.area, value: card.area / 1e6, digits: card.area < 1e8 ? 1 : 0, unit: unitName('km2', lang) });
+  if (long && long > 1000) out.push({ id: 'length', label: w.length, value: long / 1000, digits: 0, unit: unitName('km', lang) });
+  if (depth !== null) out.push({ id: 'depth', label: w.depth, value: depth, digits: 0, unit: unitName('m', lang) });
+  const above = Number.isFinite(ele) ? ele : height;
+  if (above !== null && !river) out.push({ id: 'elevation', label: nanoDict[lang].facts.elevation, value: above, digits: 0, unit: unitName('m', lang) });
+  return [...out, ...weatherOf(forecast, forecast?.times.find((x) => x.at >= Date.now() - 3 * 3_600_000)?.at, lang)];
+}
+/** Of the tag of the place on the map. */
+async function peopleOf(p: Place, lang: Language, signal: AbortSignal): Promise<number | null> {
+  if (!TOWNS.has(p.class)) return null;
+  const card = await onMap(p, TOWNS, lang, signal);
+  const n = Number.parseInt((card?.attrs.population ?? '').replace(/[\s,]/g, ''), 10);
+  return n > 0 ? n : null;
+}
+
 /** What is known of a place in numbers; what is not known is left out. */
 export async function factsOf(p: Place, lang: Language, signal: AbortSignal): Promise<Fact[]> {
   if (p.facts) return p.facts;
   if (p.land) return landFacts(p.land, lang);
+  if (isLake(p) || p.class === 'river') return waterFacts(p, lang, signal);
   if (p.wide) return [];
   const d = nanoDict[lang].facts;
   const dataset = datasets.get().current;
-  const [height, forecast, people] = await Promise.all([
+  const [height, forecast, all] = await Promise.all([
     p.height ?? (dataset?.terrain ? getElevations([p.at], dataset.id, signal).then((h) => h[0] ?? null, () => null) : null),
     forecastAt(p.at, signal),
-    isSummit(p) ? null : peopleIn(p.at, 20, signal),
+    isSummit(p) ? null : peopleOf(p, lang, signal),
   ]);
   const out: Fact[] = [];
+  // The town itself, and a square around it only when the map does not tell how many live there.
+  const people = all || isSummit(p) ? null : await peopleIn(p.at, 20, signal);
+  if (all) out.push({ id: 'population', label: d.population, value: all, digits: 0, unit: '' });
   if (people) out.push({ id: 'people', label: d.people, value: people, digits: 0, unit: '' });
   if (height !== null) out.push({ id: 'elevation', label: d.elevation, value: height, digits: 0, unit: unitName('m', lang) });
   return [...out, ...weatherOf(forecast, forecast?.times.find((x) => x.at >= Date.now() - 3 * 3_600_000)?.at, lang)];
