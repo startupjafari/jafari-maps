@@ -92,8 +92,16 @@ async function spoken(text: string, lang: Language, signal: AbortSignal): Promis
   // The server takes 600 letters at once.
   for (const part of text.match(/(?:[^.!?…]+[.!?…]*\s*){1,3}/g) ?? [text]) {
     if (!/[\p{L}\p{N}]/u.test(part)) continue;
-    const r = await fetch('/api/v1/voice/speak', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: part.trim().slice(0, 590), lang }), signal });
-    if (!r.ok) throw new Error(`voice ${r.status}`);
+    const body = JSON.stringify({ text: part.trim().slice(0, 590), lang });
+    let r: Response;
+    // One voice is made at a time on the server; "later" is not "no".
+    for (let i = 0; ; i++) {
+      r = await fetch('/api/v1/voice/speak', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body, signal });
+      if (r.ok) break;
+      if (r.status !== 503 || i === 12) throw new Error(`voice ${r.status}`);
+      await new Promise((f) => setTimeout(f, Math.min(5, Number(r.headers.get('retry-after')) || 1) * 1000));
+      over(signal);
+    }
     parts.push((await new OfflineAudioContext(1, 1, RATE).decodeAudioData(await r.arrayBuffer())).getChannelData(0));
   }
   const all = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
@@ -126,7 +134,7 @@ async function encoded(sizes: readonly (readonly [number, number])[], voiced: bo
   let found: { config: VideoEncoderConfig; kind: 'mp4' | 'V_VP9' | 'V_VP8' } | null = null;
   for (const [kind, codec] of [['mp4', 'avc1.640028'], ['mp4', 'avc1.4d0028'], ['mp4', 'avc1.42e028'], ['V_VP9', 'vp09.00.40.08'], ['V_VP8', 'vp8']] as const) {
     for (const [width, height] of sizes) {
-      const config: VideoEncoderConfig = { codec, width: even(width), height: even(height), bitrate: Math.round(width * height * 4.2), framerate: FPS, ...(kind === 'mp4' && { avc: { format: 'avc' as const } }) };
+      const config: VideoEncoderConfig = { codec, width: even(width), height: even(height), bitrate: Math.round(width * height * 2.9), framerate: FPS, ...(kind === 'mp4' && { avc: { format: 'avc' as const } }) };
       if (!found && (await VideoEncoder.isConfigSupported(config).then((r) => r.supported, () => false))) found = { config, kind };
     }
   }
@@ -447,13 +455,19 @@ export async function record(format: Format, voiced: boolean, signal: AbortSigna
     // Everything is said before the first picture: how long a scene takes depends on its phrase.
     const began = performance.now();
     let mute = false;
-    const voices = await Promise.all(
-      what.scenes.map(({ stop }) =>
-        voiceless || !sink.sound ? null : spoken(aloud(sentences(stop.title, stop.say ?? (stop.facts[0] && `${stop.facts[0].label}: ${factText(stop.facts[0], lang)}`)), lang), lang, signal).catch(() => ((mute = true), null)),
-      ),
-    );
+    const voices: (Float32Array | null)[] = what.scenes.map(() => null);
+    if (!voiceless && sink.sound) {
+      for (const [i, { stop }] of what.scenes.entries()) {
+        const text = sentences(stop.title, stop.say ?? (stop.facts[0] && `${stop.facts[0].label}: ${factText(stop.facts[0], lang)}`));
+        if (!text || mute) continue;
+        voices[i] = await spoken(aloud(text, lang), lang, signal).catch(() => ((mute = true), null));
+      }
+    }
     over(signal);
+    const spoke = sink.sound;
     if (mute) voices.fill(null);
+    // A silent track would only look like a fault.
+    if (!voices.some(Boolean)) sink.sound = false;
     // The planet has come before us by then: the film begins with it.
     await new Promise((r) => setTimeout(r, Math.max(0, 1700 - (performance.now() - began))));
     over(signal);
@@ -463,7 +477,7 @@ export async function record(format: Format, voiced: boolean, signal: AbortSigna
     const blob = await sink.finish(ms);
     over(signal);
     const name = `Jafari-Maps-${what.title.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 60) || 'film'}.${blob.type.endsWith('mp4') ? 'mp4' : 'webm'}`;
-    return { file: new File([blob], name, { type: blob.type }), ms, note: sink.live ? 'live' : mute ? 'mute' : !voiceless && !sink.sound ? 'noVoice' : null };
+    return { file: new File([blob], name, { type: blob.type }), ms, note: sink.live ? 'live' : mute ? 'mute' : !voiceless && !spoke ? 'noVoice' : null };
   } finally {
     waited();
     sink.close();
@@ -557,7 +571,8 @@ async function shoot(map: JafariMap, what: Reel, voices: readonly (Float32Array 
         const k = ease((at - there) / 450) * ease((until - at) / 300 + (i === scenes.length - 1 ? 1 : 0));
         const { place } = scene.stop;
         if (place && place.class !== 'country' && place.class !== 'region' && k > 0) draw.beacon(map.project(place.at), at, k);
-        draw.card(scene.stop, k);
+        // First the name of the film, then the words of its first scene.
+        draw.card(scene.stop, i ? k : k * ease((at - TITLE + 300) / 450));
         if (!i) draw.title(what.title, what.sub, ease(at / 350) * ease((TITLE - at) / 450));
       };
       const come = () => {

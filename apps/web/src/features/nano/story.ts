@@ -104,13 +104,12 @@ async function heritageChapter(m: Mark, all: number, d: Doing): Promise<Chapter 
   const card = await cardOf(HERITAGE, m.id!, d);
   if (!card) return null;
   const since = String(propOf(card, 'since') ?? '');
-  const year: Fact[] = /^\d{4}$/.test(since) ? [{ id: 'since', label: say.sinceLabel, value: Number(since), digits: 0, unit: '' }] : [];
   // A park is looked at from afar, a monument from its roofs.
   const look = card.category?.id === 'cultural' ? undefined : { zoom: 11.4, bearing: 20 };
   return {
     place: { name: m.name, at: m.at, class: 'place', bounds: null, land: null, sub: nanoDict[lang].topics.heritage }, title: m.name, sub: nanoDict[lang].topics.heritage,
     say: [say.heritage(since), all > 1 && say.heritageAll(num(lang, all))].filter(Boolean).join(' '),
-    facts: [...year, ...(all > 1 ? [{ id: 'sites', label: say.sitesLabel, value: all, digits: 0, unit: '' }] : [])],
+    facts: [...(all > 1 ? [{ id: 'sites', label: say.sitesLabel, value: all, digits: 0, unit: '' }] : [])],
     note: say.data(WHO[HERITAGE]!), look,
   };
 }
@@ -121,7 +120,8 @@ async function lakeChapter(card: ThingCard, d: Doing): Promise<Chapter | null> {
   const say = tellDict[lang];
   const depth = propOf(card, 'depth');
   const name = card.names.en;
-  if (typeof depth !== 'number' || !name) return null;
+  // Measured depths of the table are whole metres. The rest is worked out from the shores and may be ten times too much (Kara-Bogaz-Gol: 451 m).
+  if (typeof depth !== 'number' || !Number.isInteger(depth) || !name) return null;
   const [x, y] = card.position;
   const hits = await known(search({ q: name, lang, limit: 8, dataset: datasetId() }, signal));
   const inside = (b: Bounds | null) => !!b && x > b[0] - 0.4 && x < b[2] + 0.4 && y > b[1] - 0.4 && y < b[3] + 0.4;
@@ -138,7 +138,7 @@ async function deepLakes(bbox: Bounds, has: Area['has'], most: number, d: Doing)
   const marks = (await known(marksOf(`${LAKES}:deep`, bbox, d, 9))) ?? [];
   const some = oldest(marks).filter((m) => has(m.at)).slice(0, most);
   const cards = await Promise.all(some.map((m) => cardOf(LAKES, m.id!, d)));
-  return cards.filter((c) => c !== null).sort((a, b) => Number(propOf(b, 'depth')) - Number(propOf(a, 'depth')));
+  return cards.filter((c) => c !== null && Number.isInteger(propOf(c, 'depth'))).map((c) => c!).sort((a, b) => Number(propOf(b, 'depth')) - Number(propOf(a, 'depth')));
 }
 async function firstOf<T, R>(list: readonly T[], make: (x: T) => Promise<R | null>): Promise<R | null> {
   for (const x of list) {
@@ -200,7 +200,8 @@ async function landChapters(place: Place, d: Doing): Promise<Chapter[]> {
   const opening: Chapter = {
     place, title: place.name, sub: say.country,
     say: people && areaFact ? say.land(num(lang, people.value), factText(areaFact, lang)) : people ? say.people(num(lang, people.value)) : '',
-    facts: [...numbers.slice(0, 1), ...(areaFact ? [areaFact] : []), ...numbers.slice(1, 3)], note: say.data('World Bank'), topic: null,
+    // Its label says that these are people, and two long numbers stand side by side.
+    facts: [...numbers.slice(0, 1).map((f) => ({ ...f, unit: '' })), ...(areaFact ? [areaFact] : []), ...numbers.slice(1, 3)], note: say.data('World Bank'), topic: null,
   };
 
   const towns = async (): Promise<(Chapter | null)[]> => {

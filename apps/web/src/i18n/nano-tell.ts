@@ -35,7 +35,6 @@ const ru = {
   areaLabel: 'Площадь',
   sitesLabel: 'Объектов ЮНЕСКО',
   volcanoesLabel: 'Вулканов на карте',
-  sinceLabel: 'Год включения',
   themes: { volcanoes: 'Вулканы мира', quakes: 'Землетрясения мира', fires: 'Пожары и тепловые аномалии', heritage: 'Всемирное наследие ЮНЕСКО', lakes: 'Глубокие озёра мира', summits: 'Вершины мира' },
 };
 export type TellDict = typeof ru;
@@ -74,7 +73,6 @@ const kk: TellDict = {
   areaLabel: 'Аумағы',
   sitesLabel: 'ЮНЕСКО нысандары',
   volcanoesLabel: 'Картадағы жанартау',
-  sinceLabel: 'Тізімге енген жылы',
   themes: { volcanoes: 'Әлем жанартаулары', quakes: 'Әлемдегі жер сілкіністері', fires: 'Өрттер мен жылу аномалиялары', heritage: 'ЮНЕСКО-ның дүниежүзілік мұрасы', lakes: 'Әлемнің терең көлдері', summits: 'Әлем шыңдары' },
 };
 
@@ -112,7 +110,6 @@ const en: TellDict = {
   areaLabel: 'Area',
   sitesLabel: 'UNESCO sites',
   volcanoesLabel: 'Volcanoes on the map',
-  sinceLabel: 'On the list since',
   themes: { volcanoes: 'Volcanoes of the world', quakes: 'Earthquakes of the world', fires: 'Fires and thermal anomalies', heritage: 'UNESCO World Heritage', lakes: 'Deep lakes of the world', summits: 'Summits of the world' },
 };
 
