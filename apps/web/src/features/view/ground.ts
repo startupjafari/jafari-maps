@@ -4,7 +4,8 @@ import type { CatalogLayer } from '../../lib/catalog';
 const NIGHT = new Set(['gibs-night-lights', 'gibs-black-marble']);
 
 const area = ({ raster }: CatalogLayer) => (raster!.bbox[2] - raster!.bbox[0]) * (raster!.bbox[3] - raster!.bbox[1]);
-const depth = ({ raster }: CatalogLayer) => Math.max(raster!.maxZoom, raster!.detail?.maxZoom ?? 0);
+/** Of what is photographed place by place only the overview is there everywhere. */
+const depth = ({ raster }: CatalogLayer) => (raster!.places ? raster!.maxZoom : Math.max(raster!.maxZoom, raster!.detail?.maxZoom ?? 0));
 const finished = (l: CatalogLayer) => l.time?.kind === 'reference';
 const taken = (l: CatalogLayer) => l.time?.observed ?? 0;
 

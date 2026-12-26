@@ -61,6 +61,15 @@ describe('the picture below the map', () => {
   it('is neither lights of the night, nor another map, nor a layer without data', () => {
     expect(pick(layer('gibs-night-lights'), layer('snow', { theme: 'snow' }), layer('empty', { raster: null }), layer('closed', { readiness: 'needs_agreement' }))).toEqual([]);
   });
+  it('is not the archive that is deep at some places only', () => {
+    const bbox = [-180, -85, 180, 85];
+    const mosaic = (id: string, observed: string, o: object) => layer(id, { time: { kind: 'reference', observed: `${observed}T00:00:00Z` }, raster: raster(o) });
+    const archive = mosaic('archive', '2000-12-01', { bbox, places: true, detail: { bbox, max_zoom: 12 } });
+    const marble = mosaic('marble', '2004-08-01', { bbox, max_zoom: 5, detail: { bbox: [46, 40, 88, 56], max_zoom: 8 } });
+    const land = mosaic('land', '2021-01-01', { bbox: [-180, -60, 180, 83], max_zoom: 10 });
+    const country = mosaic('country', '2021-01-01', { bbox: [46, 40, 88, 56], max_zoom: 11 });
+    expect(pick(archive, country, marble, land)).toEqual(['marble', 'land', 'country']);
+  });
   it('is sharper where a mosaic of a part of the world is, unless that is an old one', () => {
     const mosaic = (id: string, observed: string, max_zoom: number, o = {}) => layer(id, { time: { kind: 'reference', observed: `${observed}T00:00:00Z` }, raster: raster({ max_zoom, ...o }) });
     const bbox = [46, 40, 88, 56];
