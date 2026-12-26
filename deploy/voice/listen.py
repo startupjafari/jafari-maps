@@ -9,6 +9,7 @@ POST /inference (multipart/form-data, file: WAV 16 кГц, 16 бит, моно) 
 """
 
 import argparse
+import errno
 import hashlib
 import io
 import json
@@ -350,7 +351,15 @@ def main():
     Handler.ear = load(a.root, a.threads, a.cache)
     # Первый запрос не должен ждать подготовки модели.
     Handler.ear.hear(np.zeros(RATE, np.float32))
-    server = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+    # После замены программы порт ещё до минуты держат соединения прежней.
+    for left in reversed(range(90)):
+        try:
+            server = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+            break
+        except OSError as e:
+            if e.errno != errno.EADDRINUSE or not left:
+                raise
+            time.sleep(1)
     print(f"Распознавание: http://127.0.0.1:{a.port}, языки: {', '.join(LANGS)}", flush=True)
     server.serve_forever()
 
