@@ -583,3 +583,103 @@ async fn people_of_packed_cells() {
     let r = owner.get(&format!("/api/v1/sources/{WORLD}/export")).await;
     assert_eq!(r.status, 400, "{r:?}");
 }
+
+/// People and schools around every inhabited cell are those that a plain count
+/// over all of them finds.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_around_a_place() {
+    const SITES: &str = "/api/v1/analytics/sites";
+    let s = server(true).await;
+    let mut c = s.org("owner").await;
+    // Where the schools are, to a metre.
+    let fine = json!({"bbox": ALL, "resolution": 15, "layers": [{"id": "education", "categories": ["school"]}]});
+    let schools: Vec<(Coord, f64)> = values(&hexes(&mut c, fine).await)
+        .into_iter()
+        .map(|(cell, n)| (Cell::parse(&cell).unwrap().center(), n))
+        .collect();
+    let far = |a: Coord, b: Coord| {
+        let squeeze = a.lat_deg().to_radians().cos();
+        let (x, y) = (a.lon_deg() - b.lon_deg(), a.lat_deg() - b.lat_deg());
+        (x * squeeze).hypot(y) * 111_195.0
+    };
+    let around = |at: Coord| schools.iter().filter(|o| far(at, o.0) < 3000.0).count();
+    let middle = schools
+        .iter()
+        .map(|o| o.0)
+        .max_by_key(|at| around(*at))
+        .unwrap();
+    let (x, y) = (middle.lon_deg(), middle.lat_deg());
+    let window = [x - 0.03, y - 0.02, x + 0.03, y + 0.02];
+    let ask =
+        |radius: f64, groups: Value| json!({"bbox": window, "radius": radius, "groups": groups});
+    let one = json!([{"id": "rivals", "layers": [{"id": "education", "categories": ["school"]}]}]);
+    let r = c.post(SITES, ask(900.0, one.clone())).await;
+    assert_eq!((r.status, r.code()), (409, "no_population_data".into()));
+
+    let homes: Vec<Cell> = Cell::at(middle, 9).unwrap().disk(12);
+    let live =
+        |(i, c): (usize, &Cell)| point(&c.to_string(), c.center(), json!({"population": 10 + i}));
+    let features = homes.iter().enumerate().map(live).collect();
+    install(&s, people(), features, None).await;
+    // The same schools twice, as a layer and as its part, are still one each.
+    let groups = json!([one[0], {"id": "all", "layers": [{"id": "education"}, {"id": "education", "categories": ["school"]}]}]);
+    let r = c.post(SITES, ask(900.0, groups)).await;
+    assert_eq!(r.status, 200, "{r:?}");
+    let v = r.json();
+    let list = |v: &Value| v.as_array().unwrap().clone();
+    let cells = list(&v["cells"]);
+    assert!(cells.len() > 100, "{}", cells.len());
+    assert!(v["totals"]["rivals"].as_u64().unwrap() > 0, "{v}");
+    let mut most = 0;
+    for (i, cell) in cells.iter().enumerate() {
+        let at = Cell::parse(cell.as_str().unwrap()).unwrap().center();
+        // A school just at the edge may be told either way: metres of rounding.
+        let count = |r: f64| {
+            let near = schools.iter().filter(|o| far(at, o.0) <= r);
+            near.map(|o| o.1).sum::<f64>()
+        };
+        let n = v["counts"]["rivals"][i].as_f64().unwrap();
+        assert!((count(890.0)..=count(910.0)).contains(&n), "{cell}: {n}");
+        most = most.max(n as u32);
+        let near = v["nearest"][i].as_f64();
+        assert_eq!(near.is_some(), n > 0.0);
+        let lived = |r: f64| -> f64 {
+            let near = homes
+                .iter()
+                .enumerate()
+                .filter(|(_, h)| far(at, h.center()) <= r);
+            near.map(|(i, _)| 10.0 + i as f64).sum()
+        };
+        let n = v["people"][i].as_f64().unwrap();
+        assert!((lived(890.0)..=lived(910.0)).contains(&n), "{cell}: {n}");
+        let own = homes
+            .iter()
+            .position(|h| h.to_string() == cell.as_str().unwrap());
+        assert_eq!(v["own"][i], json!(10 + own.unwrap()));
+    }
+    assert!(most > 0);
+    assert_eq!(v["counts"]["all"].as_array().unwrap().len(), cells.len());
+
+    for (key, bad) in [
+        ("bbox", json!([46, 40, 88, 56])),
+        ("bbox", json!([1, 50, 1, 40])),
+        ("radius", json!(100)),
+        ("radius", json!(5000)),
+        ("groups", json!([])),
+        ("groups", json!([one[0], one[0]])),
+        ("groups", json!([{"id": "a", "layers": []}])),
+        ("groups", json!([{"id": "a", "layers": [{"id": "people"}]}])),
+        (
+            "groups",
+            json!([{"id": "a", "layers": [{"id": "education", "q": "x"}]}]),
+        ),
+        ("more", json!(1)),
+    ] {
+        let mut body = ask(900.0, one.clone());
+        body[key] = bad;
+        let r = c.post(SITES, body.clone()).await;
+        assert_eq!((r.status, r.code()), (400, "bad_request".into()), "{body}");
+    }
+    let mut key = s.key(&mut c, json!({"scopes": ["tiles"]})).await;
+    assert_eq!(key.post(SITES, ask(900.0, one)).await.status, 403);
+}

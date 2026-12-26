@@ -834,6 +834,39 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/analytics/sites:
+    post:
+      tags: [map]
+      operationId: sites
+      summary: Что рядом с каждым жилым местом города
+      description: Для каждой ячейки H3 с жителями — сколько людей и объектов карты не дальше radius по прямой. Это числа, а не оценка места.
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SitesRequest' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Sites' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/statistics/{source}:
     get:
       tags: [map]
@@ -918,6 +951,43 @@ paths:
             application/json:
               example: {"routes": [{"distance": 268.79, "duration": 199.23, "geometry": [[76.94549662932938, 43.23833188200707], [76.9456021, 43.2383378]], "bbox": [76.94549662932938, 43.23833188200707, 76.9470715, 43.2389357], "legs": [{"distance": 268.79, "duration": 199.23, "steps": [{"maneuver": "depart", "modifier": null, "exit": null, "name": "", "ref": "", "distance": 79.15, "duration": 59.66, "position": [76.94549662932938, 43.23833188200707], "geometry_index": 0, "bearing_after": 85, "instruction": "Двигайтесь на восток"}]}], "relief": true, "elevation": {"distance": [0.0, 29.9], "height": [872.6, 873.0], "ascent": 0, "descent": 0, "min": 873, "max": 875}}], "waypoints": [{"position": [76.94549662932938, 43.23833188200707], "distance": 3.56, "name": ""}, {"position": [76.9470672, 43.2389357], "distance": 8.99, "name": ""}]}
               schema: { $ref: '#/components/schemas/RouteResponse' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/matrix:
+    post:
+      tags: [routing]
+      operationId: matrix
+      summary: Время и расстояние между многими точками
+      description: >-
+        Для выбора порядка объезда. Числа — те же, что у /route через эти точки, без линии и шагов. Точка без дороги — не
+        ошибка: у неё нет waypoint, и все её времена — null.
+      x-scope: "routing"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/DatasetQuery'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatrixRequest' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              example: {"durations": [[0, 612.4], [598.1, 0]], "distances": [[0, 5230.7], [5190.2, 0]], "waypoints": [{"position": [76.9455, 43.2383], "distance": 3.56, "name": "улица Абая"}, {"position": [76.8901, 43.2411], "distance": 12.1, "name": ""}]}
+              schema: { $ref: '#/components/schemas/MatrixResponse' }
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
@@ -3581,6 +3651,53 @@ components:
       type: string
       enum: [count, density, per_thousand, population, population_density]
       description: 'Объекты, объекты на км², объекты на 1000 жителей, жители, жители на км².'
+    SitesRequest:
+      type: object
+      required: [bbox, radius, groups]
+      additionalProperties: false
+      properties:
+        dataset: { type: [string, 'null'], description: 'Набор карты или world. Без него — как у /catalog/objects.' }
+        bbox: { type: array, items: { type: number }, minItems: 4, maxItems: 4, description: 'Запад, юг, восток, север; сторона не больше 0,8° широты (около 90 км).' }
+        radius: { type: number, minimum: 200, maximum: 3000, description: 'Метры по прямой.' }
+        groups:
+          type: array
+          minItems: 1
+          maxItems: 6
+          description: 'Объект нескольких слоёв группы считается один раз.'
+          items:
+            type: object
+            required: [id, layers]
+            additionalProperties: false
+            properties:
+              id: { type: string }
+              layers:
+                type: array
+                minItems: 1
+                description: 'Слои самой карты, без внешних источников.'
+                items:
+                  type: object
+                  required: [id]
+                  additionalProperties: false
+                  properties:
+                    id: { type: string }
+                    categories: { type: array, maxItems: 64, items: { type: string } }
+      example: { dataset: world, bbox: [76.7, 43.1, 77.1, 43.4], radius: 800, groups: [{ id: rivals, layers: [{ id: pharmacies }] }, { id: stops, layers: [{ id: transit }] }] }
+    Sites:
+      type: object
+      required: [resolution, radius, cells, centres, own, people, counts, nearest, totals, population, estimated, sources]
+      properties:
+        resolution: { type: integer, minimum: 0, maximum: 9 }
+        radius: { type: number }
+        cells: { type: array, maxItems: 20000, items: { type: string, pattern: '^8[0-9a-f]{14}$' }, description: 'Ячейки с жителями, центр которых в окне.' }
+        centres: { type: array, maxItems: 20000, items: { type: array, items: { type: number }, minItems: 2, maxItems: 2 }, description: 'Долгота и широта центра каждой ячейки.' }
+        own: { type: array, maxItems: 20000, items: { type: integer }, description: 'Жителей в самой ячейке.' }
+        people: { type: array, maxItems: 20000, items: { type: integer }, description: 'Жителей в ячейках, центр которых не дальше radius.' }
+        counts: { type: object, additionalProperties: { type: array, maxItems: 20000, items: { type: integer } }, description: 'По группам: объектов не дальше radius от центра.' }
+        nearest: { type: array, maxItems: 20000, items: { type: [integer, 'null'] }, description: 'Метров до ближайшего объекта первой группы; null — ближе radius нет.' }
+        totals: { type: object, additionalProperties: { type: integer }, description: 'Объектов каждой группы в окне.' }
+        population: { type: integer, description: 'Жителей в этих ячейках.' }
+        estimated: { type: boolean, description: 'Жители крупной ячейки источника разделены поровну.' }
+        sources: { type: array, items: { type: string }, description: 'Источники населения.' }
     HexesRequest:
       type: object
       required: [bbox]
@@ -4302,6 +4419,34 @@ components:
         avoid: { type: array, items: { type: string, enum: [motorway, unpaved, ferry] } }
         depart_bearing: { type: [number, 'null'], minimum: 0, maximum: 360 }
         vehicle: { oneOf: [{ $ref: '#/components/schemas/Vehicle' }, { type: 'null' }] }
+    MatrixRequest:
+      type: object
+      additionalProperties: false
+      required: [profile, points]
+      properties:
+        profile: { $ref: '#/components/schemas/Profile' }
+        points: { type: array, minItems: 2, maxItems: 30, items: { $ref: '#/components/schemas/LngLat' } }
+        sources: { type: [array, 'null'], maxItems: 30, description: Номера точек, от которых считать; без поля — от всех., items: { type: integer, minimum: 0 } }
+        lang: { $ref: '#/components/schemas/Lang' }
+        vehicle: { oneOf: [{ $ref: '#/components/schemas/Vehicle' }, { type: 'null' }] }
+    MatrixResponse:
+      type: object
+      required: [durations, distances, waypoints]
+      properties:
+        durations: { type: array, description: Секунды; строка — откуда, столбец — куда. null — пути нет., items: { type: array, items: { type: [number, 'null'] } } }
+        distances: { type: array, description: Метры., items: { type: array, items: { type: [number, 'null'] } } }
+        waypoints:
+          type: array
+          description: Место на дороге; null — дальше 5 км от подходящей дороги или нет данных о дорогах.
+          items:
+            oneOf:
+              - type: object
+                required: [position, distance, name]
+                properties:
+                  position: { $ref: '#/components/schemas/LngLat' }
+                  distance: { type: number, description: Метры от заданной точки до дороги. }
+                  name: { type: string }
+              - type: 'null'
     Vehicle:
       type: object
       description: Только для truck. Метры и тонны; что не задано — как у обычного тягача с полуприцепом.

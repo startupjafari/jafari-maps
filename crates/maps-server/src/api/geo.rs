@@ -2,24 +2,25 @@
 
 use super::world;
 use crate::App;
+use crate::auth::{Ip, Principal};
 use crate::data::{Dataset, DatasetInfo, TileSet};
 use crate::error::{ApiError, ApiResult, Body, Path, Query};
 use crate::features;
 use crate::terrain::{self, Elevation, Sampler};
 use crate::web::none_match;
 use crate::world::World;
-use crate::world::route::Crossing;
+use crate::world::route::{Crossing, Trouble};
 use crate::world::search::Found;
 use crate::world::tiles::{Damage, Kind, Source};
-use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
 use bytes::Bytes;
 use geobuild::territory::WORLD;
 use geocore::{Coord, TileId};
 use geosearch::{Hit, SearchQuery};
-use routing::{Lang, Route, RouteError, RouteRequest, Waypoint};
+use routing::{Cancel, Lang, Matrix, MatrixRequest, Route, RouteError, RouteRequest, Waypoint};
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -693,6 +694,71 @@ pub async fn route(
             Err(first_error.unwrap_or_else(ApiError::not_found))
         })
         .await?
+}
+
+/// Pairs of points that cost as much as one heavy request.
+const PAIRS: f64 = 100.0;
+
+/// Times between many places, for the order to visit them in.
+pub async fn matrix(
+    State(app): State<Arc<App>>,
+    Extension(who): Extension<Principal>,
+    Extension(ip): Extension<Ip>,
+    Query(q): Query<DatasetParam>,
+    Body(r): Body<MatrixRequest>,
+) -> ApiResult<Json<Matrix>> {
+    let refused = |e: &RouteError| {
+        let status = StatusCode::from_u16(e.status()).unwrap_or(StatusCode::BAD_REQUEST);
+        ApiError::new(status, e.code(), e.message(r.lang))
+    };
+    let most = routing::MAX_PLACES;
+    if !(2..=most).contains(&r.points.len()) || r.rows().len() > most {
+        return Err(ApiError::bad_request("a matrix needs 2 to 30 points"));
+    }
+    r.check().map_err(|e| refused(&e))?;
+    let toll = app.toll(&who, ip.0);
+    toll.open(&app)?;
+    let shared = app.clone();
+    let whole = world::whole(&app, q.dataset.as_deref())?;
+    let mut list = Vec::new();
+    if whole.is_none() {
+        let routing = |d: &Dataset| d.router.is_some();
+        let named = q.dataset.as_deref();
+        list = candidates(&app, named, None, routing, "no_routing_data")?.0;
+        let points = r.points.iter().map(|p| Coord::from_degrees(p[0], p[1]));
+        let points: Vec<_> = points.collect();
+        let inside = |d: &Arc<Dataset>| points.iter().filter(|p| d.bbox.contains(**p)).count();
+        // Stable: of those that cover as many the smaller stays first.
+        list.sort_by_key(|d| std::cmp::Reverse(inside(d)));
+        list.retain(|d| inside(d) > 0);
+        if list.is_empty() {
+            return Err(ApiError::new(
+                StatusCode::NOT_FOUND,
+                "outside_coverage",
+                "no dataset covers any of the points",
+            ));
+        }
+    }
+    let work = move |cancel: &Cancel| {
+        let pairs = r.rows().len() * r.points.len();
+        let found = match (&whole, list.first()) {
+            (Some(w), _) => w.matrix(&r, cancel).map_err(|t| match t {
+                Trouble::Route(n, e) => {
+                    route_error(n.map_or(&w.base, |n| &w.members[n]), e, r.lang)
+                }
+                Trouble::NoRoads(_) | Trouble::NoWay => ApiError::not_found(),
+            }),
+            (None, Some(d)) => {
+                let router = d.router.as_ref().ok_or_else(ApiError::not_found)?;
+                let found = router.matrix(&r, cancel);
+                found.map_err(|e| route_error(d, e, r.lang))
+            }
+            (None, None) => Err(ApiError::not_found()),
+        }?;
+        toll.pay(&shared, pairs as f64 / PAIRS);
+        Ok(Json(found))
+    };
+    app.route_pool.run_with(work).await?
 }
 
 /// The answer of one dataset. `base` has the heights where it has none.

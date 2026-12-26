@@ -16,6 +16,7 @@ mod guide;
 mod heap;
 mod heights;
 mod import;
+mod matrix;
 mod over;
 mod pages;
 mod phrases;
@@ -38,6 +39,7 @@ pub use build::{ProfileStats, Stats, build};
 pub use cancel::Cancel;
 pub use gates::Gate;
 pub use heights::TerrainStats;
+pub use matrix::{MAX_PLACES, Matrix, MatrixRequest};
 pub use phrases::Lang;
 pub use reach::{Aim, Door, Found, Reach, Spot};
 pub use route::{

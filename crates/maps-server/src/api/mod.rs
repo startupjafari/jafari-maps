@@ -13,6 +13,7 @@ pub mod hub;
 pub mod live;
 pub mod manage;
 pub mod personal;
+pub mod sites;
 pub mod sources;
 pub mod statistics;
 pub mod system;

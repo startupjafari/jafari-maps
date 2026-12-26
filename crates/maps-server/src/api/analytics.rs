@@ -190,7 +190,7 @@ impl Cache {
 
 /// The layer of population of a source: its objects are cells of H3 with the
 /// number of people. Any such source will do, also one of the administrator.
-fn counts_people(s: &SourceState) -> bool {
+pub(super) fn counts_people(s: &SourceState) -> bool {
     let d = &s.definition;
     d.theme == "population"
         && s.current.is_some()
@@ -206,7 +206,7 @@ fn state(s: &SourceState) -> ApiResult<String> {
 
 /// Which of the sources count in a window: of the packed ones only the finest
 /// that has all of it, or else the finest that has some.
-fn counting(all: Vec<&Arc<SourceState>>, window: Bounds) -> Vec<&Arc<SourceState>> {
+pub(super) fn counting(all: Vec<&Arc<SourceState>>, window: Bounds) -> Vec<&Arc<SourceState>> {
     let [w, s, e, n] = window;
     let rank = |d: &Definition| {
         let [west, south, east, north] = d.bbox;
@@ -248,7 +248,11 @@ pub fn prepare(app: &App) {
 }
 
 /// Blocking. The cells are read once for a version of the sources.
-fn people(app: &App, sources: &[&Arc<SourceState>], toll: Option<&Toll>) -> ApiResult<Arc<People>> {
+pub(super) fn people(
+    app: &App,
+    sources: &[&Arc<SourceState>],
+    toll: Option<&Toll>,
+) -> ApiResult<Arc<People>> {
     let key = sources
         .iter()
         .map(|s| state(s))

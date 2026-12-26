@@ -109,8 +109,9 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `GET /api/v1/search`, `/reverse`, `/features/{dataset}/{id}` | `search` |
 | `GET /api/v1/catalog`, `/catalog/objects`, `/statistics/{source}`, `/statistics/{source}/borders` | `search` |
 | `POST /api/v1/analytics/hexes` | `search` |
+| `POST /api/v1/analytics/sites` | `search` |
 | `GET /api/v1/assistant`, `POST /api/v1/assistant/plan`, `POST /api/v1/assistant/answer` | `search` |
-| `POST /api/v1/route` | `routing` |
+| `POST /api/v1/route`, `POST /api/v1/matrix` | `routing` |
 
 - **Наборы данных.** `capabilities` перечисляет только то, что построено и открылось: `tiles`, `search`, `routing`,
   `terrain`, а также `features` — готовы карточки объектов (индекс к ним сервер строит сам при первом открытии набора).
@@ -140,6 +141,10 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 - **Грузовик.** Профиль `truck` принимает `vehicle: {height, width, length, weight, axle_load, hazmat}` — метры и тонны, все
   поля необязательны; умолчания и учитываемые ограничения — в [`ROUTING.md`](ROUTING.md). `vehicle` с другим профилем или
   невозможные размеры — `400 bad_vehicle`; в графе нет профиля — `404 no_profile`.
+- **Матрица времён.** `POST /matrix` — `{profile, points, sources?, lang?, vehicle?}`: секунды `durations[откуда][куда]` и метры `distances` между 2–30 точками, то есть
+  то, по чему выбирают порядок объезда. Числа — те же, что у `/route` через эти точки, без линии и шагов. `sources` — номера точек, от которых считать: дальние поездки
+  удобнее просить частями, срок расчёта у запроса один. Точка дальше 5 км от дороги или в стране без графа — не ошибка: `waypoints[i]` и её времена — `null`. Через границы
+  считает набор `world`. Каждые 100 пар стоят ещё одного тяжёлого запроса. `avoid` здесь нет.
 - **Пробок нет**: `duration` — по разрешённым скоростям и типу дороги.
 
 ### Каталог слоёв
@@ -193,6 +198,20 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 - **`partial`** — часть стран ещё готовится, спросите ещё раз. **`truncated`** — у источника больше 500 000 объектов в окне, взяты первые.
 - **Права** — те же, что у `/catalog/objects`: недоступного слоя просто нет в `layers`. Ответ имеет `ETag` и `private, no-cache`, сжимается gzip;
   с тем же `If-None-Match` приходит `304`, хотя запрос — `POST`.
+
+`POST /analytics/sites` — что рядом с каждым жилым местом города: основа для вопросов «где открыть аптеку» и «где не хватает школ».
+
+```json
+{ "dataset": "world", "bbox": [76.7, 43.1, 77.1, 43.4], "radius": 800,
+  "groups": [{ "id": "rivals", "layers": [{ "id": "pharmacies" }] }, { "id": "stops", "layers": [{ "id": "transit" }] }] }
+```
+
+- **Ячейки** — H3 разрешения 9 (сторона около 200 м) с жителями, центр которых в окне; для каждой `own` — жителей в ней самой, `people` и `counts` по группам не дальше `radius` (200–3000 м)
+  **по прямой** от центра, `nearest` — метров до ближайшего объекта первой группы (`null` — ближе `radius` нет). Больше 20 000 ячеек — сетка грубее.
+- **Группы** — от 1 до 6, только слои самой карты. Объект двух слоёв одной группы считается один раз. `totals` и `population` — всего в окне.
+- **Оценки места здесь нет**: её правила и веса — у того, кто спрашивает, и показываются человеку. Населения нет — `409 no_population_data`, слои ещё
+  готовятся — `503 preparing`: половина аптек дала бы неверный совет.
+- **Окно** — не больше 0,8° широты на сторону (около 90 км), иначе `400`.
 
 ### Просьбы обычными словами (Jafari Nano)
 

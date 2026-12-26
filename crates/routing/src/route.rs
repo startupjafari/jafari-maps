@@ -150,6 +150,8 @@ pub enum RouteError {
     TooFewPoints,
     #[error("at most {MAX_POINTS} points are allowed")]
     TooManyPoints,
+    #[error("at most {} points are allowed", crate::matrix::MAX_PLACES)]
+    TooManyPlaces,
     #[error("point {0} is not a valid position")]
     BadPoint(usize),
     #[error("depart_bearing must be between 0 and 360")]
@@ -184,7 +186,7 @@ impl RouteError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::TooFewPoints => "too_few_points",
-            Self::TooManyPoints => "too_many_points",
+            Self::TooManyPoints | Self::TooManyPlaces => "too_many_points",
             Self::BadPoint(_) => "bad_point",
             Self::BadBearing => "bad_bearing",
             Self::PointTooFar(_) => "point_too_far",
@@ -222,6 +224,11 @@ impl RouteError {
                 "Нүктелер тым көп: ең көбі 25",
                 "Слишком много точек: не больше 25",
                 "Too many points: 25 at most",
+            ),
+            Self::TooManyPlaces => text(
+                "Нүктелер тым көп: ең көбі 30",
+                "Слишком много точек: не больше 30",
+                "Too many points: 30 at most",
             ),
             Self::BadPoint(_) => text(
                 "Нүктенің координаттары қате",
@@ -321,7 +328,7 @@ impl Piece {
         self.end = Some(end);
     }
 
-    fn part(&self) -> f64 {
+    pub(crate) fn part(&self) -> f64 {
         let a = self.start.map_or(0.0, |c| c.along(self.segment));
         let b = self.end.map_or(1.0, |c| c.along(self.segment));
         (b - a).max(0.0)
@@ -338,7 +345,7 @@ pub struct Router {
 }
 
 thread_local! {
-    static SPACE: RefCell<Space> = RefCell::default();
+    pub(crate) static SPACE: RefCell<Space> = RefCell::default();
 }
 
 pub(crate) struct Engine<'a> {
@@ -518,6 +525,21 @@ impl Router {
         })
     }
 
+    /// The same for what a client has asked for.
+    pub(crate) fn asked(
+        &self,
+        profile: Profile,
+        vehicle: Option<Vehicle>,
+    ) -> Result<Engine<'_>, RouteError> {
+        if vehicle.is_some_and(|v| profile != Profile::Truck || v.load().is_none()) {
+            return Err(RouteError::BadVehicle);
+        }
+        if !self.has(profile) {
+            return Err(RouteError::NoProfile(profile));
+        }
+        self.engine(profile, vehicle)
+    }
+
     pub fn route(&self, r: &RouteRequest) -> Result<RouteResponse, RouteError> {
         self.route_with(r, &Cancel::default())
     }
@@ -545,18 +567,10 @@ impl Router {
         {
             return Err(RouteError::BadBearing);
         }
-        if r.vehicle
-            .is_some_and(|v| r.profile != Profile::Truck || v.load().is_none())
-        {
-            return Err(RouteError::BadVehicle);
-        }
-        if !self.has(r.profile) {
-            return Err(RouteError::NoProfile(r.profile));
-        }
+        let engine = self.asked(r.profile, r.vehicle)?;
         if cancel.is_cancelled() {
             return Err(RouteError::Timeout);
         }
-        let engine = self.engine(r.profile, r.vehicle)?;
         SPACE.with_borrow_mut(|space| engine.route(space, r, cancel))
     }
 }
@@ -632,7 +646,7 @@ impl Engine<'_> {
 
     /// Directions in which a snapped point can be left (`end == 0`) or
     /// reached (`end == 1`).
-    fn directions(&self, segment: u32, end: usize, islands: bool) -> Vec<u32> {
+    pub(crate) fn directions(&self, segment: u32, end: usize, islands: bool) -> Vec<u32> {
         let bits = self.view.snap(segment);
         (0..2)
             .filter(|&dir| {
@@ -643,7 +657,7 @@ impl Engine<'_> {
             .collect()
     }
 
-    fn snap(
+    pub(crate) fn snap(
         &self,
         p: [f64; 2],
         ends: &[usize],
@@ -898,7 +912,7 @@ impl Engine<'_> {
 
     /// Routes between two snapped points, best first.
     #[allow(clippy::too_many_arguments)]
-    fn leg(
+    pub(crate) fn leg(
         &self,
         space: &mut Space,
         search: &Search,
@@ -1041,7 +1055,7 @@ impl Engine<'_> {
         Ok(line)
     }
 
-    fn seconds(&self, p: &Piece) -> Result<f64, Damaged> {
+    pub(crate) fn seconds(&self, p: &Piece) -> Result<f64, Damaged> {
         let s = &self.view.seg(p.segment)?;
         let grade = self.view.grade(p.segment, self.profile)?;
         let dir = (p.segment & 1) as usize;

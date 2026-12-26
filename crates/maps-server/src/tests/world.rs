@@ -687,6 +687,21 @@ async fn routes_over_a_border() {
             .json();
         assert_eq!(a, b);
 
+        // Times between many places over the same border; what is at sea or
+        // in a country without roads has none.
+        let points = json!([at(0.0), at(4000.0), at(-1000.0), [2.35, 48.85]]);
+        let ask = json!({"profile": "car", "points": points});
+        let r = c.post("/api/v1/matrix?dataset=world", ask).await;
+        assert_eq!(r.status, 200, "{r:?}");
+        let r = r.json();
+        let metres = |a: usize, b: usize| r["distances"][a][b].as_f64().unwrap();
+        for (a, b, d) in [(0, 1, 4000.0), (1, 2, 5000.0), (2, 0, 1000.0), (1, 1, 0.0)] {
+            assert!((metres(a, b) - d).abs() < 10.0, "{a} {b} {r}");
+        }
+        assert_eq!(r["durations"][0][3], Value::Null);
+        assert_eq!(r["waypoints"][3], Value::Null);
+        assert_eq!(r["durations"][3], json!([null, null, null, null]));
+
         let r = c.post(route, body(json!([at(0.0), [2.35, 48.85]]))).await;
         assert_eq!((r.status, r.code().as_str()), (404, "no_routing_data"));
         let r = c.post(route, body(json!([at(0.0), [89.0, 49.0]]))).await;

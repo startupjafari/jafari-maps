@@ -464,6 +464,49 @@ async fn search_reverse_and_routes() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn times_between_many_places() {
+    let s = TestServer::with(|d, _| {
+        publish_full(&d.join("data"), "kz", "1");
+    })
+    .await;
+    let mut c = s.client();
+    let map = Map::default();
+    let (a, b) = (map.position(0.0, 0.0), map.position(500.0, 500.0));
+    let body = |points: Value| json!({"profile": "car", "points": points, "lang": "en"});
+    for path in ["/api/v1/matrix", "/api/v1/matrix?dataset=kz"] {
+        let r = c.post(path, body(json!([a, b, [10, 10]]))).await;
+        assert_eq!(r.status, 200, "{r:?}");
+        let r = r.json();
+        let d = r["distances"][0][1].as_f64().unwrap();
+        assert!((d - 1000.0).abs() < 5.0, "{r}");
+        assert_eq!(r["durations"][0][0], 0.0);
+        assert_eq!(
+            (&r["durations"][2][0], &r["waypoints"][2]),
+            (&Value::Null, &Value::Null)
+        );
+    }
+    let mut one = body(json!([a, b]));
+    one["sources"] = json!([1]);
+    let r = c.post("/api/v1/matrix", one).await.json();
+    assert_eq!(r["durations"].as_array().unwrap().len(), 1);
+    for (points, status, code) in [
+        (json!([a]), 400, "bad_request"),
+        (json!([a, [200, 0]]), 400, "bad_point"),
+        (json!([[10, 10], [11, 11]]), 404, "outside_coverage"),
+        (json!(vec![a; 31]), 400, "bad_request"),
+    ] {
+        let r = c.post("/api/v1/matrix", body(points.clone())).await;
+        assert_eq!((r.status, r.code().as_str()), (status, code), "{points}");
+    }
+    let odd = json!({"profile": "car", "points": [a, b], "avoid": ["ferry"]});
+    assert_eq!(c.post("/api/v1/matrix", odd).await.code(), "bad_request");
+    let r = c
+        .post("/api/v1/matrix?dataset=moon", body(json!([a, b])))
+        .await;
+    assert_eq!((r.status, r.code().as_str()), (404, "unknown_dataset"));
+}
+
 /// Sources that may not be merged stay in files of their own.
 #[tokio::test(flavor = "multi_thread")]
 async fn separate_sources_are_searched_and_shown_together() {
