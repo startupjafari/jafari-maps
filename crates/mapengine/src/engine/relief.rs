@@ -202,7 +202,9 @@ impl Engine {
     /// `None`: there is no tile, or it is damaged.
     pub fn terrain_ready(&mut self, id: TileId, tile: Option<Terrain>) {
         // One that is loaded ahead changes nothing on the screen.
-        let unseen = self.terrain_wanted.is_empty() && !self.dirty && id.z <= BASE;
+        let calm = self.terrain_wanted.is_empty() && !self.dirty && id.z <= BASE;
+        let unseen = calm || self.soon_terrain.contains(&id) && !self.terrain_wanted.contains(&id);
+        self.soon_terrain.retain(|w| *w != id);
         self.terrain_wanted.retain(|w| *w != id);
         if let Some(t) = &mut self.terrain {
             t.arrived(id, tile, self.frame);

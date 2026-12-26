@@ -278,6 +278,7 @@ mod tests {
             ("flyers", include_str!("../shaders/flyers.wgsl")),
             ("heat", include_str!("../shaders/heat.wgsl")),
             ("hexes", include_str!("../shaders/hexes.wgsl")),
+            ("moments", include_str!("../shaders/moments.wgsl")),
             ("wind", include_str!("../shaders/wind.wgsl")),
         ] {
             let source = crate::shaders::with_common(&whole(text));

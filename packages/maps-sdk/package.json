@@ -30,7 +30,7 @@
     "build": "node scripts/build.mjs",
     "build:ts": "node scripts/build.mjs --ts-only",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --test-timeout=10000 test/unit.test.mjs test/styles.test.mjs test/effects.test.mjs test/play.test.mjs test/flyers.test.mjs",
+    "test": "node --test --test-timeout=10000 test/unit.test.mjs test/styles.test.mjs test/effects.test.mjs test/play.test.mjs test/flyers.test.mjs test/events.test.mjs",
     "test:browser": "node test/browser.mjs",
     "test:effects": "node test/effects.mjs",
     "test:scene": "node test/scene.mjs"

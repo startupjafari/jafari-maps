@@ -285,8 +285,13 @@ impl Engine {
     /// True when everything the view needs is loaded and drawn. Motion of the
     /// background does not matter.
     pub fn idle(&self) -> bool {
-        !self.changing()
-            && self.wanted.is_empty()
+        !self.changing() && self.complete()
+    }
+
+    /// Everything the view of the last frame needs is there, whether the
+    /// camera moves or not.
+    pub fn complete(&self) -> bool {
+        self.wanted.is_empty()
             && self.terrain_wanted.is_empty()
             && self.contours_wanted.is_empty()
             && self.pictures.complete()

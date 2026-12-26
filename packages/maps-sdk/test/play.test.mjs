@@ -194,3 +194,23 @@ test('the legend of slopes has the colours of the map', () => {
     assert.deepEqual(SLOPE_CLASSES[theme].map((c) => c.color), inks.slice(i * 5, i * 5 + 5));
   }
 });
+
+test('a pause goes by the clock of whoever leads the show', async () => {
+  const s = stage();
+  let now = 50_000;
+  const o = {};
+  const p = new Player(checkShots([{ ms: 0, hold: 1000 }, { zoom: 9, ms: 0 }], o, moment), o, { ...Object.fromEntries(['engine', 'camera', 'reduced', 'sun', 'shine', 'wake'].map((k) => [k, s[k]])), now: () => now });
+  p.step(now);
+  // 600 ms of a film have passed, whatever the computer needed for them.
+  now += 600;
+  p.pause(true);
+  now += 90_000;
+  p.pause(false);
+  p.step(now);
+  p.step(now + 300);
+  assert.equal(s.pose[2], 3);
+  p.step(now + 420);
+  p.step(now + 436);
+  assert.equal(s.pose[2], 9);
+  assert.equal(await how(p), 'finished');
+});

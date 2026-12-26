@@ -1,19 +1,22 @@
 //! Tiles of the map: arrival, choice for a view, eviction.
 
 use super::Engine;
-use crate::camera::{View, World};
+use crate::camera::{Camera, View, World};
 use crate::cover::{Coverage, Piece, Placement, WORLD_ZOOM, base, cover, resolve};
 use crate::prepare::{Block, LabelSource, Prepared, prepare_blob};
 use crate::relief;
 use crate::render::GpuTile;
 use geocore::TileId;
 use geoformat::tile::Tile;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// Tiles of the map and of the heights down to this zoom are loaded before they
 /// are seen and never leave: a fast zoom out ends on a whole globe. Five of
 /// each kind.
 pub(super) const BASE: u8 = 1;
+/// As many tiles of a kind are loaded for places the camera will come to.
+const SOON: usize = 160;
 
 pub(super) enum Slot {
     Ready(Box<Loaded>),
@@ -55,19 +58,46 @@ impl Engine {
             max: World { x: 1.0, y: 1.0 },
             ..self.data
         };
-        base(&world, BASE)
-            .filter(|id| !self.tiles.contains_key(id) && !self.wanted.contains(id))
-            .collect()
+        let new = |id: &TileId| !self.tiles.contains_key(id) && !self.wanted.contains(id);
+        let overview = base(&world, BASE).filter(new);
+        let soon = self.soon.iter().copied().filter(new);
+        overview.chain(soon.filter(|id| id.z > BASE)).collect()
     }
 
     /// The same for the heights.
     pub fn terrain_ahead(&self) -> Vec<TileId> {
         let store = self.terrain.as_ref().filter(|_| self.relief_shown());
         store.map_or(Vec::new(), |s| {
-            base(&s.data, BASE)
-                .filter(|id| !s.tiles.contains_key(id) && !self.terrain_wanted.contains(id))
-                .collect()
+            let new = |id: &TileId| !s.tiles.contains_key(id) && !self.terrain_wanted.contains(id);
+            let overview = base(&s.data, BASE).filter(new);
+            let soon = self.soon_terrain.iter().copied().filter(new);
+            overview.chain(soon.filter(|id| id.z > BASE)).collect()
         })
+    }
+
+    /// The camera will come to these places: their tiles are loaded once
+    /// nothing on the screen is waited for. Another call forgets the last one.
+    pub fn expect(&mut self, cameras: &[Camera]) {
+        let mut soon: Vec<TileId> = Vec::new();
+        let mut heights: Vec<TileId> = Vec::new();
+        for c in cameras {
+            let c = c.sanitized(&self.viewport, self.projection);
+            let view = View::new(c, self.viewport, self.projection);
+            soon.extend(
+                cover(&view, &self.data)
+                    .iter()
+                    .map(|p| self.data.source(p.id)),
+            );
+            if let Some(s) = self.terrain.as_ref().filter(|_| self.relief_shown()) {
+                heights.extend(s.wanted(&s.places(&view, false)));
+            }
+        }
+        for list in [&mut soon, &mut heights] {
+            let mut seen = HashSet::new();
+            list.retain(|id| seen.insert(*id));
+            list.truncate(SOON);
+        }
+        (self.soon, self.soon_terrain) = (soon, heights);
     }
 
     /// A tile prepared by [`crate::prepare::prepare`] elsewhere.
@@ -111,7 +141,10 @@ impl Engine {
 
     pub(super) fn arrived(&mut self, id: TileId, s: Slot) {
         // One that is loaded ahead changes nothing on the screen.
-        let unseen = self.wanted.is_empty() && !self.dirty && id.z <= BASE;
+        let calm = self.wanted.is_empty() && !self.dirty && id.z <= BASE;
+        let unseen = calm || self.soon.contains(&id) && !self.wanted.contains(&id);
+        // Once: one that had to make room again is not asked for before it is seen.
+        self.soon.retain(|w| *w != id);
         self.wanted.retain(|w| *w != id);
         self.tiles.insert(id, s);
         self.decoded.retain(|d| d.0 != id);

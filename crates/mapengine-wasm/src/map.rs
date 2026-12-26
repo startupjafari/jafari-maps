@@ -249,6 +249,11 @@ impl Map {
         self.engine.idle()
     }
 
+    /// Everything the view needs is loaded, whether something moves or not.
+    pub fn complete(&self) -> bool {
+        self.engine.complete()
+    }
+
     // ------------------------------------------------------------ camera --
 
     /// lng, lat, zoom, bearing, pitch.

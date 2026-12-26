@@ -9,6 +9,7 @@ use mapengine::effects::Profile;
 use mapengine::effects::flow::Flows;
 use mapengine::effects::heat::Points;
 use mapengine::effects::hexes::Cells;
+use mapengine::effects::moments::{Moment, Moments};
 use mapengine::effects::wind::{Field, Wind};
 use mapengine::relief::Relief;
 
@@ -120,7 +121,23 @@ fn steady(u: f32, v: f32) -> Field {
 
 type Turn = fn(&mut Bench, bool);
 
-const ALL: [(&str, Turn); 4] = [
+fn events(points: Vec<[f64; 2]>, flare: f32) -> Moments {
+    let n = points.len();
+    Moments {
+        points,
+        times: (0..n).map(|i| i as f32 * 10.0).collect(),
+        widths: vec![12.0; n],
+        flares: vec![flare; n],
+        colors: vec![[255, 60, 0, 255]; n],
+        order: 0,
+    }
+}
+
+const ALL: [(&str, Turn); 5] = [
+    ("events", |b, on| {
+        let data = on.then(|| events(vec![HOME], 20.0));
+        b.engine.set_moments("a", data.as_ref());
+    }),
     ("hexes", |b, on| {
         let data = on.then(|| cells(HOME, 4, 3, 50_000.0));
         b.engine.set_hexes("a", data);
@@ -511,4 +528,61 @@ fn several_layers_are_kept_apart() {
     b.engine.set_hexes("nobody", None);
     settle(&mut b);
     assert_eq!(b.engine.gpu_bytes(), empty);
+}
+
+#[test]
+fn events_come_in_their_order_and_flare_up() {
+    let east = [HOME[0] + 1.5, HOME[1]];
+    for (zoom, globe) in [(6.0, false), (6.0, true)] {
+        let mut b = bench(HOME, zoom, 0.0, globe);
+        let empty = b.picture();
+        b.engine
+            .set_moments("a", Some(&events(vec![east, HOME], 30.0)));
+        let moment = |at| Moment {
+            at,
+            flare: 4.0,
+            rest: 0.5,
+        };
+        b.engine.show_moment("a", moment(-1.0));
+        settle(&mut b);
+        assert!(b.picture() == empty, "nothing has happened yet");
+        assert!(!b.engine.needs_frame());
+        // The flare of the first one, wider than what stays of it.
+        b.engine.show_moment("a", moment(2.0));
+        assert!(b.engine.needs_frame());
+        settle(&mut b);
+        let (wide, [x, y]) = changed(&empty, &b.picture());
+        assert!(x > 170.0 && (y - 150.0).abs() < 6.0, "{x} {y}");
+        b.engine.show_moment("a", moment(8.0));
+        settle(&mut b);
+        let (small, _) = changed(&empty, &b.picture());
+        assert!(small > 80 && wide > small * 3, "{wide} {small}");
+        // Both, and back again: the time may be turned.
+        b.engine.show_moment("a", moment(60.0));
+        settle(&mut b);
+        let (two, [x, _]) = changed(&empty, &b.picture());
+        assert!(two > small * 3 / 2 && x < 230.0, "{two} {x}");
+        b.engine.show_moment("a", moment(-1.0));
+        settle(&mut b);
+        assert!(b.picture() == empty);
+        // The same moment asks for no frame.
+        b.engine.show_moment("a", moment(-1.0));
+        assert!(!b.engine.needs_frame());
+        // Asked by the user: no flare, the event is there at once.
+        b.engine.set_reduced_motion(true);
+        b.engine.show_moment("a", moment(0.5));
+        settle(&mut b);
+        assert!(changed(&empty, &b.picture()).0 <= small);
+    }
+}
+
+#[test]
+fn events_behind_the_globe_are_not_seen() {
+    let mut b = bench(HOME, 2.0, 0.0, true);
+    let empty = b.picture();
+    let away = [HOME[0] - 180.0, -HOME[1]];
+    b.engine
+        .set_moments("a", Some(&events(vec![away; 50], 30.0)));
+    settle(&mut b);
+    assert!(b.picture() == empty);
 }

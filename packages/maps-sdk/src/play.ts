@@ -56,6 +56,8 @@ export interface Stage {
   sun(): Date | null;
   shine(at: Date): void;
   wake(): void;
+  /** `performance.now()`, or the clock of a recording. */
+  now?(): number;
 }
 
 /** Sets off and arrives softly, even between. */
@@ -103,7 +105,7 @@ export class Player implements Playback {
 
   pause(on: boolean): void {
     if (this.over || on === this.paused) return;
-    const now = performance.now();
+    const now = this.stage.now?.() ?? performance.now();
     if (on && !this.way && this.last !== null) this.spent += Math.max(now - this.last, 0);
     this.paused = on;
     this.last = null;

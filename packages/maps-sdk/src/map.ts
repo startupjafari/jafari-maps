@@ -7,6 +7,7 @@ import { TileLoader, WorkerPool } from './loader.js';
 import { checkClasses } from './names.js';
 import { type FlatOverlay, flatten } from './overlay.js';
 import { type Thematic, checkThematic, isThematic, pushThematic } from './thematic.js';
+import { type FlatMoment, checkMoment, pushMoment } from './moments.js';
 import { type Wind, checkWind, pushWind } from './wind.js';
 import { type FlatPicture, PictureLoader, checkPicture, sameTiles } from './picture.js';
 import { type FlatPalette, flattenPalettes } from './palette.js';
@@ -15,7 +16,7 @@ import { QUALITY_OF, Sharpness } from './quality.js';
 import { type StyleSheet, sheetOf } from './styles.js';
 import type {
   AircraftFix, Atmosphere, Bounds, BuildingColors, Camera, FlyerPlace, FlyerRef, ImageOverlay, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, MapStyle, Marker, MarkerOptions,
-  Overlay, OverlayHit, Padding, Palette, PickedFeature, Playback, Profile, Projection, Quality, Relief, SatelliteOrbit, ShipFix, Shot, Theme, WindField,
+  Overlay, OverlayHit, Padding, Palette, PickedFeature, Playback, Profile, Projection, Quality, Recording, Relief, SatelliteOrbit, ShipFix, Shot, Theme, WindField,
 } from './types.js';
 
 const LABEL: Record<Language, string> = { kk: 'Карта', ru: 'Карта', en: 'Map' };
@@ -42,6 +43,8 @@ interface Look {
   overlays: Map<string, FlatOverlay>;
   overlayOpacity: Map<string, number>;
   thematic: Map<string, Thematic>;
+  /** Of overlays of events. */
+  moments: Map<string, FlatMoment>;
   wind: Wind | null;
   flyers: FlatFlyers;
   classes: Map<string, number>;
@@ -106,6 +109,8 @@ class WebMap implements JafariMap {
   private readonly off = new AbortController();
   private observer: ResizeObserver | null = null;
   private size = { width: 1, height: 1, ratio: 1 };
+  /** While somebody films the map: its size and its clock. */
+  private film: { width: number; height: number; ratio: number; now: number } | null = null;
 
   private raf = 0;
   private dead = false;
@@ -156,6 +161,7 @@ class WebMap implements JafariMap {
       overlays: new Map(),
       overlayOpacity: new Map(),
       thematic: new Map(),
+      moments: new Map(),
       wind: null,
       flyers: { satellites: null, aircraft: null, ships: null, chosen: null },
       classes: new Map(),
@@ -314,7 +320,7 @@ class WebMap implements JafariMap {
     for (const [name, v] of l.classes) engine.set_class_opacity([name], v);
     for (const [id, p] of l.pictures) this.pushPicture(engine, id, p, true);
     engine.set_profile(LEVEL[l.quality]);
-    for (const [id, o] of l.thematic) pushThematic(engine, id, o);
+    for (const [id, o] of l.thematic) this.pushThematic(engine, id, o);
     if (l.wind) pushWind(engine, l.wind, 0);
     pushFlyers(engine, l.flyers);
     for (const [id, v] of l.overlayOpacity) this.pushOpacity(engine, id, v);
@@ -377,7 +383,7 @@ class WebMap implements JafariMap {
   // ----------------------------------------------------------- frames --
 
   private wake(): void {
-    if (this.raf || this.dead || this.recovering || this.broken) return;
+    if (this.raf || this.film || this.dead || this.recovering || this.broken) return;
     this.raf = requestAnimationFrame((t) => {
       this.raf = 0;
       this.draw(t);
@@ -385,7 +391,7 @@ class WebMap implements JafariMap {
   }
 
   private draw(now: number): void {
-    if (this.dead || this.recovering || this.broken) return;
+    if (this.film || this.dead || this.recovering || this.broken) return;
     // requestAnimationFrame may lag behind the clock used for gestures.
     now = Math.max(now, performance.now() - 32);
     try {
@@ -436,6 +442,7 @@ class WebMap implements JafariMap {
       if (this.sharpness.rest(false)) this.refit(performance.now());
       return;
     }
+    if (this.film) return;
     this.resting = setTimeout(() => {
       // What moves over a standing map is drawn all the time.
       if (this.dead || this.recovering || this.broken || this.moving || this.engine.ambient()) return;
@@ -479,6 +486,7 @@ class WebMap implements JafariMap {
   }
 
   private measure(): void {
+    if (this.film) return void (this.size = { width: this.film.width, height: this.film.height, ratio: this.film.ratio });
     const r = this.o.container.getBoundingClientRect();
     this.sharpness.moved(devicePixelRatio);
     this.size = { width: Math.max(r.width, 1), height: Math.max(r.height, 1), ratio: this.sharpness.ratio };
@@ -565,13 +573,24 @@ class WebMap implements JafariMap {
   easeTo(c: Partial<Camera>, ms = 500): void {
     const v = this.merge(c, this.engine.target());
     this.show?.stop();
-    this.set((e) => e.ease(...v, performance.now(), ms));
+    this.set((e) => e.ease(...v, this.now(), ms));
   }
 
   flyTo(c: Partial<Camera>): void {
     const v = this.merge(c, this.engine.target());
     this.show?.stop();
-    this.set((e) => e.fly(...v, performance.now()));
+    this.set((e) => e.fly(...v, this.now()));
+  }
+
+  private now(): number {
+    return this.film?.now ?? performance.now();
+  }
+
+  prepare(cameras: readonly Partial<Camera>[]): void {
+    if (!Array.isArray(cameras) || cameras.length > 32) throw new TypeError('prepare takes at most 32 cameras');
+    const from = this.engine.camera();
+    const all = Float64Array.from(cameras.flatMap((c) => this.merge(c, from)));
+    this.set((e) => e.expect(all));
   }
 
   fitBounds(b: Bounds, o: { padding?: number | Padding; maxZoom?: number } = {}): void {
@@ -836,6 +855,7 @@ class WebMap implements JafariMap {
       },
       shine: (at) => this.ambience.shineAt(at),
       wake: () => this.wake(),
+      now: () => this.now(),
     });
     if (this.dead || this.broken) show.stop();
     else this.show = show;
@@ -869,6 +889,7 @@ class WebMap implements JafariMap {
     if (overlays.has(id) && !(fresh && 'kind' in fresh)) this.set((e) => e.remove_overlay(id));
     if (thematic.has(id) && thematic.get(id)!.type !== o?.type) this.set((e) => e.remove_thematic(id));
     const known = overlays.delete(id) || thematic.delete(id);
+    if (!(fresh && !('kind' in fresh) && fresh.type === 'events')) this.look.moments.delete(id);
     if (!fresh) {
       if (known && !this.look.pictures.has(id)) this.look.overlayOpacity.delete(id);
       return;
@@ -877,10 +898,25 @@ class WebMap implements JafariMap {
     else thematic.set(id, fresh);
     this.set((e) => {
       if ('kind' in fresh) this.pushOverlay(e, id, fresh);
-      else pushThematic(e, id, fresh);
+      else this.pushThematic(e, id, fresh);
       const v = this.look.overlayOpacity.get(id);
       if (v !== undefined) this.pushOpacity(e, id, v);
     });
+  }
+
+  private pushThematic(e: Engine, id: string, o: Thematic): void {
+    pushThematic(e, id, o);
+    const m = this.look.moments.get(id);
+    // The start of the times may be another one than that of the old events.
+    if (m && o.type === 'events') pushMoment(e, id, o, m);
+  }
+
+  setOverlayTime(id: string, at: number, o?: { flare?: number; rest?: number }): void {
+    const m = checkMoment(at, o);
+    const events = this.look.thematic.get(id);
+    if (this.dead || events?.type !== 'events') return;
+    this.look.moments.set(id, m);
+    this.set((e) => pushMoment(e, id, events, m));
   }
 
   private pushOpacity(e: Engine, id: string, v: number): void {
@@ -1050,8 +1086,75 @@ class WebMap implements JafariMap {
     });
   }
 
+  record(o: { width: number; height: number; ratio?: number }): Recording {
+    if (this.dead || this.broken) throw new Error('The map cannot be drawn');
+    if (this.film) throw new Error('The map is being recorded already');
+    const side = (name: 'width' | 'height') => {
+      const v = o[name];
+      if (!(Number.isInteger(v) && v >= 16 && v <= 4096)) throw new TypeError(`${name} is a whole number from 16 to 4096`);
+      return v;
+    };
+    const ratio = o.ratio ?? 1;
+    if (!(typeof ratio === 'number' && ratio >= 0.5 && ratio <= 4)) throw new TypeError('ratio is a number from 0.5 to 4');
+    const start = performance.now();
+    const film = { width: side('width'), height: side('height'), ratio, now: start };
+    const refit = () => {
+      this.measure();
+      if (!this.recovering && !this.broken) this.engine.resize(this.size.width, this.size.height, this.size.ratio);
+      this.canvas.style.objectFit = this.film ? 'contain' : '';
+    };
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    clearTimeout(this.resting);
+    this.film = film;
+    // Elements of the page have their places in another picture, and a gesture would move the camera of the film.
+    this.markerLayer.style.visibility = 'hidden';
+    this.box.style.pointerEvents = 'none';
+    refit();
+    return {
+      frame: async (ms, take, wait = 4000) => {
+        finite(ms, wait);
+        film.now = Math.max(film.now, start + ms);
+        const late = performance.now() + wait;
+        let stepped = false;
+        for (;;) {
+          if (this.film !== film || this.dead || this.broken) throw new Error('The recording is over');
+          const patient = performance.now() < late;
+          if (!this.recovering) {
+            // The canvas of an engine that was made anew.
+            if (this.canvas.style.objectFit !== 'contain') refit();
+            if (!stepped) this.show?.step(film.now);
+            stepped = true;
+            const drawn = this.engine.frame(film.now);
+            this.loader.update(this.engine.wanted());
+            for (const [id, p] of this.pictures) p.update(this.engine.picture_wanted(id));
+            const whole = this.engine.complete();
+            if (drawn && (whole || !patient)) {
+              take(this.canvas);
+              this.drawn++;
+              this.report();
+              return { whole };
+            }
+            if (!patient && performance.now() > late + 10_000) throw new Error('The map cannot be drawn');
+          }
+          await new Promise((r) => setTimeout(r, 4));
+        }
+      },
+      stop: () => {
+        if (this.film !== film) return;
+        this.film = null;
+        this.markerLayer.style.visibility = '';
+        this.box.style.pointerEvents = '';
+        if (this.dead) return;
+        refit();
+        this.frames.length = 0;
+        this.wake();
+      },
+    };
+  }
+
   resize(): void {
-    if (this.dead || !this.engine) return;
+    if (this.film || this.dead || !this.engine) return;
     const old = this.size;
     this.measure();
     if (old.width === this.size.width && old.height === this.size.height && old.ratio === this.size.ratio) return;

@@ -106,3 +106,31 @@ fn any_other_movement_ends_the_show() {
         .travel(c, camera(f64::NAN, 0.0, f64::INFINITY, 0.0, 0.0), f64::NAN);
     assert!(b.engine.camera().zoom.is_finite() && b.engine.camera().center.x.is_finite());
 }
+
+#[test]
+fn tiles_of_the_next_place_are_there_before_the_camera() {
+    let mut b = Bench::new([800, 600], 1.0);
+    let (here, there) = (
+        camera(71.4, 51.1, 9.0, 0.0, 0.0),
+        camera(76.945, 43.238, 13.0, 30.0, 50.0),
+    );
+    b.engine.jump(here);
+    settle(&mut b);
+    b.engine.expect(&[there]);
+    let soon: Vec<_> = b.engine.ahead().into_iter().filter(|t| t.z > 1).collect();
+    assert!(soon.len() > 3, "{soon:?}");
+    // The map is not busy with it, and what comes changes nothing on it.
+    assert!(b.engine.idle() && !b.engine.needs_frame());
+    for id in &soon {
+        b.engine.tile_empty(*id);
+    }
+    assert!(!b.engine.needs_frame());
+    assert!(b.engine.ahead().iter().all(|t| t.z <= 1));
+    b.engine.jump(there);
+    b.frame(16.0);
+    assert!(b.engine.wanted().is_empty(), "{:?}", b.engine.wanted());
+    // Plans change.
+    b.engine.expect(&[here]);
+    b.engine.expect(&[]);
+    assert!(b.engine.ahead().iter().all(|t| t.z <= 1));
+}

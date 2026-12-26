@@ -57,6 +57,9 @@ pub struct Engine {
     pub budget: usize,
     frame: u64,
     wanted: Vec<TileId>,
+    /// For places the camera will come to, and the heights there.
+    soon: Vec<TileId>,
+    soon_terrain: Vec<TileId>,
     decoded: Vec<(TileId, Arc<Tile>)>,
 
     labels: Labels,
@@ -133,6 +136,8 @@ impl Engine {
             budget: 256 << 20,
             frame: 0,
             wanted: Vec::new(),
+            soon: Vec::new(),
+            soon_terrain: Vec::new(),
             decoded: Vec::new(),
             labels: Labels::default(),
             placed_at: f64::MIN,

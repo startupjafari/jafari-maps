@@ -17,6 +17,18 @@ impl Map {
         self.engine.travel(camera_of(from), camera_of(to), k);
     }
 
+    /// Five numbers for every camera that will be needed soon: tiles of these
+    /// places come at the end of `wanted`.
+    pub fn expect(&mut self, cameras: &[f64]) {
+        let all: Vec<_> = cameras
+            .as_chunks::<5>()
+            .0
+            .iter()
+            .map(|c| camera_of(c))
+            .collect();
+        self.engine.expect(&all);
+    }
+
     /// How long that flight should take, ms.
     pub fn travel_time(&self, from: &[f64], to: &[f64]) -> f64 {
         self.engine.travel_time(camera_of(from), camera_of(to))

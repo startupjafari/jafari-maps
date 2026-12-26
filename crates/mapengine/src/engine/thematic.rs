@@ -1,9 +1,10 @@
-//! Data of the application drawn by effects: wind, flows, cells, heat.
+//! Data of the application drawn by effects: wind, flows, cells, heat, events.
 
 use super::Engine;
 use crate::effects::flow::{Flow, Flows};
 use crate::effects::heat::{Heat, Points};
 use crate::effects::hexes::{Cells, Hexes};
+use crate::effects::moments::{Moment, Moments, Timed};
 use crate::effects::wind::{Field, Wind};
 use crate::effects::{Effect, Hit, Layered};
 
@@ -62,6 +63,22 @@ impl Engine {
         }
     }
 
+    pub fn set_moments(&mut self, id: &str, data: Option<&Moments>) {
+        let Some(d) = data else {
+            return self.take::<Timed>(id);
+        };
+        self.dirty = true;
+        let gpu = self.renderer.gpu();
+        self.effects.get(|| Timed::new(gpu)).set(gpu, id, d);
+    }
+
+    /// Called for every frame of a history: the ground stays as it is drawn.
+    pub fn show_moment(&mut self, id: &str, m: Moment) {
+        if let Some(e) = self.effects.tell::<Timed>() {
+            self.dirty |= e.show(id, m);
+        }
+    }
+
     /// An effect without data is off.
     fn take<T: Layered>(&mut self, id: &str) {
         if let Some(e) = self.there::<T>() {
@@ -78,7 +95,7 @@ impl Engine {
             .then(|| self.effect(|_| unreachable!("it is there")))
     }
 
-    /// 0..=1, of flows, cells and heat with this id.
+    /// 0..=1, of flows, cells, heat and events with this id.
     pub fn set_thematic_opacity(&mut self, id: &str, opacity: f32) {
         if let Some(e) = self.there::<Flow>() {
             e.set_opacity(id, opacity);
@@ -87,6 +104,9 @@ impl Engine {
             e.set_opacity(id, opacity);
         }
         if let Some(e) = self.there::<Heat>() {
+            e.set_opacity(id, opacity);
+        }
+        if let Some(e) = self.there::<Timed>() {
             e.set_opacity(id, opacity);
         }
     }

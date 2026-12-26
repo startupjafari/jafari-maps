@@ -304,7 +304,27 @@ export interface HeatOverlay {
   opacity?: number;
   order?: number;
 }
-export type Overlay = LineOverlay | FillOverlay | PointsOverlay | FlowOverlay | HexOverlay | HeatOverlay;
+/**
+ * Events in the order of time, of the last ones on top. `setOverlayTime` says what has happened by now; before that all of them are there.
+ * The moment may change with every frame: it costs the same for ten events and for tens of thousands. `queryOverlays` does not find them.
+ */
+export interface EventsOverlay {
+  type: 'events';
+  /** At most 200 000. */
+  coordinates: LngLat[];
+  /** When each of them happened, milliseconds since 1970. */
+  times: readonly number[];
+  color: string;
+  colors?: readonly string[];
+  /** Diameter, CSS pixels, default 6. */
+  width?: number;
+  widths?: readonly number[];
+  /** Radius of the wave that goes out when it happens, CSS pixels; 0, the default: it only appears. */
+  waves?: readonly number[];
+  opacity?: number;
+  order?: number;
+}
+export type Overlay = LineOverlay | FillOverlay | PointsOverlay | FlowOverlay | HexOverlay | HeatOverlay | EventsOverlay;
 
 /** Metres a second to the east and to the north, row by row from the north; `NaN`: no data. */
 export interface WindField {
@@ -337,6 +357,18 @@ export interface Playback {
   stop(): void;
   /** The camera stands and no frames are drawn; a gesture still ends the show. */
   pause(on: boolean): void;
+}
+
+/** A map that goes by the clock of whoever films it. */
+export interface Recording {
+  /**
+   * Draws the map as it is `ms` after the start of the recording and calls `take` with it at once: the browser keeps the picture of the
+   * canvas only until `take` returns. Waits for the tiles of this frame, at most `wait` ms of real time (default 4000), so a slow computer
+   * makes the same film as a fast one, only for longer. `whole`: nothing was missing. One frame at a time, the time never goes back.
+   */
+  frame(ms: number, take: (canvas: HTMLCanvasElement) => void, wait?: number): Promise<{ whole: boolean }>;
+  /** The map is as large as its container again and goes by its own clock. */
+  stop(): void;
 }
 
 /**
@@ -618,6 +650,13 @@ export interface JafariMap {
   setSelected(ids: readonly string[]): void;
   /** Colours buildings by their height; `null`: as the style has them. A wrong value is a `TypeError` and changes nothing. */
   setBuildingColors(c: BuildingColors | null): void;
+  /**
+   * Cameras that will be needed soon, for example the next stops of a show: their tiles are loaded when the present view has all of its own.
+   * What is left out is as it is now. Another call forgets the last one; at most 32.
+   */
+  prepare(cameras: readonly Partial<Camera>[]): void;
+  /** Of an overlay of `events`: shows what has happened by `at`, ms since 1970. `flare`: how long the wave of an event goes out, ms of the same time, default an hour. `rest`: opacity of what happened long before, 0..1, default 0.55. */
+  setOverlayTime(id: string, at: number, o?: { flare?: number; rest?: number }): void;
   /** The same id again replaces the overlay at once, without a frame in between, and keeps its place among those of the same `order`. */
   setOverlay(id: string, o: Overlay | null): void;
   /**
@@ -647,6 +686,11 @@ export interface JafariMap {
    * Wait for `idle` first if everything must be there.
    */
   snapshot(type?: 'image/png' | 'image/jpeg', quality?: number): Promise<Blob>;
+  /**
+   * Films the map: from now on time goes only by `frame`, also for `play`, `flyTo` and effects; gestures do nothing. The picture has
+   * `width` × `height` CSS pixels, `ratio` pixels in each (default 1), whatever the size of the container is. A second recording is an error.
+   */
+  record(o: { width: number; height: number; ratio?: number }): Recording;
   resize(): void;
   destroy(): void;
 }

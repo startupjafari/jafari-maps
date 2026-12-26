@@ -7,6 +7,7 @@ pub mod flow;
 pub mod flyers;
 pub mod heat;
 pub mod hexes;
+pub mod moments;
 pub mod shadow;
 pub mod sky;
 pub mod wind;

@@ -8,6 +8,8 @@ export interface Engine {
   frame(now: number): boolean;
   moving(): boolean;
   idle(): boolean;
+  /** Everything the view needs is loaded, whether something moves or not. */
+  complete(): boolean;
   camera(): Float64Array;
   target(): Float64Array;
   jump(lng: number, lat: number, zoom: number, bearing: number, pitch: number): void;
@@ -17,6 +19,8 @@ export interface Engine {
   /** Puts the camera at a part of the time, 0..1, of the flight between two of them. */
   travel(from: Float64Array, to: Float64Array, k: number): void;
   travel_time(from: Float64Array, to: Float64Array): number;
+  /** Five numbers for every camera that will be needed soon. */
+  expect(cameras: Float64Array): void;
   /** The led camera stands. */
   rest(): void;
   /** False when something else has taken the camera since `travel`. */
@@ -74,6 +78,9 @@ export interface Engine {
   set_hexes(id: string, cells: string, colors: Uint8Array, heights: Float32Array, outlineColor: Float32Array, outline: number, order: number): void;
   /** Points are `coords` or, if there are any, the middles of `cells`. */
   set_heat(id: string, coords: Float64Array, cells: string, weights: Float32Array, radius: number, ramp: Float32Array, order: number): void;
+  /** `times` count from any start; the other lists have an entry for every point. */
+  set_moments(id: string, coords: Float64Array, times: Float32Array, widths: Float32Array, flares: Float32Array, colors: Uint8Array, order: number): void;
+  show_moment(id: string, at: number, flare: number, rest: number): void;
   remove_thematic(id: string): void;
   set_thematic_opacity(id: string, opacity: number): void;
   /** Like `query_overlays`: kind 3 is a flow, 4 a cell. */
@@ -228,6 +235,8 @@ export function standIn(camera: number[]): Engine {
     guided: () => true,
     travel_time: () => 1000,
     idle: () => false,
+    complete: () => false,
+    frame: () => false,
     elevation: () => NaN,
     spin: () => 0,
     ambient: () => false,

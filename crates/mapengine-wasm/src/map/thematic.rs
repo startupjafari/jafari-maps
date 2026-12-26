@@ -1,4 +1,4 @@
-//! Wind, flows, cells and heat. The SDK has checked the data before; here
+//! Wind, flows, cells, heat and events. The SDK has checked the data before; here
 //! only what would not fit together is an error.
 
 use super::{Map, error};
@@ -6,6 +6,7 @@ use mapengine::effects::Hit;
 use mapengine::effects::flow::Flows;
 use mapengine::effects::heat::Points;
 use mapengine::effects::hexes::{Cell, Cells};
+use mapengine::effects::moments::{Moment, Moments};
 use mapengine::effects::wind::Field;
 use wasm_bindgen::prelude::*;
 
@@ -155,11 +156,48 @@ impl Map {
         Ok(())
     }
 
-    /// Flows, cells or heat with this id.
+    /// Events in time: `coords` are lng, lat; the other lists have one entry
+    /// for every point, `times` in any unit from any start.
+    #[expect(clippy::too_many_arguments)]
+    pub fn set_moments(
+        &mut self,
+        id: &str,
+        coords: &[f64],
+        times: Vec<f32>,
+        widths: Vec<f32>,
+        flares: Vec<f32>,
+        colors: &[u8],
+        order: i32,
+    ) -> Result<(), JsError> {
+        let data = Moments {
+            points: pairs(coords),
+            times,
+            widths,
+            flares,
+            colors: colors.as_chunks().0.to_vec(),
+            order,
+        };
+        let n = data.points.len();
+        let lists = [data.times.len(), data.widths.len(), data.flares.len()];
+        if lists != [n; 3] || data.colors.len() != n {
+            return Err(error("not events"));
+        }
+        self.engine.set_moments(id, Some(&data));
+        Ok(())
+    }
+
+    /// What has happened by `at`; `flare` is how long an event flares up in
+    /// the same unit, `rest` what is left of its colour later.
+    pub fn show_moment(&mut self, id: &str, at: f32, flare: f32, rest: f32) {
+        self.engine.show_moment(id, Moment { at, flare, rest });
+    }
+
+    /// Flows, cells, heat or events with this id.
     pub fn remove_thematic(&mut self, id: &str) {
         self.engine.set_flows(id, None);
         self.engine.set_hexes(id, None);
         self.engine.set_heat(id, None);
+        self.engine.set_moments(id, None);
     }
 
     pub fn set_thematic_opacity(&mut self, id: &str, opacity: f32) {
