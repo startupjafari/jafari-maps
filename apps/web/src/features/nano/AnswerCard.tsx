@@ -44,6 +44,7 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
     if (p.bounds) map.fitBounds(p.bounds, { padding: 60 });
     else map.flyTo({ center: p.at, zoom: zoomOf(p) });
   };
+  const View = answer.view;
   return (
     <article ref={card} className="nano__answer" data-model={answer.model || undefined}>
       <div className="nano__scroll answer__scroll" tabIndex={0} role="group" aria-label={answer.title}>
@@ -87,10 +88,16 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
             })}
           </ol>
         )}
+        {View && <View />}
         {answer.note && <p className="nano__source">{answer.note}</p>}
       </div>
       <div className="nano__do answer__do">
-        {place && !answer.own && !showing && !making && (
+        {!showing && answer.actions?.map((a, i) => (
+          <Button key={a.label} variant={i ? 'secondary' : 'primary'} icon={a.icon} onClick={a.run}>
+            {a.label}
+          </Button>
+        ))}
+        {place && !answer.own && !answer.actions?.length && !showing && !making && (
           <Button variant="primary" icon={FileText} onClick={() => void import('./start').then((m) => m.reportOf(place))}>
             {d.report}
           </Button>

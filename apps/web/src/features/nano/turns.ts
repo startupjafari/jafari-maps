@@ -1,5 +1,7 @@
 import type { JafariMap, Language } from '@jafari/maps';
 import type { TalkDict } from '../../i18n/nano-talk';
+import type { LucideIcon } from 'lucide-react';
+import type { ComponentType } from 'react';
 import type { Move } from './camera';
 import type { Place } from './facts';
 import type { Light } from './light';
@@ -30,6 +32,10 @@ export interface Answer {
   model?: boolean;
   /** Of a file of the user: never shown to a model. */
   own?: boolean;
+  /** What else can be done with it, at the foot of the panel; the first is the main one. */
+  actions?: readonly { label: string; icon: LucideIcon; run(): void }[];
+  /** More than words and rows, between them and the note. Loaded with its answer. */
+  view?: ComponentType;
 }
 
 export interface Doing {

@@ -17,6 +17,12 @@ import type { Happening } from '../command/model';
 import { sky } from '../sky/store';
 import { chooseTime, isForecast, time } from '../weather/store';
 import { answerFreely, readQuestion } from './answers';
+import { readDay } from './ask-day';
+import { readHistory } from './ask-history';
+import { readMine } from './ask-mine';
+import { readSite } from './ask-site';
+import { readStory } from './ask-story';
+import { readWatch } from './ask-watch';
 import { moveShots, WHOLE } from './camera';
 import { readDialogue } from './dialogue';
 import { eventName, type Fact, factsOf, find, happenings, magnitude, nearestHour, type Place, weatherAt } from './facts';
@@ -323,7 +329,7 @@ async function perform(map: JafariMap, scenes: Scene[], signal: AbortSignal, ver
 const fail = (problem: Problem) => nano.set({ phase: 'idle', problem, stops: [] });
 
 /** The first that knows the request takes it. */
-const READERS: readonly Reader[] = [readOwn, readDialogue, readQuestion];
+const READERS: readonly Reader[] = [readWatch, readDay, readMine, readOwn, readSite, readStory, readHistory, readDialogue, readQuestion];
 /** The last request that was shown; forgotten when Nano is closed. */
 let last: Turn | null = null;
 const ROUTE = 'nano-route';
