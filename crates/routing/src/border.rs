@@ -18,8 +18,8 @@ pub struct Road<'a> {
     /// Kilometres per hour or the like by profile, along the line and
     /// against it; 0: closed.
     speed: [u8; 8],
-    segment: u32,
-    ends: [u32; 2],
+    pub(crate) segment: u32,
+    pub(crate) ends: [u32; 2],
     /// No through traffic, by profile.
     closed: [bool; 4],
     /// Whether the data show a border checkpoint at the first and the last

@@ -702,6 +702,33 @@ async fn routes_over_a_border() {
         assert_eq!(r["waypoints"][3], Value::Null);
         assert_eq!(r["durations"][3], json!([null, null, null, null]));
 
+        // What can be reached goes on behind the border too.
+        // A checkpoint alone takes ten minutes.
+        let ask = |x: f64| json!({"profile": "car", "point": at(x), "minutes": [1, 20]});
+        let r = c.post("/api/v1/reach?dataset=world", ask(0.0)).await;
+        assert_eq!(r.status, 200, "{r:?}");
+        let r = r.json();
+        assert_eq!(r["datasets"], json!(["west", "east"]));
+        let east = |n: usize| {
+            let all = r["zones"][n]["geometry"]["coordinates"].to_string();
+            let numbers = all
+                .split(|c: char| "[],".contains(c))
+                .filter(|s| !s.is_empty());
+            let lon = numbers.step_by(2).map(|v| v.parse::<f64>().unwrap());
+            lon.fold(f64::MIN, f64::max)
+        };
+        assert!(east(0) < at(2000.0)[0] && east(1) > at(5000.0)[0], "{r}");
+        let r = c.post("/api/v1/reach?dataset=west", ask(0.0)).await.json();
+        assert_eq!(r["datasets"], json!(["west"]));
+        let mut sea = ask(0.0);
+        sea["point"] = json!([2.35, 48.85]);
+        let r = c.post("/api/v1/reach?dataset=world", sea).await;
+        assert_eq!((r.status, r.code().as_str()), (404, "no_routing_data"));
+        let mut long = ask(0.0);
+        long["minutes"] = json!([121]);
+        let r = c.post("/api/v1/reach?dataset=world", long).await;
+        assert_eq!((r.status, r.code().as_str()), (400, "bad_minutes"));
+
         let r = c.post(route, body(json!([at(0.0), [2.35, 48.85]]))).await;
         assert_eq!((r.status, r.code().as_str()), (404, "no_routing_data"));
         let r = c.post(route, body(json!([at(0.0), [89.0, 49.0]]))).await;

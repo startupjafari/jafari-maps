@@ -40,6 +40,17 @@ pub struct Tracks {
     looks: Mutex<HashMap<(String, String), Look>>,
     space: Mutex<Option<(Instant, bool)>>,
     state_dir: PathBuf,
+    /// Of links for customers, by their ids.
+    pub etas: Mutex<HashMap<String, Eta>>,
+}
+
+/// How long the rest of a trip takes from a point, and when that was asked.
+pub struct Eta {
+    pub asked: Instant,
+    /// Time of the point, milliseconds.
+    pub at: i64,
+    /// Metres and seconds; `None`: no way was found.
+    pub left: Option<(f64, f64)>,
 }
 
 impl Tracks {
@@ -51,6 +62,7 @@ impl Tracks {
             looks: Mutex::default(),
             space: Mutex::default(),
             state_dir: config.state_dir.clone(),
+            etas: Mutex::default(),
         })
     }
 

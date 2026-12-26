@@ -187,7 +187,7 @@ pub async fn feature(
     Ok(Json(found).into_response())
 }
 
-fn no_roads(lang: Lang, n: usize) -> ApiError {
+pub fn no_roads(lang: Lang, n: usize) -> ApiError {
     let n = n + 1;
     let text = match lang {
         Lang::Kk => format!(
@@ -203,7 +203,7 @@ fn no_roads(lang: Lang, n: usize) -> ApiError {
     ApiError::new(StatusCode::NOT_FOUND, "no_routing_data", text)
 }
 
-fn no_way(lang: Lang) -> ApiError {
+pub fn no_way(lang: Lang) -> ApiError {
     let text = match lang {
         Lang::Kk => {
             "Шекара арқылы өтетін маршрут табылмады: орнатылған елдердің жолдары бұл нүктелерді қоспайды"

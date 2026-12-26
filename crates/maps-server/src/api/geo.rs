@@ -539,7 +539,7 @@ pub async fn reverse(
 
 #[derive(Deserialize)]
 pub struct DatasetParam {
-    dataset: Option<String>,
+    pub dataset: Option<String>,
 }
 
 const MAX_HEIGHTS: usize = 512;

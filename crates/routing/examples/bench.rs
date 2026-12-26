@@ -86,6 +86,8 @@ fn main() -> anyhow::Result<()> {
                         avoid: Vec::new(),
                         depart_bearing: None,
                         vehicle: None,
+                        avoid_areas: Vec::new(),
+                        booths: Vec::new(),
                     })
                 };
                 // The first pass brings the file into memory.

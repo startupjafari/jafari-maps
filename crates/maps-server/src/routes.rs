@@ -3,9 +3,9 @@
 use crate::App;
 use crate::api::{
     account, analytics, answer, assistant, catalog, data_center, fields, geo, hub, manage,
-    personal, sites, sources, statistics, system, updates, voice, world,
+    personal, reach, sites, sources, statistics, system, updates, voice, world,
 };
-use crate::api::{briefs, events, live, tracks};
+use crate::api::{arrivals, briefs, events, live, tracks};
 use crate::auth::{Access, guard};
 use crate::store::{Role, Scope};
 use axum::Router;
@@ -123,6 +123,10 @@ fn event_routes() -> Vec<Route> {
             tracks::device_delete,
         ),
         route(GET, "/api/v1/tracks/{device}", look, tracks::track),
+        route(GET, "/api/v1/arrivals", editor, arrivals::list),
+        route(POST, "/api/v1/arrivals", editor, arrivals::create),
+        route(DELETE, "/api/v1/arrivals/{id}", editor, arrivals::revoke),
+        route(POST, "/api/v1/arrival", Access::Open, arrivals::open),
     ]
 }
 
@@ -204,6 +208,7 @@ fn main_routes() -> Vec<Route> {
         route(GET, "/api/v1/features/{dataset}/{id}", card, geo::feature),
         route(POST, "/api/v1/route", routing, geo::route),
         route(POST, "/api/v1/matrix", routing, geo::matrix),
+        route(POST, "/api/v1/reach", routing, reach::reach),
         route(GET, "/api/v1/catalog", card, catalog::catalog),
         route(GET, "/api/v1/catalog/objects", card, catalog::objects),
         route(GET, "/api/v1/assistant", card, assistant::about),
