@@ -145,7 +145,7 @@ impl Cover {
                 }
             }
             cuts.sort_by(f64::total_cmp);
-            for pair in cuts.chunks_exact(2) {
+            for pair in cuts.as_chunks::<2>().0 {
                 let edge = |x: f64| (x - 0.5).ceil().clamp(0.0, self.grid.columns as f64) as usize;
                 for x in edge(pair[0])..edge(pair[1]) {
                     self.kinds[row * self.grid.columns + x] |= kind;

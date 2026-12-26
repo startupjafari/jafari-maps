@@ -198,7 +198,7 @@ impl Solids {
         let colors: Vec<_> = data
             .colors
             .iter()
-            .zip(corners.chunks_exact(3))
+            .zip(corners.as_chunks::<3>().0)
             .map(|(c, t)| lit(*c, t))
             .collect();
         let i = self.layers.partition_point(|l| l.order <= data.order);

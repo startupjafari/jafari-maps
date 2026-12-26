@@ -62,7 +62,7 @@ function told(lang: Language, a: { title: string; text: string; rows: Row[]; not
 }
 
 const spotName = async (at: LngLat, lang: Language, dataset: string, town: string, signal: AbortSignal) =>
-  reverse(at, lang, dataset, 8, signal).then((h) => nameSpot(h, town, (x) => x)?.name || town, () => town);
+  reverse(at, lang, dataset, 8, signal).then((h) => nameSpot(h, town, (x) => x)?.name || town || pointText(at), () => town || pointText(at));
 
 /** The zones of the branches as they are asked for, and what is said of them. */
 async function zonesOf(list: readonly Branch[], signal: AbortSignal): Promise<{ zones: Zone[]; said: string; warn: string; reach: number }> {
@@ -132,7 +132,7 @@ async function tell(ask: BizAsk, signal: AbortSignal): Promise<Told> {
     if (list.length < 2) throw new Plain(w.few);
     const at = middle(list.map((b) => b.at));
     const mean = list.reduce((s, b) => s + apart(b.at, at), 0) / list.length;
-    const name = await spotName(at, lang, dataset, pointText(at), signal);
+    const name = await spotName(at, lang, dataset, town?.name ?? '', signal);
     if (roads && list.length <= MATRIX) {
       const m = await matrixOf(list.map((b) => b.at), 'car', lang, dataset, signal);
       const all = depot(m.durations, list.map((_, i) => i));
@@ -150,7 +150,7 @@ async function tell(ask: BizAsk, signal: AbortSignal): Promise<Told> {
     const order = list.map((b) => ({ b, km: apart(b.at, at) })).sort((a, b) => a.km - b.km);
     return told(lang, {
       title: w.a.depotAt(name),
-      text: [w.a.depotText(f.distance(mean * 1000)), roads && w.tooManyRoads(n(MATRIX)), w.a.depotNot].filter(Boolean).join(' '),
+      text: [w.a.depotText(f.distance(mean * 1000)), roads && w.depotMany(n(MATRIX)), w.a.depotNot].filter(Boolean).join(' '),
       rows: order.map((x) => ({ name: x.b.name, value: f.distance(x.km * 1000), at: x.b.at })),
       note: [file && w.own, w.osm + '.'].filter(Boolean).join(' '),
       how: { sources: [{ name: w.osm }], method: w.how.depot, steps: [{ name: w.how.branches, value: n(list.length) }], limits: w.a.depotNot },
@@ -162,7 +162,13 @@ async function tell(ask: BizAsk, signal: AbortSignal): Promise<Told> {
   const { zones, said, warn, reach } = await zonesOf(list, signal);
   const boxes = boxesAround(list, reach);
   const whole = ask.do === 'gaps' ? [town ? windowOf(town) : boxOf(list.map((b) => b.at), Math.max(3000, reach * 1500))] : [];
-  const { cells, ids, squares } = await people([...boxes, ...whole]);
+  const all = await people([...boxes, ...whole]);
+  const { squares } = all;
+  // The squares are larger than the town: whoever lives beyond it is not a gap.
+  const [area] = whole;
+  const fit = all.cells.at.flatMap(([x, y], i) => (!area || (x >= area[0] && x <= area[2] && y >= area[1] && y <= area[3]) ? [i] : []));
+  const cells = { at: fit.map((i) => all.cells.at[i]!), people: fit.map((i) => all.cells.people[i]!) };
+  const ids = fit.map((i) => all.ids[i]!);
   const steps = [{ name: w.how.cells, value: n(cells.at.length) }, { name: w.how.windows, value: n(squares) }];
   const frame = zones.flatMap((z) => (z.shape ? z.shape.flatMap((r) => r[0]!) : ringOf(z.at, z.km))).filter((_, i) => i % 6 === 0);
   const zoneLegend = { color: COLORS[0]!, text: w.legend.zone };
@@ -188,7 +194,7 @@ async function tell(ask: BizAsk, signal: AbortSignal): Promise<Told> {
   if (ask.do === 'zones')
     return told(lang, {
       title: w.a.zones(n(list.length), about(r.covered)),
-      text: [w.a.zonesText(said, share(r.covered / Math.max(1, r.all)), about(r.twice)), warn].filter(Boolean).join(' '),
+      text: [w.a.zonesText(said, about(r.twice)), warn].filter(Boolean).join(' '),
       rows: r.each.map((e, i) => ({ name: list[i]!.name, value: w.a.zoneRow(about(e.people), about(e.alone)), at: list[i]!.at, n: e.people })).sort((a, b) => b.n - a.n),
       note: note(), how: how(w.how.zones, steps, said), file,
     }, { areas: paintZones(zones, () => COLORS[0]!), legend: [zoneLegend] }, frame);
@@ -205,7 +211,7 @@ async function tell(ask: BizAsk, signal: AbortSignal): Promise<Told> {
   }
   const left = r.all - r.covered;
   if (!gaps.length || left < 100) throw new Plain(w.a.gapsNone);
-  const names = await Promise.all(gaps.map((g) => spotName(g.at, lang, dataset, town?.name ?? pointText(g.at), signal)));
+  const names = await Promise.all(gaps.map((g) => spotName(g.at, lang, dataset, town?.name ?? '', signal)));
   const free = cells.at.map((_, i) => i).filter((i) => !r.times[i]).sort((a, b) => cells.people[b]! - cells.people[a]!).slice(0, 15_000);
   const ramp = [...RAMPS[resolved.get().theme]];
   const color = (v: number) => ramp[Math.min(ramp.length - 1, Math.floor(Math.log10(Math.max(1, v)) * 1.8))]!;
@@ -264,11 +270,12 @@ async function rivals(ask: Extract<BizAsk, { do: 'rivals' }>, town: Place, d: Do
   const KM = 1;
   const far = list.map((b) => ({ b, km: mine.reduce((m, x) => Math.min(m, apart(x.at, b.at)), Infinity) })).sort((a, b) => a.km - b.km);
   const beside = far.filter((x) => x.km <= KM).length;
+  const streets = await Promise.all(far.slice(0, ROWS).map((x) => spotName(x.b.at, d.lang, dataset, town.name, d.signal)));
   biz.set({ branches: mine.length ? { from: 'saved', list: mine, cut: false } : null });
   return told(d.lang, {
     title: w.a.rivals(called, town.name, n(list.length)),
     text: [mine.length && w.a.rivalsText(n(beside), f.distance(KM * 1000)), cut && w.a.rivalsCut, w.a.rivalsNot].filter(Boolean).join(' '),
-    rows: far.map((x) => ({ name: x.b.name || called, value: Number.isFinite(x.km) ? w.a.toMine(f.distance(x.km * 1000)) : pointText(x.b.at), at: x.b.at })),
+    rows: far.map((x, i) => ({ name: [x.b.name || called, streets[i]].filter(Boolean).join(', '), value: Number.isFinite(x.km) ? w.a.toMine(f.distance(x.km * 1000)) : '', at: x.b.at })),
     note: w.osm + '.', how: { sources: [{ name: w.osm }], method: w.a.rivalsNot, limits: w.a.rivalsNot }, file: mine.length > 0 && !!own.get().table,
   }, { rivals: list.map((b) => b.at), legend: [{ color: '#e03131', text: called }, ...(mine.length ? [{ color: COLORS[0]!, text: w.legend.mine }] : [])] }, list.map((b) => b.at));
 }
@@ -404,7 +411,7 @@ async function branchesFor(ask: BizAsk, town: Place | null, d: Doing): Promise<B
   // Branches of a chain have one name: the street tells them apart.
   const named = await Promise.all(list.slice(0, 60).map(async (b) => {
     const card = await getFeature(datasets.get().current!.id, b.id, d.lang, b.at, d.signal).catch(() => null);
-    const street = card?.address?.split(',').slice(0, 2).join(',').trim();
+    const street = /\d/.test(card?.address ?? '') ? card!.address!.split(',').slice(0, 2).join(',').trim() : await spotName(b.at, d.lang, datasets.get().current!.id, town.name, d.signal);
     return { name: street ? `${b.name || ask.net}, ${street}` : b.name || ask.net!, at: b.at };
   }));
   return { from: 'net', list: [...named, ...list.slice(60).map((b) => ({ name: b.name || ask.net!, at: b.at }))].slice(0, 500), cut };
@@ -423,7 +430,8 @@ export async function carry(d: Doing, ask: BizAsk) {
   let out: Told;
   try {
     const needsTown = ask.do === 'rivals' || !!ask.net || !!ask.town;
-    const found = needsTown ? await townOf(ask.town, d, dataset.id) : null;
+    const people = ask.do === 'split' && ask.by === 'people';
+    const found = needsTown || people ? await townOf(ask.town, d, dataset.id) : null;
     if (d.signal.aborted) return;
     if (found === 'unknown') throw new Plain(w.notFound(ask.town!));
     if (ask.do === 'compare') out = await compare(ask, d);

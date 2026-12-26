@@ -51,7 +51,7 @@ const NAME = `[${UP}][\\p{L}\\p{N}&'’.+-]*(?:\\s+[${UP}\\d][\\p{L}\\p{N}&'’.
 function netOf(s: string): string | null {
   const quoted = /[«"“„]([^»"”“]{2,60})[»"”“]/u.exec(s)?.[1];
   if (quoted) return quoted.trim();
-  const m = new RegExp(`${L}(?:сет(?:ь|и|ью)|chain|network|конкурент(?:ы|ов|а)?|competitors?|rivals?|магазин(?:ов|ы|а)|филиал(?:ов|ы|а)|аптек[иа]?|отделени[йяе]|branches\\s+of|stores\\s+of|shops\\s+of|зон\\p{L}*\\s+охвата|покрыти[ея]|(?:catchment|coverage|service)(?:\\s+(?:area|zone)s?)?\\s+of)\\s*[:—-]?\\s+(?:магазинов\\s+|аптек\\s+|кофеен\\s+|of\\s+)?(${NAME})`, 'u').exec(s) ?? new RegExp(`(${NAME})\\s+(?:желі|дүкен|филиал|дәріхана|branches|stores|shops|chain)\\p{L}*`, 'u').exec(s);
+  const m = new RegExp(`${L}(?:сет(?:ь|и|ью)|chain|network|конкурент(?:ы|ов|а)?|competitors?|rivals?|магазин(?:ов|ы|а)|филиал(?:ов|ы|а)|аптек[иа]?|отделени[йяе]|branches\\s+of|stores\\s+of|shops\\s+of|зон\\p{L}*\\s+охвата|покрыти[ея]|(?:catchment|coverage|service)(?:\\s+(?:area|zone)s?)?\\s+of)\\s*[:—-]?\\s+(?:магазинов\\s+|аптек\\s+|кофеен\\s+|of\\s+)?(${NAME})`, 'u').exec(s) ?? new RegExp(`(${NAME})\\s+(?:желі|дүкен|филиал|дәріхана|магазин|branches|stores|shops|chain)\\p{L}*`, 'u').exec(s);
   const name = m?.[1]?.replace(/[.,;:]+$/, '');
   if (!name) return null;
   // The first word of a phrase has a capital anyway; a town is not a network.
@@ -61,6 +61,7 @@ function townOf(s: string, net: string | null): string | null {
   const rest = net ? s.replace(net, ' ') : s;
   return (
     new RegExp(`${L}(?:в|во|по|in|across)\\s+(?:город\\p{L}*\\s+|city\\s+of\\s+)?(${NAME})`, 'u').exec(rest)?.[1]?.replace(/[.,;:]+$/, '') ??
+    new RegExp(`${L}(?:раздели|подели|разбей|split|divide|share\\s+out)\\s+(${NAME})`, 'iu').exec(rest)?.[1]?.replace(/^\p{Ll}.*$/u, '').trim().match(new RegExp(`^${NAME}`, 'u'))?.[0] ??
     new RegExp(`${L}([${UP}][\\p{L}-]+?)(?:дағы|дегі|тағы|тегі|да|де|та|те)${R}`, 'u').exec(rest)?.[1] ??
     null
   );
