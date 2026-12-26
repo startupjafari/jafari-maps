@@ -1,3 +1,4 @@
+import { discOf } from './Waiting';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { nanoDict } from '../../i18n/nano';
 import type { Happening } from '../command/model';
@@ -143,4 +144,13 @@ it('finds the name in a word with an ending', () => {
   for (const [word, name] of [['Астану', 'Астана'], ['Астане', 'Астана'], ['Париже', 'Париж'], ['Шымкенту', 'Шымкент'], ['Астанада', 'Астана'], ['Қазақстандағы', 'Қазақстан'], ['Дубае', 'Дубай'], ['Афинах', 'Афины'], ['Филиппин', 'Филиппины'], ['Новой Зеландии', 'Новая Зеландия'], ['Нижнем Новгороде', 'Нижний Новгород'], ['Южной Корее', 'Южная Корея'], ['Японии', 'Япония'], ['Казани', 'Казань'], ['Алматыға', 'Алматы']])
     expect(forms(word!), word).toContain(name);
   expect(forms('Рим')).toEqual(['Рим']);
+});
+
+describe('the planet that waits', () => {
+  const flat = (r: number) => ({ camera: () => ({ center: [10, 20], zoom: 1.7, bearing: 0, pitch: 0 }) as never, project: ([x]: readonly number[]) => (x === 10 ? [640, 266] : [640 - r, 266]) as [number, number], unproject: () => [-60, 20] as [number, number] });
+  it('has lights round it only when its edge is seen', () => {
+    expect(discOf(flat(218), 1280, 720)).toEqual({ x: 640, y: 266, r: 218 });
+    expect(discOf(flat(5000), 1280, 720)).toBeNull();
+    expect(discOf(flat(NaN), 1280, 720)).toBeNull();
+  });
 });

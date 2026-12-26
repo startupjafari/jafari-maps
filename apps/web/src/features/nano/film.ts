@@ -1,4 +1,4 @@
-import type { Camera, JafariMap, Language, LngLat, Shot } from '@jafari/maps';
+import type { JafariMap, Language, LngLat, Shot } from '@jafari/maps';
 import { filmDict } from '../../i18n/nano-film';
 import { datasets } from '../../lib/data';
 import { nav } from '../../lib/nav';
@@ -12,7 +12,7 @@ import { factText } from './facts';
 import { film, type Format } from './film-store';
 import { Mp4 } from './mp4';
 import { makeRoom, taken } from './room';
-import { aheadOf, dressScene, reel, setScreen } from './show';
+import { aheadOf, dressScene, reel, setScreen, waitOnPlanet } from './show';
 import { voice } from './voice-speak';
 import { aloud, sentences } from './voice-words';
 import type { Reel, ReelScene } from './turns';
@@ -440,9 +440,12 @@ export async function record(format: Format, voiced: boolean, signal: AbortSigna
   }
   if (!sink) throw new DOMException('This browser cannot write a film', 'NotSupportedError');
   [canvas.width, canvas.height] = [sink.width, sink.height];
+  const [home, room] = [map.camera(), { ...taken }];
+  const waited = waitOnPlanet(map, signal);
   try {
     over(signal);
     // Everything is said before the first picture: how long a scene takes depends on its phrase.
+    const began = performance.now();
     let mute = false;
     const voices = await Promise.all(
       what.scenes.map(({ stop }) =>
@@ -451,6 +454,10 @@ export async function record(format: Format, voiced: boolean, signal: AbortSigna
     );
     over(signal);
     if (mute) voices.fill(null);
+    // The planet has come before us by then: the film begins with it.
+    await new Promise((r) => setTimeout(r, Math.max(0, 1700 - (performance.now() - began))));
+    over(signal);
+    waited();
     const ms = await shoot(map, what, voices, sink, canvas, format, signal);
     film.set({ step: 'finishing', part: 1 });
     const blob = await sink.finish(ms);
@@ -458,7 +465,10 @@ export async function record(format: Format, voiced: boolean, signal: AbortSigna
     const name = `Jafari-Maps-${what.title.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 60) || 'film'}.${blob.type.endsWith('mp4') ? 'mp4' : 'webm'}`;
     return { file: new File([blob], name, { type: blob.type }), ms, note: sink.live ? 'live' : mute ? 'mute' : !voiceless && !sink.sound ? 'noVoice' : null };
   } finally {
+    waited();
     sink.close();
+    makeRoom(map, room);
+    map.jumpTo(home);
     // The memory of the picture goes back at once, not when the garbage is collected.
     canvas.width = canvas.height = 0;
   }
@@ -472,7 +482,7 @@ async function shoot(map: JafariMap, what: Reel, voices: readonly (Float32Array 
   const lang = settings.get().language;
   const pen = canvas.getContext('2d', { alpha: false })!;
   const draw = new Drawer(pen, { width, height, card: lay.card, tall, lang });
-  const [before, room] = [map.camera(), { ...taken }];
+  const before = map.camera();
   // What is shown stands beside the words, or over them.
   const free = tall ? { left: 0, bottom: 330 } : { left: lay.card + 20, bottom: 20 };
   setScreen({ width, height, ...free });
@@ -597,7 +607,5 @@ async function shoot(map: JafariMap, what: Reel, voices: readonly (Float32Array 
     setScreen(null);
     camera.stop();
     what.after?.();
-    makeRoom(map, room);
-    map.jumpTo(before as Camera);
   }
 }

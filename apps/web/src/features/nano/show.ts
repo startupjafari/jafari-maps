@@ -26,7 +26,7 @@ import { readWatch } from './ask-watch';
 import { readFilm } from './ask-film';
 import { moveShots, WHOLE } from './camera';
 import { readDialogue, readTalk } from './dialogue';
-import { dropFilm, isFilming } from './film-store';
+import { dropFilm, film, isFilming } from './film-store';
 import { eventName, type Fact, factsOf, find, happenings, magnitude, nearestHour, type Place, squareAround, weatherAt } from './facts';
 import { hourOf, type Light } from './light';
 import { readOwn } from './own';
@@ -77,6 +77,8 @@ class Left extends Error {}
 
 let run: AbortController | null = null;
 let playing: Playback | null = null;
+/** Turns while it is looked for. */
+let turner: Playback | null = null;
 let skipping = false;
 /** What was on the map before the shows. */
 let before: { layers: LayerChoices; sky: Sky } | null = null;
@@ -162,10 +164,25 @@ async function play(p: Playback, signal: AbortSignal): Promise<boolean> {
 async function orbit(map: JafariMap, signal: AbortSignal) {
   if (still()) return;
   const c = map.camera();
-  playing = map.play([{ zoom: SPACE, pitch: 0, bearing: 0, center: near([c.center[0] + 25, Math.max(-30, Math.min(30, c.center[1]))], c.center[0]), ms: 1500 }]);
+  const { width, height } = mapArea();
+  // On a phone from farther away: the whole planet with the ways round it is to be seen.
+  const zoom = Math.min(SPACE, Math.log2(Math.min(width, height * 0.95) / 198));
+  playing = turner = map.play([{ zoom, pitch: 0, bearing: 0, center: near([c.center[0] + 25, Math.max(-30, Math.min(30, c.center[1]))], c.center[0]), ms: 1500 }]);
   const how = await playing.done;
   // It may have been found while the camera was on its way.
-  if (how === 'finished' && !signal.aborted && ['thinking', 'looking'].includes(nano.get().phase)) playing = turn(map, TURN);
+  if (how === 'finished' && !signal.aborted && (['thinking', 'looking'].includes(nano.get().phase) || film.get().step === 'preparing')) playing = turner = turn(map, TURN);
+}
+/** The same while a film is prepared; ends when what comes back is called. */
+export function waitOnPlanet(map: JafariMap, signal: AbortSignal): () => void {
+  lift(map, 'line');
+  const end = () => {
+    if (playing === turner) playing = null;
+    turner?.stop();
+    turner = null;
+  };
+  signal.addEventListener('abort', end, { once: true });
+  void orbit(map, signal);
+  return end;
 }
 
 const subtitle = (p: Place, lang: Language) => p.sub ?? (p.land || p.class === 'country' ? '' : className(p.class, lang));
@@ -366,6 +383,7 @@ let played: { scenes: Scene[]; versus: boolean } | null = null;
 async function perform(map: JafariMap, scenes: Scene[], signal: AbortSignal, versus = false, first = 0, end = scenes.length) {
   played = { scenes, versus };
   nano.set({ phase: 'show', stops: scenes.map((s) => s.stop), index: first, there: false, versus });
+  lift(map, 'words');
   scenes.forEach((s, i) =>
     s.facts(signal).then((facts) => {
       const { stops } = nano.get();
@@ -446,8 +464,9 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
   const lang = settings.get().language;
   nano.set({ ...START, open: true, down: nano.get().down, text, ask, phase: 'thinking' });
   document.documentElement.toggleAttribute('data-show', true);
-  lift(map, 'words');
   let turning: Promise<void> = Promise.resolve();
+  /** Where the camera was before it went up to the planet to wait. */
+  let left: Camera | null = null;
   /** From a plan to the end of its show. */
   const carry = async (plan: Plan, known: readonly (Place | undefined)[] = [], light?: Light) => {
     const { topic } = plan;
@@ -524,7 +543,11 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
         return carry(plan, known, light);
       },
       async stage(place) {
+        // It is known: the waiting is over, and nothing leads back to where the camera was.
+        left = null;
         dress(null);
+        nano.set({ phase: 'show' });
+        lift(map, 'words');
         last = place && { text, plan: { do: 'fly', places: [place.name], topic: null }, places: [place], stops: [], answer: null };
         const c = map.camera();
         await play(map.play(place ? shotsOf({ ...place, bounds: place.bounds ?? squareAround(place.at, 600) }, c, true).slice(0, -1) : [{ zoom: SPACE, pitch: 0, bearing: 0, center: near([c.center[0], 12], c.center[0]), ms: 1500 }]), signal);
@@ -533,8 +556,6 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
       fail: () => fail('noLayer'),
       async story(load) {
         // The planet turns until everything is known: a story is not begun without its end.
-        load.catch(() => {});
-        turning = orbit(map, signal);
         const chapters = await load;
         if (signal.aborted) return;
         if (!chapters.length) return fail('noLayer');
@@ -545,7 +566,14 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
         await perform(map, chapters.map(sceneOfChapter), signal);
       },
       answer: (answer) => {
-        if (!signal.aborted) nano.set({ answer });
+        if (signal.aborted) return;
+        // The planet that turned while it was being looked for. What was looked at comes back; an answer with a place of its own flies there.
+        turner?.stop();
+        turner = null;
+        lift(map, 'words');
+        nano.set({ answer });
+        if (left) map.flyTo(left);
+        left = null;
       },
       async move(moves, far) {
         keep();
@@ -587,6 +615,7 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
     /** Everything as it was before these words: the picture, what was said over it and what "once more" means. */
     const keep = () => {
       asked = previous;
+      if (said.stops.length || said.answer) lift(map, 'words');
       nano.set({ ...said, open: true, phase: 'done', there: true, paused: false, problem: null, ms: null, down: nano.get().down });
       document.documentElement.toggleAttribute('data-show', false);
     };
@@ -603,9 +632,22 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
     }
     if (act) {
       nano.set({ phase: 'looking' });
-      await act(doing);
+      // Most answers are there at once. For the others the planet comes to the middle and turns.
+      const from = map.camera();
+      const slow = setTimeout(() => {
+        if (signal.aborted || nano.get().phase !== 'looking' || nano.get().answer) return;
+        lift(map, 'line');
+        if (from.zoom >= 3) left = from;
+        turning = orbit(map, signal);
+      }, from.zoom < 3 ? 350 : 700);
+      try {
+        await act(doing);
+      } finally {
+        clearTimeout(slow);
+      }
       return finish();
     }
+    lift(map, 'line');
     turning = orbit(map, signal);
     const read = ready ? { plan: ready, ms: null, down: nano.get().down } : await understand(text, lang, signal, last);
     if (signal.aborted) return;

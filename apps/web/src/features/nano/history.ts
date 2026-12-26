@@ -210,7 +210,6 @@ export async function history(kind: Kind, asked: number, where: string | null, d
   // The search says what it has not found.
   if (where && !place) return d.run({ do: 'fly', places: [where], topic: null });
   const area = place ? await areaOf(place, 300, kind === 'earthquake' ? 100 : 0) : null;
-  const camera = d.stage(place);
   const summary = await getSummary({ bbox: null, since: Date.now() - DAY, kinds: [kind] }, signal);
   const sources = summary.sources.filter((s) => s.kind === kind && s.enabled && s.loaded && s.status !== 'unavailable');
   if (!sources.length) return d.fail();
@@ -219,13 +218,12 @@ export async function history(kind: Kind, asked: number, where: string | null, d
   const used = new Set(told.events.map((e) => e.source));
   const note = [...new Set(sources.filter((s) => !used.size || used.has(s.id)).map((s) => s.attribution))].join('; ');
   if (!told.events.length) {
-    await camera;
     return d.answer({ title: `${say.none[kind]}${at}`, text: say.noneText(say.days(asked)), note });
   }
   const { default: HistoryCard } = await import('./HistoryCard');
   const greatest = apart([...told.events].sort((a, b) => (b.value ?? 0) - (a.value ?? 0)), 5);
   const names = await Promise.all(greatest.map((e) => whereWas(e, d)));
-  await camera;
+  await d.stage(place);
   const player = new Player(told, !place);
   const answer: Answer = {
     title: say.title[kind](say.days(told.days), at),

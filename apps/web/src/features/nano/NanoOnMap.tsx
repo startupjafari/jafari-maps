@@ -21,6 +21,7 @@ import { again, closeNano, halt, isMoving, leaveShow, openLinked, pause, show, s
 import OwnFile, { OwnOnMap, OwnPlate } from './OwnFile';
 import { nano, type Stop, useNano } from './store';
 import VoiceButtons, { VoiceSwitch } from './VoiceButtons';
+import Waiting from './Waiting';
 import { stopListening } from './voice-listen';
 import { misheard, stopSpeaking } from './voice-speak';
 import './nano.css';
@@ -64,36 +65,20 @@ function Nano() {
     addEventListener('keydown', key, true);
     return () => removeEventListener('keydown', key, true);
   }, []);
-  const busy = phase === 'thinking' || phase === 'looking';
+  const filming = useFilm((s) => s.step === 'preparing');
+  const busy = phase === 'thinking' || phase === 'looking' || filming;
   return (
     <section className="nano" data-phase={phase} aria-label={d.title}>
       <OwnOnMap />
+      {busy && <Waiting />}
       <div className="nano__body">
         <div className="nano__panel">
-          {answer && !busy ? <AnswerCard answer={answer} /> : phase === 'show' || phase === 'done' ? <Words /> : null}
-          {busy && <Thinking looking={phase === 'looking'} />}
-          {(phase === 'idle' || phase === 'done') && <OwnPlate />}
+          {busy ? null : answer ? <AnswerCard answer={answer} /> : phase === 'show' || phase === 'done' ? <Words /> : null}
+          {!busy && (phase === 'idle' || phase === 'done') && <OwnPlate />}
         </div>
-        {(phase === 'idle' || phase === 'done') && <Ask />}
+        {!busy && (phase === 'idle' || phase === 'done') && <Ask />}
       </div>
     </section>
-  );
-}
-
-function Thinking({ looking }: { looking: boolean }) {
-  const d = nanoDict[useLang()];
-  const text = useNano((s) => s.text);
-  return (
-    <div className="nano__think">
-      <span className="nano__orb" aria-hidden />
-      <div>
-        <p className="nano__said">{text}</p>
-        <p role="status">{looking ? d.looking : d.thinking}</p>
-      </div>
-      <div className="nano__do">
-        <IconButton label={d.stop} icon={X} onClick={halt} />
-      </div>
-    </div>
   );
 }
 
