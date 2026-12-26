@@ -32,8 +32,11 @@ async function feed(page: Page, n: number) {
     const q = new URL(r.request().url()).searchParams;
     const from = Number(q.get('after') ?? 0);
     const size = Number(q.get('limit') ?? 50);
+    // The planet is asked for in parts.
+    const box = q.get('bbox')?.split(',').map(Number);
+    const some = box ? all.filter((e) => e.position[0]! >= box[0]! && e.position[0]! < box[2]!) : all;
     const real = await (await r.fetch({ url: r.request().url().replace(/limit=\d+/, 'limit=1').replace(/&after=[^&]*/, '') })).json();
-    await r.fulfill({ json: { ...real, now: new Date(now).toISOString(), events: all.slice(from, from + size), next: from + size < n ? String(from + size) : null } });
+    await r.fulfill({ json: { ...real, now: new Date(now).toISOString(), events: some.slice(from, from + size), next: from + size < some.length ? String(from + size) : null } });
   });
 }
 

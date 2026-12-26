@@ -57,21 +57,30 @@ export function honest(events: readonly Happening[], asked: number, now: number)
 export async function load(kind: Kind, days: number, bbox: Bounds, has: (p: LngLat) => boolean, signal: AbortSignal): Promise<Told> {
   const events: Happening[] = [];
   const ids = new Set<string>();
-  let after: string | undefined;
-  let now = Date.now();
-  let cut = true;
-  const ask = { bbox: bbox[0] <= -180 && bbox[2] >= 180 ? null : bbox, since: now - days * DAY, kinds: [kind] };
-  for (let i = 0; i < PAGES; i++) {
-    const page = await getFeed(ask, MOST, signal, after);
-    now = page.now;
-    for (const e of page.events) if (!ids.has(e.id) && ids.add(e.id) && has(e.position)) events.push(e);
-    if (!page.next) {
-      cut = false;
-      break;
-    }
-    after = page.next;
-  }
-  const { from, days: is } = cut && events.length ? { from: events.at(-1)!.at, days: Math.max(1, Math.round((now - events.at(-1)!.at) / DAY)) } : honest(events, days, now);
+  const since = Date.now() - days * DAY;
+  // Tens of thousands of fires: four parts of the planet side by side instead of one long queue.
+  const world = bbox[0] <= -180 && bbox[2] >= 180;
+  const parts: Bounds[] = world ? [-180, -90, 0, 90].map((w) => [w, -90, w + 90, 90]) : [bbox];
+  let now = 0;
+  let pages = 0;
+  /** Older than this not every part has told everything. */
+  let sure = -Infinity;
+  await Promise.all(
+    parts.map(async (box) => {
+      let after: string | undefined;
+      for (;;) {
+        const page = await getFeed({ bbox: box, since, kinds: [kind] }, MOST, signal, after);
+        pages++;
+        now = Math.max(now, page.now);
+        for (const e of page.events) if (!ids.has(e.id) && ids.add(e.id) && has(e.position)) events.push(e);
+        if (!page.next) return;
+        after = page.next;
+        if (pages >= PAGES) return void (sure = Math.max(sure, page.events.at(-1)?.at ?? now));
+      }
+    }),
+  );
+  const cut = sure > -Infinity;
+  const { from, days: is } = cut ? { from: sure, days: Math.max(1, Math.round((now - sure) / DAY)) } : honest(events, days, now);
   return { kind, events: events.filter((e) => e.at >= from && e.at <= now).sort((a, b) => a.at - b.at), from, to: now, days: is, cut };
 }
 
