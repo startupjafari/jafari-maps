@@ -114,7 +114,7 @@ const HOUSE = '\\d{1,4}(?:\\s?[-/]\\s?\\d{1,4})?(?:\\s?[а-яa-zәғқңөұүһ
 const N = '(?:,?\\s*(?:д(?:ом|\\.)|зд(?:ание|\\.)|үй|№|no\\.?|bld\\.?)?\\s*№?\\s*)';
 const STREET = 'ул(?:ица|ице|ицы|\\.)|просп(?:ект|екте|екта|\\.)|пр-(?:к)?т\\.?|пр\\.|пер(?:еулок|еулке|\\.)|б(?:ульва|-)ре?\\.?|шоссе|наб(?:ережная|ережной|\\.)|площадь|пл\\.|тракт|проезд|м(?:икрорайон|кр)-?н?\\.?';
 const STREET_KK = 'көшесі(?:нің|нде|не)?|көш\\.|даңғылы(?:нда|ның)?|даң\\.|тұйығы|бульвары|шағын\\s*ауданы|ықшам\\s*ауданы|ы\\.а\\.';
-const STREET_EN = 'street|st\\.?|avenue|ave\\.?|road|rd\\.?|boulevard|blvd\\.?|lane|ln\\.?|drive|square|sq\\.?|highway|way|place|court|crescent|terrace';
+const STREET_EN = '[Ss]treet|[Ss]t\\.?|[Aa]venue|[Aa]ve\\.?|[Rr]oad|[Rr]d\\.?|[Bb]oulevard|[Bb]lvd\\.?|[Ll]ane|[Ll]n\\.?|[Dd]rive|[Ss]quare|[Ss]q\\.?|[Hh]ighway|[Ww]ay|[Pp]lace|[Cc]ourt|[Cc]rescent|[Tt]errace';
 const START = '(?<![\\p{L}\\p{N}])';
 const FORMS: readonly RegExp[] = [
   new RegExp(`${START}(?:${STREET})\\s*[«"“]?\\s*(?:${NAME}\\s+){0,3}${NAME}[»"”]?\\s*${N}${HOUSE}`, 'giu'),
