@@ -78,7 +78,8 @@ test('a watch and a brief live on the server', async ({ page, baseURL }) => {
   }
   const [now, home] = [new Date(), -new Date().getTimezoneOffset()];
   const local = now.getUTCHours() * 60 + now.getUTCMinutes() + home;
-  const hour = Math.round(local / 60);
+  // Near midnight the shifted clock must stay on the same day.
+  const hour = Math.min(23, Math.round(local / 60));
   const shift = hour * 60 - local - 1;
   await send('PUT', '/briefs/plan', { hour: ((hour % 24) + 24) % 24, offset_minutes: home + shift, zone: 'Etc/Test', places: true, layers: [] });
   await expect.poll(async () => (await send<unknown[]>('GET', '/briefs')).length, { timeout: 150_000, intervals: [3000] }).toBe(1);
