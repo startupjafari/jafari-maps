@@ -18,7 +18,7 @@ import { mapArea } from '../../map/controller';
 import { setLabel } from '../route/store';
 import type { DayAsk } from './day-words';
 import DayView from './DayView';
-import { type Point, pointsOf } from './day-find';
+import { eachOf, type Point, pointsOf } from './day-find';
 import { clockAt, type Leg, nights, timesOf, USUAL, type Visit, windowOf, zoneAt } from './day-plan';
 import { matrixOf, MOST, order, wayOf } from './day-roads';
 import { forecastAt, nearestHour, type Place, squareAround } from './facts';
@@ -54,19 +54,6 @@ export interface Round {
   from: number;
   profile: Profile;
 }
-/** As many at once as the server answers without a queue. */
-async function eachOf<T, R>(list: readonly T[], f: (x: T) => Promise<R>, atOnce = 6): Promise<R[]> {
-  const out: R[] = [];
-  let i = 0;
-  await Promise.all(Array.from({ length: atOnce }, async () => {
-    while (i < list.length) {
-      const k = i++;
-      out[k] = await f(list[k]!);
-    }
-  }));
-  return out;
-}
-
 /** Which forecast there is the catalogue tells, and right after the start it is still on its way. */
 function catalogued(): Promise<void> {
   return new Promise((done) => {

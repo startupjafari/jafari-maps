@@ -11,13 +11,17 @@ const row = (p: Page, n: number) => card(p).getByRole('listitem').nth(n);
 
 const metres = ([a, b]: At, [c, d]: At) => Math.hypot((c - a) * 111_320 * Math.cos((b * Math.PI) / 180), (d - b) * 111_320);
 /** `kmh`: how fast everybody drives. `alone`: a place without a road. */
-async function open(page: Page, { kmh = 60, alone = null as At | null, still = true } = {}) {
+async function open(page: Page, { kmh = 60, alone = null as At | null, still = true, crowded = '' } = {}) {
   const sent: { url: string; body: string }[] = [];
+  let asked = 0;
   page.on('request', (r) => r.method() === 'POST' && sent.push({ url: r.url(), body: r.postData() ?? '' }));
   await page.route(/\/api\/v1\/assistant$/, (r) => r.fulfill({ json: { ready: true } }));
   await page.route(/\/api\/v1\/search\?/, (r) => {
     const q = new URL(r.request().url()).searchParams.get('q')!;
     const at = TOWNS[q];
+    // Has no time at first, and for one name never.
+    if (crowded && q === 'Неведомск') return r.fulfill({ json: { hits: [], partial: true } });
+    if (q === crowded && ++asked < 2) return r.fulfill({ json: { hits: [{ id: 's', class: 'train_station', name: 'Талгар-1', address: '', position: [70, 50], bbox: null, distance: null, score: 0.9 }], partial: true } });
     return r.fulfill({ json: { hits: at ? [{ id: q, class: 'city', name: q, address: 'Казахстан', position: at, bbox: null, distance: null, score: 1 }] : [] } });
   });
   await page.route(/\/api\/v1\/matrix\?/, (r) => {
@@ -95,6 +99,14 @@ test('what does not fit in the day is put off, and what has no road is named', a
   await page.locator('#nano-input').press('Enter');
   await expect(card(page)).toContainText('Сохранённых мест мало');
   await expect(page.locator('.pin--pin')).toHaveCount(0);
+});
+
+test('a search that had no time is asked again, and is not told as nothing found', async ({ page }) => {
+  await open(page, { crowded: 'Талгар' });
+  await ask(page, 'объедь Алматы, Талгар, Каскелен, Конаев и Неведомск за день');
+  await expect(card(page).getByRole('heading')).toContainText('Объезд 4 точек');
+  await expect(card(page)).not.toContainText('Талгар-1');
+  await expect(card(page)).toContainText('Неведомск (поиск не успел ответить, спросите ещё раз)');
 });
 
 test('rows of a table: only the coordinates leave the page', async ({ page }) => {
