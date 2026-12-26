@@ -436,6 +436,10 @@ impl<'a> Net<'a> {
     ) -> Result<Opened, Halt> {
         let mut out = Opened::default();
         let levels = self.levels.len();
+        for n in &self.roads.shut.junctions {
+            patience()?;
+            out.add(&self.map, *n, levels)?;
+        }
         let foot = self.roads.profile == crate::cost::FOOT;
         for (list, own, back) in [(from, phase::START, false), (to, phase::END, true)] {
             // Zones closed to through traffic may lie in several cells.

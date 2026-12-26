@@ -24,6 +24,7 @@ mod query;
 mod reach;
 mod roads;
 mod route;
+mod shut;
 mod slope;
 mod snap;
 mod spread;
@@ -33,6 +34,7 @@ mod tags;
 mod track;
 mod truck;
 mod vehicle;
+mod zone;
 
 pub use border::Road;
 pub use build::{ProfileStats, Stats, build};
@@ -46,8 +48,10 @@ pub use route::{
     Avoid, Leg, MAX_ALTERNATIVES, MAX_POINTS, MAX_SNAP, Maneuver, Modifier, Route, RouteError,
     RouteRequest, RouteResponse, Router, Step, Waypoint,
 };
+pub use shut::{MAX_AREAS, MAX_CORNERS, free};
 pub use track::{Fix, Progress, Status, Tracker};
 pub use vehicle::Vehicle;
+pub use zone::{Field, MAX_MINUTES, MAX_STATES, MAX_ZONES, Shape, Start, Zone, ZoneRequest};
 
 use serde::{Deserialize, Serialize};
 

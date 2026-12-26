@@ -1033,6 +1033,43 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/reach:
+    post:
+      tags: [routing]
+      operationId: reach
+      summary: Куда можно попасть за заданное время
+      description: >-
+        Контуры всего, куда можно доехать или дойти за заданное время, по одному на каждое значение `minutes`. Время — то же, что у /route, без пробок; через границы идёт набор
+        `world`. Контур проведён по дорогам и полосе в две с половиной ячейки (`resolution`) вокруг них. До 120 минут; за слишком большой областью — `400 too_wide`.
+      x-scope: "routing"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/DatasetQuery'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReachRequest' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              example: {"waypoint": {"position": [76.9455, 43.2383], "distance": 3.56, "name": "улица Абая"}, "zones": [{"minutes": 10, "area": 41250000, "geometry": {"type": "MultiPolygon", "coordinates": [[[[76.9, 43.2], [76.98, 43.2], [76.98, 43.27], [76.9, 43.2]]]]}}], "resolution": 48, "datasets": ["kazakhstan"]}
+              schema: { $ref: '#/components/schemas/ReachResponse' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/users:
     get:
       tags: [manage]
@@ -3372,6 +3409,118 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/arrivals:
+    get:
+      tags: [tracks]
+      operationId: arrivals
+      summary: Действующие ссылки для клиентов
+      description: Только устройств, которые вам видны. Самих токенов нет — их хранит тот, кто создал ссылку.
+      x-role: editor
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/ArrivalLink' } }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [tracks]
+      operationId: createArrival
+      summary: Ссылка для клиента о прибытии машины
+      description: >-
+        На одну поездку одного устройства: случайный токен на 256 бит, срок до 72 часов, отзыв, запись в аудит. Токен
+        показывается один раз.
+      x-role: editor
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewArrival' }
+      responses:
+        '201':
+          description: Создана
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, token, expires]
+                properties:
+                  id: { type: string }
+                  token: { type: string }
+                  expires: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/arrivals/{id}:
+    delete:
+      tags: [tracks]
+      operationId: revokeArrival
+      summary: Отозвать ссылку
+      x-role: editor
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204':
+          description: Отозвана
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/arrival:
+    post:
+      tags: [tracks]
+      operationId: arrival
+      summary: Когда приедет груз — по токену из ссылки
+      description: >-
+        Без входа. Токен — в теле, а не в адресе: адреса записываются. Ни имени, ни места машины в ответе нет. Неизвестный,
+        отозванный и просроченный токен — одинаково 404.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: { type: string, minLength: 20, maxLength: 100 }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Arrival' }
+        '400': { $ref: '#/components/responses/E400' }
+        '404': { $ref: '#/components/responses/E404' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/tracks/{device}:
     get:
       tags: [tracks]
@@ -3608,7 +3757,7 @@ components:
     AuditLimit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
   responses:
     Error: { description: Ошибка, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-    E400: { x-codes: [bad_request, bad_bearing, bad_vehicle, invalid_password, wrong_password, totp_invalid, invalid_layer, invalid_source, secret_in_source, invalid_file, bad_key, bad_point], description: Неверный запрос, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    E400: { x-codes: [bad_request, bad_bearing, bad_vehicle, bad_minutes, too_wide, bad_area, invalid_password, wrong_password, totp_invalid, invalid_layer, invalid_source, secret_in_source, invalid_file, bad_key, bad_point], description: Неверный запрос, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E401: { x-codes: [unauthorized, invalid_credentials, totp_required, totp_invalid, invalid_setup_token], description: Нужен вход или ключ, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E403: { x-codes: [forbidden, csrf, origin_not_allowed, scope_missing, data_locked], description: 'Нет прав, чужой источник или нет нужного scope', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E404: { x-codes: [not_found, unknown_dataset, unknown_version, no_search_data, no_routing_data, no_terrain_data, outside_coverage, point_too_far, no_route, no_profile, no_border_route], description: Не найдено, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -4592,7 +4741,8 @@ components:
         points: { type: array, minItems: 2, maxItems: 25, items: { $ref: '#/components/schemas/LngLat' } }
         alternatives: { type: integer, minimum: 0, default: 0 }
         lang: { $ref: '#/components/schemas/Lang' }
-        avoid: { type: array, items: { type: string, enum: [motorway, unpaved, ferry] } }
+        avoid: { type: array, items: { type: string, enum: [motorway, unpaved, ferry, toll] }, description: toll — объехать отмеченные пункты оплаты; если иначе пути нет, вернётся путь с ними (см. tolls). }
+        avoid_areas: { type: array, maxItems: 20, items: { type: array, minItems: 3, maxItems: 200, items: { $ref: '#/components/schemas/LngLat' } }, description: Многоугольники, в которые путь не заходит. }
         depart_bearing: { type: [number, 'null'], minimum: 0, maximum: 360 }
         vehicle: { oneOf: [{ $ref: '#/components/schemas/Vehicle' }, { type: 'null' }] }
     MatrixRequest:
@@ -4623,6 +4773,48 @@ components:
                   distance: { type: number, description: Метры от заданной точки до дороги. }
                   name: { type: string }
               - type: 'null'
+    ReachRequest:
+      type: object
+      additionalProperties: false
+      required: [profile, point, minutes]
+      properties:
+        profile: { $ref: '#/components/schemas/Profile' }
+        point: { $ref: '#/components/schemas/LngLat' }
+        minutes: { type: array, minItems: 1, maxItems: 6, items: { type: integer, minimum: 1, maximum: 120 } }
+        lang: { $ref: '#/components/schemas/Lang' }
+        avoid: { type: array, items: { type: string, enum: [motorway, unpaved, ferry, toll] }, description: toll здесь не действует. }
+        avoid_areas: { type: array, maxItems: 20, items: { type: array, minItems: 3, maxItems: 200, items: { $ref: '#/components/schemas/LngLat' } } }
+        vehicle: { oneOf: [{ $ref: '#/components/schemas/Vehicle' }, { type: 'null' }] }
+    ReachResponse:
+      type: object
+      required: [waypoint, zones, resolution, datasets]
+      properties:
+        waypoint:
+          type: object
+          description: Место на дороге, от которого считали.
+          required: [position, distance, name]
+          properties:
+            position: { $ref: '#/components/schemas/LngLat' }
+            distance: { type: number, description: Метры от заданной точки до дороги. }
+            name: { type: string }
+        zones:
+          type: array
+          description: В порядке `minutes` запроса.
+          items:
+            type: object
+            required: [minutes, area, geometry]
+            properties:
+              minutes: { type: integer }
+              area: { type: number, description: Квадратные метры. }
+              geometry:
+                type: object
+                description: MultiPolygon по GeoJSON; у многоугольника за краем идут дыры.
+                required: [type, coordinates]
+                properties:
+                  type: { type: string, enum: [MultiPolygon] }
+                  coordinates: { type: array, items: { type: array, items: { type: array, items: { $ref: '#/components/schemas/LngLat' } } } }
+        resolution: { type: number, description: Метры между местами, которые контур различает. }
+        datasets: { type: array, description: Наборы, по чьим дорогам шёл расчёт; первый — набор точки., items: { type: string } }
     Vehicle:
       type: object
       description: Только для truck. Метры и тонны; что не задано — как у обычного тягача с полуприцепом.
@@ -4670,6 +4862,7 @@ components:
         duration: { type: number, description: По разрешённым скоростям и типу дороги; пробок в данных нет. }
         geometry: { type: array, items: { $ref: '#/components/schemas/LngLat' } }
         bbox: { $ref: '#/components/schemas/Box' }
+        tolls: { type: array, items: { $ref: '#/components/schemas/LngLat' }, description: Отмеченные пункты оплаты на пути; поля нет, если их нет. Платные дороги без такого пункта не известны. }
         relief: { type: boolean, description: Учтён ли уклон в duration. }
         elevation: { oneOf: [{ $ref: '#/components/schemas/Elevation' }, { type: 'null' }] }
         legs:
@@ -5724,6 +5917,44 @@ components:
       type: object
       additionalProperties: false
       properties: { enabled: { type: boolean }, days: { type: integer, minimum: 1 } }
+    ArrivalLink:
+      type: object
+      required: [id, device, device_name, name, to, author, created, expires, arrived]
+      properties:
+        id: { type: string }
+        device: { type: string }
+        device_name: { type: [string, 'null'] }
+        name: { type: string, description: Куда едет. }
+        to: { $ref: '#/components/schemas/LngLat' }
+        author: { type: [string, 'null'] }
+        created: { type: string, format: date-time }
+        expires: { type: string, format: date-time }
+        arrived: { type: [string, 'null'], format: date-time }
+    NewArrival:
+      type: object
+      additionalProperties: false
+      required: [device, to, name, hours]
+      properties:
+        device: { type: string }
+        to: { $ref: '#/components/schemas/LngLat' }
+        name: { type: string, minLength: 1, maxLength: 120, description: Место; его увидит клиент. }
+        hours: { type: integer, minimum: 1, maximum: 72 }
+        profile: { oneOf: [{ $ref: '#/components/schemas/Profile' }, { type: 'null' }] }
+        dataset: { type: [string, 'null'], maxLength: 64 }
+    Arrival:
+      type: object
+      required: [name, to, metres, seconds, arrives, at, stale, arrived, expires, now]
+      properties:
+        name: { type: string }
+        to: { $ref: '#/components/schemas/LngLat' }
+        metres: { type: [number, 'null'], description: До сотен; null — пути нет или машина ещё ничего не сообщила. }
+        seconds: { type: [number, 'null'], description: Без пробок. }
+        arrives: { type: [string, 'null'], format: date-time, description: Считая от времени `at`. }
+        at: { type: [string, 'null'], format: date-time, description: Когда машина сообщила о себе. }
+        stale: { type: boolean, description: Это было больше 10 минут назад. }
+        arrived: { type: [string, 'null'], format: date-time }
+        expires: { type: string, format: date-time }
+        now: { type: string, format: date-time }
     TrackDevice:
       type: object
       required: [id, name, access, created, last]

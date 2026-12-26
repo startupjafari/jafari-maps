@@ -5,6 +5,7 @@ mod border;
 pub mod route;
 pub mod search;
 pub mod tiles;
+pub mod zone;
 
 use crate::data::{Attribution, Capability, Dataset, DatasetInfo};
 use crate::terrain::TerrainInfo;

@@ -11,6 +11,7 @@
 use crate::cost::{self, FOOT, TRUCK};
 use crate::format::{Damaged, NONE, Seg, View, class, flag, node, phase};
 use crate::import::normalize;
+use crate::shut::Shut;
 use crate::states::Forbidden;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -79,6 +80,8 @@ pub struct Roads<'a> {
     pub avoid: u32,
     /// Whether the vehicle fits, by the number of limits; empty: always.
     pub fits: &'a [bool],
+    /// Roads not to use because of where they are.
+    pub shut: &'a Shut,
 }
 
 /// A junction, read once for all the turns there.
@@ -234,7 +237,7 @@ impl Roads<'_> {
         around: &Around,
         out: &mut impl FnMut(Step),
     ) -> Result<(), Damaged> {
-        if !self.open(b, sb) || sb.kinds() & self.avoid != 0 {
+        if !self.open(b, sb) || sb.kinds() & self.avoid != 0 || self.shut.has(b / 2) {
             return Ok(());
         }
         let flags = around.flags;
@@ -374,6 +377,7 @@ impl Roads<'_> {
             if s.restricted(FOOT) != (p != phase::OPEN)
                 || s.kinds() & self.avoid != 0
                 || !self.open(d, s)
+                || self.shut.has(d / 2)
             {
                 continue;
             }

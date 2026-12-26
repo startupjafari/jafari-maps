@@ -154,7 +154,8 @@ impl Router {
         if !self.joins() {
             return Err(RouteError::NoRoute);
         }
-        let engine = self.engine(r.profile, r.vehicle)?;
+        let mut engine = self.engine(r.profile, r.vehicle)?;
+        engine.shut = self.shut(&r.avoid_areas, &r.booths)?;
         let avoid = r.avoided();
         let foot = r.profile == Profile::Foot;
         let mut targets: Vec<Target> = doors
@@ -558,6 +559,7 @@ impl Areas {
             rules,
             avoid: 0,
             fits: &[],
+            shut: &crate::shut::OPEN,
         };
         let key = roads.key(state)?;
         if e.profile == crate::cost::FOOT {
@@ -623,7 +625,7 @@ impl Engine<'_> {
 
     /// The state at the end of a segment on which a way begins, or comes in
     /// from another graph by it: then it passes through.
-    fn first_state(&self, d: u32, begins: bool) -> Result<Option<u32>, Damaged> {
+    pub(crate) fn first_state(&self, d: u32, begins: bool) -> Result<Option<u32>, Damaged> {
         let foot = self.profile == crate::cost::FOOT;
         let phase = if begins && self.view.seg(d)?.restricted(self.profile) {
             phase::START

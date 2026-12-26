@@ -535,3 +535,112 @@ async fn new_keys_and_backups() {
     assert_eq!(devices(&owner.get(LATEST).await), ["test-1"]);
     handle.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_customer_learns_only_when_it_comes() {
+    let s = TestServer::new().await;
+    let mut owner = s.org("owner").await;
+    on(&mut owner).await;
+    let mut key = s.key(&mut owner, json!({"scopes": ["tracks:write"]})).await;
+    let there = |ago, lon: f64| json!({"at": at(ago), "position": [lon, 43.0]});
+    send(&mut key, "van-7", vec![there(3000, 76.0)]).await;
+    let ask = |hours: u32| json!({"device": "van-7", "to": [76.5, 43.0], "name": "Склад", "hours": hours});
+    const LINKS: &str = "/api/v1/arrivals";
+    const LINK: &str = "/api/v1/arrival";
+    // Only for those who see the device.
+    let mut editor = s.user(&mut owner, "editor", "editor").await;
+    let mut other = s.org("other").await;
+    assert_eq!(editor.post(LINKS, ask(5)).await.status, 404);
+    assert_eq!(other.post(LINKS, ask(5)).await.code(), "disabled");
+    for hours in [0, 73] {
+        assert_eq!(owner.post(LINKS, ask(hours)).await.status, 400);
+    }
+    let made = owner.post(LINKS, ask(5)).await;
+    assert_eq!(made.status, 201, "{made:?}");
+    let (made, mut guest) = (made.json(), s.client());
+    let secret = json!({"token": made["token"]});
+    assert!(made["token"].as_str().unwrap().len() >= 43);
+    // Where it was before the link is not of this trip.
+    let v = guest.post(LINK, secret.clone()).await;
+    assert_eq!(v.status, 200, "{v:?}");
+    let v = v.json();
+    assert_eq!(
+        (&v["name"], &v["at"], &v["arrived"]),
+        (&json!("Склад"), &Value::Null, &Value::Null)
+    );
+    assert_eq!(editor.get(LINKS).await.json(), json!([]));
+    let list = owner.get(LINKS).await;
+    assert_eq!(list.json()[0]["id"], made["id"]);
+    let text = String::from_utf8_lossy(&list.body).into_owned();
+    assert!(!text.contains(made["token"].as_str().unwrap()));
+
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    send(&mut key, "van-7", vec![there(0, 76.1)]).await;
+    let r = guest.post(LINK, secret.clone()).await;
+    let v = r.json();
+    assert!(v["at"].is_string() && v["stale"] == false, "{v}");
+    let text = String::from_utf8_lossy(&r.body).into_owned();
+    assert!(!text.contains("76.1") && !text.contains("van-7"), "{text}");
+
+    // Another time out of sight is not told: taken back is as never made.
+    let path = format!("{LINKS}/{}", made["id"].as_str().unwrap());
+    assert_eq!(editor.delete(&path).await.status, 404);
+    assert_eq!(other.delete(&path).await.status, 404);
+    assert_eq!(owner.delete(&path).await.status, 204);
+    assert_eq!(guest.post(LINK, secret).await.status, 404);
+    let wrong = json!({"token": "x".repeat(43)});
+    assert_eq!(guest.post(LINK, wrong).await.status, 404);
+    let audit = owner.get("/api/v1/audit?limit=500").await;
+    let text = String::from_utf8_lossy(&audit.body).into_owned();
+    assert!(text.contains("arrival.create") && text.contains("arrival.revoke"));
+    assert!(!text.contains(made["token"].as_str().unwrap()));
+}
+
+#[test]
+fn a_link_ends_with_the_arrival() {
+    use crate::tracks::filter::Fix;
+    use crate::tracks::store::{Db, EVERYTHING, links::Goal};
+    let dir = tempfile::tempdir().unwrap();
+    let ring = crate::crypto::Keyring::parse(&format!("1:{}=", "A".repeat(43))).unwrap();
+    let db = Db::open(&dir.path().join("tracks.db"), ring).unwrap();
+    let t = now();
+    let go = |ago: i64, lon: f64| Fix {
+        at: (t - ago) * 1000,
+        position: [lon, 43.0],
+        speed: None,
+        heading: None,
+    };
+    let put = |points| db.put("o", "van", points, t * 1000, 0, 9).unwrap();
+    put(vec![go(5000, 76.0)]);
+    let goal = Goal {
+        position: [76.1, 43.0],
+        name: "A".into(),
+        profile: routing::Profile::Car,
+        dataset: None,
+    };
+    let span = (t - 4000, t + 9000);
+    let (id, token) = db
+        .link_add("o", &EVERYTHING, "van", None, &goal, span)
+        .unwrap();
+    assert!(db.link_open(&token, t).unwrap().last.is_none());
+    put(vec![go(3000, 76.05)]);
+    let trip = db.link_open(&token, t).unwrap();
+    assert_eq!(trip.last.unwrap().position[0], 76.05);
+    // It came and went on while nobody looked: what is after is another trip.
+    put(vec![go(2000, 76.1001), go(1000, 76.2)]);
+    for _ in 0..2 {
+        let trip = db.link_open(&token, t).unwrap();
+        assert_eq!(
+            (trip.arrived, trip.expires),
+            (Some((t - 2000) * 1000), t + 3600)
+        );
+        assert!(trip.last.is_none());
+    }
+    assert_eq!(db.links("o", &EVERYTHING, t).unwrap()[0].id, id);
+    assert!(db.link_open(&token, t + 3600).is_err(), "over");
+    let (_, token) = db
+        .link_add("o", &EVERYTHING, "van", None, &goal, span)
+        .unwrap();
+    db.erase("o", &EVERYTHING, "van").unwrap();
+    assert!(db.link_open(&token, t).is_err(), "gone with its device");
+}

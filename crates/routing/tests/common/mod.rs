@@ -273,6 +273,8 @@ impl Built {
             avoid: Vec::new(),
             depart_bearing: None,
             vehicle: None,
+            avoid_areas: Vec::new(),
+            booths: Vec::new(),
         }
     }
 
