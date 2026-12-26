@@ -1,10 +1,10 @@
 """Распознавание речи для Jafari Maps: небольшой сервер вокруг GigaAM Multilingual v2 (MIT) — казахский, русский, английский.
 
-python3 -I listen.py --root /папка/voice --port 8691
+python3 -I listen.py --root /папка/voice --port 8691   (первый запуск готовит модель, до минуты)
 GET  /health    -> {"status": "ok", "languages": ["en", "kk", "ru"], "sure": ["en", "kk", "ru"]}
-POST /inference (multipart/form-data, file: WAV 16 кГц, 16 бит, моно; language: kk, ru или en) -> {"text": "Астанаға ұш."}
+POST /inference (multipart/form-data, file: WAV 16 кГц, 16 бит, моно) -> {"text": "Астанаға ұш."}
 
-Запрос такой же, как у whisper-server из whisper.cpp: программы заменяют одна другую. Язык — подсказка: модель узнаёт его сама.
+Запрос такой же, как у whisper-server из whisper.cpp: программы заменяют одна другую. Язык модель узнаёт сама.
 Слушает только этот компьютер. Ни звук, ни слова не пишутся ни в журнал, ни на диск.
 """
 
@@ -25,8 +25,6 @@ MAX_BODY = 2 << 20
 RATE = 16_000
 WINDOW, HOP, MELS = 320, 160, 64
 LANGS = ["en", "kk", "ru"]
-# Места языков в модели.
-SLOTS = {"ru": 1, "en": 2, "kk": 3}
 SHORT = 8
 np = None
 
@@ -184,8 +182,14 @@ def filters():
     return np.maximum(0, np.minimum(-slopes[:, :-2] / width[:-1], slopes[:, 2:] / width[1:])).astype(np.float32)
 
 
+def copy(of: Path, to: Path):
+    # Малыми частями: диск Windows не отдаёт больших, когда памяти мало.
+    with of.open("rb") as a, to.open("wb") as b:
+        shutil.copyfileobj(a, b, 1 << 16)
+
+
 class Ear:
-    def __init__(self, root: Path, threads: int):
+    def __init__(self, root: Path, threads: int, cache: Path):
         import onnxruntime
 
         onnxruntime.set_default_logger_severity(3)
@@ -204,63 +208,62 @@ class Ear:
                 options.add_session_config_entry("session.optimized_model_external_initializers_file_name", f"{made.name}.data")
                 options.add_session_config_entry("session.optimized_model_external_initializers_min_size_in_bytes", "1024")
                 options.add_session_config_entry("session.save_external_prepacked_constant_initializers", "1")
-            elif model.parent.name.startswith("ready-"):
+            elif model.name == "encoder.onnx":
                 options.graph_optimization_level = level.ORT_DISABLE_ALL
             return onnxruntime.InferenceSession(str(model), options, providers=["CPUExecutionProvider"])
 
         models = root / "models"
         source = models / "gigaam-encoder.int4.onnx"
-        # Веса, разложенные под этот процессор, система читает прямо из файла: занятой памяти в десять раз меньше,
-        # запуск вдвое быстрее. Для другого процессора или другой версии раскладка другая.
+        # Веса, разложенные под этот процессор, система читает прямо из файла: занятой памяти втрое меньше,
+        # запуск вдвое быстрее. Для другого процессора или другой версии раскладка другая. Лежат на своём диске Linux:
+        # с диска Windows (/mnt/…) большие файлы читаются медленно, а при занятой памяти не читаются вовсе.
         flags = re.search(r"^flags.*$", Path("/proc/cpuinfo").read_text(), re.M)
-        kind = f"{onnxruntime.__version__} {source.stat().st_size} {flags and flags[0]}"
-        ready = models / f"ready-{hashlib.sha256(kind.encode()).hexdigest()[:12]}"
+        about = source.stat()
+        kind = f"{onnxruntime.__version__} {about.st_size} {about.st_mtime_ns} {flags and flags[0]}"
+        ready = cache / f"ready-{hashlib.sha256(kind.encode()).hexdigest()[:12]}"
         if not ready.exists():
-            for old in models.glob("ready-*"):
+            for old in cache.glob("ready-*"):
                 shutil.rmtree(old)
-            part = models / f"ready-{os.getpid()}.part"
-            part.mkdir()
-            session(source, part / "encoder.onnx")
+            part = cache / f"ready-{os.getpid()}.part"
+            part.mkdir(parents=True)
+            copy(source, part / "source.onnx")
+            copy(models / "gigaam-decoder.onnx", part / "decoder.onnx")
+            session(part / "source.onnx", part / "encoder.onnx")
+            (part / "source.onnx").unlink()
             part.rename(ready)
         self.encoder = session(ready / "encoder.onnx")
-        self.decoder = session(models / "gigaam-decoder.onnx")
+        self.decoder = session(ready / "decoder.onnx")
         lines = (models / "gigaam-vocab.txt").read_text("utf-8").split("\n")
         self.pieces = [line.rsplit(" ", 1)[0] for line in lines if line]
         self.window = np.hanning(WINDOW + 1)[:-1].astype(np.float32)
         self.filters = filters()
         self.words = Words(root / "words")
 
-    def said(self, samples, lang: str) -> str:
+    def said(self, samples) -> str:
         frames = np.lib.stride_tricks.sliding_window_view(samples, WINDOW)[::HOP]
         spectrum = np.fft.rfft(frames * self.window, n=WINDOW)
         power = spectrum.real**2 + spectrum.imag**2
         mel = np.log(np.clip(power @ self.filters, 1e-9, 1e9)).T[None].astype(np.float32)
         size = np.array([mel.shape[-1]], np.int64)
+        # Первое место — «узнай язык сама». Подсказка почти не помогает своему языку, а чужому мешает:
+        # при казахском интерфейсе говорят и по-русски.
+        language = np.zeros((1, 32), np.float32)
+        language[0, 0] = 1
         names = [i.name for i in self.encoder.get_inputs()]
-        lengths, projected = self.encoder.run(None, dict(zip(names, (mel, size, languages(lang)), strict=True)))
+        lengths, projected = self.encoder.run(None, dict(zip(names, (mel, size, language), strict=True)))
         # Первая голова пишет с большими буквами, знаками и числами.
         tokens = self.decoder.run(None, {"projected": projected, "lengths": lengths})[0][:, 0, 0]
         return "".join(self.pieces[t] for t in tokens.tolist() if t >= 0).replace("▁", " ").strip()
 
-    def hear(self, samples, lang: str = "") -> str:
-        return self.words.mended(self.said(samples, lang))
+    def hear(self, samples) -> str:
+        return self.words.mended(self.said(samples))
 
 
-def languages(hint: str):
-    """Модель знает 21 язык: ждать надо трёх, подсказанного — чаще."""
-    v = np.zeros((1, 32), np.float32)
-    v[0, list(SLOTS.values())] = 0.25 if hint in SLOTS else 1 / 3
-    if hint in SLOTS:
-        v[0, SLOTS[hint]] = 0.5
-    return v
-
-
-def asked(body: bytes, kind: str):
-    """Поля file (числа от -1 до 1) и language из multipart/form-data."""
+def sound_of(body: bytes, kind: str):
+    """Поле file из multipart/form-data как числа от -1 до 1."""
     edge = re.search(r'boundary="?([\w.\-]{1,100})"?', kind)
     if not edge:
         raise ValueError
-    samples, lang = None, ""
     for part in body.split(b"--" + edge[1].encode())[1:]:
         head, _, data = part.partition(b"\r\n\r\n")
         if re.search(rb'name="file"', head):
@@ -270,11 +273,8 @@ def asked(body: bytes, kind: str):
                 samples = np.frombuffer(w.readframes(31 * RATE), "<i2").astype(np.float32) / 32768
             if len(samples) < RATE // 10:
                 raise ValueError
-        elif re.search(rb'name="language"', head):
-            lang = data.strip()[:8].decode("ascii", "replace")
-    if samples is None:
-        raise ValueError
-    return samples, lang
+            return samples
+    raise ValueError
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -312,25 +312,25 @@ class Handler(BaseHTTPRequestHandler):
         if not size.isdigit() or int(size) > MAX_BODY:
             return self.refuse(413, "too_large")
         try:
-            samples, lang = asked(self.rfile.read(int(size)), self.headers.get("Content-Type", ""))
+            samples = sound_of(self.rfile.read(int(size)), self.headers.get("Content-Type", ""))
         except (ValueError, EOFError, wave.Error):
             return self.refuse(400, "bad_request")
         try:
             with self.busy:
-                text = self.ear.hear(samples, lang)
+                text = self.ear.hear(samples)
         except Exception as e:  # noqa: BLE001 — в журнал идёт только вид ошибки, без слов
             print(f"распознавание не удалось: {type(e).__name__}", file=sys.stderr, flush=True)
             return self.refuse(500, "failed")
         self.answer(200, {"text": text})
 
 
-def load(root: Path, threads: int) -> Ear:
+def load(root: Path, threads: int, cache: Path) -> Ear:
     global np
     sys.path.insert(0, str(root / "speak"))
     import numpy
 
     np = numpy
-    return Ear(root, threads)
+    return Ear(root, threads, cache)
 
 
 def main():
@@ -338,8 +338,10 @@ def main():
     p.add_argument("--root", type=Path, required=True)
     p.add_argument("--port", type=int, default=8691)
     p.add_argument("--threads", type=int, default=6)
+    home = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    p.add_argument("--cache", type=Path, default=home / "jafari-voice", help="1 ГБ: модель, подготовленная для этого процессора")
     a = p.parse_args()
-    Handler.ear = load(a.root, a.threads)
+    Handler.ear = load(a.root, a.threads, a.cache)
     # Первый запрос не должен ждать подготовки модели.
     Handler.ear.hear(np.zeros(RATE, np.float32))
     server = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)

@@ -210,7 +210,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 ### Голос
 
 - `GET /voice` → `{listen, unsure, speak}`: на каких языках (`kk`, `ru`, `en`) сервер сейчас слышит и говорит. Пусто — голоса нет. `unsure` — слышит с ошибками: слова сначала показывают человеку.
-- `POST /voice/listen?lang=ru`, тело — WAV 16 кГц, 16 бит, один канал, 0,3–30 с → `{text, ms}`. `text` до 300 знаков; пусто — слов не было. `lang` — подсказка: `listen.py`
+- `POST /voice/listen?lang=ru`, тело — WAV 16 кГц, 16 бит, один канал, 0,3–30 с → `{text, ms}`. `text` до 300 знаков; пусто — слов не было. `lang` — подсказка для `whisper-server`; `listen.py`
   узнаёт язык сама, русская просьба при казахском интерфейсе не портится.
 - `POST /voice/speak` `{text, lang}` (1–600 знаков) → `audio/wav`.
 - Работают две программы рядом с сервером: `deploy/voice/listen.py` вокруг GigaAM Multilingual v2 (`--voice-listen-url`; годится и `whisper-server` из whisper.cpp) и `deploy/voice/speak.py` вокруг Piper (`--voice-speak-url`). Их адреса — на этом
