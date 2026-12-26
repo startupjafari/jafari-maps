@@ -177,7 +177,7 @@ function sun(q: Extract<SkyAsk, { is: 'sun' }>, d: Doing, p: Place): Told {
       rows: [
         ...(s.rise === null ? [] : [{ name: r.rise, value: at(s.rise) }]), { name: r.noon, value: `${at(s.noon.at)}, ${f.n(s.noon.elevation)}°` }, ...(s.set === null ? [] : [{ name: r.set, value: at(s.set) }]),
         ...(length === null ? [] : [{ name: r.length, value: w.sun.hours(f.n(Math.floor(minutes / 60)), f.n(minutes % 60)) }]),
-        { name: w.sun.tomorrow, value: `${at(next.rise)} — ${at(next.set)}` },
+        { name: q.day ? f.date(next.noon.at) : w.sun.tomorrow, value: `${at(next.rise)} — ${at(next.set)}` },
       ],
       note: w.clock,
       actions: [{ label: w.sun.see, icon: Sunset, run: () => void import('./show').then((m) => m.show(w.sun.seeAsk(p.name))) }],
@@ -366,7 +366,11 @@ export async function tell(d: Doing, make: () => Promise<Told> | Told) {
   if (d.signal.aborted) return;
   if (said.see) await d.tour([], null);
   d.answer(said.answer);
-  if (said.see) return frame(d, said.see.points, said.see.most);
+  if (said.see) {
+    // On a phone the card measures itself first: the picture stands above it.
+    await new Promise((r) => setTimeout(r, 120));
+    return frame(d, said.see.points, said.see.most);
+  }
   if (said.places?.length) await d.tour(said.places, said.topic ?? null);
 }
 const KINDS = { until, best, calm, sun, shadow: shade, ice, air, pass } as { [K in SkyAsk['is']]: (q: SkyAsk, d: Doing, p: Place) => Promise<Told> | Told };

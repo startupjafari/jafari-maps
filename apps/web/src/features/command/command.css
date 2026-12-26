@@ -290,3 +290,31 @@
     display: none;
   }
 }
+.drill-list {
+  display: grid;
+  gap: 8px;
+}
+.drill-list > div,
+.drill-list__do {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.journal {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.journal > li {
+  display: grid;
+  gap: 2px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--jf-border);
+  overflow-wrap: anywhere;
+}
+.journal > li[data-drill] {
+  border-left: 3px solid #7c5cc4;
+}

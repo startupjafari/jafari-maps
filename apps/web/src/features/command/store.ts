@@ -11,7 +11,7 @@ import { KINDS, LEVELS } from './model';
 
 export const useWords = (): CommandDict => commandDict[useLang()];
 
-export type Tab = 'feed' | 'alerts' | 'rules' | 'sources' | 'devices';
+export type Tab = 'feed' | 'alerts' | 'rules' | 'sources' | 'devices' | 'journal';
 export const PERIODS = { day: 86_400_000, week: 7 * 86_400_000, month: 30 * 86_400_000 } as const;
 export type Period = keyof typeof PERIODS;
 export interface Filter {

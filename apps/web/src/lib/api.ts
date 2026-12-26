@@ -83,6 +83,8 @@ export interface RouteRequest {
   avoid: Avoid[];
   /** Only with the profile `truck`. */
   vehicle?: Vehicle;
+  /** Rings of places that the way must not enter. */
+  avoid_areas?: LngLat[][];
   /** Direction of movement: a new route does not begin with a turn back when there is a way on. */
   depart_bearing?: number;
 }
