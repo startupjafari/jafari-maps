@@ -708,8 +708,10 @@ impl Catalog {
         let _one = self.refreshing.lock().unwrap_or_else(|e| e.into_inner());
         let mut events = Vec::new();
         let mut seen = Vec::new();
-        let entries = match std::fs::read_dir(&self.dir) {
-            Ok(e) => e.flatten().collect(),
+        // A list that broke off half-way says nothing about the rest of them.
+        let list = std::fs::read_dir(&self.dir).and_then(Iterator::collect);
+        let entries: Vec<std::fs::DirEntry> = match list {
+            Ok(e) => e,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(e) => {
                 tracing::error!(error = %e, "cannot list the datasets");
@@ -726,7 +728,14 @@ impl Catalog {
                 tracing::warn!("datasets/world is not read: this name means all datasets together");
                 continue;
             }
-            if safe_name(&id) && entry.path().join("current").is_file() {
+            if !safe_name(&id) {
+                continue;
+            }
+            let there = is_there(std::fs::metadata(entry.path().join("current")));
+            if there.is_none() {
+                // The system could not tell, for want of memory for example: what is open stays.
+                seen.push(id);
+            } else if there == Some(true) {
                 if self.quick(&entry.path()) {
                     self.refresh_one(&id, &entry.path(), &mut events);
                 } else {
@@ -817,6 +826,10 @@ impl Catalog {
             return;
         };
         let id = &d.manifest.id;
+        if e.chain().any(|c| c.downcast_ref().is_some_and(passing)) {
+            tracing::warn!(dataset = id, file = name, error = %format!("{e:#}"), "a data file could not be read now");
+            return;
+        }
         tracing::error!(dataset = id, file = name, error = %format!("{e:#}"), "a data file is damaged");
         events.push(
             AuditEvent::system("dataset.damaged")
@@ -1195,9 +1208,36 @@ impl Catalog {
     }
 }
 
+/// Whether the computer is short of something now, which says nothing about the file.
+fn passing(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{Interrupted, OutOfMemory, WouldBlock};
+    // Too many open files, in this process or in all.
+    matches!(e.kind(), OutOfMemory | WouldBlock | Interrupted)
+        || matches!(e.raw_os_error(), Some(23 | 24))
+}
+
+/// `None`: it cannot be told now.
+fn is_there(m: std::io::Result<std::fs::Metadata>) -> Option<bool> {
+    match m {
+        Ok(m) => Some(m.is_file()),
+        Err(e) if passing(&e) => None,
+        Err(_) => Some(false),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_computer_that_is_short_of_memory_has_removed_nothing() {
+        let e = |n| Err(std::io::Error::from_raw_os_error(n));
+        assert_eq!(is_there(e(12)), None); // ENOMEM
+        assert_eq!(is_there(e(24)), None); // EMFILE
+        assert_eq!(is_there(e(2)), Some(false)); // ENOENT
+        let file = std::fs::metadata(std::env::current_exe().unwrap());
+        assert_eq!(is_there(file), Some(true));
+    }
 
     #[test]
     fn names_from_disk_cannot_escape() {

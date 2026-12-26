@@ -35,6 +35,7 @@ export default function Waiting() {
     if (!map || !el) return;
     let frame = 0;
     let was = '';
+    let size = 1;
     const follow = () => {
       frame = requestAnimationFrame(follow);
       const { width, height } = mapArea();
@@ -46,7 +47,9 @@ export default function Waiting() {
       el.toggleAttribute('data-planet', !!disc);
       el.style.setProperty('--x', `${x.toFixed(1)}px`);
       el.style.setProperty('--y', `${y.toFixed(1)}px`);
-      el.style.setProperty('--r', `${r.toFixed(1)}px`);
+      // Drawn at one size and scaled: the lights are not painted anew while the planet comes and goes.
+      if (Math.abs(r / size - 1) > 0.25) el.style.setProperty('--r', `${(size = Math.round(r))}px`);
+      el.style.setProperty('--k', (r / size).toFixed(4));
     };
     follow();
     return () => cancelAnimationFrame(frame);
