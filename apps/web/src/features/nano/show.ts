@@ -27,6 +27,7 @@ import { type Known, type Plan, type Topic, understand } from './plan';
 import { nano, type Problem, START, type Stop } from './store';
 import { turn } from './turn';
 import type { Doing, Reader, Turn } from './turns';
+import { hushShow } from './voice-speak';
 
 /** Layers of a topic, the best first. Those a server does not have or that are empty are left out. */
 const LAYERS: Record<Topic, readonly string[]> = {
@@ -531,6 +532,7 @@ export function leaveShow() {
 export function halt() {
   const { stops } = nano.get();
   leaveShow();
+  hushShow();
   nano.set({ phase: stops.length ? 'done' : 'idle', there: true });
 }
 /** Closes it, and the map has again what it had before. */

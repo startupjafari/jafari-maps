@@ -41,7 +41,6 @@
 
 @media (max-width: 719px) {
   .own { max-height: 38vh; }
-  .nano__line:has(.nano__clip) { gap: 4px; padding-left: 14px; }
   /* Beside an answer the points need the room more. */
   .nano[data-phase='done'] .own__legend { display: none; }
   .own__chips { flex-wrap: nowrap; margin: 0 -14px; padding: 0 14px; overflow-x: auto; scrollbar-width: none; }

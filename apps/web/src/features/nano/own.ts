@@ -39,7 +39,7 @@ export function frameRows(points: readonly LngLat[]) {
     const [top, side] = [phone ? 70 : 100, phone ? 36 : Math.max(56, width * 0.08)];
     const words = document.querySelector('.nano__body')?.getBoundingClientRect().top;
     // A strip is left for the points however long the words are.
-    const bottom = Math.min(height - top - 120, words === undefined ? 24 : end - words + 24);
+    const bottom = Math.min(height - top - (phone ? 72 : 120), words === undefined ? 24 : end - words + 24);
     const zoom = Math.max(1, Math.min(13, zoomFor(box, width - 2 * side, height - top - bottom)));
     // The map turns about its middle, or above it where the words of a show have moved it. After a show it may still lean: here it lies flat.
     const middle = top + (height - top - bottom) / 2 - (height - lifted) / 2;
