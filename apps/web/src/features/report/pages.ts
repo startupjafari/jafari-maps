@@ -6,6 +6,7 @@ import type { PointForecast } from '../../lib/catalog';
 import { formatCoords, haversine } from '../../lib/geo';
 import type { Happening } from '../command/model';
 import { type Around, eventName, type Fact, factText, magnitude } from '../nano/facts';
+import { footOf, lookOf, signOf } from './brand';
 import { type Font, Pdf } from './pdf';
 
 export interface Content {
@@ -26,7 +27,7 @@ export interface Content {
   sources: string[];
 }
 
-const [INK, SOFT, LINE, PALE, BRAND, NIGHT] = ['#0b1220', '#4b5667', '#dbe2ec', '#f2f6fc', '#2563eb', '#0b1424'];
+const [INK, SOFT, LINE, PALE] = ['#0b1220', '#4b5667', '#dbe2ec', '#f2f6fc'];
 const [LEFT, RIGHT] = [36, Pdf.WIDTH - 36];
 const WIDE = RIGHT - LEFT;
 const BOTTOM = Pdf.HEIGHT - 48;
@@ -57,6 +58,7 @@ export function daysOf(f: PointForecast, most = 7): Day[] {
 /** Only what is known gets a place: no empty tables. */
 export function layOut(c: Content, fonts: { text: Font; bold: Font }): Pdf {
   const d = nanoDict[c.lang].pdf;
+  const look = lookOf();
   const pdf = new Pdf(fonts, `${c.name} — ${d.title}`);
   const n = (v: number, digits = 0) => num(c.lang, v, digits);
   let y = 0;
@@ -84,19 +86,21 @@ export function layOut(c: Content, fonts: { text: Font; bold: Font }): Pdf {
 
   // The head: a dark band with the mark of the map.
   pdf.page();
-  pdf.rect(0, 0, Pdf.WIDTH, 118, NIGHT);
+  pdf.rect(0, 0, Pdf.WIDTH, 118, look.band);
   const mark = (x: number, top: number, k: number) => {
     const p = ([[10, 5.5], [15, 5.5], [15, 11.96], [11, 16.6], [6.94, 11.87], [4.26, 14.13], [11, 22], [18.5, 13.24], [18.5, 2], [10, 2]] as const).map(([a, b]) => [x + a * k, top + b * k] as const);
     pdf.shape(p, '#6ca8ff');
     pdf.rect(x + 4.5 * k, top + 2 * k, 3.5 * k, 3.5 * k, '#6ca8ff', 0.7 * k);
   };
-  mark(LEFT - 5, 20, 0.95);
-  pdf.text('Jafari Maps', LEFT + 20, 36, { size: 11, font: 'bold', color: '#f4f7fc' });
-  pdf.text(d.made(date(c.lang, c.made.getTime(), true)), RIGHT, 36, { size: 9, color: '#9fb0c8', align: 'right' });
+  // The sign of a company takes the place of that of the map.
+  const own = !!look.name || !!look.logo;
+  if (!own) mark(LEFT - 5, 20, 0.95);
+  signOf(pdf, look, own ? LEFT : LEFT + 20, 36);
+  pdf.text(d.made(date(c.lang, c.made.getTime(), true)), RIGHT, 36, { size: 9, color: look.soft, align: 'right' });
   let size = 24;
   while (size > 13 && pdf.width(c.name, size, 'bold') > WIDE) size--;
-  pdf.text(pdf.wrap(c.name, WIDE, size, 'bold')[0] ?? '', LEFT, 76, { size, font: 'bold', color: '#ffffff' });
-  pdf.text(pdf.wrap([c.sub, formatCoords(c.at)].filter(Boolean).join(' · '), WIDE, 10)[0] ?? '', LEFT, 97, { size: 10, color: '#9fb0c8' });
+  pdf.text(pdf.wrap(c.name, WIDE, size, 'bold')[0] ?? '', LEFT, 76, { size, font: 'bold', color: look.on });
+  pdf.text(pdf.wrap([c.sub, formatCoords(c.at)].filter(Boolean).join(' · '), WIDE, 10)[0] ?? '', LEFT, 97, { size: 10, color: look.soft });
   y = 134;
 
   if (c.near) {
@@ -203,7 +207,7 @@ export function layOut(c: Content, fonts: { text: Font; bold: Font }): Pdf {
   for (let i = 0; i < pages; i++)
     pdf.on(i, () => {
       pdf.rect(LEFT, Pdf.HEIGHT - 36, WIDE, 0.7, LINE);
-      pdf.text('Jafari Maps', LEFT, Pdf.HEIGHT - 22, { size: 8, font: 'bold', color: BRAND });
+      pdf.text(footOf(look), LEFT, Pdf.HEIGHT - 22, { size: 8, font: 'bold', color: look.accent });
       pdf.text(d.page(i + 1, pages), RIGHT, Pdf.HEIGHT - 22, { size: 8, color: SOFT, align: 'right' });
     });
   return pdf;

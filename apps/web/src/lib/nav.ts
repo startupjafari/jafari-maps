@@ -2,6 +2,9 @@ import type { Camera, LngLat, MapStyle } from '@jafari/maps';
 import type { Avoid, Profile, Vehicle } from './api';
 import { createStore, useStore } from './store';
 
+/** The map in a frame of another site: only looked at, everything else is a link away. */
+export const EMBED = location.pathname === '/embed';
+
 export type Panel = 'search' | 'object' | 'thing' | 'here' | 'route' | 'layers' | 'measure' | 'places' | 'about' | 'stats' | 'weather' | 'analytics' | 'command' | 'flyer';
 export type AdminTab = 'updates' | 'sources' | 'hub' | 'users' | 'keys' | 'audit';
 

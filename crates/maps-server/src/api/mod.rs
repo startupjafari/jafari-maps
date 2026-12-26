@@ -7,6 +7,7 @@ pub mod assistant;
 pub mod briefs;
 pub mod catalog;
 pub mod data_center;
+pub mod embed;
 pub mod events;
 pub mod fields;
 pub mod geo;

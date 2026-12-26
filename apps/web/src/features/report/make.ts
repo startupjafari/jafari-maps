@@ -40,7 +40,7 @@ const settled = (map: JafariMap, most: number, signal: AbortSignal) =>
     signal.addEventListener('abort', end, { once: true });
   });
 
-async function shoot(map: JafariMap, shots: Shot[], signal: AbortSignal): Promise<Uint8Array | null> {
+export async function shoot(map: JafariMap, shots: Shot[], signal: AbortSignal): Promise<Uint8Array | null> {
   await map.play(shots).done;
   if (signal.aborted) return null;
   await settled(map, 7000, signal);

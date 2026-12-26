@@ -6,6 +6,7 @@ import { date } from '../../i18n/plural';
 import { mapState } from '../../map/controller';
 import { saveBlob } from '../nano/own-save';
 import { fontOf } from './make';
+import { footOf, lookOf, signOf } from './brand';
 import { type Font, jpegSize, Pdf } from './pdf';
 
 /* A report about many places: words and lists, as many pages as they need. The one about a single place is in pages.ts. */
@@ -21,16 +22,16 @@ export interface Paper {
   sub: string;
   /** JPEG of the map as it is now. */
   picture?: Uint8Array | null;
-  blocks: { heading?: string; text?: string; rows?: PaperRow[] }[];
+  blocks: { heading?: string; text?: string; rows?: PaperRow[]; /** A JPEG under the words. */ picture?: Uint8Array | null }[];
   sources: string[];
   limits: string;
 }
-const [INK, SOFT, LINE, BRAND, NIGHT] = ['#0b1220', '#4b5667', '#dbe2ec', '#2563eb', '#0b1424'];
+const [INK, SOFT, LINE] = ['#0b1220', '#4b5667', '#dbe2ec'];
 const [LEFT, RIGHT] = [36, Pdf.WIDTH - 36];
 const WIDE = RIGHT - LEFT;
 const BOTTOM = Pdf.HEIGHT - 48;
 
-export function layPaper(c: Paper, fonts: { text: Font; bold: Font }, now: Date): Pdf {
+export function layPaper(c: Paper, fonts: { text: Font; bold: Font }, now: Date, look = lookOf()): Pdf {
   const d = mineDict[c.lang].paper;
   const pdf = new Pdf(fonts, c.title);
   let y = 0;
@@ -49,11 +50,11 @@ export function layPaper(c: Paper, fonts: { text: Font; bold: Font }, now: Date)
   pdf.page();
   const title = pdf.wrap(c.title, WIDE, 18, 'bold').slice(0, 2);
   const head = 84 + title.length * 22;
-  pdf.rect(0, 0, Pdf.WIDTH, head, NIGHT);
-  pdf.text('Jafari Maps', LEFT, 36, { size: 11, font: 'bold', color: '#f4f7fc' });
-  pdf.text(d.made(date(c.lang, now.getTime(), true)), RIGHT, 36, { size: 9, color: '#9fb0c8', align: 'right' });
-  title.forEach((l, i) => pdf.text(l, LEFT, 68 + i * 22, { size: 18, font: 'bold', color: '#ffffff' }));
-  pdf.text(pdf.wrap(c.sub, WIDE, 10)[0] ?? '', LEFT, head - 14, { size: 10, color: '#9fb0c8' });
+  pdf.rect(0, 0, Pdf.WIDTH, head, look.band);
+  signOf(pdf, look, LEFT, 36);
+  pdf.text(d.made(date(c.lang, now.getTime(), true)), RIGHT, 36, { size: 9, color: look.soft, align: 'right' });
+  title.forEach((l, i) => pdf.text(l, LEFT, 68 + i * 22, { size: 18, font: 'bold', color: look.on }));
+  pdf.text(pdf.wrap(c.sub, WIDE, 10)[0] ?? '', LEFT, head - 14, { size: 10, color: look.soft });
   y = head + 14;
   if (c.picture) {
     const { width, height } = jpegSize(c.picture);
@@ -70,6 +71,13 @@ export function layPaper(c: Paper, fonts: { text: Font; bold: Font }, now: Date)
       y += 12;
     }
     if (b.text) line(b.text);
+    if (b.picture) {
+      const { width, height } = jpegSize(b.picture);
+      const h = Math.min(210, (WIDE * height) / width);
+      room(h + 16);
+      pdf.picture(b.picture, LEFT, y + 6, WIDE, h, 8);
+      y += h + 14;
+    }
     for (const r of b.rows ?? []) {
       const names = pdf.wrap(r.name, WIDE * 0.38, 9.5, 'bold').slice(0, 2);
       const values = pdf.wrap(r.value, WIDE * 0.56, 9.5);
@@ -93,7 +101,7 @@ export function layPaper(c: Paper, fonts: { text: Font; bold: Font }, now: Date)
   for (let i = 0; i < pages; i++)
     pdf.on(i, () => {
       pdf.rect(LEFT, Pdf.HEIGHT - 36, WIDE, 0.7, LINE);
-      pdf.text('Jafari Maps', LEFT, Pdf.HEIGHT - 22, { size: 8, font: 'bold', color: BRAND });
+      pdf.text(footOf(look), LEFT, Pdf.HEIGHT - 22, { size: 8, font: 'bold', color: look.accent });
       pdf.text(d.page(i + 1, pages), RIGHT, Pdf.HEIGHT - 22, { size: 8, color: SOFT, align: 'right' });
     });
   return pdf;

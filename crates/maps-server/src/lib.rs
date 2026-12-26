@@ -76,6 +76,8 @@ struct App {
     world_tiles: Arc<world::tiles::TileCache>,
     cache: AuthCache,
     origins: Origins,
+    /// Who may show the page for other sites.
+    frames: api::embed::Frames,
     limiter: RateLimiter,
     guesses: GuessThrottle,
     metrics: Arc<Metrics>,
@@ -314,6 +316,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         heights: terrain::HeightCache::new(l.height_cache_bytes),
         cache: AuthCache::default(),
         origins,
+        frames: Default::default(),
         limiter: RateLimiter::default(),
         guesses: GuessThrottle::new(l.login_failures),
         metrics: Arc::default(),
@@ -353,6 +356,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         .await
         .with_context(|| format!("cannot listen on {}", app.config.listen))?;
     let addr = listener.local_addr()?;
+    app.load_frames();
     app.jobs.attach(&app);
     if app.config.manage_data {
         app.jobs.start()?;
@@ -519,6 +523,9 @@ async fn envelope(State(app): State<Arc<App>>, req: Request, next: Next) -> Resp
         .map_or("other".to_owned(), |m| m.as_str().to_owned());
     let id = crypto::hex(&crypto::random::<8>());
     let api = req.uri().path().starts_with("/api/");
+    let frame = (req.uri().path() == api::embed::PAGE)
+        .then(|| app.frames.policy())
+        .flatten();
     let limits = &app.config.limits;
     let long = [
         "/api/v1/sources/test",
@@ -541,6 +548,11 @@ async fn envelope(State(app): State<Arc<App>>, req: Request, next: Next) -> Resp
         .into_response(),
     };
     security_headers(&app.config, &mut r, api);
+    if let Some(csp) = frame {
+        // The policy names the sites; the older header knows only "nobody".
+        r.headers_mut().remove("x-frame-options");
+        r.headers_mut().insert("content-security-policy", csp);
+    }
     if let Ok(v) = HeaderValue::from_str(&id) {
         r.headers_mut().insert("x-request-id", v);
     }

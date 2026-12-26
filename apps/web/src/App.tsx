@@ -30,7 +30,7 @@ import { explain } from './lib/errors';
 import { useFormat } from './lib/format';
 import { useOnline } from './lib/media';
 import { usePhone } from './lib/media';
-import { go, listen, nav, useNav } from './lib/nav';
+import { EMBED, go, listen, nav, useNav } from './lib/nav';
 import { loadSession, onSessionEnd, session, useSession } from './lib/session';
 import { useStore } from './lib/store';
 import { frameOf, isWorld, world } from './lib/world';
@@ -227,6 +227,7 @@ function Workspace() {
     if (!container.current || !dataset) return;
     return mount(container.current, dataset, {
       click(e) {
+        if (EMBED) return;
         const f = subject(e);
         if (f) {
           sawAt(f.id, f.position ?? e.lngLat);
@@ -236,6 +237,7 @@ function Workspace() {
       },
       contextmenu(e) {
         e.originalEvent.preventDefault();
+        if (EMBED) return;
         go({ panel: 'here', here: e.lngLat });
       },
     }, datasets.get().home ?? undefined);
@@ -266,7 +268,7 @@ function Workspace() {
       <a className="skip" href={`#${SEARCH_ID}`} onClick={(e) => (e.preventDefault(), focusSearch())}>
         {t.app.skip}
       </a>
-      <Console />
+      {EMBED ? <Whole /> : <Console />}
       <main className="stage" {...drag}>
         <h1 className="jm-sr">{t.app.name}</h1>
         <div id="map" ref={container} className="map" />
@@ -294,6 +296,18 @@ function Workspace() {
         )}
       </main>
     </>
+  );
+}
+
+/** From the frame to the map itself, at the same place. */
+function Whole() {
+  const t = useT();
+  useNav((n) => n.camera);
+  return (
+    <a className="whole" href={`/${location.hash}`} target="_blank" rel="noopener">
+      <Mark size={20} />
+      {t.app.name}
+    </a>
   );
 }
 

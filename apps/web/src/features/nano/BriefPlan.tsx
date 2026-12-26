@@ -32,7 +32,7 @@ export default function BriefPlan({ marked, more }: { marked: Marked; more: stri
   );
 }
 
-function Here() {
+export function Here() {
   const d = briefDict[useLang()];
   const on = useStore(kept, (s) => s.on);
   return (
@@ -43,7 +43,7 @@ function Here() {
   );
 }
 
-function OnServer() {
+export function OnServer() {
   const lang = useLang();
   const d = briefDict[lang];
   /** `undefined`: not known yet. */

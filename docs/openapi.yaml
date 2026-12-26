@@ -3372,6 +3372,57 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/embed:
+    get:
+      tags: [system]
+      operationId: getEmbedSites
+      summary: Каким сайтам можно показывать карту во фрейме
+      x-role: admin
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Пустой список — никому
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmbedSites' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [system]
+      operationId: setEmbedSites
+      summary: Заменить список сайтов
+      description: >-
+        Действует только на страницу `/embed`: она получает `frame-ancestors` с этими адресами. Остальные страницы
+        во фрейме не открываются никогда. Посетитель чужого сайта для сервера гость, поэтому карта видна там
+        только при открытом доступе.
+      x-role: admin
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmbedSites' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmbedSites' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/tracks/settings:
     get:
       tags: [tracks]
@@ -5659,6 +5710,12 @@ components:
         points: { type: integer }
         segments: { type: array, items: { type: array, items: { $ref: '#/components/schemas/TrackFix' } } }
         next: { type: [string, 'null'], format: date-time }
+    EmbedSites:
+      type: object
+      additionalProperties: false
+      required: [sites]
+      properties:
+        sites: { type: array, maxItems: 50, items: { type: string, description: "`https://example.kz`, без пути" } }
     TrackSettings:
       type: object
       required: [enabled, days, most_days]

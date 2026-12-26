@@ -45,14 +45,14 @@ const indexOf = (n: number, key: (row: number) => string) => {
   return by;
 };
 /** A key names a row when it does not repeat; the one that does so best and is found in both. */
-function bestKey(a: Table, b: Table, by: string | null): Key | null {
+function bestKey(a: Table, b: Table, by: string | null, both = false): Key | null {
   let best: { key: Key; score: number } | null = null;
   for (const key of keysOf(a, b, by)) {
     const [x, y] = [indexOf(a.cells.length, key.a), indexOf(b.cells.length, key.b)];
     const common = [...x].filter(([k]) => y.has(k)).length;
     const single = (m: Map<string, number[]>, n: number) => [...m.values()].filter((l) => l.length === 1).length / Math.max(1, n);
-    const score = (common / Math.max(1, Math.min(x.size, y.size))) * Math.max(single(x, a.cells.length), single(y, b.cells.length));
-    if (common && (by || score >= 0.3) && score > (best?.score ?? 0) + 0.1) best = { key, score };
+    const score = (common / Math.max(1, Math.min(x.size, y.size))) * Math[both ? 'min' : 'max'](single(x, a.cells.length), single(y, b.cells.length));
+    if (common && (by || (both ? Math.min(single(x, a.cells.length), single(y, b.cells.length)) >= 0.9 : score >= 0.3)) && score > (best?.score ?? 0) + 0.1) best = { key, score };
   }
   return best?.key ?? null;
 }
@@ -111,7 +111,7 @@ export interface Difference {
 }
 /** `a`: as it was, `b`: as it is. */
 export function compareTables(a: Before, b: Before, by: string | null, d: SheetDict['two']): Difference {
-  const key = bestKey(a.table, b.table, by);
+  const key = bestKey(a.table, b.table, by, true);
   const pairs = b.table.columns.map((c) => a.table.columns.findIndex((x) => fold(x.label) === fold(c.label)));
   const shared = pairs.flatMap((i, k) => (i >= 0 ? [[i, k] as const] : []));
   const text = (t: Table, r: number, c: number) => String(plainCell(t, r, c) ?? '—');

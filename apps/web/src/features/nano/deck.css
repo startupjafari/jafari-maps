@@ -1,0 +1,35 @@
+/* What is written and chosen by hand in an answer: a script, the look of reports, the map for another site. */
+.deck { display: grid; gap: 14px; }
+.deck p { margin: 0; color: var(--jf-text-secondary); font-size: 13px; }
+.deck__area { display: grid; gap: 6px; }
+.deck__area label, .deck__color label { color: var(--jf-text); font-size: 14px; font-weight: 550; }
+.deck__area textarea { width: 100%; padding: 12px; border: 1px solid var(--jf-border-strong); border-radius: 12px; background: var(--jf-surface); color: var(--jf-text); font: inherit; line-height: 1.5; resize: vertical; }
+.deck__area textarea:focus-visible { outline: 2px solid var(--jf-brand); outline-offset: 1px; }
+.deck__area textarea::placeholder { color: var(--jf-text-secondary); }
+.deck__color { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.deck__color input { width: 72px; height: 44px; padding: 4px; border: 1px solid var(--jf-border-strong); border-radius: 12px; background: var(--jf-surface); }
+.deck__do { display: flex; flex-wrap: wrap; gap: 8px; }
+.deck__do .jm-btn { flex: 1 1 auto; }
+.deck__head { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 10px 14px; border-radius: 12px; }
+.deck__head img { max-width: 120px; height: 36px; padding: 4px; border-radius: 6px; background: #ffffff; object-fit: contain; }
+.deck__head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deck__head span { font-size: 13px; }
+.deck__code { margin: 0; padding: 12px; border: 1px solid var(--jf-border); border-radius: 12px; background: var(--jf-surface-hover); color: var(--jf-text); font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+
+/* A screen in a hall: nothing but the map, a clock and what is seen. */
+[data-showcase] .app > :is(.skip, .console), [data-showcase] .stage > :not(.map, .credit, .showcase) { visibility: hidden !important; }
+[data-showcase], [data-showcase] body { overflow: hidden; cursor: none; }
+.showcase { position: fixed; z-index: 60; inset: 0; width: 100%; background: none; color: #ffffff; font-size: clamp(16px, 1.5vw, 30px); text-align: left; text-shadow: 0 1px 12px #000000; }
+.showcase::before { position: absolute; inset: 0; background: linear-gradient(to top, #000000a8, #00000000 38%), linear-gradient(to bottom, #00000080, #00000000 24%); content: ''; pointer-events: none; }
+.showcase > div { position: absolute; }
+.showcase__clock { top: 3.5vh; right: 4vw; display: grid; text-align: right; }
+.showcase__clock strong { font-size: 3em; font-weight: 600; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.showcase__now { right: 4vw; bottom: 9vh; left: 4vw; display: grid; gap: 0.3em; animation: showcase-in 700ms ease-out; }
+.showcase__now > span:first-child { font-size: 0.9em; }
+.showcase__now h2 { margin: 0; font-size: 2.6em; font-weight: 650; line-height: 1.1; overflow-wrap: anywhere; }
+.showcase__now p { margin: 0; font-size: 1.15em; }
+.showcase__now small { font-size: 0.7em; }
+.showcase__exit { top: 3.5vh; left: 4vw; padding: 0.5em 0.9em; border-radius: 999px; background: #000000a0; animation: showcase-out 600ms 6s forwards; }
+@keyframes showcase-in { from { opacity: 0; translate: 0 16px; } }
+@keyframes showcase-out { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .showcase__now { animation: none; } }

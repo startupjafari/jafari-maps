@@ -5,7 +5,7 @@ use crate::api::{
     account, analytics, answer, assistant, catalog, data_center, fields, geo, hub, manage,
     personal, sites, sources, statistics, system, updates, voice, world,
 };
-use crate::api::{briefs, events, live, tracks};
+use crate::api::{briefs, embed, events, live, tracks};
 use crate::auth::{Access, guard};
 use crate::store::{Role, Scope};
 use axum::Router;
@@ -229,6 +229,8 @@ fn main_routes() -> Vec<Route> {
         route(POST, "/api/v1/keys", admin, manage::key_create),
         route(DELETE, "/api/v1/keys/{id}", admin, manage::key_delete),
         route(GET, "/api/v1/audit", admin, manage::audit),
+        route(GET, "/api/v1/embed", admin, embed::sites),
+        route(PUT, "/api/v1/embed", admin, embed::sites_set),
         route(GET, "/api/v1/places", viewer, personal::places),
         route(POST, "/api/v1/places", viewer, personal::place_create),
         route(PATCH, "/api/v1/places/{id}", viewer, personal::place_update),
