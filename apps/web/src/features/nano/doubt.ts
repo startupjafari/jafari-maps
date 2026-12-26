@@ -63,7 +63,7 @@ const DOUBTFUL: readonly Doubtful[] = [
     { is: 'city', names: w('Сальвадор', 'Сальвадор', 'Salvador'), in: w('Бразилия', 'Бразилия', 'Brazil'), at: [-38.5, -12.97], hint: /бразил|brazil/ },
   ] },
   { said: /^(балхаш|балкаш|balkhash)$/, near: true, options: [
-    { is: 'lake', names: w('Балхаш', 'Балқаш көлі', 'Lake Balkhash'), in: w('Казахстан', 'Қазақстан', 'Kazakhstan'), at: [75.2, 46.2], bounds: [73.2, 44.9, 79.4, 47], hint: /озер|көл|lake/ },
+    { is: 'lake', names: w('Балхаш', 'Балқаш көлі', 'Lake Balkhash'), in: w('Казахстан', 'Қазақстан', 'Kazakhstan'), at: [74.55, 46.38], bounds: [73.2, 44.9, 79.4, 47], hint: /озер|көл|lake/ },
     { is: 'city', names: w('Балхаш', 'Балқаш', 'Balkhash'), in: w('Карагандинская область', 'Қарағанды облысы', 'Karaganda Region'), at: [74.98, 46.85], hint: /город|қала|city|town/ },
   ] },
   { said: /^(байконур|байконыр|baikonur)$/, near: true, options: [
