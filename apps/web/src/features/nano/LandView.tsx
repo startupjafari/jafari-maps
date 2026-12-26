@@ -122,7 +122,7 @@ export default function LandView() {
   };
   const tones = [...painted.areas.filter((a) => a.polygons.length).map((a) => a.tone), ...painted.lines.map((l) => l.tone)];
   const ready = points.length >= (model ? 1 : LEAST[need]);
-  const two = need === 'two' && points.length === 2 && (ask.do === 'profile' || ask.do === 'link');
+  const two = need === 'two' && points.length === 2 && (ask.do === 'profile' || (ask.do === 'link' && !!painted.lines.length));
   return (
     <div className="land" aria-busy={counting}>
       {!!tones.length && (

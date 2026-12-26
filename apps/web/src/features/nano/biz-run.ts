@@ -26,7 +26,7 @@ import { near } from './show';
 import { DRAWS, KINDS } from './site-kinds';
 import { nameSpot } from './site-name';
 import { askSites, round, windowOf } from './site-run';
-import { markAll } from './site-score';
+import { markAll, type Sites } from './site-score';
 import { nano } from './store';
 import type { Answer, Doing, How } from './turns';
 
@@ -324,16 +324,21 @@ async function compare(ask: Extract<BizAsk, { do: 'compare' }>, d: Doing): Promi
   });
   const results: { b: Branch; score: number; people: number; rivals: number | null }[] = [];
   const cells = await Promise.all(windows.slice(0, 6).map((x) => askSites({ dataset, bbox: x.box, radius, groups }, d.signal)));
+  // All towns are marked together: the best place of a small one is not the best of all.
+  const every: Sites = { ...cells[0]!, centres: cells.flatMap((s) => s.centres), own: cells.flatMap((s) => s.own), people: cells.flatMap((s) => s.people), counts: Object.fromEntries(groups.map((g) => [g.id, cells.flatMap((s) => s.counts[g.id] ?? [])])) };
+  const marks = markAll(every, kind?.weights ?? [70, 0, 30], kind?.draws ?? ['stops', 'shops']);
+  let before = 0;
   windows.slice(0, 6).forEach((x, k) => {
     const s = cells[k]!;
-    const marks = markAll(s, kind?.weights ?? [70, 0, 30], kind?.draws ?? ['stops', 'shops']);
+    const from = before;
+    before += s.centres.length;
     for (const i of x.of) {
       let [best, m] = [-1, 1.5];
       s.centres.forEach((c, j) => {
         const km = apart(c, list[i]!.at);
         if (km < m) [best, m] = [j, km];
       });
-      results.push({ b: list[i]!, score: best < 0 ? 0 : marks.score[best] ?? 0, people: best < 0 ? 0 : s.people[best]!, rivals: kind ? (best < 0 ? 0 : s.counts.rivals![best]!) : null });
+      results.push({ b: list[i]!, score: best < 0 ? 0 : marks.score[from + best] ?? 0, people: best < 0 ? 0 : s.people[best]!, rivals: kind ? (best < 0 ? 0 : s.counts.rivals![best]!) : null });
     }
   });
   results.sort((a, b) => b.score - a.score);

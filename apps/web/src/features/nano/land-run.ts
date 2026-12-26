@@ -14,7 +14,7 @@ import { catalogStore } from '../layers/store';
 import { lineHeights, samples } from '../measure/heights';
 import { measure } from '../measure/store';
 import { frameOf } from './day-run';
-import { find, peopleIn, type Place } from './facts';
+import { find, known, peopleIn, type Place } from './facts';
 import { boxOf, compute, groundOf, heightsAlong, WIDEST } from './land-data';
 import { bendOf, type Done, type Job, type Plot } from './land-jobs';
 import { BEND, drop, ERROR, linkOf } from './land-math';
@@ -71,7 +71,7 @@ async function tell(ask: LandAsk, points: readonly LngLat[], p: Params, signal: 
   if (ask.do === 'size') {
     if (ask.of === 'length') {
       const v = lineLength(line);
-      const answer = ask.to ? { title: d.a.straight(nameAt(0), nameAt(1), f.length(v)), text: d.a.straightText } : { title: d.a.length(f.length(v)), text: d.a.straightText };
+      const answer = ask.to ? { title: d.a.straight(nameAt(0), nameAt(1), f.distance(v)), text: d.a.straightText } : { title: d.a.length(f.length(v)), text: d.a.straightText };
       return { answer, painted: NOTHING };
     }
     if (selfIntersects(line)) throw new Plain(d.a.crossing);
@@ -306,13 +306,40 @@ export function leave() {
   again?.abort();
 }
 
+const KIND_WORD = /^(?:озер|рек|парк|остров|гор|водохранилищ|город|пос[её]л|сел|улиц|проспект|lake|river|park|island|mount|mountain|city|town|village|street)\p{L}*\s+(?=\p{L})|\s+(?:көл|өзен|саяба|арал|тау|қала|ауыл|көше|lake|river|park|island|reservoir|street)\p{L}*$/iu;
+/** "озера Балхаш" stands in the index as Балхаш. */
+const called = (name: string) => [...new Set([name, name.replace(KIND_WORD, '')])];
+
+/** Two places of one request are beside each other: of all that are called so, the one near `by`. */
+const BESIDE = 100_000;
+async function spot(name: string, by: LngLat | null, d: Doing): Promise<Place | null> {
+  const city = called(name).map((x) => known(x, d.lang)).find(Boolean);
+  if (city) return city;
+  const dataset = datasets.get().current;
+  if (by && dataset)
+    for (const word of called(name))
+      for (const q of forms(word)) {
+        const hits = await search({ q, lang: d.lang, near: by, limit: 6, dataset: dataset.id }, d.signal).catch((e: unknown) => {
+          if (isAbort(e)) throw e;
+          return [];
+        });
+        const hit = hits.filter((h) => h.score >= 0.78 && haversine(h.position, by) < BESIDE).sort((a, b) => b.score - a.score)[0];
+        if (hit) return { name: hit.name || name, at: hit.position, class: hit.class, bounds: hit.bbox, land: null };
+      }
+  for (const word of called(name)) {
+    const p = await find(word, d.lang, null, d.signal);
+    if (p) return p;
+  }
+  return null;
+}
+
 /** A lake, a park or a street by its name with the size of its outline. */
 async function sized(name: string, d: Doing): Promise<Answer | null> {
   const dataset = datasets.get().current;
   if (!dataset) return null;
   const { d: w, f } = tools();
   let length: { name: string; v: number } | null = null;
-  for (const q of forms(name)) {
+  for (const q of called(name).flatMap(forms)) {
     const hits = (await search({ q, lang: d.lang, limit: 4, dataset: dataset.id }, d.signal)).filter((h) => h.score >= 0.78);
     for (const h of hits.slice(0, 3)) {
       const card = await getFeature(dataset.id, h.id, d.lang, h.position, d.signal).catch(() => null);
@@ -357,13 +384,19 @@ export async function carry(d: Doing, ask: LandAsk) {
     const a = await sized(names[0]!, d);
     if (d.signal.aborted) return;
     if (a) return d.answer(a);
-    const p = await find(names[0]!, d.lang, null, d.signal);
+    const p = await spot(names[0]!, null, d);
     if (d.signal.aborted) return;
     if (p) d.map.flyTo({ center: near(p.at, d.map.camera().center[0]), zoom: 13 });
     return d.answer({ ...(p ? w.a.unknownSize(p.name) : w.notFound(names[0]!)), view: LandView });
   }
+  const screen = d.map.camera();
   for (const name of names) {
-    const p = await find(name, d.lang, null, d.signal);
+    const p = await spot(name, found[0]?.at ?? (screen.zoom >= 8 ? screen.center : null), d);
+    // The first name may have been taken for a place far away: the second one tells where they are.
+    if (p && found[0] && haversine(found[0].at, p.at) > BESIDE && !d.signal.aborted) {
+      const again = await spot(names[0]!, p.at, d);
+      if (again && haversine(again.at, p.at) < BESIDE) found[0] = { name: again.name, at: again.at };
+    }
     if (d.signal.aborted) return;
     if (!p) {
       await d.tour([], null);

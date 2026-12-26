@@ -23,6 +23,7 @@ async function open(page: Page, hash = '#at=43.24,76.95,14') {
     const of = (v: number) => centres.map(() => v);
     return r.fulfill({ json: { resolution: 9, radius: 200, cells: centres.map((c) => c.join()), centres, own: of(100), people: of(1000), counts: { none: of(0) }, nearest: centres.map(() => null), totals: {}, population: 1e6, estimated: false, sources: [] } });
   });
+  page.on('pageerror', (e) => console.log('page error:', e.message));
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(`/${hash}`);
   await expect(page.getByText('Готовим карту')).toBeHidden({ timeout: 90_000 });
