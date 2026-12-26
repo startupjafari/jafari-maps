@@ -19,6 +19,18 @@ export interface Turn {
   answer: Answer | null;
 }
 
+/** Where an answer comes from. Written by who counted it, never guessed afterwards: "why this answer?" shows it word for word. */
+export interface How {
+  /** Whose data, and of what time: a date of the source as the user reads it, or milliseconds. Unknown time is left out. */
+  sources: readonly { name: string; at?: string | number }[];
+  /** How it was counted, in one or two sentences with the real thresholds and radii. */
+  method?: string;
+  /** The numbers that went into it, in order. */
+  steps?: readonly { name: string; value: string }[];
+  /** What it does not know or leaves out. */
+  limits?: string;
+}
+
 /** An answer in words. Numbers are always of the data of the map or of a file of the user, never of a model. */
 export interface Answer {
   /** The main thing in one line. */
@@ -29,6 +41,8 @@ export interface Answer {
   rows?: readonly { name: string; value: string; place?: Place; ask?: string; run?: () => void }[];
   /** Whose data these are and how old, or a warning that a model has written it. */
   note?: string;
+  /** Said to "why this answer?". */
+  how?: How;
   /** Written by a model, not taken from the data. */
   model?: boolean;
   /** Of a file of the user: never shown to a model. */
