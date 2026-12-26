@@ -224,7 +224,8 @@ pub async fn reply(app: &Arc<App>, who: &Asker, text: &str, l: Lang) -> ApiResul
                 let _ = write!(out.text, ", {}", h.address);
             }
             let _ = write!(out.text, ". {lat:.5}, {lon:.5}.");
-            out.sources.push(("© OpenStreetMap contributors".into(), None));
+            out.sources
+                .push(("© OpenStreetMap contributors".into(), None));
             out.zoom = 11.0;
         }
     }
@@ -254,7 +255,8 @@ fn distance(found: &[Hit], l: Lang, out: &mut Reply) {
         Lang::En => "in a straight line",
     };
     out.text = format!("{}: {} {} {how}.", ends(found), num(d, digits, l), km(l));
-    out.sources.push(("© OpenStreetMap contributors".into(), None));
+    out.sources
+        .push(("© OpenStreetMap contributors".into(), None));
     out.zoom = 5.0;
 }
 
@@ -291,7 +293,8 @@ async fn route(app: &Arc<App>, found: &[Hit], l: Lang, out: &mut Reply) -> ApiRe
     };
     let way = num(metres / 1000.0, usize::from(metres < 100_000.0), l);
     out.text = format!("{}: {way} {}, {took} ({free}).", ends(found), km(l));
-    out.sources.push(("© OpenStreetMap contributors".into(), None));
+    out.sources
+        .push(("© OpenStreetMap contributors".into(), None));
     out.zoom = 6.0;
     Ok(())
 }
@@ -304,10 +307,14 @@ async fn height(app: &Arc<App>, at: &Hit, l: Lang, out: &mut Reply) -> ApiResult
         (Some(h), Lang::En) => format!("{}: {} m above sea level.", at.name, num(h, 0, l)),
         (None, Lang::Ru) => format!("{}: высота неизвестна, рельефа здесь нет.", at.name),
         (None, Lang::Kk) => format!("{}: биіктігі белгісіз, мұнда бедер жоқ.", at.name),
-        (None, Lang::En) => format!("{}: the elevation is not known, there is no relief here.", at.name),
+        (None, Lang::En) => format!(
+            "{}: the elevation is not known, there is no relief here.",
+            at.name
+        ),
     };
     if h.is_some() {
-        out.sources.push(("Copernicus DEM © DLR, Airbus".into(), None));
+        out.sources
+            .push(("Copernicus DEM © DLR, Airbus".into(), None));
     }
     out.zoom = 11.0;
     Ok(())
@@ -360,7 +367,9 @@ fn weather(w: &Value, name: &str, l: Lang, sources: &mut Vec<(String, Option<Str
     let mostly_snow = snow * 2.0 > rain;
     let fallen = num(rain, 1, l);
     let mut s = match l {
-        Lang::Ru => format!("{name}, ближайшие сутки: от {a} до {b} °C, порывы ветра до {gusts} м/с"),
+        Lang::Ru => {
+            format!("{name}, ближайшие сутки: от {a} до {b} °C, порывы ветра до {gusts} м/с")
+        }
         Lang::Kk => format!("{name}, алдағы тәулік: {a} – {b} °C, екпінді жел {gusts} м/с дейін"),
         Lang::En => format!("{name}, the next 24 hours: {a} to {b} °C, gusts up to {gusts} m/s"),
     };

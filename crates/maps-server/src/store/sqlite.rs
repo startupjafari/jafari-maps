@@ -2,6 +2,7 @@
 
 mod desk;
 mod events;
+mod outbox;
 
 use super::*;
 use crate::crypto::{Keyring, random};
@@ -182,6 +183,42 @@ CREATE TABLE briefs (
     PRIMARY KEY (user, day)) STRICT;
 CREATE INDEX briefs_created ON briefs(created);
 ",
+    // 2026-12-27: channels to the outside, and what waits in them.
+    "
+CREATE TABLE channels (
+    id TEXT PRIMARY KEY,
+    org TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    enabled INTEGER NOT NULL,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL,
+    held INTEGER NOT NULL DEFAULT 0,
+    sealed BLOB NOT NULL) STRICT;
+CREATE INDEX channels_org ON channels(org, created);
+CREATE TABLE outbox (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL,
+    channel TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    created INTEGER NOT NULL,
+    next INTEGER NOT NULL,
+    tries INTEGER NOT NULL,
+    tried INTEGER,
+    done INTEGER,
+    error TEXT,
+    sealed BLOB NOT NULL) STRICT;
+CREATE INDEX outbox_channel ON outbox(channel, done);
+CREATE INDEX outbox_due ON outbox(next) WHERE done IS NULL;
+CREATE INDEX outbox_done ON outbox(done);
+CREATE TABLE news (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    alert INTEGER NOT NULL REFERENCES alerts(seq) ON DELETE CASCADE,
+    raised INTEGER NOT NULL) STRICT;
+CREATE INDEX news_alert ON news(alert);
+CREATE TABLE addresses (
+    user TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    org TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    sealed BLOB NOT NULL) STRICT, WITHOUT ROWID;
+",
+    // 2026-12-27: commands of Jafari Nano, and ratings of its answers.
     "
 CREATE TABLE nano_commands (
     id TEXT PRIMARY KEY,
@@ -505,19 +542,14 @@ impl SqliteStore {
                 self.ring
                     .open(&brief_context(&org, &user, &day), &r.get::<_, Vec<u8>>(3)?)?;
             }
-            let mut s = c.prepare(
-                "SELECT org, id, sealed FROM nano_commands
-                 UNION ALL SELECT org, '', sealed FROM nano_journal WHERE sealed IS NOT NULL",
-            )?;
-            let mut rows = s.query([])?;
-            while let Some(r) = rows.next()? {
-                let (org, id): (String, String) = (r.get(0)?, r.get(1)?);
-                let context = if id.is_empty() {
-                    desk::journal_context(&org)
-                } else {
-                    desk::command_context(&org, &id)
-                };
-                self.ring.open(&context, &r.get::<_, Vec<u8>>(2)?)?;
+            for (context, sql, _) in SEALED {
+                let mut s = c.prepare(sql)?;
+                let mut rows = s.query([])?;
+                while let Some(r) = rows.next()? {
+                    let (org, id): (String, String) = (r.get(0)?, r.get(1)?);
+                    self.ring
+                        .open(&context(&org, &id), &r.get::<_, Vec<u8>>(2)?)?;
+                }
             }
             let mut s = c.prepare("SELECT org, id FROM layers")?;
             s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
@@ -616,20 +648,13 @@ impl SqliteStore {
                 let key = format!("{user}/{day}");
                 again(tx, sql, &key, brief_context(&org, &user, &day), old)?;
             }
-            for (table, id) in [("nano_commands", "id"), ("nano_journal", "seq")] {
-                let sql = format!(
-                    "SELECT org, CAST({id} AS TEXT), '' FROM {table} WHERE sealed IS NOT NULL"
-                );
-                for (org, key, _) in list(&sql)? {
-                    let of = format!("SELECT sealed FROM {table} WHERE CAST({id} AS TEXT) = ?1");
-                    let old = tx.query_row(&of, [&key], |r| r.get(0))?;
-                    let context = match id {
-                        "id" => desk::command_context(&org, &key),
-                        _ => desk::journal_context(&org),
-                    };
-                    let sql =
-                        format!("UPDATE {table} SET sealed = ?1 WHERE CAST({id} AS TEXT) = ?2");
-                    again(tx, &sql, &key, context, old)?;
+            for (context, sql, update) in SEALED {
+                let all: Vec<(String, String, Vec<u8>)> = tx
+                    .prepare(sql)?
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                    .collect::<Result<_, _>>()?;
+                for (org, id, old) in all {
+                    again(tx, update, &id, context(&org, &id), old)?;
                 }
             }
             let tokens = "SELECT key, value FROM facts WHERE substr(key, 1, length(?1)) = ?1";
@@ -659,6 +684,9 @@ impl SqliteStore {
     pub fn after_restore(&self, e: AuditEvent) -> Result<()> {
         self.write(|tx| {
             tx.execute("DELETE FROM sessions", [])?;
+            // Most of it was sent after the copy was made.
+            tx.execute("DELETE FROM outbox WHERE done IS NULL", [])?;
+            tx.execute("DELETE FROM news", [])?;
             tx.execute(
                 "UPDATE jobs SET state = 'cancelled' WHERE state IN ('queued', 'running', 'paused')",
                 [],
@@ -752,6 +780,49 @@ fn layer_context(org: &str, id: &str, part: &str) -> String {
 fn brief_context(org: &str, user: &str, day: &str) -> String {
     format!("briefs/{org}/{user}/{day}")
 }
+
+fn channel_context(org: &str, id: &str) -> String {
+    format!("channels/{org}/{id}")
+}
+
+fn parcel_context(id: &str) -> String {
+    format!("outbox/{id}")
+}
+
+fn address_context(org: &str, user: &str) -> String {
+    format!("addresses/{org}/{user}")
+}
+
+/// Context by organization and id, how the sealed values are listed, and how
+/// one of them is replaced.
+type Sealed = (fn(&str, &str) -> String, &'static str, &'static str);
+const SEALED: [Sealed; 5] = [
+    (
+        channel_context,
+        "SELECT org, id, sealed FROM channels",
+        "UPDATE channels SET sealed = ?1 WHERE id = ?2",
+    ),
+    (
+        |_, id| parcel_context(id),
+        "SELECT '', id, sealed FROM outbox WHERE done IS NULL",
+        "UPDATE outbox SET sealed = ?1 WHERE id = ?2",
+    ),
+    (
+        address_context,
+        "SELECT org, user, sealed FROM addresses",
+        "UPDATE addresses SET sealed = ?1 WHERE user = ?2",
+    ),
+    (
+        desk::command_context,
+        "SELECT org, id, sealed FROM nano_commands",
+        "UPDATE nano_commands SET sealed = ?1 WHERE id = ?2",
+    ),
+    (
+        |org, _| desk::journal_context(org),
+        "SELECT org, CAST(seq AS TEXT), sealed FROM nano_journal WHERE sealed IS NOT NULL",
+        "UPDATE nano_journal SET sealed = ?1 WHERE seq = CAST(?2 AS INTEGER)",
+    ),
+];
 
 fn watch_context(org: &str, id: &str) -> String {
     format!("watches/{org}/{id}")

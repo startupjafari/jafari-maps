@@ -18,8 +18,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
 
-/// Telegram holds the question for messages open for so long, seconds.
-const HOLD: u64 = 20;
+/// Telegram holds the question for messages open for so long, seconds. A stop
+/// of the server waits for it.
+const HOLD: u64 = 5;
 /// Between looks at the settings, and after a failure.
 const PAUSE: Duration = Duration::from_secs(5);
 const AFTER_FAILURE: Duration = Duration::from_secs(30);

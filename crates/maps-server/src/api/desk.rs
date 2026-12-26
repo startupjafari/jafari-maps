@@ -70,7 +70,9 @@ pub async fn rules_set(
         telegram: b.telegram,
     };
     if new.telegram.len() > 20 || new.telegram.iter().any(|c| c.len() > 64) {
-        return Err(ApiError::bad_request("telegram is up to 20 ids of channels"));
+        return Err(ApiError::bad_request(
+            "telegram is up to 20 ids of channels",
+        ));
     }
     let e = p.event("nano.rules", ip).details(json!(new));
     let cleared = (!new.journal).then(|| p.event("nano.journal.clear", ip));
@@ -213,9 +215,9 @@ pub async fn journal_add(
     }
     let journal = app.rules_for(&p).await?.journal;
     let text = match b.text {
-        Some(t) => {
-            Some(plain(&t).ok_or_else(|| ApiError::bad_request("the text is 1 to 300 characters"))?)
-        }
+        Some(t) => Some(
+            plain(&t).ok_or_else(|| ApiError::bad_request("the text is 1 to 300 characters"))?,
+        ),
         None => None,
     };
     let text = text.filter(|_| journal);

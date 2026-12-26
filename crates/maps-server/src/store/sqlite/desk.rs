@@ -165,7 +165,10 @@ impl DeskStore for SqliteStore {
 
     fn journal_clear(&self, org: &str, e: AuditEvent) -> Result<()> {
         self.write(|tx| {
-            tx.execute("UPDATE nano_journal SET sealed = NULL WHERE org = ?1", [org])?;
+            tx.execute(
+                "UPDATE nano_journal SET sealed = NULL WHERE org = ?1",
+                [org],
+            )?;
             self.append(tx, &e)
         })
     }

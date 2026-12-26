@@ -45,7 +45,8 @@ impl Lang {
     pub fn of(text: &str) -> Self {
         let low = text.to_lowercase();
         let words = ["ауа", "райы", "маршрут"];
-        if low.chars().any(|c| "әғқңөұүһі".contains(c)) || low.contains(&words[..2].join(" ")) {
+        if low.chars().any(|c| "әғқңөұүһі".contains(c)) || low.contains(&words[..2].join(" "))
+        {
             Self::Kk
         } else if low.chars().any(|c| ('а'..='я').contains(&c) || c == 'ё') {
             Self::Ru
@@ -68,11 +69,28 @@ const TOPICS: [(Topic, &[&str]); 7] = [
     (Topic::Fires, &["пожар", "өрт", "fire", "wildfire"]),
     (
         Topic::Danger,
-        &["безопас", "опасн", "угроз", "safe", "danger", "threat", "қауіп"],
+        &[
+            "безопас",
+            "опасн",
+            "угроз",
+            "safe",
+            "danger",
+            "threat",
+            "қауіп",
+        ],
     ),
     (
         Topic::Route,
-        &["маршрут", "доехать", "ехать", "дорог", "route", "drive", "жол", "бағыт"],
+        &[
+            "маршрут",
+            "доехать",
+            "ехать",
+            "дорог",
+            "route",
+            "drive",
+            "жол",
+            "бағыт",
+        ],
     ),
     (Topic::Distance, &["расстояни", "distance", "far", "қашықт"]),
     (
@@ -180,8 +198,26 @@ pub fn forms(place: &str, lang: Lang) -> Vec<String> {
     };
     if lang == Lang::Kk {
         for e in [
-            "ндағы", "ндегі", "дағы", "дегі", "тағы", "тегі", "да", "де", "та", "те", "ның", "нің",
-            "дың", "дің", "тың", "тің", "ға", "ге", "қа", "ке",
+            "ндағы",
+            "ндегі",
+            "дағы",
+            "дегі",
+            "тағы",
+            "тегі",
+            "да",
+            "де",
+            "та",
+            "те",
+            "ның",
+            "нің",
+            "дың",
+            "дің",
+            "тың",
+            "тің",
+            "ға",
+            "ге",
+            "қа",
+            "ке",
         ] {
             if let Some(stem) = last.strip_suffix(e) {
                 add(stem, "");

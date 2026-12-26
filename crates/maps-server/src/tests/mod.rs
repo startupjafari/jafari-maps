@@ -6,6 +6,7 @@ mod answer;
 mod assistant;
 mod briefs;
 mod catalog;
+mod channels;
 mod client;
 mod content;
 mod contract;

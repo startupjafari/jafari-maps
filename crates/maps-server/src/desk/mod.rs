@@ -1,6 +1,7 @@
 //! What an organization decides about Jafari Nano: who may ask about what,
 //! named lists of requests, and a journal of how well it answers.
 
+pub mod bot;
 pub mod reply;
 pub mod store;
 pub mod words;
@@ -8,6 +9,7 @@ pub mod words;
 use crate::App;
 use crate::auth::Principal;
 use crate::error::{ApiError, ApiResult};
+use crate::outbox::store::{Channel, Target};
 use crate::store::{Role, StoreError, now};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -161,6 +163,19 @@ impl App {
         let rules = Arc::new(rules);
         self.rules.put(key, rules.clone());
         Ok(rules)
+    }
+
+    /// Channels in whose chats Jafari Nano answers: one that is on, and that
+    /// the administrator has allowed besides.
+    async fn bots(&self) -> ApiResult<Vec<(String, Channel)>> {
+        let mut on = Vec::new();
+        for (org, c) in self.db(|s| s.channels_on()).await? {
+            let telegram = matches!(c.data.to, Target::Telegram(_));
+            if telegram && self.rules_of(Some(&org)).await?.telegram.contains(&c.id) {
+                on.push((org, c));
+            }
+        }
+        Ok(on)
     }
 
     /// Whether the organization has left this kind of requests to whoever

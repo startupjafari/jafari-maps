@@ -5,7 +5,7 @@ use crate::api::{
     account, analytics, answer, assistant, catalog, data_center, fields, geo, hub, manage,
     personal, sites, sources, statistics, system, updates, voice, world,
 };
-use crate::api::{briefs, desk, events, live, tracks};
+use crate::api::{briefs, channels, desk, events, live, tracks};
 use crate::auth::{Access, guard};
 use crate::store::{Role, Scope};
 use axum::Router;
@@ -101,6 +101,13 @@ fn event_routes() -> Vec<Route> {
         route(DELETE, "/api/v1/briefs/plan", viewer, briefs::plan_delete),
         route(GET, "/api/v1/briefs/{day}", viewer, briefs::one),
         route(POST, "/api/v1/alerts/{id}/ack", editor, events::alert_ack),
+        route(GET, "/api/v1/channels", admin, channels::list),
+        route(POST, "/api/v1/channels", admin, channels::create),
+        route(PATCH, "/api/v1/channels/{id}", admin, channels::update),
+        route(DELETE, "/api/v1/channels/{id}", admin, channels::delete),
+        route(POST, "/api/v1/channels/{id}/test", admin, channels::test),
+        route(GET, "/api/v1/auth/mail", viewer, channels::address),
+        route(PUT, "/api/v1/auth/mail", viewer, channels::address_set),
         route(POST, POINTS, send, tracks::points),
         route(POST, "/api/v1/tracks/import", editor, tracks::import),
         route(GET, "/api/v1/tracks/latest", look, tracks::latest),

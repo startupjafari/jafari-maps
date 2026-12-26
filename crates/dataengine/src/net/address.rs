@@ -205,7 +205,7 @@ impl Url {
     }
 }
 
-fn parse_host(s: &str) -> Option<Host> {
+pub fn parse_host(s: &str) -> Option<Host> {
     let s = s.strip_suffix('.').unwrap_or(s).to_ascii_lowercase();
     if let Ok(ip) = s.parse::<Ipv4Addr>() {
         return Some(Host::Ip(ip.into()));

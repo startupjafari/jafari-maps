@@ -1,9 +1,11 @@
 //! What an organization decides about Jafari Nano, and Nano for programs.
 
 use super::events::{add, blocking, definition, install, server};
-use super::fields::forecast_file;
 use super::*;
 use crate::store::now;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 const RULES: &str = "/api/v1/assistant/rules";
 const COMMANDS: &str = "/api/v1/assistant/commands";
@@ -179,8 +181,17 @@ async fn a_program_asks_in_words_with_a_key() {
     let v = r.json();
     assert_eq!((r.status, &v["understood"]), (200, &json!(false)));
     assert_eq!(v["link"], "/#");
-    let r = key.post(ASK, ask("землетрясения рядом с 43.25, 76.95")).await;
+    let t = now();
+    add(&s, definition("shocks", "earthquake", 1), true).await;
+    install(&s, "shocks", t, &[("a", 600, 76.0, 60.0)]).await;
+    let r = key.post(ASK, ask("землетрясения рядом с 43.0, 76.0")).await;
+    let v = r.json();
     assert_eq!(r.status, 200, "{r:?}");
+    assert_eq!(v["topic"], "quakes", "{v}");
+    let text = v["text"].as_str().unwrap();
+    assert!(text.contains("Test a") || text.contains(": 1"), "{text}");
+    assert!(v["sources"].to_string().contains("Net shocks"), "{v}");
+    assert!(v["link"].as_str().unwrap().contains("43"), "{v}");
     for bad in [
         json!({"text": ""}),
         json!({"text": "x", "lang": "de"}),
@@ -188,5 +199,93 @@ async fn a_program_asks_in_words_with_a_key() {
     ] {
         assert_eq!(key.post(ASK, bad).await.status, 400);
     }
-    let _ = (add, definition, install, forecast_file, now);
+}
+
+/// The Bot API with one round of messages; what was sent to the chats.
+fn telegram(first: Value) -> (std::net::SocketAddr, Arc<Mutex<Vec<Value>>>) {
+    let sent: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (addr, out) = (l.local_addr().unwrap(), sent.clone());
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let (mut head, mut n, mut line) = (String::new(), 0, String::new());
+            while r.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+                if let Some(v) = line.to_lowercase().strip_prefix("content-length:") {
+                    n = v.trim().parse().unwrap();
+                }
+                head += &line;
+                line.clear();
+            }
+            let mut body = vec![0; n];
+            r.read_exact(&mut body).unwrap();
+            let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+            let result = if head.contains("/getUpdates") {
+                std::thread::sleep(Duration::from_millis(50));
+                match body["offset"].is_null() {
+                    true => first.clone(),
+                    false => json!([]),
+                }
+            } else {
+                out.lock().unwrap().push(body);
+                json!({})
+            };
+            let text = json!({"ok": true, "result": result}).to_string();
+            let n = text.len();
+            let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {n}\r\nconnection: close");
+            let _ = write!(s, "{head}\r\n\r\n{text}");
+        }
+    });
+    (addr, sent)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_bot_answers_only_where_it_was_let_in() {
+    let s = TestServer::with(|_, c| {
+        c.sources = true;
+        c.mode = crate::Mode::AirGapped;
+        c.internal_nets = vec!["127.0.0.0/8".parse().unwrap()];
+    })
+    .await;
+    let mut owner = s.org("owner").await;
+    let t = now();
+    add(&s, definition("shocks", "earthquake", 1), true).await;
+    install(&s, "shocks", t, &[("a", 600, 76.0, 60.0)]).await;
+    let m = |id: i64, chat: i64, text: &str| {
+        json!({"update_id": id, "message": {"date": t, "text": text,
+            "from": {"is_bot": false}, "chat": {"id": chat}}})
+    };
+    let (addr, sent) = telegram(json!([
+        m(1, 8, "/start"),
+        m(2, 7, "@nano_bot землетрясения рядом с 43.0, 76.0"),
+    ]));
+    let to = json!({"kind": "telegram", "token": "1:TEST", "chats": [7],
+        "internal": true, "api": format!("http://{addr}")});
+    let new = json!({"name": "Штаб", "to": to});
+    let r = owner.post("/api/v1/channels", new).await;
+    assert_eq!(r.status, 201, "{r:?}");
+    let id = r.json()["id"].as_str().unwrap().to_owned();
+    let path = format!("/api/v1/channels/{id}");
+    let r = owner.json("PATCH", &path, json!({"enabled": true})).await;
+    assert_eq!(r.status, 200, "{r:?}");
+    // The channel only tells of alerts until the bot is let in besides.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(sent.lock().unwrap().is_empty());
+    let rules = json!({"journal": false, "skills": {}, "telegram": [id]});
+    let r = owner.json("PUT", RULES, rules).await;
+    assert_eq!(r.json()["telegram"], json!([id]), "{r:?}");
+    for _ in 0..200 {
+        if !sent.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let all = sent.lock().unwrap().clone();
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!(all[0]["chat_id"], 7);
+    assert!(
+        all[0]["text"].as_str().unwrap().contains("Net shocks"),
+        "{all:?}"
+    );
 }

@@ -102,7 +102,7 @@ fn ids(v: &Value) -> Vec<String> {
     .collect()
 }
 
-async fn alerts(c: &mut Client, state: &str) -> Value {
+pub(super) async fn alerts(c: &mut Client, state: &str) -> Value {
     let r = c.get(&format!("/api/v1/alerts?state={state}")).await;
     assert_eq!(r.status, 200, "{r:?}");
     r.json()["alerts"].clone()

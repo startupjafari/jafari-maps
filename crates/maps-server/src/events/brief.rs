@@ -276,13 +276,7 @@ impl App {
         self.around(org, who, &[object], t)
     }
 
-    fn around(
-        &self,
-        org: &str,
-        who: &Reader,
-        objects: &[Object],
-        t: i64,
-    ) -> anyhow::Result<Value> {
+    fn around(&self, org: &str, who: &Reader, objects: &[Object], t: i64) -> anyhow::Result<Value> {
         let mut events = Vec::new();
         let mut forecast = None;
         if let Some(engine) = &self.engine {
