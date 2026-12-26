@@ -532,6 +532,8 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `POST /api/v1/alerts/{id}/ack` | editor |
 | `GET/POST /api/v1/channels`, `PATCH/DELETE /api/v1/channels/{id}`, `POST /api/v1/channels/{id}/test` | admin |
 | `GET/PUT /api/v1/auth/mail` | viewer, только свой адрес |
+| `GET /api/v1/journal?about=&limit=&before=` / `POST` | viewer / editor |
+| `GET /api/v1/drills` / `POST`, `POST /api/v1/drills/{id}/end` | viewer / editor |
 | `GET /api/v1/briefs`, `GET /api/v1/briefs/{day}` | viewer, только свои |
 | `GET/PUT/DELETE /api/v1/briefs/plan` | viewer, только свой |
 | `POST /api/v1/tracks/points` | ключ с `tracks:write` или editor |

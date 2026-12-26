@@ -6,6 +6,7 @@
 //! restart nor a server that is away for an hour loses it. One that broke off
 //! at the very end may come twice: a webhook has an id to tell by.
 
+pub mod duty;
 pub mod post;
 pub mod store;
 pub mod telegram;
@@ -133,7 +134,6 @@ fn fate(e: &NetError, tries: u32, now: i64) -> Fate {
 impl App {
     /// Puts a message to everybody a channel tells. It is on its way when this
     /// returns, not at its place.
-    #[allow(dead_code, reason = "for drills")]
     pub fn tell(&self, org: &str, c: &Channel, m: &Message) -> crate::store::Result<()> {
         self.store
             .outbox_add(org, &c.id, &c.data.to.fan(m), MOST, crate::store::now())?;

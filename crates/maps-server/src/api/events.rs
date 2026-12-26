@@ -546,7 +546,7 @@ fn visible(app: &App, p: &Principal) -> ApiResult<Vec<String>> {
 }
 
 /// A rule around a layer that somebody may not see would tell where it is.
-fn told(app: &App, p: &Principal, org: &str) -> ApiResult<Allowed> {
+pub(super) fn told(app: &App, p: &Principal, org: &str) -> ApiResult<Allowed> {
     let ids = |who: &Reader| -> ApiResult<HashSet<String>> {
         let list = app.store.layers(org, who)?;
         Ok(list.into_iter().map(|l| l.id).collect())

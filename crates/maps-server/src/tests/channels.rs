@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 const TOKEN: &str = "123456:SECRET-of-the-bot";
 
 /// Requests a stub has heard: the first line with the headers, and the body.
-type Heard = Arc<Mutex<Vec<(String, String)>>>;
-type Answers = Arc<Mutex<Vec<&'static str>>>;
+pub(super) type Heard = Arc<Mutex<Vec<(String, String)>>>;
+pub(super) type Answers = Arc<Mutex<Vec<&'static str>>>;
 
 fn listen(mut each: impl FnMut(TcpStream) + Send + 'static) -> SocketAddr {
     let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -25,7 +25,7 @@ fn listen(mut each: impl FnMut(TcpStream) + Send + 'static) -> SocketAddr {
 }
 
 /// Answers with `answers` from the last one, and with "ok" when there are no more.
-fn http(answers: &[&'static str]) -> (SocketAddr, Heard, Answers) {
+pub(super) fn http(answers: &[&'static str]) -> (SocketAddr, Heard, Answers) {
     let heard = Heard::default();
     let left: Answers = Arc::new(Mutex::new(answers.to_vec()));
     let (h, a) = (heard.clone(), left.clone());
@@ -122,7 +122,7 @@ fn smtp(tls: Option<Arc<rustls::ServerConfig>>) -> (SocketAddr, Heard) {
 trait ReadWrite: Read + Write {}
 impl<T: Read + Write> ReadWrite for T {}
 
-async fn server_with(ca: Option<dataengine::net::Ca>) -> TestServer {
+pub(super) async fn server_with(ca: Option<dataengine::net::Ca>) -> TestServer {
     TestServer::with(|_, c| {
         c.sources = true;
         c.mode = crate::Mode::AirGapped;
@@ -140,7 +140,7 @@ async fn round(app: &Arc<App>) -> usize {
 }
 
 /// Another round may be at it already: it is woken by every new message.
-async fn heard(app: &Arc<App>, h: &Heard, n: usize) -> Vec<(String, String)> {
+pub(super) async fn heard(app: &Arc<App>, h: &Heard, n: usize) -> Vec<(String, String)> {
     for _ in 0..100 {
         round(app).await;
         let all = h.lock().unwrap().clone();
@@ -153,12 +153,12 @@ async fn heard(app: &Arc<App>, h: &Heard, n: usize) -> Vec<(String, String)> {
     panic!("not {n}: {:?}", h.lock().unwrap());
 }
 
-fn telegram(addr: SocketAddr, chats: &[i64]) -> Value {
+pub(super) fn telegram(addr: SocketAddr, chats: &[i64]) -> Value {
     json!({"kind": "telegram", "token": TOKEN, "chats": chats, "internal": true,
         "api": format!("http://{addr}")})
 }
 
-async fn channel(c: &mut Client, name: &str, to: Value) -> String {
+pub(super) async fn channel(c: &mut Client, name: &str, to: Value) -> String {
     let r = c
         .post("/api/v1/channels", json!({"name": name, "to": to}))
         .await;
@@ -167,7 +167,7 @@ async fn channel(c: &mut Client, name: &str, to: Value) -> String {
     format!("/api/v1/channels/{}", r.json()["id"].as_str().unwrap())
 }
 
-async fn on(c: &mut Client, path: &str) {
+pub(super) async fn on(c: &mut Client, path: &str) {
     let r = c.json("PATCH", path, json!({"enabled": true})).await;
     assert_eq!(r.status, 200, "{r:?}");
 }
