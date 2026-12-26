@@ -6,6 +6,7 @@ pub mod answer;
 pub mod assistant;
 pub mod briefs;
 pub mod catalog;
+pub mod channels;
 pub mod data_center;
 pub mod events;
 pub mod fields;

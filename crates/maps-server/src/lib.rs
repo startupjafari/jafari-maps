@@ -23,6 +23,7 @@ mod ldap;
 mod metrics;
 mod nano;
 mod net;
+mod outbox;
 mod pool;
 mod routes;
 mod serve;
@@ -115,6 +116,7 @@ struct App {
     versions: std::sync::Mutex<()>,
     events: events::State,
     tracks: tracks::Tracks,
+    outbox: outbox::Outbox,
 }
 
 impl App {
@@ -192,6 +194,7 @@ impl Handle {
     /// Stops accepting, lets running requests finish and closes everything.
     pub async fn shutdown(self) {
         let _ = self.stop.send(true);
+        self.app.outbox.stop();
         let _ = self.server.await;
         let _ = self.watcher.await;
         let _ = self.people.await;
@@ -305,6 +308,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         versions: Default::default(),
         events: Default::default(),
         tracks: tracks::Tracks::new(&config)?,
+        outbox: outbox::Outbox::new(&config),
         catalog,
         engine,
         shown: Default::default(),
@@ -378,6 +382,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
     let people = tokio::spawn(watch_people(app.clone(), stopped.clone()));
     tokio::spawn(sweep_tracks(app.clone(), stopped.clone()));
     tokio::spawn(write_briefs(app.clone(), stopped.clone()));
+    tokio::spawn(send_messages(app.clone(), stopped.clone()));
     let events = tokio::spawn(watch_events(app.clone(), stopped));
     tracing::info!(%addr, tls = app.config.tls.is_some(), "listening");
     if !app.config.https() && !addr.ip().is_loopback() {
@@ -470,6 +475,24 @@ async fn write_briefs(app: Arc<App>, mut stop: watch::Receiver<bool>) {
             Ok(Ok(_)) => {}
             Ok(Err(e)) => tracing::error!(error = %format!("{e:#}"), "cannot make the briefs"),
             Err(e) => tracing::error!(error = %e, "making the briefs failed"),
+        }
+    }
+}
+
+/// Sends what waits for the outside; apart from the rules, which must not wait
+/// for the server of somebody else.
+async fn send_messages(app: Arc<App>, mut stop: watch::Receiver<bool>) {
+    loop {
+        tokio::select! {
+            () = tokio::time::sleep(app.config.reload_interval) => {}
+            () = app.outbox.wake.notified() => {}
+            () = serve::stopped(&mut stop) => return,
+        }
+        let a = app.clone();
+        match tokio::task::spawn_blocking(move || a.send_messages()).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => tracing::error!(error = %format!("{e:#}"), "cannot send messages"),
+            Err(e) => tracing::error!(error = %e, "sending messages failed"),
         }
     }
 }
