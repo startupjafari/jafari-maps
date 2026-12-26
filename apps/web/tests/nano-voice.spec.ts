@@ -47,7 +47,7 @@ async function open(page: Page, o: { listen?: string[]; speak?: string[]; text?:
   await page.route(/\/api\/v1\/assistant$/, (r) => r.fulfill({ json: { ready: true } }));
   await page.route(/\/api\/v1\/assistant\/plan$/, (r) => r.fulfill({ json: { plan: { do: 'fly', places: ['Астана'], topic: null }, ms: 900 } }));
   await page.route(/\/api\/v1\/voice$/, (r) => r.fulfill({ json: { listen: o.listen ?? ['kk', 'ru', 'en'], speak: o.speak ?? ['kk', 'ru', 'en'] } }));
-  await page.route(/\/api\/v1\/voice\/listen\?lang=ru$/, (r) => {
+  await page.route(/\/api\/v1\/voice\/listen\?lang=(ru|kk)$/, (r) => {
     heard.sounds.push(r.request().postDataBuffer()!);
     return r.fulfill({ json: { text: o.text ?? 'Лети в Астану', ms: 700 } });
   });
@@ -198,3 +198,13 @@ for (const theme of THEMES)
     await expect(nano(page).locator('.voice__ear')).toBeVisible();
     await look(page, `voice-listening-${theme}`);
   });
+
+test('badly heard Kazakh is written down and waits for a person', async ({ page }) => {
+  await open(page, { text: 'Астананы көрсет' });
+  await page.getByRole('combobox', { name: 'Язык' }).click();
+  await page.getByRole('option', { name: 'Қазақша' }).click();
+  await nano(page).getByRole('button', { name: 'Дауыспен айту', exact: true }).click();
+  await expect(page.locator('#nano-input')).toHaveValue('Астананы көрсет', { timeout: 20_000 });
+  await expect(nano(page).getByRole('alert')).toContainText('тексеріңіз');
+  await expect(nano(page)).toHaveAttribute('data-phase', 'idle');
+});
