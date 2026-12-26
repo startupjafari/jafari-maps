@@ -7,10 +7,10 @@
 .wait__world { opacity: 0; transition: opacity 600ms ease; }
 [data-planet] > .wait__world { opacity: 1; }
 .wait__world span { position: absolute; }
-.wait__rim { inset: -9%; border-radius: 50%; background: radial-gradient(closest-side, transparent 74%, rgb(108 168 255 / 0.42) 84%, rgb(108 168 255 / 0.3) 86%, transparent); animation: wait-breathe 2.4s ease-in-out infinite; }
+.wait__rim { inset: -9%; border-radius: 50%; background: radial-gradient(closest-side, transparent 77%, rgb(108 168 255 / 0.4) 84.5%, rgb(108 168 255 / 0.22) 88%, rgb(108 168 255 / 0.07) 94%, transparent); animation: wait-breathe 2.4s ease-in-out infinite; }
 .wait__scan { inset: 0; }
 /* A meridian of light: its shape follows the planet as it runs over it. */
-.wait__scan::before { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(closest-side, transparent 80%, rgb(108 168 255 / 0.42) 97%, rgb(223 234 255 / 0.95) 99%, transparent); clip-path: inset(0 0 0 50%); content: ''; animation: wait-scan 3.2s cubic-bezier(0.37, 0, 0.63, 1) infinite; }
+.wait__scan::before { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(closest-side, transparent 80%, rgb(108 168 255 / 0.42) 97%, rgb(223 234 255 / 0.95) 99%, transparent); mask: linear-gradient(90deg, transparent 52%, #000 88%); content: ''; animation: wait-scan 3.2s cubic-bezier(0.37, 0, 0.63, 1) infinite; }
 /* Half of the way is before the planet, half behind it. */
 .wait__way { inset: -40%; rotate: -20deg; }
 .wait__way[data-way='two'] { rotate: 32deg; }
