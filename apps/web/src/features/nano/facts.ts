@@ -170,10 +170,26 @@ export async function factsOf(p: Place, lang: Language, signal: AbortSignal): Pr
   const out: Fact[] = [];
   if (people) out.push({ id: 'people', label: d.people, value: people, digits: 0, unit: '' });
   if (height !== null) out.push({ id: 'elevation', label: d.elevation, value: height, digits: 0, unit: unitName('m', lang) });
-  const now = forecast?.times.find((x) => x.at >= Date.now() - 3 * 3_600_000)?.values;
-  for (const id of ['temperature', 'wind'] as const) {
+  return [...out, ...weatherOf(forecast, forecast?.times.find((x) => x.at >= Date.now() - 3 * 3_600_000)?.at, lang)];
+}
+
+/** What the forecast says of one of its hours. */
+function weatherOf(forecast: PointForecast | null, at: number | undefined, lang: Language, note?: string): Fact[] {
+  const values = forecast?.times.find((x) => x.at === at)?.values;
+  return (['temperature', 'wind'] as const).flatMap((id): Fact[] => {
     const unit = forecast?.fields.find((f) => f.id === id)?.unit;
-    if (now?.[id] && unit) out.push({ id, label: d[id], value: now[id].value, digits: 0, unit: unitName(unit, lang) });
-  }
-  return out;
+    return values?.[id] && unit ? [{ id, label: nanoDict[lang].facts[id], value: values[id].value, digits: 0, unit: unitName(unit, lang), ...(note && { note }) }] : [];
+  });
+}
+/** Hours of a forecast stand no farther apart than this, ms. */
+const GAP = 3.5 * 3_600_000;
+export const nearestHour = <T extends { at: number }>(times: readonly T[], at: number): T | undefined => {
+  const best = times.length ? times.reduce((a, b) => (Math.abs(b.at - at) < Math.abs(a.at - at) ? b : a)) : undefined;
+  return best && Math.abs(best.at - at) <= GAP ? best : undefined;
+};
+/** The weather of a place at another hour, with the hour under each number. */
+export async function weatherAt(place: LngLat, at: number, lang: Language, when: (at: number) => string, signal: AbortSignal): Promise<Fact[]> {
+  const forecast = await forecastAt(place, signal);
+  const hour = nearestHour(forecast?.times ?? [], at);
+  return hour ? weatherOf(forecast, hour.at, lang, when(hour.at)) : [];
 }

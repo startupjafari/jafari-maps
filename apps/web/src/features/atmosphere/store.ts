@@ -1,9 +1,12 @@
 import type { CatalogLayer } from '../../lib/catalog';
 import { STYLE_FACTS, useStyle } from '../../lib/settings';
-import { useStore } from '../../lib/store';
+import { createStore, useStore } from '../../lib/store';
 import { cameraStore } from '../../map/controller';
 import { useCatalog } from '../layers/store';
 import { groundPictures } from '../view/ground';
+
+/** The time the Sun stands at instead of the clock, when somebody has asked for a night or a morning. */
+export const daylight = createStore<{ at: Date | null }>({ at: null });
 
 const bySource = (list: readonly CatalogLayer[] | undefined, id: string) => list?.find((l) => (l.source?.id ?? l.id) === id && l.raster && !l.closed) ?? null;
 /** The pictures the globe wears, if the server has them. */

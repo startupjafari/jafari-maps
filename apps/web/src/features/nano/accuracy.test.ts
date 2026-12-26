@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import type { Language } from '@jafari/maps';
-import { forms, guess, type Plan, understand } from './plan';
+import { forms, type Plan, understand } from './plan';
 import requests from './requests.json';
 
 vi.hoisted(() => Object.assign(globalThis, { matchMedia: () => ({ matches: false, addEventListener() {} }) }));
@@ -44,9 +44,13 @@ function tell(name: string, list: Asked[], plans: (Plan | null)[]) {
   return { open: open.good / open.all, held: held.good / held.all };
 }
 
-it('the rules alone', () => {
-  const r = tell('rules', ALL, ALL.map((a) => guess(a.text)));
-  expect(r.open).toBeGreaterThan(0);
+it('the rules alone, when the model does not answer', async () => {
+  vi.stubGlobal('fetch', async () => new Response('{}', { status: 503 }));
+  const plans = [];
+  for (const a of ALL) plans.push((await understand(a.text, a.lang, new AbortController().signal)).plan);
+  vi.unstubAllGlobals();
+  const r = tell('rules', ALL, plans);
+  expect(Math.min(r.open, r.held)).toBeGreaterThan(0.75);
 });
 
 const { NANO_MAP: server, NANO_SAID: file } = process.env;

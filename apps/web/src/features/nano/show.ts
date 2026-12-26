@@ -1,5 +1,6 @@
 import type { Bounds, JafariMap, Language, LngLat, Playback, Shot } from '@jafari/maps';
 import { t } from '../../i18n';
+import { talkDict } from '../../i18n/nano-talk';
 import { className } from '../../i18n/classes';
 import { nanoDict } from '../../i18n/nano';
 import { getRoute, isAbort, nearestSettlement, type Route } from '../../lib/api';
@@ -10,13 +11,17 @@ import { go, type LayerChoices, nav, refine, type Sky } from '../../lib/nav';
 import { isPhone } from '../../lib/media';
 import { settings } from '../../lib/settings';
 import { mapArea, mapState } from '../../map/controller';
-import { catalogStore } from '../layers/store';
+import { daylight } from '../atmosphere/store';
+import { catalogStore, isOn } from '../layers/store';
 import { makeFormat } from '../../i18n/quantities';
 import type { Happening } from '../command/model';
 import { sky } from '../sky/store';
+import { chooseTime, isForecast, time } from '../weather/store';
 import { answerFreely, readQuestion } from './answers';
+import { moveShots, WHOLE } from './camera';
 import { readDialogue } from './dialogue';
-import { eventName, type Fact, factsOf, find, happenings, magnitude, type Place } from './facts';
+import { eventName, type Fact, factsOf, find, happenings, magnitude, nearestHour, type Place, weatherAt } from './facts';
+import { hourOf, type Light } from './light';
 import { readOwn } from './own';
 import { type Known, type Plan, type Topic, understand } from './plan';
 import { nano, type Problem, START, type Stop } from './store';
@@ -51,7 +56,7 @@ const LAYERS: Record<Topic, readonly string[]> = {
 const SKY: Partial<Record<Topic, keyof Sky>> = { aircraft: 'aircraft', satellites: 'satellites' };
 
 /** From here the whole planet is seen, and what turns is the planet. */
-const SPACE = 1.7;
+const SPACE = WHOLE;
 /** Degrees a second while it thinks. */
 const TURN = 14;
 const MOVING = new Set(['city', 'town', 'village', 'suburb', 'hamlet']);
@@ -109,6 +114,8 @@ const usable = (l: CatalogLayer | undefined): l is CatalogLayer => !!l && !l.clo
 export const layersOf = (topic: Topic, all: readonly CatalogLayer[]) => LAYERS[topic].map((id) => all.find((l) => l.id === id)).filter(usable).slice(0, 2);
 
 function dress(topic: Topic | null): boolean {
+  dayAgain();
+  mapState.get().map?.setOverlay(ROUTE, null);
   before ??= { layers: nav.get().layers, sky: nav.get().sky };
   const catalog = catalogStore.get().catalog?.layers ?? [];
   // The parts of the map itself that the user has hidden stay hidden.
@@ -146,21 +153,55 @@ async function orbit(map: JafariMap, signal: AbortSignal) {
 
 const subtitle = (p: Place, lang: Language) => (p.land || p.class === 'country' ? '' : className(p.class, lang));
 
+/** The Sun and the forecast go by the clock again. */
+function dayAgain() {
+  if (!daylight.get().at) return;
+  daylight.set({ at: null });
+  time.set({ at: null });
+}
+
+/** Other values for the numbers that stand there; what was not said is not added. */
+const exchange = (place: Place, facts: readonly Fact[]) =>
+  nano.set({ stops: nano.get().stops.map((s) => (s.place === place ? { ...s, facts: s.facts.map((x) => facts.find((y) => y.id === x.id) ?? x) } : s)) });
+
+/** The Sun goes on to the next night, day, or edge of it at a place; the forecast and its numbers go with it. */
+async function lightAt(map: JafariMap, light: Light, place: Place | null, lang: Language, signal: AbortSignal) {
+  const at = hourOf(light, place?.at ?? map.camera().center);
+  const forecasts = (catalogStore.get().catalog?.layers ?? []).filter((l) => isForecast(l) && isOn(l, nav.get().layers));
+  const hour = nearestHour(forecasts[0]?.raster?.times ?? [], at.getTime());
+  if (hour) chooseTime(hour.at);
+  if (place) {
+    const f = makeFormat(lang, t().units);
+    void weatherAt(place.at, at.getTime(), lang, (h) => talkDict[lang].at(f.date(h, true)), signal).then((facts) => {
+      if (signal.aborted || !facts.length) return;
+      exchange(place, facts);
+    }, () => {});
+  }
+  const moves = !forecasts.length && !still();
+  if (moves && map.atmosphere().sun === 'now') map.setAtmosphere({ sun: new Date() });
+  try {
+    if (moves) await play(map.play([{ sun: at, ms: 2600 }]), signal);
+  } finally {
+    if (!signal.aborted) daylight.set({ at });
+  }
+}
+
 interface Scene {
   stop: Stop;
   shots(from: { center: LngLat; zoom: number }): Shot[];
-  facts: Promise<Fact[]>;
+  /** Asked again when a show that was left goes on. */
+  facts(signal: AbortSignal): Promise<Fact[]>;
   /** Then the planet turns for so long, ms. */
   turns?: number;
 }
 
-function sceneOf(p: Place, topic: Topic | null, lang: Language, signal: AbortSignal, known?: Known): Scene {
+function sceneOf(p: Place, topic: Topic | null, lang: Language, known?: Known): Scene {
   const over = !!topic;
-  const facts = topic && (p.bounds || !p.land) ? happenings(topic, p.bounds, lang, signal).then((h) => (h.facts.length ? h.facts : factsOf(p, lang, signal))) : factsOf(p, lang, signal);
+  const facts = (signal: AbortSignal) => topic && (p.bounds || !p.land) ? happenings(topic, p.bounds, lang, signal).then((h) => (h.facts.length ? h.facts : factsOf(p, lang, signal))) : factsOf(p, lang, signal);
   return {
     stop: { key: `${p.at}`, title: p.name, sub: topic ? nanoDict[lang].topics[topic] : subtitle(p, lang), facts: [], place: p },
     shots: (from) => shotsOf({ ...p, known }, from, over),
-    facts: facts.catch(() => []),
+    facts: (signal) => facts(signal).catch(() => []),
   };
 }
 
@@ -178,7 +219,7 @@ async function sceneOfEvent(e: Happening, topic: Topic, lang: Language, signal: 
       const far = haversine(camera.center, at) > 3_000_000;
       return [...(far ? [{ center: c, zoom: 2.4, pitch: 0, bearing: 0, ms: 2000 }] : []), { center: c, zoom: topic === 'storms' ? 4.6 : 6.4, pitch: 44, bearing: -20, ms: 2800 }, { center: c, zoom: topic === 'storms' ? 5 : 7.2, pitch: 54, bearing: 25, ms: 5500 }];
     },
-    facts: Promise.resolve([]),
+    facts: async () => [],
   };
 }
 
@@ -190,19 +231,19 @@ async function satellitesNow(lang: Language, signal: AbortSignal): Promise<Fact[
 }
 
 /** The whole planet with a topic on it. */
-function sceneOfWorld(topic: Topic, facts: Promise<Fact[]>, lang: Language): Scene {
+function sceneOfWorld(topic: Topic, facts: (signal: AbortSignal) => Promise<Fact[]>, lang: Language): Scene {
   const d = nanoDict[lang];
   return {
     stop: { key: 'world', title: d.topics[topic], sub: d.world, facts: [], place: null },
     shots: (from) => [{ center: near([from.center[0] + 30, 18], from.center[0]), zoom: SPACE, pitch: 0, bearing: 0, ms: 1800 }],
     // Two thirds of the planet pass by with the data on it.
     turns: 13_000,
-    facts: facts.catch(() => []),
+    facts: (signal) => facts(signal).catch(() => []),
   };
 }
 
 /** Along a way: over it as a whole, then low above the road, and up again. */
-function sceneOfRoute(r: Route, a: Place, b: Place, lang: Language): Scene {
+function sceneOfRoute(r: Route, ends: readonly Place[], lang: Language): Scene {
   const d = nanoDict[lang].facts;
   const f = makeFormat(lang, t().units);
   const line = r.geometry;
@@ -217,7 +258,7 @@ function sceneOfRoute(r: Route, a: Place, b: Place, lang: Language): Scene {
     ...(r.elevation ? [{ id: 'ascent', label: d.ascent, value: r.elevation.ascent, digits: 0, unit: t().units.m }] : []),
   ];
   return {
-    stop: { key: 'route', title: `${a.name} → ${b.name}`, sub: t().modes.route, facts: [], place: null },
+    stop: { key: 'route', title: ends.map((p) => p.name).join(' → '), sub: t().modes.route, facts: [], place: null },
     shots: (from) => {
       const lon = from.center[0];
       const whole: Shot = { center: near(middle(box), lon), zoom: frame(box), pitch: 20, bearing: 0, ms: 2600 };
@@ -232,7 +273,7 @@ function sceneOfRoute(r: Route, a: Place, b: Place, lang: Language): Scene {
         { ...whole, pitch: 0, ms: 2600 },
       ];
     },
-    facts: Promise.resolve(facts),
+    facts: async () => facts,
   };
 }
 
@@ -247,15 +288,20 @@ export function lift(map: JafariMap, on: boolean) {
   if (!on && middle.every(Number.isFinite)) map.jumpTo({ center: middle });
 }
 
-async function perform(map: JafariMap, scenes: Scene[], signal: AbortSignal, versus = false) {
-  nano.set({ phase: 'show', stops: scenes.map((s) => s.stop), index: 0, there: false, versus });
+/** The scenes of the last show: "the next one" goes on with them. */
+let played: { scenes: Scene[]; versus: boolean } | null = null;
+
+async function perform(map: JafariMap, scenes: Scene[], signal: AbortSignal, versus = false, first = 0, end = scenes.length) {
+  played = { scenes, versus };
+  nano.set({ phase: 'show', stops: scenes.map((s) => s.stop), index: first, there: false, versus });
   scenes.forEach((s, i) =>
-    s.facts.then((facts) => {
+    s.facts(signal).then((facts) => {
       const { stops } = nano.get();
       if (!signal.aborted && stops[i]?.key === s.stop.key) nano.set({ stops: stops.map((x, n) => (n === i ? { ...x, facts } : x)) });
     }),
   );
   for (const [i, s] of scenes.entries()) {
+    if (i < first || i >= end) continue;
     nano.set({ index: i, there: false });
     const c = map.camera();
     const shots = s.shots(c);
@@ -270,19 +316,24 @@ const fail = (problem: Problem) => nano.set({ phase: 'idle', problem, stops: [] 
 
 /** The first that knows the request takes it. */
 const READERS: readonly Reader[] = [readOwn, readDialogue, readQuestion];
-/** The last show; forgotten when Nano is closed. */
+/** The last request that was shown; forgotten when Nano is closed. */
 let last: Turn | null = null;
 const ROUTE = 'nano-route';
 let asked: Parameters<typeof show> | null = null;
+/** The camera is led although nothing is being told. */
+export const isMoving = () => playing !== null;
 /** The same once more, without asking what was meant. */
 export const again = () => asked && void show(...asked);
 
+/** A plan with places that need no search and the time of day to see them at. */
+type Asked = Plan & { known?: readonly (Place | undefined)[]; light?: Light };
+
 /** From the words to the end of the show. `ready`: a plan or places that need no thinking. */
-export async function show(text: string, ready?: Plan | { names: string; list: readonly Known[] }) {
+export async function show(text: string, ready?: Asked | { names: string; list: readonly Known[] }) {
   const { map } = mapState.get();
   if (!map) return;
   leaveShow();
-  map.setOverlay(ROUTE, null);
+  const previous = asked;
   asked = [text, ready];
   const said = nano.get();
   const before = last && { ...last, stops: said.stops, answer: said.answer };
@@ -295,14 +346,16 @@ export async function show(text: string, ready?: Plan | { names: string; list: r
   lift(map, true);
   let turning: Promise<void> = Promise.resolve();
   /** From a plan to the end of its show. */
-  const carry = async (plan: Plan) => {
+  const carry = async (plan: Plan, known: readonly (Place | undefined)[] = [], light?: Light) => {
     const { topic } = plan;
-    const found = await Promise.all(plan.places.map((p) => find(p, lang, topic, signal).catch((e) => (isAbort(e) ? Promise.reject(e) : null))));
+    const found = await Promise.all(plan.places.map((p, i) => known[i] ?? find(p, lang, topic, signal).catch((e) => (isAbort(e) ? Promise.reject(e) : null))));
     if (signal.aborted) return;
     const places = found.filter((p) => p !== null);
-    last = { text, plan, places, stops: [], answer: null };
-    if (plan.places.length && !places.length) return fail({ missing: plan.places.join(', ') });
+    // What was added to the last request is what it is about: without it there is nothing new to show.
+    const lost = plan.places.filter((_, i) => !found[i]);
+    if (lost.length && (!places.length || known.length)) return fail({ missing: lost.join(', ') });
     if (!dress(topic) && topic) return fail('noLayer');
+    last = { text, plan, places, stops: [], answer: null };
 
     if (plan.do === 'report') {
       const { reportAbout } = await import('../report/make');
@@ -313,23 +366,21 @@ export async function show(text: string, ready?: Plan | { names: string; list: r
       return;
     }
     if (plan.do === 'route' && places.length > 1) {
-      const [a, b] = places as [Place, Place];
       const dataset = datasets.get().current!;
-      const r = await getRoute({ profile: 'car', points: [a.at, b.at], alternatives: 0, lang, avoid: [] }, dataset.id, signal).catch((e) => (isAbort(e) ? Promise.reject(e) : null));
+      const r = await getRoute({ profile: 'car', points: places.map((p) => p.at), alternatives: 0, lang, avoid: [] }, dataset.id, signal).catch((e) => (isAbort(e) ? Promise.reject(e) : null));
       if (signal.aborted) return;
       if (!r?.routes[0]) return fail('noRoute');
       map.setOverlay(ROUTE, { type: 'line', coordinates: r.routes[0].geometry, color: '#6ca8ff', width: 7, order: 21, outline: { color: '#0b1730', width: 2 } });
-      await perform(map, [sceneOfRoute(r.routes[0], a, b, lang)], signal);
+      await perform(map, [sceneOfRoute(r.routes[0], places, lang)], signal);
       return nano.set({ phase: 'done' });
     }
     let scenes: Scene[];
     if (topic && !places.length) {
       const all = happenings(topic, null, lang, signal);
-      const count = all.then((h) => h.facts);
       const { top } = await Promise.race([all, wait(4000, signal).then(() => ({ top: [] as Happening[] }))]);
-      scenes = [sceneOfWorld(topic, topic === 'satellites' ? satellitesNow(lang, signal) : count, lang), ...(await Promise.all(apart(top, 3).map((e) => sceneOfEvent(e, topic, lang, signal))))];
+      scenes = [sceneOfWorld(topic, (s) => (topic === 'satellites' ? satellitesNow(lang, s) : happenings(topic, null, lang, s).then((h) => h.facts)), lang), ...(await Promise.all(apart(top, 3).map((e) => sceneOfEvent(e, topic, lang, signal))))];
     } else {
-      scenes = places.map((p) => sceneOf(p, topic, lang, signal));
+      scenes = places.map((p) => sceneOf(p, topic, lang));
       const only = places.length === 1 ? places[0]! : null;
       if (topic && only?.bounds) {
         const { top } = await Promise.race([happenings(topic, only.bounds, lang, signal), wait(3000, signal).then(() => ({ top: [] as Happening[] }))]);
@@ -338,6 +389,7 @@ export async function show(text: string, ready?: Plan | { names: string; list: r
     }
     if (signal.aborted) return;
     await perform(map, scenes, signal, plan.do === 'compare' && places.length > 1);
+    if (light) await lightAt(map, light, places.at(-1) ?? null, lang, signal);
     nano.set({ phase: 'done' });
   };
   try {
@@ -345,8 +397,9 @@ export async function show(text: string, ready?: Plan | { names: string; list: r
     if (ready && 'list' in ready) {
       dress(null);
       const places = ready.list.map((k): [Place, Known] => [{ name: k.names[lang], at: k.at, class: k.height ? 'peak' : 'place', bounds: null, land: null, height: k.height }, k]);
-      const scenes = places.map(([p, k]) => sceneOf(p, null, lang, signal, k));
+      const scenes = places.map(([p, k]) => sceneOf(p, null, lang, k));
       scenes.forEach((s) => (s.stop.sub = ready.names));
+      last = { text, plan: { do: 'tour', places: places.map(([p]) => p.name), topic: null }, places: places.map(([p]) => p), stops: [], answer: null };
       await perform(map, scenes, signal);
       return nano.set({ phase: 'done' });
     }
@@ -355,12 +408,55 @@ export async function show(text: string, ready?: Plan | { names: string; list: r
       async tour(places, topic, versus = false) {
         dress(topic);
         last = { text, plan: { do: versus ? 'compare' : places.length > 1 ? 'tour' : topic ? 'show' : 'fly', places: places.map((x) => x.name), topic }, places, stops: [], answer: null };
-        await perform(map, places.map((x) => sceneOf(x, topic, lang, signal)), signal, versus);
+        await perform(map, places.map((x) => sceneOf(x, topic, lang)), signal, versus);
       },
-      run: carry,
+      run(plan, known, light) {
+        asked = [text, { ...plan, known, light }];
+        return carry(plan, known, light);
+      },
       answer: (answer) => {
         if (!signal.aborted) nano.set({ answer });
       },
+      async move(moves, far) {
+        keep();
+        const { width, height } = mapArea();
+        const shots = moveShots(map.camera(), moves, far, width, height, still());
+        if (shots) return void (await play(map.play(shots), signal));
+        if (moves.some((m) => m.to === 'closer')) return doing.say('nearest');
+        if (moves.some((m) => m.to === 'farther' || m.to === 'world')) doing.say('farthest');
+      },
+      async light(light) {
+        keep();
+        const { index, stops } = said;
+        const place = stops[Math.min(index, stops.length - 1)]?.place ?? last?.places.at(-1) ?? null;
+        if (light) return lightAt(map, light, place, lang, signal);
+        dayAgain();
+        // The numbers of this hour come back as well.
+        const facts = place && !place.land ? await factsOf(place, lang, signal) : [];
+        if (place && !signal.aborted) exchange(place, facts);
+      },
+      async again() {
+        if (previous) void show(...previous);
+        else doing.say('nothing');
+      },
+      async go(to) {
+        asked = previous;
+        if (!played) return doing.say('nothing');
+        const next = said.index + (to === 'back' ? -1 : 1);
+        if (next < 0 || next >= played.scenes.length) return doing.say(next < 0 ? 'first' : 'last');
+        nano.set({ text: said.text });
+        await perform(map, played.scenes, signal, played.versus, next, to === 'on' ? undefined : next + 1);
+      },
+      say(what) {
+        keep();
+        nano.set({ phase: said.stops.length || said.answer ? 'done' : 'idle', problem: { say: talkDict[lang][what] } });
+      },
+    };
+    /** Everything as it was before these words: the picture, what was said over it and what "once more" means. */
+    const keep = () => {
+      asked = previous;
+      nano.set({ ...said, open: true, phase: 'done', there: true, paused: false, problem: null, ms: null, down: nano.get().down });
+      document.documentElement.toggleAttribute('data-show', false);
     };
     /** A failure that was said stays said. */
     const finish = () => {
@@ -375,12 +471,12 @@ export async function show(text: string, ready?: Plan | { names: string; list: r
     turning = orbit(map, signal);
     const read = ready ? { plan: ready, ms: null, down: nano.get().down } : await understand(text, lang, signal);
     if (signal.aborted) return;
-    nano.set({ ms: read.ms, down: read.down, phase: 'looking' });
+    nano.set({ ms: read.ms, down: read.down ?? nano.get().down, phase: 'looking' });
     if (!read.plan) return (await answerFreely(doing)) ? finish() : fail('notUnderstood');
     asked = [text, read.plan];
     // The least of a pause: a planet that only twitches is worse than one that turns.
     if (!ready) await wait(still() ? 0 : 500, signal);
-    await carry(read.plan);
+    await carry(read.plan, ready?.known, ready?.light);
   } catch (e) {
     if (signal.aborted) return;
     if (!(e instanceof Left)) console.error(e);
@@ -434,7 +530,10 @@ export function closeNano() {
     map.setOverlay(ROUTE, null);
   }
   if (before) refine(before);
+  dayAgain();
   before = null;
   last = null;
+  played = null;
+  asked = null;
   nano.set({ ...START });
 }

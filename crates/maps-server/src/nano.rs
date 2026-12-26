@@ -161,7 +161,7 @@ impl Nano {
                     "type": "object",
                     "required": ["do", "places", "topic"],
                     "properties": {
-                        "do": {"type": "string", "enum": ["fly", "show", "tour", "compare", "route", "report"]},
+                        "do": {"type": "string", "enum": ["fly", "show", "tour", "compare", "route", "report", "none"]},
                         "places": {"type": "array", "maxItems": MAX_PLACES, "items": {"type": "string"}},
                         "topic": {"type": "string", "enum": topics},
                     },
@@ -185,15 +185,18 @@ impl Nano {
 fn prompt() -> String {
     format!(
         r#"You turn a request to a world map into one line of JSON. Nothing else.
-{{"do":"fly|show|tour|compare|route|report","places":["name as in the request, nominative"],"topic":"one word or null"}}
-fly: go to a place. show: put data on the map. tour: several places one after another, name them yourself if only a kind is asked for. compare: two places. route: way from A to B. report: PDF about a place.
+{{"do":"fly|show|tour|compare|route|report|none","places":["name as in the request, nominative"],"topic":"one word or null"}}
+fly: go to a place. show: put data on the map. tour: several places one after another, name 4 to 6 of them yourself if only a kind is asked for. compare: two places. route: way from A to B. report: PDF about a place. none: it is not about the map.
+Give names in the language of the request, only those that are asked for. topic is null when no word tells of it.
 topic is one of: {}, null.
 Examples:
 Покажи землетрясения в Японии -> {{"do":"show","places":["Япония"],"topic":"quakes"}}
-Лети в Париж -> {{"do":"fly","places":["Париж"],"topic":null}}
+Столица Италии -> {{"do":"fly","places":["Рим"],"topic":null}}
+Өзбекстан қалаларына саяхат -> {{"do":"tour","places":["Ташкент","Самарқан","Бұхара","Хиуа"],"topic":null}}
 Астанадан Алматыға маршрут -> {{"do":"route","places":["Астана","Алматы"],"topic":null}}
 Какие вулканы извергаются? -> {{"do":"show","places":[],"topic":"volcanoes"}}
-Tour of the great volcanoes -> {{"do":"tour","places":["Etna","Mount Fuji","Kilauea"],"topic":"volcanoes"}}"#,
+Tour of the great volcanoes -> {{"do":"tour","places":["Etna","Mount Fuji","Kilauea"],"topic":"volcanoes"}}
+Hi, how are you? -> {{"do":"none","places":[],"topic":null}}"#,
         TOPICS.join(", ")
     )
 }
@@ -271,6 +274,7 @@ mod tests {
                 plan(Action::Report, &[], None),
             ),
             (r#"{"do":"show","places":[],"topic":null}"#, None),
+            (r#"{"do":"none","places":[],"topic":"none"}"#, None),
             (r#"{"do":"erase","places":["Рим"],"topic":null}"#, None),
             (r#"{"do":"fly","places":["Рим""#, None),
             ("142000000", None),

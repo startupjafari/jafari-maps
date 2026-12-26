@@ -37,7 +37,7 @@ describe('simple requests without a model', () => {
 describe('what Jafari Nano says', () => {
   it('is taken, and a topic that stands in the words is added', async () => {
     answer(200, { plan: { do: 'fly', places: ['Япония'], topic: null }, ms: 900 });
-    expect(await understand('Землетрясения в Японии', 'ru', signal)).toEqual({ plan: { do: 'show', places: ['Япония'], topic: 'quakes' }, ms: 900, down: false });
+    expect(await understand('как там землетрясения в японии поживают', 'ru', signal)).toEqual({ plan: { do: 'show', places: ['Япония'], topic: 'quakes' }, ms: 900, down: false });
   });
   it('does not turn a report into something else', async () => {
     answer(200, { plan: { do: 'show', places: ['Париж'], topic: 'heritage' }, ms: 900 });
@@ -45,7 +45,31 @@ describe('what Jafari Nano says', () => {
   });
   it('is done without when it does not answer', async () => {
     answer(503, { error: { code: 'assistant_unavailable' } });
-    expect(await understand('лети в Рим', 'ru', signal)).toEqual({ plan: { do: 'fly', places: ['Рим'], topic: null }, ms: null, down: true });
+    expect(await understand('лети скорей в Рим', 'ru', signal)).toEqual({ plan: { do: 'fly', places: ['Рим'], topic: null }, ms: null, down: true });
+  });
+  it('is not waited for when every word is known', async () => {
+    answer(500, {});
+    for (const [text, plan] of [
+      ['Лети в Рим', { do: 'fly', places: ['Рим'], topic: null }],
+      ['Маршрут в Алматы из Астаны', { do: 'route', places: ['Астаны', 'Алматы'], topic: null }],
+      ['Weather in Bosnia and Herzegovina', { do: 'show', places: ['Bosnia and Herzegovina'], topic: 'weather' }],
+      ['Астанадан Алматыға маршрут', { do: 'route', places: ['Астанадан', 'Алматыға'], topic: null }],
+      ['Спасибо большое!', null],
+    ] as const) expect(await understand(text, 'ru', signal), text).toEqual({ plan, ms: null, down: null });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it('is mended by the words of the request', async () => {
+    const mended = async (text: string, plan: object) => {
+      answer(200, { plan, ms: 900 });
+      return (await understand(text, 'ru', signal)).plan;
+    };
+    // A topic that no word tells of, a place that nobody has named, the wrong topic of a known word.
+    expect(await mended('покажите-ка барселону', { do: 'show', places: ['Барселона'], topic: 'air' })).toMatchObject({ places: ['Барселона'] });
+    expect(await mended('хм, интересненько', { do: 'show', places: ['Россия'], topic: null })).toBeNull();
+    expect(await mended('дует ли ветер на каспии', { do: 'show', places: ['Каспий'], topic: 'rain' })).toEqual({ do: 'show', places: ['Каспий'], topic: 'wind' });
+    // What is meant and not named is taken from the model.
+    expect(await mended('столица Франции', { do: 'fly', places: ['Париж'], topic: null })).toEqual({ do: 'fly', places: ['Париж'], topic: null });
+    expect(await mended('дорога из берлина до праги займёт сколько', { do: 'compare', places: ['Берлин', 'Прага'], topic: 'weather' })).toEqual({ do: 'route', places: ['Берлин', 'Прага'], topic: null });
   });
 });
 
@@ -89,7 +113,7 @@ it('a mountain comes before a shop of its name', () => {
 });
 
 it('finds the name in a word with an ending', () => {
-  for (const [word, name] of [['Астану', 'Астана'], ['Астане', 'Астана'], ['Париже', 'Париж'], ['Шымкенту', 'Шымкент'], ['Астанада', 'Астана'], ['Японии', 'Япония'], ['Казани', 'Казань'], ['Алматыға', 'Алматы']])
+  for (const [word, name] of [['Астану', 'Астана'], ['Астане', 'Астана'], ['Париже', 'Париж'], ['Шымкенту', 'Шымкент'], ['Астанада', 'Астана'], ['Қазақстандағы', 'Қазақстан'], ['Дубае', 'Дубай'], ['Новой Зеландии', 'Новая Зеландия'], ['Нижнем Новгороде', 'Нижний Новгород'], ['Южной Корее', 'Южная Корея'], ['Японии', 'Япония'], ['Казани', 'Казань'], ['Алматыға', 'Алматы']])
     expect(forms(word!), word).toContain(name);
   expect(forms('Рим')).toEqual(['Рим']);
 });
