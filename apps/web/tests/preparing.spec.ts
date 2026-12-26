@@ -74,10 +74,11 @@ test('nothing is asked for after the card is closed or another one is opened', a
   expect(asked).toEqual(['n1', 'n2', 'n1']);
 });
 
-for (const [code, status] of [['rate_limited', 429], ['overloaded', 503], ['timeout', 503]] as const)
+// A limit that ends in seconds is waited for in silence (lib/retry.ts); this one is longer.
+for (const [code, status, after] of [['rate_limited', 429, 60], ['overloaded', 503, 1], ['timeout', 503, 1]] as const)
   test(`a server that answers ${code} is not asked again without a press`, async ({ page }) => {
     await page.clock.install();
-    const asked = await open(page, (r) => no(r, code, status, 1));
+    const asked = await open(page, (r) => no(r, code, status, after));
     await expect(button(page)).toBeVisible();
     await expect(waits(page)).toHaveCount(0);
     await page.clock.runFor(300_000);
