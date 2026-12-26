@@ -8,7 +8,6 @@ import type { CatalogLayer } from '../../lib/catalog';
 import { datasets } from '../../lib/data';
 import { boundsOf, haversine, zoomFor } from '../../lib/geo';
 import { go, type LayerChoices, nav, refine, type Sky } from '../../lib/nav';
-import { isPhone } from '../../lib/media';
 import { settings } from '../../lib/settings';
 import { mapArea, mapState } from '../../map/controller';
 import { daylight } from '../atmosphere/store';
@@ -24,6 +23,7 @@ import { eventName, type Fact, factsOf, find, happenings, magnitude, nearestHour
 import { hourOf, type Light } from './light';
 import { readOwn } from './own';
 import { type Known, type Plan, type Topic, understand } from './plan';
+import { makeRoom, panelRoom, roomFor } from './room';
 import { nano, type Problem, START, type Stop } from './store';
 import { turn } from './turn';
 import type { Doing, Reader, Turn } from './turns';
@@ -91,7 +91,8 @@ export function heading([a, b]: LngLat, [c, d]: LngLat): number {
 const middle = ([w, s, e, n]: Bounds): LngLat => [(w + e) / 2, (s + n) / 2];
 const frame = (b: Bounds) => {
   const a = mapArea();
-  return Math.min(11, Math.max(SPACE, zoomFor(b, a.width * 0.8, a.height * 0.62)));
+  const left = panelRoom();
+  return Math.min(11, Math.max(SPACE, zoomFor(b, (a.width - left) * 0.8, a.height * (left ? 0.76 : 0.62))));
 };
 
 /** How a place is flown to, and what the camera does there. Every shot is one unbroken movement: the planet turns, comes near, and goes on turning. */
@@ -283,14 +284,12 @@ function sceneOfRoute(r: Route, ends: readonly Place[], lang: Language): Scene {
   };
 }
 
-/** How much of the lower part the words take, px; 0: the map has it whole. */
-export let lifted = 0;
-/** The words lie over the lower part: what is shown stands above them. */
-export function lift(map: JafariMap, on: boolean) {
+/** What is shown stands clear of the words, or of the line alone; `null`: the map is whole again. */
+export function lift(map: JafariMap, beside: 'words' | 'line' | null) {
+  const on = beside !== null;
   const { width, height } = mapArea();
   const middle = map.unproject([width / 2, height / 2]);
-  lifted = on ? Math.round(height * (isPhone() ? 0.34 : 0.26)) : 0;
-  map.setPadding({ bottom: lifted });
+  makeRoom(map, on ? roomFor(beside) : {}, on && !still() ? 900 : 0);
   // The colours of steepness are for planning a way; here they would hide the mountains.
   if (datasets.get().current?.terrain) map.setRelief({ slopes: !on });
   // Without the words the map stays where it is.
@@ -353,7 +352,7 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
   const lang = settings.get().language;
   nano.set({ ...START, open: true, down: nano.get().down, text, phase: 'thinking' });
   document.documentElement.toggleAttribute('data-show', true);
-  lift(map, true);
+  lift(map, 'words');
   let turning: Promise<void> = Promise.resolve();
   /** From a plan to the end of its show. */
   const carry = async (plan: Plan, known: readonly (Place | undefined)[] = [], light?: Light) => {
@@ -540,7 +539,7 @@ export function closeNano() {
   leaveShow();
   const { map } = mapState.get();
   if (map) {
-    lift(map, false);
+    lift(map, null);
     map.setOverlay(ROUTE, null);
   }
   if (before) refine(before);

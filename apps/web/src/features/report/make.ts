@@ -2,6 +2,8 @@ import type { JafariMap, Language, LngLat, Shot } from '@jafari/maps';
 import textUrl from '../../../../../crates/mapengine/assets/Inter-Medium-subset.ttf?url';
 import boldUrl from '../../../../../crates/mapengine/assets/Inter-SemiBold-subset.ttf?url';
 import { className } from '../../i18n/classes';
+import { isPhone } from '../../lib/media';
+import { makeRoom, roomFor } from '../nano/room';
 import { nanoDict } from '../../i18n/nano';
 import { ApiError, reverse } from '../../lib/api';
 import { getMarks, nameOf } from '../../lib/catalog';
@@ -89,7 +91,7 @@ export async function reportAbout(place: Place, signal: AbortSignal): Promise<vo
   report.set({ step: 'shots', url: null, file: '' });
   nano.set({ phase: 'show', stops: [{ key: `report-${place.at}`, title: place.name || formatCoords(place.at), sub: d.making, facts: [], place }], index: 0, there: true });
   // The picture has no words over it: the place is in its middle.
-  map.setPadding({});
+  makeRoom(map, {});
   try {
     const facts = factsOf(place, lang, signal);
     const rest = Promise.all([
@@ -111,6 +113,7 @@ export async function reportAbout(place: Place, signal: AbortSignal): Promise<vo
     if (signal.aborted) return;
     const near = await shoot(map, [{ ...last, bearing: country ? 0 : -25, pitch: country ? 0 : 55, ms: 4200 }], signal);
     if (signal.aborted) return;
+    if (!isPhone()) makeRoom(map, roomFor('words'), 900);
     report.set({ step: 'data' });
     const [f, forecast, nearby, risks, here, text, bold] = await rest;
     if (signal.aborted) return;

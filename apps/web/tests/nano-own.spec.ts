@@ -137,7 +137,10 @@ test('a press on a point opens its row as plain text; Nano takes everything alon
   await expect(page.locator('.controls')).toContainText('13,0');
   await page.waitForTimeout(1500);
   const top = (await page.locator('.nano__body').boundingBox())!.y;
-  await page.mouse.click(1080 / 2, 100 + (top - 24 - 100) / 2);
+  // The middle of the map beside the panel.
+  const panel = (await page.locator('.nano__panel').boundingBox())!;
+  const from = panel.x + panel.width + 12;
+  await page.mouse.click((from + 1080) / 2, 100 + (top - 24 - 100) / 2);
   const card = page.getByRole('region', { name: 'Вымысел' });
   await expect(card).toContainText('<img src=x onerror="document.title=1"> https://example.invalid');
   await expect(card.locator('a, img')).toHaveCount(0);

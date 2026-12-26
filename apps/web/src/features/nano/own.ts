@@ -9,7 +9,7 @@ import { find, type Place } from './facts';
 import { type Aggregate, type Condition, type Query, type Read, readQuery, sameName } from './own-ask';
 import { townNamed } from './own-find';
 import { own, type Spot } from './own-store';
-import { lifted } from './show';
+import { panelRoom, taken } from './room';
 import { type Column, measures, nameOf, roleOf, type Table } from './own-table';
 import { nano } from './store';
 import type { Answer, Doing, Reader } from './turns';
@@ -37,13 +37,16 @@ export function frameRows(points: readonly LngLat[]) {
     const { width, height, bottom: end } = mapArea();
     const phone = isPhone();
     const [top, side] = [phone ? 70 : 100, phone ? 36 : Math.max(56, width * 0.08)];
+    // The plate of the file stands on the left, the line below.
+    const left = panelRoom();
     const words = document.querySelector('.nano__body')?.getBoundingClientRect().top;
     // A strip is left for the points however long the words are.
     const bottom = Math.min(height - top - (phone ? 72 : 120), words === undefined ? 24 : end - words + 24);
-    const zoom = Math.max(1, Math.min(13, zoomFor(box, width - 2 * side, height - top - bottom)));
+    const zoom = Math.max(1, Math.min(13, zoomFor(box, width - left - 2 * side, height - top - bottom)));
     // The map turns about its middle, or above it where the words of a show have moved it. After a show it may still lean: here it lies flat.
-    const middle = top + (height - top - bottom) / 2 - (height - lifted) / 2;
-    map.flyTo({ center: centreFor([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], zoom, 0, [0, middle]), zoom, pitch: 0, bearing: 0 });
+    const middle = top + (height - top - bottom) / 2 - (height - taken.bottom) / 2;
+    const aside = (left - taken.left) / 2;
+    map.flyTo({ center: centreFor([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], zoom, 0, [aside, middle]), zoom, pitch: 0, bearing: 0 });
   }, 60);
 }
 

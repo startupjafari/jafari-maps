@@ -54,6 +54,8 @@ test('a place without events is not called safe', async ({ page }) => {
   await ask(page, 'Безопасно ли сейчас ехать в Астану?');
   await expect(card(page).getByRole('heading')).toContainText('В данных карты опасных событий рядом нет');
   await expect(card(page)).toContainText('Это не гарантия');
+  // The question itself stands above the answer.
+  await card(page).locator('.nano__title p').evaluate((e) => e.remove());
   await expect(card(page)).not.toContainText(/безопасно/i);
 });
 

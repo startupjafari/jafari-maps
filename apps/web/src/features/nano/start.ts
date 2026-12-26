@@ -14,7 +14,7 @@ export async function reportOf(place: Place) {
   nano.set({ ...START, open: true, phase: 'show' });
   go({ panel: null });
   const { map } = mapState.get();
-  if (map) lift(map, true);
+  if (map) lift(map, 'line');
   document.documentElement.toggleAttribute('data-show', true);
   const off = nano.subscribe(() => !nano.get().open && mine.abort());
   try {

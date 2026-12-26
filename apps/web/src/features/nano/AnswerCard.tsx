@@ -3,10 +3,12 @@ import { useEffect, useRef } from 'react';
 import { ChevronRight, Copy, FileText, MapPin, RotateCcw, Sparkles, X } from 'lucide-react';
 import { useLang } from '../../i18n';
 import { answersDict } from '../../i18n/nano-answers';
+import { isPhone } from '../../lib/media';
 import { copy } from '../../lib/share';
 import { useMap } from '../../map/controller';
 import { useReport } from '../report/store';
 import type { Place } from './facts';
+import { makeRoom } from './room';
 import { again, halt, show } from './show';
 import { useNano } from './store';
 import type { Answer } from './turns';
@@ -22,17 +24,18 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
   const lang = useLang();
   const d = answersDict[lang];
   const map = useMap();
+  const asked = useNano((s) => s.text);
   const showing = useNano((s) => s.phase === 'show');
   const place = useNano((s) => s.stops.find((x) => x.place && x.place.class !== 'event')?.place);
   const making = useReport((s) => s.step);
   const card = useRef<HTMLElement>(null);
-  // What is shown stands above the card, however tall it is. The points of a file are framed by themselves.
+  // On a phone what is shown stands above the card, however tall it is. The points of a file are framed by themselves.
   useEffect(() => {
     const el = card.current;
     const area = document.getElementById('map');
-    if (!map || !el || !area || answer.own) return;
+    if (!map || !el || !area || answer.own || !isPhone()) return;
     const free = area.getBoundingClientRect().bottom - el.getBoundingClientRect().top;
-    map.setPadding({ bottom: Math.round(Math.min(area.clientHeight * 0.6, Math.max(0, free))) });
+    makeRoom(map, { bottom: Math.round(Math.min(area.clientHeight * 0.6, Math.max(0, free))) });
   }, [map, answer]);
   const fly = (p: Place) => {
     if (!map) return;
@@ -43,8 +46,11 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
   };
   return (
     <article ref={card} className="nano__answer" data-model={answer.model || undefined}>
-      <div className="answer__scroll" tabIndex={0} role="group" aria-label={answer.title}>
-        <h2 aria-live="polite">{answer.title}</h2>
+      <div className="nano__scroll answer__scroll" tabIndex={0} role="group" aria-label={answer.title}>
+        <div className="nano__title">
+          {asked && <p>{asked}</p>}
+          <h2 aria-live="polite">{answer.title}</h2>
+        </div>
         {answer.model && (
           <p className="answer__model">
             <Sparkles size={16} aria-hidden />
@@ -85,11 +91,10 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
       </div>
       <div className="nano__do answer__do">
         {place && !answer.own && !showing && !making && (
-          <Button icon={FileText} onClick={() => void import('./start').then((m) => m.reportOf(place))}>
+          <Button variant="primary" icon={FileText} onClick={() => void import('./start').then((m) => m.reportOf(place))}>
             {d.report}
           </Button>
         )}
-        <span />
         {showing ? <IconButton label={d.stop} icon={X} onClick={halt} /> : <IconButton label={d.again} icon={RotateCcw} onClick={again} />}
         <IconButton label={d.copy} icon={Copy} onClick={() => void copy(asText(answer, d.model), d.copied)} />
       </div>

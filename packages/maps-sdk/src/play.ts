@@ -155,6 +155,8 @@ export class Player implements Playback {
     }
     this.way = { from, to, ms, sun };
     this.spent = 0;
+    // The shot before may have ended on a map with nothing left to draw: it would sleep between the two.
+    this.stage.wake();
     try {
       this.o.onShot?.(this.index);
     } catch (e) {

@@ -204,6 +204,7 @@ export function OwnPlate() {
   const deep = ready && (rough.length > 0 || lost.length > 0 || table.totals > 0 || table.skipped > 0 || sheets.length > 1);
   return (
     <section className="own" aria-label={d.region}>
+      <div className="own__body">
       <header>
         <FileSpreadsheet size={22} aria-hidden />
         <div className="own__name">
@@ -256,28 +257,9 @@ export function OwnPlate() {
           <Select<string> label={d.where} value="" options={[{ value: '', label: d.choose }, ...table.columns.flatMap((c, i) => (c.kind === 'text' ? [{ value: String(i), label: c.title }] : []))]} onChange={(v) => v && chooseAddress(Number(v))} />
         </>
       )}
-      {ready && !s.choice && (
+      {ready && !s.choice && options.length > 0 && (
         <div className="own__do">
-          {options.length > 0 && <Select bare label={d.value} value={s.value === null ? '' : String(s.value)} options={[{ value: '', label: d.none }, ...options]} onChange={(v) => own.set({ value: v === '' ? null : Number(v) })} />}
-          {s.waiting > 0 && (
-            <Button icon={Search} onClick={() => void findPlaces()}>
-              {d.find(n(Math.min(AT_MOST, s.waiting)))}
-            </Button>
-          )}
-          {s.shown && (
-            <Button
-              icon={Eye}
-              onClick={() => {
-                own.set({ shown: null });
-                frameRows(spots.flatMap((x) => (x ? [x.at] : [])));
-              }}
-            >
-              {d.all}
-            </Button>
-          )}
-          <Button icon={Download} onClick={() => save(table, spots, s.shown, s.name, lang)}>
-            {s.shown ? d.exportSome(n(s.shown.length)) : d.exportAll}
-          </Button>
+          <Select bare label={d.value} value={s.value === null ? '' : String(s.value)} options={[{ value: '', label: d.none }, ...options]} onChange={(v) => own.set({ value: v === '' ? null : Number(v) })} />
         </div>
       )}
       {look?.range && column && ready && !s.choice && (
@@ -312,6 +294,30 @@ export function OwnPlate() {
         </div>
       )}
       {ready && <Samples table={table} lang={lang} />}
+      </div>
+      {ready && !s.choice && (
+        <div className="own__foot">
+          {s.waiting > 0 && (
+            <Button icon={Search} onClick={() => void findPlaces()}>
+              {d.find(n(Math.min(AT_MOST, s.waiting)))}
+            </Button>
+          )}
+          {s.shown && (
+            <Button
+              icon={Eye}
+              onClick={() => {
+                own.set({ shown: null });
+                frameRows(spots.flatMap((x) => (x ? [x.at] : [])));
+              }}
+            >
+              {d.all}
+            </Button>
+          )}
+          <Button icon={Download} onClick={() => save(table, spots, s.shown, s.name, lang)}>
+            {s.shown ? d.exportSome(n(s.shown.length)) : d.exportAll}
+          </Button>
+        </div>
+      )}
     </section>
   );
 }
@@ -389,6 +395,7 @@ function Card({ table, row, lang }: { table: Table; row: number; lang: Language 
   const head = nameOf(table, row);
   return (
     <section className="own own--card" aria-label={head}>
+      <div className="own__body">
       <header>
         <div>
           <strong aria-live="polite">{head}</strong>
@@ -408,6 +415,7 @@ function Card({ table, row, lang }: { table: Table; row: number; lang: Language 
           ),
         )}
       </dl>
+      </div>
     </section>
   );
 }

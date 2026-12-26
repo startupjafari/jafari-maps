@@ -1401,7 +1401,7 @@ button.row:hover,
 }
 /* Beside the tools the credit takes a second line; narrower, the tools end above it. */
 @media (min-width: 1140px) {
-  .stage:has(.sheet[data-side='left']) > .credit {
+  .stage:has(.sheet[data-side='left'], .nano__panel > *) > .credit {
     max-width: calc(100% - var(--sheet-w) - 3 * var(--gap));
   }
 }

@@ -30,14 +30,16 @@ const stop = async (page: Page) => {
   await expect(nano(page)).toHaveAttribute('data-phase', 'done');
 };
 const zoom = (page: Page) => Number(/at=[-\d.]+,[-\d.]+,([\d.]+)/.exec(page.url())?.[1]);
-/** The address follows a camera that has come to rest. */
+/** What the buttons of the map say, also while they are hidden. */
+const shown = async (page: Page) => Number(/\d+,\d/.exec((await page.locator('.controls').textContent())!)?.[0].replace(',', '.'));
+/** The address follows a camera that has come to rest; on a slow computer it is late. */
 const rested = async (page: Page) => {
   let before = '';
   await expect.poll(async () => {
-    const same = page.url() === before;
+    const same = page.url() === before && Math.abs((await shown(page)) - zoom(page)) < 0.06;
     before = page.url();
     return same;
-  }, { intervals: [1500] }).toBe(true);
+  }, { intervals: [1500], timeout: 30_000 }).toBe(true);
   return zoom(page);
 };
 
@@ -52,6 +54,8 @@ test('the camera is led by words, and what was said stays', async ({ page }) => 
 
   await ask(page, 'лети в Астану');
   await expect(heading(page, 'Астана')).toBeVisible();
+  // The words come as the dive begins: from high above there is nowhere farther to go.
+  await expect.poll(() => shown(page), { timeout: 40_000 }).toBeGreaterThan(8);
   await stop(page);
   const there = await rested(page);
   await ask(page, 'отдали немного');

@@ -1,4 +1,4 @@
-/* The show: the map takes the whole screen, words lie over its lower edge. */
+/* The show: the map takes the whole screen, words stand in a card beside it. */
 .console, .controls, .credit, .sheet, .quick { transition: opacity 420ms ease, translate 520ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s; }
 [data-show] :is(.console, .controls, .sheet, .over, .time-dock, .stage > .quick) { visibility: hidden; opacity: 0; transition-delay: 0s, 0s, 420ms; }
 /* On a phone the plates have a strip of their own below the map. */
@@ -10,11 +10,30 @@
 [data-show] .controls { translate: 24px 0; }
 
 .nano { position: absolute; z-index: 12; inset: 0; display: grid; align-items: end; justify-items: center; pointer-events: none; }
-.nano__shade { position: absolute; inset: 38% 0 0; background: linear-gradient(to top, rgb(3 6 14 / 0.92), rgb(3 6 14 / 0.62) 50%, transparent); opacity: 0; transition: opacity 600ms ease; }
-.nano:is([data-phase='show'], [data-phase='thinking'], [data-phase='looking']) .nano__shade { opacity: 1; }
-.nano[data-phase='done'] .nano__shade { opacity: 0.85; }
 .nano__body { position: relative; display: grid; gap: 14px; width: min(760px, 100% - 2 * var(--gap)); padding-bottom: calc(44px + env(safe-area-inset-bottom)); }
 .nano__body > * { pointer-events: auto; }
+
+/* One card for all that Nano says: a place, a comparison, an answer, a file. On the left, in the place of the sheets; on a phone above the line. */
+.nano__panel { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--jf-border-strong); border-radius: 20px; background: linear-gradient(170deg, color-mix(in srgb, var(--jf-brand) 14%, var(--jf-surface)), var(--jf-surface) 150px); color: var(--jf-text); box-shadow: var(--jf-shadow-lg); animation: nano-side 520ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.nano__panel:empty { display: none; }
+.nano__panel > * { flex: 0 1 auto; min-height: 0; }
+.nano__panel > * + * { border-top: 1px solid var(--jf-border); }
+@media (min-width: 720px) {
+  .nano__body { position: static; }
+  /* The whole height, as the tools: what is told scrolls, the buttons stay at the lower edge. */
+  .nano__panel { position: absolute; top: var(--dock); bottom: calc(var(--gap) + env(safe-area-inset-bottom)); left: var(--gap); width: var(--sheet-w); }
+  .nano__panel > :is(.nano__words, .nano__answer) { display: contents; }
+  .nano__panel .nano__do { order: 1; margin-top: auto; }
+  .nano__panel > .nano__think { display: grid; flex: 1; grid-template: auto 1fr / auto 1fr; padding: 18px 20px 0; }
+  .nano__panel .nano__think .nano__do { grid-column: 1 / -1; align-self: end; margin: 0; }
+  /* The line stands in the middle of the map that is left. */
+  .nano:has(.nano__panel > *) { padding-left: calc(var(--sheet-w) + 2 * var(--gap)); }
+  .nano:has(.nano__panel > *) .nano__body { width: min(760px, 100% - 2 * (var(--gap) + 52px)); }
+  .nano__panel > :is(.nano__answer, .nano__words) + .own { flex: none; max-height: 48%; }
+  /* An open sheet has the same place. */
+  :root:not([data-show]):has(.sheet[data-side='left']) .nano__panel { visibility: hidden; }
+}
+@keyframes nano-side { from { opacity: 0; translate: -24px 0; } }
 
 /* The line, with a light that goes round it. */
 @property --nano-turn { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
@@ -32,46 +51,55 @@
 .nano :is(.nano__note, .nano__problem) { justify-self: center; margin: 0; padding: 6px 14px; border-radius: 14px; background: var(--jf-surface); color: var(--jf-text-secondary); font-size: 13px; text-align: center; }
 .nano .nano__problem { color: var(--jf-text); font-size: 15px; }
 
-.nano__think { display: flex; align-items: center; gap: 18px; color: #f4f7fc; animation: nano-in 420ms both; }
+.nano__think { display: flex; align-items: center; gap: 14px; padding: 16px 20px; }
 .nano__think > div { flex: 1; min-width: 0; }
-.nano__think p { margin: 0; color: #b9c6da; }
-.nano__think .nano__said { color: #fff; font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
-.nano__orb { position: relative; flex: none; width: 46px; height: 46px; border-radius: 50%; background: conic-gradient(from var(--nano-turn), #6ca8ff, #35c99a, #8f7bff, #6ca8ff); box-shadow: 0 0 34px rgb(108 168 255 / 0.65); animation: nano-turn 1.6s linear infinite, nano-breathe 1.8s ease-in-out infinite; }
+.nano__think p { margin: 0; color: var(--jf-text-secondary); }
+.nano__think .nano__said { color: var(--jf-text); font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.nano__orb { position: relative; flex: none; width: 42px; height: 42px; border-radius: 50%; background: conic-gradient(from var(--nano-turn), #6ca8ff, #35c99a, #8f7bff, #6ca8ff); box-shadow: 0 0 26px rgb(108 168 255 / 0.55); animation: nano-turn 1.6s linear infinite, nano-breathe 1.8s ease-in-out infinite; }
 .nano__orb::after { position: absolute; inset: 5px; border-radius: 50%; background: radial-gradient(circle at 34% 30%, #dfeaff, #3e6fd0 45%, #0b1730); content: ''; }
 
-.nano__words { position: relative; display: grid; gap: 14px; color: #f4f7fc; }
-.nano__title p { margin: 0 0 2px; color: #d6e5ff; text-shadow: 0 1px 10px rgb(3 6 14 / 0.9); font-weight: 600; animation: nano-up 700ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-.nano__title h2 { margin: 0; color: #fff; font-size: clamp(28px, 5.2vw, 52px); font-weight: 700; letter-spacing: -0.02em; line-height: 1.08; text-wrap: balance; overflow-wrap: anywhere; text-shadow: 0 2px 24px rgb(3 6 14 / 0.6); animation: nano-up 900ms 80ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-.nano[data-phase='done'] .nano__title h2 { font-size: clamp(24px, 3.6vw, 34px); }
-.nano__steps { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.nano__steps li { flex: 1; height: 3px; overflow: hidden; border-radius: 2px; background: rgb(255 255 255 / 0.22); }
-.nano__steps li::after { display: block; height: 100%; border-radius: 2px; background: #6ca8ff; content: ''; scale: 0 1; transform-origin: left; transition: scale 900ms cubic-bezier(0.22, 1, 0.36, 1); }
-.nano__steps li[data-on]::after { scale: 1; }
-.nano__facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin: 0; }
-.nano__facts > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 2px; min-width: 0; padding: 12px 14px; border: 1px solid rgb(255 255 255 / 0.14); border-radius: 14px; background: rgb(12 20 36 / 0.72); animation: nano-up 620ms calc(var(--i) * 90ms) cubic-bezier(0.22, 1, 0.36, 1) both; }
-.nano__facts dt { color: #b9c6da; font-size: 13px; }
-.nano__facts dd { display: grid; margin: 0; }
-.nano__facts strong { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; }
-.nano__facts dt > span { display: block; overflow: hidden; color: #f4f7fc; text-overflow: ellipsis; white-space: nowrap; }
-.nano__do { display: flex; flex-wrap: wrap; gap: 8px; }
-.nano:not([data-phase='done']) .nano__do { justify-content: flex-end; }
-.nano :is(.nano__do, .nano__think) .jm-iconbtn { border-radius: 50%; background: rgb(12 20 36 / 0.72); color: #f4f7fc; }
-.nano :is(.nano__do, .nano__think) .jm-iconbtn:hover { background: rgb(40 58 92 / 0.9); }
-/* The shade is dark in the light theme too. */
-.nano .nano__do .jm-btn:not(.jm-btn--primary) { border-color: rgb(255 255 255 / 0.22); background: rgb(12 20 36 / 0.72); color: #f4f7fc; }
-.nano .nano__do .jm-btn:not(.jm-btn--primary):hover { background: rgb(40 58 92 / 0.9); }
-.nano__making { margin: 0; color: #b9c6da; }
-.nano__versus { width: 100%; border-collapse: collapse; background: rgb(12 20 36 / 0.82); border-radius: 16px; overflow: hidden; animation: nano-up 620ms both; }
-.nano__versus :is(th, td) { padding: 10px 16px; text-align: right; }
-.nano__versus tbody tr { border-top: 1px solid rgb(255 255 255 / 0.1); }
-.nano__versus tbody th { color: #b9c6da; font-weight: 500; text-align: left; }
-.nano__versus tbody td { font-size: 18px; font-weight: 650; }
-.nano__versus thead th { color: #fff; font-size: 18px; }
+@media (max-width: 1139px) and (min-width: 720px) {
+  /* The credit reaches under the tools. */
+  .nano__panel { bottom: calc(var(--gap) + 36px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 999px) and (min-width: 720px) {
+  /* Beside the panel the words of the line have a row of their own. */
+  .nano:has(.nano__panel > *) .nano__body { justify-self: start; width: calc(100% - 52px - 2 * var(--gap)); }
+  .nano:has(.nano__panel > *) .nano__line { flex-wrap: wrap; gap: 2px 6px; padding: 4px 8px 8px 14px; }
+  .nano:has(.nano__panel > *) .nano__line textarea { flex: 1 0 calc(100% - 40px); height: 44px; padding: 10px 0; }
+  .nano:has(.nano__panel > *) .nano__send { margin-left: auto; }
+}
 
-.nano__answer { display: grid; gap: 8px; padding: 18px 20px; border: 1px solid rgb(255 255 255 / 0.14); border-radius: 18px; background: rgb(12 20 36 / 0.82); color: #f4f7fc; animation: nano-up 620ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-.nano__answer :is(h2, p) { margin: 0; }
-.nano__answer h2 { font-size: clamp(22px, 3vw, 30px); letter-spacing: -0.02em; }
-.nano__source { color: #b9c6da; font-size: 13px; }
+/* The same head, rows and buttons, whatever is told. */
+.nano__words, .nano__answer { display: flex; flex-direction: column; }
+.nano__scroll { display: grid; flex: 1 1 auto; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 16px; min-height: 0; padding: 18px 20px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.nano__title p { margin: 0 0 4px; color: var(--jf-brand-text); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.nano__title h2 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; text-wrap: balance; overflow-wrap: anywhere; animation: nano-up 620ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.nano__steps { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.nano__steps li { flex: 1; height: 3px; overflow: hidden; border-radius: 2px; background: var(--jf-border-strong); }
+.nano__steps li::after { display: block; height: 100%; border-radius: 2px; background: var(--jf-brand); content: ''; scale: 0 1; transform-origin: left; transition: scale 900ms cubic-bezier(0.22, 1, 0.36, 1); }
+.nano__steps li[data-on]::after { scale: 1; }
+.nano__facts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+.nano__facts > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 2px; min-width: 0; padding: 12px 14px; border: 1px solid var(--jf-border); border-radius: 14px; background: color-mix(in srgb, var(--jf-text) 4%, transparent); animation: nano-up 620ms calc(var(--i) * 90ms) cubic-bezier(0.22, 1, 0.36, 1) both; }
+.nano__facts > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.nano__facts dt { color: var(--jf-text-secondary); font-size: 13px; }
+.nano__facts dd { display: grid; margin: 0; }
+.nano__facts strong { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; }
+.nano__facts dt > span { display: block; overflow: hidden; color: var(--jf-text); text-overflow: ellipsis; white-space: nowrap; }
+.nano__do { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.nano__panel .nano__do { flex: none; margin: 0 20px; padding: 14px 0; border-top: 1px solid var(--jf-border); }
+.nano__panel .jm-iconbtn { border-radius: 50%; }
+.nano__do .jm-iconbtn { border: 1px solid var(--jf-border-strong); color: var(--jf-text); }
+/* What ends it stands apart. */
+.nano__do > .jm-iconbtn:last-child { margin-left: auto; }
+.nano__making { margin: 0; color: var(--jf-text-secondary); }
+.nano__versus { width: 100%; border-collapse: collapse; }
+.nano__versus :is(th, td) { padding: 11px 0 11px 12px; font-size: 16px; font-weight: 650; text-align: right; overflow-wrap: anywhere; }
+.nano__versus tbody tr { border-top: 1px solid var(--jf-border); }
+.nano__versus :is(tbody th, thead :first-child) { padding-left: 0; }
+.nano__versus tbody th { width: 40%; color: var(--jf-text-secondary); font-size: 14px; font-weight: 500; text-align: left; }
+.nano__versus thead :is(th, td) { padding-top: 0; }
+.nano__source { color: var(--jf-text-secondary); font-size: 13px; }
 
 /* On the map */
 .nano__beacon { position: relative; display: block; width: 14px; height: 14px; border: 3px solid #fff; border-radius: 50%; background: #2563eb; box-shadow: 0 0 18px rgb(108 168 255 / 0.9); pointer-events: none; }
@@ -85,6 +113,11 @@
 @keyframes nano-up { from { opacity: 0; translate: 0 26px; } }
 
 @media (max-width: 719px) {
+  .nano__panel { max-height: 56vh; animation-name: nano-in; }
+  .nano__scroll { gap: 12px; padding: 14px; }
+  .nano__panel .nano__do { margin: 0 14px; padding: 10px 0; }
+  .nano__panel .nano__think .nano__do { flex: none; margin: 0; padding: 0; border: 0; }
+  .nano__versus :is(th, td) { padding-block: 8px; font-size: 15px; }
   .nano__body { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
   .nano[data-phase='idle'] .nano__body, .nano[data-phase='done'] .nano__body { padding-bottom: calc(var(--island-h, 56px) + 28px + env(safe-area-inset-bottom)); }
   /* The words have the whole width, the buttons stand below them. */
@@ -92,14 +125,10 @@
   .nano__line textarea { flex: 1 0 calc(100% - 40px); height: 44px; padding: 10px 0; max-height: 92px; }
   .nano__line .nano__clip { margin-left: -8px; }
   .nano__line > .nano__send { margin-left: auto; }
-  .nano__facts { grid-template-columns: 1fr 1fr; gap: 8px; }
   .nano__facts > div { padding: 10px 12px; }
   .nano__facts strong { font-size: 20px; }
   .nano__samples { flex-wrap: nowrap; justify-content: flex-start; margin: 0 calc(var(--gap) * -1); padding: 0 var(--gap); overflow-x: auto; scrollbar-width: none; }
   .nano__samples button { white-space: nowrap; }
-  .nano__versus :is(th, td) { padding: 8px 10px; }
-  .nano__versus :is(tbody td, thead th) { font-size: 14px; white-space: normal; overflow-wrap: anywhere; }
-  .nano__versus tbody th { width: 34%; font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .nano__beacon::before, .nano__beacon::after, .nano *, .nano *::before, .nano *::after { animation: none !important; transition: none !important; }

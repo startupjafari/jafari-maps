@@ -52,6 +52,19 @@ test('one shot after another, what is left out stays', async () => {
   assert.equal(s.stops, 1);
 });
 
+test('a map that sleeps when nothing moves is woken between two shots', async () => {
+  const s = stage();
+  const p = play(s, [{ zoom: 5, ms: 100 }, { zoom: 8, ms: 100 }]);
+  let [now, wakes] = [0, 0];
+  // As the map does it: another frame only while the engine moves or somebody has asked for it.
+  while (now < 1000 && (s.moving || s.wakes > wakes)) {
+    wakes = s.wakes;
+    p.step((now += 16));
+  }
+  assert.equal(await how(p), 'finished');
+  assert.equal(s.pose[2], 8);
+});
+
 test('while the camera stands nothing is drawn, an orbit turns', async () => {
   const s = stage();
   const p = play(s, [{ ms: 0, hold: 2000 }, { orbit: 180, hold: 1000 }, { zoom: 5, ms: 0 }]);

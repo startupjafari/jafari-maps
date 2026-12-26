@@ -55,12 +55,13 @@ function Nano() {
   const busy = phase === 'thinking' || phase === 'looking';
   return (
     <section className="nano" data-phase={phase} aria-label={d.title}>
-      <div className="nano__shade" aria-hidden />
       <OwnOnMap />
       <div className="nano__body">
-        {answer && !busy ? <AnswerCard answer={answer} /> : phase === 'show' || phase === 'done' ? <Words /> : null}
-        {busy && <Thinking looking={phase === 'looking'} />}
-        {(phase === 'idle' || phase === 'done') && <OwnPlate />}
+        <div className="nano__panel">
+          {answer && !busy ? <AnswerCard answer={answer} /> : phase === 'show' || phase === 'done' ? <Words /> : null}
+          {busy && <Thinking looking={phase === 'looking'} />}
+          {(phase === 'idle' || phase === 'done') && <OwnPlate />}
+        </div>
         {(phase === 'idle' || phase === 'done') && <Ask />}
       </div>
     </section>
@@ -77,7 +78,9 @@ function Thinking({ looking }: { looking: boolean }) {
         <p className="nano__said">{text}</p>
         <p role="status">{looking ? d.looking : d.thinking}</p>
       </div>
-      <IconButton label={d.stop} icon={X} onClick={halt} />
+      <div className="nano__do">
+        <IconButton label={d.stop} icon={X} onClick={halt} />
+      </div>
     </div>
   );
 }
@@ -187,8 +190,15 @@ function Words() {
   const last = [...stops].reverse().find((s) => s.place)?.place;
   return (
     <div className="nano__words" data-there={there || undefined}>
+      <div className="nano__scroll">
       {done && versus ? (
-        <Versus stops={stops} />
+        <>
+          <div className="nano__title">
+            <p>{text}</p>
+            <h2 aria-live="polite">{stops.map((s) => s.title).join(' — ')}</h2>
+          </div>
+          <Versus stops={stops} />
+        </>
       ) : (
         <>
           {stops.length > 1 && !done && (
@@ -209,6 +219,7 @@ function Words() {
         </>
       )}
       {making.step && <p className="nano__making" role="status">{making.step === 'ready' ? d.pdf.ready : making.step === 'failed' ? d.pdf.failed : d.pdf[making.step]}</p>}
+      </div>
       <div className="nano__do">
         {done ? (
           <>
@@ -224,9 +235,7 @@ function Words() {
               </Button>
             )}
             {text && !making.step && (
-              <Button icon={RotateCcw} onClick={again}>
-                {d.again}
-              </Button>
+              <IconButton label={d.again} icon={RotateCcw} onClick={again} />
             )}
           </>
         ) : (
