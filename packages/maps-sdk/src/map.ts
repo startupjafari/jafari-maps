@@ -430,6 +430,8 @@ class WebMap implements JafariMap {
 
   /** The new size clears the canvas: its first frame comes at once. */
   private refit(now: number): void {
+    // A film keeps its size to the end.
+    if (this.film) return;
     this.size.ratio = this.sharpness.ratio;
     this.engine.resize(this.size.width, this.size.height, this.size.ratio);
     this.engine.frame(now);
@@ -1070,6 +1072,7 @@ class WebMap implements JafariMap {
       backend: this.backend,
       pixelRatio: this.size.ratio,
       ambient: this.engine.ambient(),
+      recording: !!this.film,
     };
   }
 

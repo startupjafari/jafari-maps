@@ -550,6 +550,8 @@ export interface MapStats {
   pixelRatio: number;
   /** The background moves (the turning globe, an effect) although nothing else does; `idle` does not wait for it. */
   ambient: boolean;
+  /** A film is being recorded: frames come by its clock. */
+  recording: boolean;
 }
 
 export interface JafariMap {

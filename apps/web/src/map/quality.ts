@@ -87,7 +87,9 @@ export function watchQuality(map: JafariMap, auto: AutoQuality): () => void {
     frame = 0;
     if (!map.isMoving() || document.hidden) return void (last = ticks = 0);
     frame = requestAnimationFrame(tick);
-    const { drawn, pixelRatio } = map.stats();
+    const { drawn, pixelRatio, recording } = map.stats();
+    // Pictures of a film come as fast as they can be written: that says nothing of the device.
+    if (recording) return void (last = ticks = 0);
     ticks++;
     if (last && drawn === seen) return;
     if (last) {
