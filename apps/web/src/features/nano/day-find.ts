@@ -1,5 +1,6 @@
 import type { LngLat } from '@jafari/maps';
-import { nearestSettlement, search } from '../../lib/api';
+import { dayDict } from '../../i18n/nano-day';
+import { isPartial, nearestSettlement, search } from '../../lib/api';
 import { datasets } from '../../lib/data';
 import { haversine } from '../../lib/geo';
 import { nav } from '../../lib/nav';
@@ -28,6 +29,19 @@ export interface Points {
 /** Why there is nothing to visit. */
 export type Lack = 'need' | 'none' | 'notRead' | 'saved';
 
+/** As many at once as the server answers without a queue. */
+export async function eachOf<T, R>(list: readonly T[], f: (x: T) => Promise<R>, atOnce = 6): Promise<R[]> {
+  const out: R[] = [];
+  let i = 0;
+  await Promise.all(Array.from({ length: atOnce }, async () => {
+    while (i < list.length) {
+      const k = i++;
+      out[k] = await f(list[k]!);
+    }
+  }));
+  return out;
+}
+
 /** A name in the words has its case; the name on the map has none. */
 const same = (a: string, b: string) => forms(a).some((x) => forms(b).some((y) => fold(x) === fold(y)));
 /** Farther than this from all the others it is a namesake, m. */
@@ -39,25 +53,56 @@ async function addressOf(name: string, town: string, d: Doing, dataset: string):
   return f.at && { name, at: f.at, rough: f.sure !== 'sure' };
 }
 
-async function named(names: readonly string[], town: string | null, d: Doing): Promise<(Point | null)[]> {
+/** Asked alone: many at once may be more than the search does in its time, and then it finds less than there is. */
+async function again(name: string, by: LngLat | undefined, d: Doing, dataset: string): Promise<Point | 'late' | null> {
+  let late = false;
+  for (let i = 0; i < 2; i++) {
+    for (const q of forms(name).slice(0, 2)) {
+      const hits = await search({ q, lang: d.lang, limit: 6, near: by, dataset }, d.signal).catch(() => null);
+      d.signal.throwIfAborted();
+      const hit = hits?.find((h) => h.score >= 0.78 && same(h.name, name));
+      if (hit) return { name: hit.name, at: hit.position };
+      late = !hits || isPartial(hits);
+    }
+    if (!late) return null;
+  }
+  return 'late';
+}
+
+/** `late`: names the search had no time for, which is not the same as not being on the map. */
+async function named(names: readonly string[], town: string | null, d: Doing, late: Set<string>): Promise<(Point | null)[]> {
   const dataset = datasets.get().current?.id;
   if (!dataset) return names.map(() => null);
   let city = town && forms(town)[0]!;
   if (town) city = (await find(town, d.lang, null, d.signal))?.name ?? city;
   else if (names.some((n) => /\d/.test(n)) && d.map.camera().zoom > 7) city = (await nearestSettlement(d.map.camera().center, d.lang, dataset, d.signal).catch(() => null))?.name ?? null;
   const mine = saved.get().items ?? [];
-  const found = await Promise.all(
-    names.map(async (n): Promise<Point | null> => {
+  const found = await eachOf(
+    names,
+    async (n): Promise<Point | null> => {
       const own = mine.find((p) => same(p.name, n));
       if (own) return { name: own.name, at: own.position };
       if (/\d/.test(n) || town) {
         const a = await addressOf(n, city ?? '', d, dataset);
         if (a || town) return a;
       }
+      // Half of an answer may name a station instead of the town: only a whole one is chosen from.
+      for (let i = 0; i < 3; i++) {
+        const hits = await search({ q: forms(n)[0]!, lang: d.lang, limit: 6, dataset }, d.signal).catch(() => null);
+        d.signal.throwIfAborted();
+        if (hits && !isPartial(hits)) break;
+      }
       const p = await find(n, d.lang, null, d.signal);
       return p && { name: p.name, at: p.at };
-    }),
+    },
+    3,
   );
+  for (const [i, n] of names.entries()) {
+    if (found[i] || town) continue;
+    const p = await again(n, found.find((x) => x)?.at, d, dataset);
+    if (p === 'late') late.add(n);
+    else found[i] = p;
+  }
   // One that is alone on another side of the world has a namesake near the others.
   const known = found.filter((p) => p !== null);
   return Promise.all(
@@ -95,9 +140,10 @@ async function ofTable(ask: DayAsk, d: Doing): Promise<Lack | { list: Point[]; l
 export async function pointsOf(ask: DayAsk, d: Doing): Promise<Lack | Points> {
   let got: { list: Point[]; lost: string[] };
   let start: Point | null = null;
+  const late = new Set<string>();
   if (!saved.get().items) await loadPlaces().catch(() => {});
   if (ask.from === 'names') {
-    const found = await named(ask.names, ask.town, d);
+    const found = await named(ask.names, ask.town, d, late);
     got = { list: found.filter((p) => p !== null), lost: ask.names.filter((_, i) => !found[i]) };
     const i = ask.start ? ask.names.findIndex((n) => same(n, ask.start!)) : -1;
     start = i < 0 ? null : (found[i] ?? null);
@@ -117,10 +163,10 @@ export async function pointsOf(ask: DayAsk, d: Doing): Promise<Lack | Points> {
   if (ask.start && !start) {
     const here = /^(?:отсюда|меня|осы жер|мен|here|me|my location)$/i.test(ask.start) ? nav.get().here : null;
     const near = got.list[0]?.at;
-    start = here ? { name: ask.start, at: here } : (got.list.find((p) => same(p.name, ask.start!)) ?? (await named([ask.start], ask.town, d))[0] ?? null);
+    start = here ? { name: ask.start, at: here } : (got.list.find((p) => same(p.name, ask.start!)) ?? (await named([ask.start], ask.town, d, late))[0] ?? null);
     if (!start) got.lost.push(ask.start);
     // The same place under another name, and not a second stop beside it.
     else if (near) start = got.list.find((p) => haversine(p.at, start!.at) < 60) ?? start;
   }
-  return { ...got, start };
+  return { ...got, lost: got.lost.map((n) => (late.has(n) ? dayDict[d.lang].late(n) : n)), start };
 }
