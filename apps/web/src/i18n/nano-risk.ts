@@ -34,7 +34,7 @@ const ru = {
     shelter: 'Убежищ гражданской обороны в данных карты нет: спросите адрес в акимате или по номеру 112.', call: 'Если есть угроза, звоните 112.', note: '© OpenStreetMap. Расстояния по прямой; работает ли место сейчас, карта не знает.',
   },
   leave: {
-    title: (a: string, b: string, km: string, time: string) => `${a} → ${b}: ${km}, ${time}, в объезд зоны`, plain: (a: string, b: string, km: string, time: string) => `${a} → ${b}: ${km}, ${time}`, inside: (km: string) => `Объезда не нашлось: дорога идёт по зоне ${km}.`, start: (km: string) => `Начало пути — в самой зоне, по ней ${km}.`,
+    title: (a: string, b: string, km: string, time: string) => `${a} → ${b}: ${km}, ${time}, в объезд зоны`, plain: (a: string, b: string, km: string, time: string) => `${a} → ${b}: ${km}, ${time}`, large: (km: string) => `Зона слишком велика, чтобы искать объезд: дорога идёт по ней ${km}. Назовите меньший радиус.`, inside: (km: string) => `Объезда не нашлось: дорога идёт по зоне ${km}.`, start: (km: string) => `Начало пути — в самой зоне, по ней ${km}.`,
     clear: (km: string) => `Дорога не ближе ${km} от события.`, noEvent: 'Опасного события рядом в данных нет, поэтому это обычная дорога.', steps: { danger: 'Опасность', zone: 'Зона объезда', people: 'Живёт в зоне', way: 'Дорога', time: 'В пути без пробок', to: 'Куда' }, none: (a: string) => `Дорога из места «${a}» не построилась`,
     limits: 'Перекрытия дорог, пробки и решения властей карта не знает: следуйте указаниям спасателей и 112.', chosen: 'Город я выбрал сам: ближайший за пределами зоны.', how: 'Зона — круг вокруг события; маршрут строится по дорогам OpenStreetMap так, чтобы в неё не заходить.', event: 'Зона объезда', route: 'Дорога',
   },
@@ -84,7 +84,7 @@ const kk: RiskDict = {
     shelter: 'Карта деректерінде азаматтық қорғаныс панажайлары жоқ: мекенжайын әкімдіктен немесе 112 арқылы сұраңыз.', call: 'Қауіп болса, 112-ге қоңырау шалыңыз.', note: '© OpenStreetMap. Қашықтық түзу сызықпен; орынның қазір жұмыс істейтінін карта білмейді.',
   },
   leave: {
-    title: (a, b, km, time) => `${a} → ${b}: ${km}, ${time}, аймақты айналып`, plain: (a, b, km, time) => `${a} → ${b}: ${km}, ${time}`, inside: (km) => `Айналма жол табылмады: жол аймақтың ішімен ${km} жүреді.`, start: (km) => `Жолдың басы аймақтың өзінде, оның ішімен ${km}.`,
+    title: (a, b, km, time) => `${a} → ${b}: ${km}, ${time}, аймақты айналып`, plain: (a, b, km, time) => `${a} → ${b}: ${km}, ${time}`, large: (km) => `Аймақ айналма жол іздеуге тым үлкен: жол оның ішімен ${km} жүреді. Кішірек радиус айтыңыз.`, inside: (km) => `Айналма жол табылмады: жол аймақтың ішімен ${km} жүреді.`, start: (km) => `Жолдың басы аймақтың өзінде, оның ішімен ${km}.`,
     clear: (km) => `Жол оқиғаға ${km} жақын келмейді.`, noEvent: 'Деректерде маңда қауіпті оқиға жоқ, сондықтан бұл — әдеттегі жол.', steps: { danger: 'Қауіп', zone: 'Айналып өтетін аймақ', people: 'Аймақта тұрады', way: 'Жол', time: 'Кептеліссіз уақыт', to: 'Қайда' }, none: (a) => `«${a}» орнынан жол құрылмады`,
     limits: 'Жолдардың жабылуын, кептелісті және билік шешімдерін карта білмейді: құтқарушылардың және 112 нұсқауын орындаңыз.', chosen: 'Қаланы өзім таңдадым: аймақтан тыс ең жақыны.', how: 'Аймақ — оқиға айналасындағы шеңбер; бағыт OpenStreetMap жолдарымен оған кірмейтіндей құрылады.', event: 'Айналып өтетін аймақ', route: 'Жол',
   },
@@ -133,7 +133,7 @@ const en: RiskDict = {
     shelter: 'There are no civil defence shelters in the data of the map: ask the local authorities or 112.', call: 'In danger, call 112.', note: '© OpenStreetMap. Straight-line distances; the map does not know whether a place is open now.',
   },
   leave: {
-    title: (a, b, km, time) => `${a} → ${b}: ${km}, ${time}, around the zone`, plain: (a, b, km, time) => `${a} → ${b}: ${km}, ${time}`, inside: (km) => `No way around was found: the road goes through the zone for ${km}.`, start: (km) => `The way begins in the zone itself, ${km} of it.`,
+    title: (a, b, km, time) => `${a} → ${b}: ${km}, ${time}, around the zone`, plain: (a, b, km, time) => `${a} → ${b}: ${km}, ${time}`, large: (km) => `The zone is too large to look for a way around: the road goes through it for ${km}. Name a smaller radius.`, inside: (km) => `No way around was found: the road goes through the zone for ${km}.`, start: (km) => `The way begins in the zone itself, ${km} of it.`,
     clear: (km) => `The road comes no nearer than ${km} to the event.`, noEvent: 'There is no dangerous event near in the data, so this is the usual road.', steps: { danger: 'Danger', zone: 'Zone to avoid', people: 'People living in it', way: 'Road', time: 'Time without traffic', to: 'To' }, none: (a) => `No road was found from ${a}`,
     limits: 'The map does not know closed roads, traffic and decisions of the authorities: follow the rescuers and 112.', chosen: 'I chose the city: the nearest one outside the zone.', how: 'The zone is a circle around the event; the route goes by the roads of OpenStreetMap so as not to enter it.', event: 'Zone to avoid', route: 'Road',
   },

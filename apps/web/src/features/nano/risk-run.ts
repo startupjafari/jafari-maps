@@ -450,12 +450,15 @@ async function leave(q: Ask<'leave'>, d: Doing): Promise<Told> {
   const to = q.to ? await placeOr(q.to, d) : city();
   if (!to) throw new NoData();
   const starts = far(at, from.at);
+  let large = false;
   const ask = async (areas: LngLat[][]): Promise<Route | null> => {
     try {
       const got = await getRoute({ profile: 'car', points: [from.at, to.at], alternatives: 0, lang: d.lang, avoid: [], ...(areas.length && { avoid_areas: areas }) }, dataset(), d.signal);
       return got.routes[0] ?? null;
     } catch (e) {
       if (isAbort(e) || !(e instanceof ApiError)) throw e;
+      // Too many roads lie in it to close them all.
+      if (e.code === 'bad_area') large = true;
       return null;
     }
   };
@@ -470,7 +473,7 @@ async function leave(q: Ask<'leave'>, d: Doing): Promise<Told> {
   const time = makeFormat(d.lang, t().units).duration(route.duration);
   const long = f.far(route.distance);
   const round = !!met && met.inside === 0;
-  const said = !met ? w.leave.noEvent : round ? w.leave.clear(f.far(met.nearest * 1000)) : starts <= km ? w.leave.start(f.far(met.inside)) : w.leave.inside(f.far(met.inside));
+  const said = !met ? w.leave.noEvent : round ? w.leave.clear(f.far(met.nearest * 1000)) : starts <= km ? w.leave.start(f.far(met.inside)) : (large ? w.leave.large : w.leave.inside)(f.far(met.inside));
   const s = w.leave.steps;
   const shapes: Overlay[] = [
     ...(event ? [circle(at, km, colorOf(event.kind), 0.2), pin(at, event.kind)] : []),
