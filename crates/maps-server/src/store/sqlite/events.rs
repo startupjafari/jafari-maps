@@ -1,9 +1,10 @@
 //! Rules, alerts and the settings of tracks.
 
-use super::{SqliteStore, changed, watch_context};
+use super::{SqliteStore, brief_context, changed, watch_context};
 use crate::crypto::new_id;
 use crate::events::store::{
-    Alert, AlertState, Allowed, Applied, EventStore, Found, Rule, TrackSettings, Watch,
+    Alert, AlertState, Allowed, Applied, Brief, BriefPlan, EventStore, Found, Rule, TrackSettings,
+    Watch,
 };
 use crate::store::{AuditEvent, Result, StoreError};
 use anyhow::Context;
@@ -96,6 +97,11 @@ impl SqliteStore {
             Ok((org, w))
         })
         .collect()
+    }
+
+    fn open_plan(&self, org: &str, user: &str, sealed: &[u8]) -> Result<BriefPlan> {
+        let raw = self.ring.open(&brief_context(org, user, ""), sealed)?;
+        Ok(serde_json::from_slice(&raw).context("damaged plan of briefs")?)
     }
 
     fn seal_rule(&self, org: &str, w: &Watch) -> Result<Vec<u8>> {
@@ -408,6 +414,119 @@ impl EventStore for SqliteStore {
                 params![org, s.enabled, s.days],
             )?;
             self.append(tx, &e)
+        })
+    }
+
+    fn brief_plan(&self, org: &str, user: &str) -> Result<Option<BriefPlan>> {
+        let c = self.read();
+        let sql = "SELECT sealed FROM brief_plans WHERE org = ?1 AND user = ?2";
+        let sealed: Option<Vec<u8>> = c.query_row(sql, [org, user], |r| r.get(0)).optional()?;
+        sealed.map(|s| self.open_plan(org, user, &s)).transpose()
+    }
+
+    fn brief_plan_set(
+        &self,
+        org: &str,
+        user: &str,
+        plan: &BriefPlan,
+        next: i64,
+        e: AuditEvent,
+    ) -> Result<()> {
+        let raw = zeroize::Zeroizing::new(json(plan)?);
+        let sealed = self
+            .ring
+            .seal(&brief_context(org, user, ""), raw.as_bytes())?;
+        self.write(|tx| {
+            // Not "replace": the briefs would go with the row.
+            tx.execute(
+                "INSERT INTO brief_plans (user, org, next, sealed) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (user) DO UPDATE SET next = ?3, sealed = ?4",
+                params![user, org, next, sealed],
+            )?;
+            self.append(tx, &e)
+        })
+    }
+
+    fn brief_plan_delete(&self, org: &str, user: &str, e: AuditEvent) -> Result<()> {
+        self.write(|tx| {
+            let sql = "DELETE FROM brief_plans WHERE org = ?1 AND user = ?2";
+            changed(tx.execute(sql, [org, user])?)?;
+            self.append(tx, &e)
+        })
+    }
+
+    fn brief_plans_due(&self, now: i64) -> Result<Vec<(String, String, BriefPlan)>> {
+        let c = self.read();
+        let sql = "SELECT org, user, sealed FROM brief_plans WHERE next <= ?1 ORDER BY next";
+        let mut s = c.prepare_cached(sql)?;
+        let rows = s.query_map([now], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get(2)?))
+        })?;
+        rows.map(|r| {
+            let (org, user, sealed): (String, String, Vec<u8>) = r?;
+            let plan = self.open_plan(&org, &user, &sealed)?;
+            Ok((org, user, plan))
+        })
+        .collect()
+    }
+
+    fn brief_done(&self, org: &str, user: &str, next: i64, b: Option<&Brief>) -> Result<()> {
+        let sealed = b
+            .map(|b| {
+                let raw = zeroize::Zeroizing::new(json(&b.body)?);
+                let context = brief_context(org, user, &b.day);
+                Ok::<_, StoreError>((b, self.ring.seal(&context, raw.as_bytes())?))
+            })
+            .transpose()?;
+        self.write(|tx| {
+            let sql = "UPDATE brief_plans SET next = ?3 WHERE org = ?1 AND user = ?2";
+            let there = tx.execute(sql, params![org, user, next])? > 0;
+            if let Some((b, sealed)) = sealed.filter(|_| there) {
+                tx.execute(
+                    "INSERT OR REPLACE INTO briefs (user, org, day, created, sealed)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![user, org, b.day, b.created, sealed],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    fn briefs(&self, org: &str, user: &str) -> Result<Vec<(String, i64)>> {
+        let c = self.read();
+        let sql = "SELECT day, created FROM briefs WHERE org = ?1 AND user = ?2 ORDER BY day DESC";
+        let mut s = c.prepare_cached(sql)?;
+        let rows = s.query_map([org, user], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    fn brief(&self, org: &str, user: &str, day: &str) -> Result<Brief> {
+        let c = self.read();
+        let sql = "SELECT created, sealed FROM briefs WHERE org = ?1 AND user = ?2 AND day = ?3";
+        let found: Option<(i64, Vec<u8>)> = c
+            .query_row(sql, [org, user, day], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let (created, sealed) = found.ok_or(StoreError::NotFound)?;
+        let raw = self.ring.open(&brief_context(org, user, day), &sealed)?;
+        Ok(Brief {
+            day: day.to_owned(),
+            created,
+            body: serde_json::from_slice(&raw).context("damaged brief")?,
+        })
+    }
+
+    fn briefs_forget(&self, before: i64) -> Result<()> {
+        let any: bool = self.read().query_row(
+            "SELECT EXISTS (SELECT 1 FROM briefs WHERE created < ?1)",
+            [before],
+            |r| r.get(0),
+        )?;
+        if !any {
+            return Ok(());
+        }
+        self.write(|tx| {
+            tx.execute("DELETE FROM briefs WHERE created < ?1", [before])?;
+            Ok(())
         })
     }
 }

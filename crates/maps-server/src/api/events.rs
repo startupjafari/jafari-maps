@@ -101,7 +101,7 @@ fn cursor(s: &str) -> Option<Place> {
     Some((std::cmp::Reverse(at), source.into(), id.into()))
 }
 
-fn event_json(p: &Part, i: &events::Item, seen: &[Arc<SourceState>]) -> Value {
+pub fn event_json(p: &Part, i: &events::Item, seen: &[Arc<SourceState>]) -> Value {
     let d = &p.source.definition;
     let same = p.same.iter().flat_map(|s| s.others(&d.id, &i.id));
     // Only of those the reader sees: the comparison was made among them.

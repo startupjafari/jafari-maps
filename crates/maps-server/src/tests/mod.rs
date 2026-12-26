@@ -4,6 +4,7 @@ mod access;
 mod analytics;
 mod answer;
 mod assistant;
+mod briefs;
 mod catalog;
 mod client;
 mod content;

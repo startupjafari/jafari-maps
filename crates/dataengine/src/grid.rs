@@ -22,7 +22,7 @@ const PART: [f64; 2] = [45.0, 30.0];
 const ACROSS: usize = 8;
 const DOWN: usize = 6;
 
-fn part_of(lon: f64, lat: f64) -> usize {
+pub fn part_of(lon: f64, lat: f64) -> usize {
     let n = |v: f64, size: f64, all: usize| ((v / size).floor().max(0.0) as usize).min(all - 1);
     n(90.0 - lat, PART[1], DOWN) * ACROSS + n(lon + 180.0, PART[0], ACROSS)
 }
@@ -634,11 +634,6 @@ fn unit_name(u: &str, lang: usize) -> &str {
     if lang == 2 { u } else { ours }
 }
 
-/// The part a point needs.
-pub fn in_part(id: &str, [lon, lat]: [f64; 2]) -> bool {
-    parse_id(id).is_some_and(|p| p.2 == part_of(lon, lat))
-}
-
 pub fn item_id(field: &str, at: i64, part: usize) -> String {
     format!("{field}/{at}/{part}")
 }
@@ -669,13 +664,19 @@ pub fn item(d: &Definition, id: &str, data: Vec<u8>) -> Option<Item> {
     })
 }
 
-/// Values of all fields and times in a point, from the bodies of its part.
-pub fn forecast(d: &Definition, lon: f64, lat: f64, bodies: &[(String, Vec<u8>)]) -> Forecast {
-    let mut out = Forecast {
+/// Values of all fields and times in points of one part, from its bodies. Each
+/// body is unpacked once, however many points there are.
+pub fn forecasts(
+    d: &Definition,
+    points: &[[f64; 2]],
+    bodies: &[(String, Vec<u8>)],
+) -> Vec<Forecast> {
+    let none = Forecast {
         run: None,
         times: Vec::new(),
     };
-    let Some(g) = &d.grid else { return out };
+    let mut all = vec![none; points.len()];
+    let Some(g) = &d.grid else { return all };
     for (n, f) in g.fields.iter().enumerate() {
         for (id, body) in bodies {
             let Some((field, at, _)) = parse_id(id).filter(|p| p.0 == f.id) else {
@@ -685,38 +686,44 @@ pub fn forecast(d: &Definition, lon: f64, lat: f64, bodies: &[(String, Vec<u8>)]
                 tracing::error!(source = d.id, field, at, "a damaged field");
                 continue;
             };
-            out.run = out.run.max(Some(b.run));
-            let Some(v) = b.value(lon, lat) else { continue };
-            let value = match v[..] {
-                [east, north] => ForecastValue {
-                    value: round(east.hypot(north), f.precision),
-                    // Where it blows from, as people say it.
-                    from_degrees: Some(
-                        (-east).atan2(-north).to_degrees().rem_euclid(360.0).round() % 360.0,
-                    ),
-                    since: None,
-                },
-                _ => ForecastValue {
-                    value: round(v[0], f.precision),
-                    from_degrees: None,
-                    since: f.lasts().then_some(b.from),
-                },
-            };
-            let t = match out.times.iter_mut().find(|t| t.at == at) {
-                Some(t) => t,
-                None => {
-                    out.times.push(ForecastTime {
-                        at,
-                        values: vec![None; g.fields.len()],
-                    });
-                    out.times.last_mut().expect("just added")
-                }
-            };
-            t.values[n] = Some(value);
+            for (out, [lon, lat]) in all.iter_mut().zip(points) {
+                out.run = out.run.max(Some(b.run));
+                let Some(v) = b.value(*lon, *lat) else {
+                    continue;
+                };
+                let value = match v[..] {
+                    [east, north] => ForecastValue {
+                        value: round(east.hypot(north), f.precision),
+                        // Where it blows from, as people say it.
+                        from_degrees: Some(
+                            (-east).atan2(-north).to_degrees().rem_euclid(360.0).round() % 360.0,
+                        ),
+                        since: None,
+                    },
+                    _ => ForecastValue {
+                        value: round(v[0], f.precision),
+                        from_degrees: None,
+                        since: f.lasts().then_some(b.from),
+                    },
+                };
+                let t = match out.times.iter_mut().find(|t| t.at == at) {
+                    Some(t) => t,
+                    None => {
+                        out.times.push(ForecastTime {
+                            at,
+                            values: vec![None; g.fields.len()],
+                        });
+                        out.times.last_mut().expect("just added")
+                    }
+                };
+                t.values[n] = Some(value);
+            }
         }
     }
-    out.times.sort_by_key(|t| t.at);
-    out
+    for out in &mut all {
+        out.times.sort_by_key(|t| t.at);
+    }
+    all
 }
 
 fn round(v: f64, precision: f64) -> f64 {

@@ -5,7 +5,7 @@ use crate::api::{
     account, analytics, answer, assistant, catalog, data_center, fields, geo, hub, manage,
     personal, sources, statistics, system, updates, voice, world,
 };
-use crate::api::{events, live, tracks};
+use crate::api::{briefs, events, live, tracks};
 use crate::auth::{Access, guard};
 use crate::store::{Role, Scope};
 use axum::Router;
@@ -57,6 +57,7 @@ pub fn routes() -> Vec<Route> {
 fn event_routes() -> Vec<Route> {
     const GET: Method = Method::GET;
     const POST: Method = Method::POST;
+    const PUT: Method = Method::PUT;
     const PATCH: Method = Method::PATCH;
     const DELETE: Method = Method::DELETE;
     use Access::User;
@@ -92,6 +93,11 @@ fn event_routes() -> Vec<Route> {
         route(PATCH, "/api/v1/watches/{id}", editor, events::watch_update),
         route(DELETE, "/api/v1/watches/{id}", editor, events::watch_delete),
         route(GET, "/api/v1/alerts", viewer, events::alerts),
+        route(GET, "/api/v1/briefs", viewer, briefs::list),
+        route(GET, "/api/v1/briefs/plan", viewer, briefs::plan),
+        route(PUT, "/api/v1/briefs/plan", viewer, briefs::plan_set),
+        route(DELETE, "/api/v1/briefs/plan", viewer, briefs::plan_delete),
+        route(GET, "/api/v1/briefs/{day}", viewer, briefs::one),
         route(POST, "/api/v1/alerts/{id}/ack", editor, events::alert_ack),
         route(POST, POINTS, send, tracks::points),
         route(POST, "/api/v1/tracks/import", editor, tracks::import),

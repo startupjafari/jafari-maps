@@ -510,6 +510,8 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `GET/POST /api/v1/watches`, `PATCH/DELETE /api/v1/watches/{id}` | editor |
 | `GET /api/v1/alerts?state=&limit=&before=` | viewer |
 | `POST /api/v1/alerts/{id}/ack` | editor |
+| `GET /api/v1/briefs`, `GET /api/v1/briefs/{day}` | viewer, только свои |
+| `GET/PUT/DELETE /api/v1/briefs/plan` | viewer, только свой |
 | `POST /api/v1/tracks/points` | ключ с `tracks:write` или editor |
 | `POST /api/v1/tracks/import?device=&format=gpx\|csv` | editor |
 | `GET /api/v1/tracks/latest?bbox=`, `GET /api/v1/tracks/{device}?from=&to=&step=&gap=&limit=` | viewer или ключ с `tracks:read` |
@@ -526,6 +528,12 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
   "truncated": false, "grid": { "zoom": 3, "among": 2 }, "now": "…" }
 // POST /watches — area: null (везде), многоугольник или свой слой с радиусом
 { "name": "Склады", "kinds": ["fire"], "severity": "warning", "area": { "layer": "…", "radius_km": 20 } }
+// PUT /briefs/plan — утренняя сводка: час по часам человека, его сохранённые места и слои
+{ "hour": 7, "offset_minutes": 300, "zone": "Asia/Almaty", "places": true, "layers": ["…"] }
+// GET /briefs/2026-12-27 — данные без слов; weather: null и отсутствие вида в events значат «не знаем»
+{ "day": "2026-12-27", "created": "…", "objects": 24, "skipped_layers": 0,
+  "weather": { "source": "ecmwf-forecast", "fetched": "…", "missing": 0, "cells": [ { "name": "Склад", "position": [76.9, 43.2], "objects": 3, "outlook": { "min": -12.4, "max": -3, "gusts": 9.1, "rain": 0.4, "snow": 0.4 } } ] },
+  "events": [ { "kind": "fire", "radius_km": 50, "days": 1, "objects": 1, "sources": [ … ], "hits": [ { "name": "Склад", "position": […], "events": 2, "km": 4.1, "event": { … } } ] } ] }
 // POST /tracks/points
 { "device": "truck-17", "points": [ { "at": "2026-12-25T07:05:32Z", "position": [76.9, 43.2], "speed": 14.2, "heading": 90 } ] }
 → { "accepted": 1, "rejected": { "invalid": 0, "future": 0, "too_old": 0, "repeated": 0, "too_fast": 0 } }

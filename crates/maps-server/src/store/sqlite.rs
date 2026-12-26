@@ -165,6 +165,22 @@ CREATE TABLE track_settings (
     enabled INTEGER NOT NULL,
     days INTEGER NOT NULL) STRICT, WITHOUT ROWID;
 ",
+    "
+CREATE TABLE brief_plans (
+    user TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    org TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    next INTEGER NOT NULL,
+    sealed BLOB NOT NULL) STRICT, WITHOUT ROWID;
+CREATE INDEX brief_plans_next ON brief_plans(next);
+CREATE TABLE briefs (
+    user TEXT NOT NULL REFERENCES brief_plans(user) ON DELETE CASCADE,
+    org TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    sealed BLOB NOT NULL,
+    PRIMARY KEY (user, day)) STRICT;
+CREATE INDEX briefs_created ON briefs(created);
+",
 ];
 
 const READERS: usize = 4;
@@ -459,6 +475,16 @@ impl SqliteStore {
                 self.ring
                     .open(&watch_context(&org, &id), &r.get::<_, Vec<u8>>(2)?)?;
             }
+            let mut s = c.prepare(
+                "SELECT org, user, '', sealed FROM brief_plans
+                 UNION ALL SELECT org, user, day, sealed FROM briefs",
+            )?;
+            let mut rows = s.query([])?;
+            while let Some(r) = rows.next()? {
+                let (org, user, day): (String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
+                self.ring
+                    .open(&brief_context(&org, &user, &day), &r.get::<_, Vec<u8>>(3)?)?;
+            }
             let mut s = c.prepare("SELECT org, id FROM layers")?;
             s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
                 .collect::<Result<Vec<_>, _>>()?
@@ -535,6 +561,26 @@ impl SqliteStore {
                 })?;
                 let sql = "UPDATE watches SET sealed = ?1 WHERE id = ?2";
                 again(tx, sql, &id, watch_context(&org, &id), old)?;
+            }
+            for (org, user, _) in list("SELECT org, user, '' FROM brief_plans")? {
+                let old = tx.query_row(
+                    "SELECT sealed FROM brief_plans WHERE user = ?1",
+                    [&user],
+                    |r| r.get(0),
+                )?;
+                let sql = "UPDATE brief_plans SET sealed = ?1 WHERE user = ?2";
+                again(tx, sql, &user, brief_context(&org, &user, ""), old)?;
+            }
+            for (org, user, day) in list("SELECT org, user, day FROM briefs")? {
+                let old = tx.query_row(
+                    "SELECT sealed FROM briefs WHERE user = ?1 AND day = ?2",
+                    [&user, &day],
+                    |r| r.get(0),
+                )?;
+                // One key for a row of two: ids and days have no slash.
+                let sql = "UPDATE briefs SET sealed = ?1 WHERE user || '/' || day = ?2";
+                let key = format!("{user}/{day}");
+                again(tx, sql, &key, brief_context(&org, &user, &day), old)?;
             }
             let tokens = "SELECT key, value FROM facts WHERE substr(key, 1, length(?1)) = ?1";
             let tokens: Vec<(String, String)> = tx
@@ -650,6 +696,11 @@ const EVERYTHING: Reader = Reader {
 
 fn layer_context(org: &str, id: &str, part: &str) -> String {
     format!("layers/{org}/{id}/{part}")
+}
+
+/// Without a day: the plan.
+fn brief_context(org: &str, user: &str, day: &str) -> String {
+    format!("briefs/{org}/{user}/{day}")
 }
 
 fn watch_context(org: &str, id: &str) -> String {

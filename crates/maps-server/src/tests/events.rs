@@ -8,7 +8,7 @@ use crate::store::{AuditEvent, now};
 use dataengine::definition::{Definition, Format};
 use std::sync::Arc;
 
-async fn server() -> TestServer {
+pub(super) async fn server() -> TestServer {
     TestServer::with(|_, c| {
         c.sources = true;
         c.mode = crate::Mode::AirGapped;
@@ -19,7 +19,7 @@ async fn server() -> TestServer {
     .await
 }
 
-fn definition(id: &str, kind: &str, rank: u8) -> Definition {
+pub(super) fn definition(id: &str, kind: &str, rank: u8) -> Definition {
     serde_json::from_value(json!({
         "id": id, "names": {"ru": id}, "readiness": "ready",
         "license": {"id": "CC0-1.0", "attribution": format!("Net {id}"),
@@ -39,14 +39,14 @@ fn definition(id: &str, kind: &str, rank: u8) -> Definition {
 }
 
 /// Id, seconds ago, longitude, power.
-type Row = (&'static str, i64, f64, f64);
+pub(super) type Row = (&'static str, i64, f64, f64);
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+pub(super) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     tokio::task::spawn_blocking(f).await.unwrap()
 }
 
 /// Installs the rows as the next version; `t0` is the same in all of them.
-async fn install(s: &TestServer, id: &str, t0: i64, rows: &[Row]) {
+pub(super) async fn install(s: &TestServer, id: &str, t0: i64, rows: &[Row]) {
     let list: Vec<Value> = rows
         .iter()
         .map(|(id, ago, lon, p)| {
@@ -66,7 +66,7 @@ async fn install(s: &TestServer, id: &str, t0: i64, rows: &[Row]) {
     .await;
 }
 
-async fn add(s: &TestServer, d: Definition, public: bool) {
+pub(super) async fn add(s: &TestServer, d: Definition, public: bool) {
     let app = s.handle.app.clone();
     blocking(move || {
         app.engine.as_ref().unwrap().add(d.clone()).unwrap();

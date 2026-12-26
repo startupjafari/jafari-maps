@@ -64,6 +64,24 @@ fn a_run_becomes_times_values_and_pictures() {
         assert_eq!(v, at[1] / 10.0 + 6.0, "{at:?}");
     }
 
+    // Many places at once are told the same as one by one.
+    let many = [[77.0, 43.0], [180.0, 90.0], [77.1, 43.0], [-175.0, 0.0]];
+    let all = e.forecasts("m", &many, |_, _| true).unwrap();
+    for (at, f) in many.iter().zip(all) {
+        assert_eq!(f, Some(e.forecast("m", *at).unwrap()), "{at:?}");
+    }
+    let field = &e.source("m").unwrap().definition.grid.unwrap().fields[0].id;
+    let need = |f: &str, at| f == field && at == RUN + 6 * HOUR;
+    let f = e.forecasts("m", &many[..1], need).unwrap()[0]
+        .clone()
+        .unwrap();
+    assert_eq!(f.times.len(), 1);
+    assert_eq!(
+        f.times[0].values.iter().filter(|v| v.is_some()).count(),
+        1,
+        "only what was asked for"
+    );
+
     let image = |layer: &str, at, tile| e.field_image("m", 1, layer, at, tile);
     let (png, media) = image("warm", RUN + 6 * HOUR, (0, 0, 0)).unwrap().unwrap();
     assert_eq!(media, "image/png");
@@ -205,6 +223,8 @@ fn a_country_in_the_north_takes_the_beginning_of_a_field() {
         e.forecast("m", [30.0, 43.0]),
         Err(Error::NotFound)
     ));
+    let all = e.forecasts("m", &[[30.0, 43.0], [77.0, 43.0]], |_, _| true);
+    assert_eq!(all.unwrap(), [None, Some(f)]);
 }
 
 #[test]

@@ -377,6 +377,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
     let watcher = tokio::spawn(watch_files(app.clone(), certs, stopped.clone()));
     let people = tokio::spawn(watch_people(app.clone(), stopped.clone()));
     tokio::spawn(sweep_tracks(app.clone(), stopped.clone()));
+    tokio::spawn(write_briefs(app.clone(), stopped.clone()));
     let events = tokio::spawn(watch_events(app.clone(), stopped));
     tracing::info!(%addr, tls = app.config.tls.is_some(), "listening");
     if !app.config.https() && !addr.ip().is_loopback() {
@@ -453,6 +454,22 @@ async fn sweep_tracks(app: Arc<App>, mut stop: watch::Receiver<bool>) {
         tokio::select! {
             () = tokio::time::sleep(tracks::SWEEP) => {}
             () = serve::stopped(&mut stop) => return,
+        }
+    }
+}
+
+/// Makes the briefs of the morning, each at its hour.
+async fn write_briefs(app: Arc<App>, mut stop: watch::Receiver<bool>) {
+    loop {
+        tokio::select! {
+            () = tokio::time::sleep(app.config.reload_interval.max(std::time::Duration::from_secs(30))) => {}
+            () = serve::stopped(&mut stop) => return,
+        }
+        let a = app.clone();
+        match tokio::task::spawn_blocking(move || a.make_briefs()).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => tracing::error!(error = %format!("{e:#}"), "cannot make the briefs"),
+            Err(e) => tracing::error!(error = %e, "making the briefs failed"),
         }
     }
 }
