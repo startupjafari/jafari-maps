@@ -5,7 +5,7 @@ type Topic = keyof NanoDict['topics'];
 
 /** Word beginnings in three languages. The first that fits wins: "дожд" before "погод". */
 export const TOPIC_WORDS: readonly [Topic, RegExp][] = [
-  ['quakes', /землетряс|сейсм|тряс[её]т|(?<![а-яё])(?:за|по)?тряс(?:ло|ёт|ет)|тряхнул|толчк|жер сілкін|жер сілкінді|зілзала|earthquake|quake|seismic|tremor|(?<![a-z])(?:shake|shook|shaking|shaken)(?![a-z])/],
+  ['quakes', /(?<![а-яё])толч(?:ок|к)|землетряс|сейсм|тряс[её]т|(?<![а-яё])(?:за|по)?тряс(?:ло|ёт|ет)|тряхнул|толчк|жер сілкін|жер сілкінді|зілзала|earthquake|quake|seismic|tremor|(?<![a-z])(?:shake|shook|shaking|shaken)(?![a-z])/],
   ['volcanoes', /вулкан|жанартау|volcan|извержен|извергает|атқыла|erupt/],
   ['fires', /пожар|горит|горят|(?<![а-яё])дым|түтін|smoke|өрт|жанып жат|fires?(?![a-z])|burn/],
   ['storms', /ураган|тайфун|циклон|дауыл|шторм|hurricane|typhoon|cyclone|(?<![a-z])storms?(?![a-z])/],

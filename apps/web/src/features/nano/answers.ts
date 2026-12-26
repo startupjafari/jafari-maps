@@ -2,6 +2,7 @@ import type { Bounds, Language, LngLat } from '@jafari/maps';
 import { className } from '../../i18n/classes';
 import { nanoDict } from '../../i18n/nano';
 import { type AnswersDict, answersDict } from '../../i18n/nano-answers';
+import { mindDict } from '../../i18n/nano-mind';
 import { dayTime, num } from '../../i18n/plural';
 import { makeFormat } from '../../i18n/quantities';
 import { unitName } from '../../i18n/units';
@@ -18,9 +19,10 @@ import { fieldOf, modelsOf } from '../weather/store';
 import { CITIES, citiesOf, type City, GIANTS, isIn } from './cities';
 import { countries, eventName, eventsNear, type Fact, factsOf, factText, find, forecastAt, isSummit, magnitude, peopleIn, type Place, squareAround, WORLD_STATISTICS } from './facts';
 import { isChosen } from './doubt';
+import type { Told } from './known';
 import { ahead, DANGERS, type Event, type Hour, hoursOf, judge, type Known, outing, outlook, pack } from './judge';
 import { forms, type Topic } from './plan';
-import { type CityBy, continentIn, isQuestion, type Measure, type Question, readQuestionText } from './questions';
+import { type CityBy, continentIn, type Explained, isQuestion, type Measure, type Question, readQuestionText } from './questions';
 import { nano } from './store';
 import { SUMMITS, type Summit, summitOf } from './summits';
 import type { Answer, Doing, Reader } from './turns';
@@ -717,7 +719,7 @@ async function say(q: Question, d: Doing): Promise<Said> {
     case 'when': return going(q, d);
     case 'why': {
       if (!q.id) return { answer: (await freely(d)) ?? words.cannot };
-      const [title, text] = words.explain[q.id];
+      const [title, text] = q.id in words.explain ? words.explain[q.id as Explained] : mindDict[d.lang].explain[q.id as Told];
       return { answer: { title, text, note: words.short }, topic: SHOWN[q.id] ?? null };
     }
   }

@@ -1,4 +1,5 @@
 import type { Continent } from './cities';
+import { REASONS, RECORDS, type Told } from './known';
 import { isPlain, seen, topicOf, type Topic } from './plan';
 
 /** Numbers of countries that can be ranked, as the statistics of the world call them; `area` is of the borders. */
@@ -19,7 +20,7 @@ export type Question =
   | { is: 'far'; names: string[] }
   | { is: 'risk' | 'pack'; where: string | null }
   | { is: 'when'; where: string | null; day: number }
-  | { is: 'why'; id: Explained | null };
+  | { is: 'why'; id: Explained | Told | null };
 
 /** Orders to the map are left to the plan. "Tell me" and "say" are not orders to the map. */
 const ORDER = /(?:^| )(?:pdf|пдф)(?: |$)|^(walk me|walk us|guide me|show me|give me a tour|покажи|показать|лети|летим|полетели|слетай|открой|найди|включи|сделай|составь|построй|сравни|проложи|провези|көрсет|тур(?![а-яё])|ұш(?![а-яё])|аш(?![а-яё])|салыстыр|show|fly|go |open|find|take me|compare|make|build|draw)|отч[её]т|маршрут|экскурси|(^| )(есеп|анықтама|справк\S*|report|route|tour|тур|саяхат|аралат\S*)( |$)|по очереди|по порядку|один за другим|одну за другой|кезекпен|one by one/;
@@ -135,7 +136,11 @@ export const EXPLAINED = [
   ['flood', /паводк|наводнен|су тасқын|flood/],
 ] as const satisfies readonly (readonly [string, RegExp])[];
 /** A long question asks for more than a ready text says. */
-const explained = (low: string): Explained | null => low.split(' ').length > 8 ? null : EXPLAINED.find(([, r]) => r.test(low))?.[0] ?? null;
+const explained = (low: string): Explained | Told | null => {
+  const long = low.split(' ').length;
+  const own = long > 12 ? null : REASONS.find(([, r]) => r.test(low))?.[0];
+  return own ?? (long > 8 ? null : EXPLAINED.find(([, r]) => r.test(low))?.[0] ?? null);
+};
 
 const byOf = (low: string): CityBy | null => (/холод|мороз|суық|аяз|cold/.test(low) ? 'cold' : /жарк|жарч|теплы|теплее|ыстық|жылы|hot|warm/.test(low) ? 'hot' : /ветр|ветер|(^| )жел|wind/.test(low) ? 'wind' : /дожд|осадк|жаңбыр|жауын|rain|wettest/.test(low) ? 'rain' : null);
 const COUNTED: ReadonlySet<Topic> = new Set(['quakes', 'fires', 'volcanoes', 'storms', 'satellites', 'airports', 'power', 'heritage', 'cameras', 'glaciers']);
@@ -176,7 +181,7 @@ export function readQuestionText(text: string): Question | null {
   if (ORDER.test(low)) return null;
   const two = seen(text).length > 1;
   // Why it is so is not how it is now.
-  const cause = /^(а |ну )?(почему|зачем|отчего|из-за чего)|(^| )(неге|неліктен|не үшін|не себепті)( |$)|^(so )?why |^what (makes|causes) |^how (do|does|are|is) .*(form|work|born|made|happen|erupt|appear|created|move)|^как (образу|возник|появля|устро|формиру|рожда|работа|движ|получа)|^откуда (бер|появля|взял)|қалай (пайда|түзіл|қалыпт|жұмыс|жасал)|деген не$/.test(low);
+  const cause = /^(а |ну )?(почему|зачем|отчего|из-за чего)|(^| )(неге|неліктен|не үшін|не себепті)( |$)|^(so )?why |^what (makes|causes) |^how (do|does|are|is) .*(form|work|born|made|happen|erupt|appear|created|move)|^как (образу|возник|появля|устро|формиру|рожда|работа|движ|получа)|^откуда (бер|появля|взял)|қалай (пайда|түзіл|қалыпт|жұмыс|жасал)|деген не$|^where do(es)? .* come from|қайдан (пайда|шығ|алын)/.test(low);
   if (cause) return { is: 'why', id: explained(low) };
 
   if (/безопасн|опасно ли|(не )?опасно (сейчас )?(ехать|лететь|быть|в |на )|опасно (сейчас )?в |(^| )опасн\S* (сейчас )?\S+$|какие опасност|стоит ли (сейчас )?(ехать|лететь|поехать)|можно ли (сейчас )?(ехать|лететь|поехать|полететь)|какие (есть |сейчас )?(риск|угроз)|риски (в|на) |қауіпсіз|қауіпті (ме|емес)|қандай (қауіп|қатер|тәуекел)|қауіп бар|is it (safe|dangerous)|^(is|are) (\S+ ){1,3}(safe|dangerous)( |$)|(^| )safe to|how safe|what (are the )?(risks|dangers)|any (risks|dangers)|risks (in|of)/.test(low))
@@ -187,7 +192,7 @@ export function readQuestionText(text: string): Question | null {
   if (/(когда|во сколько|в какое время|какое время).*(выйти|выходить|гулять|погулять|прогул|бегать|побегать|пробежк|кататься|на улицу)|(қашан|қай (уақытта|кезде|мезгілде)|сағат нешеде).*(шық|серуен|жүгір|далаға)|(when|what time|best time|good time).*(go out|walk|run(?!ning out)|jog|outside|outdoors|go for|bike|cycle)/.test(low))
     return { is: 'when', where: nameIn(text, /^(сколько|какое|сағат|нешеде|қай|go|для)$/), day: dayOf(low) };
 
-  if (/сколько (километр|км)|как далеко|далеко ли|расстояние (от|между)|какое расстояние|(неше|қанша) (километр|шақырым|км)|(ара)?қашықты[қғ]|арасы|қаншалықты алыс|(сколько|как долго) (лететь|км|километров)|how far|how many (kilomet|km|miles)|distance (between|from|to)/.test(low)) {
+  if (/сколько (километр|км)|как далеко|далеко ли|расстояние (от|между)|какое расстояние|(неше|қанша) (километр|шақырым|км)|(ара)?қашықты[қғ]|(^| )арасы|қаншалықты алыс|(сколько|как долго) (лететь|км|километров)|how far|how many (kilomet|km|miles)|distance (between|from|to)/.test(low)) {
     const names = pairIn(text, /^(лететь|долго|apart|away|road|қашықтық\S*|арақашықты\S*)$/);
     return names.length && !/(^| )(by (road|car)|на машине|на авто|көлікпен|машинамен)( |$)/.test(low) ? { is: 'far', names } : null;
   }
@@ -200,6 +205,10 @@ export function readQuestionText(text: string): Question | null {
   if (two) return null;
 
   const topic = topicOf(low);
+  const record = SUPERLATIVE.test(low) || /ближе всего|clos|марианск|мариана|mariana/.test(low) ? RECORDS.find(([, r]) => r.test(low))?.[0] : null;
+  // "The largest lake of Africa" is another question.
+  if (/касп|caspian/.test(low) && /(^| )(это|или|бе|әлде|ме|is|or)( |$)/.test(low) && explained(low) === 'caspian') return { is: 'why', id: 'caspian' };
+  if (record && !continentIn(low) && !seen(text).some((x) => x.of.is === 'land' || x.of.is === 'region')) return { is: 'why', id: record };
   // "Где сейчас жарче всего", "the coldest place on Earth".
   const extreme = /(жарче|теплее|холоднее|ветренее|дождливее) (сейчас )?всего|(hottest|warmest|coldest|windiest|rainiest|wettest) (place|spot|city|town|location)|(жарко|холодно) больше всего/.test(low) || (/^(где|куда|where|қай жерде|қайда)( |$)/.test(low) && SUPERLATIVE.test(low));
   if (extreme && !seen(text).some((x) => x.of.is === 'land')) {
@@ -208,11 +217,11 @@ export function readQuestionText(text: string): Question | null {
   }
   if (SUPERLATIVE.test(low)) {
     const n = Math.min(10, Math.max(1, Number(/(?:топ|top)[ -]?(\d+)|(\d+)\s(?:сам|ең|most|larg|big)/.exec(low)?.slice(1).find(Boolean) ?? 1)));
-    const drop = /^(сильн\S*|мощн\S*|крупн\S*|больш\S*|землетряс\S*|маленьк\S*|населен\S*|жарк\S*|многолюдн\S*|день|года?|жаркий|ветрен\S*|дождлив\S*|тепл\S*|мороз\S*|сілкін\S*|күшті\S*|үлкен\S*|ірі|көп|orta|жауынды|earthquakes?|quakes?|\S+est|strong\S*|populated|populous|powerful|rainy)$/;
+    const drop = /^(толч\S*|дн\S*|сильн\S*|мощн\S*|крупн\S*|больш\S*|землетряс\S*|маленьк\S*|населен\S*|жарк\S*|многолюдн\S*|день|года?|жаркий|ветрен\S*|дождлив\S*|тепл\S*|мороз\S*|сілкін\S*|күшті\S*|үлкен\S*|ірі|көп|orta|жауынды|earthquakes?|quakes?|\S+est|strong\S*|populated|populous|powerful|rainy)$/;
     if (topic === 'quakes') return { is: 'quake', where: nameIn(text, drop), days: daysOf(low), n };
     if (/(^| )(гор[аыу]?|вершин\S*|тау\S*|шың\S*|mountains?|peaks?)( |$)/.test(low) && /высок|биік|highest|tallest/.test(low)) return { is: 'summits', where: nameIn(text, drop) };
     const by = byOf(low);
-    const land = /(^| )(стран\S*|государств\S*|ел|елі|елдер\S*|елде\S*|мемлекет\S*|country|countries)( |$)/.test(low);
+    const land = /(^| )(стран\S*|государств\S*|ел|елі|елд\S*|мемлекет\S*|country|countries)( |$)/.test(low);
     const city = /(^| )(город\S*|қала\S*|city|cities|town)( |$)/.test(low);
     if (by && !land) return { is: 'cities', by, where: nameIn(text, drop), n };
     if (city && /больш|крупн|населен|многолюд|үлкен|ірі|халқы|халық|big|large|popul/.test(low)) return { is: 'cities', by: 'people', where: nameIn(text, drop), n };

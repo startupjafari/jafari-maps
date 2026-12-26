@@ -230,7 +230,15 @@ export function spotWell(text: string, plain: (word: string) => boolean): Spotte
     if (hit) return [{ ...hit, start: near.index, end: near.index + near[1]!.length, role: null }, one!];
   }
   if (sure.length) return sure;
-  for (const t of tokensOf(text)) {
+  // "Сан-Фрациско": both words are the name.
+  const all = tokensOf(text);
+  for (const [i, t] of all.entries()) {
+    const two = `${t.low} ${all[i + 1]?.low ?? ''}`;
+    if (two.length < 10 || t.low.length < 3) continue;
+    const e = [...indexed().whole].filter(([k]) => k.includes(' ') && k.split(' ').length === 2 && Math.abs(k.length - two.length) < 2 && slip(two, k));
+    if (e.length === 1) return [{ name: e[0]![1].name, of: e[0]![1].of, start: t.start, end: all[i + 1]!.end, role: null }];
+  }
+  for (const t of all) {
     const hit = plain(t.text.toLowerCase()) || WORDS.test(t.text) ? null : misspelt(t.text);
     if (hit) return [{ ...hit, start: t.start, end: t.end, role: null }];
   }

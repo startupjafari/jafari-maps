@@ -69,7 +69,7 @@ describe('questions', () => {
     ['Why is the Earth round?', { is: 'why', id: 'round' }],
     ['Почему звёзды мерцают?', { is: 'why', id: 'stars' }],
     ['Why do rainforests grow near the equator?', { is: 'why', id: null }],
-    ['What is a monsoon?', { is: 'why', id: null }],
+    ['What is a monsoon?', { is: 'why', id: 'monsoon' }],
     ['Почему коты мурлыкают?', { is: 'why', id: null }],
     ['Расскажи про Токио', { is: 'about', where: 'Токио' }],
     ['Расскажи про вулканы', { is: 'why', id: 'volcano' }],
