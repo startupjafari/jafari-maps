@@ -611,6 +611,19 @@ button.pin {
   display: flex;
   flex-direction: column-reverse;
 }
+/* Words instead of the contents stand in the middle of what is free. */
+.sheet__body:not(.sheet__body--up):has(> .jm-state:last-child, > [role='status']:last-child > .jm-state) {
+  display: flex;
+  flex-direction: column;
+}
+.sheet__body:not(.sheet__body--up):has(> .jm-state:last-child, > [role='status']:last-child > .jm-state) > * {
+  flex: none;
+}
+.sheet__body:not(.sheet__body--up) > :is(.jm-state, [role='status']:has(> .jm-state)):last-child {
+  display: grid;
+  flex: 1 0 auto;
+  align-content: center;
+}
 .section {
   display: grid;
   gap: 10px;
