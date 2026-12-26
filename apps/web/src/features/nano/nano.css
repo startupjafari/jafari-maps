@@ -84,6 +84,11 @@
 @media (max-width: 719px) {
   .nano__body { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
   .nano[data-phase='idle'] .nano__body, .nano[data-phase='done'] .nano__body { padding-bottom: calc(var(--island-h, 56px) + 28px + env(safe-area-inset-bottom)); }
+  /* The words have the whole width, the buttons stand below them. */
+  .nano__line { flex-wrap: wrap; gap: 2px 6px; padding: 4px 8px 8px 14px; }
+  .nano__line textarea { flex: 1 0 calc(100% - 40px); height: 44px; padding: 10px 0; max-height: 92px; }
+  .nano__line .nano__clip { margin-left: -8px; }
+  .nano__line > .nano__send { margin-left: auto; }
   .nano__facts { grid-template-columns: 1fr 1fr; gap: 8px; }
   .nano__facts > div { padding: 10px 12px; }
   .nano__facts strong { font-size: 20px; }

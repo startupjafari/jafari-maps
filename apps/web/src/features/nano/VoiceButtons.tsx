@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from 'react';
 import { useLang } from '../../i18n';
 import { voiceDict, type VoiceDict } from '../../i18n/nano-voice';
 import { api } from '../../lib/api';
-import { useNano } from './store';
 import { canListen, CannotHear, listen, startListening, stopListening } from './voice-listen';
 import { askedAloud, canSpeak, followShow, hush, setAloud, useVoice, wake } from './voice-speak';
 import './voice.css';
@@ -98,23 +97,12 @@ export default function VoiceButtons({ send }: { send: (text: string) => void })
   );
 }
 
-/** Whether answers are read aloud. Beside the numbers it is only a sign, below the line it has words. */
+/** Whether answers are read aloud: in the line and beside the numbers of a show. */
 export function VoiceSwitch() {
   const lang = useLang();
-  const d = voiceDict[lang];
   const on = useVoice((s) => s.on);
   // Read with the languages of the server, so that the voices of the device are asked again when they come.
   const can = useVoice((s) => s.speak) && canSpeak(lang);
-  const inShow = useNano((s) => s.phase === 'show');
   useEffect(followShow, []);
-  if (!can) return null;
-  const Icon = on ? Volume2 : VolumeOff;
-  if (inShow) return <IconButton label={d.aloud} icon={Icon} aria-pressed={on} onClick={() => setAloud(!on)} />;
-  return (
-    <button type="button" className="voice__switch" role="switch" aria-checked={on} onClick={() => setAloud(!on)}>
-      <Icon size={18} aria-hidden />
-      {d.aloud}
-      <i aria-hidden />
-    </button>
-  );
+  return can ? <IconButton label={voiceDict[lang].aloud} icon={on ? Volume2 : VolumeOff} aria-pressed={on} onClick={() => setAloud(!on)} /> : null;
 }

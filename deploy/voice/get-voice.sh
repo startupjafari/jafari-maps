@@ -24,13 +24,14 @@ if [[ ! -x $to/listen/whisper-server ]]; then
   mkdir -p "$work/gen" "$work/o"
   printf '#pragma once\n#define GGML_VERSION "whisper-%s"\n#define GGML_COMMIT "release"\n' $whisper > "$work/gen/ggml-version.h"
   # Процессоры с AVX2 (с 2013 года); на других: MARCH=x86-64-v2 bash get-voice.sh …
-  flags="-O3 -DNDEBUG -march=${MARCH:-x86-64-v3} -pthread -D_GNU_SOURCE -D_XOPEN_SOURCE=600 -DGGML_SCHED_MAX_COPIES=4 -DGGML_USE_CPU -DGGML_USE_CPU_REPACK -DWHISPER_VERSION=\"$whisper\" -I$work/gen -Iinclude -Iggml/include -Iggml/src -Iggml/src/ggml-cpu -Isrc -w"
+  # OpenMP: потоки, которые ждут остальных, спят, а не занимают процессор (run-voice.sh, OMP_WAIT_POLICY)
+  flags="-O3 -fopenmp -DGGML_USE_OPENMP -DNDEBUG -march=${MARCH:-x86-64-v3} -pthread -D_GNU_SOURCE -D_XOPEN_SOURCE=600 -DGGML_SCHED_MAX_COPIES=4 -DGGML_USE_CPU -DGGML_USE_CPU_REPACK -DWHISPER_VERSION=\"$whisper\" -I$work/gen -Iinclude -Iggml/include -Iggml/src -Iggml/src/ggml-cpu -Isrc -w"
   find ggml/src -maxdepth 1 \( -name '*.c' -o -name '*.cpp' \) > "$work/list"
   find ggml/src/ggml-cpu -maxdepth 1 \( -name '*.c' -o -name '*.cpp' \) >> "$work/list"
   ls ggml/src/ggml-cpu/{amx,tiled}/*.cpp ggml/src/ggml-cpu/arch/x86/{quants.c,repack.cpp} src/whisper.cpp src/aneforge/whisper-aneforge.cpp examples/{common,common-whisper,server/server}.cpp >> "$work/list"
   # shellcheck disable=SC2016
   FLAGS=$flags OUT=$work/o xargs -P "${JOBS:-4}" -I{} sh -c 'f={}; o=$OUT/$(echo $f | tr / _).o; case $f in examples/*) FLAGS="-Iexamples $FLAGS";; esac; case $f in *.c) gcc -std=c11 $FLAGS -c $f -o $o;; *) g++ -std=c++17 $FLAGS -c $f -o $o;; esac' < "$work/list"
-  g++ -pthread -static-libstdc++ -static-libgcc "$work"/o/*.o -ldl -o "$to/listen/whisper-server"
+  g++ -pthread -static-libstdc++ -static-libgcc "$work"/o/*.o -Wl,-Bstatic -lgomp -Wl,-Bdynamic -ldl -o "$to/listen/whisper-server"
   cp LICENSE "$to/listen/LICENSE"
   cd /
 fi

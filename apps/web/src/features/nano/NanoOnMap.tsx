@@ -142,6 +142,7 @@ function Ask() {
         />
         <OwnFile />
         <VoiceButtons send={(what) => void show(what)} />
+        <VoiceSwitch />
         <button type="submit" className="nano__send" aria-label={d.send} data-tip={d.send} disabled={!text.trim()}>
           <ArrowUp size={20} aria-hidden />
         </button>
@@ -158,7 +159,6 @@ function Ask() {
           ))}
         </ul>
       )}
-      <VoiceSwitch />
       {down ? <p className="nano__note">{d.rules}</p> : ms !== null && phase === 'done' && <p className="nano__note">{d.understood(num(lang, ms / 1000, 1, 1))}</p>}
     </div>
   );

@@ -82,7 +82,7 @@ const sounding = (page: Page) => page.evaluate(() => (window as unknown as { sou
 
 test('a spoken request becomes a flight, and its answer is read aloud', async ({ page }) => {
   const heard = await open(page);
-  await expect(nano(page).getByRole('switch', { name: 'Читать ответы вслух' })).toHaveAttribute('aria-checked', 'false');
+  await expect(nano(page).getByRole('button', { name: 'Читать ответы вслух' })).toHaveAttribute('aria-pressed', 'false');
   await mic(page).click();
   await expect(nano(page).getByRole('status')).toHaveText(/Слушаю|Слышу/);
   // Nobody presses anything: it stops when the speech is over.
@@ -117,7 +117,7 @@ test('a written request is answered in silence until the switch is on, and that 
   await page.reload();
   await expect(page.getByText('Готовим карту')).toBeHidden({ timeout: 90_000 });
   await page.locator('#mode-nano').click();
-  await expect(nano(page).getByRole('switch', { name: 'Читать ответы вслух' })).toHaveAttribute('aria-checked', 'true');
+  await expect(nano(page).getByRole('button', { name: 'Читать ответы вслух' })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('Escape stops only the listening', async ({ page }) => {
@@ -154,7 +154,7 @@ test('a server without a voice shows no buttons', async ({ page }) => {
   await open(page, { listen: [], speak: [] });
   await page.waitForTimeout(500);
   await expect(mic(page)).toHaveCount(0);
-  await expect(nano(page).getByRole('switch')).toHaveCount(0);
+  await expect(nano(page).getByRole('button', { name: 'Читать ответы вслух' })).toHaveCount(0);
 });
 
 for (const theme of THEMES)
@@ -163,6 +163,14 @@ for (const theme of THEMES)
     await page.setViewportSize({ width: 390, height: 844 });
     await open(page);
     await look(page, `voice-idle-${theme}`);
+    // Everything of the line fits, and the hint is whole.
+    const cut = await page.locator('.nano__line').evaluate((l) => {
+      const box = l.getBoundingClientRect();
+      const t = l.querySelector('textarea')!;
+      return [...l.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().right > box.right || b.getBoundingClientRect().left < box.left).length + Number(t.scrollHeight > t.clientHeight + 1);
+    });
+    expect(cut).toBe(0);
+    await expect(nano(page).locator('.nano__clip')).toBeVisible();
     await mic(page).click();
     await expect(nano(page).locator('.voice__ear')).toBeVisible();
     await look(page, `voice-listening-${theme}`);

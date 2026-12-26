@@ -14,8 +14,12 @@ if [ "$1" = stop ]; then
 fi
 [ -x "$V/listen/whisper-server" ] || { echo "Нет программ голоса в $V: bash $here/get-voice.sh $V"; exit 1; }
 mkdir -p "$V/listen/empty"
-[ -n "$(pid "$ear")" ] || setsid nohup "$V/listen/whisper-server" -m "$V/models/ggml-small-q5_1.bin" -t "$threads" -bo 1 -bs 1 -nt -sns --public "$V/listen/empty" --host 127.0.0.1 --port "$listen" > "$V/listen.log" 2>&1 < /dev/null &
-[ -n "$(pid "$mouth")" ] || setsid nohup python3 -I "$here/speak.py" --root "$V" --threads 4 --port "$speak" > "$V/speak.log" 2>&1 < /dev/null &
+if [ -z "$(pid "$ear")" ]; then
+  OMP_WAIT_POLICY=passive GOMP_SPINCOUNT=2000 setsid nohup "$V/listen/whisper-server" -m "$V/models/ggml-small-q5_1.bin" -t "$threads" -bo 1 -bs 1 -nt -sns --public "$V/listen/empty" --host 127.0.0.1 --port "$listen" > "$V/listen.log" 2>&1 < /dev/null &
+fi
+if [ -z "$(pid "$mouth")" ]; then
+  setsid nohup python3 -I "$here/speak.py" --root "$V" --threads 4 --port "$speak" > "$V/speak.log" 2>&1 < /dev/null &
+fi
 for _ in {1..120}; do
   curl -sf -m 2 -o /dev/null "http://127.0.0.1:$listen/health" && curl -sf -m 2 -o /dev/null "http://127.0.0.1:$speak/health" && { echo "Готово: слушает $listen (pid $(pid "$ear")), говорит $speak (pid $(pid "$mouth"))"; exit; }
   sleep .5
