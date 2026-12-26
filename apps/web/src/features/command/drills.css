@@ -1,12 +1,13 @@
 .drill-banner {
   position: absolute;
   z-index: 4;
-  bottom: 44px;
-  left: 50%;
+  /* Beside the sheet: the line of the assistant and its notes are below. */
+  top: var(--dock);
+  left: calc(var(--sheet-w) + 2 * var(--gap));
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: min(460px, calc(100% - 140px));
+  max-width: min(380px, calc(100% - var(--sheet-w) - 140px));
   min-height: 44px;
   padding: 8px 14px;
   border-radius: var(--jf-radius-md);
@@ -15,7 +16,6 @@
   color: #fff;
   font-size: var(--jm-text-small);
   text-align: left;
-  transform: translateX(-50%);
 }
 .drill-banner > svg {
   flex: none;
@@ -30,9 +30,7 @@
 @media (max-width: 719px) {
   .drill-banner {
     top: calc(112px + env(safe-area-inset-top));
-    bottom: auto;
     left: 12px;
     max-width: calc(100% - 84px);
-    transform: none;
   }
 }

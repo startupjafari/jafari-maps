@@ -17,6 +17,8 @@ import { usePoll } from './store';
 
 const SCENES = ['earthquake', 'fire', 'flood', 'storm', 'infrastructure'] as const satisfies readonly Kind[];
 
+const REAL = 'real';
+
 /** What was accepted, done and tried out, the last first. Nothing in it can be changed. */
 export function Journal() {
   const lang = useLang();
@@ -26,8 +28,11 @@ export function Journal() {
   const poll = usePoll('journal', async (s) => (await loadDrills(s), getJournal(100, s)));
   const running = useDrills();
   const [text, setText] = useState('');
+  const [of, setOf] = useState('');
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState<{ kind: (typeof SCENES)[number]; km: string } | null>(null);
+  // A drill that is over is not chosen any more.
+  const about = of === REAL || running.some((x) => x.id === of) ? of : '';
   const run = async (what: () => Promise<unknown>) => {
     setBusy(true);
     try {
@@ -66,12 +71,15 @@ export function Journal() {
           className="pad stack"
           onSubmit={(e) => {
             e.preventDefault();
-            if (text.trim()) void run(() => writeDown(text.trim())).then((ok) => ok && setText(''));
+            if (text.trim() && (about || !running.length)) void run(() => writeDown(text.trim(), about === REAL ? undefined : about)).then((ok) => ok && setText(''));
           }}
         >
           <textarea className="jm-input" rows={2} maxLength={2000} value={text} aria-label={d.journal.field} placeholder={d.journal.field} onChange={(e) => setText(e.target.value)} />
+          {running.length > 0 && text.trim() && (
+            <Select label={d.journal.which} value={about} onChange={setOf} options={[{ value: '', label: '—' }, ...running.map((x) => ({ value: x.id, label: `${d.drill.mark}. ${x.name}` })), { value: REAL, label: d.journal.real }]} />
+          )}
           <div className="drill-list__do">
-            <Button variant="primary" type="submit" icon={PenLine} loading={busy} disabled={!text.trim()}>
+            <Button variant="primary" type="submit" icon={PenLine} loading={busy} disabled={!text.trim() || (running.length > 0 && !about)}>
               {d.journal.add}
             </Button>
             {!form && (

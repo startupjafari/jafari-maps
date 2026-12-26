@@ -1,5 +1,5 @@
 import type { Bounds, LngLat, Overlay } from '@jafari/maps';
-import { ListChecks, LogIn, ScrollText, Settings, Siren, Square } from 'lucide-react';
+import { ListChecks, LogIn, PenLine, ScrollText, Settings, Siren, Square } from 'lucide-react';
 import { createElement } from 'react';
 import { t } from '../../i18n';
 import { answersDict } from '../../i18n/nano-answers';
@@ -524,8 +524,19 @@ async function note(q: Ask<'note'>, d: Doing): Promise<Answer> {
   const w = riskDict[d.lang].journal;
   if (!user()) return { title: w.signIn, text: w.signInText, actions: [signIn()] };
   if (!canEditLayers(user())) return { title: w.viewer, text: '' };
-  await writeDown(q.text);
-  return { ...(await journal(d)), title: w.added, text: q.text };
+  const write = async (drill?: string): Promise<Answer> => {
+    await writeDown(q.text, drill);
+    return { ...(await journal(d)), title: w.added, text: q.text };
+  };
+  // An entry cannot be corrected: while a drill runs only a person knows which of the two it is of.
+  const running = await loadDrills(d.signal);
+  if (!running.length) return write();
+  const { mark } = riskDict[d.lang].drill;
+  const pick = (label: string, icon: typeof Siren, drill?: string) => ({ label, icon, run: () => void write(drill).then(d.answer, (e: unknown) => d.answer({ title: answersDict[d.lang].noData.title, text: e instanceof ApiError ? e.message : '' })) });
+  return {
+    title: w.which, text: `${w.whichText} «${q.text}»`, rows: running.length > 1 ? running.map((x) => ({ name: `${mark}. ${x.name}`, value: '', run: pick('', Siren, x.id).run })) : undefined,
+    actions: [...(running.length === 1 ? [pick(mark, Siren, running[0]!.id)] : []), pick(w.real, PenLine)],
+  };
 }
 async function drill(q: Ask<'drill'>, d: Doing): Promise<Told> {
   const w = riskDict[d.lang];

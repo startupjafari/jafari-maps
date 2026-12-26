@@ -55,7 +55,8 @@ export function readDrills(v: unknown): Drill[] {
   });
 }
 export const getJournal = (limit: number, signal?: AbortSignal) => api<unknown>(`/journal?limit=${limit}`, { signal }).then(readEntries);
-export const writeDown = (said: string) => api('/journal', { method: 'POST', body: { text: said } });
+/** What is written of a drill carries its mark for ever. */
+export const writeDown = (said: string, drill?: string) => api('/journal', { method: 'POST', body: { text: said, ...(drill && { drill_id: drill }) } });
 
 /** The running ones: all who are signed in see them on the map. */
 export const drills = createStore<{ list: readonly Drill[] }>({ list: [] });
