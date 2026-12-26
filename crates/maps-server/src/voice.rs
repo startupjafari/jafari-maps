@@ -113,10 +113,9 @@ impl Voice {
         if silent(samples) {
             return Ok(String::new());
         }
-        // Only as much of its half a minute as was spoken: thrice as quick.
-        let context = (samples.len() / 2 * 50 / RATE + 64)
-            .next_multiple_of(64)
-            .clamp(512, 1500);
+        // Less than its half a minute is twice as quick; but with no room to
+        // spare it repeats itself when a room echoes.
+        let context = (samples.len() / 2 * 75 / RATE + 128).clamp(768, 1500);
         let form = form(
             &[
                 ("response_format", "json"),
