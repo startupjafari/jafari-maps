@@ -116,7 +116,7 @@ export async function carry(d: Doing, ask: SiteAsk) {
   d.map.flyTo({ center: near(place.at, d.map.camera().center[0]), zoom: 10, pitch: 0, bearing: 0 });
   const known = beside(ask.kind, place, d.lang, dataset.id, d.signal).catch(() => null);
   // Other countries may still be getting ready: the answer does not wait for them.
-  const enough = new Promise<null>((r) => setTimeout(() => r(null), 2500));
+  const enough = new Promise<null>((r) => setTimeout(() => r(null), 1500));
   let sites: Sites;
   try {
     sites = await sitesOf(ask.kind, window, dataset.id, d.signal);
