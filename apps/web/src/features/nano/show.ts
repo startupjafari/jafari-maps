@@ -579,18 +579,16 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
       },
       answer: (answer) => {
         if (signal.aborted) return;
-        // The planet that turned while it was being looked for. What was looked at comes back; an answer with a place of its own flies there.
-        turner?.stop();
-        turner = null;
         lift(map, 'words');
         nano.set({ answer });
-        if (left) map.flyTo(left);
-        left = null;
+        // An answer with a place of its own flies there from here.
+        back();
       },
       async move(moves, far) {
+        const at = left ?? map.camera();
         keep();
         const { width, height } = mapArea();
-        const shots = moveShots(map.camera(), moves, far, width, height, still());
+        const shots = moveShots(at, moves, far, width, height, still());
         if (shots) return void (await play(map.play(shots), signal));
         if (moves.some((m) => m.to === 'closer')) return doing.say('nearest');
         if (moves.some((m) => m.to === 'farther' || m.to === 'world')) doing.say('farthest');
@@ -624,10 +622,19 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
         nano.set({ phase: said.stops.length || said.answer ? 'done' : 'idle', problem: { say: talkDict[lang][what] } });
       },
     };
+    /** The planet that turned while it was being looked for stops, and what was looked at comes back. */
+    const back = () => {
+      hurry();
+      turner?.stop();
+      turner = null;
+      if (left) map.flyTo(left);
+      left = null;
+    };
     /** Everything as it was before these words: the picture, what was said over it and what "once more" means. */
     const keep = () => {
       asked = previous;
       if (said.stops.length || said.answer) lift(map, 'words');
+      back();
       nano.set({ ...said, open: true, phase: 'done', there: true, paused: false, problem: null, ms: null, down: nano.get().down });
       document.documentElement.toggleAttribute('data-show', false);
     };
@@ -685,6 +692,7 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
     hurry();
     if (!turner) {
       lift(map, 'line');
+      if (from.zoom >= 3) left = from;
       turning = orbit(map, signal);
     }
     const read = ready ? { plan: ready, ms: null, down: nano.get().down } : await understand(meant, lang, signal, last);
@@ -708,6 +716,8 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
   } finally {
     hurry();
     if (run === mine) {
+      // Nothing was found to show: the map is where it was before the words.
+      if (left && nano.get().problem && !nano.get().stops.length) map.flyTo(left);
       if (nano.get().phase === 'idle') playing?.stop();
       document.documentElement.toggleAttribute('data-show', false);
     }

@@ -125,6 +125,13 @@ test('night and day come without a new flight', async ({ page }) => {
   expect(await rested(page)).toBeCloseTo(at, 1);
 });
 
+test('what was looked at comes back when nothing was understood', async ({ page }) => {
+  await open(page);
+  await ask(page, 'абракадабра швабра кадабра');
+  await expect(nano(page).getByRole('alert')).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => shown(page), { timeout: 30_000 }).toBeCloseTo(9, 1);
+});
+
 test('without a past it says what is missing', async ({ page }) => {
   await open(page);
   for (const [words, reply] of [['а погода там?', 'о каком месте речь'], ['сравни с Лондоном', 'С чем сравнить?'], ['ещё раз', 'Повторять пока нечего']] as const) {

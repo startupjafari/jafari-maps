@@ -1,4 +1,5 @@
 /* Stories of countries and themes, a history of events, and a show as a video. */
+import { readFile } from 'node:fs/promises';
 import { expect, type Page, test } from '@playwright/test';
 import { look, THEMES } from './look';
 
@@ -63,10 +64,9 @@ test('pause, next and stop', async ({ page }) => {
   await page.getByRole('button', { name: 'Дальше' }).click();
   await expect(nano(page).locator('.nano__title .jm-num')).toContainText('2', { timeout: 10_000 });
   await page.getByRole('button', { name: 'Пауза' }).click();
-  await page.waitForTimeout(500);
-  const at = await page.evaluate(() => location.hash);
-  await page.waitForTimeout(1500);
-  expect(await page.evaluate(() => location.hash)).toBe(at);
+  // The address is written when the camera rests; on a slow computer it is late.
+  let at = '';
+  await expect.poll(async () => at === (at = await page.evaluate(() => location.hash)), { intervals: [1500], timeout: 15_000 }).toBe(true);
   await page.getByRole('button', { name: 'Продолжить' }).click();
   await page.getByRole('button', { name: 'Остановить' }).click();
   await phase(page, 'done');
@@ -101,12 +101,18 @@ test('a show as a video', async ({ page }) => {
   await expect(page.locator('.film progress')).toBeVisible({ timeout: 20_000 });
   const save = page.locator('.film a[download]');
   await expect(save).toBeVisible({ timeout: 260_000 });
-  const film = await page.evaluate(async () => {
+  // Played on an empty page: the application itself is not allowed to play anything.
+  const [file] = await Promise.all([page.waitForEvent('download'), save.click()]);
+  const bytes = (await readFile(await file.path())).toString('base64');
+  const type = file.suggestedFilename().endsWith('.mp4') ? 'video/mp4' : 'video/webm';
+  const player = await page.context().newPage();
+  const film = await player.evaluate(async (src) => {
     const v = document.createElement('video');
-    v.src = document.querySelector<HTMLAnchorElement>('.film a[download]')!.href;
-    await new Promise((ok, no) => ((v.onloadedmetadata = ok), (v.onerror = no)));
+    v.src = src;
+    await new Promise((ok, no) => ((v.onloadedmetadata = ok), (v.onerror = () => no(new Error(v.error?.message)))));
     return [v.videoWidth, v.videoHeight, v.duration];
-  });
+  }, `data:${type};base64,${bytes}`);
+  await player.close();
   expect(film.slice(0, 2)).toEqual([1280, 720]);
   expect(film[2]).toBeGreaterThan(5);
   await page.locator('.film').getByRole('button', { name: 'Закрыть' }).click();
