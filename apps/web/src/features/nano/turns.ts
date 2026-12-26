@@ -57,6 +57,8 @@ export interface Reel {
   title: string;
   sub: string;
   scenes: readonly ReelScene[];
+  /** Asked for only when the recording begins and when it is over. */
+  before?(): void;
   after?(): void;
 }
 

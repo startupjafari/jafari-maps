@@ -38,8 +38,8 @@ const MIDDLE = 5;
 const datasetId = () => datasets.get().current?.id ?? '';
 const layerOf = (id: string) => catalogStore.get().catalog?.layers.find((l) => l.id === id && !l.closed && l.status !== 'empty' && l.status !== 'unavailable');
 /** What cannot be found out in time is not told of. */
-const known = <T>(p: Promise<T>): Promise<T | null> =>
-  Promise.race([p.catch((e): null => { if (isAbort(e)) throw e; return null; }), new Promise<null>((r) => setTimeout(r, PATIENCE, null))]);
+const known = <T>(p: Promise<T>, ms = PATIENCE): Promise<T | null> =>
+  Promise.race([p.catch((e): null => { if (isAbort(e)) throw e; return null; }), new Promise<null>((r) => setTimeout(r, ms, null))]);
 const native = (name: string, lang: string) => lang === 'en' || /[\u0400-\u04ff]/.test(name);
 const valueIn = (facts: readonly Fact[], id: string, lang: Doing['lang']) => {
   const f = facts.find((x) => x.id === id);
@@ -105,7 +105,7 @@ async function heritageChapter(m: Mark, all: number, d: Doing): Promise<Chapter 
   if (!card) return null;
   const since = String(propOf(card, 'since') ?? '');
   // A park is looked at from afar, a monument from its roofs.
-  const look = card.category?.id === 'cultural' ? undefined : { zoom: 11.4, bearing: 20 };
+  const look = card.category?.id === 'cultural' && !/парк|заповедник|саябақ|қорық|park|reserve|landscape|ландшафт/i.test(m.name) ? undefined : { zoom: 11.4, bearing: 20 };
   return {
     place: { name: m.name, at: m.at, class: 'place', bounds: null, land: null, sub: nanoDict[lang].topics.heritage }, title: m.name, sub: nanoDict[lang].topics.heritage,
     say: [say.heritage(since), all > 1 && say.heritageAll(num(lang, all))].filter(Boolean).join(' '),
@@ -127,9 +127,11 @@ async function lakeChapter(card: ThingCard, d: Doing): Promise<Chapter | null> {
   const inside = (b: Bounds | null) => !!b && x > b[0] - 0.4 && x < b[2] + 0.4 && y > b[1] - 0.4 && y < b[3] + 0.4;
   const hit = hits?.find((h) => ['lake', 'reservoir'].includes(h.class) && inside(h.bbox) && native(h.name, lang));
   if (!hit) return null;
+  // The panel says already that it is a lake.
+  const title = hit.name.replace(/ \((?:озеро|көл|көлі|lake)\)$/i, '');
   const fact: Fact = { id: 'depth', label: say.depthLabel, value: depth, digits: 0, unit: unitName('m', lang) };
   return {
-    place: { name: hit.name, at: hit.position, class: 'region', bounds: hit.bbox, land: null, sub: className('lake', lang) }, title: hit.name, sub: className('lake', lang),
+    place: { name: title, at: hit.position, class: 'region', bounds: hit.bbox, land: null, sub: className('lake', lang) }, title, sub: className('lake', lang),
     say: say.depth(factText(fact, lang)), facts: [fact], note: say.data(WHO[LAKES]!),
   };
 }
@@ -208,8 +210,7 @@ async function landChapters(place: Place, d: Doing): Promise<Chapter[]> {
     const called = capitalOf(Object.values(land.names), lang);
     const list = citiesOf(land.code).slice(0, 4);
     const near = (a: LngLat, b: LngLat) => haversine(a, b) < 30_000;
-    const listed = await Promise.all(list.map((c) => townOf({ name: c.names[lang], at: c.at, class: 'city', bounds: null, land: null }, d)));
-    const at = called && (await known(townIn(called, area, d)));
+    const [listed, at] = await Promise.all([Promise.all(list.map((c) => townOf({ name: c.names[lang], at: c.at, class: 'city', bounds: null, land: null }, d))), called ? known(townIn(called, area, d)) : null]);
     const capital = at ? (listed.find((x) => near(x.place.at, at.at)) ?? (await townOf(at, d))) : null;
     const all = capital && !listed.includes(capital) ? [capital, ...listed] : listed;
     // Without one of them another would be called the largest.
@@ -230,7 +231,8 @@ async function landChapters(place: Place, d: Doing): Promise<Chapter[]> {
   };
   const lake = async () => firstOf((await deepLakes(area.box, area.has, 8, d)).slice(0, 4), (c) => lakeChapter(c, d));
   const [cities, summit, water, [culture, nature] = [], now] = await Promise.all([
-    known(towns()).then((x) => x ?? []),
+    // A country without its capital is no story: a busy server is waited for.
+    known(towns(), 2.5 * PATIENCE).then((x) => x ?? []),
     firstOf(SUMMITS.filter((x) => x.of.includes(land.code)).slice(0, 1), (x) => summitChapter(x, d)),
     known(lake()),
     known(sites()).then((x) => x ?? []),

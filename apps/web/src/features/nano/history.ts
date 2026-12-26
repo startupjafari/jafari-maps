@@ -182,7 +182,7 @@ export class Player {
     if (this.state.get().playing) this.state.set({ playing: false });
   }
   /** The whole time once more, led by the clock of a film. */
-  reel(title: string, note: string, place: Place | null, lang: Language, after: () => void): Reel {
+  reel(title: string, note: string, place: Place | null, lang: Language): Reel {
     const { kind, from, to } = this.what;
     const stop: Stop = { key: 'history', title: '', sub: title, facts: [], note, place: null };
     const say = historyDict[lang];
@@ -193,7 +193,12 @@ export class Player {
       stop.title = dayTime(lang, at);
       stop.facts = [{ id: 'count', label: say.count[kind], value: n, digits: 0, unit: '' }, ...(best?.value ? [{ id: 'best', label: say.best, value: best.value, digits: kind === 'earthquake' ? 1 : 0, unit: kind === 'earthquake' ? '' : unitName('MW', lang), ...(kind === 'earthquake' && { sign: 'M\u00A0' }) }] : [])];
     };
-    return { title, sub: '', after, scenes: [{ stop, tick, speed: 360_000 / PASSES, turns: PASSES, shots: (c) => (place ? shotsOf({ ...place, bounds: place.bounds ?? squareAround(place.at, 600) }, c, true).slice(0, -1) : [{ center: [c.center[0], 12], zoom: WHOLE, pitch: 0, bearing: 0, ms: 800 }]) }] };
+    let at = from;
+    const before = () => {
+      at = this.state.get().at;
+      this.stop();
+    };
+    return { title, sub: '', before, after: () => this.show(at), scenes: [{ stop, tick, speed: 360_000 / PASSES, turns: PASSES, shots: (c) => (place ? shotsOf({ ...place, bounds: place.bounds ?? squareAround(place.at, 600) }, c, true).slice(0, -1) : [{ center: [c.center[0], 12], zoom: WHOLE, pitch: 0, bearing: 0, ms: 800 }]) }] };
   }
   speed(speed: Moment['speed']) {
     this.state.set({ speed });
@@ -231,11 +236,7 @@ export async function history(kind: Kind, asked: number, where: string | null, d
     rows: greatest.map((e, i) => ({ name: `${names[i]} · ${dayTime(lang, e.at)}`, value: strength(e, lang), place: { name: names[i]!, at: e.position, class: 'event', bounds: null, land: null } })),
     note,
     lead: () => HistoryCard({ player }),
-    reel: () => {
-      const { at, playing } = player.state.get();
-      if (playing) player.stop();
-      return player.reel(answer.title, note, place, lang, () => player.show(at));
-    },
+    reel: () => player.reel(answer.title, note, place, lang),
   };
   d.answer(answer);
 }

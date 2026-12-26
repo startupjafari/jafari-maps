@@ -449,6 +449,7 @@ export async function record(format: Format, voiced: boolean, signal: AbortSigna
   if (!sink) throw new DOMException('This browser cannot write a film', 'NotSupportedError');
   [canvas.width, canvas.height] = [sink.width, sink.height];
   const [home, room] = [map.camera(), { ...taken }];
+  what.before?.();
   const waited = waitOnPlanet(map, signal);
   try {
     over(signal);
@@ -480,6 +481,7 @@ export async function record(format: Format, voiced: boolean, signal: AbortSigna
     return { file: new File([blob], name, { type: blob.type }), ms, note: sink.live ? 'live' : mute ? 'mute' : !voiceless && !spoke ? 'noVoice' : null };
   } finally {
     waited();
+    what.after?.();
     sink.close();
     makeRoom(map, room);
     map.jumpTo(home);
@@ -621,6 +623,5 @@ async function shoot(map: JafariMap, what: Reel, voices: readonly (Float32Array 
   } finally {
     setScreen(null);
     camera.stop();
-    what.after?.();
   }
 }
