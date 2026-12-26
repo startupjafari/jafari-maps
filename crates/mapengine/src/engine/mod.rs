@@ -108,6 +108,8 @@ pub struct Engine {
     ambient: bool,
     /// How long the background has moved, ms.
     ambient_ms: f64,
+    /// The raised surface has all that is slow to make.
+    warm: bool,
     /// Degrees a second the globe turns by itself.
     spin: f64,
 
@@ -170,6 +172,7 @@ impl Engine {
             background: true,
             ambient: false,
             ambient_ms: 0.0,
+            warm: false,
             spin: 0.0,
             renderer,
             dirty: true,

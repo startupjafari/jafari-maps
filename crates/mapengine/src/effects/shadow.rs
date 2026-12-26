@@ -567,14 +567,10 @@ impl Effect for Shadow {
             Self::mesh(gpu, &self.shader, &[main, None, own]).paint(gpu, &mut self.lit.flat);
         }
         if raised {
-            let layouts = [main, Some(&self.terrain), own];
-            let mesh = Self::mesh(gpu, &self.shader, &layouts);
-            let (solid, _) = self.lit.raised.get_or_insert_with(|| {
-                let drape = gpu.drape_pipeline(&self.shader, "vs_draped", "fs_shadow", &layouts);
-                (mesh.make(gpu), drape)
-            });
-            if painted {
-                mesh.paint(gpu, solid);
+            self.raise(gpu);
+            if painted && let Some((solid, _)) = &mut self.lit.raised {
+                let layouts = [main, Some(&self.terrain), Some(&self.layout)];
+                Self::mesh(gpu, &self.shader, &layouts).paint(gpu, solid);
             }
         }
         if !self.throws() {
@@ -610,12 +606,7 @@ impl Effect for Shadow {
         }
         let pipeline = if raised {
             self.cast_raised.get_or_insert_with(|| {
-                gpu.depth_pipeline(
-                    &self.shader,
-                    "vs_cast_raised",
-                    &[main, Some(&self.terrain), Some(&self.own_layout)],
-                    true,
-                )
+                Self::cast_raised(gpu, &self.shader, &self.terrain, &self.own_layout)
             })
         } else {
             &self.cast
@@ -649,6 +640,16 @@ impl Effect for Shadow {
         }
     }
 
+    fn warm(&mut self, gpu: &Gpu) {
+        if detail(self.profile).is_none() {
+            return;
+        }
+        self.raise(gpu);
+        self.cast_raised.get_or_insert_with(|| {
+            Self::cast_raised(gpu, &self.shader, &self.terrain, &self.own_layout)
+        });
+    }
+
     fn draw(&self, stage: Stage, pass: &mut wgpu::RenderPass, _: &Frame) {
         if stage == (Stage::Ground { slice: false }) && self.throws() && self.atlas.is_some() {
             pass.set_pipeline(&self.ground);
@@ -672,6 +673,27 @@ impl Effect for Shadow {
 }
 
 impl Shadow {
+    /// Lit buildings on the raised surface and shadows on its slopes.
+    fn raise(&mut self, gpu: &Gpu) {
+        let layouts = [Some(&gpu.layout), Some(&self.terrain), Some(&self.layout)];
+        self.lit.raised.get_or_insert_with(|| {
+            (
+                Self::mesh(gpu, &self.shader, &layouts).make(gpu),
+                gpu.drape_pipeline(&self.shader, "vs_draped", "fs_shadow", &layouts),
+            )
+        });
+    }
+
+    fn cast_raised(
+        gpu: &Gpu,
+        shader: &wgpu::ShaderModule,
+        terrain: &wgpu::BindGroupLayout,
+        own: &wgpu::BindGroupLayout,
+    ) -> wgpu::RenderPipeline {
+        let layouts = [Some(&gpu.layout), Some(terrain), Some(own)];
+        gpu.depth_pipeline(shader, "vs_cast_raised", &layouts, true)
+    }
+
     /// Frees the map of shadows.
     fn forget(&mut self, gpu: &Gpu) {
         if self.atlas.take().is_some() {

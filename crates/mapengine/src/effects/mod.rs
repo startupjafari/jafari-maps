@@ -43,6 +43,10 @@ pub trait Effect: Any {
     /// [`Gpu::group`] with [`Gpu::slot`].
     fn prepare(&mut self, _gpu: &Gpu, _encoder: &mut wgpu::CommandEncoder, _f: &Frame) {}
 
+    /// The map stands and the ground will be raised at some time: what that
+    /// needs may be made now.
+    fn warm(&mut self, _gpu: &Gpu) {}
+
     /// Called for every stage of every frame. Groups 0 and 1 are set and must
     /// stay; `draw` of group 0 means nothing here.
     fn draw(&self, stage: Stage, pass: &mut wgpu::RenderPass, f: &Frame);
@@ -189,6 +193,12 @@ impl Effects {
     pub(crate) fn prepare(&mut self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, f: &Frame) {
         for e in &mut self.list {
             e.2.prepare(gpu, encoder, f);
+        }
+    }
+
+    pub(crate) fn warm(&mut self, gpu: &Gpu) {
+        for e in &mut self.list {
+            e.2.warm(gpu);
         }
     }
 

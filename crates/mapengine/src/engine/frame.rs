@@ -280,6 +280,11 @@ impl Engine {
             profile: self.profile,
         };
         self.renderer.draw(&frame, &mut self.effects, target, size);
+        // The first time that the whole map is there and stands.
+        if !self.warm && self.relief.surface && self.terrain.is_some() && self.idle() {
+            self.warm = true;
+            self.renderer.warm_raised(&mut self.effects);
+        }
     }
 
     /// True when everything the view needs is loaded and drawn. Motion of the

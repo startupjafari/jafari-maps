@@ -352,8 +352,16 @@ impl Renderer {
         }
     }
 
-    /// `halves`: how many sets of slices, see [`SliceTarget::halves`].
-    pub(super) fn make_raised(&mut self, view: &View, halves: usize) {
+    /// Everything of the raised surface that does not depend on the view. A
+    /// graphics card takes a fifth of a second for it: in the middle of a
+    /// flight that is seen, on a map that stands it is not.
+    pub fn warm_raised(&mut self, effects: &mut Effects) {
+        self.grids();
+        self.make_raised_pipelines();
+        effects.warm(&self.gpu);
+    }
+
+    fn make_raised_pipelines(&mut self) {
         if self.raised.is_none() {
             let textures = &self.shading().layout;
             let layout = texture_layout(&self.gpu.device, &[(true, true)]);
@@ -397,6 +405,11 @@ impl Renderer {
                 target: None,
             });
         }
+    }
+
+    /// `halves`: how many sets of slices, see [`SliceTarget::halves`].
+    pub(super) fn make_raised(&mut self, view: &View, halves: usize) {
+        self.make_raised_pipelines();
         let limit = self.gpu.device.limits().max_texture_dimension_2d.min(4096);
         let wish = Slice::texture(view).map(f64::from);
         // On sharp screens the ground is drawn a little softer instead of
