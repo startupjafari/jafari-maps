@@ -88,26 +88,28 @@ impl Voice {
         serde_json::from_slice(&bytes).ok()
     }
 
-    /// Languages it understands now; blocking.
-    pub fn hears(&self) -> Vec<&'static str> {
-        let ok = self
-            .health(self.listen.as_ref())
-            .is_some_and(|v| v["status"] == "ok");
-        if ok { LANGS.to_vec() } else { Vec::new() }
+    /// Languages it understands now, and those of them it often mishears; blocking.
+    pub fn hears(&self) -> (Vec<&'static str>, Vec<&'static str>) {
+        let v = self.health(self.listen.as_ref()).unwrap_or_default();
+        if v["status"] != "ok" {
+            return Default::default();
+        }
+        // whisper-server tells of no languages: it knows all three, Kazakh badly.
+        let listen = known(&v["languages"]).unwrap_or_else(|| LANGS.to_vec());
+        let sure = known(&v["sure"]).unwrap_or_else(|| vec!["ru", "en"]);
+        let unsure = listen.iter().copied().filter(|l| !sure.contains(l));
+        (listen.clone(), unsure.collect())
     }
 
     /// Languages it has a voice for now; blocking.
     pub fn speaks(&self) -> Vec<&'static str> {
         let v = self.health(self.speak.as_ref()).unwrap_or_default();
-        let has = |l: &&str| {
-            v["languages"]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|x| x == l))
-        };
-        LANGS.into_iter().filter(has).collect()
+        known(&v["languages"]).unwrap_or_default()
     }
 
-    /// Words of a request; empty if nothing was said. Blocking.
+    /// Words of a request; empty if nothing was said. `whisper-server` and
+    /// `deploy/voice/listen.py` are asked alike; the second one takes only the
+    /// sound. Blocking.
     pub fn hear(&self, samples: &[u8], lang: &str) -> Result<String, NetError> {
         let base = self.listen.as_ref().ok_or(NetError::Connect)?;
         if silent(samples) {
@@ -152,6 +154,13 @@ impl Voice {
         }
         Ok(bytes)
     }
+}
+
+/// Those of [`LANGS`] that stand in a list; `None`: it is not a list.
+fn known(list: &Value) -> Option<Vec<&'static str>> {
+    let list = list.as_array()?;
+    let has = |l: &&str| list.iter().any(|x| x == l);
+    Some(LANGS.into_iter().filter(has).collect())
 }
 
 /// Names and topics it should expect: short requests have little context.

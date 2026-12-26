@@ -42,11 +42,11 @@ interface Heard {
   sounds: Buffer[];
   spoken: string[];
 }
-async function open(page: Page, o: { listen?: string[]; speak?: string[]; text?: string } = {}): Promise<Heard> {
+async function open(page: Page, o: { listen?: string[]; speak?: string[]; unsure?: string[]; text?: string } = {}): Promise<Heard> {
   const heard: Heard = { sounds: [], spoken: [] };
   await page.route(/\/api\/v1\/assistant$/, (r) => r.fulfill({ json: { ready: true } }));
   await page.route(/\/api\/v1\/assistant\/plan$/, (r) => r.fulfill({ json: { plan: { do: 'fly', places: ['Астана'], topic: null }, ms: 900 } }));
-  await page.route(/\/api\/v1\/voice$/, (r) => r.fulfill({ json: { listen: o.listen ?? ['kk', 'ru', 'en'], speak: o.speak ?? ['kk', 'ru', 'en'] } }));
+  await page.route(/\/api\/v1\/voice$/, (r) => r.fulfill({ json: { listen: o.listen ?? ['kk', 'ru', 'en'], speak: o.speak ?? ['kk', 'ru', 'en'], unsure: o.unsure ?? [] } }));
   await page.route(/\/api\/v1\/voice\/listen\?lang=(ru|kk)$/, (r) => {
     heard.sounds.push(r.request().postDataBuffer()!);
     return r.fulfill({ json: { text: o.text ?? 'Лети в Астану', ms: 700 } });
@@ -199,11 +199,24 @@ for (const theme of THEMES)
     await look(page, `voice-listening-${theme}`);
   });
 
-test('badly heard Kazakh is written down and waits for a person', async ({ page }) => {
-  await open(page, { text: 'Астананы көрсет' });
+async function askInKazakh(page: Page) {
   await page.getByRole('combobox', { name: 'Язык' }).click();
   await page.getByRole('option', { name: 'Қазақша' }).click();
   await nano(page).getByRole('button', { name: 'Дауыспен айту', exact: true }).click();
+}
+
+test('Kazakh that is heard well is shown at once', async ({ page }) => {
+  const heard = await open(page, { text: 'Астанаға ұш' });
+  await askInKazakh(page);
+  await expect(nano(page).locator('.nano__said')).toHaveText('Астанаға ұш', { timeout: 20_000 });
+  await expect(nano(page)).toHaveAttribute('data-phase', 'show', { timeout: 20_000 });
+  await expect(nano(page).getByRole('heading', { name: 'Астана' })).toBeVisible();
+  expect(heard.sounds).toHaveLength(1);
+});
+
+test('a language that is heard badly is written down and waits for a person', async ({ page }) => {
+  await open(page, { text: 'Астананы көрсет', unsure: ['kk'] });
+  await askInKazakh(page);
   await expect(page.locator('#nano-input')).toHaveValue('Астананы көрсет', { timeout: 20_000 });
   await expect(nano(page).getByRole('alert')).toContainText('тексеріңіз');
   await expect(nano(page)).toHaveAttribute('data-phase', 'idle');

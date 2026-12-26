@@ -91,7 +91,7 @@ pub struct Serve {
         value_parser = clap::builder::FalseyValueParser::new()
     )]
     nano_answers: bool,
-    /// Hears speech for Jafari Nano, whisper-server of whisper.cpp:
+    /// Hears speech for Jafari Nano, deploy/voice/listen.py or whisper-server:
     /// http://127.0.0.1:8691. On this machine or in --internal-net.
     #[arg(long, env = "JMAPS_VOICE_LISTEN_URL", value_name = "URL")]
     voice_listen_url: Option<String>,

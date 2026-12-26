@@ -4061,9 +4061,10 @@ components:
         ms: { type: integer, description: 'Сколько думала модель.' }
     VoiceLanguages:
       type: object
-      required: [listen, speak]
+      required: [listen, unsure, speak]
       properties:
         listen: { type: array, items: { type: string, enum: [kk, ru, en] } }
+        unsure: { type: array, items: { type: string, enum: [kk, ru, en] }, description: Слышит с ошибками — слова показывают человеку до выполнения. }
         speak: { type: array, items: { type: string, enum: [kk, ru, en] } }
     Heard:
       type: object

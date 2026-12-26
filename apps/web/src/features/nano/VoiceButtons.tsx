@@ -5,12 +5,10 @@ import { useLang } from '../../i18n';
 import { voiceDict, type VoiceDict } from '../../i18n/nano-voice';
 import { api } from '../../lib/api';
 import { canListen, CannotHear, listen, startListening, stopListening } from './voice-listen';
-import { askedAloud, canSpeak, followShow, hush, setAloud, useVoice, wake } from './voice-speak';
+import { askedAloud, canSpeak, followShow, hush, setAloud, useVoice, voice, wake } from './voice-speak';
 import './voice.css';
 
 type Step = 'asking' | 'listening' | 'hearing' | 'reading';
-/** Languages the model hears badly: a person looks at the words before the map flies. */
-const UNSURE: ReadonlySet<string> = new Set(['kk']);
 const BARS = [0.45, 0.8, 1, 0.7, 0.4];
 
 /** The microphone in the line. `send`: what was heard, to be shown as if it were typed; `draft`: only written down. */
@@ -53,7 +51,7 @@ export default function VoiceButtons({ send, draft }: { send: (text: string) => 
       const { text } = await api<{ text: string }>(`/voice/listen?lang=${lang}`, { method: 'POST', body: sound, signal });
       if (signal.aborted) return;
       if (!text) return setProblem('unclear');
-      if (UNSURE.has(lang)) {
+      if (voice.get().unsure.includes(lang)) {
         draft(text);
         return setProblem('check');
       }

@@ -27,7 +27,7 @@ async fn programs(said: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
         }
         Ok(tone(0.5))
     };
-    let health = json!({"status": "ok", "languages": ["en", "ru", "xx"]});
+    let health = json!({"status": "ok", "languages": ["en", "ru", "xx"], "sure": ["ru", "xx"]});
     let app = axum::Router::new()
         .route("/health", get(|| async { Json(health) }))
         .route("/inference", post(hear))
@@ -45,7 +45,10 @@ async fn speech_becomes_words() {
     let s = server(|_, c| c.voice_listen_url = Some(url)).await;
     let mut guest = s.client();
     let r = guest.get("/api/v1/voice").await;
-    assert_eq!(r.json(), json!({"listen": ["kk", "ru", "en"], "speak": []}));
+    assert_eq!(
+        r.json(),
+        json!({"listen": ["ru", "en"], "unsure": ["en"], "speak": []})
+    );
     // The page may ask for the microphone, other sites in it may not.
     assert!(r.header("permissions-policy").contains("microphone=(self)"));
 
@@ -86,13 +89,29 @@ async fn speech_becomes_words() {
     assert_eq!(code(&r), refusal(503, "voice_unavailable"));
 }
 
+/// It tells of nothing but its health.
+#[tokio::test(flavor = "multi_thread")]
+async fn whisper_hears_three_languages_and_is_not_sure_of_kazakh() {
+    let app = axum::Router::new().route("/health", get(|| async { Json(json!({"status": "ok"})) }));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await });
+    let s = server(|_, c| c.voice_listen_url = Some(url)).await;
+    let r = s.client().get("/api/v1/voice").await;
+    let all = json!({"listen": ["kk", "ru", "en"], "unsure": ["kk"], "speak": []});
+    assert_eq!(r.json(), all);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn words_become_speech() {
     let (url, heard) = programs("").await;
     let s = server(|_, c| c.voice_speak_url = Some(url)).await;
     let mut guest = s.client();
     let r = guest.get("/api/v1/voice").await;
-    assert_eq!(r.json(), json!({"listen": [], "speak": ["ru", "en"]}));
+    assert_eq!(
+        r.json(),
+        json!({"listen": [], "unsure": [], "speak": ["ru", "en"]})
+    );
     let r = guest
         .post(SPEAK, json!({"text": " Рим,\n столица ", "lang": "ru"}))
         .await;
@@ -119,7 +138,7 @@ async fn without_the_programs_there_is_no_voice() {
         .await;
         let mut guest = s.client();
         let r = guest.get("/api/v1/voice").await;
-        assert_eq!(r.json(), json!({"listen": [], "speak": []}));
+        assert_eq!(r.json(), json!({"listen": [], "unsure": [], "speak": []}));
         let r = guest.send("POST", LISTEN, "audio/wav", tone(1.0)).await;
         assert_eq!(code(&r), refusal(503, "voice_unavailable"));
     }

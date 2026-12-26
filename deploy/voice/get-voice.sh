@@ -1,11 +1,12 @@
 #!/bin/bash
-# Скачивает и собирает голос Jafari Nano в указанную папку: распознавание (whisper.cpp) и озвучку (Piper).
-# bash get-voice.sh /папка — нужны curl, g++, python3 3.12 с pip; в систему ничего не ставится.
+# Скачивает и собирает голос Jafari Nano в указанную папку: распознавание (GigaAM Multilingual v2) и озвучку (Piper).
+# bash get-voice.sh /папка — нужны curl, python3 3.12 с pip; в систему ничего не ставится.
+# WHISPER=1 — ещё и прежнее распознавание, whisper.cpp (нужен g++), см. run-voice.sh, EAR=whisper.
 # Версии и контрольные суммы закреплены; лицензии — в LICENSES.md рядом.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 to=${1:?Папка, например /srv/jafari-maps/voice}
-mkdir -p "$to"/{models,voices,speak,listen}
+mkdir -p "$to"/{models,voices,speak}
 to=$(cd "$to" && pwd)
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 
@@ -15,8 +16,18 @@ get() {
   [[ $2 = - ]] || echo "$2  $1" | sha256sum -c --quiet || { rm -f "$1"; echo "Файл повреждён или подменён: $1" >&2; exit 1; }
 }
 
+# Распознавание: казахский, русский, английский одной моделью
+at=https://huggingface.co/ai-babai/gigaam-multilingual-v2-onnx/resolve/a9885c32af82df8fc72f0659c9bab5599e566290
+get "$to/models/gigaam-encoder.int4.onnx" 6d6bac76de138ec8af2c76652ddabc9b41c9c515f298a3bf236c54a27e75192a $at/int4/multilingual_v2_rnnt_encoder.int4.onnx
+get "$to/models/gigaam-decoder.onnx" 7cba5f1245f9c14d2b9ec70c33d49b83babd864bb6753e8b6031dd4d7f1e80cc $at/multilingual_v2_rnnt_advance.onnx
+get "$to/models/gigaam-LICENSE" d02ed0afc408cb4ed5eb34b233096ad8c3db8b6751cd9385276a6725dbf92925 $at/LICENSE
+get "$to/models/gigaam-LICENSE-APACHE-2.0" cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 $at/LICENSE-APACHE-2.0
+get "$to/models/gigaam-NOTICE" 3c8a3a8477970a4306a9af076b85fd2f0064a3bb59466a3fe7f9114fbba7f412 $at/NOTICE
+get "$to/models/gigaam-vocab.txt" 0d6873073f5ba056dcd2ecd57654f27ff84c2474c7b399b6d39a9dfecdf533f1 https://huggingface.co/istupakov/gigaam-multilingual-v2-onnx/resolve/39b9977f675ece233cb98c6a6aad03262bc47165/multilingual_v2_rnnt_e2e_vocab.txt
+
 whisper=1.9.6
-if [[ ! -x $to/listen/whisper-server ]]; then
+if [[ -n ${WHISPER:-} && ! -x $to/listen/whisper-server ]]; then
+  mkdir -p "$to/listen"
   echo "Собираю whisper.cpp $whisper…"
   get "$work/whisper.tgz" 7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445 https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v$whisper
   tar xzf "$work/whisper.tgz" -C "$work"
@@ -35,7 +46,7 @@ if [[ ! -x $to/listen/whisper-server ]]; then
   cp LICENSE "$to/listen/LICENSE"
   cd /
 fi
-get "$to/models/ggml-small-q5_1.bin" ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin
+[[ -z ${WHISPER:-} ]] || get "$to/models/ggml-small-q5_1.bin" ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin
 
 if [[ ! -d $to/speak/piper_tts ]]; then
   echo "Скачиваю Piper…"
@@ -55,5 +66,5 @@ voice ru/ru_RU/denis/medium ru_RU-denis-medium 879bc365cb14d1380e3f5ed6044162ccf
 voice kk/kk_KZ/issai/high kk_KZ-issai-high 4dee767c893e8535da821447d12cb030e3569e11254c14030a1da5d8b2222c16 eb145ac8712b87beda9f0266e95b98cad76acce89d4626cd8b1408234e9842f0
 voice kk/kk_KZ/raya/x_low kk_KZ-raya-x_low 75552af00254baee9f85b976877e039f9530ea86ddb83d70262b72925785a0aa b8a239282afd4094e19a1aab0d44623e3bc4c7b4150d57c39ce972193c9e70e3
 voice en/en_US/ljspeech/medium en_US-ljspeech-medium 6f52a751e2349abe7a76735eb09dc1875298c77ea2342ffd2fef79ff81b87f22 141d612cc0a95ed7efc1ca936b845c2364967f2e9217c5dbfcf69fc4d6c65860
-[[ $here = "$to" ]] || cp "$here"/{LICENSES.md,speak.py,run-voice.sh} "$to/"
+[[ $here = "$to" ]] || cp -r "$here"/{LICENSES.md,listen.py,speak.py,run-voice.sh,words} "$to/"
 echo "Готово. Запуск: bash $to/run-voice.sh"
