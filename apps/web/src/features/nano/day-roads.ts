@@ -23,12 +23,12 @@ const pause = (ms: number, signal: AbortSignal) =>
     signal.addEventListener('abort', () => (clearTimeout(id), reject(new DOMException('', 'AbortError'))), { once: true });
   });
 
-/** The time from each point to each other one. */
-export async function matrixOf(points: readonly LngLat[], profile: Profile, lang: Language, dataset: string, signal: AbortSignal): Promise<Matrix> {
+/** The time from each point to each other one, or only from the first `from` of them. */
+export async function matrixOf(points: readonly LngLat[], profile: Profile, lang: Language, dataset: string, signal: AbortSignal, from = points.length): Promise<Matrix> {
   const out: Matrix = { durations: [], distances: [], waypoints: [] };
   const long = Math.max(1, Math.floor(PAIRS / points.length));
   const parts: number[][] = [];
-  for (let i = 0; i < points.length; i += long) parts.push(points.slice(i, i + long).map((_, k) => i + k));
+  for (let i = 0; i < from; i += long) parts.push(points.slice(i, Math.min(from, i + long)).map((_, k) => i + k));
   const ask = async (sources: number[], tries = 0): Promise<void> => {
     try {
       const m = await api<Matrix>(`/matrix?dataset=${encodeURIComponent(dataset)}`, { method: 'POST', body: { profile, points, sources, lang }, signal });

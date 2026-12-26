@@ -14,6 +14,9 @@ interface Me {
 const me = createStore<Me>({ position: null, accuracy: 0 });
 export const useMe = <R>(select: (s: Me) => R) => useStore(me, select);
 
+/** As it was told last, without asking the person. */
+export const whereIAm = () => me.get().position;
+
 export const setMe = (position: LngLat, accuracy: number) => me.set({ position, accuracy });
 
 export function locate(): Promise<LngLat | null> {

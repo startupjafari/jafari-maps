@@ -59,7 +59,7 @@ export function DeviceTrack({ device }: { device: { id: string; name: string; la
 const SPEEDS = ['1', '10', '60', '300'] as const;
 type Speed = (typeof SPEEDS)[number];
 
-function Player({ track, name }: { track: Track; name: string }) {
+export function Player({ track, name }: { track: Track; name: string }) {
   const w = useWords();
   const c = w.track;
   const lang = useLang();

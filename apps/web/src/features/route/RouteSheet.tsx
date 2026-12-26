@@ -27,7 +27,7 @@ import { PointField } from './PointField';
 import { VehicleForm } from './VehicleForm';
 import { avoidable, letter, reorder, resetRoute, setLabel, setPoints, useLabels } from './store';
 
-const AVOID: readonly Avoid[] = ['motorway', 'unpaved', 'ferry'];
+const AVOID: readonly Avoid[] = ['motorway', 'unpaved', 'ferry', 'toll'];
 const PROFILE_ICONS: Record<Profile, LucideIcon> = { car: Car, truck: Truck, foot: Footprints, bicycle: Bike };
 const START = { car: 'drive', truck: 'drive', bicycle: 'ride', foot: 'walk' } as const satisfies Record<Profile, string>;
 const NO_ROUTE = new Set(['no_route', 'point_too_far', 'outside_coverage']);

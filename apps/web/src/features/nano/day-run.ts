@@ -16,6 +16,7 @@ import { go, MAX_POINTS } from '../../lib/nav';
 import { download } from '../../lib/share';
 import { mapArea } from '../../map/controller';
 import { setLabel } from '../route/store';
+import { lastRound } from './day-last';
 import type { DayAsk } from './day-words';
 import DayView from './DayView';
 import { eachOf, type Point, pointsOf } from './day-find';
@@ -233,6 +234,8 @@ export async function carry(d: Doing, ask: DayAsk) {
     ],
   };
   d.answer(answer);
+  // What comes after the first place may be planned anew when one is late.
+  lastRound.set({ courses: [{ start: first.point, from: first.leave, home: home && first.point, stops: rows.slice(1).map((r) => ({ point: r.point, arrive: r.arrive, leave: r.leave, load: 1, window: null })) }], until: Math.max(span.to, last.leave), stay, capacity: null, profile: ask.profile });
 
   // The words stand while the camera goes along the way.
   const stops = [...rows.map((r) => r.point.at), ...(home ? [first.point.at] : [])];
