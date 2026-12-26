@@ -2,6 +2,7 @@ import type { Bounds, Language, LngLat } from '@jafari/maps';
 import { className } from '../../i18n/classes';
 import { nanoDict } from '../../i18n/nano';
 import { type AnswersDict, answersDict } from '../../i18n/nano-answers';
+import { mindDict } from '../../i18n/nano-mind';
 import { dayTime, num } from '../../i18n/plural';
 import { makeFormat } from '../../i18n/quantities';
 import { unitName } from '../../i18n/units';
@@ -17,9 +18,11 @@ import { sky } from '../sky/store';
 import { fieldOf, modelsOf } from '../weather/store';
 import { CITIES, citiesOf, type City, GIANTS, isIn } from './cities';
 import { countries, eventName, eventsNear, type Fact, factsOf, factText, find, forecastAt, isSummit, magnitude, peopleIn, type Place, squareAround, WORLD_STATISTICS } from './facts';
+import { isChosen } from './doubt';
+import type { Told } from './known';
 import { ahead, DANGERS, type Event, type Hour, hoursOf, judge, type Known, outing, outlook, pack } from './judge';
 import { forms, type Topic } from './plan';
-import { type CityBy, continentIn, isQuestion, type Measure, type Question, readQuestionText } from './questions';
+import { type CityBy, continentIn, type Explained, isQuestion, type Measure, type Question, readQuestionText } from './questions';
 import { nano } from './store';
 import { SUMMITS, type Summit, summitOf } from './summits';
 import type { Answer, Doing, Reader } from './turns';
@@ -34,6 +37,15 @@ interface Said {
 }
 /** The map does not know the place. */
 class Missing extends Error {}
+/** Too large for one number: a map of it says more. */
+class Wide extends Error {
+  constructor(
+    readonly place: Place,
+    readonly topic: Topic | null,
+  ) {
+    super(place.name);
+  }
+}
 /** There are no such data on this server. */
 class NoData extends Error {}
 
@@ -99,7 +111,7 @@ export function landIn(name: string, units: readonly Territory[]): Territory | n
 }
 
 const shapes = () => getBorders(WORLD_STATISTICS, datasetId()).catch(() => ({}) as Awaited<ReturnType<typeof getBorders>>);
-async function countryOf(name: string, lang: Language): Promise<Place | null> {
+export async function countryOf(name: string, lang: Language): Promise<Place | null> {
   const s = await countries();
   const land = s && landIn(name, s.units);
   if (!land) return null;
@@ -111,6 +123,7 @@ const cityOf = (name: string) => {
   return CITIES.find((c) => Object.values(c.names).some((n) => as.has(plain(n))));
 };
 export async function placeOf(name: string, d: Doing): Promise<Place> {
+  if (d.chosen?.place && isChosen(name, d.chosen)) return d.chosen.place;
   const summit = summitOf(name);
   if (summit) return summitPlace(summit, d);
   const city = cityOf(name);
@@ -172,6 +185,10 @@ export interface Area {
 export async function areaOf(p: Place, km: number, coast = 0): Promise<Area> {
   const shape = p.land && (await shapes())[p.land.code];
   if (shape) return { box: boxOf(shape, coast / 60), has: (x) => inside(x, shape) || (coast > 0 && near(x, shape, coast)) };
+  if (p.wide && p.bounds) {
+    const [w, s, e, n] = p.bounds;
+    return { box: p.bounds, has: ([lon, lat]) => lat >= s && lat <= n && ((lon >= w && lon <= e) || lon + 360 <= e) };
+  }
   return { box: squareAround(p.at, km * 2), has: (x) => haversine(p.at, x) <= km * 1000 };
 }
 /** Fine enough for a group of marks to lie on one side of a border. */
@@ -282,6 +299,7 @@ async function weather(q: Extract<Question, { is: 'weather' }>, d: Doing): Promi
   const { weather: w, ...say } = answersDict[lang];
   const p = await placeOr(q.where, d);
   if (p.land) return weatherIn(p, q.day, d);
+  if (p.wide) throw new Wide(p, q.about === 'all' ? 'weather' : q.about);
   const f = await forecastAt(p.at, signal);
   if (!f) throw new NoData();
   const now = Date.now();
@@ -394,6 +412,7 @@ async function people(where: string, d: Doing): Promise<Said> {
     });
     return { answer: { title: say.peopleOf(p.name, num(lang, now.value)), text: old ? say.growth(`${now.year - 10}`, num(lang, old)) : '', rows, note: say.bank(`${now.year}`) }, places: [p], topic: 'population' };
   }
+  if (p.wide) throw new Wide(p, 'population');
   const tag = await residents(p.name, p.at, d);
   if (tag) return { answer: { title: say.peopleOf(p.name, num(lang, tag.n)), text: say.tagged, note: '© OpenStreetMap' }, places: [p], topic: 'population' };
   const around = await peopleIn(p.at, 20, signal);
@@ -534,6 +553,7 @@ async function height(where: string, d: Doing): Promise<Said> {
   const say = answersDict[d.lang];
   const p = await placeOf(where, d);
   if (p.class === 'country') return { answer: say.cannot };
+  if (p.wide) throw new Wide(p, null);
   const h = await heightOf(p, d);
   return { answer: { title: say.height(p.name, metres(d.lang, h)), text: p.height ? '' : say.heightText, note: p.height ? say.heights : say.relief }, places: [p] };
 }
@@ -571,7 +591,7 @@ async function risk(where: string | null, d: Doing): Promise<Said> {
     const k = KIND[of];
     if (!loaded(summary.sources, k.kind).length) return null;
     const as = (e: Happening, km: number): Event => ({ at: e.position, value: e.value, level: e.level, km, name: quakeName(e, lang) });
-    if (!p.land) {
+    if (!p.land && !p.wide) {
       const near = await twice(() => eventsNear(p.at, k.km, k.kind, k.days, signal));
       return near && { n: near.list.length, events: near.list.map((e) => as(e, haversine(p.at, e.position) / 1000)) };
     }
@@ -582,14 +602,14 @@ async function risk(where: string | null, d: Doing): Promise<Said> {
     return { n: Math.max(n, list.length), events: list.map((e) => as(e, km(e))) };
   };
   const found = await Promise.all(kinds.map((k) => about(k).catch((e) => (isAbort(e) ? Promise.reject(e) : null))));
-  const f = p.land ? null : await forecastAt(p.at, signal);
+  const f = p.land || p.wide ? null : await forecastAt(p.at, signal);
   const known = { ...Object.fromEntries(kinds.map((k, i) => [k, found[i]])), weather: f && outlook(ahead(hoursOf(f), Date.now(), 72)) } as Known;
   const { findings, unknown } = judge(known);
   if (!findings.length) throw new NoData();
   const worst = findings.filter((x) => x.rank === findings[0]!.rank && x.rank !== 'calm');
   const names = worst.map((x) => say.names[x.of]).join(', ');
   const rank = findings[0]!.rank;
-  const missing = unknown.filter((x) => !(p.land && x === 'weather'));
+  const missing = unknown.filter((x) => !((p.land || p.wide) && x === 'weather'));
   const w = known.weather;
   const rows = findings.map((x) => {
     const place = x.worst && x.n ? asPlace(x.worst.name || say.names[x.of], x.worst.at, x.of === 'volcanoes' ? 'volcano' : 'event') : undefined;
@@ -618,7 +638,7 @@ async function packing(where: string | null, d: Doing): Promise<Said> {
   const { pack: say, weather: w, ...words } = answersDict[lang];
   const p = await placeOr(where, d);
   // One forecast does not fit a whole country.
-  if (p.class === 'country') return { answer: { title: words.cannot.title, text: words.risk.askCity }, places: [p] };
+  if (p.class === 'country' || p.wide) return { answer: { title: words.cannot.title, text: words.risk.askCity }, places: [p] };
   const [f, h] = await Promise.all([forecastAt(p.at, signal), heightOf(p, d).catch((e) => (isAbort(e) ? Promise.reject(e) : null))]);
   const now = Date.now();
   const o = f && outlook(ahead(hoursOf(f), now, 72));
@@ -642,6 +662,7 @@ async function going(q: Extract<Question, { is: 'when' }>, d: Doing): Promise<Sa
   // In a country, its first city.
   const city = said.land && citiesOf(said.land.code)[0];
   const p = city ? asPlace(city.names[lang], city.at) : said;
+  if (p.wide) return { answer: { title: words.cannot.title, text: words.risk.askCity }, places: [p] };
   const f = await forecastAt(p.at, signal);
   if (!f) throw new NoData();
   const o = outing(hoursOf(f), p.at[0], Date.now(), q.day);
@@ -665,6 +686,7 @@ async function about(where: string, d: Doing): Promise<Said> {
   const { lang, signal } = d;
   const say = answersDict[lang].place;
   const p = await placeOf(where, d);
+  if (p.wide) throw new Wide(p, null);
   const facts: Fact[] = await factsOf(p, lang, signal);
   const tag = p.land || isSummit(p) ? null : await residents(p.name, p.at, d).catch((e) => (isAbort(e) ? Promise.reject(e) : null));
   if (!facts.length && !tag) throw new NoData();
@@ -697,7 +719,7 @@ async function say(q: Question, d: Doing): Promise<Said> {
     case 'when': return going(q, d);
     case 'why': {
       if (!q.id) return { answer: (await freely(d)) ?? words.cannot };
-      const [title, text] = words.explain[q.id];
+      const [title, text] = q.id in words.explain ? words.explain[q.id as Explained] : mindDict[d.lang].explain[q.id as Told];
       return { answer: { title, text, note: words.short }, topic: SHOWN[q.id] ?? null };
     }
   }
@@ -726,6 +748,7 @@ async function act(q: Question, d: Doing) {
     if (isAbort(e) || d.signal.aborted) throw e;
     // The plan says it in the same words as for a flight.
     if (e instanceof Missing) return d.run({ do: 'fly', places: [e.message], topic: null });
+    if (e instanceof Wide) return d.run({ do: e.topic ? 'show' : 'fly', places: [e.place.name], topic: e.topic }, [e.place]);
     if (!(e instanceof NoData)) console.error(e);
     said = { answer: words.noData };
   }
@@ -736,6 +759,8 @@ async function act(q: Question, d: Doing) {
 }
 
 /** Questions about the data: the coldest city, is it dangerous there, what to take along. */
+/** An answer to a question that Jafari Nano has recognized. */
+export const answerTo = (q: Question, d: Doing) => act(q, d);
 export const readQuestion: Reader = (text) => {
   const q = readQuestionText(text);
   return q && ((d) => act(q, d));

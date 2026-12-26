@@ -16,6 +16,7 @@ import { type Fact, factText } from './facts';
 import FilmPanel from './FilmPanel';
 import { isFilming, useFilm } from './film-store';
 import KeepButtons, { SavedList } from './KeepButtons';
+import Next from './Next';
 import { samplesOf } from './samples';
 import { again, closeNano, halt, isMoving, leaveShow, openLinked, pause, show, skip } from './show';
 import OwnFile, { OwnOnMap, OwnPlate } from './OwnFile';
@@ -209,6 +210,7 @@ function Words() {
           <FilmPanel />
         ) : done ? (
           <>
+            <Next />
             {making.url && (
               <a className="jm-btn jm-btn--primary" href={making.url} download={making.file}>
                 <Download size={18} aria-hidden />

@@ -13,6 +13,7 @@ import FilmPanel from './FilmPanel';
 import { useFilm } from './film-store';
 import KeepButtons from './KeepButtons';
 import { again, halt, show } from './show';
+import Next from './Next';
 import { useNano } from './store';
 import type { Answer } from './turns';
 import './answer.css';
@@ -81,8 +82,8 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
                       <MapPin size={16} aria-hidden />
                       {cells}
                     </button>
-                  ) : r.ask ? (
-                    <button type="button" onClick={() => void show(r.ask!)}>
+                  ) : r.run || r.ask ? (
+                    <button type="button" onClick={() => (r.run ? r.run() : void show(r.ask!))}>
                       {cells}
                       <ChevronRight size={16} aria-hidden />
                     </button>
@@ -98,6 +99,7 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
         {answer.note && <p className="nano__source">{answer.note}</p>}
       </div>
       {filming ? <div className="nano__do answer__do"><FilmPanel /></div> : <div className="nano__do answer__do">
+        {!showing && <Next />}
         {!showing && answer.actions?.map((a, i) => (
           <Button key={a.label} variant={i ? 'secondary' : 'primary'} icon={a.icon} onClick={a.run}>
             {a.label}

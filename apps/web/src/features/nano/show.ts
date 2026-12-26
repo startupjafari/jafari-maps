@@ -3,6 +3,7 @@ import { t } from '../../i18n';
 import { talkDict } from '../../i18n/nano-talk';
 import { className } from '../../i18n/classes';
 import { nanoDict } from '../../i18n/nano';
+import { mindDict } from '../../i18n/nano-mind';
 import { getRoute, isAbort, nearestSettlement, type Route } from '../../lib/api';
 import type { CatalogLayer } from '../../lib/catalog';
 import { datasets } from '../../lib/data';
@@ -16,7 +17,7 @@ import { makeFormat } from '../../i18n/quantities';
 import type { Happening } from '../command/model';
 import { sky } from '../sky/store';
 import { chooseTime, isForecast, time } from '../weather/store';
-import { answerFreely, readQuestion } from './answers';
+import { answerFreely, answerTo, countryOf, readQuestion } from './answers';
 import { readDay } from './ask-day';
 import { readHistory } from './ask-history';
 import { readMine } from './ask-mine';
@@ -26,11 +27,14 @@ import { readWatch } from './ask-watch';
 import { readFilm } from './ask-film';
 import { moveShots, WHOLE } from './camera';
 import { readDialogue, readTalk } from './dialogue';
+import { type Chosen, doubtIn, isChosen } from './doubt';
 import { dropFilm, film, isFilming } from './film-store';
 import { eventName, type Fact, factsOf, find, happenings, magnitude, nearestHour, type Place, squareAround, weatherAt } from './facts';
 import { hourOf, type Light } from './light';
+import { twoOf, wanted } from './meant';
 import { readOwn } from './own';
-import { type Known, type Plan, readSimply, type Topic, understand } from './plan';
+import { type Known, meet, type Plan, readSimply, type Topic, understand } from './plan';
+import { asQuestion } from './questions';
 import { makeRoom, panelRoom, roomFor } from './room';
 import { sampleOf } from './samples';
 import { type Ask, cleanText, portable } from './saved';
@@ -108,7 +112,7 @@ const frame = (b: Bounds) => {
   if (screen) return Math.min(11, Math.max(SPACE, zoomFor(b, (screen.width - screen.left) * 0.86, (screen.height - screen.bottom) * 0.84)));
   const a = mapArea();
   const left = panelRoom();
-  return Math.min(11, Math.max(SPACE, zoomFor(b, (a.width - left) * 0.8, a.height * (left ? 0.76 : 0.62))));
+  return Math.min(11, Math.max(SPACE, zoomFor(b[2] < b[0] ? [b[0], b[1], b[2] + 360, b[3]] : b, (a.width - left) * 0.8, a.height * (left ? 0.76 : 0.62))));
 };
 
 /** How a place is flown to, and what the camera does there. Every shot is one unbroken movement: the planet turns, comes near, and goes on turning. */
@@ -428,9 +432,11 @@ export function reel(): Reel | null {
 const fail = (problem: Problem) => nano.set({ phase: 'idle', problem, stops: [] });
 
 /** The first that knows the request takes it. */
-const READERS: readonly Reader[] = [readFilm, readWatch, readDay, readMine, readOwn, readSite, readStory, readHistory, readDialogue, readQuestion];
+const READERS: readonly Reader[] = [readFilm, readWatch, readDay, readMine, readOwn, readSite, readStory, readHistory];
 /** What these find out is about the user: it is not passed on. */
 const OWN: ReadonlySet<Reader> = new Set([readWatch, readMine, readOwn]);
+/** These come after a doubt is cleared, and read what is meant instead of what was said. */
+const LATER: readonly Reader[] = [readDialogue, readQuestion];
 /** The last request that was shown; forgotten when Nano is closed. */
 let last: Turn | null = null;
 const ROUTE = 'nano-route';
@@ -444,8 +450,8 @@ export const again = () => asked && void show(...asked);
 type Asked = Plan & { known?: readonly (Place | undefined)[]; light?: Light };
 
 /** From the words to the end of the show. `ready`: a plan or places that need no thinking. */
-/** `ask`: how it is kept, when that is known. */
-export async function show(text: string, ready?: Asked | { names: string; list: readonly Known[] }, ask?: Ask) {
+/** `ask`: how it is kept, when that is known. `chosen`: what a name in it means, when that was asked. */
+export async function show(text: string, ready?: Asked | { names: string; list: readonly Known[] }, ask?: Ask, chosen?: Chosen) {
   const { map } = mapState.get();
   if (!map) return;
   leaveShow();
@@ -454,7 +460,8 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
   // Words of an example mean the same wherever they come from.
   ready ??= sampleOf(text);
   ask ??= { text, ...(ready && 'do' in ready && !sampleOf(text) && { plan: portable(ready) }) };
-  asked = [text, ready, ask];
+  asked = [text, ready, ask, chosen];
+  turner = null;
   const said = nano.get();
   // What came from a file of the user is not passed on.
   const before = last && { ...last, stops: said.stops.filter((s) => !s.place?.facts), answer: said.answer?.own ? null : said.answer };
@@ -464,13 +471,18 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
   const lang = settings.get().language;
   nano.set({ ...START, open: true, down: nano.get().down, text, ask, phase: 'thinking' });
   document.documentElement.toggleAttribute('data-show', true);
+  /** The rest is offered when the first thing is done. */
+  const two = ready ? null : twoOf(wanted(text));
+  const meant = ready ? text : (two?.first ?? wanted(text));
+  const picked = (name: string) => (chosen?.place && isChosen(name, chosen) ? chosen.place : undefined);
   let turning: Promise<void> = Promise.resolve();
   /** Where the camera was before it went up to the planet to wait. */
   let left: Camera | null = null;
+  let hurry = () => {};
   /** From a plan to the end of its show. */
   const carry = async (plan: Plan, known: readonly (Place | undefined)[] = [], light?: Light) => {
     const { topic } = plan;
-    const found = await Promise.all(plan.places.map((p, i) => known[i] ?? find(p, lang, topic, signal).catch((e) => (isAbort(e) ? Promise.reject(e) : null))));
+    const found = await Promise.all(plan.places.map((p, i) => known[i] ?? picked(p) ?? find(p, lang, topic, signal).catch((e) => (isAbort(e) ? Promise.reject(e) : null))));
     if (signal.aborted) return;
     const places = found.filter((p) => p !== null);
     // What was added to the last request is what it is about: without it there is nothing new to show.
@@ -526,7 +538,7 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
       return nano.set({ phase: 'done' });
     }
     const doing: Doing = {
-      map, text, lang, signal, last: before,
+      map, text, lang, signal, last: before, chosen,
       async tour(places, topic, versus = false) {
         dress(topic);
         // What came from a file of the user is not gone on from: it would be passed on.
@@ -623,35 +635,66 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
     const finish = () => {
       if (!signal.aborted && !nano.get().problem) nano.set({ phase: 'done', there: true });
     };
-    let act: ReturnType<Reader> = null;
-    for (const r of ready ? [] : READERS) {
-      act = r(text, lang, before);
-      if (!act) continue;
+    /** Most answers are there at once. For the others the planet comes to the middle and turns. */
+    const from = map.camera();
+    const slow = setTimeout(() => {
+      if (signal.aborted || turner || !['thinking', 'looking'].includes(nano.get().phase) || nano.get().answer) return;
+      lift(map, 'line');
+      if (from.zoom >= 3) left = from;
+      turning = orbit(map, signal);
+    }, from.zoom < 3 ? 350 : 700);
+    hurry = () => clearTimeout(slow);
+    let other: ReturnType<Reader> = null;
+    for (const r of ready || chosen ? [] : READERS) {
+      other = r(text, lang, before);
+      if (!other) continue;
       if (OWN.has(r)) nano.set({ ask: (ask = { ...ask, own: true }) });
       break;
     }
-    if (act) {
+    if (other) {
       nano.set({ phase: 'looking' });
-      // Most answers are there at once. For the others the planet comes to the middle and turns.
-      const from = map.camera();
-      const slow = setTimeout(() => {
-        if (signal.aborted || nano.get().phase !== 'looking' || nano.get().answer) return;
-        lift(map, 'line');
-        if (from.zoom >= 3) left = from;
-        turning = orbit(map, signal);
-      }, from.zoom < 3 ? 350 : 700);
-      try {
-        await act(doing);
-      } finally {
-        clearTimeout(slow);
-      }
+      await other(doing);
       return finish();
     }
-    lift(map, 'line');
-    turning = orbit(map, signal);
-    const read = ready ? { plan: ready, ms: null, down: nano.get().down } : await understand(text, lang, signal, last);
+    doing.text = meant;
+    if (!ready && !chosen) {
+      // The index answers at once; when it does not, the request is read without it.
+      await Promise.race([meet(meant, lang, signal), wait(2500, signal)]).catch(() => {});
+      if (signal.aborted) return;
+      const doubt = doubtIn(meant, lang);
+      if (doubt && 'chosen' in doubt) doing.chosen = chosen = doubt.chosen;
+      else if (doubt) {
+        const rows = doubt.rows.map((r) => ({ name: r.name, value: r.value, run: () => void show(text, r.plan, undefined, r.chosen) }));
+        doing.answer({ title: mindDict[lang].which, text: '', rows });
+        return finish();
+      }
+    }
+    if (chosen && !chosen.place) {
+      nano.set({ phase: 'looking' });
+      chosen = { ...chosen, place: await countryOf(chosen.name, lang) ?? (await find(chosen.name, lang, null, signal)) };
+      if (signal.aborted) return;
+      doing.chosen = chosen;
+    }
+    if (two) nano.set({ next: two.next });
+    const act = ready ? null : (LATER.map((r) => r(meant, lang, before)).find((x) => x) ?? null);
+    if (act) {
+      nano.set({ phase: 'looking' });
+      await act(doing);
+      return finish();
+    }
+    hurry();
+    if (!turner) {
+      lift(map, 'line');
+      turning = orbit(map, signal);
+    }
+    const read = ready ? { plan: ready, ms: null, down: nano.get().down } : await understand(meant, lang, signal, last);
     if (signal.aborted) return;
     nano.set({ ms: read.ms, down: read.down ?? nano.get().down, phase: 'looking' });
+    const question = 'ask' in read && read.ask ? asQuestion(read.ask, read.plan?.places ?? [], meant) : null;
+    if (question) {
+      await answerTo(question, doing);
+      return finish();
+    }
     if (!read.plan) return (await answerFreely(doing)) ? finish() : fail('notUnderstood');
     asked = [text, read.plan, ask];
     // The least of a pause: a planet that only twitches is worse than one that turns.
@@ -663,6 +706,7 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
     // The map was taken by hand: what was said stays, and so does the map.
     nano.set({ phase: nano.get().stops.length ? 'done' : 'idle', there: true, ...(!(e instanceof Left) && !nano.get().stops.length && { problem: 'notUnderstood' as const }) });
   } finally {
+    hurry();
     if (run === mine) {
       if (nano.get().phase === 'idle') playing?.stop();
       document.documentElement.toggleAttribute('data-show', false);

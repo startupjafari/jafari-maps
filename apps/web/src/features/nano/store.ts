@@ -45,7 +45,9 @@ interface State {
   ask: Ask | null;
   /** Stands in the line and waits for the user. */
   draft: string;
+  /** The second thing that was asked for in the same words. */
+  next: string | null;
 }
-export const START: State = { open: false, phase: 'idle', text: '', stops: [], index: 0, there: false, paused: false, versus: false, problem: null, ms: null, down: false, events: [], answer: null, ask: null, draft: '' };
+export const START: State = { open: false, phase: 'idle', text: '', stops: [], index: 0, there: false, paused: false, versus: false, problem: null, ms: null, down: false, events: [], answer: null, ask: null, draft: '', next: null };
 export const nano = createStore<State>(START);
 export const useNano = <R>(select: (s: State) => R) => useStore(nano, select);
