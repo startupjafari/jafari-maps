@@ -55,6 +55,8 @@ function without(text: string): string {
   s = s.replace(/(^|[\s,])(?:not|no)\s+(?:the\s+)?\S+(?:\s\S+)?\s*,?\s+but\s+(?=\S)/gi, '$1');
   // "Швецияны іздеп едім, Швейцария емес".
   s = s.replace(/\s*,\s*\S+(?:\s\S+)?\s+емес[\s.!]*$/i, (m, at: number) => (says(s.slice(0, at)) ? '' : m));
+  // "Dominica, not the Dominican Republic".
+  s = s.replace(/\s*,\s*(?:а\s+)?(?:не|not)\s+(?:the\s+)?[^,.;!?]+[.!]?$/i, (m, at: number) => (says(s.slice(0, at)) && !ASKS.test(m) ? '' : m));
   // "Рим вместо Парижа", "Dublin instead of London".
   s = s.replace(/\s*,?\s+(?:вместо|а не|но не|instead of|rather than|but not|and not|без|кроме|without|except)\s+(?:the\s+)?[^,.;!?]+?(?=\s+(?:и|а|но|and|but|потом|then)\s|[,.;!?]|$)/gi, (m, at: number) => (says(s.slice(0, at)) ? '' : m));
   // "Нигерия мне не нужна, я просил Нигер."

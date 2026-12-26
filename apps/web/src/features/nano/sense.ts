@@ -32,7 +32,7 @@ const WEAK: readonly [Topic, RegExp][] = [
   ['heritage', w('всемирн\\S* наслед|охраняем\\S* памятник|дуниежузилик мура|мурасы|world heritage|heritage')],
   ['air', w('дымк|надым|смог|атмосфер|чем .*дыш|дыша|вонь|загазован|пыльно|тутин|шан(?![\\p{L}])|ауасы|ауа .*(?:таза|лас|кир)|haz[ey]|fumes|smoky|breathe|clean(?:er|est)? air|dirty air|aqi')],
   ['population', w('густо .*(?:жив|насел)|где .*(?:живут|живет) (?:люди|больше|народ)|расселен|плотност|(?:адам|халык) .*(?:тыгыз|коныстан)|where (?:do|does|are) .*people .*(?:live|living)|densely|crowded')],
-  ['weather', w('на улице|прогноз|синоптик|кун райы|ауа ?райы|далада|болжам|conditions|outside like|like outside|outlook|climate (?:now|today)')],
+  ['weather', w('кун калай|на улице|прогноз|синоптик|кун райы|ауа ?райы|далада|болжам|conditions|outside like|like outside|outlook|climate (?:now|today)')],
 ];
 export const weakTopic = (folded: string): Topic | null => WEAK.find(([, r]) => r.test(folded))?.[0] ?? null;
 export const WEAK_WORDS = WEAK;
@@ -40,7 +40,7 @@ export const WEAK_WORDS = WEAK;
 /** What is asked, when no plain word of a question tells it. `two`: it is about two places. */
 export type Sense = 'help' | 'thanks' | 'hello' | 'none' | 'why' | 'when' | 'pack' | 'risk' | 'summits' | 'height' | 'higher' | 'far' | 'people' | 'quake';
 const SENSES: readonly [Sense, RegExp, 'one' | 'two' | 'none' | 'any'][] = [
-  ['none', w('(?:книг|фильм|сериал|рецепт|айфон|book|movie|song|recipe|iphone)\\S*|приготовить на|писир|включи музык|домашк|ноутбук|laptop|homework|жумысымды|сколько будет|посчитай|придума|сочини|загада|анекдот|кто (?:выиграл|победил)|счет матч|выиграл|гороскоп|(?:косу|алу|болу|кобейт)\\S* канша (?:бол|тен)|болсек|кoбейтсек|тилек|шумак|жазып бер|жумбак|айтысайык|who won|(?:what|how much) is \\d|\\d+ (?:times|plus|minus|divided)|write me|name for my|knock knock|bored|lonely|маган серик|ишим пыс|скучно|make me (?:laugh|a sandwich)'), 'none'],
+  ['none', w('(?:матч|кино|jazz|jokes?|play (?:some|me|a)|ауда?рып бер|книг|фильм|сериал|рецепт|айфон|book|movie|song|recipe|iphone)\\S*|приготовить на|писир|включи музык|домашк|ноутбук|laptop|homework|жумысымды|сколько будет|посчитай|придума|сочини|загада|анекдот|кто (?:выиграл|победил)|счет матч|выиграл|гороскоп|(?:косу|алу|болу|кобейт)\\S* канша (?:бол|тен)|болсек|кoбейтсек|тилек|шумак|жазып бер|жумбак|айтысайык|who won|(?:what|how much) is \\d|\\d+ (?:times|plus|minus|divided)|write me|name for my|knock knock|bored|lonely|маган серик|ишим пыс|скучно|make me (?:laugh|a sandwich)'), 'none'],
   ['thanks', w('спасибо|спасиб|благодар|мерси|от души|рахме+т|рак?хме+т|рахмет|ракме+т|алгыс|разы бол|thanks?|thx|appreciated?|cheers|grateful|you.?re the best'), 'none'],
   ['hello', w('привет|здравств|здорово|доброго|хай(?![\\p{L}])|салют|кеш жарык|кайырлы|салем|ассалау|hiya|howdy|hey|hello|hi(?![\\p{L}])|greetings|what.?s up|sup(?![\\p{L}])|how are you|how.?s it going|good (?:morning|evening|afternoon|day)|калайсы[нз]|калын калай|как (?:ты|дела|жизнь|настроение)|танысайык|давай знакомиться'), 'none'],
   ['help', w('(?:твои|у тебя|ты|тебе|тебя) .*(?:возможност|помо[чг]|уме|спрос|задат|функци|польз)|что .*(?:умеешь|спросить|спрашивать)|как (?:тобой|этим|тут|здесь|это) .*(?:польз|работ)|(?:саган|сеннен|сен) .*(?:сурак|сурау|истей|комек|бил)|калай (?:колдан|пайдалан)|не истей ал|кандай (?:комек|мумкиндик)|(?:what|which) .*(?:ask|you)(?![\\p{L}]).*(?:do|you|able|capable|good for|offer)?|capable of|how (?:does|do) (?:this|you|it)(?: thing| app| map)? work|how do i use'), 'none'],

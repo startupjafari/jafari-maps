@@ -52,6 +52,6 @@ describe('a doubt', () => {
     const all = [...requests, ...exam, ...practice];
     const asked = all.filter((r) => { const d = doubtIn(twoOf(wanted(r.text))?.first ?? wanted(r.text), r.lang as 'ru'); return d && 'rows' in d; });
     // Each of these has two places that it may mean.
-    expect(asked.map((r) => r.text)).toEqual(['tell me something about Georgia', 'маган балхашты корсетши', 'Байқоңырға апар']);
+    expect(asked.map((r) => r.text)).toEqual(['tell me something about Georgia', 'маган балхашты корсетши', 'Байқоңырға апар', 'Конгодағы вулкандарды көрсетші']);
   });
 });

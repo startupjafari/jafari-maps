@@ -46,7 +46,7 @@ const PEAKS = /(?:сам\S* высок\S*|высочайш\S*|велик\S*) (?:
 export function placesOf(low: string, spotted: readonly Spotted[], lang: Language): { names: string[]; topic: 'volcanoes' | null } | null {
   const of = spotted.length === 1 ? spotted[0]!.of : null;
   if (spotted.length > 1) return null;
-  if (CAPITAL.test(low) && of?.is !== 'land') {
+  if (CAPITAL.test(low) && (of?.is !== 'land' || /(?:central|south|north|latin) america|(?:центр|южн|северн|латин)\S* америк/.test(low))) {
     const codes = CAPITALS.find(([r]) => r.test(low))?.[1];
     const names = codes?.split(' ').flatMap((c) => capitalByCode(c, lang) ?? []) ?? [];
     return names.length > 1 ? { names, topic: null } : null;

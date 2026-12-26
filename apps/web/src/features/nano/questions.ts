@@ -294,6 +294,8 @@ function byRules(text: string): Question | null {
     const land = /(^| )(стран\S*|государств\S*|ел|елі|елд\S*|мемлекет\S*|country|countries)( |$)/.test(low);
     const city = /(^| )(город\S*|қала\S*|city|cities|town)( |$)/.test(low);
     if (by && !land) return { is: 'cities', by, where: nameIn(text, drop), n };
+    // "Show the largest cities" is a tour.
+    if (/қалаларды.*(көрсет|арала)|қалаларын.*(көрсет|арала)/.test(low)) return null;
     if (city && /больш|крупн|населен|многолюд|үлкен|ірі|халқы|халық|big|large|popul/.test(low)) return { is: 'cities', by: 'people', where: nameIn(text, drop), n };
     const measure = MEASURES.find(([, r]) => r.test(low))?.[0];
     if (land && measure) return { is: 'lands', by: measure, least: LEAST.test(low), among: continentIn(low), n };
