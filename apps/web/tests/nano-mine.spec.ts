@@ -26,7 +26,7 @@ export class World {
       r.fulfill({ json: { id: 's1', layer: 'storm', names: { ru: 'Вымысел' }, category: null, position: [70, 44], props: [{ id: 'gale', names: { ru: 'Ветер от 17 м/с' }, unit: 'km', value: '300/250/200/350' }] } }));
     await page.route(/\/api\/v1\/catalog\/objects\?.*layers=storm\b/, (r) => {
       const cone = [[[70, 44], [75, 48], [79, 50], [80, 52], [74, 53], [70, 51], [70, 44]]];
-      return r.fulfill({ json: { layers: { storm: { total: 1, truncated: false, marks: [], shapes: [{ id: 's1-cone', name: 'Вымысел', category: null, color: null, areas: [cone] }] } } } });
+      return r.fulfill({ json: { layers: { storm: { total: 1, truncated: false, marks: [], shapes: [{ id: 's1-cone', name: 'Вымысел', category: null, color: null, type: 'area', coordinates: [cone] }] } } } });
     });
   }
   async answer(r: Route) {
@@ -212,4 +212,48 @@ test('a town is watched by its name', async ({ page }) => {
   await answer(page).getByRole('button', { name: 'Следить, пока открыта страница' }).click();
   await ask(page, 'перестань следить за Карагандой');
   await expect(answer(page)).toContainText('Больше не слежу: Караганда');
+});
+
+test('the brief of the morning: danger first, what is not known, offered again tomorrow', async ({ page }) => {
+  test.setTimeout(300_000);
+  const world = new World();
+  world.sources = world.sources.map((s) => (s.kind === 'volcano' ? { ...s, status: 'no_data', version: null, fetched: null, observed: null } : s));
+  const { told } = await open(page, world);
+  await ask(page, 'утренняя сводка');
+  await expect(answer(page)).toContainText('Для сводки нужны ваши места', { timeout: 60_000 });
+  await shops(page);
+  await ask(page, 'что сегодня по моим объектам?');
+  await expect(answer(page)).toContainText('Сводка на', { timeout: 60_000 });
+  await expect(answer(page)).toContainText('Проверено: 4 объекта');
+  await expect(answer(page)).toContainText(/Чего не знаем: [^.]*извержения/i);
+  // Two fires, and the shock of 5.2 that is 260 km from one of them.
+  await expect(answer(page)).toContainText('Вымысел Алматы');
+  await expect(answer(page)).toContainText('ECMWF');
+  const saved = page.waitForEvent('download', { timeout: 120_000 });
+  await answer(page).getByRole('button', { name: 'Отчёт PDF' }).click();
+  const file = await saved;
+  if (process.env.SHOTS) await file.saveAs(`${process.env.SHOTS}/brief.pdf`);
+  expect(readFileSync((await file.path())!).subarray(0, 5).toString()).toBe('%PDF-');
+  await answer(page).getByRole('button', { name: 'Предлагать каждый день' }).click();
+  await expect(answer(page)).toContainText('при первом открытии карты за день. Считает');
+  if (process.env.SHOTS)
+    for (const theme of THEMES)
+      for (const [width, height] of [[412, 860], [1280, 720]] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.setViewportSize({ width, height });
+        await page.waitForTimeout(2500);
+        for (const part of ['h2', '.brief']) {
+          await answer(page).locator(part).first().scrollIntoViewIfNeeded();
+          await page.screenshot({ path: `${process.env.SHOTS}/brief-${part.replace('.', '')}-${theme}-${width}.png` });
+        }
+      }
+
+  await page.reload();
+  await expect(page.getByText('Готовим карту')).toBeHidden({ timeout: 90_000 });
+  await page.waitForTimeout(3000);
+  await expect(page.locator('.jm-toaster')).not.toContainText('сводка готова');
+  await page.evaluate(() => localStorage.setItem('jm.nanoBrief', JSON.stringify({ on: true, day: '2020-01-01' })));
+  await page.reload();
+  await expect(page.locator('.jm-toaster')).toContainText('Утренняя сводка', { timeout: 90_000 });
+  expect(told.filter((x) => /Вымысел|76[.,]92/.test(x))).toEqual([]);
 });

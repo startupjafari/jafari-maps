@@ -17,6 +17,7 @@ import OwnFile, { OwnOnMap, OwnPlate } from './OwnFile';
 import { nano, type Stop, useNano } from './store';
 import VoiceButtons, { VoiceSwitch } from './VoiceButtons';
 import { stopListening } from './voice-listen';
+import { WatchPlate } from './WatchOnMap';
 import { misheard, stopSpeaking } from './voice-speak';
 import './nano.css';
 
@@ -58,6 +59,7 @@ function Nano() {
       <OwnOnMap />
       <div className="nano__body">
         <div className="nano__panel">
+          <WatchPlate />
           {answer && !busy ? <AnswerCard answer={answer} /> : phase === 'show' || phase === 'done' ? <Words /> : null}
           {busy && <Thinking looking={phase === 'looking'} />}
           {(phase === 'idle' || phase === 'done') && <OwnPlate />}

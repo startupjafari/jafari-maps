@@ -276,6 +276,8 @@ export const deleteWatch = (id: string) => api(`/watches/${id}`, { method: 'DELE
 export interface Alert extends Happening {
   alert: string;
   watch: string;
+  /** The id of the rule. */
+  rule: string;
   opened: number;
   /** The level has grown since it was opened. */
   raised: number | null;
@@ -294,7 +296,7 @@ export type AlertState = (typeof ALERT_STATES)[number];
 const alert = (a: Record<string, unknown>): Alert[] =>
   happening(a).map((e) => {
     const [ack, acked] = [a.acknowledged, isObject(a.acknowledged) ? timeOf(a.acknowledged.at) : null];
-    return { ...e, alert: text(a.id), watch: isObject(a.watch) ? text(a.watch.name) : '', opened: timeOf(a.opened) ?? e.at, raised: timeOf(a.raised), ended: timeOf(a.ended), acked: isObject(ack) && acked !== null ? { at: acked, by: text(ack.by) } : null };
+    return { ...e, alert: text(a.id), watch: isObject(a.watch) ? text(a.watch.name) : '', rule: isObject(a.watch) ? text(a.watch.id) : '', opened: timeOf(a.opened) ?? e.at, raised: timeOf(a.raised), ended: timeOf(a.ended), acked: isObject(ack) && acked !== null ? { at: acked, by: text(ack.by) } : null };
   });
 export function readAlerts(v: unknown): Alerts {
   const o = isObject(v) ? v : {};
