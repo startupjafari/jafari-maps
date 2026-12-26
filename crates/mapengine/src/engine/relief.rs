@@ -259,12 +259,14 @@ impl Engine {
                 store.tiles.clear();
                 self.contours.clear();
                 self.hills = Arc::default();
+                self.warm = false;
                 self.renderer.drop_raised();
             }
             return Vec::new();
         }
         let raised = self.surface > 0.0 || self.relief.surface;
         if !raised {
+            self.warm = false;
             self.renderer.drop_raised();
         }
         let places = store.places(view, view.ground().is_some());
