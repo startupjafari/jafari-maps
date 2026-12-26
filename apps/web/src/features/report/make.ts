@@ -3,7 +3,7 @@ import textUrl from '../../../../../crates/mapengine/assets/Inter-Medium-subset.
 import boldUrl from '../../../../../crates/mapengine/assets/Inter-SemiBold-subset.ttf?url';
 import { className } from '../../i18n/classes';
 import { nanoDict } from '../../i18n/nano';
-import { reverse } from '../../lib/api';
+import { ApiError, reverse } from '../../lib/api';
 import { getMarks, nameOf } from '../../lib/catalog';
 import { datasets } from '../../lib/data';
 import { formatCoords } from '../../lib/geo';
@@ -46,14 +46,27 @@ async function shoot(map: JafariMap, shots: Shot[], signal: AbortSignal): Promis
   return map.snapshot('image/jpeg', 0.88).then(async (b) => new Uint8Array(await b.arrayBuffer()), () => null);
 }
 
+/** A server that has just started or has much to do says "later": it is asked again, not left out in silence. */
+export async function patiently<T>(ask: () => Promise<T>, signal: AbortSignal, tries = 6): Promise<T | null> {
+  for (let i = 1; ; i++) {
+    try {
+      return await ask();
+    } catch (e) {
+      if (signal.aborted || i >= tries || !(e instanceof ApiError) || e.status !== 503) return null;
+      await new Promise((r) => setTimeout(r, Math.min(3, e.retryAfter ?? 1) * 1000));
+    }
+  }
+}
+
 async function nearbyOf(at: LngLat, lang: Language, signal: AbortSignal) {
   // A question asked at once may be faster than the list of the layers.
   for (let i = 0; i < 20 && !catalogStore.get().catalog && !signal.aborted; i++) await new Promise((r) => setTimeout(r, 250));
   const dataset = datasets.get().current;
   const layers = (catalogStore.get().catalog?.layers ?? []).filter((l) => NEARBY.includes(l.id));
-  if (!dataset || !layers.length) return null;
+  if (!dataset || !catalogStore.get().catalog) return null;
+  if (!layers.length) return [];
   const bbox = squareAround(at, 4);
-  const marks = await getMarks({ dataset: dataset.id, layers: layers.map((l) => l.id), bbox, zoom: 14, among: 1, beside: [], q: '', lang }, signal).catch(() => null);
+  const marks = await patiently(() => getMarks({ dataset: dataset.id, layers: layers.map((l) => l.id), bbox, zoom: 14, among: 1, beside: [], q: '', lang }, signal), signal);
   return marks && layers.map((l) => ({ name: nameOf(l.names, lang, l.id), n: marks[l.id]?.total ?? 0, color: l.color ?? '#2563eb' })).sort((a, b) => b.n - a.n);
 }
 
@@ -82,7 +95,7 @@ export async function reportAbout(place: Place, signal: AbortSignal): Promise<vo
     const rest = Promise.all([
       facts,
       forecastAt(place.at, signal),
-      country ? null : nearbyOf(place.at, lang, signal),
+      country ? [] : nearbyOf(place.at, lang, signal),
       country ? null : Promise.all([eventsNear(place.at, 300, 'earthquake', 30, signal), eventsNear(place.at, 50, 'fire', 1, signal), eventsNear(place.at, 500, 'volcano', 30, signal)]),
       dataset && !country ? reverse(place.at, lang, dataset.id, 1, signal).catch(() => []) : [],
       fontOf(textUrl),

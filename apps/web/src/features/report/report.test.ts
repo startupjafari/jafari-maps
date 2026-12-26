@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { nanoDict } from '../../i18n/nano';
 import type { PointForecast } from '../../lib/catalog';
 import type { Happening } from '../command/model';
+import { ApiError } from '../../lib/api';
+import { patiently } from './make';
 import { type Content, daysOf, layOut } from './pages';
 import { jpegSize, Pdf, readFont } from './pdf';
 
@@ -73,7 +75,7 @@ describe('the file', () => {
   });
   it('says what is not known instead of nothing', async () => {
     const { text } = await open(layOut(content({ lang: 'en', risks: { quakes: null, fires: null, volcanoes: null }, facts: [], nearby: null }), fonts));
-    expect(text.flat()).toContain('No data');
+    expect(text.flat().filter((s) => s === 'No data')).toHaveLength(2);
   });
   it('writes letters it does not have as a question mark', async () => {
     const pdf = new Pdf(fonts, 'x');
@@ -98,4 +100,13 @@ it('leaves out a day the model hardly knows', () => {
   const at = (h: number) => new Date(2026, 0, 1, h).getTime();
   const times = [22, 23, 24, 30, 36, 42].map((h) => ({ at: at(h), values: { temperature: { value: h, from: null }, wind: { value: h / 10, from: null } } }));
   expect(daysOf({ times } as unknown as PointForecast)).toEqual([{ at: at(24), low: 24, high: 42, wind: 4.2 }]);
+});
+
+it('asks a busy server again, and gives up on a refusal', async () => {
+  const { signal } = new AbortController();
+  const busy = vi.fn().mockRejectedValueOnce(new ApiError('overloaded', 503, '', 0)).mockResolvedValue(7);
+  expect(await patiently(busy, signal)).toBe(7);
+  const wrong = vi.fn().mockRejectedValue(new ApiError('bad_request', 400, ''));
+  expect(await patiently(wrong, signal)).toBeNull();
+  expect(wrong).toHaveBeenCalledTimes(1);
 });

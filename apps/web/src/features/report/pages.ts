@@ -19,6 +19,7 @@ export interface Content {
   around: Uint8Array | null;
   facts: Fact[];
   forecast: PointForecast | null;
+  /** `null`: it could not be learnt; empty: nothing to tell. */
   nearby: { name: string; n: number; color: string }[] | null;
   /** `null` in each: it could not be found out. The whole is `null` for a country. */
   risks: { quakes: Around | null; fires: Around | null; volcanoes: Around | null } | null;
@@ -162,6 +163,11 @@ export function layOut(c: Content, fonts: { text: Font; bold: Font }): Pdf {
       pdf.rect(at, y + 13, Math.max(3, (w * x.n) / most), 3, x.color, 1.5);
       if (i % 2 || i === near.length - 1) y += 24;
     });
+  }
+
+  if (!c.nearby) {
+    heading(d.nearby, 20);
+    line(d.unknown);
   }
 
   if (c.risks) {
