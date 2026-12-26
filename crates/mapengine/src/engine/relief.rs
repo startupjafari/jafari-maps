@@ -118,6 +118,17 @@ impl Engine {
         true
     }
 
+    /// Whether the plane of the camera is at the ground of the centre. Before,
+    /// hills seem to be above the eye that are not, and it would move away for
+    /// good.
+    fn stands(&self) -> bool {
+        let ground = self.terrain.as_ref();
+        match ground.and_then(|t| t.height(self.camera.center)) {
+            Some(h) => h == self.base,
+            None => self.terrain_wanted.is_empty(),
+        }
+    }
+
     /// Tells that the dataset has heights in this rectangle.
     pub fn set_terrain(&mut self, min: World, max: World, max_zoom: u8) {
         self.terrain = Some(Store::new(min, max, max_zoom));
@@ -352,7 +363,7 @@ impl Engine {
         // Labels stand on the surface and move with it, the last step included.
         self.place_again |= self.surface != was || self.surface > 0.0 && self.stretch != grown;
         busy |= self.follow_ground(ms);
-        if self.surface > 0.0 && self.animation.is_none() && self.follow {
+        if self.surface > 0.0 && self.animation.is_none() && self.follow && self.stands() {
             self.clear();
         }
         self.dirty |= busy;

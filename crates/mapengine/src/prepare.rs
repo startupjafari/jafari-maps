@@ -2,6 +2,7 @@
 //! sources of labels. Knows nothing about themes, zoom or language, so its
 //! result lives as long as the tile. Runs in a worker thread in browsers.
 
+use crate::cells::{self, Span};
 use crate::style::{self, TUNNEL};
 use crate::triangulate::{Pt, subdivide, triangulate};
 use bytemuck::{Pod, Zeroable};
@@ -118,7 +119,13 @@ pub struct Prepared {
     pub lines: Vec<LineInstance>,
     pub line_ranges: Vec<Range>,
     pub mesh_vertices: Vec<MeshVertex>,
+    /// All roofs, then all walls.
     pub mesh_indices: Vec<u32>,
+    pub roofs: u32,
+    /// Where the elements of the three lists are, in their order.
+    pub fill_spans: Vec<Span>,
+    pub line_spans: Vec<Span>,
+    pub mesh_spans: Vec<Span>,
     pub blocks: Vec<Block>,
     pub labels: Vec<LabelSource>,
     /// Polygons that could not be triangulated (hopelessly tangled input).
@@ -346,7 +353,7 @@ impl Builder {
         self.stroke(LINE_BUILDING, 0, row, &f.parts, 0, false, true);
     }
 
-    fn finish(mut self) -> Prepared {
+    fn finish(mut self, owners: &HashMap<u64, u64>) -> Prepared {
         self.fills.sort_by_key(|f| f.0);
         for (key, row, p, i) in self.fills {
             let base = self.out.fill_vertices.len() as u32;
@@ -359,13 +366,79 @@ impl Builder {
             self.out.fill_indices.extend(i.iter().map(|i| base + i));
             push_range(&mut self.out.fill_ranges, key, start, i.len() as u32);
         }
-        self.lines.sort_by_key(|l| (l.0, l.1));
-        for (n, (key, _, line)) in self.lines.into_iter().enumerate() {
-            self.out.lines.push(line);
-            push_range(&mut self.out.line_ranges, key, n as u32, 1);
+        // Areas lie above each other in their order: only neighbours of one
+        // colour may change places.
+        let out = &mut self.out;
+        let v = &out.fill_vertices;
+        for r in &out.fill_ranges {
+            let part = &mut out.fill_indices[r.start as usize..(r.start + r.count) as usize];
+            let mut at = r.start;
+            let row = |t: &[u32; 3]| v[t[0] as usize].row;
+            for run in part.as_chunks_mut().0.chunk_by_mut(|a, b| row(a) == row(b)) {
+                let row = u32::from(row(&run[0]));
+                cells::sort(run, at, 3, row, &mut out.fill_spans, |t| {
+                    t.map(|i| v[i as usize].pos)
+                });
+                at += run.len() as u32 * 3;
+            }
+        }
+        self.lines.sort_by_key(|l| (l.0, l.1, l.2.row));
+        for part in self
+            .lines
+            .chunk_by(|a, b| (a.0, a.1, a.2.row) == (b.0, b.1, b.2.row))
+        {
+            let start = out.lines.len();
+            out.lines.extend(part.iter().map(|l| l.2));
+            push_range(
+                &mut out.line_ranges,
+                part[0].0,
+                start as u32,
+                part.len() as u32,
+            );
+            sort_lines(&mut out.lines[start..], start as u32, &mut out.line_spans);
+        }
+        // Seen from above the walls have no area, and roofs lie on each other
+        // in the order of the tile: a building and its parts stay together.
+        let v = &out.mesh_vertices;
+        let mut homes: HashMap<u64, [[i16; 2]; 2]> = HashMap::new();
+        for b in &mut out.blocks {
+            let owner = owners.get(&b.id).copied().filter(|o| *o != b.id);
+            b.owner = owner.unwrap_or(0);
+            let own = &v[b.start as usize..(b.start + b.count) as usize];
+            let [lo, hi] = homes
+                .entry(owner.unwrap_or(b.id))
+                .or_insert([[i16::MAX; 2], [i16::MIN; 2]]);
+            for p in own {
+                for k in 0..2 {
+                    lo[k] = lo[k].min(p.pos[k]);
+                    hi[k] = hi[k].max(p.pos[k]);
+                }
+            }
+        }
+        let places: Vec<u32> = (out.blocks.iter())
+            .map(|b| cells::reach(&homes[&if b.owner == 0 { b.id } else { b.owner }]).0)
+            .collect();
+        let all = out.mesh_indices.as_chunks_mut::<3>().0;
+        let wall = |t: &[u32; 3]| v[t[0] as usize].normal[2] <= 0;
+        all.sort_by_key(wall);
+        let roofs = all.partition_point(|t| !wall(t));
+        out.roofs = roofs as u32 * 3;
+        let (tops, sides) = all.split_at_mut(roofs);
+        for (part, first) in [(tops, 0), (sides, out.roofs)] {
+            cells::sort_by(part, first, 3, 0, &mut out.mesh_spans, |t| {
+                let block = out.blocks.partition_point(|b| b.start <= t[0]) - 1;
+                let cells = cells::reach(&t.map(|i| v[i as usize].pos)).1;
+                (places[block], cells)
+            });
         }
         self.out
     }
+}
+
+/// Sorts lines of one row, which start at `first`, by their cells.
+pub(crate) fn sort_lines(lines: &mut [LineInstance], first: u32, spans: &mut Vec<Span>) {
+    let row = lines.first().map_or(0, |l| u32::from(l.row));
+    cells::sort(lines, first, 1, row, spans, |l| [l.a, l.b, l.b]);
 }
 
 /// Middle of the box around a ring.
@@ -757,16 +830,7 @@ pub fn prepare(zoom: u8, tile: &Tile) -> Prepared {
             }
         }
     }
-    let mut out = b.finish();
-    if !owners.is_empty() {
-        for b in &mut out.blocks {
-            b.owner = owners
-                .get(&b.id)
-                .copied()
-                .filter(|o| *o != b.id)
-                .unwrap_or(0);
-        }
-    }
+    let mut out = b.finish(&owners);
     line_labels(tile, &mut out.labels);
     point_labels(tile, &mut out.labels);
     out
@@ -804,6 +868,10 @@ impl Prepared {
         put_pod(&mut o, &self.mesh_vertices);
         put_pod(&mut o, &self.mesh_indices);
         put_pod(&mut o, &self.blocks);
+        for spans in [&self.fill_spans, &self.line_spans, &self.mesh_spans] {
+            put_pod(&mut o, spans);
+        }
+        varint::put(&mut o, u64::from(self.roofs));
         varint::put(&mut o, u64::from(self.failed_polygons));
         varint::put(&mut o, self.labels.len() as u64);
         for l in &self.labels {
@@ -832,6 +900,10 @@ impl Prepared {
             mesh_vertices: get_pod(&mut c)?,
             mesh_indices: get_pod(&mut c)?,
             blocks: get_pod(&mut c)?,
+            fill_spans: get_pod(&mut c)?,
+            line_spans: get_pod(&mut c)?,
+            mesh_spans: get_pod(&mut c)?,
+            roofs: c.varint()? as u32,
             failed_polygons: c.varint()? as u32,
             labels: Vec::new(),
         };
@@ -840,7 +912,15 @@ impl Prepared {
             r.iter()
                 .all(|r| u64::from(r.start) + u64::from(r.count) <= n as u64)
         };
-        if !within(&p.fill_ranges, p.fill_indices.len())
+        let spans = |s: &[Span], n: usize| {
+            s.iter()
+                .all(|s| u64::from(s.start) + u64::from(s.count) <= n as u64)
+        };
+        if !spans(&p.fill_spans, p.fill_indices.len())
+            || !spans(&p.line_spans, p.lines.len())
+            || !spans(&p.mesh_spans, p.mesh_indices.len())
+            || p.roofs as usize > p.mesh_indices.len()
+            || !within(&p.fill_ranges, p.fill_indices.len())
             || !within(&p.line_ranges, p.lines.len())
             || p.fill_indices
                 .iter()
@@ -1036,6 +1116,21 @@ mod tests {
         let last = p.blocks[1];
         assert_eq!(p.blocks[0].count, last.start);
         assert_eq!((last.start + last.count) as usize, p.mesh_vertices.len());
+        // Roofs come first, and that of the part covers its outline.
+        let up: Vec<_> = (p.mesh_indices.iter())
+            .map(|&i| p.mesh_vertices[i as usize].normal[2] > 0)
+            .collect();
+        assert_eq!(up.iter().filter(|u| **u).count(), p.roofs as usize);
+        assert!(up[..p.roofs as usize].iter().all(|u| *u));
+        let roofs = &p.mesh_indices[..p.roofs as usize];
+        assert!(roofs.iter().is_sorted_by_key(|i| *i >= last.start));
+        for (spans, n) in [
+            (&p.fill_spans, p.fill_indices.len()),
+            (&p.line_spans, p.lines.len()),
+            (&p.mesh_spans, p.mesh_indices.len()),
+        ] {
+            assert_eq!(spans.iter().map(|s| s.count as usize).sum::<usize>(), n);
+        }
     }
 
     #[test]

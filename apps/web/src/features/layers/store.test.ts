@@ -21,7 +21,7 @@ it('has the layers seconds after a busy server, which is not asked more often th
   const stop = followCatalog();
   await pass(0);
   expect([ask.mock.calls.length, catalogStore.get().error?.code]).toEqual([1, 'overloaded']);
-  await pass(2000);
+  await pass(1000);
   expect(ask).toHaveBeenCalledTimes(2);
   // Coming back to the page is no reason to ask earlier.
   document.dispatchEvent(new Event('visibilitychange'));

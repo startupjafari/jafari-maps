@@ -4,7 +4,7 @@ import { ApiError, getDatasets, getElevations, isAbort, type Profile } from './a
 import type { Bounds } from '@jafari/maps';
 import { isMoment, nextTry } from './retry';
 import { createStore, useStore } from './store';
-import { frameOf, getWorld, homeOf, isWorld, world } from './world';
+import { frameOf, getWorld, homeOf, isWorld, world, type WorldInfo } from './world';
 
 export interface Loaded<T> {
   data: T | undefined;
@@ -92,16 +92,26 @@ export function useElevation(p: LngLat | null): { height: number | null; loading
   return { height: data?.[0] ?? null, loading };
 }
 
+let early: { list: Promise<DatasetInfo[]>; world: Promise<WorldInfo> } | null = null;
+/** Asks for the maps before it is known who asks: whoever it is, the cookie is the same. Used by the first `loadDatasets` only. */
+export function ahead() {
+  early = { list: getDatasets(), world: getWorld() };
+  // A refusal is asked for again.
+  for (const p of Object.values(early)) p.catch(() => {});
+}
+
 export async function loadDatasets(wanted: string | null) {
   datasets.set({ error: null });
+  const first = early;
+  early = null;
   try {
-    const list = await getDatasets();
+    const list = await (first?.list.catch(() => getDatasets()) ?? getDatasets());
     const usable = list.filter((d) => can(d, 'tiles'));
     const named = usable.find((d) => d.id === wanted);
     const whole = usable.find(isWorld);
     if (whole) {
       // One map of the world, and an old link to a country only says where to look.
-      const info = await getWorld();
+      const info = await (first?.world.catch(() => getWorld()) ?? getWorld());
       world.set({ info });
       if (!named || !info.apart.includes(named.id)) {
         const country = info.members.find((m) => m.id === wanted);

@@ -4,10 +4,12 @@
 use super::pipe::{GRID, Maker};
 use super::solid::Solid;
 use super::{Frame, GpuTile, ReliefFrame, Renderer};
+use crate::cells::visible;
 use crate::cover::{Piece, Placement};
 use crate::overlay::{AreaVertex, Step, Stroke};
 use crate::picture::Side;
 use crate::prepare::{FILL_WATER, FillVertex, LINE_BUILDING, LINE_ROAD, LINE_TUNNEL, LineInstance};
+use crate::style::Row;
 use wgpu::util::DeviceExt;
 
 const GRIDS: [i32; 3] = [1, 16, 64];
@@ -68,6 +70,14 @@ pub(super) struct Onto<'a> {
 pub(super) struct Slopes<'a> {
     pub(super) shade: Option<&'a wgpu::RenderPipeline>,
     pub(super) classes: Option<&'a wgpu::RenderPipeline>,
+}
+
+/// Vertices that cost less than one more call.
+pub(super) const GAP: u32 = 1200;
+
+/// Whether anything of a row of the style can be seen.
+fn has(rows: &[Row], row: u32, of: impl Fn(&Row) -> f32) -> bool {
+    rows.get(row as usize).is_none_or(|r| of(r) > 0.0)
 }
 
 /// Square grids of [`GRIDS`] cells; the last one has a skirt.
@@ -196,34 +206,57 @@ impl Renderer {
                     if !shown(piece.place) {
                         continue;
                     }
+                    let mut bound = false;
                     for r in tile.fill_ranges.iter().filter(|r| r.key == key) {
-                        pass.set_bind_group(0, group, &slot(i));
-                        pass.set_vertex_buffer(0, v.slice(..));
-                        pass.set_index_buffer(idx.slice(..), wgpu::IndexFormat::Uint32);
-                        pass.draw_indexed(r.start..r.start + r.count, 0, 0..1);
+                        let all = r.start..r.start + r.count;
+                        let inked = |row| has(f.rows, row, |r| r.ink[3]);
+                        let cells = f.seen.ground[i];
+                        visible(&tile.fill_spans, all, cells, GAP, inked, |part| {
+                            if !std::mem::replace(&mut bound, true) {
+                                pass.set_bind_group(0, group, &slot(i));
+                                pass.set_vertex_buffer(0, v.slice(..));
+                                pass.set_index_buffer(idx.slice(..), wgpu::IndexFormat::Uint32);
+                            }
+                            pass.draw_indexed(part, 0, 0..1);
+                        });
                     }
                 }
             }
         };
-        let strips =
-            |pass: &mut wgpu::RenderPass, tiles: &[(Piece, &GpuTile)], first: usize, key: u32| {
-                for (i, (piece, tile)) in tiles.iter().enumerate() {
-                    let Some(v) = &tile.lines else { continue };
-                    if !shown(piece.place) {
-                        continue;
-                    }
-                    for r in tile.line_ranges.iter().filter(|r| r.key == key) {
-                        pass.set_bind_group(0, group, &slot(first + i));
+        let strips = |pass: &mut wgpu::RenderPass,
+                      (tiles, cells): (&[(Piece, &GpuTile)], &[u64]),
+                      first: usize,
+                      key: u32,
+                      casing: bool| {
+            let drawn = |row| {
+                has(f.rows, row, |r| {
+                    let [ink, size] = [[r.ink[3], r.casing[3]], [r.size[0], r.size[1]]];
+                    ink[usize::from(casing)].min(size[usize::from(casing)])
+                })
+            };
+            for (i, (piece, tile)) in tiles.iter().enumerate() {
+                let Some(v) = &tile.lines else { continue };
+                if !shown(piece.place) {
+                    continue;
+                }
+                for r in tile.line_ranges.iter().filter(|r| r.key == key) {
+                    let all = r.start..r.start + r.count;
+                    let mut bound = false;
+                    visible(&tile.line_spans, all, cells[i], GAP / 6, drawn, |part| {
+                        if !std::mem::replace(&mut bound, true) {
+                            pass.set_bind_group(0, group, &slot(first + i));
+                        }
                         // An offset instead of a first instance: WebGL 2 has none.
                         let size = size_of::<LineInstance>() as u64;
-                        pass.set_vertex_buffer(0, v.slice(u64::from(r.start) * size..));
-                        pass.draw(0..6, 0..r.count);
-                    }
+                        pass.set_vertex_buffer(0, v.slice(u64::from(part.start) * size..));
+                        pass.draw(0..6, 0..part.end - part.start);
+                    });
                 }
-            };
+            }
+        };
         let lines = |pass: &mut wgpu::RenderPass, key: u32, casing: bool| {
             pass.set_pipeline(if casing { &p.casing } else { &p.line });
-            strips(pass, &f.pieces, 0, key);
+            strips(pass, (&f.pieces, &f.seen.ground), 0, key, casing);
         };
         let mut keys: Vec<u32> = f
             .pieces
@@ -268,7 +301,7 @@ impl Renderer {
             }
             if !r.contours.is_empty() {
                 pass.set_pipeline(&p.line);
-                strips(pass, &r.contours, contours, 0);
+                strips(pass, (&r.contours, &f.seen.contours), contours, 0, false);
             }
         }
         lines(pass, 0, false);

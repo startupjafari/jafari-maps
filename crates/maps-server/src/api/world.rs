@@ -155,6 +155,9 @@ pub async fn feature(
         }
     }
     list.retain(|d| d.features.is_some());
+    for d in &list[..near.min(list.len())] {
+        super::geo::indexed(app, d).await;
+    }
     let app2 = app.clone();
     let found = app
         .search_pool

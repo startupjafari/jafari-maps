@@ -262,7 +262,7 @@ test('a weak GPU gets fewer pixels, and a strong one keeps them', () => {
   const s = new Sharpness('auto', { ratio: 2, memory: 8 });
   assert.equal(play(s, 300, 16), 0);
   assert.equal(s.ratio, 2);
-  assert.equal(play(s, 60, 50), 2);
+  assert.equal(play(s, 48, 50), 2);
   assert.equal(s.ratio, 1.1);
   // Fluent again: one careful step up, and never again after it has failed.
   assert.equal(play(s, 200, 16), 1);
@@ -272,6 +272,30 @@ test('a weak GPU gets fewer pixels, and a strong one keeps them', () => {
   assert.equal(s.ratio, 1.1);
   s.moved(1);
   assert.equal(s.ratio, 1);
+});
+
+test('a map that stands has all its pixels whatever it moves with', () => {
+  const s = new Sharpness('auto', { ratio: 2, memory: 8 });
+  assert.equal(s.rest(true), false, 'nothing was given up');
+  s.rest(false);
+  // Hardly moves at all: two steps at once.
+  assert.equal(play(s, 25, 90), 1);
+  assert.equal(s.ratio, 1.1);
+  assert.equal(s.rest(true), true);
+  assert.equal(s.ratio, 2);
+  assert.equal(s.rest(false), true);
+  assert.equal(s.ratio, 1.1);
+  play(s, 200, 90);
+  assert.equal(s.ratio, 0.8);
+});
+
+test('a GPU that is seconds behind is not a pause', () => {
+  const s = new Sharpness('auto', { ratio: 2, memory: 8 });
+  const at = [0, 900, 1800, 2700];
+  assert.deepEqual(at.map((t) => s.frame(t, 5, true, t > 0)), [false, false, true, false]);
+  assert.equal(s.ratio, 0.8);
+  assert.equal(s.rest(true), true);
+  assert.equal(s.ratio, 2);
 });
 
 test('sharpness does not react to a busy processor, to pauses, or when it must not', () => {

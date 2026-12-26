@@ -5,6 +5,7 @@
 
 pub mod anim;
 pub mod camera;
+pub mod cells;
 pub mod cluster;
 pub mod contour;
 pub mod cover;

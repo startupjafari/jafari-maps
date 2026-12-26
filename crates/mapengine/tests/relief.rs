@@ -458,6 +458,29 @@ fn the_camera_stays_above_the_ground() {
 }
 
 #[test]
+fn a_slow_load_does_not_move_the_eye_away() {
+    let start = camera(15.5, 30.0, 55.0);
+    let mut b = bench(start, SURFACE);
+    let high = |_| 2500.0;
+    let c = center();
+    // The ground around comes long before the one in the middle.
+    let middle = |id: TileId| {
+        let n = f64::from(1u32 << id.z);
+        (id.x, id.y) == ((c.x * n) as u32, (c.y * n) as u32)
+    };
+    for _ in 0..40 {
+        b.frame(100.0);
+        for id in b.engine.terrain_wanted().to_vec() {
+            if !middle(id) {
+                b.engine.terrain_blob(id, &blob(id, high)).unwrap();
+            }
+        }
+    }
+    settle(&mut b, high);
+    assert_eq!(b.engine.camera().zoom, start.zoom);
+}
+
+#[test]
 fn the_ground_stays_flat_from_above_far_away_and_on_the_globe() {
     for (c, p) in [
         (camera(12.0, 0.0, 0.0), Projection::Mercator),

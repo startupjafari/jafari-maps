@@ -26,13 +26,13 @@ it('does not come back by itself to a server that is overloaded', () => {
 
 it('asks for the first catalogue soon but later each time, and not before the server wants to be asked', () => {
   const busy = (after: number | null = null) => new ApiError('overloaded', 503, '', after);
-  expect([0, 1, 2, 3, 50].map((i) => catalogTry(busy(), i, false, 0))).toEqual([2000, 4000, 8000, 15_000, 60_000]);
-  expect(catalogTry(busy(), 1, false, 1)).toBe(5000);
+  expect([0, 1, 2, 3, 50].map((i) => catalogTry(busy(), i, false, 0))).toEqual([1000, 2000, 4000, 8000, 60_000]);
+  expect(catalogTry(busy(), 1, false, 1)).toBe(2500);
   expect([catalogTry(busy(20), 0, false, 0), catalogTry(busy(90), 0, true, 0), catalogTry(busy(1e9), 0, false, 0)]).toEqual([20_000, 90_000, 3_600_000]);
   // With the layers on the map there is no hurry, and other errors do not pass by themselves.
   expect(catalogTry(busy(), 0, true, 0)).toBe(60_000);
   expect(catalogTry(new ApiError('forbidden', 403, ''), 0, false, 0)).toBe(60_000);
-  expect(catalogTry(preparing(), 0, true, 0)).toBe(2000);
+  expect(catalogTry(preparing(), 0, true, 0)).toBe(1000);
 });
 
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));

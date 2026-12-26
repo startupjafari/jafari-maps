@@ -1,7 +1,7 @@
 import { ApiError } from './api';
 
-/** Seconds before each new request while the server prepares its data: over three minutes in all. */
-export const PAUSES = [2, 4, 8, 15, 30, 45, 60, 60];
+/** Seconds before each new request while the server prepares its data: three minutes in all. */
+export const PAUSES = [1, 2, 4, 8, 15, 30, 60, 60];
 /** A server that wants to be left alone for longer is asked by the reader only. */
 const PATIENCE = 300;
 /** A limit that ends so soon is waited for in silence, a few times. */

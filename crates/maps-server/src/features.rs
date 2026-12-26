@@ -18,9 +18,10 @@ const BLOCKS: [u8; 4] = *b"IDXB";
 pub struct FeatureIndex(Container);
 
 impl FeatureIndex {
-    pub fn open_or_build(path: &Path, file: &FeatureFile) -> anyhow::Result<Self> {
+    /// `sound`: this very file was read and found whole before.
+    pub fn open_or_build(path: &Path, file: &FeatureFile, sound: bool) -> anyhow::Result<Self> {
         // A damaged index is simply built again.
-        if let Ok(i) = Self::open(path, file.block_count()?) {
+        if let Ok(i) = Self::open(path, file.block_count()?, sound) {
             return Ok(i);
         }
         let start = std::time::Instant::now();
@@ -42,11 +43,14 @@ impl FeatureIndex {
             seconds = start.elapsed().as_secs_f32(),
             "feature index built"
         );
-        Self::open(path, file.block_count()?)
+        Self::open(path, file.block_count()?, false)
     }
 
-    fn open(path: &Path, block_count: usize) -> anyhow::Result<Self> {
+    fn open(path: &Path, block_count: usize, sound: bool) -> anyhow::Result<Self> {
         let c = Container::open(path, FileKind::Features)?;
+        if sound {
+            return Ok(Self(c));
+        }
         c.verify()?;
         let blocks = c.array::<u32>(BLOCKS)?;
         ensure!(

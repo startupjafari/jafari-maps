@@ -9,6 +9,7 @@ mod raised;
 mod solid;
 
 use crate::camera::View;
+use crate::cells::{Sight, Span};
 use crate::cover::{Piece, Placement};
 use crate::effects::{Effects, Profile, Stage};
 use crate::labels::Quads;
@@ -35,6 +36,13 @@ pub struct GpuTile {
     pub(crate) fill_ranges: Vec<Range>,
     pub(crate) lines: Option<wgpu::Buffer>,
     pub(crate) line_ranges: Vec<Range>,
+    pub(crate) fill_spans: Vec<Span>,
+    pub(crate) line_spans: Vec<Span>,
+    pub(crate) mesh_spans: Vec<Span>,
+    /// Indices of roofs in `mesh`; those of walls follow.
+    pub(crate) roofs: u32,
+    /// Metres.
+    pub(crate) tallest: f32,
     pub(crate) mesh: Option<(wgpu::Buffer, wgpu::Buffer, u32)>,
     /// A colour for every vertex of `mesh` and how much of it there is, when
     /// some building here stands out.
@@ -118,6 +126,7 @@ pub struct Frame<'a> {
     pub look: &'a Look,
     pub rows: &'a [Row],
     pub pieces: Vec<(Piece, &'a GpuTile)>,
+    pub seen: Seen,
     /// Tiles out of sight whose buildings throw shadows into it.
     pub casters: Vec<(Plot<'a>, &'a GpuTile)>,
     /// 0 = flat buildings, 1 = full height.
@@ -134,6 +143,45 @@ pub struct Frame<'a> {
     /// Seconds the background has moved.
     pub time: f64,
     pub profile: Profile,
+}
+
+/// Cells of the pieces of a frame that can be on the screen.
+#[derive(Default)]
+pub struct Seen {
+    pub(crate) ground: Vec<u64>,
+    /// Buildings that stand up reach farther.
+    pub(crate) solid: Vec<u64>,
+    pub(crate) contours: Vec<u64>,
+}
+
+impl Seen {
+    pub fn new(
+        view: &View,
+        rows: &[Row],
+        growth: f32,
+        pieces: &[(Piece, &GpuTile)],
+        contours: &[(Piece, &GpuTile)],
+    ) -> Self {
+        let sight = Sight::new(view);
+        let widest = rows.iter().map(|r| r.size[0] + 2.0 * r.size[1]);
+        // Smoothed edges, and hairlines far from the eye.
+        let edge = f64::from(widest.fold(0.0, f32::max)) / 2.0 + 16.0;
+        // A high roof hides or shows far behind its foot on a tilted map.
+        let lean = 6.0 * f64::from(growth) / view.meters_per_pixel();
+        let ground =
+            |of: &[(Piece, &GpuTile)]| of.iter().map(|p| sight.cells(&p.0, edge)).collect();
+        Self {
+            ground: ground(pieces),
+            solid: pieces
+                .iter()
+                .map(|(p, t)| match t.mesh {
+                    Some(_) => sight.cells(p, edge + f64::from(t.tallest) * lean),
+                    None => 0,
+                })
+                .collect(),
+            contours: ground(contours),
+        }
+    }
 }
 
 impl Frame<'_> {
@@ -359,6 +407,11 @@ impl Renderer {
             fill_ranges: p.fill_ranges.clone(),
             lines: (!p.lines.is_empty()).then(|| make(v, bytemuck::cast_slice(&p.lines))),
             line_ranges: p.line_ranges.clone(),
+            fill_spans: p.fill_spans.clone(),
+            line_spans: p.line_spans.clone(),
+            mesh_spans: p.mesh_spans.clone(),
+            roofs: p.roofs,
+            tallest: f32::from(p.mesh_vertices.iter().map(|v| v.height).max().unwrap_or(0)) / 10.0,
             mesh: (!p.mesh_indices.is_empty()).then(|| {
                 (
                     make(v, bytemuck::cast_slice(&p.mesh_vertices)),

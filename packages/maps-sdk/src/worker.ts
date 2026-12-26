@@ -16,11 +16,23 @@ interface Glue {
   prepare_contours(z: number, x: number, y: number, source: number, blob: Uint8Array): Uint8Array;
 }
 
-const ready = (async () => {
+async function load(): Promise<Glue> {
   const glue = (await import('./wasm/prepare.js' as string)) as Glue;
   await glue.default({ module_or_path: new URL('./wasm/prepare_bg.wasm', import.meta.url) });
   return glue;
-})();
+}
+
+let loading: Promise<Glue> | undefined;
+/** A failed download is told to the tile that waits for it, and the next tile tries again. */
+function ready(): Promise<Glue> {
+  if (!loading) {
+    loading = load();
+    loading.catch(() => (loading = undefined));
+  }
+  return loading;
+}
+// Ahead of the first tile.
+void ready();
 
 const scope = self as unknown as {
   onmessage: ((e: MessageEvent<Job>) => void) | null;
@@ -53,7 +65,7 @@ scope.onmessage = async ({ data: { id, zoom, x, y, source, blob } }) => {
   }
   let glue: Glue;
   try {
-    glue = await ready;
+    glue = await ready();
   } catch (e) {
     scope.postMessage({ id, fatal: String(e) });
     return;

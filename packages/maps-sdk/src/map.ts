@@ -94,6 +94,7 @@ class WebMap implements JafariMap {
   };
   private readonly look: Look;
   private readonly sharpness: Sharpness;
+  private resting: ReturnType<typeof setTimeout> | undefined;
   private engine!: Engine;
   private backend: Backend = 'webgl2';
   private loader!: TileLoader;
@@ -116,6 +117,9 @@ class WebMap implements JafariMap {
   private announced = false;
   private wasIdle = false;
   private readonly frames: number[] = [];
+  private drawn = 0;
+  /** A frame was due while the GPU was at work on earlier ones. */
+  private behind = false;
   private readonly costs: number[] = [];
 
   private flyersTimer: ReturnType<typeof setInterval> | undefined;
@@ -193,6 +197,9 @@ class WebMap implements JafariMap {
 
   async start(): Promise<void> {
     this.measure();
+    // They load while the engine does.
+    const deepest = this.o.dataset.terrain?.max_zoom ?? 0;
+    this.pool = new WorkerPool(deepest);
     let failure: unknown;
     for (const backend of await choose(this.o.backend)) {
       try {
@@ -205,15 +212,17 @@ class WebMap implements JafariMap {
       }
     }
     if (failure !== undefined) {
+      this.pool.close();
       throw new Error(`Jafari Maps needs WebGPU or WebGL 2: ${failure instanceof Error ? failure.message : String(failure)}`, { cause: failure });
     }
-    if (this.dead) return this.engine.free();
+    if (this.dead) {
+      this.pool.close();
+      return this.engine.free();
+    }
     this.last = this.camera();
     const { baseUrl, dataset, apiKey } = this.o;
     const api = `${baseUrl.replace(/\/+$/, '')}/api/v1`;
     const data = `${encodeURIComponent(dataset.id)}/${encodeURIComponent(dataset.version)}`;
-    const deepest = dataset.terrain?.max_zoom ?? 0;
-    this.pool = new WorkerPool(deepest);
     this.loader = new TileLoader(
       (zoom, x, y) => {
         const z = zoom & 31;
@@ -390,16 +399,16 @@ class WebMap implements JafariMap {
         const start = performance.now();
         const drawn = this.engine.frame(now);
         // The canvas is not ready or the GPU is behind: the same frame later.
-        if (!drawn) return this.wake();
+        if (!drawn) {
+          this.behind = true;
+          return this.wake();
+        }
+        this.drawn++;
         const cost = performance.now() - start;
         this.push(this.costs, cost, 60);
         this.push(this.frames, now, 240);
-        if (this.sharpness.frame(now, cost, this.moving && !background)) {
-          // The new size clears the canvas: its first frame comes at once.
-          this.size.ratio = this.sharpness.ratio;
-          this.engine.resize(this.size.width, this.size.height, this.size.ratio);
-          this.engine.frame(now);
-        }
+        if (this.sharpness.frame(now, cost, this.moving && !background, this.behind)) this.refit(now);
+        this.behind = false;
         // One frame may be all a change needs: its end is announced as well. Frames of the background end nothing.
         if (!resting) this.wasIdle = false;
       }
@@ -411,6 +420,27 @@ class WebMap implements JafariMap {
     }
     this.report();
     if (this.engine.needs_frame() || this.gestures?.active) this.wake();
+  }
+
+  /** The new size clears the canvas: its first frame comes at once. */
+  private refit(now: number): void {
+    this.size.ratio = this.sharpness.ratio;
+    this.engine.resize(this.size.width, this.size.height, this.size.ratio);
+    this.engine.frame(now);
+  }
+
+  /** A slow device moves the map with fewer pixels and gets all of them when it stands. */
+  private rest(on: boolean): void {
+    clearTimeout(this.resting);
+    if (!on) {
+      if (this.sharpness.rest(false)) this.refit(performance.now());
+      return;
+    }
+    this.resting = setTimeout(() => {
+      // What moves over a standing map is drawn all the time.
+      if (this.dead || this.recovering || this.broken || this.moving || this.engine.ambient()) return;
+      if (this.sharpness.rest(true)) this.refit(performance.now());
+    }, 200);
   }
 
   private push(list: number[], v: number, max: number): void {
@@ -427,11 +457,13 @@ class WebMap implements JafariMap {
     const same = c.zoom === p.zoom && c.bearing === p.bearing && c.pitch === p.pitch && c.center[0] === p.center[0] && c.center[1] === p.center[1];
     if (!same) {
       this.last = c;
+      if (!this.moving) this.rest(false);
       this.moving = true;
       this.emit('move', c);
     }
     if (this.moving && !this.engine.moving() && !this.gestures?.active) {
       this.moving = false;
+      this.rest(true);
       this.emit('moveend', c);
     }
     const idle = this.engine.idle() && !this.gestures?.active;
@@ -994,6 +1026,7 @@ class WebMap implements JafariMap {
   stats(): MapStats {
     const now = performance.now();
     return {
+      drawn: this.drawn,
       fps: this.frames.filter((t) => now - t <= 1000).length,
       frameMs: this.costs.length ? this.costs.reduce((a, b) => a + b, 0) / this.costs.length : 0,
       tiles: this.engine.tile_count(),
@@ -1021,6 +1054,7 @@ class WebMap implements JafariMap {
     if (this.dead) return;
     this.show?.stop();
     this.dead = true;
+    clearTimeout(this.resting);
     cancelAnimationFrame(this.raf);
     clearTimeout(this.hoverTimer);
     this.off.abort();

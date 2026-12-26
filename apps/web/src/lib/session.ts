@@ -51,12 +51,15 @@ const accept = (me: Me | null) => session.set({ status: 'ready', user: me?.user 
 export async function loadSession(): Promise<void> {
   session.set({ status: 'loading' });
   try {
-    const s = await api<{ setup_required: boolean; public_access: boolean; version: string; mode?: string; ldap?: boolean }>('/auth/status');
-    session.set({ setup: s.setup_required, publicAccess: s.public_access, serverVersion: s.version, mode: SERVER_MODES.find((m) => m === s.mode) ?? null, ldap: s.ldap ?? false });
-    accept(await api<Me>('/auth/me').catch((e: unknown) => {
+    // Both at once: the second answer is worth nothing without the first, but it is not waited for in vain.
+    const me = api<Me>('/auth/me').catch((e: unknown) => {
       if (e instanceof ApiError && e.status === 401) return null;
       throw e;
-    }));
+    });
+    me.catch(() => {});
+    const s = await api<{ setup_required: boolean; public_access: boolean; version: string; mode?: string; ldap?: boolean }>('/auth/status');
+    session.set({ setup: s.setup_required, publicAccess: s.public_access, serverVersion: s.version, mode: SERVER_MODES.find((m) => m === s.mode) ?? null, ldap: s.ldap ?? false });
+    accept(await me);
   } catch {
     session.set({ status: 'offline' });
   }

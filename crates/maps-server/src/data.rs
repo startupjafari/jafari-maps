@@ -225,6 +225,14 @@ pub struct Dataset {
 }
 
 impl Dataset {
+    /// Whether the indexes that find objects by their ids were opened, or
+    /// cannot be.
+    fn finds(&self) -> bool {
+        let extras = self.extras.iter().map(|(_, f)| f);
+        let mut all = self.features.iter().chain(extras);
+        all.all(|f| f.index.get().is_some())
+    }
+
     pub fn info(&self) -> DatasetInfo<'_> {
         let m = &self.manifest;
         let mut attribution: Vec<Attribution> = Vec::new();
@@ -538,6 +546,8 @@ pub struct Catalog {
     border_dir: PathBuf,
     /// `None`: the sums are not looked at.
     checked: Option<Checked>,
+    /// Indexes that were read as a whole and are sound.
+    sound: Checked,
     world: RwLock<Option<Arc<World>>>,
     /// Indexes somebody waits for.
     wanted: Mutex<Wanted>,
@@ -554,6 +564,7 @@ impl Catalog {
             index_dir: state_dir.join("index"),
             border_dir: state_dir.join("borders"),
             checked: verify.then(|| Checked::open(state_dir.join("checked.json"))),
+            sound: Checked::open(state_dir.join("indexes.json")),
             world: RwLock::default(),
             wanted: Mutex::default(),
             slots: RwLock::default(),
@@ -880,32 +891,39 @@ impl Catalog {
         let names = index_names(d, "features.jgf");
         let [_, layers, far] = &names[..] else { return };
         let (layers, far) = (self.index_dir.join(layers), self.index_dir.join(far));
-        let made = Overview::open(&far, &key).or_else(|_| {
-            let own = |p: WorldPoint| world.partition.owner(p.to_coord()) == Some(me);
-            let start = std::time::Instant::now();
-            let opened;
-            let index = match f.layers() {
-                Some(Some(i)) => i,
-                _ => {
-                    if !layers.exists() {
-                        let bytes = d.manifest.files.get("features.jgf").map_or(0, |f| f.bytes);
-                        // On a new server there is no such directory yet.
-                        std::fs::create_dir_all(&self.index_dir)?;
-                        let (_, free) = crate::jobs::disk(&self.index_dir)?;
-                        anyhow::ensure!(free > 2 * bytes + SPARE, "too little room on the disk");
+        let made = self
+            .whole(&far, |sound| Overview::open(&far, &key, sound))
+            .or_else(|_| {
+                let own = |p: WorldPoint| world.partition.owner(p.to_coord()) == Some(me);
+                let start = std::time::Instant::now();
+                let opened;
+                let index = match f.layers() {
+                    Some(Some(i)) => i,
+                    _ => {
+                        if !layers.exists() {
+                            let bytes = d.manifest.files.get("features.jgf").map_or(0, |f| f.bytes);
+                            // On a new server there is no such directory yet.
+                            std::fs::create_dir_all(&self.index_dir)?;
+                            let (_, free) = crate::jobs::disk(&self.index_dir)?;
+                            anyhow::ensure!(
+                                free > 2 * bytes + SPARE,
+                                "too little room on the disk"
+                            );
+                        }
+                        opened = self.whole(&layers, |sound| {
+                            LayerIndex::open_or_build(&layers, &f.file, sound)
+                        })?;
+                        &opened
                     }
-                    opened = LayerIndex::open_or_build(&layers, &f.file)?;
-                    &opened
-                }
-            };
-            Overview::build(&far, index, &key, own)?;
-            tracing::info!(
-                dataset = id,
-                seconds = start.elapsed().as_secs_f32(),
-                "overview of the layers made"
-            );
-            Overview::open(&far, &key)
-        });
+                };
+                Overview::build(&far, index, &key, own)?;
+                tracing::info!(
+                    dataset = id,
+                    seconds = start.elapsed().as_secs_f32(),
+                    "overview of the layers made"
+                );
+                self.whole(&far, |sound| Overview::open(&far, &key, sound))
+            });
         match made {
             Ok(o) => *f.overview.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(o)),
             Err(e) => {
@@ -924,6 +942,19 @@ impl Catalog {
                 loop {
                     let (next, later) = {
                         let mut w = this.wanted.lock().unwrap_or_else(|e| e.into_inner());
+                        // Finding an object by its id takes a small index: a card
+                        // of one country does not wait for the layers of another.
+                        let quick = w.list.iter().find(|d| !d.finds()).cloned();
+                        if let Some(d) = quick {
+                            drop(w);
+                            let find = || this.index_ids(&d);
+                            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(find)).is_ok()
+                                && d.finds()
+                            {
+                                continue;
+                            }
+                            w = this.wanted.lock().unwrap_or_else(|e| e.into_inner());
+                        }
                         // It stays in the list while it is being made.
                         let first = w.list.first().cloned().map(|d| (d, false));
                         let next = first.or_else(|| Some((w.later.pop_front()?, true)));
@@ -940,6 +971,7 @@ impl Catalog {
                     if std::panic::catch_unwind(work).is_err() {
                         tracing::error!(dataset = next.manifest.id, "indexing has failed");
                     }
+                    this.save_sound();
                     if later {
                         continue;
                     }
@@ -1069,7 +1101,19 @@ impl Catalog {
             .collect()
     }
 
+    /// Only what finds objects by their ids.
+    fn index_ids(&self, d: &Dataset) {
+        let own = d.features.iter().map(|f| ("features.jgf", f));
+        for (file, f) in own.chain(d.extras.iter().map(|(n, f)| (&n[..], f))) {
+            self.index_part(d, file, f, false);
+        }
+    }
+
     fn index_file(&self, d: &Dataset, file: &str, f: &FeatureSet) -> Vec<String> {
+        self.index_part(d, file, f, true)
+    }
+
+    fn index_part(&self, d: &Dataset, file: &str, f: &FeatureSet, layers: bool) -> Vec<String> {
         let names = index_names(d, file);
         let Some(name) = names.first() else {
             return names;
@@ -1083,18 +1127,39 @@ impl Catalog {
             );
         };
         f.index.get_or_init(|| {
-            FeatureIndex::open_or_build(&self.index_dir.join(name), &f.file)
-                .inspect_err(failed)
-                .ok()
+            let path = self.index_dir.join(name);
+            let open = |sound| FeatureIndex::open_or_build(&path, &f.file, sound);
+            self.whole(&path, open).inspect_err(failed).ok()
         });
-        if let Some(layers) = names.get(1) {
+        if let Some(layers) = names.get(1).filter(|_| layers) {
             f.layers.get_or_init(|| {
-                LayerIndex::open_or_build(&self.index_dir.join(layers), &f.file)
-                    .inspect_err(failed)
-                    .ok()
+                let path = self.index_dir.join(layers);
+                let open = |sound| LayerIndex::open_or_build(&path, &f.file, sound);
+                self.whole(&path, open).inspect_err(failed).ok()
             });
         }
         names
+    }
+
+    /// Opens an index, reading it as a whole only if nobody has since it was
+    /// written: those of all countries are tens of gigabytes.
+    fn whole<T>(&self, path: &Path, open: impl Fn(bool) -> anyhow::Result<T>) -> anyhow::Result<T> {
+        if self.sound.lately(path, "") {
+            return open(true);
+        }
+        let before = Checked::look(path).ok();
+        let made = open(false)?;
+        // One that was built just now has been read after that.
+        let look = Checked::look(path)?;
+        if before.is_none_or(|b| b == look) {
+            self.sound.add(path, "", &look);
+        }
+        Ok(made)
+    }
+
+    fn save_sound(&self) {
+        let files = std::fs::read_dir(&self.index_dir).into_iter().flatten();
+        self.sound.save(files.flatten().map(|e| e.path()));
     }
 
     fn build_indexes(self: &Arc<Self>) {
@@ -1125,6 +1190,7 @@ impl Catalog {
                 let _ = std::fs::remove_file(e.path());
             }
         }
+        self.save_sound();
         self.want_overviews();
     }
 }

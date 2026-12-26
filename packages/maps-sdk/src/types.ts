@@ -503,6 +503,8 @@ export interface MapError {
 }
 
 export interface MapStats {
+  /** Frames drawn since the map was created. */
+  drawn: number;
   /** Frames drawn during the last second; 0 when nothing changes. */
   fps: number;
   /** Mean CPU time of recent frames, milliseconds. */

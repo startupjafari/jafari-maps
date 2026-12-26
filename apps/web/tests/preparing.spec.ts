@@ -45,10 +45,8 @@ test('the tries end, and the button remains', async ({ page }) => {
   await page.clock.install();
   const asked = await open(page, (r) => no(r));
   await expect(waits(page)).toBeVisible();
-  for (let i = 2; i <= 9; i++) {
-    await page.clock.runFor(61_000);
-    await expect.poll(() => asked.length).toBe(i);
-  }
+  // The first pauses are so short that they also pass by themselves between the steps.
+  await expect.poll(async () => (await page.clock.runFor(61_000), asked.length), { timeout: 20_000 }).toBe(9);
   await expect(waits(page)).toHaveCount(0);
   await expect(title(page)).toBeVisible();
   await page.clock.runFor(600_000);

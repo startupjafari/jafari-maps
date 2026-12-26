@@ -23,6 +23,7 @@ use routing::{Lang, Route, RouteError, RouteRequest, Waypoint};
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
+use std::time::Duration;
 
 pub async fn datasets(State(app): State<Arc<App>>) -> Response {
     let all = app.catalog.all();
@@ -256,8 +257,10 @@ pub async fn feature(
     let id = features::parse_id(&id)
         .ok_or_else(|| ApiError::bad_request("an id is n, w, r or o and a number"))?;
     let lang = lang(q.lang)?;
-    let set = d.features.as_ref().ok_or_else(ApiError::not_found)?;
-    if set.index().is_none() {
+    if d.features.is_none() {
+        return Err(ApiError::not_found());
+    }
+    if !indexed(&app, &d).await {
         return Err(preparing(&app, &d));
     }
     app.search_pool
@@ -269,6 +272,27 @@ pub async fn feature(
         .await?
 }
 
+/// Longer than an index that is on the disk takes to open.
+const MOMENT: Duration = Duration::from_millis(2500);
+
+/// Asks for the index of a dataset and waits for it a little: whoever has
+/// pressed an object should not be told to come again for that.
+pub async fn indexed(app: &App, d: &Arc<Dataset>) -> bool {
+    let ready = || d.features.as_ref().is_none_or(|f| f.index().is_some());
+    if ready() {
+        return true;
+    }
+    app.catalog.want(d);
+    let end = tokio::time::Instant::now() + MOMENT;
+    while tokio::time::Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        if ready() {
+            return true;
+        }
+    }
+    false
+}
+
 /// Asks for the index and tells the client to come again.
 pub fn preparing(app: &App, d: &Arc<Dataset>) -> ApiError {
     app.catalog.want(d);
@@ -277,7 +301,7 @@ pub fn preparing(app: &App, d: &Arc<Dataset>) -> ApiError {
         "preparing",
         "the feature index is not ready",
     )
-    .retry(10)
+    .retry(2)
 }
 
 /// The card of an object from one dataset; blocking.

@@ -184,12 +184,18 @@ impl Overview {
     }
 
     /// An error also when the land of the country is another one now.
-    pub fn open(path: &Path, key: &str) -> anyhow::Result<Self> {
+    /// `sound`: this very file was read and found whole before.
+    pub fn open(path: &Path, key: &str, sound: bool) -> anyhow::Result<Self> {
         let file = Container::open(path, FileKind::Features)?;
-        file.verify()?;
+        if !sound {
+            file.verify()?;
+        }
         let meta: Meta = serde_json::from_slice(&file.section(META)?)?;
         ensure!(meta.schema == SCHEMA && meta.key == key, "out of date");
         let this = Self { file, meta };
+        if sound {
+            return Ok(this);
+        }
         let lone = this.file.array::<u64>(LONE_IDS)?.len();
         let offsets = this.file.array::<u32>(TEXT_AT)?;
         let text = std::str::from_utf8(this.file.raw(TEXT)?)?;
@@ -298,13 +304,13 @@ mod tests {
         write_boxes(&mut w, &boxes).unwrap();
         w.finish().unwrap();
         let file = FeatureFile::open(&path).unwrap();
-        let index = LayerIndex::open_or_build(&dir.path().join("i.idx"), &file).unwrap();
+        let index = LayerIndex::open_or_build(&dir.path().join("i.idx"), &file, false).unwrap();
         // A neighbour has what is east of 70.
         let own = |p: WorldPoint| p.to_coord().lon_deg() < 70.0;
         let at = dir.path().join("o.idx");
         Overview::build(&at, &index, "one", own).unwrap();
-        assert!(Overview::open(&at, "two").is_err());
-        let o = Overview::open(&at, "one").unwrap();
+        assert!(Overview::open(&at, "two", false).is_err());
+        let o = Overview::open(&at, "one", false).unwrap();
         let food = LAYERS.iter().find(|l| l.id == "food").unwrap();
         for (zoom, among) in [(0.0, 12), (2.0, 2), (3.0, 1), (4.0, 2), (6.0, 1)] {
             let window = Window::new([-180.0, -85.0, 180.0, 85.0], zoom, among);

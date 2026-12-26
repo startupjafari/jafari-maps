@@ -6,7 +6,7 @@
 //! samples on that edge alone. Neighbours share those samples, so lines of
 //! two tiles meet in the same point although neither knows the other.
 
-use crate::prepare::{LabelSource, LineInstance, Prepared, Range};
+use crate::prepare::{LabelSource, LineInstance, Prepared, Range, sort_lines};
 use crate::style;
 use crate::terrain::fill_gaps;
 use geocore::TileId;
@@ -317,6 +317,8 @@ pub fn build(id: TileId, source: u8, tile: &HeightTile) -> Prepared {
         }
     }
     // Heavier lines are drawn last, above the others.
+    sort_lines(&mut minor, 0, &mut out.line_spans);
+    sort_lines(&mut out.lines, minor.len() as u32, &mut out.line_spans);
     minor.append(&mut out.lines);
     out.lines = minor;
     if !out.lines.is_empty() {

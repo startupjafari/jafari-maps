@@ -576,14 +576,15 @@ impl Columns<'_> {
 }
 
 impl LayerIndex {
-    pub fn open_or_build(path: &Path, file: &FeatureFile) -> anyhow::Result<Self> {
+    /// `sound`: this very file was read and found whole before.
+    pub fn open_or_build(path: &Path, file: &FeatureFile, sound: bool) -> anyhow::Result<Self> {
         // A damaged index, or one of another version, is simply built again.
-        if let Ok(i) = Self::open(path) {
+        if let Ok(i) = Self::open(path, sound) {
             return Ok(i);
         }
         let start = std::time::Instant::now();
         build(path, file)?;
-        let i = Self::open(path)?;
+        let i = Self::open(path, false)?;
         tracing::info!(
             objects = i.file.array::<u64>(IDS)?.len(),
             bytes = std::fs::metadata(path)?.len(),
@@ -593,9 +594,11 @@ impl LayerIndex {
         Ok(i)
     }
 
-    fn open(path: &Path) -> anyhow::Result<Self> {
+    fn open(path: &Path, sound: bool) -> anyhow::Result<Self> {
         let file = Container::open(path, FileKind::Features)?;
-        file.verify()?;
+        if !sound {
+            file.verify()?;
+        }
         let meta: Meta = serde_json::from_slice(&file.section(META)?)?;
         ensure!(meta.schema == SCHEMA, "the index is of another version");
         let mut this = Self {
@@ -613,21 +616,22 @@ impl LayerIndex {
         let exact = c.exact_at.is_sorted() && c.exact_at.last() == Some(&(c.exact.len() as u64));
         let below = |v: &[u32], max: usize| v.iter().all(|i| (*i as usize) < max);
         ensure!(
-            [c.at.len(), c.kinds.len(), c.twins.len()] == [n; 3]
-                && [c.names.len(), c.extent.len()] == [n; 2]
-                && c.extent
-                    .iter()
-                    .all(|e| *e == NONE || (*e as usize) < c.extents.len())
-                && c.kinds
-                    .iter()
-                    .all(|k| usize::from(*k) < this.meta.kinds.len())
-                && c.offsets.len() > 1
-                && below(c.names, c.offsets.len() - 1)
-                && covers(c.offsets, c.text)
-                && c.rough_at.len() == c.extents.len() + 1
-                && covers(c.rough_at, c.rough)
-                && c.exact_at.len() == c.extents.len() + 1
-                && exact,
+            sound
+                || [c.at.len(), c.kinds.len(), c.twins.len()] == [n; 3]
+                    && [c.names.len(), c.extent.len()] == [n; 2]
+                    && c.extent
+                        .iter()
+                        .all(|e| *e == NONE || (*e as usize) < c.extents.len())
+                    && c.kinds
+                        .iter()
+                        .all(|k| usize::from(*k) < this.meta.kinds.len())
+                    && c.offsets.len() > 1
+                    && below(c.names, c.offsets.len() - 1)
+                    && covers(c.offsets, c.text)
+                    && c.rough_at.len() == c.extents.len() + 1
+                    && covers(c.rough_at, c.rough)
+                    && c.exact_at.len() == c.extents.len() + 1
+                    && exact,
             "the index does not fit its file"
         );
         let (mut boxes, mut classes) = (Vec::new(), Vec::new());
@@ -884,9 +888,9 @@ mod tests {
         let old = br#"{"schema":1,"kinds":[""],"classes":[],"sources":[]}"#;
         w.section(META, old).unwrap();
         w.finish().unwrap();
-        assert!(LayerIndex::open(&at).is_err());
+        assert!(LayerIndex::open(&at, false).is_err());
 
-        let index = LayerIndex::open_or_build(&at, &file).unwrap();
+        let index = LayerIndex::open_or_build(&at, &file, false).unwrap();
         let c = index.columns().unwrap();
         assert!(c.exact.len() > PART, "{}", c.exact.len());
         let all: Vec<usize> = (0..c.ids.len()).collect();
@@ -904,7 +908,7 @@ mod tests {
         // Neighbours of one class lie together in the file.
         assert!(c.extent.is_sorted() && c.extent[0] == 0);
         let made = std::fs::metadata(&at).unwrap().modified().unwrap();
-        LayerIndex::open_or_build(&at, &file).unwrap();
+        LayerIndex::open_or_build(&at, &file, false).unwrap();
         let now = std::fs::metadata(&at).unwrap().modified().unwrap();
         assert_eq!(made, now, "a good index is kept");
     }

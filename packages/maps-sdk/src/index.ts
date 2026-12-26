@@ -2,6 +2,7 @@ export type * from './types.js';
 export type * from './client.js';
 export { sunAt } from './atmosphere.js';
 export { createMap } from './map.js';
+export { warmUp } from './engine.js';
 export { WIND_SCALE, readField, windOf, type NumberField } from './wind.js';
 export { isCell } from './hexes.js';
 export { MapsApiError, createClient } from './client.js';

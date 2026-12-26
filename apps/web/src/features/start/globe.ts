@@ -115,12 +115,18 @@ export function spinGlobe(canvas: HTMLCanvasElement, still: boolean): () => void
       g.drawImage(stamps.of!, mid + x * r - box / 2, mid + y * r - box / 2);
     }
   };
+  let wait = 0;
   const tick = (now: number) => {
-    // While the engine starts, frames are missed: the globe then waits instead of jumping.
-    if (last) lon -= Math.min(now - last, 50) * SPEED;
-    last = now;
-    draw();
     frame = requestAnimationFrame(tick);
+    // It never takes more than a fifth of a weak processor from the engine that starts beside it.
+    if (now - last < wait) return;
+    // While the engine starts, frames are missed: the globe then waits instead of jumping.
+    if (last) lon -= Math.min(now - last, 50 + wait) * SPEED;
+    last = now;
+    const start = performance.now();
+    draw();
+    const cost = performance.now() - start;
+    wait = cost > 4 ? Math.min(cost * 5, 250) : 0;
   };
   draw();
   if (!still) frame = requestAnimationFrame(tick);

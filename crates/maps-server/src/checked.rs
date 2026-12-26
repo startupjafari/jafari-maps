@@ -104,6 +104,12 @@ impl Checked {
         Stamp { at: k.at, ..now } == *k
     }
 
+    /// [`Self::has`], and not so long ago that it is time to look again.
+    pub fn lately(&self, path: &Path, blake3: &str) -> bool {
+        let at = self.lock().0.get(&key(path)).map(|k| k.at);
+        at.is_some_and(|at| at >= crate::store::now() - AGAIN) && self.has(path, blake3)
+    }
+
     /// `path` was read and has this sum. `before` is what [`Checked::look`]
     /// said before the reading: a file replaced meanwhile is not checked.
     pub fn add(&self, path: &Path, blake3: &str, before: &Look) {
@@ -188,6 +194,22 @@ mod tests {
         // 0:72 and 0:4660 of a disk of Windows, 8:48 of a real one.
         assert_eq!(lasting(72), lasting(0x0120_0034));
         assert_eq!(lasting(0x830), 0x830);
+    }
+
+    #[test]
+    fn what_was_read_long_ago_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("a.idx");
+        std::fs::write(&f, "one").unwrap();
+        let c = Checked::open(dir.path().join("indexes.json"));
+        assert!(!c.lately(&f, ""));
+        c.add(&f, "", &Checked::look(&f).unwrap());
+        assert!(c.lately(&f, ""));
+        c.age(AGAIN + 1);
+        assert!(!c.lately(&f, "") && c.has(&f, ""));
+        c.add(&f, "", &Checked::look(&f).unwrap());
+        std::fs::write(&f, "other").unwrap();
+        assert!(!c.lately(&f, ""));
     }
 
     #[test]

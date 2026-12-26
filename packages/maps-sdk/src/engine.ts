@@ -160,6 +160,27 @@ export async function choose(wish: MapOptions['backend']): Promise<Backend[]> {
   return (await hasWebGpu()) ? ['webgpu', 'webgl2'] : ['webgl2'];
 }
 
+/** The engine of a backend; downloaded and compiled once. */
+function glueOf(backend: Backend): Promise<Glue> {
+  let glue = loaded.get(backend);
+  if (!glue) {
+    glue = load(backend);
+    loaded.set(backend, glue);
+    // A failed download may be tried again later.
+    glue.catch(() => loaded.delete(backend));
+  }
+  return glue;
+}
+
+/**
+ * Downloads and compiles the engine ahead, for a page that has to ask for something else before it can create the map. Reports
+ * nothing: `createMap` does.
+ */
+export async function warmUp(backend?: MapOptions['backend']): Promise<void> {
+  const [first] = await choose(backend);
+  await glueOf(first!).catch(() => {});
+}
+
 export async function createEngine(
   backend: Backend,
   canvas: HTMLCanvasElement,
@@ -168,14 +189,7 @@ export async function createEngine(
   lost: (message: string) => void,
   samples: number,
 ): Promise<Engine> {
-  let glue = loaded.get(backend);
-  if (!glue) {
-    glue = load(backend);
-    loaded.set(backend, glue);
-    // A failed download may be tried again later.
-    glue.catch(() => loaded.delete(backend));
-  }
-  const { Map: M } = await glue;
+  const { Map: M } = await glueOf(backend);
   return M.create(canvas, size.width, size.height, size.ratio, Float64Array.from(data.bbox), data.min_zoom, data.max_zoom, lost, samples);
 }
 

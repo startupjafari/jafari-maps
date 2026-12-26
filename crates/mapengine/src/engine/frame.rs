@@ -7,7 +7,7 @@ use crate::cover::Piece;
 use crate::effects::Context;
 use crate::labels::Scene;
 use crate::prepare::LabelSource;
-use crate::render::{Frame, Plot, ReliefFrame};
+use crate::render::{Frame, Plot, ReliefFrame, Seen};
 use crate::style::{self, Row};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
@@ -234,18 +234,22 @@ impl Engine {
                 key,
             });
         let tiles = &self.tiles;
+        let drawn: Vec<_> = pieces
+            .iter()
+            .filter_map(|p| match tiles.get(&p.place.id) {
+                Some(Slot::Ready(t)) => Some((*p, &t.gpu)),
+                _ => None,
+            })
+            .collect();
+        let relief_lines = relief.as_ref().map_or(&[][..], |r| &r.contours[..]);
+        let seen = Seen::new(&view, &rows, growth, &drawn, relief_lines);
         let frame = Frame {
             relief,
             view: &view,
             look: &self.look,
             rows: &rows,
-            pieces: pieces
-                .iter()
-                .filter_map(|p| match tiles.get(&p.place.id) {
-                    Some(Slot::Ready(t)) => Some((*p, &t.gpu)),
-                    _ => None,
-                })
-                .collect(),
+            seen,
+            pieces: drawn,
             casters: casters
                 .iter()
                 .filter_map(|p| {

@@ -1,7 +1,9 @@
 //! Buildings.
 
+use super::flat::GAP;
 use super::pipe::{Depth, Recipe, texture_layout, view_group};
 use super::{Frame, Gpu, GpuTerrain, GpuTile, Renderer};
+use crate::cells::visible;
 use crate::cover::Placement;
 use crate::prepare::MeshVertex;
 use crate::style::Group;
@@ -131,8 +133,18 @@ impl Meshes<'_> {
     ) {
         pass.set_pipeline(plain);
         let mut was = false;
+        // Walls without a height have no area.
+        let flat = f.growth <= 0.0;
         for (i, (piece, tile)) in f.pieces.iter().enumerate() {
             let floor = f.relief.as_ref().and_then(|r| r.floors.get(i)?.tile);
+            let cells = if flat {
+                f.seen.ground[i]
+            } else {
+                f.seen.solid[i]
+            };
+            if cells == 0 {
+                continue;
+            }
             let Some((v, n)) = self.tile(pass, i, piece.place, tile, floor) else {
                 continue;
             };
@@ -145,7 +157,17 @@ impl Meshes<'_> {
             if let Some((_, colors)) = paint {
                 pass.set_vertex_buffer(1, colors.slice(..));
             }
-            pass.draw_indexed(0..n, 0, 0..1);
+            let all = 0..if flat { tile.roofs } else { n };
+            visible(
+                &tile.mesh_spans,
+                all,
+                cells,
+                GAP,
+                |_| true,
+                |part| {
+                    pass.draw_indexed(part, 0, 0..1);
+                },
+            );
         }
     }
 

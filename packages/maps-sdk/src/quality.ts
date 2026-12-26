@@ -17,18 +17,25 @@ const SLOW = 34;
 const FAST = 20;
 /** Good frames before a sharper picture is tried again. */
 const PATIENCE = 180;
-const STEPS = [1, 0.75, 0.55];
-/** The picture is never coarser than this. */
-const COARSEST = 0.75;
+/** So slow that one step is not enough. */
+const STUCK = 60;
+/** Longer gaps are pauses, unless the GPU was still at work: then so many of them are enough, ms. */
+const PAUSE = 400;
+const STALLS = 2;
+const STEPS = [1, 0.75, 0.55, 0.4];
+/** A moving picture is never coarser than this; one that rests always has all its pixels. */
+const COARSEST = 0.5;
 
 const median = (v: readonly number[]) => [...v].sort((a, b) => a - b)[v.length >> 1]!;
 
 /**
  * Keeps the map fluent: when the GPU cannot fill the pixels in time there will be fewer of them. Only frames of a moving
- * map count, and only if the processor is not what takes the time: sharpness would not help it.
+ * map count, and only if the processor is not what takes the time: sharpness would not help it. What rests is drawn once,
+ * so it is as sharp as the screen.
  */
 export class Sharpness {
   private level = 0;
+  private resting = false;
   /** Levels that were tried again and failed again. */
   private readonly hopeless = new Set<number>();
   private rising = false;
@@ -36,6 +43,7 @@ export class Sharpness {
   private gaps: number[] = [];
   private costs: number[] = [];
   private good = 0;
+  private stalls = 0;
 
   constructor(private mode: Quality, private device: Device) {}
 
@@ -67,7 +75,14 @@ export class Sharpness {
     const { ratio, memory } = this.device;
     const most = this.mode === 'low' ? 1 : this.mode === 'auto' && (memory ?? 8) <= 2 ? 1.5 : 3;
     const top = Math.min(ratio || 1, most);
-    return Math.max(top * STEPS[this.level]!, Math.min(top, COARSEST));
+    return this.resting ? top : Math.max(top * STEPS[this.level]!, Math.min(top, COARSEST));
+  }
+
+  /** The map has stopped, or moves again. True when `ratio` has changed. */
+  rest(on: boolean): boolean {
+    const before = this.ratio;
+    this.resting = on;
+    return this.ratio !== before;
   }
 
   /** The window went to another screen. */
@@ -83,6 +98,7 @@ export class Sharpness {
     this.gaps = [];
     this.costs = [];
     this.good = 0;
+    this.stalls = 0;
   }
 
   private go(level: number): boolean {
@@ -93,22 +109,27 @@ export class Sharpness {
     return this.ratio !== before;
   }
 
-  /** A frame was drawn at `now` and took `cost` ms of the processor. True when `ratio` has changed. */
-  frame(now: number, cost: number, moving: boolean): boolean {
+  /**
+   * A frame was drawn at `now` and took `cost` ms of the processor; `behind`: it had to wait for the GPU. True when `ratio` has
+   * changed.
+   */
+  frame(now: number, cost: number, moving: boolean, behind = false): boolean {
     const gap = this.last === null ? 0 : now - this.last;
     this.last = moving ? now : null;
-    // Pauses are not slow frames.
-    if (this.mode === 'high' || !moving || gap <= 0 || gap > 400) return false;
+    if (this.mode === 'high' || !moving || gap <= 0) return false;
+    if (gap > PAUSE) return behind && ++this.stalls >= STALLS && this.level < STEPS.length - 1 && this.go(STEPS.length - 1);
     this.gaps.push(gap);
     this.costs.push(cost);
     if (this.gaps.length < FRAMES) return false;
+    this.stalls = 0;
     const typical = median(this.gaps);
     const busy = median(this.costs);
     this.gaps = [];
     this.costs = [];
     if (typical > SLOW && busy < typical * 0.5) {
       if (this.rising) this.hopeless.add(this.level);
-      return this.level + 1 < STEPS.length && this.go(this.level + 1);
+      const next = Math.min(this.level + (typical > STUCK ? 2 : 1), STEPS.length - 1);
+      return next > this.level && this.go(next);
     }
     this.good = typical < FAST ? this.good + FRAMES : 0;
     if (this.good < PATIENCE) return false;

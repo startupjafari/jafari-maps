@@ -630,7 +630,7 @@ pub async fn objects(
                     "preparing",
                     "the layers of the map are not ready",
                 )
-                .retry(5));
+                .retry(1));
             }
             let mut answer = json!({ "layers": out });
             if waiting > 0 && !missing {
