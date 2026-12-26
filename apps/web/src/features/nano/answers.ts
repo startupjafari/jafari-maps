@@ -253,7 +253,8 @@ async function rankCities(q: Extract<Question, { is: 'cities' }>, d: Doing): Pro
 async function residents(name: string, at: LngLat | null, d: Doing): Promise<{ n: number; place: Place } | null> {
   const box: Bounds | undefined = at ? [at[0] - 0.6, at[1] - 0.6, at[0] + 0.6, at[1] + 0.6] : undefined;
   const hits = await twice(() => search({ q: name, lang: d.lang, limit: 6, bbox: box, dataset: datasetId() }, d.signal));
-  const hit = hits.find((h) => ['city', 'town', 'village', 'hamlet', 'suburb'].includes(h.class) && h.score > 0.78);
+  // Places of other sources ("o…") have no card and no tag.
+  const hit = hits.find((h) => /^[nwr]\d/.test(h.id) && ['city', 'town', 'village', 'hamlet', 'suburb'].includes(h.class) && h.score > 0.78);
   if (!hit) return null;
   const card = await twice(() => getFeature(datasetId(), hit.id, d.lang, hit.position, d.signal), [404, 503]);
   const n = Number.parseInt((card.attrs.population ?? '').replace(/[\s,]/g, ''), 10);

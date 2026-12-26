@@ -57,6 +57,9 @@
 .nano:not([data-phase='done']) .nano__do { justify-content: flex-end; }
 .nano :is(.nano__do, .nano__think) .jm-iconbtn { border-radius: 50%; background: rgb(12 20 36 / 0.72); color: #f4f7fc; }
 .nano :is(.nano__do, .nano__think) .jm-iconbtn:hover { background: rgb(40 58 92 / 0.9); }
+/* The shade is dark in the light theme too. */
+.nano .nano__do .jm-btn:not(.jm-btn--primary) { border-color: rgb(255 255 255 / 0.22); background: rgb(12 20 36 / 0.72); color: #f4f7fc; }
+.nano .nano__do .jm-btn:not(.jm-btn--primary):hover { background: rgb(40 58 92 / 0.9); }
 .nano__making { margin: 0; color: #b9c6da; }
 .nano__versus { width: 100%; border-collapse: collapse; background: rgb(12 20 36 / 0.82); border-radius: 16px; overflow: hidden; animation: nano-up 620ms both; }
 .nano__versus :is(th, td) { padding: 10px 16px; text-align: right; }
@@ -90,7 +93,8 @@
   .nano__samples { flex-wrap: nowrap; justify-content: flex-start; margin: 0 calc(var(--gap) * -1); padding: 0 var(--gap); overflow-x: auto; scrollbar-width: none; }
   .nano__samples button { white-space: nowrap; }
   .nano__versus :is(th, td) { padding: 8px 10px; }
-  .nano__versus :is(tbody td, thead th) { font-size: 15px; }
+  .nano__versus :is(tbody td, thead th) { font-size: 14px; white-space: normal; overflow-wrap: anywhere; }
+  .nano__versus tbody th { width: 34%; font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .nano__beacon::before, .nano__beacon::after, .nano *, .nano *::before, .nano *::after { animation: none !important; transition: none !important; }
