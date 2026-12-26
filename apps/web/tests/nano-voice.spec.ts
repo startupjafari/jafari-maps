@@ -99,9 +99,13 @@ test('a spoken request becomes a flight, and its answer is read aloud', async ({
   // Numbers go as words.
   expect(heard.spoken[0]).not.toMatch(/\d/);
   await expect.poll(() => sounding(page)).toBe(1);
+  // First the voice falls silent, the camera goes on; then the camera stops.
   await page.keyboard.press('Escape');
   expect(await sounding(page)).toBe(0);
+  await expect(nano(page)).toHaveAttribute('data-phase', 'show');
+  await page.keyboard.press('Escape');
   await expect(nano(page)).toHaveAttribute('data-phase', 'done');
+  await expect(nano(page)).toBeVisible();
 });
 
 test('a written request is answered in silence until the switch is on, and that is remembered', async ({ page }) => {
@@ -118,6 +122,25 @@ test('a written request is answered in silence until the switch is on, and that 
   await expect(page.getByText('Готовим карту')).toBeHidden({ timeout: 90_000 });
   await page.locator('#mode-nano').click();
   await expect(nano(page).getByRole('button', { name: 'Читать ответы вслух' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('a camera that only moves does not repeat what was heard, and Escape ends the recording before the camera', async ({ page }) => {
+  const heard = await open(page);
+  await nano(page).getByRole('button', { name: 'Читать ответы вслух' }).click();
+  await page.locator('#nano-input').fill('Астана');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => heard.spoken.length, { timeout: 60_000 }).toBe(1);
+  await expect(nano(page)).toHaveAttribute('data-phase', 'done', { timeout: 60_000 });
+  await page.locator('#nano-input').fill('вокруг');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(1500);
+  await mic(page).click();
+  await expect(nano(page).locator('.voice__ear')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(nano(page).locator('.voice__ear')).toBeHidden();
+  await expect(nano(page)).toBeVisible();
+  await expect(nano(page).getByRole('heading', { name: 'Астана' })).toBeVisible();
+  expect(heard.spoken).toHaveLength(1);
 });
 
 test('Escape stops only the listening', async ({ page }) => {

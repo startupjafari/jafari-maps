@@ -3928,6 +3928,14 @@ components:
       required: [text]
       properties:
         text: { type: string, minLength: 1, maxLength: 300 }
+        before:
+          type: object
+          required: [text, plan]
+          additionalProperties: false
+          description: 'Прошлая просьба и её план — для продолжений вроде «то же самое, но для Испании».'
+          properties:
+            text: { type: string, minLength: 1, maxLength: 300 }
+            plan: { $ref: '#/components/schemas/AssistantPlan' }
     AssistantAnswer:
       type: object
       required: [plan, ms]

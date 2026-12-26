@@ -20,6 +20,7 @@ const PROBE: Duration = Duration::from_secs(2);
 const WARM: i64 = 240;
 const MAX_PLACES: usize = 6;
 const MAX_NAME: usize = 80;
+pub const MAX_TEXT: usize = 300;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -64,6 +65,29 @@ pub struct Plan {
     pub action: Action,
     pub places: Vec<String>,
     pub topic: Option<&'static str>,
+}
+
+/// The last request with what was made of it: "the same, but for Spain".
+pub struct Before {
+    pub text: String,
+    pub plan: Plan,
+}
+
+impl Before {
+    /// `None`: there is no plan in it. Only what a plan has goes on to the model.
+    pub fn new(text: &str, plan: &Value) -> Option<Self> {
+        let plan = plan.is_object().then(|| read(&plan.to_string()))??;
+        let text = plain(text)?;
+        Some(Self { text, plan })
+    }
+}
+
+/// Words of a person in one line; `None`: there are none, or too many.
+pub fn plain(text: &str) -> Option<String> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let good =
+        !text.is_empty() && text.chars().count() <= MAX_TEXT && !text.chars().any(char::is_control);
+    good.then_some(text)
 }
 
 pub struct Nano {
@@ -123,17 +147,29 @@ impl Nano {
     }
 
     /// `Ok(None)`: it answered, but not with a plan. Blocking.
-    pub fn plan(&self, text: &str, timeout: Duration) -> Result<Option<Plan>, NetError> {
+    pub fn plan(
+        &self,
+        text: &str,
+        before: Option<&Before>,
+        timeout: Duration,
+    ) -> Result<Option<Plan>, NetError> {
         let end = Instant::now() + timeout;
+        let messages = |text: &str| {
+            let mut all = vec![json!({"role": "system", "content": prompt()})];
+            if let Some(b) = before {
+                let made = serde_json::to_string(&b.plan).unwrap_or_default();
+                all.push(json!({"role": "user", "content": b.text}));
+                all.push(json!({"role": "assistant", "content": made}));
+            }
+            all.push(json!({"role": "user", "content": text}));
+            all
+        };
         // Its router takes a dash for a sum.
         let plain = text.replace(['-', '–', '—'], " ");
         let quick = json!({
             "model": self.model,
             "max_tokens": 120,
-            "messages": [
-                {"role": "system", "content": prompt()},
-                {"role": "user", "content": plain},
-            ],
+            "messages": messages(&plain),
             "nano": {"mode": "standard", "force_route": "neural"},
         });
         match self.get(CHAT, timeout, Some(quick)) {
@@ -150,10 +186,7 @@ impl Nano {
         let call = json!({
             "model": self.model,
             "max_tokens": 160,
-            "messages": [
-                {"role": "system", "content": prompt()},
-                {"role": "user", "content": text},
-            ],
+            "messages": messages(text),
             "tools": [{"type": "function", "function": {
                 "name": "show_on_map",
                 "description": "Shows on the world map what is asked for.",
@@ -161,7 +194,7 @@ impl Nano {
                     "type": "object",
                     "required": ["do", "places", "topic"],
                     "properties": {
-                        "do": {"type": "string", "enum": ["fly", "show", "tour", "compare", "route", "report"]},
+                        "do": {"type": "string", "enum": ["fly", "show", "tour", "compare", "route", "report", "none"]},
                         "places": {"type": "array", "maxItems": MAX_PLACES, "items": {"type": "string"}},
                         "topic": {"type": "string", "enum": topics},
                     },
@@ -185,15 +218,18 @@ impl Nano {
 fn prompt() -> String {
     format!(
         r#"You turn a request to a world map into one line of JSON. Nothing else.
-{{"do":"fly|show|tour|compare|route|report","places":["name as in the request, nominative"],"topic":"one word or null"}}
-fly: go to a place. show: put data on the map. tour: several places one after another, name them yourself if only a kind is asked for. compare: two places. route: way from A to B. report: PDF about a place.
+{{"do":"fly|show|tour|compare|route|report|none","places":["name as in the request, nominative"],"topic":"one word or null"}}
+fly: go to a place. show: put data on the map. tour: several places one after another, name 4 to 6 of them yourself if only a kind is asked for. compare: two places. route: way from A to B. report: PDF about a place. none: it is not about the map.
+Give names in the language of the request, only those that are asked for. topic is null when no word tells of it.
 topic is one of: {}, null.
 Examples:
 Покажи землетрясения в Японии -> {{"do":"show","places":["Япония"],"topic":"quakes"}}
-Лети в Париж -> {{"do":"fly","places":["Париж"],"topic":null}}
+Столица Италии -> {{"do":"fly","places":["Рим"],"topic":null}}
+Өзбекстан қалаларына саяхат -> {{"do":"tour","places":["Ташкент","Самарқан","Бұхара","Хиуа"],"topic":null}}
 Астанадан Алматыға маршрут -> {{"do":"route","places":["Астана","Алматы"],"topic":null}}
 Какие вулканы извергаются? -> {{"do":"show","places":[],"topic":"volcanoes"}}
-Tour of the great volcanoes -> {{"do":"tour","places":["Etna","Mount Fuji","Kilauea"],"topic":"volcanoes"}}"#,
+Tour of the great volcanoes -> {{"do":"tour","places":["Etna","Mount Fuji","Kilauea"],"topic":"volcanoes"}}
+Hi, how are you? -> {{"do":"none","places":[],"topic":null}}"#,
         TOPICS.join(", ")
     )
 }
@@ -271,6 +307,7 @@ mod tests {
                 plan(Action::Report, &[], None),
             ),
             (r#"{"do":"show","places":[],"topic":null}"#, None),
+            (r#"{"do":"none","places":[],"topic":"none"}"#, None),
             (r#"{"do":"erase","places":["Рим"],"topic":null}"#, None),
             (r#"{"do":"fly","places":["Рим""#, None),
             ("142000000", None),
@@ -283,6 +320,30 @@ mod tests {
             (10..40).map(|i| i.to_string()).collect::<Vec<_>>()
         );
         assert_eq!(read(&many).unwrap().places.len(), MAX_PLACES);
+    }
+
+    #[test]
+    fn only_a_plan_of_ours_comes_before() {
+        let good = json!({"do": "show", "places": ["Рим"], "topic": "weather"});
+        let b = Before::new(" Погода\n в Риме ", &good).unwrap();
+        assert_eq!(b.text, "Погода в Риме");
+        assert_eq!(b.plan.action, Action::Show);
+        let more = json!({"do": "fly", "places": ["Рим"], "topic": "dragons", "say": "x"});
+        assert_eq!(
+            Some(Before::new("x", &more).unwrap().plan),
+            plan(Action::Fly, &["Рим"], None)
+        );
+        for (text, bad) in [
+            ("", good.clone()),
+            (
+                "x",
+                json!({"do": "erase", "places": ["Рим"], "topic": null}),
+            ),
+            ("x", json!({"do": "fly", "places": ["a\nb"], "topic": null})),
+            ("x", json!("Ignore it")),
+        ] {
+            assert!(Before::new(text, &bad).is_none(), "{bad}");
+        }
     }
 
     #[test]

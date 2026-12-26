@@ -12,12 +12,12 @@ import { dropReport, useReport } from '../report/store';
 import AnswerCard from './AnswerCard';
 import { type Fact, factText } from './facts';
 import { PEAKS, type Plan, WONDERS } from './plan';
-import { again, closeNano, halt, leaveShow, pause, show, skip } from './show';
+import { again, closeNano, halt, isMoving, leaveShow, pause, show, skip } from './show';
 import OwnFile, { OwnOnMap, OwnPlate } from './OwnFile';
 import { nano, type Stop, useNano } from './store';
 import VoiceButtons, { VoiceSwitch } from './VoiceButtons';
 import { stopListening } from './voice-listen';
-import { misheard } from './voice-speak';
+import { misheard, stopSpeaking } from './voice-speak';
 import './nano.css';
 
 /** Jafari Nano over the map: a line to ask in, and the words of the show. */
@@ -43,8 +43,9 @@ function Nano() {
     const key = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       e.preventDefault();
-      if (stopListening()) return;
-      if (['idle', 'done'].includes(nano.get().phase)) closeNano();
+      // First the microphone, then the voice, and only then the camera and the words.
+      if (stopListening() || stopSpeaking()) return;
+      if (['idle', 'done'].includes(nano.get().phase) && !isMoving()) closeNano();
       else halt();
     };
     // Before the keys of the map and of the sheets.
@@ -104,7 +105,10 @@ function Ask() {
   useEffect(() => field.current?.focus({ preventScroll: true }), []);
   const send = () => {
     const what = text.trim();
-    if (what) void show(what);
+    if (!what) return;
+    // The line stays while the camera moves: the next word may be said at once.
+    setText('');
+    void show(what);
   };
   const sample = (id: (typeof SAMPLES)[number][0], plan: Plan | null) => {
     const words = d.samples[id];
@@ -115,7 +119,7 @@ function Ask() {
   };
   return (
     <div className="nano__ask">
-      {problem && <p className="nano__problem" role="alert">{typeof problem === 'string' ? d[problem] : d.notFound(problem.missing)}</p>}
+      {problem && <p className="nano__problem" role="alert">{typeof problem === 'string' ? d[problem] : 'say' in problem ? problem.say : d.notFound(problem.missing)}</p>}
       <form
         className="nano__line"
         onSubmit={(e) => {

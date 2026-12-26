@@ -71,14 +71,36 @@ function countries(): Promise<Statistics | null> {
 
 /** Nothing alike is worse than nothing: "Everest" must not lead to Everett. */
 const LEAST = 0.78;
+/** So well known that no other case of the word is looked for. */
+const CERTAIN = 0.9;
+const SMALL = new Set(['town', 'village', 'hamlet']);
+const alike = (a: string, b: string) => a.toLowerCase().replace(/ё/g, 'е') === b.toLowerCase().replace(/ё/g, 'е');
+/** Of what was found for each form of a word, the word itself first: "Астаны" is Астана and neither a village Astaani nor a street. */
+export function bestForm(words: readonly string[], lists: readonly (readonly Hit[])[]): Hit[] {
+  const notable = lists.map((l, i) => (i ? l.filter((h) => NOTABLE.has(h.class)) : l));
+  const score = (l: readonly Hit[]) => l.find((h) => NOTABLE.has(h.class))?.score ?? (l.length ? LEAST : 0);
+  /** 2: just so is called a city or a country, 1: something small, 0: nothing is. */
+  const called = (l: readonly Hit[], word: string) => Math.max(0, ...l.filter((h) => NOTABLE.has(h.class) && alike(h.name, word)).map((h) => (SMALL.has(h.class) ? 1 : 2)));
+  let best = 0;
+  for (let i = 1; i < notable.length; i++) {
+    const [now, next] = [called(notable[best]!, words[best]!), called(notable[i]!, words[i]!)];
+    if (next > now || (next === now && score(notable[i]!) > score(notable[best]!) + 0.03)) best = i;
+  }
+  const list = notable[best]!;
+  const own = list.filter((h) => NOTABLE.has(h.class) && alike(h.name, words[best]!));
+  return own.length && best ? [...own, ...list.filter((h) => !own.includes(h))] : [...list];
+}
 export async function find(name: string, lang: Language, topic: Topic | null, signal: AbortSignal): Promise<Place | null> {
   const dataset = datasets.get().current;
   if (!dataset) return null;
   const ask = async (q: string) => (await search({ q, lang, limit: 6, dataset: dataset.id }, signal)).filter((h) => h.score >= LEAST);
   const [as, ...others] = forms(name);
   let hits = await ask(as!);
-  // Only when the word itself is nobody's name; a guess has to be exact.
-  if (!hits.length) hits = (await Promise.all(others.map((q) => ask(q).catch(() => [])))).map((l) => l.filter((h) => NOTABLE.has(h.class))).find((l) => l.length) ?? [];
+  // "В Астане" is of the capital, although a small town far away is called just so.
+  if (others.length && !(hits[0] && hits[0].score >= CERTAIN)) {
+    const lists = await Promise.all(others.map((q) => ask(q).catch(() => [])));
+    hits = bestForm([as!, ...others], [hits, ...lists]);
+  }
   const hit = (topic === 'volcanoes' && hits.find(isSummit)) || likeliest(hits);
   if (!hit) return null;
   const place: Place = { name: hit.name || name, at: hit.position, class: hit.class, bounds: hit.bbox, land: null };
@@ -175,10 +197,26 @@ export async function factsOf(p: Place, lang: Language, signal: AbortSignal): Pr
   const out: Fact[] = [];
   if (people) out.push({ id: 'people', label: d.people, value: people, digits: 0, unit: '' });
   if (height !== null) out.push({ id: 'elevation', label: d.elevation, value: height, digits: 0, unit: unitName('m', lang) });
-  const now = forecast?.times.find((x) => x.at >= Date.now() - 3 * 3_600_000)?.values;
-  for (const id of ['temperature', 'wind'] as const) {
+  return [...out, ...weatherOf(forecast, forecast?.times.find((x) => x.at >= Date.now() - 3 * 3_600_000)?.at, lang)];
+}
+
+/** What the forecast says of one of its hours. */
+function weatherOf(forecast: PointForecast | null, at: number | undefined, lang: Language, note?: string): Fact[] {
+  const values = forecast?.times.find((x) => x.at === at)?.values;
+  return (['temperature', 'wind'] as const).flatMap((id): Fact[] => {
     const unit = forecast?.fields.find((f) => f.id === id)?.unit;
-    if (now?.[id] && unit) out.push({ id, label: d[id], value: now[id].value, digits: 0, unit: unitName(unit, lang) });
-  }
-  return out;
+    return values?.[id] && unit ? [{ id, label: nanoDict[lang].facts[id], value: values[id].value, digits: 0, unit: unitName(unit, lang), ...(note && { note }) }] : [];
+  });
+}
+/** Hours of a forecast stand no farther apart than this, ms. */
+const GAP = 3.5 * 3_600_000;
+export const nearestHour = <T extends { at: number }>(times: readonly T[], at: number): T | undefined => {
+  const best = times.length ? times.reduce((a, b) => (Math.abs(b.at - at) < Math.abs(a.at - at) ? b : a)) : undefined;
+  return best && Math.abs(best.at - at) <= GAP ? best : undefined;
+};
+/** The weather of a place at another hour, with the hour under each number. */
+export async function weatherAt(place: LngLat, at: number, lang: Language, when: (at: number) => string, signal: AbortSignal): Promise<Fact[]> {
+  const forecast = await forecastAt(place, signal);
+  const hour = nearestHour(forecast?.times ?? [], at);
+  return hour ? weatherOf(forecast, hour.at, lang, when(hour.at)) : [];
 }

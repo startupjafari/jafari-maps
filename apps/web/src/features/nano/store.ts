@@ -14,7 +14,7 @@ export interface Stop {
   place: Place | null;
 }
 export type Phase = 'idle' | 'thinking' | 'looking' | 'show' | 'done';
-export type Problem = keyof Pick<NanoDict, 'notUnderstood' | 'noLayer' | 'noRoute'> | { missing: string };
+export type Problem = keyof Pick<NanoDict, 'notUnderstood' | 'noLayer' | 'noRoute'> | { missing: string } | { say: string };
 
 interface State {
   open: boolean;

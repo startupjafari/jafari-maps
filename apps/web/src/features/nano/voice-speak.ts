@@ -5,7 +5,8 @@ import { settings } from '../../lib/settings';
 import { load, save } from '../../lib/storage';
 import { createStore, useStore } from '../../lib/store';
 import { factText } from './facts';
-import { nano } from './store';
+import { nano, type Stop } from './store';
+import type { Answer } from './turns';
 import { aloud, sentences } from './voice-words';
 
 /** What the server hears and speaks, and whether answers are read aloud. */
@@ -39,6 +40,13 @@ export function hush() {
 export function hushShow() {
   quiet = true;
   hush();
+}
+
+/** What Escape does before it touches the camera; `false`: nothing was sounding. */
+export function stopSpeaking(): boolean {
+  const was = !!speech;
+  if (was) hushShow();
+  return was;
 }
 
 async function fetchSound(text: string, lang: Language, signal: AbortSignal): Promise<AudioBuffer> {
@@ -125,6 +133,13 @@ let voiced = false;
 export const misheard = () => (voiced && nano.get().problem ? nano.get().text : '');
 
 let quiet = false;
+/** Of the show before: "closer" moves the camera and leaves these words, which were heard already. */
+let heard: Words | null = null;
+let present: Words | null = null;
+interface Words {
+  stops: readonly Stop[];
+  answer: Answer | null;
+}
 let said = '';
 let waited = '';
 let timer = 0;
@@ -147,6 +162,7 @@ function follow() {
       voiced = asked === s.text;
       asked = null;
       quiet = false;
+      heard = present;
     }
     said = `> ${s.text}`;
     waited = '';
@@ -154,7 +170,9 @@ function follow() {
   }
   if (context && s.paused) void context.suspend();
   else if (context?.state === 'suspended') void context.resume().catch(() => {});
-  if (quiet || s.phase === 'looking' || !(voice.get().on || voiced) || !canSpeak(lang)) return;
+  present = { stops: s.stops, answer: s.answer };
+  const again = !!heard && (s.stops.length > 0 || !!s.answer) && s.stops === heard.stops && s.answer === heard.answer;
+  if ((again && !s.problem) || quiet || s.phase === 'looking' || !(voice.get().on || voiced) || !canSpeak(lang)) return;
 
   const tell = (key: string, text: string) => {
     if (said === key) return;
@@ -162,7 +180,7 @@ function follow() {
     void say(aloud(text, lang), lang);
   };
   const d = nanoDict[lang];
-  if (s.problem) return tell('problem', typeof s.problem === 'string' ? d[s.problem] : d.notFound(s.problem.missing));
+  if (s.problem) return tell('problem', typeof s.problem === 'string' ? d[s.problem] : 'say' in s.problem ? s.problem.say : d.notFound(s.problem.missing));
   if (s.answer) return tell(`answer ${s.answer.title}`, sentences(s.answer.title, s.answer.text));
   const stop = s.stops[s.index];
   if (!stop) return;
