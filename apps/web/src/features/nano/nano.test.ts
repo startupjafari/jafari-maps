@@ -16,10 +16,10 @@ describe('simple requests without a model', () => {
   it.each([
     ['Покажи землетрясения', { do: 'show', places: [], topic: 'quakes' }],
     ['лети в Париж', { do: 'fly', places: ['Париж'], topic: null }],
-    ['Сравни Алматы и Астану', { do: 'compare', places: ['Алматы', 'Астану'], topic: null }],
+    ['Сравни Алматы и Астану', { do: 'compare', places: ['Алматы', 'Астана'], topic: null }],
     ['Where is it burning now?', { do: 'show', places: [], topic: 'fires' }],
     ['Отчёт', { do: 'report', places: [], topic: null }],
-    ['Отчёт по Шымкенту', { do: 'report', places: ['Шымкенту'], topic: null }],
+    ['Отчёт по Шымкенту', { do: 'report', places: ['Шымкент'], topic: null }],
     ['Түнгі шамдар', { do: 'show', places: [], topic: 'night' }],
     ['покажи мне', null],
     ['', null],
@@ -36,8 +36,8 @@ describe('simple requests without a model', () => {
 
 describe('what Jafari Nano says', () => {
   it('is taken, and a topic that stands in the words is added', async () => {
-    answer(200, { plan: { do: 'fly', places: ['Япония'], topic: null }, ms: 900 });
-    expect(await understand('как там землетрясения в японии поживают', 'ru', signal)).toEqual({ plan: { do: 'show', places: ['Япония'], topic: 'quakes' }, ms: 900, down: false });
+    answer(200, { plan: { do: 'fly', places: ['Мьюзенберг'], topic: null }, ms: 900 });
+    expect(await understand('как там землетрясения в мьюзенберге поживают', 'ru', signal)).toEqual({ plan: { do: 'show', places: ['Мьюзенберг'], topic: 'quakes' }, ms: 900, down: false });
   });
   it('does not turn a report into something else', async () => {
     answer(200, { plan: { do: 'show', places: ['Париж'], topic: 'heritage' }, ms: 900 });
@@ -45,18 +45,18 @@ describe('what Jafari Nano says', () => {
   });
   it('is done without when it does not answer', async () => {
     answer(503, { error: { code: 'assistant_unavailable' } });
-    expect(await understand('лети скорей в Рим', 'ru', signal)).toEqual({ plan: { do: 'fly', places: ['Рим'], topic: null }, ms: null, down: true });
+    expect(await understand('лети скорей в Мьюзенберг', 'ru', signal)).toEqual({ plan: { do: 'fly', places: ['Мьюзенберг'], topic: null }, ms: null, down: true });
   });
   it('is not waited for when every word is known', async () => {
     answer(500, {});
     for (const [text, plan] of [
       ['Лети в Рим', { do: 'fly', places: ['Рим'], topic: null }],
-      ['Маршрут в Алматы из Астаны', { do: 'route', places: ['Астаны', 'Алматы'], topic: null }],
+      ['Маршрут в Алматы из Астаны', { do: 'route', places: ['Астана', 'Алматы'], topic: null }],
       ['Weather in Bosnia and Herzegovina', { do: 'show', places: ['Bosnia and Herzegovina'], topic: 'weather' }],
-      ['Астанадан Алматыға маршрут', { do: 'route', places: ['Астанадан', 'Алматыға'], topic: null }],
+      ['Астанадан Алматыға маршрут', { do: 'route', places: ['Астана', 'Алматы'], topic: null }],
       ['Столица Австралии', { do: 'fly', places: ['Канберра'], topic: null }],
-      ['Берлин против Мюнхена', { do: 'compare', places: ['Берлин', 'Мюнхена'], topic: null }],
-      ['Погода в Ростове на Дону', { do: 'show', places: ['Ростове на Дону'], topic: 'weather' }],
+      ['Берлин против Мюнхена', { do: 'compare', places: ['Берлин', 'Мюнхен'], topic: null }],
+      ['Погода в Ростове на Дону', { do: 'show', places: ['Ростов-на-Дону'], topic: 'weather' }],
       ['Спасибо большое!', null],
     ] as const) expect(await understand(text, 'ru', signal), text).toEqual({ plan, ms: null, down: null });
     expect(fetch).not.toHaveBeenCalled();
@@ -69,7 +69,7 @@ describe('what Jafari Nano says', () => {
       return [plan, JSON.parse(String(vi.mocked(fetch).mock.calls[0]![1]!.body)).before];
     };
     expect(await told('то же самое, только для столицы Испании')).toEqual([{ do: 'show', places: ['Мадрид'], topic: 'weather' }, last]);
-    expect((await told('хм, мадрид бы увидеть'))[1]).toBeUndefined();
+    expect((await told('хм, замок бы увидеть'))[1]).toBeUndefined();
   });
   it('is mended by the words of the request', async () => {
     const mended = async (text: string, plan: object) => {

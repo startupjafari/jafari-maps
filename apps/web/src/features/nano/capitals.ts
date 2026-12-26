@@ -6,17 +6,20 @@ const CAPITALS =
 /** What people call them besides the name of the standard. */
 const ALSO: Record<string, string> = { америка: 'US', сша: 'US', usa: 'US', 'united states': 'US', англия: 'GB', великобритания: 'GB', england: 'GB', uk: 'GB', britain: 'GB', корея: 'KR', korea: 'KR', чехия: 'CZ', 'czech republic': 'CZ', голландия: 'NL', holland: 'NL', оаэ: 'AE', uae: 'AE', эмираты: 'AE', киргизия: 'KG', türkiye: 'TR', turkey: 'TR', турция: 'TR', юар: 'ZA', моңғолия: 'MN' };
 
+const all = () => new Map(CAPITALS.split('|').map((x) => [x.slice(0, 2), x.slice(3).split('/')] as const));
+export const capitalByCode = (code: string, lang: Language): string | null => all().get(code)?.[lang === 'en' ? 1 : 0] ?? null;
+
 let codes: Map<string, string> | null = null;
 /** The capital of a country by its name in any of the three languages. */
 export function capitalOf(names: readonly string[], lang: Language): string | null {
-  const all = new Map(CAPITALS.split('|').map((x) => [x.slice(0, 2), x.slice(3).split('/')] as const));
+  const known = all();
   codes ??= new Map([
     ...(['ru', 'kk', 'en'] as const).flatMap((l) => {
       const say = new Intl.DisplayNames([l], { type: 'region' });
-      return [...all.keys()].map((c) => [say.of(c)?.toLowerCase() ?? c, c] as const);
+      return [...known.keys()].map((c) => [say.of(c)?.toLowerCase() ?? c, c] as const);
     }),
     ...Object.entries(ALSO),
   ]);
   const code = names.map((n) => codes!.get(n.toLowerCase())).find((c) => c);
-  return code ? (all.get(code)?.[lang === 'en' ? 1 : 0] ?? null) : null;
+  return code ? (known.get(code)?.[lang === 'en' ? 1 : 0] ?? null) : null;
 }

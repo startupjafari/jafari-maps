@@ -108,7 +108,7 @@ describe('what the words go on from', () => {
     return t?.do === 'plan' ? t.plan : t;
   };
   it.each([
-    ['а Рим?', 'Рим'], ['а в Казахстане?', 'Казахстане'], ['Рим ше?', 'Рим'], ['ал Римде ше?', 'Римде'], ['what about Rome?', 'Rome'], ['and in Rome', 'Rome'], ['а что насчёт Новой Зеландии?', 'Новой Зеландии'], ['а рим', 'рим'],
+    ['а Рим?', 'Рим'], ['а в Казахстане?', 'Казахстан'], ['Рим ше?', 'Рим'], ['ал Римде ше?', 'Рим'], ['what about Rome?', 'Rome'], ['and in Rome', 'Rome'], ['а что насчёт Новой Зеландии?', 'Новая Зеландия'], ['а рим', 'Рим'],
   ])('another place: %s', (text, name) => {
     expect(plan(text, quakes)).toEqual({ do: 'show', places: [name], topic: 'quakes' });
     expect(plan(text, paris)).toEqual({ do: 'fly', places: [name], topic: null });
@@ -126,7 +126,7 @@ describe('what the words go on from', () => {
     expect(plan('а во всём мире?', quakes)).toEqual({ do: 'show', places: [], topic: 'quakes' });
   });
   it.each([
-    ['сравни с Лондоном', 'Лондоном'], ['а теперь сравни его с Лондоном', 'Лондоном'], ['compare it with London', 'London'], ['Лондонмен салыстыр', 'Лондон'], ['оны Лондонмен салыстыршы', 'Лондон'],
+    ['сравни с Лондоном', 'Лондон'], ['а теперь сравни его с Лондоном', 'Лондон'], ['compare it with London', 'London'], ['Лондонмен салыстыр', 'Лондон'], ['оны Лондонмен салыстыршы', 'Лондон'],
   ])('a comparison: %s', (text, name) => {
     expect(readTalk(text, quakes)).toEqual({ do: 'plan', plan: { do: 'compare', places: ['Япония', name], topic: 'quakes' }, known: quakes.places });
     expect(readTalk(text, null)).toEqual({ do: 'lost', why: 'withWhat' });
@@ -136,14 +136,14 @@ describe('what the words go on from', () => {
     expect(readTalk(text, paris)).toEqual({ do: 'plan', plan: { do: 'report', places: ['Париж'], topic: null }, known: paris.places });
     expect(readTalk(text, null)).toEqual({ do: 'plan', plan: { do: 'report', places: [], topic: null }, known: [] });
   });
-  it.each([['добавь Рим', 'Рим'], ['add Rome', 'Rome'], ['Римді қос', 'Римді'], ['и ещё Рим', 'Рим']])('one more: %s', (text, name) => {
+  it.each([['добавь Рим', 'Рим'], ['add Rome', 'Rome'], ['Римді қос', 'Рим'], ['и ещё Рим', 'Рим']])('one more: %s', (text, name) => {
     expect(readTalk(text, paris)).toEqual({ do: 'plan', plan: { do: 'tour', places: ['Париж', name], topic: null }, known: paris.places });
     expect(plan(text, versus)).toMatchObject({ do: 'compare', places: ['Алматы', 'Астана', name] });
     expect(plan(text, road)).toMatchObject({ do: 'route', places: ['Алматы', 'Астана', name] });
   });
   it('one end of a way or of a comparison is changed', () => {
     expect(plan('а в Шымкент?', road)).toMatchObject({ do: 'route', places: ['Алматы', 'Шымкент'] });
-    expect(plan('а из Шымкента?', road)).toMatchObject({ do: 'route', places: ['Шымкента', 'Астана'] });
+    expect(plan('а из Шымкента?', road)).toMatchObject({ do: 'route', places: ['Шымкент', 'Астана'] });
     expect(plan('а Рим?', versus)).toMatchObject({ do: 'compare', places: ['Алматы', 'Рим'] });
   });
   it.each([
