@@ -5544,6 +5544,7 @@ components:
                   type: object
                   properties:
                     id: { type: string }
+                    status: { type: string, description: 'Состояние источника; без свежего источника «рядом ничего нет» неизвестно.' }
                     attribution: { type: string }
                     fetched: { type: [string, 'null'], format: date-time }
               hits:

@@ -10,7 +10,7 @@ use crate::store::{Reader, StoreError, now};
 use dataengine::definition::EventKind;
 use dataengine::{Engine, Shape, SourceState};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 const DAY: i64 = 86_400;
@@ -239,6 +239,16 @@ impl App {
                 });
             }
         }
+        // A watch keeps a copy of the places in a layer of its own: one place
+        // is not two.
+        let mut had = HashSet::new();
+        out.retain(|o| match &o.shape {
+            Shape::Point([lon, lat]) => {
+                let at = [lon, lat].map(|v| (v * 1e6).round() as i64);
+                had.insert((at, o.name.clone()))
+            }
+            _ => true,
+        });
         Ok((out, skipped))
     }
 
@@ -255,7 +265,9 @@ impl App {
                     since: Some(t - days * DAY),
                     ..Default::default()
                 };
-                let parts = select(self, engine, &sources, &ask, t)?;
+                let mut parts = select(self, engine, &sources, &ask, t)?;
+                // One that has brought nothing yet says nothing.
+                parts.retain(|p| p.source.current.is_some());
                 // Without a source this kind is not there at all: not known.
                 if parts.is_empty() {
                     continue;
@@ -266,7 +278,7 @@ impl App {
                         let d = &p.source.definition;
                         let v = p.source.current.as_ref();
                         json!({"id": d.id, "attribution": d.license.attribution,
-                            "fetched": v.map(|v| crate::api::time(v.fetched))})
+                            "status": p.source.status, "fetched": v.map(|v| crate::api::time(v.fetched))})
                     })
                     .collect();
                 let (count, list) = hits(&objects, &parts.iter().collect::<Vec<_>>(), km);

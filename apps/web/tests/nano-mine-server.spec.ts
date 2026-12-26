@@ -67,7 +67,9 @@ test('a watch and a brief live on the server', async ({ page, baseURL }) => {
   // The brief: the hour begins within a minute by a clock that is shifted for it.
   await ask(page, 'утренняя сводка');
   await expect(answer(page)).toContainText('Сводка на', { timeout: 60_000 });
+  await expect(answer(page)).toContainText('опасность: 1');
   await expect(answer(page)).toContainText('Чего не знаем');
+  await expect(answer(page)).toContainText('Горячие точки: рядом 1 объект');
   await answer(page).getByRole('button', { name: 'Готовить каждый день' }).click();
   await expect(answer(page)).toContainText('Сервер готовит сводку каждый день в 07:00');
   if (process.env.SHOTS) {

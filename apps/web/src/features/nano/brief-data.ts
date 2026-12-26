@@ -35,11 +35,12 @@ export interface Brief {
   missing: number;
   weather: Cell[] | null;
   /** Kinds without data are not here: nothing is known of them. */
-  events: { of: Hazard; km: number; objects: number; hits: Near[] }[];
+  events: { of: Hazard; /** No source of it is fresh: that nothing is near is not known. */ old: boolean; km: number; objects: number; hits: Near[] }[];
   sources: string[];
 }
 
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
+const fresh = (status: unknown) => status === 'current' || status === 'local';
 const number = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 const list = (v: unknown) => (Array.isArray(v) ? v.filter(isObject) : []);
 const time = (v: unknown) => Date.parse(text(v)) || 0;
@@ -54,7 +55,7 @@ export function readBrief(v: unknown): Brief {
       const [event] = readFeed({ events: [h.event] }).events;
       return event && isLngLat(h.position) ? [{ name: text(h.name), at: h.position, km: number(h.km), n: number(h.events), event }] : [];
     });
-    return [{ of, km: number(e.radius_km), objects: number(e.objects), hits }];
+    return [{ of, old: !list(e.sources).some((s) => fresh(s.status)), km: number(e.radius_km), objects: number(e.objects), hits }];
   });
   return {
     day: text(o.day), made: time(o.created), server: true, objects: number(o.objects), skipped: number(o.skipped_layers), missing: number(w?.missing),
@@ -86,7 +87,7 @@ export async function makeBrief(o: Objects, lang: Language, signal: AbortSignal)
       // A strong shock farther off matters more than a weak one next door.
       const strong = new Map(worst.flatMap((x) => (x.of === h && x.hit ? [[x.object, x.hit]] : [])));
       const hits = checked.hits.get(h)!.map((x) => ({ ...(strong.get(x.object) ?? x), n: x.n })).sort((a, b) => a.km - b.km);
-      return { of: h, km: AROUND[h].km, objects: hits.length, hits: hits.slice(0, 500).map((x) => ({ name: o.list[x.object]!.name, at: o.list[x.object]!.at, km: x.km, n: x.n, event: x.event })) };
+      return { of: h, old: !checked.known.sources.some((s) => s.kind === AROUND[h].kind && fresh(s.status)), km: AROUND[h].km, objects: hits.length, hits: hits.slice(0, 500).map((x) => ({ name: o.list[x.object]!.name, at: o.list[x.object]!.at, km: x.km, n: x.n, event: x.event })) };
     }),
     sources: [...new Set([...checked.known.sources.map((s) => s.attribution), ...(cells.size ? ['ECMWF'] : [])])],
   };

@@ -38,6 +38,8 @@ async fn a_brief_is_made_at_its_hour_and_seen_by_its_owner_only() {
     let mut anybody = s.client();
     let t = now();
     add(&s, definition("a", "fire", 1), true).await;
+    // Has brought nothing yet.
+    add(&s, definition("b", "earthquake", 1), true).await;
     install(
         &s,
         "a",
@@ -59,7 +61,15 @@ async fn a_brief_is_made_at_its_hour_and_seen_by_its_owner_only() {
     assert_eq!(anybody.get(PLAN).await.status, 401);
     let r = viewer.get(PLAN).await;
     assert_eq!((r.status, &r.json()["plan"]), (200, &Value::Null));
-    let r = viewer.json("PUT", PLAN, plan(true, &[])).await;
+    // A layer with a copy of one of the places, as a watch makes it.
+    let copy = json!({"type": "FeatureCollection", "name": "Копия", "features": [
+        {"type": "Feature", "properties": {"name": "Склад"},
+         "geometry": {"type": "Point", "coordinates": [76.0, 43.0]}}],
+        "access": {"role": "viewer", "users": null}});
+    let r = owner.post("/api/v1/layers", copy).await;
+    assert_eq!(r.status, 201, "{r:?}");
+    let copy = r.json()["id"].as_str().unwrap().to_owned();
+    let r = viewer.json("PUT", PLAN, plan(true, &[&copy])).await;
     assert_eq!(r.status, 200, "{r:?}");
     assert_eq!(r.json()["plan"]["hour"], 7);
     // Its hour has not come yet.
@@ -74,8 +84,8 @@ async fn a_brief_is_made_at_its_hour_and_seen_by_its_owner_only() {
     assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
     let one = format!("/api/v1/briefs/{}", list[0]["day"].as_str().unwrap());
     let b = viewer.get(&one).await.json();
-    assert_eq!(b["objects"], 2);
-    // There is no forecast on this server, and no source of earthquakes: that
+    assert_eq!(b["objects"], 2, "one place is not two");
+    // There is no forecast on this server, and no data of earthquakes: that
     // is said by their absence, not by "nothing happened".
     assert_eq!(b["weather"], Value::Null);
     let kinds = b["events"].as_array().unwrap();
@@ -90,6 +100,7 @@ async fn a_brief_is_made_at_its_hour_and_seen_by_its_owner_only() {
     let km = hit["km"].as_f64().unwrap();
     assert!((km - 4.07).abs() < 0.1, "{km}");
     assert!(kinds[0]["sources"][0]["fetched"].is_string());
+    assert!(kinds[0]["sources"][0]["status"].is_string());
 
     // Not even the owner of the organization sees it.
     for c in [&mut owner, &mut other] {
