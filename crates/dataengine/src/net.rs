@@ -137,6 +137,8 @@ pub struct Get {
     pub once: bool,
     /// JSON to be sent with `POST` instead of a `GET`; not after a redirect.
     pub json: Option<Vec<u8>>,
+    /// The same with a content type of its own.
+    pub form: Option<(String, Vec<u8>)>,
     /// Not a request: the address is listened to. Headers and a key do not go
     /// with it.
     pub listen: Option<Listen>,
@@ -433,7 +435,12 @@ impl Client {
                     }
                 }
             }
-            let response = match &get.json {
+            let body = match (&get.json, &get.form) {
+                (Some(json), _) => Some(("application/json", json)),
+                (None, Some((kind, form))) => Some((kind.as_str(), form)),
+                (None, None) => None,
+            };
+            let response = match body {
                 None => {
                     let r = agent.get(url.text()).config().timeout_global(left);
                     headers
@@ -441,13 +448,13 @@ impl Client {
                         .fold(r.build(), |r, (k, v)| r.header(*k, v))
                         .call()
                 }
-                Some(json) => {
+                Some((kind, body)) => {
                     let r = agent.post(url.text()).config().timeout_global(left);
                     headers
                         .iter()
                         .fold(r.build(), |r, (k, v)| r.header(*k, v))
-                        .header("content-type", "application/json")
-                        .send(&json[..])
+                        .header("content-type", kind)
+                        .send(&body[..])
                 }
             }
             .map_err(|e| failure(&e))?;
@@ -459,7 +466,7 @@ impl Client {
                         _slot: slot,
                     });
                 }
-                301 | 302 | 303 | 307 | 308 if get.json.is_none() => {
+                301 | 302 | 303 | 307 | 308 if body.is_none() => {
                     let to = header(&response, "location").ok_or(NetError::Redirect)?;
                     url = url.join(&to).map_err(|_| NetError::Redirect)?;
                 }

@@ -242,6 +242,7 @@ impl Job<'_> {
                 time: Duration::from_secs(seconds(&l.time).unwrap_or(1)),
             }),
             json: None,
+            form: None,
         }
     }
 

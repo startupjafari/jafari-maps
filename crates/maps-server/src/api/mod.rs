@@ -17,6 +17,7 @@ pub mod statistics;
 pub mod system;
 pub mod tracks;
 pub mod updates;
+pub mod voice;
 pub mod world;
 
 use crate::error::{ApiError, ApiResult};

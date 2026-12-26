@@ -243,6 +243,11 @@ pub struct Config {
     pub nano_url: Option<String>,
     /// The model it is asked for; `auto` leaves the choice to Nano.
     pub nano_model: String,
+    /// Hears speech (`whisper-server` of whisper.cpp) and speaks
+    /// (`deploy/voice/speak.py`): `http://127.0.0.1:8691` and `:8692`. Like
+    /// Nano, only on this machine or in `internal_nets`.
+    pub voice_listen_url: Option<String>,
+    pub voice_speak_url: Option<String>,
     /// Sign-in through a directory.
     pub ldap: Option<LdapConfig>,
     pub limits: Limits,
@@ -274,6 +279,8 @@ impl Config {
             updates_url: None,
             nano_url: None,
             nano_model: "auto".into(),
+            voice_listen_url: None,
+            voice_speak_url: None,
             ldap: None,
             limits: Limits::default(),
         }
@@ -319,15 +326,23 @@ impl Config {
                 "the contact is up to 200 printable latin characters"
             );
         }
-        if let Some(u) = &self.nano_url {
-            let u: axum::http::Uri = u.parse().ok().context("the address of Jafari Nano")?;
+        let own = [
+            (&self.nano_url, "Jafari Nano"),
+            (&self.voice_listen_url, "what hears speech"),
+            (&self.voice_speak_url, "what speaks"),
+        ];
+        for (u, whose) in own {
+            let Some(u) = u else { continue };
+            let of = || format!("the address of {whose} is http(s)://host:port");
+            let u: axum::http::Uri = u.parse().ok().with_context(of)?;
             ensure!(
                 matches!(u.scheme_str(), Some("http" | "https"))
                     && u.host().is_some_and(|h| !h.is_empty())
                     && matches!(u.path(), "" | "/")
                     && u.query().is_none()
                     && u.authority().is_some_and(|a| !a.as_str().contains('@')),
-                "the address of Jafari Nano is http(s)://host:port"
+                "{}",
+                of()
             );
         }
         if let Some(u) = &self.updates_url {

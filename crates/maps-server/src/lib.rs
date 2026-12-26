@@ -33,6 +33,7 @@ mod terrain;
 mod totp;
 mod tracks;
 mod uploads;
+mod voice;
 mod web;
 mod world;
 
@@ -102,6 +103,7 @@ struct App {
     satellites: api::live::Ready,
     updates: api::updates::Cache,
     nano: Option<nano::Nano>,
+    voice: voice::Voice,
     connections: Arc<Semaphore>,
     setup_token: Option<blake3::Hash>,
     directory: Option<Arc<ldap::Directory>>,
@@ -342,6 +344,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         satellites: Default::default(),
         updates: Default::default(),
         nano: nano::Nano::new(&config),
+        voice: voice::Voice::new(&config),
         connections: Arc::new(Semaphore::new(l.max_connections)),
         setup_token: setup_token.as_ref().map(|t| blake3::hash(t.as_bytes())),
         config,
@@ -553,7 +556,7 @@ fn security_headers(config: &Config, r: &mut Response, api: bool) {
     set("x-frame-options", "DENY");
     set(
         "permissions-policy",
-        "geolocation=(self), camera=(), microphone=(), payment=(), usb=()",
+        "geolocation=(self), camera=(), microphone=(self), payment=(), usb=()",
     );
     set(
         "content-security-policy",

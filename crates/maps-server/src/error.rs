@@ -123,6 +123,7 @@ pub const CODES: &[(u16, &[&str])] = &[
             "directory_unavailable",
             "source_unavailable",
             "assistant_unavailable",
+            "voice_unavailable",
         ],
     ),
     (507, &["no_space"]),

@@ -1,0 +1,27 @@
+/* The microphone of Jafari Nano and the switch of its voice. */
+.voice { display: contents; }
+.voice__ear { position: absolute; z-index: 1; inset: 0; display: flex; align-items: center; gap: 12px; padding: 0 8px 0 18px; border-radius: 20px; background: var(--jf-surface); color: var(--jf-text); }
+.voice__bars { display: flex; flex: none; align-items: center; gap: 4px; width: 36px; height: 36px; color: var(--jf-brand-text); --level: 0; }
+.voice__bars i { width: 4px; height: 100%; border-radius: 2px; background: currentcolor; scale: 1 calc(0.14 + 0.86 * var(--level) * var(--k)); transition: scale 90ms linear; }
+.voice__ear:is([data-step='asking'], [data-step='reading']) .voice__bars i { animation: voice-wait 1.1s calc(var(--k) * -1s) ease-in-out infinite alternate; }
+@keyframes voice-wait { from { scale: 1 0.16; } to { scale: 1 0.6; } }
+.voice__state { display: grid; flex: 1; min-width: 0; font-size: 17px; line-height: 1.25; }
+.voice__state small { overflow: hidden; color: var(--jf-text-secondary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.voice__problem { position: absolute; bottom: calc(100% + 12px); left: 50%; width: max-content; max-width: 100%; padding: 10px 16px; border-radius: 14px; background: var(--jf-surface); box-shadow: var(--jf-shadow-lg); color: var(--jf-text); font-size: 15px; text-align: center; translate: -50% 0; }
+.voice__switch { display: inline-flex; align-items: center; justify-self: center; gap: 10px; min-height: 44px; padding: 0 14px; border-radius: 999px; background: var(--jf-surface); color: var(--jf-text); box-shadow: var(--jf-shadow-md); font-weight: 550; }
+.voice__switch:hover { background: var(--jf-surface-hover); }
+.voice__switch > i { position: relative; width: 36px; height: 22px; border-radius: 11px; background: var(--jf-text-tertiary); transition: background 160ms; }
+.voice__switch > i::after { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; content: ''; transition: translate 160ms; }
+.voice__switch[aria-checked='true'] > i { background: var(--jf-brand); }
+.voice__switch[aria-checked='true'] > i::after { translate: 14px 0; }
+
+@media (max-width: 719px) {
+  /* An empty line has nothing to send: the microphone stands there instead. */
+  .nano__line:has(.voice) { gap: 4px; padding-left: 14px; }
+  .nano__line:has(.voice):has(textarea:placeholder-shown) > .nano__send { display: none; }
+  .voice__state { font-size: 16px; line-height: 1.15; }
+  .voice__state small { white-space: normal; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice__switch > i, .voice__switch > i::after { transition: none; }
+}

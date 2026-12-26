@@ -15,7 +15,9 @@ import { PEAKS, type Plan, WONDERS } from './plan';
 import { again, closeNano, halt, leaveShow, pause, show, skip } from './show';
 import OwnFile from './OwnFile';
 import { nano, type Stop, useNano } from './store';
-import VoiceButtons from './VoiceButtons';
+import VoiceButtons, { VoiceSwitch } from './VoiceButtons';
+import { stopListening } from './voice-listen';
+import { misheard } from './voice-speak';
 import './nano.css';
 
 /** Jafari Nano over the map: a line to ask in, and the words of the show. */
@@ -41,6 +43,7 @@ function Nano() {
     const key = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       e.preventDefault();
+      if (stopListening()) return;
       if (['idle', 'done'].includes(nano.get().phase)) closeNano();
       else halt();
     };
@@ -94,7 +97,7 @@ function Ask() {
   const lang = useLang();
   const d = nanoDict[lang];
   const { problem, down, phase, ms } = useNano((s) => s);
-  const [text, setText] = useState('');
+  const [text, setText] = useState(misheard);
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => field.current?.focus({ preventScroll: true }), []);
   const send = () => {
@@ -153,6 +156,7 @@ function Ask() {
           ))}
         </ul>
       )}
+      <VoiceSwitch />
       {down ? <p className="nano__note">{d.rules}</p> : ms !== null && phase === 'done' && <p className="nano__note">{d.understood(num(lang, ms / 1000, 1, 1))}</p>}
     </div>
   );
@@ -216,6 +220,7 @@ function Words() {
         ) : (
           <>
             {!busy && <IconButton label={paused ? d.resume : d.pause} icon={paused ? Play : Pause} onClick={() => pause(!paused)} />}
+            <VoiceSwitch />
             {!busy && index < stops.length - 1 && <IconButton label={d.next} icon={SkipForward} onClick={skip} />}
             <IconButton label={d.stop} icon={X} onClick={() => (busy ? closeNano() : halt())} />
           </>

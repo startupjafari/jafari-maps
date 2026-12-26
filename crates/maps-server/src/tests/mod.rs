@@ -28,6 +28,7 @@ mod storms;
 mod terrain;
 mod tracks;
 mod updates;
+mod voice;
 mod world;
 
 pub use client::{Client, Reply};

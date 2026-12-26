@@ -83,6 +83,13 @@ pub struct Serve {
     /// The model Jafari Nano is asked for.
     #[arg(long, env = "JMAPS_NANO_MODEL", value_name = "ID")]
     nano_model: Option<String>,
+    /// Hears speech for Jafari Nano, whisper-server of whisper.cpp:
+    /// http://127.0.0.1:8691. On this machine or in --internal-net.
+    #[arg(long, env = "JMAPS_VOICE_LISTEN_URL", value_name = "URL")]
+    voice_listen_url: Option<String>,
+    /// Speaks for Jafari Nano, deploy/voice/speak.py: http://127.0.0.1:8692.
+    #[arg(long, env = "JMAPS_VOICE_SPEAK_URL", value_name = "URL")]
+    voice_speak_url: Option<String>,
     /// Run without external data sources and their layers.
     #[arg(
         long,
@@ -206,6 +213,8 @@ pub fn serve(data: PathBuf, mode: Mode, s: Serve) -> Result<()> {
     c.contact = one(s.contact);
     c.updates_url = one(s.updates_url);
     c.nano_url = one(s.nano_url);
+    c.voice_listen_url = one(s.voice_listen_url);
+    c.voice_speak_url = one(s.voice_speak_url);
     if let Some(m) = one(s.nano_model) {
         c.nano_model = m;
     }

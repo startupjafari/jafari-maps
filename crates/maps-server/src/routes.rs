@@ -3,7 +3,7 @@
 use crate::App;
 use crate::api::{
     account, analytics, assistant, catalog, data_center, fields, geo, hub, manage, personal,
-    sources, statistics, system, updates, world,
+    sources, statistics, system, updates, voice, world,
 };
 use crate::api::{events, live, tracks};
 use crate::auth::{Access, guard};
@@ -40,6 +40,9 @@ fn route<H: Handler<T, Arc<App>>, T: 'static>(
 
 const UPLOAD: &str = "/api/v1/data/uploads/{id}";
 const IMPORT: &str = "/api/v1/sources/import";
+
+/// Half a minute of sound.
+const LISTEN: &str = "/api/v1/voice/listen";
 
 /// Up to 1000 points.
 const POINTS: &str = "/api/v1/tracks/points";
@@ -198,6 +201,9 @@ fn main_routes() -> Vec<Route> {
         route(GET, "/api/v1/catalog/objects", card, catalog::objects),
         route(GET, "/api/v1/assistant", card, assistant::about),
         route(POST, "/api/v1/assistant/plan", search, assistant::plan),
+        route(GET, "/api/v1/voice", card, voice::about),
+        route(POST, LISTEN, search, voice::listen),
+        route(POST, "/api/v1/voice/speak", search, voice::speak),
         route(POST, "/api/v1/analytics/hexes", search, analytics::hexes),
         route(GET, "/api/v1/statistics/{source}", card, statistics::values),
         route(
@@ -370,6 +376,7 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
     for r in routes() {
         let body = match r.access {
             _ if r.path == POINTS => limits.body_bytes.max(256 << 10),
+            _ if r.path == LISTEN => limits.body_bytes.max(crate::voice::MAX_WAV),
             _ if r.path == "/api/v1/tracks/import" => limits.layer_bytes,
             Access::Org { .. } => limits.layer_bytes,
             Access::Data { .. } if r.path == UPLOAD => limits.chunk_bytes,

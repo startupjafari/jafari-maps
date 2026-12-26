@@ -680,6 +680,93 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/voice:
+    get:
+      tags: [map]
+      operationId: voice
+      summary: На каких языках сервер слышит и говорит
+      description: Пустые списки — голоса сейчас нет. Программы задают --voice-listen-url и --voice-speak-url.
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VoiceLanguages' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/voice/listen:
+    post:
+      tags: [map]
+      operationId: voiceListen
+      summary: Просьба голосом словами
+      description: >-
+        Звук распознаёт программа на сервере организации; ни звук, ни слова не сохраняются и в журнал не пишутся.
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - { name: lang, in: query, required: true, schema: { type: string, enum: [kk, ru, en] } }
+      requestBody:
+        required: true
+        description: WAV, 16 кГц, 16 бит, один канал, от 0,3 до 30 секунд.
+        content:
+          audio/wav:
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Heard' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '413': { $ref: '#/components/responses/E413' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/voice/speak:
+    post:
+      tags: [map]
+      operationId: voiceSpeak
+      summary: Прочитать вслух
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SpeakRequest' }
+      responses:
+        '200':
+          description: WAV, 16 бит, один канал
+          content:
+            audio/wav:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/analytics/hexes:
     post:
       tags: [map]
@@ -3282,7 +3369,7 @@ components:
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     E500: { x-codes: [internal, data_corrupted], description: Ошибка сервера или повреждённые данные карты, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E503:
-      x-codes: [overloaded, timeout, preparing, not_ready, directory_unavailable, source_unavailable, assistant_unavailable]
+      x-codes: [overloaded, timeout, preparing, not_ready, directory_unavailable, source_unavailable, assistant_unavailable, voice_unavailable]
       description: 'Перегрузка, превышено время или данные готовятся'
       headers: { Retry-After: { schema: { type: integer }, description: секунды } }
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
@@ -3812,6 +3899,25 @@ components:
               name: { type: string }
               kind: { type: string }
         source: { $ref: '#/components/schemas/LiveSource' }
+    VoiceLanguages:
+      type: object
+      required: [listen, speak]
+      properties:
+        listen: { type: array, items: { type: string, enum: [kk, ru, en] } }
+        speak: { type: array, items: { type: string, enum: [kk, ru, en] } }
+    Heard:
+      type: object
+      required: [text, ms]
+      properties:
+        text: { type: string, maxLength: 300, description: Пусто — слов не было }
+        ms: { type: integer, minimum: 0 }
+    SpeakRequest:
+      type: object
+      required: [text, lang]
+      properties:
+        text: { type: string, minLength: 1, maxLength: 600 }
+        lang: { type: string, enum: [kk, ru, en] }
+
     Assistant:
       type: object
       required: [ready]
