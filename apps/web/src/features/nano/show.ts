@@ -5,7 +5,7 @@ import { className } from '../../i18n/classes';
 import { nanoDict } from '../../i18n/nano';
 import { selfDict } from '../../i18n/nano-self';
 import { mindDict } from '../../i18n/nano-mind';
-import { getRoute, isAbort, nearestSettlement, type Route } from '../../lib/api';
+import { ApiError, getRoute, isAbort, nearestSettlement, type Route } from '../../lib/api';
 import type { CatalogLayer } from '../../lib/catalog';
 import { datasets } from '../../lib/data';
 import { boundsOf, haversine, zoomFor } from '../../lib/geo';
@@ -50,7 +50,7 @@ import { asQuestion } from './questions';
 import { makeRoom, panelRoom, roomFor } from './room';
 import { sampleOf } from './samples';
 import { type Ask, cleanText, portable } from './saved';
-import { mayTell, tellUnread } from './self-desk';
+import { isClosed, mayTell, tellUnread } from './self-desk';
 import { nano, type Problem, prior, START, type State, type Steps, type Stop } from './store';
 import { turn } from './turn';
 import type { Chapter, Doing, Reader, Reel, Turn } from './turns';
@@ -514,6 +514,8 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
     // What was added to the last request is what it is about: without it there is nothing new to show.
     const lost = plan.places.filter((_, i) => !found[i]);
     if (lost.length && (!places.length || known.length)) return fail({ missing: lost.join(', ') });
+    // The server refuses it anyway; here it is only said in words.
+    if (plan.do === 'route' && isClosed('routes')) return fail(shut());
     if (!dress(topic) && topic) return fail('noLayer');
     last = { text, plan, places, stops: [], answer: null };
 
@@ -744,7 +746,7 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
       if (await answerFreely(doing)) return finish();
       fail('notUnderstood');
       // Only where the administrator keeps a journal, and the user is told of it.
-      if (mayTell(!!ask.own) && (await tellUnread(text)) && !signal.aborted) nano.set({ problem: { say: `${nanoDict[lang].notUnderstood} ${selfDict[lang].logged}` } });
+      if (mayTell(!!ask.own, text) && (await tellUnread(text)) && !signal.aborted) nano.set({ problem: { say: `${nanoDict[lang].notUnderstood} ${selfDict[lang].logged}` } });
       return;
     }
     asked = [text, read.plan, ask];
@@ -755,7 +757,7 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
     if (signal.aborted) return;
     if (!(e instanceof Left)) console.error(e);
     // The map was taken by hand: what was said stays, and so does the map.
-    nano.set({ phase: nano.get().stops.length ? 'done' : 'idle', there: true, ...(!(e instanceof Left) && !nano.get().stops.length && { problem: 'notUnderstood' as const }) });
+    nano.set({ phase: nano.get().stops.length ? 'done' : 'idle', there: true, ...(!(e instanceof Left) && !nano.get().stops.length && { problem: e instanceof ApiError && e.code === 'skill_closed' ? shut() : ('notUnderstood' as const) }) });
   } finally {
     hurry();
     over(picture.step(text));
@@ -768,6 +770,10 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
   }
 }
 
+const shut = (): Problem => {
+  const say = selfDict[settings.get().language];
+  return { say: `${say.skillClosed}. ${say.skillClosedText}` };
+};
 /** To the next of several orders; what came of the last one is remembered. */
 export function stepOn() {
   const { steps, problem } = nano.get();

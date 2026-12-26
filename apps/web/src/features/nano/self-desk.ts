@@ -1,6 +1,7 @@
 import { api, ApiError } from '../../lib/api';
 import { session } from '../../lib/session';
 import { createStore, useStore } from '../../lib/store';
+import { spotOwn } from './names';
 import { own } from './own-store';
 import { knowCommands } from './self-read';
 
@@ -51,7 +52,7 @@ export async function deleteCommand(id: string) {
 export const isTaken = (e: unknown) => e instanceof ApiError && e.code === 'name_taken';
 
 /** Nothing that may be about a table or places of the user goes to the journal, whoever has turned it on. */
-export const mayTell = (isOwn: boolean) => !isOwn && own.get().table === null;
+export const mayTell = (isOwn: boolean, text: string) => !isOwn && own.get().table === null && !spotOwn(text).length;
 /** `true`: the text was kept as well. The server decides that, not the page. */
 export async function rate(kind: string, good: boolean, text: string | null): Promise<boolean> {
   const { kept } = await api<{ kept: boolean }>('/assistant/journal', { method: 'POST', body: { kind, good, ...(text && desk.get().journal && { text: text.slice(0, 300) }) } });

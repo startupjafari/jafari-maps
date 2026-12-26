@@ -711,6 +711,279 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/assistant/desk:
+    get:
+      tags: [map]
+      operationId: assistantDesk
+      summary: Что организация решила о помощнике
+      description: Ведётся ли журнал просьб и какие умения закрыты для того, кто спрашивает.
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssistantDesk' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/assistant/ask:
+    post:
+      tags: [map]
+      operationId: assistantAsk
+      summary: Ответ на просьбу текстом и ссылкой на карту
+      description: Для других программ. Понимает погоду, события рядом, расстояние, маршрут на машине, высоту и место на казахском, русском и английском; числа берутся из данных сервера. Ссылка полная, если задан `--public-url`, иначе это путь. Для маршрута ключу нужен и scope `routing`.
+      x-role: viewer
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssistantAsk' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssistantReply' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/assistant/rules:
+    get:
+      tags: [map]
+      operationId: assistantRules
+      summary: Правила помощника
+      x-role: admin
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssistantRules' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [map]
+      operationId: setAssistantRules
+      summary: Изменить правила помощника
+      description: Закрытое умение сервер не отдаёт и самой странице карты: `403 skill_closed`. Ключам API правила не мешают, у них есть scope. Выключение журнала стирает сохранённые тексты.
+      x-role: admin
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssistantNewRules' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssistantRules' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/assistant/commands:
+    get:
+      tags: [map]
+      operationId: assistantCommands
+      summary: Команды организации
+      x-role: viewer
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/AssistantCommand' } }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [map]
+      operationId: createAssistantCommand
+      summary: Создать команду
+      x-role: editor
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssistantNewCommand' }
+      responses:
+        '201':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssistantCommand' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/assistant/commands/{id}:
+    put:
+      tags: [map]
+      operationId: replaceAssistantCommand
+      summary: Изменить команду
+      x-role: editor
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssistantNewCommand' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssistantCommand' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [map]
+      operationId: deleteAssistantCommand
+      summary: Удалить команду
+      x-role: editor
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      security:
+        - session: []
+      responses:
+        '204':
+          description: Готово
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/assistant/journal:
+    get:
+      tags: [map]
+      operationId: assistantJournal
+      summary: Оценки ответов и непонятые просьбы
+      x-role: admin
+      parameters:
+        - { name: before, in: query, schema: { type: integer }, description: Записи старше этой }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssistantJournal' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [map]
+      operationId: rateAssistant
+      summary: Оценить ответ
+      description: Текст сохраняется, только если администратор включил журнал; кто спросил, не сохраняется никогда. `kept` — сохранён ли текст.
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssistantNote' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { type: object, required: [kept], properties: { kept: { type: boolean } } }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [map]
+      operationId: clearAssistantJournal
+      summary: Стереть тексты просьб
+      description: Счётчики оценок остаются.
+      x-role: admin
+      security:
+        - session: []
+      responses:
+        '204':
+          description: Готово
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/voice:
     get:
       tags: [map]
@@ -3575,10 +3848,10 @@ components:
     Error: { description: Ошибка, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E400: { x-codes: [bad_request, bad_bearing, bad_vehicle, invalid_password, wrong_password, totp_invalid, invalid_layer, invalid_source, secret_in_source, invalid_file, bad_key, bad_point], description: Неверный запрос, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E401: { x-codes: [unauthorized, invalid_credentials, totp_required, totp_invalid, invalid_setup_token], description: Нужен вход или ключ, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-    E403: { x-codes: [forbidden, csrf, origin_not_allowed, scope_missing, data_locked], description: 'Нет прав, чужой источник или нет нужного scope', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    E403: { x-codes: [forbidden, csrf, origin_not_allowed, scope_missing, data_locked, skill_closed], description: 'Нет прав, чужой источник или нет нужного scope', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E404: { x-codes: [not_found, unknown_dataset, unknown_version, no_search_data, no_routing_data, no_terrain_data, outside_coverage, point_too_far, no_route, no_profile, no_border_route], description: Не найдено, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E405: { description: Такого метода у адреса нет, x-codes: [method_not_allowed], content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-    E409: { x-codes: [already_configured, login_taken, last_owner, quota_exceeded, managed_by_directory, use_password_change, totp_enabled, totp_disabled, dataset_active, dataset_rejected, in_use, job_state, file_exists, wrong_offset, no_signing_key, no_updates, key_exists, id_taken, older, wrong_base, builtin, busy, too_soon, no_request, air_gapped, needs_key, needs_contact, needs_agreement, unavailable, license_forbids, sources_off, disabled, cancelled, not_package, package_format, package_damaged, bad_signature, platform_too_old, wrong_kind, bad_dataset, no_population_data], description: Противоречит текущему состоянию, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    E409: { x-codes: [already_configured, login_taken, last_owner, quota_exceeded, managed_by_directory, use_password_change, totp_enabled, totp_disabled, dataset_active, dataset_rejected, in_use, job_state, file_exists, wrong_offset, no_signing_key, no_updates, key_exists, id_taken, older, wrong_base, builtin, busy, too_soon, no_request, air_gapped, needs_key, needs_contact, needs_agreement, unavailable, license_forbids, sources_off, disabled, cancelled, not_package, package_format, package_damaged, bad_signature, platform_too_old, wrong_kind, bad_dataset, no_population_data, name_taken], description: Противоречит текущему состоянию, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E413: { x-codes: [too_large], description: Слишком большое тело, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E415: { x-codes: [unsupported_media_type], description: Неподдерживаемый Content-Type, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E429:
@@ -5471,6 +5744,94 @@ components:
         updated: { type: string, format: date-time }
         layer_missing: { type: boolean, description: 'Слоя области нет или он скрыт от спрашивающего; удалённый слой останавливает правило.' }
         skipped: { type: integer, description: 'Событий не записано: у правила слишком много действующих оповещений.' }
+    AssistantSkill: { type: string, enum: [model, voice, devices, sites, cells, events, routes, commands] }
+    AssistantDesk:
+      type: object
+      required: [journal, keep_days, closed]
+      properties:
+        journal: { type: boolean, description: Тексты непонятых и оценённых просьб сохраняются }
+        keep_days: { type: integer }
+        closed: { type: array, items: { $ref: '#/components/schemas/AssistantSkill' } }
+    AssistantNewRules:
+      type: object
+      additionalProperties: false
+      required: [journal, skills]
+      properties:
+        journal: { type: boolean }
+        skills:
+          type: object
+          description: 'Умение и наименьшая роль, которой оно открыто; чего здесь нет, открыто всем'
+          propertyNames: { $ref: '#/components/schemas/AssistantSkill' }
+          additionalProperties: { type: string, enum: [everybody, viewer, editor, admin] }
+    AssistantRules:
+      type: object
+      required: [journal, keep_days, skills]
+      properties:
+        journal: { type: boolean }
+        keep_days: { type: integer }
+        skills: { type: object, additionalProperties: { type: string, enum: [everybody, viewer, editor, admin] } }
+    AssistantNewCommand:
+      type: object
+      additionalProperties: false
+      required: [name, requests]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 60, example: Утренний обход }
+        requests: { type: array, minItems: 1, maxItems: 12, items: { type: string, minLength: 1, maxLength: 300 } }
+    AssistantCommand:
+      type: object
+      required: [id, name, requests, author]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        requests: { type: array, items: { type: string } }
+        author: { type: [string, 'null'] }
+    AssistantNote:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      properties:
+        kind: { type: string, enum: [show, answer, model, unread], description: '`unread` — просьба не понята, без `good`' }
+        good: { type: [boolean, 'null'] }
+        text: { type: [string, 'null'], maxLength: 300 }
+    AssistantJournal:
+      type: object
+      required: [keep_days, counts, notes, next]
+      properties:
+        keep_days: { type: integer }
+        counts:
+          type: array
+          items:
+            type: object
+            required: [kind, good, bad, unread]
+            properties: { kind: { type: string }, good: { type: integer }, bad: { type: integer }, unread: { type: integer } }
+        notes:
+          type: array
+          items:
+            type: object
+            required: [id, day, kind, good, text]
+            properties: { id: { type: integer }, day: { type: string, format: date }, kind: { type: string }, good: { type: [boolean, 'null'] }, text: { type: string } }
+        next: { type: [integer, 'null'], description: '`before` следующей страницы' }
+    AssistantAsk:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text: { type: string, minLength: 1, maxLength: 300, example: Погода в Астане }
+        lang: { type: [string, 'null'], enum: [kk, ru, en, null], description: Язык ответа; без него — язык просьбы }
+    AssistantReply:
+      type: object
+      required: [understood, topic, lang, text, link, place, model, sources]
+      properties:
+        understood: { type: boolean }
+        topic: { type: [string, 'null'], enum: [weather, quakes, fires, danger, route, distance, height, place, null] }
+        lang: { type: string, enum: [kk, ru, en] }
+        text: { type: string }
+        link: { type: string }
+        place: { type: [object, 'null'], properties: { name: { type: string }, position: { type: array, items: { type: number } } } }
+        model: { type: boolean, description: Просьбу прочитала модель; сам ответ — из данных }
+        sources:
+          type: array
+          items: { type: object, required: [name, at], properties: { name: { type: string }, at: { type: [string, 'null'] } } }
     BriefPlan:
       type: object
       additionalProperties: false

@@ -467,6 +467,51 @@ pub async fn search(
         .await?
 }
 
+/// [`search`] over the whole map for the server itself.
+pub async fn find(app: &Arc<App>, q: &str, lang: &str, limit: usize) -> ApiResult<Vec<Hit>> {
+    let params = SearchParams {
+        q: q.to_owned(),
+        lang: Some(lang.to_owned()),
+        lat: None,
+        lon: None,
+        limit: Some(limit),
+        bbox: None,
+        dataset: whole_map(app),
+    };
+    let Json(found) = search(State(app.clone()), Query(params)).await?;
+    Ok(found.hits.into_iter().map(|h| h.hit).collect())
+}
+
+/// The world when there is one, else every dataset.
+fn whole_map(app: &App) -> Option<String> {
+    app.catalog.world().map(|_| WORLD.to_owned())
+}
+
+/// Metres and seconds by car between two points.
+pub async fn way(app: &Arc<App>, points: [[f64; 2]; 2], lang: &str) -> ApiResult<(f64, f64)> {
+    let r = serde_json::json!({"profile": "car", "points": points, "lang": lang});
+    let r = serde_json::from_value(r).map_err(ApiError::internal)?;
+    let q = DatasetParam {
+        dataset: whole_map(app),
+    };
+    let Json(a) = route(State(app.clone()), Query(q), Body(r)).await?;
+    let first = a.routes.first().ok_or_else(ApiError::not_found)?;
+    Ok((first.route.distance, first.route.duration))
+}
+
+/// Metres above the sea; `None`: not known.
+pub async fn height(app: &Arc<App>, at: [f64; 2]) -> ApiResult<Option<f64>> {
+    let q = DatasetParam {
+        dataset: whole_map(app),
+    };
+    let r = ElevationRequest { points: vec![at] };
+    match elevation(State(app.clone()), Query(q), Body(r)).await {
+        Ok(Json(h)) => Ok(h.heights.first().copied().flatten()),
+        Err(e) if e.status == StatusCode::NOT_FOUND => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 #[derive(Deserialize)]
 pub struct ReverseParams {
     lat: f64,

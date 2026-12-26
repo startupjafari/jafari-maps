@@ -14,6 +14,7 @@ mod checked;
 mod config;
 mod crypto;
 mod data;
+mod desk;
 mod error;
 mod events;
 mod features;
@@ -103,6 +104,7 @@ struct App {
     satellites: api::live::Ready,
     updates: api::updates::Cache,
     nano: Option<nano::Nano>,
+    rules: desk::Cache,
     voice: voice::Voice,
     connections: Arc<Semaphore>,
     setup_token: Option<blake3::Hash>,
@@ -344,6 +346,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         satellites: Default::default(),
         updates: Default::default(),
         nano: nano::Nano::new(&config),
+        rules: desk::Cache::default(),
         voice: voice::Voice::new(&config),
         connections: Arc::new(Semaphore::new(l.max_connections)),
         setup_token: setup_token.as_ref().map(|t| blake3::hash(t.as_bytes())),
@@ -446,7 +449,11 @@ async fn watch_people(app: Arc<App>, mut stop: watch::Receiver<bool>) {
 async fn sweep_tracks(app: Arc<App>, mut stop: watch::Receiver<bool>) {
     loop {
         let a = app.clone();
-        match tokio::task::spawn_blocking(move || a.sweep_tracks()).await {
+        let sweep = move || {
+            a.sweep_journal()?;
+            a.sweep_tracks()
+        };
+        match tokio::task::spawn_blocking(sweep).await {
             Ok(Ok(())) => {}
             Ok(Err(e)) => tracing::error!(error = %format!("{e:#}"), "cannot forget old tracks"),
             Err(e) => tracing::error!(error = %e, "forgetting old tracks failed"),

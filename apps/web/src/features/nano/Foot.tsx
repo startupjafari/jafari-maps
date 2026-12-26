@@ -24,7 +24,7 @@ export default function Foot() {
   const tell = async (good: boolean) => {
     setRated(text);
     try {
-      toast((await rate(kind, good, mayTell(own) ? text : null)) ? d.thanksText : d.thanks);
+      toast((await rate(kind, good, mayTell(own, text) ? text : null)) ? d.thanksText : d.thanks);
     } catch {
       setRated('');
       toast(d.rateFailed, { tone: 'error' });
@@ -47,7 +47,7 @@ export default function Foot() {
       {rated !== text && (
         <span>
           {([true, false] as const).map((good) => (
-            <button key={String(good)} type="button" aria-label={good ? d.good : d.bad} data-tip={journal && mayTell(own) ? `${good ? d.good : d.bad}. ${d.withText}` : good ? d.good : d.bad} onClick={() => void tell(good)}>
+            <button key={String(good)} type="button" aria-label={good ? d.good : d.bad} data-tip={journal && mayTell(own, text) ? `${good ? d.good : d.bad}. ${d.withText}` : good ? d.good : d.bad} onClick={() => void tell(good)}>
               {good ? <ThumbsUp size={16} aria-hidden /> : <ThumbsDown size={16} aria-hidden />}
             </button>
           ))}

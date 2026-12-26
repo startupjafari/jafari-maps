@@ -1,5 +1,6 @@
 //! The store of a standalone server: one SQLite file in WAL mode.
 
+mod desk;
 mod events;
 
 use super::*;
@@ -180,6 +181,25 @@ CREATE TABLE briefs (
     sealed BLOB NOT NULL,
     PRIMARY KEY (user, day)) STRICT;
 CREATE INDEX briefs_created ON briefs(created);
+",
+    "
+CREATE TABLE nano_commands (
+    id TEXT PRIMARY KEY,
+    org TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    author TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created INTEGER NOT NULL,
+    sealed BLOB NOT NULL) STRICT;
+CREATE INDEX nano_commands_org ON nano_commands(org);
+CREATE INDEX nano_commands_author ON nano_commands(author);
+CREATE TABLE nano_journal (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    org TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    time INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    good INTEGER,
+    sealed BLOB) STRICT;
+CREATE INDEX nano_journal_org ON nano_journal(org, seq);
+CREATE INDEX nano_journal_time ON nano_journal(time);
 ",
 ];
 
@@ -485,6 +505,20 @@ impl SqliteStore {
                 self.ring
                     .open(&brief_context(&org, &user, &day), &r.get::<_, Vec<u8>>(3)?)?;
             }
+            let mut s = c.prepare(
+                "SELECT org, id, sealed FROM nano_commands
+                 UNION ALL SELECT org, '', sealed FROM nano_journal WHERE sealed IS NOT NULL",
+            )?;
+            let mut rows = s.query([])?;
+            while let Some(r) = rows.next()? {
+                let (org, id): (String, String) = (r.get(0)?, r.get(1)?);
+                let context = if id.is_empty() {
+                    desk::journal_context(&org)
+                } else {
+                    desk::command_context(&org, &id)
+                };
+                self.ring.open(&context, &r.get::<_, Vec<u8>>(2)?)?;
+            }
             let mut s = c.prepare("SELECT org, id FROM layers")?;
             s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
                 .collect::<Result<Vec<_>, _>>()?
@@ -581,6 +615,22 @@ impl SqliteStore {
                 let sql = "UPDATE briefs SET sealed = ?1 WHERE user || '/' || day = ?2";
                 let key = format!("{user}/{day}");
                 again(tx, sql, &key, brief_context(&org, &user, &day), old)?;
+            }
+            for (table, id) in [("nano_commands", "id"), ("nano_journal", "seq")] {
+                let sql = format!(
+                    "SELECT org, CAST({id} AS TEXT), '' FROM {table} WHERE sealed IS NOT NULL"
+                );
+                for (org, key, _) in list(&sql)? {
+                    let of = format!("SELECT sealed FROM {table} WHERE CAST({id} AS TEXT) = ?1");
+                    let old = tx.query_row(&of, [&key], |r| r.get(0))?;
+                    let context = match id {
+                        "id" => desk::command_context(&org, &key),
+                        _ => desk::journal_context(&org),
+                    };
+                    let sql =
+                        format!("UPDATE {table} SET sealed = ?1 WHERE CAST({id} AS TEXT) = ?2");
+                    again(tx, &sql, &key, context, old)?;
+                }
             }
             let tokens = "SELECT key, value FROM facts WHERE substr(key, 1, length(?1)) = ?1";
             let tokens: Vec<(String, String)> = tx

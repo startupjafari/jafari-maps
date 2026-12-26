@@ -341,7 +341,7 @@ export const ownOf = (role: OwnRole): { name: string; at: LngLat } | null => {
   const m = mine.find((x) => x.role === role);
   return m ? { name: m.name, at: m.of.at! } : null;
 };
-function spotOwn(text: string): Spotted[] {
+export function spotOwn(text: string): Spotted[] {
   if (!mine.length) return [];
   const tokens = tokensOf(text);
   const out: Spotted[] = [];
