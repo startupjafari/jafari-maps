@@ -39,10 +39,12 @@ test('a request in words becomes a flight, and Escape stops it', async ({ page }
   await expect(nano(page).getByRole('button', { name: 'Отчёт PDF' })).toBeVisible();
   // It stands where it was left.
   const at = () => page.locator('.coords, .credit').first().textContent();
-  await page.waitForTimeout(700);
-  const there = await at();
-  await page.waitForTimeout(900);
-  expect(await at()).toBe(there);
+  // The numbers follow the camera with a delay on a busy computer; a planet that goes on turning would never let them rest.
+  await expect.poll(async () => {
+    const there = await at();
+    await page.waitForTimeout(1200);
+    return (await at()) === there;
+  }, { timeout: 12_000 }).toBe(true);
   await page.keyboard.press('Escape');
   await expect(nano(page)).toBeHidden();
 });
