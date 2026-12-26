@@ -17,6 +17,7 @@ const ru = {
     silence: 'Ничего не слышно. Нажмите на микрофон и скажите, что показать.',
     unclear: 'Не разобрал слов. Скажите ещё раз или напишите.',
     unavailable: 'Сервер сейчас не разбирает речь. Напишите просьбу.',
+    check: 'Проверьте слова: на этом языке я слышу с ошибками. Исправьте и отправьте.',
   },
 };
 export type VoiceDict = typeof ru;
@@ -38,6 +39,7 @@ const kk: VoiceDict = {
     silence: 'Ештеңе естілмейді. Микрофонды басып, не көрсету керегін айтыңыз.',
     unclear: 'Сөздерді түсінбедім. Қайта айтыңыз немесе жазыңыз.',
     unavailable: 'Сервер қазір сөзді танымайды. Өтінішті жазыңыз.',
+    check: 'Сөздерді тексеріңіз: қазақ тілін әзірге қатемен естимін. Түзетіп, жіберіңіз.',
   },
 };
 
@@ -58,6 +60,7 @@ const en: VoiceDict = {
     silence: 'Nothing was heard. Press the microphone and say what to show.',
     unclear: 'The words were not clear. Say it again or write it.',
     unavailable: 'The server does not understand speech now. Write the request.',
+    check: 'Check the words: I still mishear this language. Correct them and send.',
   },
 };
 

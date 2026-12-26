@@ -145,7 +145,13 @@ function Ask() {
           }}
         />
         <OwnFile />
-        <VoiceButtons send={(what) => void show(what)} />
+        <VoiceButtons
+          send={(what) => void show(what)}
+          draft={(what) => {
+            setText(what);
+            field.current?.focus();
+          }}
+        />
         <VoiceSwitch />
         <button type="submit" className="nano__send" aria-label={d.send} data-tip={d.send} disabled={!text.trim()}>
           <ArrowUp size={20} aria-hidden />

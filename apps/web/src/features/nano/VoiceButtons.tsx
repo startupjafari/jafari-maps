@@ -9,10 +9,12 @@ import { askedAloud, canSpeak, followShow, hush, setAloud, useVoice, wake } from
 import './voice.css';
 
 type Step = 'asking' | 'listening' | 'hearing' | 'reading';
+/** Languages the model hears badly: a person looks at the words before the map flies. */
+const UNSURE: ReadonlySet<string> = new Set(['kk']);
 const BARS = [0.45, 0.8, 1, 0.7, 0.4];
 
-/** The microphone in the line. `send`: what was heard, to be shown as if it were typed. */
-export default function VoiceButtons({ send }: { send: (text: string) => void }) {
+/** The microphone in the line. `send`: what was heard, to be shown as if it were typed; `draft`: only written down. */
+export default function VoiceButtons({ send, draft }: { send: (text: string) => void; draft: (text: string) => void }) {
   const lang = useLang();
   const d = voiceDict[lang];
   const hears = useVoice((s) => s.listen.includes(lang)) && canListen();
@@ -51,6 +53,10 @@ export default function VoiceButtons({ send }: { send: (text: string) => void })
       const { text } = await api<{ text: string }>(`/voice/listen?lang=${lang}`, { method: 'POST', body: sound, signal });
       if (signal.aborted) return;
       if (!text) return setProblem('unclear');
+      if (UNSURE.has(lang)) {
+        draft(text);
+        return setProblem('check');
+      }
       askedAloud(text);
       send(text);
     } catch (e) {
