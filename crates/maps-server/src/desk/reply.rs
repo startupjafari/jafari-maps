@@ -161,6 +161,9 @@ pub async fn reply(app: &Arc<App>, who: &Asker, text: &str, l: Lang) -> ApiResul
         sources: Vec::new(),
         model: false,
     };
+    if !text.chars().any(char::is_alphanumeric) {
+        return Ok(out);
+    }
     let mut wish = read(text, l);
     let mut found = Vec::new();
     for first in [true, false] {

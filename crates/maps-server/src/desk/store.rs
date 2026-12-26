@@ -31,9 +31,9 @@ pub struct Note {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Count {
     pub kind: String,
-    pub good: u64,
-    pub bad: u64,
-    pub unread: u64,
+    pub good: i64,
+    pub bad: i64,
+    pub unread: i64,
 }
 
 pub trait DeskStore {

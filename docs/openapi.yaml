@@ -5763,13 +5763,15 @@ components:
           description: 'Умение и наименьшая роль, которой оно открыто; чего здесь нет, открыто всем'
           propertyNames: { $ref: '#/components/schemas/AssistantSkill' }
           additionalProperties: { type: string, enum: [everybody, viewer, editor, admin] }
+        telegram: { type: array, maxItems: 20, items: { type: string }, description: Каналы Telegram, в чатах которых помощник отвечает; по умолчанию ни одного }
     AssistantRules:
       type: object
-      required: [journal, keep_days, skills]
+      required: [journal, keep_days, skills, telegram]
       properties:
         journal: { type: boolean }
         keep_days: { type: integer }
         skills: { type: object, additionalProperties: { type: string, enum: [everybody, viewer, editor, admin] } }
+        telegram: { type: array, items: { type: string } }
     AssistantNewCommand:
       type: object
       additionalProperties: false

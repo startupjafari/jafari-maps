@@ -1,6 +1,6 @@
 import type { Language, LngLat } from '@jafari/maps';
 import { toast } from '@jafari/maps-ui';
-import { ArrowLeft, Layers, LocateFixed, MapPin, Route, Undo2 } from 'lucide-react';
+import { ArrowLeft, Layers, LocateFixed, MapPin, Route } from 'lucide-react';
 import { selfDict } from '../../i18n/nano-self';
 import { viewDict } from '../../i18n/view';
 import { type CatalogLayer, isBase, nameOf } from '../../lib/catalog';
@@ -102,7 +102,6 @@ async function keepPlace(name: string, what: string | null, d: Doing) {
     ],
   });
 }
-const undoButton = (lang: Language) => ({ label: selfDict[lang].undo, icon: Undo2, run: () => void show(selfDict[lang].undo) });
 async function forgetPlace(name: string, d: Doing) {
   const say = selfDict[d.lang];
   const old = placeCalled(name);
@@ -114,7 +113,7 @@ async function forgetPlace(name: string, d: Doing) {
     return d.answer({ title: say.notKept, text: '', own: true });
   }
   did({ what: say.forgot(old.name), undo: () => addPlace(draft) });
-  d.answer({ title: say.forgot(old.name), text: say.forgotText, own: true, actions: [undoButton(d.lang)] });
+  d.answer({ title: say.forgot(old.name), text: say.forgotText, own: true });
 }
 function memory(lang: Language): Answer {
   const say = selfDict[lang];
@@ -201,7 +200,7 @@ async function switchAll(list: readonly Switch[], d: Doing) {
     text: one?.text ?? '',
     ...(!one && { rows: told.map((x) => ({ name: x.said, value: '' })) }),
     ...creditOf(told.map((x) => x.layer)),
-    actions: [layersButton(lang), undoButton(lang)],
+    actions: [layersButton(lang)],
   });
 }
 /** What was pressed in the list of layers: a request of its own, so that it can be undone. */
@@ -214,7 +213,7 @@ export async function switchPicked(d: Doing) {
   const p = pressed;
   // "Again": the same once more is what it is already.
   if (!p) return d.fail();
-  d.answer({ title: put(p.f, p.on, d), text: nothingIn(p.f.layer, p.f.name, d.lang), ...creditOf([p.f.layer]), actions: [layersButton(d.lang), undoButton(d.lang)] });
+  d.answer({ title: put(p.f, p.on, d), text: nothingIn(p.f.layer, p.f.name, d.lang), ...creditOf([p.f.layer]), actions: [layersButton(d.lang)] });
 }
 
 async function switchOne({ on, what }: Switch, d: Doing): Promise<Told> {

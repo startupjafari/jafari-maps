@@ -44,6 +44,7 @@ pub async fn rules(
     let rules = app.rules_for(&p).await?;
     Ok(Json(json!({
         "journal": rules.journal, "keep_days": KEEP_DAYS, "skills": rules.skills,
+        "telegram": rules.telegram,
     })))
 }
 
@@ -52,6 +53,8 @@ pub async fn rules(
 pub struct NewRules {
     journal: bool,
     skills: std::collections::BTreeMap<Skill, crate::desk::Who>,
+    #[serde(default)]
+    telegram: Vec<String>,
 }
 
 pub async fn rules_set(
@@ -64,7 +67,11 @@ pub async fn rules_set(
     let new = Rules {
         journal: b.journal,
         skills: b.skills,
+        telegram: b.telegram,
     };
+    if new.telegram.len() > 20 || new.telegram.iter().any(|c| c.len() > 64) {
+        return Err(ApiError::bad_request("telegram is up to 20 ids of channels"));
+    }
     let e = p.event("nano.rules", ip).details(json!(new));
     let cleared = (!new.journal).then(|| p.event("nano.journal.clear", ip));
     let saved = new.clone();
@@ -82,6 +89,7 @@ pub async fn rules_set(
     app.rules.clear();
     Ok(Json(json!({
         "journal": new.journal, "keep_days": KEEP_DAYS, "skills": new.skills,
+        "telegram": new.telegram,
     })))
 }
 

@@ -1,12 +1,12 @@
 import { Button } from '@jafari/maps-ui';
 import { ArrowRight, Check, Circle, CircleDot, Pause, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { useLang } from '../../i18n';
 import { selfDict } from '../../i18n/nano-self';
 import { isFilming } from './film-store';
 import { QUICK } from './self-parts';
 import { stepOn } from './show';
-import { useNano } from './store';
+import { nano, useNano } from './store';
 import { isSpeaking } from './voice-speak';
 import './self.css';
 
@@ -14,24 +14,30 @@ import './self.css';
 const LOOK = 6000;
 const GLANCE = 1200;
 
+const stop = () => {
+  const { steps } = nano.get();
+  if (steps && !steps.held) nano.set({ steps: { ...steps, held: true } });
+};
+
 /** Several orders of one request: which are done, which is on, and the way on to the next. A touch of the map or a word in the line stops it. */
 export default function Steps() {
   const d = selfDict[useLang()];
   const steps = useNano((s) => s.steps);
   const phase = useNano((s) => s.phase);
   const problem = useNano((s) => s.problem);
-  const [held, setHeld] = useState(false);
+  const held = !!steps?.held;
   const at = steps?.at ?? 0;
   const over = phase === 'done' || (phase === 'idle' && problem !== null);
   const more = !!steps && at + 1 < steps.list.length;
+  const several = steps !== null;
   useEffect(() => {
-    if (!steps) return setHeld(false);
-    const hold = (e: Event) => (e.target instanceof Element && e.target.closest('#map, #nano-input') ? setHeld(true) : undefined);
+    if (!several) return;
+    const hold = (e: Event) => void (e.target instanceof Element && e.target.closest('#map, #nano-input') && stop());
     for (const e of ['pointerdown', 'wheel', 'input'] as const) document.addEventListener(e, hold, { capture: true, passive: true });
     return () => {
       for (const e of ['pointerdown', 'wheel', 'input'] as const) document.removeEventListener(e, hold, { capture: true });
     };
-  }, [steps]);
+  }, [several]);
   useEffect(() => {
     if (!steps || !over || !more || held) return;
     let left = QUICK.test(steps.list[at]!) ? GLANCE : LOOK;
@@ -62,7 +68,7 @@ export default function Steps() {
         })}
       </ol>
       {more && over && (
-        <Button variant="secondary" icon={held ? ArrowRight : Pause} onClick={() => (held ? (setHeld(false), stepOn()) : setHeld(true))}>
+        <Button variant="secondary" icon={held ? ArrowRight : Pause} onClick={() => (held ? stepOn() : stop())}>
           {held ? d.goOn : d.hold}
         </Button>
       )}

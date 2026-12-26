@@ -80,6 +80,8 @@ pub struct Rules {
     pub journal: bool,
     /// What is missing is open to everybody who may see the map.
     pub skills: BTreeMap<Skill, Who>,
+    /// Channels of Telegram in whose chats Jafari Nano answers.
+    pub telegram: Vec<String>,
 }
 
 impl Rules {
@@ -131,10 +133,15 @@ impl App {
     }
 
     pub async fn rules_for(&self, p: &Principal) -> ApiResult<Arc<Rules>> {
-        let org = match p {
+        self.rules_of(match p {
             Principal::Anonymous => None,
-            _ => Some(p.org()?.to_owned()),
-        };
+            _ => Some(p.org()?),
+        })
+        .await
+    }
+
+    pub async fn rules_of(&self, org: Option<&str>) -> ApiResult<Arc<Rules>> {
+        let org = org.map(str::to_owned);
         if let Some(r) = self.rules.get(org.as_deref()) {
             return Ok(r);
         }

@@ -779,7 +779,7 @@ export function stepOn() {
   const { steps, problem } = nano.get();
   if (!steps || steps.at + 1 >= steps.list.length) return;
   const at = steps.at + 1;
-  void show(steps.list[at]!, undefined, undefined, undefined, { ...steps, at, bad: problem ? [...steps.bad, steps.at] : steps.bad });
+  void show(steps.list[at]!, undefined, undefined, undefined, { ...steps, at, held: false, bad: problem ? [...steps.bad, steps.at] : steps.bad });
 }
 
 const SAME = ['layers', 'sky', 'hexes', 'panel', 'object', 'thing', 'here', 'flyer', 'via', 'profile', 'area', 'style', 'events'] as const satisfies readonly (keyof Nav)[];

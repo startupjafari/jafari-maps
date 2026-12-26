@@ -55,6 +55,8 @@ export interface Steps {
   at: number;
   /** Which of them could not be carried out. */
   bad: readonly number[];
+  /** The person has stopped before the next one. */
+  held?: boolean;
 }
 export const START: State = { open: false, phase: 'idle', text: '', stops: [], index: 0, there: false, paused: false, versus: false, problem: null, ms: null, down: false, events: [], answer: null, ask: null, draft: '', next: null, steps: null };
 export const nano = createStore<State>(START);
