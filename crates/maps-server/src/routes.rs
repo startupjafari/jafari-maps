@@ -3,7 +3,7 @@
 use crate::App;
 use crate::api::{
     account, analytics, answer, assistant, catalog, data_center, fields, geo, hub, manage,
-    personal, sources, statistics, system, updates, voice, world,
+    personal, sites, sources, statistics, system, updates, voice, world,
 };
 use crate::api::{events, live, tracks};
 use crate::auth::{Access, guard};
@@ -207,6 +207,7 @@ fn main_routes() -> Vec<Route> {
         route(POST, LISTEN, search, voice::listen),
         route(POST, "/api/v1/voice/speak", search, voice::speak),
         route(POST, "/api/v1/analytics/hexes", search, analytics::hexes),
+        route(POST, "/api/v1/analytics/sites", search, sites::sites),
         route(GET, "/api/v1/statistics/{source}", card, statistics::values),
         route(
             GET,
