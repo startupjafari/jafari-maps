@@ -1,0 +1,92 @@
+/* The show: the map takes the whole screen, words lie over its lower edge. */
+.console, .controls, .credit, .sheet, .quick { transition: opacity 420ms ease, translate 520ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s; }
+[data-show] :is(.console, .controls, .sheet, .over, .time-dock, .stage > .quick) { visibility: hidden; opacity: 0; transition-delay: 0s, 0s, 420ms; }
+/* On a phone the plates have a strip of their own below the map. */
+[data-show], [data-show] body, [data-show] .app { background: #03060e; }
+[data-show] .console { translate: 0 -24px; }
+/* Whose data these are can be read all the time. */
+:root:has(.nano) .credit { z-index: 13; }
+[data-show] .scale { visibility: hidden; }
+[data-show] .controls { translate: 24px 0; }
+
+.nano { position: absolute; z-index: 12; inset: 0; display: grid; align-items: end; justify-items: center; pointer-events: none; }
+.nano__shade { position: absolute; inset: 38% 0 0; background: linear-gradient(to top, rgb(3 6 14 / 0.92), rgb(3 6 14 / 0.62) 50%, transparent); opacity: 0; transition: opacity 600ms ease; }
+.nano:is([data-phase='show'], [data-phase='thinking'], [data-phase='looking']) .nano__shade { opacity: 1; }
+.nano[data-phase='done'] .nano__shade { opacity: 0.85; }
+.nano__body { position: relative; display: grid; gap: 14px; width: min(760px, 100% - 2 * var(--gap)); padding-bottom: calc(44px + env(safe-area-inset-bottom)); }
+.nano__body > * { pointer-events: auto; }
+
+/* The line, with a light that goes round it. */
+@property --nano-turn { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+.nano__ask { display: grid; gap: 10px; animation: nano-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.nano__line { position: relative; display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 0 8px 0 18px; border-radius: 20px; background: var(--jf-surface); color: var(--jf-brand-text); box-shadow: var(--jf-shadow-lg); }
+.nano__line::before { position: absolute; z-index: -1; inset: -1.5px; border-radius: 21.5px; background: conic-gradient(from var(--nano-turn), #6ca8ff, #35c99a, #8f7bff, #6ca8ff 70%, #dfeaff 85%, #6ca8ff); content: ''; animation: nano-turn 6s linear infinite; }
+.nano__line > svg { flex: none; }
+.nano__line textarea { flex: 1; min-width: 0; height: 24px; padding: 0; border: 0; outline: 0; background: none; color: var(--jf-text); font: inherit; font-size: 17px; line-height: 24px; resize: none; field-sizing: content; max-height: 72px; }
+.nano__line textarea::placeholder { color: var(--jf-text-secondary); }
+.nano__send { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 14px; background: var(--jf-brand); color: var(--jf-brand-fg); }
+.nano__send:disabled { background: var(--jf-surface-hover); color: var(--jf-text-tertiary); }
+.nano__samples { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.nano__samples button { min-height: 44px; padding: 0 14px; border: 1px solid var(--jf-border-strong); border-radius: 999px; background: var(--jf-surface); color: var(--jf-text); font-weight: 550; box-shadow: var(--jf-shadow-md); }
+.nano__samples button:hover { background: var(--jf-surface-hover); }
+.nano :is(.nano__note, .nano__problem) { justify-self: center; margin: 0; padding: 6px 14px; border-radius: 14px; background: var(--jf-surface); color: var(--jf-text-secondary); font-size: 13px; text-align: center; }
+.nano .nano__problem { color: var(--jf-text); font-size: 15px; }
+
+.nano__think { display: flex; align-items: center; gap: 18px; color: #f4f7fc; animation: nano-in 420ms both; }
+.nano__think > div { flex: 1; min-width: 0; }
+.nano__think p { margin: 0; color: #b9c6da; }
+.nano__think .nano__said { color: #fff; font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.nano__orb { position: relative; flex: none; width: 46px; height: 46px; border-radius: 50%; background: conic-gradient(from var(--nano-turn), #6ca8ff, #35c99a, #8f7bff, #6ca8ff); box-shadow: 0 0 34px rgb(108 168 255 / 0.65); animation: nano-turn 1.6s linear infinite, nano-breathe 1.8s ease-in-out infinite; }
+.nano__orb::after { position: absolute; inset: 5px; border-radius: 50%; background: radial-gradient(circle at 34% 30%, #dfeaff, #3e6fd0 45%, #0b1730); content: ''; }
+
+.nano__words { position: relative; display: grid; gap: 14px; color: #f4f7fc; }
+.nano__title p { margin: 0 0 2px; color: #d6e5ff; text-shadow: 0 1px 10px rgb(3 6 14 / 0.9); font-weight: 600; animation: nano-up 700ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.nano__title h2 { margin: 0; color: #fff; font-size: clamp(28px, 5.2vw, 52px); font-weight: 700; letter-spacing: -0.02em; line-height: 1.08; text-wrap: balance; overflow-wrap: anywhere; text-shadow: 0 2px 24px rgb(3 6 14 / 0.6); animation: nano-up 900ms 80ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.nano[data-phase='done'] .nano__title h2 { font-size: clamp(24px, 3.6vw, 34px); }
+.nano__steps { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.nano__steps li { flex: 1; height: 3px; overflow: hidden; border-radius: 2px; background: rgb(255 255 255 / 0.22); }
+.nano__steps li::after { display: block; height: 100%; border-radius: 2px; background: #6ca8ff; content: ''; scale: 0 1; transform-origin: left; transition: scale 900ms cubic-bezier(0.22, 1, 0.36, 1); }
+.nano__steps li[data-on]::after { scale: 1; }
+.nano__facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin: 0; }
+.nano__facts > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 2px; min-width: 0; padding: 12px 14px; border: 1px solid rgb(255 255 255 / 0.14); border-radius: 14px; background: rgb(12 20 36 / 0.72); animation: nano-up 620ms calc(var(--i) * 90ms) cubic-bezier(0.22, 1, 0.36, 1) both; }
+.nano__facts dt { color: #b9c6da; font-size: 13px; }
+.nano__facts dd { display: grid; margin: 0; }
+.nano__facts strong { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; }
+.nano__facts dt > span { display: block; overflow: hidden; color: #f4f7fc; text-overflow: ellipsis; white-space: nowrap; }
+.nano__do { display: flex; flex-wrap: wrap; gap: 8px; }
+.nano:not([data-phase='done']) .nano__do { justify-content: flex-end; }
+.nano :is(.nano__do, .nano__think) .jm-iconbtn { border-radius: 50%; background: rgb(12 20 36 / 0.72); color: #f4f7fc; }
+.nano :is(.nano__do, .nano__think) .jm-iconbtn:hover { background: rgb(40 58 92 / 0.9); }
+.nano__making { margin: 0; color: #b9c6da; }
+.nano__versus { width: 100%; border-collapse: collapse; background: rgb(12 20 36 / 0.82); border-radius: 16px; overflow: hidden; animation: nano-up 620ms both; }
+.nano__versus :is(th, td) { padding: 10px 16px; text-align: right; }
+.nano__versus tbody tr { border-top: 1px solid rgb(255 255 255 / 0.1); }
+.nano__versus tbody th { color: #b9c6da; font-weight: 500; text-align: left; }
+.nano__versus tbody td { font-size: 18px; font-weight: 650; }
+.nano__versus thead th { color: #fff; font-size: 18px; }
+
+/* On the map */
+.nano__beacon { position: relative; display: block; width: 14px; height: 14px; border: 3px solid #fff; border-radius: 50%; background: #2563eb; box-shadow: 0 0 18px rgb(108 168 255 / 0.9); pointer-events: none; }
+.nano__beacon::before, .nano__beacon::after { position: absolute; inset: -3px; border: 2px solid #6ca8ff; border-radius: 50%; content: ''; animation: nano-ring 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.nano__beacon::after { animation-delay: 1.3s; }
+@keyframes nano-ring { from { opacity: 0.9; } to { opacity: 0; scale: 6; } }
+
+@keyframes nano-turn { to { --nano-turn: 360deg; } }
+@keyframes nano-breathe { 50% { scale: 1.1; } }
+@keyframes nano-in { from { opacity: 0; translate: 0 18px; } }
+@keyframes nano-up { from { opacity: 0; translate: 0 26px; } }
+
+@media (max-width: 719px) {
+  .nano__body { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+  .nano[data-phase='idle'] .nano__body, .nano[data-phase='done'] .nano__body { padding-bottom: calc(var(--island-h, 56px) + 28px + env(safe-area-inset-bottom)); }
+  .nano__facts { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .nano__facts > div { padding: 10px 12px; }
+  .nano__facts strong { font-size: 20px; }
+  .nano__samples { flex-wrap: nowrap; justify-content: flex-start; margin: 0 calc(var(--gap) * -1); padding: 0 var(--gap); overflow-x: auto; scrollbar-width: none; }
+  .nano__samples button { white-space: nowrap; }
+  .nano__versus :is(th, td) { padding: 8px 10px; }
+  .nano__versus :is(tbody td, thead th) { font-size: 15px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nano__beacon::before, .nano__beacon::after, .nano *, .nano *::before, .nano *::after { animation: none !important; transition: none !important; }
+}

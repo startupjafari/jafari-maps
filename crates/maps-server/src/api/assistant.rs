@@ -1,0 +1,77 @@
+//! Requests to the map in plain words, read by Jafari Nano.
+
+use super::sources::blocking;
+use crate::App;
+use crate::error::{ApiError, ApiResult, Body};
+use crate::nano::{TIMEOUT, WAKE};
+use crate::store::now;
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const PATIENCE: Duration = Duration::from_secs(4);
+const MAX_TEXT: usize = 300;
+
+fn unavailable() -> ApiError {
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "assistant_unavailable",
+        "Jafari Nano does not answer",
+    )
+}
+
+/// Whether there is somebody to ask. The model is woken by the way: until the
+/// request is written, it is there.
+pub async fn about(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
+    let ready = blocking(&app, |app| Ok(app.nano.as_ref().is_some_and(|n| n.ready()))).await?;
+    if ready && app.nano.as_ref().is_some_and(|n| n.cold(now())) {
+        let app = app.clone();
+        tokio::spawn(async move {
+            let _permit = app.nano_permits.acquire().await;
+            blocking(&app, |app| {
+                Ok(app.nano.as_ref().map(|n| n.plan("Лети в Астану", WAKE)))
+            })
+            .await
+            .map(drop)
+        });
+    }
+    Ok(Json(json!({ "ready": ready })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    text: String,
+}
+
+pub async fn plan(State(app): State<Arc<App>>, Body(r): Body<Request>) -> ApiResult<Json<Value>> {
+    let text = r.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() || text.chars().count() > MAX_TEXT || text.chars().any(char::is_control) {
+        return Err(ApiError::bad_request("the text is 1 to 300 characters"));
+    }
+    if app.nano.is_none() {
+        return Err(unavailable());
+    }
+    // Somebody else is asking, or the model is being woken: not for long.
+    let permit = tokio::time::timeout(PATIENCE, app.nano_permits.acquire()).await;
+    let _permit = permit
+        .map_err(|_| unavailable())?
+        .map_err(ApiError::internal)?;
+    let start = Instant::now();
+    let plan = blocking(&app, move |app| {
+        let nano = app.nano.as_ref().ok_or_else(unavailable)?;
+        nano.plan(&text, TIMEOUT).map_err(|e| {
+            tracing::warn!(code = e.code(), "Jafari Nano did not answer");
+            unavailable()
+        })
+    })
+    .await?;
+    Ok(Json(json!({
+        "plan": plan,
+        "ms": u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
+    })))
+}

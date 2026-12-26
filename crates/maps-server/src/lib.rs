@@ -21,6 +21,7 @@ mod geojson;
 mod jobs;
 mod ldap;
 mod metrics;
+mod nano;
 mod net;
 mod pool;
 mod routes;
@@ -96,8 +97,11 @@ struct App {
     frame_permits: Arc<Semaphore>,
     /// Satellites, aircraft and ships: the same.
     live_permits: Arc<Semaphore>,
+    /// Nano thinks of one request at a time, the others wait.
+    nano_permits: Semaphore,
     satellites: api::live::Ready,
     updates: api::updates::Cache,
+    nano: Option<nano::Nano>,
     connections: Arc<Semaphore>,
     setup_token: Option<blake3::Hash>,
     directory: Option<Arc<ldap::Directory>>,
@@ -334,8 +338,10 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         source_permits: Arc::new(Semaphore::new(2)),
         frame_permits: Arc::new(Semaphore::new(8)),
         live_permits: Arc::new(Semaphore::new(8)),
+        nano_permits: Semaphore::new(1),
         satellites: Default::default(),
         updates: Default::default(),
+        nano: nano::Nano::new(&config),
         connections: Arc::new(Semaphore::new(l.max_connections)),
         setup_token: setup_token.as_ref().map(|t| blake3::hash(t.as_bytes())),
         config,

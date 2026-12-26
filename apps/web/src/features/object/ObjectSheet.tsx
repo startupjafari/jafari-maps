@@ -1,6 +1,6 @@
 import type { LngLat } from '@jafari/maps';
 import { Button, IconButton, Note, Skeleton, State, toast } from '@jafari/maps-ui';
-import { Bookmark, BookmarkCheck, ChevronDown, Copy, MapPinOff, Route, Share2 } from 'lucide-react';
+import { Bookmark, BookmarkCheck, ChevronDown, Copy, MapPinOff, Route, Share2, FileText } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { t as dict, useLang, useT } from '../../i18n';
 import { buildingsDict } from '../../i18n/buildings';
@@ -15,6 +15,8 @@ import { back, useNav } from '../../lib/nav';
 import { copy, share } from '../../lib/share';
 import { sourceName, sourceUrl } from '../../lib/sources';
 import { isWorld, ownerOf } from '../../lib/world';
+import { nanoDict } from '../../i18n/nano';
+import { reportOf } from '../nano/start';
 import { classIcon } from '../../lib/icons';
 import { cameraStore, type PinSpec, reveal, useMap, usePins } from '../../map/controller';
 import { bottomOf, heightOf, isBuilding, useOf } from '../buildings/facts';
@@ -88,20 +90,24 @@ export function ObjectSheet({ id, onClose }: { id: string; onClose(): void }) {
       onBack={onBack}
       actions={<IconButton label={t.object.share} icon={Share2} onClick={() => void share(name)} />}
     >
-      <PointActions position={data.position} name={name} />
+      <PointActions position={data.position} name={name} kind={data.class} />
       <Facts data={data} />
     </Sheet>
   );
 }
 
-function PointActions({ position, name }: { position: LngLat; name: string }) {
+function PointActions({ position, name, kind }: { position: LngLat; name: string; kind: string }) {
   const t = useT();
+  const lang = useLang();
   return (
     <div className="pad actions">
       <Button variant="primary" icon={Route} onClick={() => routeWith('to', position, name)}>
         {t.object.route}
       </Button>
       <SaveButton position={position} name={name} />
+      <Button icon={FileText} onClick={() => void reportOf({ name, at: position, class: kind, bounds: null, land: null })}>
+        {nanoDict[lang].report}
+      </Button>
     </div>
   );
 }

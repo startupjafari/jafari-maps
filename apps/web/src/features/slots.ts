@@ -31,5 +31,6 @@ export const ON_MAP: readonly { id: string; View: ComponentType }[] = [
   { id: 'analytics', View: quiet(() => import('./analytics/AnalyticsOnMap')) },
   { id: 'command', View: quiet(() => import('./command/CommandCenter')) },
   { id: 'hub-area', View: quiet(() => import('./hub/AreaOnMap')) },
+  { id: 'nano', View: quiet(() => import('./nano/NanoOnMap')) },
   { id: 'buildings', View: quiet(() => import('./buildings/BuildingsOnMap')) },
 ];

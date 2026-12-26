@@ -31,7 +31,7 @@
 | 415 | `unsupported_media_type` |
 | 429 | `rate_limited` (есть `Retry-After`) |
 | 500 | `internal`, `data_corrupted` |
-| 503 | `overloaded`, `timeout`, `preparing`, `not_ready`, `directory_unavailable`, `source_unavailable` (есть `Retry-After`) |
+| 503 | `overloaded`, `timeout`, `preparing`, `not_ready`, `directory_unavailable`, `source_unavailable`, `assistant_unavailable` (есть `Retry-After`) |
 | 507 | `no_space` |
 
 ## Вход
@@ -109,6 +109,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `GET /api/v1/search`, `/reverse`, `/features/{dataset}/{id}` | `search` |
 | `GET /api/v1/catalog`, `/catalog/objects`, `/statistics/{source}`, `/statistics/{source}/borders` | `search` |
 | `POST /api/v1/analytics/hexes` | `search` |
+| `GET /api/v1/assistant`, `POST /api/v1/assistant/plan` | `search` |
 | `POST /api/v1/route` | `routing` |
 
 - **Наборы данных.** `capabilities` перечисляет только то, что построено и открылось: `tiles`, `search`, `routing`,
@@ -192,6 +193,14 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 - **`partial`** — часть стран ещё готовится, спросите ещё раз. **`truncated`** — у источника больше 500 000 объектов в окне, взяты первые.
 - **Права** — те же, что у `/catalog/objects`: недоступного слоя просто нет в `layers`. Ответ имеет `ETag` и `private, no-cache`, сжимается gzip;
   с тем же `If-None-Match` приходит `304`, хотя запрос — `POST`.
+
+### Просьбы обычными словами (Jafari Nano)
+
+- `GET /assistant` → `{ready}`. `POST /assistant/plan` `{text}` (1–300 знаков) → `{plan, ms}`: `plan` — `{do, places, topic}` или `null`, если просьба непонятна.
+- `do` — `fly`, `show`, `tour`, `compare`, `route`, `report`. `places` — до 6 названий, их ищут через `/search`; `topic` — одна из известных тем или `null`.
+- Модель выбирает только это. Координаты, числа и тексты берутся из данных карты, поэтому выдумать их она не может.
+- Адрес Nano задаёт `--nano-url`, модель — `--nano-model`. Адрес должен быть на этом компьютере или в `--internal-net`: слова людей из своей сети не уходят. В журнал они не пишутся.
+- Не задан или не отвечает — `503 assistant_unavailable`; приложение тогда понимает простые просьбы само.
 
 ### Официальная статистика
 

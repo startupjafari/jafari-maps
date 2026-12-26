@@ -7,7 +7,7 @@ ROOT=$PWD
 # ---------------------------------------------------------------- настройки --
 VARS=(DEPLOY_STATE_DIR DEPLOY_BIND DEPLOY_PORT_SERVER DEPLOY_PORT_WEB
   DEPLOY_PORT_HUB DEPLOY_REGION DEPLOY_PRIVATE DEPLOY_MODE DEPLOY_MANAGE
-  DEPLOY_INTERNAL_NET DEPLOY_GATEWAY DEPLOY_CONTACT DEPLOY_UPDATES_URL
+  DEPLOY_INTERNAL_NET DEPLOY_GATEWAY DEPLOY_CONTACT DEPLOY_UPDATES_URL DEPLOY_NANO_URL DEPLOY_NANO_MODEL
   DEPLOY_INTERNAL_CA DEPLOY_HUB_TLS_CERT DEPLOY_HUB_TLS_KEY
   DEPLOY_SKIP_BUILD DEPLOY_JOBS
   DEPLOY_SIGN_KEY DEPLOY_IMAGE_TAG DEPLOY_HOST DEPLOY_SSH_CONFIG)
@@ -27,6 +27,7 @@ load_settings() {
   : "${DEPLOY_PORT_SERVER:=9200}" "${DEPLOY_PORT_WEB:=9210}" "${DEPLOY_REGION:=kazakhstan}"
   : "${DEPLOY_MODE:=on-premise}" "${DEPLOY_PRIVATE:=0}" "${DEPLOY_SKIP_BUILD:=0}" "${DEPLOY_JOBS:=}"
   : "${DEPLOY_PORT_HUB:=9240}" "${DEPLOY_MANAGE:=0}" "${DEPLOY_INTERNAL_NET:=}"
+  : "${DEPLOY_NANO_URL:=}" "${DEPLOY_NANO_MODEL:=}"
   : "${DEPLOY_GATEWAY:=}" "${DEPLOY_CONTACT:=}" "${DEPLOY_UPDATES_URL:=}"
   : "${DEPLOY_HOST:=}" "${DEPLOY_SSH_CONFIG:=}"
   : "${DEPLOY_INTERNAL_CA:=}" "${DEPLOY_HUB_TLS_CERT:=}" "${DEPLOY_HUB_TLS_KEY:=}"
@@ -227,6 +228,8 @@ cmd_up() {
     if [[ -n $DEPLOY_GATEWAY ]]; then export JMAPS_GATEWAY=$DEPLOY_GATEWAY; fi
     if [[ -n $DEPLOY_CONTACT ]]; then args+=(--contact "$DEPLOY_CONTACT"); fi
     if [[ -n $DEPLOY_UPDATES_URL ]]; then args+=(--updates-url "$DEPLOY_UPDATES_URL"); fi
+    if [[ -n $DEPLOY_NANO_URL ]]; then args+=(--nano-url "$DEPLOY_NANO_URL"); fi
+    if [[ -n $DEPLOY_NANO_MODEL ]]; then args+=(--nano-model "$DEPLOY_NANO_MODEL"); fi
     if [[ -n $DEPLOY_INTERNAL_CA ]]; then args+=(--internal-ca "$DEPLOY_INTERNAL_CA"); fi
     launch server "$JMAPS" --data "$DATA" serve "${args[@]}"
     wait_url server "$(url_of server)/readyz"

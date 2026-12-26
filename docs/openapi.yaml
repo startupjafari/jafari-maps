@@ -626,6 +626,60 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/assistant:
+    get:
+      tags: [map]
+      operationId: assistant
+      summary: Отвечает ли Jafari Nano
+      description: Заодно будит модель, чтобы первая просьба не ждала. Сервер без --nano-url всегда отвечает ready = false.
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Assistant' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/assistant/plan:
+    post:
+      tags: [map]
+      operationId: assistantPlan
+      summary: Что просят показать на карте
+      description: Просьба обычными словами на казахском, русском или английском. Модель выбирает только действие, названия мест и тему; координат и чисел от неё нет.
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssistantRequest' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssistantAnswer' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/analytics/hexes:
     post:
       tags: [map]
@@ -3228,7 +3282,7 @@ components:
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     E500: { x-codes: [internal, data_corrupted], description: Ошибка сервера или повреждённые данные карты, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E503:
-      x-codes: [overloaded, timeout, preparing, not_ready, directory_unavailable, source_unavailable]
+      x-codes: [overloaded, timeout, preparing, not_ready, directory_unavailable, source_unavailable, assistant_unavailable]
       description: 'Перегрузка, превышено время или данные готовятся'
       headers: { Retry-After: { schema: { type: integer }, description: секунды } }
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
@@ -3758,6 +3812,31 @@ components:
               name: { type: string }
               kind: { type: string }
         source: { $ref: '#/components/schemas/LiveSource' }
+    Assistant:
+      type: object
+      required: [ready]
+      properties:
+        ready: { type: boolean }
+    AssistantRequest:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string, minLength: 1, maxLength: 300 }
+    AssistantAnswer:
+      type: object
+      required: [plan, ms]
+      properties:
+        plan:
+          description: 'null — просьба непонятна.'
+          anyOf: [{ $ref: '#/components/schemas/AssistantPlan' }, { type: 'null' }]
+        ms: { type: integer, description: 'Сколько думала модель.' }
+    AssistantPlan:
+      type: object
+      required: [do, places, topic]
+      properties:
+        do: { type: string, enum: [fly, show, tour, compare, route, report] }
+        places: { type: array, maxItems: 6, items: { type: string }, description: 'Названия, как их поняла модель: искать их — дело /search.' }
+        topic: { type: [string, 'null'], enum: [quakes, fires, volcanoes, storms, weather, temperature, rain, wind, clouds, snow, aircraft, satellites, launches, floods, population, power, airports, heritage, glaciers, air, night, cameras, null] }
     Storms:
       type: object
       required: [fetched, now, ahead, source]

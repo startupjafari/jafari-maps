@@ -1,0 +1,95 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { nanoDict } from '../../i18n/nano';
+import type { Happening } from '../command/model';
+import type { Hit } from '../../lib/api';
+import { likeliest, squareAround } from './facts';
+import { forms, guess, topicOf, understand } from './plan';
+import { apart, heading, layersOf, near, shotsOf } from './show';
+
+vi.hoisted(() => Object.assign(globalThis, { matchMedia: () => ({ matches: false, addEventListener() {} }) }));
+
+const signal = new AbortController().signal;
+const answer = (status: number, body: unknown) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status })));
+afterEach(() => vi.unstubAllGlobals());
+
+describe('simple requests without a model', () => {
+  it.each([
+    ['Покажи землетрясения', { do: 'show', places: [], topic: 'quakes' }],
+    ['лети в Париж', { do: 'fly', places: ['Париж'], topic: null }],
+    ['Сравни Алматы и Астану', { do: 'compare', places: ['Алматы', 'Астану'], topic: null }],
+    ['Where is it burning now?', { do: 'show', places: [], topic: 'fires' }],
+    ['Отчёт', { do: 'report', places: [], topic: null }],
+    ['Отчёт по Шымкенту', { do: 'report', places: ['Шымкенту'], topic: null }],
+    ['Түнгі шамдар', { do: 'show', places: [], topic: 'night' }],
+    ['покажи мне', null],
+    ['', null],
+  ])('%s', (text, plan) => expect(guess(text)).toEqual(plan));
+
+  it('knows the topic of each example of its own words', () => {
+    for (const lang of ['ru', 'kk', 'en'] as const) {
+      expect(topicOf(nanoDict[lang].samples.quakes)).toBe('quakes');
+      expect(topicOf(nanoDict[lang].samples.fires)).toBe('fires');
+      expect(topicOf(nanoDict[lang].samples.satellites)).toBe('satellites');
+    }
+  });
+});
+
+describe('what Jafari Nano says', () => {
+  it('is taken, and a topic that stands in the words is added', async () => {
+    answer(200, { plan: { do: 'fly', places: ['Япония'], topic: null }, ms: 900 });
+    expect(await understand('Землетрясения в Японии', 'ru', signal)).toEqual({ plan: { do: 'show', places: ['Япония'], topic: 'quakes' }, ms: 900, down: false });
+  });
+  it('does not turn a report into something else', async () => {
+    answer(200, { plan: { do: 'show', places: ['Париж'], topic: 'heritage' }, ms: 900 });
+    expect((await understand('Париж туралы есеп', 'kk', signal)).plan).toEqual({ do: 'report', places: ['Париж'], topic: null });
+  });
+  it('is done without when it does not answer', async () => {
+    answer(503, { error: { code: 'assistant_unavailable' } });
+    expect(await understand('лети в Рим', 'ru', signal)).toEqual({ plan: { do: 'fly', places: ['Рим'], topic: null }, ms: null, down: true });
+  });
+});
+
+describe('the flight', () => {
+  const from = { center: [71, 51] as [number, number], zoom: 11 };
+  it('goes the short way round the planet', () => {
+    expect(near([-170, 0], 175)).toEqual([190, 0]);
+    expect(near([170, 0], -175)).toEqual([-190, 0]);
+  });
+  it('shows the planet before a dive far away, and not for a neighbour', () => {
+    const far = shotsOf({ at: [-74, 40.7], class: 'city', bounds: null }, from, false);
+    expect([far.length, far[0]!.zoom! < 3, far[0]!.pitch]).toEqual([3, true, 0]);
+    expect(shotsOf({ at: [73, 49.8], class: 'city', bounds: null }, from, false)).toHaveLength(2);
+  });
+  it('knows where the road leads', () => {
+    expect(heading([0, 0], [1, 0])).toBeCloseTo(90);
+    expect(heading([0, 0], [0, -1])).toBeCloseTo(180);
+    expect(heading([0, 0], [-1, 0])).toBeCloseTo(270);
+  });
+  it('makes one stop of a swarm', () => {
+    const e = (id: string, lon: number) => ({ id, position: [lon, 0] }) as unknown as Happening;
+    expect(apart([e('a', 0), e('b', 1), e('c', 20), e('d', 40), e('e', 60)], 3).map((x) => x.id)).toEqual(['a', 'c', 'd']);
+  });
+  it('takes no layers without data', () => {
+    const l = (id: string, status: string) => ({ id, status, closed: false }) as never;
+    expect(layersOf('floods', [l('glofas-floods', 'empty'), l('gibs-observed-floods', 'current')]).map((x) => x.id)).toEqual(['gibs-observed-floods']);
+  });
+});
+
+it('a square is as wide as it is said to be', () => {
+  const [w, s, e, n] = squareAround([76.9, 43.2], 20);
+  expect((n - s) * 111.32).toBeCloseTo(20);
+  expect((e - w) * 111.32 * Math.cos((43.2 * Math.PI) / 180)).toBeCloseTo(20);
+});
+
+it('a mountain comes before a shop of its name', () => {
+  const h = (c: string, score: number) => ({ id: c, class: c, score }) as Hit;
+  expect(likeliest([h('mall', 0.859), h('peak', 0.838)])!.class).toBe('peak');
+  expect(likeliest([h('mall', 1), h('city', 0.8)])!.class).toBe('mall');
+  expect(likeliest([])).toBeUndefined();
+});
+
+it('finds the name in a word with an ending', () => {
+  for (const [word, name] of [['Астану', 'Астана'], ['Астане', 'Астана'], ['Париже', 'Париж'], ['Шымкенту', 'Шымкент'], ['Астанада', 'Астана'], ['Японии', 'Япония'], ['Казани', 'Казань'], ['Алматыға', 'Алматы']])
+    expect(forms(word!), word).toContain(name);
+  expect(forms('Рим')).toEqual(['Рим']);
+});

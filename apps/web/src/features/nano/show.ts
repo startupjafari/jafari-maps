@@ -1,0 +1,403 @@
+import type { Bounds, JafariMap, Language, LngLat, Playback, Shot } from '@jafari/maps';
+import { t } from '../../i18n';
+import { className } from '../../i18n/classes';
+import { nanoDict } from '../../i18n/nano';
+import { getRoute, isAbort, nearestSettlement, type Route } from '../../lib/api';
+import type { CatalogLayer } from '../../lib/catalog';
+import { datasets } from '../../lib/data';
+import { boundsOf, haversine, zoomFor } from '../../lib/geo';
+import { go, type LayerChoices, nav, refine, type Sky } from '../../lib/nav';
+import { isPhone } from '../../lib/media';
+import { settings } from '../../lib/settings';
+import { mapArea, mapState } from '../../map/controller';
+import { catalogStore } from '../layers/store';
+import { makeFormat } from '../../i18n/quantities';
+import type { Happening } from '../command/model';
+import { sky } from '../sky/store';
+import { eventName, type Fact, factsOf, find, happenings, magnitude, type Place } from './facts';
+import { type Known, type Plan, type Topic, understand } from './plan';
+import { nano, type Problem, START, type Stop } from './store';
+import { turn } from './turn';
+
+/** Layers of a topic, the best first. Those a server does not have or that are empty are left out. */
+const LAYERS: Record<Topic, readonly string[]> = {
+  quakes: ['usgs-earthquakes'],
+  fires: ['firms-viirs-world'],
+  volcanoes: ['erupting-volcanoes', 'ncei-volcanoes'],
+  storms: ['tropical-cyclones', 'ecmwf-forecast_wind'],
+  weather: ['ecmwf-forecast_temperature'],
+  temperature: ['ecmwf-forecast_temperature'],
+  rain: ['ecmwf-forecast_rain'],
+  wind: ['ecmwf-forecast_wind'],
+  clouds: ['ecmwf-forecast_clouds'],
+  snow: ['gibs-snow-cover'],
+  aircraft: [],
+  satellites: [],
+  launches: ['launch-library', 'gcat-launch-sites'],
+  floods: ['glofas-floods', 'gibs-observed-floods'],
+  population: ['kontur-population-world'],
+  power: ['wri-power-plants'],
+  airports: ['ourairports-airports'],
+  heritage: ['unesco-world-heritage'],
+  glaciers: ['rgi-glaciers-world'],
+  air: ['sensor-community-air', 'gibs-aerosol'],
+  night: ['gibs-night-lights'],
+  cameras: ['public-cameras', 'osm-webcams'],
+};
+const SKY: Partial<Record<Topic, keyof Sky>> = { aircraft: 'aircraft', satellites: 'satellites' };
+
+/** From here the whole planet is seen, and what turns is the planet. */
+const SPACE = 1.7;
+/** Degrees a second while it thinks. */
+const TURN = 14;
+const MOVING = new Set(['city', 'town', 'village', 'suburb', 'hamlet']);
+
+/** The user has taken the map, or asked for something else. */
+class Left extends Error {}
+
+let run: AbortController | null = null;
+let playing: Playback | null = null;
+let skipping = false;
+/** What was on the map before the shows. */
+let before: { layers: LayerChoices; sky: Sky } | null = null;
+
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const wait = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    const id = setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => (clearTimeout(id), reject(new Left())), { once: true });
+  });
+
+/** The short way round the planet. */
+export const near = ([lon, lat]: LngLat, from: number): LngLat => [lon + Math.round((from - lon) / 360) * 360, lat];
+
+export function heading([a, b]: LngLat, [c, d]: LngLat): number {
+  const r = Math.PI / 180;
+  const x = Math.sin((c - a) * r) * Math.cos(d * r);
+  const y = Math.cos(b * r) * Math.sin(d * r) - Math.sin(b * r) * Math.cos(d * r) * Math.cos((c - a) * r);
+  return ((Math.atan2(x, y) / r) + 360) % 360;
+}
+
+const middle = ([w, s, e, n]: Bounds): LngLat => [(w + e) / 2, (s + n) / 2];
+const frame = (b: Bounds) => {
+  const a = mapArea();
+  return Math.min(11, Math.max(SPACE, zoomFor(b, a.width * 0.8, a.height * 0.62)));
+};
+
+/** How a place is flown to, and what the camera does there. Every shot is one unbroken movement: the planet turns, comes near, and goes on turning. */
+export function shotsOf(p: { at: LngLat; class: string; bounds: Bounds | null; known?: Known }, from: { center: LngLat; zoom: number }, over: boolean): Shot[] {
+  const at = near(p.at, from.center[0]);
+  const far = haversine(from.center, p.at) > 1_500_000;
+  // Seen from space first, the place faces us before the dive.
+  const turn: Shot[] = far ? [{ center: at, zoom: SPACE + 0.5, pitch: 0, bearing: 0, ms: from.zoom < 4 ? 1700 : 2600 }] : [];
+  if (p.class === 'country' || p.class === 'region' || over) {
+    const zoom = p.bounds ? frame(p.bounds) : p.class === 'country' ? 4 : 7;
+    const center = p.bounds && p.class === 'country' ? near(middle(p.bounds), from.center[0]) : at;
+    return [...turn, { center, zoom, pitch: 34, bearing: -8, ms: 2800 }, { center, zoom: zoom + 0.25, pitch: 42, bearing: 14, ms: 6500 }];
+  }
+  if (p.known) return [...turn, { center: at, zoom: p.known.zoom - 0.6, pitch: 62, bearing: p.known.bearing - 50, ms: 3600 }, { center: at, zoom: p.known.zoom, pitch: 70, bearing: p.known.bearing + 40, ms: 8000 }];
+  if (p.class === 'peak' || p.class === 'volcano') return [...turn, { center: at, zoom: 11.2, pitch: 62, bearing: -40, ms: 3600 }, { center: at, zoom: 11.9, pitch: 70, bearing: 50, ms: 8000 }];
+  if (MOVING.has(p.class)) return [...turn, { center: at, zoom: 12.6, pitch: 48, bearing: -30, ms: 3400 }, { center: at, zoom: 15, pitch: 64, bearing: 40, ms: 8000 }];
+  return [...turn, { center: at, zoom: 15.4, pitch: 58, bearing: -30, ms: 3600 }, { center: at, zoom: 16.4, pitch: 66, bearing: 60, ms: 8000 }];
+}
+
+const usable = (l: CatalogLayer | undefined): l is CatalogLayer => !!l && !l.closed && l.status !== 'empty' && l.status !== 'unavailable';
+export const layersOf = (topic: Topic, all: readonly CatalogLayer[]) => LAYERS[topic].map((id) => all.find((l) => l.id === id)).filter(usable).slice(0, 2);
+
+function dress(topic: Topic | null): boolean {
+  before ??= { layers: nav.get().layers, sky: nav.get().sky };
+  const catalog = catalogStore.get().catalog?.layers ?? [];
+  // The parts of the map itself that the user has hidden stay hidden.
+  const layers: LayerChoices = Object.fromEntries(Object.entries(before.layers).filter(([, c]) => c === false));
+  const list = topic ? layersOf(topic, catalog) : [];
+  const flying = topic && SKY[topic];
+  go({ panel: null, object: null, thing: null, here: null, flyer: null, events: false, hexes: null, layers: { ...layers, ...Object.fromEntries(list.map((l) => [l.id, true])) }, sky: { satellites: false, aircraft: false, ships: false, ...(flying && { [flying]: true }) } });
+  return !topic || list.length > 0 || !!flying;
+}
+
+/** Shows one stop; `false`: the user went on to the next one. */
+async function play(p: Playback, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) throw new Left();
+  // The planet that turned while it was being looked for.
+  if (playing !== p) playing?.stop();
+  skipping = false;
+  playing = p;
+  nano.set({ paused: false });
+  const how = await p.done;
+  if (playing === p) playing = null;
+  if (signal.aborted) throw new Left();
+  if (how === 'stopped' && !skipping) throw new Left();
+  return !skipping;
+}
+
+/** The planet turns until there is something to show. */
+async function orbit(map: JafariMap, signal: AbortSignal) {
+  if (still()) return;
+  const c = map.camera();
+  playing = map.play([{ zoom: SPACE, pitch: 0, bearing: 0, center: near([c.center[0] + 25, Math.max(-30, Math.min(30, c.center[1]))], c.center[0]), ms: 1500 }]);
+  const how = await playing.done;
+  // It may have been found while the camera was on its way.
+  if (how === 'finished' && !signal.aborted && ['thinking', 'looking'].includes(nano.get().phase)) playing = turn(map, TURN);
+}
+
+const subtitle = (p: Place, lang: Language) => (p.land || p.class === 'country' ? '' : className(p.class, lang));
+
+interface Scene {
+  stop: Stop;
+  shots(from: { center: LngLat; zoom: number }): Shot[];
+  facts: Promise<Fact[]>;
+  /** Then the planet turns for so long, ms. */
+  turns?: number;
+}
+
+function sceneOf(p: Place, topic: Topic | null, lang: Language, signal: AbortSignal, known?: Known): Scene {
+  const over = !!topic;
+  const facts = topic && (p.bounds || !p.land) ? happenings(topic, p.bounds, lang, signal).then((h) => (h.facts.length ? h.facts : factsOf(p, lang, signal))) : factsOf(p, lang, signal);
+  return {
+    stop: { key: `${p.at}`, title: p.name, sub: topic ? nanoDict[lang].topics[topic] : subtitle(p, lang), facts: [], place: p },
+    shots: (from) => shotsOf({ ...p, known }, from, over),
+    facts: facts.catch(() => []),
+  };
+}
+
+/** One of the greatest events: down to where it was. Sources name places in English; the nearest town of the map has its name in every language. */
+async function sceneOfEvent(e: Happening, topic: Topic, lang: Language, signal: AbortSignal): Promise<Scene> {
+  const dataset = datasets.get().current;
+  const town = e.names[lang] && lang !== 'en' || !dataset || topic === 'storms' || topic === 'volcanoes' ? null : await Promise.race([nearestSettlement(e.position, lang, dataset.id, signal).catch(() => null), wait(2500, signal).then(() => null)]);
+  const from = town?.name && town.distance! < 1_500_000 ? nanoDict[lang].from(makeFormat(lang, t().units).distance(town.distance!), town.name) : eventName(e, lang);
+  const f = makeFormat(lang, t().units);
+  const at = e.position;
+  return {
+    stop: { key: e.id, title: [magnitude(e, lang), from].filter(Boolean).join(' · ') || nanoDict[lang].topics[topic], sub: `${nanoDict[lang].topics[topic]} · ${f.date(e.at, true)}`, facts: [], place: { name: [magnitude(e, lang), from].filter(Boolean).join(', ') || nanoDict[lang].topics[topic], at, class: 'event', bounds: null, land: null } },
+    shots(camera) {
+      const c = near(at, camera.center[0]);
+      const far = haversine(camera.center, at) > 3_000_000;
+      return [...(far ? [{ center: c, zoom: 2.4, pitch: 0, bearing: 0, ms: 2000 }] : []), { center: c, zoom: topic === 'storms' ? 4.6 : 6.4, pitch: 44, bearing: -20, ms: 2800 }, { center: c, zoom: topic === 'storms' ? 5 : 7.2, pitch: 54, bearing: 25, ms: 5500 }];
+    },
+    facts: Promise.resolve([]),
+  };
+}
+
+/** How many fly there now; they are being fetched as the show begins. */
+async function satellitesNow(lang: Language, signal: AbortSignal): Promise<Fact[]> {
+  for (let i = 0; i < 32 && !sky.get().satellites; i++) await wait(250, signal);
+  const n = sky.get().satellites?.all.length;
+  return n ? [{ id: 'satellites', label: nanoDict[lang].facts.satellites, value: n, digits: 0, unit: '' }] : [];
+}
+
+/** The whole planet with a topic on it. */
+function sceneOfWorld(topic: Topic, facts: Promise<Fact[]>, lang: Language): Scene {
+  const d = nanoDict[lang];
+  return {
+    stop: { key: 'world', title: d.topics[topic], sub: d.world, facts: [], place: null },
+    shots: (from) => [{ center: near([from.center[0] + 30, 18], from.center[0]), zoom: SPACE, pitch: 0, bearing: 0, ms: 1800 }],
+    // Two thirds of the planet pass by with the data on it.
+    turns: 13_000,
+    facts: facts.catch(() => []),
+  };
+}
+
+/** Along a way: over it as a whole, then low above the road, and up again. */
+function sceneOfRoute(r: Route, a: Place, b: Place, lang: Language): Scene {
+  const d = nanoDict[lang].facts;
+  const f = makeFormat(lang, t().units);
+  const line = r.geometry;
+  const box = boundsOf(line) ?? r.bbox;
+  const N = 7;
+  const at = (k: number) => line[Math.min(line.length - 1, Math.round(k * (line.length - 1)))]!;
+  const low = Math.min(11.5, Math.max(8, 15 - Math.log2(Math.max(1, r.distance / 1000))));
+  const points = Array.from({ length: N + 1 }, (_, i) => at(i / N));
+  const facts: Fact[] = [
+    { id: 'distance', label: d.distance, value: r.distance / 1000, digits: 0, unit: t().units.km },
+    { id: 'duration', label: d.duration, value: r.duration / 3600, digits: 1, unit: t().units.h, note: f.duration(r.duration) },
+    ...(r.elevation ? [{ id: 'ascent', label: d.ascent, value: r.elevation.ascent, digits: 0, unit: t().units.m }] : []),
+  ];
+  return {
+    stop: { key: 'route', title: `${a.name} → ${b.name}`, sub: t().modes.route, facts: [], place: null },
+    shots: (from) => {
+      const lon = from.center[0];
+      const whole: Shot = { center: near(middle(box), lon), zoom: frame(box), pitch: 20, bearing: 0, ms: 2600 };
+      let turn = heading(points[0]!, points[1]!);
+      return [
+        whole,
+        ...points.map((p, i): Shot => {
+          const next = heading(points[Math.max(0, i - 1)]!, points[Math.min(N, i + 1)]!);
+          turn += ((next - turn + 540) % 360) - 180;
+          return { center: near(p, lon), zoom: low, pitch: 58, bearing: turn, ms: i ? 2100 : 2600 };
+        }),
+        { ...whole, pitch: 0, ms: 2600 },
+      ];
+    },
+    facts: Promise.resolve(facts),
+  };
+}
+
+/** The words lie over the lower part: what is shown stands above them. */
+export function lift(map: JafariMap, on: boolean) {
+  const { width, height } = mapArea();
+  const middle = map.unproject([width / 2, height / 2]);
+  map.setPadding(on ? { bottom: Math.round(height * (isPhone() ? 0.34 : 0.26)) } : {});
+  // The colours of steepness are for planning a way; here they would hide the mountains.
+  if (datasets.get().current?.terrain) map.setRelief({ slopes: !on });
+  // Without the words the map stays where it is.
+  if (!on && middle.every(Number.isFinite)) map.jumpTo({ center: middle });
+}
+
+async function perform(map: JafariMap, scenes: Scene[], signal: AbortSignal, versus = false) {
+  nano.set({ phase: 'show', stops: scenes.map((s) => s.stop), index: 0, there: false, versus });
+  scenes.forEach((s, i) =>
+    s.facts.then((facts) => {
+      const { stops } = nano.get();
+      if (!signal.aborted && stops[i]?.key === s.stop.key) nano.set({ stops: stops.map((x, n) => (n === i ? { ...x, facts } : x)) });
+    }),
+  );
+  for (const [i, s] of scenes.entries()) {
+    nano.set({ index: i, there: false });
+    const c = map.camera();
+    const shots = s.shots(c);
+    const arrive = s.stop.key === 'route' ? 0 : Math.max(0, shots.length - 2);
+    const on = await play(map.play(shots, { onShot: (n) => n >= arrive && nano.set({ there: true }) }), signal);
+    nano.set({ there: true });
+    if (on && s.turns && !still()) await play(turn(map, TURN, s.turns), signal);
+  }
+}
+
+const fail = (problem: Problem) => nano.set({ phase: 'idle', problem, stops: [] });
+
+const ROUTE = 'nano-route';
+let asked: Parameters<typeof show> | null = null;
+/** The same once more, without asking what was meant. */
+export const again = () => asked && void show(...asked);
+
+/** From the words to the end of the show. `ready`: a plan or places that need no thinking. */
+export async function show(text: string, ready?: Plan | { names: string; list: readonly Known[] }) {
+  const { map } = mapState.get();
+  if (!map) return;
+  leaveShow();
+  map.setOverlay(ROUTE, null);
+  asked = [text, ready];
+  const mine = new AbortController();
+  run = mine;
+  const { signal } = mine;
+  const lang = settings.get().language;
+  nano.set({ ...START, open: true, down: nano.get().down, text, phase: 'thinking' });
+  document.documentElement.toggleAttribute('data-show', true);
+  lift(map, true);
+  let turning: Promise<void> = Promise.resolve();
+  try {
+    go({ panel: null });
+    if (ready && 'list' in ready) {
+      dress(null);
+      const places = ready.list.map((k): [Place, Known] => [{ name: k.names[lang], at: k.at, class: k.height ? 'peak' : 'place', bounds: null, land: null, height: k.height }, k]);
+      const scenes = places.map(([p, k]) => sceneOf(p, null, lang, signal, k));
+      scenes.forEach((s) => (s.stop.sub = ready.names));
+      await perform(map, scenes, signal);
+      return nano.set({ phase: 'done' });
+    }
+    turning = orbit(map, signal);
+    const read = ready ? { plan: ready, ms: null, down: nano.get().down } : await understand(text, lang, signal);
+    if (signal.aborted) return;
+    nano.set({ ms: read.ms, down: read.down, phase: 'looking' });
+    const { plan } = read;
+    if (!plan) return fail('notUnderstood');
+    asked = [text, plan];
+    const { topic } = plan;
+    const found = await Promise.all(plan.places.map((p) => find(p, lang, topic, signal).catch((e) => (isAbort(e) ? Promise.reject(e) : null))));
+    if (signal.aborted) return;
+    const places = found.filter((p) => p !== null);
+    if (plan.places.length && !places.length) return fail({ missing: plan.places.join(', ') });
+    if (!dress(topic) && topic) return fail('noLayer');
+
+    if (plan.do === 'report') {
+      const { reportAbout } = await import('../report/make');
+      playing?.stop();
+      await turning;
+      const c = map.camera();
+      await reportAbout(places[0] ?? { name: '', at: c.center, class: 'place', bounds: null, land: null }, signal);
+      return;
+    }
+    if (plan.do === 'route' && places.length > 1) {
+      const [a, b] = places as [Place, Place];
+      const dataset = datasets.get().current!;
+      const r = await getRoute({ profile: 'car', points: [a.at, b.at], alternatives: 0, lang, avoid: [] }, dataset.id, signal).catch((e) => (isAbort(e) ? Promise.reject(e) : null));
+      if (signal.aborted) return;
+      if (!r?.routes[0]) return fail('noRoute');
+      map.setOverlay(ROUTE, { type: 'line', coordinates: r.routes[0].geometry, color: '#6ca8ff', width: 7, order: 21, outline: { color: '#0b1730', width: 2 } });
+      await perform(map, [sceneOfRoute(r.routes[0], a, b, lang)], signal);
+      return nano.set({ phase: 'done' });
+    }
+    // The least of a pause: a planet that only twitches is worse than one that turns.
+    if (!ready) await wait(still() ? 0 : 500, signal);
+    let scenes: Scene[];
+    if (topic && !places.length) {
+      const all = happenings(topic, null, lang, signal);
+      const count = all.then((h) => h.facts);
+      const { top } = await Promise.race([all, wait(4000, signal).then(() => ({ top: [] as Happening[] }))]);
+      scenes = [sceneOfWorld(topic, topic === 'satellites' ? satellitesNow(lang, signal) : count, lang), ...(await Promise.all(apart(top, 3).map((e) => sceneOfEvent(e, topic, lang, signal))))];
+    } else {
+      scenes = places.map((p) => sceneOf(p, topic, lang, signal));
+      const only = places.length === 1 ? places[0]! : null;
+      if (topic && only?.bounds) {
+        const { top } = await Promise.race([happenings(topic, only.bounds, lang, signal), wait(3000, signal).then(() => ({ top: [] as Happening[] }))]);
+        scenes.push(...(await Promise.all(apart(top, 1).map((e) => sceneOfEvent(e, topic, lang, signal)))));
+      }
+    }
+    if (signal.aborted) return;
+    await perform(map, scenes, signal, plan.do === 'compare' && places.length > 1);
+    nano.set({ phase: 'done' });
+  } catch (e) {
+    if (signal.aborted) return;
+    if (!(e instanceof Left)) console.error(e);
+    // The map was taken by hand: what was said stays, and so does the map.
+    nano.set({ phase: nano.get().stops.length ? 'done' : 'idle', there: true, ...(!(e instanceof Left) && !nano.get().stops.length && { problem: 'notUnderstood' as const }) });
+  } finally {
+    if (run === mine) {
+      if (nano.get().phase === 'idle') playing?.stop();
+      document.documentElement.toggleAttribute('data-show', false);
+    }
+  }
+}
+
+/** The greatest ones that are not all at the same place: a swarm of aftershocks is one stop. */
+export function apart(top: readonly Happening[], most: number): Happening[] {
+  const out: Happening[] = [];
+  for (const e of top) {
+    if (out.length === most) break;
+    if (out.every((x) => haversine(x.position, e.position) > 700_000)) out.push(e);
+  }
+  return out;
+}
+
+export function skip() {
+  skipping = true;
+  playing?.stop();
+}
+export function pause(on: boolean) {
+  playing?.pause(on);
+  nano.set({ paused: on });
+}
+/** Ends the show where it is. */
+export function leaveShow() {
+  run?.abort();
+  run = null;
+  playing?.stop();
+  playing = null;
+  document.documentElement.toggleAttribute('data-show', false);
+}
+export function halt() {
+  const { stops } = nano.get();
+  leaveShow();
+  nano.set({ phase: stops.length ? 'done' : 'idle', there: true });
+}
+/** Closes it, and the map has again what it had before. */
+export function closeNano() {
+  leaveShow();
+  const { map } = mapState.get();
+  if (map) {
+    lift(map, false);
+    map.setOverlay(ROUTE, null);
+  }
+  if (before) refine(before);
+  before = null;
+  nano.set({ ...START });
+}

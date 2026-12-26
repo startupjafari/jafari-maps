@@ -238,6 +238,11 @@ pub struct Config {
     pub contact: Option<String>,
     /// Repository of packages made by `jmaps-hub`.
     pub updates_url: Option<String>,
+    /// Jafari Nano, which understands requests to the map in plain words:
+    /// `http://127.0.0.1:8690`. Only on this machine or in `internal_nets`.
+    pub nano_url: Option<String>,
+    /// The model it is asked for; `auto` leaves the choice to Nano.
+    pub nano_model: String,
     /// Sign-in through a directory.
     pub ldap: Option<LdapConfig>,
     pub limits: Limits,
@@ -267,6 +272,8 @@ impl Config {
             gateway: None,
             contact: None,
             updates_url: None,
+            nano_url: None,
+            nano_model: "auto".into(),
             ldap: None,
             limits: Limits::default(),
         }
@@ -310,6 +317,17 @@ impl Config {
             ensure!(
                 c.len() <= 200 && c.bytes().all(|b| (0x20..0x7f).contains(&b)),
                 "the contact is up to 200 printable latin characters"
+            );
+        }
+        if let Some(u) = &self.nano_url {
+            let u: axum::http::Uri = u.parse().ok().context("the address of Jafari Nano")?;
+            ensure!(
+                matches!(u.scheme_str(), Some("http" | "https"))
+                    && u.host().is_some_and(|h| !h.is_empty())
+                    && matches!(u.path(), "" | "/")
+                    && u.query().is_none()
+                    && u.authority().is_some_and(|a| !a.as_str().contains('@')),
+                "the address of Jafari Nano is http(s)://host:port"
             );
         }
         if let Some(u) = &self.updates_url {

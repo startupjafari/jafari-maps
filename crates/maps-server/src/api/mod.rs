@@ -2,6 +2,7 @@
 
 pub mod account;
 pub mod analytics;
+pub mod assistant;
 pub mod catalog;
 pub mod data_center;
 pub mod events;

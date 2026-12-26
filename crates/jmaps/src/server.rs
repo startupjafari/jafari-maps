@@ -76,6 +76,13 @@ pub struct Serve {
     /// Repository of packages made by jmaps-hub.
     #[arg(long, env = "JMAPS_UPDATES_URL", value_name = "URL")]
     updates_url: Option<String>,
+    /// Jafari Nano, which understands requests to the map in plain words:
+    /// http://127.0.0.1:8690. On this machine or in --internal-net.
+    #[arg(long, env = "JMAPS_NANO_URL", value_name = "URL")]
+    nano_url: Option<String>,
+    /// The model Jafari Nano is asked for.
+    #[arg(long, env = "JMAPS_NANO_MODEL", value_name = "ID")]
+    nano_model: Option<String>,
     /// Run without external data sources and their layers.
     #[arg(
         long,
@@ -198,6 +205,10 @@ pub fn serve(data: PathBuf, mode: Mode, s: Serve) -> Result<()> {
     c.gateway = one(s.gateway);
     c.contact = one(s.contact);
     c.updates_url = one(s.updates_url);
+    c.nano_url = one(s.nano_url);
+    if let Some(m) = one(s.nano_model) {
+        c.nano_model = m;
+    }
     c.ldap = s
         .ldap_config
         .filter(|p| !p.as_os_str().is_empty())

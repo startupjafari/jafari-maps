@@ -1,10 +1,13 @@
 import { IconButton, Mark, toast } from '@jafari/maps-ui';
-import { Bookmark, ChartColumn, CloudSun, Info, Layers, LocateFixed, Minus, Navigation2, Plus, Route, Ruler, Siren, type LucideIcon } from 'lucide-react';
+import { Bookmark, ChartColumn, CloudSun, Info, Layers, LocateFixed, Minus, Navigation2, Plus, Route, Ruler, Siren, Sparkles, type LucideIcon } from 'lucide-react';
 import { type CSSProperties, useState } from 'react';
 import { useLang, useT, t as dict } from '../../i18n';
 import { isEmpty } from '../analytics/store';
 import { toggleWeather } from '../weather/quantities';
 import { useForecasts } from '../weather/store';
+import { nanoDict } from '../../i18n/nano';
+import { openNano } from '../nano/start';
+import { useNano } from '../nano/store';
 import { weatherDict } from '../../i18n/weather';
 import { analyticsDict } from '../../i18n/analytics';
 import { num } from '../../i18n/plural';
@@ -86,6 +89,7 @@ export function MapControls() {
         <LocateButton />
       </div>
       <div className="controls__group controls__modes">
+        <NanoButton />
         {styles.button}
         <WeatherButton />
         <AnalyticsButton />
@@ -94,6 +98,14 @@ export function MapControls() {
       {styles.column}
     </div>
   );
+}
+
+/** Jafari Nano: the map shows what is asked for in words. */
+function NanoButton() {
+  const label = nanoDict[useLang()].open;
+  const map = useMap();
+  const on = useNano((s) => s.open);
+  return <IconButton id="mode-nano" label={label} icon={Sparkles} disabled={!map} aria-pressed={on} onClick={() => (on ? void import('../nano/show').then((m) => m.closeNano()) : openNano())} />;
 }
 
 /** Puts the weather on the map with everything to choose over it, and takes it away again. */

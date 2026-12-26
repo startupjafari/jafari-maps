@@ -1,0 +1,179 @@
+import type { Bounds, Language, LngLat } from '@jafari/maps';
+import { nanoDict, type NanoDict } from '../../i18n/nano';
+import { num } from '../../i18n/plural';
+import { unitName } from '../../i18n/units';
+import { getElevations, getFeature, type Hit, search } from '../../lib/api';
+import { getForecast, type PointForecast } from '../../lib/catalog';
+import { datasets } from '../../lib/data';
+import { haversine } from '../../lib/geo';
+import { frameOfShape, getBorders, getStatistics, newest, type Statistics, type Territory } from '../../lib/statistics';
+import { getHexes } from '../analytics/api';
+import { getFeed, getSummary, type Happening, type Kind } from '../command/model';
+import { catalogStore } from '../layers/store';
+import { modelsOf } from '../weather/store';
+import { forms, type Topic } from './plan';
+
+/** A number with its words. It runs up on the screen, so it stays a number. */
+export interface Fact {
+  id: string;
+  label: string;
+  value: number;
+  digits: number;
+  unit: string;
+  /** Before the number: M for a magnitude, ≥ when not all were counted. */
+  sign?: string;
+  /** Under the number: where the strongest one was. */
+  note?: string;
+}
+export const factText = (f: Fact, lang: Language, value = f.value) => `${f.sign ?? ''}${num(lang, value, f.digits)}${f.unit && `\u00A0${f.unit}`}`;
+
+export interface Place {
+  name: string;
+  at: LngLat;
+  class: string;
+  bounds: Bounds | null;
+  /** A country with its numbers. */
+  land: Territory | null;
+  /** Of a summit, as it was surveyed, m: a model of the relief smooths it away. */
+  height?: number | null;
+}
+export const isSummit = (p: { class: string }) => p.class === 'peak' || p.class === 'volcano';
+/** What people mean by a name rather than a shop that is called so. */
+const NOTABLE = new Set(['country', 'region', 'city', 'town', 'village', 'peak', 'volcano', 'river', 'lake', 'reservoir', 'glacier', 'mountain_pass', 'airport']);
+export const likeliest = (hits: readonly Hit[]): Hit | undefined => {
+  const first = hits[0];
+  if (!first || NOTABLE.has(first.class)) return first;
+  return hits.find((h) => NOTABLE.has(h.class) && h.score > first.score - 0.05) ?? first;
+};
+
+const DAY = 86_400_000;
+export const WORLD_STATISTICS = 'world-statistics';
+
+/** A square around a place, `km` from side to side. */
+export function squareAround([lon, lat]: LngLat, km: number): Bounds {
+  const dy = km / 2 / 111.32;
+  const dx = Math.min(179, dy / Math.max(0.05, Math.cos((lat * Math.PI) / 180)));
+  return [lon - dx, Math.max(-85, lat - dy), lon + dx, Math.min(85, lat + dy)];
+}
+
+let lands: Promise<Statistics | null> | null = null;
+/** Numbers of countries come once; a failure is tried again the next time. */
+function countries(): Promise<Statistics | null> {
+  const dataset = datasets.get().current?.id;
+  if (!dataset || !catalogStore.get().catalog?.layers.some((l) => l.id === WORLD_STATISTICS)) return Promise.resolve(null);
+  lands ??= getStatistics(WORLD_STATISTICS, dataset).catch(() => ((lands = null), null));
+  return lands;
+}
+
+/** Nothing alike is worse than nothing: "Everest" must not lead to Everett. */
+const LEAST = 0.78;
+export async function find(name: string, lang: Language, topic: Topic | null, signal: AbortSignal): Promise<Place | null> {
+  const dataset = datasets.get().current;
+  if (!dataset) return null;
+  const ask = async (q: string) => (await search({ q, lang, limit: 6, dataset: dataset.id }, signal)).filter((h) => h.score >= LEAST);
+  const [as, ...others] = forms(name);
+  let hits = await ask(as!);
+  // Only when the word itself is nobody's name; a guess has to be exact.
+  if (!hits.length) hits = (await Promise.all(others.map((q) => ask(q).catch(() => [])))).map((l) => l.filter((h) => NOTABLE.has(h.class))).find((l) => l.length) ?? [];
+  const hit = (topic === 'volcanoes' && hits.find(isSummit)) || likeliest(hits);
+  if (!hit) return null;
+  const place: Place = { name: hit.name || name, at: hit.position, class: hit.class, bounds: hit.bbox, land: null };
+  if (isSummit(hit)) {
+    const card = await getFeature(dataset.id, hit.id, lang, hit.position, signal).catch(() => null);
+    const ele = Number.parseFloat(card?.attrs.ele ?? '');
+    return { ...place, height: Number.isFinite(ele) ? ele : null };
+  }
+  if (hit.class !== 'country') return place;
+  const s = await countries();
+  const land = s?.units.find((u) => u.level === 'country' && Object.values(u.names).includes(hit.name)) ?? null;
+  if (!land) return place;
+  const borders = await getBorders(WORLD_STATISTICS, dataset.id, signal).catch(() => ({}) as Awaited<ReturnType<typeof getBorders>>);
+  return { ...place, land, bounds: frameOfShape(borders[land.code]) ?? hit.bbox };
+}
+
+/** The nearest hours of the first model there is. */
+export async function forecastAt(at: LngLat, signal: AbortSignal): Promise<PointForecast | null> {
+  const source = modelsOf(catalogStore.get().catalog?.layers ?? []).keys().next().value;
+  return source ? getForecast(source, at, signal).catch(() => null) : null;
+}
+
+/** `null`: it is not known, which is not zero. */
+export async function peopleIn(at: LngLat, km: number, signal: AbortSignal): Promise<number | null> {
+  const dataset = datasets.get().current;
+  if (!dataset) return null;
+  const a = await getHexes({ dataset: dataset.id, bbox: squareAround(at, km), resolution: km > 10 ? 6 : 8, measure: 'population', layers: {}, words: {} }, signal).catch(() => null);
+  return a && a.sources.length && !a.partial ? a.total : null;
+}
+
+export interface Around {
+  list: Happening[];
+  /** There are more of them than were asked for. */
+  more: boolean;
+}
+export async function eventsNear(at: LngLat, km: number, kind: Kind, days: number, signal: AbortSignal): Promise<Around | null> {
+  const feed = await getFeed({ bbox: squareAround(at, km * 2), since: Date.now() - days * DAY, kinds: [kind] }, 500, signal).catch(() => null);
+  if (!feed) return null;
+  return { list: feed.events.filter((e) => haversine(at, e.position) <= km * 1000).sort((a, b) => (b.value ?? 0) - (a.value ?? 0)), more: feed.next !== null };
+}
+
+const EVENT_OF: Partial<Record<Topic, { kind: Kind & keyof NanoDict['events']; days: number }>> = {
+  quakes: { kind: 'earthquake', days: 30 },
+  fires: { kind: 'fire', days: 1 },
+  volcanoes: { kind: 'volcano', days: 30 },
+  storms: { kind: 'storm', days: 7 },
+};
+export const eventName = (e: Happening, lang: Language) => e.names[lang] || e.names.en || e.names.ru || '';
+export const magnitude = (e: Happening, lang: Language) => (e.kind === 'earthquake' && e.value !== null ? `M\u00A0${num(lang, e.value, 1, 1)}` : '');
+
+/** What happens in an area, and its greatest events in the order of their strength. */
+export async function happenings(topic: Topic, bounds: Bounds | null, lang: Language, signal: AbortSignal): Promise<{ facts: Fact[]; top: Happening[] }> {
+  const of = EVENT_OF[topic];
+  if (!of) return { facts: [], top: [] };
+  const d = nanoDict[lang];
+  const ask = { bbox: bounds, since: Date.now() - of.days * DAY, kinds: [of.kind] };
+  const [sum, high, mid] = await Promise.all([
+    getSummary(ask, signal).catch(() => null),
+    getFeed({ ...ask, level: 'critical' }, 100, signal).catch(() => null),
+    getFeed({ ...ask, level: 'warning' }, 200, signal).catch(() => null),
+  ]);
+  const c = sum?.kinds[of.kind];
+  const seen = new Set<string>();
+  const top = [...(high?.events ?? []), ...(mid?.events ?? [])]
+    .filter((e) => !seen.has(e.id) && seen.add(e.id))
+    .sort((a, b) => (of.kind === 'volcano' || of.kind === 'storm' ? 0 : (b.value ?? 0) - (a.value ?? 0)));
+  const facts: Fact[] = c ? [{ id: of.kind, label: d.events[of.kind], value: c.info + c.warning + c.critical, digits: 0, unit: '' }] : [];
+  const first = top[0];
+  if (of.kind === 'earthquake' && first?.value != null) facts.push({ id: 'strongest', label: d.events.strongest, value: first.value, digits: 1, unit: '', sign: 'M\u00A0', note: eventName(first, lang) });
+  return { facts, top };
+}
+
+const LAND_FACTS = ['population', 'gdp_per_person', 'life_expectancy', 'density'] as const;
+async function landFacts(land: Territory, lang: Language): Promise<Fact[]> {
+  const s = await countries();
+  return LAND_FACTS.flatMap((id): Fact[] => {
+    const i = s?.indicators.find((x) => x.id === id);
+    const v = i && newest(land, i);
+    return v ? [{ id, label: `${nanoDict[lang].facts[id]}, ${v.year}`, value: v.value, digits: i.decimals, unit: unitName(i.unit, lang) }] : [];
+  });
+}
+
+/** What is known of a place in numbers; what is not known is left out. */
+export async function factsOf(p: Place, lang: Language, signal: AbortSignal): Promise<Fact[]> {
+  if (p.land) return landFacts(p.land, lang);
+  const d = nanoDict[lang].facts;
+  const dataset = datasets.get().current;
+  const [height, forecast, people] = await Promise.all([
+    p.height ?? (dataset?.terrain ? getElevations([p.at], dataset.id, signal).then((h) => h[0] ?? null, () => null) : null),
+    forecastAt(p.at, signal),
+    isSummit(p) ? null : peopleIn(p.at, 20, signal),
+  ]);
+  const out: Fact[] = [];
+  if (people) out.push({ id: 'people', label: d.people, value: people, digits: 0, unit: '' });
+  if (height !== null) out.push({ id: 'elevation', label: d.elevation, value: height, digits: 0, unit: unitName('m', lang) });
+  const now = forecast?.times.find((x) => x.at >= Date.now() - 3 * 3_600_000)?.values;
+  for (const id of ['temperature', 'wind'] as const) {
+    const unit = forecast?.fields.find((f) => f.id === id)?.unit;
+    if (now?.[id] && unit) out.push({ id, label: d[id], value: now[id].value, digits: 0, unit: unitName(unit, lang) });
+  }
+  return out;
+}

@@ -122,6 +122,7 @@ pub const CODES: &[(u16, &[&str])] = &[
             "not_ready",
             "directory_unavailable",
             "source_unavailable",
+            "assistant_unavailable",
         ],
     ),
     (507, &["no_space"]),

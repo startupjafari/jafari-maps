@@ -1,8 +1,9 @@
 import type { LngLat } from '@jafari/maps';
 import { Button, IconButton } from '@jafari/maps-ui';
-import { Copy, Share2 } from 'lucide-react';
+import { Copy, FileText, Share2 } from 'lucide-react';
 import { useEffect, useMemo } from 'react';
 import { useLang, useT } from '../../i18n';
+import { nanoDict } from '../../i18n/nano';
 import { reverse } from '../../lib/api';
 import { can, useDataset, useLoad } from '../../lib/data';
 import { formatCoords } from '../../lib/geo';
@@ -10,6 +11,7 @@ import { go, useNav } from '../../lib/nav';
 import { copy, share } from '../../lib/share';
 import { type PinSpec, reveal, useMap, usePins } from '../../map/controller';
 import { routeWith } from '../route/store';
+import { reportOf } from '../nano/start';
 import { Failure, HitBody, ListSkeleton } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { PassesHere } from '../sky/Passes';
@@ -52,6 +54,9 @@ export function HereSheet({ point, onClose }: { point: LngLat; onClose(): void }
         <Button onClick={() => routeWith('from', point, name)}>{t.here.from}</Button>
         <Button onClick={() => routeWith('to', point, name)}>{t.here.to}</Button>
         <SaveButton position={point} name={name} />
+        <Button icon={FileText} onClick={() => void reportOf({ name: name === coords ? '' : name, at: point, class: 'place', bounds: null, land: null })}>
+          {nanoDict[lang].report}
+        </Button>
         {midway && <Button onClick={() => routeWith('via', point, name)}>{t.here.via}</Button>}
       </div>
       {dataset?.terrain && (

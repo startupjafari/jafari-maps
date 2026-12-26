@@ -1037,6 +1037,19 @@ class WebMap implements JafariMap {
     };
   }
 
+  snapshot(type: 'image/png' | 'image/jpeg' = 'image/png', quality = 0.9): Promise<Blob> {
+    return new Promise((resolve, reject) => {
+      let tries = 120;
+      const take = () => {
+        if (this.dead || this.broken || !tries--) return reject(new Error('The map cannot be drawn'));
+        // The browser keeps the picture of a canvas only until the end of the task that has drawn it.
+        if (this.recovering || !this.engine.frame(performance.now())) return void requestAnimationFrame(take);
+        this.canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('No picture'))), type, quality);
+      };
+      requestAnimationFrame(take);
+    });
+  }
+
   resize(): void {
     if (this.dead || !this.engine) return;
     const old = this.size;

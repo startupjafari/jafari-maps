@@ -1,0 +1,297 @@
+//! Jafari Nano reads a request to the map in plain words and says what is
+//! wanted: an action, names of places and a topic. Nothing else is taken from
+//! it: places are looked up in the map, numbers come from the data.
+
+use crate::config::Config;
+use dataengine::net::{Client, Get, NetError, Policy};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::net::IpAddr;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::{Duration, Instant};
+
+/// Whoever has asked waits no longer; the application then does without it.
+pub const TIMEOUT: Duration = Duration::from_secs(12);
+/// A cold model is read from the disk first.
+pub const WAKE: Duration = Duration::from_secs(180);
+const CHAT: &str = "/v1/chat/completions";
+const PROBE: Duration = Duration::from_secs(2);
+/// Seconds after which the model may have been put away.
+const WARM: i64 = 240;
+const MAX_PLACES: usize = 6;
+const MAX_NAME: usize = 80;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    Fly,
+    Show,
+    Tour,
+    Compare,
+    Route,
+    Report,
+}
+
+/// What can be put on the map; the application knows the layers of each.
+pub const TOPICS: [&str; 22] = [
+    "quakes",
+    "fires",
+    "volcanoes",
+    "storms",
+    "weather",
+    "temperature",
+    "rain",
+    "wind",
+    "clouds",
+    "snow",
+    "aircraft",
+    "satellites",
+    "launches",
+    "floods",
+    "population",
+    "power",
+    "airports",
+    "heritage",
+    "glaciers",
+    "air",
+    "night",
+    "cameras",
+];
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Plan {
+    #[serde(rename = "do")]
+    pub action: Action,
+    pub places: Vec<String>,
+    pub topic: Option<&'static str>,
+}
+
+pub struct Nano {
+    client: Client,
+    url: String,
+    pub model: String,
+    warmed: AtomicI64,
+}
+
+impl Nano {
+    pub fn new(c: &Config) -> Option<Self> {
+        let url = c.nano_url.as_deref()?.trim_end_matches('/').to_owned();
+        let own = [
+            (IpAddr::from([127, 0, 0, 0]), 8),
+            (std::net::Ipv6Addr::LOCALHOST.into(), 128),
+        ];
+        let policy = Policy {
+            internal: c.net_policy().internal.into_iter().chain(own).collect(),
+            ..c.net_policy()
+        };
+        Some(Self {
+            client: Client::new(policy),
+            url,
+            model: c.nano_model.clone(),
+            warmed: AtomicI64::new(0),
+        })
+    }
+
+    fn get(&self, path: &str, timeout: Duration, json: Option<Value>) -> Result<Value, NetError> {
+        let reply = self.client.get(&Get {
+            url: format!("{}{path}", self.url),
+            // Words of people do not leave the network of the organization.
+            internal: true,
+            once: true,
+            max_bytes: 1 << 20,
+            timeout: Some(timeout),
+            json: json.map(|j| j.to_string().into_bytes()),
+            ..Get::default()
+        })?;
+        serde_json::from_slice(&reply.bytes).map_err(|_| NetError::Damaged)
+    }
+
+    /// Whether it answers now; blocking.
+    pub fn ready(&self) -> bool {
+        self.get("/ready", PROBE, None)
+            .is_ok_and(|v| v["ready"] == true)
+    }
+
+    /// Whether the model should be woken, asked once in a while.
+    pub fn cold(&self, now: i64) -> bool {
+        let before = self.warmed.load(Ordering::Relaxed);
+        now - before > WARM
+            && self
+                .warmed
+                .compare_exchange(before, now, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+    }
+
+    /// `Ok(None)`: it answered, but not with a plan. Blocking.
+    pub fn plan(&self, text: &str, timeout: Duration) -> Result<Option<Plan>, NetError> {
+        let end = Instant::now() + timeout;
+        // Its router takes a dash for a sum.
+        let plain = text.replace(['-', '–', '—'], " ");
+        let quick = json!({
+            "model": self.model,
+            "max_tokens": 120,
+            "messages": [
+                {"role": "system", "content": prompt()},
+                {"role": "user", "content": plain},
+            ],
+            "nano": {"mode": "standard", "force_route": "neural"},
+        });
+        match self.get(CHAT, timeout, Some(quick)) {
+            Ok(v) => {
+                let said = v["choices"][0]["message"]["content"].as_str();
+                return Ok(said.and_then(read));
+            }
+            Err(NetError::Http(400..=499)) => {}
+            Err(e) => return Err(e),
+        }
+        // What the router refuses goes round it as a call of a tool: slower.
+        let mut topics = TOPICS.to_vec();
+        topics.push("none");
+        let call = json!({
+            "model": self.model,
+            "max_tokens": 160,
+            "messages": [
+                {"role": "system", "content": prompt()},
+                {"role": "user", "content": text},
+            ],
+            "tools": [{"type": "function", "function": {
+                "name": "show_on_map",
+                "description": "Shows on the world map what is asked for.",
+                "parameters": {
+                    "type": "object",
+                    "required": ["do", "places", "topic"],
+                    "properties": {
+                        "do": {"type": "string", "enum": ["fly", "show", "tour", "compare", "route", "report"]},
+                        "places": {"type": "array", "maxItems": MAX_PLACES, "items": {"type": "string"}},
+                        "topic": {"type": "string", "enum": topics},
+                    },
+                },
+            }}],
+            "tool_choice": {"type": "function", "function": {"name": "show_on_map"}},
+            "nano": {"mode": "standard"},
+        });
+        let left = end.saturating_duration_since(Instant::now());
+        match self.get(CHAT, left, Some(call)) {
+            Ok(v) => {
+                let call = &v["choices"][0]["message"]["tool_calls"][0];
+                Ok(call["function"]["arguments"].as_str().and_then(read))
+            }
+            Err(NetError::Http(400..=499)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+fn prompt() -> String {
+    format!(
+        r#"You turn a request to a world map into one line of JSON. Nothing else.
+{{"do":"fly|show|tour|compare|route|report","places":["name as in the request, nominative"],"topic":"one word or null"}}
+fly: go to a place. show: put data on the map. tour: several places one after another, name them yourself if only a kind is asked for. compare: two places. route: way from A to B. report: PDF about a place.
+topic is one of: {}, null.
+Examples:
+Покажи землетрясения в Японии -> {{"do":"show","places":["Япония"],"topic":"quakes"}}
+Лети в Париж -> {{"do":"fly","places":["Париж"],"topic":null}}
+Астанадан Алматыға маршрут -> {{"do":"route","places":["Астана","Алматы"],"topic":null}}
+Какие вулканы извергаются? -> {{"do":"show","places":[],"topic":"volcanoes"}}
+Tour of the great volcanoes -> {{"do":"tour","places":["Etna","Mount Fuji","Kilauea"],"topic":"volcanoes"}}"#,
+        TOPICS.join(", ")
+    )
+}
+
+/// The first object in what the model said. Unknown words are left out.
+fn read(said: &str) -> Option<Plan> {
+    let at = said.find('{')?;
+    let v: Value = serde_json::Deserializer::from_str(&said[at..])
+        .into_iter()
+        .next()?
+        .ok()?;
+    let mut places: Vec<String> = Vec::new();
+    for p in v["places"].as_array().into_iter().flatten() {
+        let Some(p) = p.as_str().map(str::trim) else {
+            continue;
+        };
+        let good = (2..=MAX_NAME).contains(&p.chars().count()) && !p.chars().any(char::is_control);
+        if good && p != "null" && !places.iter().any(|x| x == p) && places.len() < MAX_PLACES {
+            places.push(p.to_owned());
+        }
+    }
+    let topic = v["topic"].as_str();
+    let topic = TOPICS.into_iter().find(|t| Some(*t) == topic);
+    let mut action = Action::deserialize(&v["do"]).ok()?;
+    // Two ends are needed for a way and for a comparison.
+    if places.len() < 2 && matches!(action, Action::Route | Action::Compare | Action::Tour) {
+        action = Action::Fly;
+    }
+    if action == Action::Fly && topic.is_some() {
+        action = Action::Show;
+    }
+    let empty = places.is_empty() && !(action == Action::Show && topic.is_some());
+    // A report without a place is about what is seen.
+    (!empty || action == Action::Report).then_some(Plan {
+        action,
+        places,
+        topic,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan(action: Action, places: &[&str], topic: Option<&'static str>) -> Option<Plan> {
+        let places = places.iter().map(|p| (*p).to_owned()).collect();
+        Some(Plan {
+            action,
+            places,
+            topic,
+        })
+    }
+
+    #[test]
+    fn only_a_plan_is_taken_from_what_it_says() {
+        for (said, want) in [
+            (
+                r#"{"do":"show","places":["Япония"],"topic":"quakes"}"#,
+                plan(Action::Show, &["Япония"], Some("quakes")),
+            ),
+            (
+                "Sure!\n```json\n{\"do\":\"route\",\"places\":[\"A1\",\"B1\"],\"topic\":null}\n```",
+                plan(Action::Route, &["A1", "B1"], None),
+            ),
+            (
+                r#"{"do":"route","places":["Астана"],"topic":"null"}"#,
+                plan(Action::Fly, &["Астана"], None),
+            ),
+            (
+                r#"{"do":"fly","places":["Tokyo","Tokyo",7,"x","null"],"topic":"weather"}"#,
+                plan(Action::Show, &["Tokyo"], Some("weather")),
+            ),
+            (
+                r#"{"do":"report","places":[],"topic":"dragons"}"#,
+                plan(Action::Report, &[], None),
+            ),
+            (r#"{"do":"show","places":[],"topic":null}"#, None),
+            (r#"{"do":"erase","places":["Рим"],"topic":null}"#, None),
+            (r#"{"do":"fly","places":["Рим""#, None),
+            ("142000000", None),
+            ("", None),
+        ] {
+            assert_eq!(read(said), want, "{said}");
+        }
+        let many = format!(
+            r#"{{"do":"tour","places":{:?}}}"#,
+            (10..40).map(|i| i.to_string()).collect::<Vec<_>>()
+        );
+        assert_eq!(read(&many).unwrap().places.len(), MAX_PLACES);
+    }
+
+    #[test]
+    fn it_is_woken_once_in_a_while() {
+        let mut c = Config::new("a", "b");
+        assert!(Nano::new(&c).is_none());
+        c.nano_url = Some("http://127.0.0.1:1/".into());
+        let n = Nano::new(&c).unwrap();
+        assert_eq!(n.url, "http://127.0.0.1:1");
+        assert!(n.cold(1000) && !n.cold(1001) && n.cold(1000 + WARM + 1));
+    }
+}

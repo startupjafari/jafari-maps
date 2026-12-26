@@ -241,6 +241,7 @@ impl Job<'_> {
                 topic: l.topic.clone(),
                 time: Duration::from_secs(seconds(&l.time).unwrap_or(1)),
             }),
+            json: None,
         }
     }
 

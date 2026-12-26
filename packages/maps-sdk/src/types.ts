@@ -642,6 +642,11 @@ export interface JafariMap {
   /** Returns a function that removes the listener. */
   on<E extends keyof MapEvents>(e: E, f: (v: MapEvents[E]) => void): () => void;
   stats(): MapStats;
+  /**
+   * What the map shows now as a picture, without markers and other elements over it, in pixels of the screen. Rejects when the map is gone.
+   * Wait for `idle` first if everything must be there.
+   */
+  snapshot(type?: 'image/png' | 'image/jpeg', quality?: number): Promise<Blob>;
   resize(): void;
   destroy(): void;
 }

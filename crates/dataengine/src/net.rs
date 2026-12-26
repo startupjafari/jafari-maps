@@ -135,6 +135,8 @@ pub struct Get {
     pub cancel: Option<Arc<AtomicBool>>,
     /// Not repeated after a failure: the source counts requests.
     pub once: bool,
+    /// JSON to be sent with `POST` instead of a `GET`; not after a redirect.
+    pub json: Option<Vec<u8>>,
     /// Not a request: the address is listened to. Headers and a key do not go
     /// with it.
     pub listen: Option<Listen>,
@@ -386,11 +388,7 @@ impl Client {
         for _ in 0..=REDIRECTS {
             let agent = self.permit(&url, get.internal)?;
             let slot = self.enter(&url, get.internal, end)?;
-            let mut request = agent
-                .get(url.text())
-                .config()
-                .timeout_global(end.map(|e| e.saturating_duration_since(Instant::now())))
-                .build();
+            let left = end.map(|e| e.saturating_duration_since(Instant::now()));
             let mut headers = vec![("user-agent", self.user_agent(get.contact))];
             // Whoever a redirect leads to does not get the headers: the key
             // may be in any of them.
@@ -435,10 +433,24 @@ impl Client {
                     }
                 }
             }
-            for (k, v) in &headers {
-                request = request.header(*k, v);
+            let response = match &get.json {
+                None => {
+                    let r = agent.get(url.text()).config().timeout_global(left);
+                    headers
+                        .iter()
+                        .fold(r.build(), |r, (k, v)| r.header(*k, v))
+                        .call()
+                }
+                Some(json) => {
+                    let r = agent.post(url.text()).config().timeout_global(left);
+                    headers
+                        .iter()
+                        .fold(r.build(), |r, (k, v)| r.header(*k, v))
+                        .header("content-type", "application/json")
+                        .send(&json[..])
+                }
             }
-            let response = request.call().map_err(|e| failure(&e))?;
+            .map_err(|e| failure(&e))?;
             let status = response.status().as_u16();
             match status {
                 200..=299 | 304 => {
@@ -447,7 +459,7 @@ impl Client {
                         _slot: slot,
                     });
                 }
-                301 | 302 | 303 | 307 | 308 => {
+                301 | 302 | 303 | 307 | 308 if get.json.is_none() => {
                     let to = header(&response, "location").ok_or(NetError::Redirect)?;
                     url = url.join(&to).map_err(|_| NetError::Redirect)?;
                 }
