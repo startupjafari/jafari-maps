@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 const PLAN: &str = "/api/v1/assistant/plan";
 
 /// Answers with `said`; if `picky`, only when it is called as a tool.
-async fn nano(said: &'static str, picky: bool) -> (String, Arc<Mutex<Vec<Value>>>) {
+pub(super) async fn nano(said: &'static str, picky: bool) -> (String, Arc<Mutex<Vec<Value>>>) {
     let heard: Arc<Mutex<Vec<Value>>> = Arc::default();
     let log = heard.clone();
     let chat = move |Json(v): Json<Value>| async move {

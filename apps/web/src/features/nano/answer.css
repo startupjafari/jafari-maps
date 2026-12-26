@@ -1,0 +1,33 @@
+/* An answer in words: a card over the lower edge of the map, dark in both themes as everything in the show. */
+.nano .nano__answer { gap: 4px; padding: 0; overflow: hidden; background: rgb(12 20 36 / 0.9); }
+.nano .answer__scroll { display: grid; gap: 8px; max-height: min(46vh, 420px); padding: 18px 20px 20px; mask-image: linear-gradient(to top, transparent, #000 22px); overflow-y: auto; overscroll-behavior: contain; scrollbar-color: rgb(255 255 255 / 0.3) transparent; scrollbar-width: thin; }
+/* The map is what the show is about. */
+.nano[data-phase='show'] .answer__scroll { max-height: min(34vh, 320px); }
+.nano .answer__scroll:focus-visible { outline: 2px solid #6ca8ff; outline-offset: -2px; border-radius: 18px; }
+.nano .answer__scroll h2 { font-size: clamp(20px, 2.6vw, 27px); line-height: 1.2; overflow-wrap: anywhere; text-wrap: balance; }
+.nano .answer__scroll > p { color: #dbe5f5; line-height: 1.5; }
+.nano .answer__scroll > .nano__source { color: #b9c6da; line-height: 1.4; overflow-wrap: anywhere; }
+.nano .answer__scroll > .answer__model { display: flex; align-items: center; gap: 6px; justify-self: start; padding: 4px 10px; border: 1px solid rgb(255 209 102 / 0.5); border-radius: 999px; color: #ffd98a; font-size: 13px; font-weight: 600; }
+.answer__rows { display: grid; margin: 4px 0; padding: 0; list-style: none; }
+.answer__rows li + li { border-top: 1px solid rgb(255 255 255 / 0.1); }
+.answer__rows :is(button, li > div) { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 8px; border: 0; border-radius: 10px; background: none; color: #f4f7fc; font: inherit; text-align: start; }
+.answer__rows button:hover { background: rgb(108 168 255 / 0.16); }
+.answer__rows button:focus-visible { outline: 2px solid #6ca8ff; outline-offset: -2px; }
+.answer__rows svg { flex: none; color: #8fbcff; }
+.answer__name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.answer__value { max-width: 62%; font-weight: 650; text-align: end; overflow-wrap: anywhere; }
+.nano .answer__do { align-items: center; padding: 0 14px 14px; }
+.answer__do > span { flex: 1; }
+.nano:not([data-phase='idle']) .answer__do .jm-iconbtn { border: 1px solid rgb(255 255 255 / 0.16); }
+/* The card is dark in the light theme too. */
+.nano .answer__do .jm-btn { min-height: 44px; border-color: rgb(255 255 255 / 0.22); background: rgb(255 255 255 / 0.08); color: #f4f7fc; }
+.nano .answer__do .jm-btn:hover { background: rgb(108 168 255 / 0.22); }
+
+@media (max-width: 719px) {
+  /* There is no room for the plates of the weather beside an answer. */
+  :root:has(.nano__answer) :is(.over, .time-dock) { visibility: hidden; }
+  .nano .answer__scroll { max-height: min(40vh, 340px); padding: 14px 14px 20px; }
+  .answer__rows :is(button, li > div) { padding: 6px 4px; }
+  .answer__value { font-size: 15px; }
+  .nano[data-phase='show'] .answer__scroll { max-height: min(30vh, 260px); }
+}

@@ -1,12 +1,98 @@
+import { Button, IconButton } from '@jafari/maps-ui';
+import { useEffect, useRef } from 'react';
+import { ChevronRight, Copy, FileText, MapPin, RotateCcw, Sparkles, X } from 'lucide-react';
+import { useLang } from '../../i18n';
+import { answersDict } from '../../i18n/nano-answers';
+import { copy } from '../../lib/share';
+import { useMap } from '../../map/controller';
+import { useReport } from '../report/store';
+import type { Place } from './facts';
+import { again, halt, show } from './show';
+import { useNano } from './store';
 import type { Answer } from './turns';
+import './answer.css';
+
+/** The whole answer as it is pasted into a letter. */
+const asText = (a: Answer, model: string) => [a.title, a.text, ...(a.rows ?? []).map((r) => `${r.name}: ${r.value}`), a.model && model, a.note].filter(Boolean).join('\n');
+/** How near a place is looked at. */
+const zoomOf = (p: Place) => (p.class === 'peak' ? 11.5 : p.class === 'event' || p.class === 'volcano' ? 7 : 10);
 
 /** An answer in words over the map. */
 export default function AnswerCard({ answer }: { answer: Answer }) {
+  const lang = useLang();
+  const d = answersDict[lang];
+  const map = useMap();
+  const showing = useNano((s) => s.phase === 'show');
+  const place = useNano((s) => s.stops.find((x) => x.place && x.place.class !== 'event')?.place);
+  const making = useReport((s) => s.step);
+  const card = useRef<HTMLElement>(null);
+  // What is shown stands above the card, however tall it is.
+  useEffect(() => {
+    const el = card.current;
+    const area = document.getElementById('map');
+    if (!map || !el || !area) return;
+    const free = area.getBoundingClientRect().bottom - el.getBoundingClientRect().top;
+    map.setPadding({ bottom: Math.round(Math.min(area.clientHeight * 0.6, Math.max(0, free))) });
+  }, [map, answer.title]);
+  const fly = (p: Place) => {
+    if (!map) return;
+    // The show would go on to its next place.
+    if (showing) halt();
+    if (p.bounds) map.fitBounds(p.bounds, { padding: 60 });
+    else map.flyTo({ center: p.at, zoom: zoomOf(p) });
+  };
   return (
-    <div className="nano__answer">
-      <h2 aria-live="polite">{answer.title}</h2>
-      <p>{answer.text}</p>
-      {answer.note && <p className="nano__source">{answer.note}</p>}
-    </div>
+    <article ref={card} className="nano__answer" data-model={answer.model || undefined}>
+      <div className="answer__scroll" tabIndex={0} role="group" aria-label={answer.title}>
+        <h2 aria-live="polite">{answer.title}</h2>
+        {answer.model && (
+          <p className="answer__model">
+            <Sparkles size={16} aria-hidden />
+            {d.model}
+          </p>
+        )}
+        {answer.text && <p>{answer.text}</p>}
+        {!!answer.rows?.length && (
+          <ol className="answer__rows">
+            {answer.rows.map((r, i) => {
+              const cells = (
+                <>
+                  <span className="answer__name">{r.name}</span>
+                  <span className="answer__value jm-num">{r.value}</span>
+                </>
+              );
+              return (
+                <li key={`${i} ${r.name}`}>
+                  {r.place ? (
+                    <button type="button" onClick={() => fly(r.place!)} data-tip={d.fly(r.place.name)}>
+                      <MapPin size={16} aria-hidden />
+                      {cells}
+                    </button>
+                  ) : r.ask ? (
+                    <button type="button" onClick={() => void show(r.ask!)}>
+                      {cells}
+                      <ChevronRight size={16} aria-hidden />
+                    </button>
+                  ) : (
+                    <div>{cells}</div>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        )}
+        {answer.note && <p className="nano__source">{answer.note}</p>}
+      </div>
+      <div className="nano__do answer__do">
+        {place && !showing && !making && (
+          <Button icon={FileText} onClick={() => void import('./start').then((m) => m.reportOf(place))}>
+            {d.report}
+          </Button>
+        )}
+        <span />
+        {showing ? <IconButton label={d.stop} icon={X} onClick={halt} /> : <IconButton label={d.again} icon={RotateCcw} onClick={again} />}
+        <IconButton label={d.copy} icon={Copy} onClick={() => void copy(asText(answer, d.model), d.copied)} />
+      </div>
+    </article>
   );
 }

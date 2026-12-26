@@ -19,8 +19,8 @@ export interface Answer {
   title: string;
   /** One to three sentences; also what is read aloud. */
   text: string;
-  /** A table, the best first; a press flies to the place. */
-  rows?: readonly { name: string; value: string; place?: Place }[];
+  /** A table, the best first; a press flies to the place, or asks what is written in `ask`. */
+  rows?: readonly { name: string; value: string; place?: Place; ask?: string }[];
   /** Whose data these are and how old, or a warning that a model has written it. */
   note?: string;
   /** Written by a model, not taken from the data. */

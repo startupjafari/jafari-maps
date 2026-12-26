@@ -13,15 +13,24 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const PATIENCE: Duration = Duration::from_secs(4);
+pub(super) const PATIENCE: Duration = Duration::from_secs(4);
 const MAX_TEXT: usize = 300;
 
-fn unavailable() -> ApiError {
+pub(super) fn unavailable() -> ApiError {
     ApiError::new(
         StatusCode::SERVICE_UNAVAILABLE,
         "assistant_unavailable",
         "Jafari Nano does not answer",
     )
+}
+
+/// The words on one line, neither none nor too many.
+pub(super) fn question(text: &str) -> ApiResult<String> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() || text.chars().count() > MAX_TEXT || text.chars().any(char::is_control) {
+        return Err(ApiError::bad_request("the text is 1 to 300 characters"));
+    }
+    Ok(text)
 }
 
 /// Whether there is somebody to ask. The model is woken by the way: until the
@@ -49,10 +58,7 @@ pub struct Request {
 }
 
 pub async fn plan(State(app): State<Arc<App>>, Body(r): Body<Request>) -> ApiResult<Json<Value>> {
-    let text = r.text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if text.is_empty() || text.chars().count() > MAX_TEXT || text.chars().any(char::is_control) {
-        return Err(ApiError::bad_request("the text is 1 to 300 characters"));
-    }
+    let text = question(&r.text)?;
     if app.nano.is_none() {
         return Err(unavailable());
     }

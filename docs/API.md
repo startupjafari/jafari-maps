@@ -109,7 +109,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `GET /api/v1/search`, `/reverse`, `/features/{dataset}/{id}` | `search` |
 | `GET /api/v1/catalog`, `/catalog/objects`, `/statistics/{source}`, `/statistics/{source}/borders` | `search` |
 | `POST /api/v1/analytics/hexes` | `search` |
-| `GET /api/v1/assistant`, `POST /api/v1/assistant/plan` | `search` |
+| `GET /api/v1/assistant`, `POST /api/v1/assistant/plan`, `POST /api/v1/assistant/answer` | `search` |
 | `POST /api/v1/route` | `routing` |
 
 - **Наборы данных.** `capabilities` перечисляет только то, что построено и открылось: `tiles`, `search`, `routing`,
@@ -199,6 +199,9 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 - `GET /assistant` → `{ready}`. `POST /assistant/plan` `{text}` (1–300 знаков) → `{plan, ms}`: `plan` — `{do, places, topic}` или `null`, если просьба непонятна.
 - `do` — `fly`, `show`, `tour`, `compare`, `route`, `report`. `places` — до 6 названий, их ищут через `/search`; `topic` — одна из известных тем или `null`.
 - Модель выбирает только это. Координаты, числа и тексты берутся из данных карты, поэтому выдумать их она не может.
+- `POST /assistant/answer` `{text, lang}` (`ru`, `en`, `kk`) → `{answer, ms}`: общий вопрос о природе («why do glaciers move?»), до трёх предложений модели. Предложения с числами и именами,
+  которых нет в вопросе, отброшены. `null` — вопрос не о природе, не на английском или ответ не прошёл проверку: на пробе из двадцати вопросов маленькая модель по-русски ошибалась почти в
+  половине ответов, а по-казахски писала бессмыслицу. Показывайте с пометкой «написала модель». Частые вопросы приложение объясняет готовыми текстами на трёх языках.
 - Адрес Nano задаёт `--nano-url`, модель — `--nano-model`. Адрес должен быть на этом компьютере или в `--internal-net`: слова людей из своей сети не уходят. В журнал они не пишутся.
 - Не задан или не отвечает — `503 assistant_unavailable`; приложение тогда понимает простые просьбы само.
 

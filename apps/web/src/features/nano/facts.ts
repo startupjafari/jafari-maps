@@ -58,7 +58,7 @@ export function squareAround([lon, lat]: LngLat, km: number): Bounds {
 
 let lands: Promise<Statistics | null> | null = null;
 /** Numbers of countries come once; a failure is tried again the next time. */
-function countries(): Promise<Statistics | null> {
+export function countries(): Promise<Statistics | null> {
   const dataset = datasets.get().current?.id;
   if (!dataset || !catalogStore.get().catalog?.layers.some((l) => l.id === WORLD_STATISTICS)) return Promise.resolve(null);
   lands ??= getStatistics(WORLD_STATISTICS, dataset).catch(() => ((lands = null), null));

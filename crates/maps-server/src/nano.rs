@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 pub const TIMEOUT: Duration = Duration::from_secs(12);
 /// A cold model is read from the disk first.
 pub const WAKE: Duration = Duration::from_secs(180);
-const CHAT: &str = "/v1/chat/completions";
+pub(crate) const CHAT: &str = "/v1/chat/completions";
 const PROBE: Duration = Duration::from_secs(2);
 /// Seconds after which the model may have been put away.
 const WARM: i64 = 240;
@@ -92,7 +92,12 @@ impl Nano {
         })
     }
 
-    fn get(&self, path: &str, timeout: Duration, json: Option<Value>) -> Result<Value, NetError> {
+    pub(crate) fn get(
+        &self,
+        path: &str,
+        timeout: Duration,
+        json: Option<Value>,
+    ) -> Result<Value, NetError> {
         let reply = self.client.get(&Get {
             url: format!("{}{path}", self.url),
             // Words of people do not leave the network of the organization.

@@ -680,6 +680,37 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/assistant/answer:
+    post:
+      tags: [map]
+      operationId: assistantAnswer
+      summary: Ответ на общий вопрос о природе
+      description: До трёх предложений, написанных моделью, — она может ошибаться, и показывать это надо с такой пометкой. Предложения с числами и именами, которых нет в вопросе, отброшены. Не на английском, не о природе или без надёжного ответа — null.
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssistantQuestion' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssistantWords' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/analytics/hexes:
     post:
       tags: [map]
@@ -3829,6 +3860,18 @@ components:
         plan:
           description: 'null — просьба непонятна.'
           anyOf: [{ $ref: '#/components/schemas/AssistantPlan' }, { type: 'null' }]
+        ms: { type: integer, description: 'Сколько думала модель.' }
+    AssistantQuestion:
+      type: object
+      required: [text, lang]
+      properties:
+        text: { type: string, minLength: 1, maxLength: 300 }
+        lang: { type: string, enum: [ru, en, kk], description: 'Язык вопроса.' }
+    AssistantWords:
+      type: object
+      required: [answer, ms]
+      properties:
+        answer: { type: [string, 'null'], maxLength: 600, description: 'Текст модели; null — отвечать нечего.' }
         ms: { type: integer, description: 'Сколько думала модель.' }
     AssistantPlan:
       type: object

@@ -2,6 +2,7 @@
 
 mod access;
 mod analytics;
+mod answer;
 mod assistant;
 mod catalog;
 mod client;
