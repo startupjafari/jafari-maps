@@ -22,7 +22,7 @@ import { find, type Place, squareAround } from './facts';
 import NearView, { type Mark } from './NearView';
 import { kindOf, type NearId, PLACES, ROUND } from './near-kinds';
 import { CUISINES, type NearAsk, type NearWhere, type Trait } from './near-words';
-import { near, show } from './show';
+import { closeNano, near, show } from './show';
 import { nano } from './store';
 import type { Answer, Doing } from './turns';
 import WhatView from './WhatView';
@@ -142,7 +142,7 @@ function drawnArea(d: Doing): LngLat[] {
   const { w } = wordsOf(d);
   const { kind, points } = measure.get();
   if (kind === 'area' && points.length > 2) return points.map(turned);
-  throw new Said({ title: w.draw, text: w.drawText, actions: [{ label: w.drawOpen, icon: Ruler, run: () => (measure.set({ kind: 'area' }), go({ panel: 'measure' })) }] });
+  throw new Said({ title: w.draw, text: w.drawText, actions: [{ label: w.drawOpen, icon: Ruler, run: () => (closeNano(), measure.set({ kind: 'area', points: [] }), go({ panel: 'measure' })) }] });
 }
 
 /** An area for a count: what it is, how it is told, and what of it is shown. */
@@ -310,6 +310,7 @@ async function inUnit(d: Doing, area: { where: Where; name: string; bounds: Boun
   }
 }
 function routeFrom(from: From | null, to: LngLat, name: string, profile: 'car' | 'foot') {
+  closeNano();
   setLabel(to, name);
   go({ profile });
   setPoints([from && !from.guessed ? from.at : (whereMe() ?? from?.at ?? null), to], true);
@@ -414,11 +415,14 @@ async function wayTo(q: Extract<NearAsk, { is: 'way' }>, d: Doing) {
   const stops = parts.flatMap((p) => p.pick.map((h) => ({ h, kind: p.kind }))).sort((a, b) => (a.h.along ?? 0) - (b.h.along ?? 0));
   const total = parts.map((p) => `${kindOf(p.kind).many[d.lang]}: ${n(p.found.total)}`).join(', ');
   const name = (h: Around, kind: NearId) => named(h, capital(kindOf(kind).one[d.lang]));
-  const routed = (through?: { h: Around; kind: NearId }) => {
-    if (ends) [setLabel(points[0]!, ends[0]), setLabel(points.at(-1)!, ends[1])];
-    if (through) setLabel(through.h.position, name(through.h, through.kind));
+  const routed = () => {
+    closeNano();
+    if (ends) {
+      setLabel(points[0]!, ends[0]);
+      setLabel(points.at(-1)!, ends[1]);
+    }
     go({ profile: 'car' });
-    setPoints(through ? [...points.slice(0, -1), through.h.position, points.at(-1)!] : points, true);
+    setPoints(points, true);
   };
   const marks: Mark[] = stops.map(({ h, kind }, i) => ({ at: h.position, name: name(h, kind), text: String(i + 1), run: () => flyTo(d, h.position) }));
   d.answer({
@@ -426,7 +430,7 @@ async function wayTo(q: Extract<NearAsk, { is: 'way' }>, d: Doing) {
     text: [w.wayText(f.distance(r.distance), f.duration(r.duration), f.distance(Math.max(...q.kinds.map((k) => kindOf(k).aside ?? 1000)))), ...parts.map((p) => p.gap), stops.length && parts.some((p) => p.found.total > p.pick.length) && w.some(n(stops.length))].filter(Boolean).join(' '),
     rows: stops.map(({ h, kind }, i): Row => ({ name: `${i + 1}. ${name(h, kind)}`, value: [w.km(f.distance(h.along ?? 0)), w.aside(f.distance(h.distance ?? 0))].join(' · '), run: () => flyTo(d, h.position) })),
     note: w.note,
-    actions: [{ label: w.go, icon: Navigation, run: () => routed() }],
+    actions: [{ label: w.go, icon: Navigation, run: routed }],
     view: () => createElement(NearView, { marks, from: null, label: w.origin, line: r.geometry }),
     how: { sources: [{ name: 'OpenStreetMap' }], limits: w.nothingText },
   });

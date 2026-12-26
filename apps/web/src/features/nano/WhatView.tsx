@@ -12,6 +12,7 @@ import { formatCoords } from '../../lib/geo';
 import { useMapClick } from '../../map/controller';
 import { routeWith } from '../route/store';
 import NearView from './NearView';
+import { closeNano } from './show';
 import type { Answer, Doing } from './turns';
 
 /** What stands at a point that was pressed: from the card of the map, never guessed. */
@@ -43,7 +44,7 @@ async function whatAt(at: LngLat, d: Doing): Promise<Answer> {
     title: name || w.whatNothing,
     text: [kind && kind !== name && `${kind}.`, town && w.whatNear(town.name, f.distance(town.distance ?? 0))].filter(Boolean).join(' '),
     rows, note: `${w.note}${height !== null ? ', Copernicus DEM' : ''}`,
-    actions: [{ label: w.go, icon: Navigation, run: () => routeWith('to', [lon, lat], name || undefined) }],
+    actions: [{ label: w.go, icon: Navigation, run: () => (closeNano(), routeWith('to', [lon, lat], name || undefined)) }],
     view: () => createElement(WhatView, { d, at }),
     how: { sources: [{ name: 'OpenStreetMap' }, ...(height !== null ? [{ name: 'Copernicus DEM' }] : [])] },
   };
