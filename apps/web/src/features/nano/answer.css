@@ -26,8 +26,8 @@
 .nano .answer__do .jm-btn:hover { background: rgb(108 168 255 / 0.22); }
 
 @media (max-width: 719px) {
-  /* There is no room for the plates of the weather beside an answer. */
-  :root:has(.nano__answer) :is(.over, .time-dock) { visibility: hidden; }
+  /* There is no room for the plates of the weather beside an answer or a comparison. */
+  :root:has(.nano__answer, .nano__versus) :is(.over, .time-dock) { visibility: hidden; }
   .nano .answer__scroll { max-height: min(40vh, 340px); padding: 14px 14px 20px; }
   .answer__rows :is(button, li > div) { padding: 6px 4px; }
   .answer__value { font-size: 15px; }

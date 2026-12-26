@@ -83,6 +83,14 @@ pub struct Serve {
     /// The model Jafari Nano is asked for.
     #[arg(long, env = "JMAPS_NANO_MODEL", value_name = "ID")]
     nano_model: Option<String>,
+    /// Let the model also answer general questions in its own words. A small
+    /// one is often wrong; what it says is marked.
+    #[arg(
+        long,
+        env = "JMAPS_NANO_ANSWERS",
+        value_parser = clap::builder::FalseyValueParser::new()
+    )]
+    nano_answers: bool,
     /// Run without external data sources and their layers.
     #[arg(
         long,
@@ -209,6 +217,7 @@ pub fn serve(data: PathBuf, mode: Mode, s: Serve) -> Result<()> {
     if let Some(m) = one(s.nano_model) {
         c.nano_model = m;
     }
+    c.nano_answers = s.nano_answers;
     c.ldap = s
         .ldap_config
         .filter(|p| !p.as_os_str().is_empty())

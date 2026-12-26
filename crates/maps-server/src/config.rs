@@ -243,6 +243,8 @@ pub struct Config {
     pub nano_url: Option<String>,
     /// The model it is asked for; `auto` leaves the choice to Nano.
     pub nano_model: String,
+    /// Whether the model also answers general questions in its own words.
+    pub nano_answers: bool,
     /// Sign-in through a directory.
     pub ldap: Option<LdapConfig>,
     pub limits: Limits,
@@ -274,6 +276,7 @@ impl Config {
             updates_url: None,
             nano_url: None,
             nano_model: "auto".into(),
+            nano_answers: false,
             ldap: None,
             limits: Limits::default(),
         }

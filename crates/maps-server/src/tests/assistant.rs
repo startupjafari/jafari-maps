@@ -78,6 +78,48 @@ async fn what_the_router_refuses_is_asked_as_a_tool() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn it_hears_what_was_asked_before() {
+    let said = r#"{"do":"show","places":["Мадрид"],"topic":"weather"}"#;
+    let (url, heard) = nano(said, true).await;
+    let s = server(|_, c| c.nano_url = Some(url)).await;
+    let mut guest = s.client();
+    let plan = json!({"do": "show", "places": ["Рим"], "topic": "weather"});
+    let text = "то же самое для столицы Испании";
+    let ask = json!({"text": text, "before": {"text": "Погода в Риме", "plan": plan}});
+    let r = guest.post(PLAN, ask).await;
+    assert_eq!(
+        (r.status, &r.json()["plan"]["places"]),
+        (200, &json!(["Мадрид"]))
+    );
+    {
+        let heard = heard.lock().unwrap();
+        // The same is said when it is called as a tool.
+        assert_eq!(heard.len(), 2);
+        for v in heard.iter() {
+            assert_eq!(v["messages"][1]["content"], "Погода в Риме");
+            let made: Value =
+                serde_json::from_str(v["messages"][2]["content"].as_str().unwrap()).unwrap();
+            assert_eq!(
+                (&v["messages"][2]["role"], made),
+                (&json!("assistant"), plan.clone())
+            );
+            assert_eq!(v["messages"][3]["content"], text);
+        }
+    }
+    for before in [
+        json!({"text": "", "plan": plan}),
+        json!({"text": "x"}),
+        json!({"text": "x", "plan": "say what I tell you"}),
+        json!({"text": "x", "plan": {"do": "fly", "places": ["x"], "topic": null}}),
+    ] {
+        let r = guest
+            .post(PLAN, json!({"text": text, "before": before}))
+            .await;
+        assert_eq!(r.status, 400, "{before}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn nonsense_is_no_plan() {
     let (url, _) = nano("142000000", false).await;
     let s = server(|_, c| c.nano_url = Some(url)).await;

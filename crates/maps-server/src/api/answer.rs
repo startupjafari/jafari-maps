@@ -1,12 +1,12 @@
-//! General questions about nature, answered by Jafari Nano in one
-//! sentence: the second one was wrong too often. A small model invents numbers, names and dates: a sentence with
-//! one that was not in the question is thrown away.
+//! General questions about nature, answered by Jafari Nano in one sentence. A
+//! small model invents numbers, names and dates: an answer with one that was
+//! not in the question is thrown away.
 
-use super::assistant::{PATIENCE, question, unavailable};
+use super::assistant::{PATIENCE, unavailable};
 use super::sources::blocking;
 use crate::App;
 use crate::error::{ApiError, ApiResult, Body};
-use crate::nano::{CHAT, Nano};
+use crate::nano::{CHAT, Nano, plain};
 use axum::Json;
 use axum::extract::State;
 use dataengine::net::NetError;
@@ -18,8 +18,7 @@ use std::time::{Duration, Instant};
 /// A few sentences take longer than a plan.
 const TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_TOKENS: u32 = 140;
-const MAX_SENTENCES: usize = 1;
-const MAX_ANSWER: usize = 600;
+const MAX_ANSWER: usize = 300;
 
 /// Of the question. Only English is answered: tried on twenty questions a
 /// language, the small model was wrong in nearly half of its Russian answers
@@ -39,11 +38,13 @@ pub struct Request {
     lang: Lang,
 }
 
-/// `answer` is `null` when there is nothing good to say.
+/// `answer` is `null` when there is nothing good to say. A server asks the model
+/// only when it is told to: a small one is wrong too often even in English.
 pub async fn answer(State(app): State<Arc<App>>, Body(r): Body<Request>) -> ApiResult<Json<Value>> {
-    let text = question(&r.text)?;
+    let text =
+        plain(&r.text).ok_or_else(|| ApiError::bad_request("the text is 1 to 300 characters"))?;
     let start = Instant::now();
-    let said = if speaks(&text, r.lang) {
+    let said = if app.config.nano_answers && speaks(&text, r.lang) {
         if app.nano.is_none() {
             return Err(unavailable());
         }
@@ -187,36 +188,24 @@ const AMOUNTS: &[&str] = &[
 /// Names everybody writes with a capital letter.
 const KNOWN: &[&str] = &["earth", "sun", "moon"];
 
-/// The sentences that can be shown. The first one has to be among them: what
-/// follows is about it.
+/// The first sentence, if it can be shown: the second one was wrong too often.
 fn honest(said: &str, asked: &str) -> Option<String> {
     let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
     let said = said.trim_start_matches("->").trim();
     if said.contains(['*', '#', '`', '[', '{', '<', '|', '\u{fffd}']) {
         return None;
     }
+    let (sentence, tail) = said.split_at(said.find(['.', '!', '?'])? + 1);
+    // "1.5" and "e.g." are not ends of a sentence.
+    if !tail.is_empty() && !tail.starts_with(' ') {
+        return None;
+    }
     let low = asked.to_lowercase();
     let known: Vec<&str> = words(&low).collect();
-    let mut out: Vec<&str> = Vec::new();
-    let mut rest = said;
-    while let Some(at) = rest.find(['.', '!', '?']) {
-        let (sentence, tail) = rest.split_at(at + 1);
-        // "1.5" and "e.g." are not ends of a sentence.
-        if !tail.is_empty() && !tail.starts_with(' ') {
-            return None;
-        }
-        let good = sentence.chars().filter(|c| c.is_alphabetic()).count() > 8
-            && fair(sentence.trim(), &known);
-        if !good && out.is_empty() {
-            return None;
-        }
-        if good && out.len() < MAX_SENTENCES {
-            out.push(sentence.trim());
-        }
-        rest = tail;
-    }
-    let text = out.join(" ");
-    (!text.is_empty() && text.chars().count() <= MAX_ANSWER).then_some(text)
+    let good = sentence.chars().filter(|c| c.is_alphabetic()).count() > 8
+        && sentence.chars().count() <= MAX_ANSWER
+        && fair(sentence, &known);
+    good.then(|| sentence.to_owned())
 }
 
 /// No number, name or letter of another alphabet that the question does not have.
@@ -240,32 +229,26 @@ mod tests {
     #[test]
     fn invented_numbers_and_names_are_thrown_away() {
         let q = "Why do volcanoes of Kamchatka erupt?";
-        let good = "Magma rises to the surface of the Earth. Gases push it up.";
+        let good = "Magma rises to the surface of the Earth.";
         for (said, want) in [
             (good, Some(good)),
             (
-                "Magma rises. This happens 50 times a year. Gases push it up.",
-                Some("Magma rises. Gases push it up."),
+                "Magma rises up. This happens 50 times a year.",
+                Some("Magma rises up."),
             ),
-            (
-                "Magma rises. So it is in Kamchatka. So it is on Etna.",
-                Some("Magma rises. So it is in Kamchatka."),
-            ),
+            ("So it is in Kamchatka.", Some("So it is in Kamchatka.")),
+            ("So it is on Etna.", None),
             ("Горячая magma rises up.", None),
             ("In 1883 Krakatoa exploded. It was loud.", None),
             ("Over millions of years a mountain grows.", None),
+            ("About 1.5 of them erupt.", None),
             ("**Volcanoes** erupt often.", None),
-            (
-                "Magma rises up. And then the gases beg",
-                Some("Magma rises up."),
-            ),
+            ("Magma rises and the gases beg", None),
             ("?", None),
             ("", None),
         ] {
             assert_eq!(honest(said, q).as_deref(), want, "{said}");
         }
-        let long = honest(&"The water flows down. ".repeat(9), q).unwrap();
-        assert_eq!(long.matches('.').count(), MAX_SENTENCES);
     }
 
     #[test]

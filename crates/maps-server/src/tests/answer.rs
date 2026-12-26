@@ -10,7 +10,11 @@ const ANSWER: &str = "/api/v1/assistant/answer";
 async fn a_question_about_nature_is_answered_without_invented_numbers() {
     let said = "Water evaporates, and the salt stays. There are 35 grams of it.";
     let (url, heard) = nano(said, false).await;
-    let s = server(|_, c| c.nano_url = Some(url)).await;
+    let s = server(|_, c| {
+        c.nano_url = Some(url);
+        c.nano_answers = true;
+    })
+    .await;
     let mut guest = s.client();
     let r = guest
         .post(
@@ -48,7 +52,7 @@ async fn a_question_about_nature_is_answered_without_invented_numbers() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn without_nano_there_is_no_answer() {
-    let s = server(|_, c| c.nano_url = None).await;
+    let s = server(|_, c| c.nano_answers = true).await;
     let r = s
         .client()
         .post(
@@ -57,4 +61,19 @@ async fn without_nano_there_is_no_answer() {
         )
         .await;
     assert_eq!(code(&r), refusal(503, "assistant_unavailable"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_model_is_not_asked_unless_the_server_is_told_to() {
+    let (url, heard) = nano("Water evaporates, and the salt stays.", false).await;
+    let s = server(|_, c| c.nano_url = Some(url)).await;
+    let r = s
+        .client()
+        .post(
+            ANSWER,
+            json!({"text": "Why is the sea salty?", "lang": "en"}),
+        )
+        .await;
+    assert_eq!((r.status, &r.json()["answer"]), (200, &Value::Null));
+    assert!(heard.lock().unwrap().is_empty());
 }
