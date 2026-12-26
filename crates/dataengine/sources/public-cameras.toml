@@ -1,0 +1,90 @@
+# Checked 2026-12-26: docs/SOURCES.md
+id = "public-cameras"
+readiness = "ready"
+group = "live"
+theme = "cameras"
+color = "#1c7ed6"
+icon = "camera"
+shape = "point"
+kind = "observation"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Жол және өзен камералары, қазіргі кадр"
+ru = "Камеры дорог и рек, кадр сейчас"
+en = "Road and river cameras, the picture now"
+
+[about]
+kk = "Кадрларын көрсетуге рұқсат берген мемлекеттік қызметтердің камералары: Финляндия, Лондон, Гонконг, Сингапур жолдары және АҚШ өзендері. Бүкіл әлем емес: қалған елдер үшін OpenStreetMap веб-камералары бар. Камера кадрды әдетте 1–15 минутта бір жаңартады. Кадрлар серверде сақталмайды."
+ru = "Камеры государственных служб, которые разрешают показывать свои кадры: дороги Финляндии, Лондона, Гонконга и Сингапура, реки США. Это не весь мир: для остальных стран есть веб-камеры OpenStreetMap. Кадр у камеры обычно меняется раз в 1–15 минут. На сервере кадры не хранятся."
+en = "Cameras of public services that allow their pictures to be shown: roads of Finland, London, Hong Kong and Singapore, rivers of the USA. Not the whole world: for other countries there are the webcams of OpenStreetMap. A camera usually takes a picture every 1 to 15 minutes. The pictures are not kept on the server."
+
+[license]
+id = "LicenseRef-public-cameras"
+attribution = "Fintraffic / digitraffic.fi (CC BY 4.0); Powered by TfL Open Data, contains OS data © Crown copyright and database rights; Transport Department HKSAR, DATA.GOV.HK; LTA, data.gov.sg (Singapore Open Data Licence 1.0); U.S. Geological Survey"
+url = "https://www.digitraffic.fi/en/terms-of-service/"
+store = true
+redistribute = true
+commercial = true
+notice = "Every camera names its owner and the terms of the owner. Lists of cameras are converted for the map; the pictures are shown as they are and not stored."
+
+[request]
+format = "cameras"
+urls = [
+    "https://tie.digitraffic.fi/api/weathercam/v1/stations",
+    "https://api.tfl.gov.uk/Place/Type/JamCam",
+    "https://static.data.gov.hk/td/traffic-snapshot-images/code/Traffic_Camera_Locations_En.csv",
+    # The address of a picture is a new one every time.
+    "https://api.data.gov.sg/v1/transport/traffic-images",
+    "https://api.waterdata.usgs.gov/nims/v0/cameras",
+]
+max_bytes = 20_000_000
+
+[schedule]
+every = "10m"
+fresh_for = "2h"
+at_least = "5m"
+
+[mapping]
+id = "id"
+name = { en = "name" }
+category = "kind"
+observed = ["taken"]
+observed_format = "unix"
+
+[[mapping.props]]
+id = "snapshot"
+path = "snapshot"
+names = { kk = "Кадр", ru = "Кадр", en = "Picture" }
+
+[[mapping.props]]
+id = "place"
+path = "place"
+names = { kk = "Орны", ru = "Место", en = "Place" }
+
+[[mapping.props]]
+id = "view"
+path = "view"
+names = { kk = "Қайда қарайды", ru = "Куда смотрит", en = "Looks at" }
+
+[[mapping.props]]
+id = "owner"
+path = "owner"
+names = { kk = "Иесі", ru = "Владелец", en = "Owner" }
+
+[[mapping.props]]
+id = "terms"
+path = "terms"
+names = { kk = "Шарттары", ru = "Условия", en = "Terms" }
+
+[[categories]]
+id = "road"
+names = { kk = "Жол", ru = "Дорога", en = "Road" }
+color = "#1c7ed6"
+size = 14
+
+[[categories]]
+id = "river"
+names = { kk = "Өзен", ru = "Река", en = "River" }
+color = "#0ca678"
+size = 14

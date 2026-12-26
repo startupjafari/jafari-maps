@@ -358,6 +358,7 @@ impl Job<'_> {
     /// All addresses as one answer.
     fn together(&self, got: &mut Got) -> Result<formats::Read, Failure> {
         let mut data = Vec::new();
+        let mut failed = None;
         let (mut none, most) = (0, self.r.max_bytes.unwrap_or(MAX_BYTES));
         for u in &self.r.urls {
             match self.fetch(&self.get(self.url(u), None)) {
@@ -368,6 +369,15 @@ impl Job<'_> {
                 }
                 // This place for a bulletin is not in use.
                 Err(f) if f.code.as_deref() == Some("http_404") => none += 1,
+                // Cameras of one service do not wait for those of another. A
+                // storm may be behind the address that fails.
+                Err(f)
+                    if self.r.format == definition::Format::Cameras
+                        && !self.cancel.load(Relaxed) =>
+                {
+                    none += 1;
+                    failed = Some(f);
+                }
                 Err(f) => return Err(f),
             }
             if data.len() as u64 > most {
@@ -375,7 +385,7 @@ impl Job<'_> {
             }
         }
         if none == self.r.urls.len() {
-            return Err(Failure::new("http_404"));
+            return Err(failed.unwrap_or(Failure::new("http_404")));
         }
         self.read(0, &data)
     }

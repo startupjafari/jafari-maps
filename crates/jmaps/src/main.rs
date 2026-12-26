@@ -10,6 +10,7 @@ mod package;
 mod pictures;
 mod server;
 mod split;
+mod webcams;
 mod world;
 
 use clap::{Parser, Subcommand};

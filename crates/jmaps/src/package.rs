@@ -19,12 +19,18 @@ pub struct State {
 }
 
 impl State {
+    pub fn at(dir: &Path) -> Self {
+        Self {
+            state_dir: dir.to_owned(),
+        }
+    }
+
     fn trust(&self) -> Result<TrustStore> {
         Ok(TrustStore::open(&self.state_dir.join("trust"))?)
     }
 
     /// The layers of the server. Nothing is requested from anywhere.
-    fn engine(&self) -> Result<Engine> {
+    pub(crate) fn engine(&self) -> Result<Engine> {
         let options = dataengine::Options {
             dir: self.state_dir.join("engine"),
             mode: dataengine::Mode::AirGapped,

@@ -53,3 +53,4 @@
 |---|---|---|
 | `launches.json` | `ll.thespacedevs.com/2.3.0/launches/?mode=normal&ordering=net` | 6 запусков и только поля, которые читает описание. The Space Devs, Launch Library 2 |
 | `storms.json` | `services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json` | с 24.12 03:00 до конца прогноза. NOAA SWPC, общественное достояние |
+| `cameras.txt` | `tie.digitraffic.fi/api/weathercam/v1/stations`, `api.tfl.gov.uk/Place/Type/JamCam`, `static.data.gov.hk/td/traffic-snapshot-images/code/Traffic_Camera_Locations_En.csv`, `api.data.gov.sg/v1/transport/traffic-images`, `api.waterdata.usgs.gov/nims/v0/cameras` | по 3 камеры каждой службы и по одной выключенной, скрытой и давно молчащей. Fintraffic CC BY 4.0; Powered by TfL Open Data; Transport Department HKSAR, DATA.GOV.HK; LTA, Singapore Open Data Licence 1.0; USGS |

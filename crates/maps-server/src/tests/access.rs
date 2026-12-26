@@ -72,7 +72,9 @@ async fn every_route_enforces_its_access() {
         "tracks:read",
         "tracks:write",
     ] {
-        let k = s.key(&mut owner, json!({ "scopes": [scope] })).await;
+        // Every route is asked at once; the limits have tests of their own.
+        let key = json!({ "scopes": [scope], "rate_per_min": 6000 });
+        let k = s.key(&mut owner, key).await;
         let scope: Scope = serde_json::from_value(json!(scope)).unwrap();
         callers.push((None, Some(scope), k));
     }

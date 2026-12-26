@@ -73,8 +73,13 @@ fn only_what_can_run_has_a_request() {
             Readiness::Ready | Readiness::NeedsKey => {
                 assert!(d.license.store, "{name}: may not be stored");
                 let Some(r) = d.request.as_ref() else {
-                    // Only pictures come from files alone; of what day they
-                    // are is known here.
+                    // Made of the map files of the installation itself.
+                    if name == "osm-webcams" {
+                        assert!(d.optional && d.shape == Shape::Point);
+                        continue;
+                    }
+                    // Otherwise only pictures come from files alone; of what
+                    // day they are is known here.
                     let day = d.raster.as_ref().and_then(|r| r.fixed_day());
                     assert!(day.is_some() && d.optional, "{name}: no request");
                     assert!(d.shape == Shape::Raster, "{name}");

@@ -394,3 +394,57 @@ fn launches() {
     assert!(all_of_them.contains("Japan") && all_of_them.contains("National Aeronautics"));
     assert_eq!(crew.geometry, named("LF-05").geometry, "one pad");
 }
+
+#[test]
+fn cameras_of_five_services() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let data = std::fs::read(dir.join("cameras.txt")).unwrap();
+    // Most services do not say when the picture was taken.
+    let read = answer("public-cameras", &data);
+    let all: Vec<_> = read.records.into_iter().map(|r| r.object).collect();
+    // Three of each; off in London, hidden and silent for years in the USA.
+    assert_eq!(all.len(), 15);
+    let of = |id: &str| {
+        let r = all.iter().find(|o| o.id.starts_with(id));
+        r.unwrap_or_else(|| panic!("no {id}"))
+    };
+    for (id, kind, picture, owner) in [
+        (
+            "fi-C",
+            "road",
+            "https://weathercam.digitraffic.fi/C",
+            "Fintraffic",
+        ),
+        (
+            "london-",
+            "road",
+            "https://s3-eu-west-1.amazonaws.com/jamcams",
+            "TfL",
+        ),
+        ("hk-", "road", "https://tdcctv.data.one.gov.hk/", "HKSAR"),
+        ("sg-", "road", "https://images.data.gov.sg/", "Singapore"),
+        (
+            "usgs-",
+            "river",
+            "https://usgs-nims-images.s3.amazonaws.com/720/",
+            "Geological",
+        ),
+    ] {
+        let o = of(id);
+        let text = |p: &str| o.props[p].as_str().unwrap().to_owned();
+        assert_eq!(o.category.as_deref(), Some(kind), "{id}");
+        assert!(
+            text("snapshot").starts_with(picture),
+            "{id}: {}",
+            text("snapshot")
+        );
+        assert!(text("owner").contains(owner), "{id}");
+        assert!(text("terms").starts_with("https://"), "{id}");
+        assert!(
+            !o.names["en"].is_empty() && !o.names["en"].contains(['_', '[']),
+            "{id}: {:?}",
+            o.names
+        );
+    }
+    assert!(of("sg-").observed.is_some());
+}

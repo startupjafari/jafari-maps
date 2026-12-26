@@ -59,12 +59,14 @@ pub enum Format {
     Cyclones,
     /// The same about volcanoes and their ash.
     VolcanicAsh,
+    /// Lists of public cameras of several services, each of its own form.
+    Cameras,
 }
 
 impl Format {
     /// Many small answers that are one: an address may have nothing (404).
     pub fn together(self) -> bool {
-        matches!(self, Self::Cyclones | Self::VolcanicAsh)
+        matches!(self, Self::Cyclones | Self::VolcanicAsh | Self::Cameras)
     }
 }
 

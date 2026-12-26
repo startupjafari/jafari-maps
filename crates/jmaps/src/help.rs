@@ -158,6 +158,11 @@ pub const TEXTS: clitext::Table = &[
         "Каталог с `sources/` и `datasets/`",
     ),
     (
+        "Directory with the extracts, `*.osm.pbf`, or one such file",
+        "Үзінділер (`*.osm.pbf`) тұрған каталог немесе сондай бір файл",
+        "Каталог с выгрузками `*.osm.pbf` или один такой файл",
+    ),
+    (
         "Distance between the heights that are downloaded",
         "Жүктелетін биіктіктердің арақашықтығы",
         "Расстояние между загружаемыми высотами",
@@ -211,6 +216,11 @@ pub const TEXTS: clitext::Table = &[
         "Extracts, as `jmaps world split` makes them: names with the date, `malta-261214.osm.pbf`. A file `….md5` next to one is checked",
         "`jmaps world split` жасайтын үзінділер: атауында күні бар, `malta-261214.osm.pbf`. Жанындағы `….md5` файлы тексеріледі",
         "Выгрузки, какие делает `jmaps world split`: имена с датой, `malta-261214.osm.pbf`. Файл `….md5` рядом проверяется",
+    ),
+    (
+        "File to write, GeoJSON. The Data Center takes it too",
+        "Жазылатын файл, GeoJSON. Оны Деректер орталығы да қабылдайды",
+        "Файл, который будет записан, GeoJSON. Его принимает и Центр данных",
     ),
     (
         "File to write. A stopped run goes on from `<file>.part`",
@@ -451,6 +461,16 @@ pub const TEXTS: clitext::Table = &[
         "Proxies whose X-Forwarded-For is believed: 10.0.0.0/8",
         "X-Forwarded-For тақырыбына сенуге болатын проксилер: 10.0.0.0/8",
         "Прокси, чьему X-Forwarded-For можно верить: 10.0.0.0/8",
+    ),
+    (
+        "Public webcams that OpenStreetMap knows, out of the extracts of the countries, as a layer of the map. Nothing is downloaded",
+        "OpenStreetMap білетін көпшілікке ашық веб-камералар: ел үзінділерінен карта қабаты. Ештеңе жүктелмейді",
+        "Публичные веб-камеры, известные OpenStreetMap, из выгрузок стран — слой карты. Ничего не загружается",
+    ),
+    (
+        "Put the layer into the server that keeps its files in this directory and is stopped now",
+        "Қабатты файлдарын осы каталогта сақтайтын, қазір тоқтатылған серверге орнату",
+        "Установить слой в сервер, который хранит свои файлы в этом каталоге и сейчас остановлен",
     ),
     (
         "Rebuild only these parts; the others must exist already",

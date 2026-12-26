@@ -110,3 +110,33 @@ fn volcanoes_of_a_day() {
     );
     assert_eq!(n("cloud"), n("ash_high") + n("ash"));
 }
+
+#[test]
+fn cameras_of_one_service_do_not_wait_for_another() {
+    const SERVICES: &[&str] = &["digitraffic", "tfl", "data.gov.hk", "data.gov.sg", "usgs"];
+    let b = Bench::new(Mode::Online);
+    let id = "public-cameras";
+    let e = b.open();
+    let of = |skip: &str| {
+        let mut l = answers("cameras.txt", SERVICES);
+        l.retain(|a| a.0 != skip);
+        l
+    };
+    serve(&b, of(""));
+    assert_eq!(e.sync(id, "manual").unwrap().state, RunState::Done);
+    assert_eq!(all(&e, id).len(), 15);
+    b.pass(100_000);
+    let left = of("tfl");
+    b.answers(move |g| match left.iter().find(|a| g.url.contains(a.0)) {
+        Some(a) => Ok(reply(a.1.clone())),
+        None => Err(NetError::Timeout),
+    });
+    assert_eq!(e.sync(id, "manual").unwrap().state, RunState::Done);
+    assert_eq!(all(&e, id).len(), 12);
+    // No service at all: what is known stays.
+    b.pass(100_000);
+    b.answers(|_| Err(NetError::Timeout));
+    let r = e.sync(id, "manual").unwrap();
+    assert_eq!(r.error.as_deref(), Some("timeout"));
+    assert_eq!(all(&e, id).len(), 12);
+}

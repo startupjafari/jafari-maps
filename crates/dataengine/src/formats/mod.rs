@@ -3,6 +3,7 @@
 mod aec;
 mod ash;
 mod bulletins;
+mod cameras;
 mod cyclones;
 mod geometry;
 pub mod gpkg;
@@ -244,6 +245,7 @@ fn records(
         Format::Wfs => wfs::records(data, limits, each),
         Format::Cyclones => cyclones::records(data, limits, each),
         Format::VolcanicAsh => ash::records(data, limits, each),
+        Format::Cameras => cameras::records(data, limits, each),
         Format::Wms | Format::Grib2 => Err(FormatError::Mapping("pictures have no records".into())),
         Format::Xlsx => Err(FormatError::Mapping("XLSX is for statistics".into())),
     }
@@ -256,7 +258,11 @@ fn is_json(data: &[u8]) -> bool {
 
 fn kind(format: Format, data: &[u8]) -> Kind {
     match format {
-        Format::Json | Format::Geoparquet | Format::Cyclones | Format::VolcanicAsh => Kind::Json,
+        Format::Json
+        | Format::Geoparquet
+        | Format::Cyclones
+        | Format::VolcanicAsh
+        | Format::Cameras => Kind::Json,
         Format::Geojson => Kind::Feature,
         Format::Csv | Format::Shapefile | Format::Geopackage => Kind::Table,
         Format::Wfs if is_json(data) => Kind::Feature,
