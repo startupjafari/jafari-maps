@@ -25,7 +25,7 @@ if [ "$EAR" = whisper ]; then
   fi
   ear=$whisper
 else
-  [ -s "$V/models/multilingual_ctc.int8.onnx" ] || { echo "Нет модели распознавания в $V: bash $here/get-voice.sh $V"; exit 1; }
+  [ -s "$V/models/gigaam-encoder.int4.onnx" ] || { echo "Нет модели распознавания в $V: bash $here/get-voice.sh $V"; exit 1; }
   # Порт один: прежняя программа уступает его новой.
   # shellcheck disable=SC2046
   stop $(pid "$whisper")

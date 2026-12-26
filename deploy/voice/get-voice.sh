@@ -1,5 +1,5 @@
 #!/bin/bash
-# Скачивает и собирает голос Jafari Nano в указанную папку: распознавание (GigaAM Multilingual) и озвучку (Piper).
+# Скачивает и собирает голос Jafari Nano в указанную папку: распознавание (GigaAM Multilingual v2) и озвучку (Piper).
 # bash get-voice.sh /папка — нужны curl, python3 3.12 с pip; в систему ничего не ставится.
 # WHISPER=1 — ещё и прежнее распознавание, whisper.cpp (нужен g++), см. run-voice.sh, EAR=whisper.
 # Версии и контрольные суммы закреплены; лицензии — в LICENSES.md рядом.
@@ -17,9 +17,13 @@ get() {
 }
 
 # Распознавание: казахский, русский, английский одной моделью
-at=https://huggingface.co/istupakov/gigaam-multilingual-ctc-onnx/resolve/4c720637e4ea0ac45869423c1e361bff34bda6b7
-get "$to/models/multilingual_ctc.int8.onnx" e08e27ae5669b39f0c378fae101bbbb9a80505f74f9b66719c309bf5b894a480 $at/multilingual_ctc.int8.onnx
-get "$to/models/multilingual_vocab.txt" 4d130287892e1099fedfb3f93c4b4cf8a263151158801680b28977d1be4133f4 $at/multilingual_vocab.txt
+at=https://huggingface.co/ai-babai/gigaam-multilingual-v2-onnx/resolve/a9885c32af82df8fc72f0659c9bab5599e566290
+get "$to/models/gigaam-encoder.int4.onnx" 6d6bac76de138ec8af2c76652ddabc9b41c9c515f298a3bf236c54a27e75192a $at/int4/multilingual_v2_rnnt_encoder.int4.onnx
+get "$to/models/gigaam-decoder.onnx" 7cba5f1245f9c14d2b9ec70c33d49b83babd864bb6753e8b6031dd4d7f1e80cc $at/multilingual_v2_rnnt_advance.onnx
+get "$to/models/gigaam-LICENSE" d02ed0afc408cb4ed5eb34b233096ad8c3db8b6751cd9385276a6725dbf92925 $at/LICENSE
+get "$to/models/gigaam-LICENSE-APACHE-2.0" cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 $at/LICENSE-APACHE-2.0
+get "$to/models/gigaam-NOTICE" 3c8a3a8477970a4306a9af076b85fd2f0064a3bb59466a3fe7f9114fbba7f412 $at/NOTICE
+get "$to/models/gigaam-vocab.txt" 0d6873073f5ba056dcd2ecd57654f27ff84c2474c7b399b6d39a9dfecdf533f1 https://huggingface.co/istupakov/gigaam-multilingual-v2-onnx/resolve/39b9977f675ece233cb98c6a6aad03262bc47165/multilingual_v2_rnnt_e2e_vocab.txt
 
 whisper=1.9.6
 if [[ -n ${WHISPER:-} && ! -x $to/listen/whisper-server ]]; then

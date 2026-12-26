@@ -1,17 +1,20 @@
-"""Распознавание речи для Jafari Maps: небольшой сервер вокруг GigaAM Multilingual (MIT) — казахский, русский, английский.
+"""Распознавание речи для Jafari Maps: небольшой сервер вокруг GigaAM Multilingual v2 (MIT) — казахский, русский, английский.
 
 python3 -I listen.py --root /папка/voice --port 8691
 GET  /health    -> {"status": "ok", "languages": ["en", "kk", "ru"], "sure": ["en", "kk", "ru"]}
-POST /inference (multipart/form-data, поле file: WAV 16 кГц, 16 бит, моно) -> {"text": "Астанаға ұш"}
+POST /inference (multipart/form-data, file: WAV 16 кГц, 16 бит, моно; language: kk, ru или en) -> {"text": "Астанаға ұш."}
 
-Запрос такой же, как у whisper-server из whisper.cpp: программы заменяют одна другую. Язык модель узнаёт сама.
+Запрос такой же, как у whisper-server из whisper.cpp: программы заменяют одна другую. Язык — подсказка: модель узнаёт его сама.
 Слушает только этот компьютер. Ни звук, ни слова не пишутся ни в журнал, ни на диск.
 """
 
 import argparse
+import hashlib
 import io
 import json
+import os
 import re
+import shutil
 import sys
 import threading
 import wave
@@ -22,24 +25,17 @@ MAX_BODY = 2 << 20
 RATE = 16_000
 WINDOW, HOP, MELS = 320, 160, 64
 LANGS = ["en", "kk", "ru"]
-# Во сколько раз (в логарифме) слово из словаря может звучать хуже услышанного и всё же быть взято вместо него.
-# В короткой фразе, а просьбы к карте коротки, слова карты ждут скорее, чем в длинной речи.
-MARGIN, SHORT_MARGIN, SHORT = 3.0, 6.0, 8
+# Места языков в модели.
+SLOTS = {"ru": 1, "en": 2, "kk": 3}
+SHORT = 8
 np = None
 
 
 def endings_kk(stem: str) -> list[str]:
-    """Падежи казахского имени по гармонии гласных и последнему звуку."""
-    vowels = [c for c in stem if c in "аәеиоөуұүыіэюяё"]
-    if not vowels:
-        return []
-    kinds = {"аоұыяёю": "a", "әеөүіэ": "e"}
-    last = next((k for v, k in kinds.items() if vowels[-1] in v), "ae")
+    """Падежи казахского имени по последнему звуку; гармония — обе: у чужих названий она бывает разной."""
     end = stem[-1]
     out = []
-    for k in last:
-        a, y = ("а", "ы") if k == "a" else ("е", "і")
-        g, q = ("ғ", "қ") if k == "a" else ("г", "к")
+    for a, y, g, q in (("а", "ы", "ғ", "қ"), ("е", "і", "г", "к")):
         if re.search(r"(?:с|з|л|н|т|р|ң|қал)[ыі]$", stem) and " " in stem:
             # «Каспий теңізі», «Балқаш көлі»: принадлежность.
             out += [f"н{a}", f"нд{a}", f"н{a}н", "н", f"н{y}ң", f"нд{a}{g}{y}"]
@@ -71,6 +67,10 @@ def forms(name: str, lang: str) -> list[str]:
     if lang == "kk":
         return [name, *(name + e for e in endings_kk(low))]
     if lang == "ru":
+        # «Новой Зеландии»: первое слово склоняется тоже.
+        first, _, last = name.partition(" ")
+        if last and re.search("(?:ая|ый|ий|ой|ое)$", first):
+            return [name, *(f"{first[:-2]}{e} {x}" for x in forms(last, lang) for e in ("ая", "ой", "ую", "ое", "ого", "ому", "ом", "ий", "им", "ем", "ые", "ых"))]
         for end, others in RU:
             if low.endswith(end):
                 return [name, *(name[: -len(end)] + e for e in others)]
@@ -100,21 +100,18 @@ class Words:
                     if len(p) > 2 and p not in self.common:
                         self.names.setdefault(p, f)
         self.longest = max(n.count(" ") for n in self.names) + 1
-        single = {w for n in self.names for w in n.split()} | self.common
-        # «Хантәңірі»: два слова названия, сказанные слитно.
-        self.parted = {n.replace(" ", ""): n for n in self.names if n.count(" ") == 1 and len(n) > 7}
-        single |= self.parted.keys()
-        self.known = single
+        self.known = {w for n in self.names for w in n.split()} | self.common
         self.by_length: dict[int, tuple] = {}
         for n in range(3, 24):
-            words = sorted(w for w in single if len(w) == n)
+            # Названия из двух слов — тоже: «қан тәңірі», «хантәңірі».
+            words = sorted(w for w in {w for w in self.names if w.count(" ") < 2} if len(w) == n)
             if words:
                 self.by_length[n] = (words, np.array([[ord(c) for c in w] for w in words], np.int32))
 
-    def near(self, word: str) -> list[str]:
-        """Слова словаря, которые отличаются на одну букву, длинные — на две."""
-        most = 1 if len(word) < 7 else 2
-        found = []
+    def near(self, word: str) -> str | None:
+        """Название, которое отличается на одну букву, длинное — на две; `None`: такого нет или их несколько."""
+        most = 1 if len(word) < 9 else 2
+        found: list[tuple[int, str]] = []
         for n in range(len(word) - most, len(word) + most + 1):
             if n not in self.by_length:
                 continue
@@ -125,23 +122,57 @@ class Words:
                 row[0] = j + 1
                 for i, c in enumerate(word, 1):
                     row[i] = np.minimum(np.minimum(before[i] + 1, row[i - 1] + 1), before[i - 1] + (codes[:, j] != ord(c)))
-            found += [words[k] for k in np.flatnonzero(row[-1] <= most)]
-        return found
+            found += [(int(row[-1, k]), words[k]) for k in np.flatnonzero(row[-1] <= most)]
+        if not found:
+            return None
+        least = min(d for d, _ in found)
+        best = [w for d, w in found if d == least]
+        shortest = min(best, key=len)
+        # Две разные догадки — не догадка; формы одного слова — одна.
+        return shortest if all(w.startswith(shortest[:4]) for w in best) else None
 
-    def written(self, words: list[str]) -> str:
-        out, i = [], 0
+    def mended(self, text: str) -> str:
+        """Названия — как их пишут, просьба — как её набрали бы на клавиатуре."""
+        # Слова и то, что между ними.
+        parts = re.split(r"([\w']+)", text.strip().removesuffix("."))
+        words = [plain(w) for w in parts[1::2]]
+        for i, w in enumerate(words):
+            after = words[i + 1] if i + 1 < len(words) else ""
+            # «Жанар таулар» — одно слово.
+            if len(w) > 3 and w + after in self.common and parts[2 * i + 2] == " ":
+                parts[2 * i + 1 : 2 * i + 4] = [parts[2 * i + 1] + after]
+                words[i : i + 2] = [w + after]
+                continue
+            pair = f"{w} {after}"
+            if after and parts[2 * i + 2] == " " and len(pair) > 7 and pair not in self.names and not {w, after} <= self.known:
+                better = self.near(pair)
+                if better and " " in better:
+                    words[i : i + 2] = better.split()
+                    parts[2 * i + 1], parts[2 * i + 3] = words[i : i + 2]
+                    continue
+            # Похожее на название поправляется, только если и модель сочла его названием: прочие слова она слышит лучше списка.
+            if len(w) > 4 and w not in self.known and (i or len(words) < 3) and parts[2 * i + 1][0].isupper():
+                words[i] = self.near(w) or w
+                if words[i] != w:
+                    parts[2 * i + 1 : 2 * i + 2] = [words[i]]
+        # «Астанаға ұш»: в конце просьбы «три» не говорят, а звучит почти так же.
+        if 1 < len(words) <= SHORT and words[-1] in ("үш", "ыш", "уш"):
+            words[-1] = parts[-2] = "ұш"
+        i = 0
         while i < len(words):
             for n in range(min(self.longest, len(words) - i), 0, -1):
+                between = parts[2 * i + 2 : 2 * (i + n) - 1 : 2]
                 name = self.names.get(" ".join(words[i : i + n]))
-                if name:
-                    out.append(name)
+                if name and all(b in (" ", "-") for b in between):
+                    parts[2 * i + 1 : 2 * (i + n)] = [name] + [""] * (2 * n - 2)
                     i += n
                     break
             else:
-                out.append(words[i])
+                # Большая буква в начале — от предложения, а не от названия. Казахские просьбы с названия чаще и начинаются.
+                if i == 0 and len(words) > 1 and parts[1][1:].islower() and (words[0] in self.common or not re.search("[әғқңөұүһі]", text)):
+                    parts[1] = parts[1].lower()
                 i += 1
-        text = " ".join(out)
-        return text[:1].upper() + text[1:]
+        return "".join(parts).strip()
 
 
 def filters():
@@ -157,89 +188,79 @@ class Ear:
     def __init__(self, root: Path, threads: int):
         import onnxruntime
 
-        options = onnxruntime.SessionOptions()
-        options.intra_op_num_threads = threads
-        options.inter_op_num_threads = 1
-        # Ждущие потоки не должны занимать процессор, а память — оставаться занятой после длинной записи.
-        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
-        options.enable_cpu_mem_arena = False
-        self.session = onnxruntime.InferenceSession(str(root / "models/multilingual_ctc.int8.onnx"), options, providers=["CPUExecutionProvider"])
-        lines = (root / "models/multilingual_vocab.txt").read_text("utf-8").splitlines()
-        self.letters = [line.rsplit(" ", 1)[0].replace("▁", " ") for line in lines if line]
-        self.code = {c: i for i, c in enumerate(self.letters)}
-        self.blank = len(self.letters) - 1
-        self.space = self.code[" "]
+        onnxruntime.set_default_logger_severity(3)
+        level = onnxruntime.GraphOptimizationLevel
+
+        def session(model: Path, made: Path | None = None):
+            options = onnxruntime.SessionOptions()
+            options.intra_op_num_threads = threads
+            options.inter_op_num_threads = 1
+            # Ждущие потоки не должны занимать процессор, а память — оставаться занятой после длинной записи.
+            options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+            options.enable_cpu_mem_arena = False
+            if made:
+                options.graph_optimization_level = level.ORT_ENABLE_EXTENDED
+                options.optimized_model_filepath = str(made)
+                options.add_session_config_entry("session.optimized_model_external_initializers_file_name", f"{made.name}.data")
+                options.add_session_config_entry("session.optimized_model_external_initializers_min_size_in_bytes", "1024")
+                options.add_session_config_entry("session.save_external_prepacked_constant_initializers", "1")
+            elif model.parent.name.startswith("ready-"):
+                options.graph_optimization_level = level.ORT_DISABLE_ALL
+            return onnxruntime.InferenceSession(str(model), options, providers=["CPUExecutionProvider"])
+
+        models = root / "models"
+        source = models / "gigaam-encoder.int4.onnx"
+        # Веса, разложенные под этот процессор, система читает прямо из файла: занятой памяти в десять раз меньше,
+        # запуск вдвое быстрее. Для другого процессора или другой версии раскладка другая.
+        flags = re.search(r"^flags.*$", Path("/proc/cpuinfo").read_text(), re.M)
+        kind = f"{onnxruntime.__version__} {source.stat().st_size} {flags and flags[0]}"
+        ready = models / f"ready-{hashlib.sha256(kind.encode()).hexdigest()[:12]}"
+        if not ready.exists():
+            for old in models.glob("ready-*"):
+                shutil.rmtree(old)
+            part = models / f"ready-{os.getpid()}.part"
+            part.mkdir()
+            session(source, part / "encoder.onnx")
+            part.rename(ready)
+        self.encoder = session(ready / "encoder.onnx")
+        self.decoder = session(models / "gigaam-decoder.onnx")
+        lines = (models / "gigaam-vocab.txt").read_text("utf-8").split("\n")
+        self.pieces = [line.rsplit(" ", 1)[0] for line in lines if line]
         self.window = np.hanning(WINDOW + 1)[:-1].astype(np.float32)
         self.filters = filters()
         self.words = Words(root / "words")
 
-    def sounds(self, samples):
-        """Логарифмы вероятностей букв по кадрам в 40 мс."""
+    def said(self, samples, lang: str) -> str:
         frames = np.lib.stride_tricks.sliding_window_view(samples, WINDOW)[::HOP]
         spectrum = np.fft.rfft(frames * self.window, n=WINDOW)
         power = spectrum.real**2 + spectrum.imag**2
         mel = np.log(np.clip(power @ self.filters, 1e-9, 1e9)).T[None].astype(np.float32)
         size = np.array([mel.shape[-1]], np.int64)
-        return self.session.run(["log_probs"], {"features": mel, "feature_lengths": size})[0][0]
+        names = [i.name for i in self.encoder.get_inputs()]
+        lengths, projected = self.encoder.run(None, dict(zip(names, (mel, size, languages(lang)), strict=True)))
+        # Первая голова пишет с большими буквами, знаками и числами.
+        tokens = self.decoder.run(None, {"projected": projected, "lengths": lengths})[0][:, 0, 0]
+        return "".join(self.pieces[t] for t in tokens.tolist() if t >= 0).replace("▁", " ").strip()
 
-    def fits(self, probs, word: str) -> float:
-        """Насколько вероятно, что в этих кадрах сказано это слово (CTC)."""
-        codes = [self.blank]
-        for c in word:
-            if c not in self.code:
-                return -np.inf
-            codes += [self.code[c], self.blank]
-        codes = np.array(codes)
-        if len(probs) < len(word):
-            return -np.inf
-        skip = np.zeros(len(codes), bool)
-        skip[3::2] = codes[3::2] != codes[1:-2:2]
-        own = probs[:, codes]
-        path = np.full(len(codes), -np.inf, np.float64)
-        path[:2] = own[0, :2]
-        for row in own[1:]:
-            best = np.logaddexp(path, np.concatenate(([-np.inf], path[:-1])))
-            best[skip] = np.logaddexp(best, np.concatenate(([-np.inf, -np.inf], path[:-2])))[skip]
-            path = best + row
-        return float(np.logaddexp(path[-1], path[-2]))
-
-    def hear(self, samples) -> str:
-        probs = self.sounds(samples)
-        best = probs.argmax(-1)
-        # Слово и его кадры: от пробела до пробела.
-        parts, word, start, last = [], "", 0, self.blank
-        for t, c in enumerate([*best.tolist(), self.space]):
-            if c == self.space and (last != self.space or t == len(best)):
-                if word:
-                    parts.append((word, start, t))
-                word, start = "", t + 1
-            elif c not in (self.blank, self.space) and c != last:
-                word += self.letters[c]
-            elif c == self.space:
-                start = t + 1
-            last = c
-        margin = SHORT_MARGIN if len(parts) <= SHORT else MARGIN
-        words = [self.mended(w, probs[a:b], margin) for w, a, b in parts]
-        # «Астанаға ұш»: в конце просьбы «три» не говорят, а звучит почти так же.
-        if len(words) > 1 and words[-1] in ("үш", "ыш", "уш"):
-            words[-1] = "ұш"
-        return self.words.written(" ".join(self.words.parted.get(w, w) for w in words).split())
-
-    def mended(self, word: str, probs, margin: float) -> str:
-        if len(word) < 3 or word in self.words.known:
-            return word
-        near = self.words.near(word)
-        if not near:
-            return word
-        fit, better = max((self.fits(probs, w), w) for w in near)
-        return better if fit > self.fits(probs, word) - margin else word
+    def hear(self, samples, lang: str = "") -> str:
+        return self.words.mended(self.said(samples, lang))
 
 
-def sound_of(body: bytes, kind: str):
-    """Поле file из multipart/form-data как числа от -1 до 1."""
+def languages(hint: str):
+    """Модель знает 21 язык: ждать надо трёх, подсказанного — чаще."""
+    v = np.zeros((1, 32), np.float32)
+    v[0, list(SLOTS.values())] = 0.25 if hint in SLOTS else 1 / 3
+    if hint in SLOTS:
+        v[0, SLOTS[hint]] = 0.5
+    return v
+
+
+def asked(body: bytes, kind: str):
+    """Поля file (числа от -1 до 1) и language из multipart/form-data."""
     edge = re.search(r'boundary="?([\w.\-]{1,100})"?', kind)
     if not edge:
         raise ValueError
+    samples, lang = None, ""
     for part in body.split(b"--" + edge[1].encode())[1:]:
         head, _, data = part.partition(b"\r\n\r\n")
         if re.search(rb'name="file"', head):
@@ -249,8 +270,11 @@ def sound_of(body: bytes, kind: str):
                 samples = np.frombuffer(w.readframes(31 * RATE), "<i2").astype(np.float32) / 32768
             if len(samples) < RATE // 10:
                 raise ValueError
-            return samples
-    raise ValueError
+        elif re.search(rb'name="language"', head):
+            lang = data.strip()[:8].decode("ascii", "replace")
+    if samples is None:
+        raise ValueError
+    return samples, lang
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -288,12 +312,12 @@ class Handler(BaseHTTPRequestHandler):
         if not size.isdigit() or int(size) > MAX_BODY:
             return self.refuse(413, "too_large")
         try:
-            samples = sound_of(self.rfile.read(int(size)), self.headers.get("Content-Type", ""))
+            samples, lang = asked(self.rfile.read(int(size)), self.headers.get("Content-Type", ""))
         except (ValueError, EOFError, wave.Error):
             return self.refuse(400, "bad_request")
         try:
             with self.busy:
-                text = self.ear.hear(samples)
+                text = self.ear.hear(samples, lang)
         except Exception as e:  # noqa: BLE001 — в журнал идёт только вид ошибки, без слов
             print(f"распознавание не удалось: {type(e).__name__}", file=sys.stderr, flush=True)
             return self.refuse(500, "failed")

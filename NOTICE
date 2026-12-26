@@ -63,3 +63,5 @@ Flag images: flag-icons, Copyright (c) 2013 Panayiotis Lipiridis, MIT License.
 
 Voice of Jafari Nano (optional, not part of this repository; see deploy/voice/LICENSES.md):
 Kazakh voice: KazakhTTS2, ISSAI, Nazarbayev University, CC BY 4.0.
+Speech recognition: GigaAM Multilingual v2, Copyright (c) 2026 Giga, MIT; parts of its encoder: Xiaomi Corp., Daniel Povey, Zengwei Yao, Apache-2.0.
+Names of places in deploy/voice/words/names.tsv: Wikidata, CC0.

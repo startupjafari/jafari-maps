@@ -213,7 +213,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 - `POST /voice/listen?lang=ru`, тело — WAV 16 кГц, 16 бит, один канал, 0,3–30 с → `{text, ms}`. `text` до 300 знаков; пусто — слов не было. `lang` — подсказка: `listen.py`
   узнаёт язык сама, русская просьба при казахском интерфейсе не портится.
 - `POST /voice/speak` `{text, lang}` (1–600 знаков) → `audio/wav`.
-- Работают две программы рядом с сервером: `deploy/voice/listen.py` вокруг GigaAM Multilingual (`--voice-listen-url`; годится и `whisper-server` из whisper.cpp) и `deploy/voice/speak.py` вокруг Piper (`--voice-speak-url`). Их адреса — на этом
+- Работают две программы рядом с сервером: `deploy/voice/listen.py` вокруг GigaAM Multilingual v2 (`--voice-listen-url`; годится и `whisper-server` из whisper.cpp) и `deploy/voice/speak.py` вокруг Piper (`--voice-speak-url`). Их адреса — на этом
   компьютере или в `--internal-net`: звук не уходит из сети организации. Ни звук, ни слова не сохраняются и в журнал не пишутся.
 - Слушает и говорит по одному, ещё трое ждут до 10 с, остальным — `503 overloaded`. Программа не отвечает — `503 voice_unavailable`.
 - Скачать и собрать: `bash deploy/voice/get-voice.sh /папка`, запустить: `bash /папка/run-voice.sh`. Источники и лицензии — `deploy/voice/LICENSES.md`.
