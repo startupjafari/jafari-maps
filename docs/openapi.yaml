@@ -961,6 +961,43 @@ paths:
         required: true
         content:
           application/json:
+  /api/v1/matrix:
+    post:
+      tags: [routing]
+      operationId: matrix
+      summary: Время и расстояние между многими точками
+      description: >-
+        Для выбора порядка объезда. Числа — те же, что у /route через эти точки, без линии и шагов. Точка без дороги — не
+        ошибка: у неё нет waypoint, и все её времена — null.
+      x-scope: "routing"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/DatasetQuery'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatrixRequest' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              example: {"durations": [[0, 612.4], [598.1, 0]], "distances": [[0, 5230.7], [5190.2, 0]], "waypoints": [{"position": [76.9455, 43.2383], "distance": 3.56, "name": "улица Абая"}, {"position": [76.8901, 43.2411], "distance": 12.1, "name": ""}]}
+              schema: { $ref: '#/components/schemas/MatrixResponse' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
             schema: { $ref: '#/components/schemas/NewUser' }
       responses:
         '201':
@@ -4382,6 +4419,34 @@ components:
         exit: { type: [integer, 'null'] }
         name: { type: string }
         ref: { type: string }
+    MatrixRequest:
+      type: object
+      additionalProperties: false
+      required: [profile, points]
+      properties:
+        profile: { $ref: '#/components/schemas/Profile' }
+        points: { type: array, minItems: 2, maxItems: 30, items: { $ref: '#/components/schemas/LngLat' } }
+        sources: { type: [array, 'null'], maxItems: 30, description: Номера точек, от которых считать; без поля — от всех., items: { type: integer, minimum: 0 } }
+        lang: { $ref: '#/components/schemas/Lang' }
+        vehicle: { oneOf: [{ $ref: '#/components/schemas/Vehicle' }, { type: 'null' }] }
+    MatrixResponse:
+      type: object
+      required: [durations, distances, waypoints]
+      properties:
+        durations: { type: array, description: Секунды; строка — откуда, столбец — куда. null — пути нет., items: { type: array, items: { type: [number, 'null'] } } }
+        distances: { type: array, description: Метры., items: { type: array, items: { type: [number, 'null'] } } }
+        waypoints:
+          type: array
+          description: Место на дороге; null — дальше 5 км от подходящей дороги или нет данных о дорогах.
+          items:
+            oneOf:
+              - type: object
+                required: [position, distance, name]
+                properties:
+                  position: { $ref: '#/components/schemas/LngLat' }
+                  distance: { type: number, description: Метры от заданной точки до дороги. }
+                  name: { type: string }
+              - type: 'null'
         distance: { type: number }
         duration: { type: number }
         position: { $ref: '#/components/schemas/LngLat' }

@@ -8,8 +8,8 @@ use super::World;
 use super::border::Way;
 use geocore::{Coord, geodesy};
 use routing::{
-    Aim, Cancel, Door, Found, Lang, Maneuver, Modifier, Profile, Reach, Route, RouteError,
-    RouteRequest, RouteResponse, Step, Waypoint,
+    Aim, Cancel, Door, Found, Lang, Maneuver, Matrix, MatrixRequest, Modifier, Profile, Reach,
+    Route, RouteError, RouteRequest, RouteResponse, Step, Waypoint,
 };
 use serde::Serialize;
 use std::collections::btree_map::{BTreeMap, Entry};
@@ -336,6 +336,81 @@ impl World {
             });
         }
         out.ok_or(Trouble::Route(None, RouteError::TooFewPoints))
+    }
+
+    /// Times between many places, in one country or in several. A place that
+    /// has no roads is left without numbers.
+    pub fn matrix(&self, r: &MatrixRequest, cancel: &Cancel) -> Result<Matrix, Trouble> {
+        let sets: Vec<_> = r.points.iter().map(|p| self.roads_at(coord(*p))).collect();
+        let rows = r.rows();
+        let mut out = Matrix::empty(rows.len(), r.points.len());
+        let mut all: Vec<usize> = sets.iter().flatten().copied().collect();
+        all.sort_unstable();
+        all.dedup();
+        for set in all {
+            let Some(router) = &self.members[set].router else {
+                continue;
+            };
+            let own: Vec<usize> = (0..sets.len()).filter(|i| sets[*i] == Some(set)).collect();
+            let from: Vec<usize> = (0..rows.len())
+                .filter(|n| own.contains(&rows[*n]))
+                .collect();
+            // One point alone still has to be put on its road.
+            let mut points: Vec<_> = own.iter().map(|i| r.points[*i]).collect();
+            if points.len() < 2 {
+                points.push(points[0]);
+            }
+            let place = |n: &usize| own.iter().position(|i| *i == rows[*n]);
+            let part = MatrixRequest {
+                points,
+                sources: Some(from.iter().filter_map(place).collect()),
+                ..r.clone()
+            };
+            let found = router
+                .matrix(&part, cancel)
+                .map_err(|e| Trouble::Route(Some(set), e))?;
+            for ((n, times), metres) in from.iter().zip(found.durations).zip(found.distances) {
+                for (k, i) in own.iter().enumerate() {
+                    out.durations[*n][*i] = times[k];
+                    out.distances[*n][*i] = metres[k];
+                }
+            }
+            for (i, w) in own.iter().zip(found.waypoints) {
+                out.waypoints[*i] = w;
+            }
+        }
+        // What is left goes over a border, or around through a neighbour.
+        for (n, from) in rows.iter().enumerate() {
+            for to in 0..sets.len() {
+                let (Some(a), Some(b)) = (sets[*from], sets[to]) else {
+                    continue;
+                };
+                let known = out.durations[n][to].is_some();
+                if known || out.waypoints[*from].is_none() || out.waypoints[to].is_none() {
+                    continue;
+                }
+                let ask = RouteRequest {
+                    profile: r.profile,
+                    points: vec![r.points[*from], r.points[to]],
+                    alternatives: 0,
+                    lang: r.lang,
+                    avoid: Vec::new(),
+                    depart_bearing: None,
+                    vehicle: r.vehicle,
+                };
+                match self.route(&ask, &[a, b], cancel) {
+                    Ok(found) => {
+                        out.durations[n][to] = Some(found.route.duration);
+                        out.distances[n][to] = Some(found.route.distance);
+                    }
+                    Err(Trouble::Route(_, e)) if e.status() != 404 => {
+                        return Err(Trouble::Route(Some(a), e));
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// One leg of stretches in several countries.

@@ -110,7 +110,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `GET /api/v1/catalog`, `/catalog/objects`, `/statistics/{source}`, `/statistics/{source}/borders` | `search` |
 | `POST /api/v1/analytics/hexes` | `search` |
 | `GET /api/v1/assistant`, `POST /api/v1/assistant/plan`, `POST /api/v1/assistant/answer` | `search` |
-| `POST /api/v1/route` | `routing` |
+| `POST /api/v1/route`, `POST /api/v1/matrix` | `routing` |
 
 - **Наборы данных.** `capabilities` перечисляет только то, что построено и открылось: `tiles`, `search`, `routing`,
   `terrain`, а также `features` — готовы карточки объектов (индекс к ним сервер строит сам при первом открытии набора).
@@ -141,6 +141,10 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
   поля необязательны; умолчания и учитываемые ограничения — в [`ROUTING.md`](ROUTING.md). `vehicle` с другим профилем или
   невозможные размеры — `400 bad_vehicle`; в графе нет профиля — `404 no_profile`.
 - **Пробок нет**: `duration` — по разрешённым скоростям и типу дороги.
+- **Матрица времён.** `POST /matrix` — `{profile, points, sources?, lang?, vehicle?}`: секунды `durations[откуда][куда]` и метры `distances` между 2–30 точками, то есть
+  то, по чему выбирают порядок объезда. Числа — те же, что у `/route` через эти точки, без линии и шагов. `sources` — номера точек, от которых считать: дальние поездки
+  удобнее просить частями, срок расчёта у запроса один. Точка дальше 5 км от дороги или в стране без графа — не ошибка: `waypoints[i]` и её времена — `null`. Через границы
+  считает набор `world`. Каждые 100 пар стоят ещё одного тяжёлого запроса. `avoid` здесь нет.
 
 ### Каталог слоёв
 

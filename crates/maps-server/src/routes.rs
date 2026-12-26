@@ -197,6 +197,7 @@ fn main_routes() -> Vec<Route> {
         route(GET, "/api/v1/reverse", search, geo::reverse),
         route(GET, "/api/v1/features/{dataset}/{id}", card, geo::feature),
         route(POST, "/api/v1/route", routing, geo::route),
+        route(POST, "/api/v1/matrix", routing, geo::matrix),
         route(GET, "/api/v1/catalog", card, catalog::catalog),
         route(GET, "/api/v1/catalog/objects", card, catalog::objects),
         route(GET, "/api/v1/assistant", card, assistant::about),
