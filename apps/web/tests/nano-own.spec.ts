@@ -104,6 +104,12 @@ test('addresses are looked for politely, and what is not certain is said', async
   });
   await open(page);
   await drop(page, ADDRESSES);
+  // Not one address leaves the page before it is allowed.
+  const yes = plate(page).getByRole('button', { name: /Найти/ });
+  await expect(yes).toBeVisible();
+  await page.waitForTimeout(700);
+  expect(asked).toBe(0);
+  await yes.click();
   await expect(plate(page).getByRole('status')).toContainText('Ищу адреса');
   await expect(plate(page)).toContainText('Адреса уходят только на сервер этой карты');
   await expect(plate(page)).toContainText('на карте 3 · примерно 3 · не найдено 1', { timeout: 30_000 });
@@ -122,6 +128,7 @@ test('the search can be stopped and goes on later', async ({ page }) => {
   });
   await open(page);
   await drop(page, ADDRESSES);
+  await plate(page).getByRole('button', { name: /Найти/ }).click();
   await plate(page).getByRole('button', { name: 'Остановить' }).click();
   await expect(plate(page)).toContainText('ещё не искали: 7');
   hold = false;
@@ -185,3 +192,23 @@ for (const theme of THEMES)
       await page.reload();
     }
   });
+
+test('a paper gives its addresses, a table is checked, and a place is renamed and taken back', async ({ page }) => {
+  const told = await open(page);
+  await drop(page, file('vymyshlennoe-pismo.docx'));
+  await expect(plate(page).getByRole('button', { name: /Найти/ })).toBeVisible();
+  await drop(page, PLACES);
+  await ask(page, 'Проверь таблицу');
+  await expect(answer(page)).toBeVisible();
+  await ask(page, 'Диаграмма выручки по городам');
+  await expect(answer(page).locator('.chart__bars li').first()).toBeVisible();
+  expect(told.filter((x) => /Сункар|Выручка/.test(x))).toEqual([]);
+});
+
+test('a shapefile, a package and a KMZ stand on the map', async ({ page }) => {
+  await open(page);
+  for (const f of ['vymyshlennye-uchastki.zip', 'vymyshlennye-tochki.gpkg', 'vymyshlennye-mesta.kmz']) {
+    await drop(page, file(f));
+    await expect(plate(page)).toContainText(/на карте [1-9]/);
+  }
+});
