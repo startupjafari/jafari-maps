@@ -867,6 +867,39 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/around:
+    post:
+      tags: [map]
+      operationId: around
+      summary: Объекты карты вокруг точки, вдоль пути или внутри границы
+      description: Одно из at, line, area, bbox и unit говорит, где искать. Ближайшая аптека, заправки по пути, школы района, самые большие озёра.
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AroundRequest' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Around' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/statistics/{source}:
     get:
       tags: [map]
@@ -3816,6 +3849,75 @@ components:
         population: { type: integer, description: 'Жителей в этих ячейках.' }
         estimated: { type: boolean, description: 'Жители крупной ячейки источника разделены поровну.' }
         sources: { type: array, items: { type: string }, description: 'Источники населения.' }
+    AroundRequest:
+      type: object
+      required: [layers, limit]
+      additionalProperties: false
+      properties:
+        dataset: { type: [string, 'null'], description: 'Набор карты или world. Без него — как у /catalog/objects.' }
+        lang: { $ref: '#/components/schemas/Lang' }
+        layers: { type: array, minItems: 1, maxItems: 12, items: { type: object, required: [id], additionalProperties: false, properties: { id: { type: string }, categories: { type: array, maxItems: 64, items: { type: string } } } } }
+        at: { $ref: '#/components/schemas/LngLat' }
+        line: { type: array, minItems: 2, maxItems: 5000, items: { $ref: '#/components/schemas/LngLat' } }
+        area: { type: array, minItems: 3, maxItems: 1000, description: 'Контур; последняя точка соединяется с первой.', items: { $ref: '#/components/schemas/LngLat' } }
+        bbox: { $ref: '#/components/schemas/Box' }
+        unit:
+          type: object
+          description: 'Найденный объект с границей: район, город, область.'
+          required: [id, at]
+          additionalProperties: false
+          properties:
+            id: { type: string }
+            at: { $ref: '#/components/schemas/LngLat' }
+        radius: { type: number, minimum: 1, maximum: 100000, description: 'Метры по прямой, для at и line; у line не больше 5000.' }
+        beside:
+          type: object
+          description: Не дальше radius от чего-то ещё; до парка — от его края.
+          required: [layers, radius]
+          additionalProperties: false
+          properties:
+            layers: { type: array, minItems: 1, maxItems: 12, items: { type: object, required: [id], additionalProperties: false, properties: { id: { type: string }, categories: { type: array, maxItems: 64, items: { type: string } } } } }
+            radius: { type: number, minimum: 1, maximum: 5000 }
+        q: { type: [string, 'null'], maxLength: 200, description: Слова названия. }
+        exact: { type: boolean, default: false, description: 'q — всё название целиком; тогда length — длина всех его линий.' }
+        order: { type: string, enum: [distance, size], default: distance }
+        limit: { type: integer, minimum: 1, maximum: 100 }
+      example: { dataset: world, lang: ru, layers: [{ id: pharmacies }], at: [76.95, 43.24], radius: 2000, limit: 5 }
+    Around:
+      type: object
+      required: [countries, hits, total, by, length]
+      properties:
+        countries: { type: object, description: 'Страны наборов из hits, ISO 3166-1 alpha-2.', additionalProperties: { type: array, items: { type: string } } }
+        total: { type: integer, description: 'Сколько всего, а не только в hits.' }
+        by: { type: object, description: По категориям., additionalProperties: { type: integer } }
+        length: { type: [number, 'null'], description: 'Метров во всех линиях с этим названием; только при exact.' }
+        hits:
+          type: array
+          description: 'Ближайшие (вдоль пути — по порядку, а если их больше limit, то равномерно со всего пути) или самые большие.'
+          maxItems: 100
+          items:
+            type: object
+            required: [id, dataset, layer, category, name, address, position, bbox, distance, along, attrs, size]
+            properties:
+              id: { type: string }
+              dataset: { type: string }
+              layer: { type: string }
+              category: { type: [string, 'null'] }
+              name: { type: [string, 'null'] }
+              address: { type: [string, 'null'] }
+              position: { $ref: '#/components/schemas/LngLat' }
+              bbox: { oneOf: [{ $ref: '#/components/schemas/Box' }, { type: 'null' }] }
+              distance: { type: [number, 'null'], description: 'Метров по прямой от точки или от пути.' }
+              along: { type: [number, 'null'], description: Метров от начала пути. }
+              attrs: { type: object, description: 'Часы работы, кухня, телефон, сайт и другое — что есть в карте.', additionalProperties: { type: string } }
+              size:
+                type: [object, 'null']
+                description: 'Только при order = size: у площади — м² без островов, число островов и самый большой из них; у линии — метры.'
+                properties:
+                  area: { type: number }
+                  holes: { type: integer }
+                  largest_hole: { type: number }
+                  length: { type: number }
     HexesRequest:
       type: object
       required: [bbox]
@@ -4526,6 +4628,7 @@ components:
         address: { type: [string, 'null'] }
         attrs: { type: object, description: Атрибуты с ключами источника., additionalProperties: { type: string } }
         dataset: { type: string, description: 'Только для world: набор, из которого взят объект.' }
+        area: { type: number, description: 'Площадь по контуру карты без островов, м²; только у водоёмов и угодий.' }
     RouteRequest:
       type: object
       additionalProperties: false

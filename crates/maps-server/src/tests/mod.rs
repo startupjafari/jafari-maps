@@ -3,6 +3,7 @@
 mod access;
 mod analytics;
 mod answer;
+mod around;
 mod assistant;
 mod briefs;
 mod catalog;
