@@ -1,5 +1,5 @@
 /* An answer in words: a card over the lower edge of the map, dark in both themes as everything in the show. */
-.nano .nano__answer { gap: 4px; padding: 0; overflow: hidden; background: rgb(12 20 36 / 0.9); }
+.nano .nano__answer { position: relative; gap: 4px; padding: 0; overflow: hidden; background: rgb(12 20 36 / 0.9); }
 .nano .answer__scroll { display: grid; gap: 8px; max-height: min(46vh, 420px); padding: 18px 20px 20px; mask-image: linear-gradient(to top, transparent, #000 22px); overflow-y: auto; overscroll-behavior: contain; scrollbar-color: rgb(255 255 255 / 0.3) transparent; scrollbar-width: thin; }
 /* The map is what the show is about. */
 .nano[data-phase='show'] .answer__scroll { max-height: min(34vh, 320px); }
@@ -19,6 +19,8 @@
 .nano .answer__do { align-items: center; padding: 0 14px 14px; }
 .answer__do > span { flex: 1; }
 .nano:not([data-phase='idle']) .answer__do .jm-iconbtn { border: 1px solid rgb(255 255 255 / 0.16); }
+/* The plate of a file stands below: the points need room above both. */
+.nano:has(.own) .answer__scroll { max-height: min(26vh, 240px); }
 /* The card is dark in the light theme too. */
 .nano .answer__do .jm-btn { min-height: 44px; border-color: rgb(255 255 255 / 0.22); background: rgb(255 255 255 / 0.08); color: #f4f7fc; }
 .nano .answer__do .jm-btn:hover { background: rgb(108 168 255 / 0.22); }
@@ -29,5 +31,9 @@
   .nano .answer__scroll { max-height: min(40vh, 340px); padding: 14px 14px 20px; }
   .answer__rows :is(button, li > div) { padding: 6px 4px; }
   .answer__value { font-size: 15px; }
+  .nano:has(.own) .answer__scroll { max-height: min(20vh, 180px); }
+  /* The buttons beside the title leave more of the map to the points. */
+  .nano[data-phase='done']:has(.own) .answer__do { position: absolute; top: 8px; right: 8px; padding: 0; }
+  .nano[data-phase='done']:has(.own) .answer__scroll h2 { min-height: 38px; padding-right: 100px; }
   .nano[data-phase='show'] .answer__scroll { max-height: min(30vh, 260px); }
 }

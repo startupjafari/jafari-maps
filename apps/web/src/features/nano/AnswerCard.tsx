@@ -15,7 +15,7 @@ import './answer.css';
 /** The whole answer as it is pasted into a letter. */
 const asText = (a: Answer, model: string) => [a.title, a.text, ...(a.rows ?? []).map((r) => `${r.name}: ${r.value}`), a.model && model, a.note].filter(Boolean).join('\n');
 /** How near a place is looked at. */
-const zoomOf = (p: Place) => (p.class === 'peak' ? 11.5 : p.class === 'event' || p.class === 'volcano' ? 7 : 10);
+const zoomOf = (p: Place) => (p.class === 'peak' ? 11.5 : p.class === 'event' || p.class === 'volcano' ? 7 : p.facts ? 15 : 10);
 
 /** An answer in words over the map. */
 export default function AnswerCard({ answer }: { answer: Answer }) {
@@ -26,14 +26,14 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
   const place = useNano((s) => s.stops.find((x) => x.place && x.place.class !== 'event')?.place);
   const making = useReport((s) => s.step);
   const card = useRef<HTMLElement>(null);
-  // What is shown stands above the card, however tall it is.
+  // What is shown stands above the card, however tall it is. The points of a file are framed by themselves.
   useEffect(() => {
     const el = card.current;
     const area = document.getElementById('map');
-    if (!map || !el || !area) return;
+    if (!map || !el || !area || answer.own) return;
     const free = area.getBoundingClientRect().bottom - el.getBoundingClientRect().top;
     map.setPadding({ bottom: Math.round(Math.min(area.clientHeight * 0.6, Math.max(0, free))) });
-  }, [map, answer.title]);
+  }, [map, answer]);
   const fly = (p: Place) => {
     if (!map) return;
     // The show would go on to its next place.
@@ -84,7 +84,7 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
         {answer.note && <p className="nano__source">{answer.note}</p>}
       </div>
       <div className="nano__do answer__do">
-        {place && !showing && !making && (
+        {place && !answer.own && !showing && !making && (
           <Button icon={FileText} onClick={() => void import('./start').then((m) => m.reportOf(place))}>
             {d.report}
           </Button>

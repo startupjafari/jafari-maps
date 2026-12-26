@@ -1,5 +1,5 @@
-//! General questions about nature, answered by Jafari Nano in two or three
-//! sentences. A small model invents numbers, names and dates: a sentence with
+//! General questions about nature, answered by Jafari Nano in one
+//! sentence: the second one was wrong too often. A small model invents numbers, names and dates: a sentence with
 //! one that was not in the question is thrown away.
 
 use super::assistant::{PATIENCE, question, unavailable};
@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 /// A few sentences take longer than a plan.
 const TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_TOKENS: u32 = 140;
-const MAX_SENTENCES: usize = 3;
+const MAX_SENTENCES: usize = 1;
 const MAX_ANSWER: usize = 600;
 
 /// Of the question. Only English is answered: tried on twenty questions a
@@ -90,10 +90,10 @@ fn ask(nano: &Nano, text: &str) -> Result<Option<String>, NetError> {
 }
 
 const PROMPT: &str = "\
-You are a careful teacher of geography and nature. Answer in English in two short simple sentences. Say only what every school book says and what you are sure of. No numbers, dates, names of people or examples of places. No lists, no Markdown. If the question is not about nature, the Earth or space, or you are not sure, answer only: ?
+You are a careful teacher of geography and nature. Answer in English in one short simple sentence. Say only what every school book says and what you are sure of. No numbers, dates, names of people or examples of places. No lists, no Markdown. If the question is not about nature, the Earth or space, or you are not sure, answer only: ?
 Examples:
-Why are there tides? -> The Moon pulls the water of the ocean, and the water rises. The Earth rotates, so the tide comes and goes.
-Why does it thunder? -> Lightning heats the air very quickly, and the air expands. We hear this as thunder.
+Why are there tides? -> The Moon pulls the water of the ocean, and the water rises and falls.
+Why does it thunder? -> Lightning heats the air so quickly that it expands with a loud sound.
 Who will win the election? -> ?";
 
 /// Beginnings of words of what a map is about. Nothing else is asked: about

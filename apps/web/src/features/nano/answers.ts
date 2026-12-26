@@ -47,7 +47,7 @@ const amount = (l: Language, v: number, unit: string, digits = 0) => minus(`${nu
 const asPlace = (name: string, at: LngLat, cls = 'city'): Place => ({ name, at, class: cls, bounds: null, land: null });
 /** The server of the whole world is sometimes busy for a moment; a country it has only begun to read is then not found either. */
 async function twice<T>(ask: () => Promise<T>, busy: readonly number[] = [503]): Promise<T> {
-  for (const pause of [700, 2000]) {
+  for (const pause of [700, 2000, 4000]) {
     try {
       return await ask();
     } catch (e) {
@@ -266,8 +266,8 @@ async function largest(list: readonly City[], where: string, q: { n: number }, d
   const some = list.length > 20 ? list.filter((c) => GIANTS.has(c.names.en)) : list;
   // A city that did not answer may be the largest: then nothing is said at all.
   const found: { c: City; n: number }[] = [];
-  for (let i = 0; i < some.length; i += 4)
-    found.push(...(await Promise.all(some.slice(i, i + 4).map((c) => residents(c.names[lang], c.at, d).then((r) => (r ? [{ c, n: r.n }] : []))))).flat());
+  for (let i = 0; i < some.length; i += 3)
+    found.push(...(await Promise.all(some.slice(i, i + 3).map((c) => residents(c.names[lang], c.at, d).then((r) => (r ? [{ c, n: r.n }] : []))))).flat());
   found.sort((a, b) => b.n - a.n);
   if (found.length < 3) throw new NoData();
   const rows = found.slice(0, rowsFor(q.n, found.length)).map(({ c, n }) => ({ name: c.names[lang], value: num(lang, n), place: asPlace(c.names[lang], c.at) }));
