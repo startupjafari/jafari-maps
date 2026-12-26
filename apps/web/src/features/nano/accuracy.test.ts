@@ -18,6 +18,8 @@ interface Asked {
   topic?: string[];
   /** Kept out of the work on the rules: only their number of failures is told. */
   held?: boolean;
+  /** Written when the rules were ready, and never worked on. */
+  fresh?: boolean;
 }
 const ALL = requests as Asked[];
 
@@ -34,14 +36,14 @@ export function right(a: Asked, p: Plan | null): boolean {
 }
 
 function tell(name: string, list: Asked[], plans: (Plan | null)[]) {
-  const share = (held: boolean) => {
-    const own = list.flatMap((a, i) => (!!a.held === held ? [right(a, plans[i]!)] : []));
+  const share = (of: 'open' | 'held' | 'fresh') => {
+    const own = list.flatMap((a, i) => ((a.fresh ? 'fresh' : a.held ? 'held' : 'open') === of ? [right(a, plans[i]!)] : []));
     return { good: own.filter(Boolean).length, all: own.length };
   };
-  const [open, held] = [share(false), share(true)];
-  const wrong = list.flatMap((a, i) => (a.held || right(a, plans[i]!) ? [] : [`${a.text} → ${JSON.stringify(plans[i])}`]));
-  if (process.env.NANO_TELL) writeFileSync(process.env.NANO_TELL, `${name}: ${open.good}/${open.all}, held back ${held.good}/${held.all}\n${wrong.join('\n')}\n`, { flag: 'a' });
-  return { open: open.good / open.all, held: held.good / held.all };
+  const [open, held, fresh] = [share('open'), share('held'), share('fresh')];
+  const wrong = list.flatMap((a, i) => (a.held || (a.fresh && !process.env.NANO_FRESH) || right(a, plans[i]!) ? [] : [`${a.text} → ${JSON.stringify(plans[i])}`]));
+  if (process.env.NANO_TELL) writeFileSync(process.env.NANO_TELL, `${name}: ${open.good}/${open.all}, held back ${held.good}/${held.all}, fresh ${fresh.good}/${fresh.all}\n${wrong.join('\n')}\n`, { flag: 'a' });
+  return { open: open.good / open.all, held: held.good / held.all, fresh: fresh.good / fresh.all };
 }
 
 it('the rules alone, when the model does not answer', async () => {
@@ -65,8 +67,14 @@ describe.runIf(server)('with the model of a server', () => {
     vi.stubGlobal('fetch', async (path: string, o: RequestInit) => {
       const { text } = JSON.parse(String(o.body)) as { text: string };
       if (!said[text]) {
-        const start = performance.now();
-        const r = await real(new URL(path, server), o);
+        let start = performance.now();
+        let r = await real(new URL(path, server), o);
+        // It may be busy with somebody else: this measures how well it understands.
+        for (let i = 0; i < 8 && r.status === 503; i++) {
+          await new Promise((done) => setTimeout(done, 3000));
+          start = performance.now();
+          r = await real(new URL(path, server), o);
+        }
         const now = { status: r.status, body: await r.text(), ms: performance.now() - start };
         if (!r.ok) return new Response(now.body, { status: now.status });
         said[text] = now;

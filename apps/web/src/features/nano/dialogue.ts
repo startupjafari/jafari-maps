@@ -131,7 +131,7 @@ const ON = /^(?:(?:давай |ну )*(?:продолжай|продолжи|п�
 /** Leads on from what was said: "and in Rome?". */
 const LEAD = /^(?:(?:ну|ок|ok|so)[\s,]+)?(?:(?:а|ал|and|но|but)(?=\s)\s*)?(?:(?:теперь|тогда|енді|now|then)(?=\s)\s*)?(?:(?:что насч[её]т|как насч[её]т|что с|что в|что там с|как там(?=\s)|what about|how about|and in|what of)\s+)?/i;
 /** The same at the end of a phrase: "Рим ше?" */
-const TAIL = /\s+(?:ше|ші|қалай|туралы ше|too|as well|also|тоже|также|instead)\s*[?!.]*$/i;
+const TAIL = /\s+(?:ше|ші|туралы ше|too|as well|also|тоже|также|instead)\s*[?!.]*$/i;
 const THERE = /(?:^|\s)(?:там|тут|здесь|туда|сюда|в этом месте|в этом городе|в этой стране|there|here|in this (?:place|city|country)|онда(?:ғы)?|мұнда(?:ғы)?|осында(?:ғы)?|сонда(?:ғы)?|(?:сол|осы|бұл|ол) жер(?:де|ге|дегі)?)(?=\s|[?!.,]|$)/gi;
 const WORLD = /^(?:(?:во?|на|по) )?(?:(?:весь|всем|всего|всему) (?:мир|мире|мира|миру)|вся планета|всей планет[еы]|(?:in |over |all over |around )?the (?:whole )?(?:world|planet|earth)|worldwide|бүкіл әлем(?:де|ді)?|бүкіл планета)$/;
 /** A question about the data or a wish to talk is for those who come next. */
@@ -139,7 +139,7 @@ const OTHER = /(?:^|\s)(?:где|куда|кто|что|чем|чего|скол
 /** Which is more: to be reckoned, not shown. */
 const MORE_THAN = /(?:холоднее|теплее|жарче|colder|warmer|hotter|cooler|суығырақ|жылырақ|ыстығырақ|(?:^|\s)сам(?:ый|ая|ое|ые)\s|the most|(?:^|\s)ең\s)/i;
 /** Whoever says so asks for something new and not for more of the same. */
-const ANEW = /(?:^|\s)(?:покаж\S*|показ\S*|лети\S*|полет\S*|слета\S*|откро\S*|найди\S*|хочу|show|fly|take|go|open|find|көрсет\S*|ұш\S*|аш\S*|тап\S*)(?=\s|$)/i;
+const ANEW = /(?:^|\s)(?:давай|покаж\S*|показ\S*|лети\S*|полет\S*|слета\S*|откро\S*|найди\S*|хочу|show|fly|take|go|open|find|көрсет\S*|ұш\S*|аш\S*|тап\S*)(?=\s|$)/i;
 /** What is said of a place and is not a name of one: "а холоднее?", "а опасно?", "расскажи". */
 const NOT_NAME = /^(?:холодн|тепл|жарк|опасн|безопасн|больше|меньше|лучш|хуже|красив|дорог|дешев|далек|близк|быстр|медлен|расска|напиш|скаж|объясн|почит|спасиб|привет|хорош|круто|понятн|стоп|хватит|люд|народ|cold|warm|hot|danger|safe|bigger|smaller|better|worse|tell|write|thank|hello|stop|good|great|people|суық|жылы|ыстық|қауіп|рақмет|айт|жаз|тоқта|адам)/i;
 

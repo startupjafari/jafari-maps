@@ -1,6 +1,7 @@
 import type { Language, LngLat } from '@jafari/maps';
 import type { NanoDict } from '../../i18n/nano';
 import { api, isAbort } from '../../lib/api';
+import { capitalOf } from './capitals';
 
 export type Topic = keyof NanoDict['topics'];
 export type Action = 'fly' | 'show' | 'tour' | 'compare' | 'route' | 'report';
@@ -33,13 +34,13 @@ const TOPIC_WORDS: readonly [Topic, RegExp][] = [
   ['power', /электростанц|(?:атомн|тепло)\S* станц|аэс|гэс|тэц|электр станция|power (?:plant|station)/],
   ['night', /ночн\S* огн|огн\S* ноч|түнгі шам|night light|city lights/],
   ['cameras', /камер|camera|webcam/],
-  ['population', /населени|жител|люд\S* жив|жив[её]т люд|халық|халқ|тұрғын|population|people live|inhabitants/],
-  ['air', /воздух|смог|дышат|дышит|ауа сапас|ауасы|air quality|(?<![a-z])air(?![a-z])|smog|pollution/],
+  ['population', /населени|жител|люд\S* жив|жив[её]т люд|халық|халқ|тұрғын|народ[уа]?(?![а-яё])|population|people live|inhabitants/],
+  ['air', /воздух|смог|дышат|дышит|ауа сапас|ауасы|air quality|(?<!(?:from the|by|in the) |[a-z])air(?![a-z])|smog|pollution/],
   ['rain', /дожд|осадк|ливн|ливен|жауын|жаңбыр|rain|precipitation/],
   ['snow', /снег|снеж|қар(?![а-яёәғқңөұүһі])|snow/],
   ['wind', /ветер|ветр|жел(?:і|ді)?(?![а-яёәғқңөұүһі])|wind/],
   ['clouds', /облач|облак|бұлт|cloud/],
-  ['temperature', /температур|жара(?![а-яё])|(?<![а-яё])жарк|(?<![а-яё])жарч|мороз|теплее|тепло(?![а-яё])|холодн|(?<![а-яё])ыстық|(?<![а-яё])суық|temperature|(?<![a-z])(?:hot|cold|warm)(?:t?er)?(?![a-z])/],
+  ['temperature', /температур|градус|(?<![a-z])degrees|жара(?![а-яё])|(?<![а-яё])жарк|(?<![а-яё])жарч|мороз|теплее|тепло(?![а-яё])|холодн|(?<![а-яё])ыстық|(?<![а-яё])суық|temperature|(?<![a-z])(?:hot|cold|warm)(?:t?er)?(?![a-z])/],
   ['weather', /погод|ауа ?райы|weather|forecast/],
 ];
 /** Whole words of topics to recognize a slip of the finger by. */
@@ -79,22 +80,24 @@ export const topicOf = (text: string): Topic | null => TOPIC_WORDS.find(([, r]) 
 
 const ACTION_WORDS: readonly [Action, RegExp][] = [
   ['report', /отч[её]т|справк[уа]|(?<![а-яё])документ|pdf|есеп|report(?!er)/],
-  ['compare', /сравн|отлича|разниц|салыстыр|айырма|compar|(?<![a-z])(?:vs|versus)(?![a-z])|differ|(?<![а-яё])что (?:больше|меньше|выше)|(?:где|какой город|какая страна) (?:тепл|холодн|жарч|больше|выше)|which (?:one )?is|қайсысы/],
+  ['compare', /сравн|отлича|разниц|салыстыр|айырма|compar|(?<![a-z])(?:vs|versus)(?![a-z])|differ|(?<![а-яё])против(?![а-яё])|[а-яё]ее чем(?![а-яё])|(?<=er )than(?![a-z])|қарағанда|(?<![а-яё])что (?:больше|меньше|выше)|(?:где|какой город|какая страна) (?:тепл|холодн|жарч|больше|выше)|which (?:one )?is|қайсысы/],
   ['route', /маршрут|(?<![а-яё])(?:до|про|по|при)?ехать|добраться|(?<![а-яё])дорог[аиу]|(?<![а-яё])путь|на машине|на авто|(?<![а-яё])жол(?:ы|ын)?(?![а-яёәғқңөұүһі])|көлікпен|бару|барамын|жетемін|route|directions?|(?<![a-z])drive|driving|by (?:car|road)|get from|how far/],
   ['tour', /экскурси|(?<![а-яё])(?:тур|тура|туром|облети|облет|провези|прокати)(?![а-яё])|путешеств|саяхат|аралат|аралап|(?<![a-z])(?:tour|trip|journey)(?![a-z])/],
 ];
 /** Words that are not a part of a name. */
 const FILLER = new RegExp(
   `^(?:${[
-    'покажи|показать|покажите|покажешь|лети|летим|летите|слетай|слетаем|полетели|полететь|полетим|полет[аы]?|перелет|открой|откройте|найди|найти|где|куда|откуда|сейчас|теперь|сегодня|какие|какой|какая|какое|есть|сделай|сделайте|составь|подготовь|построй|проложи|создай|нужен|нужна|нужно|надо|хочу|хочется|хотел|хотела|хотелось|бы|посмотреть|посмотрим|посмотри|увидеть|глянуть|взглянуть|как|мне|меня|нас|нам|мы|я|что|чем|чего|там|тут|здесь|и|а|ну|же|ли|или|но|то|в|во|на|по|из|от|до|к|ко|над|под|про|с|со|о|об|обо|у|за|для|при|это|этому|этом|этой|эту|этот|этим|месту|место|месте|места|мир|мира|мире|миру|весь|всем|всей|все|всё|всех|давай|давайте|можешь|можете|можно|могу|пожалуйста|плиз|пжлст|пжл|поехали|поедем|поехать|едем|махн[её]м|отправимся|отвези|перенеси|перемести|приблизь|находится|находятся|расположен|расположена|идет|идёт|лежит|был|была|будет|бывает|происходит|происходят|запускают|извергаются|извергается|действующие|активные|больше|меньше|выше|сколько|карта|карту|карте|картах|лес|леса|сначала|потом|затем|после|между|городам|города|город|городе|страна|страну|стране|ещё|еще|снова|очень|сильно|сильный|последние|последних|объекты|атомные|тепловые|высоты|свысока|ехать|времени|далеко',
-    'көрсет|көрсетші|көрсетіңіз|көрсетіңізші|ұш|ұшайық|ұшып|барайық|барайын|апар|апаршы|қайда|қайдан|қазір|бүгін|қай|қандай|қалай|қанша|қаншалықты|бар|ма|ме|ба|бе|па|пе|жерде|жерге|жерден|жер|жаса|жасап|жасашы|бер|берші|маған|бізге|мен|бен|пен|және|осы|бұл|сол|туралы|бойынша|дейін|үстінде|үстіндегі|көргім|көру|келеді|барғым|керек|картаны|картада|әлем|әлемде|әлемдегі|атқылап|жатқан|жатыр|жатырған|тұр|тұрады|жауып|болып|соғып|ашшы|аш|тап|табыңыз|өтінемін|алдымен|содан|кейін|одан|ұшыру|ұшырулар|ұшырылады|адам|ал',
-    "show|me|us|fly|flying|take|bring|go|going|let|let's|lets|to|find|open|where|where's|is|it's|are|it|its|there|here|now|right|today|currently|in|into|of|the|on|over|above|at|from|for|and|or|a|an|any|about|make|create|prepare|give|need|want|wanna|i|i'd|i'm|i'll|we|you|would|could|can|like|love|please|pls|this|that|place|places|city|country|world|all|what|what's|whats|how|how's|do|does|did|get|see|look|zoom|big|bigger|smaller|between|with|than|first|then|next|after|finally|by|much|many|happening|erupting|active|upcoming|latest|recent|strong|sites?|cover|map|up|some|raining|snowing|there's|which|forest|nuclear",
+    'слушай|слушайте|смотри|скажи|скажите|эй|покажи|показать|покажите|покажешь|лети|летим|летите|слетай|слетаем|полетели|полететь|полетим|полет[аы]?|перелет|открой|откройте|найди|найти|где|куда|откуда|сейчас|теперь|сегодня|какие|какой|какая|какое|есть|сделай|сделайте|составь|подготовь|построй|проложи|создай|нужен|нужна|нужно|надо|хочу|хочется|хотел|хотела|хотелось|бы|посмотреть|посмотрим|посмотри|увидеть|глянуть|взглянуть|как|мне|меня|нас|нам|мы|я|что|чем|чего|там|тут|здесь|и|а|ну|же|ли|или|но|то|в|во|на|по|из|от|до|к|ко|над|под|про|с|со|о|об|обо|у|за|для|при|это|этому|этом|этой|эту|этот|этим|месту|место|месте|места|мир|мира|мире|миру|весь|всем|всей|все|всё|всех|давай|давайте|можешь|можете|можно|могу|пожалуйста|плиз|пжлст|пжл|поехали|поедем|поехать|едем|махн[её]м|отправимся|отвези|перенеси|перемести|приблизь|находится|находятся|расположен|расположена|идет|идёт|лежит|был|была|будет|бывает|происходит|происходят|запускают|извергаются|извергается|действующие|активные|больше|меньше|выше|сколько|карта|карту|карте|картах|лес|леса|сначала|потом|затем|после|между|городам|города|город|городе|страна|страну|стране|ещё|еще|снова|очень|сильно|сильный|последние|последних|объекты|атомные|тепловые|высоты|свысока|ехать|времени|далеко',
+    'тыңда|айтшы|көрсет|көрсетші|көрсетіңіз|көрсетіңізші|ұш|ұшайық|ұшып|барайық|барайын|апар|апаршы|қайда|қайдан|қазір|бүгін|қай|қандай|қалай|қанша|қаншалықты|бар|ма|ме|ба|бе|па|пе|жерде|жерге|жерден|жер|жаса|жасап|жасашы|бер|берші|маған|бізге|мен|бен|пен|және|осы|бұл|сол|туралы|бойынша|дейін|үстінде|үстіндегі|көргім|көру|келеді|барғым|керек|картаны|картада|әлем|әлемде|әлемдегі|атқылап|жатқан|жатыр|жатырған|тұр|тұрады|жауып|болып|соғып|ашшы|аш|тап|табыңыз|өтінемін|алдымен|содан|кейін|одан|ұшыру|ұшырулар|ұшырылады|адам|ал',
+    "hey|listen|say|tell|visit|show|me|us|fly|flying|take|bring|go|going|let|let's|lets|to|find|open|where|where's|is|it's|are|it|its|there|here|now|right|today|currently|in|into|of|the|on|over|above|at|from|for|and|or|a|an|any|about|make|create|prepare|give|need|want|wanna|i|i'd|i'm|i'll|we|you|would|could|can|like|love|please|pls|this|that|place|places|city|country|world|all|what|what's|whats|how|how's|do|does|did|get|see|look|zoom|big|bigger|smaller|between|with|than|first|then|next|after|finally|by|much|many|happening|erupting|active|upcoming|latest|recent|strong|sites?|cover|map|up|some|raining|snowing|there's|which|forest|nuclear",
   ].join('|')})$`,
 );
 /** A kind of places to be named one by one, or a place that is meant and not named: these are for the model. */
-const KIND = /столиц|астанас|астанала|capital|(?<![а-яё])сам(?:ый|ая|ое|ые|ых|ым)(?![а-яё])|(?<![а-яёәғқңөұүһі])ең(?![а-яёәғқңөұүһі])|(?<![a-z])(?:highest|biggest|largest|longest|deepest|famous|great|greatest|best|tallest|most)(?![a-z])|велик|известн|знаменит|крупнейш|главн|ұлы|үлкен|әйгілі|чудес|кереме|wonder|город(?:а|ам|ов|ами)(?![а-яё])|қалалар|cities|вершин|шыңдар|peaks|summits|mountains|стран(?:ы|ам)(?![а-яё])|елдер|countries|родин|океан/i;
+const KIND = /столиц|астанас|астанала|capital|(?<![а-яё])сам(?:ый|ая|ое|ые|ых|ым)(?![а-яё])|(?<![а-яёәғқңөұүһі])ең(?![а-яёәғқңөұүһі])|(?<![a-z])(?:highest|biggest|largest|longest|deepest|famous|great|greatest|best|tallest|most)(?![a-z])|велик|известн|знаменит|крупнейш|главн|ұлы|үлкен|әйгілі|чудес|кереме|wonder|город(?:а|ам|ов|ами)(?![а-яё])|қалалар|cities|вершин|шыңдар|peaks|summits|mountains|стран(?:ы|ам)(?![а-яё])|елдер|countries|родин/i;
 /** What is said of a name and written small beside it. */
-const GENERIC = /^(?:озер[оауе]|гор[аыуе]|рек[аиуе]|остров\S*|пустын\S+|море|моря|вулкан|водопад\S*|каньон\S*|полуостров\S*|пролив\S*|залив\S*|теңізі\S*|шыңы\S*|көлі\S*|тауы\S*|тауларын\S*|өзені\S*|шөлі\S*|аралы\S*|lake|mount|river|island|sea|desert|bay|gulf|falls)$/i;
+const GENERIC = /^(?:озер[оауе]|гор[аыуе]|рек[аиуе]|остров\S*|пустын\S+|море|моря|вулкан|водопад\S*|каньон\S*|полуостров\S*|пролив\S*|залив\S*|теңізі\S*|шыңы\S*|көлі\S*|тауы\S*|тауларын\S*|өзені\S*|шөлі\S*|аралы\S*|lake|mount|river|island|sea|desert|bay|gulf|falls|океан\S*|мұхит\S*|ocean)$/i;
+/** A small word inside a name. */
+const LINK = /^(?:of|the|de|da|do|dos|del|della|di|la|le|les|van|von|der|den|el|al|los|las|upon|under|на|ди|де|дель|ла)$/;
 /** "And" inside a name does not part it. */
 const PAIRS = /(босни\S*|тринидад\S*|антигуа|bosnia|trinidad|antigua) (?:и|and|мен|және) (?=\S)/gi;
 const JOINT = '\u2060';
@@ -110,7 +113,7 @@ export function forms(name: string): string[] {
     const put = (end: RegExp, ...to: string[]) => (end.test(word) ? to.map((x) => word.replace(end, x)) : []);
     return [
       word,
-      ...put(/у$/, 'а', ''), ...put(/ю$/, 'я', 'ь'), ...put(/(?<=[аяоуюеи])е$/, 'й'), ...put(/е$/, 'а', '', 'я'), ...put(/ии$/, 'ия'), ...put(/и$/, 'ь', 'я', 'а'), ...put(/ы$/, 'а'), ...put(/ой$/, 'а'), ...put(/ей$/, 'я'), ...put(/а$/, ''), ...put(/я$/, 'й', 'ь'), ...put(/ом$/, ''), ...put(/ем$/, 'ь', 'й'),
+      ...put(/у$/, 'а', ''), ...put(/ю$/, 'я', 'ь'), ...put(/(?<=[аяоуюеи])е$/, 'й'), ...put(/е$/, 'а', '', 'я'), ...put(/ии$/, 'ия'), ...put(/и$/, 'ь', 'я', 'а'), ...put(/ы$/, 'а'), ...put(/ой$/, 'а'), ...put(/ей$/, 'я'), ...put(/а$/, ''), ...put(/я$/, 'й', 'ь'), ...put(/ом$/, ''), ...put(/ем$/, 'ь', 'й'), ...put(/ах$/, 'ы', 'и'), ...put(/ях$/, 'и'), ...put(/(?<=ин|льп)$/, 'ы'),
       ...put(/(?:[дт][аеә]ғ[ыі]|[дт][аеә]г[ыі]|[дт][аеә]|[ғгқк][аеә]|[дтн][ыі]ң|[дтн][ыі]|[дтн][ае]н)$/, ''),
     ];
   };
@@ -147,10 +150,10 @@ export function readSimply(text: string): Read {
   const kind = KIND.test(text);
   const slipOf = TOPIC_WORDS.some(([, r]) => r.test(low)) ? null : slipped(text)?.word;
   let asked = ACTION_WORDS.find(([, r]) => r.test(low))?.[0];
-  // What names a topic or an action is not a part of a name, also when it is two words.
+  // What names a topic or an action is not a part of a name, also when it is two words: it parts them.
   let rest = text.replace(PAIRS, (m) => m.replaceAll(' ', JOINT));
   if (slipOf) rest = rest.replace(new RegExp(slipOf, 'i'), ' ');
-  rest = [...TOPIC_WORDS, ...ACTION_WORDS].reduce((s, [, r]) => s.replace(new RegExp(`[${LOWER}-]*(?:${r.source})[${LOWER}]*`, 'gi'), ' '), rest);
+  rest = [...TOPIC_WORDS, ...ACTION_WORDS].reduce((s, [, r]) => s.replace(new RegExp(`[${LOWER}-]*(?:${r.source})[${LOWER}]*`, 'gi'), ' ; '), rest);
   // "Лондон ба, Париж бе?"
   if (/\s(?:ба|бе|ма|ме|па|пе)\s*,.*\s(?:ба|бе|ма|ме|па|пе)(?:\s|[?!.]|$)/i.test(text)) asked ??= 'compare';
   // "Астанадан Алматыға": the way begins with the word that ends so.
@@ -160,9 +163,13 @@ export function readSimply(text: string): Read {
   let strange = false;
   let small = false;
   const named: { name: string; at: number }[] = [];
+  const add = (words: string[]) => {
+    const name = words.join(' ').replaceAll(JOINT, ' ');
+    if (name.length > 1) named.push({ name, at: text.indexOf(name) });
+  };
   for (const part of rest.split(several ? ENDS : PARTS)) {
     const list = part.replace(/[?!.«»"“”()]/g, ' ').split(/\s+/).filter(Boolean);
-    const known = (w: string) => FILLER.test(w.toLowerCase());
+    const known = (w: string) => FILLER.test(w.toLowerCase()) || (KIND.test(w) && !GENERIC.test(w));
     // The first word of a sentence is written with a capital letter too.
     const names = list.map((w) => CAPITAL.test(w) && !known(w));
     const first = names.indexOf(true);
@@ -172,14 +179,22 @@ export function readSimply(text: string): Read {
       // "Озеро Балхаш", "Каспий теңізі".
       const from = first > 0 && GENERIC.test(list[first - 1]!) ? first - 1 : first;
       const to = GENERIC.test(list[end + 1] ?? '') ? end + 1 : end;
-      kept = list.slice(from, to + 1).filter((w, i, all) => !(i > 0 && i < all.length - 1) || !/^(?:сейчас|now|қазір)$/i.test(w));
+      kept = [];
+      // "Rostov-on-Don" and "Isle of Man" are one name; any other small word stands between two.
+      for (const [i, w] of list.slice(from, to + 1).entries()) {
+        if (names[from + i] || GENERIC.test(w) || LINK.test(w)) kept.push(w);
+        else {
+          add(kept);
+          kept = [];
+          if (!known(w)) strange = true;
+        }
+      }
       if (list.some((w, i) => (i < from || i > to) && !known(w))) strange = true;
     } else {
       kept = list.filter((w) => !known(w));
       if (kept.length) small = true;
     }
-    const name = kept.join(' ').replaceAll(JOINT, ' ');
-    if (name.length > 1) named.push({ name, at: text.replaceAll(JOINT, ' ').indexOf(name) });
+    add(kept);
   }
   // Small words beside names that stand out are words, not names.
   let list = named.some((n) => CAPITAL.test(n.name)) ? named.filter((n) => /[A-ZА-ЯЁӘҒҚҢӨҰҮҺІ]/.test(n.name)) : named;
@@ -203,7 +218,12 @@ export const guess = (text: string): Plan | null => readSimply(text).plan;
 const TALK = /^(?:привет|здравствуй|добр(?:ый|ое|ой) (?:день|утро|вечер)|пока(?!ж)|спасибо|благодар|кто ты|ты кто|как дела|как тебя|расскажи (?:анекдот|сказк|шутк|стих)|напиши|сочини|переведи|реши|сәлем|салем|рақмет|рахмет|қалайсың|қайырлы|сен кім|жаз(?:ып)?\s|hello|hi(?![a-z])|hey(?![a-z])|thank|good (?:morning|evening|afternoon|night)|who are you|how are you|tell me a (?:joke|story)|write|translate|solve|bye)/i;
 
 /** What needs no model at all: a small one tells some of it wrongly although it is well known. */
-function certain(text: string, lang: Language): Plan | null {
+function certain(text: string, lang: Language, simple: Plan | null): Plan | null {
+  const land = simple?.do === 'fly' && simple.places.length === 1 ? simple.places[0]! : null;
+  if (land && /столиц[аыуе](?![а-яё])|астанасы|(?<![a-z])capital(?![a-z])/i.test(text)) {
+    const city = capitalOf(forms(land), lang);
+    if (city) return { do: 'fly', places: [city], topic: null };
+  }
   if (!/столиц|астаналар|capitals/i.test(text) || !/центральн\S* ази|средн\S* ази|орта\S* азия|central asia/i.test(text)) return null;
   const names: Record<Language, string[]> = { ru: ['Астана', 'Бишкек', 'Ташкент', 'Душанбе', 'Ашхабад'], kk: ['Астана', 'Бішкек', 'Ташкент', 'Душанбе', 'Ашхабад'], en: ['Astana', 'Bishkek', 'Tashkent', 'Dushanbe', 'Ashgabat'] };
   return { do: 'tour', places: names[lang], topic: null };
@@ -214,7 +234,7 @@ const isPlan = (v: unknown): v is Plan => !!v && typeof v === 'object' && Array.
 export async function understand(text: string, lang: Language, signal: AbortSignal): Promise<Understood> {
   const simple = readSimply(text);
   const idle = TALK.test(text.trim()) && !simple.plan?.topic;
-  const sure = certain(text, lang) ?? (simple.sure ? simple.plan : null);
+  const sure = certain(text, lang, simple.plan) ?? (simple.sure ? simple.plan : null);
   if (sure || idle) return { plan: idle ? null : sure, ms: null, down: null };
   try {
     const { plan, ms } = await api<{ plan: unknown; ms: number }>('/assistant/plan', { method: 'POST', body: { text: text.slice(0, 300) }, signal });
@@ -239,14 +259,15 @@ export function stands(name: string, text: string): boolean {
 }
 
 /** A small model may miss what stands there in plain words, and may tell of what does not. What the words say goes first. */
-export function mend(text: string, said: Plan, { plan: simple, asked, strange, kind }: Read): Plan | null {
+export function mend(text: string, said: Plan, { plan: simple, asked, kind }: Read): Plan | null {
   // What is only meant and not named, "the capital of France", is what a model is good for.
   const told = said.places.filter((p) => kind || stands(p, text));
   const plain = (simple?.places ?? []).filter((p) => CAPITAL.test(p) || /\s[A-ZА-ЯЁӘҒҚҢӨҰҮҺІ]/.test(p));
   const places = !kind && plain.length && plain.length !== told.length ? plain : told;
   if (asked === 'report') return { do: 'report', places: places.slice(0, 1), topic: null };
   const own = topicOf(text);
-  const topic = own ?? (strange || !said.places.length ? said.topic : null);
+  // Beside a place that is named it often adds one that nobody has asked for.
+  const topic = own ?? (said.places.length ? null : said.topic);
   if (!places.length && !topic) return null;
   // The model has named only what does not stand there, and no word tells of a topic.
   if (!places.length && said.places.length && !own) return null;

@@ -67,14 +67,20 @@ function countries(): Promise<Statistics | null> {
 
 /** Nothing alike is worse than nothing: "Everest" must not lead to Everett. */
 const LEAST = 0.78;
+/** So well known that no other case of the word is looked for. */
+const CERTAIN = 0.9;
+const known = (hits: readonly Hit[]) => hits.find((h) => NOTABLE.has(h.class))?.score ?? (hits.length ? LEAST : 0);
 export async function find(name: string, lang: Language, topic: Topic | null, signal: AbortSignal): Promise<Place | null> {
   const dataset = datasets.get().current;
   if (!dataset) return null;
   const ask = async (q: string) => (await search({ q, lang, limit: 6, dataset: dataset.id }, signal)).filter((h) => h.score >= LEAST);
   const [as, ...others] = forms(name);
   let hits = await ask(as!);
-  // Only when the word itself is nobody's name; a guess has to be exact.
-  if (!hits.length) hits = (await Promise.all(others.map((q) => ask(q).catch(() => [])))).map((l) => l.filter((h) => NOTABLE.has(h.class))).find((l) => l.length) ?? [];
+  // "В Астане" is of the capital, although a small town far away is called just so.
+  if (others.length && !(hits[0] && hits[0].score >= CERTAIN)) {
+    const lists = await Promise.all(others.map((q) => ask(q).catch(() => [])));
+    hits = [hits, ...lists.map((l) => l.filter((h) => NOTABLE.has(h.class)))].reduce((a, b) => (known(b) > known(a) + 0.03 ? b : a));
+  }
   const hit = (topic === 'volcanoes' && hits.find(isSummit)) || likeliest(hits);
   if (!hit) return null;
   const place: Place = { name: hit.name || name, at: hit.position, class: hit.class, bounds: hit.bbox, land: null };
