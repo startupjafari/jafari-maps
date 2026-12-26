@@ -29,15 +29,15 @@ export async function copy(text: string, done = t().app.copied) {
 }
 
 /** The system sheet on touch devices, the clipboard elsewhere. */
-export async function share(title: string) {
+export async function share(title: string, url = location.href, copied = t().object.linkCopied) {
   if (navigator.share && matchMedia('(pointer: coarse)').matches) {
     try {
-      return await navigator.share({ title, url: location.href });
+      return await navigator.share({ title, url });
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') return;
     }
   }
-  await copy(location.href, t().object.linkCopied);
+  await copy(url, copied);
 }
 
 export function download(name: string, content: string, type: string) {

@@ -4,15 +4,18 @@ import { ArrowUp, Download, FileText, Pause, Play, RotateCcw, SkipForward, Spark
 import { type CSSProperties, type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { useLang } from '../../i18n';
 import { nanoDict } from '../../i18n/nano';
+import { keepDict } from '../../i18n/nano-story';
 import { num } from '../../i18n/plural';
 import { api } from '../../lib/api';
+import { nav, useNav } from '../../lib/nav';
 import { useMap } from '../../map/controller';
 import { followCatalog } from '../layers/store';
 import { dropReport, useReport } from '../report/store';
 import AnswerCard from './AnswerCard';
 import { type Fact, factText } from './facts';
-import { PEAKS, type Plan, WONDERS } from './plan';
-import { again, closeNano, halt, isMoving, leaveShow, pause, show, skip } from './show';
+import KeepButtons, { SavedList } from './KeepButtons';
+import { samplesOf } from './samples';
+import { again, closeNano, halt, isMoving, leaveShow, openLinked, pause, show, skip } from './show';
 import OwnFile, { OwnOnMap, OwnPlate } from './OwnFile';
 import { nano, type Stop, useNano } from './store';
 import VoiceButtons, { VoiceSwitch } from './VoiceButtons';
@@ -23,6 +26,13 @@ import './nano.css';
 /** Jafari Nano over the map: a line to ask in, and the words of the show. */
 export default function NanoOnMap() {
   const open = useNano((s) => s.open);
+  const map = useMap();
+  const linked = useNav((n) => n.ask);
+  useEffect(() => {
+    if (!map || !linked) return;
+    nav.set({ ask: null });
+    openLinked(linked);
+  }, [map, linked]);
   return open ? <Nano /> : null;
 }
 
@@ -85,25 +95,12 @@ function Thinking({ looking }: { looking: boolean }) {
   );
 }
 
-const SAMPLES: readonly ['quakes' | 'peaks' | 'fires' | 'compare' | 'wonders' | 'satellites', Plan | null][] = [
-  ['quakes', null],
-  ['peaks', null],
-  ['fires', { do: 'show', places: [], topic: 'fires' }],
-  ['wonders', null],
-  ['compare', null],
-  ['satellites', { do: 'show', places: [], topic: 'satellites' }],
-];
-/** The names of the places in the examples, so that these need no model. */
-const PLACES: Partial<Record<(typeof SAMPLES)[number][0], Record<Language, string[]>>> = {
-  quakes: { ru: ['Япония'], kk: ['Жапония'], en: ['Japan'] },
-  compare: { ru: ['Алматы', 'Астана'], kk: ['Алматы', 'Астана'], en: ['Almaty', 'Astana'] },
-};
-
 function Ask() {
   const lang = useLang();
   const d = nanoDict[lang];
-  const { problem, down, phase, ms } = useNano((s) => s);
-  const [text, setText] = useState(misheard);
+  const { problem, down, phase, ms, draft } = useNano((s) => s);
+  const [text, setText] = useState(() => draft || misheard());
+  useEffect(() => void (draft && setText(draft)), [draft]);
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => field.current?.focus({ preventScroll: true }), []);
   const send = () => {
@@ -113,15 +110,9 @@ function Ask() {
     setText('');
     void show(what);
   };
-  const sample = (id: (typeof SAMPLES)[number][0], plan: Plan | null) => {
-    const words = d.samples[id];
-    if (id === 'peaks') return void show(words, { names: words, list: PEAKS });
-    if (id === 'wonders') return void show(words, { names: words, list: WONDERS });
-    const places = PLACES[id]?.[lang];
-    void show(words, plan ?? { do: id === 'compare' ? 'compare' : 'show', places: places ?? [], topic: id === 'quakes' ? 'quakes' : null });
-  };
   return (
     <div className="nano__ask">
+      {draft && draft === text && <p className="nano__note" role="status">{keepDict[lang].linked}</p>}
       {problem && <p className="nano__problem" role="alert">{typeof problem === 'string' ? d[problem] : 'say' in problem ? problem.say : d.notFound(problem.missing)}</p>}
       <form
         className="nano__line"
@@ -162,15 +153,18 @@ function Ask() {
         <IconButton label={d.close} icon={X} onClick={closeNano} />
       </form>
       {phase === 'idle' && (
-        <ul className="nano__samples" aria-label={d.examples}>
-          {SAMPLES.map(([id, plan]) => (
-            <li key={id}>
-              <button type="button" onClick={() => sample(id, plan)}>
-                {d.samples[id]}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          <SavedList />
+          <ul className="nano__samples" aria-label={d.examples}>
+            {samplesOf(lang).map(({ text, ready }) => (
+              <li key={text}>
+                <button type="button" onClick={() => void show(text, ready)}>
+                  {text}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
       {down ? <p className="nano__note">{d.rules}</p> : ms !== null && phase === 'done' && <p className="nano__note">{d.understood(num(lang, ms / 1000, 1, 1))}</p>}
     </div>
@@ -237,6 +231,7 @@ function Words() {
             {text && !making.step && (
               <IconButton label={d.again} icon={RotateCcw} onClick={again} />
             )}
+            {!making.step && <KeepButtons />}
           </>
         ) : (
           <>

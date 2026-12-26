@@ -9,6 +9,7 @@ import { useMap } from '../../map/controller';
 import { useReport } from '../report/store';
 import type { Place } from './facts';
 import { makeRoom } from './room';
+import KeepButtons from './KeepButtons';
 import { again, halt, show } from './show';
 import { useNano } from './store';
 import type { Answer } from './turns';
@@ -103,6 +104,7 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
           </Button>
         )}
         {showing ? <IconButton label={d.stop} icon={X} onClick={halt} /> : <IconButton label={d.again} icon={RotateCcw} onClick={again} />}
+        {!showing && <KeepButtons />}
         <IconButton label={d.copy} icon={Copy} onClick={() => void copy(asText(answer, d.model), d.copied)} />
       </div>
     </article>

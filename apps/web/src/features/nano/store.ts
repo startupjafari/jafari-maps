@@ -3,6 +3,7 @@ import type { NanoDict } from '../../i18n/nano';
 import { createStore, useStore } from '../../lib/store';
 import type { Answer } from './turns';
 import type { Fact, Place } from './facts';
+import type { Ask } from './saved';
 
 /** One place of the show, with what is said there. */
 export interface Stop {
@@ -36,7 +37,11 @@ interface State {
   events: readonly Happening[];
   /** Said in words instead of the numbers of a stop. */
   answer: Answer | null;
+  /** What was shown, to be kept or passed on; `null`: nothing that could be said again. */
+  ask: Ask | null;
+  /** Stands in the line and waits for the user. */
+  draft: string;
 }
-export const START: State = { open: false, phase: 'idle', text: '', stops: [], index: 0, there: false, paused: false, versus: false, problem: null, ms: null, down: false, events: [], answer: null };
+export const START: State = { open: false, phase: 'idle', text: '', stops: [], index: 0, there: false, paused: false, versus: false, problem: null, ms: null, down: false, events: [], answer: null, ask: null, draft: '' };
 export const nano = createStore<State>(START);
 export const useNano = <R>(select: (s: State) => R) => useStore(nano, select);

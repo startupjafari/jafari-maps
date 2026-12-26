@@ -1,0 +1,14 @@
+/* Requests that were kept, beside the examples. */
+.nano__samples.nano__saved { max-height: 104px; overflow-y: auto; scrollbar-width: thin; }
+.nano__saved button { display: flex; align-items: center; gap: 8px; min-width: 44px; justify-content: center; }
+.nano__saved svg { flex: none; color: var(--jf-brand-text); }
+.nano__saved span { overflow: hidden; max-width: 260px; text-overflow: ellipsis; white-space: nowrap; }
+.nano__star[aria-pressed='true'] svg { fill: currentcolor; }
+.nano__edit { display: grid; gap: 10px; justify-self: center; width: min(520px, 100%); padding: 12px; border: 1px solid var(--jf-border-strong); border-radius: 20px; background: var(--jf-surface); color: var(--jf-text); box-shadow: var(--jf-shadow-md); }
+.nano__edit ul { display: grid; gap: 6px; max-height: 38vh; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.nano__edit li { display: flex; align-items: center; gap: 6px; }
+.nano__edit input { flex: 1; min-width: 0; min-height: 44px; }
+.nano__done { display: inline-flex; align-items: center; justify-self: end; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 999px; background: var(--jf-brand); color: var(--jf-brand-fg); font-weight: 600; }
+@media (max-width: 719px) {
+  .nano__samples.nano__saved { max-height: none; overflow-y: hidden; }
+}

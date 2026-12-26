@@ -24,12 +24,14 @@ import { readSite } from './ask-site';
 import { readStory } from './ask-story';
 import { readWatch } from './ask-watch';
 import { moveShots, WHOLE } from './camera';
-import { readDialogue } from './dialogue';
+import { readDialogue, readTalk } from './dialogue';
 import { eventName, type Fact, factsOf, find, happenings, magnitude, nearestHour, type Place, weatherAt } from './facts';
 import { hourOf, type Light } from './light';
 import { readOwn } from './own';
-import { type Known, type Plan, type Topic, understand } from './plan';
+import { type Known, type Plan, readSimply, type Topic, understand } from './plan';
 import { makeRoom, panelRoom, roomFor } from './room';
+import { sampleOf } from './samples';
+import { type Ask, cleanText, portable } from './saved';
 import { nano, type Problem, START, type Stop } from './store';
 import { turn } from './turn';
 import type { Doing, Reader, Turn } from './turns';
@@ -330,6 +332,8 @@ const fail = (problem: Problem) => nano.set({ phase: 'idle', problem, stops: [] 
 
 /** The first that knows the request takes it. */
 const READERS: readonly Reader[] = [readWatch, readDay, readMine, readOwn, readSite, readStory, readHistory, readDialogue, readQuestion];
+/** What these find out is about the user: it is not passed on. */
+const OWN: ReadonlySet<Reader> = new Set([readWatch, readMine, readOwn]);
 /** The last request that was shown; forgotten when Nano is closed. */
 let last: Turn | null = null;
 const ROUTE = 'nano-route';
@@ -343,12 +347,16 @@ export const again = () => asked && void show(...asked);
 type Asked = Plan & { known?: readonly (Place | undefined)[]; light?: Light };
 
 /** From the words to the end of the show. `ready`: a plan or places that need no thinking. */
-export async function show(text: string, ready?: Asked | { names: string; list: readonly Known[] }) {
+/** `ask`: how it is kept, when that is known. */
+export async function show(text: string, ready?: Asked | { names: string; list: readonly Known[] }, ask?: Ask) {
   const { map } = mapState.get();
   if (!map) return;
   leaveShow();
   const previous = asked;
-  asked = [text, ready];
+  // Words of an example mean the same wherever they come from.
+  ready ??= sampleOf(text);
+  ask ??= { text, ...(ready && 'do' in ready && !sampleOf(text) && { plan: portable(ready) }) };
+  asked = [text, ready, ask];
   const said = nano.get();
   // What came from a file of the user is not passed on.
   const before = last && { ...last, stops: said.stops.filter((s) => !s.place?.facts), answer: said.answer?.own ? null : said.answer };
@@ -356,7 +364,7 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
   run = mine;
   const { signal } = mine;
   const lang = settings.get().language;
-  nano.set({ ...START, open: true, down: nano.get().down, text, phase: 'thinking' });
+  nano.set({ ...START, open: true, down: nano.get().down, text, ask, phase: 'thinking' });
   document.documentElement.toggleAttribute('data-show', true);
   lift(map, 'words');
   let turning: Promise<void> = Promise.resolve();
@@ -427,7 +435,12 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
         await perform(map, places.map((x) => sceneOf(x, topic, lang)), signal, versus);
       },
       run(plan, known, light) {
-        asked = [text, { ...plan, known, light }];
+        // "And in Rome?" says nothing without what was before it.
+        const alone = readTalk(text, null);
+        const whole = alone?.do === 'plan' && alone.plan.places.length === plan.places.length;
+        ask = { text, ...(!whole && { plan: portable({ ...plan, light }) }) };
+        nano.set({ ask });
+        asked = [text, { ...plan, known, light }, ask];
         return carry(plan, known, light);
       },
       answer: (answer) => {
@@ -462,7 +475,7 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
         if (!played) return doing.say('nothing');
         const next = said.index + (to === 'back' ? -1 : 1);
         if (next < 0 || next >= played.scenes.length) return doing.say(next < 0 ? 'first' : 'last');
-        nano.set({ text: said.text });
+        nano.set({ text: said.text, ask: said.ask });
         await perform(map, played.scenes, signal, played.versus, next, to === 'on' ? undefined : next + 1);
       },
       say(what) {
@@ -480,7 +493,13 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
     const finish = () => {
       if (!signal.aborted && !nano.get().problem) nano.set({ phase: 'done', there: true });
     };
-    const act = ready ? null : (READERS.map((r) => r(text, lang, before)).find((x) => x) ?? null);
+    let act: ReturnType<Reader> = null;
+    for (const r of ready ? [] : READERS) {
+      act = r(text, lang, before);
+      if (!act) continue;
+      if (OWN.has(r)) nano.set({ ask: (ask = { ...ask, own: true }) });
+      break;
+    }
     if (act) {
       nano.set({ phase: 'looking' });
       await act(doing);
@@ -491,7 +510,7 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
     if (signal.aborted) return;
     nano.set({ ms: read.ms, down: read.down ?? nano.get().down, phase: 'looking' });
     if (!read.plan) return (await answerFreely(doing)) ? finish() : fail('notUnderstood');
-    asked = [text, read.plan];
+    asked = [text, read.plan, ask];
     // The least of a pause: a planet that only twitches is worse than one that turns.
     if (!ready) await wait(still() ? 0 : 500, signal);
     await carry(read.plan, ready?.known, ready?.light);
@@ -506,6 +525,22 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
       document.documentElement.toggleAttribute('data-show', false);
     }
   }
+}
+
+/** A request of a link is run at once only when it is plainly a show: nothing of the user, no model and no file to be made. */
+const isPlain = (text: string, lang: Language) => {
+  if (sampleOf(text) || readStory(text, lang, null) || readHistory(text, lang, null)) return true;
+  if (READERS.some((r) => r(text, lang, null))) return false;
+  const { sure, plan } = readSimply(text);
+  return sure && plan!.do !== 'report';
+};
+/** The words are of somebody else: only text, and it is seen before anything is done with it. */
+export function openLinked(link: string) {
+  const text = cleanText(link);
+  if (!text) return;
+  if (isPlain(text, settings.get().language)) return void show(text);
+  leaveShow();
+  nano.set({ ...START, open: true, draft: text });
 }
 
 /** The greatest ones that are not all at the same place: a swarm of aftershocks is one stop. */

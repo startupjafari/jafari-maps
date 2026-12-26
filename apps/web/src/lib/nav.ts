@@ -66,6 +66,8 @@ export interface Nav {
   flyer: Flyer | null;
   /** `null`: nothing is counted. */
   hexes: Hexes | null;
+  /** A request to Jafari Nano that came with a link. Read once: the address does not keep it. */
+  ask: string | null;
 }
 
 /** Parts that are being built: an address cannot open them. A part that is ready leaves the list. */
@@ -106,6 +108,7 @@ export const EMPTY: Nav = {
   sky: { satellites: false, aircraft: false, ships: false },
   flyer: null,
   hexes: null,
+  ask: null,
 };
 
 const point = (s: string | undefined): LngLat | null => {
@@ -179,6 +182,7 @@ export function parse(hash: string): Nav {
   nav.here = point(p.get('here') ?? undefined);
   nav.dataset = p.get('d')?.slice(0, 64) || null;
   nav.q = (p.get('q') ?? '').slice(0, 200);
+  nav.ask = p.get('ask')?.slice(0, 1200) || null;
   nav.profile = PROFILES.find((x) => x === p.get('by')) ?? 'car';
   nav.avoid = AVOID.filter((x) => p.get('no')?.split(',').includes(x));
   // `truck=height,width,length,weight,axle_load,hazmat`; an empty place is a typical value.
