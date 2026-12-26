@@ -21,7 +21,7 @@ import { report } from './store';
 
 const NEARBY = ['education', 'health', 'pharmacies', 'shops', 'food', 'finance', 'transit', 'parks', 'sport', 'fuel', 'government', 'tourism'];
 
-const fontOf = async (url: string) => {
+export const fontOf = async (url: string) => {
   const r = await fetch(url);
   if (!r.ok) throw new Error(`font: ${r.status}`);
   return readFont(new Uint8Array(await r.arrayBuffer()));

@@ -370,6 +370,17 @@ impl Engine {
         self.core.forecast(id, lon_lat)
     }
 
+    /// The same for many places at once, `None` for one outside the model.
+    /// `need`: which fields, and of which time.
+    pub fn forecasts(
+        &self,
+        id: &str,
+        places: &[[f64; 2]],
+        need: impl Fn(&str, i64) -> bool,
+    ) -> Result<Vec<Option<Forecast>>> {
+        self.core.forecasts(id, places, need)
+    }
+
     /// Colours of the north and the south pole in a picture for just ahead: the
     /// Mercator world has no tiles there. In the order of its layers.
     pub fn poles(&self, id: &str) -> Result<Vec<Option<[String; 2]>>> {

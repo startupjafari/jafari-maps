@@ -1,0 +1,25 @@
+/* What Nano watches, and what is new near it. */
+.watch { display: grid; gap: 6px; min-width: 0; }
+.watch p { margin: 0; color: var(--jf-text-secondary); }
+.watch ul { display: grid; margin: 0; padding: 0; list-style: none; }
+.watch li { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 0; border-bottom: 1px solid var(--jf-border); }
+.watch li:last-child { border-bottom: 0; }
+.watch li div { display: grid; flex: 1; gap: 2px; min-width: 0; text-align: left; }
+.watch li strong { font-size: 15px; overflow-wrap: anywhere; }
+.watch li span { color: var(--jf-text-secondary); font-size: 13px; overflow-wrap: anywhere; }
+.nano__panel > .watch--news { flex: none; margin: 14px 20px 0; padding: 10px 14px; border: 1px solid var(--jf-border-strong); border-radius: 14px; background: var(--jf-warning-soft); }
+.watch--news header { display: flex; align-items: center; gap: 8px; }
+.watch--news header strong { flex: 1; }
+.watch--news li { padding: 0; }
+.watch--news li button { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 44px; padding: 6px 0; color: var(--jf-text); }
+.watch--news ul { max-height: 30vh; overflow-y: auto; }
+.nano__panel > .watch--brief { padding: 2px 14px; background: none; }
+/* The answer keeps its room: of the table only its name is left. */
+.nano__panel:has(> .watch--news):has(.nano__answer) .own:not(.own--card) .own__body > :not(header) { display: none; }
+.brief { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--jf-border); }
+.brief h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 600; }
+.brief h3 svg { color: var(--jf-brand-text); }
+.brief p { margin: 0; color: var(--jf-text-secondary); font-size: 13px; line-height: 1.45; }
+.brief > .jm-btn { justify-self: start; }
+.brief__do { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.brief__days { display: flex; flex-wrap: wrap; gap: 4px; }

@@ -40,6 +40,9 @@ struct Warning {
     pressure: Option<f64>,
     last: bool,
     ahead: Vec<Fix>,
+    /// How far winds of 34 knots reach now, nautical miles: north-east,
+    /// south-east, south-west, north-west.
+    gale: Option<[f64; 4]>,
     center: &'static str,
 }
 
@@ -73,6 +76,16 @@ fn place(line: &str) -> Option<Point> {
         let lon = side(w[1].trim_end_matches(['.', ',']), 'E', 'W')?;
         geometry::position(lon, lat).ok()
     })
+}
+
+/// `120NE 100SE  60SW  90NW.`: a circle cut into four.
+fn quadrants(l: &str) -> Option<[f64; 4]> {
+    let of = |side: &str| {
+        let mut words = l.split_whitespace();
+        let w = words.find_map(|w| w.trim_end_matches('.').strip_suffix(side))?;
+        w.trim_start_matches('.').parse::<f64>().ok()
+    };
+    Some([of("NE")?, of("SE")?, of("SW")?, of("NW")?])
 }
 
 /// Basin of a letter behind the number of a storm.
@@ -116,6 +129,8 @@ fn jtwc(t: &str) -> Option<Warning> {
 
     let mut fixes: Vec<Fix> = Vec::new();
     let mut gust = None;
+    let mut gale: Vec<f64> = Vec::new();
+    let mut of_gale = false;
     // Remarks have positions of other hours.
     for l in t.split("REMARKS:").next()?.lines() {
         if let Some((at, rest)) = l.split_once(" --- ") {
@@ -131,6 +146,13 @@ fn jtwc(t: &str) -> Option<Warning> {
             if fixes.len() == 1 {
                 gust = after(l, "GUSTS");
             }
+        } else if fixes.len() == 1 && l.contains(" QUADRANT") {
+            // The first of four lines says of which wind they are.
+            if l.contains("RADIUS OF") {
+                of_gale = l.contains("RADIUS OF 034 KT");
+            }
+            let miles = l.rsplit(" - ").next().and_then(|r| after(r, ""));
+            gale.extend(miles.filter(|_| of_gale));
         }
     }
     let words = t.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -147,6 +169,7 @@ fn jtwc(t: &str) -> Option<Warning> {
         pressure,
         last: words.contains("FINAL WARNING"),
         ahead: fixes.split_off(1),
+        gale: gale.try_into().ok(),
         center: "JTWC",
     })
 }
@@ -189,7 +212,7 @@ fn nhc(t: &str) -> Option<Warning> {
 
     let mut now: Option<Fix> = None;
     let mut ahead: Vec<Fix> = Vec::new();
-    let (mut gust, mut pressure) = (None, None);
+    let (mut gust, mut pressure, mut gale) = (None, None, None);
     for l in &lines {
         let when = |word: &str| {
             let w = l.split_once(word)?.1.split_whitespace().next()?;
@@ -213,6 +236,8 @@ fn nhc(t: &str) -> Option<Warning> {
         } else if let Some(v) = after(l, "MAX SUSTAINED WINDS") {
             gust = after(l, "GUSTS TO");
             now = now.map(|f| Fix { wind: Some(v), ..f });
+        } else if l.starts_with("34 KT") && ahead.is_empty() {
+            gale = gale.or(quadrants(l.trim_start_matches("34 KT")));
         } else if let Some(v) = after(l, "MAX WIND")
             && let Some(f) = ahead.last_mut()
         {
@@ -228,6 +253,7 @@ fn nhc(t: &str) -> Option<Warning> {
         pressure,
         last: t.contains("THIS IS THE LAST FORECAST/ADVISORY"),
         ahead,
+        gale,
         center: "NOAA NHC",
     })
 }
@@ -329,6 +355,10 @@ fn storm(w: Option<&Warning>, t: Option<&Track>, cones: &[Cone], out: &mut Vec<(
         out.push((Value::Object(r), shape));
     };
     let speed = |knots: Option<f64>| knots.map(|k| (k * MS).round());
+    let reach = |miles: [f64; 4]| {
+        let km = miles.map(|m| format!("{:.0}", m * 1.852));
+        miles.iter().any(|m| *m > 0.0).then(|| km.join("/"))
+    };
 
     // A forecast that is older than the storm's place by a day is no news.
     let from = w.filter(|w| now.at - w.now.at < KNOWN);
@@ -348,6 +378,7 @@ fn storm(w: Option<&Warning>, t: Option<&Track>, cones: &[Cone], out: &mut Vec<(
             "knots": now.wind, "wind": speed(now.wind),
             "gust": speed(fresh.and_then(|w| w.gust)),
             "pressure": fresh.and_then(|w| w.pressure),
+            "gale": fresh.and_then(|w| w.gale).and_then(reach),
             "wind_24": later(24), "wind_48": later(48), "wind_72": later(72),
             "center": w.map_or("NASA EONET", |w| w.center),
         }),

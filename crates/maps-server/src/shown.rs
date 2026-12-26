@@ -10,7 +10,7 @@
 
 use crate::App;
 use crate::auth::Principal;
-use crate::store::{LayerAccess, SourceAccess, StoreError, Theme};
+use crate::store::{LayerAccess, Reader, SourceAccess, StoreError, Theme};
 use dataengine::SourceState;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -53,11 +53,21 @@ impl State {
     }
 
     fn allows(&self, access: Option<&LayerAccess>, p: &Principal) -> bool {
+        access.is_none() || p.org().is_ok_and(|org| self.lets(access, org, &p.reader()))
+    }
+
+    fn lets(&self, access: Option<&LayerAccess>, org: &str, who: &Reader) -> bool {
         let Some(a) = access else { return true };
         // The role of an owner opens every layer, but only at home.
-        p.org()
-            .is_ok_and(|org| Some(org) == self.first_org.as_deref())
-            && a.allows(&p.reader())
+        Some(org) == self.first_org.as_deref() && a.allows(who)
+    }
+
+    /// What somebody would see who is not here now.
+    pub fn sources_for(&self, org: &str, who: &Reader) -> Vec<Arc<SourceState>> {
+        let all = self.sources.iter();
+        all.filter(|s| self.lets(effective(s, &self.access).as_ref(), org, who))
+            .cloned()
+            .collect()
     }
 
     fn source(&self, id: &str, p: &Principal) -> Option<&Arc<SourceState>> {

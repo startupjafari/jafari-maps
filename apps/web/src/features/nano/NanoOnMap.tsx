@@ -24,6 +24,7 @@ import { nano, type Stop, useNano } from './store';
 import VoiceButtons, { VoiceSwitch } from './VoiceButtons';
 import Waiting from './Waiting';
 import { stopListening } from './voice-listen';
+import { WatchPlate } from './WatchOnMap';
 import { misheard, stopSpeaking } from './voice-speak';
 import './nano.css';
 
@@ -74,6 +75,7 @@ function Nano() {
       {busy && <Waiting />}
       <div className="nano__body">
         <div className="nano__panel">
+          {!busy && <WatchPlate />}
           {busy ? null : answer ? <AnswerCard answer={answer} /> : phase === 'show' || phase === 'done' ? <Words /> : null}
           {!busy && (phase === 'idle' || phase === 'done') && <OwnPlate />}
         </div>

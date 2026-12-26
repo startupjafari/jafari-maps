@@ -20,6 +20,10 @@ async fn backup_restore_and_key_rotation() {
         c.post("/api/v1/layers", point_layer("Layer")).await.status,
         201
     );
+    let plan = briefs::plan(true, &[]);
+    assert_eq!(c.json("PUT", briefs::PLAN, plan.clone()).await.status, 200);
+    briefs::hour_comes(&s);
+    assert_eq!(briefs::make(&s.handle.app).await, 1);
 
     let (cfg, out) = (s.config.clone(), s.dir.path().join("backups/one"));
     let (c1, o1) = (cfg.clone(), out.clone());
@@ -55,12 +59,12 @@ async fn backup_restore_and_key_rotation() {
 
     // A new key; the old one stays because the backup needs it.
     let c1 = cfg.clone();
-    // Two secrets, two places, name and body of one layer.
+    // Two secrets, two places, name and body of one layer, a plan and a brief.
     assert_eq!(
         blocking(move || backup::rotate_keys(&c1, false))
             .await
             .unwrap(),
-        6
+        8
     );
     let handle = start(cfg.clone()).await.unwrap();
     let mut c = Client {
@@ -74,6 +78,10 @@ async fn backup_restore_and_key_rotation() {
         2,
         "sessions and data survive: {list}"
     );
+    assert_eq!(c.get(briefs::PLAN).await.json()["plan"], plan);
+    let days = c.get("/api/v1/briefs").await.json();
+    let brief = format!("/api/v1/briefs/{}", days[0]["day"].as_str().unwrap());
+    assert_eq!(c.get(&brief).await.json()["objects"], 1);
     handle.shutdown().await;
 
     let (c1, o1) = (cfg.clone(), out.clone());

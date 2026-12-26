@@ -218,7 +218,7 @@ async fn pictures_of_a_file_by_days() {
 }
 
 /// One time of the part of the world with Kazakhstan, as a package brings it.
-fn forecast_file(d: &dataengine::definition::Definition, run: i64) -> String {
+pub(super) fn forecast_file(d: &dataengine::definition::Definition, run: i64) -> String {
     let g = d.grid.as_ref().unwrap();
     let at = run + 6 * 3600;
     let mut out = vec![

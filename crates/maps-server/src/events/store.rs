@@ -122,6 +122,32 @@ impl Default for TrackSettings {
     }
 }
 
+/// When somebody wants a brief, and of what. Encrypted: it tells what they
+/// care about and where they live.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BriefPlan {
+    /// By the clock of the person, 0 to 23.
+    pub hour: u8,
+    /// East of UTC. The server has no list of time zones: the page tells the
+    /// new one when the clocks there have changed.
+    pub offset_minutes: i32,
+    /// What the page calls the zone, `Asia/Almaty`; only shown.
+    pub zone: String,
+    /// The saved places.
+    pub places: bool,
+    /// Layers of the organization.
+    pub layers: Vec<String>,
+}
+
+/// What was near the places on one day.
+#[derive(Clone, Debug)]
+pub struct Brief {
+    /// By the clock of the person, `2026-12-27`.
+    pub day: String,
+    pub created: i64,
+    pub body: serde_json::Value,
+}
+
 /// The rules of [`crate::store::Store`] hold here too: every query is
 /// restricted by the organization, and changes come with their audit event.
 pub trait EventStore {
@@ -172,4 +198,28 @@ pub trait EventStore {
     fn track_settings(&self, org: &str) -> Result<TrackSettings>;
     fn track_settings_all(&self) -> Result<Vec<(String, TrackSettings)>>;
     fn track_settings_set(&self, org: &str, s: TrackSettings, e: AuditEvent) -> Result<()>;
+
+    /// Of this person only; nobody else can ask for it, not even an owner.
+    fn brief_plan(&self, org: &str, user: &str) -> Result<Option<BriefPlan>>;
+    /// Creates or replaces. `next`: when the first one is made.
+    fn brief_plan_set(
+        &self,
+        org: &str,
+        user: &str,
+        plan: &BriefPlan,
+        next: i64,
+        e: AuditEvent,
+    ) -> Result<()>;
+    /// All briefs of the person go with it.
+    fn brief_plan_delete(&self, org: &str, user: &str, e: AuditEvent) -> Result<()>;
+    /// Organization, person and plan of those whose hour has come.
+    fn brief_plans_due(&self, now: i64) -> Result<Vec<(String, String, BriefPlan)>>;
+    /// Keeps the brief, in place of another one of that day, and the next hour.
+    /// Nothing when the plan was removed meanwhile.
+    fn brief_done(&self, org: &str, user: &str, next: i64, b: Option<&Brief>) -> Result<()>;
+    /// Day and time of each, newest first.
+    fn briefs(&self, org: &str, user: &str) -> Result<Vec<(String, i64)>>;
+    fn brief(&self, org: &str, user: &str, day: &str) -> Result<Brief>;
+    /// Removes those made before.
+    fn briefs_forget(&self, before: i64) -> Result<()>;
 }

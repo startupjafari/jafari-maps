@@ -3,6 +3,7 @@
 //! versions, and only what a rule of an organization has found is kept.
 
 pub mod area;
+pub mod brief;
 pub mod check;
 pub mod store;
 

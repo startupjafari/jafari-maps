@@ -66,7 +66,7 @@ fn parts_cover_the_world_once() {
             b[0] <= lon && lon <= b[2] && b[1] <= lat && lat <= b[3],
             "{lon} {lat}"
         );
-        assert!(in_part(&item_id("t", 5, n), [lon, lat]));
+        assert_eq!(parse_id(&item_id("t", 5, n)), Some(("t", 5, n)));
     }
     for bad in ["t/5", "t/5/48", "t/05/4", "t/5/4/1", "/", "t/x/1", ""] {
         assert_eq!(parse_id(bad), None, "{bad}");

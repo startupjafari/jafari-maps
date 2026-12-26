@@ -985,25 +985,57 @@ impl Core {
     }
 
     pub fn forecast(&self, id: &str, at: [f64; 2]) -> Result<crate::Forecast> {
+        let one = self.forecasts(id, &[at], |_, _| true)?.pop().flatten();
+        one.ok_or(Error::NotFound)
+    }
+
+    /// For many points at once: what they share is read and unpacked once.
+    /// `need`: which fields, and of which time. `None` for a point outside.
+    pub fn forecasts(
+        &self,
+        id: &str,
+        points: &[[f64; 2]],
+        need: impl Fn(&str, i64) -> bool,
+    ) -> Result<Vec<Option<crate::Forecast>>> {
         let e = self.entry(id)?;
         let v = e.row.current.ok_or(Error::NotFound)?;
-        let [w, s, east, n] = e.definition.bbox;
-        let inside = (w..=east).contains(&at[0]) && (s..=n).contains(&at[1]);
-        if e.definition.grid.is_none() || !inside {
+        if e.definition.grid.is_none() {
             return Err(Error::NotFound);
         }
-        let bodies = self.items(id).read(|c| {
-            let mut out = Vec::new();
-            for id in items::ids(c, v)? {
-                if grid::in_part(&id, at)
-                    && let Some((body, _)) = items::tile(c, v, &id)?
-                {
-                    out.push((id, body));
-                }
+        let [w, s, east, n] = e.definition.bbox;
+        let mut parts: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (i, at) in points.iter().enumerate() {
+            if (w..=east).contains(&at[0]) && (s..=n).contains(&at[1]) {
+                parts
+                    .entry(grid::part_of(at[0], at[1]))
+                    .or_default()
+                    .push(i);
             }
-            Ok(out)
-        })?;
-        Ok(grid::forecast(&e.definition, at[0], at[1], &bodies))
+        }
+        let ids = self.items(id).read(|c| items::ids(c, v))?;
+        let mut out = vec![None; points.len()];
+        for (part, mine) in parts {
+            let bodies = self.items(id).read(|c| {
+                let mut out = Vec::new();
+                for id in &ids {
+                    let of = grid::parse_id(id);
+                    if of.is_some_and(|(field, at, p)| p == part && need(field, at))
+                        && let Some((body, _)) = items::tile(c, v, id)?
+                    {
+                        out.push((id.clone(), body));
+                    }
+                }
+                Ok(out)
+            })?;
+            let at: Vec<_> = mine.iter().map(|i| points[*i]).collect();
+            for (i, f) in mine
+                .into_iter()
+                .zip(grid::forecasts(&e.definition, &at, &bodies))
+            {
+                out[i] = Some(f);
+            }
+        }
+        Ok(out)
     }
 }
 

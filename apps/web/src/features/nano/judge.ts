@@ -63,7 +63,7 @@ export interface Finding {
 }
 
 const first = (events: readonly Event[], test: (e: Event) => boolean) => events.find(test) ?? null;
-const RULES: { [K in Exclude<Danger, 'weather'>]: { [R in 'danger' | 'watch']: (e: Event) => boolean } } = {
+export const RULES: { [K in Exclude<Danger, 'weather'>]: { [R in 'danger' | 'watch']: (e: Event) => boolean } } = {
   // A shock of 6 damages houses; from 4.5 on it is felt widely.
   quakes: { danger: (e) => (e.value ?? 0) >= 6, watch: (e) => (e.value ?? 0) >= 4.5 },
   // A weak spot may be a plant or a flare.
@@ -72,7 +72,7 @@ const RULES: { [K in Exclude<Danger, 'weather'>]: { [R in 'danger' | 'watch']: (
   storms: { danger: (e) => e.km <= 500, watch: () => true },
   air: { danger: (e) => e.level !== 'info', watch: () => true },
 };
-const strength = (o: Outlook): Rank => {
+export const strength = (o: Outlook): Rank => {
   if (o.gusts >= 25 || o.min <= -35 || o.max >= 42 || o.rain >= 50) return 'danger';
   return o.gusts >= 17 || o.min <= -25 || o.max >= 36 || o.rain >= 20 ? 'watch' : 'calm';
 };

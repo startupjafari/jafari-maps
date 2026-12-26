@@ -124,7 +124,7 @@ export async function ensureData(id: string): Promise<(UserLayer & { data: Featu
   return full;
 }
 
-export async function addLayer(name: string, data: FeatureCollection, style?: LayerStyle): Promise<UserLayer> {
+export async function addLayer(name: string, data: FeatureCollection, style?: LayerStyle, access?: LayerAccess): Promise<UserLayer> {
   const n = layers.get().items?.length ?? 0;
   const draft = {
     name: name.trim().slice(0, 120) || '—',
@@ -134,7 +134,7 @@ export async function addLayer(name: string, data: FeatureCollection, style?: La
   };
   let layer: UserLayer;
   if (layers.get().remote) {
-    const made = await api<RemoteInfo>('/layers', { method: 'POST', body: { ...styled(data, draft.style), name: draft.name } });
+    const made = await api<RemoteInfo>('/layers', { method: 'POST', body: { ...styled(data, draft.style), name: draft.name, ...(access && { access }) } });
     layer = { ...draft, id: made.id, created: Date.parse(made.created), access: made.access };
   } else {
     layer = { ...draft, id: newId(), created: Date.now() };

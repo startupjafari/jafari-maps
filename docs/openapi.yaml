@@ -3116,6 +3116,124 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/briefs:
+    get:
+      tags: [events]
+      operationId: listBriefs
+      summary: Готовые утренние сводки
+      description: >-
+        Только свои, сначала новые; хранятся 30 дней.
+      x-role: viewer
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Дни
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/BriefDay' } }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/briefs/plan:
+    get:
+      tags: [events]
+      operationId: getBriefPlan
+      summary: Когда и о чём делать сводку
+      x-role: viewer
+      security:
+        - session: []
+      responses:
+        '200':
+          description: "`plan` — `null`, если сводка не включена"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BriefPlanState' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [events]
+      operationId: setBriefPlan
+      summary: Включить или изменить утреннюю сводку
+      description: >-
+        Готовые сводки остаются. Слой, который человеку не виден, — `404`.
+      x-role: viewer
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BriefPlan' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BriefPlanState' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [events]
+      operationId: deleteBriefPlan
+      summary: Выключить сводку и удалить все готовые
+      x-role: viewer
+      security:
+        - session: []
+      responses:
+        '204':
+          description: Готово
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/briefs/{day}:
+    get:
+      tags: [events]
+      operationId: getBrief
+      summary: Сводка за день
+      description: >-
+        Данные без слов: их составляет страница. Чужая сводка — `404`, в том числе для владельца организации.
+      x-role: viewer
+      security:
+        - session: []
+      parameters:
+        - name: day
+          in: path
+          required: true
+          description: День по часам человека
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Сводка
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Brief' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/tracks/points:
     post:
       tags: [tracks]
@@ -5353,6 +5471,91 @@ components:
         updated: { type: string, format: date-time }
         layer_missing: { type: boolean, description: 'Слоя области нет или он скрыт от спрашивающего; удалённый слой останавливает правило.' }
         skipped: { type: integer, description: 'Событий не записано: у правила слишком много действующих оповещений.' }
+    BriefPlan:
+      type: object
+      additionalProperties: false
+      required: [hour, offset_minutes, zone, places]
+      properties:
+        hour: { type: integer, minimum: 0, maximum: 23, description: Час по часам человека }
+        offset_minutes: { type: integer, minimum: -720, maximum: 840, description: 'Сдвиг от UTC; при переводе часов новый присылает страница' }
+        zone: { type: string, maxLength: 64, description: Имя часового пояса для показа, example: Asia/Almaty }
+        places: { type: boolean, description: Сохранённые места человека }
+        layers: { type: array, maxItems: 50, items: { type: string }, description: 'Слои организации; без `places` нужен хотя бы один' }
+    BriefPlanState:
+      type: object
+      required: [plan, next, keep_days]
+      properties:
+        plan: { oneOf: [{ $ref: '#/components/schemas/BriefPlan' }, { type: 'null' }] }
+        next: { type: [string, 'null'], format: date-time, description: Когда будет готова следующая }
+        keep_days: { type: integer }
+    BriefDay:
+      type: object
+      required: [day, created]
+      properties:
+        day: { type: string, format: date }
+        created: { type: string, format: date-time }
+    Brief:
+      type: object
+      required: [day, created, objects, skipped_layers, weather, events]
+      properties:
+        day: { type: string, format: date }
+        created: { type: string, format: date-time }
+        objects: { type: integer, description: Сколько объектов проверено }
+        skipped_layers: { type: integer, description: 'Слои, не вошедшие из-за размера: всего до 20 000 объектов' }
+        weather:
+          type: [object, 'null']
+          description: '`null` — прогноза нет, и это не «погода спокойная»'
+          properties:
+            source: { type: string }
+            attribution: { type: string }
+            fetched: { type: string, format: date-time }
+            missing: { type: integer, description: 'Объекты, для которых прогноза нет' }
+            cells:
+              type: array
+              description: 'По ячейкам прогноза 0,25°, на сутки вперёд'
+              items:
+                type: object
+                properties:
+                  name: { type: string, description: Первый объект ячейки }
+                  position: { $ref: '#/components/schemas/LngLat' }
+                  objects: { type: integer }
+                  outlook:
+                    type: object
+                    description: '°C, м/с, мм'
+                    properties:
+                      min: { type: number }
+                      max: { type: number }
+                      gusts: { type: number }
+                      rain: { type: number }
+                      snow: { type: number }
+        events:
+          type: array
+          description: Только виды, о которых у сервера есть данные; отсутствие вида — «не знаем»
+          items:
+            type: object
+            properties:
+              kind: { type: string }
+              radius_km: { type: number }
+              days: { type: integer }
+              objects: { type: integer, description: 'Сколько объектов рядом; в `hits` — до 500 ближайших' }
+              sources:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string }
+                    attribution: { type: string }
+                    fetched: { type: [string, 'null'], format: date-time }
+              hits:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    position: { $ref: '#/components/schemas/LngLat' }
+                    events: { type: integer }
+                    km: { type: number }
+                    event: { $ref: '#/components/schemas/Event' }
     Alert:
       type: object
       required: [id, seq, watch, source, object, kind, severity, value, names, position, at, observed, opened, raised, ended, acknowledged]

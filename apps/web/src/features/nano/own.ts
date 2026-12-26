@@ -79,12 +79,9 @@ export interface Result {
 }
 const MOST_ROWS = 100;
 
-/** Counts what was asked. `centre`: where `query.near` is. */
-export function answerOf(q: Query, t: Table, spots: readonly (Spot | null)[], base: readonly number[], centre: { at: LngLat; name: string } | null, lang: Language, file: string): Result {
-  const d = ownDict[lang];
-  const { a } = d;
-  const n = (v: number) => num(lang, v);
-  const op = q.operation;
+/** The rows that fit what is asked, and the same in words. `blind`: rows without the number that is compared. */
+export function choose(q: Query, t: Table, spots: readonly (Spot | null)[], base: readonly number[], centre: { at: LngLat; name: string } | null, lang: Language): { rows: readonly number[]; said: string; blind: number } {
+  const { a } = ownDict[lang];
   let rows = base;
   const what: string[] = [];
   for (const v of q.values) {
@@ -104,7 +101,16 @@ export function answerOf(q: Query, t: Table, spots: readonly (Spot | null)[], ba
     what.push(`«${col.label}» ${a.than[c.than]} ${other}`);
   }
   const blind = q.conditions.length ? before.filter((i) => q.conditions.some((c) => t.values[i]![c.column] === null || (typeof c.value === 'object' && t.values[i]![c.value.column] === null))).length : 0;
-  const said = what.join(a.and);
+  return { rows, said: what.join(a.and), blind };
+}
+
+/** Counts what was asked. `centre`: where `query.near` is. */
+export function answerOf(q: Query, t: Table, spots: readonly (Spot | null)[], base: readonly number[], centre: { at: LngLat; name: string } | null, lang: Language, file: string): Result {
+  const d = ownDict[lang];
+  const { a } = d;
+  const n = (v: number) => num(lang, v);
+  const op = q.operation;
+  const { rows, said, blind } = choose(q, t, spots, base, centre, lang);
   const note = a.file(file);
   const extra = (list: readonly number[]) =>
     [blind && a.without(n(blind)), q.near && spots.some((s) => !s) && a.unknownDistance, list.some((i) => !spots[i]) && a.offMap(n(list.filter((i) => !spots[i]).length)), list.some((i) => spots[i]?.sure === 'rough') && a.roughIn(n(list.filter((i) => spots[i]?.sure === 'rough').length))].filter(Boolean).join(' ');
@@ -197,23 +203,27 @@ function factsOfRow(t: Table, row: number, main: number) {
   });
 }
 
+/** What is asked back when a column or a value is not clear. */
+export function troubleOf(read: Exclude<Read, null | { query: Query }>, table: Table, file: string, text: string, lang: Language): Answer {
+  const { a } = ownDict[lang];
+  const titles = (list: readonly number[]) => list.map((c) => `«${table.columns[c]!.title}»`).join(', ');
+  const tell = (title: string, text: string): Answer => ({ title, text, note: a.file(file), own: true });
+  if ('choice' in read) {
+    const { word, key, columns } = read.choice;
+    own.set({ choice: { text, word: key, columns } });
+    return tell(word ? a.which : a.needColumn, word ? a.whichText(word, titles(columns)) : a.needText(titles(columns)));
+  }
+  const numbers = titles(measures(table));
+  return read.lacks === 'value' ? tell(a.noValue(read.word), a.noValueText) : tell(a.noColumn, numbers ? a.noColumnText(numbers) : a.noNumbers);
+}
+
 async function carry(d: Doing, read: Exclude<Read, null>) {
   const { table, spots, shown, name } = own.get();
   if (!table) return;
-  const words = ownDict[d.lang];
-  const { a } = words;
-  const titles = (list: readonly number[]) => list.map((c) => `«${table.columns[c]!.title}»`).join(', ');
+  const { a } = ownDict[d.lang];
   const tell = (title: string, text: string) => d.answer({ title, text, note: a.file(name), own: true });
   own.set({ choice: null, card: null });
-  if ('choice' in read) {
-    const { word, key, columns } = read.choice;
-    own.set({ choice: { text: d.text, word: key, columns } });
-    return tell(word ? a.which : a.needColumn, word ? a.whichText(word, titles(columns)) : a.needText(titles(columns)));
-  }
-  if ('lacks' in read) {
-    const numbers = titles(measures(table));
-    return read.lacks === 'value' ? tell(a.noValue(read.word), a.noValueText) : tell(a.noColumn, numbers ? a.noColumnText(numbers) : a.noNumbers);
-  }
+  if (!('query' in read)) return d.answer(troubleOf(read, table, name, d.text, d.lang));
   const q = read.query;
   let centre: { at: LngLat; name: string } | null = null;
   if (q.near) {

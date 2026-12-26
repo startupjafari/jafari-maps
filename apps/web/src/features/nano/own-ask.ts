@@ -69,7 +69,7 @@ const PLAN = CONCEPTS[2]!;
 const FACT = [CONCEPTS[3]!, CONCEPTS[0]!];
 
 const set = (s: string) => new Set(s.split(/\s+/));
-const STOP = set(
+export const STOP = set(
   `в во на по из от до к с со у о об за и или а но же ли бы не то что чем это эти этот мне нам нас мы я их его её ее где кто какой какая какие какое каких какую каком каким который которая которые которых у кого
   покажи показать покажите показывай найди найти выведи вывести отобрази отметь оставь дай дайте скажи посчитай подсчитай рассчитай есть был были будет можно нужно пожалуйста теперь сейчас только лишь там здесь карте карту карта
   таблице таблицы таблица файл файле файла столбец столбцу столбца колонка колонке список списком значение значения значением значению каждом каждому каждый каждая находятся находится расположены расположено мои моих моя мой наши наших наш числом размер размеру
@@ -79,7 +79,7 @@ const STOP = set(
   из них среди олардың ішінен among them`,
 );
 /** What rows are called when the table does not say it itself. */
-const ENTITY = /^(?:филиал|точ(?:к|ек)|строк|строч|объект|магазин|офис|склад|отделени|компани|запис|нысан|нүкте|дүкен|кеңсе|қойма|жолдар|бөлімше|branch|store|shop|offic|point|row|site|warehouse|record|item|location)/;
+export const ENTITY = /^(?:филиал|точ(?:к|ек)|строк|строч|объект|магазин|офис|склад|отделени|компани|запис|нысан|нүкте|дүкен|кеңсе|қойма|жолдар|бөлімше|branch|store|shop|offic|point|row|site|warehouse|record|item|location)/;
 const ALL = /^(?:все|всё|всех|всю|весь|всем|барлы(?:ғы|қ)\p{L}*|бәрі\p{L}*|all|everything|reset|сбрось|сбросить|верни|обратно|заново)$/u;
 const LESS = /^(?:меньш\p{L}*|ниже|мен(?:ее|ьше)|дешевле|хуже|төмен|аз|кем|кемірек|төменірек|below|under|less|lower|fewer|<)$/u;
 const MORE = /^(?:больш(?:е|ий|ая|ие)|выше|более|свыше|дороже|лучше|превы\p{L}*|көп|жоғары|артық|астам|асатын|above|over|more|greater|higher|exceed\p{L}*|>)$/u;
@@ -149,7 +149,7 @@ export function tokens(text: string): Token[] {
   return out;
 }
 
-const headWords = (t: Table) => t.columns.map((c) => tokens(c.label).filter((x) => !x.num && (x.w.length > 2 || c.label.length < 4) && !STOP.has(x.w)).map((x) => x.w).concat(c.label.match(/\d{4}/g) ?? []));
+export const headWords = (t: Table) => t.columns.map((c) => tokens(c.label).filter((x) => !x.num && (x.w.length > 2 || c.label.length < 4) && !STOP.has(x.w)).map((x) => x.w).concat(c.label.match(/\d{4}/g) ?? []));
 
 /** `picked`: what was chosen before for the same words. */
 export function readQuery(text: string, table: Table, picked: ReadonlyMap<string, number>): Read {
