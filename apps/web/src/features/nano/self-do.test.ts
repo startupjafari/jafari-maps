@@ -70,6 +70,8 @@ describe('time of reading', () => {
       for (const r of READERS) r(p, 'ru', null);
       return performance.now() - start;
     };
+    // The very first ones are read by code that is not compiled yet.
+    phrases.slice(0, 50).forEach(read);
     // The best of three: once it may wait for the garbage collector.
     expect(phrases.filter((p) => read(p) > 5 && read(p) > 5 && read(p) > 5)).toEqual([]);
   });

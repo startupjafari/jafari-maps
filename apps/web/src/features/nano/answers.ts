@@ -2,6 +2,7 @@ import type { Bounds, Language, LngLat } from '@jafari/maps';
 import { className } from '../../i18n/classes';
 import { nanoDict } from '../../i18n/nano';
 import { type AnswersDict, answersDict } from '../../i18n/nano-answers';
+import { howDict, type WayOf } from '../../i18n/nano-how';
 import { mindDict } from '../../i18n/nano-mind';
 import { dayTime, num } from '../../i18n/plural';
 import { makeFormat } from '../../i18n/quantities';
@@ -752,8 +753,11 @@ async function act(q: Question, d: Doing) {
     if (!(e instanceof NoData)) console.error(e);
     said = { answer: words.noData };
   }
-  d.answer(said.answer);
-  void said.later?.then((a) => a && d.answer(a));
+  // An answer without a source has found nothing: there is nothing to explain.
+  const way = q.is in howDict[d.lang] ? howDict[d.lang][q.is as WayOf] : null;
+  const explained = (a: Answer): Answer => (way && a.note && !a.how ? { ...a, how: { sources: [{ name: a.note }], ...way } } : a);
+  d.answer(explained(said.answer));
+  void said.later?.then((a) => a && d.answer(explained(a)));
   if (said.places?.length) await d.tour(said.places, said.topic ?? null);
   else if (said.topic) await behind(said.topic, d);
 }

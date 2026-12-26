@@ -110,6 +110,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `GET /api/v1/catalog`, `/catalog/objects`, `/statistics/{source}`, `/statistics/{source}/borders` | `search` |
 | `POST /api/v1/analytics/hexes` | `search` |
 | `POST /api/v1/analytics/sites` | `search` |
+| `GET /api/v1/assistant/desk`, `POST /api/v1/assistant/ask`, `POST /api/v1/assistant/journal` | `search` |
 | `GET /api/v1/assistant`, `POST /api/v1/assistant/plan`, `POST /api/v1/assistant/answer` | `search` |
 | `POST /api/v1/route`, `POST /api/v1/matrix` | `routing` |
 
@@ -225,6 +226,28 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
   половине ответов, а по-казахски писала бессмыслицу. Показывайте с пометкой «написала модель». Частые вопросы приложение объясняет готовыми текстами на трёх языках.
 - Адрес Nano задаёт `--nano-url`, модель — `--nano-model`. Адрес должен быть на этом компьютере или в `--internal-net`: слова людей из своей сети не уходят. В журнал они не пишутся.
 - Не задан или не отвечает — `503 assistant_unavailable`; приложение тогда понимает простые просьбы само.
+
+#### Ответ текстом: `POST /assistant/ask`
+
+Для бота, рассылки или другой программы: ключ со scope `search` (для маршрута ещё `routing`), тело `{text, lang?}`.
+
+```bash
+curl -s "$MAPS/api/v1/assistant/ask" -H "Authorization: Bearer $KEY" -H 'content-type: application/json' -d '{"text": "Погода в Астане"}'
+```
+
+- Ответ — `{understood, topic, lang, text, link, place, model, sources}`. Понимает погоду на сутки, землетрясения, пожары и угрозы рядом, расстояние, маршрут на машине, высоту и место на трёх языках.
+- Все числа — из данных сервера, источник и время — в `text` и `sources`. Модель, если она подключена, только читает сложную просьбу (`model: true`).
+- `link` полная, если задан `--public-url`, иначе это путь: сервер не знает, под каким именем его видят снаружи.
+- Один вопрос стоит трёх обычных запросов из предела ключа.
+
+#### Правила, команды и журнал
+
+- `GET`/`PUT /assistant/rules` (администратор) — `{journal, skills}`: какой роли открыто умение `model`, `voice`, `devices`, `sites`, `cells`, `events`, `routes`, `commands`.
+  Проверяет сервер: закрытое не получит и сама страница — `403 skill_closed`. Для вошедших действуют правила их организации, для остальных — первой. Ключам правила не мешают, у них scope.
+- `GET /assistant/desk` — что из этого касается того, кто спрашивает.
+- `/assistant/commands` — команды организации («Утренний обход» → список просьб). Видят все её люди, меняют редакторы. До 100 команд по 12 просьб, в базе зашифрованы.
+- `POST /assistant/journal` `{kind, good, text?}` — оценка ответа. По умолчанию хранится только счёт: вид ответа, оценка и день.
+  Тексты хранятся, если администратор включил журнал, 30 дней и без имени; выключение их стирает. Страница не шлёт просьбы, пока открыта своя таблица, и просьбы с именами своих мест.
 
 ### Голос
 
