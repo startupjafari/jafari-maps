@@ -1,6 +1,6 @@
-import { Button, Select, toast } from '@jafari/maps-ui';
+import { Button, Select, Switch, toast } from '@jafari/maps-ui';
 import { CalendarClock } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useLang } from '../../i18n';
 import { briefDict } from '../../i18n/nano-brief';
 import { useSession } from '../../lib/session';
@@ -10,6 +10,8 @@ import { openBrief } from './brief';
 import { clock, getBriefs, getPlan, keep, kept, type Plan, setPlan, stopPlan } from './brief-data';
 import MineOnMap, { type Marked } from './MineOnMap';
 import './watch.css';
+
+const MailAddress = lazy(() => import('../auth/MailAddress'));
 
 const HOURS = Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${String(h).padStart(2, '0')}:00` }));
 
@@ -69,7 +71,7 @@ export function OnServer() {
     }
     setBusy(false);
   };
-  const save = (h: string) => act(() => setPlan({ hour: Number(h), ...clock(), places: true, layers: (layers.get().items ?? []).slice(0, 50).map((l) => l.id) }));
+  const save = (h: string, mail = plan?.mail ?? false) => act(() => setPlan({ hour: Number(h), ...clock(), places: true, layers: (layers.get().items ?? []).slice(0, 50).map((l) => l.id), mail, lang }));
   const stop = () =>
     act(async () => {
       await stopPlan();
@@ -94,6 +96,8 @@ export function OnServer() {
         />
         {plan ? <Button disabled={busy} onClick={() => void stop()}>{d.turnOff}</Button> : <Button disabled={busy} onClick={() => void save(hour)}>{d.turnOn}</Button>}
       </div>
+      {plan && <Switch label={d.mail} hint={d.mailHint} checked={plan.mail} disabled={busy} onChange={(on) => void save(hour, on)} />}
+      {plan?.mail && <Suspense><MailAddress /></Suspense>}
       {days.length > 0 && (
         <>
           <p>{d.older}</p>

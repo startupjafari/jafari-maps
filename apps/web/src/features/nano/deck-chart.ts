@@ -4,7 +4,7 @@ import { deckDict } from '../../i18n/nano-deck';
 import { dayTime, num } from '../../i18n/plural';
 import { unitName } from '../../i18n/units';
 import { type Indicator, newest, type Territory } from '../../lib/statistics';
-import { landIn } from './answers';
+import { countryOf, landIn } from './answers';
 import Chart, { type ChartData, SERIES } from './Chart';
 import { countries, find, forecastAt, type Place } from './facts';
 import { calculate, choose, say as valueText } from './own';
@@ -132,6 +132,11 @@ export async function chart(text: string, d: Doing): Promise<void> {
     if (!data || data.is !== 'lines') return d.answer({ title: w.none, text: names.length ? w.noneText : w.whatText });
     const [first] = data.lines;
     const [a, z] = [first!.points[0]!, first!.points.at(-1)!];
+    if (data.lines.length === 1) {
+      const place = await countryOf(first!.name, lang);
+      if (place) await d.stage(place);
+      if (d.signal.aborted) return;
+    }
     const change = a.y > 0 && i.unit !== '%' ? `${z.y >= a.y ? '+' : '−'}${num(lang, Math.abs(z.y / a.y - 1) * 100)}${NB}%` : null;
     return d.answer(
       chartAnswer(data, {
@@ -150,7 +155,8 @@ export async function chart(text: string, d: Doing): Promise<void> {
     const from = Date.now() - 3_600_000;
     const points = (f?.times ?? []).filter((x) => x.at >= from && x.values[field]).map((x) => ({ x: x.at, y: x.values[field]!.value, at: dayTime(lang, x.at), text: `${num(lang, x.values[field]!.value, field === 'precipitation' ? 1 : 0)}${NB}${unitName(unit, lang)}` }));
     if (!place || points.length < 3) return d.answer({ title: place ? w.none : w.what, text: place ? w.noneText : w.whatText });
-    d.keep();
+    await d.stage(place);
+    if (d.signal.aborted) return;
     return d.answer(
       chartAnswer({ is: 'lines', title: `${w[field]}, ${unitName(unit, lang)}`, lines: [{ name: w[field], points }], tick: (y) => num(lang, y, Number.isInteger(y) ? 0 : 1) }, {
         title: `${w[field]}: ${place.name}`, text: w.forecast, note: `ECMWF${f!.issued ? ` · ${dayTime(lang, f!.issued)}` : ''}`, how: { sources: [{ name: 'ECMWF', ...(f!.issued && { at: f!.issued }) }] },
@@ -178,7 +184,6 @@ export async function thenNow(name: string, d: Doing): Promise<void> {
     return [{ i, from: i.years[first]!, row: { name: i.names[lang] ?? id, value: w.row(amountOf(i, was, lang), i.years[first]!, amountOf(i, now.value, lang), now.year) } }];
   });
   if (!rows.length) return d.answer({ title: w.none, text: w.noneText(called) });
-  const { countryOf } = await import('./answers');
   const place = await countryOf(called, lang);
   if (place) await d.stage(place);
   if (d.signal.aborted) return;

@@ -425,6 +425,30 @@ async fn letters_are_encrypted_and_only_for_known_domains() {
     assert!(mail::enqueue(&app, &org, &user, "Сводка", "Текст").unwrap());
     let all = heard(&app, &letters, 1).await;
     assert!(all[0].0.contains("RCPT TO:<v@example.kz>") && !all[0].0.contains("duty"));
+
+    // A brief comes as a letter only to whoever has asked for one.
+    use super::briefs::{PLAN, hour_comes, make, plan};
+    let home = json!({"name": "Вымышленный дом", "position": [76.9, 43.2]});
+    assert_eq!(viewer.post("/api/v1/places", home).await.status, 201);
+    letters.lock().unwrap().clear();
+    let mut wish = plan(true, &[]);
+    assert_eq!(viewer.json("PUT", PLAN, wish.clone()).await.status, 200);
+    hour_comes(&s);
+    assert_eq!(make(&app).await, 1);
+    round(&app).await;
+    assert!(letters.lock().unwrap().is_empty(), "nobody has asked");
+    wish["mail"] = json!(true);
+    wish["lang"] = json!("de");
+    assert_eq!(viewer.json("PUT", PLAN, wish.clone()).await.status, 400);
+    wish["lang"] = json!("en");
+    let r = viewer.json("PUT", PLAN, wish).await;
+    assert_eq!(r.json()["plan"]["mail"], true);
+    hour_comes(&s);
+    assert_eq!(make(&app).await, 1);
+    let all = heard(&app, &letters, 1).await;
+    assert!(all[0].0.contains("RCPT TO:<v@example.kz>"));
+    assert_eq!(make(&app).await, 0, "one letter a day");
+
     let r = viewer.json("PUT", mine, json!({"address": null})).await;
     assert_eq!(r.json()["address"], Value::Null);
     assert!(!mail::enqueue(&app, &org, &user, "a", "b").unwrap());

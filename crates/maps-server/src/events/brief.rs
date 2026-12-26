@@ -3,9 +3,11 @@
 //! kept; the words are made by the page that shows them.
 
 use super::area::{between, bounds, reach};
+use super::letter::letter;
 use super::store::{Brief, BriefPlan};
 use super::{Ask, Item, Part, position, select};
 use crate::App;
+use crate::outbox::mail;
 use crate::store::{Reader, StoreError, now};
 use dataengine::definition::EventKind;
 use dataengine::{Engine, Shape, SourceState};
@@ -327,6 +329,15 @@ impl App {
             // Not at once again: the reason will hardly be gone in a minute.
             let next = if brief.is_some() { next } else { t + 1800 };
             self.store.brief_done(&org, &user, next, brief.as_ref())?;
+            if let Some(b) = brief.filter(|_| plan.mail) {
+                let url = self.config.public_url.as_deref();
+                let (subject, text) =
+                    letter(&b.body, &b.day, &plan.lang, t, plan.offset_minutes, url);
+                // The brief is on the map whatever becomes of the letter.
+                if let Err(e) = mail::enqueue(self, &org, &user, &subject, &text) {
+                    tracing::error!(error = %e, "cannot queue a brief as a letter");
+                }
+            }
         }
         Ok(made)
     }

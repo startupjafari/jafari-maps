@@ -85,7 +85,7 @@ pub async fn sites_set(
         .event("embed.sites", ip)
         .details(json!({ "sites": sites }));
     sources::blocking(&app, move |app| {
-        let text = serde_json::to_string(&sites).map_err(|e| ApiError::internal(e.into()))?;
+        let text = serde_json::to_string(&sites).map_err(ApiError::internal)?;
         app.store.fact_set(FACT, &text)?;
         app.store.audit(e)?;
         app.frames.set(&sites);

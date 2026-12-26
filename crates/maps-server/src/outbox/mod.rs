@@ -277,7 +277,6 @@ pub mod mail {
 
     /// Queues a letter to the address the user has given. `false`: there is no
     /// personal mail here, or no address. Blocking.
-    #[allow(dead_code, reason = "for briefs and answers by mail")]
     pub fn enqueue(
         app: &App,
         org: &str,

@@ -5843,6 +5843,8 @@ components:
         zone: { type: string, maxLength: 64, description: Имя часового пояса для показа, example: Asia/Almaty }
         places: { type: boolean, description: Сохранённые места человека }
         layers: { type: array, maxItems: 50, items: { type: string }, description: 'Слои организации; без `places` нужен хотя бы один' }
+        mail: { type: boolean, default: false, description: 'И письмом на адрес из `/auth/mail`' }
+        lang: { type: string, enum: [kk, ru, en], default: ru, description: Язык письма }
     BriefPlanState:
       type: object
       required: [plan, next, keep_days]
