@@ -402,6 +402,9 @@ export async function carry(d: Doing, ask: LandAsk) {
   if (d.signal.aborted) return;
   d.answer(answer);
   nano.set({ phase: 'show', there: true });
+  // The card has its size only when it is drawn: the camera leaves that part free.
+  await new Promise((r) => setTimeout(r, 250));
+  if (d.signal.aborted) return;
   if (go) return void d.map.flyTo({ center: near(go.at, d.map.camera().center[0]), zoom: 15.5 });
   const { points, painted } = land.get();
   if (!points.length) return;

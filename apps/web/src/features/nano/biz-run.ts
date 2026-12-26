@@ -21,7 +21,7 @@ import type { Place } from './facts';
 import { boxOf } from './land-data';
 import { findAll, type Found, makeFinder } from './own-find';
 import { own } from './own-store';
-import { measures, toCsv } from './own-table';
+import { measures, timesOf, toCsv } from './own-table';
 import { near } from './show';
 import { DRAWS, KINDS } from './site-kinds';
 import { nameSpot } from './site-name';
@@ -122,7 +122,7 @@ async function tell(ask: BizAsk, signal: AbortSignal): Promise<Told> {
         const at = middle(x.items.length ? x.items.slice(0, 400).map((k) => items[k]!.at) : x.ring);
         return { name: w.a.part(i + 1), value: p ? (list.length ? w.a.partRow(n(has[i]!), about(x.weight)) : w.a.onlyPeople(about(x.weight))) : w.a.partRow(n(x.weight), null), at };
       }),
-      note: p ? note() : [sent, from.join()].filter(Boolean).join(' '),
+      note: p ? note() : [file && w.ownOnly, from.join()].filter(Boolean).join(' '),
       how: { ...how(w.how.split, p ? [{ name: w.how.cells, value: n(items.length) }] : [], w.a.splitText(said(Math.min(...weights)), said(Math.max(...weights)))), sources: (p ? [...from, w.kontur] : from).map((name) => ({ name })) },
       file,
     }, { areas: parts.map((x, i) => ({ rings: [x.ring], color: COLORS[i % COLORS.length]! })) }, [[window[0], window[1]], [window[2], window[3]]]);
@@ -152,15 +152,18 @@ async function tell(ask: BizAsk, signal: AbortSignal): Promise<Told> {
       title: w.a.depotAt(name),
       text: [w.a.depotText(f.distance(mean * 1000)), roads && w.depotMany(n(MATRIX)), w.a.depotNot].filter(Boolean).join(' '),
       rows: order.map((x) => ({ name: x.b.name, value: f.distance(x.km * 1000), at: x.b.at })),
-      note: [file && w.own, w.osm + '.'].filter(Boolean).join(' '),
+      note: [file && w.ownOnly, w.osm + '.'].filter(Boolean).join(' '),
       how: { sources: [{ name: w.osm }], method: w.how.depot, steps: [{ name: w.how.branches, value: n(list.length) }], limits: w.a.depotNot },
       file,
     }, { spots: [at] }, [...list.map((b) => b.at), at]);
   }
 
   if (ask.do === 'overlap' && list.length < 2) throw new Plain(w.few);
+  if (ask.do === 'close' && which === null)
+    return told(lang, { ...w.a.closeWhich, rows: list.slice(0, ROWS).map((b, i) => ({ name: b.name, value: '', run: () => changeBiz({ which: i }, 0) })), note: [file && w.ownOnly, from.join()].filter(Boolean).join(' '), how: { sources: from.map((name) => ({ name })) }, file }, {}, list.map((b) => b.at));
   const { zones, said, warn, reach } = await zonesOf(list, signal);
-  const boxes = boxesAround(list, reach);
+  // Only those who live around the one that closes are asked about.
+  const boxes = boxesAround(which === null ? list : [list[which]!], reach);
   const whole = ask.do === 'gaps' ? [town ? windowOf(town) : boxOf(list.map((b) => b.at), Math.max(3000, reach * 1500))] : [];
   const all = await people([...boxes, ...whole]);
   const { squares } = all;
@@ -173,9 +176,7 @@ async function tell(ask: BizAsk, signal: AbortSignal): Promise<Told> {
   const frame = zones.flatMap((z) => (z.shape ? z.shape.flatMap((r) => r[0]!) : ringOf(z.at, z.km))).filter((_, i) => i % 6 === 0);
   const zoneLegend = { color: COLORS[0]!, text: w.legend.zone };
 
-  if (ask.do === 'close') {
-    if (which === null)
-      return told(lang, { ...w.a.closeWhich, rows: list.slice(0, 100).map((b, i) => ({ name: b.name, value: '', run: () => changeBiz({ which: i }, 0) })), note: note(), how: how(w.how.zones, steps, w.a.closeNot), file }, { areas: paintZones(zones, () => COLORS[0]!), legend: [zoneLegend] }, frame);
+  if (ask.do === 'close' && which !== null) {
     const c = await computeBiz({ do: 'closing', cells, zones, which }, signal);
     const name = list[which]!.name;
     return told(lang, {
@@ -384,7 +385,12 @@ async function sales(d: Doing): Promise<Told> {
     const p = population && newest(u, population);
     return { u, ...x, year: p?.year ?? null, each: p && p.value > 0 ? x.sum / p.value : null };
   }).sort((a, b) => (b.each ?? -1) - (a.each ?? -1) || b.sum - a.sum);
-  const small = (v: number) => money(v, v < 10 ? 2 : v < 100 ? 1 : 0);
+  // "млн ₸" is what the column is in; for one person that would be nothing.
+  const unit = c.unit.split('\u00A0').filter((x) => x && timesOf(x) === null).join('\u00A0');
+  const small = (v: number) => {
+    const each = v * c.scale;
+    return `${n(each, each < 10 ? 2 : each < 100 ? 1 : 0)}${unit ? `\u00A0${unit}` : ''}`;
+  };
   const called = (u: (typeof rows)[number]['u']) => u.names[d.lang] ?? u.code;
   const first = rows[0]!;
   const most = Math.max(...rows.map((r) => r.each ?? 0), 1e-9);
@@ -396,7 +402,7 @@ async function sales(d: Doing): Promise<Told> {
     title: first.each === null ? `${called(first.u)}: ${money(first.sum)}` : w.a.sales(called(first.u), small(first.each)),
     text: [w.a.salesText(c.label, n(rows.length), money(whole)), off && w.a.outside(n(off)), w.a.salesNot].filter(Boolean).join(' '),
     rows: rows.map((r) => ({ name: called(r.u), value: w.a.salesRow(money(r.sum), r.each === null ? '—' : small(r.each), n(r.n)), at: r.u.at })),
-    note: `${w.own} ${w.bureau}${years.length ? `, ${years.join(', ')}` : ''}.`,
+    note: `${w.ownOnly} ${w.bureau}${years.length ? `, ${years.join(', ')}` : ''}.`,
     how: { sources: [{ name: w.bureau, ...(years.length && { at: String(years.at(-1)) }) }], method: w.how.sales, steps: rows.slice(0, 5).map((r) => ({ name: called(r.u), value: `${money(r.sum)}${r.each === null ? '' : ` = ${small(r.each)}`}` })), limits: w.a.salesNot },
     file: true,
   }, { areas: rows.flatMap((r) => borders[r.u.code]!.map((rings) => ({ rings, color: ramp[Math.min(ramp.length - 1, Math.floor(((r.each ?? 0) / most) * (ramp.length - 0.01)))]! }))) }, rows.flatMap((r) => { const b = boxes[units.indexOf(r.u)]!; return [[b[0], b[1]], [b[2], b[3]]] as LngLat[]; }));
@@ -464,7 +470,7 @@ export async function carry(d: Doing, ask: BizAsk) {
   biz.set({ painted: out.painted });
   d.answer(out.answer);
   nano.set({ phase: 'show', there: true });
-  await new Promise((r) => setTimeout(r, 60));
+  await new Promise((r) => setTimeout(r, 250));
   const shot = !d.signal.aborted && out.frame.length && frameOf(out.frame);
   if (!shot) return;
   await d.map.play([{ ...shot, zoom: Math.min(shot.zoom!, 14), center: near(shot.center!, d.map.camera().center[0]), pitch: 0, ms: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1800 }]).done;

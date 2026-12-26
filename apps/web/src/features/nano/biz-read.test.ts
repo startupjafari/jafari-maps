@@ -7,6 +7,7 @@ const READ: [string, object][] = [
   ['сравни адреса Абая 10, Сатпаева 22 и Толе би 5 под кофейню', { do: 'compare', kind: 'coffee', places: ['Абая 10', 'Сатпаева 22', 'Толе би 5'] }],
   ['Compare addresses for a pharmacy: Abay 10; Satpaev 22', { do: 'compare', kind: 'pharmacy', places: ['Abay 10', 'Satpaev 22'] }],
   ['Дәріханаға мекенжайларды салыстыр: Абай 10; Сәтбаев 22', { do: 'compare', kind: 'pharmacy', places: ['Абай 10', 'Сәтбаев 22'] }],
+  ['Какие адреса лучше под кофейню?', { do: 'compare', places: [], kind: 'coffee' }],
   ['какой адрес лучше?', { do: 'compare', places: [], kind: null }],
   ['Зона охвата филиалов', { do: 'zones', ...none }],
   ['Сколько жителей в зоне охвата наших магазинов в радиусе 2 км', { do: 'zones', km: 2, net: null }],

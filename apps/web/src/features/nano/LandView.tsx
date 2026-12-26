@@ -121,6 +121,7 @@ export default function LandView() {
     }
   };
   const tones = [...painted.areas.filter((a) => a.polygons.length).map((a) => a.tone), ...painted.lines.map((l) => l.tone)];
+  const ready = points.length >= (model ? 1 : LEAST[need]);
   const two = need === 'two' && points.length === 2 && (ask.do === 'profile' || ask.do === 'link');
   return (
     <div className="land" aria-busy={counting}>
@@ -130,7 +131,8 @@ export default function LandView() {
         </ul>
       )}
       {two && <LineProfile points={[...points]} length={distance(points[0]!, points[1]!)} />}
-      <div className="land__fields">
+      {/* On a phone the map must be free while a plot is drawn. */}
+      {ready && <div className="land__fields">
         {ask.do === 'view' && <Field label={d.ask.above} value={params.above} min={0} max={2000} onChange={(v) => set({ above: v! })} />}
         {(ask.do === 'mast' || ask.do === 'link') && (
           <>
@@ -149,8 +151,8 @@ export default function LandView() {
             <Field label={d.modelScale} value={params.scale} min={0.001} max={1000} onChange={(v) => set({ scale: v! })} />
           </>
         )}
-      </div>
-      {ask.do === 'trace' && (
+      </div>}
+      {ready && ask.do === 'trace' && (
         <fieldset className="land__weights">
           <legend>{d.weights.title}</legend>
           <div className="land__fields">
@@ -161,7 +163,7 @@ export default function LandView() {
           <p>{d.weights.about}</p>
         </fieldset>
       )}
-      {ask.do === 'house' && (
+      {ask.do === 'house' && (ready || !points.length) && (
         <>
           <input ref={file} type="file" accept=".glb,model/gltf-binary" hidden onChange={(e) => {
             void load(e.target.files?.[0]);

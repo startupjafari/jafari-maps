@@ -32,7 +32,7 @@ const ABOUT = any(`${POINTS}|${OURS}`);
 const OTHERS = any('антенн\\p{L}*|вышк\\p{L}*|мачт\\p{L}*|сигнал\\p{L}*|мгц|ггц|mhz|ghz|радио\\p{L}*|спутник\\p{L}*|антенна\\p{L}*|тепловиз\\p{L}*|пожар\\p{L}*|ураган\\p{L}*|землетряс\\p{L}*|наводнен\\p{L}*|өрт\\p{L}*|дауыл\\p{L}*|fires?|storms?|hurricanes?|earthquakes?|wind|дорог\\s+закры\\p{L}*|перекры\\p{L}*');
 
 const TESTS: readonly [BizAsk['do'], (s: string) => boolean][] = [
-  ['compare', (s) => any('сравни(?:ть|те)?|сопостав\\p{L}*|какой\\s+(?:из\\s+)?(?:адрес|мест)\\p{L}*\\s+лучше|какой\\s+адрес\\p{L}*|салыстыр\\p{L}*|қай\\s+мекенжай\\p{L}*|compare|which\\s+(?:address|location|site)').test(s) && any('адрес\\p{L}*|помещени\\p{L}*|локаци\\p{L}*|мест(?:о|а)\\s+под|мекенжай\\p{L}*|address(?:es)?|locations?|premises|sites?').test(s)],
+  ['compare', (s) => any('сравни(?:ть|те)?|сопостав\\p{L}*|какой\\s+(?:из\\s+)?(?:адрес|мест)\\p{L}*\\s+лучше|как(?:ой|ие)\\s+адрес\\p{L}*|салыстыр\\p{L}*|қай\\s+мекенжай\\p{L}*|compare|which\\s+(?:address|location|site)').test(s) && any('адрес\\p{L}*|помещени\\p{L}*|локаци\\p{L}*|мест(?:о|а)\\s+под|мекенжай\\p{L}*|address(?:es)?|locations?|premises|sites?').test(s)],
   ['sales', (s) => SALES.test(s) && PER.test(s)],
   ['close', (s) => any('(?:если|что\\s+(?:будет|изменится)|кто|сколько).*закр(?:ыть|оем|ою|оют|ыли|ылся|оется|ытии)|закр(?:ыть|оем|ытие|ытии)|(?:if|what|when).*clos(?:e|es|ed|ing)|clos(?:e|ing)|жап(?:са|сақ|сам|қанда)\\p{L}*|жабыл(?:са|ған)\\p{L}*').test(s) && any(POINTS).test(s) && any('если|что\\s+(?:будет|изменится)|кто|сколько|последстви\\p{L}*|if|what\\s+happens|жап\\p{L}*|жабыл\\p{L}*').test(s)],
   ['depot', (s) => any('склад\\p{L}*|распределительн\\p{L}*\\s+центр\\p{L}*|логистическ\\p{L}*\\s+центр\\p{L}*|хаб\\p{L}*|рц|қойма\\p{L}*|warehouse|depot|distribution\\s+cent(?:er|re)').test(s) && any('где|куда|лучше|место|қайда|қай\\s+жер\\p{L}*|where|best|place').test(s) && any('постав\\p{L}*|размест\\p{L}*|разме(?:ст|щ)\\p{L}*|откр\\p{L}*|постро\\p{L}*|построить|располож\\p{L}*|сдела\\p{L}*|нуж\\p{L}*|место\\s+для|қою|сал\\p{L}*|аш\\p{L}*|орналас\\p{L}*|put|place|open|build|locate|have|be|should').test(s)],
@@ -81,7 +81,7 @@ function addressesOf(s: string): string[] {
   return tail
     .split(/[;\n]|\s+(?:или|against|vs\.?|немесе|or)\s+|(?<=\d[\p{L}/\d-]*)\s*(?:,\s*(?:и\s+|and\s+|және\s+)?(?=\p{L})|\s(?:и|and|және|мен|пен)\s+(?=\p{L}))/iu)
     .map((x) => x.replace(/^[\s,.:?!—-]+|[\s,.:?!—-]+$/g, '').replace(/\s+/g, ' '))
-    .filter((x) => x.length > 2 && /\p{L}/u.test(x));
+    .filter((x) => x.length > 2 && /\p{L}/u.test(x) && (s.includes(':') || /\d/.test(x)));
 }
 
 export function readBizText(text: string): BizAsk | null {
