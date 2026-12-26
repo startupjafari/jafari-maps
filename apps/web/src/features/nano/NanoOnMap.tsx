@@ -13,7 +13,7 @@ import AnswerCard from './AnswerCard';
 import { type Fact, factText } from './facts';
 import { PEAKS, type Plan, WONDERS } from './plan';
 import { again, closeNano, halt, leaveShow, pause, show, skip } from './show';
-import OwnFile from './OwnFile';
+import OwnFile, { OwnOnMap, OwnPlate } from './OwnFile';
 import { nano, type Stop, useNano } from './store';
 import VoiceButtons, { VoiceSwitch } from './VoiceButtons';
 import { stopListening } from './voice-listen';
@@ -55,9 +55,11 @@ function Nano() {
   return (
     <section className="nano" data-phase={phase} aria-label={d.title}>
       <div className="nano__shade" aria-hidden />
+      <OwnOnMap />
       <div className="nano__body">
         {answer && !busy ? <AnswerCard answer={answer} /> : phase === 'show' || phase === 'done' ? <Words /> : null}
         {busy && <Thinking looking={phase === 'looking'} />}
+        {(phase === 'idle' || phase === 'done') && <OwnPlate />}
         {(phase === 'idle' || phase === 'done') && <Ask />}
       </div>
     </section>

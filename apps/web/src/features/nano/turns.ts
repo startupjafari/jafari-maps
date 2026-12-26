@@ -25,6 +25,8 @@ export interface Answer {
   note?: string;
   /** Written by a model, not taken from the data. */
   model?: boolean;
+  /** Of a file of the user: never shown to a model. */
+  own?: boolean;
 }
 
 export interface Doing {

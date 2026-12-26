@@ -145,7 +145,7 @@ async function orbit(map: JafariMap, signal: AbortSignal) {
   if (how === 'finished' && !signal.aborted && ['thinking', 'looking'].includes(nano.get().phase)) playing = turn(map, TURN);
 }
 
-const subtitle = (p: Place, lang: Language) => (p.land || p.class === 'country' ? '' : className(p.class, lang));
+const subtitle = (p: Place, lang: Language) => p.sub ?? (p.land || p.class === 'country' ? '' : className(p.class, lang));
 
 interface Scene {
   stop: Stop;
@@ -237,11 +237,14 @@ function sceneOfRoute(r: Route, a: Place, b: Place, lang: Language): Scene {
   };
 }
 
+/** How much of the lower part the words take, px; 0: the map has it whole. */
+export let lifted = 0;
 /** The words lie over the lower part: what is shown stands above them. */
 export function lift(map: JafariMap, on: boolean) {
   const { width, height } = mapArea();
   const middle = map.unproject([width / 2, height / 2]);
-  map.setPadding(on ? { bottom: Math.round(height * (isPhone() ? 0.34 : 0.26)) } : {});
+  lifted = on ? Math.round(height * (isPhone() ? 0.34 : 0.26)) : 0;
+  map.setPadding({ bottom: lifted });
   // The colours of steepness are for planning a way; here they would hide the mountains.
   if (datasets.get().current?.terrain) map.setRelief({ slopes: !on });
   // Without the words the map stays where it is.
@@ -286,7 +289,8 @@ export async function show(text: string, ready?: Plan | { names: string; list: r
   map.setOverlay(ROUTE, null);
   asked = [text, ready];
   const said = nano.get();
-  const before = last && { ...last, stops: said.stops, answer: said.answer };
+  // What came from a file of the user is not passed on.
+  const before = last && { ...last, stops: said.stops.filter((s) => !s.place?.facts), answer: said.answer?.own ? null : said.answer };
   const mine = new AbortController();
   run = mine;
   const { signal } = mine;
@@ -355,7 +359,7 @@ export async function show(text: string, ready?: Plan | { names: string; list: r
       map, text, lang, signal, last: before,
       async tour(places, topic, versus = false) {
         dress(topic);
-        last = { text, plan: { do: versus ? 'compare' : places.length > 1 ? 'tour' : topic ? 'show' : 'fly', places: places.map((x) => x.name), topic }, places, stops: [], answer: null };
+        if (!places.some((x) => x.facts)) last = { text, plan: { do: versus ? 'compare' : places.length > 1 ? 'tour' : topic ? 'show' : 'fly', places: places.map((x) => x.name), topic }, places, stops: [], answer: null };
         await perform(map, places.map((x) => sceneOf(x, topic, lang, signal)), signal, versus);
       },
       run: carry,
