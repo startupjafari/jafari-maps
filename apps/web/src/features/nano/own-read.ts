@@ -1,13 +1,15 @@
 import type { LngLat } from '@jafari/maps';
+import type { Geometry } from '../../lib/geofiles';
+import { middleOf } from './own-shape';
 
 /** What a file may not be. Each has its own words in i18n/nano-own.ts. */
-export type FileFault = 'big' | 'rows' | 'wide' | 'old' | 'locked' | 'broken' | 'bomb' | 'empty' | 'kind' | 'nopoints';
+export type FileFault = 'big' | 'rows' | 'wide' | 'old' | 'locked' | 'broken' | 'bomb' | 'empty' | 'kind' | 'nopoints' | 'projection' | 'scan' | 'noaddress';
 export class FileProblem extends Error {
   constructor(readonly fault: FileFault) {
     super(fault);
   }
 }
-const no = (fault: FileFault): never => {
+export const no = (fault: FileFault): never => {
   throw new FileProblem(fault);
 };
 
@@ -19,8 +21,12 @@ export interface Raw {
   at?: (LngLat | null)[];
   /** Whether a lone comma is a decimal one, as where columns are divided by `;`. */
   comma: 'decimal' | 'thousands';
-  /** Shapes that are not points and were left out. */
+  /** Things without a place that were left out. */
   skipped: number;
+  /** One for each row of `at`: a line or an area whose middle stands there. */
+  shapes?: (Geometry | null)[];
+  /** What is to be known of how it was read. */
+  note?: 'noProjection' | 'letter';
 }
 export interface Book {
   sheets: readonly string[];
@@ -31,7 +37,7 @@ export interface Book {
 
 export const LIMITS = { bytes: 20 * 1024 * 1024, rows: 20_000, columns: 256, unpacked: 160 * 1024 * 1024 };
 
-const starts = (b: Uint8Array, ...head: number[]) => head.every((v, i) => b[i] === v);
+export const starts = (b: Uint8Array, ...head: number[]) => head.every((v, i) => b[i] === v);
 /** `name` only helps where the bytes do not tell. */
 export async function readFile(name: string, bytes: Uint8Array): Promise<Book> {
   if (bytes.length > LIMITS.bytes) no('big');
@@ -40,19 +46,38 @@ export async function readFile(name: string, bytes: Uint8Array): Promise<Book> {
   if (starts(bytes, 0xd0, 0xcf, 0x11, 0xe0)) no(has(bytes, 'EncryptedPackage') ? 'locked' : 'old');
   if (starts(bytes, 0x50, 0x4b)) {
     try {
-      return await readXlsx(bytes);
+      const zip = unpacker(bytes);
+      const names = [...zip.all.keys()];
+      if (names.includes('word/document.xml')) return await (await import('./own-doc')).readDocx(zip);
+      if (names.some((n) => /\.(?:shp|kml)$/i.test(n) && !/^__MACOSX\//.test(n))) return await (await import('./own-geo')).readArchive(zip);
+      return await readXlsx(zip);
     } catch (e) {
       throw e instanceof FileProblem ? e : new FileProblem('broken');
     }
   }
-  if (starts(bytes, 0x25, 0x50, 0x44, 0x46)) no('kind');
+  const guarded = async <T>(f: () => Promise<T>) => f().catch((e) => Promise.reject(e instanceof FileProblem ? e : new FileProblem('broken')));
+  if (starts(bytes, 0x25, 0x50, 0x44, 0x46)) return guarded(async () => (await import('./own-pdf')).readPdf(bytes));
+  if (starts(bytes, 0x53, 0x51, 0x4c, 0x69, 0x74, 0x65)) return guarded(async () => (await import('./own-geo')).readGeoPackage(bytes));
+  // A main file without its table still has its places.
+  if (starts(bytes, 0, 0, 0x27, 0x0a)) return guarded(async () => (await import('./own-geo')).readShape(bytes, null, null, null));
+  if (isPhoto(bytes)) return guarded(async () => (await import('./own-photo')).readPhotos([{ name, bytes }]));
   const text = decode(bytes);
   const head = text.trimStart();
-  if (head[0] === '<') no('kind');
+  if (head[0] === '<') return guarded(async () => (await import('./own-geo')).readKml(head));
+  if (/^(?:From|To|Date|Subject|Received|Return-Path|Delivered-To|MIME-Version|Message-ID|X-[\w-]+|DKIM-Signature|ARC-[\w-]+):\s/i.test(head)) return guarded(async () => (await import('./own-doc')).readLetter(bytes));
   if (head[0] === '{' || /\.(geo)?json$/i.test(name)) return one(readGeoJson(head));
+  if (/\.(?:txt|md|text)$/i.test(name) && isProse(text)) return guarded(async () => (await import('./own-doc')).readText(text));
   return one(readDelimited(text));
 }
-const one = (raw: Raw): Book => {
+/** JPEG, HEIC, PNG and WebP. */
+export const isPhoto = (b: Uint8Array) => starts(b, 0xff, 0xd8, 0xff) || starts(b, 0x89, 0x50, 0x4e, 0x47) || (starts(b, 0x52, 0x49, 0x46, 0x46) && b[8] === 0x57) || (b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70);
+/** Words of a letter, not a list and not a table: long lines, or lines of very different kinds. */
+export function isProse(text: string): boolean {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim()).slice(0, 300);
+  if (!lines.length || lines.filter((l) => /[\t;|]/.test(l)).length > lines.length * 0.8) return false;
+  return lines.some((l) => l.length > 160) || lines.filter((l) => /[.!?:]\s*$/.test(l)).length >= Math.max(2, lines.length * 0.2);
+}
+export const one = (raw: Raw): Book => {
   if (!raw.rows.some((r) => r.some((c) => c !== null))) no('empty');
   return { sheets: [''], first: 0, rows: async () => raw };
 };
@@ -161,6 +186,21 @@ const point = (c: unknown): LngLat | null => {
   const [x, y] = Array.isArray(c) ? (c as unknown[]) : [];
   return typeof x === 'number' && typeof y === 'number' && Math.abs(x) <= 180 && Math.abs(y) <= 90 ? [x, y] : null;
 };
+/** Lines and areas; of one with many parts each part is a thing of its own. */
+function linesOf(g: { type?: string; coordinates?: unknown } | null | undefined): Geometry[] {
+  const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+  const line = (v: unknown) => list(v).map(point).filter((p) => p !== null);
+  const area = (v: unknown): Geometry[] => {
+    const rings = list(v).map(line).filter((r) => r.length > 3);
+    return rings.length ? [{ type: 'Polygon', coordinates: rings }] : [];
+  };
+  const string = (v: unknown): Geometry[] => {
+    const l = line(v);
+    return l.length > 1 ? [{ type: 'LineString', coordinates: l }] : [];
+  };
+  const c = g?.coordinates;
+  return g?.type === 'LineString' ? string(c) : g?.type === 'MultiLineString' ? list(c).flatMap(string) : g?.type === 'Polygon' ? area(c) : g?.type === 'MultiPolygon' ? list(c).flatMap(area) : [];
+}
 function readGeoJson(text: string): Raw {
   let json: unknown;
   try {
@@ -171,27 +211,32 @@ function readGeoJson(text: string): Raw {
   const o = json as { type?: string; features?: unknown } | null;
   const features = o?.type === 'FeatureCollection' && Array.isArray(o.features) ? (o.features as unknown[]) : o?.type === 'Feature' ? [o] : o?.type ? [{ geometry: o }] : no('kind');
   const keys = new Map<string, number>();
-  const found: { at: LngLat; props: Record<string, unknown> }[] = [];
+  const found: { at: LngLat; shape: Geometry | null; props: Record<string, unknown> }[] = [];
   let skipped = 0;
   for (const f of features as ({ geometry?: { type?: string; coordinates?: unknown } | null; properties?: unknown } | null)[]) {
     const g = f?.geometry;
     const points = g?.type === 'Point' ? [point(g.coordinates)] : g?.type === 'MultiPoint' && Array.isArray(g.coordinates) ? g.coordinates.map(point) : [];
-    const good = points.filter((p) => p !== null);
+    const good: { at: LngLat; shape: Geometry | null }[] = points.filter((p) => p !== null).map((at) => ({ at, shape: null }));
+    if (!good.length)
+      for (const shape of linesOf(g)) {
+        const at = middleOf(shape);
+        if (at) good.push({ at, shape });
+      }
     if (!good.length) skipped++;
     const props = f?.properties && typeof f.properties === 'object' ? (f.properties as Record<string, unknown>) : {};
     if (good.length) for (const k of Object.keys(props)) if (!keys.has(k)) keys.set(k, keys.size);
     if (keys.size > LIMITS.columns) no('wide');
-    for (const at of good) found.push({ at, props });
+    for (const x of good) found.push({ ...x, props });
     if (found.length > LIMITS.rows) no('rows');
   }
   if (!found.length) no('nopoints');
   const cell = (v: unknown): Cell => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' ? v.trim() || null : typeof v === 'boolean' ? String(v) : null);
   // A table without columns still has its points.
   const names = keys.size ? [...keys.keys()] : ['№'];
-  return { rows: [names, ...found.map((f, i) => (keys.size ? names.map((k) => cell(f.props[k])) : [i + 1]))], at: [null, ...found.map((f) => f.at)], comma: 'decimal', skipped };
+  return { rows: [names, ...found.map((f, i) => (keys.size ? names.map((k) => cell(f.props[k])) : [i + 1]))], at: [null, ...found.map((f) => f.at)], ...(found.some((f) => f.shape) && { shapes: [null, ...found.map((f) => f.shape)] }), comma: 'decimal', skipped };
 }
 
-/* ---- XLSX: a ZIP with XML in it ---- */
+/* ---- a ZIP, and XLSX: XML in it ---- */
 
 interface Entry {
   method: number;
@@ -219,7 +264,8 @@ function entries(b: Uint8Array): Map<string, Entry> {
 }
 
 /** Unpacks parts of the file, and in all not more than `LIMITS.unpacked`, whatever the file says of its sizes. */
-function unpacker(b: Uint8Array) {
+export type Zip = ReturnType<typeof unpacker>;
+export function unpacker(b: Uint8Array) {
   const all = entries(b);
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
   let left = LIMITS.unpacked;
@@ -227,7 +273,7 @@ function unpacker(b: Uint8Array) {
     all,
     /** Another sheet has the whole limit again: the first one is no longer kept. */
     renew: () => void (left = LIMITS.unpacked),
-    async text(path: string): Promise<string | null> {
+    async bytes(path: string): Promise<Uint8Array | null> {
       const e = all.get(path);
       if (!e) return null;
       if (v.getUint32(e.at, true) !== 0x04034b50) no('broken');
@@ -236,30 +282,46 @@ function unpacker(b: Uint8Array) {
       const packed = b.slice(from, from + e.size);
       if (e.method === 0) {
         if ((left -= packed.length) < 0) no('bomb');
-        return new TextDecoder().decode(packed);
+        return packed;
       }
       if (e.method !== 8) no('broken');
-      const stream = new DecompressionStream('deflate-raw');
-      const writer = stream.writable.getWriter();
-      // What is wrong with the data is told by the reading side.
-      const quiet = () => {};
-      writer.write(packed).catch(quiet);
-      writer.close().catch(quiet);
-      const reader = stream.readable.getReader();
-      const words = new TextDecoder();
-      const out: string[] = [];
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if ((left -= value.length) < 0) {
-          void reader.cancel().catch(quiet);
-          no('bomb');
-        }
-        out.push(words.decode(value, { stream: true }));
-      }
-      return out.join('') + words.decode();
+      const out = await inflate(packed, 'deflate-raw', left);
+      left -= out.length;
+      return out;
+    },
+    async text(path: string): Promise<string | null> {
+      const all = await this.bytes(path);
+      return all && new TextDecoder().decode(all);
     },
   };
+}
+/** Not more than `most` bytes come out, whatever goes in. */
+export async function inflate(packed: Uint8Array<ArrayBuffer>, format: 'deflate-raw' | 'deflate', most: number): Promise<Uint8Array> {
+  const stream = new DecompressionStream(format);
+  const writer = stream.writable.getWriter();
+  // What is wrong with the data is told by the reading side.
+  const quiet = () => {};
+  writer.write(packed).catch(quiet);
+  writer.close().catch(quiet);
+  const reader = stream.readable.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if ((size += value.length) > most) {
+      void reader.cancel().catch(quiet);
+      no('bomb');
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
 }
 
 const ENTITIES: Record<string, string> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
@@ -275,7 +337,7 @@ const plain = (s: string) =>
 /** Excel writes signs that XML does not allow as `_x000D_`. */
 const unescapeX = (s: string) => (s.includes('_x') ? s.replace(/_x([\da-f]{4})_/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16))) : s);
 
-interface Taker {
+export interface Taker {
   open(name: string, attr: (key: string) => string | null): void;
   text(s: string): void;
   close(name: string): void;
@@ -287,7 +349,7 @@ function attribute(key: string): RegExp {
   return r;
 }
 /** Goes once over the text and never back. */
-function scan(xml: string, to: Taker) {
+export function scan(xml: string, to: Taker) {
   const local = (s: string) => s.slice(s.indexOf(':') + 1);
   for (let i = 0; ; ) {
     const lt = xml.indexOf('<', i);
@@ -342,8 +404,7 @@ export function serialDate(n: number, from1904: boolean): string {
   return n % 1 ? iso.slice(0, 16) : iso.slice(0, 10);
 }
 
-async function readXlsx(b: Uint8Array): Promise<Book> {
-  const zip = unpacker(b);
+async function readXlsx(zip: Zip): Promise<Book> {
   const main = zip.all.has('xl/workbook.xml') ? 'xl/workbook.xml' : ([...zip.all.keys()].find((p) => /(^|\/)workbook\d*\.xml$/.test(p)) ?? no('kind'));
   const base = main.slice(0, main.lastIndexOf('/') + 1);
   const part = async (path: string, to: Taker) => {

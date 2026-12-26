@@ -1,4 +1,4 @@
-import type { Language, LngLat, PointsOverlay } from '@jafari/maps';
+import type { FillOverlay, Language, LineOverlay, LngLat, PointsOverlay } from '@jafari/maps';
 import { Button, IconButton, Select } from '@jafari/maps-ui';
 import { ArrowRight, ChevronDown, ChevronUp, Download, Eye, FileSpreadsheet, Paperclip, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -8,9 +8,10 @@ import { num } from '../../i18n/plural';
 import { useMap, useMapClick, useOverlay } from '../../map/controller';
 import { frameRows, say } from './own';
 import { AT_MOST } from './own-find';
-import { chooseAddress, chooseSheet, dropOwn, findPlaces, own, type Spot, stopFinding, takeFile, useOwn } from './own-store';
+import { chooseAddress, chooseSheet, dropOwn, findPlaces, own, type Spot, stopFinding, takeFiles, useOwn } from './own-store';
 import { type Column, measures, nameOf, roleOf, type Table } from './own-table';
 import { saveCsv } from './own-save';
+import { settings } from '../../lib/settings';
 import { halt, show } from './show';
 import { nano } from './store';
 import './own.css';
@@ -25,12 +26,13 @@ export default function OwnFile() {
         ref={input}
         type="file"
         hidden
-        accept=".xlsx,.xlsm,.xls,.csv,.tsv,.txt,.geojson,.json"
+        multiple
+        accept=".xlsx,.xlsm,.xls,.csv,.tsv,.txt,.md,.geojson,.json,.docx,.pdf,.eml,.kml,.kmz,.zip,.shp,.dbf,.prj,.cpg,.shx,.gpkg,image/*,.heic"
         onChange={(e) => {
-          const file = e.target.files?.[0];
+          const files = [...(e.target.files ?? [])];
           // The same file may be chosen again after it was changed.
           e.target.value = '';
-          if (file) void open(file);
+          if (files.length) void openOwn(files);
         }}
       />
       <button type="button" className="nano__clip" aria-label={d.add} data-tip={d.add} onClick={() => input.current?.click()}>
@@ -40,11 +42,11 @@ export default function OwnFile() {
   );
 }
 
-async function open(file: File) {
+export async function openOwn(files: readonly File[]) {
   if (!['idle', 'done'].includes(nano.get().phase)) halt();
   // An answer about another file would mislead.
   nano.set({ phase: 'idle', stops: [], answer: null, problem: null });
-  await takeFile(file);
+  await takeFiles(files);
 }
 
 /* ---- on the map ---- */
@@ -82,6 +84,27 @@ function lookOf(t: Table, column: number | null): Look {
   };
 }
 
+/** Lines and areas under their points, in the colours of these. */
+function useShapes() {
+  const table = useOwn((s) => s.table);
+  const spots = useOwn((s) => s.spots);
+  const shown = useOwn((s) => s.shown);
+  const value = useOwn((s) => s.value);
+  const { lines, areas } = useMemo(() => {
+    const rows = (shown ?? spots.map((_, i) => i)).filter((i) => spots[i]?.shape);
+    if (!table || !rows.length) return { lines: null, areas: null };
+    const look = lookOf(table, value);
+    const of = (type: 'LineString' | 'Polygon') => rows.filter((i) => spots[i]!.shape!.type === type);
+    const [l, a] = [of('LineString'), of('Polygon')];
+    return {
+      lines: l.length ? ({ type: 'line', coordinates: l.map((i) => spots[i]!.shape!.coordinates as LngLat[]), colors: l.map(look.color), color: GROUPS[0]!, width: 4, outline: { color: '#ffffff', width: 1 }, order: 17 } satisfies LineOverlay) : null,
+      areas: a.length ? ({ type: 'fill', coordinates: a.map((i) => spots[i]!.shape!.coordinates as LngLat[][]), colors: a.map(look.color), color: GROUPS[0]!, opacity: 0.3, outline: { color: '#ffffff', width: 1.5 }, order: 16 } satisfies FillOverlay) : null,
+    };
+  }, [table, spots, shown, value]);
+  useOverlay('nano-own-lines', lines);
+  useOverlay('nano-own-areas', areas);
+}
+
 const POINTS = 'nano-own';
 const ROUGH = 'nano-own-rough';
 const useDrawn = (sure: boolean) => {
@@ -112,6 +135,8 @@ export function OwnOnMap() {
   const rough = useDrawn(false);
   useOverlay(POINTS, sure.overlay);
   useOverlay(ROUGH, rough.overlay);
+  useShapes();
+  usePaste();
   const [over, setOver] = useState(false);
   useEffect(() => dropOwn, []);
 
@@ -151,8 +176,8 @@ export function OwnOnMap() {
         if (!files(e)) return;
         e.preventDefault();
         set(0);
-        const file = e.dataTransfer!.files[0];
-        if (file) void open(file);
+        const dropped = [...e.dataTransfer!.files];
+        if (dropped.length) void openOwn(dropped);
       },
     };
     const escape = (e: KeyboardEvent) => {
@@ -179,6 +204,25 @@ export function OwnOnMap() {
   ) : null;
 }
 
+/** A letter that is pasted is read like a file; a request in one line is still a request. */
+function usePaste() {
+  useEffect(() => {
+    const paste = (e: ClipboardEvent) => {
+      if (e.target instanceof HTMLElement && e.target.closest('input, textarea') && e.target.id !== 'nano-input') return;
+      const files = [...(e.clipboardData?.files ?? [])];
+      const text = e.clipboardData?.getData('text/plain') ?? '';
+      if (!files.length && text.length <= 300 && text.trim().split('\n').length < 3) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      void openOwn(files.length ? files : [pasted(text)]);
+    };
+    addEventListener('paste', paste, true);
+    return () => removeEventListener('paste', paste, true);
+  }, []);
+}
+/** Cells of a spreadsheet come with tabs between them. */
+export const pasted = (text: string) => new File([text], `${ownDict[settings.get().language].pasted}.${/\t/.test(text.split('\n')[0] ?? '') ? 'tsv' : 'txt'}`, { type: 'text/plain' });
+
 /* ---- over the line ---- */
 
 /** What is known of the file, or the row that was pressed. */
@@ -202,6 +246,7 @@ export function OwnPlate() {
   const options = table ? table.columns.flatMap((c, i) => (measures(table).includes(i) || (c.kind === 'text' && s.value === i) ? [{ value: String(i), label: c.title }] : [])) : [];
   const ready = !!table && !s.finding && !bare;
   const sheets = s.book?.sheets ?? [];
+  const shapes = spots.filter((x) => x?.shape).length;
   const deep = ready && (rough.length > 0 || lost.length > 0 || table.totals > 0 || table.skipped > 0 || sheets.length > 1);
   return (
     <section className="own" aria-label={d.region}>
@@ -224,6 +269,20 @@ export function OwnPlate() {
         <IconButton label={d.remove} icon={X} onClick={dropOwn} />
       </header>
       {s.fault && <p className="own__fault" role="alert">{d.faults[s.fault]}</p>}
+      {s.note && <p>{d.notes[s.note]}</p>}
+      {shapes > 0 && <p>{d.shapes(n(shapes))}</p>}
+      {s.asks && !s.finding && (
+        <div className="own__ask" role="group" aria-label={d.askTitle(s.waiting)}>
+          <strong>{d.askTitle(s.waiting)}</strong>
+          <p>{d.askText}</p>
+          <div className="own__do">
+            <Button variant="primary" icon={Search} onClick={() => void findPlaces()}>
+              {d.askYes(n(Math.min(AT_MOST, s.waiting)))}
+            </Button>
+            <Button onClick={() => own.set({ asks: false })}>{d.askNo}</Button>
+          </div>
+        </div>
+      )}
       {s.finding && (
         <div className="own__finding">
           <div>
@@ -298,7 +357,7 @@ export function OwnPlate() {
       </div>
       {ready && !s.choice && (
         <div className="own__foot">
-          {s.waiting > 0 && (
+          {s.waiting > 0 && !s.asks && (
             <Button icon={Search} onClick={() => void findPlaces()}>
               {d.find(n(Math.min(AT_MOST, s.waiting)))}
             </Button>
@@ -393,6 +452,7 @@ function Card({ table, row, lang }: { table: Table; row: number; lang: Language 
   // Rows of one town may lie on one point.
   const same = useMemo(() => (spot ? (shown ?? spots.map((_, i) => i)).filter((i) => spots[i]?.at[0] === spot.at[0] && spots[i]?.at[1] === spot.at[1]) : [row]), [spots, shown, spot, row]);
   const at = same.indexOf(row);
+  const photo = useOwn((s) => s.photos.get(String(table.cells[row]![0] ?? '')));
   const head = nameOf(table, row);
   return (
     <section className="own own--card" aria-label={head}>
@@ -405,6 +465,7 @@ function Card({ table, row, lang }: { table: Table; row: number; lang: Language 
         {same.length > 1 && <IconButton label={d.next} icon={ArrowRight} onClick={() => own.set({ card: same[(at + 1) % same.length]! })} />}
         <IconButton label={d.close} icon={X} onClick={() => own.set({ card: null })} />
       </header>
+      {photo && <img className="own__photo" src={photo} alt={head} />}
       {spot && spot.sure !== 'file' && <p className={spot.sure === 'rough' ? 'own__fault' : undefined}>{spot.sure === 'rough' ? d.roughHere(spot.as) : d.foundHere(spot.as)}</p>}
       <dl>
         {table.columns.map((c, i) =>

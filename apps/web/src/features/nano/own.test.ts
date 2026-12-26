@@ -133,8 +133,8 @@ describe('files that harm or cannot be read', () => {
     expect(await fault(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 1, 2, 3]), 'a.xls')).toBe('old');
     expect(await fault(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 9, 9, ...Buffer.from('EncryptedPackage', 'utf16le')]))).toBe('locked');
     expect(await fault(zip([{ name: 'xl/workbook.xml', data: 'x', flags: 1 }]))).toBe('locked');
-    expect(await fault(zip([{ name: 'word/document.xml', data: 'x' }]))).toBe('kind');
-    expect(await fault(utf8('%PDF-1.7'), 'a.pdf')).toBe('kind');
+    expect(await fault(zip([{ name: 'word/document.xml', data: 'x' }]))).toBe('noaddress');
+    expect(await fault(utf8('%PDF-1.7'), 'a.pdf')).toBe('scan');
     expect(await fault(utf8('<html><table>'), 'a.xls')).toBe('kind');
     expect(await fault(new Uint8Array([1, 0, 0, 0, 5, 0, 7, 7, 0, 0]), 'a.csv')).toBe('kind');
     expect(await fault({ length: LIMITS.bytes + 1 } as Uint8Array)).toBe('big');
@@ -168,8 +168,8 @@ describe('GeoJSON', () => {
   it('gives its points', async () => {
     const f = (type: string, coordinates: unknown, properties: unknown) => ({ type: 'Feature', geometry: { type, coordinates }, properties });
     const t = await tableOf('a.geojson', utf8(JSON.stringify({ type: 'FeatureCollection', features: [f('Point', [71.4, 51.1], { name: 'А', n: 5, x: { y: 1 } }), f('LineString', [[1, 2], [3, 4]], { q: 1 }), f('MultiPoint', [[1, 2], [3, 4]], { name: 'Б', n: 7 }), f('Point', [500, 2], {})] })));
-    expect(t.at).toEqual([[71.4, 51.1], [1, 2], [3, 4]]);
-    expect([t.columns.map((c) => c.title), t.skipped]).toEqual([['name', 'n'], 2]);
+    expect(t.at).toEqual([[71.4, 51.1], [2, 3], [1, 2], [3, 4]]);
+    expect([t.columns.map((c) => c.title), t.skipped]).toEqual([['name', 'n', 'q'], 1]);
     expect(await fault(utf8('{"type":"FeatureCollection","features":[]}'), 'a.json')).toBe('nopoints');
     expect(await fault(utf8('{"a":'), 'a.json')).toBe('broken');
     expect(await fault(utf8('{"a":1}'), 'a.json')).toBe('kind');

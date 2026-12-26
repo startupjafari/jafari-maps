@@ -18,6 +18,8 @@ export interface Address {
 }
 export const AT_ONCE = 4;
 export const AT_MOST = 500;
+/** The server lets 300 searches a minute through, and the map itself needs some: a quick start, then an even step. */
+export const PACE = { burst: 40, ms: 260 };
 const NONE: Found = { sure: 'none', at: null, as: '' };
 
 const LETTERS: Record<string, string> = {
@@ -77,6 +79,9 @@ export function judgeAddress(a: Address, town: LngLat | null, hits: readonly Hit
   const street = all.filter((w) => !HOUSE.test(w) && !city.some((c) => alike(c, w)));
   let rough: Found = NONE;
   if (!street.length) return NONE;
+  /** Without a town the same street and house may be in several: then none of them is certain. */
+  let first: Hit | null = null;
+  let answer: Found | null = null;
   for (const h of hits) {
     const has = words(`${h.name} ${h.address ?? ''}`);
     if (!within(street, has)) continue;
@@ -85,10 +90,16 @@ export function judgeAddress(a: Address, town: LngLat | null, hits: readonly Hit
     if (!inTown) continue;
     const as = [h.name, h.address].filter(Boolean).join(', ');
     const road = ROADS.test(h.class);
-    if (house ? has.includes(house) && !road : !road && !AREAS.has(h.class) && h.score >= 0.75) return { sure: 'sure', at: h.position, as };
+    if (house ? has.includes(house) && !road : !road && !AREAS.has(h.class) && h.score >= 0.75) {
+      if (town || city.length) return { sure: 'sure', at: h.position, as };
+      if (first && haversine(first.position, h.position) > 45_000) return { ...answer!, sure: 'rough' };
+      first ??= h;
+      answer ??= { sure: 'sure', at: h.position, as };
+      continue;
+    }
     if (rough === NONE && !AREAS.has(h.class)) rough = { sure: 'rough', at: h.position, as };
   }
-  return rough;
+  return answer ?? rough;
 }
 
 export class Busy extends Error {}
@@ -98,6 +109,15 @@ export function makeFinder(lang: Language, dataset: string, signal: AbortSignal,
   let until = 0;
   let refused = 0;
   const known = new Map<string, Promise<Found>>();
+  let sent = 0;
+  let turn = 0;
+  /** Everyone waits for a turn of their own. */
+  const step = async () => {
+    if (++sent <= PACE.burst) return;
+    turn = Math.max(turn + PACE.ms, Date.now());
+    const rest = turn - Date.now();
+    if (rest > 0) await sleep(rest, signal);
+  };
 
   const ask = async (q: string, near?: LngLat): Promise<Hit[]> => {
     for (;;) {
@@ -107,6 +127,7 @@ export function makeFinder(lang: Language, dataset: string, signal: AbortSignal,
         await sleep(rest, signal);
         continue;
       }
+      await step();
       try {
         const hits = await search({ q: q.slice(0, 200), lang: languageOf(q, lang), limit: 6, near, dataset }, signal);
         refused = 0;
