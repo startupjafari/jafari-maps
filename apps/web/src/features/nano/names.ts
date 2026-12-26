@@ -42,6 +42,8 @@ export interface Named {
   /** Of a country: two letters. */
   code?: string;
   city?: City;
+  /** Named by the user, in "Places": it hides whatever else is called so. */
+  own?: boolean;
 }
 
 /** The towns of Kazakhstan and the larger ones of Russia, that are mostly typed in small letters. */
@@ -196,7 +198,8 @@ function spelt(e: Entry, text: string, kazakh: boolean): string {
 }
 /** Known places in the order they stand. Longer names go first: "Южная Корея" is not "Корея". */
 export function spot(text: string): Spotted[] {
-  const out = spotNames(text);
+  const own = spotOwn(text);
+  const out = [...own, ...spotNames(text).filter((p) => !own.some((o) => o.start < p.end && o.end > p.start))];
   // "Ростовской области", "Абай облысының": the region and not its town.
   const add = (name: string, start: number, end: number) => {
     const i = out.findIndex((p) => p.start < end && p.end > start);
@@ -292,4 +295,80 @@ export function remember(name: string) {
   whole.set(key, e);
   by.set(words[0]!, [...(by.get(words[0]!) ?? []), e]);
 }
-export const namedAs = (name: string): Named | null => indexed().whole.get(wordsOf(name).join(' '))?.of ?? null;
+export const namedAs = (name: string): Named | null => {
+  const key = wordsOf(name).join(' ');
+  return mine.find((m) => m.key === key)?.of ?? indexed().whole.get(key)?.of ?? null;
+};
+
+// ------------------------------------------------- places that the user has named --
+
+/*
+ * People say "home" in many ways and save it under one of them. A word that also means something else ("дома" are houses too) counts only
+ * after a word that leads to a place. All of it `fold`ed.
+ */
+const ROLES = {
+  home: [/^(?:домой|home|уй(?:ге|ден|им\S*|имиз\S*|де(?:ги)?))$/, /^(?:дом[ауе]?|домом|house|уй(?:дин|ди)?)$/],
+  work: [/^(?:офис\S*|office|кенсе\S*)$/, /^(?:работ(?:а|у|ы|е|ой)|work|жумыс(?:ка|тан|та|ым\S*)?)$/],
+  store: [/^(?:склад(?:а|у|е|ом)?|warehouse|койма(?:га|дан|да|м\S*)?)$/, /^(?:depot|storage)$/],
+} as const satisfies Record<string, readonly [RegExp, RegExp]>;
+export type OwnRole = keyof typeof ROLES;
+const MY = /^(?:мо[йяеию]|моего|моему|моей|моим|моем|мою|my|the|менин|наш\S*|our|биздин)$/;
+/** What a name of the user stands for, when it is one of those that everybody has. */
+export function roleOfName(name: string): OwnRole | null {
+  const words = wordsOf(name).filter((w) => !MY.test(w));
+  return words.length === 1 ? ((Object.keys(ROLES) as OwnRole[]).find((r) => ROLES[r].some((x) => x.test(words[0]!))) ?? null) : null;
+}
+const LEADS = /^(?:до|к|ко|от|из|с|со|у|на|в|во|возле|около|над|под|рядом|вокруг|через|мимо|to|from|at|near|around|by|via|over)$/;
+const AWAY = /^(?:от|из|с|со|from)$/;
+/** "Погода дома", "далеко ли дом". */
+const ABOUT_HOME = /^(?:погода|погоду|тепло|холодно|воздух|дождь|снег|далеко|где|лети|полетели|weather|where|show)$/;
+
+let mine: readonly { of: Named; name: string; key: string; words: readonly string[]; role: OwnRole | null }[] = [];
+/** The places of the user by their names. A name that everybody knows stays what it is: a point saved as "Алматы" does not hide the city. */
+export function callOwn(list: readonly { name: string; at: LngLat }[]) {
+  const taken = new Set<string>();
+  mine = list.flatMap(({ name, at }) => {
+    const words = wordsOf(name);
+    const key = words.join(' ');
+    const role = roleOfName(name);
+    if (key.length < (role ? 2 : 3) || taken.has(role ?? key) || indexed().whole.has(key)) return [];
+    taken.add(role ?? key);
+    return [{ of: { names: { ru: [name], kk: [name], en: [name] }, at, bounds: null, is: 'sight' as const, own: true }, name, key, words, role }];
+  });
+}
+/** The place that was saved as home, office or warehouse. */
+export const ownOf = (role: OwnRole): { name: string; at: LngLat } | null => {
+  const m = mine.find((x) => x.role === role);
+  return m ? { name: m.name, at: m.of.at! } : null;
+};
+function spotOwn(text: string): Spotted[] {
+  if (!mine.length) return [];
+  const tokens = tokensOf(text);
+  const out: Spotted[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i]!;
+    let k = i - 1;
+    while (k >= 0 && MY.test(tokens[k]!.low)) k--;
+    const before = tokens[k]?.low ?? '';
+    const led = LEADS.test(before);
+    const hit = mine
+      .filter((m) => {
+        if (m.role) {
+          const [plain, weak] = ROLES[m.role];
+          return plain.test(t.low) || (weak.test(t.low) && (led || k < i - 1 || tokens.length === 1 || ABOUT_HOME.test(before) || /[дт][ае]н$|[гк][ае]$/.test(t.low)));
+        }
+        // One word of a small letter is a name only where a place is expected: "до дачи", "дачаға".
+        const said = m.words.every((w, n) => tokens[i + n] && bases(tokens[i + n]!.low).includes(w));
+        return said && (m.words.length > 1 || led || t.text !== t.text.toLowerCase() || tokens.length === 1 || (/[ғқңөұүһі]/i.test(text) && ABLATIVE.test(t.low) !== DATIVE.test(t.low)));
+      })
+      .sort((a, b) => b.words.length - a.words.length)[0];
+    if (!hit) continue;
+    const n = hit.role ? 1 : hit.words.length;
+    const end = tokens[i + n - 1]!;
+    const cyrillic = /[а-я]/.test(end.low);
+    const role: Role = AWAY.test(before) || (cyrillic && ABLATIVE.test(end.low) && end.low.length > 4) ? 'from' : /^(?:до|к|ко|to)$/.test(before) || /^(?:домой|home)$/.test(t.low) || (/(?:[гк][ае])$/.test(end.low) && end.low.length > 3) ? 'to' : null;
+    out.push({ name: hit.name, of: hit.of, start: t.start, end: end.end, role });
+    i += n - 1;
+  }
+  return out;
+}
