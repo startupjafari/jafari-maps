@@ -1,0 +1,73 @@
+import type { JafariMap } from '@jafari/maps';
+import { IconButton } from '@jafari/maps-ui';
+import { X } from 'lucide-react';
+import { useEffect, useRef } from 'react';
+import { useLang } from '../../i18n';
+import { nanoDict } from '../../i18n/nano';
+import { mapArea, useMap } from '../../map/controller';
+import { taken } from './room';
+import { halt } from './show';
+import { useNano } from './store';
+import './waiting.css';
+
+/** The disc of the planet on the screen, px; `null`: the camera is so near that its edge is not seen. */
+export function discOf(map: Pick<JafariMap, 'camera' | 'project' | 'unproject'>, width: number, height: number): { x: number; y: number; r: number } | null {
+  const [x, y] = map.project(map.camera().center);
+  // Beside the planet the nearest ground is its edge.
+  const edge = map.project(map.unproject([x - 4 * Math.max(width, height), y]));
+  const r = Math.hypot(edge[0] - x, edge[1] - y);
+  return Number.isFinite(r) && r > 20 && 2 * r < 0.96 * Math.max(width, height) && r < 0.62 * height ? { x, y, r } : null;
+}
+
+/** While it is thought and looked for: lights go round the planet itself, the words stand below it. */
+export default function Waiting() {
+  const d = nanoDict[useLang()];
+  const map = useMap();
+  const text = useNano((s) => s.text);
+  const looking = useNano((s) => s.phase === 'looking');
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!map || !el) return;
+    let frame = 0;
+    let was = '';
+    const follow = () => {
+      frame = requestAnimationFrame(follow);
+      const { width, height } = mapArea();
+      const disc = discOf(map, width, height);
+      const { x, y, r } = disc ?? { x: (width + taken.left) / 2, y: (height - taken.bottom) / 2, r: Math.min(width, height) * 0.17 };
+      const now = `${!!disc} ${x.toFixed(1)} ${y.toFixed(1)} ${r.toFixed(1)}`;
+      if (now === was) return;
+      was = now;
+      el.toggleAttribute('data-planet', !!disc);
+      el.style.setProperty('--x', `${x.toFixed(1)}px`);
+      el.style.setProperty('--y', `${y.toFixed(1)}px`);
+      el.style.setProperty('--r', `${r.toFixed(1)}px`);
+    };
+    follow();
+    return () => cancelAnimationFrame(frame);
+  }, [map]);
+  return (
+    <div ref={ref} className="nano__wait">
+      <div className="wait__world" aria-hidden>
+        <span className="wait__rim" />
+        <span className="wait__scan" />
+        {(['one', 'two'] as const).map((n) => (
+          <span key={n} className="wait__way" data-way={n}>
+            <span data-half="back">
+              <i />
+            </span>
+            <span data-half="front">
+              <i />
+            </span>
+          </span>
+        ))}
+      </div>
+      <div className="wait__words">
+        <p className="nano__said">{text}</p>
+        <p role="status">{looking ? d.looking : d.thinking}</p>
+        <IconButton label={d.stop} icon={X} onClick={halt} />
+      </div>
+    </div>
+  );
+}
