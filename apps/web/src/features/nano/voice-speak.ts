@@ -13,9 +13,11 @@ import { aloud, sentences } from './voice-words';
 interface Voice {
   listen: readonly string[];
   speak: readonly string[];
+  /** Languages it often mishears: a person looks at the words before the map flies. */
+  unsure: readonly string[];
   on: boolean;
 }
-export const voice = createStore<Voice>({ listen: [], speak: [], on: load('nano-aloud', (v) => typeof v === 'boolean', false) });
+export const voice = createStore<Voice>({ listen: [], speak: [], unsure: [], on: load('nano-aloud', (v) => typeof v === 'boolean', false) });
 export const useVoice = <R>(select: (s: Voice) => R) => useStore(voice, select);
 
 /** A voice of the device itself. One that asks a cloud is never taken. */
@@ -208,8 +210,8 @@ let ends: (() => void)[] | null = null;
 export function followShow() {
   if (ends) return;
   ends = [nano.subscribe(follow), voice.subscribe(follow)];
-  api<{ listen: string[]; speak: string[] }>('/voice').then(
-    ({ listen, speak }) => voice.set({ listen, speak }),
+  api<{ listen: string[]; speak: string[]; unsure: string[] }>('/voice').then(
+    ({ listen, speak, unsure }) => voice.set({ listen, speak, unsure }),
     () => voice.set({ listen: [], speak: [] }),
   );
   // Voices of the device come later than the page.

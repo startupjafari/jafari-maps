@@ -245,7 +245,7 @@ pub struct Config {
     pub nano_model: String,
     /// Whether the model also answers general questions in its own words.
     pub nano_answers: bool,
-    /// Hears speech (`whisper-server` of whisper.cpp) and speaks
+    /// Hears speech (`deploy/voice/listen.py`) and speaks
     /// (`deploy/voice/speak.py`): `http://127.0.0.1:8691` and `:8692`. Like
     /// Nano, only on this machine or in `internal_nets`.
     pub voice_listen_url: Option<String>,

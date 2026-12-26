@@ -52,9 +52,13 @@ async fn turn(line: &Line) -> ApiResult<[OwnedSemaphorePermit; 2]> {
 }
 
 pub async fn about(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
-    let of = |f: fn(&App) -> Vec<&'static str>| blocking(&app, move |app| Ok(f(app)));
-    let (listen, speak) = tokio::try_join!(of(|a| a.voice.hears()), of(|a| a.voice.speaks()))?;
-    Ok(Json(json!({ "listen": listen, "speak": speak })))
+    let ((listen, unsure), speak) = tokio::try_join!(
+        blocking(&app, |app| Ok(app.voice.hears())),
+        blocking(&app, |app| Ok(app.voice.speaks())),
+    )?;
+    Ok(Json(
+        json!({ "listen": listen, "unsure": unsure, "speak": speak }),
+    ))
 }
 
 #[derive(Deserialize)]
