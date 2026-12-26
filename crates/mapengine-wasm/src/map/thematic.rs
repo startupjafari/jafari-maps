@@ -7,6 +7,7 @@ use mapengine::effects::flow::Flows;
 use mapengine::effects::heat::Points;
 use mapengine::effects::hexes::{Cell, Cells};
 use mapengine::effects::moments::{Moment, Moments};
+use mapengine::effects::solids::Body;
 use mapengine::effects::wind::Field;
 use wasm_bindgen::prelude::*;
 
@@ -186,18 +187,43 @@ impl Map {
         Ok(())
     }
 
+    /// Triangles: `coords` are lng, lat of three corners each, `heights` metres
+    /// above the ground for every corner, `colors` four bytes for every triangle.
+    pub fn set_solids(
+        &mut self,
+        id: &str,
+        coords: &[f64],
+        heights: Vec<f32>,
+        colors: &[u8],
+        order: i32,
+    ) -> Result<(), JsError> {
+        let data = Body {
+            corners: pairs(coords),
+            heights,
+            colors: colors.as_chunks().0.to_vec(),
+            order,
+        };
+        let n = data.colors.len() * 3;
+        if [data.corners.len(), data.heights.len()] != [n; 2] {
+            return Err(error("not triangles"));
+        }
+        self.engine.set_solids(id, Some(data));
+        Ok(())
+    }
+
     /// What has happened by `at`; `flare` is how long an event flares up in
     /// the same unit, `rest` what is left of its colour later.
     pub fn show_moment(&mut self, id: &str, at: f32, flare: f32, rest: f32) {
         self.engine.show_moment(id, Moment { at, flare, rest });
     }
 
-    /// Flows, cells, heat or events with this id.
+    /// Flows, cells, heat, bodies or events with this id.
     pub fn remove_thematic(&mut self, id: &str) {
         self.engine.set_flows(id, None);
         self.engine.set_hexes(id, None);
         self.engine.set_heat(id, None);
         self.engine.set_moments(id, None);
+        self.engine.set_solids(id, None);
     }
 
     pub fn set_thematic_opacity(&mut self, id: &str, opacity: f32) {

@@ -53,10 +53,12 @@ export function windowOf(p: Pick<Place, 'at' | 'bounds' | 'class'>): Bounds {
   return [Math.max(box[0], most[0]), Math.max(box[1], most[1]), Math.min(box[2], most[2]), Math.min(box[3], most[3])];
 }
 
-/** The server prepares the layers of a country when it is asked for them the first time. */
-async function sitesOf(kind: Site, bbox: Bounds, dataset: string, signal: AbortSignal): Promise<Sites> {
+const sitesOf = (kind: Site, bbox: Bounds, dataset: string, signal: AbortSignal): Promise<Sites> => {
   const k = KINDS[kind];
-  const body = { dataset, bbox: asked(bbox), radius: k.radius, groups: [{ id: 'rivals', layers: k.rivals }, ...k.draws.map((d) => ({ id: d, layers: DRAWS[d] }))] };
+  return askSites({ dataset, bbox: asked(bbox), radius: k.radius, groups: [{ id: 'rivals', layers: k.rivals }, ...k.draws.map((d) => ({ id: d, layers: DRAWS[d] }))] }, signal);
+};
+/** The server prepares the layers of a country when it is asked for them the first time. */
+export async function askSites(body: object, signal: AbortSignal): Promise<Sites> {
   for (let i = 0; ; i++) {
     try {
       return await api<Sites>('/analytics/sites', { method: 'POST', body, signal });

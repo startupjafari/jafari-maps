@@ -416,7 +416,10 @@ async fn the_ground_of_a_window_is_told_cell_by_cell() {
         assert!((number(&heights[row * 20 + 7]) - want).abs() < 5.0, "{row}");
     }
     // These tiles are too coarse to tell what lies in a cell: nothing is made up.
-    assert_eq!((&v["cover"], &v["cover_zoom"]), (&Value::Null, &Value::Null));
+    assert_eq!(
+        (&v["cover"], &v["cover_zoom"]),
+        (&Value::Null, &Value::Null)
+    );
 
     // Not known is not zero.
     let r = c

@@ -18,6 +18,7 @@ import { find, peopleIn, type Place } from './facts';
 import { boxOf, compute, groundOf, heightsAlong, WIDEST } from './land-data';
 import { bendOf, type Done, type Job, type Plot } from './land-jobs';
 import { BEND, drop, ERROR, linkOf } from './land-math';
+import { kept } from './land-model';
 import type { LandAsk } from './land-read';
 import { land, LEAST, needOf, NOTHING, type Painted, type Params, PARAMS } from './land-store';
 import LandView from './LandView';
@@ -380,6 +381,14 @@ export async function carry(d: Doing, ask: LandAsk) {
       const h = here(d);
       if (h) found.push(h);
     }
+    // The project of last time, unless another place or height is asked for.
+    if (ask.do === 'house' && !found.length) {
+      const old = kept();
+      if (old) {
+        found.push(...old.points.map((at) => ({ name: null, at })));
+        if (ask.height === null && ask.floors === null) params.height = old.height;
+      }
+    }
   } else if (need === 'one' && !found.length) {
     const h = here(d);
     if (h) found.push(h);
@@ -387,7 +396,7 @@ export async function carry(d: Doing, ask: LandAsk) {
   await d.tour([], null);
   // A plot is not a point: the map only goes to where it will be drawn.
   const go = need === 'ring' && found.length === 1 ? found.pop() : null;
-  land.set({ points: found.map((x) => x.at), names: found.map((x) => x.name) });
+  land.set({ params, points: found.map((x) => x.at), names: found.map((x) => x.name) });
   nano.set({ phase: 'looking' });
   const answer = await answerNow(d.signal);
   if (d.signal.aborted) return;
@@ -397,6 +406,7 @@ export async function carry(d: Doing, ask: LandAsk) {
   const { points, painted } = land.get();
   if (!points.length) return;
   const reach = ask.do === 'view' || ask.do === 'mast' ? params.km * 1000 : need === 'area' && points.length < 3 ? SIDE : 0;
+  if (ask.do === 'house') return void d.map.flyTo({ center: near(points[0]!, d.map.camera().center[0]), zoom: 16.5, pitch: 55 });
   const box = reach ? boxOf(points, reach) : boundsOf([...points, ...painted.lines.flatMap((l) => l.line)]);
   if (!box) return;
   const shot = frameOf([[box[0], box[1]], [box[2], box[3]]]);

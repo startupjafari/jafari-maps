@@ -10,6 +10,7 @@ pub mod hexes;
 pub mod moments;
 pub mod shadow;
 pub mod sky;
+pub mod solids;
 pub mod wind;
 
 mod parts;

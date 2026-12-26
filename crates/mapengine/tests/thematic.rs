@@ -10,6 +10,7 @@ use mapengine::effects::flow::Flows;
 use mapengine::effects::heat::Points;
 use mapengine::effects::hexes::Cells;
 use mapengine::effects::moments::{Moment, Moments};
+use mapengine::effects::solids::Body;
 use mapengine::effects::wind::{Field, Wind};
 use mapengine::relief::Relief;
 
@@ -133,7 +134,32 @@ fn events(points: Vec<[f64; 2]>, flare: f32) -> Moments {
     }
 }
 
-const ALL: [(&str, Turn); 5] = [
+/// A box around a place with sides of twice `half` degrees.
+fn body(at: [f64; 2], half: f64, height: f32) -> Body {
+    let c = |i: usize| {
+        let [x, y] = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]][i % 4];
+        [at[0] + x * half, at[1] + y * half]
+    };
+    let mut b = Body::default();
+    let mut triangle = |t: [(usize, f32); 3]| {
+        b.corners.extend(t.map(|v| c(v.0)));
+        b.heights.extend(t.map(|v| v.1));
+        b.colors.push([255, 60, 0, 255]);
+    };
+    triangle([0, 1, 2].map(|i| (i, height)));
+    triangle([0, 2, 3].map(|i| (i, height)));
+    for i in 0..4 {
+        triangle([(i, 0.0), (i + 1, 0.0), (i + 1, height)]);
+        triangle([(i, 0.0), (i + 1, height), (i, height)]);
+    }
+    b
+}
+
+const ALL: [(&str, Turn); 6] = [
+    ("solids", |b, on| {
+        b.engine
+            .set_solids("a", on.then(|| body(HOME, 0.8, 50_000.0)));
+    }),
     ("events", |b, on| {
         let data = on.then(|| events(vec![HOME], 20.0));
         b.engine.set_moments("a", data.as_ref());
@@ -473,13 +499,17 @@ fn everything_stands_on_the_raised_ground() {
     settle(&mut b);
     assert!(b.engine.view().ground().is_some());
     let (before, bytes) = (b.picture(), b.engine.gpu_bytes());
-    let set: [(&str, Turn); 4] = [
+    let set: [(&str, Turn); 5] = [
         ("hexes", |b, on| {
             let data = on.then(|| cells(HOME, 7, 2, 4000.0));
             b.engine.set_hexes("a", data);
         }),
-        ALL[1],
+        ("solids", |b, on| {
+            b.engine
+                .set_solids("a", on.then(|| body(HOME, 0.05, 4000.0)));
+        }),
         ALL[2],
+        ALL[3],
         ("flows", |b, on| {
             let l = vec![[HOME[0] - 0.2, HOME[1]], [HOME[0] + 0.2, HOME[1]]];
             b.engine.set_flows("a", on.then(|| line(l, false)));
@@ -585,4 +615,22 @@ fn events_behind_the_globe_are_not_seen() {
         .set_moments("a", Some(&events(vec![away; 50], 30.0)));
     settle(&mut b);
     assert!(b.picture() == empty);
+}
+
+#[test]
+fn a_body_is_taller_from_the_side_and_lists_that_do_not_fit_are_cut() {
+    let shown = |pitch, height| {
+        let mut b = bench(HOME, 6.0, pitch, false);
+        let empty = b.picture();
+        b.engine.set_solids("a", Some(body(HOME, 0.3, height)));
+        settle(&mut b);
+        changed(&empty, &b.picture()).0
+    };
+    assert!(shown(60.0, 90_000.0) > shown(60.0, 1.0) * 3 / 2);
+    let mut b = bench(HOME, 6.0, 0.0, false);
+    let mut odd = body(HOME, 0.3, 10.0);
+    odd.heights.truncate(4);
+    b.engine.set_solids("a", Some(odd));
+    b.engine.set_solids("b", Some(Body::default()));
+    settle(&mut b);
 }

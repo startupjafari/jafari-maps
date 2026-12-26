@@ -7,7 +7,7 @@ import { densify, distance, selfIntersects } from '../../lib/geo';
 import { type PinSpec, useMapClick, useMapColors, useOverlay, usePins } from '../../map/controller';
 import { LineProfile } from '../measure/LineProfile';
 import type { Tone } from './land-jobs';
-import { readGlb, LIMIT } from './land-model';
+import { keep, LIMIT, placed, prism, readGlb } from './land-model';
 import { change, leave } from './land-run';
 import { LEAST, needOf, type Params, useLand } from './land-store';
 import { WEIGHTS } from './land-math';
@@ -16,7 +16,7 @@ import './land.css';
 export const TONES: Record<Tone | 'way' | 'line', string> = { seen: '#2b8a3e', free: '#2b8a3e', touched: '#f08c00', cut: '#e8590c', fill: '#1c7ed6', fits: '#2b8a3e', best: '#f59f00', steep: '#e03131', way: '#d6336c', line: '#868e96' };
 
 /** A number that is counted with when it is whole: half of it typed changes nothing. */
-function Field({ label, value, min, max, step = 'any', empty = false, onChange }: { label: string; value: number | null; min: number; max: number; step?: number | 'any'; empty?: boolean; onChange(v: number | null): void }) {
+export function Field({ label, value, min, max, step = 'any', empty = false, onChange }: { label: string; value: number | null; min: number; max: number; step?: number | 'any'; empty?: boolean; onChange(v: number | null): void }) {
   const [text, setText] = useState(value === null ? '' : String(+value.toFixed(2)));
   useEffect(() => setText((old) => (old !== '' && Number(old) === value ? old : value === null ? '' : String(+value.toFixed(2)))), [value]);
   const good = (s: string) => (s === '' ? empty : Number.isFinite(Number(s)) && Number(s) >= min && Number(s) <= max);
@@ -79,6 +79,15 @@ export default function LandView() {
     }),
     [painted],
   );
+  const house = useMemo((): Overlay | null => {
+    if (ask?.do !== 'house' || !points[0]) return null;
+    if (model) return { type: 'solid', ...placed(model, points[0], params.turn, params.scale), color: '#e9ecef', colors: model.colors };
+    return points.length > 2 && !selfIntersects(points) ? { type: 'solid', ...prism(points, params.height), color: '#f3d9b1' } : null;
+  }, [ask, model, points, params]);
+  useEffect(() => {
+    if (ask?.do === 'house' && !model && points.length > 2) keep({ points: [...points], height: params.height });
+  }, [ask, model, points, params]);
+  useOverlay('nano-land-house', house);
   useOverlay('nano-land-outline', outline);
   useOverlay('nano-land-plain', plain);
   useOverlay('nano-land-first', areas[0]!);
@@ -165,7 +174,10 @@ export default function LandView() {
       {!!points.length && (open || need === 'two') && (
         <div className="land__do">
           {points.length > 1 && open && !model && <Button variant="secondary" icon={Undo2} onClick={() => change({ points: points.slice(0, -1) })}>{d.undo}</Button>}
-          <Button variant="secondary" icon={Trash2} onClick={() => change({ points: [], names: [], model: null }, 0)}>{ask.do === 'house' ? d.forget : d.clear}</Button>
+          <Button variant="secondary" icon={Trash2} onClick={() => {
+            if (ask.do === 'house') keep(null);
+            change({ points: [], names: [], model: null }, 0);
+          }}>{ask.do === 'house' ? d.forget : d.clear}</Button>
         </div>
       )}
       <p className="land__state" role="status">{counting && points.length >= LEAST[need] ? d.counting : ''}</p>

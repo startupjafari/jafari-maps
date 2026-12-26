@@ -78,16 +78,19 @@ export function groundOf(bbox: Bounds, step: number, cover: boolean, dataset: st
   return ground;
 }
 
-export function compute(grid: Grid, job: Job, signal: AbortSignal): Promise<Done> {
+export const compute = (grid: Grid, job: Job, signal: AbortSignal): Promise<Done> => aside(() => new Worker(new URL('./land-worker.ts', import.meta.url), { type: 'module' }), { grid, job }, () => work(grid, job), signal);
+
+/** One answer of a worker, which ends with it or with the signal. `self`: the same without one. */
+export function aside<T>(make: () => Worker, message: unknown, self: () => T, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./land-worker.ts', import.meta.url), { type: 'module' });
+    const worker = make();
     const end = (f: () => void) => (worker.terminate(), f());
-    worker.onmessage = (e: MessageEvent<Done>) => end(() => resolve(e.data));
+    worker.onmessage = (e: MessageEvent<T>) => end(() => resolve(e.data));
     // A browser that refuses workers waits a little instead.
-    worker.onerror = () => end(() => resolve(work(grid, job)));
+    worker.onerror = () => end(() => resolve(self()));
     if (signal.aborted) return end(() => reject(new DOMException('', 'AbortError')));
     signal.addEventListener('abort', () => end(() => reject(new DOMException('', 'AbortError'))), { once: true });
-    worker.postMessage({ grid, job });
+    worker.postMessage(message);
   });
 }
 

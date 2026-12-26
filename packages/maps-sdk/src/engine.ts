@@ -80,6 +80,8 @@ export interface Engine {
   set_heat(id: string, coords: Float64Array, cells: string, weights: Float32Array, radius: number, ramp: Float32Array, order: number): void;
   /** `times` count from any start; the other lists have an entry for every point. */
   set_moments(id: string, coords: Float64Array, times: Float32Array, widths: Float32Array, flares: Float32Array, colors: Uint8Array, order: number): void;
+  /** Three corners of every triangle; `heights` for every corner, `colors` for every triangle. */
+  set_solids(id: string, coords: Float64Array, heights: Float32Array, colors: Uint8Array, order: number): void;
   show_moment(id: string, at: number, flare: number, rest: number): void;
   remove_thematic(id: string): void;
   set_thematic_opacity(id: string, opacity: number): void;

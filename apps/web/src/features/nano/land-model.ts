@@ -136,3 +136,66 @@ export function placed(m: Model, at: LngLat, turn: number, scale: number): { coo
   }
   return { coordinates, heights };
 }
+
+/** Triangles of a ring that does not cross itself, as numbers of its corners: ears are cut one by one. */
+export function earsOf(ring: readonly LngLat[]): [number, number, number][] {
+  const cross = (a: LngLat, b: LngLat, c: LngLat) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  const area = ring.reduce((s, p, i) => s + p[0] * ring[(i + 1) % ring.length]![1] - ring[(i + 1) % ring.length]![0] * p[1], 0);
+  const left = ring.map((_, i) => i);
+  // Against the clock, as a face is seen from above.
+  if (area < 0) left.reverse();
+  const out: [number, number, number][] = [];
+  while (left.length > 2) {
+    const n = left.length;
+    let k = left.findIndex((v, i) => {
+      const [a, b, c] = [left[(i + n - 1) % n]!, v, left[(i + 1) % n]!];
+      return cross(ring[a]!, ring[b]!, ring[c]!) > 0 && !left.some((o) => o !== a && o !== b && o !== c && cross(ring[a]!, ring[b]!, ring[o]!) >= 0 && cross(ring[b]!, ring[c]!, ring[o]!) >= 0 && cross(ring[c]!, ring[a]!, ring[o]!) >= 0);
+    });
+    // Corners in one line leave no ear.
+    if (k < 0) k = 0;
+    out.push([left[(k + n - 1) % n]!, left[k]!, left[(k + 1) % n]!]);
+    left.splice(k, 1);
+  }
+  return out;
+}
+
+/** The walls and the flat roof over a footprint. */
+export function prism(ring: readonly LngLat[], height: number): { coordinates: LngLat[]; heights: number[] } {
+  const coordinates: LngLat[] = [];
+  const heights: number[] = [];
+  const face = (...all: [LngLat, number][]) => all.forEach(([p, h]) => (coordinates.push(p), heights.push(h)));
+  const roof = earsOf(ring);
+  roof.forEach((t) => face(...t.map((i): [LngLat, number] => [ring[i]!, height])));
+  const area = ring.reduce((s, p, i) => s + p[0] * ring[(i + 1) % ring.length]![1] - ring[(i + 1) % ring.length]![0] * p[1], 0);
+  const round = area < 0 ? ring.toReversed() : ring;
+  round.forEach((a, i) => {
+    const b = round[(i + 1) % round.length]!;
+    face([a, 0], [b, 0], [b, height]);
+    face([a, 0], [b, height], [a, height]);
+  });
+  return { coordinates, heights };
+}
+
+/* The project outlives the page, in this browser only. The file is not kept with it: it would not fit. */
+const KEY = 'jm.nano.house';
+export interface Kept {
+  points: LngLat[];
+  height: number;
+}
+export function keep(p: Kept | null) {
+  try {
+    if (p) localStorage.setItem(KEY, JSON.stringify(p));
+    else localStorage.removeItem(KEY);
+  } catch {
+    // A full or closed storage: the project lives as long as the page.
+  }
+}
+export function kept(): Kept | null {
+  try {
+    const p = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Kept | null;
+    const good = !!p && Number.isFinite(p.height) && Array.isArray(p.points) && p.points.length > 2 && p.points.length < 1000 && p.points.every((c) => Array.isArray(c) && c.length === 2 && c.every(Number.isFinite));
+    return good ? { points: p.points, height: Math.min(1000, Math.max(1, p.height)) } : null;
+  } catch {
+    return null;
+  }
+}
