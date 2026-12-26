@@ -1,6 +1,7 @@
 import type { Language, LngLat } from '@jafari/maps';
 import { className } from '../../i18n/classes';
 import { deckDict } from '../../i18n/nano-deck';
+import { num } from '../../i18n/plural';
 import { getFeature, type FeatureCard } from '../../lib/api';
 import { getMarks } from '../../lib/catalog';
 import { datasets } from '../../lib/data';
@@ -12,28 +13,30 @@ import type { Chapter, Doing } from './turns';
 
 const STOPS = 7;
 /** Cards are asked for one by one: this is all a tour may cost the server. */
-const ASKED = 30;
+const ASKED = 48;
 const APART = 180;
 
 export interface Sight {
   name: string;
   at: LngLat;
   class: string;
-  built: string | null;
-  architect: string | null;
-  heritage: boolean;
+  height: number | null;
+  floors: number | null;
   address: string | null;
   worth: number;
 }
-/** What is written of a place on the map itself; a name alone is not worth a stop. */
-export function sightOf(card: Pick<FeatureCard, 'name' | 'position' | 'class' | 'attrs' | 'address'>): Sight | null {
+const count = (v: string | undefined) => (v && /^\d+(?:\.\d+)?(?: ?m)?$/.test(v) ? Number.parseFloat(v) : null);
+/** The map knows neither the year nor the architect: a stop is worth what its own card tells. */
+export function sightOf(card: Pick<FeatureCard, 'name' | 'names' | 'position' | 'class' | 'attrs' | 'address'>): Sight | null {
   const { attrs: a, name } = card;
-  if (!name) return null;
-  const built = /\b(1\d{3}|20\d{2})\b/.exec(a.start_date ?? a.year_of_construction ?? '')?.[1] ?? null;
-  const heritage = Object.keys(a).some((k) => /^heritage/.test(k)) || a.historic === 'monument';
-  const worth = (a.wikipedia ? 3 : 0) + (a.wikidata ? 1 : 0) + (built ? 2 : 0) + (a.architect ? 1 : 0) + (heritage ? 1 : 0) + (['museum', 'theatre'].includes(card.class) ? 1 : 0) + (/^historic=(?:castle|fort|city_gate|palace)/.test(a.kind ?? '') ? 1 : 0);
+  if (!name || name.startsWith('(')) return null;
+  const [height, floors] = [count(a.height), count(a['building:levels'])];
+  const has = (...keys: string[]) => (keys.some((k) => a[k]) ? 1 : 0);
+  const worth =
+    (a.wikidata ? 2 : 0) + has('website', 'contact:website') + has('opening_hours') + has('int_name', 'official_name', 'alt_name') + (height !== null ? 1 : 0) +
+    (['museum', 'theatre', 'monument'].includes(card.class) || /^historic=/.test(a.kind ?? '') ? 1 : 0) + (Object.keys(card.names).length > 2 ? 1 : 0);
   // An animal of a zoo has an entry in an encyclopedia and nothing else.
-  return worth < 2 ? null : { name, at: card.position, class: card.class, built, architect: a.architect ?? null, heritage, address: a['addr:street'] ? [a['addr:street'], a['addr:housenumber']].filter(Boolean).join(', ') : null, worth };
+  return worth < 3 ? null : { name, at: card.position, class: card.class, height, floors, address: a['addr:street'] ? [a['addr:street'], a['addr:housenumber']].filter(Boolean).join(', ') : null, worth };
 }
 /** The best ones, not two in one yard, then from the one nearest to the middle always to the nearest that is left. */
 export function wayThrough(sights: readonly Sight[], from: LngLat, most = STOPS): Sight[] {
@@ -59,12 +62,12 @@ async function sightsOf(place: Place, d: Doing): Promise<Sight[]> {
   const all: { id: string; at: LngLat; order: number }[] = [];
   // The middle first: its streets are walked, the outskirts are driven.
   for (const km of [3, 9]) {
-    const marks = await getMarks({ dataset: dataset.id, layers: ['tourism:attraction+museum+historic+theatre'], bbox: squareAround(place.at, km), zoom: 17, among: 1, beside: [], q: '', lang: d.lang }, d.signal);
+    const marks = await getMarks({ dataset: dataset.id, layers: ['tourism:attraction+museum+historic+theatre+monument'], bbox: squareAround(place.at, km), zoom: 17, among: 1, beside: [], q: '', lang: d.lang }, d.signal);
     for (const l of Object.values(marks))
       for (const m of l.marks) {
         if (!m.id || !m.name || known.has(m.id)) continue;
         known.add(m.id);
-        all.push({ id: m.id, at: m.at, order: (m.category === 'museum' || m.category === 'historic' ? 0 : 1500) + haversine(m.at, place.at) });
+        all.push({ id: m.id, at: m.at, order: (m.category === 'museum' || m.category === 'historic' ? 0 : m.category === 'monument' ? 2500 : 1000) + haversine(m.at, place.at) });
       }
     if (all.length >= ASKED) break;
   }
@@ -79,7 +82,7 @@ const saidOf = (s: Sight, before: Sight | null, lang: Language) => {
   const w = deckDict[lang].tour;
   return [
     before ? w.next(farOf(lang, haversine(before.at, s.at) / 1000)) : w.first,
-    s.built && w.built(s.built), s.architect && w.architect(s.architect), s.heritage && w.heritage, s.address && w.address(s.address),
+    s.height !== null && w.height(num(lang, s.height, 1)), s.floors !== null && s.floors > 1 && w.floors(num(lang, s.floors)), s.address && w.address(s.address),
   ].filter(Boolean).join(' ');
 };
 

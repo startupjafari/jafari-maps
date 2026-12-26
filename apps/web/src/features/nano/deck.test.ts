@@ -40,15 +40,15 @@ describe('charts', () => {
 });
 
 describe('a guide through a town', () => {
-  const card = (name: string, at: LngLat, attrs: Record<string, string>, cls = 'attraction') => ({ name, position: at, class: cls, attrs, address: null });
+  const card = (name: string, at: LngLat, attrs: Record<string, string>, cls = 'attraction') => ({ name, names: {}, position: at, class: cls, attrs, address: null });
   it('stops only where something is known', () => {
     expect(sightOf(card('Лев', [0, 0], { kind: 'tourism=attraction', wikidata: 'Q140' }))).toBeNull();
     expect(sightOf(card('Дом', [0, 0], {}))).toBeNull();
-    expect(sightOf(card('Собор', [0, 0], { wikipedia: 'ru:Собор', start_date: '1907-05', architect: 'А. П. Зенков', 'addr:street': 'Гоголя', 'addr:housenumber': '40В' }))).toMatchObject({ built: '1907', architect: 'А. П. Зенков', address: 'Гоголя, 40В' });
-    expect(sightOf(card('Дом', [0, 0], { wikipedia: 'x', start_date: 'C19' }))!.built).toBeNull();
+    expect(sightOf(card('Башня', [0, 0], { kind: 'historic=monument', wikidata: 'Q1', height: '97 m', 'building:levels': '27', 'addr:street': 'Гоголя', 'addr:housenumber': '40В' }, 'monument'))).toMatchObject({ height: 97, floors: 27, address: 'Гоголя, 40В' });
+    expect(sightOf(card('Дом', [0, 0], { wikidata: 'Q1', website: 'x', height: 'about 5' }))!.height).toBeNull();
   });
   it('goes from one to the nearest, never twice into one yard', () => {
-    const s = (name: string, lon: number, worth: number) => ({ name, at: [lon, 0] as LngLat, class: 'museum', built: null, architect: null, heritage: false, address: null, worth });
+    const s = (name: string, lon: number, worth: number) => ({ name, at: [lon, 0] as LngLat, class: 'museum', height: null, floors: null, address: null, worth });
     expect(wayThrough([s('far', 0.05, 5), s('near', 0.01, 3), s('yard', 0.0105, 2), s('mid', 0.03, 9)], [0, 0]).map((x) => x.name)).toEqual(['near', 'mid', 'far']);
   });
 });
