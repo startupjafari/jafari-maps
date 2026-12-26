@@ -1,14 +1,14 @@
 //! An opened index: section views, names and address lines.
 
 use crate::api::{Hit, box_degrees, degrees, id_text};
-use crate::area::{AreaHead, Areas};
+use crate::area::{AreaHead, Areas, Border};
 use crate::dict::Dict;
 use crate::format::*;
 use crate::lexicon;
 use crate::table::Table;
 use crate::text;
 use geocore::varint::{Corrupt, Cursor};
-use geocore::{Class, Coord, Layer};
+use geocore::{Class, Coord, FeatureId, Layer};
 use geoformat::{Container, FileKind, Result};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -106,6 +106,18 @@ impl SearchIndex {
 
     pub fn document_count(&self) -> usize {
         self.plain_view().map_or(0, |v| v.docs.len())
+    }
+
+    /// The border of a hit of this index; `None`: it has none on the map.
+    pub fn border(&self, id: FeatureId) -> Result<Option<Border<'_>>> {
+        let v = self.plain_view()?;
+        let mut heads = Vec::new();
+        for h in v.areas.heads {
+            if v.record(h.doc)?.id == id.0 {
+                heads.push(h);
+            }
+        }
+        Ok(Border::new(v.areas, heads))
     }
 
     pub(crate) fn view(&self) -> Result<View<'_>> {
