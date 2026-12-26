@@ -102,6 +102,20 @@ fn same(a: &str, b: &str) -> bool {
 
 /// The place by its name in any case; `None`: only something else was found.
 async fn find(app: &Arc<App>, name: &str, l: Lang) -> ApiResult<Option<Hit>> {
+    if let Some(w) = geosearch::parse_coordinates(name) {
+        let (lon, lat) = (w.at.lon_deg(), w.at.lat_deg());
+        return Ok(Some(Hit {
+            id: "o0".into(),
+            class: "coordinate".into(),
+            name: format!("{lat:.4}, {lon:.4}"),
+            address: String::new(),
+            position: [lon, lat],
+            bbox: None,
+            distance: None,
+            score: 1.0,
+            source: None,
+        }));
+    }
     let mut near = None;
     for form in forms(name, l) {
         let hits = geo::find(app, &form, l.code(), 5).await?;

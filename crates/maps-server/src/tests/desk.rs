@@ -1,6 +1,7 @@
 //! What an organization decides about Jafari Nano, and Nano for programs.
 
 use super::events::{add, blocking, definition, install, server};
+use super::fields::forecast_file;
 use super::*;
 use crate::store::now;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -192,6 +193,25 @@ async fn a_program_asks_in_words_with_a_key() {
     assert!(text.contains("Test a") || text.contains(": 1"), "{text}");
     assert!(v["sources"].to_string().contains("Net shocks"), "{v}");
     assert!(v["link"].as_str().unwrap().contains("43"), "{v}");
+    // The forecast of the server is told with its time and its source.
+    let app = s.handle.app.clone();
+    let file = s.dir.path().join("f.jmlayers");
+    blocking(move || {
+        let id = "ecmwf-forecast";
+        let engine = app.engine.clone().unwrap();
+        let d = engine.source(id).unwrap().definition;
+        std::fs::write(&file, forecast_file(&d, t - t % 3600)).unwrap();
+        engine.import_layers(&[file], false).unwrap();
+        let org = app.store.first_org().unwrap().unwrap();
+        let e = AuditEvent::system("test");
+        app.store.source_access_set(&org, id, None, e).unwrap();
+        app.layers_changed();
+    })
+    .await;
+    let v = key.post(ASK, ask("погода в 43.0, 76.0")).await.json();
+    assert_eq!(v["topic"], "weather", "{v}");
+    assert!(v["text"].as_str().unwrap().contains("°C"), "{v}");
+    assert!(v["sources"].to_string().contains("ECMWF"), "{v}");
     for bad in [
         json!({"text": ""}),
         json!({"text": "x", "lang": "de"}),

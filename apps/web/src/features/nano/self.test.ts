@@ -94,6 +94,14 @@ describe('about the answer', () => {
 });
 
 describe('commands of the organization', () => {
+  it('an area to keep may be named', () => {
+    expect(readSelfAsk('скачай Алматы для работы без связи')).toEqual({ do: 'offline', place: 'Алматы' });
+    expect(readSelfAsk('download Astana for offline use')).toEqual({ do: 'offline', place: 'Astana' });
+    expect(readSelfAsk('Алматы картасын офлайн жүктеп ал')).toEqual({ do: 'offline', place: 'Алматы' });
+    expect(readSelfAsk('скачай эту область без связи')).toEqual({ do: 'offline' });
+    expect(readSelfAsk('скачай карту')).toEqual({ do: 'offline' });
+    expect(readSelfAsk('скачай отчёт')).toBeNull();
+  });
   it('are run by name and taught in words', () => {
     knowCommands(['Утренний обход']);
     expect(readSelfAsk('утренний обход')).toEqual({ do: 'command', name: 'Утренний обход' });

@@ -121,7 +121,17 @@ fn without<'a>(word: &'a str, endings: &[&str]) -> Option<&'a str> {
 pub fn read(text: &str, lang: Lang) -> Option<Wish> {
     let words: Vec<&str> = text
         .split(|c: char| c.is_whitespace() || ",;:!?\"«»()".contains(c))
-        .map(|w| w.trim_matches(|c: char| ".-–—".contains(c)))
+        .map(|w| {
+            // "-33.5" is a number.
+            let w = w.trim_end_matches(|c: char| ".-–—".contains(c));
+            let bare = w.trim_start_matches(|c: char| ".-–—".contains(c));
+            let number = bare.starts_with(|c: char| c.is_ascii_digit());
+            if number && w.starts_with('-') {
+                w
+            } else {
+                bare
+            }
+        })
         .filter(|w| !w.is_empty())
         .collect();
     let topic_of = |low: &str| {
@@ -286,6 +296,7 @@ mod tests {
             &["Алматы", "Астана"],
         );
         is("высота Хан-Тенгри", Topic::Height, &["Хан-Тенгри"]);
+        is("погода в -33.5, 70.25", Topic::Weather, &["-33.5 70.25"]);
         is("где находится Байконур", Topic::Place, &["Байконур"]);
         assert_eq!(read("что там сейчас?", Lang::Ru), None);
         assert_eq!(read("погода", Lang::Ru), None);

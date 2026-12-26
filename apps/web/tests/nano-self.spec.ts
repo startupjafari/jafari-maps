@@ -70,7 +70,8 @@ test('several orders of one request go one after another', async ({ page }) => {
   await expect(steps.getByRole('listitem')).toHaveCount(3);
   await look(page, 'steps');
   await expect(steps.locator('[aria-current]')).toContainText('Астану', { timeout: 20_000 });
-  await nano(page).getByRole('button', { name: 'Остановить' }).click({ timeout: 60_000 });
+  // Stopping the flight stops the orders too.
+  await nano(page).getByRole('button', { name: 'Остановить' }).last().click({ timeout: 60_000 });
   await look(page, 'steps-held');
   await nano(page).getByRole('button', { name: 'Продолжить' }).click();
   await expect(steps.locator('[aria-current]')).toContainText('места');

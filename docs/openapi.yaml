@@ -6007,7 +6007,6 @@ components:
     NewMailAddress:
       type: object
       additionalProperties: false
-      required: [address]
       properties: { address: { type: [string, 'null'] } }
     WatchArea:
       oneOf:

@@ -13,8 +13,9 @@ import { locate, whereAmI } from '../../map/me';
 import { catalogStore, countOn, isOn, withChoice } from '../layers/store';
 import { addPlace, places, type Place as Saved, removePlaceQuietly, updatePlace } from '../places/store';
 import { modelsOf } from '../weather/store';
+import { placeOf } from './answers';
 import { find, type Place } from './facts';
-import { roleOfName } from './names';
+import { roleOfName, spot } from './names';
 import { equals, EVENTS, EVERYTHING, flyingIn, type Found, layersNamed } from './self-layers';
 import { lookOf, type SelfAsk, type Switch } from './self-read';
 import { layersOf, show } from './show';
@@ -37,7 +38,7 @@ export async function carrySelf(ask: SelfAsk, d: Doing): Promise<void> {
     case 'many': return d.steps(ask.list);
     case 'why': return d.answer(whyOf(d.lang));
     case 'undo': return undo(d);
-    case 'offline': return (await import('./self-offline')).answerOffline(d);
+    case 'offline': return offline(ask.place, d);
     case 'commands': return (await import('./self-commands')).answerCommands(d);
     case 'command': return (await import('./self-commands')).runCommand(ask.name, d);
     case 'teach': return (await import('./self-commands')).teach(ask.name, ask.list, d);
@@ -150,6 +151,17 @@ async function way(name: string, d: Doing) {
     ],
     actions: [{ label: say.here, icon: LocateFixed, run: () => void locate().then((p) => p && from(point(say.me, p))) }],
   });
+}
+
+async function offline(name: string | undefined, d: Doing) {
+  const work = import('./self-offline');
+  if (name) {
+    // The view takes the area around the middle of the map.
+    const p = await placeOf(spot(name)[0]?.name ?? name, d);
+    if (d.signal.aborted) return;
+    d.map.flyTo({ center: p.at, zoom: 11 });
+  }
+  (await work).answerOffline(d);
 }
 
 // ---------------------------------------------------------------- switches --

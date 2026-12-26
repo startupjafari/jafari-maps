@@ -10,7 +10,9 @@ import { bases, fold, ownOf, type OwnRole, roleOfName, spot } from './names';
 export type SelfAsk =
   | { do: 'keep'; name: string; /** An address or a name that was said; `null`: what is on the screen. */ what: string | null }
   | { do: 'forget'; name: string }
-  | { do: 'memory' | 'why' | 'undo' | 'commands' | 'offline' }
+  | { do: 'memory' | 'why' | 'undo' | 'commands' }
+  /** Without a name it is the middle of the map. */
+  | { do: 'offline'; place?: string }
   /** The way to a place that is remembered, or that is not yet. */
   | { do: 'way'; to: string }
   | { do: 'nowhere'; role: OwnRole }
@@ -103,6 +105,9 @@ const WHY = /^(?:(?:а\s+)?(?:почему|отчего)\s+(?:такой\s+от�
 const UNDO = /^(?:отмени(?:ть|те)?|отмена|верни(?:те)?(?:\s+(?:как\s+было|обратно|назад))|сделай\s+как\s+было|как\s+было|undo|revert|take\s+(?:it|that)\s+back|put\s+it\s+back|болдырма(?:у)?|кері\s+қайтар\S*|қайтар(?:шы)?|бұрынғыдай\s+қыл\S*)(?:\s+(?:последнее(?:\s+действие)?|это|действие|изменени[ея]|всё|все|it|that|the\s+last(?:\s+(?:action|step|change))?|last|соңғы(?:сын|\s+әрекетті)?|әрекетті))?$/i;
 const UNDO_KK = /^соңғы\s+(?:әрекетті|өзгерісті)\s+(?:болдырма(?:у)?|қайтар|жой)\S*$/i;
 const COMMANDS = /^(?:(?:покажи\s+)?(?:наши\s+|мои\s+)?команды(?:\s+(?:компании|организации))?|какие\s+(?:есть\s+)?команды|(?:show\s+)?(?:our\s+|company\s+)?commands|(?:біздің\s+)?(?:компания\s+)?(?:пәрмендер|командалар)\S*(?:\s+көрсет)?)$/i;
+/** "Download Almaty for work without a connection". */
+const OFFLINE_AT =
+  /^(?:(?:скачай|сохрани|загрузи)\s+(?:карту\s+)?(.{2,60}?)\s+(?:для\s+(?:работы|просмотра)\s+)?(?:без\s+(?:связи|интернета|сети)|офлайн|оффлайн)|(?:download|save)\s+(?:the\s+map\s+of\s+)?(.{2,60}?)\s+(?:for\s+)?offline(?:\s+use)?|(.{2,60}?)\s+(?:картасын\s+)?(?:офлайн|байланыссыз|интернетсіз)\s+(?:жүктеп\s+ал|жүкте|сақта)\S*)$/i;
 const OFFLINE = /^(?:(?:скачай|сохрани|загрузи)\s+(?:карту|область|район|эту\s+область|этот\s+район)(?:\s+(?:для\s+работы\s+)?(?:без\s+(?:связи|интернета|сети)|офлайн|оффлайн))?|(?:карта|работа|карты)\s+(?:без\s+(?:связи|интернета|сети)|офлайн|оффлайн)|(?:офлайн|оффлайн)[\s-]карт[аы]|(?:download|save)\s+(?:the\s+|this\s+)?(?:map|area)(?:\s+(?:for\s+)?offline)?|offline\s+maps?|(?:картаны|аймақты)\s+(?:жүктеп\s+ал|жүкте|сақта)\S*|(?:офлайн|интернетсіз|байланыссыз)\s+карта\S*)$/i;
 
 /** "Запомни команду «утренний обход»: погода в Астане; пожары рядом; спутники". */
@@ -207,6 +212,8 @@ export function readSelfAsk(said: string): SelfAsk | null {
   if (MEMORY.test(text)) return { do: 'memory' };
   if (COMMANDS.test(text)) return { do: 'commands' };
   if (OFFLINE.test(text)) return { do: 'offline' };
+  const area = OFFLINE_AT.exec(text)?.slice(1).find(Boolean);
+  if (area) return { do: 'offline', place: area };
   const many = ordersOf(text);
   if (many) return { do: 'many', list: many };
   const other = readKeep(text) ?? readForget(text) ?? readWay(text);

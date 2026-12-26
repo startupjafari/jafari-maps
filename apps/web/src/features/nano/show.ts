@@ -863,10 +863,11 @@ export function leaveShow() {
 }
 export function halt() {
   if (isFilming()) return dropFilm();
-  const { stops } = nano.get();
+  const { stops, steps } = nano.get();
   leaveShow();
   hushShow();
-  nano.set({ phase: stops.length ? 'done' : 'idle', there: true });
+  // Whoever stops a flight does not want the next one to begin.
+  nano.set({ phase: stops.length ? 'done' : 'idle', there: true, steps: steps && { ...steps, held: true } });
 }
 /** Closes it, and the map has again what it had before. */
 export function closeNano() {
