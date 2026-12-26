@@ -5,7 +5,7 @@ import type { Reader } from './turns';
 const FILM = 'видео(?:ролик\\S*|запис\\S*)?|ролик\\S*|клип\\S*|бейне(?!бақы|кам)\\S*|видеоны|(?:a |the |this |it as a |as a )?(?:video|movie|clip)';
 const MAKE = 'сохрани\\S*|сделай\\S*|запиши\\S*|сними\\S*|создай\\S*|скачай\\S*|хочу|сақта\\S*|жаса\\S*|түсір\\S*|жаз\\S*|save|make|record|create|export|download|get';
 /** Nothing but a film is asked for: a video of a camera or a file is another thing. */
-const ALONE = new RegExp(`^(?:(?:пожалуйста|теперь|мне|нам|мой|это|этот|показ|показа|из|как|в|и|для|осыны|осы|көрсетілімді|маған|please|now|me|this|it|show|the|of|as|a|for|in|to|${FILM}|${MAKE}|вертикальн\\S*|горизонтальн\\S*|квадратн\\S*|сторис\\S*|телефон\\S*|тік|көлденең|vertical|portrait|landscape|horizontal|stories|phone|файл\\S*|голосом|с|дауыспен|with|voice)\\s*)+[.!]?$`);
+const ALONE = new RegExp(`^(?:(?:пожалуйста|теперь|мне|нам|мой|это|этот|этого|показ|показа|из|как|в|и|для|осыны|осы|көрсетілімді|маған|етіп|please|now|me|this|it|show|the|of|as|a|for|in|to|${FILM}|${MAKE}|вертикальн\\S*|горизонтальн\\S*|квадратн\\S*|сторис\\S*|телефон\\S*|тік|көлденең|vertical|portrait|landscape|horizontal|stories|phone|файл\\S*|голосом|с|дауыспен|with|voice)\\s*)+[.!]?$`);
 const HAS = new RegExp(`(?:^|\\s)(?:${FILM})(?=\\s|[.!]|$)`);
 const DOES = new RegExp(`(?:^|\\s)(?:${MAKE})(?=\\s|[.!]|$)`);
 const TALL = /вертикальн|сторис|тік(?![а-яё])|vertical|portrait|stories/;

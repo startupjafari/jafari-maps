@@ -1,5 +1,5 @@
 import { Button, IconButton } from '@jafari/maps-ui';
-import { Clapperboard, Download, RectangleHorizontal, RectangleVertical, Share2, X } from 'lucide-react';
+import { Clapperboard, Download, RectangleHorizontal, RectangleVertical, Share2, Volume2, VolumeOff, X } from 'lucide-react';
 import { useState } from 'react';
 import { useLang } from '../../i18n';
 import { filmDict } from '../../i18n/nano-film';
@@ -50,10 +50,11 @@ export default function FilmPanel() {
           </Button>
         </div>
         {speaks && (
-          <label className="film__voice">
-            <input type="checkbox" checked={voiced ?? loud} onChange={(e) => setVoiced(e.target.checked)} />
-            {d.voice}
-          </label>
+          <button type="button" role="switch" className="film__voice" aria-checked={voiced ?? loud} onClick={() => setVoiced(!(voiced ?? loud))}>
+            {(voiced ?? loud) ? <Volume2 size={20} aria-hidden /> : <VolumeOff size={20} aria-hidden />}
+            <span>{d.voice}</span>
+            <i aria-hidden />
+          </button>
         )}
       </section>
     );
