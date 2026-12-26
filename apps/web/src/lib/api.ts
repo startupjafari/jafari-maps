@@ -24,6 +24,9 @@ export interface FeatureCard {
   bbox: Bounds | null;
   address: string | null;
   attrs: Record<string, string>;
+  /** Square metres of its outline, metres of its line; a long river or street is several objects. */
+  area?: number;
+  length?: number;
 }
 export type Profile = 'car' | 'truck' | 'foot' | 'bicycle';
 /** Metres and tonnes. What is missing is taken from a typical truck (docs/ROUTING.md). */

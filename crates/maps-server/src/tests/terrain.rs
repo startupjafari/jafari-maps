@@ -388,3 +388,55 @@ async fn damaged_terrain_leaves_the_map_and_routes() {
     assert_eq!(r.status, 200, "a route is worth more than its profile");
     assert_eq!(r.json()["routes"][0]["elevation"], Value::Null);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_ground_of_a_window_is_told_cell_by_cell() {
+    let s = TestServer::with(|d, _| {
+        publish(&d.join("data"), "flat", "1");
+        publish_hills(&d.join("data"), "kz", &road(), |_, lat| {
+            800.0 + north(lat) / 10.0
+        });
+    })
+    .await;
+    let mut c = s.client();
+    let ask = |bbox: Value, n: usize| json!({"bbox": bbox, "columns": n, "rows": n, "cover": true});
+    let small = json!([76.88, 43.24, 76.92, 43.26]);
+    let r = c
+        .post("/api/v1/ground?dataset=kz", ask(small.clone(), 20))
+        .await;
+    assert_eq!(r.status, 200, "{:?}", r.json());
+    let v = r.json();
+    let heights = v["heights"].as_array().unwrap();
+    assert_eq!(heights.len(), 400);
+    assert_eq!(v["terrain_zoom"], ZOOM);
+    // From the north, in tenths of a metre.
+    for row in [0usize, 9, 19] {
+        let lat = 43.26 - 0.02 * (row as f64 + 0.5) / 20.0;
+        let want = 8000.0 + north(lat);
+        assert!((number(&heights[row * 20 + 7]) - want).abs() < 5.0, "{row}");
+    }
+    // These tiles are too coarse to tell what lies in a cell: nothing is made up.
+    assert_eq!((&v["cover"], &v["cover_zoom"]), (&Value::Null, &Value::Null));
+
+    // Not known is not zero.
+    let r = c
+        .post(
+            "/api/v1/ground?dataset=kz",
+            ask(json!([60.0, 50.0, 60.1, 50.1]), 4),
+        )
+        .await;
+    assert_eq!(r.json()["heights"], Value::Null);
+    let r = c
+        .post("/api/v1/ground?dataset=flat", ask(small.clone(), 4))
+        .await;
+    assert_eq!(r.status, 404);
+    for bad in [
+        ask(small.clone(), 1),
+        ask(small.clone(), 600),
+        ask(json!([70, 40, 78, 44]), 9),
+        ask(json!([77, 43, 76, 44]), 9),
+    ] {
+        let r = c.post("/api/v1/ground", bad).await;
+        assert_eq!(r.status, 400);
+    }
+}

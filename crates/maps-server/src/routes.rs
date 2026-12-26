@@ -2,7 +2,7 @@
 
 use crate::App;
 use crate::api::{
-    account, analytics, answer, assistant, catalog, data_center, fields, geo, hub, manage,
+    account, analytics, answer, assistant, catalog, data_center, fields, geo, ground, hub, manage,
     personal, sites, sources, statistics, system, updates, voice, world,
 };
 use crate::api::{briefs, events, live, tracks};
@@ -199,6 +199,7 @@ fn main_routes() -> Vec<Route> {
             geo::terrain_tile,
         ),
         route(POST, "/api/v1/elevation", heights, geo::elevation),
+        route(POST, "/api/v1/ground", heights, ground::ground),
         route(GET, "/api/v1/search", search, geo::search),
         route(GET, "/api/v1/reverse", search, geo::reverse),
         route(GET, "/api/v1/features/{dataset}/{id}", card, geo::feature),

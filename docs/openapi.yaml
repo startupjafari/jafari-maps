@@ -466,6 +466,41 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/ground:
+    post:
+      tags: [map]
+      operationId: ground
+      summary: Высоты и то, что лежит на земле, по клеткам прямоугольника
+      description: Клетки идут рядами с севера, равномерно по градусам. По ним страница считает видимость, объёмы, уклоны и трассы.
+      x-scope: "tiles"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/DatasetQuery'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GroundRequest' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              example: {"columns": 2, "rows": 2, "bbox": [76.9, 43.2, 76.91, 43.21], "heights": [8726, 8731, null, 8790], "terrain_zoom": 12, "cover": "0120", "cover_zoom": 14}
+              schema: { $ref: '#/components/schemas/Ground' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/search:
     get:
       tags: [search]
@@ -3769,6 +3804,26 @@ components:
       type: string
       enum: [count, density, per_thousand, population, population_density]
       description: 'Объекты, объекты на км², объекты на 1000 жителей, жители, жители на км².'
+    GroundRequest:
+      type: object
+      required: [bbox, columns, rows]
+      additionalProperties: false
+      properties:
+        bbox: { type: array, items: { type: number }, minItems: 4, maxItems: 4, description: 'Запад, юг, восток, север; сторона не больше 110 км, не через 180-й меридиан.' }
+        columns: { type: integer, minimum: 2, maximum: 1024 }
+        rows: { type: integer, minimum: 2, maximum: 1024, description: 'Вместе с columns — не больше 262144 клеток.' }
+        cover: { type: boolean, default: false, description: 'Также вода, дороги, дома и лес.' }
+    Ground:
+      type: object
+      required: [columns, rows, bbox, heights, terrain_zoom, cover, cover_zoom]
+      properties:
+        columns: { type: integer }
+        rows: { type: integer }
+        bbox: { type: array, items: { type: number }, minItems: 4, maxItems: 4 }
+        heights: { type: [array, 'null'], maxItems: 262144, items: { type: [integer, 'null'] }, description: 'Дециметры над уровнем моря в середине клетки; модель поверхности, вместе с домами и лесом. null — неизвестно.' }
+        terrain_zoom: { type: [integer, 'null'], description: 'Самый грубый из ответивших рельефов: 12 — шаг источника 30 м, 11 — 60 м, 10 — 120 м.' }
+        cover: { type: [string, 'null'], description: 'Символ на клетку: код минус 48 — сумма 1 вода, 2 дорога, 4 железная дорога, 8 дом, 16 лес, 32 болото. По данным OpenStreetMap: 0 — ничего не отмечено, а не «ничего нет».' }
+        cover_zoom: { type: [integer, 'null'], description: 'Масштаб тайлов, из которых взято cover; до 12 мелких ручьёв и улиц в них нет, до 13 — домов.' }
     SitesRequest:
       type: object
       required: [bbox, radius, groups]
@@ -4525,6 +4580,8 @@ components:
         bbox: { $ref: '#/components/schemas/Box' }
         address: { type: [string, 'null'] }
         attrs: { type: object, description: Атрибуты с ключами источника., additionalProperties: { type: string } }
+        area: { type: number, description: 'Квадратные метры внутри контура без дыр; только у площадных объектов.' }
+        length: { type: number, description: 'Метры вдоль линии. Длинная река или улица — несколько объектов, это длина одного.' }
         dataset: { type: string, description: 'Только для world: набор, из которого взят объект.' }
     RouteRequest:
       type: object
