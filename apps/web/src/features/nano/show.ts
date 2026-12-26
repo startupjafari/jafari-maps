@@ -171,8 +171,9 @@ async function lightAt(map: JafariMap, light: Light, place: Place | null, lang: 
   const hour = nearestHour(forecasts[0]?.raster?.times ?? [], at.getTime());
   if (hour) chooseTime(hour.at);
   if (place) {
-    const f = makeFormat(lang, t().units);
-    void weatherAt(place.at, at.getTime(), lang, (h) => talkDict[lang].at(f.date(h, true)), signal).then((facts) => {
+    // Within a day the hour says enough.
+    const clock = new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit', hour12: false });
+    void weatherAt(place.at, at.getTime(), lang, (h) => talkDict[lang].at(clock.format(h)), signal).then((facts) => {
       if (signal.aborted || !facts.length) return;
       exchange(place, facts);
     }, () => {});
@@ -469,7 +470,7 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
       return finish();
     }
     turning = orbit(map, signal);
-    const read = ready ? { plan: ready, ms: null, down: nano.get().down } : await understand(text, lang, signal);
+    const read = ready ? { plan: ready, ms: null, down: nano.get().down } : await understand(text, lang, signal, last);
     if (signal.aborted) return;
     nano.set({ ms: read.ms, down: read.down ?? nano.get().down, phase: 'looking' });
     if (!read.plan) return (await answerFreely(doing)) ? finish() : fail('notUnderstood');

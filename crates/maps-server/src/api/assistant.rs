@@ -3,7 +3,7 @@
 use super::sources::blocking;
 use crate::App;
 use crate::error::{ApiError, ApiResult, Body};
-use crate::nano::{TIMEOUT, WAKE};
+use crate::nano::{Before, TIMEOUT, WAKE, plain};
 use crate::store::now;
 use axum::Json;
 use axum::extract::State;
@@ -14,7 +14,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const PATIENCE: Duration = Duration::from_secs(4);
-const MAX_TEXT: usize = 300;
 
 fn unavailable() -> ApiError {
     ApiError::new(
@@ -33,7 +32,10 @@ pub async fn about(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
         tokio::spawn(async move {
             let _permit = app.nano_permits.acquire().await;
             blocking(&app, |app| {
-                Ok(app.nano.as_ref().map(|n| n.plan("Лети в Астану", WAKE)))
+                Ok(app
+                    .nano
+                    .as_ref()
+                    .map(|n| n.plan("Лети в Астану", None, WAKE)))
             })
             .await
             .map(drop)
@@ -46,13 +48,23 @@ pub async fn about(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
 #[serde(deny_unknown_fields)]
 pub struct Request {
     text: String,
+    before: Option<Last>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Last {
+    text: String,
+    plan: Value,
 }
 
 pub async fn plan(State(app): State<Arc<App>>, Body(r): Body<Request>) -> ApiResult<Json<Value>> {
-    let text = r.text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if text.is_empty() || text.chars().count() > MAX_TEXT || text.chars().any(char::is_control) {
-        return Err(ApiError::bad_request("the text is 1 to 300 characters"));
-    }
+    let text =
+        plain(&r.text).ok_or_else(|| ApiError::bad_request("the text is 1 to 300 characters"))?;
+    let before = r
+        .before
+        .map(|b| Before::new(&b.text, &b.plan).ok_or(b))
+        .transpose()
+        .map_err(|_| ApiError::bad_request("before is an earlier text with its plan"))?;
     if app.nano.is_none() {
         return Err(unavailable());
     }
@@ -64,7 +76,7 @@ pub async fn plan(State(app): State<Arc<App>>, Body(r): Body<Request>) -> ApiRes
     let start = Instant::now();
     let plan = blocking(&app, move |app| {
         let nano = app.nano.as_ref().ok_or_else(unavailable)?;
-        nano.plan(&text, TIMEOUT).map_err(|e| {
+        nano.plan(&text, before.as_ref(), TIMEOUT).map_err(|e| {
             tracing::warn!(code = e.code(), "Jafari Nano did not answer");
             unavailable()
         })

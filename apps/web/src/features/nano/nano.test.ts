@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { nanoDict } from '../../i18n/nano';
 import type { Happening } from '../command/model';
 import type { Hit } from '../../lib/api';
-import { likeliest, squareAround } from './facts';
+import { bestForm, likeliest, squareAround } from './facts';
 import { forms, guess, topicOf, understand } from './plan';
 import { apart, heading, layersOf, near, shotsOf } from './show';
 
@@ -61,6 +61,16 @@ describe('what Jafari Nano says', () => {
     ] as const) expect(await understand(text, 'ru', signal), text).toEqual({ plan, ms: null, down: null });
     expect(fetch).not.toHaveBeenCalled();
   });
+  it('hears of the last request only when these words go on from it', async () => {
+    const last = { text: 'Погода в Риме', plan: { do: 'show', places: ['Рим'], topic: 'weather' } } as const;
+    const told = async (text: string) => {
+      answer(200, { plan: { do: 'show', places: ['Мадрид'], topic: 'weather' }, ms: 900 });
+      const { plan } = await understand(text, 'ru', signal, { ...last, plan: { ...last.plan, places: ['Рим'] } });
+      return [plan, JSON.parse(String(vi.mocked(fetch).mock.calls[0]![1]!.body)).before];
+    };
+    expect(await told('то же самое, только для столицы Испании')).toEqual([{ do: 'show', places: ['Мадрид'], topic: 'weather' }, last]);
+    expect((await told('хм, мадрид бы увидеть'))[1]).toBeUndefined();
+  });
   it('is mended by the words of the request', async () => {
     const mended = async (text: string, plan: object) => {
       answer(200, { plan, ms: 900 });
@@ -113,6 +123,20 @@ it('a mountain comes before a shop of its name', () => {
   expect(likeliest([h('mall', 0.859), h('peak', 0.838)])!.class).toBe('peak');
   expect(likeliest([h('mall', 1), h('city', 0.8)])!.class).toBe('mall');
   expect(likeliest([])).toBeUndefined();
+});
+
+it('takes the known place for a word in another case, and leaves a name that only looks like one', () => {
+  const h = (name: string, c: string, score: number) => ({ id: name + c, name, class: c, score }) as Hit;
+  const known = [h('Астана', 'city', 0.943), h('Париж', 'city', 0.944), h('Алматы', 'city', 0.935), h('Сочи', 'city', 0.915), h('Баку', 'city', 0.944), h('Осло', 'city', 0.943), h('Орал', 'city', 0.9)];
+  // As the server of the world answers: the word itself finds something alike.
+  const alike: Record<string, Hit[]> = {
+    Астаны: [h('Объездная Астаны', 'trunk', 0.81), h('Astaani', 'village', 0.804)], Астане: [h('Астане', 'town', 0.875)], Парижа: [h('Parija', 'village', 0.921)], Бак: [h('Баку', 'city', 0.898)], Соча: [h('Socha', 'town', 0.853), h('Соча', 'river', 0.841)], Осл: [h('Осло', 'city', 0.898)],
+  };
+  const best = (word: string) => {
+    const words = forms(word);
+    return likeliest(bestForm(words, words.map((w) => alike[w] ?? known.filter((k) => k.name === w))))?.name;
+  };
+  for (const [word, name] of [['Астаны', 'Астана'], ['Астане', 'Астана'], ['Парижа', 'Париж'], ['Алматыға', 'Алматы'], ['Сочи', 'Сочи'], ['Баку', 'Баку'], ['Осло', 'Осло'], ['Орал', 'Орал']]) expect(best(word!), word).toBe(name);
 });
 
 it('finds the name in a word with an ending', () => {

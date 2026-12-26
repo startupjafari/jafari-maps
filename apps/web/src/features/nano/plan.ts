@@ -231,14 +231,23 @@ function certain(text: string, lang: Language, simple: Plan | null): Plan | null
 
 const isPlan = (v: unknown): v is Plan => !!v && typeof v === 'object' && Array.isArray((v as Plan).places) && typeof (v as Plan).do === 'string';
 
-export async function understand(text: string, lang: Language, signal: AbortSignal): Promise<Understood> {
+/** The last request, for what goes on from it. */
+export interface Before {
+  text: string;
+  plan: Plan;
+}
+/** Long words about the last request; the short ones are read without a model (dialogue.ts). Others are not told of it: it would mix into them. */
+const GOES_ON = /(?:^|\s)(?:то же|та же|тот же|те же|такое же|такой же|такую же|вместо|оттуда|там|туда|его|её|ее|их|этого|этой|этом|а если|кроме|без|убери|same|instead|there|them|it|that|those|without|drop|remove|except|орнына|сонда|сондай|онда|одан|содан|оны|оларды|дәл солай|тура сондай)(?=[\s,.?!]|$)/i;
+
+export async function understand(text: string, lang: Language, signal: AbortSignal, last: Before | null = null): Promise<Understood> {
   const simple = readSimply(text);
   const idle = TALK.test(text.trim()) && !simple.plan?.topic;
-  const sure = certain(text, lang, simple.plan) ?? (simple.sure ? simple.plan : null);
+  const sure = (last && GOES_ON.test(text) ? null : certain(text, lang, simple.plan)) ?? (simple.sure ? simple.plan : null);
   if (sure || idle) return { plan: idle ? null : sure, ms: null, down: null };
+  const before = last && GOES_ON.test(text) ? { text: last.text.slice(0, 300), plan: { do: last.plan.do, places: last.plan.places, topic: last.plan.topic } } : null;
   try {
-    const { plan, ms } = await api<{ plan: unknown; ms: number }>('/assistant/plan', { method: 'POST', body: { text: text.slice(0, 300) }, signal });
-    if (isPlan(plan)) return { plan: mend(text, plan, simple), ms, down: false };
+    const { plan, ms } = await api<{ plan: unknown; ms: number }>('/assistant/plan', { method: 'POST', body: { text: text.slice(0, 300), ...(before && { before }) }, signal });
+    if (isPlan(plan)) return { plan: mend(text, plan, simple, before), ms, down: false };
     // It did not make a plan of it. A topic or a name with a capital letter is one all the same.
     const own = simple.plan;
     return { plan: own && (own.do === 'report' || own.topic || own.places.some((p) => CAPITAL.test(p))) ? own : null, ms: null, down: false };
@@ -259,15 +268,15 @@ export function stands(name: string, text: string): boolean {
 }
 
 /** A small model may miss what stands there in plain words, and may tell of what does not. What the words say goes first. */
-export function mend(text: string, said: Plan, { plan: simple, asked, kind }: Read): Plan | null {
+export function mend(text: string, said: Plan, { plan: simple, asked, kind }: Read, before: Before | null = null): Plan | null {
   // What is only meant and not named, "the capital of France", is what a model is good for.
-  const told = said.places.filter((p) => kind || stands(p, text));
+  const told = said.places.filter((p) => kind || stands(p, before ? [text, before.text, ...before.plan.places].join(' ') : text));
   const plain = (simple?.places ?? []).filter((p) => CAPITAL.test(p) || /\s[A-ZА-ЯЁӘҒҚҢӨҰҮҺІ]/.test(p));
-  const places = !kind && plain.length && plain.length !== told.length ? plain : told;
+  const places = !kind && !before && plain.length && plain.length !== told.length ? plain : told;
   if (asked === 'report') return { do: 'report', places: places.slice(0, 1), topic: null };
   const own = topicOf(text);
   // Beside a place that is named it often adds one that nobody has asked for.
-  const topic = own ?? (said.places.length ? null : said.topic);
+  const topic = own ?? (said.places.length && !before ? null : said.topic);
   if (!places.length && !topic) return null;
   // The model has named only what does not stand there, and no word tells of a topic.
   if (!places.length && said.places.length && !own) return null;

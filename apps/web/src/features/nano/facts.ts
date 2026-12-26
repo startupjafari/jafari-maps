@@ -69,7 +69,23 @@ function countries(): Promise<Statistics | null> {
 const LEAST = 0.78;
 /** So well known that no other case of the word is looked for. */
 const CERTAIN = 0.9;
-const known = (hits: readonly Hit[]) => hits.find((h) => NOTABLE.has(h.class))?.score ?? (hits.length ? LEAST : 0);
+const SMALL = new Set(['town', 'village', 'hamlet']);
+const alike = (a: string, b: string) => a.toLowerCase().replace(/ё/g, 'е') === b.toLowerCase().replace(/ё/g, 'е');
+/** Of what was found for each form of a word, the word itself first: "Астаны" is Астана and neither a village Astaani nor a street. */
+export function bestForm(words: readonly string[], lists: readonly (readonly Hit[])[]): Hit[] {
+  const notable = lists.map((l, i) => (i ? l.filter((h) => NOTABLE.has(h.class)) : l));
+  const score = (l: readonly Hit[]) => l.find((h) => NOTABLE.has(h.class))?.score ?? (l.length ? LEAST : 0);
+  /** 2: just so is called a city or a country, 1: something small, 0: nothing is. */
+  const called = (l: readonly Hit[], word: string) => Math.max(0, ...l.filter((h) => NOTABLE.has(h.class) && alike(h.name, word)).map((h) => (SMALL.has(h.class) ? 1 : 2)));
+  let best = 0;
+  for (let i = 1; i < notable.length; i++) {
+    const [now, next] = [called(notable[best]!, words[best]!), called(notable[i]!, words[i]!)];
+    if (next > now || (next === now && score(notable[i]!) > score(notable[best]!) + 0.03)) best = i;
+  }
+  const list = notable[best]!;
+  const own = list.filter((h) => NOTABLE.has(h.class) && alike(h.name, words[best]!));
+  return own.length && best ? [...own, ...list.filter((h) => !own.includes(h))] : [...list];
+}
 export async function find(name: string, lang: Language, topic: Topic | null, signal: AbortSignal): Promise<Place | null> {
   const dataset = datasets.get().current;
   if (!dataset) return null;
@@ -79,7 +95,7 @@ export async function find(name: string, lang: Language, topic: Topic | null, si
   // "В Астане" is of the capital, although a small town far away is called just so.
   if (others.length && !(hits[0] && hits[0].score >= CERTAIN)) {
     const lists = await Promise.all(others.map((q) => ask(q).catch(() => [])));
-    hits = [hits, ...lists.map((l) => l.filter((h) => NOTABLE.has(h.class)))].reduce((a, b) => (known(b) > known(a) + 0.03 ? b : a));
+    hits = bestForm([as!, ...others], [hits, ...lists]);
   }
   const hit = (topic === 'volcanoes' && hits.find(isSummit)) || likeliest(hits);
   if (!hit) return null;
