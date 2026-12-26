@@ -261,6 +261,8 @@ fn cyclones() {
     );
     assert_eq!(o.props["pressure"], 985.0);
     assert_eq!(o.props["wind_72"], 15.0);
+    // Of 34 knots and of now, neither of a stronger wind nor of tomorrow.
+    assert_eq!(o.props["gale"], "111/93/111/130");
     // The way ends and the forecast begins where the storm is.
     let line = |id: &str| match &find(&all, id).geometry {
         Shape::LineString(l) => l.clone(),
@@ -285,6 +287,8 @@ fn cyclones() {
         (&o.props["wind"], &o.props["wind_24"]),
         (&51.0.into(), &57.0.into())
     );
+    assert_eq!(o.props["gale"], "241/204/148/241");
+    assert!(!find(&all, "sh072027").props.contains_key("gale"));
     let end = Some(&[149.7, 29.4]);
     assert_eq!(line("ep152026-ahead").last(), end);
     assert_eq!(line("ep152026-ahead")[0], [180.0, 24.2]);

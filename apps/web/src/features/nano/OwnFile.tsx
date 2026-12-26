@@ -9,7 +9,8 @@ import { useMap, useMapClick, useOverlay } from '../../map/controller';
 import { frameRows, say } from './own';
 import { AT_MOST } from './own-find';
 import { chooseAddress, chooseSheet, dropOwn, findPlaces, own, type Spot, stopFinding, takeFile, useOwn } from './own-store';
-import { type Column, measures, nameOf, roleOf, type Table, toCsv } from './own-table';
+import { type Column, measures, nameOf, roleOf, type Table } from './own-table';
+import { saveCsv } from './own-save';
 import { halt, show } from './show';
 import { nano } from './store';
 import './own.css';
@@ -313,7 +314,7 @@ export function OwnPlate() {
               {d.all}
             </Button>
           )}
-          <Button icon={Download} onClick={() => save(table, spots, s.shown, s.name, lang)}>
+          <Button className="own__csv" icon={Download} onClick={() => save(table, spots, s.shown, s.name, lang)}>
             {s.shown ? d.exportSome(n(s.shown.length)) : d.exportAll}
           </Button>
         </div>
@@ -427,10 +428,5 @@ function save(table: Table, spots: readonly (Spot | null)[], shown: readonly num
   const searched = roleOf(table, 'lat') < 0 && roleOf(table, 'pair') < 0;
   const head = [...table.columns.map((c) => c.title), ...(searched ? [d.lat, d.lon, d.exact] : [])];
   const body = rows.map((i) => [...table.cells[i]!, ...(searched ? [spots[i]?.at[1] ?? null, spots[i]?.at[0] ?? null, d.sure[spots[i]?.sure ?? 'none']] : [])]);
-  const url = URL.createObjectURL(new Blob([toCsv(head, body, lang === 'en' ? ',' : ';')], { type: 'text/csv;charset=utf-8' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${name.replace(/\.[^.]*$/, '')}-${shown ? shown.length : 'all'}.csv`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  saveCsv(head, body, `${name.replace(/\.[^.]*$/, '')}-${shown ? shown.length : 'all'}`, lang);
 }

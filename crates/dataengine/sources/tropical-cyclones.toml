@@ -109,6 +109,13 @@ path = "gust"
 unit = "m/s"
 names = { kk = "Екпіні", ru = "Порывы", en = "Gusts" }
 
+# Winds of 34 knots, as the bulletin gives them for the four quarters.
+[[mapping.props]]
+id = "gale"
+path = "gale"
+unit = "km"
+names = { kk = "17 м/с-тан күшті желдің радиусы: СШ/ОШ/ОБ/СБ", ru = "Радиус ветра от 17 м/с: СВ/ЮВ/ЮЗ/СЗ", en = "Radius of winds from 17 m/s: NE/SE/SW/NW" }
+
 [[mapping.props]]
 id = "pressure"
 path = "pressure"

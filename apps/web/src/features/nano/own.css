@@ -42,6 +42,14 @@
 .own-drop p { display: grid; justify-items: center; gap: 8px; padding: 36px 44px; border: 2px dashed #6ca8ff; border-radius: 24px; background: rgb(12 20 36 / 0.92); color: #b9c6da; text-align: center; }
 .own-drop strong { color: #fff; font-size: 20px; }
 
+/* Beside an answer about own places its rows need the room: of the plate stay its name and the way back to all points. */
+.mine-more { margin: 0; color: var(--jf-text-secondary); font-size: 13px; line-height: 1.45; }
+.nano:has(.mine-more) .own:not(.own--card) .own__body { flex: none; }
+.nano:has(.mine-more) .own:not(.own--card) .own__body > :not(header), .nano:has(.mine-more) .own__foot > .own__csv { display: none; }
+.nano__panel:has(.mine-more) > .own { flex: none; max-height: none; }
+.nano:has(.mine-more) .own__foot { padding: 10px 0; border-top: 0; margin-top: -10px; }
+.nano:has(.mine-more) .answer__do .jm-btn { flex: 1 1 0; padding: 0 8px; white-space: nowrap; }
+
 @media (max-width: 719px) {
   .own { max-height: 38vh; }
   .own__body { gap: 10px; padding: 12px 14px; }
@@ -50,4 +58,8 @@
   .nano[data-phase='done'] .own__legend { display: none; }
   .own__chips { flex-wrap: nowrap; margin: 0 -14px; padding: 0 14px; overflow-x: auto; scrollbar-width: none; }
   .own__chips button { flex: none; white-space: nowrap; }
+  /* Buttons with words do not fit beside the title. */
+  .nano[data-phase='done']:has(.mine-more) .nano__panel .answer__do { position: static; margin: 0 14px; padding: 8px 0; border-top: 1px solid var(--jf-border); }
+  .nano[data-phase='done']:has(.mine-more) .answer__scroll .nano__title { padding-right: 0; }
+  .nano[data-phase='done']:has(.mine-more) .answer__scroll { max-height: min(30vh, 260px); }
 }

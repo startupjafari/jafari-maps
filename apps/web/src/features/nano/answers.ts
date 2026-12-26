@@ -178,7 +178,7 @@ async function areaOf(p: Place, km: number, coast = 0): Promise<Area> {
 const ZOOM = 9;
 
 // ------------------------------------------------------------------ weather --
-interface Model {
+export interface Model {
   source: string;
   version: string;
   field: string;
@@ -192,11 +192,11 @@ function modelOf(by: Exclude<CityBy, 'people'>): Model | null {
   const at = l?.raster?.times.find((x) => x.at >= Date.now() - 3 * HOUR)?.at;
   return source && l && at ? { source, version: l.raster!.version, field, at } : null;
 }
-/** One picture of numbers instead of a request for each of the cities. */
-async function fieldAt(m: Model, points: readonly LngLat[], signal: AbortSignal): Promise<(number | null)[]> {
+/** One picture of numbers instead of a request for each of the cities. `grid`: that of the model, degrees, when the points stand on it: no more is asked for than there is. */
+export async function fieldAt(m: Model, points: readonly LngLat[], signal: AbortSignal, grid?: number): Promise<(number | null)[]> {
   const [lons, lats] = [points.map((p) => p[0]), points.map((p) => p[1])];
   const box = [Math.max(-180, Math.min(...lons) - 1), Math.max(-85, Math.min(...lats) - 1), Math.min(180, Math.max(...lons) + 1), Math.min(85, Math.max(...lats) + 1)];
-  const query = new URLSearchParams({ time: new Date(m.at).toISOString(), bbox: box.map((v) => +v.toFixed(5)).join(','), size: '512' });
+  const query = new URLSearchParams({ time: new Date(m.at).toISOString(), bbox: box.map((v) => +v.toFixed(5)).join(','), size: String(grid ? Math.max(16, Math.min(512, Math.round(Math.max(box[2]! - box[0]!, box[3]! - box[1]!) / grid) + 1)) : 512) });
   const res = await fetch(`/api/v1/sources/${encodeURIComponent(m.source)}/fields/${encodeURIComponent(m.version)}/${m.field}?${query}`, { signal, credentials: 'same-origin' });
   if (res.status !== 200) throw new NoData();
   const { readField } = await import('@jafari/maps');
@@ -611,7 +611,7 @@ async function risk(where: string | null, d: Doing): Promise<Said> {
   };
 }
 /** Whole attributions of five sources would not leave room for the answer; they stand under the map. */
-const SHORT: Record<string, string> = { 'usgs-earthquakes': 'USGS', 'firms-viirs-world': 'NASA FIRMS', 'firms-viirs-area': 'NASA FIRMS', 'erupting-volcanoes': 'VAAC', 'tropical-cyclones': 'NOAA NHC', 'sensor-community-air': 'Sensor.Community' };
+export const SHORT: Record<string, string> = { 'usgs-earthquakes': 'USGS', 'firms-viirs-world': 'NASA FIRMS', 'firms-viirs-area': 'NASA FIRMS', 'erupting-volcanoes': 'VAAC', 'tropical-cyclones': 'NOAA NHC', 'sensor-community-air': 'Sensor.Community' };
 
 async function packing(where: string | null, d: Doing): Promise<Said> {
   const { lang, signal } = d;
