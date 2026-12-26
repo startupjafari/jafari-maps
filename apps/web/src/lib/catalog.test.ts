@@ -102,3 +102,9 @@ describe('titles of earthquakes', () => {
     expect(markTitle({ name: 'X', category: 'm9' }, quakes!, 'ru', ru).title).toBe('Землетрясение');
   });
 });
+
+it('a name without a language is shown when there is no other', () => {
+  expect(nameOf({ und: 'Meilerhütte' }, 'ru', 'Webcam')).toBe('Meilerhütte');
+  expect(nameOf({ und: 'Praha', en: 'Prague' }, 'kk', '')).toBe('Prague');
+  expect(nameOf({}, 'ru', 'Webcam')).toBe('Webcam');
+});

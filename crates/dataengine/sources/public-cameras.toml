@@ -49,8 +49,6 @@ at_least = "5m"
 id = "id"
 name = { en = "name" }
 category = "kind"
-observed = ["taken"]
-observed_format = "unix"
 
 [[mapping.props]]
 id = "snapshot"

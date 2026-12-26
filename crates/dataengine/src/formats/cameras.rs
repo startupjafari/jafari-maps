@@ -54,7 +54,6 @@ struct Camera {
     at: Option<[f64; 2]>,
     /// Of the last picture.
     picture: String,
-    taken: Option<i64>,
     view: Option<String>,
     place: Option<String>,
 }
@@ -72,7 +71,6 @@ impl Service {
             "name": c.name,
             "kind": if self.id == RIVERS.id { "river" } else { "road" },
             "snapshot": c.picture,
-            "taken": c.taken,
             "view": c.view,
             "place": c.place,
             "owner": self.owner,
@@ -126,7 +124,6 @@ fn finland(f: &Value) -> Option<Camera> {
         name: finnish(p["name"].as_str()?),
         at: pair(&at[0], &at[1]),
         picture: format!("https://weathercam.digitraffic.fi/{view}.jpg"),
-        taken: None,
         view: None,
         place: None,
     })
@@ -147,7 +144,6 @@ fn london(c: &Value) -> Option<Camera> {
         name: c["commonName"].as_str()?.trim().into(),
         at: pair(&c["lon"], &c["lat"]),
         picture: of("imageUrl")?.into(),
-        taken: None,
         view: of("view").map(|v| v.trim().to_owned()),
         place: Some("London".into()),
     })
@@ -161,7 +157,6 @@ fn singapore(c: &Value) -> Option<Camera> {
         id,
         at: pair(&at["longitude"], &at["latitude"]),
         picture: c["image"].as_str()?.into(),
-        taken: c["timestamp"].as_str().and_then(time::iso),
         view: None,
         place: Some("Singapore".into()),
     })
@@ -182,7 +177,6 @@ fn river(c: &Value, newest: i64) -> Option<Camera> {
         at: pair(&c["lng"], &c["lat"]),
         // Always the last one, so the list may be older than the picture.
         picture: format!("{dir}/{id}_newest.jpg"),
-        taken: None,
         view: None,
         place: c["stateAbrv"].as_str().map(|s| format!("{s}, USA")),
     })
@@ -215,7 +209,6 @@ fn hong_kong(t: &str, each: Each) -> Result<(), FormatError> {
                 .zip(of(lat).parse().ok())
                 .map(<[f64; 2]>::from),
             picture: of(url).into(),
-            taken: None,
             view: None,
             place: Some(format!("{}, Hong Kong", of(district))),
         };

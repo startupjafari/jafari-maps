@@ -42,7 +42,9 @@ fn address(all: &str) -> Option<String> {
         // A name and a password in an address were not meant for everybody.
         rest.is_some_and(|r| r.contains('.') && !r.split('/').next().unwrap_or("").contains('@'))
     })?;
-    (one.len() <= 1000).then(|| one.to_owned())
+    // Meters of wind that somebody has marked as cameras, hundreds of them.
+    let meter = one.contains("://pioupiou.com/") || one.contains(".pioupiou.com/");
+    (one.len() <= 1000 && !meter).then(|| one.to_owned())
 }
 
 fn kind(tags: &Tags) -> &'static str {
@@ -201,11 +203,6 @@ fn install(state: &Path, file: &Path) -> Result<()> {
             kk: "қабат орнатылмады: {why}", ru: "слой не установлен: {why}",
             en: "the layer was not installed: {why}")
     );
-    let on = dataengine::Patch {
-        enabled: Some(true),
-        ..Default::default()
-    };
-    engine.update(SOURCE, on)?;
     say!(
         kk: "{SOURCE} қабаты орнатылды", ru: "слой {SOURCE} установлен",
         en: "the layer {SOURCE} is installed");
@@ -242,10 +239,26 @@ mod tests {
             ],
             vec![cam, ("access", "private")],
             vec![("contact:webcam", "yes")],
+            vec![("contact:webcam", "https://pioupiou.com/en/1")],
             vec![("contact:webcam", "rtsp://a.example/1")],
             vec![("contact:webcam", "http://admin:1234@a.example/")],
         ] {
             assert_eq!(of(&none), None, "{none:?}");
         }
+    }
+
+    #[test]
+    fn a_stopped_server_takes_the_layer() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("webcams.geojson");
+        let props = json!({ "id": "n1", "page": "https://a.example/cam", "kind": "place" });
+        let geometry = json!({ "type": "Point", "coordinates": [76.9, 43.2] });
+        let one = json!({ "type": "Feature", "geometry": geometry, "properties": props });
+        let all = json!({ "type": "FeatureCollection", "features": [one] });
+        std::fs::write(&file, all.to_string()).unwrap();
+        install(dir.path(), &file).unwrap();
+        let engine = crate::package::State::at(dir.path()).engine().unwrap();
+        let o = engine.object(SOURCE, "n1").unwrap();
+        assert_eq!(o.props["page"], "https://a.example/cam");
     }
 }

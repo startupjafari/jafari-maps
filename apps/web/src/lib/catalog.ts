@@ -8,7 +8,8 @@ import type { LayerChoice, Thing } from './nav';
 import { isLngLat, isObject } from './storage';
 
 /** The catalogue of thematic layers: docs/P1_OPEN_DATA.md, sections 3 and 8. */
-export type Names = Partial<Record<Language, string>>;
+/** `und`: the source does not say of what language the name is. */
+export type Names = Partial<Record<Language | 'und', string>>;
 export const STATUSES = ['current', 'local', 'stale', 'unavailable', 'empty'] as const;
 export type Status = (typeof STATUSES)[number];
 export type DataKind = 'observation' | 'forecast' | 'reference';
@@ -128,7 +129,7 @@ export const isBase = (l: Pick<CatalogLayer, 'origin' | 'geometry'>) => l.origin
 /** Classes that stand for many unlike things: a layer that takes some of them has no right to hide the rest. */
 const MIXED = new Set(['poi_other', 'office', 'pitch', 'sand', 'cemetery']);
 export const ownClasses = (l: CatalogLayer) => l.classes.filter((c) => !MIXED.has(c));
-export const nameOf = (names: Names, lang: Language, or: string) => names[lang] || names.ru || names.en || names.kk || or;
+export const nameOf = (names: Names, lang: Language, or: string) => names[lang] || names.ru || names.en || names.kk || names.und || or;
 
 const HEX = /^#[0-9a-f]{6}$/i;
 const hex = (v: unknown) => (typeof v === 'string' && HEX.test(v) ? v : null);
@@ -136,7 +137,7 @@ const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.fi
 const text = (v: unknown, or = '') => (typeof v === 'string' ? v : or);
 const number = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const names = (v: unknown): Names =>
-  isObject(v) ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => ['kk', 'ru', 'en'].includes(e[0]) && typeof e[1] === 'string')) : {};
+  isObject(v) ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => ['kk', 'ru', 'en', 'und'].includes(e[0]) && typeof e[1] === 'string')) : {};
 const oneOf = <T extends string>(v: unknown, all: readonly T[], or: T) => all.find((x) => x === v) ?? or;
 export const isBounds = (v: unknown): v is Bounds => Array.isArray(v) && v.length === 4 && v.every(Number.isFinite);
 /** Only links that lead to a page: the text comes from the description of a source. */

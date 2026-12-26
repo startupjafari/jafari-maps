@@ -399,7 +399,6 @@ fn launches() {
 fn cameras_of_five_services() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
     let data = std::fs::read(dir.join("cameras.txt")).unwrap();
-    // Most services do not say when the picture was taken.
     let read = answer("public-cameras", &data);
     let all: Vec<_> = read.records.into_iter().map(|r| r.object).collect();
     // Three of each; off in London, hidden and silent for years in the USA.
@@ -446,5 +445,4 @@ fn cameras_of_five_services() {
             o.names
         );
     }
-    assert!(of("sg-").observed.is_some());
 }
