@@ -14,10 +14,14 @@ import { catalogStore } from '../layers/store';
 import { makeFormat } from '../../i18n/quantities';
 import type { Happening } from '../command/model';
 import { sky } from '../sky/store';
+import { answerFreely, readQuestion } from './answers';
+import { readDialogue } from './dialogue';
 import { eventName, type Fact, factsOf, find, happenings, magnitude, type Place } from './facts';
+import { readOwn } from './own';
 import { type Known, type Plan, type Topic, understand } from './plan';
 import { nano, type Problem, START, type Stop } from './store';
 import { turn } from './turn';
+import type { Doing, Reader, Turn } from './turns';
 
 /** Layers of a topic, the best first. Those a server does not have or that are empty are left out. */
 const LAYERS: Record<Topic, readonly string[]> = {
@@ -264,6 +268,10 @@ async function perform(map: JafariMap, scenes: Scene[], signal: AbortSignal, ver
 
 const fail = (problem: Problem) => nano.set({ phase: 'idle', problem, stops: [] });
 
+/** The first that knows the request takes it. */
+const READERS: readonly Reader[] = [readOwn, readDialogue, readQuestion];
+/** The last show; forgotten when Nano is closed. */
+let last: Turn | null = null;
 const ROUTE = 'nano-route';
 let asked: Parameters<typeof show> | null = null;
 /** The same once more, without asking what was meant. */
@@ -276,6 +284,8 @@ export async function show(text: string, ready?: Plan | { names: string; list: r
   leaveShow();
   map.setOverlay(ROUTE, null);
   asked = [text, ready];
+  const said = nano.get();
+  const before = last && { ...last, stops: said.stops, answer: said.answer };
   const mine = new AbortController();
   run = mine;
   const { signal } = mine;
@@ -284,27 +294,13 @@ export async function show(text: string, ready?: Plan | { names: string; list: r
   document.documentElement.toggleAttribute('data-show', true);
   lift(map, true);
   let turning: Promise<void> = Promise.resolve();
-  try {
-    go({ panel: null });
-    if (ready && 'list' in ready) {
-      dress(null);
-      const places = ready.list.map((k): [Place, Known] => [{ name: k.names[lang], at: k.at, class: k.height ? 'peak' : 'place', bounds: null, land: null, height: k.height }, k]);
-      const scenes = places.map(([p, k]) => sceneOf(p, null, lang, signal, k));
-      scenes.forEach((s) => (s.stop.sub = ready.names));
-      await perform(map, scenes, signal);
-      return nano.set({ phase: 'done' });
-    }
-    turning = orbit(map, signal);
-    const read = ready ? { plan: ready, ms: null, down: nano.get().down } : await understand(text, lang, signal);
-    if (signal.aborted) return;
-    nano.set({ ms: read.ms, down: read.down, phase: 'looking' });
-    const { plan } = read;
-    if (!plan) return fail('notUnderstood');
-    asked = [text, plan];
+  /** From a plan to the end of its show. */
+  const carry = async (plan: Plan) => {
     const { topic } = plan;
     const found = await Promise.all(plan.places.map((p) => find(p, lang, topic, signal).catch((e) => (isAbort(e) ? Promise.reject(e) : null))));
     if (signal.aborted) return;
     const places = found.filter((p) => p !== null);
+    last = { text, plan, places, stops: [], answer: null };
     if (plan.places.length && !places.length) return fail({ missing: plan.places.join(', ') });
     if (!dress(topic) && topic) return fail('noLayer');
 
@@ -326,8 +322,6 @@ export async function show(text: string, ready?: Plan | { names: string; list: r
       await perform(map, [sceneOfRoute(r.routes[0], a, b, lang)], signal);
       return nano.set({ phase: 'done' });
     }
-    // The least of a pause: a planet that only twitches is worse than one that turns.
-    if (!ready) await wait(still() ? 0 : 500, signal);
     let scenes: Scene[];
     if (topic && !places.length) {
       const all = happenings(topic, null, lang, signal);
@@ -345,6 +339,48 @@ export async function show(text: string, ready?: Plan | { names: string; list: r
     if (signal.aborted) return;
     await perform(map, scenes, signal, plan.do === 'compare' && places.length > 1);
     nano.set({ phase: 'done' });
+  };
+  try {
+    go({ panel: null });
+    if (ready && 'list' in ready) {
+      dress(null);
+      const places = ready.list.map((k): [Place, Known] => [{ name: k.names[lang], at: k.at, class: k.height ? 'peak' : 'place', bounds: null, land: null, height: k.height }, k]);
+      const scenes = places.map(([p, k]) => sceneOf(p, null, lang, signal, k));
+      scenes.forEach((s) => (s.stop.sub = ready.names));
+      await perform(map, scenes, signal);
+      return nano.set({ phase: 'done' });
+    }
+    const doing: Doing = {
+      map, text, lang, signal, last: before,
+      async tour(places, topic, versus = false) {
+        dress(topic);
+        last = { text, plan: { do: versus ? 'compare' : places.length > 1 ? 'tour' : topic ? 'show' : 'fly', places: places.map((x) => x.name), topic }, places, stops: [], answer: null };
+        await perform(map, places.map((x) => sceneOf(x, topic, lang, signal)), signal, versus);
+      },
+      run: carry,
+      answer: (answer) => {
+        if (!signal.aborted) nano.set({ answer });
+      },
+    };
+    /** A failure that was said stays said. */
+    const finish = () => {
+      if (!signal.aborted && !nano.get().problem) nano.set({ phase: 'done', there: true });
+    };
+    const act = ready ? null : (READERS.map((r) => r(text, lang, before)).find((x) => x) ?? null);
+    if (act) {
+      nano.set({ phase: 'looking' });
+      await act(doing);
+      return finish();
+    }
+    turning = orbit(map, signal);
+    const read = ready ? { plan: ready, ms: null, down: nano.get().down } : await understand(text, lang, signal);
+    if (signal.aborted) return;
+    nano.set({ ms: read.ms, down: read.down, phase: 'looking' });
+    if (!read.plan) return (await answerFreely(doing)) ? finish() : fail('notUnderstood');
+    asked = [text, read.plan];
+    // The least of a pause: a planet that only twitches is worse than one that turns.
+    if (!ready) await wait(still() ? 0 : 500, signal);
+    await carry(read.plan);
   } catch (e) {
     if (signal.aborted) return;
     if (!(e instanceof Left)) console.error(e);
@@ -399,5 +435,6 @@ export function closeNano() {
   }
   if (before) refine(before);
   before = null;
+  last = null;
   nano.set({ ...START });
 }

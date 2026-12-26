@@ -1,6 +1,7 @@
 import type { Happening } from '../command/model';
 import type { NanoDict } from '../../i18n/nano';
 import { createStore, useStore } from '../../lib/store';
+import type { Answer } from './turns';
 import type { Fact, Place } from './facts';
 
 /** One place of the show, with what is said there. */
@@ -33,7 +34,9 @@ interface State {
   down: boolean;
   /** What to mark on the map while the show is on. */
   events: readonly Happening[];
+  /** Said in words instead of the numbers of a stop. */
+  answer: Answer | null;
 }
-export const START: State = { open: false, phase: 'idle', text: '', stops: [], index: 0, there: false, paused: false, versus: false, problem: null, ms: null, down: false, events: [] };
+export const START: State = { open: false, phase: 'idle', text: '', stops: [], index: 0, there: false, paused: false, versus: false, problem: null, ms: null, down: false, events: [], answer: null };
 export const nano = createStore<State>(START);
 export const useNano = <R>(select: (s: State) => R) => useStore(nano, select);

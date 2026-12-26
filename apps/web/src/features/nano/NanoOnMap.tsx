@@ -9,10 +9,13 @@ import { api } from '../../lib/api';
 import { useMap } from '../../map/controller';
 import { followCatalog } from '../layers/store';
 import { dropReport, useReport } from '../report/store';
+import AnswerCard from './AnswerCard';
 import { type Fact, factText } from './facts';
 import { PEAKS, type Plan, WONDERS } from './plan';
 import { again, closeNano, halt, leaveShow, pause, show, skip } from './show';
+import OwnFile from './OwnFile';
 import { nano, type Stop, useNano } from './store';
+import VoiceButtons from './VoiceButtons';
 import './nano.css';
 
 /** Jafari Nano over the map: a line to ask in, and the words of the show. */
@@ -23,6 +26,7 @@ export default function NanoOnMap() {
 
 function Nano() {
   const phase = useNano((s) => s.phase);
+  const answer = useNano((s) => s.answer);
   const d = nanoDict[useLang()];
   useEffect(followCatalog, []);
   useEffect(() => {
@@ -49,7 +53,7 @@ function Nano() {
     <section className="nano" data-phase={phase} aria-label={d.title}>
       <div className="nano__shade" aria-hidden />
       <div className="nano__body">
-        {phase === 'show' || phase === 'done' ? <Words /> : null}
+        {answer && !busy ? <AnswerCard answer={answer} /> : phase === 'show' || phase === 'done' ? <Words /> : null}
         {busy && <Thinking looking={phase === 'looking'} />}
         {(phase === 'idle' || phase === 'done') && <Ask />}
       </div>
@@ -131,6 +135,8 @@ function Ask() {
             send();
           }}
         />
+        <OwnFile />
+        <VoiceButtons send={(what) => void show(what)} />
         <button type="submit" className="nano__send" aria-label={d.send} data-tip={d.send} disabled={!text.trim()}>
           <ArrowUp size={20} aria-hidden />
         </button>
