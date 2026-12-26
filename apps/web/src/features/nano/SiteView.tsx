@@ -30,7 +30,7 @@ export default function SiteView({ choice }: { choice: Choice }) {
   const ramp = RAMPS[theme];
   const cells = useMemo((): Overlay | null => {
     const list = marks.score.flatMap((v, i) => (v === null ? [] : [{ id: sites.cells[i]!, color: ramp[Math.min(ramp.length - 1, Math.floor((v / 100) * ramp.length))]! }]));
-    return list.length ? { type: 'hexes', cells: list.map((c) => c.id), colors: list.map((c) => c.color), color: ramp[0], opacity: 0.62, order: 10 } : null;
+    return list.length ? { type: 'hexes', cells: list.map((c) => c.id), colors: list.map((c) => c.color), color: ramp[0], opacity: 0.75, order: 10 } : null;
   }, [sites, marks, ramp]);
   useOverlay('nano-site', cells);
 

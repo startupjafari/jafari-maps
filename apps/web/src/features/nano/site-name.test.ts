@@ -10,6 +10,9 @@ describe('names of places', () => {
     expect(nameSpot([hit('market', '23/5', 'Жетысуский район, Алматы', 39), hit('building', 'улица Потанина 206', 'Турксибский район, Алматы', 60)], 'Алматы', by)).toEqual({ name: 'Турксибский район, улица Потанина 206', at: [60, 0] });
     expect(nameSpot([hit('house_number', 'Provinzstraße 103', 'Берлин', 6)], 'Берлин', by)?.name).toBe('Provinzstraße 103');
   });
+  it('a road is told with the district of its neighbours', () => {
+    expect(nameSpot([hit('primary', 'Северное кольцо', 'Алматы', 30), hit('shop', 'Серебро', 'Жетысуский район, Алматы', 50)], 'Алматы', by)?.name).toBe('Жетысуский район, Северное кольцо');
+  });
   it('what stands there where streets have no names', () => {
     expect(nameSpot([hit('clinic', '土屋医院', 'Тосима, Токио', 52)], 'Токио', by)?.name).toBe('Тосима, рядом 土屋医院');
   });

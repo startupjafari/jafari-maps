@@ -115,6 +115,8 @@ export async function carry(d: Doing, ask: SiteAsk) {
   const window = windowOf(place);
   d.map.flyTo({ center: near(place.at, d.map.camera().center[0]), zoom: 10, pitch: 0, bearing: 0 });
   const known = beside(ask.kind, place, d.lang, dataset.id, d.signal).catch(() => null);
+  // Other countries may still be getting ready: the answer does not wait for them.
+  const enough = new Promise<null>((r) => setTimeout(() => r(null), 2500));
   let sites: Sites;
   try {
     sites = await sitesOf(ask.kind, window, dataset.id, d.signal);
@@ -131,7 +133,7 @@ export async function carry(d: Doing, ask: SiteAsk) {
   const names = await Promise.all(best.map((i) => reverse(sites.centres[i]!, d.lang, dataset.id, 8, d.signal).then((h) => nameSpot(h, town, w.by), () => ({ name: '', at: null }))));
   const own = best.flatMap((cell, i) => (names[i] ? [{ cell, name: names[i].name || town, at: names[i].at ?? sites.centres[cell]! }] : []));
   const spots = (own.length ? own : best.map((cell) => ({ cell, name: town, at: sites.centres[cell]! }))).slice(0, MOST);
-  const cover = await Promise.race([known, new Promise<null>((r) => setTimeout(() => r(null), 2500))]);
+  const cover = await Promise.race([known, enough]);
   if (d.signal.aborted) return;
 
   const choice: Choice = { kind: ask.kind, town, sites, marks, spots, lang: d.lang };
@@ -149,7 +151,7 @@ export async function carry(d: Doing, ask: SiteAsk) {
   const answer: Answer = {
     title: warning ? w.unsure(town) : ask.lack ? w.lack(many, town, first.name) : w.title(kind.one[d.lang], town, first.name),
     text: [warning, w.best(first.name, reasons(first)), spots.length > 1 && w.next(spots.slice(1, 3).map((s) => s.name).join('; ')), w.unknown].filter(Boolean).join(' '),
-    note: w.note(reach, [...new Set(sources)].join(', ')),
+    note: [w.note(reach, [...new Set(sources)].join(', ')), !rate && w.unchecked].filter(Boolean).join(' '),
     view: () => createElement(SiteView, { choice }),
     actions: [{ label: w.csv, icon: FileDown, run: () => download(`${w.file} ${town}.csv`, csvOf(choice), 'text/csv;charset=utf-8') }],
   };
