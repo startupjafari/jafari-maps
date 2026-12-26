@@ -10,6 +10,8 @@ const WORLD = /(?<![а-яё])мир(?:а|е|у|ом|овые|овых)?(?![а-я
 const HERE = /(?<![а-яё])(?:об? этом|этом месте|этой стране|нем|ней)(?![а-яё])|(?:осы|бұл|сол)(?: жер| ел)? туралы|(?<![a-z])(?:about|of) (?:this|it|that)(?![a-z])/;
 /** A table of the user has shows of its own. */
 const FILE = /файл|таблиц|(?<![а-яё])данн(?:ым|ых)|кесте|(?<![a-z])(?:file|table|spreadsheet|my data)(?![a-z])/;
+/** A paper is made of a place, not told. */
+const PAPER = /отч[её]т|есеп|(?<![a-z])(?:report|pdf)(?![a-z])|пдф/;
 const THEMES: readonly [Theme, RegExp][] = [
   ['lakes', /оз[её]р(?:а|ах|ам)?(?![а-яё])|көлдер|(?<![a-z])lakes(?![a-z])/],
   ['summits', /(?<![а-яё])гор(?:ы|ах)?(?![а-яё])|вершин|(?<![а-яәғқңөұүһі])таулар|шыңдар|(?<![a-z])(?:mountains|peaks|summits)(?![a-z])/],
@@ -22,7 +24,7 @@ const DROP =
 export const readStory: Reader = (text, lang, last) => {
   const low = text.toLowerCase().trim();
   const make = MAKE.test(low);
-  if ((!make && !TELL.test(low)) || FILE.test(low)) return null;
+  if ((!make && !TELL.test(low)) || FILE.test(low) || PAPER.test(low)) return null;
   const topic = topicOf(low);
   const theme = THEMES.find(([, r]) => r.test(low))?.[0] ?? (topic && TOPICS[topic]) ?? null;
   const name = nameIn(text, DROP);

@@ -114,7 +114,7 @@ export interface Have {
 }
 /** `null`: this is not about places of the user. */
 export function readAsk(text: string, have: Have): Ask | null {
-  const plain = text.replace(/\u2212/g, '-').replace(/ё/g, 'е').replace(/[?!«»"“”]/g, ' ');
+  const plain = text.replace(/\u2212/g, '-').replace(/ё/g, 'е').replace(/[?!«»"“”]/g, ' ').replace(/^\s*point out\b/i, 'show');
   if (OTHER.test(plain) || WATCHING.test(plain)) return null;
   const words = tokens(plain);
   const { table } = have;

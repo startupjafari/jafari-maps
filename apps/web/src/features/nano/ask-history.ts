@@ -13,6 +13,9 @@ const PATH = /двига|(?<![а-яё])путь|пути|маршрут|трек
 const OTHERS = /сколько|(?<![а-яё])сам(?:ый|ая|ое|ые|ых)(?![а-яё])|топ|отч[её]т|следи|сообщ|предупре|уведом|почему|зачем|что такое|прогноз|опасн|файл|таблиц|қанша|неше|(?<![а-яәғқңөұүһі])ең(?![а-яәғқңөұүһі])|есеп|хабарла|бақыла|неге|қауіп|кесте|how many|(?<![a-z])(?:most|strongest|largest|biggest|top|why|report|watch|alert|notify|warn|file|table|safe|dangerous)(?![a-z])/;
 const DROP = /^(?:землетрясени\S*|толчк\S*|пожар\S*|горел\S*|горит|шел|шли|ураган\S*|тайфун\S*|циклон\S*|двига\S*|путь|пути|проше\S*|прошл\S*|распростран\S*|происходи\S*|появля\S*|истори\S*|хроник\S*|порядку|времени|покажи\S*|тепловы\S*|аномали\S*|две|два|три|день|дней|дня|всё|все|время|планете|сілкін\S*|сілкініс\S*|өрт\S*|дауыл\S*|көрсет\S*|тарих\S*|ретімен|соңғы|өткен|айдағы|айда|аптадағы|апталық|қалай|қозғал\S*|жүр\S*|жолы?|бір|күнгі|күндегі|күн\S*|сайын|show|earthquakes?|quakes?|fires?|wildfires?|hurricanes?|typhoons?|cyclones?|storms?|timeline|history|over|during|past|last|months?|weeks?|days?|did|move[ds]?|moving|spread|happen\S*|path|track|order|time)$/;
 
+/** Yes or no is what is happening now. */
+const WHETHER = /(?<![а-яё])ли(?![а-яё])|(?<![а-яәғқңөұүһі])(?:ма|ме|ба|бе|па|пе)[?\s]*$|^(?:is|are|was|were|has|have|did|will) /;
+
 export type Kind = 'earthquake' | 'fire';
 const daysOf = (low: string): number => {
   const n = /(\d+)[ -]?(?:дн|күн|day)/.exec(low);
@@ -27,7 +30,7 @@ const daysOf = (low: string): number => {
 export const readHistory: Reader = (text) => {
   const low = text.toLowerCase();
   const topic = topicOf(low);
-  if ((topic !== 'quakes' && topic !== 'fires' && topic !== 'storms') || OTHERS.test(low)) return null;
+  if ((topic !== 'quakes' && topic !== 'fires' && topic !== 'storms') || OTHERS.test(low) || WHETHER.test(low)) return null;
   if (topic === 'storms') return PATH.test(low) || COURSE.test(low) || PERIOD.test(low) ? async (d) => (await import('./history')).stormHistory(d) : null;
   if (!PERIOD.test(low) && !COURSE.test(low)) return null;
   const where = nameIn(text, DROP);

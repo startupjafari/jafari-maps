@@ -79,7 +79,7 @@ export const STOP = set(
   из них среди олардың ішінен among them`,
 );
 /** What rows are called when the table does not say it itself. */
-export const ENTITY = /^(?:филиал|точ(?:к|ек)|строк|строч|объект|магазин|офис|склад|отделени|компани|запис|нысан|нүкте|дүкен|кеңсе|қойма|жолдар|бөлімше|branch|store|shop|offic|point|row|site|warehouse|record|item|location)/;
+export const ENTITY = /^(?:филиал|точ(?:к|ек)|строк|строч|объект|магазин|офис|склад|отделени|компани|запис|нысан|нүкте|дүкен|кеңсе|қойма|жолдар|бөлімше|branch|store|shop|offic|points?$|row|site|warehouse|records?$|item|location)/;
 const ALL = /^(?:все|всё|всех|всю|весь|всем|барлы(?:ғы|қ)\p{L}*|бәрі\p{L}*|all|everything|reset|сбрось|сбросить|верни|обратно|заново)$/u;
 const LESS = /^(?:меньш\p{L}*|ниже|мен(?:ее|ьше)|дешевле|хуже|төмен|аз|кем|кемірек|төменірек|below|under|less|lower|fewer|<)$/u;
 const MORE = /^(?:больш(?:е|ий|ая|ие)|выше|более|свыше|дороже|лучше|превы\p{L}*|көп|жоғары|артық|астам|асатын|above|over|more|greater|higher|exceed\p{L}*|>)$/u;

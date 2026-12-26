@@ -29,15 +29,15 @@ const run = async (text: string, last: Turn | null = null) => {
 
 describe('what asks for a story', () => {
   it.each([
-    ['сделай презентацию о Казахстане', 'name Казахстане'],
-    ['Подготовь короткий рассказ про Японию', 'name Японию'],
+    ['сделай презентацию о Казахстане', 'name Казахстан'],
+    ['Подготовь короткий рассказ про Японию', 'name Япония'],
     ['презентация Франция', 'name Франция'],
     ['Қазақстан туралы таныстырылым жаса', 'name Қазақстан'],
     ['Жапония туралы әңгіме құрастыр', 'name Жапония'],
     ['make a presentation about Kazakhstan', 'name Kazakhstan'],
     ['tell me the story of New Zealand', 'name New Zealand'],
-    ['расскажи о Японии', 'name Японии country'],
-    ['Расскажи мне про Бразилию', 'name Бразилию country'],
+    ['расскажи о Японии', 'name Япония country'],
+    ['Расскажи мне про Бразилию', 'name Бразилия country'],
     ['Жапония туралы айтып бер', 'name Жапония country'],
     ['tell me about Japan', 'name Japan country'],
     ['расскажи о вулканах мира', 'theme volcanoes'],
@@ -51,7 +51,7 @@ describe('what asks for a story', () => {
   ])('%s', async (text, what) => expect(await run(text)).toBe(what));
 
   it('volcanoes of one country are a show of their layer', async () => {
-    expect(await run('сделай презентацию о вулканах Японии')).toEqual({ do: 'show', places: ['Японии'], topic: 'volcanoes' });
+    expect(await run('сделай презентацию о вулканах Японии')).toEqual({ do: 'show', places: ['Япония'], topic: 'volcanoes' });
   });
   it('what was shown last', async () => {
     expect(await run('сделай презентацию об этом месте', paris)).toBe('place Париж');
