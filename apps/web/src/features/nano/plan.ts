@@ -226,7 +226,7 @@ function certain(text: string, lang: Language, simple: Plan | null): Plan | null
     const city = capitalOf(forms(land), lang);
     if (city) return { do: 'fly', places: [city], topic: null };
   }
-  if (!simple?.places.some((p) => CAPITAL.test(p)) && /сам\S* высок\S* (?:гор|верш)|highest (?:mountain|peak|summit)|ең биік (?:шың|тау)/i.test(text)) return { do: 'fly', places: [PEAKS[0]!.names[lang]], topic: null };
+  if (!simple?.places.some((p) => CAPITAL.test(p)) && /сам\S* высок\S* (?:гор[ауы]|вершин[ауы])(?![а-яё])|highest (?:mountain|peak|summit)(?!s)|ең биік (?:шың|тау)(?!дар|лар)/i.test(text)) return { do: 'fly', places: [PEAKS[0]!.names[lang]], topic: null };
   if (!/столиц|астаналар|capitals/i.test(text) || !/центральн\S* ази|средн\S* ази|орта\S* азия|central asia/i.test(text)) return null;
   const names: Record<Language, string[]> = { ru: ['Астана', 'Бишкек', 'Ташкент', 'Душанбе', 'Ашхабад'], kk: ['Астана', 'Бішкек', 'Ташкент', 'Душанбе', 'Ашхабад'], en: ['Astana', 'Bishkek', 'Tashkent', 'Dushanbe', 'Ashgabat'] };
   return { do: 'tour', places: names[lang], topic: null };
