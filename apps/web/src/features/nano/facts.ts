@@ -111,6 +111,11 @@ export function known(name: string, lang: Language): Place | null {
 export async function find(name: string, lang: Language, topic: Topic | null, signal: AbortSignal): Promise<Place | null> {
   const own = known(name, lang);
   if (own) return own;
+  // The Andes, the Gulf of Guinea, Bavaria: the index has none of them.
+  if (!namedAs(name)) {
+    const part = (await import('./regions')).regionAt(name, lang);
+    if (part) return part;
+  }
   const dataset = datasets.get().current;
   if (!dataset) return null;
   const ask = async (q: string) => (await search({ q, lang, limit: 6, dataset: dataset.id }, signal)).filter((h) => h.score >= LEAST);

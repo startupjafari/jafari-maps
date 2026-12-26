@@ -1,7 +1,7 @@
 import type { Language, LngLat } from '@jafari/maps';
 import { Button, IconButton } from '@jafari/maps-ui';
 import { ArrowUp, Download, FileText, Pause, Play, RotateCcw, SkipForward, Sparkles, X } from 'lucide-react';
-import { type CSSProperties, type KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLang } from '../../i18n';
 import { nanoDict } from '../../i18n/nano';
 import { keepDict } from '../../i18n/nano-story';
@@ -93,6 +93,13 @@ function Ask() {
   useEffect(() => void (draft && setText(draft)), [draft]);
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => field.current?.focus({ preventScroll: true }), []);
+  // Three lines are seen while they are written; browsers that do not grow a field by themselves are told how high it is.
+  useLayoutEffect(() => {
+    const el = field.current;
+    if (!el || CSS.supports('field-sizing', 'content')) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [text]);
   const send = () => {
     const what = text.trim();
     if (!what) return;

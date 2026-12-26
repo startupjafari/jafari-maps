@@ -94,6 +94,7 @@ const ru = {
   whatNothing: 'Здесь на карте ничего не отмечено',
   whatNear: (n: string, dist: string) => `Ближайший населённый пункт — ${n}, ${dist}.`,
   whatWait: 'Смотрю, что здесь…',
+  lands: { mountains: 'Горы', island: 'Остров', islands: 'Острова', desert: 'Пустыня', region: 'Край', peninsula: 'Полуостров', plateau: 'Плоскогорье', plain: 'Равнина', basin: 'Низменность', coast: 'Побережье', delta: 'Дельта', valley: 'Долина', isthmus: 'Перешеек', sea: 'Море', bay: 'Залив', strait: 'Пролив', state: 'Область страны' },
   // An area.
   draw: 'Сначала нарисуйте область',
   drawText: 'Откройте «Измерить», выберите «Площадь» и отметьте на карте не меньше трёх точек. Потом повторите просьбу.',
@@ -196,6 +197,7 @@ const kk: NearDict = {
   whatNothing: 'Бұл жерде картада ештеңе белгіленбеген',
   whatNear: (n, dist) => `Ең жақын елді мекен — ${n}, ${dist}.`,
   whatWait: 'Мұнда не барын қарап жатырмын…',
+  lands: { mountains: 'Таулар', island: 'Арал', islands: 'Аралдар', desert: 'Шөл', region: 'Өлке', peninsula: 'Түбек', plateau: 'Үстірт', plain: 'Жазық', basin: 'Ойпат', coast: 'Жағалау', delta: 'Атырау', valley: 'Аңғар', isthmus: 'Мойнақ', sea: 'Теңіз', bay: 'Шығанақ', strait: 'Бұғаз', state: 'Елдің өңірі' },
   draw: 'Алдымен аумақты сызыңыз',
   drawText: '«Өлшеу» бөлімін ашып, «Аудан» таңдаңыз да, картада кемінде үш нүкте белгілеңіз. Содан кейін қайта сұраңыз.',
   drawOpen: '«Өлшеу» ашу',
@@ -295,6 +297,7 @@ const en: NearDict = {
   whatNothing: 'Nothing is marked on the map here',
   whatNear: (n, dist) => `The nearest settlement is ${n}, ${dist}.`,
   whatWait: 'Looking what is here…',
+  lands: { mountains: 'Mountains', island: 'Island', islands: 'Islands', desert: 'Desert', region: 'Region', peninsula: 'Peninsula', plateau: 'Plateau', plain: 'Plain', basin: 'Lowland', coast: 'Coast', delta: 'Delta', valley: 'Valley', isthmus: 'Isthmus', sea: 'Sea', bay: 'Gulf or bay', strait: 'Strait', state: 'Part of a country' },
   draw: 'Draw an area first',
   drawText: 'Open “Measure”, choose “Area” and put at least three points on the map. Then ask again.',
   drawOpen: 'Open “Measure”',
