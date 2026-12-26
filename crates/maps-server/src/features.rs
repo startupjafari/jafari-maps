@@ -4,76 +4,161 @@
 //! index next to its database: sorted ids and, for each, the block to read.
 
 use anyhow::{Context, ensure};
+use geocore::varint::{self, Cursor};
 use geocore::{BBox, Class, Coord, Feature, FeatureId, Geometry, Layer, SourceKind};
 use geoformat::features::FeatureFile;
-use geoformat::{Container, ContainerWriter, FileKind};
+use geoformat::{Container, ContainerWriter, FileKind, codec};
 use geosearch::Located;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// Written before 1.1: twelve bytes for an object.
 const IDS: [u8; 4] = *b"IDXI";
 const BLOCKS: [u8; 4] = *b"IDXB";
+/// Pages of [`PAGE`] entries in the order of ids, and the first id of each.
+const FIRST: [u8; 4] = *b"IDXF";
+const PAGES: [u8; 3] = *b"IDP";
+/// What a search has to unpack: some microseconds.
+const PAGE: usize = 512;
+
+/// An id and a block it is in.
+type Entry = (u64, u32);
 
 pub struct FeatureIndex(Container);
+
+fn write(path: &Path, entries: &[Entry]) -> anyhow::Result<()> {
+    let mut w = ContainerWriter::create(path, FileKind::Features)?;
+    let first: Vec<u64> = entries.chunks(PAGE).map(|p| p[0].0).collect();
+    w.array(FIRST, &first)?;
+    let mut pages = w.blobs(PAGES)?;
+    for (n, page) in (0..).zip(entries.chunks(PAGE)) {
+        let (mut raw, mut last) = (Vec::new(), (page[0].0, 0u32));
+        for e in page {
+            varint::put(&mut raw, e.0 - last.0);
+            varint::put_signed(&mut raw, i64::from(e.1) - i64::from(last.1));
+            last = *e;
+        }
+        pages.push(n, &codec::compress(&raw, codec::LEVEL)?)?;
+    }
+    pages.finish()?;
+    w.finish()?;
+    Ok(())
+}
+
+fn page(blob: &[u8], first: u64) -> geoformat::Result<Vec<Entry>> {
+    let raw = codec::decompress(blob)?;
+    let mut c = Cursor::new(&raw);
+    let (mut out, mut last) = (Vec::with_capacity(PAGE), (first, 0i64));
+    while !c.is_empty() {
+        last.0 = last.0.wrapping_add(c.varint()?);
+        last.1 = last.1.wrapping_add(c.signed()?);
+        let block = u32::try_from(last.1);
+        out.push((
+            last.0,
+            block.map_err(|_| geoformat::Error::Invalid("index of objects"))?,
+        ));
+    }
+    Ok(out)
+}
 
 impl FeatureIndex {
     /// `sound`: this very file was read and found whole before.
     pub fn open_or_build(path: &Path, file: &FeatureFile, sound: bool) -> anyhow::Result<Self> {
         // A damaged index is simply built again.
         if let Ok(i) = Self::open(path, file.block_count()?, sound) {
-            return Ok(i);
+            return Ok(i.renewed(path));
         }
         let start = std::time::Instant::now();
-        let mut entries: Vec<(u64, u32)> = Vec::new();
+        let mut entries: Vec<Entry> = Vec::new();
         for block in 0..file.block_count()? {
             let n = u32::try_from(block).context("too many blocks")?;
             entries.extend(file.block(block)?.iter().map(|f| (f.id.0, n)));
         }
         entries.sort_unstable();
         entries.dedup();
-        let ids: Vec<u64> = entries.iter().map(|e| e.0).collect();
-        let blocks: Vec<u32> = entries.iter().map(|e| e.1).collect();
-        let mut w = ContainerWriter::create(path, FileKind::Features)?;
-        w.array(IDS, &ids)?;
-        w.array(BLOCKS, &blocks)?;
-        w.finish()?;
+        write(path, &entries)?;
         tracing::info!(
-            features = ids.len(),
+            features = entries.len(),
             seconds = start.elapsed().as_secs_f32(),
             "feature index built"
         );
         Self::open(path, file.block_count()?, false)
     }
 
-    fn open(path: &Path, block_count: usize, sound: bool) -> anyhow::Result<Self> {
-        let c = Container::open(path, FileKind::Features)?;
-        if sound {
-            return Ok(Self(c));
+    /// An index of the old form takes four times the space and has everything
+    /// for the new one. It goes on as it is when there is no room.
+    fn renewed(self, path: &Path) -> Self {
+        let new = || -> anyhow::Result<Self> {
+            let ids = self.0.array::<u64>(IDS)?.iter().copied();
+            let all: Vec<Entry> = ids.zip(self.0.array(BLOCKS)?.iter().copied()).collect();
+            write(path, &all)?;
+            Ok(Self(Container::open(path, FileKind::Features)?))
+        };
+        if !self.0.has(IDS) {
+            return self;
         }
-        c.verify()?;
-        let blocks = c.array::<u32>(BLOCKS)?;
-        ensure!(
-            c.array::<u64>(IDS)?.len() == blocks.len()
-                && blocks.iter().all(|b| (*b as usize) < block_count),
-            "the index does not fit its file"
-        );
-        Ok(Self(c))
+        new().unwrap_or(self)
+    }
+
+    fn open(path: &Path, block_count: usize, sound: bool) -> anyhow::Result<Self> {
+        let i = Self(Container::open(path, FileKind::Features)?);
+        if sound {
+            return Ok(i);
+        }
+        i.0.verify()?;
+        let fits = |b: u32| (b as usize) < block_count;
+        let fine = if i.0.has(IDS) {
+            let blocks = i.0.array::<u32>(BLOCKS)?;
+            i.0.array::<u64>(IDS)?.len() == blocks.len() && blocks.iter().all(|b| fits(*b))
+        } else {
+            let first = i.0.array::<u64>(FIRST)?;
+            let mut fine = i.0.blobs(PAGES)?.len() == first.len() as u64;
+            i.0.blobs(PAGES)?.for_each(|n, blob| {
+                let list = page(blob, first.get(n as usize).copied().unwrap_or(0))?;
+                fine &= list.iter().all(|e| fits(e.1));
+                Ok(())
+            })?;
+            fine
+        };
+        ensure!(fine, "the index does not fit its file");
+        Ok(i)
+    }
+
+    /// Blocks with an object of this id.
+    fn blocks(&self, id: u64) -> geoformat::Result<Vec<u32>> {
+        let mut out = Vec::new();
+        if self.0.has(IDS) {
+            let ids = self.0.array::<u64>(IDS)?;
+            let from = ids.partition_point(|i| *i < id);
+            let rows = ids[from..]
+                .iter()
+                .zip(self.0.array::<u32>(BLOCKS)?[from..].iter());
+            out.extend(rows.take_while(|(i, _)| **i == id).map(|(_, b)| *b));
+            return Ok(out);
+        }
+        let first = self.0.array::<u64>(FIRST)?;
+        // The first one of them may be the last of the page before.
+        let from = first.partition_point(|i| *i < id).saturating_sub(1);
+        let pages = self.0.blobs(PAGES)?;
+        for (n, start) in first.iter().enumerate().skip(from) {
+            if *start > id {
+                break;
+            }
+            let blob = pages.get(n as u64)?;
+            let blob = blob.ok_or(geoformat::Error::Invalid("index of objects"))?;
+            let list = page(blob, *start)?;
+            out.extend(list.iter().filter(|e| e.0 == id).map(|e| e.1));
+        }
+        Ok(out)
     }
 
     /// All features with this id: a building and the organization in it share
     /// one.
     pub fn find(&self, file: &FeatureFile, id: FeatureId) -> geoformat::Result<Vec<Feature>> {
-        let ids = self.0.array::<u64>(IDS)?;
-        let blocks = self.0.array::<u32>(BLOCKS)?;
-        let start = ids.partition_point(|i| *i < id.0);
         let mut out = Vec::new();
-        for (_, b) in ids[start..]
-            .iter()
-            .zip(&blocks[start..])
-            .take_while(|(i, _)| **i == id.0)
-        {
-            out.extend(file.block(*b as usize)?.into_iter().filter(|f| f.id == id));
+        for b in self.blocks(id.0)? {
+            out.extend(file.block(b as usize)?.into_iter().filter(|f| f.id == id));
         }
         Ok(out)
     }
@@ -232,6 +317,45 @@ pub fn position(g: &Geometry) -> Option<geocore::Coord> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_index_finds_every_id_in_both_forms() {
+        let dir = tempfile::tempdir().unwrap();
+        let (new, old) = (dir.path().join("new"), dir.path().join("old"));
+        // One id in many blocks, over the edge of a page.
+        let mut all: Vec<Entry> = (0..1500).map(|i| (i * i * 7, (i % 90) as u32)).collect();
+        all.extend((0..700).map(|b| (505 * 505 * 7, b)));
+        all.sort_unstable();
+        all.dedup();
+        write(&new, &all).unwrap();
+        let mut w = ContainerWriter::create(&old, FileKind::Features).unwrap();
+        w.array(IDS, &all.iter().map(|e| e.0).collect::<Vec<_>>())
+            .unwrap();
+        w.array(BLOCKS, &all.iter().map(|e| e.1).collect::<Vec<_>>())
+            .unwrap();
+        w.finish().unwrap();
+        let (a, b) = (
+            FeatureIndex::open(&new, 700, false).unwrap(),
+            FeatureIndex::open(&old, 700, false).unwrap(),
+        );
+        for id in (0..1501)
+            .flat_map(|i| [i * i * 7, i * i * 7 + 1])
+            .chain([u64::MAX])
+        {
+            let want: Vec<u32> = all.iter().filter(|e| e.0 == id).map(|e| e.1).collect();
+            assert_eq!(a.blocks(id).unwrap(), want, "{id}");
+            assert_eq!(b.blocks(id).unwrap(), want, "{id}");
+        }
+        assert!(FeatureIndex::open(&new, 699, false).is_err());
+        // The old form becomes the new one, byte for byte.
+        let _ = b.renewed(&old);
+        assert_eq!(std::fs::read(&old).unwrap(), std::fs::read(&new).unwrap());
+        let mut bad = std::fs::read(&new).unwrap();
+        let at = bad.len() / 2;
+        bad[at] ^= 1;
+        std::fs::write(&old, bad).unwrap();
+        assert!(FeatureIndex::open(&old, 700, false).is_err());
+    }
 
     #[test]
     fn ids() {

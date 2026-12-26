@@ -5,7 +5,7 @@ use geocore::varint::Cursor;
 use geocore::{Attrs, Class, Feature, FeatureId, Geometry};
 use geoformat::codec;
 use geoformat::features::{
-    BLOBS, FeatureFile, decode_blob, decode_block, encode_blob, encode_block,
+    BLOBS, FeatureFile, decode_blob, decode_block, encode_blob, encode_blob_in, encode_block,
 };
 
 const COLUMNS: [&str; 7] = ["strings", "ids", "classes", "shape", "lon", "lat", "attrs"];
@@ -81,6 +81,13 @@ fn main() {
         assert!(*b == decode_blob(z).unwrap());
     }
     println!("read version 2: {:.1?}", t.elapsed());
+    // Coarser coordinates, in 1e-7 degrees.
+    for unit in [2u16, 5, 10, 20, 50] {
+        let size: usize = (blocks.iter())
+            .map(|b| encode_blob_in(b, unit).unwrap().len())
+            .sum();
+        println!("coordinates in {unit:>2} * 1e-7: {size}");
+    }
     for (name, want) in [("points", 0), ("lines", 1), ("areas", 2), ("houses", 3)] {
         let kind = |f: &Feature| match &f.geometry {
             Geometry::Points(_) => 0,

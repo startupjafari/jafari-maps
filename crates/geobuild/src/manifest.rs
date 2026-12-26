@@ -143,7 +143,8 @@ pub fn add_files(manifest: &mut Manifest, dir: &Path, names: &[&str]) -> Result<
     Ok(())
 }
 
-fn record(path: &Path) -> Result<FileRecord> {
+/// Size and sum of a file.
+pub fn record(path: &Path) -> Result<FileRecord> {
     let mut h = blake3::Hasher::new();
     let file =
         geosource::patient::open(path).with_context(|| format!("opening {}", path.display()))?;

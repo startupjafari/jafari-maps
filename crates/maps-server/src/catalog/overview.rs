@@ -97,8 +97,8 @@ fn rows(
     for class in index.classes() {
         let mut cells: HashMap<(u32, u32, u32), Sum> = HashMap::new();
         for i in index.runs(class, None).flatten().filter(|i| own[*i]) {
-            let [x, y] = c.at[i];
-            let what = u32::from(c.kinds[i]) | u32::from(c.twins[i]) << 16;
+            let WorldPoint { x, y } = c.at(i);
+            let what = u32::from(c.kind(i)) | u32::from(c.twin(i)) << 16;
             let one = Sum {
                 n: 0,
                 x: 0,
@@ -145,10 +145,7 @@ impl Overview {
         own: impl Fn(WorldPoint) -> bool,
     ) -> anyhow::Result<()> {
         let c = index.columns()?;
-        let own: Vec<bool> =
-            c.at.iter()
-                .map(|[x, y]| own(WorldPoint { x: *x, y: *y }))
-                .collect();
+        let own: Vec<bool> = (0..c.len()).map(|i| own(c.at(i))).collect();
         let mut lone = Vec::new();
         let (near, far);
         let mut classes: [Starts; 2] = Default::default();
@@ -160,11 +157,11 @@ impl Overview {
                 if lang > 0 {
                     text.push(FIELD);
                 }
-                text.push_str(c.name(c.names[*i], lang).unwrap_or(""));
+                text.push_str(c.name(c.named(*i), lang).unwrap_or(""));
             }
             offsets.push(u32::try_from(text.len())?);
         }
-        let ids: Vec<u64> = lone.iter().map(|i| c.ids[*i]).collect();
+        let ids: Vec<u64> = lone.iter().map(|i| c.id(*i).0).collect();
         let meta = Meta {
             schema: SCHEMA,
             key: key.to_owned(),
@@ -303,7 +300,7 @@ mod tests {
         let boxes = fw.finish().unwrap();
         write_boxes(&mut w, &boxes).unwrap();
         w.finish().unwrap();
-        let file = FeatureFile::open(&path).unwrap();
+        let file = std::sync::Arc::new(FeatureFile::open(&path).unwrap());
         let index = LayerIndex::open_or_build(&dir.path().join("i.idx"), &file, false).unwrap();
         // A neighbour has what is east of 70.
         let own = |p: WorldPoint| p.to_coord().lon_deg() < 70.0;

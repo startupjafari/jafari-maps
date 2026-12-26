@@ -25,6 +25,13 @@ impl Junctions {
         self.0.binary_search(&pack(c)).is_ok()
     }
 
+    pub fn of(points: Vec<Coord>) -> Self {
+        let mut all: Vec<u64> = points.into_iter().map(pack).collect();
+        all.sort_unstable();
+        all.dedup();
+        Self(all)
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -249,6 +256,21 @@ pub struct Survey {
     pub countries: Vec<String>,
     /// Wikidata ids of the settlements of the main source.
     pub settlements: HashSet<String>,
+}
+
+impl Survey {
+    /// Enough to cut the high zooms of some objects.
+    pub(crate) fn with_junctions(junctions: Junctions) -> Self {
+        Self {
+            junctions,
+            borders: Vec::new(),
+            rivers: Rivers::new(),
+            bbox: BBox::EMPTY,
+            covered: Vec::new(),
+            countries: Vec::new(),
+            settlements: HashSet::new(),
+        }
+    }
 }
 
 /// A polygon of the main source that replaces overview data.

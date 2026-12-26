@@ -5,9 +5,11 @@ mod data;
 mod ground;
 mod help;
 mod jobs;
+mod light;
 mod osm;
 mod package;
 mod pictures;
+mod repack;
 mod server;
 mod split;
 mod webcams;
@@ -91,12 +93,24 @@ enum Command {
     },
     /// Switch a region to another built version; a running server follows.
     Use { region: String, version: String },
+    /// Make finished datasets smaller, in a data directory of their own: tiles
+    /// that can be made of the objects are left out, heights are packed denser.
+    /// Everything is compared with the old files. After a break the same
+    /// command goes on.
+    Repack(repack::Repack),
     /// Signed map packages (.jmp): to carry maps and updates between servers.
     #[command(subcommand)]
     Package(package::Package),
     /// Make a file of pictures for the map out of a satellite mosaic; the
     /// server takes it in the Data Center.
     Pictures(pictures::Pictures),
+    /// Make a light copy of a detailed country, in a data directory of its own:
+    /// the map for small scales, all settlements, the places the world knows
+    /// and routes along the main roads.
+    Light(light::Light),
+    /// Copy the photographs of an installed source as WebP: four times
+    /// smaller. Needs ffmpeg with libwebp; the server does not.
+    SmallerPictures(pictures::Smaller),
     /// Run the server.
     Serve(Box<server::Serve>),
     /// Maintain the server's own database.
@@ -134,6 +148,9 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Use { region, version } => {
             geobuild::manifest::set_current(&data::region_dir(&cli.data, &region)?, &version)
         }
+        Command::SmallerPictures(o) => pictures::smaller(&o),
+        Command::Light(o) => light::run(&cli.data, &o),
+        Command::Repack(o) => repack::run(&cli.data, &o),
         Command::Pictures(o) => pictures::make(&o),
         Command::Package(p) => package::run(&cli.data, p),
         Command::Serve(s) => server::serve(cli.data, cli.mode, *s),

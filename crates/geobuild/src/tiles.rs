@@ -104,12 +104,7 @@ fn build(
         } else {
             survey.bbox
         };
-        let cutter = Cutter {
-            max: opts.max_zoom,
-            regions: (0..=opts.max_zoom).map(|z| region(&bbox, z)).collect(),
-            survey: &survey,
-            zooms,
-        };
+        let cutter = Cutter::new(&survey, &bbox, opts.max_zoom, zooms);
         let sorter = cut(&file, opts, &cutter, dir, &progress)?;
         put_together(sorter, &cutter.zooms, &mut writer, &stats, &progress)?;
     }
@@ -319,7 +314,7 @@ fn tolerance(z: u8, max: u8) -> u64 {
 }
 
 /// Twice the smallest area worth showing.
-fn min_area(class: Class, z: u8, max: u8) -> i64 {
+pub(crate) fn min_area(class: Class, z: u8, max: u8) -> i64 {
     if z == max {
         return 16;
     }
@@ -586,13 +581,18 @@ fn land_order(c: Class) -> u8 {
 
 // ----------------------------------------------------------------- cutting --
 
-struct Cutter<'a> {
+pub(crate) struct Cutter<'a> {
     max: u8,
     /// Only tiles of these are made.
     zooms: RangeInclusive<u8>,
     regions: Vec<Range>,
     survey: &'a Survey,
+    /// Only this tile of them.
+    only: Option<[i64; 2]>,
 }
+
+/// Rings of the polygons of an object at one zoom, in units of its grid.
+pub(crate) type Rings = Vec<Vec<Vec<clip::P>>>;
 
 fn world(c: Coord) -> World {
     let p = WorldPoint::from_coord(c);
@@ -631,9 +631,33 @@ fn float(p: World) -> clip::P {
     p.map(|v| v as f64)
 }
 
-impl Cutter<'_> {
+impl<'a> Cutter<'a> {
+    /// `bbox` is where tiles are made above [`WORLD_ZOOMS`].
+    pub(crate) fn new(survey: &'a Survey, bbox: &BBox, max: u8, zooms: RangeInclusive<u8>) -> Self {
+        Self {
+            max,
+            regions: (0..=max).map(|z| region(bbox, z)).collect(),
+            survey,
+            zooms,
+            only: None,
+        }
+    }
+
+    /// Makes one tile only: its pieces are those that it would get with all
+    /// the others.
+    pub(crate) fn only(mut self, t: TileId) -> Self {
+        self.zooms = t.z..=t.z;
+        self.only = Some([i64::from(t.x), i64::from(t.y)]);
+        self
+    }
+
+    /// First zoom of a feature.
+    pub(crate) fn first(&self, f: &Feature) -> u8 {
+        first_zoom(f, self.survey, self.max)
+    }
+
     /// `overview` marks features of the world file.
-    fn feature(&self, f: &Feature, overview: bool, w: &mut Writer) {
+    pub(crate) fn feature(&self, f: &Feature, overview: bool, w: &mut Writer) {
         match &f.geometry {
             // A sea whose surface is part of the ocean has a name only.
             Geometry::Points(points) if f.class == Class::OCEAN => {
@@ -685,7 +709,8 @@ impl Cutter<'_> {
             let e = i64::from(EXTENT);
             let at = g.map(|v| v.div_euclid(e));
             let r = &self.regions[z as usize];
-            if (0..2).any(|i| at[i] < r.min[i] || at[i] >= r.max[i]) {
+            let outside = (0..2).any(|i| at[i] < r.min[i] || at[i] >= r.max[i]);
+            if outside || self.only.is_some_and(|t| t != at) {
                 continue;
             }
             let local = [0, 1].map(|i| (g[i] - at[i] * e) as i32);
@@ -716,7 +741,8 @@ impl Cutter<'_> {
                 .filter(|l| l.len() >= 2)
                 .map(|l| l.iter().map(|v| float(grid(v.at, z))).collect())
                 .collect();
-            clip::split(parts, false, self.regions[z as usize], &mut |at, parts| {
+            let region = self.regions[z as usize];
+            clip::split_for(self.only, parts, false, region, &mut |at, parts| {
                 let parts: Vec<_> = parts
                     .iter()
                     .map(|p| local(at, p))
@@ -737,6 +763,12 @@ impl Cutter<'_> {
     }
 
     fn border(&self, b: &topology::Border, w: &mut Writer) {
+        let (f, line) = Self::border_feature(b);
+        self.lines(&f, line, self.max, w);
+    }
+
+    /// What a piece of a border is drawn as.
+    pub(crate) fn border_feature(b: &topology::Border) -> (Feature, &[Vec<Coord>]) {
         let class = match b.level {
             2 => Class::COUNTRY_BORDER,
             3 | 4 => Class::REGION_BORDER,
@@ -748,13 +780,22 @@ impl Cutter<'_> {
             geometry: Geometry::Lines(Vec::new()),
             attrs: Attrs::default(),
         };
-        self.lines(&f, std::slice::from_ref(&b.line), self.max, w);
+        (f, std::slice::from_ref(&b.line))
+    }
+
+    pub(crate) fn border_lines(&self, f: &Feature, lines: &[Vec<Coord>], w: &mut Writer) {
+        self.lines(f, lines, self.max, w);
     }
 
     fn polygons(&self, f: &Feature, polys: &[Polygon], w: &mut Writer) {
+        self.area_label(f, polys, first_zoom(f, self.survey, self.max), w);
+        self.shapes(f, polys, |z, rings| self.areas(f, z, &rings, w));
+    }
+
+    /// Polygons simplified for every zoom that is made, the highest first.
+    pub(crate) fn shapes(&self, f: &Feature, polys: &[Polygon], mut done: impl FnMut(u8, Rings)) {
         let layer = f.class.layer();
         let from = first_zoom(f, self.survey, self.max);
-        self.area_label(f, polys, from, w);
         let shared = matches!(layer, Some(Layer::Land | Layer::Water));
         let fixed = |c: Coord| shared && self.survey.junctions.contains(c);
         let mut polys: Vec<Vec<Vec<Vertex>>> = polys
@@ -767,14 +808,6 @@ impl Cutter<'_> {
             })
             .collect();
         for z in (from.max(*self.zooms.start())..=self.max).rev() {
-            let mut attrs = Vec::new();
-            if layer == Some(Layer::Building) && z == self.max {
-                building_attrs(&f.attrs, &mut attrs);
-                names(&f.attrs, &mut attrs);
-                if let Some(n) = f.attrs.get("addr:housenumber") {
-                    attrs.push((keys::HOUSE.into(), Value::Str(n.into())));
-                }
-            }
             let least = min_area(f.class, z, self.max);
             // Pieces of the ocean adjoin each other: none may be left out.
             let whole = f.class == Class::OCEAN && f.id.kind() == SourceKind::Other;
@@ -805,7 +838,7 @@ impl Cutter<'_> {
             }
             polys.retain(|p| !p.is_empty());
             if polys.is_empty() {
-                return;
+                break;
             }
             if !self.zooms.contains(&z) {
                 continue;
@@ -818,35 +851,47 @@ impl Cutter<'_> {
                 x if x >= side => Some(side + f64::from(BUFFER)),
                 _ => None,
             };
-            for rings in &polys {
-                let parts = rings
-                    .iter()
-                    .map(|r| {
-                        let r: Vec<clip::P> = r.iter().map(|v| float(grid(v.at, z))).collect();
-                        clip::beyond(&r, 0, edge)
-                    })
-                    .collect();
-                clip::split(parts, true, self.regions[z as usize], &mut |at, parts| {
-                    let parts: Vec<_> = parts.iter().map(|p| local(at, p)).collect();
-                    let Some(parts) = clean::polygon(parts).filter(|p| !p.is_empty()) else {
-                        return;
-                    };
-                    let t = TileFeature {
-                        id: f.id,
-                        class: f.class,
-                        geom: TileGeom::Polygon,
-                        parts,
-                        attrs: attrs.clone(),
-                    };
-                    put(w, z, at, t);
-                });
+            let stretched = |r: &Vec<Vertex>| {
+                let r: Vec<clip::P> = r.iter().map(|v| float(grid(v.at, z))).collect();
+                clip::beyond(&r, 0, edge)
+            };
+            let one = |p: &Vec<Vec<Vertex>>| p.iter().map(stretched).collect();
+            done(z, polys.iter().map(one).collect());
+        }
+    }
+
+    /// Cuts what [`Cutter::shapes`] made.
+    pub(crate) fn areas(&self, f: &Feature, z: u8, shapes: &Rings, w: &mut Writer) {
+        let mut attrs = Vec::new();
+        if f.class.layer() == Some(Layer::Building) && z == self.max {
+            building_attrs(&f.attrs, &mut attrs);
+            names(&f.attrs, &mut attrs);
+            if let Some(n) = f.attrs.get("addr:housenumber") {
+                attrs.push((keys::HOUSE.into(), Value::Str(n.into())));
             }
+        }
+        let region = self.regions[z as usize];
+        for rings in shapes {
+            clip::split_for(self.only, rings.clone(), true, region, &mut |at, parts| {
+                let parts: Vec<_> = parts.iter().map(|p| local(at, p)).collect();
+                let Some(parts) = clean::polygon(parts).filter(|p| !p.is_empty()) else {
+                    return;
+                };
+                let t = TileFeature {
+                    id: f.id,
+                    class: f.class,
+                    geom: TileGeom::Polygon,
+                    parts,
+                    attrs: attrs.clone(),
+                };
+                put(w, z, at, t);
+            });
         }
     }
 
     /// A named water gets one label point in the water layer: a polygon cut
     /// into tiles has no place for a single name.
-    fn area_label(&self, f: &Feature, polys: &[Polygon], from: u8, w: &mut Writer) {
+    pub(crate) fn area_label(&self, f: &Feature, polys: &[Polygon], from: u8, w: &mut Writer) {
         if f.class.layer() != Some(Layer::Water) || f.attrs.get("name").is_none() {
             return;
         }
@@ -869,7 +914,7 @@ impl Cutter<'_> {
     }
 
     /// The parts of an overview feature that the main source does not have.
-    fn uncovered(&self, f: Feature) -> Option<Feature> {
+    pub(crate) fn uncovered(&self, f: Feature) -> Option<Feature> {
         let known = |side: &str| {
             let name = f.attrs.get(side);
             name.is_some_and(|n| self.survey.countries.iter().any(|c| c == n))
@@ -928,7 +973,7 @@ fn area2(ring: &[World]) -> i64 {
 
 // ---------------------------------------------------------------- assembly --
 
-fn assemble(z: u8, group: Vec<Record>, stats: &Mutex<Stats>) -> Result<Tile> {
+pub(crate) fn assemble(z: u8, group: Vec<Record>, stats: &Mutex<Stats>) -> Result<Tile> {
     let mut layers: BTreeMap<u8, Vec<TileFeature>> = BTreeMap::new();
     for r in group {
         for l in Tile::decode(&r.data)?.layers {

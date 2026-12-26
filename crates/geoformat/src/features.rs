@@ -63,9 +63,24 @@ fn points_of(f: &Feature) -> impl Iterator<Item = Coord> {
 /// [`crate::points`], the rest compressed.
 #[cfg(feature = "native")]
 pub fn encode_blob(features: &[Feature]) -> Result<Vec<u8>> {
+    encode_blob_in(features, 1)
+}
+
+/// The same with coordinates rounded to so many 1e-7 degrees. 10 of them are
+/// 11 cm at most: no coordinate moves by more than 6, and points that were one
+/// stay one. What comes back is written again without further loss.
+#[cfg(feature = "native")]
+pub fn encode_blob_in(features: &[Feature], unit: u16) -> Result<Vec<u8>> {
+    if unit == 0 {
+        return Err(Error::Invalid("no such unit of coordinates"));
+    }
+    let round = |v: i32| (v + (i32::from(unit) / 2) * v.signum()) / i32::from(unit);
     let mut points = Vec::new();
     for p in features.iter().flat_map(points_of) {
-        points.push(p);
+        points.push(match unit {
+            1 => p,
+            _ => Coord::new(round(p.lon), round(p.lat)),
+        });
         if points.len() > MAX_POINTS {
             return codec::compress(&encode_block(features), codec::LEVEL);
         }
@@ -73,31 +88,52 @@ pub fn encode_blob(features: &[Feature]) -> Result<Vec<u8>> {
     let rest = codec::compress(&encode_columns(features, |_| {}), 19)?;
     let shapes: Vec<Shape> = features.iter().map(Shape::of).collect();
     let mut out = VERSION_2.to_vec();
+    if unit > 1 {
+        out = VERSION_3.to_vec();
+        out.extend(unit.to_le_bytes());
+    }
     varint::put_bytes(&mut out, &rest);
-    out.extend(crate::points::encode(&parts(&shapes), &points));
+    out.extend(crate::points::encode(&parts(&shapes), &points, unit));
     Ok(out)
 }
 
 pub fn decode_blob(blob: &[u8]) -> Result<Vec<Feature>> {
     match blob {
-        [0, 2, rest @ ..] => {
-            let mut c = Cursor::new(rest);
-            let raw = codec::decompress(c.bytes()?)?;
-            decode_columns(&raw, |shapes, _| {
-                Ok(crate::points::decode(
-                    &parts(shapes),
-                    c.take(c.remaining())?,
-                )?)
-            })
-        }
+        [0, 2, rest @ ..] => decode_dense(rest, 1),
+        [0, 3, a, b, rest @ ..] => match u16::from_le_bytes([*a, *b]) {
+            0 => Err(Error::Invalid("no such unit of coordinates")),
+            unit => decode_dense(rest, unit),
+        },
         [0, ..] => Err(Error::Invalid("block version")),
         _ => decode_block(&codec::decompress(blob)?),
     }
 }
 
+fn decode_dense(blob: &[u8], unit: u16) -> Result<Vec<Feature>> {
+    let mut c = Cursor::new(blob);
+    let raw = codec::decompress(c.bytes()?)?;
+    decode_columns(&raw, |shapes, _| {
+        let data = c.take(c.remaining())?;
+        let mut points = crate::points::decode(&parts(shapes), data, unit)?;
+        if unit > 1 {
+            let whole = |v: i32| {
+                v.checked_mul(unit.into())
+                    .ok_or(Corrupt("coordinate range"))
+            };
+            for p in &mut points {
+                *p = Coord::new(whole(p.lon)?, whole(p.lat)?);
+            }
+        }
+        Ok(points)
+    })
+}
+
 /// A version 1 block begins with its size, which is not zero.
 #[cfg(feature = "native")]
 const VERSION_2: [u8; 2] = [0, 2];
+/// Then the unit of the coordinates.
+#[cfg(feature = "native")]
+const VERSION_3: [u8; 2] = [0, 3];
 /// In one block. A likely point costs next to nothing, so the length of the
 /// blob alone does not keep damaged data from filling the memory.
 pub(crate) const MAX_POINTS: usize = 1 << 24;
@@ -363,7 +399,7 @@ impl<'w> FeatureWriter<'w> {
     /// A file a fifth smaller. It takes longer to read, programs before 1.0
     /// refuse it, and an update of it has every changed block as a whole.
     pub fn compact(file: &'w mut crate::ContainerWriter) -> Result<Self> {
-        file.needs_version_2();
+        file.needs_version(2);
         let mut w = Self::new(file)?;
         w.compact = true;
         Ok(w)

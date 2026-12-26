@@ -47,6 +47,28 @@ impl Writer {
         self.data.extend_from_slice(data);
     }
 
+    /// How many records there are.
+    pub fn len(&self) -> usize {
+        self.index.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.index.is_empty()
+    }
+
+    /// What was pushed, in the order in which [`Sorter::finish`] gives it.
+    pub fn into_records(self) -> Vec<Record> {
+        let data = &self.data;
+        let mut out: Vec<Record> = (self.index.iter())
+            .map(|&(key, at, len)| Record {
+                key,
+                data: data[at..at + len as usize].to_vec(),
+            })
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
     fn size(&self) -> usize {
         self.data.len() + self.index.len() * size_of::<(Key, usize, u32)>()
     }

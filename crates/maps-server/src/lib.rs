@@ -20,6 +20,7 @@ mod features;
 mod geojson;
 mod jobs;
 mod ldap;
+mod made;
 mod metrics;
 mod nano;
 mod net;

@@ -200,9 +200,23 @@ pub fn split(
     range: Range,
     emit: &mut impl FnMut([i64; 2], &[Vec<P>]),
 ) {
+    split_for(None, parts, area, range, emit);
+}
+
+/// [`split`] for one tile only. The cuts on the way to it are the same, so its
+/// piece is the same to the last digit.
+pub fn split_for(
+    only: Option<[i64; 2]>,
+    parts: Vec<Vec<P>>,
+    area: bool,
+    range: Range,
+    emit: &mut impl FnMut([i64; 2], &[Vec<P>]),
+) {
+    let wanted =
+        |r: &Range| only.is_none_or(|t| (0..2).all(|i| r.min[i] <= t[i] && t[i] < r.max[i]));
     let reach = Range::covering(parts.iter().flatten().copied());
     let range = range.intersect(&reach);
-    if range.is_empty() || parts.is_empty() {
+    if range.is_empty() || parts.is_empty() || !wanted(&range) {
         return;
     }
     let parts = cut(&parts, area, &range);
@@ -213,8 +227,12 @@ pub fn split(
         emit(range.min, &parts);
     } else if area && is_full(&parts, &range) {
         // Inside of a large area: no need to go down to single tiles.
-        for y in range.min[1]..range.max[1] {
-            for x in range.min[0]..range.max[0] {
+        let whole = only.map_or(range, |t| Range {
+            min: t,
+            max: t.map(|v| v + 1),
+        });
+        for y in whole.min[1]..whole.max[1] {
+            for x in whole.min[0]..whole.max[0] {
                 let one = Range {
                     min: [x, y],
                     max: [x + 1, y + 1],
@@ -225,9 +243,14 @@ pub fn split(
             }
         }
     } else {
-        let [a, b] = range.halves();
-        split(parts.clone(), area, a, emit);
-        split(parts, area, b, emit);
+        match range.halves() {
+            [a, b] if !wanted(&a) => split_for(only, parts, area, b, emit),
+            [a, b] if !wanted(&b) => split_for(only, parts, area, a, emit),
+            [a, b] => {
+                split_for(only, parts.clone(), area, a, emit);
+                split_for(only, parts, area, b, emit);
+            }
+        }
     }
 }
 

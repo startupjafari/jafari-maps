@@ -30,6 +30,11 @@ CREATE INDEX items_till ON items(till);
 CREATE VIRTUAL TABLE boxes USING rtree(row, w, e, s, n);
 "];
 
+/// A file of a source, made if there is none.
+pub fn file(path: &Path) -> anyhow::Result<Connection> {
+    prepare(path, STEPS)
+}
+
 /// `till` of what is in the newest version.
 const OPEN: i64 = i64::MAX;
 const POOL: usize = 8;
@@ -860,10 +865,10 @@ pub fn tile(c: &Connection, v: u64, id: &str) -> Result<Option<(Vec<u8>, &'stati
         })
         .optional()?;
     Ok(found.map(|(b, m)| {
-        let media = if m == "image/jpeg" {
-            "image/jpeg"
-        } else {
-            "image/png"
+        let media = match m.as_str() {
+            "image/jpeg" => "image/jpeg",
+            "image/webp" => "image/webp",
+            _ => "image/png",
         };
         (b, media)
     }))

@@ -5,7 +5,7 @@ use geocore::varint::Cursor;
 use std::borrow::Cow;
 
 pub const MAGIC: [u8; 8] = *b"JGEOFMT\0";
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 /// Written unless a file has something that older programs cannot read.
 #[cfg(feature = "native")]
 const PLAIN_VERSION: u16 = 1;
@@ -371,6 +371,14 @@ impl<'a> BlobReader<'a> {
         }
     }
 
+    /// Keys and stored sizes of all blobs in key order, without reading them.
+    pub fn sizes(&self, mut f: impl FnMut(u64, usize)) -> Result<()> {
+        for p in &self.root {
+            self.page(p)?.iter().for_each(|e| f(e.key, e.len));
+        }
+        Ok(())
+    }
+
     /// Visits all blobs in key order.
     pub fn for_each(&self, mut f: impl FnMut(u64, &'a [u8]) -> Result<()>) -> Result<()> {
         for p in &self.root {
@@ -476,10 +484,11 @@ mod writer {
             })
         }
 
-        /// The file needs a program that knows version 2; others say so
-        /// instead of finding it damaged.
-        pub(crate) fn needs_version_2(&mut self) {
-            self.version = 2;
+        /// The file needs a program that knows this version of the format:
+        /// others say so instead of finding it damaged.
+        pub fn needs_version(&mut self, version: u16) {
+            debug_assert!(version <= VERSION);
+            self.version = self.version.max(version);
         }
 
         /// Writes the directory and publishes the file.

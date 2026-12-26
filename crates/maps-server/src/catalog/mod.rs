@@ -10,7 +10,9 @@ pub mod index;
 pub mod marks;
 pub mod near;
 pub mod overview;
+mod packed;
 pub mod same;
+mod shapes;
 pub mod table;
 
 use crate::data::{Dataset, Source};
@@ -162,9 +164,9 @@ impl View {
         index.runs_ahead(c, classes, window, shaped && window.is_some());
         for (class, kinds) in &self.classes {
             for i in index.runs(*class, window).flatten() {
-                let category = kinds[usize::from(c.kinds[i])];
+                let category = kinds[usize::from(c.kind(i))];
                 // An area whose named point is in the layer too is one object.
-                if category != OUT && !(c.twins[i] != 0 && self.has(Class(c.twins[i]))) {
+                if category != OUT && !(c.twin(i) != 0 && self.has(Class(c.twin(i)))) {
                     f(i, category);
                 }
             }
@@ -366,11 +368,10 @@ impl Part<'_> {
     ) {
         let wanted = self.view.wanted(categories);
         self.view.each(self.index, c, Some(window), |i, category| {
-            if !wanted(category) || self.names.as_ref().is_some_and(|m| !m[c.names[i] as usize]) {
+            if !wanted(category) || self.names.as_ref().is_some_and(|m| !m[c.named(i) as usize]) {
                 return;
             }
-            let [x, y] = c.at[i];
-            let at = WorldPoint { x, y };
+            let at = c.at(i);
             if self.own.as_ref().is_none_or(|own| own(at)) {
                 f(i, category, at);
             }
@@ -399,7 +400,7 @@ pub fn map_marks(parts: &[Part], far: &[(&Overview, View)], ask: &Ask) -> geofor
                 table::Geometry::Point => None,
                 _ => c.extent(i),
             };
-            let inside = extent.map_or_else(|| w.has(at), |e| intersects(e, &w.exact));
+            let inside = extent.map_or_else(|| w.has(at), |e| intersects(&e, &w.exact));
             total += u64::from(inside);
             match extent.filter(|e| shapes && marks::shows(e, w.zoom)) {
                 Some(e) if inside => drawn.push(((e[2] - e[0]).max(e[3] - e[1]), n, i)),
@@ -439,16 +440,15 @@ pub fn map_marks(parts: &[Part], far: &[(&Overview, View)], ask: &Ask) -> geofor
         let (p, c) = (&parts[n], &columns[n]);
         let class = p.index.class_of(i)?;
         let k = p.view.classes.binary_search_by_key(&class, |c| c.0).ok()?;
-        let category = p.view.classes[k].1[usize::from(c.kinds[i])];
+        let category = p.view.classes[k].1[usize::from(c.kind(i))];
         let all = &p.view.categories;
         all.get(usize::from(category)).map(|c| c.id.to_owned())
     };
     let name_of = |n: usize, i: usize| {
         let c = &columns[n];
-        c.name(c.names[i], ask.lang).map(str::to_owned)
+        c.name(c.named(i), ask.lang).map(str::to_owned)
     };
-    let id_of =
-        |n: usize, i: usize| crate::features::format_id(geocore::FeatureId(columns[n].ids[i]));
+    let id_of = |n: usize, i: usize| crate::features::format_id(columns[n].id(i));
     let groups = grouper.finish();
     let mut truncated = groups.more;
     for (n, (p, c)) in parts.iter().zip(&columns).enumerate() {

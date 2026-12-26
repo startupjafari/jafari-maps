@@ -108,6 +108,11 @@ pub const TEXTS: clitext::Table = &[
         "Скопировать базу в новый каталог; сервер может работать",
     ),
     (
+        "Copy the photographs of an installed source as WebP: four times smaller. Needs ffmpeg with libwebp; the server does not",
+        "Орнатылған дереккөздің фотосуреттерін WebP түрінде көшіру: төрт есе кіші. libwebp бар ffmpeg керек; серверге керек емес",
+        "Скопировать снимки установленного источника в WebP: вчетверо меньше. Нужен ffmpeg с libwebp; серверу он не нужен",
+    ),
+    (
         "Create a signing key. The public half is written next to it, `.pub`: give that one to those who install the packages",
         "Қол қою кілтін жасау. Ашық бөлігі қасына `.pub` болып жазылады: пакет орнататындарға соны беріңіз",
         "Создать ключ подписи. Рядом появится открытая часть, `.pub`: её отдают тем, кто ставит пакеты",
@@ -126,6 +131,16 @@ pub const TEXTS: clitext::Table = &[
         "Cut by the outlines in this directory, `<name>.poly`, instead of by the regions of the world map",
         "Әлем картасының өңірлері бойынша емес, осы каталогтағы `<name>.poly` контурлары бойынша кесу",
         "Резать по контурам `<name>.poly` из этого каталога, а не по регионам карты мира",
+    ),
+    (
+        "Data directory for the light dataset. The detailed one stays as it is",
+        "Жеңіл жинақтың деректер каталогы. Толығы өзгеріссіз қалады",
+        "Каталог данных для облегчённого набора. Подробный остаётся как есть",
+    ),
+    (
+        "Data directory for the smaller datasets. The old ones stay as they are",
+        "Кішірейтілген жинақтардың деректер каталогы. Ескілері өзгеріссіз қалады",
+        "Каталог данных для уменьшенных наборов. Старые остаются как есть",
     ),
     (
         "Detailed relief for the overview of the world, or for a part of it (Copernicus DEM). Heights are downloaded piece by piece and deleted when they are used. After a break the same command goes on",
@@ -223,6 +238,11 @@ pub const TEXTS: clitext::Table = &[
         "Файл, который будет записан, GeoJSON. Его принимает и Центр данных",
     ),
     (
+        "File to write. A stopped run goes on",
+        "Жазылатын файл. Тоқтаған жұмыс жалғасады",
+        "Файл для записи. Прерванная работа продолжится",
+    ),
+    (
         "File to write. A stopped run goes on from `<file>.part`",
         "Жазылатын файл. Тоқтатылған іс `<файл>.part` файлынан жалғасады",
         "Файл результата. Прерванная работа продолжится с `<файл>.part`",
@@ -243,6 +263,11 @@ pub const TEXTS: clitext::Table = &[
         "Подключить к собранному набору готовые высоты из другого набора того же региона. Остальное не пересобирается",
     ),
     (
+        "Hears speech for Jafari Nano, deploy/voice/listen.py or whisper-server: http://127.0.0.1:8691. On this machine or in --internal-net",
+        "Jafari Nano үшін сөзді тыңдайды, deploy/voice/listen.py немесе whisper-server: http://127.0.0.1:8691. Осы компьютерде немесе --internal-net ішінде",
+        "Распознаёт речь для Jafari Nano, deploy/voice/listen.py или whisper-server: http://127.0.0.1:8691. На этом компьютере или в --internal-net",
+    ),
+    (
         "ISO 3166-1 alpha-2 codes of the countries in it; needed with `--poly`",
         "Ондағы елдердің ISO 3166-1 alpha-2 кодтары; `--poly` үшін міндетті",
         "Коды ISO 3166-1 alpha-2 стран в нём; нужны вместе с `--poly`",
@@ -261,6 +286,11 @@ pub const TEXTS: clitext::Table = &[
         "Jafari Maps command line",
         "Jafari Maps командалары",
         "Команды Jafari Maps",
+    ),
+    (
+        "Jafari Nano, which understands requests to the map in plain words: http://127.0.0.1:8690. On this machine or in --internal-net",
+        "Картаға қарапайым сөзбен айтылған өтініштерді түсінетін Jafari Nano: http://127.0.0.1:8690. Осы компьютерде немесе --internal-net ішінде",
+        "Jafari Nano, который понимает просьбы к карте обычными словами: http://127.0.0.1:8690. На этом компьютере или в --internal-net",
     ),
     (
         "Keep so much free on the disk of a directory, as `/mnt/w:40GB`. Give the disk that really holds the data: on WSL that is a disk of Windows, and `df` inside shows space that is not there",
@@ -308,6 +338,11 @@ pub const TEXTS: clitext::Table = &[
         "Разрешить администраторам первой организации ставить, переключать, выгружать и удалять данные карты в браузере. Каталог данных должен быть доступен на запись",
     ),
     (
+        "Let the model also answer general questions in its own words. A small one is often wrong; what it says is marked",
+        "Модельге жалпы сұрақтарға өз сөзімен жауап беруге рұқсат ету. Шағын модель жиі қателеседі; оның айтқаны белгіленеді",
+        "Разрешить модели отвечать и на общие вопросы своими словами. Малая часто ошибается; её слова помечаются",
+    ),
+    (
         "List built datasets",
         "Құрастырылған жинақтар тізімі",
         "Список собранных наборов",
@@ -338,6 +373,11 @@ pub const TEXTS: clitext::Table = &[
         "Сделать дополнение побольше: для серверов старше 0.3 и для тех, что отвечают `cannot_rebuild`",
     ),
     (
+        "Make a light copy of a detailed country, in a data directory of its own: the map for small scales, all settlements, the places the world knows and routes along the main roads",
+        "Толық елдің жеңіл көшірмесін бөлек деректер каталогында жасау: ұсақ масштаб картасы, барлық елді мекен, әлемге белгілі орындар және басты жолдармен маршруттар",
+        "Сделать облегчённую копию подробной страны в отдельном каталоге данных: карта мелких масштабов, все населённые пункты, известные миру места и маршруты по главным дорогам",
+    ),
+    (
         "Make again the map of countries whose sea was made by older rules. Routes and search stay as they are",
         "Теңізі ескі ережемен жасалған елдердің картасын қайта жинау. Бағыттар мен іздеу сол күйі қалады",
         "Собрать заново карту стран, море которых сделано по старым правилам. Маршруты и поиск остаются прежними",
@@ -348,6 +388,11 @@ pub const TEXTS: clitext::Table = &[
         "Сделать дополнение для серверов, у которых есть эта версия",
     ),
     (
+        "Make finished datasets smaller, in a data directory of their own: tiles that can be made of the objects are left out, heights are packed denser. Everything is compared with the old files. After a break the same command goes on",
+        "Дайын жинақтарды бөлек деректер каталогында кішірейту: нысандардан жасауға болатын плиткалар сақталмайды, биіктіктер тығызырақ жазылады. Бәрі ескі файлдармен салыстырылады. Үзілсе, сол команда жалғастырады",
+        "Уменьшить готовые наборы в отдельном каталоге данных: плитки, которые можно сделать из объектов, не хранятся, высоты пишутся плотнее. Всё сверяется со старыми файлами. После обрыва та же команда продолжит",
+    ),
+    (
         "Make it the current version; a running server follows",
         "Оны қолданыстағы нұсқа ету; жұмыс істеп тұрған сервер соған көшеді",
         "Сделать её действующей; работающий сервер перейдёт на неё сам",
@@ -356,6 +401,11 @@ pub const TEXTS: clitext::Table = &[
         "Make the countries of the world from a planet file, batch by batch",
         "Ғаламшар файлынан әлем елдерін топ-тобымен жасау",
         "Сделать страны мира из файла планеты, пачка за пачкой",
+    ),
+    (
+        "Megabytes of memory for objects that are in use",
+        "Қолданыстағы нысандарға арналған жад, мегабайт",
+        "Память под используемые объекты, мегабайт",
     ),
     (
         "Memory for all builds that run at once",
@@ -453,6 +503,11 @@ pub const TEXTS: clitext::Table = &[
         "Упаковать набор или его отличия от другой версии",
     ),
     (
+        "Pictures of a source in the state directory: `engine/sources/<source>.db`. It is only read; stop the server before you put the copy in its place",
+        "Күй каталогындағы дереккөз суреттері: `engine/sources/<дереккөз>.db`. Ол тек оқылады; көшірмесін орнына қоярда серверді тоқтатыңыз",
+        "Картинки источника в каталоге состояния: `engine/sources/<источник>.db`. Он только читается; перед заменой его копией остановите сервер",
+    ),
+    (
         "Pieces made at once: one is built while the next one is downloaded",
         "Бір мезгілде жасалатын бөліктер: бірі құрастырылғанда келесісі жүктеледі",
         "Сколько частей делать одновременно: пока одна собирается, загружается следующая",
@@ -472,6 +527,7 @@ pub const TEXTS: clitext::Table = &[
         "Қабатты файлдарын осы каталогта сақтайтын, қазір тоқтатылған серверге орнату",
         "Установить слой в сервер, который хранит свои файлы в этом каталоге и сейчас остановлен",
     ),
+    ("Quality of WebP", "WebP сапасы", "Качество WebP"),
     (
         "Rebuild only these parts; the others must exist already",
         "Тек осы бөліктерді қайта құрастыру; қалғандары бұрыннан болуы керек",
@@ -481,6 +537,11 @@ pub const TEXTS: clitext::Table = &[
         "Region of `jmaps regions`: outside of it the picture ends softly. Otherwise it ends with the sheets",
         "`jmaps regions` тізіміндегі өңір: оның сыртында сурет біртіндеп жоғалады. Онсыз ол парақтармен бірге бітеді",
         "Регион из `jmaps regions`: за его границей снимок плавно сходит на нет. Без него он кончается вместе с листами",
+    ),
+    (
+        "Regions; all that have a current version by default",
+        "Өңірлер; көрсетілмесе — қолданыстағы нұсқасы барлардың бәрі",
+        "Регионы; по умолчанию все, у которых есть действующая версия",
     ),
     (
         "Remove the old keys: older backups become unreadable",
@@ -508,6 +569,16 @@ pub const TEXTS: clitext::Table = &[
         "Требовать входа и для карты, поиска и маршрутов",
     ),
     ("Run the server", "Серверді іске қосу", "Запустить сервер"),
+    (
+        "Round coordinates of objects to so many 1e-7 degrees; 10 moves nothing by more than 8 cm. The tiles are built again",
+        "Нысандардың координаталарын осынша 1e-7 градусқа дейін дөңгелектеу; 10 болса, ештеңе 8 см-ден артық жылжымайды. Плиткалар қайта жиналады",
+        "Округлить координаты объектов до стольких 1e-7 градуса; при 10 ничего не сдвигается больше чем на 8 см. Плитки собираются заново",
+    ),
+    (
+        "Round heights by up to so many metres",
+        "Биіктіктерді осынша метрге дейін дөңгелектеу",
+        "Округлить высоты не больше чем на столько метров",
+    ),
     (
         "Run without external data sources and their layers",
         "Сыртқы дереккөздер мен олардың қабаттарынсыз жұмыс істеу",
@@ -579,6 +650,11 @@ pub const TEXTS: clitext::Table = &[
         "Место, которое должно остаться свободным: каталог диска и размер",
     ),
     (
+        "Speaks for Jafari Nano, deploy/voice/speak.py: http://127.0.0.1:8692",
+        "Jafari Nano орнына сөйлейді, deploy/voice/speak.py: http://127.0.0.1:8692",
+        "Говорит за Jafari Nano, deploy/voice/speak.py: http://127.0.0.1:8692",
+    ),
+    (
         "Start faster: compare sizes of data files, not their checksums",
         "Тезірек іске қосылу: деректер файлдарының бақылау сомаларын емес, өлшемдерін салыстыру",
         "Запуститься быстрее: сверять размеры файлов данных, а не их суммы",
@@ -609,6 +685,11 @@ pub const TEXTS: clitext::Table = &[
         "Взять изменения из этого каталога и не открывать соединений. Файлы лежат как у источника: `000/005/217.osc.gz` и `000/005/217.state.txt`",
     ),
     (
+        "The OSM extract the country was built from; without it there are no routes",
+        "Ел жиналған OSM үзіндісі; онсыз маршруттар болмайды",
+        "Выгрузка OSM, из которой собрана страна; без неё не будет маршрутов",
+    ),
+    (
         "The address the token is for, as the server has it",
         "Токен арналған мекенжай, сервердегідей",
         "Адрес, для которого токен, каким он задан у сервера",
@@ -629,9 +710,19 @@ pub const TEXTS: clitext::Table = &[
         "Самый подробный масштаб высот: при 11 между ними 50 м в середине Казахстана, при 12 — 25 м, подробнее Copernicus DEM не бывает",
     ),
     (
+        "The deepest zoom with detail of its own; a deeper one magnifies it",
+        "Өз бөлшектері бар ең терең масштаб; одан тереңі соны үлкейтеді",
+        "Самый глубокий масштаб со своими подробностями; глубже он просто увеличивается",
+    ),
+    (
         "The deepest zoom; by default as deep as the sheets go",
         "Ең терең масштаб; әдепкіде парақтардың дәлдігіне сай",
         "Самый подробный масштаб; по умолчанию — насколько хватает листов",
+    ),
+    (
+        "The model Jafari Nano is asked for",
+        "Jafari Nano-дан сұралатын модель",
+        "Модель, которую просят у Jafari Nano",
     ),
     (
         "The planet, `planet-<YYMMDD>.osm.pbf`. The MD5 in `….md5` next to it is checked on the way",
@@ -652,6 +743,11 @@ pub const TEXTS: clitext::Table = &[
         "The version that gets them; the current one by default",
         "Биіктіктерді алатын нұсқа; әдепкіде қолданыстағысы",
         "Версия, которая их получит; по умолчанию действующая",
+    ),
+    (
+        "Tiles from this zoom are left out and made of the objects when asked for; 0 keeps all of them",
+        "Осы масштабтан бастап плиткалар сақталмай, сұралғанда нысандардан жасалады; 0 болса, бәрі сақталады",
+        "Плитки с этого масштаба не хранятся и делаются из объектов по запросу; 0 — хранить все",
     ),
     (
         "Trust the owner of a public key, or list the trusted keys",

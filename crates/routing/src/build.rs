@@ -57,7 +57,18 @@ pub fn build(
     meta: &str,
     progress: &(dyn Fn(&str, f32) + Sync),
 ) -> anyhow::Result<Stats> {
-    build_with(pbf, terrain, out, meta, cut::SIZES, progress)
+    build_with(pbf, terrain, out, meta, cut::SIZES, false, progress)
+}
+
+/// Only the roads between towns, up to tertiary ones, and ferries.
+pub fn build_main_roads(
+    pbf: &Path,
+    terrain: Option<&Path>,
+    out: &Path,
+    meta: &str,
+    progress: &(dyn Fn(&str, f32) + Sync),
+) -> anyhow::Result<Stats> {
+    build_with(pbf, terrain, out, meta, cut::SIZES, true, progress)
 }
 
 pub fn build_with(
@@ -66,10 +77,11 @@ pub fn build_with(
     out: &Path,
     meta: &str,
     sizes: cut::Sizes,
+    main: bool,
     progress: &(dyn Fn(&str, f32) + Sync),
 ) -> anyhow::Result<Stats> {
     let start = std::time::Instant::now();
-    let mut net = import::read(pbf, terrain, sizes, &|s, f| progress(s, f * 0.4))?;
+    let mut net = import::read(pbf, terrain, sizes, main, &|s, f| progress(s, f * 0.4))?;
     let mut stats = Stats {
         junctions: net.nodes.len(),
         segments: net.segs.len(),
