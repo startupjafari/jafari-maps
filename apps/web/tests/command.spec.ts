@@ -29,7 +29,8 @@ class Fake {
   async install(page: Page) {
     await page.route('**/api/v1/auth/me', (r) => (this.role ? r.fulfill({ json: { organization: { id: 'o', name: 'Проверка' }, user: { id: 'u', login: 'user', name: 'Проверяющий', role: this.role, origin: 'local', totp: false } } }) : r.fulfill({ status: 401, json: { error: { code: 'unauthorized', message: '' } } })));
     await page.route('**/api/v1/users', (r) => r.fulfill({ json: [1, 2, 3].map((i) => ({ id: `u${i}`, login: `l${i}`, name: `Сотрудник ${i}`, role: ['viewer', 'admin', 'owner'][i - 1], disabled: false })) }));
-    for (const list of ['places', 'layers', 'keys', 'audit']) await page.route(new RegExp(`/api/v1/${list}(\\?.*)?$`), (r) => r.fulfill({ json: [] }));
+    await page.route('**/api/v1/briefs/plan', (r) => r.fulfill({ json: null }));
+    for (const list of ['places', 'layers', 'keys', 'audit', 'briefs']) await page.route(new RegExp(`/api/v1/${list}(\\?.*)?$`), (r) => r.fulfill({ json: [] }));
     await page.route(/\/api\/v1\/(events|watches|alerts|tracks)\b/, (r) => this.answer(r));
   }
   async answer(r: Route) {
