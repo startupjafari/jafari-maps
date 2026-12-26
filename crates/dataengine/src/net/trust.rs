@@ -13,7 +13,7 @@ use ureq::tls::{Certificate, RootCerts};
 /// Certificate authorities of the organization, trusted beside those of the
 /// system: some internal servers have certificates of public ones.
 #[derive(Clone)]
-pub struct Ca(Arc<Vec<Certificate<'static>>>);
+pub struct Ca(pub(super) Arc<Vec<Certificate<'static>>>);
 
 impl fmt::Debug for Ca {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

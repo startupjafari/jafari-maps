@@ -13,7 +13,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::collections::{HashMap, HashSet};
 
 const WATCH: &str = "id, author, enabled, created, updated, sealed, org";
-const ALERT: &str = "seq, id, watch, source, object, level, observed, event, opened, raised,
+pub(super) const ALERT: &str =
+    "seq, id, watch, source, object, level, observed, event, opened, raised,
     ended, acked, acked_by";
 
 type WatchRow = (Watch, Vec<u8>, String);
@@ -41,11 +42,11 @@ fn level(n: i64) -> Level {
     known.copied().unwrap_or(Level::Critical)
 }
 
-fn json<T: serde::Serialize>(v: &T) -> Result<String> {
+pub(super) fn json<T: serde::Serialize>(v: &T) -> Result<String> {
     Ok(serde_json::to_string(v).map_err(anyhow::Error::from)?)
 }
 
-fn alert_row(r: &Row) -> rusqlite::Result<(Alert, String)> {
+pub(super) fn alert_row(r: &Row) -> rusqlite::Result<(Alert, String)> {
     let acked: Option<i64> = r.get(11)?;
     let by: Option<String> = r.get(12)?;
     let a = Alert {
@@ -71,7 +72,7 @@ fn alert_row(r: &Row) -> rusqlite::Result<(Alert, String)> {
     Ok((a, r.get(7)?))
 }
 
-fn alert((mut a, event): (Alert, String)) -> Result<Alert> {
+pub(super) fn alert((mut a, event): (Alert, String)) -> Result<Alert> {
     a.event = serde_json::from_str(&event).context("damaged alert")?;
     Ok(a)
 }
@@ -304,6 +305,14 @@ impl EventStore for SqliteStore {
                 )?
                 .query_map([&watch.id[..], source], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<Result<_, _>>()?;
+            // Nobody is told of anything until a channel is switched on.
+            let tells: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM channels WHERE org = ?1 AND enabled)",
+                [org],
+                |r| r.get(0),
+            )?;
+            let mut news =
+                tx.prepare_cached("INSERT INTO news (alert, raised) SELECT ?1, ?2 WHERE ?3")?;
             let mut again = tx.prepare_cached("UPDATE alerts SET ended = NULL WHERE seq = ?1")?;
             let mut raise = tx.prepare_cached(
                 "UPDATE alerts SET level = ?2, observed = ?3, event = ?4, raised = ?5,
@@ -335,6 +344,7 @@ impl EventStore for SqliteStore {
                             json(&f.event)?,
                             now
                         ])?;
+                        news.execute(params![k.seq, true, tells])?;
                         out.raised += 1;
                     }
                     continue;
@@ -360,6 +370,7 @@ impl EventStore for SqliteStore {
                     json(&f.event)?,
                     now
                 ])?;
+                news.execute(params![tx.last_insert_rowid(), false, tells])?;
                 active += 1;
                 out.opened += 1;
             }
