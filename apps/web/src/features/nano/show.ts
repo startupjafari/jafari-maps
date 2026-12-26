@@ -206,7 +206,7 @@ const exchange = (place: Place, facts: readonly Fact[]) =>
 const toldOf = () => nano.get().stops.flatMap(({ place }) => (place && !place.land && !place.facts ? [place] : []));
 
 /** The Sun goes on to the next night, day, or edge of it at a place; the forecast and its numbers go with it. */
-async function lightAt(map: JafariMap, light: Light, place: Place | null, lang: Language, signal: AbortSignal) {
+async function lightAt(map: JafariMap, light: Light, place: Place | null, lang: Language, signal: AbortSignal, view: Camera | null = null) {
   const at = hourOf(light, place?.at ?? map.camera().center);
   const forecasts = (catalogStore.get().catalog?.layers ?? []).filter((l) => isForecast(l) && isOn(l, nav.get().layers));
   const hour = nearestHour(forecasts[0]?.raster?.times ?? [], at.getTime());
@@ -223,7 +223,7 @@ async function lightAt(map: JafariMap, light: Light, place: Place | null, lang: 
   const moves = !forecasts.length && !still();
   if (moves && map.atmosphere().sun === 'now') map.setAtmosphere({ sun: new Date() });
   try {
-    if (moves) await play(map.play([{ sun: at, ms: 2600 }]), signal);
+    if (moves) await play(map.play([{ ...view, sun: at, ms: 2600 }]), signal);
   } finally {
     if (!signal.aborted) daylight.set({ at });
   }
@@ -594,10 +594,11 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
         if (moves.some((m) => m.to === 'farther' || m.to === 'world')) doing.say('farthest');
       },
       async light(light) {
+        const at = left;
         keep();
         const { index, stops } = said;
         const place = stops[Math.min(index, stops.length - 1)]?.place ?? last?.places.at(-1) ?? null;
-        if (light) return lightAt(map, light, place, lang, signal);
+        if (light) return lightAt(map, light, place, lang, signal, at);
         dayAgain();
         // The numbers of this hour come back as well.
         await Promise.all(toldOf().map(async (p) => {
@@ -664,7 +665,9 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
       return finish();
     }
     doing.text = meant;
-    if (!ready && !chosen) {
+    // "Closer" and "at night" name no place: there is nothing to look for.
+    const talk = readTalk(meant, before)?.do;
+    if (!ready && !chosen && (!talk || talk === 'plan')) {
       // The index answers at once; when it does not, the request is read without it.
       await Promise.race([meet(meant, lang, signal), wait(2500, signal)]).catch(() => {});
       if (signal.aborted) return;

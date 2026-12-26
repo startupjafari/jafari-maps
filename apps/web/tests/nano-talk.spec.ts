@@ -117,12 +117,16 @@ test('night and day come without a new flight', async ({ page }) => {
   await stop(page);
   await page.waitForTimeout(1500);
   const at = await rested(page);
+  // Nothing is looked for by its name, so a slow index changes nothing.
+  const looked: string[] = [];
+  page.on('request', (q) => /\/search\?/.test(q.url()) && looked.push(q.url()));
   for (const words of ['а теперь ночью', 'днём', 'как сейчас']) {
     await ask(page, words);
     await expect(nano(page)).toHaveAttribute('data-phase', 'done');
     await expect(heading(page, 'Астана')).toBeVisible();
   }
   expect(await rested(page)).toBeCloseTo(at, 1);
+  expect(looked).toEqual([]);
 });
 
 test('what was looked at comes back when nothing was understood', async ({ page }) => {
