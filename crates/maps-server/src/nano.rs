@@ -64,12 +64,29 @@ pub const TOPICS: [&str; 22] = [
     "cameras",
 ];
 
+/// Questions as the model calls them and as the application does. The answers
+/// come from the data of the map.
+const ASKS: [(&str, &str); 9] = [
+    ("safe", "risk"),
+    ("pack", "pack"),
+    ("people", "people"),
+    ("height", "height"),
+    ("higher", "higher"),
+    ("distance", "far"),
+    ("quake", "quake"),
+    ("rank", "rank"),
+    ("why", "why"),
+];
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Plan {
     #[serde(rename = "do")]
     pub action: Action,
     pub places: Vec<String>,
     pub topic: Option<&'static str>,
+    /// It is a question; `action` is what is left of it without an answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask: Option<&'static str>,
 }
 
 /// The last request with what was made of it: "the same, but for Spain".
@@ -200,7 +217,7 @@ impl Nano {
     ) -> Result<Option<Plan>, NetError> {
         let end = Instant::now() + timeout;
         let messages = |text: &str| {
-            let mut all = vec![json!({"role": "system", "content": prompt()})];
+            let mut all = vec![json!({"role": "system", "content": PROMPT.trim_end()})];
             if let Some(b) = before {
                 let made = serde_json::to_string(&b.plan).unwrap_or_default();
                 all.push(json!({"role": "user", "content": b.text}));
@@ -228,6 +245,8 @@ impl Nano {
         // What the router refuses goes round it as a call of a tool: slower.
         let mut topics = TOPICS.to_vec();
         topics.push("none");
+        let mut actions = vec!["fly", "show", "tour", "compare", "route", "report", "none"];
+        actions.extend(ASKS.map(|a| a.0));
         let call = json!({
             "model": self.model,
             "max_tokens": 160,
@@ -239,7 +258,7 @@ impl Nano {
                     "type": "object",
                     "required": ["do", "places", "topic"],
                     "properties": {
-                        "do": {"type": "string", "enum": ["fly", "show", "tour", "compare", "route", "report", "none"]},
+                        "do": {"type": "string", "enum": actions},
                         "places": {"type": "array", "maxItems": MAX_PLACES, "items": {"type": "string"}},
                         "topic": {"type": "string", "enum": topics},
                     },
@@ -260,24 +279,8 @@ impl Nano {
     }
 }
 
-fn prompt() -> String {
-    format!(
-        r#"You turn a request to a world map into one line of JSON. Nothing else.
-{{"do":"fly|show|tour|compare|route|report|none","places":["name as in the request, nominative"],"topic":"one word or null"}}
-fly: go to a place. show: put data on the map. tour: several places one after another, name 4 to 6 of them yourself if only a kind is asked for. compare: two places. route: way from A to B. report: PDF about a place. none: it is not about the map.
-Give names in the language of the request, only those that are asked for. topic is null when no word tells of it.
-topic is one of: {}, null.
-Examples:
-Покажи землетрясения в Японии -> {{"do":"show","places":["Япония"],"topic":"quakes"}}
-Столица Италии -> {{"do":"fly","places":["Рим"],"topic":null}}
-Өзбекстан қалаларына саяхат -> {{"do":"tour","places":["Ташкент","Самарқан","Бұхара","Хиуа"],"topic":null}}
-Астанадан Алматыға маршрут -> {{"do":"route","places":["Астана","Алматы"],"topic":null}}
-Какие вулканы извергаются? -> {{"do":"show","places":[],"topic":"volcanoes"}}
-Tour of the great volcanoes -> {{"do":"tour","places":["Etna","Mount Fuji","Kilauea"],"topic":"volcanoes"}}
-Hi, how are you? -> {{"do":"none","places":[],"topic":null}}"#,
-        TOPICS.join(", ")
-    )
-}
+/// Ends with examples: they teach a small model more than the words above them.
+const PROMPT: &str = include_str!("nano.txt");
 
 /// The first object in what the model said. Unknown words are left out.
 fn read(said: &str) -> Option<Plan> {
@@ -296,8 +299,23 @@ fn read(said: &str) -> Option<Plan> {
             places.push(p.to_owned());
         }
     }
+    let named = v["do"].as_str();
+    let ask = ASKS.into_iter().find(|a| Some(a.0) == named).map(|a| a.1);
     let topic = v["topic"].as_str();
     let topic = TOPICS.into_iter().find(|t| Some(*t) == topic);
+    if ask.is_some() {
+        let two = places.len() > 1;
+        return Some(Plan {
+            action: match ask {
+                Some("far") if two => Action::Route,
+                Some("higher") if two => Action::Compare,
+                _ => Action::Fly,
+            },
+            places,
+            topic,
+            ask,
+        });
+    }
     let mut action = Action::deserialize(&v["do"]).ok()?;
     // Two ends are needed for a way and for a comparison.
     if places.len() < 2 && matches!(action, Action::Route | Action::Compare | Action::Tour) {
@@ -312,6 +330,7 @@ fn read(said: &str) -> Option<Plan> {
         action,
         places,
         topic,
+        ask: None,
     })
 }
 
@@ -325,7 +344,24 @@ mod tests {
             action,
             places,
             topic,
+            ask: None,
         })
+    }
+
+    #[test]
+    fn a_question_is_told_apart() {
+        let read = |said: &str| read(said).unwrap();
+        let p = read(r#"{"do":"distance","places":["Осло","Берген"],"topic":null}"#);
+        assert_eq!((p.action, p.ask), (Action::Route, Some("far")));
+        let p = read(r#"{"do":"safe","places":["Каракас"],"topic":null}"#);
+        assert_eq!((p.action, p.ask), (Action::Fly, Some("risk")));
+        let p = read(r#"{"do":"why","places":[],"topic":null}"#);
+        assert_eq!((p.places.len(), p.ask), (0, Some("why")));
+        assert!(TOPICS.iter().all(|t| PROMPT.contains(t)));
+        assert!(
+            ASKS.iter().all(|a| PROMPT.contains(&format!("\n{}: ", a.0))
+                || PROMPT.contains(&format!(" {}: ", a.0)))
+        );
     }
 
     #[test]

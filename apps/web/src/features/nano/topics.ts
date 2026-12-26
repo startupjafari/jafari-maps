@@ -1,4 +1,6 @@
 import type { NanoDict } from '../../i18n/nano';
+import { fold } from './names';
+import { weakTopic } from './sense';
 import { slip } from './slip';
 
 type Topic = keyof NanoDict['topics'];
@@ -7,21 +9,22 @@ type Topic = keyof NanoDict['topics'];
 export const TOPIC_WORDS: readonly [Topic, RegExp][] = [
   ['quakes', /(?<![а-яё])толч(?:ок|к)|землетряс|сейсм|тряс[её]т|(?<![а-яё])(?:за|по)?тряс(?:ло|ёт|ет)|тряхнул|толчк|жер сілкін|жер сілкінді|зілзала|earthquake|quake|seismic|tremor|(?<![a-z])(?:shake|shook|shaking|shaken)(?![a-z])/],
   ['volcanoes', /вулкан|жанартау|volcan|извержен|извергает|атқыла|erupt/],
-  ['fires', /пожар|горит|горят|(?<![а-яё])дым|түтін|smoke|өрт|жанып жат|fires?(?![a-z])|burn/],
+  ['fires', /пожар|горит|горят|(?<![а-яё])дым|smoke|өрт|жанып жат|fires?(?![a-z])|burn/],
   ['storms', /ураган|тайфун|циклон|дауыл|шторм|hurricane|typhoon|cyclone|(?<![a-z])storms?(?![a-z])/],
   ['floods', /паводк|наводнен|разлив|затопл|затопил|тасқын|flood/],
   ['satellites', /спутник|(?<![а-яё])мкс(?![а-яё])|(?<![а-яёәғқңөұүһі])хғс|серік|satellite|(?<![a-z])iss(?![a-z])|space station/],
   ['launches', /ракет|космодром|зымыран|ғарыш айлағ|rocket|launch|spaceport/],
+  ['airports', /land a plane|land(?:ing)? (?:my|a) (?:jet|plane)|(?:сесть|посадить|приземлить)\S* (?:на )?самол/],
   ['aircraft', /самол[её]т|авиа|(?<![а-яё])рейс(?!кьявик)|ұшақ|aircraft|(?<![a-z])(?:air)?planes?(?![a-z])|flights/],
   ['airports', /аэропорт|әуежай|airport/],
   ['heritage', /юнеско|наследи|мұра|unesco|heritage/],
   ['glaciers', /ледник|мұздық|glacier/],
   ['power', /электростанц|(?:атомн|тепло)\S* станц|(?<![а-яё])(?:аэс|гэс|тэц|тэс)(?![а-яё])|(?<![а-яёәғқңөұүһі])(?:су|жел|күн|жылу|атом) электр|электр станция|(?:power|nuclear|hydro|solar) (?:power )?(?:plant|station)/],
-  ['night', /ночн\S* огн|свет\S* ночью|ночью (?:\S+ )?свет|түнде (?:\S+ )?жарқыра|огн\S* ноч|түнгі (?:шам|жарық)|night[- ]?lights?|city lights|(?<![a-z])look\S* like at night/],
+  ['night', /light pollution|светов\S* загрязн|ночн\S* огн|свет\S* ночью|ночью (?:\S+ )?свет|түнде (?:\S+ )?жарқыра|огн\S* ноч|түнгі (?:шам|жарық)|night[- ]?lights?|city lights|(?<![a-z])look\S* like at night/],
   ['cameras', /(?<![а-яё])(?:веб-?)?камер(?!ун)|camera|(?<![a-z])(?:web|live )?cams?(?![a-z])/],
   ['population', /насел[её]н|(?<![а-яё])жител|люд\S* жив|жив[её]т люд|халық|халқ|тұрғын|народ[уа]?(?![а-яё])|population|people live|inhabitants/],
-  ['air', /(?<!с )воздух|(?<![а-яё])смог(?![а-яё])|дышат|дышит|дышать|ауа сапас|(?<![а-яёәғқңөұүһі])ауасы|ауа (?:таза|лас)|air quality|(?<!(?:from the|by|in the) |[a-z])air(?![a-z])|smog|pollut|breath/],
-  ['rain', /дожд|осадк|(?<![а-яё])(?:ливн|ливен)|жауын|жаңбыр|(?<![a-z])rain|precipitation/],
+  ['air', /(?<!с )воздух|(?<![а-яё])смог(?![а-яё])|дышат|дышит|дышать|ауа сапас|түтін|(?<![а-яёәғқңөұүһі])ауасы|ауа (?:таза|лас)|air quality|(?<!(?:from the|by|in the) |[a-z])air(?![a-z])|smog|pollut|breath/],
+  ['rain', /дожд|осадк|(?<![а-яё])(?:ливн|ливен)|жауын|жаңбыр|(?<![a-z])rain(?!ier)|precipitation/],
   ['snow', /снег|снеж|қар(?![а-яёәғқңөұүһі])|snow/],
   ['wind', /ветер|ветр|жел(?:і|ді)?(?![а-яёәғқңөұүһі])|(?<![a-z])wind(?!ow|hoek)/],
   ['clouds', /облач|облак|(?<![а-яё])тучи|бұлт|cloud/],
@@ -45,4 +48,6 @@ export const slipped = (text: string) => {
   return null;
 };
 
-export const topicOf = (text: string): Topic | null => TOPIC_WORDS.find(([, r]) => r.test(text.toLowerCase()))?.[0] ?? slipped(text)?.topic ?? null;
+export const topicOf = (text: string): Topic | null => TOPIC_WORDS.find(([, r]) => r.test(text.toLowerCase()))?.[0] ?? weakTopic(fold(text)) ?? slipped(text)?.topic ?? null;
+/** Told by its own name, and not by "will it pour". */
+export const plainTopic = (text: string): Topic | null => TOPIC_WORDS.find(([, r]) => r.test(text.toLowerCase()))?.[0] ?? null;

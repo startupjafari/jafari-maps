@@ -38,7 +38,7 @@ const LARGE = {
   south: ['BRA São Paulo', 'ARG Buenos Aires', 'BRA Rio de Janeiro', 'COL Bogotá', 'PER Lima'],
 } as const;
 
-const CAPITAL = /столиц(?:ы|ам|ах|ами)?(?![а-яё])|астаналар|(?<![a-z])capitals(?![a-z])/;
+const CAPITAL = /столиц(?:ы|ам|ах|ами)?(?![а-яё])|астаналар|бас қала|(?<![a-z])capitals(?![a-z])/;
 const CITIES = /(?:город(?:а|ам|ов|ами|ах)|мегаполис\S*)(?![а-яё])|қалалар|(?<![a-z])cities(?![a-z])/;
 const PEAKS = /(?:сам\S* высок\S*|высочайш\S*|велик\S*) (?:гор|вершин)|(?:ең )?биік (?:таулар|шыңдар)|(?:highest|tallest|great\S*) (?:mountains|peaks|summits)/;
 

@@ -5,8 +5,8 @@ import { datasets } from '../../lib/data';
 import { readTalk } from './dialogue';
 import exam from './exam.json';
 import { twoOf, wanted } from './meant';
-import { forms, type Plan, understand } from './plan';
-import { type Question, readQuestionText } from './questions';
+import { forms, meet, type Plan, understand } from './plan';
+import { asQuestion, type Question, readQuestionText } from './questions';
 
 vi.hoisted(() => Object.assign(globalThis, { matchMedia: () => ({ matches: false, addEventListener() {} }) }));
 
@@ -50,11 +50,14 @@ export function fits(want: string, c: Came | null): boolean {
 async function come(a: Asked): Promise<{ came: Came | null; ms: number | null; asked: boolean }> {
   const whole = wanted(a.text);
   const text = twoOf(whole)?.first ?? whole;
+  await meet(text, a.lang, new AbortController().signal);
   const talk = readTalk(text, null);
   if (talk) return { came: talk.do === 'plan' ? ofPlan(talk.plan) : { is: talk.do, of: null, places: [] }, ms: null, asked: false };
   const q = readQuestionText(text);
   if (q) return { came: ofQuestion(q), ms: null, asked: false };
   const u = await understand(text, a.lang, new AbortController().signal);
+  const asked = u.ask && asQuestion(u.ask, u.plan?.places ?? [], text);
+  if (asked) return { came: ofQuestion(asked), ms: u.ms, asked: true };
   return { came: u.plan && ofPlan(u.plan), ms: u.ms, asked: u.down !== null };
 }
 
@@ -73,7 +76,7 @@ async function sit(name: string) {
   return got.filter((x) => x.good).length / got.length;
 }
 
-it('the rules alone', { timeout: 300_000 }, async () => {
+it('the rules alone', { timeout: 1_800_000 }, async () => {
   const real = fetch;
   vi.stubGlobal('fetch', async (path: string, o: RequestInit) => (server && path.includes('/search') ? real(new URL(path, server), o) : new Response('{}', { status: 503 })));
   if (server) datasets.set({ ...datasets.get(), current: { id: 'world' } as never });

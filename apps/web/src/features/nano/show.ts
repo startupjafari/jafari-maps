@@ -17,7 +17,7 @@ import { makeFormat } from '../../i18n/quantities';
 import type { Happening } from '../command/model';
 import { sky } from '../sky/store';
 import { chooseTime, isForecast, time } from '../weather/store';
-import { answerFreely, countryOf, readQuestion } from './answers';
+import { answerFreely, answerTo, countryOf, readQuestion } from './answers';
 import { readDay } from './ask-day';
 import { readHistory } from './ask-history';
 import { readMine } from './ask-mine';
@@ -31,7 +31,8 @@ import { eventName, type Fact, factsOf, find, happenings, magnitude, nearestHour
 import { hourOf, type Light } from './light';
 import { twoOf, wanted } from './meant';
 import { readOwn } from './own';
-import { type Known, type Plan, type Topic, understand } from './plan';
+import { asQuestion } from './questions';
+import { type Known, type Plan, type Topic, meet, understand } from './plan';
 import { makeRoom, panelRoom, roomFor } from './room';
 import { nano, type Problem, START, type Stop } from './store';
 import { turn } from './turn';
@@ -497,6 +498,11 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
     }
     doing.text = meant;
     if (!ready && !chosen) {
+      // The index answers at once; when it does not, the request is read without it.
+      await Promise.race([meet(meant, lang, signal), wait(2500, signal)]).catch(() => {});
+      if (signal.aborted) return;
+    }
+    if (!ready && !chosen) {
       const doubt = doubtIn(meant, lang);
       if (doubt && 'chosen' in doubt) doing.chosen = chosen = doubt.chosen;
       else if (doubt) {
@@ -522,6 +528,11 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
     const read = ready ? { plan: ready, ms: null, down: nano.get().down } : await understand(meant, lang, signal, last);
     if (signal.aborted) return;
     nano.set({ ms: read.ms, down: read.down ?? nano.get().down, phase: 'looking' });
+    const question = 'ask' in read && read.ask ? asQuestion(read.ask, read.plan?.places ?? [], meant) : null;
+    if (question) {
+      await answerTo(question, doing);
+      return finish();
+    }
     if (!read.plan) return (await answerFreely(doing)) ? finish() : fail('notUnderstood');
     asked = [text, read.plan];
     // The least of a pause: a planet that only twitches is worse than one that turns.

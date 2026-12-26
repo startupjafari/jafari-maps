@@ -4,7 +4,8 @@ import { api, isAbort, search } from '../../lib/api';
 import { datasets } from '../../lib/data';
 import { capitalByCode, capitalOf } from './capitals';
 import { placesOf } from './kinds';
-import { fold, misspelt, namedAs, spotWell, type Spotted } from './names';
+import { bases, fold, misspelt, namedAs, remember, spotWell, type Spotted } from './names';
+import { senseOf } from './sense';
 import { slip } from './slip';
 import { slipped, TOPIC_WORDS, topicOf } from './topics';
 
@@ -17,8 +18,12 @@ export interface Plan {
   places: string[];
   topic: Topic | null;
 }
+/** A question that Jafari Nano has recognized; the answer to it comes from the data, as to those that are read by rules. */
+export type Ask = 'risk' | 'pack' | 'people' | 'height' | 'higher' | 'far' | 'quake' | 'rank' | 'why';
 export interface Understood {
   plan: Plan | null;
+  /** It is a question about the places of the plan. */
+  ask?: Ask;
   /** Milliseconds of Jafari Nano; `null`: it was not asked or did not answer, and the plan was made by the rules below. */
   ms: number | null;
   /** `null`: nobody has asked it. */
@@ -26,17 +31,17 @@ export interface Understood {
 }
 
 const ACTION_WORDS: readonly [Action, RegExp][] = [
-  ['report', /отч[её]т|справк[уаеи]|(?<![а-яё])(?:документ|сводк)|pdf|пдф|есеп|есебі|анықтама|report(?!er)/],
-  ['compare', /сравн|сопостав|отлича|разниц|салыстыр|айырма|compar|contrast|side by side|(?<![a-z])(?:vs|versus)(?![a-z])|differ|(?<![а-яё])против(?![а-яё])|[а-яё]ее,? чем(?![а-яё])|(?<=er )than(?![a-z])|(?<![a-z])(?:more|less|fewer)(?![a-z])(?=.*(?<![a-z])than(?![a-z]))|(?<![а-яё])(?:больше|меньше|чаще|реже)(?=[ ,].*чем(?![а-яё]))|(?<![а-яёәғқңөұүһі])(?:көп|аз|үлкен|кіші|биік|жылы|суық|ыстық|таза|лас|үлкенірек|[а-яёәғқңөұүһі]+р[ае][кқ])\s+(?:па|пе|ба|бе|ма|ме)(?![а-яёәғқңөұүһі])(?=.+(?:па|пе|ба|бе|ма|ме)(?:[\s?!.]|$))|қарағанда|(?<![а-яё])что (?:больше|меньше|выше)|(?:где|какой город|какая страна) (?:тепл|холодн|жарч|больше|выше)|which (?:one )?is|қайсысы|қай жер(?:де)? (?:жылы|суық|ыстық)|(?:где|что|кто|какой|какая|which|who)(?=.*(?<![а-яёa-z])(?:или|or)(?![а-яёa-z]))/],
+  ['report', /құжат|кужат|принтер|распечат|досье|printable|fact ?sheet|downloadable|summary (?:for|of|on)|отч[её]т|справк[уаеи]|(?<![а-яё])(?:документ|сводк)|pdf|пдф|есеп|есебі|анықтама|report(?!er)/],
+  ['compare', /сравн|сопостав|отлича|разниц|салыстыр|айырма|compar|contrast|side by side|(?<![a-z])(?:vs|versus)(?![a-z])|differ|(?<![а-яё])против(?![а-яё])|[а-яё]ее,? чем(?![а-яё])|(?<=er )than(?![a-z])|(?<![a-z])(?:bigger|larger|smaller|higher|lower)(?=\s+\S+\s+than)|sets(?=.*apart)|асып (?:кет|түс)|(?<![a-z])(?:more|less|fewer)(?![a-z])(?=.*(?<![a-z])than(?![a-z]))|(?<![а-яё])(?:больше|меньше|чаще|реже)(?=[ ,].*чем(?![а-яё]))|(?<![а-яёәғқңөұүһі])(?:көп|аз|үлкен|кіші|биік|жылы|суық|ыстық|таза|лас|үлкенірек|[а-яёәғқңөұүһі]+р[ае][кқ])\s+(?:па|пе|ба|бе|ма|ме)(?![а-яёәғқңөұүһі])(?=.+(?:па|пе|ба|бе|ма|ме)(?:[\s?!.]|$))|қарағанда|(?<![а-яё])что (?:больше|меньше|выше)|(?:где|какой город|какая страна) (?:тепл|холодн|жарч|больше|выше)|which (?:one )?is|қайсысы|қай жер(?:де)? (?:жылы|суық|ыстық)|(?:где|что|кто|какой|какая|which|who)(?=.*(?<![а-яёa-z])(?:или|or)(?![а-яёa-z]))/],
   ['route', /маршрут|(?<![а-яё])(?:до|про|по|при)?ехать|добраться|(?<![а-яё])дорог[аиу]|(?<![а-яё])путь|на машине|на авто|(?<![а-яё])жол(?:ы|ын)?(?![а-яёәғқңөұүһі])|көлікпен|машинамен|(?<![а-яёәғқңөұүһі])бару(?!д)|жүремін|жүрем(?![а-яё])|жетем(?:ін)?|(?<![а-яё])(?:довез|доед|доеха)\S*|road trip|барамын|жетемін|route|directions?|(?<![a-z])drive|driving|by (?:car|road)|way (?:from|to)|get (?:from|(?=to \S+ from))|how far/],
   ['tour', /экскурси|(?<![а-яё])(?:тур|тура|туром|облети|облет|провези|прокати|покатай|свози|пробежимся|прокатимся|проедемся|пройд[её]мся)(?![а-яё])|путешеств|саяхат|аралат|аралап|аралай|аралайық|(?<![a-z])(?:tour|trip|journey)(?![a-z])|(?:walk|take|show|guide) (?:me|us) (?:through|around)(?![a-z])/],
 ];
 /** Words that are not a part of a name. */
 const FILLER = new RegExp(
   `^(?:${[
-    'перейди|перейдите|перейдем|понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье|выведи|выведите|вывести|отобрази|отобразить|включи|включите|слушай|слушайте|смотри|скажи|скажите|эй|покажи|показать|покажите|покажешь|лети|летим|летите|слетай|слетаем|полетели|полететь|полетим|полет[аы]?|перелет|открой|откройте|найди|найти|где|куда|откуда|сейчас|теперь|сегодня|какие|какой|какая|какое|есть|сделай|сделайте|составь|подготовь|построй|проложи|создай|нужен|нужна|нужно|надо|хочу|хочется|хотел|хотела|хотелось|бы|посмотреть|посмотрим|посмотри|увидеть|глян(?:ем|уть|ь|ьте)|взглянуть|как|мне|меня|нас|нам|мы|я|что|чем|чего|там|тут|здесь|и|а|ну|же|ли|или|но|то|в|во|на|по|из|от|до|к|ко|над|под|про|с|со|о|об|обо|у|за|для|при|это|этому|этом|этой|эту|этот|этим|месту|место|месте|места|мир|мира|мире|миру|весь|всем|всей|все|всё|всех|давай|давайте|можешь|можете|можно|могу|пожалуйста|плиз|пжлст|пжл|поехали|поедем|поехать|едем|махн[её]м|отправимся|отвези|перенеси|перемести|приблизь|находится|находятся|расположен|расположена|идет|идёт|лежит|был|была|будет|бывает|происходит|происходят|запускают|извергаются|извергается|действующие|активные|больше|меньше|выше|сколько|карта|карту|карте|картах|лес|леса|сначала|потом|затем|после|между|городам|города|город|городе|страна|страну|стране|ещё|еще|снова|очень|сильно|сильный|последние|последних|объекты|атомные|тепловые|высоты|свысока|ехать|времени|далеко|щас|ща|сейчас-то|же|вообще|вот|этот|прям|прямо|типа|короче|блин|давай-ка|покаж|покажь|покажы|покашь|покажи-ка|глянь-ка|подкинь|закинь|доставь|свози|интересно|хотелось|хотим|любопытно|выглядит|выглядят|сверху|воздуха|сбоку|космоса|спутника|лучше|просто|только|тоже|также|очереди|порядку|ка|там-то|туда|оттуда|тебя|тебе|вас|вам|нибудь|какой-нибудь|что-нибудь|где-нибудь|либо|недавно|неделю|неделе|неделя|месяц|вчера|завтра|день|дня|дней|утром|вечером|ночью|случилось|произошло|творится|бушует|бушуют|пролетает|пролетают|летит|летят|видно|небе|небо|ближайший|следующий|чище|ближе|самых|самые|рядом|возле|около|вокруг|порядке|будут|быть|были|было|есть|имеется|нас|наш|наша|давно|опять|уж|знаешь|расскажешь|покажете|ли|можно|большой|большая|большие',
+    'когда|кто|почему|сколько|назови|подскажи|напомни|перелети|ткни|переместись|прокрути|аспанда|басымыздан|деген|соны|гой|ғой|покажь|перейди|перейдите|перейдем|понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье|выведи|выведите|вывести|отобрази|отобразить|включи|включите|слушай|слушайте|смотри|скажи|скажите|эй|покажи|показать|покажите|покажешь|лети|летим|летите|слетай|слетаем|полетели|полететь|полетим|полет[аы]?|перелет|открой|откройте|найди|найти|где|куда|откуда|сейчас|теперь|сегодня|какие|какой|какая|какое|есть|сделай|сделайте|составь|подготовь|построй|проложи|создай|нужен|нужна|нужно|надо|хочу|хочется|хотел|хотела|хотелось|бы|посмотреть|посмотрим|посмотри|увидеть|глян(?:ем|уть|ь|ьте)|взглянуть|как|мне|меня|нас|нам|мы|я|что|чем|чего|там|тут|здесь|и|а|ну|же|ли|или|но|то|в|во|на|по|из|от|до|к|ко|над|под|про|с|со|о|об|обо|у|за|для|при|это|этому|этом|этой|эту|этот|этим|месту|место|месте|места|мир|мира|мире|миру|весь|всем|всей|все|всё|всех|давай|давайте|можешь|можете|можно|могу|пожалуйста|плиз|пжлст|пжл|поехали|поедем|поехать|едем|махн[её]м|отправимся|отвези|перенеси|перемести|приблизь|находится|находятся|расположен|расположена|идет|идёт|лежит|был|была|будет|бывает|происходит|происходят|запускают|извергаются|извергается|действующие|активные|больше|меньше|выше|сколько|карта|карту|карте|картах|лес|леса|сначала|потом|затем|после|между|городам|города|город|городе|страна|страну|стране|ещё|еще|снова|очень|сильно|сильный|последние|последних|объекты|атомные|тепловые|высоты|свысока|ехать|времени|далеко|щас|ща|сейчас-то|же|вообще|вот|этот|прям|прямо|типа|короче|блин|давай-ка|покаж|покажь|покажы|покашь|покажи-ка|глянь-ка|подкинь|закинь|доставь|свози|интересно|хотелось|хотим|любопытно|выглядит|выглядят|сверху|воздуха|сбоку|космоса|спутника|лучше|просто|только|тоже|также|очереди|порядку|ка|там-то|туда|оттуда|тебя|тебе|вас|вам|нибудь|какой-нибудь|что-нибудь|где-нибудь|либо|недавно|неделю|неделе|неделя|месяц|вчера|завтра|день|дня|дней|утром|вечером|ночью|случилось|произошло|творится|бушует|бушуют|пролетает|пролетают|летит|летят|видно|небе|небо|ближайший|следующий|чище|ближе|самых|самые|рядом|возле|около|вокруг|порядке|будут|быть|были|было|есть|имеется|нас|наш|наша|давно|опять|уж|знаешь|расскажешь|покажете|ли|можно|большой|большая|большие',
     'мұхит\\S*|теңіздегі|теңізде|жердің|жердегі|ғарыш|ғарышқа|ғарышта|ғарыштағы|планетаның|планетадағы|бүкіл|барлық|дүние|дүниежүзі|дүниежүзіндегі|дүйсенбі|сейсенбі|сәрсенбі|бейсенбі|жұма|сенбі|жексенбі|ол|екенін|салшы|салып|берші|шығаршы|шығар|картаға|тыңда|айтшы|көрсет|көрсетші|көрсетіңіз|көрсетіңізші|ұш|ұшайық|ұшып|барайық|барайын|апар|апаршы|қайда|қайдан|қазір|бүгін|қай|қандай|қалай|қанша|қаншалықты|бар|ма|ме|ба|бе|па|пе|жерде|жерге|жерден|жер|жаса|жасап|жасашы|бер|берші|маған|бізге|мен|бен|пен|және|осы|бұл|сол|туралы|бойынша|дейін|үстінде|үстіндегі|көргім|көру|келеді|барғым|керек|картаны|картада|әлем|әлемде|әлемдегі|атқылап|жатқан|жатыр|жатырған|тұр|тұрады|жауып|болып|соғып|ашшы|аш|тап|табыңыз|өтінемін|алдымен|содан|кейін|одан|ұшыру|ұшырулар|ұшырылады|адам|ал|корсет|корсетш|корсетші|корсетши|көрсетіп|жіберші|жібер|апарып|көрсетсең|көрсетсеңші|казир|қазірде|калай|кайда|кандай|орналасқан|жақтан|жақта|маңында|маңайында|жақын|арада|кезде|соңғы|келесі|болды|болады|бола|болған|жатса|келе|келе-ме|жақындап|шықты|шыққан|шығып|қосшы|қос|қосып|жібере|өзі|енді|онда|сонда|тағы|кезекпен|ретімен|екен|деген|осында|мына|мынау|білесің|білесіз|күні|күн|апта|аптада|таза|лас|ірі|әуеден|аспаннан|ғарыштан|үстінен|жоғарыдан|аспанындағы|аспанында|шақырым|қашан',
-    "monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|april|june|july|august|september|october|november|december|christmas|easter|hey|listen|say|tell|visit|show|me|us|fly|flying|take|bring|go|going|let|let's|lets|to|find|open|where|where's|is|it's|are|it|its|there|here|now|right|today|currently|in|into|of|the|on|over|above|at|from|for|and|or|a|an|any|about|make|create|prepare|give|need|want|wanna|i|i'd|i'm|i'll|we|you|would|could|can|like|love|please|pls|this|that|place|places|city|country|world|all|what|what's|whats|how|how's|do|does|did|get|see|look|zoom|big|bigger|smaller|between|with|than|first|then|next|after|finally|by|much|many|happening|erupting|active|upcoming|latest|recent|strong|sites?|cover|map|up|some|raining|snowing|there's|which|forest|nuclear|yo|whats|wheres|just|over|me|onto|yet|today|tonight|tomorrow|tmrw|week|weekend|month|lately|recently|anything|something|anywhere|somewhere|any|there'?s|been|has|have|had|was|were|happened|heading|coming|hit|near|around|close|by|ok|okay|really|quick|quickest|fastest|best|way|look|looks|like|wonder|curious|above|space|sky|instead|also|too|still|if|when|will|should|my|our|us|got|get|put|live|night|check|see|seeing|curr?ently|guys|thanks|spot|area|region|current|status|scale|side|against|start|finally|lastly|begin|heavy|big|bad|on",
+    "who|whose|why|swing|gimme|landing|flying|folks|help|pick|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|april|june|july|august|september|october|november|december|christmas|easter|hey|listen|say|tell|visit|show|me|us|fly|flying|take|bring|go|going|let|let's|lets|to|find|open|where|where's|is|it's|are|it|its|there|here|now|right|today|currently|in|into|of|the|on|over|above|at|from|for|and|or|a|an|any|about|make|create|prepare|give|need|want|wanna|i|i'd|i'm|i'll|we|you|would|could|can|like|love|please|pls|this|that|place|places|city|country|world|all|what|what's|whats|how|how's|do|does|did|get|see|look|zoom|big|bigger|smaller|between|with|than|first|then|next|after|finally|by|much|many|happening|erupting|active|upcoming|latest|recent|strong|sites?|cover|map|up|some|raining|snowing|there's|which|forest|nuclear|yo|whats|wheres|just|over|me|onto|yet|today|tonight|tomorrow|tmrw|week|weekend|month|lately|recently|anything|something|anywhere|somewhere|any|there'?s|been|has|have|had|was|were|happened|heading|coming|hit|near|around|close|by|ok|okay|really|quick|quickest|fastest|best|way|look|looks|like|wonder|curious|above|space|sky|instead|also|too|still|if|when|will|should|my|our|us|got|get|put|live|night|check|see|seeing|curr?ently|guys|thanks|spot|area|region|current|status|scale|side|against|start|finally|lastly|begin|heavy|big|bad|on",
   ].join('|')})$`,
 );
 /** A kind of places to be named one by one, or a place that is meant and not named: these are for the model. */
@@ -97,6 +102,8 @@ interface Read {
   strange: boolean;
   /** Places are meant that are not named. */
   kind: boolean;
+  /** Words beside the places that say something nobody has read: "страшно ли гулять по Каракасу". */
+  left: string[];
 }
 
 /** What another place may lie in. */
@@ -132,6 +139,7 @@ export function readSimply(text: string): Read {
     const i = text.indexOf(w);
     return /(?:^|[.!?…]\s*)$/.test(text.slice(0, i)) && /^\s+[а-яёәғқңөұүһіa-z]/.test(text.slice(i + w.length)) && !/^\s+(?:и|and|мен|бен|пен|және|или|or|vs|в|во|in|қаласы|көлі)\s/.test(text.slice(i + w.length));
   };
+  const left = rest.replace(/\uE000\d+\uE000/g, ' ').replace(/[?!.,;:«»"“”()]/g, ' ').split(/\s+/).filter((w) => w.length > 2 && !FILLER.test(w.toLowerCase()) && !KIND.test(w) && !GENERIC.test(w));
   let strange = false;
   let small = false;
   const named: { name: string; at: number; known?: Spotted }[] = [];
@@ -202,7 +210,7 @@ export function readSimply(text: string): Read {
   const plan: Plan | null = places.length || (action === 'show' && topic) || action === 'report' ? { do: action, places, topic: action === 'report' || action === 'route' ? null : topic } : null;
   // An action that has fewer ends than it needs was not read to its end.
   const whole = !asked || asked === 'report' || places.length > 1;
-  return { plan, asked, strange: strange || small, kind, sure: !!plan && !strange && !small && !kind && whole && !(asked === 'route' && places.length > 2) };
+  return { plan, asked, strange: strange || small, kind, left, sure: !!plan && !strange && !small && !kind && whole && !(asked === 'route' && places.length > 2) };
 }
 export const guess = (text: string): Plan | null => readSimply(text).plan;
 
@@ -235,6 +243,47 @@ export interface Before {
 /** Long words about the last request; the short ones are read without a model (dialogue.ts). Others are not told of it: it would mix into them. */
 const GOES_ON = /(?:^|\s)(?:то же|та же|тот же|те же|такое же|такой же|такую же|вместо|оттуда|там|туда|его|её|ее|их|этого|этой|этом|а если|кроме|без|убери|same|instead|there|them|it|that|those|without|drop|remove|except|орнына|сонда|сондай|онда|одан|содан|оны|оларды|дәл солай|тура сондай)(?=[\s,.?!]|$)/i;
 
+/** Words that may be a name nobody has told of: with a capital letter, after a preposition, with a Kazakh ending or alone. */
+function unknown(text: string, lang: Language): string[] {
+  if (text.split(/\s+/).length < 9 && senseOf(fold(text), 0) === 'none') return [];
+  const kazakh = lang === 'kk' || /[әғқңөұүһі]/i.test(text);
+  const { left, plan } = readSimply(text);
+  const known = seen(text).length;
+  const all = [...text.matchAll(/\p{L}[\p{L}’'-]+(?:-\p{L}+)*/gu)];
+  const out: string[] = [];
+  for (const [i, m] of all.entries()) {
+    const word = m[0];
+    if (word.length < 4 || !left.includes(word) || topicOf(word) || ACTION_WORDS.some(([, r]) => r.test(word.toLowerCase()))) continue;
+    const before = all[i - 1]?.[0].toLowerCase() ?? '';
+    const great = /^\p{Lu}/u.test(word) && i > 0;
+    if (!great && !/^(?:в|во|на|из|до|от|над|под|возле|около|in|to|from|over|near|at|around|for)$/.test(before) && i > 0 && !(kazakh && /(?:[дт][аеә]н?|[ғгқк][аеә]|[дтн][ыіи][ңн]?)$/.test(word)) && (known || left.length > 3)) continue;
+    const next = all[i + 1]?.[0];
+    if (next && left.includes(next) && text.slice(m.index + word.length, all[i + 1]!.index) === ' ') out.push(`${word} ${next}`);
+    out.push(word);
+  }
+  // "жылыойда": what is certainly read already needs no search.
+  return plan && !left.length ? [] : [...new Set(out)].slice(0, 5);
+}
+/** These are looked for by a bare name with small letters too; a village is called as any word may be. */
+const GREAT = new Set(['country', 'region', 'city', 'town', 'peak', 'volcano', 'lake', 'island', 'national_park', 'waterfall', 'glacier']);
+/** Names that are not in the list of names.ts are looked for in the index, and are read from now on as the ones that are. */
+export async function meet(text: string, lang: Language, signal: AbortSignal): Promise<void> {
+  const dataset = datasets.get().current?.id;
+  const words = dataset ? unknown(text, lang) : [];
+  if (!words.length) return;
+  try {
+    await Promise.all(words.map(async (word) => {
+      const said = new Set([...forms(word), ...bases(fold(word))].map((x) => fold(x)).filter((x) => x.length > 2));
+      for (const q of [...new Set([word, ...forms(word).slice(1, 4)])]) {
+        const hit = (await search({ q, lang, limit: 6, dataset: dataset! }, signal)).find((h) => GREAT.has(h.class) && said.has(fold(h.name)) && h.score > 0.6);
+        if (hit) return remember(hit.name);
+      }
+    }));
+  } catch (e) {
+    if (isAbort(e)) throw e;
+  }
+}
+
 /** Of what the index of the map has, these are what people mean by a bare name. */
 const NOTABLE = new Set(['country', 'region', 'district', 'city', 'town', 'village', 'suburb', 'peak', 'volcano', 'river', 'lake', 'reservoir', 'glacier', 'mountain_pass', 'airport', 'island', 'national_park', 'waterfall', 'sea', 'ocean', 'attraction', 'monument', 'park_poi', 'castle', 'museum', 'heritage']);
 const LEAST = 0.78;
@@ -263,20 +312,43 @@ export async function understand(text: string, lang: Language, signal: AbortSign
   const simple = readSimply(text);
   const goesOn = last && GOES_ON.test(text);
   const known = simple.plan?.places.some((p) => namedAs(p));
-  const idle = !simple.plan?.topic && !known && simple.asked !== 'report' && (TALK.test(text.trim()) || NOT_OURS.test(text));
-  const sure = (goesOn ? null : certain(text, lang, simple.plan)) ?? (simple.sure && !simple.plan!.places.some((p) => !CAPITAL.test(p)) ? simple.plan : null);
+  /** The place is known, and what is asked about it is not. */
+  const unread = !!known && ASKED.test(text) && !simple.plan!.topic && !simple.asked && simple.left.length > 0;
+  const idle = !simple.plan?.topic && !known && simple.asked !== 'report' && (TALK.test(text.trim()) || NOT_OURS.test(text) || (text.split(/\s+/).length < 9 && ['none', 'hello', 'thanks', 'help'].includes(senseOf(fold(text), 0) ?? '')));
+  const sure = (goesOn ? null : certain(text, lang, simple.plan)) ?? (simple.sure && !unread && !simple.plan!.places.some((p) => !CAPITAL.test(p)) ? simple.plan : null);
   if (sure || (idle && !goesOn)) return { plan: idle ? null : sure, ms: null, down: null };
   // "Бурабай", "покажи чарынский каньон": the map itself knows whether there is such a place.
-  const own = goesOn || simple.kind || !simple.plan?.places.length || (simple.asked && simple.plan.do !== simple.asked) ? null : simple.plan;
+  const own = goesOn || unread || simple.kind || !simple.plan?.places.length || (simple.asked && simple.plan.do !== simple.asked) ? null : simple.plan;
   const there = own && (await allThere(own, lang, signal));
   if (own && there) return { plan: own, ms: null, down: null };
-  const before = last && goesOn ? { text: last.text.slice(0, 300), plan: { do: last.plan.do, places: last.plan.places, topic: last.plan.topic } } : null;
+  const same = said.get(text);
+  if (same && !goesOn) return { ...same, ms: 0 };
+  const read = await askNano(text, lang, signal, simple, goesOn ? last : null, there);
+  if (read.ms !== null && !goesOn) {
+    if (said.size > 200) said.delete(said.keys().next().value!);
+    said.set(text, read);
+  }
+  return read;
+}
+/** Only a question may have a sense that the rules have missed: in "I have dreamt of Lapland for years" a small model makes one up. */
+const ASKED = /\?|(?:^|\s)(?:ли|как\S*|сколько|можно|что|где|когда|ма|ме|ба|бе|па|пе|қа[йнл]\S*|ка[йнл]\S*|неше|is|are|will|would|should|what|how|which|when|where|can|do|does|did|has|have|any)(?=[\s?!.,]|$)/i;
+/** What it has made of the last requests: the same words are not asked twice. */
+const said = new Map<string, Understood>();
+async function askNano(text: string, lang: Language, signal: AbortSignal, simple: Read, last: Before | null, there: boolean | null): Promise<Understood> {
+  const before = last ? { text: last.text.slice(0, 300), plan: { do: last.plan.do, places: last.plan.places, topic: last.plan.topic } } : null;
   /** Small words that the map does not know either are not a place. */
   const real = (p: Plan | null) => (p && (p.do === 'report' || p.topic || (p.places.length > 0 && (there === null || p.places.some((n) => CAPITAL.test(n) || namedAs(n))))) ? p : null);
   try {
-    const { plan, ms } = await api<{ plan: unknown; ms: number }>('/assistant/plan', { method: 'POST', body: { text: text.slice(0, 300), ...(before && { before }) }, signal });
+    const { plan, ms } = await api<{ plan: Plan & { ask?: Ask }; ms: number }>('/assistant/plan', { method: 'POST', body: { text: text.slice(0, 300), ...(before && { before }) }, signal });
     // It did not make a plan of it. A topic or a name with a capital letter is one all the same.
     if (!isPlan(plan)) return { plan: simple.plan && (simple.plan.do === 'report' || simple.plan.topic || simple.plan.places.some((p) => CAPITAL.test(p))) ? cleaned(simple.plan) : null, ms: null, down: false };
+    const places = simple.plan?.places.filter((p) => namedAs(p)) ?? [];
+    if (plan.ask && !before) {
+      const names = places.length ? places : plan.places;
+      return { plan: { do: names.length > 1 ? 'compare' : 'fly', places: names, topic: null }, ask: plan.ask, ms, down: false };
+    }
+    // The names are known already, only what is wanted was not.
+    if (places.length && places.length === simple.plan!.places.length && !simple.strange && !simple.asked && !before) return { plan: { do: places.length > 1 ? (places.length === 2 && ['route', 'compare'].includes(plan.do) ? plan.do : 'tour') : plan.do === 'report' ? 'report' : plan.topic ? 'show' : 'fly', places, topic: plan.do === 'route' || plan.do === 'report' ? null : plan.topic }, ms, down: false };
     const made = mend(text, plan, simple, before);
     // What it names is to be on the map, else what the words themselves say.
     if (made && made.places.length && !before && (await allThere(made, lang, signal)) === false) {

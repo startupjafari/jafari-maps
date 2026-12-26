@@ -7,7 +7,7 @@ import { topicOf } from './topics';
  */
 
 /** Begins a part that says what is not wanted. */
-const NO = /^(?:(?:ну|а|и|но|да|только|просто|уже|пожалуйста|and|but|please|just|ок|ok)\s+)*(?:не(?:т|\s+(?:надо|нужн[оаы]|хочу|показывай(?:те)?|включай|рисуй|открывай|лети))?|без|кроме|убери(?:те)?|спрячь|скрой|выключи(?:те)?|отключи|забудь(?:\s+про)?|хватит|no(?:t)?(?:\s+(?:the|more))?|do(?:n['’]?t|\s+not)\s+(?:show|want|need|fly|go|open)|hide|forget(?:\s+about)?|skip|without|remove|turn\s+off|switch\s+off|never\s+mind)(?=\s|$)/i;
+const NO = /^(?:(?:ну|а|и|но|да|только|просто|уже|пожалуйста|and|but|please|just|ок|ok)\s+)*(?:не(?:т|\s+(?:надо|нужн[оаы]|хочу|показывай(?:те)?|включай|рисуй|открывай|лети))?|без|кроме|убери(?:те)?|спрячь|скрой|выключи(?:те)?|отключи|забудь(?:\s+про)?|хватит|no(?:t)?(?:\s+(?:the|more))?|do(?:n['’]?t|\s+not)\s+(?:show|want|need|fly|go|open)|hide|forget(?:\s+about)?|skip|without|remove|turn\s+off|turn\s+(?:the\s+)?\S+\s+off|switch\s+off|never\s+mind)(?=\s|$)/i;
 /** These begin so and are questions: "не опасно ли", "нет ли там пожаров", "не подскажешь", "isn't it". */
 const ASKS = /^(?:(?:а|ну|и)\s+)?(?:не|нет)\s+(?:опасно|подскаж|скаж|знаешь|мог|могли|горит|тряс|холодно|жарко|\S+\s+ли(?=\s|$)|ли(?=\s|$))/i;
 /** In Kazakh the word for "no" comes after the name. */
@@ -29,7 +29,7 @@ function placeOf(gone: string): string {
   if (!p) return '';
   const word = gone.slice(p.start, p.end);
   const before = /(?:^|\s)(в|во|на|над|in|over|near|around)\s+$/i.exec(gone.slice(0, p.start))?.[1];
-  return before ? `${before} ${word}` : /[дт][аеә]([ғг][ыі])?$/.test(word) ? word : '';
+  return before ? `${before} ${word}` : /(?:[дт][аеә](?:[ғг][ыі])?|[дтн][ыі]ң)$/.test(word) ? word : '';
 }
 /** The request without what it says it does not want. */
 export function wanted(said: string): string {
@@ -39,10 +39,12 @@ export function wanted(said: string): string {
   let at = 0;
   while (at < s.length && at < text.length && s.at(-1 - at) === text.at(-1 - at)) at++;
   const place = placeOf(text.slice(0, text.length - at)) || (text.startsWith(s) ? placeOf(text.slice(s.length)) : '');
-  return !place ? s : /^\S+[дт][аеә]([ғг][ыі])?$/.test(place) ? `${place} ${s}` : `${s} ${place}`;
+  return !place ? s : /^\S+(?:[дт][аеә](?:[ғг][ыі])?|[дтн][ыі]ң)$/.test(place) ? `${place} ${s}` : `${s} ${place}`;
 }
 function without(text: string): string {
   let s = text.trim();
+  // "The rain off, temperatures instead", "вместо них".
+  s = s.replace(/(?:^|(?<=[\s,]))(?:вместо (?:них|него|неё|нее|этого)|орнына)\s+/gi, '').replace(/\s+instead(?=[.!?]|$)/i, '');
   const kk = KK_NO.exec(s);
   if (kk) {
     const after = s.slice(kk.index + kk[0].length);
@@ -53,6 +55,8 @@ function without(text: string): string {
   s = s.replace(/(^|[\s,])(?:not|no)\s+(?:the\s+)?\S+(?:\s\S+)?\s*,?\s+but\s+(?=\S)/gi, '$1');
   // "Рим вместо Парижа", "Dublin instead of London".
   s = s.replace(/\s*,?\s+(?:вместо|а не|но не|instead of|rather than|but not|and not|без|кроме|without|except)\s+(?:the\s+)?[^,.;!?]+?(?=\s+(?:и|а|но|and|but|потом|then)\s|[,.;!?]|$)/gi, (m, at: number) => (says(s.slice(0, at)) ? '' : m));
+  // "Нигерия мне не нужна, я просил Нигер."
+  s = s.replace(/^[^,.;!?]*\s(?:не (?:нуж\S+|надо|хочу|интерес\S+)|керек емес|қажет емес|керегі жоқ)\s*[,;.]\s*(?=\S)/i, (m) => (says(s.slice(m.length)) ? '' : m));
   const parts = s.split(/(?<=[,;.!])\s*|\s+[-–—]\s+/).filter((x) => x.trim());
   if (parts.length > 1) {
     const kept = parts.filter((p) => !NO.test(p.trim()) || ASKS.test(p.trim()));

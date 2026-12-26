@@ -759,6 +759,8 @@ async function act(q: Question, d: Doing) {
 }
 
 /** Questions about the data: the coldest city, is it dangerous there, what to take along. */
+/** An answer to a question that Jafari Nano has recognized. */
+export const answerTo = (q: Question, d: Doing) => act(q, d);
 export const readQuestion: Reader = (text) => {
   const q = readQuestionText(text);
   return q && ((d) => act(q, d));
