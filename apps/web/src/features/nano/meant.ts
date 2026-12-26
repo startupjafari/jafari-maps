@@ -15,8 +15,33 @@ const KK_NO = /(?:^|[\s,])(?:емес|керек\s+емес|керегі\s+жо�
 /** Something is left to ask for: a place, a topic, or a word with a capital letter. */
 const says = (s: string) => spot(s).length > 0 || topicOf(s) !== null || /\s[A-ZА-ЯЁӘҒҚҢӨҰҮҺІ]\p{L}/u.test(` ${s.replace(/^\s*\p{Lu}/u, (c) => c.toLowerCase())}`);
 
+/** Common Kazakh words as they are typed without a Kazakh keyboard; as long as the right ones. */
+const TYPED: Record<string, string> = Object.fromEntries(
+  'канша қанша|кандай қандай|калай қалай|кай қай|кайда қайда|кайсысы қайсысы|жанбыр жаңбыр|ертен ертең|казир қазір|бугин бүгін|кала қала|калалар қалалар|калага қалаға|калада қалада|калаға қалаға|каланы қаланы|халкы халқы|халык халық|коп көп|узак ұзақ|узын ұзын|биик биік|биигирек биігірек|коринет көрінеді|корсет көрсет|корсетши көрсетші|корсетип көрсетіп|корсетесин көрсетесің|корсетинизши көрсетіңізші|корсетиниз көрсетіңіз|ушайык ұшайық|уш ұш|кажет қажет|керек керек|кауипти қауіпті|кауипсиз қауіпсіз|кар қар|жузу жүзу|суык суық|ыстык ыстық|жер жер|жол жол|ол ол|ушин үшін|ушып ұшып|корейинши көрейінші|кашан қашан|кашык қашық|кашыктык қашықтық|кашыктыгы қашықтығы|дейин дейін|шакырым шақырым|салыстырып салыстырып|анау анау|орт өрт|орттер өрттер|мунда мұнда|онда онда|колшатыр қолшатыр|булт бұлт|туси түсі|жылдам жылдам|неше неше|улкен үлкен|ен ең|картага картаға|каупи қаупі|тундеги түндегі|тунги түнгі|озен өзен|коли көлі|тенизи теңізі'
+    .split('|')
+    .map((x) => x.split(' ') as [string, string]),
+);
+const typed = (text: string) => text.replace(/[\p{L}]+/gu, (w) => { const to = TYPED[w.toLowerCase()]; return !to || to.length !== w.length ? w : w[0] === w[0]!.toLowerCase() ? to : to[0]!.toUpperCase() + to.slice(1); });
+
+/** The place that the unwanted part was about: "not the fires in Spain but the storms" stays in Spain. */
+function placeOf(gone: string): string {
+  const p = topicOf(gone) && spot(gone)[0];
+  if (!p) return '';
+  const word = gone.slice(p.start, p.end);
+  const before = /(?:^|\s)(в|во|на|над|in|over|near|around)\s+$/i.exec(gone.slice(0, p.start))?.[1];
+  return before ? `${before} ${word}` : /[дт][аеә]([ғг][ыі])?$/.test(word) ? word : '';
+}
 /** The request without what it says it does not want. */
-export function wanted(text: string): string {
+export function wanted(said: string): string {
+  const text = typed(said);
+  const s = without(text);
+  if (s === text || spot(s).length) return s;
+  let at = 0;
+  while (at < s.length && at < text.length && s.at(-1 - at) === text.at(-1 - at)) at++;
+  const place = placeOf(text.slice(0, text.length - at)) || (text.startsWith(s) ? placeOf(text.slice(s.length)) : '');
+  return !place ? s : /^\S+[дт][аеә]([ғг][ыі])?$/.test(place) ? `${place} ${s}` : `${s} ${place}`;
+}
+function without(text: string): string {
   let s = text.trim();
   const kk = KK_NO.exec(s);
   if (kk) {
@@ -45,15 +70,25 @@ const BETWEEN = /\s*[,;.]?\s+(?:(?:а|и|and|ал)\s+)?(?:потом|затем|
 /** A report, a way or a comparison said by its name. */
 const DOING = /отч[её]т|справк|pdf|пдф|маршрут|дорог|есеп|сравн|салыстыр|report|route|compar/i;
 
+/** "Марқакөлді көрсетіп, ауа райын айтшы": in Kazakh the first order ends so. */
+const KK_THEN = /^(.+?\s(?:көрсет|ұш|бар|апар|жібер|тап|аш|сал|ал))(?:іп|ып|п)(?:\s+(?:бер|ал|кел)(?:іп|ып))?\s*[,;]?\s+(?=\S+\s+\S)/i;
+/** The second part asks something of its own: "және Барселонада не киген жөн". */
+const ASKS_TOO = /(?:^|\s)(?:не ки|не ал|қандай|қанша|неше|қауіп|қалай|қай|что (?:надеть|взять)|как(?:ой|ая|ие)|сколько|безопасно|what|how|is it|which)/i;
+
 /** The first request and the one after it; `null`: there is only one. */
 export function twoOf(text: string): { first: string; next: string } | null {
+  const then = KK_THEN.exec(text);
+  if (then) {
+    const [a, b] = [then[1]!, text.slice(then[0].length)];
+    if (spot(a).length + Number(/(?:^|\s)[A-ZА-ЯЁӘҒҚҢӨҰҮҺІ]/.test(a)) && (topicOf(b) || DOING.test(b) || ASKS_TOO.test(b)) && !spot(b).length && !/^(?:бер|жібер|қой|көр|ал)/i.test(b)) return { first: a, next: spot(a)[0] ? `${b.replace(/^(?:ол жақта|ол жерде|онда|сонда)(?:ғы|гі)?\s+/i, '')} — ${spot(a)[0]!.name}` : b };
+  }
   for (const m of text.matchAll(BETWEEN)) {
     const [a, b] = [text.slice(0, m.index).trim(), text.slice(m.index + m[0].length).trim()];
     if (!a || b.split(/\s+/).length < 2 && !topicOf(b)) continue;
     const [ta, tb] = [topicOf(a), topicOf(b)];
     const does = DOING.test(b) || ORDER.test(b);
     // "Прагу, а потом Вену" is one show of two places; "погода в Осло и Бергене" is one topic for both.
-    if (!(does ? (says(b) || DOING.test(b)) && (ta || DOING.test(a) || ORDER.test(a)) : tb && ta && tb !== ta)) continue;
+    if (!(ASKS_TOO.test(b) && ASKS_TOO.test(a) && spot(b).length ? true : does ? (says(b) || DOING.test(b)) && (ta || DOING.test(a) || ORDER.test(a)) : tb && ta && tb !== ta)) continue;
     // "Show Rome and then show Athens" is a tour.
     if (does && !tb && !ta && !DOING.test(b) && !DOING.test(a)) continue;
     // "Покажи и сравни Рим и Афины": the first part has nothing to show yet.

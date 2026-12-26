@@ -17,7 +17,7 @@ export const TOPIC_WORDS: readonly [Topic, RegExp][] = [
   ['heritage', /юнеско|наследи|мұра|unesco|heritage/],
   ['glaciers', /ледник|мұздық|glacier/],
   ['power', /электростанц|(?:атомн|тепло)\S* станц|(?<![а-яё])(?:аэс|гэс|тэц|тэс)(?![а-яё])|(?<![а-яёәғқңөұүһі])(?:су|жел|күн|жылу|атом) электр|электр станция|(?:power|nuclear|hydro|solar) (?:power )?(?:plant|station)/],
-  ['night', /ночн\S* огн|огн\S* ноч|түнгі (?:шам|жарық)|night[- ]?lights?|city lights|(?<![a-z])look\S* like at night/],
+  ['night', /ночн\S* огн|свет\S* ночью|ночью (?:\S+ )?свет|түнде (?:\S+ )?жарқыра|огн\S* ноч|түнгі (?:шам|жарық)|night[- ]?lights?|city lights|(?<![a-z])look\S* like at night/],
   ['cameras', /(?<![а-яё])(?:веб-?)?камер(?!ун)|camera|(?<![a-z])(?:web|live )?cams?(?![a-z])/],
   ['population', /насел[её]н|(?<![а-яё])жител|люд\S* жив|жив[её]т люд|халық|халқ|тұрғын|народ[уа]?(?![а-яё])|population|people live|inhabitants/],
   ['air', /(?<!с )воздух|(?<![а-яё])смог(?![а-яё])|дышат|дышит|дышать|ауа сапас|(?<![а-яёәғқңөұүһі])ауасы|ауа (?:таза|лас)|air quality|(?<!(?:from the|by|in the) |[a-z])air(?![a-z])|smog|pollut|breath/],

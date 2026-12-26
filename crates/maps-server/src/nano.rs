@@ -6,7 +6,10 @@ use crate::config::Config;
 use dataengine::net::{Client, Get, NetError, Policy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::VecDeque;
+use std::hash::{BuildHasher, RandomState};
 use std::net::IpAddr;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -21,6 +24,8 @@ const WARM: i64 = 240;
 const MAX_PLACES: usize = 6;
 const MAX_NAME: usize = 80;
 pub const MAX_TEXT: usize = 300;
+/// Plans that are remembered: the same words mean the same.
+const REMEMBERED: usize = 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -59,7 +64,7 @@ pub const TOPICS: [&str; 22] = [
     "cameras",
 ];
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Plan {
     #[serde(rename = "do")]
     pub action: Action,
@@ -95,6 +100,9 @@ pub struct Nano {
     url: String,
     pub model: String,
     warmed: AtomicI64,
+    /// Not the words of people, only their hashes; the salt is new at every start.
+    known: Mutex<VecDeque<(u64, Option<Plan>)>>,
+    salt: RandomState,
 }
 
 impl Nano {
@@ -113,6 +121,8 @@ impl Nano {
             url,
             model: c.nano_model.clone(),
             warmed: AtomicI64::new(0),
+            known: Mutex::default(),
+            salt: RandomState::new(),
         })
     }
 
@@ -149,6 +159,36 @@ impl Nano {
                 .warmed
                 .compare_exchange(before, now, Ordering::Relaxed, Ordering::Relaxed)
                 .is_ok()
+    }
+
+    fn key(&self, text: &str, before: Option<&Before>) -> u64 {
+        let before = before.map(|b| (b.text.to_lowercase(), serde_json::to_string(&b.plan).ok()));
+        self.salt.hash_one((text.to_lowercase(), before))
+    }
+
+    /// What was made of the same words before; the outer `None`: they are new.
+    pub fn known(&self, text: &str, before: Option<&Before>) -> Option<Option<Plan>> {
+        let key = self.key(text, before);
+        let known = self.known.lock().ok()?;
+        known.iter().find(|k| k.0 == key).map(|k| k.1.clone())
+    }
+
+    /// `plan`, and what came of it is remembered. Blocking.
+    pub fn learn(
+        &self,
+        text: &str,
+        before: Option<&Before>,
+        timeout: Duration,
+    ) -> Result<Option<Plan>, NetError> {
+        let plan = self.plan(text, before, timeout)?;
+        let key = self.key(text, before);
+        if let Ok(mut known) = self.known.lock()
+            && !known.iter().any(|k| k.0 == key)
+        {
+            known.truncate(REMEMBERED - 1);
+            known.push_front((key, plan.clone()));
+        }
+        Ok(plan)
     }
 
     /// `Ok(None)`: it answered, but not with a plan. Blocking.

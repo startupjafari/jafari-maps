@@ -120,6 +120,25 @@ async fn it_hears_what_was_asked_before() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_same_words_are_read_once() {
+    let said = r#"{"do":"fly","places":["Рим"],"topic":null}"#;
+    let (url, heard) = nano(said, false).await;
+    let s = server(|_, c| c.nano_url = Some(url)).await;
+    let mut guest = s.client();
+    let before = json!({"text": "x", "plan": {"do": "fly", "places": ["Осло"], "topic": null}});
+    for (ask, times) in [
+        (json!({"text": "Хочу в Рим"}), 1),
+        (json!({"text": " хочу  в рим "}), 1),
+        (json!({"text": "хочу в рим", "before": before}), 2),
+        (json!({"text": "хочу в Рим!"}), 3),
+    ] {
+        let r = guest.post(PLAN, ask.clone()).await;
+        assert_eq!(r.json()["plan"]["places"], json!(["Рим"]));
+        assert_eq!(heard.lock().unwrap().len(), times, "{ask}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn nonsense_is_no_plan() {
     let (url, _) = nano("142000000", false).await;
     let s = server(|_, c| c.nano_url = Some(url)).await;

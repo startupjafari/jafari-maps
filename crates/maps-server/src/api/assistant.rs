@@ -65,8 +65,9 @@ pub async fn plan(State(app): State<Arc<App>>, Body(r): Body<Request>) -> ApiRes
         .map(|b| Before::new(&b.text, &b.plan).ok_or(b))
         .transpose()
         .map_err(|_| ApiError::bad_request("before is an earlier text with its plan"))?;
-    if app.nano.is_none() {
-        return Err(unavailable());
+    let nano = app.nano.as_ref().ok_or_else(unavailable)?;
+    if let Some(plan) = nano.known(&text, before.as_ref()) {
+        return Ok(Json(json!({ "plan": plan, "ms": 0 })));
     }
     // Somebody else is asking, or the model is being woken: not for long.
     let permit = tokio::time::timeout(PATIENCE, app.nano_permits.acquire()).await;
@@ -76,7 +77,7 @@ pub async fn plan(State(app): State<Arc<App>>, Body(r): Body<Request>) -> ApiRes
     let start = Instant::now();
     let plan = blocking(&app, move |app| {
         let nano = app.nano.as_ref().ok_or_else(unavailable)?;
-        nano.plan(&text, before.as_ref(), TIMEOUT).map_err(|e| {
+        nano.learn(&text, before.as_ref(), TIMEOUT).map_err(|e| {
             tracing::warn!(code = e.code(), "Jafari Nano did not answer");
             unavailable()
         })

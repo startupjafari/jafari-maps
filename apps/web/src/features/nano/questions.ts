@@ -22,7 +22,7 @@ export type Question =
   | { is: 'why'; id: Explained | null };
 
 /** Orders to the map are left to the plan. "Tell me" and "say" are not orders to the map. */
-const ORDER = /^(покажи|показать|лети|летим|полетели|слетай|открой|найди|включи|сделай|составь|построй|сравни|проложи|провези|көрсет|тур(?![а-яё])|ұш(?![а-яё])|аш(?![а-яё])|салыстыр|show|fly|go |open|find|take me|compare|make|build|draw)|отч[её]т|маршрут|экскурси|(^| )(есеп|анықтама|справк\S*|report|route|tour|тур|саяхат|аралат\S*)( |$)|по очереди|по порядку|один за другим|одну за другой|кезекпен|one by one/;
+const ORDER = /(?:^| )(?:pdf|пдф)(?: |$)|^(walk me|walk us|guide me|show me|give me a tour|покажи|показать|лети|летим|полетели|слетай|открой|найди|включи|сделай|составь|построй|сравни|проложи|провези|көрсет|тур(?![а-яё])|ұш(?![а-яё])|аш(?![а-яё])|салыстыр|show|fly|go |open|find|take me|compare|make|build|draw)|отч[её]т|маршрут|экскурси|(^| )(есеп|анықтама|справк\S*|report|route|tour|тур|саяхат|аралат\S*)( |$)|по очереди|по порядку|один за другим|одну за другой|кезекпен|one by one/;
 
 /** Words that are never a part of the name that is asked about. */
 const PLAIN = new RegExp(
@@ -51,7 +51,8 @@ const longer = (text: string, { start, end }: { start: number; end: number }) =>
 /** What is left when the words of the question are taken away; `drop`: more of them for this question. */
 export function nameIn(text: string, drop?: RegExp): string | null {
   // What is known needs no guessing at which of the other words is a part of it.
-  const known = seen(text);
+  const all = seen(text);
+  const known = all.length > 1 && all.every((k) => k.name === all[0]!.name) ? all.slice(0, 1) : all;
   if (known.length === 1 && !longer(text, known[0]!)) return known[0]!.name;
   let left = wordsOf(text).filter((w) => !PLAIN.test(lower(w)) && !isPlain(w.toLowerCase()) && !drop?.test(lower(w)) && !/^[\d-]+$/.test(w));
   // Beside a word with a capital letter the small ones are only words.
@@ -164,6 +165,7 @@ export function readQuestionText(text: string): Question | null {
   const tell = /^((пожалуйста |а |ну )?расскажи\S*|рассказать|что (ты |вы )?(знаешь|знаете|можешь (рассказать|сказать))|что (это )?за (место|страна|город|остров)|tell (me |us )?(something |more |a (bit|little) )?about|(what|anything) (do|can) you (know|tell me) (of|about)|what (is|kind of) (place|country|city) is)|(туралы|жайлы|жайында|хақында) (айт|не білесі|мәлімет|әңгіме)/.test(low);
   // An anecdote is not a place.
   if (tell && /анекдот|сказк|шутк|стих|истори[юя]$|әзіл|қалжың|ертегі|о себе|yourself|joke|story/.test(low)) return null;
+  if (tell && /(^| )(pdf|пдф|есеп|анықтама)( |$)|отч[её]т|справк/.test(low)) return null;
   if (tell) {
     const where = nameIn(text, /^(ты|вы|нам|us|білесің|мәлімет\S*|бер\S*|место|за|такое|страна|город|остров|something|more|bit|little|жайлы|жайында|хақында|әңгіме\S*|kind)$/);
     const id = explained(low);
