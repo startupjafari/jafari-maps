@@ -5,11 +5,12 @@ import { datasets } from '../../lib/data';
 import { haversine } from '../../lib/geo';
 import { nav } from '../../lib/nav';
 import { loadPlaces, places as saved } from '../places/store';
+import { same } from './day-same';
 import type { DayAsk } from './day-words';
 import { find } from './facts';
 import { answerOf } from './own';
 import { readQuery } from './own-ask';
-import { fold, makeFinder } from './own-find';
+import { makeFinder } from './own-find';
 import { own } from './own-store';
 import { nameOf } from './own-table';
 import { forms } from './plan';
@@ -42,8 +43,6 @@ export async function eachOf<T, R>(list: readonly T[], f: (x: T) => Promise<R>, 
   return out;
 }
 
-/** A name in the words has its case; the name on the map has none. */
-const same = (a: string, b: string) => forms(a).some((x) => forms(b).some((y) => fold(x) === fold(y)));
 /** Farther than this from all the others it is a namesake, m. */
 const APART = 400_000;
 
@@ -111,7 +110,7 @@ async function named(names: readonly string[], town: string | null, d: Doing, la
       if (!p || others.length < 2 || others.some((x) => haversine(x.at, p.at) < APART) || others.some((x) => haversine(x.at, others[0]!.at) > APART)) return p;
       const hits = (await Promise.all(forms(names[i]!).slice(0, 3).map((q) => search({ q, lang: d.lang, limit: 6, near: others[0]!.at, dataset }, d.signal).catch(() => [])))).flat();
       const close = hits.find((h) => h.score >= 0.78 && haversine(h.position, others[0]!.at) < APART && same(h.name, names[i]!));
-      return close ? { name: close.name, at: close.position } : p;
+      return close ? { name: close.name, at: close.position } : same(p.name, names[i]!) ? p : null;
     }),
   );
 }
