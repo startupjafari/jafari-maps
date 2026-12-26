@@ -28,8 +28,8 @@ it('the brief of the morning', () => {
 
 it('a brief of the server is read whole, and what it does not have is not made up', () => {
   const event = { id: 'a/x', source: 'a', object: 'x', kind: 'fire', severity: 'warning', value: 60, names: {}, at: '2026-12-26T01:00:00Z', position: [76.1, 43], observed: null, status: 'current', also: [] };
-  const b = readBrief({ day: '2026-12-26', created: '2026-12-26T02:00:00Z', objects: 2, skipped_layers: 0, weather: null, events: [{ kind: 'fire', radius_km: 50, days: 1, objects: 1, sources: [{ id: 'a', attribution: 'Net a', fetched: null }], hits: [{ name: 'Склад', position: [76, 43], events: 2, km: 4.1, event }] }] });
-  expect(b).toMatchObject({ day: '2026-12-26', server: true, objects: 2, weather: null, sources: ['Net a'] });
+  const b = readBrief({ day: '2026-12-26', created: '2026-12-26T02:00:00Z', objects: 2, skipped_layers: 0, weather: null, events: [{ kind: 'fire', radius_km: 50, days: 1, objects: 1, sources: [{ id: 'a', status: 'current', attribution: 'Net a', fetched: null }], hits: [{ name: 'Склад', position: [76, 43], events: 2, km: 4.1, event }] }] });
+  expect(b).toMatchObject({ day: '2026-12-26', server: true, events: [{ old: false }], objects: 2, weather: null, sources: ['Net a'] });
   expect(b.events.map((e) => [e.of, e.hits[0]!.km, e.hits[0]!.event.id])).toEqual([['fires', 4.1, 'a/x']]);
 });
 

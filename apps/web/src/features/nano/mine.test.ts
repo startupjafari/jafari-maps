@@ -7,6 +7,7 @@ vi.hoisted(() => Object.assign(globalThis, { matchMedia: () => ({ matches: false
 import { haversine } from '../../lib/geo';
 import { inStorms, eventsAround } from './mine-events';
 import { away, bearing, boxAround, near, readGale } from './mine-geo';
+import { once } from './mine-objects';
 import { type Ask, type Have, readAsk, readColumns, readSky } from './mine-read';
 import { understandTable } from './own-table';
 
@@ -154,4 +155,10 @@ it('colder and warmer than a number keep the sign that was said', () => {
   expect(readSky('завтра холоднее -10')?.sky).toEqual({ of: 'below', than: -10 });
   expect(readSky('завтра теплее -5')?.sky).toEqual({ of: 'above', than: -5 });
   expect(readSky('мороз сильнее 25')?.sky).toEqual({ of: 'below', than: -25 });
+});
+
+it('a place and its copy in the layer of a watch are one', () => {
+  const one = (name: string, at: LngLat, points = [at]) => ({ mine: { name, at, rough: false }, points });
+  const rows = [one('A', [76, 43]), one('A', [76.0000001, 43]), one('B', [76, 43]), one('A', [77, 43]), one('A', [76, 43], [[76, 43], [77, 44]])];
+  expect(once(rows)).toEqual([rows[0], rows[2], rows[3], rows[4]]);
 });

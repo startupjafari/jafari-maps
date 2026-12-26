@@ -66,6 +66,15 @@ interface One {
   points: LngLat[];
   rings?: LngLat[][];
 }
+/** A watch keeps a copy of the places in a layer of its own: one place is not two. */
+export function once(rows: readonly One[]): One[] {
+  const had = new Set<string>();
+  return rows.filter((r) => {
+    if (r.points.length !== 1) return true;
+    const key = `${r.mine.at.map((x) => x.toFixed(6)).join()} ${r.mine.name}`;
+    return !had.has(key) && !!had.add(key);
+  });
+}
 const make = (from: Objects['from'], rows: One[], off = 0, heavy = 0): Objects => ({ from, off, heavy, list: rows.map((r) => r.mine), points: rows.flatMap((r) => r.points), of: rows.flatMap((r, i) => r.points.map(() => i)), areas: rows.flatMap((r, object) => (r.rings ? [{ object, rings: r.rings }] : [])) });
 
 /** Without the network and at once: is there anything of the user at all. */
@@ -99,6 +108,6 @@ export async function saved(of: 'any' | 'places' | 'layers' = 'any', only?: read
         if (points.length) rows.push({ mine: { name: f.properties.name || `${l.name}, ${i + 1}`, at: points[0]!, rough: false }, points, ...(f.geometry.type === 'Polygon' && { rings: f.geometry.coordinates }) });
       });
     }
-  return make('saved', rows, 0, heavy);
+  return make('saved', once(rows), 0, heavy);
 }
 export const dataset = () => datasets.get().current?.id ?? '';

@@ -106,7 +106,7 @@ export interface Known {
 }
 export async function whatIsKnown(hazards: readonly Hazard[], signal: AbortSignal): Promise<Known> {
   const s = await calmly(() => getSummary({ bbox: null, since: Date.now() - 86_400_000, kinds: hazards.map((h) => AROUND[h].kind) }, signal), signal);
-  const sources = s.sources.filter((x) => x.enabled && x.loaded && x.status !== 'unavailable' && hazards.some((h) => AROUND[h].kind === x.kind));
+  const sources = s.sources.filter((x) => x.loaded && x.status !== 'unavailable' && hazards.some((h) => AROUND[h].kind === x.kind));
   return { known: hazards.filter((h) => sources.some((x) => x.kind === AROUND[h].kind)), sources, now: s.now };
 }
 

@@ -41,14 +41,14 @@ export function briefAnswer(b: Brief, lang: Language): Answer {
   const count = (rank: Rank) => said.filter((x) => x.rank === rank).length;
   const calm = weather.filter((w) => w.rank === 'calm');
   const all: Outlook | null = calm.length ? { min: Math.min(...calm.map((w) => w.outlook.min)), max: Math.max(...calm.map((w) => w.outlook.max)), gusts: Math.max(...calm.map((w) => w.outlook.gusts)), rain: Math.max(...calm.map((w) => w.outlook.rain)), snow: 0, clouds: 0 } : null;
-  const unknown = [...HAZARDS.filter((h) => !b.events.some((e) => e.of === h)).map((h) => m.names[h]), !b.weather && d.noForecast, b.weather && b.missing > 0 && d.missing(num(lang, b.missing)), b.skipped > 0 && d.skipped(num(lang, b.skipped))].filter(Boolean);
+  const unknown = [...HAZARDS.filter((h) => !b.events.some((e) => e.of === h)).map((h) => m.names[h]), ...b.events.filter((e) => e.old).map((e) => d.old(m.names[e.of])), !b.weather && d.noForecast, b.weather && b.missing > 0 && d.missing(num(lang, b.missing)), b.skipped > 0 && d.skipped(num(lang, b.skipped))].filter(Boolean);
   const [danger, attention] = [count('danger'), count('watch')];
   const title = `${d.title(day(lang, b.day))} — ${danger || attention ? [danger > 0 && d.danger(danger), attention > 0 && d.watch(attention)].filter(Boolean).join(', ') : d.calm}`;
   const text = [d.checked(b.objects), unknown.length > 0 && d.unknown(unknown.join(', '))].filter(Boolean).join(' ');
-  const around = b.events.map((e) => (e.objects ? d.near(upper(m.names[e.of]), farOf(lang, e.km), e.objects) : d.none(upper(m.names[e.of]), farOf(lang, e.km))));
+  const around = b.events.filter((e) => e.objects || !e.old).map((e) => (e.objects ? d.near(upper(m.names[e.of]), farOf(lang, e.km), e.objects) : d.none(upper(m.names[e.of]), farOf(lang, e.km))));
   const calmRow = all && { name: d.weather, value: calm.length < weather.length ? d.weatherAll(skyWords(all, lang)) : skyWords(all, lang) };
-  const note = `${(b.server ? d.fromServer : d.fromPage)(dayTime(lang, b.made))}. ${b.sources.join(', ')}`;
-  const more = `${around.join('. ')}. ${d.rules} ${m.limits}`;
+  const note = `${(b.server ? d.fromServer : d.fromPage)(dayTime(lang, b.made))}${b.sources.length ? `. ${b.sources.join(', ')}` : ''}`;
+  const more = [around.length > 0 && `${around.join('. ')}.`, d.rules, m.limits].filter(Boolean).join(' ');
   const marked: Marked = {
     objects: said.map((x) => ({ at: x.at, danger: x.rank === 'danger', own: false })),
     events: said.flatMap((x) => ('event' in x ? [{ of: x.of, event: x.event }] : [])), storms: [],
@@ -67,7 +67,7 @@ export function briefAnswer(b: Brief, lang: Language): Answer {
           ...(said.length ? [{ heading: d.dangers, rows: said.slice(0, 1000).map((x) => ({ name: x.name, value: row(x), level: x.rank as 'danger' | 'watch' })) }] : []),
           // Everything that was looked at, also where nothing is wrong.
           ...(b.weather ? [{ heading: d.weather, rows: weather.slice(0, 1000).map((w) => ({ name: w.name, value: w.value, level: null })) }] : []),
-          { heading: d.around, text: around.join('. ') },
+          ...(around.length ? [{ heading: d.around, text: `${around.join('. ')}.` }] : []),
           { text: d.rules },
         ],
         sources: [note, '© OpenStreetMap'], limits: m.limits,
