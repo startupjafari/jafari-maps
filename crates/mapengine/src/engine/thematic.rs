@@ -5,6 +5,7 @@ use crate::effects::flow::{Flow, Flows};
 use crate::effects::heat::{Heat, Points};
 use crate::effects::hexes::{Cells, Hexes};
 use crate::effects::moments::{Moment, Moments, Timed};
+use crate::effects::solids::{Body, Solids};
 use crate::effects::wind::{Field, Wind};
 use crate::effects::{Effect, Hit, Layered};
 
@@ -63,6 +64,14 @@ impl Engine {
         }
     }
 
+    /// A planned building or a model on the ground.
+    pub fn set_solids(&mut self, id: &str, data: Option<Body>) {
+        match data {
+            Some(d) => self.effect(Solids::new).set(id, d),
+            None => self.take::<Solids>(id),
+        }
+    }
+
     pub fn set_moments(&mut self, id: &str, data: Option<&Moments>) {
         let Some(d) = data else {
             return self.take::<Timed>(id);
@@ -104,6 +113,9 @@ impl Engine {
             e.set_opacity(id, opacity);
         }
         if let Some(e) = self.there::<Heat>() {
+            e.set_opacity(id, opacity);
+        }
+        if let Some(e) = self.there::<Solids>() {
             e.set_opacity(id, opacity);
         }
         if let Some(e) = self.there::<Timed>() {

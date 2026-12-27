@@ -1,0 +1,62 @@
+import { expect, it } from 'vitest';
+import { readLandText } from './land-read';
+
+const READ: [string, object][] = [
+  ['Измерь площадь', { do: 'size', of: 'area', place: null }],
+  ['измерь площадь озера Балхаш', { do: 'size', of: 'area', place: 'озера Балхаш' }],
+  ['измерь расстояние от Алматы до Талгара', { do: 'size', of: 'length', place: 'Алматы', to: 'Талгара' }],
+  ['измерь длину', { do: 'size', of: 'length', place: null }],
+  ['Осы жердің ауданын өлше', { do: 'size', of: 'area', place: null }],
+  ['measure the area of this plot', { do: 'size', of: 'area', place: null }],
+  ['Профиль высот между Алматы и Есиком', { do: 'profile', place: 'Алматы', to: 'Есиком' }],
+  ['профиль высот от Медео до Шымбулака', { do: 'profile', place: 'Медео', to: 'Шымбулака' }],
+  ['Алматы мен Есік арасындағы биіктік профилі', { do: 'profile', place: 'Алматы', to: 'Есік' }],
+  ['elevation profile from Almaty to Talgar', { do: 'profile', place: 'Almaty', to: 'Talgar' }],
+  ['Что видно с этой точки', { do: 'view', place: null, km: null }],
+  ['что видно с Кок-Тобе в радиусе 15 км', { do: 'view', place: 'Кок-Тобе', km: 15 }],
+  ['зона видимости с высоты 20 метров', { do: 'view', place: null, above: 20 }],
+  ['Осы жерден не көрінеді', { do: 'view', place: null }],
+  ['what can I see from here', { do: 'view', place: null }],
+  ['viewshed from Kok-Tobe', { do: 'view', place: 'Kok-Tobe' }],
+  ['Зона видимости антенны высотой 30 м на 900 МГц', { do: 'mast', above: 30, mhz: 900, place: null }],
+  ['что накроет вышка 45 метров в Талгаре на 2,4 ГГц', { do: 'mast', above: 45, mhz: 2400, place: 'Талгаре' }],
+  ['30 метрлік антеннаның көріну аймағы', { do: 'mast', above: 30 }],
+  ['coverage of a 40 m mast near Talgar at 1800 MHz', { do: 'mast', above: 40, mhz: 1800, place: 'Talgar' }],
+  ['Есть ли прямая видимость между Кок-Тобе и Талгаром', { do: 'link', place: 'Кок-Тобе', to: 'Талгаром' }],
+  ['line of sight between Medeu and Kok-Tobe', { do: 'link', place: 'Medeu', to: 'Kok-Tobe' }],
+  ['Посчитай объём выемки и насыпи', { do: 'dig', level: null, place: null }],
+  ['объём насыпи до отметки 850 м', { do: 'dig', level: 850 }],
+  ['сколько грунта вынуть под котлован на этом участке', { do: 'dig', place: null }],
+  ['Қазба мен үйінді көлемін есепте', { do: 'dig', place: null }],
+  ['cut and fill for this plot', { do: 'dig', place: null }],
+  ['Участки с уклоном меньше 5 градусов', { do: 'slopes', steeper: false, than: expect.closeTo(0.0875, 3), place: null }],
+  ['покажи склоны круче 30° около Медео', { do: 'slopes', steeper: true, than: expect.closeTo(0.577, 2), place: 'Медео' }],
+  ['ровные участки возле Талгара', { do: 'slopes', than: null, steeper: false, place: 'Талгара' }],
+  ['уклон не больше 8%', { do: 'slopes', than: 0.08, steeper: false }],
+  ['Еңісі 5 градустан аз жерлер', { do: 'slopes', steeper: false, than: expect.closeTo(0.0875, 3) }],
+  ['slopes under 5 degrees near Talgar', { do: 'slopes', steeper: false, place: 'Talgar' }],
+  ['Проложи кабель от Талгара до Есика', { do: 'trace', of: 'cable', place: 'Талгара', to: 'Есика' }],
+  ['трасса водопровода с меньшей ценой', { do: 'trace', of: 'pipe' }],
+  ['route a pipeline from Talgar to Issyk', { do: 'trace', of: 'pipe', place: 'Talgar', to: 'Issyk' }],
+  ['Талғардан Есікке дейін кабель тарту', { do: 'trace', of: 'cable', place: 'Талғар', to: 'Есік' }],
+  ['Подходит ли это место для солнечной станции', { do: 'energy', of: 'sun', place: null }],
+  ['где лучше поставить ветряки около Капшагая', { do: 'energy', of: 'wind', place: 'Капшагая' }],
+  ['Күн панельдері үшін қолайлы жер', { do: 'energy', of: 'sun' }],
+  ['is this place suitable for a wind farm', { do: 'energy', of: 'wind', place: null }],
+  ['Построй здание высотой 30 метров', { do: 'house', height: 30, place: null }],
+  ['поставь дом 9 этажей', { do: 'house', floors: 9 }],
+  ['3D проект здания', { do: 'house', height: null, floors: null }],
+  ['12 қабатты үйдің жобасын қой', { do: 'house', floors: 12 }],
+  ['put a building 40 m high here', { do: 'house', height: 40, place: null }],
+  ['load my glb model', { do: 'house' }],
+];
+it.each(READ)('%s', (text, want) => expect(readLandText(text)).toMatchObject(want));
+
+/** They sound alike and are about something else. */
+const OTHERS = [
+  'Что видно на карте', 'что видно со спутника', 'какие спутники видно сейчас', 'что видно на снимке', 'будет ли видно северное сияние', 'покажи солнечные электростанции', 'покажи ветер', 'высота Эвереста',
+  'самая высокая гора', 'построй маршрут от Алматы до Талгара', 'маршрут из Алматы в Астану', 'покажи солнечное затмение', 'сколько солнечных дней', 'где открыть аптеку в Алматы', 'покажи Останкинскую башню',
+  'лети на Эйфелеву башню', 'площадь Казахстана', 'расстояние от Алматы до Астаны', 'какой дом самый высокий', 'покажи дом', 'покажи здания выше 50 м', 'Медео', 'Красная площадь', 'лавинная опасность на склонах', 'покажи электростанции Казахстана',
+  'how far is Almaty from Astana', 'show wind', 'show the solar eclipse', 'the tower of London', 'show me the area of Germany', 'where is the Eiffel Tower', 'күн қашан батады', 'жел қандай', 'Алматы телемұнарасы', 'покажи вышки',
+];
+it.each(OTHERS)('not of the ground: %s', (text) => expect(readLandText(text)).toBeNull());

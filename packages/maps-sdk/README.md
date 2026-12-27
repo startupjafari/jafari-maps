@@ -88,6 +88,9 @@ map.setImageOverlay('rain', {
   // detail: { bounds: [66, 42, 72, 46], maxZoom: 9 } — часть, где тайлы глубже; fade: [5.5, 6.5] — появляется между этими масштабами
 });
 
+// тело на земле: три угла каждого треугольника и высота каждого угла в метрах; снаружи углы идут против часовой стрелки
+map.setOverlay('house', { type: 'solid', coordinates: corners, heights, color: '#f3d9b1' });
+
 map.setClassOpacity(['river', 'lake'], 0.3); // имена — CLASS_NAMES; 0 — скрыть, 1 — вернуть
 ```
 

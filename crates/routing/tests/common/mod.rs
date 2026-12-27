@@ -79,6 +79,14 @@ impl Map {
         self
     }
 
+    /// The gates stay, but anybody may pass them.
+    pub fn open_gates(&mut self) -> &mut Self {
+        for n in &mut self.nodes {
+            n.3.retain(|(k, v)| k != "access" || v != "private");
+        }
+        self
+    }
+
     /// Members: `(kind, id, role)` with kind 0 — node, 1 — way.
     pub fn relation(&mut self, id: i64, members: &[(u64, i64, &str)], t: &str) -> &mut Self {
         let m = members.iter().map(|m| (m.0, m.1, m.2.to_owned())).collect();
@@ -273,6 +281,8 @@ impl Built {
             avoid: Vec::new(),
             depart_bearing: None,
             vehicle: None,
+            avoid_areas: Vec::new(),
+            booths: Vec::new(),
         }
     }
 

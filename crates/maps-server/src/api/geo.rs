@@ -354,7 +354,7 @@ pub fn parse_bbox(s: &str) -> Option<[f64; 4]> {
 }
 
 /// The datasets to ask, best first, and how many of them contain the point.
-fn candidates(
+pub(super) fn candidates(
     app: &App,
     dataset: Option<&str>,
     near: Option<Coord>,
@@ -539,7 +539,7 @@ pub async fn reverse(
 
 #[derive(Deserialize)]
 pub struct DatasetParam {
-    dataset: Option<String>,
+    pub dataset: Option<String>,
 }
 
 const MAX_HEIGHTS: usize = 512;

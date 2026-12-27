@@ -11,6 +11,7 @@ use crate::phrases::Lang;
 use crate::query::{self, Halt, Path, Seed, Space};
 use crate::roads::Rules;
 use crate::roads::{Roads, phase_of};
+use crate::shut::{self, OPEN, Shut};
 use crate::snap::{self, Snap};
 use crate::spread::spread;
 use crate::vehicle::{Load, Vehicle};
@@ -31,6 +32,8 @@ pub enum Avoid {
     Motorway,
     Unpaved,
     Ferry,
+    /// Booths where one pays, as far as the map shows them.
+    Toll,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -52,16 +55,27 @@ pub struct RouteRequest {
     /// Only for [`Profile::Truck`]; without it the usual truck is meant.
     #[serde(default)]
     pub vehicle: Option<Vehicle>,
+    /// Areas not to come into: rings of `[longitude, latitude]`.
+    #[serde(default)]
+    pub avoid_areas: Vec<Vec<[f64; 2]>>,
+    /// Toll booths that are to be gone round, found on the way.
+    #[serde(skip)]
+    pub booths: Vec<[f64; 2]>,
 }
 
 impl RouteRequest {
     /// Road kinds not to use, see `Seg::kinds`.
     pub(crate) fn avoided(&self) -> u32 {
-        self.avoid.iter().fold(0, |m, a| {
+        Self::mask(&self.avoid)
+    }
+
+    pub(crate) fn mask(avoid: &[Avoid]) -> u32 {
+        avoid.iter().fold(0, |m, a| {
             m | match a {
                 Avoid::Unpaved => 1,
                 Avoid::Ferry => 2,
                 Avoid::Motorway => 4,
+                Avoid::Toll => 0,
             }
         })
     }
@@ -85,6 +99,10 @@ pub struct Route {
     /// them. Empty when the graph is built without heights.
     #[serde(skip)]
     pub structures: Vec<(u32, u32)>,
+    /// Toll booths on the way. Roads that are paid for without a booth are
+    /// not known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tolls: Vec<[f64; 2]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -164,8 +182,22 @@ pub enum RouteError {
     BadVehicle,
     #[error("the graph has no profile `{}`", .0.name())]
     NoProfile(Profile),
+    #[error(
+        "at most {} areas of 3 to {} corners are allowed, and not as large as a country",
+        crate::shut::MAX_AREAS,
+        crate::shut::MAX_CORNERS
+    )]
+    BadArea,
     #[error("the calculation was stopped")]
     Timeout,
+    #[error(
+        "1 to {} times of 1 to {} minutes are allowed",
+        crate::zone::MAX_ZONES,
+        crate::zone::MAX_MINUTES
+    )]
+    BadMinutes,
+    #[error("too many roads can be reached in this time")]
+    TooWide,
     #[error(transparent)]
     Damaged(#[from] Damaged),
     #[error(transparent)]
@@ -194,6 +226,9 @@ impl RouteError {
             Self::BadVehicle => "bad_vehicle",
             Self::NoProfile(_) => "no_profile",
             Self::Timeout => "timeout",
+            Self::BadMinutes => "bad_minutes",
+            Self::BadArea => "bad_area",
+            Self::TooWide => "too_wide",
             Self::Damaged(_) | Self::File(_) => "data_damaged",
         }
     }
@@ -267,6 +302,21 @@ impl RouteError {
                 "Маршрут уақытында есептелмеді, қайталап көріңіз",
                 "Маршрут не успел рассчитаться, попробуйте ещё раз",
                 "The route was not calculated in time, please try again",
+            ),
+            Self::BadArea => text(
+                "Айналып өтетін аймақ қате немесе тым үлкен",
+                "Область объезда задана неверно или слишком велика",
+                "The area to go round is invalid or too large",
+            ),
+            Self::BadMinutes => text(
+                "Уақыт 1 минуттан 120 минутқа дейін болуы керек",
+                "Время должно быть от 1 до 120 минут",
+                "The time must be 1 to 120 minutes",
+            ),
+            Self::TooWide => text(
+                "Бұл уақытта тым көп жолға жетуге болады, уақытты азайтыңыз",
+                "За это время можно доехать до слишком многих дорог, возьмите меньше времени",
+                "Too many roads can be reached in this time, please take less",
             ),
             Self::Damaged(_) | Self::File(_) => text(
                 "Маршрут деректері бүлінген",
@@ -356,6 +406,7 @@ pub(crate) struct Engine<'a> {
     load: Option<Load>,
     /// Whether it fits, by the number of limits.
     fits: Vec<bool>,
+    pub shut: Shut,
 }
 
 /// What the file has to search in.
@@ -522,6 +573,7 @@ impl Router {
             }),
             load,
             view,
+            shut: Shut::default(),
         })
     }
 
@@ -567,11 +619,15 @@ impl Router {
         {
             return Err(RouteError::BadBearing);
         }
-        let engine = self.asked(r.profile, r.vehicle)?;
-        if cancel.is_cancelled() {
-            return Err(RouteError::Timeout);
-        }
-        SPACE.with_borrow_mut(|space| engine.route(space, r, cancel))
+        let once = |r: &RouteRequest| {
+            let mut engine = self.asked(r.profile, r.vehicle)?;
+            engine.shut = self.shut(&r.avoid_areas, &r.booths)?;
+            if cancel.is_cancelled() {
+                return Err(RouteError::Timeout);
+            }
+            SPACE.with_borrow_mut(|space| engine.route(space, r, cancel))
+        };
+        shut::free(r, once, |found| &mut found.routes[..])
     }
 }
 
@@ -594,6 +650,7 @@ impl Engine<'_> {
                         rules,
                         avoid,
                         fits: &self.fits,
+                        shut: &self.shut,
                     },
                     map: *map,
                     levels: levels.clone(),
@@ -615,6 +672,7 @@ impl Engine<'_> {
                     rules,
                     avoid: 0,
                     fits: &[],
+                    shut: &OPEN,
                 };
                 let list = roads.states(key)?;
                 Ok(list.into_iter().map(|s| (phase_of(s), s)).collect())
@@ -637,6 +695,7 @@ impl Engine<'_> {
     /// Can this vehicle be on the segment at all?
     pub(crate) fn passable(&self, d: u32) -> bool {
         self.open(d)
+            && !self.shut.has(d / 2)
             && (self.load.is_none()
                 || self.view.seg(d).is_ok_and(|s| {
                     let l = s.limit[(d & 1) as usize] as usize;
@@ -1108,6 +1167,7 @@ impl Engine<'_> {
         let mut line = Vec::new();
         let mut out = Vec::new();
         let mut structures: Vec<(u32, u32)> = Vec::new();
+        let mut tolls = Vec::new();
         // The last piece, if it is on a structure.
         let mut bridge = NONE;
         for (i, pieces) in legs.iter().enumerate() {
@@ -1124,6 +1184,7 @@ impl Engine<'_> {
                 return Err(RouteError::Timeout);
             }
             self.warm(&kept)?;
+            tolls.extend(shut::booths(&self.view, self.profile, &kept)?);
             let mut travelled = Vec::with_capacity(kept.len());
             let start = geometry.len().saturating_sub(1);
             if geometry.is_empty() {
@@ -1185,6 +1246,7 @@ impl Engine<'_> {
             bbox,
             legs: out,
             structures,
+            tolls,
         })
     }
 

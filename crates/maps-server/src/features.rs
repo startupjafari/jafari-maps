@@ -4,7 +4,7 @@
 //! index next to its database: sorted ids and, for each, the block to read.
 
 use anyhow::{Context, ensure};
-use geocore::geodesy::ring_area;
+use geocore::geodesy::{distance, ring_area};
 use geocore::{BBox, Class, Coord, Feature, FeatureId, Geometry, Layer, SourceKind};
 use geoformat::features::FeatureFile;
 use geoformat::{Container, ContainerWriter, FileKind};
@@ -119,9 +119,13 @@ pub struct Card {
     /// an index, what the tags of the object say.
     pub address: Option<String>,
     attrs: BTreeMap<String, String>,
-    /// Square metres of an area that is worth it: water, a park, a glacier.
+    /// Square metres of its outline without the holes.
     #[serde(skip_serializing_if = "Option::is_none")]
     area: Option<f64>,
+    /// Metres of its line. A long river or street is several objects, and this
+    /// is one of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    length: Option<f64>,
     #[serde(skip)]
     place: Place,
 }
@@ -197,6 +201,7 @@ pub fn card(found: &[Feature], lang: &str) -> Option<Card> {
         Some(c) => format!("{l}, {c}"),
         None => l.clone(),
     });
+    let (area, length) = size(found);
     Some(Card {
         id: format_id(main.id),
         class: class_name(main.class),
@@ -211,7 +216,8 @@ pub fn card(found: &[Feature], lang: &str) -> Option<Card> {
         ],
         address,
         attrs,
-        area: area(found),
+        area,
+        length,
         place: Place {
             id: main.id,
             at: position,
@@ -221,20 +227,24 @@ pub fn card(found: &[Feature], lang: &str) -> Option<Card> {
     })
 }
 
-/// By the outline without its islands, as the map has it.
-fn area(found: &[Feature]) -> Option<f64> {
-    let wide = |f: &&Feature| matches!(f.class.layer(), Some(Layer::Water | Layer::Land));
-    let sizes = found.iter().filter(wide).filter_map(|f| match &f.geometry {
-        Geometry::Polygons(p) => {
-            let one = |p: &geocore::Polygon| {
-                let holes: f64 = p.holes.iter().map(|h| ring_area(h)).sum();
-                ring_area(&p.outer) - holes
-            };
-            Some(p.iter().map(one).sum::<f64>())
+fn size(found: &[Feature]) -> (Option<f64>, Option<f64>) {
+    let (mut area, mut length) = (0.0f64, 0.0f64);
+    for f in found {
+        match &f.geometry {
+            Geometry::Points(_) => (),
+            Geometry::Lines(l) => {
+                let all = l.iter().flat_map(|l| l.windows(2));
+                length = length.max(all.map(|w| distance(w[0], w[1])).sum());
+            }
+            Geometry::Polygons(p) => {
+                let holes =
+                    |p: &geocore::Polygon| p.holes.iter().map(|h| ring_area(h)).sum::<f64>();
+                area = area.max(p.iter().map(|p| ring_area(&p.outer) - holes(p)).sum());
+            }
         }
-        _ => None,
-    });
-    sizes.max_by(f64::total_cmp).map(f64::round)
+    }
+    let known = |v: f64| (v > 0.0).then(|| (v * 10.0).round() / 10.0);
+    (known(area), known(length))
 }
 
 fn class_name(c: Class) -> String {
@@ -312,6 +322,9 @@ mod tests {
         assert_eq!(c.address.as_deref(), Some("Абая 10, Алматы"));
         assert_eq!(c.attrs["phone"], "+7");
         assert_eq!(c.position, [50e-7, 20e-7]);
+        // Half of a square of 100 units, 1e-7 of a degree each.
+        assert!((c.area.unwrap() - 0.6).abs() < 0.05, "{:?}", c.area);
+        assert_eq!(c.length, None);
         assert!(card(&[], "en").is_none());
     }
 }

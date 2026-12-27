@@ -1077,6 +1077,8 @@ GeoJSON, GPX и KML разбирает `apps/web/src/lib/geofiles.ts`. Форм�
 | `admin.audit.actions.device.create` | Появилось устройство | Жаңа құрылғы пайда болды |
 | `admin.audit.actions.device.update` | Изменено устройство | Құрылғы өзгертілді |
 | `admin.audit.actions.device.delete` | Удалено устройство с историей | Құрылғы тарихымен бірге жойылды |
+| `admin.audit.actions.arrival.create` | Создана ссылка о прибытии для клиента | Клиентке келу туралы сілтеме жасалды |
+| `admin.audit.actions.arrival.revoke` | Отозвана ссылка о прибытии | Келу туралы сілтеме қайтарып алынды |
 | `admin.audit.keys.internal` | Адрес внутри сети | Ішкі желідегі мекенжай |
 | `admin.audit.keys.area` | Где | Қайда |
 | `admin.audit.keys.days` | Хранить, дней | Сақтау, күн |

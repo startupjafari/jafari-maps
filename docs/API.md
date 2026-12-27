@@ -21,7 +21,7 @@
 
 | Код HTTP | `code` |
 |---|---|
-| 400 | `bad_request`, `bad_bearing`, `bad_vehicle`, `invalid_password`, `wrong_password`, `totp_invalid`, `invalid_layer`, `invalid_source`, `secret_in_source`, `invalid_file`, `bad_key`, `bad_point` |
+| 400 | `bad_request`, `bad_bearing`, `bad_vehicle`, `bad_minutes`, `too_wide`, `bad_area`, `invalid_password`, `wrong_password`, `totp_invalid`, `invalid_layer`, `invalid_source`, `secret_in_source`, `invalid_file`, `bad_key`, `bad_point` |
 | 401 | `unauthorized`, `invalid_credentials`, `totp_required`, `totp_invalid`, `invalid_setup_token` |
 | 403 | `forbidden`, `csrf`, `origin_not_allowed`, `scope_missing`, `data_locked` |
 | 404 | `not_found`, `unknown_dataset`, `unknown_version`, `no_search_data`, `no_routing_data`, `no_terrain_data`, `outside_coverage`, `point_too_far`, `no_route`, `no_profile`, `no_border_route` |
@@ -112,7 +112,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `POST /api/v1/analytics/sites` | `search` |
 | `POST /api/v1/around` | `search` |
 | `GET /api/v1/assistant`, `POST /api/v1/assistant/plan`, `POST /api/v1/assistant/answer` | `search` |
-| `POST /api/v1/route`, `POST /api/v1/matrix` | `routing` |
+| `POST /api/v1/route`, `POST /api/v1/matrix`, `POST /api/v1/reach` | `routing` |
 
 - **Наборы данных.** `capabilities` перечисляет только то, что построено и открылось: `tiles`, `search`, `routing`,
   `terrain`, а также `features` — готовы карточки объектов (индекс к ним сервер строит сам при первом открытии набора).
@@ -146,6 +146,12 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
   то, по чему выбирают порядок объезда. Числа — те же, что у `/route` через эти точки, без линии и шагов. `sources` — номера точек, от которых считать: дальние поездки
   удобнее просить частями, срок расчёта у запроса один. Точка дальше 5 км от дороги или в стране без графа — не ошибка: `waypoints[i]` и её времена — `null`. Через границы
   считает набор `world`. Каждые 100 пар стоят ещё одного тяжёлого запроса. `avoid` здесь нет.
+- **Объезд.** В `POST /route` поле `avoid_areas` — до 20 многоугольников по 200 точек, путь в них не заходит; `avoid: ["toll"]` объезжает отмеченные пункты оплаты, а `routes[].tolls` называет те, что остались.
+- **Ссылка о прибытии груза.** `POST /arrivals` `{device, to, name, hours, profile?, dataset?}` (редактор, которому видно устройство) → `{id, token, expires}`. Токен — 256 бит, показывается один раз, на сервере остаётся только хэш;
+  срок 1–72 часа, отзыв — `DELETE /arrivals/{id}`, создание и отзыв — в аудите. По токену `POST /arrival {token}` без входа отвечает, сколько осталось: метры, секунды, время прибытия. Ни имени, ни места машины там нет; после
+  прибытия (150 м до цели) ссылка сообщает о нём ещё час и кончается. Неизвестная, отозванная и просроченная — одинаково `404`.
+- **Куда доехать за N минут.** `POST /reach` — `{profile, point, minutes: [10, 20, 30], lang?, avoid?, vehicle?}`: контуры `zones[i].geometry` (MultiPolygon) и площадь в м². До 6
+  контуров и до 120 минут; `resolution` — метры, которые контур различает. Время без пробок. Каждые 200 тысяч просмотренных состояний стоят ещё одного тяжёлого запроса.
 - **Пробок нет**: `duration` — по разрешённым скоростям и типу дороги.
 
 ### Каталог слоёв
@@ -308,6 +314,12 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | по городу, 10 км | 115 м | 87 м | +64 м |
 | степь к Капчагаю, 45 км | 199 м | 78 м | −94 м |
 | пешком Алматы — Медеу — Шымбулак, 20,5 км | 1528 м | 1471 м | +1415 м |
+
+`POST /ground?dataset=…` `{"bbox": [w,s,e,n], "columns": 200, "rows": 200, "cover": true}` → высоты и то, что лежит на земле, по клеткам окна, строками с севера:
+
+- `heights` — дециметры над уровнем моря, `null` — неизвестно; весь список `null` — рельефа на сервере нет. `terrain_zoom` говорит, чем посчитано: 12 — шаг 30 м, 10 — 120 м.
+- `cover` — строка, по знаку на клетку: код знака минус 48 — сумма битов 1 вода, 2 дорога, 4 здание, 8 лес, 16 болото. `null` — карта здесь слишком грубая. Здания есть с `cover_zoom` 13.
+- До 1024 клеток на сторону и 262 144 всего, сторона окна — до 110 км.
 
 ## Управление
 

@@ -5,6 +5,8 @@
 //! with the keys of the server: without it the positions of a deleted device
 //! are gone, whatever is left on the disk.
 
+pub mod links;
+
 use super::filter::{self, Fix, Rejected};
 use crate::crypto::{DataKey, Keyring};
 use crate::store::{
@@ -18,7 +20,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
 CREATE TABLE devices (
     id INTEGER PRIMARY KEY,
     org TEXT NOT NULL,
@@ -33,7 +36,9 @@ CREATE TABLE points (
     at INTEGER NOT NULL,
     sealed BLOB NOT NULL,
     PRIMARY KEY (device, at)) STRICT, WITHOUT ROWID;
-"];
+",
+    links::MIGRATION,
+];
 
 const READERS: usize = 2;
 /// Points deleted in one transaction: writers wait for no more than this.

@@ -317,6 +317,16 @@ impl World {
         sets: &[usize],
         cancel: &Cancel,
     ) -> Result<Joined, Trouble> {
+        let once = |r: &RouteRequest| self.route_once(r, sets, cancel);
+        routing::free(r, once, |j| std::slice::from_mut(&mut j.route))
+    }
+
+    fn route_once(
+        &self,
+        r: &RouteRequest,
+        sets: &[usize],
+        cancel: &Cancel,
+    ) -> Result<Joined, Trouble> {
         let mut out: Option<Joined> = None;
         let mut bearing = r.depart_bearing;
         for (i, w) in r.points.windows(2).enumerate() {
@@ -397,6 +407,8 @@ impl World {
                     avoid: Vec::new(),
                     depart_bearing: None,
                     vehicle: r.vehicle,
+                    avoid_areas: Vec::new(),
+                    booths: Vec::new(),
                 };
                 match self.route(&ask, &[a, b], cancel) {
                     Ok(found) => {
@@ -466,6 +478,7 @@ const EMPTY: Route = Route {
     bbox: [0.0; 4],
     legs: Vec::new(),
     structures: Vec::new(),
+    tolls: Vec::new(),
 };
 
 fn name(d: &crate::data::Dataset, lang: Lang) -> &str {
@@ -538,6 +551,7 @@ fn put_geometry(a: &mut Route, b: &mut Route) -> usize {
     let moved = b.structures.iter();
     let moved = moved.map(|(x, y)| (x + shift as u32, y + shift as u32));
     a.structures.extend(moved);
+    a.tolls.append(&mut b.tolls);
     shift
 }
 

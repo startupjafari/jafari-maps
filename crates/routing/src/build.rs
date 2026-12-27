@@ -318,6 +318,7 @@ fn write_costs(
                     rules: &rules,
                     avoid: 0,
                     fits: &[],
+                    shut: &crate::shut::OPEN,
                 },
                 map,
                 levels: levels.iter().map(Built::level).collect(),

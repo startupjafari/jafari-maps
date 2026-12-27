@@ -1,0 +1,15 @@
+/* What is counted from the ground: a part of the answer card. */
+.land { display: grid; gap: 12px; }
+.land__legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.land__legend li { display: flex; align-items: center; gap: 6px; }
+.land__legend span { width: 14px; height: 14px; border-radius: 4px; }
+.land__fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.land__fields:empty, .land__state:empty { display: none; }
+.land__field { display: flex; flex-direction: column; justify-content: space-between; gap: 4px; min-width: 0; font-size: 13px; color: var(--jf-text-secondary); }
+.land__field input { width: 100%; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--jf-border); border-radius: 10px; background: var(--jf-surface); color: var(--jf-text); font: inherit; font-size: 16px; }
+.land__field input:focus-visible { outline: 2px solid var(--jf-brand); outline-offset: 1px; }
+.land__field input[aria-invalid='true'] { border-color: var(--jf-danger, #e03131); }
+.land__weights { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.land__weights legend { margin-bottom: 8px; font-weight: 600; }
+.land__weights p, .land__state { margin: 0; color: var(--jf-text-secondary); font-size: 13px; line-height: 1.45; }
+.land__do { display: flex; flex-wrap: wrap; gap: 8px; }

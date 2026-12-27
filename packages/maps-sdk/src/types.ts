@@ -324,7 +324,23 @@ export interface EventsOverlay {
   opacity?: number;
   order?: number;
 }
-export type Overlay = LineOverlay | FillOverlay | PointsOverlay | FlowOverlay | HexOverlay | HeatOverlay | EventsOverlay;
+/**
+ * A body of triangles that stands on the ground, such as a planned building. It stands level on the highest ground under it, and what is at
+ * the height 0 follows the slope. Seen from outside the corners go against the clock. `queryOverlays` does not find it.
+ */
+export interface SolidOverlay {
+  type: 'solid';
+  /** Three corners of every triangle, at most 200 000 triangles. */
+  coordinates: readonly LngLat[];
+  /** Metres above the ground, one for every corner. */
+  heights: readonly number[];
+  color: string;
+  /** One for every triangle. */
+  colors?: readonly string[];
+  opacity?: number;
+  order?: number;
+}
+export type Overlay = LineOverlay | FillOverlay | PointsOverlay | FlowOverlay | HexOverlay | HeatOverlay | EventsOverlay | SolidOverlay;
 
 /** Metres a second to the east and to the north, row by row from the north; `NaN`: no data. */
 export interface WindField {
