@@ -224,13 +224,13 @@ async function onMap(p: Place, classes: ReadonlySet<string>, lang: Language, sig
   return hit ? getFeature(dataset, hit.id, lang, hit.position, signal).catch(() => null) : null;
 }
 const GLOBATHY = 'globathy-lakes-world';
-/** Measured depths of the table are whole metres; the rest is worked out from the shores and may be ten times too much. */
+/** The numbers of the table go from the largest lake to the smallest. Measured depths of the table are whole metres; the rest is worked out from the shores and may be ten times too much. */
 async function depthOf(card: FeatureCard, lang: Language, signal: AbortSignal): Promise<number | null> {
   const dataset = datasets.get().current?.id;
   const box = card.bbox;
   if (!dataset || !box || !catalogStore.get().catalog?.layers.some((l) => l.id === GLOBATHY)) return null;
-  const all = await getMarks({ dataset, layers: [`${GLOBATHY}:deep`, GLOBATHY], bbox: [box[0] - 0.05, box[1] - 0.05, box[2] + 0.05, box[3] + 0.05], zoom: 14, among: 1, beside: [], q: '', lang }, signal).catch(() => null);
-  const marks = Object.values(all ?? {}).flatMap((l) => l.marks).filter((m) => m.id && m.n === 1).slice(0, 12);
+  const all = await getMarks({ dataset, layers: [GLOBATHY], bbox: [box[0] - 0.05, box[1] - 0.05, box[2] + 0.05, box[3] + 0.05], zoom: 14, among: 1, beside: [], q: '', lang }, signal).catch(() => null);
+  const marks = Object.values(all ?? {}).flatMap((l) => l.marks).filter((m) => m.id && m.n === 1).sort((a, b) => Number(a.id) - Number(b.id)).slice(0, 12);
   const names = new Set([card.names.en, card.names.ru, card.names.kk, card.name].flatMap((n) => (n ? [n.toLowerCase().replace(/^lake |^озеро | lake$| көлі$/g, '')] : [])));
   for (const m of marks) {
     const c = await getThing({ source: GLOBATHY, id: m.id! }, lang, signal).catch(() => null);
@@ -239,6 +239,28 @@ async function depthOf(card: FeatureCard, lang: Language, signal: AbortSignal): 
     if (typeof depth === 'number' && Number.isInteger(depth) && names.has((c!.names.en ?? '').toLowerCase().replace(/^lake | lake$/g, ''))) return depth;
   }
   return null;
+}
+/** Farther than this from the others a piece is of another river of this name, km: a reservoir fits in. */
+const BREAK = 60;
+/** All the pieces of a river that lie one after another, metres. */
+async function lengthOf(card: FeatureCard, dataset: string, lang: Language, signal: AbortSignal): Promise<number | null> {
+  const [x, y] = card.position;
+  const bbox: Bounds = [Math.max(-180, x - 15), Math.max(-85, y - 9), Math.min(180, x + 15), Math.min(85, y + 9)];
+  const all = await getAround({ dataset, lang, layers: [{ id: 'water', categories: ['river'] }], where: { bbox }, q: card.name!, exact: true, order: 'size', limit: 100 }, signal, 3);
+  const up = BREAK / 111.32;
+  const wide = up / Math.max(0.1, Math.cos((y * Math.PI) / 180));
+  let ours: Bounds[] = [card.bbox ?? [x, y, x, y]];
+  let left = all.hits.filter((h) => h.bbox && h.size?.length);
+  const pieces = left.length;
+  let sum = 0;
+  while (ours.length) {
+    const next = left.filter((h) => ours.some((b) => h.bbox![0] < b[2] + wide && h.bbox![2] > b[0] - wide && h.bbox![1] < b[3] + up && h.bbox![3] > b[1] - up));
+    left = left.filter((h) => !next.includes(h));
+    sum += next.reduce((n, h) => n + h.size!.length!, 0);
+    ours = next.map((h) => h.bbox!);
+  }
+  // The answer names a hundred of them; the shorter ones are only in the whole sum.
+  return !left.length && pieces === all.hits.length ? all.length : sum || null;
 }
 async function waterFacts(p: Place, lang: Language, signal: AbortSignal): Promise<Fact[]> {
   const w = nearDict[lang];
@@ -249,10 +271,7 @@ async function waterFacts(p: Place, lang: Language, signal: AbortSignal): Promis
   const [forecast, depth, long, height] = await Promise.all([
     forecastAt(at, signal),
     card && !river ? depthOf(card, lang, signal) : null,
-    // All of its pieces that have this name.
-    card?.name && river && dataset
-      ? getAround({ dataset: card.dataset ?? dataset.id, lang, layers: [{ id: 'water', categories: ['river'] }], where: { bbox: card.bbox ?? squareAround(at, 200) }, q: card.name, exact: true, limit: 1 }, signal, 3).then((r) => r.length, () => null)
-      : null,
+    card?.name && river && dataset ? lengthOf(card, card.dataset ?? dataset.id, lang, signal).catch(() => null) : null,
     dataset?.terrain && !card?.attrs.ele ? getElevations([at], dataset.id, signal).then((h) => h[0] ?? null, () => null) : null,
   ]);
   const ele = Number.parseFloat(card?.attrs.ele ?? '');

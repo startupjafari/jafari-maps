@@ -266,7 +266,7 @@ async function nearest(q: Finding, d: Doing, start: Start) {
   // The nearest in a straight line may be over a river.
   let best = list.slice(0, ROWS);
   let way = '';
-  const foot = !!(kind?.foot ?? true) && (best[Math.min(2, best.length - 1)]!.distance ?? 0) < ON_FOOT;
+  const foot = (!kind || !!kind.foot) && (best[Math.min(2, best.length - 1)]!.distance ?? 0) < ON_FOOT;
   if (from) {
     const roads = await byRoad(from.at, best.map((h) => h.position), foot ? 'foot' : 'car', d);
     best = best.map((h, i) => ({ ...h, road: roads[i]! }));
@@ -290,7 +290,7 @@ async function nearest(q: Finding, d: Doing, start: Start) {
       where,
     ].filter(Boolean).join(' '),
     rows: best.map((h, i): Row => ({ name: `${i + 1}. ${label(h)}`, value: [farOf(h), hoursOf(h, d)].filter(Boolean).join(' · '), run: () => flyTo(d, h.position) })),
-    note: [w.note, way, first.now && w.local].filter(Boolean).join('. '),
+    note: [`${w.note}.`, way, first.now && w.local].filter(Boolean).join(' '),
     actions: [{ label: w.go, icon: Navigation, run: () => routeFrom(from, first.position, label(first), foot ? 'foot' : 'car') }, ...more],
     view: () => createElement(NearView, { marks, from: from?.at ?? null, label: w.origin, ring: area?.ring }),
     how: { sources: [{ name: 'OpenStreetMap' }], method: from ? w.how.path : undefined, steps: q.open ? [{ name: w.hours, value: w.how.hours }] : undefined, limits: w.nothingText },
@@ -342,7 +342,7 @@ async function round(q: Extract<NearAsk, { is: 'round' }>, d: Doing, start: Star
     const kind = kindOf(k);
     const h = found[i]?.hits[0];
     if (!h) return { name: capital(kind.one[d.lang]), value: w.none };
-    const name = named(h, kind.one[d.lang]);
+    const name = named(h, capital(kind.one[d.lang]));
     marks.push({ at: h.position, name, text: String(marks.length + 1), run: () => flyTo(d, h.position) });
     return { name: `${marks.length}. ${capital(kind.one[d.lang])}: ${n(found[i]!.total)}`, value: `${name}, ${f.distance(h.distance ?? 0)}`, run: () => flyTo(d, h.position) };
   });
@@ -401,8 +401,12 @@ async function wayTo(q: Extract<NearAsk, { is: 'way' }>, d: Doing) {
   for (const kind of q.kinds) {
     const found = await ask(d, { layers: kindOf(kind).layers, where: { line, radius: kindOf(kind).aside ?? 1000 }, limit: 100 });
     // Stops of a long way are wanted from all of it.
-    const step = Math.max(1, found.hits.length / each);
-    const pick = Array.from({ length: Math.min(each, found.hits.length) }, (_, i) => found.hits[Math.floor((i + 0.5) * step)]!);
+    const left = [...found.hits];
+    const far = (h: Around, x: number) => Math.abs((h.along ?? 0) - x);
+    const pick = Array.from({ length: Math.min(each, left.length) }, (_, i) => {
+      const x = ((i + 0.5) * r.distance) / each;
+      return left.splice(left.indexOf(left.reduce((a, b) => (far(b, x) < far(a, x) ? b : a))), 1)[0]!;
+    });
     let gap = '';
     if (found.total === found.hits.length && found.total > 1 && kindOf(kind).aside) {
       const along = [0, ...found.hits.map((h) => h.along ?? 0), r.distance];
@@ -444,9 +448,11 @@ async function like(q: Extract<NearAsk, { is: 'like' }>, d: Doing, start: Start)
   const kind = kindOf(q.kind);
   let where: Where;
   let said = '';
+  let box: Bounds | null | undefined;
   if (q.where.in === 'place') {
     const p = await placed(d, q.where.name);
     const unit = q.where.around || p.wide ? null : await unitOf(p, d);
+    box = unit?.bounds ?? p.bounds;
     where = unit?.where ?? (p.bounds && !q.where.around ? { bbox: p.bounds } : { at: turned(p.at), radius: 100_000 });
     said = w.from.place(p.name);
   } else if (q.where.in === 'drawn') where = { area: drawnArea(d) };
@@ -457,8 +463,13 @@ async function like(q: Extract<NearAsk, { is: 'like' }>, d: Doing, start: Start)
   }
   const has = (t: Trait) => q.traits.includes(t);
   const r = { layers: kind.layers, limit: 100, order: 'size' as const, ...(has('forest') && { beside: { layers: kindOf('forest').layers, radius: 1000 } }) };
-  const found = await ask(d, { ...r, where }).catch((e) => (e instanceof ApiError && e.code === 'no_border' && 'unit' in where ? ask(d, { ...r, where: { at: where.unit.at, radius: 100_000 } }) : Promise.reject(e)));
-  let list = found.hits.filter((h) => h.size?.area);
+  const found = await ask(d, { ...r, where }).catch((e) => {
+    // Without a border its box: a circle of a hundred kilometres is not a country.
+    if (box && e instanceof ApiError && e.code === 'no_border') return ask(d, { ...r, where: { bbox: box } });
+    throw e;
+  });
+  // The server orders by the size on the map, where the north is larger.
+  let list = found.hits.filter((h) => h.size?.area).sort((a, b) => b.size!.area! - a.size!.area!);
   const checked = list.length;
   if (has('island')) list = list.filter((h) => (h.size?.largest_hole ?? 0) > 1000);
   const heights = new Map<string, { at: number; relief: number }>();

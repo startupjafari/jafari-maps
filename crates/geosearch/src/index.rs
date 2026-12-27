@@ -111,9 +111,10 @@ impl SearchIndex {
     /// The border of a hit of this index; `None`: it has none on the map.
     pub fn border(&self, id: FeatureId) -> Result<Option<Border<'_>>> {
         let v = self.plain_view()?;
+        let id = pack_id(id);
         let mut heads = Vec::new();
         for h in v.areas.heads {
-            if v.record(h.doc)?.id == id.0 {
+            if v.record(h.doc)?.id == id {
                 heads.push(h);
             }
         }
