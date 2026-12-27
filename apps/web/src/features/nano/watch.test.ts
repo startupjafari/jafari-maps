@@ -64,6 +64,7 @@ describe('what is asked to be watched', () => {
     expect(start('tell me if there is a fire or an earthquake near my branches')).toEqual(both);
     expect(start('следи за моими филиалами')).toEqual({ hazards: [], km: null, own: true, place: '', magnitude: null });
     expect(start('предупреди о землетрясениях сильнее 5 ближе 200 км от филиалов')).toEqual({ hazards: ['quakes'], km: 200, own: true, place: '', magnitude: 5 });
+    expect(start('let me know if there is an earthquake stronger than 5 within 200 km of Osaka')).toMatchObject({ hazards: ['quakes'], km: 200, magnitude: 5, place: 'Osaka' });
     expect(start('следи за пожарами')).toEqual({ hazards: ['fires'], km: null, own: true, place: '', magnitude: null });
   });
   it('a place', () => {

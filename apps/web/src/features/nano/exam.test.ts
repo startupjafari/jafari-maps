@@ -5,9 +5,10 @@ import { datasets } from '../../lib/data';
 import { readTalk } from './dialogue';
 import exam from './exam.json';
 import { twoOf, wanted } from './meant';
-import { forms, meet, type Plan, understand } from './plan';
+import { type Came, fits, ofPlan, ofQuestion } from './judge-many';
+import { meet, understand } from './plan';
 import practice from './practice.json';
-import { asQuestion, type Question, readQuestionText } from './questions';
+import { asQuestion, readQuestionText } from './questions';
 
 vi.hoisted(() => Object.assign(globalThis, { matchMedia: () => ({ matches: false, addEventListener() {} }) }));
 
@@ -20,33 +21,6 @@ interface Asked {
   text: string;
   want: string[];
 }
-const plain = (s: string) => s.toLowerCase().replace(/ё/g, 'е').normalize('NFD').replace(/(?<=[a-z])[\u0300-\u036f]/g, '').normalize('NFC');
-const same = (a: string, b: string) => plain(a) === plain(b);
-
-interface Came {
-  is: string;
-  of: string | null;
-  places: string[];
-}
-const ofPlan = (p: Plan): Came => ({ is: p.do === 'report' || p.do === 'route' || p.do === 'compare' ? p.do : p.places.length > 1 ? 'tour' : p.topic ? 'show' : 'fly', of: p.topic, places: p.places });
-function ofQuestion(q: Question): Came {
-  const places = 'names' in q ? q.names : 'where' in q && q.where ? [q.where] : [];
-  const of = q.is === 'weather' ? q.about : q.is === 'cities' || q.is === 'lands' ? q.by : q.is === 'count' ? q.topic : q.is === 'why' ? `${q.id}` : null;
-  return { is: q.is, of, places };
-}
-export function fits(want: string, c: Came | null): boolean {
-  if (!c) return want === 'none';
-  const [, is, of, rest] = /^([a-z]+)(?::(\w+))?(?: (.*))?$/.exec(want)!;
-  if (is !== c.is || (of && of !== c.of)) return false;
-  // What was not asked for is not to be put on the map.
-  if (!of && c.of && ['compare', 'tour'].includes(is!)) return false;
-  const many = /^(\d)\+$/.exec(rest ?? '');
-  if (many) return c.places.length >= Number(many[1]);
-  if (rest === undefined) return ['cities', 'lands', 'quake', 'why', 'hello', 'thanks', 'help', 'none'].includes(is!) || !c.places.length;
-  const names = rest ? rest.split(';') : [];
-  return c.places.length === names.length && names.every((n, i) => forms(c.places[i]!).some((f) => n.split('|').some((x) => same(f, x))));
-}
-
 /** The way of `show()` without the map. */
 async function come(a: Asked): Promise<{ came: Came | null; ms: number | null; asked: boolean }> {
   const whole = wanted(a.text);

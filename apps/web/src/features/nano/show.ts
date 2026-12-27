@@ -471,6 +471,54 @@ export const again = () => asked && void show(...asked);
 /** A plan with places that need no search and the time of day to see them at. */
 type Asked = Plan & { known?: readonly (Place | undefined)[]; light?: Light };
 
+const wayOf = (coordinates: LngLat[]) => ({ type: 'line' as const, coordinates, color: '#6ca8ff', width: 7, order: 21, outline: { color: '#0b1730', width: 2 } });
+/** The way grows from its beginning to its end while the camera looks at the whole of it. */
+async function drawn(map: JafariMap, line: LngLat[], signal: AbortSignal) {
+  const STEPS = 26;
+  try {
+    for (let i = 1; i < STEPS && !still() && line.length > 3; i++) {
+      const k = i / STEPS;
+      map.setOverlay(ROUTE, wayOf(line.slice(0, Math.max(2, Math.ceil(line.length * k * k * (3 - 2 * k))))));
+      await wait(80, signal);
+    }
+  } catch {
+    // Stopped while it was growing: the way is whole all the same. For another request it is gone.
+    const { phase, stops } = nano.get();
+    if (phase !== 'done' || stops[0]?.key !== 'route') return;
+  }
+  map.setOverlay(ROUTE, wayOf(line));
+}
+
+/** The planet comes nearer and turns slowly before the first request. Who looks at a place keeps it. */
+let greeting: Playback | null = null;
+export function greet() {
+  const { map } = mapState.get();
+  if (!map || still() || nano.get().phase !== 'idle' || map.camera().zoom >= 3) return;
+  lift(map, 'line');
+  const c = map.camera();
+  const { width, height } = mapArea();
+  const mine = (greeting = map.play([{ zoom: Math.min(SPACE, Math.log2(Math.min(width, height * 0.8) / 198)), pitch: 0, bearing: 0, center: near([c.center[0] + 18, Math.max(-25, Math.min(25, c.center[1]))], c.center[0]), ms: 1900 }]));
+  let frames = 0;
+  const began = performance.now();
+  const count = () => {
+    if (greeting !== mine) return;
+    frames++;
+    requestAnimationFrame(count);
+  };
+  requestAnimationFrame(count);
+  // For a minute: a tablet that was left with it does not turn all night. A device that could not keep up with the approach is left in peace, so that writing stays quick.
+  void mine.done.then((how) => {
+    if (how !== 'finished' || greeting !== mine) return;
+    const slow = frames / ((performance.now() - began) / 1000) < 28;
+    nano.set({ calm: slow });
+    greeting = slow ? null : turn(map, 3, 60_000);
+  });
+}
+const greeted = () => {
+  greeting?.stop();
+  greeting = null;
+};
+
 /** From the words to the end of the show. `ready`: a plan or places that need no thinking. */
 /** `ask`: how it is kept, when that is known. `chosen`: what a name in it means, when that was asked. */
 /** `steps`: this is one of several orders of a request. */
@@ -495,7 +543,7 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
   run = mine;
   const { signal } = mine;
   const lang = settings.get().language;
-  nano.set({ ...START, open: true, down: nano.get().down, text, ask, steps, phase: 'thinking' });
+  nano.set({ ...START, open: true, calm: nano.get().calm, down: nano.get().down, text, ask, steps, phase: 'thinking' });
   document.documentElement.toggleAttribute('data-show', true);
   /** The rest is offered when the first thing is done. */
   const two = ready ? null : twoOf(wanted(text));
@@ -508,7 +556,11 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
   /** From a plan to the end of its show. */
   const carry = async (plan: Plan, known: readonly (Place | undefined)[] = [], light?: Light) => {
     const { topic } = plan;
+    nano.set({ got: [...new Set([...plan.places, ...(topic ? [nanoDict[lang].topics[topic]] : [])])] });
+    const shown = wait(still() || known.length ? 0 : 520, signal);
     const found = await Promise.all(plan.places.map((p, i) => known[i] ?? picked(p) ?? find(p, lang, topic, signal).catch((e) => (isAbort(e) ? Promise.reject(e) : null))));
+    // What was understood is seen for a moment, while it is being found.
+    await shown;
     if (signal.aborted) return;
     const places = found.filter((p) => p !== null);
     // What was added to the last request is what it is about: without it there is nothing new to show.
@@ -529,10 +581,20 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
     }
     if (plan.do === 'route' && places.length > 1) {
       const dataset = datasets.get().current!;
-      const r = await getRoute({ profile: 'car', points: places.map((p) => p.at), alternatives: 0, lang, avoid: [] }, dataset.id, signal).catch((e) => (isAbort(e) ? Promise.reject(e) : null));
+      let late = false;
+      const r = await getRoute({ profile: 'car', points: places.map((p) => p.at), alternatives: 0, lang, avoid: [] }, dataset.id, signal).catch((e) => {
+        if (isAbort(e)) throw e;
+        late = !(e instanceof ApiError) || e.status >= 500 || e.status === 429;
+        return null;
+      });
       if (signal.aborted) return;
+      // Not ready in time is not "there are no roads".
+      if (late) {
+        const { busy } = (await import('../../i18n/nano-road')).roadDict[lang];
+        return fail({ say: `${busy.title}. ${busy.text}` });
+      }
       if (!r?.routes[0]) return fail('noRoute');
-      map.setOverlay(ROUTE, { type: 'line', coordinates: r.routes[0].geometry, color: '#6ca8ff', width: 7, order: 21, outline: { color: '#0b1730', width: 2 } });
+      void drawn(map, r.routes[0].geometry, signal);
       await perform(map, [sceneOfRoute(r.routes[0], places, lang)], signal);
       return nano.set({ phase: 'done' });
     }
@@ -750,8 +812,6 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
       return;
     }
     asked = [text, read.plan, ask];
-    // The least of a pause: a planet that only twitches is worse than one that turns.
-    if (!ready) await wait(still() ? 0 : 500, signal);
     await carry(read.plan, ready?.known, ready?.light);
   } catch (e) {
     if (signal.aborted) return;
@@ -855,6 +915,7 @@ export function pause(on: boolean) {
 }
 /** Ends the show where it is. */
 export function leaveShow() {
+  greeted();
   run?.abort();
   run = null;
   playing?.stop();

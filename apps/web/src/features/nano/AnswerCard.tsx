@@ -11,6 +11,7 @@ import type { Place } from './facts';
 import { makeRoom } from './room';
 import FilmPanel from './FilmPanel';
 import Foot from './Foot';
+import { Rise } from './Aura';
 import { useFilm } from './film-store';
 import KeepButtons from './KeepButtons';
 import { again, halt, show } from './show';
@@ -61,10 +62,11 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
   const Lead = answer.lead;
   return (
     <article ref={card} className="nano__answer" data-model={answer.model || undefined}>
+      <span key={answer.title} className="nano__shine" aria-hidden />
       <div className="nano__scroll answer__scroll" tabIndex={0} role="group" aria-label={answer.title}>
         <div className="nano__title">
           {asked && <p>{asked}</p>}
-          <h2 aria-live="polite">{answer.title}</h2>
+          <h2 aria-live="polite"><Rise text={answer.title} /></h2>
         </div>
         {answer.model && (
           <p className="answer__model">

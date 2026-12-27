@@ -27,7 +27,7 @@ describe('requests about the way', () => {
     ['Когда выехать из Алматы, чтобы быть в Талгаре к 9 утра завтра?', { ...R, from: 'Алматы', to: 'Талгаре', by: { at: 540, ahead: 1 } }],
     ['Во сколько выйти из Алматы в Талгар, чтобы быть к девяти', { ...R, from: 'Алматы', to: 'Талгар', by: { at: 540, ahead: null } }],
     ['Алматыдан Талғарға сағат 9-ға жету үшін қашан шығу керек', { ...R, from: 'Алматы', to: 'Талғар', by: { at: 540, ahead: null } }],
-    ['when should I leave Almaty to be in Talgar by 9 am', { ...R, to: 'Talgar', by: { at: 540, ahead: null } }],
+    ['when should I leave Almaty to be in Talgar by 9 am', { ...R, from: 'Almaty', to: 'Talgar', by: { at: 540, ahead: null } }],
     ['what time should I leave to get from Almaty to Talgar by 18:30', { ...R, from: 'Almaty', to: 'Talgar', by: { at: 1110, ahead: null } }],
     ['погода по пути из Алматы в Астану', { ...R, from: 'Алматы', to: 'Астану', weather: true }],
     ['Алматыдан Астанаға жол бойындағы ауа райы', { ...R, from: 'Алматы', to: 'Астана', weather: true }],

@@ -27,6 +27,10 @@ export interface State {
   text: string;
   stops: readonly Stop[];
   index: number;
+  /** What was understood, before it is found: names and the topic. */
+  got: readonly string[];
+  /** The device is slow: nothing moves without need. */
+  calm: boolean;
   /** The camera has arrived and the words may come. */
   there: boolean;
   paused: boolean;
@@ -58,7 +62,7 @@ export interface Steps {
   /** The person has stopped before the next one. */
   held?: boolean;
 }
-export const START: State = { open: false, phase: 'idle', text: '', stops: [], index: 0, there: false, paused: false, versus: false, problem: null, ms: null, down: false, events: [], answer: null, ask: null, draft: '', next: null, steps: null };
+export const START: State = { open: false, phase: 'idle', text: '', got: [], calm: false, stops: [], index: 0, there: false, paused: false, versus: false, problem: null, ms: null, down: false, events: [], answer: null, ask: null, draft: '', next: null, steps: null };
 export const nano = createStore<State>(START);
 /** What was on the screen when the present request was said: "why this answer?" and "undo" are about it. */
 export const prior: { state: State } = { state: START };

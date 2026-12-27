@@ -23,7 +23,7 @@ const WATCH_WORD = /(?<!\p{L})(?:след(?:ить|и)|слежк\p{L}*|слеж
 const LIST = /(?:за\s+чем\s+(?:ты\s+|вы\s+|сейчас\s+)*(?:следи|наблюда)|что\s+(?:ты\s+|вы\s+|сейчас\s+)*(?:отслежива|наблюда)|(?:мои|список|покажи|какие)(?:\s+\p{L}+)?\s+наблюдени|нені\s+(?:сен\s+|қазір\s+)*(?:бақыла|қадағала)|бақылау(?:лар)?(?:ым)?\s*(?:тізім|көрсет)|what\s+(?:are\s+you|do\s+you)\s+(?:watch|monitor)|(?:my|list(?:\s+of)?|show|all)\s+(?:the\s+|my\s+)?watch(?:es|list))/iu;
 /** Others watch these; a watch of this kind knows only events of the Earth. */
 const OTHERS = /(?<!\p{L})(?:спутник|мкс|самол[её]т|рейс|борт|ракет|корабл|суд(?:но|на|ном)|поезд|автобус|камер|погод|солнц|лун|iss(?!\p{L})|satellite|plane|aircraft|flight|rocket|ship|vessel|train|bus|camera|weather|sun(?!\p{L})|moon|жерсерік|ұшақ|зымыран|кеме|пойыз|ауа\s+райы)/iu;
-const FILLER = /(?<!\p{L})(?:за|мне|меня|нас|пожалуйста|что-то|что-нибудь|чем-нибудь|опасн\p{L}*|событи\p{L}*|появ\p{L}*|будет|начн\p{L}*|возникн\p{L}*|нов\p{L}*|город\p{L}*|район\p{L}*|оқиға\p{L}*|қаупі|маған|қала\p{L}*|please|there|happens?|happening|anything|something|starts?|appears?|new|events?|city|for|on|over|the|me|any|болса|шықса|пайда|если|когда|как|только|when|if|about|туралы)(?!\p{L})/giu;
+const FILLER = /(?<!\p{L})(?:within|за|мне|меня|нас|пожалуйста|что-то|что-нибудь|чем-нибудь|опасн\p{L}*|событи\p{L}*|появ\p{L}*|будет|начн\p{L}*|возникн\p{L}*|нов\p{L}*|город\p{L}*|район\p{L}*|оқиға\p{L}*|қаупі|маған|қала\p{L}*|please|there|happens?|happening|anything|something|starts?|appears?|new|events?|city|for|on|over|the|me|any|болса|шықса|пайда|если|когда|как|только|when|if|about|туралы)(?!\p{L})/giu;
 
 const words = (s: string) => s.split(/[\s,;:!?«»"“”]+/).filter((w) => w && !STOP.has(w.toLowerCase()) && !SMALL.test(w.toLowerCase()));
 /** `null`: nothing is to be watched. */
@@ -43,7 +43,7 @@ export function readWatching(text: string, have: Have): WatchAsk | null {
   const asked = bare.replace(CLAUSE, ' ');
   const own = readAsk(asked, have) ?? (hazards.length ? null : readAsk(`${asked} под угрозой`, have));
   const far = KM.exec(plain);
-  const m = /(?:магнитуд\p{L}*|magnitude|(?<!\p{L})[mм])\s*(?:от|выше|больше|сильнее|above|over|of|from)?\s*(\d(?:[.,]\d)?)|сильнее\s+(\d(?:[.,]\d)?)/iu.exec(plain);
+  const m = /(?:магнитуд\p{L}*|magnitude|(?<!\p{L})[mм])\s*(?:от|выше|больше|сильнее|above|over|of|from)?\s*(\d(?:[.,]\d)?)|(?:сильнее|stronger\s+than|(?:above|over)(?=\s+\d(?:[.,]\d)?(?!\s*(?:km|kilomet|mile|\d))))\s+(\d(?:[.,]\d)?)/iu.exec(plain);
   const said = { hazards, km: far ? Number(far[1]!.replace(',', '.')) : null, magnitude: hazards.includes('quakes') && m ? Number((m[1] ?? m[2])!.replace(',', '.')) : null };
   if (own && own.is !== 'closest' && !own.sky) return { do: 'start', ...said, own, place: '' };
   let rest = bare.replace(KM, ' ').replace(m?.[0] ?? '\0', ' ');

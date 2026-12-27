@@ -309,6 +309,25 @@ const PEOPLE = 8;
 /** The longest way counts; of two alike the one where all together go less. */
 const worth = (times: readonly (number | null)[]) => (times.some((x) => x === null) ? Infinity : Math.max(...(times as number[])) + times.reduce<number>((a, b) => a + b!, 0) / times.length / 10);
 
+const TOO_FAR = 3_000_000;
+/** The large city from which the farthest of them is as near as can be, in a straight line. */
+async function halfway(d: Doing, who: readonly Point[]) {
+  const w = roadDict[d.lang];
+  const f = makeFormat(d.lang, t().units);
+  const { CITIES } = await import('./cities');
+  const far = (at: LngLat) => Math.max(...who.map((p) => haversine(p.at, at)));
+  const city = CITIES.reduce((a, b) => (far(b.at) < far(a.at) ? b : a));
+  const name = city.names[d.lang];
+  d.answer({
+    title: w.meetFar(name),
+    text: w.meetFarText(f.distance(far(city.at))),
+    rows: who.map((p) => ({ name: p.name, value: f.distance(haversine(p.at, city.at)), place: placeOf(p) })),
+    note: w.meetFarNote,
+    view: () => createElement(RoadView, { pins: [{ at: city.at, text: '★', label: name, main: true }, ...who.map((p, i) => ({ at: p.at, text: letter(i), label: p.name }))] }),
+  });
+  await look(d, [...who.map((p) => p.at), city.at]);
+}
+
 async function meet(d: Doing, ask: Extract<RoadAsk, { kind: 'meet' }>) {
   const w = roadDict[d.lang];
   const f = makeFormat(d.lang, t().units);
@@ -331,6 +350,8 @@ async function meet(d: Doing, ask: Extract<RoadAsk, { kind: 'meet' }>) {
   }
   const profile = ask.profile ?? 'car';
   const homes = who.map((p) => p.at);
+  // Of ways across the world there is nothing to count: nobody drives them to meet.
+  if (homes.some((a) => homes.some((b) => haversine(a, b) > TOO_FAR))) return halfway(d, who);
   const [xs, ys] = [homes.map((p) => p[0]), homes.map((p) => p[1])];
   let box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] as [number, number, number, number];
   // Two houses on one street are a line, and the best place may be beside it.

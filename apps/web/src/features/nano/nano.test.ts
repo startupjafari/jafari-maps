@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { nanoDict } from '../../i18n/nano';
 import type { Happening } from '../command/model';
 import type { Hit } from '../../lib/api';
-import { bestForm, likeliest, squareAround } from './facts';
+import { bestForm, calledSo, likeliest, squareAround } from './facts';
 import { forms, guess, topicOf, understand } from './plan';
 import { apart, heading, layersOf, near, shotsOf } from './show';
 
@@ -153,4 +153,14 @@ describe('the planet that waits', () => {
     expect(discOf(flat(5000), 1280, 720)).toBeNull();
     expect(discOf(flat(NaN), 1280, 720)).toBeNull();
   });
+});
+
+it('a country is not taken for a town that is called almost so', () => {
+  const hit = (name: string, cls: string, score: number) => ({ id: name, name, class: cls, score, position: [0, 0], bbox: null }) as unknown as Hit;
+  const hits = [hit('Бразилиа', 'city', 0.95), hit('Бразилия', 'country', 0.94)];
+  expect(calledSo(['Бразилия'], true, hits)?.class).toBe('country');
+  // Asked in another language than that of the map.
+  expect(calledSo(['Brazil'], true, hits)?.class).toBe('country');
+  expect(calledSo(['Бразилиа'], false, hits)).toBeUndefined();
+  expect(calledSo(['Париж'], false, [hit('Париж', 'city', 0.99), hit('Парижская', 'station', 0.9)])).toBeUndefined();
 });

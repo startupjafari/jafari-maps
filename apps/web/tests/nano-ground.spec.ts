@@ -74,6 +74,8 @@ test('a plot is drawn, dug to a level and measured again when that changes', asy
 test('two points give a way that can be priced anew, and an old server is told so', async ({ page }) => {
   await open(page);
   await ask(page, 'проложи кабель');
+  // As above: until the first frames are drawn a press is too long for a click.
+  await page.waitForTimeout(4000);
   await press(page, [[700, 250], [900, 420]]);
   await expect(heading(page)).toContainText('Трасса кабеля', { timeout: 20_000 });
   await card(page).getByLabel('Каждые 10 % уклона').fill('0');

@@ -8,7 +8,7 @@ import { dayTime, num } from '../../i18n/plural';
 import { makeFormat } from '../../i18n/quantities';
 import { unitName } from '../../i18n/units';
 import { t } from '../../i18n';
-import { api, ApiError, getElevations, getFeature, getRoute, isAbort, nearestSettlement, search } from '../../lib/api';
+import { api, getElevations, getFeature, getRoute, isAbort, nearestSettlement, search } from '../../lib/api';
 import { getForecast, getMarks, nameOf } from '../../lib/catalog';
 import { datasets } from '../../lib/data';
 import { distance, haversine } from '../../lib/geo';
@@ -17,8 +17,8 @@ import { type EventSource, getEventMarks, getFeed, getSummary, type Happening, t
 import { catalogStore } from '../layers/store';
 import { sky } from '../sky/store';
 import { fieldOf, modelsOf } from '../weather/store';
-import { CITIES, citiesOf, type City, GIANTS, isIn } from './cities';
-import { countries, eventName, eventsNear, type Fact, factsOf, factText, find, forecastAt, isLake, isSummit, magnitude, peopleIn, type Place, squareAround, WORLD_STATISTICS } from './facts';
+import { CITIES, citiesOf, type City, GIANTS, GREATEST, isIn } from './cities';
+import { countries, eventName, eventsNear, type Fact, factsOf, factText, find, forecastAt, isLake, isSummit, magnitude, peopleIn, type Place, squareAround, twice, WORLD_STATISTICS } from './facts';
 import { isChosen } from './doubt';
 import type { Told } from './known';
 import { ahead, DANGERS, type Event, FALLS, type Hour, hoursOf, judge, type Known, outing, outlook, pack } from './judge';
@@ -58,18 +58,6 @@ const minus = (s: string) => s.replace('-', '−');
 const degrees = (l: Language, v: number) => minus(`${num(l, Math.round(v) || 0)}${NB}°C`);
 const amount = (l: Language, v: number, unit: string, digits = 0) => minus(`${num(l, v, digits)}${NB}${unitName(unit, l)}`);
 const asPlace = (name: string, at: LngLat, cls = 'city'): Place => ({ name, at, class: cls, bounds: null, land: null });
-/** The server of the whole world is sometimes busy for a moment; a country it has only begun to read is then not found either. */
-async function twice<T>(ask: () => Promise<T>, busy: readonly number[] = [503]): Promise<T> {
-  for (const pause of [700, 2000, 4000]) {
-    try {
-      return await ask();
-    } catch (e) {
-      if (!(e instanceof ApiError) || !busy.includes(e.status)) throw e;
-      await new Promise((r) => setTimeout(r, pause));
-    }
-  }
-  return ask();
-}
 
 // ------------------------------------------------------------------- places --
 const plain = (s: string) => s.toLowerCase().replace(/ё/g, 'е').replace(/[’'.]/g, '').replace(/[-—\s]+/g, ' ').trim();
@@ -281,16 +269,22 @@ export async function residents(name: string, at: LngLat | null, d: Doing): Prom
 async function largest(list: readonly City[], where: string, q: { n: number }, d: Doing): Promise<Said> {
   const { lang } = d;
   const say = answersDict[lang];
-  // Every city takes two requests: of a long list only the giants can be the largest.
-  const some = list.length > 20 ? list.filter((c) => GIANTS.has(c.names.en)) : list;
-  // A city that did not answer may be the largest: then nothing is said at all.
+  // Of a long list only the giants can be the largest, and most of them have no number on the map: they are measured by the same square.
+  const world = list === CITIES;
+  const wide = new Set(list.map((c) => c.land)).size > 1;
+  const some = wide ? list.filter((c) => (world ? GREATEST : GIANTS).has(c.names.en)) : list;
   const found: { c: City; n: number }[] = [];
   for (let i = 0; i < some.length; i += 3)
-    found.push(...(await Promise.all(some.slice(i, i + 3).map((c) => residents(c.names[lang], c.at, d).then((r) => (r ? [{ c, n: r.n }] : []))))).flat());
+    found.push(...(await Promise.all(some.slice(i, i + 3).map(async (c) => {
+      const n = wide ? await peopleIn(c.at, 50, d.signal) : (await residents(c.names[lang], c.at, d))?.n;
+      return n ? [{ c, n }] : [];
+    }))).flat());
+  // One that did not answer may be the largest.
+  if (wide && found.length < some.length) throw new NoData();
   found.sort((a, b) => b.n - a.n);
   if (found.length < 3) throw new NoData();
   const rows = found.slice(0, rowsFor(q.n, found.length)).map(({ c, n }) => ({ name: c.names[lang], value: num(lang, n), place: asPlace(c.names[lang], c.at) }));
-  return { answer: { title: `${say.cities.people}: ${rows[0]!.name}, ${rows[0]!.value}`, text: [where, say.of(num(lang, found.length))].join('. '), rows, note: say.peopleNote }, places: rows.slice(0, 3).map((r) => r.place) };
+  return { answer: { title: `${say.cities.people}: ${rows[0]!.name}, ${rows[0]!.value}`, text: [where, say.of(num(lang, found.length))].join('. '), rows, note: wide ? say.squareNote : say.peopleNote }, places: rows.slice(0, 3).map((r) => r.place) };
 }
 
 const skyWord = (c: number | null, w: AnswersDict['weather']) => (c === null ? '' : c < 25 ? w.clear : c < 80 ? w.cloudy : w.overcast);

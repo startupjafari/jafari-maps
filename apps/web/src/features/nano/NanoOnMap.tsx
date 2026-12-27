@@ -1,6 +1,6 @@
-import type { Language, LngLat } from '@jafari/maps';
+import type { Language } from '@jafari/maps';
 import { Button, IconButton } from '@jafari/maps-ui';
-import { ArrowUp, Download, FileText, Pause, Play, RotateCcw, SkipForward, Sparkles, X } from 'lucide-react';
+import { Activity, ArrowUp, Columns2, Download, FileText, Flame, Landmark, type LucideIcon, Mountain, Pause, Play, RotateCcw, Satellite, SkipForward, X } from 'lucide-react';
 import { type CSSProperties, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLang } from '../../i18n';
 import { nanoDict } from '../../i18n/nano';
@@ -13,14 +13,16 @@ import { useMap } from '../../map/controller';
 import { followCatalog } from '../layers/store';
 import { dropReport, useReport } from '../report/store';
 import AnswerCard from './AnswerCard';
+import { Aura, Flash, launch, Orb, Rise, useBeacon } from './Aura';
 import { type Fact, factText } from './facts';
 import FilmPanel from './FilmPanel';
 import Foot from './Foot';
 import { isFilming, useFilm } from './film-store';
+import Ideas from './Ideas';
 import KeepButtons, { SavedList } from './KeepButtons';
 import Next from './Next';
 import { samplesOf } from './samples';
-import { again, closeNano, halt, isMoving, leaveShow, openLinked, pause, show, skip } from './show';
+import { again, closeNano, greet, halt, isMoving, leaveShow, openLinked, pause, show, skip } from './show';
 import OwnFile, { OwnOnMap, OwnPlate } from './OwnFile';
 import { loadDesk, useDesk } from './self-desk';
 import Steps from './Steps';
@@ -49,12 +51,14 @@ function Nano() {
   const phase = useNano((s) => s.phase);
   const answer = useNano((s) => s.answer);
   const steps = useNano((s) => s.steps !== null);
+  const calm = useNano((s) => s.calm);
   const d = nanoDict[useLang()];
   useEffect(followCatalog, []);
   useEffect(() => {
     // Wakes the model while the request is being written.
     api<{ ready: boolean }>('/assistant').then((a) => nano.set({ down: !a.ready }), () => nano.set({ down: true }));
     void loadDesk();
+    greet();
     return () => {
       leaveShow();
       dropReport();
@@ -76,7 +80,9 @@ function Nano() {
   const filming = useFilm((s) => s.step === 'preparing');
   const busy = phase === 'thinking' || phase === 'looking' || filming;
   return (
-    <section className="nano" data-phase={phase} aria-label={d.title}>
+    <section className="nano" data-phase={phase} data-calm={calm || undefined} aria-label={d.title}>
+      <Aura />
+      <Flash />
       <OwnOnMap />
       {busy && <Waiting />}
       <div className="nano__body">
@@ -92,6 +98,9 @@ function Nano() {
   );
 }
 
+/** In the order of the examples. */
+const SAMPLE: readonly [LucideIcon, string][] = [[Activity, '#ff7a6b'], [Mountain, '#7fd4ff'], [Flame, '#ff9b54'], [Landmark, '#35c99a'], [Columns2, '#8f7bff'], [Satellite, '#6ca8ff']];
+
 function Ask() {
   const lang = useLang();
   const d = nanoDict[lang];
@@ -100,6 +109,7 @@ function Ask() {
   const [text, setText] = useState(() => draft || misheard());
   useEffect(() => void (draft && setText(draft)), [draft]);
   const field = useRef<HTMLTextAreaElement>(null);
+  const form = useRef<HTMLFormElement>(null);
   useEffect(() => field.current?.focus({ preventScroll: true }), []);
   // Three lines are seen while they are written; browsers that do not grow a field by themselves are told how high it is.
   useLayoutEffect(() => {
@@ -113,6 +123,7 @@ function Ask() {
     if (!what) return;
     // The line stays while the camera moves: the next word may be said at once.
     setText('');
+    launch(what, form.current);
     void show(what);
   };
   return (
@@ -120,13 +131,14 @@ function Ask() {
       {draft && draft === text && <p className="nano__note" role="status">{keepDict[lang].linked}</p>}
       {problem && <p className="nano__problem" role="alert">{typeof problem === 'string' ? d[problem] : 'say' in problem ? problem.say : d.notFound(problem.missing)}</p>}
       <form
+        ref={form}
         className="nano__line"
         onSubmit={(e) => {
           e.preventDefault();
           send();
         }}
       >
-        <Sparkles size={20} aria-hidden />
+        <Orb />
         <textarea
           ref={field}
           id="nano-input"
@@ -145,7 +157,10 @@ function Ask() {
         />
         <OwnFile />
         <VoiceButtons
-          send={(what) => void show(what)}
+          send={(what) => {
+            launch(what, form.current);
+            void show(what);
+          }}
           draft={(what) => {
             setText(what);
             field.current?.focus();
@@ -162,13 +177,24 @@ function Ask() {
         <>
           <SavedList />
           <ul className="nano__samples" aria-label={d.examples}>
-            {samplesOf(lang).map(({ text, ready }) => (
-              <li key={text}>
-                <button type="button" onClick={() => void show(text, ready)}>
-                  {text}
-                </button>
-              </li>
-            ))}
+            {samplesOf(lang).map(({ text, ready }, i) => {
+              const [Icon, hue] = SAMPLE[i]!;
+              return (
+                <li key={text}>
+                  <button
+                    type="button"
+                    style={{ '--hue': hue, '--i': i } as CSSProperties}
+                    onClick={() => {
+                      launch(text, form.current);
+                      void show(text, ready);
+                    }}
+                  >
+                    <Icon size={18} aria-hidden />
+                    {text}
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </>
       )}
@@ -191,7 +217,8 @@ function Words() {
   const last = [...stops].reverse().find((s) => s.place)?.place;
   return (
     <div className="nano__words" data-there={there || undefined}>
-      <div className="nano__scroll">
+      <span key={stop.key} className="nano__shine" aria-hidden />
+      <div className="nano__scroll" tabIndex={0} role="group" aria-label={stop.title}>
       {done && versus ? (
         <>
           <div className="nano__title">
@@ -214,13 +241,23 @@ function Words() {
               {stop.sub}
               {stops.length > 1 && !done && <span className="jm-num"> · {d.step(index + 1, stops.length)}</span>}
             </p>
-            <h2 aria-live="polite">{stop.title}</h2>
+            <h2 aria-live="polite"><Rise text={stop.title} /></h2>
           </div>
           {there && stop.say && <p className="nano__say">{stop.say}</p>}
           {there && stop.facts.length > 0 && <Facts key={`${stop.key} facts`} facts={stop.facts} />}
           {there && stop.note && <p className="nano__source">{stop.note}</p>}
         </>
       )}
+      {!done && stops.length > 1 && (
+        <ol className="road" aria-hidden>
+          {stops.map((s, i) => (
+            <li key={s.key} data-state={i < index ? 'done' : i === index ? 'now' : 'later'}>
+              {s.title}
+            </li>
+          ))}
+        </ol>
+      )}
+      {(done || (there && stops.length === 1)) && !filming && !busy && !stop.place?.facts && <Ideas place={last ?? undefined} asked={text} />}
       <Foot />
       {making.step && <p className="nano__making" role="status">{making.step === 'ready' ? d.pdf.ready : making.step === 'failed' ? d.pdf.failed : d.pdf[making.step]}</p>}
       </div>
@@ -257,20 +294,6 @@ function Words() {
       </div>
     </div>
   );
-}
-
-/** A light on the ground where the camera leads to. */
-function useBeacon(at: LngLat | null) {
-  const map = useMap();
-  const [lon, lat] = at ?? [];
-  useEffect(() => {
-    if (!map || lon === undefined || lat === undefined) return;
-    const element = document.createElement('span');
-    element.className = 'nano__beacon';
-    element.setAttribute('aria-hidden', 'true');
-    const marker = map.addMarker({ position: [lon, lat], element, anchor: 'center' });
-    return () => marker.remove();
-  }, [map, lon, lat]);
 }
 
 async function reportOn(place: NonNullable<Stop['place']>) {

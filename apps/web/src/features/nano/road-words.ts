@@ -165,7 +165,9 @@ function endsIn(rest: string, kazakh: boolean): { from: string | null; to: strin
 }
 
 /** Reads a request about the way; `null`: it is another one. `on`: a way stands on the map now, and short words are about it. */
-export function readRoadText(text: string, on: boolean): RoadAsk | null {
+export function readRoadText(said: string, on: boolean): RoadAsk | null {
+  // "Leave Almaty to be in Talgar by nine" is a way from Almaty.
+  const text = said.replace(/(?<!\p{L})leave\s+(?!from(?!\p{L}))(\p{Lu}.*?)\s+(?:to|and)\s+(?:be|get|arrive|reach)\s+(?:in|at|to)\s+/iu, (whole, town: string) => (/^\p{Lu}/u.test(town) ? `leave from ${town} to ` : whole));
   let rest = ` ${text.replace(/[\u00A0?!]/g, ' ').replace(/\s+/g, ' ')} `;
   const kazakh = /[әғқңөұүһі]/iu.test(text);
   const take = (r: string | RegExp, by = ' , '): RegExpExecArray | null => {

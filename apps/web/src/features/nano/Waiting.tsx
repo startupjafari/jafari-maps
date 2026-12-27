@@ -1,7 +1,7 @@
 import type { JafariMap } from '@jafari/maps';
 import { IconButton } from '@jafari/maps-ui';
-import { X } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { MapPin, X } from 'lucide-react';
+import { type CSSProperties, useEffect, useRef } from 'react';
 import { useLang } from '../../i18n';
 import { nanoDict } from '../../i18n/nano';
 import { filmDict } from '../../i18n/nano-film';
@@ -26,6 +26,7 @@ export default function Waiting() {
   const d = nanoDict[useLang()];
   const map = useMap();
   const text = useNano((s) => s.text);
+  const got = useNano((s) => s.got);
   const looking = useNano((s) => s.phase === 'looking');
   const filming = useFilm((s) => s.step === 'preparing');
   const f = filmDict[useLang()];
@@ -73,6 +74,16 @@ export default function Waiting() {
       <div className="wait__words">
         <p className="nano__said">{text}</p>
         <p role="status">{filming ? f.preparing : looking ? d.looking : d.thinking}</p>
+        {got.length > 0 && (
+          <ul className="wait__got">
+            {got.map((name, i) => (
+              <li key={name} style={{ '--i': i } as CSSProperties}>
+                <MapPin size={15} aria-hidden />
+                {name}
+              </li>
+            ))}
+          </ul>
+        )}
         <IconButton label={d.stop} icon={X} onClick={halt} />
       </div>
     </div>

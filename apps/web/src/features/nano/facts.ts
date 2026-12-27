@@ -4,7 +4,7 @@ import { mindDict } from '../../i18n/nano-mind';
 import { num } from '../../i18n/plural';
 import { nearDict } from '../../i18n/nano-near';
 import { unitName } from '../../i18n/units';
-import { type FeatureCard, getElevations, getFeature, type Hit, search } from '../../lib/api';
+import { ApiError, type FeatureCard, getElevations, getFeature, type Hit, search } from '../../lib/api';
 import { getAround } from '../../lib/around';
 import { getForecast, getMarks, getThing, type PointForecast } from '../../lib/catalog';
 import { datasets } from '../../lib/data';
@@ -57,6 +57,15 @@ export const likeliest = (hits: readonly Hit[]): Hit | undefined => {
   if (!first || NOTABLE.has(first.class)) return first;
   return hits.find((h) => NOTABLE.has(h.class) && h.score > first.score - 0.05) ?? first;
 };
+
+/** "Бразилия" is the country, although the index holds its capital "Бразилиа" for as good: who is called just so goes before who is called almost so. */
+export function calledSo(names: readonly string[], land: boolean, hits: readonly Hit[]): Hit | undefined {
+  const same = (h: Hit) => names.some((n) => plain(n) === plain(h.name));
+  const best = hits[0]?.score ?? 0;
+  if (land) return hits.find((h) => h.class === 'country' && h.score > best - 0.1);
+  return hits[0] && !same(hits[0]) ? hits.find((h) => NOTABLE.has(h.class) && h.score > best - 0.05 && same(h)) : undefined;
+}
+const plain = (s: string) => s.toLowerCase().replace(/ё/g, 'е');
 
 const DAY = 86_400_000;
 export const WORLD_STATISTICS = 'world-statistics';
@@ -130,7 +139,7 @@ export async function find(name: string, lang: Language, topic: Topic | null, si
     const lists = await Promise.all(others.map((q) => ask(q).catch(() => [])));
     hits = bestForm([as!, ...others], [hits, ...lists]);
   }
-  const hit = (topic === 'volcanoes' && hits.find(isSummit)) || likeliest(hits);
+  const hit = (topic === 'volcanoes' && hits.find(isSummit)) || calledSo([name, ...forms(name)], namedAs(name)?.is === 'land', hits) || likeliest(hits);
   if (!hit) return null;
   const place: Place = { name: hit.name || name, at: hit.position, class: hit.class, bounds: hit.bbox, land: null, id: hit.id };
   if (isSummit(hit)) {
@@ -156,7 +165,7 @@ export async function forecastAt(at: LngLat, signal: AbortSignal): Promise<Point
 export async function peopleIn(at: LngLat, km: number, signal: AbortSignal): Promise<number | null> {
   const dataset = datasets.get().current;
   if (!dataset) return null;
-  const a = await getHexes({ dataset: dataset.id, bbox: squareAround(at, km), resolution: km > 10 ? 6 : 8, measure: 'population', layers: {}, words: {} }, signal).catch(() => null);
+  const a = await twice(() => getHexes({ dataset: dataset.id, bbox: squareAround(at, km), resolution: km > 10 ? 6 : 8, measure: 'population', layers: {}, words: {} }, signal)).catch(() => null);
   return a && a.sources.length && !a.partial ? a.total : null;
 }
 
@@ -217,15 +226,28 @@ const TOWNS = new Set(['city', 'town', 'village', 'hamlet', 'suburb']);
 /** A lake is as wide as a region, but it has numbers of its own. */
 export const isLake = (p: Place) => WATER.has(p.class) || (!!p.wide && NAMED.some((n) => n.is === 'lake' && n.at && n.at[0] === p.at[0] && n.at[1] === p.at[1]));
 /** What stands on the map under this name just there. */
+/** The server of the whole world is sometimes busy for a moment; a country it has only begun to read is then not found either. */
+export async function twice<T>(ask: () => Promise<T>, busy: readonly number[] = [429, 503]): Promise<T> {
+  for (const pause of [700, 2000, 4000]) {
+    try {
+      return await ask();
+    } catch (e) {
+      if (!(e instanceof ApiError) || !busy.includes(e.status)) throw e;
+      await new Promise((r) => setTimeout(r, pause));
+    }
+  }
+  return ask();
+}
+/** A lake is its shores and not a point of the same name; of towns the best match, for a part of London has an outline and London has none. */
 async function onMap(p: Place, classes: ReadonlySet<string>, lang: Language, signal: AbortSignal): Promise<FeatureCard | null> {
   const dataset = datasets.get().current?.id;
   if (!dataset) return null;
-  if (p.id && classes.has(p.class)) return getFeature(dataset, p.id, lang, p.at, signal);
+  if (p.id && classes.has(p.class)) return twice(() => getFeature(dataset, p.id!, lang, p.at, signal));
   const near = p.bounds ?? squareAround(p.at, 120);
   const bare = p.name.replace(/^(?:озеро|lake)\s+|\s+(?:көлі|lake)$/gi, '');
-  const lists = await Promise.all([...new Set([p.name, bare])].map((q) => search({ q, lang, limit: 8, dataset, bbox: near }, signal)));
-  const hit = lists.flat().filter((h) => /^[nwr]\d/.test(h.id) && classes.has(h.class) && h.score > LEAST).sort((a, b) => Number(!!b.bbox) - Number(!!a.bbox) || b.score - a.score)[0];
-  return hit ? getFeature(dataset, hit.id, lang, hit.position, signal) : null;
+  const lists = await Promise.all([...new Set([p.name, bare])].map((q) => twice(() => search({ q, lang, limit: 8, dataset, bbox: near }, signal))));
+  const hit = lists.flat().filter((h) => /^[nwr]\d/.test(h.id) && classes.has(h.class) && h.score > LEAST).sort((a, b) => (classes === TOWNS ? 0 : Number(!!b.bbox) - Number(!!a.bbox)) || b.score - a.score)[0];
+  return hit ? twice(() => getFeature(dataset, hit.id, lang, hit.position, signal)) : null;
 }
 /** "Alaköl", "Lake Alakol" and "Alakol" are one name. */
 export const bareLake = (n: string) => n.normalize('NFD').replace(/[\u0300-\u036f']/g, '').toLowerCase().replace(/^(?:lake|lago|lac) | lake$/g, '').trim();

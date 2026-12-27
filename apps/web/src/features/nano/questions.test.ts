@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { nanoDict } from '../../i18n/nano';
-import { CITIES, citiesOf, GIANTS, isIn } from './cities';
+import { CITIES, citiesOf, GIANTS, GREATEST, isIn } from './cities';
 import { readQuestionText } from './questions';
 
 vi.hoisted(() => Object.assign(globalThis, { matchMedia: () => ({ matches: false, addEventListener() {} }) }));
@@ -103,5 +103,7 @@ describe('cities', () => {
       expect((['africa', 'europe', 'asia', 'north', 'south', 'oceania'] as const).filter((p) => isIn(c.land, p)), c.land).toHaveLength(1);
     }
     expect(CITIES.filter((c) => GIANTS.has(c.names.en))).toHaveLength(GIANTS.size);
+    expect([...GREATEST].filter((c) => !GIANTS.has(c))).toEqual([]);
+    for (const p of ['africa', 'europe', 'asia', 'north', 'south', 'oceania'] as const) expect(CITIES.filter((c) => GIANTS.has(c.names.en) && isIn(c.land, p)).length, p).toBeGreaterThan(4);
   });
 });

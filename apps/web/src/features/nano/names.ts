@@ -42,9 +42,18 @@ export interface Named {
   /** Of a country: two letters. */
   code?: string;
   city?: City;
-  /** Named by the user, in "Places": it hides whatever else is called so. */
+  /** A point on the ground and not a city: named by the user, in "Places", where it hides whatever else is called so, or a landmark. */
   own?: boolean;
+  /** The city of a landmark, by its Russian name. */
+  inside?: string;
 }
+
+/** What people go to see in a city, where it stands and which city it is in: the index has copies of the famous ones all over the world. */
+const LANDMARKS =
+  'Эйфелева башня/Эйфель мұнарасы/Eiffel Tower>Париж 2.2945 48.8583;Лувр//Louvre>Париж 2.3376 48.8606;Нотр-Дам,Собор Парижской Богоматери//Notre-Dame,Notre Dame>Париж 2.3499 48.853;Триумфальная арка в Париже//Arc de Triomphe>Париж 2.295 48.8738;Биг-Бен//Big Ben>Лондон -0.1246 51.5007;Букингемский дворец/Букингем сарайы/Buckingham Palace>Лондон -0.1419 51.5014;Тауэрский мост//Tower Bridge>Лондон -0.0754 51.5055;' +
+  'Колизей//Colosseum,Coliseum>Рим 12.4922 41.8902;Саграда Фамилия//Sagrada Familia>Барселона 2.1744 41.4036;Акрополь//Acropolis,Parthenon>Афины 23.7265 37.9715;Бранденбургские ворота/Бранденбург қақпасы/Brandenburg Gate>Берлин 13.3777 52.5163;Красная площадь/Қызыл алаң/Red Square>Москва 37.6208 55.7539;Московский Кремль/Мәскеу Кремлі/Moscow Kremlin>Москва 37.6175 55.752;Эрмитаж//Hermitage Museum>Санкт-Петербург 30.3146 59.9398;' +
+  'Статуя Свободы,Статуя свободы/Бостандық мүсіні/Statue of Liberty>Нью-Йорк -74.0445 40.6892;Таймс-сквер//Times Square>Нью-Йорк -73.9855 40.758;Мост Золотые Ворота//Golden Gate Bridge,Golden Gate>Сан-Франциско -122.4783 37.8199;Статуя Христа-Искупителя,Христос-Искупитель//Christ the Redeemer>Рио-де-Жанейро -43.2105 -22.9519;Сиднейский оперный театр/Сидней опера театры/Sydney Opera House>Сидней 151.2153 -33.8568;' +
+  'Бурдж-Халифа//Burj Khalifa>Дубай 55.2744 25.1972;Голубая мечеть/Көк мешіт/Blue Mosque>Стамбул 28.9768 41.0054;Айя-София/Әйя София/Hagia Sophia>Стамбул 28.98 41.0086;Байтерек/Бәйтерек/Baiterek,Bayterek>Астана 71.4304 51.1283;Хан Шатыр/Хан Шатыр/Khan Shatyr>Астана 71.4037 51.1325;Тадж-Махал/Тәж-Махал/Taj Mahal>Агра 78.0421 27.1751;Запретный город//Forbidden City>Пекин 116.3972 39.9169;Регистан//Registan>Самарканд 66.9749 39.6547';
 
 /** The towns of Kazakhstan and the larger ones of Russia, that are mostly typed in small letters. */
 const TOWNS =
@@ -82,6 +91,10 @@ export const NAMED: readonly Named[] = [
   ...CITIES.map((c): Named => ({ names: { ru: [c.names.ru], kk: [c.names.kk], en: [c.names.en] }, at: c.at, bounds: null, is: 'city', city: c })),
   // They are looked for by their own table; here only their names count.
   ...SUMMITS.map((s): Named => ({ names: { ru: [s.names.ru], kk: [s.names.kk], en: [s.names.en] }, at: null, bounds: null, is: 'sight' })),
+  ...LANDMARKS.split(';').map((s): Named => {
+    const [names, inside, lon, lat] = /^(.*)>(.+) (-?[\d.]+) (-?[\d.]+)$/.exec(s)!.slice(1) as [string, string, string, string];
+    return { names: split(names), at: [Number(lon), Number(lat)], bounds: null, is: 'sight', own: true, inside };
+  }),
   ...`${MORE};${TOWNS}`.split(';').map((s): Named => ({ names: split(s), at: null, bounds: null, is: 'sight' })),
 ];
 /** What else people call them; the value is one of the names above. */
@@ -160,7 +173,7 @@ const PLAIN = new Set(['шу', 'чу', 'косшы', 'находка', 'нахо
 const SAFE = new Set(['рим', 'перу', 'иран', 'пермь', 'урал', 'уфа', 'тула', 'чита', 'нил', 'семей', 'lima', 'agra', 'goa', 'jordan', 'georgia', 'victoria', 'america', 'amazon', 'mali', 'гоа', 'perm', 'берн', 'bern', 'york', 'йорк', 'togo', 'рио']);
 
 /** Plain words that look like a name with an ending, found by reading all texts of the application and its documents. */
-const WORDS = /^(?:қосшы|косшы|ақша\S*|акша\S*|спартак\S*|тұрған\S*|турган\S*|орбит\S*|қаланы\S*|бәр[іи]\S*|қалад\S*|қалған|қатад\S*|қатар\S*|мақсат\S*|түрін\S*|мәлімет\S*|мәнін\S*|берген(?!а$|е$|у$|ом$)\S*|алмады|алатын\S*|ғана|самое|самоа?м|врем[её]н\S*|котор\S*|аралы\S*|тарту\S*|төмен\S*|басқан\S*|батқан\S*|байқа[пу]\S*|баған\S*|машин\S*|грязн\S*|грузов|грузом|грузит|қара(?:ған|ғанда|йды|у)|қанша\S*|астына|медиан\S*|медина|median|дольше|больш\S*|пользу|нужн\S*|нижн(?:его|ему|ем|ее|ей)|дель|делит\S*|делал\S*|сочини\S*|далаға|балам\S*|каков\S*|экватор\S*|equator|мост\S*|канал\S*|порту|октав\S*|inland|german|мили|маленьк\S*|пари|парим|лидер\S*|варя|нарядн\S*|болон\S*|банк\S*|венок)$/i;
+const WORDS = /^(?:ангел\S*|қосшы|косшы|ақша\S*|акша\S*|спартак\S*|тұрған\S*|турган\S*|орбит\S*|қаланы\S*|бәр[іи]\S*|қалад\S*|қалған|қатад\S*|қатар\S*|мақсат\S*|түрін\S*|мәлімет\S*|мәнін\S*|берген(?!а$|е$|у$|ом$)\S*|алмады|алатын\S*|ғана|самое|самоа?м|врем[её]н\S*|котор\S*|аралы\S*|тарту\S*|төмен\S*|басқан\S*|батқан\S*|байқа[пу]\S*|баған\S*|машин\S*|грязн\S*|грузов|грузом|грузит|қара(?:ған|ғанда|йды|у)|қанша\S*|астына|медиан\S*|медина|median|дольше|больш\S*|пользу|нужн\S*|нижн(?:его|ему|ем|ее|ей)|дель|делит\S*|делал\S*|сочини\S*|далаға|балам\S*|каков\S*|экватор\S*|equator|мост\S*|канал\S*|порту|октав\S*|inland|german|мили|маленьк\S*|пари|парим|лидер\S*|варя|нарядн\S*|болон\S*|банк\S*|венок)$/i;
 
 export interface Spotted {
   /** As the map calls it in the language of the request. */
@@ -211,7 +224,14 @@ export function spot(text: string): Spotted[] {
   for (const m of text.matchAll(/(?<![\p{L}-])(\p{Lu}[\p{L}-]+)\s+облыс(\p{L}*)/gu)) if (!/^(?:Батыс|Шығыс|Солтүстік|Оңтүстік)/.test(m[1]!)) add(`${m[1]} облысы`, m.index, m.index + m[0].length);
   // "mount rainier", also when nobody has told of it.
   for (const m of text.matchAll(/(?<!\p{L})(?:mount|mt\.?)\s+(?!of |of$)(\p{L}{3,})/giu)) if (!out.some((p) => p.start < m.index + m[0].length && p.end > m.index)) add(`Mount ${m[1]![0]!.toUpperCase()}${m[1]!.slice(1)}`, m.index, m.index + m[0].length);
-  return out.sort((a, b) => a.start - b.start);
+  out.sort((a, b) => a.start - b.start);
+  // "Tower Bridge, London", "Париждегі Эйфель мұнарасы": one place.
+  for (let i = out.length - 1; i > 0; i--) {
+    const [a, b] = [out[i - 1]!, out[i]!];
+    const sight = a.of.inside && b.of.names.ru.includes(a.of.inside) ? a : b.of.inside && a.of.names.ru.includes(b.of.inside) ? b : null;
+    if (sight && /^\s*,?\s*(?:(?:в|во|in)\s+)?$/i.test(text.slice(a.end, b.start))) out.splice(i - 1, 2, { ...sight, start: a.start, end: b.end });
+  }
+  return out;
 }
 function spotNames(text: string): Spotted[] {
   const { by } = indexed();
@@ -236,7 +256,8 @@ function spotNames(text: string): Spotted[] {
     const last = tokens[i + best.n - 1]!;
     const before = tokens[i - 1]?.low;
     // "Mount Kenya" is not the country.
-    if (best.e.of.is === 'land' && /^(?:mount|mt|гор[аыуе])$/.test(before ?? '')) {
+    // … and "the mountains of France" are not a mountain that is called so.
+    if (best.e.of.is === 'land' && /^(?:mount|mt|гор[аыуе])$/.test(before ?? '') && (before !== 'горы' || !best.off)) {
       const name = `${tokens[i - 1]!.text[0]!.toUpperCase()}${tokens[i - 1]!.text.slice(1)} ${best.e.name}`;
       out.push({ name, of: { ...best.e.of, names: { ru: [name], kk: [name], en: [name] }, is: 'sight', code: undefined }, start: tokens[i - 1]!.start, end: last.end, role: null });
       continue;

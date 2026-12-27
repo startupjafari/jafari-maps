@@ -1,0 +1,88 @@
+/* The light of Jafari Nano: round the screen, in the line, on the ground. Only `opacity` and `transform` move, so that nothing is painted anew on a weak device. */
+.aura { position: absolute; inset: 0; overflow: hidden; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity 900ms ease, visibility 0s 900ms; }
+.aura i { position: absolute; inset: 0; will-change: opacity; }
+.aura i:nth-child(1) { background: radial-gradient(60% 34% at 18% 108%, rgb(76 139 255 / 0.62), transparent 72%), radial-gradient(26% 70% at -6% 60%, rgb(76 139 255 / 0.5), transparent 74%), radial-gradient(52% 24% at 82% -8%, rgb(76 139 255 / 0.42), transparent 72%); animation: aura-swap 7s ease-in-out infinite; }
+.aura i:nth-child(2) { background: radial-gradient(60% 34% at 84% 108%, rgb(143 123 255 / 0.62), transparent 72%), radial-gradient(26% 70% at 106% 44%, rgb(143 123 255 / 0.5), transparent 74%), radial-gradient(52% 24% at 20% -8%, rgb(53 201 154 / 0.4), transparent 72%); animation: aura-swap 7s -3.5s ease-in-out infinite; }
+@keyframes aura-swap { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+.nano:not([data-phase='show'], [data-phase='done']) > .aura, .nano:has(.voice__ear) > .aura { visibility: visible; transition-delay: 0s; }
+.nano:is([data-phase='show'], [data-phase='done']):not(:has(.voice__ear)) > .aura i { animation: none; }
+.nano[data-phase='idle'] > .aura { opacity: 0.5; }
+.nano:is([data-phase='thinking'], [data-phase='looking']) > .aura, .nano:has(.voice__ear) > .aura { opacity: 1; }
+.nano:is([data-phase='thinking'], [data-phase='looking']) > .aura i, .nano:has(.voice__ear) > .aura i { animation-duration: 2.6s; }
+/* The camera has come: one flash, and the map is clear again. */
+.aura__flash { position: absolute; inset: 0; background: radial-gradient(120% 100% at 50% 50%, transparent 52%, rgb(143 190 255 / 0.5) 100%); opacity: 0; animation: aura-flash 1200ms ease-out both; }
+@keyframes aura-flash { 18% { opacity: 1; } 100% { opacity: 0; } }
+
+/* The living heart of the line. */
+.orb { position: relative; flex: none; width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle at 34% 28%, #eaf2ff 0 7%, #7fb0ff 24%, #3667e8 56%, #1b2f86 100%); box-shadow: 0 0 14px rgb(108 168 255 / 0.55); animation: orb-breathe 3.6s ease-in-out infinite; }
+.orb::before, .orb::after { position: absolute; border-radius: 50%; content: ''; }
+.orb::before { inset: 0; background: conic-gradient(from 20deg, transparent 0 30%, rgb(53 201 154 / 0.85) 46%, transparent 60%, rgb(170 150 255 / 0.95) 84%, transparent); mask: radial-gradient(circle, transparent 22%, #000 62%); animation: orb-turn 5s linear infinite; }
+.orb::after { inset: -5px; border: 1.5px solid rgb(143 190 255 / 0.5); clip-path: inset(0 0 46% 0); animation: orb-turn 3.4s linear infinite reverse; }
+@keyframes orb-breathe { 50% { transform: scale(1.09); } }
+@keyframes orb-turn { to { transform: rotate(360deg); } }
+.nano__line:focus-within .orb::before { animation-duration: 2.6s; }
+
+/* The words that were sent fly from the line up to the planet. */
+.nano-flight { position: fixed; z-index: 60; top: 0; left: 0; max-width: min(560px, 80vw); overflow: hidden; color: #f4f7ff; font-size: 17px; font-weight: 600; text-overflow: ellipsis; text-shadow: 0 0 18px rgb(108 168 255 / 0.9), 0 1px 10px rgb(3 6 14 / 0.9); white-space: nowrap; pointer-events: none; }
+.nano-wave { position: fixed; z-index: 59; width: 60px; height: 60px; margin: -30px; border: 2px solid rgb(143 190 255 / 0.9); border-radius: 50%; box-shadow: 0 0 24px rgb(108 168 255 / 0.6); pointer-events: none; }
+
+/* What was understood, before it is found. */
+.wait__got { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
+.wait__got li { display: flex; align-items: center; gap: 6px; padding: 7px 14px; border: 1px solid rgb(143 190 255 / 0.45); border-radius: 999px; background: rgb(17 34 74 / 0.78); color: #f4f7ff; font-size: 15px; font-weight: 600; animation: got-in 460ms calc(var(--i) * 90ms) cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.wait__got svg { color: #8fbeff; }
+@keyframes got-in { from { opacity: 0; transform: translateY(14px) scale(0.8); } }
+
+/* A pillar of light over the place, and waves on the ground when it is lit. */
+.nano__beacon i { position: absolute; bottom: 4px; left: 50%; width: 26px; height: 190px; margin-left: -13px; background: linear-gradient(to top, rgb(143 190 255 / 0.85), rgb(108 168 255 / 0.28) 45%, transparent); mask: linear-gradient(90deg, transparent, #000 46% 54%, transparent); transform-origin: bottom; animation: beam-up 900ms 120ms cubic-bezier(0.22, 1, 0.36, 1) both, beam-live 3.2s 1s ease-in-out infinite alternate; }
+.nano__beacon b { position: absolute; inset: -60px; border: 3px solid rgb(143 190 255 / 0.95); border-radius: 50%; opacity: 0; transform: rotateX(62deg) scale(0.1); animation: beam-wave 1500ms cubic-bezier(0.16, 1, 0.3, 1); }
+.nano__beacon b + b { animation-delay: 220ms; }
+@keyframes beam-up { from { opacity: 0; transform: scaleY(0); } }
+@keyframes beam-live { to { opacity: 0.55; } }
+@keyframes beam-wave { 0% { opacity: 1; transform: rotateX(62deg) scale(0.1); } 100% { opacity: 0; transform: rotateX(62deg) scale(2.6); } }
+
+/* The name comes word by word. */
+.rise > span { display: inline-block; white-space: pre; animation: rise-in 640ms calc(var(--i) * 70ms) cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes rise-in { from { opacity: 0; transform: translateY(0.7em) rotate(4deg); } }
+/* A light runs over the card once. */
+.nano__panel { position: relative; }
+.nano__shine { position: absolute; z-index: 1; inset: 0; overflow: hidden; border: 0 !important; border-radius: inherit; pointer-events: none; }
+.nano__shine::before { position: absolute; top: -20%; bottom: -20%; left: 0; width: 46%; background: linear-gradient(100deg, transparent, rgb(143 190 255 / 0.2), transparent); content: ''; transform: translateX(-120%); animation: shine 1300ms 260ms ease-out both; }
+@keyframes shine { to { transform: translateX(330%); } }
+
+/* What may be asked next about the place: the room under the numbers is not empty. */
+.ideas { display: grid; gap: 8px; }
+.ideas h3 { margin: 4px 0 0; color: var(--jf-text-secondary); font-size: 13px; font-weight: 600; }
+.ideas ul { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ideas button { display: grid; justify-items: start; gap: 8px; width: 100%; min-height: 76px; padding: 12px 14px; border: 1px solid var(--jf-border); border-radius: 14px; background: color-mix(in srgb, var(--hue) 9%, transparent); color: var(--jf-text); font-size: 14px; font-weight: 600; line-height: 1.25; text-align: left; transition: background 160ms ease, transform 160ms ease; animation: nano-up 520ms calc(var(--i) * 60ms + 200ms) cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ideas button:hover { background: color-mix(in srgb, var(--hue) 20%, transparent); transform: translateY(-2px); }
+.ideas svg { color: color-mix(in srgb, var(--hue) 70%, var(--jf-text)); }
+
+/* The places of a show, the one that is seen now and those to come. */
+.road { display: grid; margin: 0; padding: 0; list-style: none; }
+.road li { position: relative; display: flex; align-items: center; gap: 12px; min-height: 44px; color: var(--jf-text-secondary); font-weight: 550; overflow-wrap: anywhere; transition: color 300ms ease; }
+.road li::before { flex: none; width: 12px; height: 12px; border: 2px solid var(--jf-border-strong); border-radius: 50%; background: var(--jf-surface); content: ''; transition: background 300ms ease, border-color 300ms ease, box-shadow 300ms ease; }
+.road li + li::after { position: absolute; top: calc(-50% + 9px); left: 5px; width: 2px; height: calc(100% - 18px); background: var(--jf-border-strong); content: ''; }
+.road li[data-state='done']::before { border-color: var(--jf-brand); background: var(--jf-brand); }
+.road li[data-state='now'] { color: var(--jf-text); }
+.road li[data-state='now']::before { border-color: #fff; background: var(--jf-brand); box-shadow: 0 0 0 4px rgb(108 168 255 / 0.35), 0 0 16px rgb(108 168 255 / 0.8); }
+
+/* Before the first request. */
+.nano__samples button { display: inline-flex; align-items: center; gap: 8px; animation: nano-up 520ms calc(var(--i) * 55ms + 120ms) cubic-bezier(0.22, 1, 0.36, 1) both; transition: transform 160ms ease, border-color 160ms ease; }
+.nano__samples button:hover { border-color: color-mix(in srgb, var(--hue) 70%, transparent); transform: translateY(-3px); }
+.nano__samples svg { color: color-mix(in srgb, var(--hue) 75%, var(--jf-text)); }
+@media (min-width: 1480px) {
+  .nano[data-phase='idle']:not(:has(.nano__panel > *)) .nano__samples { flex-wrap: nowrap; margin-inline: calc((100% - min(1080px, 100vw - 200px)) / 2); }
+  .nano__samples button { white-space: nowrap; }
+}
+@media (max-width: 719px) {
+  .road { display: none; }
+  .nano__line .orb { margin: 6px 6px 0 0; }
+  .ideas ul { display: flex; margin: 0 -14px; padding: 0 14px; overflow-x: auto; scrollbar-width: none; }
+  .ideas button { display: flex; align-items: center; width: auto; min-height: 44px; padding: 0 14px; border-radius: 999px; white-space: nowrap; }
+  .nano__beacon i { height: 130px; }
+  .nano[data-phase='idle'] > .aura { opacity: 0.35; }
+}
+.nano[data-calm] :is(.aura i, .orb, .orb::before, .orb::after, .nano__line::before) { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .aura__flash, .nano__beacon :is(i, b), .nano__shine { display: none; }
+}

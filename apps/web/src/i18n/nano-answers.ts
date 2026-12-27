@@ -36,6 +36,7 @@ const ru = {
   dry: 'Осадков в городах списка сейчас нет',
   few: { title: 'Не могу сравнить', text: 'В моём списке мало городов этой страны. Спросите о стране крупнее или о погоде в одном городе.' },
   peopleNote: 'Население — из OpenStreetMap; границы города везде считаются по-своему.',
+  squareNote: 'Жителей считаю в квадрате 50 × 50 км вокруг центра, по данным Kontur: так все города сравниваются одинаково.',
   lands: {
     population: ['Больше всего людей', 'Меньше всего людей'], density: ['Самая плотно населённая', 'Самая малонаселённая на км²'], life_expectancy: ['Дольше всего живут', 'Меньше всего живут'], gdp: ['Самая большая экономика', 'Самая маленькая экономика'], gdp_per_person: ['Самый большой ВВП на человека', 'Самый маленький ВВП на человека'],
     unemployment: ['Самая высокая безработица', 'Самая низкая безработица'], inflation: ['Самая высокая инфляция', 'Самая низкая инфляция'], internet: ['Больше всего людей с интернетом', 'Меньше всего людей с интернетом'], co2: ['Больше всего CO₂ на человека', 'Меньше всего CO₂ на человека'], doctors: ['Больше всего врачей на 1000 человек', 'Меньше всего врачей на 1000 человек'],
@@ -176,6 +177,7 @@ const kk: AnswersDict = {
   dry: 'Тізімдегі қалаларда қазір жауын-шашын жоқ',
   few: { title: 'Салыстыра алмаймын', text: 'Менің тізімімде бұл елдің қалалары аз. Үлкенірек ел туралы немесе бір қаланың ауа райы туралы сұраңыз.' },
   peopleNote: 'Халық саны — OpenStreetMap дерегі; қала шекарасы әр жерде әртүрлі есептеледі.',
+  squareNote: 'Тұрғындарды орталықтың айналасындағы 50 × 50 км шаршыда, Kontur дерегі бойынша санаймын: осылай барлық қала бірдей салыстырылады.',
   lands: {
     population: ['Халқы ең көп', 'Халқы ең аз'], density: ['Халқы ең тығыз', 'Халқы ең сирек'], life_expectancy: ['Ең ұзақ өмір сүреді', 'Ең қысқа өмір сүреді'], gdp: ['Ең үлкен экономика', 'Ең кіші экономика'], gdp_per_person: ['Жан басына ЖІӨ ең көп', 'Жан басына ЖІӨ ең аз'],
     unemployment: ['Жұмыссыздық ең жоғары', 'Жұмыссыздық ең төмен'], inflation: ['Инфляция ең жоғары', 'Инфляция ең төмен'], internet: ['Интернет қолданатындар ең көп', 'Интернет қолданатындар ең аз'], co2: ['Жан басына CO₂ ең көп', 'Жан басына CO₂ ең аз'], doctors: ['1000 адамға шаққанда дәрігер ең көп', '1000 адамға шаққанда дәрігер ең аз'],
@@ -315,6 +317,7 @@ const en: AnswersDict = {
   dry: 'Nothing falls in the cities of the list now',
   few: { title: 'I cannot compare', text: 'My list has few cities of this country. Ask about a larger country or about the weather of one city.' },
   peopleNote: 'Population is from OpenStreetMap; every country draws the limits of a city its own way.',
+  squareNote: 'People are counted in a square of 50 × 50 km around the centre, by the data of Kontur: every city is compared the same way.',
   lands: {
     population: ['The most people', 'The fewest people'], density: ['The most densely populated', 'The least densely populated'], life_expectancy: ['The longest lives', 'The shortest lives'], gdp: ['The largest economy', 'The smallest economy'], gdp_per_person: ['The highest GDP per person', 'The lowest GDP per person'],
     unemployment: ['The highest unemployment', 'The lowest unemployment'], inflation: ['The highest inflation', 'The lowest inflation'], internet: ['The most people with internet', 'The fewest people with internet'], co2: ['The most CO₂ per person', 'The least CO₂ per person'], doctors: ['The most doctors per 1,000 people', 'The fewest doctors per 1,000 people'],

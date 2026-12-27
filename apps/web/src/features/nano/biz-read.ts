@@ -31,6 +31,10 @@ const ABOUT = any(`${POINTS}|${OURS}`);
 /** Another meaning of the same words. */
 const OTHERS = any('антенн\\p{L}*|вышк\\p{L}*|мачт\\p{L}*|сигнал\\p{L}*|мгц|ггц|mhz|ghz|радио\\p{L}*|спутник\\p{L}*|антенна\\p{L}*|тепловиз\\p{L}*|пожар\\p{L}*|ураган\\p{L}*|землетряс\\p{L}*|наводнен\\p{L}*|өрт\\p{L}*|дауыл\\p{L}*|fires?|storms?|hurricanes?|earthquakes?|wind|дорог\\s+закры\\p{L}*|перекры\\p{L}*');
 
+/** "Where rivals are few" is a wish for a new place, which is asked elsewhere; it is no request to show them. */
+const NEW = any('откры(?:ть|вать)|построить|запустить|аш(?:у|қы|пақ|са|амын|айын)\\p{L}*|(?:to|of|about)\\s+(?:open|start|launch)\\p{L}*|opening');
+const FEW = any('(?:мало|нет|без|меньше|поменьше|минимум\\p{L}*|низк\\p{L}*)\\s+(?:\\p{L}+\\s+)?конкур\\p{L}*|конкур\\p{L}*\\s+(?:\\p{L}+\\s+)?(?:мало|нет|меньше|поменьше|низк\\p{L}*)|бәсеке\\p{L}*\\s+(?:аз|жоқ|төмен|көп\\s+емес)|(?:not\\s+many|few(?:er|est)?|no|little|less|low|without|not\\s+much|any)\\s+(?:\\p{L}+\\s+)?(?:compet\\p{L}*|rivals?)', 'giu');
+
 const TESTS: readonly [BizAsk['do'], (s: string) => boolean][] = [
   ['compare', (s) => any('сравни(?:ть|те)?|сопостав\\p{L}*|какой\\s+(?:из\\s+)?(?:адрес|мест)\\p{L}*\\s+лучше|как(?:ой|ие)\\s+адрес\\p{L}*|салыстыр\\p{L}*|қай\\s+мекенжай\\p{L}*|compare|which\\s+(?:address|location|site)').test(s) && any('адрес\\p{L}*|помещени\\p{L}*|локаци\\p{L}*|мест(?:о|а)\\s+под|мекенжай\\p{L}*|address(?:es)?|locations?|premises|sites?').test(s)],
   ['sales', (s) => SALES.test(s) && PER.test(s)],
@@ -90,7 +94,8 @@ function addressesOf(s: string): string[] {
 export function readBizText(text: string): BizAsk | null {
   const s = text.normalize('NFC').trim();
   if (s.length > 1000 || OTHERS.test(s)) return null;
-  const kind = TESTS.find(([, test]) => test(s))?.[0];
+  const asked = NEW.test(s) ? s.replace(FEW, ' ') : s;
+  const kind = TESTS.find(([, test]) => test(asked))?.[0];
   if (!kind) return null;
   const net = kind === 'compare' || kind === 'sales' ? null : netOf(s);
   const common: Common = {

@@ -1,6 +1,8 @@
 import type { Language } from '@jafari/maps';
-import { kindOf, NEAR, type NearId } from './near-kinds';
+import { kindOf, NEAR, type NearId, together } from './near-kinds';
+import { fold } from './names';
 import { guess, seen, topicOf } from './plan';
+import { foreign } from './sense';
 import { plainTopic } from './topics';
 
 /** Where it is looked for. */
@@ -76,6 +78,11 @@ const FILLER = any(
   'giu',
 );
 
+/** The middle of a town. */
+const CENTRE = any(`(?:в\\s+)?(?:сам${w}\\s+)?центр(?:е|а|у|ом)?(?:\\s+город${w})?|в\\s+центральн${w}\\s+(?:част|район)${w}|(?:дәл\\s+)?(?:қала${w}\\s+)?(?:орталығ${w}|ортасы${w})|(?:in|near)\\s+(?:the\\s+)?(?:very\\s+)?(?:cent(?:re|er)|heart|middle)(?:\\s+of(?:\\s+(?:the\\s+)?(?:city|town))?)?|(?:(?:in|near)\\s+)?(?:the\\s+)?(?:city|town)\\s+cent(?:re|er)(?:\\s+of)?|(?:in\\s+)?(?:downtown|central(?=\\s+(?:part|area|district)))`);
+/** How much it matters. */
+const RATHER = any(`лучше(?:\\s+(?:бы|всего))?|желательно|предпочтительно|по\\s+возможности|если\\s+можно|жақсырақ|дұрысы|мүмкін\\s+болса|қаласа${w}|preferably|ideally|if\\s+possible|better|altogether|overall|in\\s+total|in\\s+all|общей\\s+сложности|жалпы|барлығы`);
+
 const LACKS: readonly [Lack, RegExp][] = [
   ['wifi', any(`(?:с\\s+)?(?:бесплатн${w}\\s+)?(?:wi-?\\s?fi|вай-?\\s?фа${w}|вайфа${w}|интернет${w})(?:\\s+бар)?|with\\s+(?:free\\s+)?(?:wi-?\\s?fi|internet)`, 'giu')],
   ['wheelchair', any(`(?:с\\s+)?(?:пандус${w}|доступн${w}\\s+для\\s+(?:колясок|инвалид${w})|для\\s+(?:инвалид${w}|колясочник${w})|безбарьерн${w})|мүгедек${w}(?:\\s+арба${w})?(?:\\s+(?:үшін|арналған))?|(?:with\\s+)?(?:wheelchair${w}(?:[\\s-]+(?:access\\p{L}*|friendly))?|step-free)`, 'giu')],
@@ -131,7 +138,7 @@ interface Named {
 /** Every kind that is named, in the order it stands. */
 function kindsIn(s: string): Named[] {
   const out: Named[] = [];
-  const kazakh = /[әғқңөұүһі]|маңайда|айналада/i.test(s);
+  const kazakh = /[әғқңөұүһі]|маңайда|айналада|(?<!\p{L})(?:неше|мектеп|емхана|дукен|маган|керек)|^(?!.*(?<!\p{L})(?:где|куда|какой|в|во|на)(?!\p{L})).*\p{L}{3}[дт][ае](?:г[ыи])?\s.*(?<!\p{L})бар\s*$/iu.test(s);
   for (const id of Object.keys(NEAR) as NearId[])
     for (const m of s.matchAll(any(kindOf(id).words, 'giu'))) {
       const [start, end] = [m.index, m.index + m[0].length];
@@ -159,7 +166,7 @@ export function readNearText(text: string): NearAsk | null {
   const plain = tidy(text.replace(/[«»"“”?!;:()]/g, ' ').replace(/[.,](?=\s|$)/g, ' '));
   if (!plain || plain.length > 200) return null;
   if (THIS.test(plain)) return { is: 'this' };
-  if (OTHER.test(plain) || SKY.has(plainTopic(plain) ?? '')) return null;
+  if (OTHER.test(plain) || SKY.has(plainTopic(plain) ?? '') || foreign(fold(plain))) return null;
 
   let s = ` ${plain} `;
   const lacks: Lack[] = [];
@@ -189,7 +196,11 @@ export function readNearText(text: string): NearAsk | null {
   let cuisine: string | null = null;
   for (const [id, c] of Object.entries(CUISINES)) if (!cuisine && cut(any(c.words, 'giu'))) cuisine = id;
 
+  s = s.replace(new RegExp(RATHER.source, 'giu'), ' ');
   let kinds = kindsIn(s);
+  // "Hospitals and clinics" are looked for at once.
+  const [first, second, third] = kinds;
+  const pair = first && second && !third && first.id !== second.id && /^\s*(?:,|и|and|мен|бен|пен|және|или|or)\s+$/iu.test(s.slice(first.end, second.start)) && !WAY.test(s) && !BESIDE_BEFORE.test(s.slice(0, first.start)) ? { id: together(first.id, second.id), start: first.start, end: second.end } : null;
   // On the way: every kind that is named, and the two ends.
   if (kinds.length && (WAY.test(s) || (ROUTE.test(s) && WITH_STOPS.test(s)))) {
     let rest = s;
@@ -218,8 +229,8 @@ export function readNearText(text: string): NearAsk | null {
     if (!cuisine) return byName(plain, s, open, lacks);
   }
 
-  if (COUNT.test(s) && kinds.length === 1) {
-    const k = kinds[0]!;
+  if (COUNT.test(s) && (kinds.length === 1 || pair)) {
+    const k = pair ?? kinds[0]!;
     if (k.id === 'airport') return null;
     const { where, left } = placeIn(`${s.slice(0, k.start)} _ ${s.slice(k.end)}`.replace(new RegExp(COUNT.source, 'giu'), ' '));
     return where && !left ? { is: 'count', kind: k.id, where } : null;
@@ -241,7 +252,7 @@ export function readNearText(text: string): NearAsk | null {
       s = `${s.slice(0, start)} _ ${s.slice(end)}`;
       break;
     }
-  kinds = kindsIn(s);
+  kinds = pair ? [pair] : kindsIn(s);
   if (kinds.length > 1) return null;
   const kind = kinds[0];
   if (!kind && !cuisine) return null;
@@ -262,7 +273,8 @@ export function readNearText(text: string): NearAsk | null {
   if (around && where) [where, left] = [{ in: 'place', name: around, around: true }, ''];
   if (!where || left) return null;
   // A word alone, "pharmacy", asks for it as well; a word that is mostly a part of names does not.
-  if (!asked && !close && !kindOf(id).foot && !kindOf(id).aside) return null;
+  const said = where.in === 'place' && /(?<!\p{L})(?:в|во|in|at|near)\s|\p{L}{2}[дт][аеә](?:ғы|гі)?(?!\p{L})/iu.test(rest);
+  if (!asked && !close && !said && !kindOf(id).foot && !kindOf(id).aside) return null;
   return { is: 'find', kind: id, where, open, beside, cuisine, lacks, q, one: ONE.test(rest) };
 }
 
@@ -284,7 +296,8 @@ function placeIn(rest: string, around = false, free = false): { where: NearWhere
     return found;
   };
   let where: NearWhere | null = null;
-  const near = around || HERE.test(s) || /(?<!\p{L})(?:возле|около|у|near|around|жанында|маңында)(?!\p{L})/iu.test(s);
+  const centre = has(CENTRE);
+  const near = around || centre || HERE.test(s) || /(?<!\p{L})(?:возле|около|у|near|around|жанында|маңында)(?!\p{L})/iu.test(s);
   if (has(DRAWN)) where = { in: 'drawn' };
   else if (has(ME)) where = { in: 'me' };
   else if (has(DISTRICT)) where = { in: 'district' };
@@ -303,7 +316,7 @@ function placeIn(rest: string, around = false, free = false): { where: NearWhere
       .replace(/(?<!\p{L})(?:в|во|на|по|у|возле|около|от|к|до|со?|вокруг|рядом|недалеко|жанында\p{L}*|маңында\p{L}*|қасында\p{L}*|айналасында\p{L}*)(?!\p{L})/giu, ' ')
       .replace(/~/g, ' '),
   );
-  if (!words) return { where: where ?? { in: 'here' }, left: '' };
+  if (!words) return { where: where ?? { in: centre ? 'town' : 'here' }, left: '' };
   if (free || where) return { where: where ?? { in: 'here' }, left: words };
   const size = words.split(' ').length;
   const spots = seen(words);

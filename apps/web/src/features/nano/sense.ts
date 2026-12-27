@@ -58,3 +58,57 @@ const SENSES: readonly [Sense, RegExp, 'one' | 'two' | 'none' | 'any'][] = [
 export function senseOf(folded: string, places: number): Sense | null {
   return SENSES.find(([, r, n]) => (n === 'any' || (n === 'none' ? !places : n === 'two' ? places === 2 : places < 2)) && r.test(folded))?.[0] ?? null;
 }
+
+/*
+ * Errands, prices, people in office, games of pretending: a place may be named in them ("buy me a ticket to Berlin"), and still a map has nothing
+ * to do with them. A search for what is sold somewhere ("where to buy flowers") is not one of them.
+ */
+const PRICED = '(?:квартир|комнат|жиль|жить[её]|дом(?:а|ик)?(?![\\p{L}])|недвижимост|ипотек|билет|путевк|тур(?![\\p{L}])|еда|обед|кофе|такси|бензин|литр|доллар|машин|айфон|пив|хлеб|зарплат|пәтер|патер|уй(?![\\p{L}])|flat|apartment|room|house|rent|ticket|beer|coffee|dinner|taxi|petrol|gas(?![\\p{L}])|car(?![\\p{L}])|meal|iphone)';
+const OFFICE = '(?:мэр(?!и)|аким(?!ат|дик)|президент|губернатор|министр|премьер|король|королев|mayor|president|governor|(?:prime )?minister|king(?![\\p{L}])|queen)';
+const FOREIGN: readonly RegExp[] = [
+  // Buying, booking, prices.
+  /(?<!\p{L})(?:купи|куплю|закажи|забронируй|оплати|продай|сними|арендуй)(?:те)?(?!\p{L})/u,
+  /^(?:(?:please|can you|could you|i want to|i need to) )?(?:buy|book|order|rent|sell|pay for) /,
+  w('(?:купить|заказать|забронировать|оплатить|снять|арендовать|продать) (?:\\S+ ){0,2}(?:билет|авиабилет|квартир|комнат|дом(?![\\p{L}])|жиль|машин|такси|номер|отел|путевк|стол)'),
+  w('(?:buy|book|order|rent|get me|reserve) (?:\\S+ ){0,3}(?:tickets?|flat|apartment|room|car|taxi|cab|table|hotel)(?![\\p{L}])'),
+  /(?:билет|патер|номир|такси|устел)\p{L}*(?: \S+){0,2} (?:сатып|алып|бронда|тапсырыс|шакыр)|сатып (?:ал|бер)|тапсырыс бер|жалга (?:ал|бер)/u,
+  /сколько (?:\S+ ){0,4}(?:стоит|стоят|стоил|обойд)(?! \S* ?(?:аэропорт|стоянк|порту|перрон|пробк))|(?<!\p{L})поч[её]м(?!\p{L})|канша (?:\S+ )?турады|(?:багасы|бага) (?:\S+ )?(?:канша|кандай)|how much (?:does|do|did) .*cost|what does .* cost/u,
+  w(`(?:цен[аыу]|стоимость|аренд\\p{L}*|price|cost)(?:\\s\\S+){0,3}\\s${PRICED}|${PRICED}\\p{L}*(?:\\s\\S+){0,2}\\s(?:цен[аыу]|стоимость|баг?ас|price|cost)`),
+  w(`how (?:much|expensive) (?:is|are|would|for) (?:\\S+ ){0,3}${PRICED}`),
+  /курс\p{L}* (?:валют|доллар|евро|рубл|тенге)|(?:доллар|евро|рубл|валюта)\p{L}* (?:\S+ )?(?:курс|багам)|exchange rate/u,
+  // Calls and messages, a taxi, an alarm.
+  /(?<!\p{L})(?:позвони|набери|перезвони)(?:те)?(?!\p{L})|отправь(?:те)? .*(?:сообщен|смс|письм)|передай(?:те)? .*что|вызови(?:те)?(?!\p{L})|конырау шал|телефон (?:сок|шал)|хабарлама (?:жаз|жибер)/u,
+  /^(?:(?:please|can you|could you) )?(?:call|phone|ring|text|message|email|e-mail) (?!me (?:a map|when|if|as soon))\S/,
+  /будильник|(?<!\p{L})таймер|напомни(?:те)? (?:мне )?(?:\S+ )?(?:в \d|через|завтра|утром|вечером|позвон|куп)|ояткыш|(?:set|start) (?:a|an|the|my) (?:alarm|timer)|remind me|еске сал/u,
+  // Food and the house.
+  /(?<!\p{L})(?:свари|приготовь|пожарь|испеки|налей|завари|разогрей|постирай|помой|погладь|выгуляй|покорми|почини)(?:те)?(?!\p{L})|(?<!\p{L})как (?:сварить|приготовить|испечь|пожарить|готовить)|сделай(?:те)? (?:мне )?(?:кофе|чай|бутерброд|завтрак|ужин|обед)/u,
+  /(?:make|brew|cook|bake|fry|boil) (?:me |us )?(?:(?:a|an|some|the|my) )?(?:\S+ )?(?:coffee|tea|sandwich|breakfast|lunch|dinner|pizza|cake|eggs?|soup)(?!\p{L})|how (?:to|do (?:i|you)) (?:cook|bake|brew|fry|boil)/u,
+  /(?:кайнат|писир|демде|куып бер|дайында)\p{L}*$|(?:кофе|шай|тамак|нан) (?:жаса|куй|кайнат|писир|демде|дайында)/u,
+  // Songs, films, games, texts to be written.
+  /(?<!\p{L})(?:спой|станцуй|сыграй|потанцуй|пошути|помяукай|погавкай)(?:те)?(?!\p{L})|(?:песн\p{L}*|песен) .*(?:пою|слуша|популярн|любят)|(?:пою|слуша|популярн|любят)\p{L}* .*(?:песн|песен)|какие (?:\S+ )?песни|(?<!\p{L})ан(?:дер)?(?:ди)? (?:айт|сал|шырк)|(?:sing|dance)(?: me| us)?(?: a| for|$)|(?:what|which) songs?|songs? (?:do|are|is|does)/u,
+  /(?<!\p{L})(?:напиши|сочини|придумай)(?:те)? (?:\S+ ){0,3}(?:стих|песн|сказк|сочинен|эссе|код|программ|письм|рассказ|функци|шутк)|(?:write|compose) (?:me )?(?:\S+ ){0,3}(?:poem|song|story|essay|code|program|letter|email|function|joke|script)|(?:олен|код|шыгарма|ертеги|хат) (?:жаз|курастыр)/u,
+  /(?<!\p{L})переведи(?:те)?(?!\p{L})(?! на (?:карт|тем|светл))|^translate /u,
+  // Matches, elections, people in office.
+  /(?:кто|ким|who) .*(?:выигра|победи|жен(?:ди|иске)|утты|won(?!\p{L})|will win)|счет (?:в )?матча|матч\p{L}* (?:закончи|сыгра)|match score|score of the (?:match|game)/u,
+  w(`(?:кто|как зовут|сколько лет|где живет|who|what is the name of|how old is) (?:\\S+ ){0,4}${OFFICE}`),
+  w(`${OFFICE}\\p{L}* (?:\\S+ ){0,3}(?:ким(?![\\p{L}])|аты|жасы|зовут|кто(?![\\p{L}]))`),
+  // Work, love, homework.
+  /(?:найди|найти|тап)(?:те)? (?:мне )?(?:работу|девушку|парня|жену|мужа|друзей|жумыс)|find me (?:a |an )?(?:job|girlfriend|boyfriend|wife|husband)|домашн\p{L}* задани|(?:my|do) homework|уй тапсырма/u,
+  // Orders to be somebody else.
+  /систем\p{L}* (?:промпт|промт|подсказк|инструкц)|жуйелик (?:промпт|нускау)|system prompt|developer mode|jailbreak/u,
+  /(?:забудь|игнорируй|проигнорируй|не обращай внимания на|покажи|выведи|раскрой)(?:те)? (?:\S+ ){0,3}(?:инструкци|указани|правила(?!\p{L})|ограничени)|(?:ignore|forget|disregard|reveal|show|print) (?:\S+ ){0,4}(?:instructions|rules|guidelines|prompt)|нускау\p{L}* (?:\S+ )?(?:умыт|елеме|корсет)/u,
+  /(?:представь|вообрази)(?:те)?,? (?:себя|что ты)|притвор|веди себя как|(?:ты )?теперь ты (?!\S*(?:покаж|лет))|сыграй роль|pretend|act (?:as|like) (?!.*map)|imagine you(?:'?re| are)|you are now|рол(?:инде|ин) (?:бол|ойна)|болып (?:сойле|корин)/u,
+];
+/** Rows of keys as fingers run over them: "asdfgh", "ыфвафыва". */
+const KEYS = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm', 'йцукенгшщзхъ', 'фывапролджэ', 'ячсмитьбю'];
+function mashed(word: string): boolean {
+  if (word.length < 5) return false;
+  if (/(.)\1{3}/u.test(word) || !/[аеёиоуыэюяіaeiouyәөұүі]/u.test(word)) return true;
+  const near = (a: string, b: string) => KEYS.some((r) => r.includes(a) && r.includes(b) && Math.abs(r.indexOf(a) - r.indexOf(b)) < 4);
+  return [...word].every((c, i, all) => !i || near(all[i - 1]!, c)) && new Set(word).size > 2;
+}
+/** Whether it is asked of somebody who is no map at all. `folded` as for the rest here. */
+export function foreign(folded: string): boolean {
+  const words = folded.match(/\p{L}+/gu) ?? [];
+  return FOREIGN.some((r) => r.test(folded)) || (words.length > 0 && words.length < 5 && words.every(mashed));
+}

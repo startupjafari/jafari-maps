@@ -98,4 +98,10 @@ export type NearId = keyof typeof NEAR;
 export const PLACES: readonly NearId[] = ['food', 'grocery', 'pharmacy', 'bank', 'atm', 'mall', 'gym', 'theatre'];
 /** One card "around me", a line for each. */
 export const ROUND: readonly NearId[] = ['food', 'grocery', 'pharmacy', 'stop', 'atm', 'fuel', 'clinic', 'school', 'park', 'sight'];
-export const kindOf = (id: NearId): NearKind => NEAR[id];
+const joined = (a: NearKind, b: NearKind): NearKind => {
+  const both = (x: Record<Language, string>, y: Record<Language, string>) => ({ ru: `${x.ru} и ${y.ru}`, kk: `${x.kk} және ${y.kk}`, en: `${x.en} and ${y.en}` });
+  return { words: `${a.words}|${b.words}`, layers: [...a.layers, ...b.layers], one: both(a.one, b.one), many: both(a.many, b.many), aside: a.aside && b.aside && Math.max(a.aside, b.aside), foot: a.foot && b.foot };
+};
+/** "hospital+clinic" are both at once. */
+export const kindOf = (id: NearId): NearKind => NEAR[id] ?? id.split('+').map((x) => NEAR[x as NearId]).reduce(joined);
+export const together = (a: NearId, b: NearId) => `${a}+${b}` as NearId;

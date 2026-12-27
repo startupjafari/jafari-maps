@@ -220,5 +220,9 @@ export const getFeature = (dataset: string, id: string, lang: Language, near?: L
 export const getElevations = (points: LngLat[], dataset: string, signal?: AbortSignal) =>
   api<{ heights: (number | null)[] }>(`/elevation?${query({ dataset })}`, { method: 'POST', body: { points }, signal }).then((r) => r.heights);
 
-export const getRoute = (r: RouteRequest, dataset: string, signal?: AbortSignal) =>
-  api<RouteResponse>(`/route?${query({ dataset })}`, { method: 'POST', body: r, signal });
+/** A long way that was not ready in time is asked for again: by then the server has read its roads from the disk, and it takes a second. */
+export const getRoute = (r: RouteRequest, dataset: string, signal?: AbortSignal) => {
+  const ask = () => api<RouteResponse>(`/route?${query({ dataset })}`, { method: 'POST', body: r, signal });
+  const again = (e: unknown) => (e instanceof ApiError && e.code === 'timeout' && !signal?.aborted ? ask() : Promise.reject(e));
+  return ask().catch(again).catch(again);
+};

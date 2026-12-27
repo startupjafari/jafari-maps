@@ -73,6 +73,9 @@ const ru = {
   meetNote: 'Место выбрано так, чтобы самая долгая дорога была как можно короче.',
   meetNeed: { title: 'Кому встретиться?', text: 'Назовите два места или больше: «где встретиться, если один в Алматы, другой в Талгаре, третий в Каскелене».' },
   meetMany: { title: 'Слишком много людей', text: 'За один раз — не больше восьми мест.' },
+  meetFar: (name: string) => `Далеко друг от друга: посередине — ${name}`,
+  meetFarText: (far: string) => `Самому дальнему лететь по прямой ${far}. На машине так далеко не встретиться, поэтому выбран крупный город посередине.`,
+  meetFarNote: 'Расстояния — по прямой, не по рейсам.',
   cafes: (name: string) => `кафе рядом с ${name}`,
   cafesLabel: 'Кафе рядом',
   spoken: {
@@ -159,6 +162,9 @@ const kk: RoadDict = {
   meetNote: 'Орын ең ұзақ жол барынша қысқа болатындай таңдалды.',
   meetNeed: { title: 'Кімдер кездеседі?', text: 'Екі немесе одан көп жерді атаңыз: «Алматы, Талғар және Қаскелең: қай жерде кездесеміз».' },
   meetMany: { title: 'Адам тым көп', text: 'Бір жолға сегіз жерден артық емес.' },
+  meetFar: (name) => `Бір-біріңізден алыссыз: ортасы — ${name}`,
+  meetFarText: (far) => `Ең алыстағы адамға түзу сызықпен ${far}. Көлікпен бұлай алыс кездесу мүмкін емес, сондықтан ортадағы ірі қала таңдалды.`,
+  meetFarNote: 'Қашықтық түзу сызықпен есептелген, рейс бойынша емес.',
   cafes: (name) => `${name} маңындағы кафе`,
   cafesLabel: 'Жақын кафе',
   spoken: {
@@ -244,6 +250,9 @@ const en: RoadDict = {
   meetNote: 'The place is chosen so that the longest way is as short as it can be.',
   meetNeed: { title: 'Who is to meet?', text: 'Name two places or more: “where should we meet: Almaty, Talgar and Kaskelen”.' },
   meetMany: { title: 'Too many people', text: 'No more than eight places at once.' },
+  meetFar: (name) => `You are far apart: halfway is ${name}`,
+  meetFarText: (far) => `The farthest of you has ${far} to fly in a straight line. It is too far to drive, so a large city in the middle was chosen.`,
+  meetFarNote: 'Distances are straight lines, not flights.',
   cafes: (name) => `cafes near ${name}`,
   cafesLabel: 'Cafes nearby',
   spoken: {

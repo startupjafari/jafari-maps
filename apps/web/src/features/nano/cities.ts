@@ -112,8 +112,11 @@ export const CITIES: readonly City[] = TABLE.trim()
   );
 export const citiesOf = (land: string) => CITIES.filter((c) => c.land === land);
 
-/** Where to look for the largest city of the world. */
-export const GIANTS: ReadonlySet<string> = new Set(['Shanghai', 'Beijing', 'Chongqing', 'Guangzhou', 'Shenzhen', 'Delhi', 'Mumbai', 'Tokyo', 'Istanbul', 'Karachi', 'Lahore', 'Dhaka', 'Lagos', 'Kinshasa', 'Cairo', 'Jakarta', 'São Paulo', 'Mexico City', 'Moscow', 'Seoul', 'Lima', 'London', 'New York', 'Tehran']);
+/** Where to look for the largest city of the world or of a continent: to ask of all 250 at once is more than the server allows one reader. */
+export const GIANTS: ReadonlySet<string> = new Set(['Chongqing', 'Guangzhou', 'Shenzhen', 'Shanghai', 'Karachi', 'Beijing', 'Jakarta', 'Bangkok', 'Mumbai', 'Manila', 'Lahore', 'Tehran', 'Seoul', 'Delhi', 'Tokyo', 'Dhaka', 'Saint Petersburg', 'Barcelona', 'Istanbul', 'Madrid', 'Berlin', 'London', 'Moscow', 'Paris', 'Kyiv', 'Rome', 'Johannesburg', 'Alexandria', 'Kinshasa', 'Khartoum', 'Nairobi', 'Luanda', 'Cairo', 'Lagos', 'Guadalajara', 'Mexico City', 'Los Angeles', 'New York', 'Houston', 'Chicago', 'Toronto', 'Rio de Janeiro', 'Buenos Aires', 'São Paulo', 'Santiago', 'Caracas', 'Bogotá', 'Lima', 'Melbourne', 'Auckland', 'Adelaide', 'Brisbane', 'Sydney', 'Perth']);
+
+/** Those of them that can be the largest of the world. */
+export const GREATEST: ReadonlySet<string> = new Set(['Shanghai', 'Beijing', 'Guangzhou', 'Shenzhen', 'Delhi', 'Mumbai', 'Tokyo', 'Istanbul', 'Karachi', 'Dhaka', 'Lagos', 'Cairo', 'Jakarta', 'São Paulo', 'Mexico City', 'Moscow', 'Seoul', 'Manila', 'New York', 'Bangkok']);
 
 export type Continent = 'africa' | 'europe' | 'asia' | 'north' | 'south' | 'oceania';
 /** As the United Nations divide them. */

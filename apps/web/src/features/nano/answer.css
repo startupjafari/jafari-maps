@@ -1,6 +1,6 @@
 /* An answer in words: a part of the card of Nano. */
 .answer__scroll { gap: 12px; padding-bottom: 20px; mask-image: linear-gradient(to top, transparent, #000 22px); }
-.answer__scroll:focus-visible { outline: 2px solid var(--jf-brand); outline-offset: -2px; border-radius: 18px; }
+.nano__scroll:focus-visible { outline: 2px solid var(--jf-brand); outline-offset: -2px; border-radius: 18px; }
 .answer__scroll > p { margin: 0; line-height: 1.5; }
 .answer__scroll > .nano__source { line-height: 1.4; overflow-wrap: anywhere; }
 .answer__scroll > .answer__model { display: flex; align-items: center; gap: 6px; justify-self: start; padding: 4px 10px; border-radius: 999px; background: var(--jf-warning-soft); font-size: 13px; font-weight: 600; }

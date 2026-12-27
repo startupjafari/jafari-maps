@@ -190,7 +190,8 @@ export function readQuestionText(text: string): Question | null {
 const FIRST = /(сильн|крепч|дольш|больш|меньш|выш|ниж|жарч|холодн|тепл|част|быстр)\S* (всего|всех|остальных|других)|лидер|рекорд|на первом месте|пекло|көш баста|бірінші орын|(^| )(ең|ен|the most|most|самый|самая|самое|самые|самых|самую)( |$)|(?!everest|forest|west|rest|interest|budapest|bucharest)(^| )\S{3,}est( |$)|roasting|top/;
 function rank(text: string): Question | null {
   const low = wordsOf(lower(text)).join(' ');
-  if (ORDER.test(low) || !FIRST.test(low)) return null;
+  // "Where is it the warmest: in A, B or C" is a comparison of them.
+  if (ORDER.test(low) || !FIRST.test(low) || new Set(seen(text).map((x) => x.name)).size > 1) return null;
   const land = seen(text).find((x) => x.of.is === 'land')?.name ?? null;
   const by = byOf(low) ?? (/пекло|roasting|scorching|ыстык/.test(low) ? 'hot' : /жауын|пасмур/.test(low) ? 'rain' : null);
   if (by && (land || /(^| )(где|куда|where|қай|кай|город\S*|city|cities|town|place|қала\S*|кала\S*)( |$)/.test(low)) && !/(^| )(гор[аыуе]|mountain|тау)( |$)/.test(low)) return { is: 'cities', by, where: land, n: 1 };
@@ -224,6 +225,13 @@ function bySense(text: string): Question | null {
     default: return asQuestion(is, places, text);
   }
 }
+/** The weather of a day that is named: "погода завтра, Астана". The map shows only what it is now, so it is a question also when it is said as an order. */
+function forecast(text: string, low: string): Question | null {
+  const day = dayOf(low);
+  const topic = day ? topicOf(low) : null;
+  if (!topic || !['weather', 'temperature', 'rain', 'snow', 'wind', 'clouds'].includes(topic) || seen(text).length > 1 || /маршрут|отч[её]т|сравн|дорог|есеп|жолы|салыстыр|report|route|compar|(^| )(pdf|пдф)( |$)/.test(low)) return null;
+  return { is: 'weather', where: nameIn(text, /^(погод\S*|прогноз\S*|температур\S*|ожидается|какая|күшті|сильн\S*|болжам\S*|ауа|райы\S*|райын|weather|forecast|temperature|лечу|еду|пару|дней|ұшамын|жақта\S*|flying|couple|days|like)$/), day, about: aboutOf(low) };
+}
 function byRules(text: string): Question | null {
   const low = wordsOf(lower(text)).join(' ');
   if (!low) return null;
@@ -248,7 +256,7 @@ function byRules(text: string): Question | null {
     if (id && (!where || EXPLAINED.some(([, r]) => r.test(lower(where))) && where.split(' ').length === 1)) return { is: 'why', id };
     return where ? { is: 'about', where } : null;
   }
-  if (ORDER.test(low)) return null;
+  if (ORDER.test(low)) return forecast(text, low);
   const two = seen(text).length > 1;
   // Why it is so is not how it is now.
   const cause = /^(а |ну )?(почему|зачем|отчего|из-за чего)|(^| )(неге|неліктен|не үшін|не себепті)( |$)|^(so )?why |^what (makes|causes) |^how (do|does|are|is) .*(form|work|born|made|happen|erupt|appear|created|move)|^как (образу|возник|появля|устро|формиру|рожда|работа|движ|получа)|^откуда (бер|появля|взял)|қалай (пайда|түзіл|қалыпт|жұмыс|жасал)|деген не$|^where do(es)? .* come from|қайдан (пайда|шығ|алын)/.test(low);
@@ -274,6 +282,8 @@ function byRules(text: string): Question | null {
   // "Which has more people, Turkey or Iran" is a comparison, and "the weather in Oslo and Bergen" is a show of two places.
   if (two) return null;
 
+  const ahead = forecast(text, low);
+  if (ahead) return ahead;
   const topic = topicOf(low);
   const record = SUPERLATIVE.test(low) || /ближе всего|clos|марианск|мариана|mariana/.test(low) ? RECORDS.find(([, r]) => r.test(low))?.[0] : null;
   // "The largest lake of Africa" is another question.
@@ -289,7 +299,7 @@ function byRules(text: string): Question | null {
     const n = Math.min(10, Math.max(1, Number(/(?:топ|top)[ -]?(\d+)|(\d+)\s(?:сам|ең|most|larg|big)/.exec(low)?.slice(1).find(Boolean) ?? 1)));
     const drop = /^(толч\S*|дн\S*|сильн\S*|мощн\S*|крупн\S*|больш\S*|землетряс\S*|маленьк\S*|населен\S*|жарк\S*|многолюдн\S*|день|года?|жаркий|ветрен\S*|дождлив\S*|тепл\S*|мороз\S*|сілкін\S*|күшті\S*|үлкен\S*|ірі|көп|orta|жауынды|earthquakes?|quakes?|\S+est|strong\S*|populated|populous|powerful|rainy)$/;
     if (topic === 'quakes') return { is: 'quake', where: nameIn(text, drop), days: daysOf(low), n };
-    if (/(^| )(гор[аыу]?|вершин\S*|тау\S*|шың\S*|mountains?|peaks?)( |$)/.test(low) && /высок|биік|highest|tallest/.test(low)) return { is: 'summits', where: nameIn(text, drop) };
+    if (/(^| )(гор[аыу]?|вершин\S*|тау\S*|шың\S*|mountains?|peaks?)( |$)/.test(low) && /высок|биік|highest|tallest/.test(low)) return { is: 'summits', where: nameIn(text, /^(гор\S*|вершин\S*|пик\S*|тау|таулар\S*|шың\S*|mountains?|peaks?|summits?)$/) };
     const by = byOf(low);
     const land = /(^| )(стран\S*|государств\S*|ел|елі|елд\S*|мемлекет\S*|country|countries)( |$)/.test(low);
     const city = /(^| )(город\S*|қала\S*|city|cities|town)( |$)/.test(low);
