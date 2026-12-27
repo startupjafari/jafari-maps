@@ -23,6 +23,8 @@ export interface Point {
   rough?: boolean;
   /** Of the table it came from. */
   row?: number;
+  /** As it was named in the request: the map may write it in another language. */
+  said?: string;
 }
 export interface Points {
   list: Point[];
@@ -145,6 +147,7 @@ export async function pointsOf(ask: DayAsk, d: Doing): Promise<Lack | Points> {
   if (!saved.get().items) await loadPlaces().catch(() => {});
   if (ask.from === 'names') {
     const found = await named(ask.names, ask.town, d, late);
+    found.forEach((p, i) => p && (p.said = ask.names[i]!));
     got = { list: found.filter((p) => p !== null), lost: ask.names.filter((_, i) => !found[i]) };
     const i = ask.start ? ask.names.findIndex((n) => same(n, ask.start!)) : -1;
     start = i < 0 ? null : (found[i] ?? null);

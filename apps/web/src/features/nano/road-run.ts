@@ -19,7 +19,7 @@ import { clockAt, nights, zoneAt } from './day-plan';
 import { matrixOf } from './day-roads';
 import { frameOf, weatherIn } from './day-run';
 import { forecastAt, type Place, squareAround } from './facts';
-import { askPlace, myPlace, placesOf, type Said, startOf, whyNot } from './road-ends';
+import { askPlace, myPlace, nearer, placesOf, type Said, startOf, whyNot } from './road-ends';
 import { burnt, fuel, road, setFuel } from './road-store';
 import type { RoadAsk, RouteAsk, When } from './road-words';
 import RoadView from './RoadView';
@@ -113,8 +113,8 @@ async function way(d: Doing, ask: RouteAsk) {
   if ('lost' in got) return tell(w.lost(got.lost.join(', ')));
   const list = [...got.found];
   let from = ask.from ? list.shift()! : null;
-  const to = ask.to ? list.pop()! : (old?.points.at(-1) ?? null);
-  const via = [...(old?.points.slice(1, -1) ?? []), ...list];
+  let to = ask.to ? list.pop()! : (old?.points.at(-1) ?? null);
+  let via = [...(old?.points.slice(1, -1) ?? []), ...list];
   let assumed: string | null = null;
   // To be led from somewhere else than where one stands makes no sense: only then the browser is asked for the place.
   const me = ask.lead && !from ? ((whereIAm() && myPlace(d)) ?? (await askPlace(d))) : null;
@@ -128,6 +128,9 @@ async function way(d: Doing, ask: RouteAsk) {
       if (!s.told) assumed = s.at.name;
     }
   }
+  const start = from.at;
+  if (to && ask.to) to = await nearer(to, ask.to, start, d);
+  if (ask.via.length) via = [...via.slice(0, via.length - list.length), ...(await Promise.all(list.map((p, i) => nearer(p, ask.via[i]!, start, d))))];
   if (!to || (to.at[0] === from.at[0] && to.at[1] === from.at[1])) return tell(to ? w.noStart : w.noEnd);
   const points = [from, ...via, to];
   if (points.length > MAX_POINTS) return tell(w.many);

@@ -57,14 +57,14 @@ interface Tour {
 }
 
 /** The hours and loads of places: in brackets after a name, or in a column of the table. */
-function wantsOf(points: readonly Point[], cars: FleetRound): Want[] {
+export function wantsOf(points: readonly Point[], cars: FleetRound): Want[] {
   const { table } = own.get();
   const column = (words: RegExp, not?: number) => table?.columns.findIndex((c, i) => i !== not && c.role === null && words.test(c.title)) ?? -1;
   const when = column(/окн[оа]|интервал|время|уақыт|window|time|hours/iu);
   const load = column(/загрузк|вес|масс|мест|короб|объ[её]м|груз|заказ|количеств|жүк|салмақ|саны|load|weight|volume|boxes|orders|quantity/iu, when);
   return points.map((point) => {
     const row = point.row !== undefined ? table?.cells[point.row] : undefined;
-    const said = cars.marks.find((m) => m.before.toLowerCase().endsWith(point.name.toLowerCase())) ?? null;
+    const said = cars.marks.find((m) => m.before.toLowerCase().endsWith((point.said ?? point.name).toLowerCase())) ?? null;
     const cell = row && when >= 0 ? row[when] : null;
     const n = point.row !== undefined && load >= 0 ? table?.values[point.row]?.[load] : null;
     return { point, window: said?.window ?? (typeof cell === 'string' ? readWindow(cell) : null), load: said?.load ?? n ?? 1 };
@@ -218,7 +218,7 @@ async function render(d: Doing, { tours, left, out }: { tours: Tour[]; left: Poi
     day.traffic,
   ].filter(Boolean).join(' ');
   const note = [w.roundNote, day.note(' ').split('.')[0] + '.', o.assumed && day.assumed(f.duration(job.stay * 60)), o.own && day.sent].filter(Boolean).join(' ');
-  const hour = (x: Window) => `${clockAt(x.from * MINUTE, 0)}–${x.to === 1440 ? '24:00' : clockAt(x.to * MINUTE, 0)}`;
+  const hour = (x: Window) => (x.from === 0 ? w.until(clockAt(x.to * MINUTE, 0)) : x.to === 1440 ? w.since(clockAt(x.from * MINUTE, 0)) : `${clockAt(x.from * MINUTE, 0)}–${clockAt(x.to * MINUTE, 0)}`);
   const line = (r: Row, i: number) => ({
     name: day.stop(i + 1, r.point.name),
     value: [
@@ -226,7 +226,7 @@ async function render(d: Doing, { tours, left, out }: { tours: Tour[]; left: Poi
       r.leave === r.arrive ? clock(r.arrive) : `${clock(r.arrive)}–${clock(r.leave)}`,
       r.begin - r.arrive >= MINUTE && w.waits(f.duration((r.begin - r.arrive) / 1000)),
       r.window && w.window(hour(r.window)),
-      job.capacity !== null && num(d.lang, r.load, 1),
+      job.capacity !== null && w.cargo(num(d.lang, r.load, 1)),
       r.was !== undefined && r.was !== r.arrive && w.was(clock(r.was)),
     ].filter(Boolean).join(' · '),
     place: placeOf(r.point),

@@ -95,7 +95,7 @@ const MEET = any(
     'where\\s+(?:.*\\s)?(?:meet|gather|get\\s+together)|(?:meeting|halfway)\\s+(?:point|place|spot)\\s+(?:for|between)|meet\\s+(?:in\\s+the\\s+middle|halfway)',
   ].join('|'),
 );
-const WEATHER = any('погод\\p{L}*\\s+(?:по\\s+(?:пути|дороге|маршруту|трассе|ходу)|в\\s+(?:пути|дороге)|на\\s+(?:маршруте|трассе|дороге|всём\\s+пути|всем\\s+пути))|(?:по\\s+пути|в\\s+дороге|по\\s+дороге)\\s+(?:.*\\s)?погод\\p{L}*|(?:жол\\s+бойы(?:ндағы|нда)?|жолдағы|жолда|маршрут\\s+бойы\\p{L}*)\\s+(?:.*\\s)?ауа\\s?райы\\p{L}*|weather\\s+(?:along|on|during)\\s+(?:the|my|our)\\s+(?:way|route|road|trip|drive|journey)|(?:with|and)\\s+(?:the\\s+)?weather\\s+(?:along|on)\\s+(?:the\\s+)?(?:way|route|road)');
+const WEATHER = any('(?:(?:с|и)\\s+)?погод\\p{L}*\\s+(?:по\\s+(?:пути|дороге|маршруту|трассе|ходу)|в\\s+(?:пути|дороге)|на\\s+(?:маршруте|трассе|дороге|всём\\s+пути|всем\\s+пути))|(?:по\\s+пути|в\\s+дороге|по\\s+дороге)\\s+(?:.*\\s)?погод\\p{L}*|(?:жол\\s+бойы(?:ндағы|нда)?|жолдағы|жолда|маршрут\\s+бойы\\p{L}*)\\s+(?:.*\\s)?ауа\\s?райы\\p{L}*|weather\\s+(?:along|on|during)\\s+(?:the|my|our)\\s+(?:way|route|road|trip|drive|journey)|(?:with|and)\\s+(?:the\\s+)?weather\\s+(?:along|on)\\s+(?:the\\s+)?(?:way|route|road)');
 const COST = any(
   [
     'расход\\p{L}*\\s+(?:топлив\\p{L}*|бензин\\p{L}*|дизел\\p{L}*|солярк\\p{L}*|на\\s+(?:дорогу|поездку|маршрут))|сколько\\s+(?:.*\\s)?(?:бензин\\p{L}*|топлив\\p{L}*|солярк\\p{L}*|дизел\\p{L}*|литров)|(?:стоимость|цена|цену)\\s+(?:поездки|дороги|проезда|бензина|топлива|маршрута|пути)|во\\s+сколько\\s+обойд[её]тся\\s+(?:поездка|дорога|путь|бензин|топливо|доехать)|сколько\\s+(?:будет\\s+)?сто[ия]\\p{L}*\\s+(?:доехать|поездка|дорога|проезд|съездить)|(?:с|и)\\s+(?:расходом|ценой|стоимостью)(?:\\s+(?:топлива|бензина))?',
@@ -168,9 +168,9 @@ function endsIn(rest: string, kazakh: boolean): { from: string | null; to: strin
 export function readRoadText(text: string, on: boolean): RoadAsk | null {
   let rest = ` ${text.replace(/[\u00A0?!]/g, ' ').replace(/\s+/g, ' ')} `;
   const kazakh = /[әғқңөұүһі]/iu.test(text);
-  const take = (r: string | RegExp): RegExpExecArray | null => {
+  const take = (r: string | RegExp, by = ' , '): RegExpExecArray | null => {
     const m = new RegExp(typeof r === 'string' ? `${L}(?:${r})${R}` : r.source, 'iu').exec(rest);
-    if (m) rest = `${rest.slice(0, m.index)} , ${rest.slice(m.index + m[0].length)}`;
+    if (m) rest = `${rest.slice(0, m.index)}${by}${rest.slice(m.index + m[0].length)}`;
     return m;
   };
 
@@ -216,9 +216,10 @@ export function readRoadText(text: string, on: boolean): RoadAsk | null {
 
   /* The hour to be there, or to set off. */
   let ahead: number | null = null;
-  if (take('послезавтра|бүрсігүні|(?:the\\s+)?day\\s+after\\s+tomorrow')) ahead = 2;
-  else if (take('завтра|ертең|tomorrow')) ahead = 1;
-  else if (take('сегодня|бүгін|today|tonight')) ahead = 0;
+  // "Быть в Астане завтра к 18": the day does not part the place from the hour.
+  if (take('послезавтра|бүрсігүні|(?:the\\s+)?day\\s+after\\s+tomorrow', ' ')) ahead = 2;
+  else if (take('завтра|ертең|tomorrow', ' ')) ahead = 1;
+  else if (take('сегодня|бүгін|today|tonight', ' ')) ahead = 0;
   let by: When | null = null;
   let leave: When | null = null;
   const when = (at: number | null): When | null => (at === null ? null : { at, ahead });

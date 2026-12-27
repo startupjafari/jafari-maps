@@ -4,6 +4,7 @@ import type { Fix } from '../command/tracks';
 import { readDayText } from './day-words';
 import { planFleet, run, type Fleet } from './day-fleet';
 import { namedIn } from './fleet-run';
+import { wantsOf } from './fleet-round';
 import { fromLine, sumOf, visitsOf } from './fleet-sum';
 import { readCars, readFleetText, readWindow } from './fleet-words';
 
@@ -20,6 +21,10 @@ describe('requests about own vehicles', () => {
     ['сделай ссылку для клиента: машина едет в Талгар', { kind: 'link', to: 'Талгар', hours: null }], ['ссылка о прибытии груза в Конаев на 6 часов', { kind: 'link', to: 'Конаев', hours: 6 }], ['arrival link for the customer to Talgar', { kind: 'link' }], ['покажи ссылки для клиентов', { kind: 'links' }],
   ])('%s', (text, want) => expect(readFleetText(text, false)).toMatchObject(want));
 
+  it('going by car is not asking where the cars are', () => {
+    expect(readFleetText('Алматыдан 30 минутта көлікпен қайда жетемін', false)).toBeNull();
+    expect(readFleetText('vehicle report for the week', false)).toMatchObject({ kind: 'report', span: 'week' });
+  });
   it('a delay is of the round that is shown', () => {
     expect(readFleetText('опаздываем на 40 минут', true)).toEqual({ kind: 'late', minutes: 40 });
     expect(readFleetText('задержка полчаса, пересчитай день', true)).toEqual({ kind: 'late', minutes: 30 });
@@ -37,6 +42,12 @@ describe('requests about own vehicles', () => {
     expect(named('где Газель 77')).toEqual(['g77']);
     expect(named('where is van')).toEqual(['van']);
     expect(named('где мои машины')).toEqual([]);
+  });
+  it('hours and loads stay with a place the map calls otherwise', () => {
+    const cars = readCars('Объедь двумя машинами Талгар (10–12, 5 мест), Каскелен (до 15, 4 места) и Конаев')!;
+    const at: LngLat = [77, 43];
+    const got = wantsOf([{ name: 'Талғар', at, said: 'Талгар' }, { name: 'Қаскелең', at, said: 'Каскелен' }, { name: 'Қонаев', at, said: 'Конаев' }], cars);
+    expect(got.map((x) => [x.window, x.load])).toEqual([[{ from: 600, to: 720 }, 5], [{ from: 0, to: 900 }, 4], [null, 1]]);
   });
   it('several cars', () => {
     expect(readCars('Объедь эти точки двумя машинами, вместимость 10')).toMatchObject({ vehicles: 2, capacity: 10, rest: 'Объедь эти точки' });

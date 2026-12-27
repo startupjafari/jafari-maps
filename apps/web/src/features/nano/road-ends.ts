@@ -1,11 +1,13 @@
 import type { LngLat } from '@jafari/maps';
 import { roadDict } from '../../i18n/nano-road';
-import { ApiError, nearestSettlement } from '../../lib/api';
+import { ApiError, nearestSettlement, search } from '../../lib/api';
 import { datasets } from '../../lib/data';
+import { haversine } from '../../lib/geo';
 import { nav } from '../../lib/nav';
 import { locate, whereIAm } from '../../map/me';
 import { loadPlaces, places as saved } from '../places/store';
 import { named, type Point } from './day-find';
+import { same } from './day-same';
 import { isHere } from './road-words';
 import type { Answer, Doing } from './turns';
 
@@ -27,6 +29,23 @@ export async function placesOf(names: readonly string[], d: Doing): Promise<{ fo
   const found = short.map(at);
   const lost = short.filter((_, i) => !found[i]);
   return lost.length ? { lost } : { found: found as Point[] };
+}
+
+const FAR = 150_000;
+const KNOWN = new Set(['country', 'state', 'city', 'town']);
+/** "To Kok-Tobe" from Almaty is the hill above it, not a village of that name a thousand kilometres away; a town that far is meant itself. */
+export async function nearer(p: Point, name: string, by: LngLat, d: Doing): Promise<Point> {
+  const dataset = datasets.get().current?.id;
+  if (!dataset || haversine(p.at, by) < FAR) return p;
+  const hits = await search({ q: name, lang: d.lang, limit: 10, near: by, dataset }, d.signal).catch(() => []);
+  d.signal.throwIfAborted();
+  // The search knows both: the far one is told by where it is.
+  const own = hits.find((h) => haversine(h.position, p.at) < 20_000);
+  if (own && KNOWN.has(own.class)) return p;
+  const close = hits.filter((h) => haversine(h.position, by) < FAR && !KNOWN.has(h.class) && same(h.name, name));
+  if (!own && (await search({ q: name, lang: d.lang, limit: 6, dataset }, d.signal).catch(() => [])).some((h) => KNOWN.has(h.class) && haversine(h.position, p.at) < 20_000)) return p;
+  const best = close.sort((a, b) => haversine(a.position, by) - haversine(b.position, by))[0];
+  return best ? { name: best.name, at: best.position } : p;
 }
 
 /** Where the person is, if the browser has told it already; nothing is asked for here. */

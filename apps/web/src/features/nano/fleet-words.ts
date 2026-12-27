@@ -18,7 +18,8 @@ const R = '(?![\\p{L}\\p{N}])';
 const any = (s: string) => new RegExp(`${L}(?:${s})${R}`, 'iu');
 
 const RU = 'машин\\p{L}*|автомобил\\p{L}*|грузовик\\p{L}*|фургон\\p{L}*|фур(?:а|ы|у|е|ой)?|газел\\p{L}*|транспорт\\p{L}*|автопарк\\p{L}*|спецтехник\\p{L}*|трекер\\p{L}*|самосвал\\p{L}*|бус(?:ик)?\\p{L}{0,2}';
-const KK = 'көлі[кг]\\p{L}*|машина\\p{L}*|жүк\\s+көлі[кг]\\p{L}*|автопарк\\p{L}*|фургон\\p{L}*|трекер\\p{L}*';
+// Not "көлікпен", by car: that is how somebody goes.
+const KK = 'көлі[кг](?!пен)\\p{L}*|машина(?!мен)\\p{L}*|жүк\\s+көлі[кг](?!імен)\\p{L}*|автопарк\\p{L}*|фургон\\p{L}*|трекер\\p{L}*';
 const EN = 'cars?|vehicles?|vans?|trucks?|lorr(?:y|ies)|fleet|trackers?';
 const VEH = `(?:${RU}|${KK}|${EN})`;
 /** Own ones: "where to buy a car" is not about them. */
@@ -38,7 +39,7 @@ const NEAR = [
 const REPORT = [
   any(`(?:отч[её]т\\p{L}*|сводк\\p{L}*)\\s+(?:по|о|об|про)\\s+(?:${OUR}\\s+)*(?:${RU}|пробег\\p{L}*)|пробег\\p{L}*\\s+(?:${OUR}\\s+)*(?:${RU})|(?:какой|покажи|посчитай)\\s+(?:.*\\s)?пробег|сколько\\s+(?:километров\\s+|км\\s+)?(?:за\\s+\\p{L}+\\s+)?(?:проехал\\p{L}*|наездил\\p{L}*|намотал\\p{L}*|простоял\\p{L}*|стоял\\p{L}*)\\s+(?:.*\\s)?(?:${RU})|(?:стоянки|простои|простой)\\s+(?:${OUR}\\s+)*(?:${RU})`),
   any(`(?:${KK})\\s+(?:.*\\s)?(?:есеб\\p{L}*|жүріс\\p{L}*|тұрақ\\p{L}*)|(?:${KK})\\s+(?:.*\\s)?қанша\\s+(?:км|километр|шақырым|жол)`),
-  any(`(?:mileage|fleet|driving)\\s+report|report\\s+(?:on|for|of|about)\\s+(?:(?:my|our|the|all)\\s+)*(?:${EN})|mileage\\s+of\\s+(?:(?:my|our|the|all)\\s+)*(?:${EN})|how\\s+(?:far|much|long|many\\s+(?:km|kilomet(?:er|re)s|miles))\\s+(?:did|has|have)\\s+(?:.*\\s)?(?:${EN})\\s+(?:.*\\s)?(?:drive|driven|gone?|stand|stood)`),
+  any(`(?:mileage|fleet|driving|vehicles?|cars?|trucks?)\\s+report|report\\s+(?:on|for|of|about)\\s+(?:(?:my|our|the|all)\\s+)*(?:${EN})|mileage\\s+of\\s+(?:(?:my|our|the|all)\\s+)*(?:${EN})|how\\s+(?:far|much|long|many\\s+(?:km|kilomet(?:er|re)s|miles))\\s+(?:did|has|have)\\s+(?:.*\\s)?(?:${EN})\\s+(?:.*\\s)?(?:drive|driven|gone?|stand|stood)`),
 ];
 const TRACK = [
   any(`где\\s+(?:.*\\s)?(?:был[аио]?|ездил[аио]?|побывал[аио]?)\\s+(?:.*\\s)?(?:${RU})|где\\s+(?:.*\\s)?(?:${RU})\\s+(?:.*\\s)?(?:был[аио]?|ездил[аио]?|побывал[аио]?)|(?:путь|трек|маршрут|поездк\\p{L}*|история)\\s+(?:${OUR}\\s+)*(?:${RU})|(?:повтори|проиграй|покажи)\\s+(?:.*\\s)?(?:как\\s+ездил\\p{L}*|(?:путь|трек|поездк\\p{L}*))\\s+(?:.*\\s)?(?:${RU})|куда\\s+(?:.*\\s)?ездил[аио]?\\s+(?:.*\\s)?(?:${RU})`),
