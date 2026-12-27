@@ -51,7 +51,7 @@ const ru = {
     closeText: (all: string, kept: string, zone: string) => `В его зоне живут ${all}, из них ${kept} есть и в зонах других филиалов. Зона — ${zone}.`,
     closeNext: (km: string, name: string) => `Половине оставшихся до ближайшего другого филиала будет дальше ${km}; чаще всего это ${name}.`,
     closeNot: 'Сколько клиентов и денег уйдёт, эти данные не говорят.',
-    rivals: (name: string, town: string, n: string) => `${name}, ${town}: ${n} на карте`,
+    rivals: (name: string, town: string, n: string) => `На карте ${name}: ${n}, ${town}`,
     rivalsText: (near: string, km: string) => `Рядом с вашими филиалами, до ${km}: ${near}.`,
     rivalsNot: 'Так записано в OpenStreetMap: новых точек там может не быть, закрытые могли остаться.',
     rivalsCut: 'Показаны не все: их больше, чем сервер отдаёт за один раз. Приблизьте карту.',
@@ -80,7 +80,8 @@ const ru = {
   consent: 'Координаты филиалов уйдут на сервер карты.',
   byCircle: 'Считать кругом',
   ask: { km: 'Радиус зоны, км', minutes: 'Минут на машине', into: 'Участков' },
-  legend: { zone: 'зона филиала', twice: 'филиал', left: 'останутся без филиала', gap: 'живут вне зон, чем заметнее цвет, тем больше', rival: 'сеть', mine: 'ваш филиал' },
+  legend: {
+      rivals: 'конкуренты', zone: 'зона филиала', twice: 'филиал', left: 'останутся без филиала', gap: 'живут вне зон, чем заметнее цвет, тем больше', rival: 'сеть', mine: 'ваш филиал' },
   how: {
     zones: 'Жители — сумма ячеек населения (около 0,1 км²), середина которых внутри зоны. Каждая ячейка в общем итоге один раз.',
     gaps: 'Место для нового филиала — ячейка, вокруг которой в круге того же радиуса больше всего жителей вне зон; следующие считаются без тех, кого уже взял предыдущий.',
@@ -151,7 +152,7 @@ const kk: BizDict = {
     closeText: (all, kept, zone) => `Оның аймағында ${all} тұрады, оның ${kept} басқа филиал аймағында да бар. Аймақ — ${zone}.`,
     closeNext: (km, name) => `Қалғандардың жартысына ең жақын басқа филиалға дейін ${km} астам болады; көбіне бұл ${name}.`,
     closeNot: 'Қанша клиент пен ақша кететінін бұл деректер айтпайды.',
-    rivals: (name, town, n) => `${name}, ${town}: картада ${n}`,
+    rivals: (name, town, n) => `Картада ${name}: ${n}, ${town}`,
     rivalsText: (near, km) => `Филиалдарыңыздың маңында, ${km} дейін: ${near}.`,
     rivalsNot: 'OpenStreetMap-та осылай жазылған: жаңа нүктелер болмауы, жабылғандары қалуы мүмкін.',
     rivalsCut: 'Барлығы көрсетілген жоқ: сервер бір жолы беретіннен көп. Картаны жақындатыңыз.',
@@ -180,7 +181,8 @@ const kk: BizDict = {
   consent: 'Филиал координаттары карта серверіне кетеді.',
   byCircle: 'Шеңбермен есептеу',
   ask: { km: 'Аймақ радиусы, км', minutes: 'Көлікпен, минут', into: 'Телім саны' },
-  legend: { zone: 'филиал аймағы', twice: 'филиал', left: 'филиалсыз қалады', gap: 'аймақтан тыс тұрады, түсі айқыны — көбірек', rival: 'желі', mine: 'сіздің филиал' },
+  legend: {
+      rivals: 'бәсекелестер', zone: 'филиал аймағы', twice: 'филиал', left: 'филиалсыз қалады', gap: 'аймақтан тыс тұрады, түсі айқыны — көбірек', rival: 'желі', mine: 'сіздің филиал' },
   how: {
     zones: 'Тұрғындар — ортасы аймақ ішіндегі халық ұяшықтарының (шамамен 0,1 км²) қосындысы. Жалпы санда әр ұяшық бір рет.',
     gaps: 'Жаңа филиал орны — сол радиустағы шеңберде аймақтан тыс тұрғын ең көп ұяшық; келесілері алдыңғысы алғандарсыз есептеледі.',
@@ -250,7 +252,7 @@ const en: BizDict = {
     closeText: (all, kept, zone) => `${all} live in its zone, ${kept} of them in the zones of other branches too. The zone is ${zone}.`,
     closeNext: (km, name) => `For half of those who are left the nearest other branch is farther than ${km}; mostly that is ${name}.`,
     closeNot: 'How many clients and how much money would go these data do not tell.',
-    rivals: (name, town, n) => `${name}, ${town}: ${n} on the map`,
+    rivals: (name, town, n) => `On the map, ${name}: ${n}, ${town}`,
     rivalsText: (near, km) => `Near your branches, up to ${km}: ${near}.`,
     rivalsNot: 'So it stands in OpenStreetMap: new places may be missing, closed ones may still be there.',
     rivalsCut: 'Not all are shown: there are more than the server gives at once. Bring the map closer.',
@@ -279,7 +281,8 @@ const en: BizDict = {
   consent: 'The coordinates of the branches will go to the map server.',
   byCircle: 'Count by circles',
   ask: { km: 'Radius of a zone, km', minutes: 'Minutes by car', into: 'Territories' },
-  legend: { zone: 'zone of a branch', twice: 'branch', left: 'left without a branch', gap: 'live outside the zones, stronger colour is more', rival: 'chain', mine: 'your branch' },
+  legend: {
+      rivals: 'rivals', zone: 'zone of a branch', twice: 'branch', left: 'left without a branch', gap: 'live outside the zones, stronger colour is more', rival: 'chain', mine: 'your branch' },
   how: {
     zones: 'People are the sum of population cells (about 0.1 km²) whose middle lies in the zone. In the total every cell counts once.',
     gaps: 'The place for a new branch is the cell with the most people outside the zones in a circle of the same radius; the next ones are counted without those the one before has taken.',

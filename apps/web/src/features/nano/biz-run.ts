@@ -276,11 +276,12 @@ async function rivals(ask: Extract<BizAsk, { do: 'rivals' }>, town: Place, d: Do
   return told(d.lang, {
     title: w.a.rivals(called, town.name, n(list.length)),
     text: [mine.length && w.a.rivalsText(n(beside), f.distance(KM * 1000)), cut && w.a.rivalsCut, w.a.rivalsNot].filter(Boolean).join(' '),
-    rows: far.map((x, i) => ({ name: [x.b.name || called, streets[i]].filter(Boolean).join(', '), value: Number.isFinite(x.km) ? w.a.toMine(f.distance(x.km * 1000)) : '', at: x.b.at })),
+    rows: far.map((x, i) => ({ name: [x.b.name || ask.net, streets[i]].filter(Boolean).join(', ') || called, value: Number.isFinite(x.km) ? w.a.toMine(f.distance(x.km * 1000)) : '', at: x.b.at })),
     note: w.osm + '.', how: { sources: [{ name: w.osm }], method: w.a.rivalsNot, limits: w.a.rivalsNot }, file: mine.length > 0 && !!own.get().table,
-  }, { rivals: list.map((b) => b.at), legend: [{ color: '#e03131', text: called }, ...(mine.length ? [{ color: COLORS[0]!, text: w.legend.mine }] : [])] }, list.map((b) => b.at));
+  }, { rivals: list.map((b) => b.at), legend: [{ color: '#e03131', text: ask.net ?? w.legend.rivals }, ...(mine.length ? [{ color: COLORS[0]!, text: w.legend.mine }] : [])] }, list.map((b) => b.at));
 }
 
+const within = ([w, s, e, north]: Bounds, [x, y]: LngLat) => x >= w && x <= e && y >= s && y <= north;
 /** Without a kind only the people near are compared. */
 const NEAR = 700;
 async function compare(ask: Extract<BizAsk, { do: 'compare' }>, d: Doing): Promise<Told> {
@@ -299,7 +300,9 @@ async function compare(ask: Extract<BizAsk, { do: 'compare' }>, d: Doing): Promi
     await findAll(wanted, finder, (key, x) => found.set(key, x));
     for (const { key: name } of wanted) {
       const at = found.get(name);
-      if (!at?.at) {
+      // The same street is in the next town too.
+      const other = !!at?.at && !name.includes(',') && !!town && town !== 'unknown' && (town.bounds ? !within(town.bounds, at.at) : apart(town.at, at.at) > 20);
+      if (!at?.at || other) {
         lost.push(name);
         continue;
       }
