@@ -5,7 +5,7 @@ import { landDict } from '../../i18n/nano-land';
 import { num } from '../../i18n/plural';
 import { makeFormat } from '../../i18n/quantities';
 import { unitName } from '../../i18n/units';
-import { api, ApiError, getFeature, isAbort, search } from '../../lib/api';
+import { api, ApiError, getFeature, isAbort, isPartial, search } from '../../lib/api';
 import type { CatalogLayer } from '../../lib/catalog';
 import { datasets } from '../../lib/data';
 import { boundsOf, densify, distance, haversine, lineLength, ringArea, selfIntersects } from '../../lib/geo';
@@ -250,10 +250,13 @@ function geoOf(points: readonly LngLat[], painted: Painted): object {
 
 function whole(told: Told): Answer {
   const { d } = tools();
-  const { ask, points } = land.get();
+  const { ask, points, names } = land.get();
+  // The name may have been taken for another place: it is said which one was counted.
+  const at = points.length === 1 && names[0] ? d.placeIs(names[0]) : null;
   const some = told.painted.areas.length > 0 || told.painted.lines.length > 0 || points.length > 1;
   return {
     ...told.answer,
+    ...(at && { note: [at, told.answer.note].filter(Boolean).join(' ') }),
     view: LandView,
     ...(some && ask && { actions: [{ label: d.geo, icon: FileDown, run: () => download(`${d.file[ask.do]}.geojson`, JSON.stringify(geoOf(points, told.painted)), 'application/geo+json') }] }),
   };
@@ -307,29 +310,58 @@ export function leave() {
 }
 
 const KIND_WORD = /^(?:озер|рек|парк|остров|гор|водохранилищ|город|пос[её]л|сел|улиц|проспект|lake|river|park|island|mount|mountain|city|town|village|street)\p{L}*\s+(?=\p{L})|\s+(?:көл|өзен|саяба|арал|тау|қала|ауыл|көше|lake|river|park|island|reservoir|street)\p{L}*$/iu;
-/** "озера Балхаш" stands in the index as Балхаш. */
-const called = (name: string) => [...new Set([name, name.replace(KIND_WORD, '')])];
+/** "Площадь озера Балхаш": the index knows it as "озеро Балхаш", and as Балхаш also the town. */
+const OF: readonly (readonly [RegExp, string])[] = [[/^озера\s/i, 'озеро '], [/^реки\s/i, 'река '], [/^горы\s/i, 'гора '], [/^острова\s/i, 'остров '], [/^парка\s/i, 'парк '], [/^водохранилища\s/i, 'водохранилище '], [/^улицы\s/i, 'улица '], [/^проспекта\s/i, 'проспект ']];
+/** The valley and its rink are Медеу in the map, whatever people say. */
+const SAID: readonly (readonly [RegExp, string])[] = [[/^медео$/i, 'Медеу']];
+export const called = (name: string) => [...new Set([...[...OF, ...SAID].filter(([re]) => re.test(name)).map(([re, by]) => name.replace(re, by)), name, name.replace(KIND_WORD, '')])];
 
 /** Two places of one request are beside each other: of all that are called so, the one near `by`. */
 const BESIDE = 100_000;
+/** A shop or a street with this name in another country is not what was meant. */
+const FAR = 300_000;
+const WIDELY = new Set(['country', 'region', 'district', 'city', 'town', 'village', 'peak', 'volcano', 'river', 'lake', 'reservoir', 'glacier', 'mountain_pass', 'airport', 'place']);
+
+/** The search had no time for all the countries: that is not "there is no such place". */
+class Late extends Error {}
+
+const alike = (a: string, b: string) => a.toLowerCase().replace(/ё/g, 'е') === b.toLowerCase().replace(/ё/g, 'е');
+const orLate = (e: unknown): 'late' => {
+  if (e instanceof Late) return 'late';
+  throw e;
+};
+
 async function spot(name: string, by: LngLat | null, d: Doing): Promise<Place | null> {
   const city = called(name).map((x) => known(x, d.lang)).find(Boolean);
   if (city) return city;
   const dataset = datasets.get().current;
-  if (by && dataset)
-    for (const word of called(name))
-      for (const q of forms(word)) {
-        const hits = await search({ q, lang: d.lang, near: by, limit: 6, dataset: dataset.id }, d.signal).catch((e: unknown) => {
-          if (isAbort(e)) throw e;
-          return [];
-        });
-        const hit = hits.filter((h) => h.score >= 0.78 && haversine(h.position, by) < BESIDE).sort((a, b) => b.score - a.score)[0];
-        if (hit) return { name: hit.name || name, at: hit.position, class: hit.class, bounds: hit.bbox, land: null };
-      }
+  if (!dataset) return null;
+  let late = false;
+  const near = async (q: string) => {
+    const hits = await search({ q, lang: d.lang, near: by!, limit: 6, dataset: dataset.id }, d.signal).catch((e: unknown) => {
+      if (isAbort(e)) throw e;
+      return null;
+    });
+    late ||= !hits || isPartial(hits);
+    // What is near scores less than what is called exactly so.
+    return (hits ?? []).filter((h) => (h.score >= 0.76 || (alike(h.name, q) && h.score > 0.6)) && haversine(h.position, by!) < BESIDE).sort((a, b) => b.score - a.score)[0];
+  };
+  if (by)
+    for (const q of [...new Set(called(name).flatMap(forms))]) {
+      const hit = await near(q);
+      if (hit) return { name: hit.name || name, at: hit.position, class: hit.class, bounds: hit.bbox, land: null };
+    }
   for (const word of called(name)) {
     const p = await find(word, d.lang, null, d.signal);
-    if (p) return p;
+    // Медео is not Médéa in Algeria.
+    if (p && !(by && haversine(p.at, by) > FAR && !(WIDELY.has(p.class) && called(name).flatMap(forms).some((q) => alike(p.name, q))))) return p;
   }
+  // `find` does not tell whether all was looked through.
+  const last = await search({ q: called(name)[0]!, lang: d.lang, limit: 1, dataset: dataset.id }, d.signal).catch((e: unknown) => {
+    if (isAbort(e)) throw e;
+    return null;
+  });
+  if (late || !last || isPartial(last)) throw new Late();
   return null;
 }
 
@@ -384,18 +416,23 @@ export async function carry(d: Doing, ask: LandAsk) {
     const a = await sized(names[0]!, d);
     if (d.signal.aborted) return;
     if (a) return d.answer(a);
-    const p = await spot(names[0]!, null, d);
+    const p = await spot(names[0]!, null, d).catch(orLate);
+    if (p === 'late') return d.answer({ ...w.late(names[0]!), view: LandView });
     if (d.signal.aborted) return;
     if (p) d.map.flyTo({ center: near(p.at, d.map.camera().center[0]), zoom: 13 });
     return d.answer({ ...(p ? w.a.unknownSize(p.name) : w.notFound(names[0]!)), view: LandView });
   }
   const screen = d.map.camera();
   for (const name of names) {
-    const p = await spot(name, found[0]?.at ?? (screen.zoom >= 8 ? screen.center : null), d);
+    const p = await spot(name, found[0]?.at ?? (screen.zoom >= 8 ? screen.center : null), d).catch(orLate);
+    if (p === 'late') {
+      await d.tour([], null);
+      return d.answer({ ...w.late(name), view: LandView });
+    }
     // The first name may have been taken for a place far away: the second one tells where they are.
     if (p && found[0] && haversine(found[0].at, p.at) > BESIDE && !d.signal.aborted) {
-      const again = await spot(names[0]!, p.at, d);
-      if (again && haversine(again.at, p.at) < BESIDE) found[0] = { name: again.name, at: again.at };
+      const again = await spot(names[0]!, p.at, d).catch(orLate);
+      if (again && again !== 'late' && haversine(again.at, p.at) < BESIDE) found[0] = { name: again.name, at: again.at };
     }
     if (d.signal.aborted) return;
     if (!p) {
