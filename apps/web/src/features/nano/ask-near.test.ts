@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { bareLake } from './facts';
 import { type NearAsk, readNearText } from './near-words';
 
 vi.hoisted(() => Object.assign(globalThis, { matchMedia: () => ({ matches: false, addEventListener() {} }) }));
@@ -92,3 +93,9 @@ it.each([
   'пожары рядом', 'ближайшие землетрясения', 'погода рядом со мной', 'сообщи, если рядом с филиалами будет пожар', 'что это за место Тувалу', 'покажи аэропорты', 'сколько аэропортов в Казахстане', 'камеры в Париже', 'what is this city famous for',
   'распланируй день в Алматы', 'сколько стоит биткоин', 'book me a hotel', 'расскажи про Алматы', 'Алматы туралы айт', 'сколько филиалов в Алматы', 'ближе', 'поближе', 'открой карту', 'что ты умеешь', 'что нового',
 ])('leaves alone: %s', (text) => expect(short(readNearText(text))).toBe('-'));
+
+it('one lake under several spellings', () => {
+  expect(['Alaköl', 'Alakol', 'Lake Alakol', "Alakol'"].map(bareLake)).toEqual(['alakol', 'alakol', 'alakol', 'alakol']);
+  expect(bareLake('Lake Tahoe')).toBe(bareLake('Tahoe'));
+  expect(bareLake('Байкал')).not.toBe(bareLake('Baikal'));
+});

@@ -223,6 +223,8 @@ async function onMap(p: Place, classes: ReadonlySet<string>, lang: Language, sig
   const hit = lists.flat().filter((h) => /^[nwr]\d/.test(h.id) && classes.has(h.class) && h.score > LEAST).sort((a, b) => Number(!!b.bbox) - Number(!!a.bbox) || b.score - a.score)[0];
   return hit ? getFeature(dataset, hit.id, lang, hit.position, signal) : null;
 }
+/** "Alaköl", "Lake Alakol" and "Alakol" are one name. */
+export const bareLake = (n: string) => n.normalize('NFD').replace(/[\u0300-\u036f']/g, '').toLowerCase().replace(/^(?:lake|lago|lac) | lake$/g, '').trim();
 const GLOBATHY = 'globathy-lakes-world';
 /** The numbers of the table go from the largest lake to the smallest. Measured depths of the table are whole metres; the rest is worked out from the shores and may be ten times too much. */
 async function depthOf(card: FeatureCard, lang: Language, signal: AbortSignal): Promise<number | null> {
@@ -231,12 +233,12 @@ async function depthOf(card: FeatureCard, lang: Language, signal: AbortSignal): 
   if (!dataset || !box || !catalogStore.get().catalog?.layers.some((l) => l.id === GLOBATHY)) return null;
   const all = await getMarks({ dataset, layers: [GLOBATHY], bbox: [box[0] - 0.05, box[1] - 0.05, box[2] + 0.05, box[3] + 0.05], zoom: 14, among: 1, beside: [], q: '', lang }, signal).catch(() => null);
   const marks = Object.values(all ?? {}).flatMap((l) => l.marks).filter((m) => m.id && m.n === 1).sort((a, b) => Number(a.id) - Number(b.id)).slice(0, 12);
-  const names = new Set([card.names.en, card.names.ru, card.names.kk, card.name].flatMap((n) => (n ? [n.toLowerCase().replace(/^lake |^озеро | lake$| көлі$/g, '')] : [])));
+  const names = new Set([card.name ?? '', ...Object.values(card.names)].map(bareLake));
   for (const m of marks) {
     const c = await getThing({ source: GLOBATHY, id: m.id! }, lang, signal).catch(() => null);
     const depth = c?.props.find((x) => x.id === 'depth')?.value;
     // Two lakes may lie in one window: only the one that is called so.
-    if (typeof depth === 'number' && Number.isInteger(depth) && names.has((c!.names.en ?? '').toLowerCase().replace(/^lake | lake$/g, ''))) return depth;
+    if (typeof depth === 'number' && Number.isInteger(depth) && names.has(bareLake(c!.names.en ?? '-'))) return depth;
   }
   return null;
 }
