@@ -138,10 +138,9 @@ async function round(map: JafariMap, lang: Language, signal: AbortSignal) {
   while (!signal.aborted) {
     for (const x of order(OF.length, 12, first)) {
       if (Date.now() - asked > FRESH) {
-        const fresh = await greatest(signal);
         asked = Date.now();
-        // Without a connection the last ones are not told as those of now.
-        events = fresh;
+        // The first city does not wait for them. Without a connection the last ones are not told as those of now.
+        void greatest(signal).then((l) => (events = l));
       }
       if (signal.aborted) return;
       const e = x.is === 'event' ? events[x.n % Math.max(1, events.length)] : null;

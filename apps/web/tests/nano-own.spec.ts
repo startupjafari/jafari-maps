@@ -166,7 +166,7 @@ test('a file that cannot be read is told in words', async ({ page }) => {
   for (const [name, bytes, words] of [
     ['a.xls', Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 1, 1]), 'старый формат .xls'],
     ['a.xlsx', readFileSync(PLACES).subarray(0, 3000), 'повреждён'],
-    ['a.pdf', Buffer.from('%PDF-1.7'), 'Такой файл не читаю'],
+    ['a.pdf', Buffer.from('%PDF-1.7'), 'В этом PDF нет текста'],
   ] as const) {
     await give(page, name, bytes);
     await expect(plate(page).getByRole('alert')).toContainText(words);

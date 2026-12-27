@@ -8,7 +8,7 @@ import { datasets } from '../../lib/data';
 import { haversine } from '../../lib/geo';
 import { squareAround, type Place } from './facts';
 import { farOf } from './mine-words';
-import { askedAloud, canSpeak, wake } from './voice-speak';
+import { canSpeak, speakNow } from './voice-speak';
 import type { Chapter, Doing } from './turns';
 
 const STOPS = 7;
@@ -90,10 +90,7 @@ export async function guide(place: Place, d: Doing): Promise<void> {
   const { lang } = d;
   const w = deckDict[lang].tour;
   // The words that ask for a guide are a press, and only after one a page may sound.
-  if (canSpeak(lang)) {
-    askedAloud(d.text);
-    wake();
-  }
+  if (canSpeak(lang)) speakNow();
   // The planet turns meanwhile, or the town is flown to.
   const way = wayThrough(await sightsOf(place, d), place.at);
   if (d.signal.aborted) return;

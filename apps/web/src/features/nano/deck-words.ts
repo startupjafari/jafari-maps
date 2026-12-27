@@ -26,7 +26,7 @@ const PLAY = re('покажи|проиграй|запусти|начни|вкл�
 const SCRIPT_EDIT = re('напиши|создай|измени|открой|новый|редактир|жаз|өзгерт|аш|write|create|edit|open|new');
 const BRAND = re(`(?:логотип|фирменн\\S* (?:цвет|стил)|цвет\\S* (?:нашей |моей )?компани|корпоративн\\S* (?:цвет|стил)|компания\\S* (?:логотип|түс)|company (?:logo|colou?rs?)|brand (?:colou?rs?|style)|(?:my|our|the) logo)`);
 const WIDGET = re(`виджет|(?:код|карт\\S*) для (?:моего |нашего )?сайта|встро\\S* карт|встав\\S* карт\\S* (?:на|в) (?:\\S+ )?сайт|карт\\S* на (?:мой |мо[её]м |наш |нашем |свой |сво[её]м )?сайт|код встав|iframe|сайт(?:қа|ыма|ымызға) (?:арналған )?(?:карта|код|виджет)|картаны сайт|embed|widget|map (?:for|on|in) (?:my|our|a|the) (?:web)?site`);
-const CHART = re(`график(?!\\S* (?:работ|дежурст|отпуск|движени))|диаграмм|(?:line |bar )?charts?${E}|graph(?:s)?${E}|(?:a|the) plot of|гистограмм`);
+const CHART = re(`графи[кг](?!\\S* (?:работ|дежурст|отпуск|движени))|диаграмм|(?:line |bar )?charts?${E}|graph(?:s)?${E}|(?:a|the) plot of|гистограмм`);
 const WORK = /режим работы|часы работы|жұмыс (?:график|кесте)|working hours|(?:опл\S*|плат[её]ж\S*) график/i;
 const TOUR = re(`экскурси|(?:прогулка|прогуляемся|прогуляй|погуляем|проведи меня|проведи нас) по${E}|(?:бойынша |саяхат )экскурсия|(?:walking |city |guided )?tour (?:of|around|through|in)${E}|(?:guide|walk) (?:me|us) (?:around|through)|show me around`);
 /** Many places one after another are a flight that is there already. */

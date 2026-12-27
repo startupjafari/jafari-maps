@@ -2,8 +2,10 @@ import { Download, MonitorPlay } from 'lucide-react';
 import type { LngLat } from '@jafari/maps';
 import { deckDict } from '../../i18n/nano-deck';
 import { briefDict } from '../../i18n/nano-brief';
+import { mineDict } from '../../i18n/nano-mine';
 import { date, num } from '../../i18n/plural';
 import { datasets } from '../../lib/data';
+import { session } from '../../lib/session';
 import { formatCoords, boundsOf, zoomFor } from '../../lib/geo';
 import { mapArea } from '../../map/controller';
 import { toast } from '@jafari/maps-ui';
@@ -41,7 +43,7 @@ export async function carryDeck(ask: DeckAsk, d: Doing): Promise<void> {
     }
     case 'mail': {
       const { BriefOrder } = await import('./DeckViews');
-      return d.answer({ title: briefDict[d.lang].every, text: '', view: BriefOrder });
+      return d.answer({ title: briefDict[d.lang].every, text: session.get().user ? '' : briefDict[d.lang].mailGuest, view: BriefOrder });
     }
     case 'showcase': {
       const { openShowcase } = await import('./showcase');
@@ -65,7 +67,6 @@ export async function carryDeck(ask: DeckAsk, d: Doing): Promise<void> {
   }
 }
 
-const NB = '\u00A0';
 /** Of a file or a story: each one is a flight and a picture. */
 const MOST_SLIDES = 12;
 /** What is being done is told where a show tells its places, and "stop" stops it. */
@@ -196,7 +197,8 @@ async function branches(d: Doing) {
   const people = new Map<number, number>();
   for (let i = 0; i < order.length && !signal.aborted; i += 6)
     await Promise.all(order.slice(i, i + 6).map((n) => peopleIn(o.list[n]!.at, AROUND_KM * 2, signal).then((v) => v !== null && people.set(n, v), () => {})));
-  const words = (i: number) => (of.get(i) ?? []).map((x) => (x.of === 'weather' ? skyWords(x.weather!, lang) : hitWords(x.of, x.hit!, lang)));
+  const mine = mineDict[lang].one;
+  const words = (i: number) => (of.get(i) ?? []).map((x) => (x.of === 'weather' ? skyWords(x.weather!, lang) : `${mine[x.of]}: ${hitWords(x.of, x.hit!, lang)}`));
   const [picture, blocks] = await pictured(d, async (shoot) => {
     const whole = await shoot(null, o.list.map((m) => m.at));
     const out = [];
@@ -214,7 +216,7 @@ async function branches(d: Doing) {
           row(w.coords, formatCoords(m.at)),
           ...(m.rough ? [row(w.rough, '')] : []),
           ...(cells && m.row !== undefined ? cells.columns.flatMap((c, k) => (['lat', 'lon', 'pair', 'name'].includes(c.role ?? '') || cells.cells[m.row!]![k] == null || cells.cells[m.row!]![k] === '' ? [] : [row(c.label, String(c.kind === 'text' ? cells.cells[m.row!]![k] : valueText(c, cells.values[m.row!]![k]!, lang)))])).slice(0, 6) : []),
-          ...(people.has(i) ? [row(w.people(AROUND_KM), `≈${NB}${num(lang, Math.round(people.get(i)!))}`)] : []),
+          ...(people.has(i) ? [row(w.people(AROUND_KM), num(lang, Math.round(people.get(i)!)))] : []),
           row(w.weather, sky ? w.line(num(lang, sky.min), num(lang, sky.max), num(lang, sky.gusts), num(lang, sky.rain, 1)) : w.noWeather),
           ...(danger.length ? danger.map((x) => ({ name: w.near, value: x, level })) : [row(w.near, w.calm)]),
         ],
@@ -224,8 +226,7 @@ async function branches(d: Doing) {
     return [whole, out] as const;
   });
   if (signal.aborted) return;
-  const mine = o.from === 'file';
-  const sub = mine ? file : date(lang, Date.now());
+  const sub = o.from === 'file' ? file : date(lang, Date.now());
   const worst = order.filter((i) => weight(i) > 0);
   const { savePaper } = await import('../report/paper');
   const paper = {

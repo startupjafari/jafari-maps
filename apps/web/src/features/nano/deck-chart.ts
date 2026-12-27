@@ -73,7 +73,7 @@ export function yearsOf(i: Indicator, lands: readonly Territory[], lang: Languag
 
 /** What the open table says of the question; `null`: it says nothing. */
 export function chartOfTable(text: string, table: Table, spots: ReturnType<typeof own.get>['spots'], picked: ReadonlyMap<string, number>, lang: Language): { data: ChartData; whole: number } | null {
-  const bare = text.replace(/(?:по(?:строй|кажи)\S*|нарисуй\S*|сделай\S*|draw|show|make|көрсет\S*|сыз\S*|жаса\S*)?\s*(?:столбчат\S* |линейн\S* |bar |line |pie )?(?:a |the )?(?:график\S*|диаграмм\S*|гистограмм\S*|charts?|graphs?|plots?)(?: of| for)?/giu, ' ').replace(/\s+/g, ' ').trim();
+  const bare = text.replace(/(?:по(?:строй|кажи)\S*|нарисуй\S*|сделай\S*|draw|show|make|көрсет\S*|сыз\S*|жаса\S*)?\s*(?:столбчат\S* |линейн\S* |bar |line |pie )?(?:a |the )?(?:графи[кг]\S*|диаграмм\S*|гистограмм\S*|charts?|graphs?|plots?)(?: of| for)?/giu, ' ').replace(/\s+/g, ' ').trim();
   const read = readQuery(bare, table, picked);
   const q = read && 'query' in read ? read.query : null;
   const op = q?.operation;
@@ -120,7 +120,7 @@ export async function chart(text: string, d: Doing): Promise<void> {
   const mine = table && chartOfTable(text, table, spots, picked, lang);
   if (mine) {
     const shown = mine.data.is === 'bars' ? mine.data.bars.length : mine.whole;
-    return d.answer(chartAnswer(mine.data, { title: mine.data.title, text: shown < mine.whole ? w.others(shown) : '', note: name, own: true, how: { sources: [{ name }] } }));
+    return d.answer(chartAnswer({ ...mine.data, title: '' }, { title: mine.data.title, text: shown < mine.whole ? w.others(shown) : '', note: name, own: true, how: { sources: [{ name }] } }));
   }
   const names = seen(text).map((x) => x.name);
   const id = indicatorOf(text);

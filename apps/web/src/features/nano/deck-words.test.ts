@@ -30,6 +30,7 @@ const all: [string, DeckAsk][] = [
   ['Сайтқа арналған виджет', { do: 'widget' }],
   ['Embed the map', { do: 'widget' }],
   ['График населения Казахстана', { do: 'chart', rest: 'График населения Казахстана' }],
+  ['Қазақстан халқының графигі', { do: 'chart', rest: 'Қазақстан халқының графигі' }],
   ['Chart of inflation in Turkey', { do: 'chart', rest: 'Chart of inflation in Turkey' }],
   ['Экскурсия по Алматы с голосом', { do: 'tour', place: 'Алматы' }],
   ['Проведи экскурсию по городу Астана', { do: 'tour', place: 'Астана' }],

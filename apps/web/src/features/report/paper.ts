@@ -65,7 +65,9 @@ export function layPaper(c: Paper, fonts: { text: Font; bold: Font }, now: Date,
   }
   for (const b of c.blocks) {
     if (b.heading) {
-      room(56);
+      // A heading stays with its picture, not alone at the foot of a page.
+      const p = b.picture && !b.text ? jpegSize(b.picture) : null;
+      room(p ? Math.min(210, (WIDE * p.height) / p.width) + 50 : 56);
       y += 22;
       pdf.text(b.heading, LEFT, y, { size: 13, font: 'bold', color: INK });
       y += 12;

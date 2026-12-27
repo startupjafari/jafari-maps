@@ -29,7 +29,7 @@ export const SERIES = 3;
 export default function Chart({ data }: { data: ChartData }) {
   return (
     <figure className="chart">
-      <figcaption>{data.title}</figcaption>
+      {data.title && <figcaption>{data.title}</figcaption>}
       {data.is === 'bars' ? <Bars bars={data.bars} /> : <Lines lines={data.lines} tick={data.tick} />}
     </figure>
   );
