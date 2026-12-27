@@ -308,7 +308,7 @@ async function pass(_: Extract<SkyAsk, { is: 'pass' }>, d: Doing, p: Place): Pro
   const forecast = seen.length ? await forecastAt(p.at, d.signal) : null;
   const near = forecast?.times.reduce((a, b) => (Math.abs(b.at - x.highest.time) < Math.abs(a.at - x.highest.time) ? b : a), forecast.times[0]!);
   const clouds = near && Math.abs(near.at - x.highest.time) <= 3 * J.HOUR ? near.values.clouds?.value : undefined;
-  const text = x.start && x.end ? w.pass.text(say.way(side(x.start.azimuth), side(x.end.azimuth)), say.heights[heightAt(x.highest.elevation)]!, f.n(Math.max(1, Math.round((x.end.time - x.start.time) / 60_000)))) : '';
+  const text = x.start && x.end ? w.pass.text((side(x.start.azimuth) === side(x.end.azimuth) ? say.stays : say.way)(side(x.start.azimuth), side(x.end.azimuth)), say.heights[heightAt(x.highest.elevation)]!, f.n(Math.max(1, Math.round((x.end.time - x.start.time) / 60_000)))) : '';
   return {
     answer: {
       title: (seen.length ? w.pass.title : w.pass.unseen)(p.name, when(first)), text: [text, clouds !== undefined && w.pass.clouds(`${f.n(clouds)}${NB}%`)].filter(Boolean).join(' '),

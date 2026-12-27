@@ -40,7 +40,7 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
     const area = document.getElementById('map');
     if (!map || !el || !area || answer.own || !isPhone()) return;
     const free = area.getBoundingClientRect().bottom - el.getBoundingClientRect().top;
-    makeRoom(map, { bottom: Math.round(Math.min(area.clientHeight * 0.6, Math.max(0, free))) });
+    makeRoom(map, { bottom: Math.round(Math.min(area.clientHeight * 0.8, Math.max(0, free))) });
   }, [map, answer]);
   const fly = (p: Place) => {
     if (!map) return;
