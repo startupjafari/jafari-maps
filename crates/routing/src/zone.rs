@@ -5,7 +5,8 @@
 //! Times of arrival are put on a grid around the start, and the outline is
 //! drawn between its values (marching squares). Unlike the weights a route is
 //! chosen by, the times leave out the dislike of busy roads: the question is
-//! what can be reached, not which way is pleasant.
+//! what can be reached, not which way is pleasant. A private gate counts for
+//! five minutes: what is behind it is not for everybody.
 
 use crate::cancel::Cancel;
 use crate::cost::{self, FOOT};
@@ -408,6 +409,8 @@ struct Flood<'a, 'e> {
     doors: HashMap<u32, Vec<(usize, f64)>>,
     passed: Vec<u32>,
     line: Vec<Coord>,
+    /// Directed segments it began on, maybe in the middle.
+    begun: Vec<u32>,
 }
 
 impl Flood<'_, '_> {
@@ -441,6 +444,7 @@ impl Flood<'_, '_> {
     fn begin(&mut self, d: u32, from: f64, cost: u32, own: bool) -> Result<(), Damaged> {
         let ends = f64::from(cost) + self.lasts(d)? * (1.0 - from);
         self.pass(d, from, cost.into(), ends)?;
+        self.begun.push(d);
         if let Some(s) = self.engine.first_state(d, own)? {
             self.labels.improve(s, ends.round() as u32, NONE, 0);
         }
@@ -484,6 +488,7 @@ impl Router {
             doors: by,
             passed: vec![u32::MAX; doors.len()],
             line: Vec::new(),
+            begun: Vec::new(),
         };
         let mut waypoint = None;
         match start {
@@ -516,7 +521,11 @@ impl Router {
         }
         let mut disk = Ahead::new();
         let mut steps = Vec::new();
+        let mut blind = Vec::new();
         let mut patience = 0u32;
+        if cancel.is_cancelled() {
+            return Err(RouteError::Timeout);
+        }
         while let Some((label, dist)) = f.labels.pop() {
             if dist > limit {
                 break;
@@ -540,9 +549,29 @@ impl Router {
                 let begins = dist.saturating_add(junction);
                 let ends = f64::from(begins) + f.lasts(s.segment)?;
                 let end = (ends.round() as u32).max(dist + 1);
-                if begins <= limit && end < f.labels.dist(s.state) {
-                    f.labels.improve(s.state, end, label, 0);
+                if begins > limit {
+                    continue;
+                }
+                // Also when its end is reached sooner from the other side:
+                // the middle is not. Turning back shows nothing new, but on
+                // the first road: a part of it may be behind the start.
+                let back = engine.profile != FOOT
+                    && roads.key(state)? ^ 1 == s.segment
+                    && !f.begun.contains(&(s.segment ^ 1));
+                if !back {
                     f.pass(s.segment, 0.0, begins.into(), ends)?;
+                }
+                if end < f.labels.dist(s.state) {
+                    f.labels.improve(s.state, end, label, 0);
+                }
+            }
+            if engine.profile == FOOT {
+                // As far as a fence nobody passes one can walk too.
+                blind.clear();
+                roads.blind(state, |d| blind.push(d))?;
+                for d in &blind {
+                    let ends = f64::from(dist) + f.lasts(*d)?;
+                    f.pass(*d, 0.0, dist.into(), ends)?;
                 }
             }
             let next = disk.next(&f.labels);

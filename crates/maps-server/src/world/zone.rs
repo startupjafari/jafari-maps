@@ -11,6 +11,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// Metres per second: hardly any way goes so far from its start faster.
 const FAR: f64 = 25.0;
 
+/// Roads into a country and when one is on them; `None`: it began here.
+type Entries = Option<Vec<(Door, u32)>>;
+
 pub struct Reached {
     pub field: Field,
     pub waypoint: Option<Waypoint>,
@@ -49,7 +52,7 @@ impl World {
         // By country: the roads into it, and when one is on them.
         let mut waiting: BTreeMap<usize, Vec<(Door, u32)>> = BTreeMap::new();
         let mut best: HashMap<(usize, usize), u32> = HashMap::new();
-        let mut now: Option<(usize, Option<Vec<(Door, u32)>>)> = Some((set, None));
+        let mut now: Option<(usize, Entries)> = Some((set, None));
         let near = self.near_others(set, r);
         while let Some((set, entries)) = now.take() {
             let failed = |e| Trouble::Route(Some(set), e);

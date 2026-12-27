@@ -352,6 +352,24 @@ impl Roads<'_> {
     }
 
     /// Both directions of a search on foot.
+    /// Paths from here whose other end cannot be passed on foot.
+    pub fn blind(&self, state: u32, mut out: impl FnMut(u32)) -> Result<(), Damaged> {
+        let around = self.around(state >> 2)?;
+        let own = phase_of(state) != phase::OPEN;
+        for (d, s) in around.iter() {
+            let u = if d & 1 == 0 { s.to } else { s.from };
+            if s.restricted(FOOT) == own
+                && s.kinds() & self.avoid == 0
+                && self.open(d, s)
+                && !self.shut.has(d / 2)
+                && self.view.flags(u)? & node::block(FOOT) != 0
+            {
+                out(d);
+            }
+        }
+        Ok(())
+    }
+
     fn walk(&self, state: u32, back: bool, out: &mut impl FnMut(Step)) -> Result<(), Damaged> {
         let (v, p) = (state >> 2, phase_of(state));
         // Leaving or entering the residents' zone at this junction.
