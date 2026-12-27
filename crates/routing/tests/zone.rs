@@ -18,12 +18,17 @@ fn ask(b: &Built, profile: Profile, at: (f64, f64), minutes: &[u32]) -> ZoneRequ
 }
 
 fn zones(b: &Built, r: &ZoneRequest) -> Result<Vec<Zone>, RouteError> {
+    from(b, r).map(|z| z.0)
+}
+
+/// And the road it begins on.
+fn from(b: &Built, r: &ZoneRequest) -> Result<(Vec<Zone>, [f64; 2]), RouteError> {
     let mut field = Field::new(r);
     let (doors, on) = b
         .router
         .flood(r, &Start::Point, &[], &mut field, &Cancel::default())?;
-    assert!(doors.is_empty() && on.is_some());
-    Ok(field.zones(&r.minutes))
+    assert!(doors.is_empty());
+    Ok((field.zones(&r.minutes), on.unwrap().position))
 }
 
 fn holds(z: &Zone, p: [f64; 2]) -> bool {
@@ -66,30 +71,39 @@ fn a_straight_road_is_reached_as_far_as_its_speed_allows() {
 #[test]
 fn it_agrees_with_routes() {
     let mut r = Random(5);
-    let (mut inside, mut outside) = (0, 0);
+    let (mut inside, mut outside, mut apart) = (0, 0, 0);
     for seed in 300..330 {
-        let b = random_map(seed).build();
+        // A zone goes through private gates later than a way that must.
+        let b = random_map(seed).open_gates().build();
         for p in Profile::ALL {
-            let mut place = || (r.below(4000) as f64, r.below(4000) as f64);
-            let from = place();
-            let request = ask(&b, p, from, &[1, 2, 4]);
-            let Ok(all) = zones(&b, &request) else {
+            let mut place = || (r.below(1300) as f64, r.below(1300) as f64);
+            let at = place();
+            let request = ask(&b, p, at, &[1, 2, 4]);
+            let Ok((all, start)) = from(&b, &request) else {
                 continue;
             };
             for _ in 0..12 {
                 let to = place();
-                let Ok(found) = b.answer(p, &[from, to]) else {
+                let Ok(found) = b.answer(p, &[at, to]) else {
                     continue;
                 };
                 let (route, end) = (&found.routes[0], &found.waypoints[1]);
+                // Within a piece that is cut off a way begins on its own road.
+                if found.waypoints[0].position != start {
+                    apart += 1;
+                    continue;
+                }
                 for z in &all {
                     let limit = f64::from(z.minutes) * 60.0;
                     if route.duration < limit * 0.93 - 2.0 {
                         assert!(
                             holds(z, end.position),
-                            "{seed} {p:?} {} {}",
+                            "{seed} {p:?} {} {} {:?} {:?} {:?}",
                             route.duration,
-                            limit
+                            limit,
+                            start,
+                            end,
+                            route.geometry
                         );
                         inside += 1;
                     } else if !holds(z, end.position) {
@@ -99,7 +113,10 @@ fn it_agrees_with_routes() {
             }
         }
     }
-    assert!(inside > 100 && outside > 100, "{inside} {outside}");
+    assert!(
+        inside > 1000 && outside > 100 && apart * 20 < inside,
+        "{inside} {outside} {apart}"
+    );
 }
 
 #[test]
