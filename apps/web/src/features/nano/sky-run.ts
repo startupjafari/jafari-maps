@@ -8,17 +8,17 @@ import { dayTime, num } from '../../i18n/plural';
 import { makeFormat } from '../../i18n/quantities';
 import { unitName } from '../../i18n/units';
 import { getRoute, isAbort } from '../../lib/api';
-import { type PointForecast } from '../../lib/catalog';
+import { getMarks, getThing, type PointForecast } from '../../lib/catalog';
 import { haversine } from '../../lib/geo';
 import { getPasses, height as heightAt, side, sorted, told } from '../../lib/passes';
-import { getFeed } from '../command/model';
+import { catalogStore } from '../layers/store';
 import { answersDict } from '../../i18n/nano-answers';
 import { Missing, placeOr } from './answers';
 import { citiesOf } from './cities';
 import { frameOf } from './day-run';
 import Drawn from './Drawn';
 import { dataset, ofTable, saved } from './mine-objects';
-import { each } from './mine-events';
+import { calmly, each } from './mine-events';
 import { weatherOf } from './mine-weather';
 import { FALLS, hoursOf, outlook, strength } from './judge';
 import { forecastAt, type Place, squareAround } from './facts';
@@ -271,14 +271,33 @@ async function ice(q: Extract<SkyAsk, { is: 'ice' }>, d: Doing, p: Place): Promi
 }
 
 const NEAR = 25;
+/** Each is read by itself, so only the nearest are. */
+const MOST_SENSORS = 12;
+/** From the layer and not from the events: the feed has only the sensors that show bad air. */
+async function sensorsNear(p: Place, d: Doing): Promise<{ position: LngLat; value: number; at: number }[]> {
+  const layers = (catalogStore.get().catalog?.layers ?? []).filter((l) => l.theme === 'air' && l.geometry === 'point').map((l) => l.id);
+  if (!layers.length) return [];
+  let found: { source: string; id: string; m: number }[] = [];
+  for (const km of [NEAR, NEAR / 4]) {
+    const got = Object.entries(await calmly(() => getMarks({ dataset: dataset(), layers, bbox: squareAround(p.at, km * 2), zoom: 17, among: 1, beside: [], q: '', lang: d.lang }, d.signal), d.signal));
+    found = got.flatMap(([source, x]) => x.marks.flatMap((m) => (m.id ? [{ source, id: m.id, m: haversine(p.at, m.at) }] : []))).filter((x) => x.m <= km * 1000);
+    if (!got.some(([, x]) => x.truncated)) break;
+  }
+  const near = found.sort((a, b) => a.m - b.m).slice(0, MOST_SENSORS);
+  const cards = await each(near, 4, (x) => getThing(x, d.lang, d.signal).catch((e: unknown) => (isAbort(e) ? Promise.reject(e) : null)));
+  return cards.flatMap((c) => {
+    const v = c?.props.find((x) => x.id === 'pm25')?.value;
+    return c && typeof v === 'number' && c.observed !== null ? [{ position: c.position, value: v, at: c.observed }] : [];
+  });
+}
 async function air(_: Extract<SkyAsk, { is: 'air' }>, d: Doing, p: Place): Promise<Told> {
   const w = skyDict[d.lang];
   const f = words(d.lang);
-  const feed = await getFeed({ bbox: squareAround(p.at, NEAR * 2), since: Date.now() - DAY, kinds: ['air'] }, 500, d.signal);
+  const read = await sensorsNear(p, d);
   // Above this a sensor of this kind is broken or stands in an exhaust.
-  const list = feed.events.filter((e) => e.value !== null && e.value >= 0 && e.value < 1000).map((e) => ({ e, m: haversine(p.at, e.position) })).filter((x) => x.m <= NEAR * 1000).sort((a, b) => a.m - b.m);
+  const list = read.filter((e) => e.value >= 0 && e.value < 1000 && e.at > Date.now() - DAY).map((e) => ({ e, m: haversine(p.at, e.position) })).sort((a, b) => a.m - b.m);
   if (!list.length) return { answer: { title: w.air.none(p.name), text: w.air.noneText, note: 'Sensor.Community' }, places: [p], topic: 'air' };
-  const values = list.map((x) => x.e.value!);
+  const values = list.map((x) => x.e.value);
   const v = J.middle(values);
   const pm = (x: number) => f.of(x, 'µg/m³', x < 10 ? 1 : 0);
   const last = Math.max(...list.map((x) => x.e.at));
@@ -287,7 +306,7 @@ async function air(_: Extract<SkyAsk, { is: 'air' }>, d: Doing, p: Place): Promi
       title: w.air.title(p.name, pm(v)), text: [w.air.advice[J.breath(v)], w.air.sensors(f.n(list.length), f.far(list.at(-1)!.m)), list.length < 3 && w.air.few].filter(Boolean).join(' '),
       rows: [...(list.length > 1 ? [{ name: w.air.range, value: `${pm(Math.min(...values))} — ${pm(Math.max(...values))}` }] : []), { name: `${w.air.nearest}, ${f.far(list[0]!.m)}`, value: pm(values[0]!) }],
       note: w.air.note('Sensor.Community', dayTime(d.lang, last)),
-      how: { sources: [{ name: 'Sensor.Community', at: last }], method: w.air.how, steps: list.slice(0, 10).map((x) => ({ name: f.far(x.m), value: pm(x.e.value!) })), limits: w.air.limits },
+      how: { sources: [{ name: 'Sensor.Community', at: last }], method: w.air.how, steps: list.slice(0, 10).map((x) => ({ name: f.far(x.m), value: pm(x.e.value) })), limits: w.air.limits },
     },
     places: [p], topic: 'air',
   };

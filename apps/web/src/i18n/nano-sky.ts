@@ -57,9 +57,9 @@ const ru = {
   air: {
     title: (p: string, v: string) => `${p}: PM2.5 ${v}`,
     advice: ['Воздух хороший: гуляйте и занимайтесь спортом.', 'Воздух приемлемый. Очень чувствительным людям лучше не перегружать себя на улице.', 'Детям, пожилым и людям с астмой или больным сердцем лучше сократить нагрузку на улице.', 'Воздух вредный для всех: сократите время на улице, окна держите закрытыми, на улице поможет респиратор FFP2 или N95.', 'Воздух очень вредный: лучше оставаться дома с закрытыми окнами; если выходите — в респираторе FFP2 или N95.'],
-    none: (p: string) => `Датчиков воздуха рядом нет: ${p}`, noneText: 'Поэтому не знаю, чистый ли там воздух.', sensors: (n: string, km: string) => `Датчиков за последние сутки: ${n}, не дальше ${km}.`, few: 'Один датчик может ошибаться: он показывает воздух у себя, а не во всём городе.',
+    none: (p: string) => `Датчиков воздуха рядом нет: ${p}`, noneText: 'Поэтому не знаю, чистый ли там воздух.', sensors: (n: string, km: string) => `Взято ближайших датчиков: ${n}, не дальше ${km}.`, few: 'Один датчик может ошибаться: он показывает воздух у себя, а не во всём городе.',
     range: 'Меньше всего и больше всего', nearest: 'Ближайший датчик', note: (who: string, when: string) => `${who}, любительские датчики · ${when}. Совет — по шкале PM2.5 агентства US EPA, это не медицинская рекомендация.`,
-    how: 'Середина последних показаний (медиана) датчиков не дальше 25 км. Ступени: до 9, 35, 55 и 125 мкг/м³.', limits: 'Ступени рассчитаны на среднее за сутки, а здесь — последние показания. Другие вредные вещества датчики не видят.',
+    how: 'Середина последних показаний (медиана) до 12 ближайших датчиков не дальше 25 км. Ступени: до 9, 35, 55 и 125 мкг/м³.', limits: 'Ступени рассчитаны на среднее за сутки, а здесь — последние показания. Другие вредные вещества датчики не видят.',
   },
   pass: {
     title: (p: string, t: string) => `${p}: МКС будет видна ${t}`, unseen: (p: string, t: string) => `${p}: МКС пролетит ${t}, но глазом её не увидеть`, none: (p: string) => `${p}: в ближайшие дни МКС не поднимется высоко`,
@@ -130,9 +130,9 @@ const kk: SkyDict = {
   air: {
     title: (p, v) => `${p}: PM2.5 ${v}`,
     advice: ['Ауа жақсы: серуендеп, спортпен айналыса беріңіз.', 'Ауа қалыпты. Өте сезімтал адамдар далада көп күш түсірмегені дұрыс.', 'Балалар, қарттар, демікпесі немесе жүрек ауруы бар адамдар даладағы жүктемені азайтқаны жөн.', 'Ауа бәріне зиян: далада аз болыңыз, терезені жабық ұстаңыз, FFP2 немесе N95 респираторы көмектеседі.', 'Ауа өте зиян: үйде, терезені жауып отырған дұрыс; шықсаңыз — FFP2 немесе N95 респираторымен.'],
-    none: (p) => `Маңда ауа датчигі жоқ: ${p}`, noneText: 'Сондықтан ондағы ауаның таза-таза еместігін білмеймін.', sensors: (n, km) => `Соңғы тәуліктегі датчик саны: ${n}, ${km} қашықтыққа дейін.`, few: 'Бір датчик қателесуі мүмкін: ол бүкіл қаланы емес, өз маңындағы ауаны көрсетеді.',
+    none: (p) => `Маңда ауа датчигі жоқ: ${p}`, noneText: 'Сондықтан ондағы ауаның таза ма, жоқ па екенін білмеймін.', sensors: (n, km) => `Алынған ең жақын датчик саны: ${n}, ${km} қашықтыққа дейін.`, few: 'Бір датчик қателесуі мүмкін: ол бүкіл қаланы емес, өз маңындағы ауаны көрсетеді.',
     range: 'Ең азы және ең көбі', nearest: 'Ең жақын датчик', note: (who, when) => `${who}, әуесқой датчиктер · ${when}. Кеңес US EPA агенттігінің PM2.5 шкаласы бойынша, медициналық ұсыныс емес.`,
-    how: '25 км-ден алыс емес датчиктердің соңғы көрсеткіштерінің ортасы (медиана). Сатылар: 9, 35, 55 және 125 мкг/м³ дейін.', limits: 'Сатылар тәуліктік орташаға арналған, ал мұнда — соңғы көрсеткіш. Басқа зиянды заттарды датчиктер көрмейді.',
+    how: '25 км-ден алыс емес ең жақын 12 датчикке дейінгі соңғы көрсеткіштерінің ортасы (медиана). Сатылар: 9, 35, 55 және 125 мкг/м³ дейін.', limits: 'Сатылар тәуліктік орташаға арналған, ал мұнда — соңғы көрсеткіш. Басқа зиянды заттарды датчиктер көрмейді.',
   },
   pass: {
     title: (p, t) => `${p}: ХҒС ${t} көрінеді`, unseen: (p, t) => `${p}: ХҒС ${t} өтеді, бірақ көзге көрінбейді`, none: (p) => `${p}: жақын күндері ХҒС биік көтерілмейді`,
@@ -202,9 +202,9 @@ const en: SkyDict = {
   air: {
     title: (p, v) => `${p}: PM2.5 ${v}`,
     advice: ['The air is good: walk and exercise.', 'The air is acceptable. Very sensitive people had better not overdo it outside.', 'Children, older people and those with asthma or heart disease had better exert themselves less outside.', 'The air is unhealthy for everybody: spend less time outside, keep windows shut; an FFP2 or N95 respirator helps.', 'The air is very unhealthy: better stay in with windows shut; if you go out, wear an FFP2 or N95 respirator.'],
-    none: (p) => `No air sensors near ${p}`, noneText: 'So I do not know whether the air there is clean.', sensors: (n, km) => `Sensors in the last day: ${n}, within ${km}.`, few: 'One sensor can be wrong: it shows the air beside it and not that of the whole town.',
+    none: (p) => `No air sensors near ${p}`, noneText: 'So I do not know whether the air there is clean.', sensors: (n, km) => `Nearest sensors taken: ${n}, within ${km}.`, few: 'One sensor can be wrong: it shows the air beside it and not that of the whole town.',
     range: 'Least and most', nearest: 'Nearest sensor', note: (who, when) => `${who}, sensors of volunteers · ${when}. The advice goes by the PM2.5 scale of the US EPA and is not medical.`,
-    how: 'The middle (median) of the last readings of sensors within 25 km. Steps: up to 9, 35, 55 and 125 µg/m³.', limits: 'The steps are meant for the mean of a day, here are the last readings. The sensors do not see other pollutants.',
+    how: 'The middle (median) of the last readings of up to 12 nearest sensors within 25 km. Steps: up to 9, 35, 55 and 125 µg/m³.', limits: 'The steps are meant for the mean of a day, here are the last readings. The sensors do not see other pollutants.',
   },
   pass: {
     title: (p, t) => `${p}: the ISS will be visible ${t}`, unseen: (p, t) => `${p}: the ISS passes ${t}, but cannot be seen`, none: (p) => `${p}: the ISS does not rise high in the next days`,

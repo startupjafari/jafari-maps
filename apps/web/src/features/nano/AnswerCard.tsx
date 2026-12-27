@@ -23,6 +23,9 @@ const asText = (a: Answer, model: string) => [a.title, a.text, ...(a.rows ?? [])
 /** How near a place is looked at. */
 const zoomOf = (p: Place) => (p.class === 'peak' ? 11.5 : p.class === 'event' || p.class === 'volcano' ? 7 : p.facts ? 15 : 10);
 
+/** Height of the line to ask in on a phone with its gap, px. */
+const LINE = 128;
+
 /** An answer in words over the map. */
 export default function AnswerCard({ answer }: { answer: Answer }) {
   const lang = useLang();
@@ -39,9 +42,10 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
     const el = card.current;
     const area = document.getElementById('map');
     if (!map || !el || !area || answer.own || !isPhone()) return;
-    const free = area.getBoundingClientRect().bottom - el.getBoundingClientRect().top;
+    // While it is shown the line to ask in is away; after it comes back under the card and lifts it.
+    const free = area.getBoundingClientRect().bottom - el.getBoundingClientRect().top + (showing ? LINE : 0);
     makeRoom(map, { bottom: Math.round(Math.min(area.clientHeight * 0.8, Math.max(0, free))) });
-  }, [map, answer]);
+  }, [map, answer, showing]);
   const fly = (p: Place) => {
     if (!map) return;
     // The show would go on to its next place.
