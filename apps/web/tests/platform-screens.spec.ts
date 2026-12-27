@@ -21,7 +21,7 @@ async function withCard(page: Page) {
   await page.route('**/api/v1/features/**', (r) =>
     r.fulfill({
       json: {
-        id: 'o4611686018427387905', class: 'cafe', name: 'Кофейня', names: {}, position: [76.9455, 43.2389], bbox: null, address: null,
+        id: 'o1311686018427387905', class: 'cafe', name: 'Кофейня', names: {}, position: [76.9455, 43.2389], bbox: null, address: null,
         attrs: { kind: 'amenity=cafe', phone: '+7 727 000 00 00', website: 'https://example.kz', source: 'overture', 'source:id': '08f2a1072b2d', 'source:confidence': '0.87', 'source:phone': 'geonames' },
       },
     }),
@@ -99,7 +99,7 @@ test('a postcode opens its area, not the card of some house', async ({ page }) =
 
 test('the card names the source quietly and shows no raw attributes', async ({ page }) => {
   await withCard(page);
-  await page.goto(`/${AT}&o=o4611686018427387905`);
+  await page.goto(`/${AT}&o=o1311686018427387905`);
   await expect(sheet(page)).toContainText('Overture Maps');
   await expect(sheet(page)).toContainText('достоверность 87 %');
   await expect(sheet(page)).toContainText('по данным GeoNames');
@@ -256,7 +256,7 @@ for (const theme of THEMES)
       await expect(page.getByText('Готовим карту')).toBeHidden({ timeout: 90_000 });
       await expect(sheet(page)).toContainText('Для грузовика с такими параметрами дороги нет');
       await look(page, 'truck');
-      await page.evaluate((x) => (location.hash = x), `${AT}&o=o4611686018427387905`);
+      await page.evaluate((x) => (location.hash = x), `${AT}&o=o1311686018427387905`);
       await expect(sheet(page)).toContainText('достоверность');
       await look(page, 'source');
       await page.evaluate((x) => (location.hash = x), `${AT}&p=about`);

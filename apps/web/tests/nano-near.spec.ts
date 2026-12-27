@@ -62,6 +62,8 @@ test('a press on the map answers what is there', async ({ page }) => {
   await open(page);
   await ask(page, 'что это?');
   await expect(card(page).locator('h2')).toHaveText('Нажмите на карту');
+  // Drawn on the CPU, the first frames hold a press for so long that it is no click any more.
+  await page.waitForTimeout(4000);
   const map = (await page.locator('#map').boundingBox())!;
   await page.mouse.click(map.x + map.width * 0.8, map.y + map.height * 0.4);
   await expect(card(page).locator('h2')).toHaveText('Дом 5');

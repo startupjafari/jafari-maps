@@ -57,6 +57,8 @@ test('a plot is drawn, dug to a level and measured again when that changes', asy
   await open(page);
   await ask(page, 'посчитай объём выемки и насыпи');
   await expect(card(page)).toContainText('Обведите участок');
+  // Drawn on the CPU, the first frames hold a press for so long that it is no click any more.
+  await page.waitForTimeout(4000);
   await press(page, [[700, 250], [900, 250], [900, 420], [700, 420]]);
   await expect(heading(page)).toContainText(/Вынуть .*м³, насыпать .*м³/, { timeout: 20_000 });
   // As much is cut as is filled until a level is given.

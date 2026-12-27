@@ -27,7 +27,8 @@ export default function Steps() {
   const problem = useNano((s) => s.problem);
   const held = !!steps?.held;
   const at = steps?.at ?? 0;
-  const over = phase === 'done' || (phase === 'idle' && problem !== null);
+  // Stopped before the flight has begun: nothing is shown, and the rest still waits.
+  const over = phase === 'done' || (phase === 'idle' && (problem !== null || held));
   const more = !!steps && at + 1 < steps.list.length;
   const several = steps !== null;
   useEffect(() => {
@@ -56,7 +57,7 @@ export default function Steps() {
       <ol>
         {steps.list.map((text, i) => {
           const bad = steps.bad.includes(i) || (i === at && over && problem !== null);
-          const done = i < at || (i === at && over);
+          const done = i < at || (i === at && phase === 'done');
           const Icon = bad ? X : done ? Check : i === at ? CircleDot : Circle;
           return (
             <li key={`${i} ${text}`} data-state={bad ? 'bad' : done ? 'done' : i === at ? 'now' : 'later'} aria-current={i === at ? 'step' : undefined}>

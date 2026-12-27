@@ -87,7 +87,7 @@ export class Fake {
       this.user ? r.fulfill({ json: { user: this.user, organization: { id: 'o1', name: 'Jafari' } } }) : this.#no(r, 401, 'unauthorized'),
     );
     await page.route(/\/api\/v1\/(sources|themes)([/?].*)?$/, (r) => this.#sources(r));
-    for (const list of ['places', 'layers', 'users', 'keys', 'audit', 'briefs']) await page.route(new RegExp(`/api/v1/${list}(\\?.*)?$`), (r) => r.fulfill({ json: [] }));
+    for (const list of ['places', 'layers', 'users', 'keys', 'audit', 'briefs', 'drills', 'channels', 'arrivals', 'assistant/commands']) await page.route(new RegExp(`/api/v1/${list}(\\?.*)?$`), (r) => r.fulfill({ json: [] }));
     await page.route('**/api/v1/briefs/plan', (r) => r.fulfill({ json: null }));
     await page.route('**/api/v1/data/**', (r) => this.#data(r));
   }

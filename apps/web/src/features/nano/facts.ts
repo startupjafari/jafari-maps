@@ -289,11 +289,17 @@ async function waterFacts(p: Place, lang: Language, signal: AbortSignal): Promis
   if (above !== null && !river) out.push({ id: 'elevation', label: nanoDict[lang].facts.elevation, value: above, digits: 0, unit: unitName('m', lang) });
   return [...out, ...weatherOf(forecast, forecast?.times.find((x) => x.at >= Date.now() - 3 * 3_600_000)?.at, lang)];
 }
-/** Of the tag of the place on the map. */
+const townsPeople = new Map<string, number | null>();
+/** Of the tag of the place on the map. Asked once: "and at night?" is about the same town. */
 async function peopleOf(p: Place, lang: Language, signal: AbortSignal): Promise<number | null> {
   if (!TOWNS.has(p.class)) return null;
+  const key = `${datasets.get().current?.id} ${p.class} ${p.name} ${p.at}`;
+  const kept = townsPeople.get(key);
+  if (kept !== undefined) return kept;
   const card = await onMap(p, TOWNS, lang, signal);
   const n = Number.parseInt((card?.attrs.population ?? '').replace(/[\s,]/g, ''), 10);
+  if (townsPeople.size > 200) townsPeople.clear();
+  townsPeople.set(key, n > 0 ? n : null);
   return n > 0 ? n : null;
 }
 
