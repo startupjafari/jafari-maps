@@ -73,7 +73,7 @@ async function cityChapter({ place, people }: Town, what: string, d: Doing): Pro
   return {
     place, title: place.name, sub: what.replace(/\.$/, ''),
     say: [what, people && say.people(num(lang, people)), warm && wind && say.weather(warm, wind)].filter(Boolean).join(' '),
-    facts: [...(people ? [{ id: 'population', label: nanoDict[lang].facts.population, value: people, digits: 0, unit: '' }] : []), ...facts.filter((f) => !(people && f.id === 'people'))],
+    facts: [...(people ? [{ id: 'population', label: nanoDict[lang].facts.population, value: people, digits: 0, unit: '' }] : []), ...facts.filter((f) => !(people && (f.id === 'people' || f.id === 'population')))],
     note: say.data([OSM, ...(people ? [] : ['Kontur']), ...(warm ? ['ECMWF'] : [])].join(', ')),
   };
 }

@@ -572,6 +572,18 @@ fn a_village_inside_the_border_of_a_city() {
 }
 
 #[test]
+fn the_border_of_a_hit() {
+    let (index, r) = (index(), SourceKind::Relation);
+    let west = index.border(FeatureId::new(r, 4)).unwrap().unwrap();
+    assert!(west.contains(at(-3000.0, 100.0)));
+    assert!(west.bbox().contains(at(-5900.0, 0.0)));
+    assert!(!west.contains(at(200.0, 100.0)));
+    assert!(index.border(FeatureId::new(r, 1)).unwrap().is_some());
+    // A hotel, a street: nothing to be inside of.
+    assert!(index.border(FeatureId::new(r, 999)).unwrap().is_none());
+}
+
+#[test]
 fn coordinates_in_the_order_that_is_on_the_map() {
     for q in [
         "43.2, 76.9",

@@ -26,7 +26,7 @@
 | 403 | `forbidden`, `csrf`, `origin_not_allowed`, `scope_missing`, `data_locked` |
 | 404 | `not_found`, `unknown_dataset`, `unknown_version`, `no_search_data`, `no_routing_data`, `no_terrain_data`, `outside_coverage`, `point_too_far`, `no_route`, `no_profile`, `no_border_route` |
 | 405 | `method_not_allowed` |
-| 409 | `already_configured`, `login_taken`, `last_owner`, `quota_exceeded`, `managed_by_directory`, `use_password_change`, `totp_enabled`, `totp_disabled`, `dataset_active`, `dataset_rejected`, `in_use`, `job_state`, `file_exists`, `wrong_offset`, `no_signing_key`, `no_updates`, `key_exists`, `id_taken`, `older`, `wrong_base`, `builtin`, `busy`, `too_soon`, `no_request`, `air_gapped`, `needs_key`, `needs_contact`, `needs_agreement`, `unavailable`, `license_forbids`, `sources_off`, `disabled`, `cancelled`, `not_package`, `package_format`, `package_damaged`, `bad_signature`, `platform_too_old`, `wrong_kind`, `bad_dataset`, `no_population_data` |
+| 409 | `already_configured`, `login_taken`, `last_owner`, `quota_exceeded`, `managed_by_directory`, `use_password_change`, `totp_enabled`, `totp_disabled`, `dataset_active`, `dataset_rejected`, `in_use`, `job_state`, `file_exists`, `wrong_offset`, `no_signing_key`, `no_updates`, `key_exists`, `id_taken`, `older`, `wrong_base`, `builtin`, `busy`, `too_soon`, `no_request`, `air_gapped`, `needs_key`, `needs_contact`, `needs_agreement`, `unavailable`, `license_forbids`, `sources_off`, `disabled`, `cancelled`, `not_package`, `package_format`, `package_damaged`, `bad_signature`, `platform_too_old`, `wrong_kind`, `bad_dataset`, `no_population_data`, `no_border`, `too_many` |
 | 413 | `too_large` |
 | 415 | `unsupported_media_type` |
 | 429 | `rate_limited` (есть `Retry-After`) |
@@ -110,6 +110,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `GET /api/v1/catalog`, `/catalog/objects`, `/statistics/{source}`, `/statistics/{source}/borders` | `search` |
 | `POST /api/v1/analytics/hexes` | `search` |
 | `POST /api/v1/analytics/sites` | `search` |
+| `POST /api/v1/around` | `search` |
 | `GET /api/v1/assistant`, `POST /api/v1/assistant/plan`, `POST /api/v1/assistant/answer` | `search` |
 | `POST /api/v1/route`, `POST /api/v1/matrix` | `routing` |
 
@@ -212,6 +213,20 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 - **Оценки места здесь нет**: её правила и веса — у того, кто спрашивает, и показываются человеку. Населения нет — `409 no_population_data`, слои ещё
   готовятся — `503 preparing`: половина аптек дала бы неверный совет.
 - **Окно** — не больше 0,8° широты на сторону (около 90 км), иначе `400`.
+
+`POST /around` — объекты карты вокруг точки, вдоль пути или внутри границы: «ближайшая аптека», «заправки по пути», «сколько школ в районе», «самое большое озеро здесь».
+
+```json
+{ "dataset": "world", "lang": "ru", "layers": [{ "id": "food", "categories": ["cafe"] }], "at": [76.95, 43.24], "radius": 2000,
+  "beside": { "layers": [{ "id": "parks", "categories": ["park"] }], "radius": 200 }, "limit": 5 }
+```
+
+- **Где** — ровно одно из `at` (+ `radius` до 100 км), `line` (+ `radius` до 5 км), `area` (контур), `bbox`, `unit` (`{id, at}` найденного объекта с границей; нет границы — `409 no_border`).
+- **`hits`** — ближайшие первыми, вдоль пути — по порядку (`along`, метры от начала); если вдоль пути объектов больше `limit`, они берутся равномерно со всего пути. `order: size` — самые большие, с площадью без островов.
+  `distance` — **по прямой**; время в пути считает `/matrix`. `total` и `by` — сколько всего.
+- **`attrs`** — что карта знает об объекте: `opening_hours`, `cuisine`, `brand`, `phone`… Поля нет — неизвестно, а не «нет».
+- **`exact`** — `q` должно быть всем названием; тогда `length` — длина всех линий с ним в наборах этого окна (длина реки по карте).
+- Слои ещё готовятся — `503 preparing`: половина аптек дала бы неверную ближайшую. Слишком много пар для `beside` — `409 too_many`.
 
 ### Просьбы обычными словами (Jafari Nano)
 

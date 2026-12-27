@@ -4,6 +4,7 @@
 //! index next to its database: sorted ids and, for each, the block to read.
 
 use anyhow::{Context, ensure};
+use geocore::geodesy::ring_area;
 use geocore::{BBox, Class, Coord, Feature, FeatureId, Geometry, Layer, SourceKind};
 use geoformat::features::FeatureFile;
 use geoformat::{Container, ContainerWriter, FileKind};
@@ -118,6 +119,9 @@ pub struct Card {
     /// an index, what the tags of the object say.
     pub address: Option<String>,
     attrs: BTreeMap<String, String>,
+    /// Square metres of an area that is worth it: water, a park, a glacier.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    area: Option<f64>,
     #[serde(skip)]
     place: Place,
 }
@@ -132,6 +136,12 @@ struct Place {
 }
 
 impl Card {
+    /// Those of the attributes that are asked for.
+    pub fn told<'a>(&'a self, keys: &'a [&str]) -> impl Iterator<Item = (&'a str, &'a str)> {
+        let own = keys.iter().filter_map(|k| self.attrs.get_key_value(*k));
+        own.map(|(k, v)| (&k[..], &v[..]))
+    }
+
     pub fn located(&self) -> Located<'_> {
         Located {
             id: self.place.id,
@@ -201,6 +211,7 @@ pub fn card(found: &[Feature], lang: &str) -> Option<Card> {
         ],
         address,
         attrs,
+        area: area(found),
         place: Place {
             id: main.id,
             at: position,
@@ -208,6 +219,22 @@ pub fn card(found: &[Feature], lang: &str) -> Option<Card> {
             street,
         },
     })
+}
+
+/// By the outline without its islands, as the map has it.
+fn area(found: &[Feature]) -> Option<f64> {
+    let wide = |f: &&Feature| matches!(f.class.layer(), Some(Layer::Water | Layer::Land));
+    let sizes = found.iter().filter(wide).filter_map(|f| match &f.geometry {
+        Geometry::Polygons(p) => {
+            let one = |p: &geocore::Polygon| {
+                let holes: f64 = p.holes.iter().map(|h| ring_area(h)).sum();
+                ring_area(&p.outer) - holes
+            };
+            Some(p.iter().map(one).sum::<f64>())
+        }
+        _ => None,
+    });
+    sizes.max_by(f64::total_cmp).map(f64::round)
 }
 
 fn class_name(c: Class) -> String {

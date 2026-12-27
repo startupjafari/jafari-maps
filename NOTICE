@@ -36,6 +36,9 @@ https://www.geonames.org; changed: selected and reformatted.
 
 Kazakh names of countries and cities (crates/geosource/data/cldr): Unicode CLDR,
 Unicode License v3, copyright and permission notice in the LICENSE file there.
+Parts of the world that Jafari Nano knows (apps/web/src/features/nano/regions.ts):
+Natural Earth 5.1 (public domain), names also of Wikidata (CC0 1.0). Time zones
+of countries (apps/web/src/lib/zones.ts): tz database (public domain).
 Kazakh names of cities (crates/geobuild/data/cities-kk.tsv): © OpenStreetMap
 contributors, ODbL 1.0, not covered by the license of the source code.
 

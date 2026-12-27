@@ -137,6 +137,28 @@ impl<'a> Areas<'a> {
     }
 }
 
+/// The border of a district, a town or a region, by which an object is in it.
+pub struct Border<'a> {
+    areas: Areas<'a>,
+    heads: Vec<&'a AreaHead>,
+}
+
+impl<'a> Border<'a> {
+    pub(crate) fn new(areas: Areas<'a>, heads: Vec<&'a AreaHead>) -> Option<Self> {
+        (!heads.is_empty()).then_some(Self { areas, heads })
+    }
+
+    pub fn bbox(&self) -> BBox {
+        let mut b = BBox::EMPTY;
+        self.heads.iter().for_each(|h| b.union(&h.bbox()));
+        b
+    }
+
+    pub fn contains(&self, p: Coord) -> bool {
+        self.heads.iter().any(|h| self.areas.contains(h, p))
+    }
+}
+
 /// Douglas-Peucker on a ring split at its two extreme points, so the same
 /// shape does not depend on where the ring starts.
 fn simplify_ring(ring: &[Coord]) -> Vec<Coord> {
