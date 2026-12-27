@@ -291,7 +291,7 @@ async function compare(ask: Extract<BizAsk, { do: 'compare' }>, d: Doing): Promi
   const lost: string[] = [];
   const rough: string[] = [];
   if (ask.places.length > 1) {
-    const town = await townOf(null, d, dataset).catch(() => null);
+    const town = await townOf(ask.town, d, dataset).catch(() => null);
     const here = town && town !== 'unknown' ? town.name : '';
     const finder = makeFinder(d.lang, dataset, d.signal);
     const wanted = ask.places.slice(0, 20).map((p) => ({ key: p, address: { address: p, city: p.includes(',') ? '' : here, country: '' } }));

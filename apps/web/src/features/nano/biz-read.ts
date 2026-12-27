@@ -73,11 +73,14 @@ const num = (r: RegExp, s: string) => {
 const WORDS: readonly [RegExp, number][] = [[any('дво(?:е|их|им)|двух|двумя|два|екі|two'), 2], [any('тро(?:е|их|им)|тр(?:и|ёх|ех|емя)|үш|three'), 3], [any('четвер(?:о|ых|ым)|четыр\\p{L}*|төрт|four'), 4], [any('пятер(?:о|ых|ым)|пят(?:ь|и)|бес|five'), 5], [any('шест(?:ь|и)|алты|six'), 6], [any('сем(?:ь|и)|жеті|seven'), 7]];
 const siteOf = (s: string): Site | null => (Object.keys(KINDS) as Site[]).find((k) => any(KINDS[k].words).test(s)) ?? null;
 
+const FOR = `${L}(?:под|для|for)\\s+(?:a\\s+|an\\s+)?(?:нов\\p{L}+\\s+)?[\\p{L}-]+`;
+/** "…Толе би 5 под кофейню в Алматы": what the place is for and the town are said after the last address. */
+const LAST = new RegExp(`(?:\\s+(?:${FOR}|${L}(?:в|in)\\s+(?:город\\p{L}*\\s+)?${NAME}))+\\s*[?!.]*$`, 'u');
 /** "Абая 10; Сатпаева 22 и Толе би 5". */
 function addressesOf(s: string): string[] {
-  const tail = s.includes(':') ? s.slice(s.indexOf(':') + 1) : s
+  const tail = s.includes(':') ? s.slice(s.indexOf(':') + 1).replace(LAST, '') : s.replace(LAST, '')
     .replace(any('сравни(?:ть|те)?|сопоставь(?:те)?|салыстыр\\p{L}*|compare|какой|из|адрес\\p{L}*|мекенжай\\p{L}*|address(?:es)?|лучше|locations?|the|sites?|помещени\\p{L}*|локаци\\p{L}*|мест(?:о|а)|несколько|эти|осы|these|which|is|better|қай|жақсы|between', 'giu'), ' ')
-    .replace(new RegExp(`${L}(?:под|для|for)\\s+(?:a\\s+|an\\s+)?(?:нов\\p{L}+\\s+)?[\\p{L}-]+`, 'giu'), ' ');
+    .replace(new RegExp(FOR, 'giu'), ' ');
   return tail
     .split(/[;\n]|\s+(?:или|against|vs\.?|немесе|or)\s+|(?<=\d[\p{L}/\d-]*)\s*(?:,\s*(?:и\s+|and\s+|және\s+)?(?=\p{L})|\s(?:и|and|және|мен|пен)\s+(?=\p{L}))/iu)
     .map((x) => x.replace(/^[\s,.:?!—-]+|[\s,.:?!—-]+$/g, '').replace(/\s+/g, ' '))
@@ -92,7 +95,7 @@ export function readBizText(text: string): BizAsk | null {
   const net = kind === 'compare' || kind === 'sales' ? null : netOf(s);
   const common: Common = {
     net,
-    town: kind === 'compare' ? null : townOf(s, net),
+    town: kind !== 'compare' ? townOf(s, net) : (new RegExp(`${L}(?:в|in)\\s+(?:город\\p{L}*\\s+)?(${NAME})\\s*(?:$|[:?!.]|(?=${FOR}))`, 'u').exec(s)?.[1]?.replace(/[.,;:]+$/, '') ?? null),
     km: num(/(\d+(?:[.,]\d+)?)\s*(?:км|km|шақырым)/iu, s) ?? ((m) => (m === null ? null : m / 1000))(num(/(\d+)\s*(?:м|метр\p{L}*|m|met(?:er|re)s?)(?![\p{L}])/iu, s)),
     minutes: num(/(\d+)\s*-?\s*(?:минут\p{L}*|мин|minutes?|min)(?![\p{L}])/iu, s),
     roads: any('по\\s+дорог\\p{L}*|на\\s+машин\\p{L}*|жолмен|by\\s+(?:road|car)|along\\s+roads').test(s),
@@ -101,7 +104,7 @@ export function readBizText(text: string): BizAsk | null {
   switch (kind) {
     case 'compare': {
       const places = addressesOf(s);
-      return { do: kind, ...common, places, kind: siteOf(s.split(':')[0]!) };
+      return { do: kind, ...common, places, kind: siteOf(s.split(':')[0]!) ?? siteOf(LAST.exec(s)?.[0] ?? '') };
     }
     case 'rivals':
       return { do: kind, ...common, kind: net ? null : siteOf(s) };

@@ -3,6 +3,15 @@ import { expect, type Page, test } from '@playwright/test';
 
 type At = [number, number];
 const PLACES = new URL('./fixtures/vymyshlennye-filialy.xlsx', import.meta.url).pathname;
+/** Ten thousand real cells of H3: the last five digits of one are counted through. */
+const cellOf = (i: number) => {
+  let c = BigInt('0x8928308280fffff');
+  for (let r = 9, n = i; r > 4; r--, n = Math.floor(n / 7)) {
+    const at = BigInt((15 - r) * 3);
+    c = (c & ~(7n << at)) | (BigInt(n % 7) << at);
+  }
+  return c.toString(16);
+};
 const card = (p: Page) => p.locator('.nano__answer');
 const heading = (p: Page) => card(p).getByRole('heading').first();
 
@@ -21,7 +30,7 @@ async function open(page: Page, hash = '#at=43.24,76.95,14') {
     const [w, s] = (r.request().postDataJSON() as { bbox: [number, number, number, number] }).bbox;
     const centres = Array.from({ length: 10_000 }, (_, i): At => [w + ((i % 100) + 0.5) * 0.005, s + (Math.floor(i / 100) + 0.5) * 0.004]);
     const of = (v: number) => centres.map(() => v);
-    return r.fulfill({ json: { resolution: 9, radius: 200, cells: centres.map(() => '8928308280fffff'), centres, own: of(100), people: of(1000), counts: { none: of(0) }, nearest: centres.map(() => null), totals: {}, population: 1e6, estimated: false, sources: [] } });
+    return r.fulfill({ json: { resolution: 9, radius: 200, cells: centres.map((_, i) => cellOf(i)), centres, own: of(100), people: of(1000), counts: { none: of(0) }, nearest: centres.map(() => null), totals: {}, population: 1e6, estimated: false, sources: [] } });
   });
   page.on('pageerror', (e) => console.log('page error:', e.message));
   await page.emulateMedia({ reducedMotion: 'reduce' });
