@@ -216,12 +216,12 @@ export const isLake = (p: Place) => WATER.has(p.class) || (!!p.wide && NAMED.som
 async function onMap(p: Place, classes: ReadonlySet<string>, lang: Language, signal: AbortSignal): Promise<FeatureCard | null> {
   const dataset = datasets.get().current?.id;
   if (!dataset) return null;
-  if (p.id && classes.has(p.class)) return getFeature(dataset, p.id, lang, p.at, signal).catch(() => null);
+  if (p.id && classes.has(p.class)) return getFeature(dataset, p.id, lang, p.at, signal);
   const near = p.bounds ?? squareAround(p.at, 120);
   const bare = p.name.replace(/^(?:озеро|lake)\s+|\s+(?:көлі|lake)$/gi, '');
-  const lists = await Promise.all([...new Set([p.name, bare])].map((q) => search({ q, lang, limit: 8, dataset, bbox: near }, signal).catch(() => [])));
+  const lists = await Promise.all([...new Set([p.name, bare])].map((q) => search({ q, lang, limit: 8, dataset, bbox: near }, signal)));
   const hit = lists.flat().filter((h) => /^[nwr]\d/.test(h.id) && classes.has(h.class) && h.score > LEAST).sort((a, b) => Number(!!b.bbox) - Number(!!a.bbox) || b.score - a.score)[0];
-  return hit ? getFeature(dataset, hit.id, lang, hit.position, signal).catch(() => null) : null;
+  return hit ? getFeature(dataset, hit.id, lang, hit.position, signal) : null;
 }
 const GLOBATHY = 'globathy-lakes-world';
 /** The numbers of the table go from the largest lake to the smallest. Measured depths of the table are whole metres; the rest is worked out from the shores and may be ten times too much. */
@@ -265,7 +265,7 @@ async function lengthOf(card: FeatureCard, dataset: string, lang: Language, sign
 async function waterFacts(p: Place, lang: Language, signal: AbortSignal): Promise<Fact[]> {
   const w = nearDict[lang];
   const river = p.class === 'river';
-  const card = await onMap(p, river ? new Set(['river']) : WATER, lang, signal);
+  const card = await onMap(p, river ? new Set(['river']) : WATER, lang, signal).catch(() => null);
   const at = card?.position ?? p.at;
   const dataset = datasets.get().current;
   const [forecast, depth, long, height] = await Promise.all([
@@ -302,11 +302,11 @@ export async function factsOf(p: Place, lang: Language, signal: AbortSignal): Pr
   const [height, forecast, all] = await Promise.all([
     p.height ?? (dataset?.terrain ? getElevations([p.at], dataset.id, signal).then((h) => h[0] ?? null, () => null) : null),
     forecastAt(p.at, signal),
-    isSummit(p) ? null : peopleOf(p, lang, signal),
+    isSummit(p) ? null : peopleOf(p, lang, signal).catch(() => undefined),
   ]);
   const out: Fact[] = [];
-  // The town itself, and a square around it only when the map does not tell how many live there.
-  const people = all || isSummit(p) ? null : await peopleIn(p.at, 20, signal);
+  // The town itself, and a square around it only when the map does not tell how many live there. `undefined`: it could not be asked.
+  const people = all !== null || isSummit(p) ? null : await peopleIn(p.at, 20, signal);
   if (all) out.push({ id: 'population', label: d.population, value: all, digits: 0, unit: '' });
   if (people) out.push({ id: 'people', label: d.people, value: people, digits: 0, unit: '' });
   if (height !== null) out.push({ id: 'elevation', label: d.elevation, value: height, digits: 0, unit: unitName('m', lang) });
