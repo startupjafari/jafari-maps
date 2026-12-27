@@ -10,6 +10,7 @@ import { unitName } from '../../i18n/units';
 import { getRoute, isAbort } from '../../lib/api';
 import { getMarks, getThing, type PointForecast } from '../../lib/catalog';
 import { haversine } from '../../lib/geo';
+import { isPhone } from '../../lib/media';
 import { getPasses, height as heightAt, side, sorted, told } from '../../lib/passes';
 import { catalogStore } from '../layers/store';
 import { answersDict } from '../../i18n/nano-answers';
@@ -52,7 +53,9 @@ export async function frame(d: Doing, points: readonly LngLat[], most = 13) {
   if (!whole || d.signal.aborted) return;
   const lon = d.map.camera().center[0];
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const playing = d.map.play([{ ...whole, zoom: Math.min(whole.zoom!, most), center: near(whole.center!, lon), ms: still ? 0 : 1800 }]);
+  // On a phone a tall card leaves a strip, and its upper edge is under the names of the sources.
+  const zoom = Math.min(whole.zoom! - (isPhone() ? 0.6 : 0), most);
+  const playing = d.map.play([{ ...whole, zoom, center: near(whole.center!, lon), ms: still ? 0 : 1800 }]);
   const stop = () => playing.stop();
   d.signal.addEventListener('abort', stop, { once: true });
   await playing.done;
@@ -295,7 +298,7 @@ async function air(_: Extract<SkyAsk, { is: 'air' }>, d: Doing, p: Place): Promi
   const f = words(d.lang);
   const read = await sensorsNear(p, d);
   // Above this a sensor of this kind is broken or stands in an exhaust.
-  const list = read.filter((e) => e.value >= 0 && e.value < 1000 && e.at > Date.now() - DAY).map((e) => ({ e, m: haversine(p.at, e.position) })).sort((a, b) => a.m - b.m);
+  const list = read.filter((e) => e.value >= 0 && e.value < 999 && e.at > Date.now() - DAY).map((e) => ({ e, m: haversine(p.at, e.position) })).sort((a, b) => a.m - b.m);
   if (!list.length) return { answer: { title: w.air.none(p.name), text: w.air.noneText, note: 'Sensor.Community' }, places: [p], topic: 'air' };
   const values = list.map((x) => x.e.value);
   const v = J.middle(values);
@@ -303,7 +306,7 @@ async function air(_: Extract<SkyAsk, { is: 'air' }>, d: Doing, p: Place): Promi
   const last = Math.max(...list.map((x) => x.e.at));
   return {
     answer: {
-      title: w.air.title(p.name, pm(v)), text: [w.air.advice[J.breath(v)], w.air.sensors(f.n(list.length), f.far(list.at(-1)!.m)), list.length < 3 && w.air.few].filter(Boolean).join(' '),
+      title: w.air.title(p.name, pm(v)), text: [w.air.advice[J.breath(v)], w.air.sensors(f.n(list.length), f.far(list.at(-1)!.m)), list.length < 5 && w.air.few].filter(Boolean).join(' '),
       rows: [...(list.length > 1 ? [{ name: w.air.range, value: `${pm(Math.min(...values))} — ${pm(Math.max(...values))}` }] : []), { name: `${w.air.nearest}, ${f.far(list[0]!.m)}`, value: pm(values[0]!) }],
       note: w.air.note('Sensor.Community', dayTime(d.lang, last)),
       how: { sources: [{ name: 'Sensor.Community', at: last }], method: w.air.how, steps: list.slice(0, 10).map((x) => ({ name: f.far(x.m), value: pm(x.e.value) })), limits: w.air.limits },
