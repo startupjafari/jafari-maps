@@ -127,6 +127,7 @@ export function FleetLinks({ links, lang, until }: { links: readonly Link[]; lan
   const [ask, setAsk] = useState<Link | null>(null);
   return (
     <div className="road__watch">
+      {!list.length && links.length > 0 && <p>{w.linksNone}</p>}
       <ul>
         {list.map((l) => (
           <li key={l.id} className="road__link">

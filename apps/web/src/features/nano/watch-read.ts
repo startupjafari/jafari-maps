@@ -1,3 +1,4 @@
+import { readFleetText } from './fleet-words';
 import type { Hazard } from './mine-events';
 import { type Ask, BACK_WORDS, DAY_WORDS, HAZARD_WORDS, type Have, KM, MINE, NEAR, readAsk, SMALL, THREAT, ZONE } from './mine-read';
 import { STOP } from './own-ask';
@@ -28,7 +29,7 @@ const words = (s: string) => s.split(/[\s,;:!?«»"“”]+/).filter((w) => w &&
 /** `null`: nothing is to be watched. */
 export function readWatching(text: string, have: Have): WatchAsk | null {
   const plain = text.replace(/ё/g, 'е').replace(/[?!«»"“”.]+(?=\s|$)|[«»"“”]/g, ' ').trim();
-  if (OTHERS.test(plain)) return null;
+  if (OTHERS.test(plain) || readFleetText(text, false)?.kind === 'off') return null;
   if (LIST.test(plain)) return { do: 'list' };
   if (STOPS.test(plain) && WATCH_WORD.test(plain)) {
     const name = words(plain.replace(new RegExp(STOPS, 'giu'), ' ').replace(new RegExp(WATCH_WORD, 'giu'), ' ').replace(FILLER, ' ')).join(' ');

@@ -360,5 +360,5 @@ async function links(d: Doing, w: FleetDict) {
   if (!canEditLayers(session.get().user)) return d.answer(w.noRight);
   const list = await api<Link[]>('/arrivals', { signal: d.signal });
   if (d.signal.aborted) return;
-  d.answer({ title: w.links(list.length), text: list.length ? w.linksText : '', own: true, view: () => createElement(FleetLinks, { links: list, lang: d.lang, until: (l: Link) => when(Date.parse(l.expires), 'week') }) });
+  d.answer({ title: list.length ? w.linksTitle : w.linksNone, text: list.length ? w.linksText : '', own: true, view: () => createElement(FleetLinks, { links: list, lang: d.lang, until: (l: Link) => when(Date.parse(l.expires), 'week') }) });
 }
