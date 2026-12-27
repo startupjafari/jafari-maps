@@ -44,6 +44,10 @@ const PAGE_BITS: u32 = 8;
 pub const LEAST_ZOOM: u8 = 12;
 /// A smaller tile takes no more space than the recipe for it.
 const SMALL: usize = 48;
+/// Tiles made of more blocks stay in the file: a person would wait for the
+/// centre of a large city. First at the zoom where a city is opened, whose
+/// tiles are smaller, then at the deeper ones.
+const MOST_BLOCKS: [usize; 2] = [16, 24];
 /// Objects in a block of [`EXTRA`].
 const EXTRA_BLOCK: usize = 128;
 /// Shapes of areas with more points are kept simplified: the same forest is
@@ -545,6 +549,8 @@ pub struct Packed {
     pub left_out: u64,
     /// Made anew they are not the same: they stay as they were.
     pub other: u64,
+    /// Would take long to make: they stay too.
+    pub slow: u64,
     pub bytes_before: u64,
     pub bytes: u64,
 }
@@ -658,10 +664,16 @@ pub fn pack(
                 .map(|(k, n)| maker.entry(&blobs, *k, *n))
                 .collect::<Result<_>>()?;
             for ((k, n), e) in part.iter().zip(made) {
+                let z = TileId::from_key(*k).map_or(0, |t| t.z);
                 match e {
-                    Some(e) => entries.push(e),
+                    Some(e) if e.blocks.len() <= MOST_BLOCKS[usize::from(z > from)] => {
+                        entries.push(e);
+                    }
+                    Some(_) => {
+                        done.slow += 1;
+                        w.push(*k, blobs.get(*k)?.context("a tile is gone")?)?;
+                    }
                     None => {
-                        let z = TileId::from_key(*k).map_or(0, |t| t.z);
                         done.other += u64::from(z >= from && *n >= SMALL);
                         w.push(*k, blobs.get(*k)?.context("a tile is gone")?)?;
                     }

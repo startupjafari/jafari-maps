@@ -216,11 +216,11 @@ fn region(data: &Path, id: &str, o: &Repack, progress: geobuild::Progress) -> Re
                     let cache = o.memory << 20;
                     let p =
                         lean::pack(&features, &whole, None, &to, o.tiles_from, cache, progress)?;
-                    let (all, out, other) = (p.tiles, p.left_out, p.other);
+                    let (all, out, slow, other) = (p.tiles, p.left_out, p.slow, p.other);
                     say!(
-                        kk: "  плиткалар: {all}, шығарылғаны {out}, өзгеше болып, қалғаны {other}",
-                        ru: "  плиток: {all}, не хранится {out}, вышли иными и остались {other}",
-                        en: "  tiles: {all}, {out} left out, {other} came out different and stay");
+                        kk: "  плиткалар: {all}, сақталмайтыны {out}, жылдамдық үшін қалғаны {slow}, өзгеше болып, қалғаны {other}",
+                        ru: "  плиток: {all}, не хранится {out}, оставлено ради скорости {slow}, вышли иными и остались {other}",
+                        en: "  tiles: {all}, {out} left out, {slow} kept for speed, {other} came out different and stay");
                 }
                 manifest::TERRAIN => {
                     let r = repack::heights(&from, &to, o.heights, progress)?;
