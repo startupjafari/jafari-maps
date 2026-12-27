@@ -1,5 +1,6 @@
 //! The store of a standalone server: one SQLite file in WAL mode.
 
+mod duty;
 mod events;
 mod outbox;
 
@@ -216,6 +217,30 @@ CREATE TABLE addresses (
     user TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     org TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
     sealed BLOB NOT NULL) STRICT, WITHOUT ROWID;
+",
+    // 2026-12-27: what those on duty have done, and drills.
+    "
+CREATE TABLE journal (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    org TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    at INTEGER NOT NULL,
+    author TEXT NOT NULL,
+    deed INTEGER NOT NULL,
+    alert TEXT,
+    drill TEXT,
+    source TEXT,
+    watch TEXT,
+    sealed BLOB NOT NULL) STRICT;
+CREATE INDEX journal_org ON journal(org, seq);
+CREATE TABLE drills (
+    id TEXT PRIMARY KEY,
+    org TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    started INTEGER NOT NULL,
+    author TEXT NOT NULL,
+    ended INTEGER,
+    sealed BLOB NOT NULL) STRICT;
+CREATE INDEX drills_org ON drills(org, started);
 ",
 ];
 
@@ -768,6 +793,14 @@ fn parcel_context(id: &str) -> String {
     format!("outbox/{id}")
 }
 
+fn journal_context(org: &str, id: &str) -> String {
+    format!("journal/{org}/{id}")
+}
+
+fn drill_context(org: &str, id: &str) -> String {
+    format!("drills/{org}/{id}")
+}
+
 fn address_context(org: &str, user: &str) -> String {
     format!("addresses/{org}/{user}")
 }
@@ -775,7 +808,7 @@ fn address_context(org: &str, user: &str) -> String {
 /// Context by organization and id, how the sealed values are listed, and how
 /// one of them is replaced.
 type Sealed = (fn(&str, &str) -> String, &'static str, &'static str);
-const SEALED: [Sealed; 3] = [
+const SEALED: [Sealed; 5] = [
     (
         channel_context,
         "SELECT org, id, sealed FROM channels",
@@ -790,6 +823,16 @@ const SEALED: [Sealed; 3] = [
         address_context,
         "SELECT org, user, sealed FROM addresses",
         "UPDATE addresses SET sealed = ?1 WHERE user = ?2",
+    ),
+    (
+        journal_context,
+        "SELECT org, id, sealed FROM journal",
+        "UPDATE journal SET sealed = ?1 WHERE id = ?2",
+    ),
+    (
+        drill_context,
+        "SELECT org, id, sealed FROM drills",
+        "UPDATE drills SET sealed = ?1 WHERE id = ?2",
     ),
 ];
 

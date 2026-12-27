@@ -1,8 +1,10 @@
 import { IconButton } from '@jafari/maps-ui';
-import { Bell, type LucideIcon, ListChecks, Maximize, Minimize, Radio, Siren, Truck } from 'lucide-react';
+import { Bell, type LucideIcon, ListChecks, Maximize, Minimize, Radio, ScrollText, Siren, Truck } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { Bounds } from '@jafari/maps';
 import { useLang, useT } from '../../i18n';
+import { channelsDict } from '../../i18n/channels';
+import { riskDict } from '../../i18n/nano-risk';
 import { relative } from '../../lib/freshness';
 import { useNav } from '../../lib/nav';
 import { useSession } from '../../lib/session';
@@ -15,6 +17,7 @@ import { EventDetail } from './EventDetail';
 import { Feed } from './Feed';
 import { useMarks } from '../layers/marks';
 import { addPage, arrived, follow, getAlerts, getEventMarks, getFeed, getSummary, type Feed as FeedData, type Happening, MOST, type Pages, type Summary } from './model';
+import { Journal } from './Journal';
 import { EventsOnMap } from './OnMap';
 import { SignIn } from './parts';
 import { Rules } from './Rules';
@@ -35,6 +38,7 @@ export default function CommandCenter() {
 
 function Center() {
   const w = useWords();
+  const lang = useLang();
   const open = useNav((n) => n.panel === 'command');
   const user = useSession((s) => s.user);
   const { tab, filter, event } = useCommand((s) => s);
@@ -59,6 +63,7 @@ function Center() {
   const tabs: { id: Tab; icon: LucideIcon; label: string; count?: number }[] = [
     { id: 'feed', icon: Siren, label: w.tabs.feed },
     { id: 'alerts', icon: Bell, label: w.tabs.alerts, count: alerts.data?.open },
+    { id: 'journal', icon: ScrollText, label: channelsDict[lang].journal },
     { id: 'rules', icon: ListChecks, label: w.tabs.rules },
     { id: 'sources', icon: Radio, label: w.tabs.sources },
     { id: 'devices', icon: Truck, label: w.tabs.devices },
@@ -67,7 +72,8 @@ function Center() {
     if (id === 'feed') return event ? <EventDetail key={event.id} event={event} sources={sources} back /> : <Feed feed={feed} pages={pages} summary={summary} fresh={fresh} />;
     if (id === 'sources') return <Sources summary={summary} />;
     if (id === 'devices') return <Devices />;
-    if (!user) return <SignIn text={w.signInText[id]} />;
+    if (!user) return <SignIn text={id === 'journal' ? riskDict[lang].journal.signInText : w.signInText[id]} />;
+    if (id === 'journal') return <Journal />;
     return id === 'alerts' ? <Alerts sources={sources} onChange={alerts.reload} /> : <Rules />;
   };
   const switcher = (list: typeof tabs, on: Tab) => (

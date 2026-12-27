@@ -3322,6 +3322,132 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/journal:
+    get:
+      tags: [events]
+      operationId: journal
+      summary: Дежурный журнал
+      description: >-
+        Кто принял оповещение, что сделано, какие были учения; сначала новые. Записи нельзя изменить или удалить. О закрытых источниках и слоях — только тем, кому они видны.
+      x-role: viewer
+      security:
+        - session: []
+      parameters:
+        - { name: about, in: query, schema: { type: string }, description: Оповещение или учение. }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+        - { name: before, in: query, schema: { type: integer }, description: 'next прошлого ответа.' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Journal' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [events]
+      operationId: addJournalEntry
+      summary: Записать в журнал
+      description: >-
+        Об оповещении, об учении или само по себе.
+      x-role: editor
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewJournalEntry' }
+      responses:
+        '201': { description: Готово }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/drills:
+    get:
+      tags: [events]
+      operationId: drills
+      summary: Учения
+      description: >-
+        Идущие и 50 последних. Это условные события: в /events и /alerts их нет.
+      x-role: viewer
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Drill' } }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [events]
+      operationId: startDrill
+      summary: Начать учение
+      description: >-
+        Каналы, где включены учения, получают сообщение с пометкой «УЧЕНИЕ». Одновременно — не больше пяти.
+      x-role: editor
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewDrill' }
+      responses:
+        '201':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Drill' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/drills/{id}/end:
+    post:
+      tags: [events]
+      operationId: endDrill
+      summary: Закончить учение
+      description: >-
+        Повтор ничего не меняет.
+      x-role: editor
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Drill' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/auth/mail:
     get:
       tags: [events]
@@ -6065,6 +6191,72 @@ components:
             url: { type: string }
             secret: { type: string, writeOnly: true, description: 'Подпись HMAC-SHA256 строки «время.тело» в x-jafari-signature, время — в x-jafari-time.' }
             internal: { type: boolean, default: false }
+    JournalEntry:
+      type: object
+      required: [id, seq, at, by, action, text, drill, alert_id, drill_id, drill_name, event]
+      properties:
+        id: { type: string }
+        seq: { type: integer }
+        at: { type: string, format: date-time }
+        by: { type: string, description: Логин. }
+        action: { type: string, enum: [acknowledged, note, drill_started, drill_ended] }
+        text: { type: string }
+        drill: { type: boolean, description: Относится к учению. }
+        alert_id: { type: [string, 'null'] }
+        drill_id: { type: [string, 'null'] }
+        drill_name: { type: [string, 'null'] }
+        event:
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [kind, at, names, position, value]
+              properties:
+                kind: { $ref: '#/components/schemas/EventKind' }
+                at: { type: string, format: date-time }
+                names: { type: object, additionalProperties: { type: string } }
+                position: { $ref: '#/components/schemas/LngLat' }
+                value: { type: [number, 'null'] }
+    Journal:
+      type: object
+      required: [entries, next, now]
+      properties:
+        entries: { type: array, items: { $ref: '#/components/schemas/JournalEntry' } }
+        next: { type: [integer, 'null'], description: 'Передайте как before.' }
+        now: { type: string, format: date-time }
+    NewJournalEntry:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text: { type: string, minLength: 1, maxLength: 2000 }
+        alert_id: { type: string }
+        drill_id: { type: string, description: Или оповещение, или учение. }
+    Drill:
+      type: object
+      required: [id, drill, name, kind, severity, position, radius_km, note, started, by, ended]
+      properties:
+        id: { type: string }
+        drill: { type: boolean, const: true }
+        name: { type: string }
+        kind: { $ref: '#/components/schemas/EventKind' }
+        severity: { $ref: '#/components/schemas/EventLevel' }
+        position: { $ref: '#/components/schemas/LngLat' }
+        radius_km: { type: number }
+        note: { type: string }
+        started: { type: string, format: date-time }
+        by: { type: string }
+        ended: { type: [string, 'null'], format: date-time }
+    NewDrill:
+      type: object
+      additionalProperties: false
+      required: [name, kind, position]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        kind: { $ref: '#/components/schemas/EventKind' }
+        severity: { $ref: '#/components/schemas/EventLevel' }
+        position: { $ref: '#/components/schemas/LngLat' }
+        radius_km: { type: number, minimum: 0.1, maximum: 500, default: 10 }
+        note: { type: string, maxLength: 2000 }
     Channel:
       type: object
       required: [id, name, enabled, lang, offset_minutes, alerts, severity, watches, drills, to, created, waiting, sent, failed]
@@ -6137,7 +6329,6 @@ components:
     NewMailAddress:
       type: object
       additionalProperties: false
-      required: [address]
       properties: { address: { type: [string, 'null'] } }
     WatchArea:
       oneOf:

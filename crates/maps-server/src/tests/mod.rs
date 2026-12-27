@@ -13,6 +13,7 @@ mod content;
 mod contract;
 mod data_center;
 mod directory;
+mod duty;
 mod embed;
 mod events;
 mod factor;

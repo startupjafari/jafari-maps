@@ -34,7 +34,7 @@ const ru = {
     shelter: 'Убежищ гражданской обороны в данных карты нет: спросите адрес в акимате или по номеру 112.', call: 'Если есть угроза, звоните 112.', note: '© OpenStreetMap. Расстояния по прямой; работает ли место сейчас, карта не знает.',
   },
   leave: {
-    title: (a: string, b: string, km: string, time: string) => `${a} → ${b}: ${km}, ${time}, в объезд зоны`, plain: (a: string, b: string, km: string, time: string) => `${a} → ${b}: ${km}, ${time}`, inside: (km: string) => `Объезда не нашлось: дорога идёт по зоне ${km}.`, start: (km: string) => `Начало пути — в самой зоне, по ней ${km}.`,
+    title: (a: string, b: string, km: string, time: string) => `${a} → ${b}: ${km}, ${time}, в объезд зоны`, plain: (a: string, b: string, km: string, time: string) => `${a} → ${b}: ${km}, ${time}`, large: (km: string) => `Зона слишком велика, чтобы искать объезд: дорога идёт по ней ${km}. Назовите меньший радиус.`, inside: (km: string) => `Объезда не нашлось: дорога идёт по зоне ${km}.`, start: (km: string) => `Начало пути — в самой зоне, по ней ${km}.`,
     clear: (km: string) => `Дорога не ближе ${km} от события.`, noEvent: 'Опасного события рядом в данных нет, поэтому это обычная дорога.', steps: { danger: 'Опасность', zone: 'Зона объезда', people: 'Живёт в зоне', way: 'Дорога', time: 'В пути без пробок', to: 'Куда' }, none: (a: string) => `Дорога из места «${a}» не построилась`,
     limits: 'Перекрытия дорог, пробки и решения властей карта не знает: следуйте указаниям спасателей и 112.', chosen: 'Город я выбрал сам: ближайший за пределами зоны.', how: 'Зона — круг вокруг события; маршрут строится по дорогам OpenStreetMap так, чтобы в неё не заходить.', event: 'Зона объезда', route: 'Дорога',
   },
@@ -42,12 +42,12 @@ const ru = {
     title: 'Предупреждения вне карты', off: 'Отправка выключена', offText: 'Telegram, почту и webhook включает администратор: по умолчанию сервер никуда ничего не отправляет.', on: (n: string) => `Работает каналов: ${n}`, onText: 'Сервер сам шлёт предупреждения по правилам ситуационного центра.', signIn: 'Войдите, чтобы увидеть, что настроено.', setup: 'Настроить', is: (on: boolean): string => (on ? 'включён' : 'выключен'), ask: 'Каналы видит администратор: он скажет, куда идут предупреждения.',
     mail: 'Ваш адрес для личных писем', mailHint: 'Сводки и ответы приходят на него. Адрес хранится зашифрованным.', mailOff: 'Личная почта на этом сервере не включена.', save: 'Сохранить', forget: 'Забыть адрес', saved: 'Адрес сохранён', forgotten: 'Адрес забыт',
   },
-  journal: {
+  journal: { which: 'Это об учении или о настоящей работе?', whichText: 'Идёт учение, а исправить запись потом нельзя.', real: 'Настоящая работа',
     title: 'Дежурный журнал', count: (n: string) => `Последних записей: ${n}. Записи только добавляются, исправить или удалить их нельзя.`, empty: 'Журнал пуст', emptyText: 'Здесь появятся принятые предупреждения, учения и ваши записи. Скажите: «Запиши в журнал: …».', signIn: 'Нужен вход', signInText: 'Журнал видят сотрудники организации.',
     added: 'Записано в журнал', viewer: 'Записывать могут редакторы', does: { acknowledged: 'Принято', note: 'Запись', drill_started: 'Учение начато', drill_ended: 'Учение окончено' }, add: 'Записать', field: 'Что сделано', all: 'Весь журнал', failed: 'Журнал не открылся',
   },
   drill: {
-    mark: 'УЧЕНИЕ', check: (what: string, p: string) => `Начать учение: ${what} · ${p}?`, checkText: 'Событие условное. Все сотрудники увидят его на карте с пометкой «УЧЕНИЕ», каналы для учений получат сообщение. В события и предупреждения оно не попадёт.', start: 'Начать учение', stop: 'Закончить учение', started: (p: string) => `УЧЕНИЕ идёт · ${p}`, startedText: 'Отметки «принято» и записи ведите в журнале.', ended: 'Учение окончено', none: 'Учений сейчас нет', running: (n: string) => `Идёт учений: ${n}`, radius: 'Зона', magnitude: (m: string) => `магнитуда ${m}`, where: 'Назовите место', whereText: 'Например: «Начни учебную тревогу: пожар в Риддере».', viewer: 'Учения начинают редакторы', viewerText: 'Попросите коллегу с правом редактора.', banner: 'УЧЕНИЕ. Событие условное, опасности нет.', by: (who: string, when: string) => `${who}, ${when}`,
+    mark: 'УЧЕНИЕ', check: (what: string, p: string) => `Начать учение: ${what} · ${p}?`, checkText: 'Событие условное. Все сотрудники увидят его на карте с пометкой «УЧЕНИЕ», каналы для учений получат сообщение. В события и предупреждения оно не попадёт.', start: 'Начать учение', stop: 'Закончить учение', started: (p: string) => `УЧЕНИЕ идёт · ${p}`, startedText: 'Отметки «принято» и записи ведите в журнале.', ended: 'Учение окончено', none: 'Учений сейчас нет', running: (n: string) => `Идут учения: ${n}`, radius: 'Зона', magnitude: (m: string) => `магнитуда ${m}`, where: 'Назовите место', whereText: 'Например: «Начни учебную тревогу: пожар в Риддере».', viewer: 'Учения начинают редакторы', viewerText: 'Попросите коллегу с правом редактора.', banner: 'УЧЕНИЕ. Событие условное, опасности нет.', by: (who: string, when: string) => `${who}, ${when}`,
   },
 };
 export type RiskDict = typeof ru;
@@ -84,7 +84,7 @@ const kk: RiskDict = {
     shelter: 'Карта деректерінде азаматтық қорғаныс панажайлары жоқ: мекенжайын әкімдіктен немесе 112 арқылы сұраңыз.', call: 'Қауіп болса, 112-ге қоңырау шалыңыз.', note: '© OpenStreetMap. Қашықтық түзу сызықпен; орынның қазір жұмыс істейтінін карта білмейді.',
   },
   leave: {
-    title: (a, b, km, time) => `${a} → ${b}: ${km}, ${time}, аймақты айналып`, plain: (a, b, km, time) => `${a} → ${b}: ${km}, ${time}`, inside: (km) => `Айналма жол табылмады: жол аймақтың ішімен ${km} жүреді.`, start: (km) => `Жолдың басы аймақтың өзінде, оның ішімен ${km}.`,
+    title: (a, b, km, time) => `${a} → ${b}: ${km}, ${time}, аймақты айналып`, plain: (a, b, km, time) => `${a} → ${b}: ${km}, ${time}`, large: (km) => `Аймақ айналма жол іздеуге тым үлкен: жол оның ішімен ${km} жүреді. Кішірек радиус айтыңыз.`, inside: (km) => `Айналма жол табылмады: жол аймақтың ішімен ${km} жүреді.`, start: (km) => `Жолдың басы аймақтың өзінде, оның ішімен ${km}.`,
     clear: (km) => `Жол оқиғаға ${km} жақын келмейді.`, noEvent: 'Деректерде маңда қауіпті оқиға жоқ, сондықтан бұл — әдеттегі жол.', steps: { danger: 'Қауіп', zone: 'Айналып өтетін аймақ', people: 'Аймақта тұрады', way: 'Жол', time: 'Кептеліссіз уақыт', to: 'Қайда' }, none: (a) => `«${a}» орнынан жол құрылмады`,
     limits: 'Жолдардың жабылуын, кептелісті және билік шешімдерін карта білмейді: құтқарушылардың және 112 нұсқауын орындаңыз.', chosen: 'Қаланы өзім таңдадым: аймақтан тыс ең жақыны.', how: 'Аймақ — оқиға айналасындағы шеңбер; бағыт OpenStreetMap жолдарымен оған кірмейтіндей құрылады.', event: 'Айналып өтетін аймақ', route: 'Жол',
   },
@@ -92,7 +92,7 @@ const kk: RiskDict = {
     title: 'Картадан тыс ескертулер', off: 'Жіберу өшірулі', offText: 'Telegram, пошта және webhook-ты әкімші қосады: әдепкіде сервер ешқайда ештеңе жібермейді.', on: (n) => `Жұмыс істейтін арна: ${n}`, onText: 'Сервер жағдай орталығының ережелері бойынша ескертулерді өзі жібереді.', signIn: 'Не бапталғанын көру үшін кіріңіз.', setup: 'Баптау', is: (on) => (on ? 'қосулы' : 'өшірулі'), ask: 'Арналарды әкімші көреді: ескертулердің қайда баратынын сол айтады.',
     mail: 'Жеке хаттарға арналған мекенжайыңыз', mailHint: 'Оған мәліметтер мен жауаптар келеді. Мекенжай шифрланып сақталады.', mailOff: 'Бұл серверде жеке пошта қосылмаған.', save: 'Сақтау', forget: 'Мекенжайды ұмыту', saved: 'Мекенжай сақталды', forgotten: 'Мекенжай ұмытылды',
   },
-  journal: {
+  journal: { which: 'Бұл жаттығу туралы ма, әлде нақты жұмыс па?', whichText: 'Жаттығу жүріп жатыр, ал жазбаны кейін түзетуге болмайды.', real: 'Нақты жұмыс',
     title: 'Кезекші журналы', count: (n) => `Соңғы жазбалар: ${n}. Жазбалар тек қосылады, оларды түзетуге не жоюға болмайды.`, empty: 'Журнал бос', emptyText: 'Мұнда қабылданған ескертулер, жаттығулар және жазбаларыңыз шығады. «Журналға жаз: …» деңіз.', signIn: 'Кіру қажет', signInText: 'Журналды ұйым қызметкерлері көреді.',
     added: 'Журналға жазылды', viewer: 'Жазуды редакторлар жасай алады', does: { acknowledged: 'Қабылданды', note: 'Жазба', drill_started: 'Жаттығу басталды', drill_ended: 'Жаттығу аяқталды' }, add: 'Жазу', field: 'Не істелді', all: 'Бүкіл журнал', failed: 'Журнал ашылмады',
   },
@@ -133,7 +133,7 @@ const en: RiskDict = {
     shelter: 'There are no civil defence shelters in the data of the map: ask the local authorities or 112.', call: 'In danger, call 112.', note: '© OpenStreetMap. Straight-line distances; the map does not know whether a place is open now.',
   },
   leave: {
-    title: (a, b, km, time) => `${a} → ${b}: ${km}, ${time}, around the zone`, plain: (a, b, km, time) => `${a} → ${b}: ${km}, ${time}`, inside: (km) => `No way around was found: the road goes through the zone for ${km}.`, start: (km) => `The way begins in the zone itself, ${km} of it.`,
+    title: (a, b, km, time) => `${a} → ${b}: ${km}, ${time}, around the zone`, plain: (a, b, km, time) => `${a} → ${b}: ${km}, ${time}`, large: (km) => `The zone is too large to look for a way around: the road goes through it for ${km}. Name a smaller radius.`, inside: (km) => `No way around was found: the road goes through the zone for ${km}.`, start: (km) => `The way begins in the zone itself, ${km} of it.`,
     clear: (km) => `The road comes no nearer than ${km} to the event.`, noEvent: 'There is no dangerous event near in the data, so this is the usual road.', steps: { danger: 'Danger', zone: 'Zone to avoid', people: 'People living in it', way: 'Road', time: 'Time without traffic', to: 'To' }, none: (a) => `No road was found from ${a}`,
     limits: 'The map does not know closed roads, traffic and decisions of the authorities: follow the rescuers and 112.', chosen: 'I chose the city: the nearest one outside the zone.', how: 'The zone is a circle around the event; the route goes by the roads of OpenStreetMap so as not to enter it.', event: 'Zone to avoid', route: 'Road',
   },
@@ -141,7 +141,7 @@ const en: RiskDict = {
     title: 'Warnings outside the map', off: 'Sending is off', offText: 'An administrator switches on Telegram, mail and webhooks: by default the server sends nothing anywhere.', on: (n) => `Channels at work: ${n}`, onText: 'The server itself sends warnings by the rules of the situation centre.', signIn: 'Sign in to see what is set up.', setup: 'Set up', is: (on) => (on ? 'on' : 'off'), ask: 'Channels are seen by an administrator, who can tell where warnings go.',
     mail: 'Your address for personal mail', mailHint: 'Briefs and answers come to it. The address is kept encrypted.', mailOff: 'Personal mail is not switched on on this server.', save: 'Save', forget: 'Forget the address', saved: 'The address is saved', forgotten: 'The address is forgotten',
   },
-  journal: {
+  journal: { which: 'Is it about the drill or about real work?', whichText: 'A drill is running, and an entry cannot be corrected later.', real: 'Real work',
     title: 'Duty log', count: (n) => `Last entries: ${n}. Entries are only added and cannot be changed or removed.`, empty: 'The log is empty', emptyText: 'Acknowledged warnings, drills and your entries will be here. Say: "Write in the log: …".', signIn: 'Sign in first', signInText: 'The log is seen by members of the organization.',
     added: 'Written in the log', viewer: 'Editors can write in it', does: { acknowledged: 'Acknowledged', note: 'Entry', drill_started: 'Drill started', drill_ended: 'Drill over' }, add: 'Write', field: 'What was done', all: 'The whole log', failed: 'The log did not open',
   },

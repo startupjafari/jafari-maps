@@ -20,7 +20,7 @@ import { CITIES, citiesOf, type City, GIANTS, isIn } from './cities';
 import { countries, eventName, eventsNear, type Fact, factsOf, factText, find, forecastAt, isLake, isSummit, magnitude, peopleIn, type Place, squareAround, WORLD_STATISTICS } from './facts';
 import { isChosen } from './doubt';
 import type { Told } from './known';
-import { ahead, DANGERS, type Event, type Hour, hoursOf, judge, type Known, outing, outlook, pack } from './judge';
+import { ahead, DANGERS, type Event, FALLS, type Hour, hoursOf, judge, type Known, outing, outlook, pack } from './judge';
 import { forms, type Topic } from './plan';
 import { type CityBy, continentIn, type Explained, isQuestion, type Measure, type Question, readQuestionText } from './questions';
 import { nano } from './store';
@@ -36,7 +36,7 @@ interface Said {
   topic?: Topic | null;
 }
 /** The map does not know the place. */
-class Missing extends Error {}
+export class Missing extends Error {}
 /** Too large for one number: a map of it says more. */
 class Wide extends Error {
   constructor(
@@ -139,7 +139,7 @@ async function hereOf(d: Doing): Promise<Place> {
   const town = await nearestSettlement(at, d.lang, datasetId(), d.signal).catch(() => null);
   return asPlace(town?.name && town.distance! < 30_000 ? town.name : answersDict[d.lang].here, at, 'place');
 }
-const placeOr = (name: string | null, d: Doing) => (name ? placeOf(name, d) : hereOf(d));
+export const placeOr = (name: string | null, d: Doing) => (name ? placeOf(name, d) : hereOf(d));
 
 export async function summitPlace(s: Summit, d: Doing): Promise<Place> {
   const [lon, lat] = s.at;
@@ -257,7 +257,7 @@ async function rankCities(q: Extract<Question, { is: 'cities' }>, d: Doing): Pro
   if (!first) throw new NoData();
   const text = (v: number) => (q.by === 'wind' ? amount(lang, v, 'm/s', 1) : q.by === 'rain' ? amount(lang, v, 'mm', 1) : minus(`${num(lang, v, 1)}${NB}°C`));
   const note = say.forecast(dayTime(lang, m.at));
-  if (q.by === 'rain' && first.v < 0.1) return { answer: { title: say.dry, text: say.of(num(lang, list.length)), note } };
+  if (q.by === 'rain' && first.v < FALLS) return { answer: { title: say.dry, text: say.of(num(lang, list.length)), note } };
   const rows = ranked.slice(0, rowsFor(q.n, ranked.length)).map(({ c, v }) => ({ name: c.names[lang], value: text(v), place: asPlace(c.names[lang], c.at) }));
   return {
     answer: { title: `${say.cities[q.by]}: ${rows[0]!.name}, ${rows[0]!.value}`, text: [name, say.of(num(lang, list.length))].join('. '), rows, note },
@@ -308,11 +308,11 @@ async function weather(q: Extract<Question, { is: 'weather' }>, d: Doing): Promi
   const o = outlook(hours);
   const first = hours[0];
   if (!o || !first) throw new NoData();
-  const line = (h: Hour) => [h.temperature === null ? '' : degrees(lang, h.temperature), h.wind === null ? '' : `${w.wind.toLowerCase()} ${amount(lang, h.wind, 'm/s')}`, (h.rain ?? 0) >= 0.1 ? `${w.rain} ${amount(lang, h.rain!, 'mm', 1)}` : skyWord(h.clouds, w)].filter(Boolean).join(', ');
+  const line = (h: Hour) => [h.temperature === null ? '' : degrees(lang, h.temperature), h.wind === null ? '' : `${w.wind.toLowerCase()} ${amount(lang, h.wind, 'm/s')}`, (h.rain ?? 0) >= FALLS ? `${w.rain} ${amount(lang, h.rain!, 'mm', 1)}` : skyWord(h.clouds, w)].filter(Boolean).join(', ');
   const span = o.max - o.min < 1.5 ? degrees(lang, o.max) : w.from(degrees(lang, o.min), degrees(lang, o.max));
-  const falls = o.rain >= 0.3 ? `${w.rain} ${amount(lang, o.rain, 'mm', 1)}` : w.none;
+  const falls = o.rain >= FALLS ? `${w.rain} ${amount(lang, o.rain, 'mm', 1)}` : w.none;
   const day = q.day ? say.days[q.day]! : say.now;
-  const yes = q.about === 'snow' ? o.snow >= 0.3 : o.rain >= 0.3;
+  const yes = q.about === 'snow' ? o.snow >= FALLS : o.rain >= FALLS;
   const title =
     q.about === 'rain' ? `${yes ? w.rainYes : w.rainNo}: ${p.name}, ${say.days[q.day]}` : q.about === 'snow' ? `${yes ? w.snowYes : w.snowNo}: ${p.name}, ${say.days[q.day]}` : `${p.name}, ${day}: ${q.day ? span : line(first)}`;
   return {
@@ -335,7 +335,7 @@ async function weatherIn(p: Place, day: number, d: Doing): Promise<Said> {
     answer: {
       title: `${p.name}, ${day ? say.days[day]! : say.now}: ${span(Math.min(...found.map((x) => x.o.min)), Math.max(...found.map((x) => x.o.max)))}`,
       text: say.of(num(lang, found.length)),
-      rows: found.map(({ c, o }) => ({ name: c.names[lang], value: [span(o.min, o.max), o.rain >= 0.1 ? `${w.rain} ${amount(lang, o.rain, 'mm', 1)}` : skyWord(o.clouds, w)].join(', '), place: asPlace(c.names[lang], c.at) })),
+      rows: found.map(({ c, o }) => ({ name: c.names[lang], value: [span(o.min, o.max), o.rain >= FALLS ? `${w.rain} ${amount(lang, o.rain, 'mm', 1)}` : skyWord(o.clouds, w)].join(', '), place: asPlace(c.names[lang], c.at) })),
       note: say.forecast(dayTime(lang, now + day * DAY)),
     },
     places: [p],
@@ -647,7 +647,7 @@ async function packing(where: string | null, d: Doing): Promise<Said> {
   return {
     answer: {
       title: things.length ? `${say.title(p.name)} — ${things.slice(0, 2).map((x) => say.things[x][0].toLowerCase()).join(', ')}` : say.title(p.name),
-      text: `${say.text(w.from(degrees(lang, o.min), degrees(lang, o.max)), o.rain >= 0.3 ? `${w.rain} ${amount(lang, o.rain, 'mm', 1)}` : w.none)} ${say.limits}`,
+      text: `${say.text(w.from(degrees(lang, o.min), degrees(lang, o.max)), o.rain >= FALLS ? `${w.rain} ${amount(lang, o.rain, 'mm', 1)}` : w.none)} ${say.limits}`,
       rows: things.map((x) => ({ name: say.things[x][0], value: say.things[x][1] })),
       note: words.forecast(`${dayTime(lang, now)} – ${dayTime(lang, now + 3 * DAY)}`),
     },
@@ -668,7 +668,7 @@ async function going(q: Extract<Question, { is: 'when' }>, d: Doing): Promise<Sa
   const o = outing(hoursOf(f), p.at[0], Date.now(), q.day);
   const day = words.days[q.day]!;
   if (!o) return { answer: { title: say.late, text: say.lateText }, places: [p] };
-  const line = (h: Hour) => `${degrees(lang, h.temperature!)}, ${w.wind.toLowerCase()} ${amount(lang, h.wind ?? 0, 'm/s')}, ${(h.rain ?? 0) >= 0.1 ? `${w.rain} ${amount(lang, h.rain!, 'mm', 1)}` : w.none}`;
+  const line = (h: Hour) => `${degrees(lang, h.temperature!)}, ${w.wind.toLowerCase()} ${amount(lang, h.wind ?? 0, 'm/s')}, ${(h.rain ?? 0) >= FALLS ? `${w.rain} ${amount(lang, h.rain!, 'mm', 1)}` : w.none}`;
   const clock = new Intl.DateTimeFormat('ru', { hour: '2-digit', minute: '2-digit' }).format(o.best.at);
   return {
     answer: {

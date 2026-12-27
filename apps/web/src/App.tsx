@@ -43,6 +43,7 @@ const ThingSheet = lazy(loadThing);
 const loadFlyer = () => import('./features/sky/FlyerSheet');
 const FlyerSheet = lazy(loadFlyer);
 const TripOnMap = lazy(() => import('./features/route/Guide').then((m) => ({ default: m.TripOnMap })));
+const DrillsOnMap = lazy(() => import('./features/command/DrillsOnMap'));
 const AuthDialog = lazy(() => import('./features/auth/AuthForm').then((m) => ({ default: m.AuthDialog })));
 const AuthForm = lazy(() => import('./features/auth/AuthForm').then((m) => ({ default: m.AuthForm })));
 
@@ -346,6 +347,7 @@ function MapThings() {
   const panel = useNav((n) => n.panel);
   const { position, accuracy } = useMe((s) => s);
   const going = useTrip((x) => x !== null);
+  const member = useSession((s) => s.user?.id);
   usePins(
     useMemo(
       (): PinSpec[] => (position ? [{ key: 'me', position, kind: 'me', label: accuracy > 20 ? t.map.meAccuracy(f.distance(accuracy)) : t.map.me }] : []),
@@ -355,6 +357,11 @@ function MapThings() {
   return (
     <>
       <LayersOnMap />
+      {member && (
+        <Suspense>
+          <DrillsOnMap key={member} />
+        </Suspense>
+      )}
       {ON_MAP.map(({ id, View }) => (
         <Suspense key={id}>
           <View />

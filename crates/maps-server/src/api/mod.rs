@@ -10,6 +10,7 @@ pub mod briefs;
 pub mod catalog;
 pub mod channels;
 pub mod data_center;
+pub mod duty;
 pub mod embed;
 pub mod events;
 pub mod fields;

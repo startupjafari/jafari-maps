@@ -5,7 +5,7 @@ use crate::api::{
     account, analytics, answer, around, assistant, catalog, data_center, fields, geo, ground, hub,
     manage, personal, reach, sites, sources, statistics, system, updates, voice, world,
 };
-use crate::api::{arrivals, briefs, channels, embed, events, live, tracks};
+use crate::api::{arrivals, briefs, channels, duty, embed, events, live, tracks};
 use crate::auth::{Access, guard};
 use crate::store::{Role, Scope};
 use axum::Router;
@@ -104,6 +104,11 @@ fn event_routes() -> Vec<Route> {
         route(PATCH, "/api/v1/channels/{id}", admin, channels::update),
         route(DELETE, "/api/v1/channels/{id}", admin, channels::delete),
         route(POST, "/api/v1/channels/{id}/test", admin, channels::test),
+        route(GET, "/api/v1/journal", viewer, duty::journal),
+        route(POST, "/api/v1/journal", editor, duty::journal_add),
+        route(GET, "/api/v1/drills", viewer, duty::drills),
+        route(POST, "/api/v1/drills", editor, duty::drill_start),
+        route(POST, "/api/v1/drills/{id}/end", editor, duty::drill_end),
         route(GET, "/api/v1/auth/mail", viewer, channels::address),
         route(PUT, "/api/v1/auth/mail", viewer, channels::address_set),
         route(POST, POINTS, send, tracks::points),

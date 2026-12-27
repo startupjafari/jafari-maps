@@ -255,6 +255,7 @@ impl EventStore for SqliteStore {
                 "UPDATE alerts SET acked = ?2, acked_by = ?3 WHERE seq = ?1",
                 params![a.seq, now, by],
             )?;
+            self.write_taken(tx, org, &a, by, now)?;
             self.append(tx, &e)?;
             get()
         })

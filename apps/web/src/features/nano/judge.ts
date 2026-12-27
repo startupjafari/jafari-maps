@@ -26,6 +26,8 @@ export interface Outlook {
   /** The least of clouds by day, %. */
   clouds: number;
 }
+/** The least that counts as rain or snow, mm: what is told of an hour and of the whole day goes by the same. */
+export const FALLS = 0.1;
 /** At or below this what falls is mostly snow. */
 const SNOW = 1;
 /** The least and the most of the hours; `null`: there is no temperature, so there is nothing to say. */

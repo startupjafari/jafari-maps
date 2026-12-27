@@ -437,7 +437,11 @@ pub const SESSION_IDLE: i64 = 7 * 86_400;
 pub const SESSION_MAX: i64 = 30 * 86_400;
 
 pub trait Store:
-    crate::events::store::EventStore + crate::outbox::store::OutboxStore + Send + Sync
+    crate::events::store::EventStore
+    + crate::outbox::store::OutboxStore
+    + crate::outbox::duty::DutyStore
+    + Send
+    + Sync
 {
     fn ping(&self) -> Result<()>;
     /// Stable random secret for signing things that never leave the server.

@@ -103,3 +103,6 @@ const IN: typeof FROM = {
 };
 
 export const passesDict = { kk, ru, en };
+
+/** Where to: "to the north-east". */
+export const TOWARDS = TO;
