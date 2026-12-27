@@ -108,18 +108,18 @@ export default function OfflineView() {
               ))}
             </div>
           </fieldset>
+          <div className="offline__do offline__take">
+            <Button variant="primary" icon={Download} disabled={typeof size !== 'number'} onClick={() => void take()}>
+              {d.offlineTake}
+            </Button>
+            <p aria-live="polite">{size === 'error' ? d.offlineFailed : size === null ? d.offlineWeighs : d.offlineSize(f.bytes(size), !shell)}</p>
+          </div>
           {dataset?.terrain && (
             <label className="offline__check">
               <input type="checkbox" checked={relief} onChange={(e) => setRelief(e.target.checked)} />
               {d.offlineRelief}
             </label>
           )}
-          <p aria-live="polite">{size === 'error' ? d.offlineFailed : size === null ? d.offlineWeighs : d.offlineSize(f.bytes(size), !shell)}</p>
-          <div className="offline__do">
-            <Button variant="primary" icon={Download} disabled={typeof size !== 'number'} onClick={() => void take()}>
-              {d.offlineTake}
-            </Button>
-          </div>
         </>
       ) : (
         <p>{d.offlineNow}</p>

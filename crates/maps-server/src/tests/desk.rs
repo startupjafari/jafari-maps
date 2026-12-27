@@ -3,7 +3,7 @@
 use super::events::{add, blocking, definition, install, server};
 use super::fields::forecast_file;
 use super::*;
-use crate::store::now;
+use crate::store::{AuditEvent, now};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
