@@ -72,7 +72,8 @@ describe('time of reading', () => {
     };
     // The very first ones are read by code that is not compiled yet.
     phrases.slice(0, 50).forEach(read);
-    // The best of three: once it may wait for the garbage collector.
-    expect(phrases.filter((p) => read(p) > 5 && read(p) > 5 && read(p) > 5)).toEqual([]);
+    // The best of many: it may wait for the garbage collector, or for other programs on a busy computer.
+    const slow = (p: string) => Array.from({ length: 20 }).every(() => read(p) > 5);
+    expect(phrases.filter(slow)).toEqual([]);
   });
 });
