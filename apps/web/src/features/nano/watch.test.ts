@@ -33,6 +33,10 @@ it('a brief of the server is read whole, and what it does not have is not made u
   expect(b.events.map((e) => [e.of, e.hits[0]!.km, e.hits[0]!.event.id])).toEqual([['fires', 4.1, 'a/x']]);
 });
 
+it('a vehicle off its way is not a hazard near a place', () => {
+  expect(readWatching('следи, чтобы машина Газель 7 не отклонилась от маршрута', { table: null, places: false })).toBeNull();
+});
+
 describe('what is new', () => {
   const e = (id: string, position: [number, number], value: number | null = null, also: { source: string; object: string }[] = []): Happening => ({ id: `s/${id}`, source: 's', object: id, kind: 'fire', level: 'info', value, names: {}, at: 0, position, observed: null, status: 'local', also });
   const at: [number, number][] = [[76, 43]];

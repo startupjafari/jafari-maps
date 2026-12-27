@@ -100,7 +100,8 @@ export function partsOf(text: string, most = 240): string[] {
   return out.map((s) => s.trim()).filter((s) => /[\p{L}\p{N}]/u.test(s));
 }
 
-async function say(text: string, lang: Language) {
+/** Says it now, whatever was being said. */
+export async function say(text: string, lang: Language) {
   hush();
   const mine = new AbortController();
   speech = mine;

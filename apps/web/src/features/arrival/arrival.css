@@ -1,0 +1,7 @@
+.arrival { min-height: 100dvh; box-sizing: border-box; display: grid; grid-template-rows: auto 1fr auto; gap: 24px; max-width: 560px; margin: 0 auto; padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom)); }
+.arrival header { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.arrival section { align-self: center; }
+.arrival h1 { margin: 8px 0; font-size: clamp(28px, 8vw, 40px); line-height: 1.15; }
+.arrival p { margin: 8px 0; font-size: 17px; line-height: 1.45; overflow-wrap: anywhere; }
+.arrival .arrival__soft, .arrival footer { color: var(--jf-text-secondary); font-size: 14px; }
+.arrival .arrival__warn { color: var(--jf-warning-text); font-size: 14px; }

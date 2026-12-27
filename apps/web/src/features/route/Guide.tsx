@@ -1,8 +1,9 @@
 import type { Overlay } from '@jafari/maps';
 import { Button, Note, State } from '@jafari/maps-ui';
-import { Flag, LocateFixed, LocateOff, Navigation } from 'lucide-react';
+import { Flag, LocateFixed, LocateOff, Navigation, Volume2, VolumeX } from 'lucide-react';
 import { useEffect, useMemo, useRef } from 'react';
-import { useT } from '../../i18n';
+import { useLang, useT } from '../../i18n';
+import { roadDict } from '../../i18n/nano-road';
 import type { Step } from '../../lib/api';
 import { explain } from '../../lib/errors';
 import { useFormat } from '../../lib/format';
@@ -11,8 +12,10 @@ import { go, useNav } from '../../lib/nav';
 import { glide, type PinSpec, useMap, useMapColors, useOverlay, usePins } from '../../map/controller';
 import { useMe } from '../../map/me';
 import { Sheet } from '../Sheet';
+import { useVoice } from '../nano/voice-speak';
 import { holdCamera, stop, useTrip, watch } from './follow';
 import { stepIcon } from './RouteSheet';
+import { followTrip, setGuided, useGuided } from './spoken';
 
 /** The manoeuvre ahead and the one after it. */
 function useAhead(): { next: Step | null; then: Step | null; metres: number } {
@@ -33,6 +36,9 @@ export function Guide({ onClose }: { onClose(): void }) {
   const d = t.follow;
   const trip = useTrip((x) => x)!;
   const { next, then, metres } = useAhead();
+  const w = roadDict[useLang()].spoken;
+  const aloud = useGuided();
+  const speaks = useVoice((v) => v.speak.length > 0) || !!globalThis.speechSynthesis;
   const { progress: p, signal, detour } = trip;
   if (trip.arrived)
     return (
@@ -99,6 +105,11 @@ export function Guide({ onClose }: { onClose(): void }) {
               {d.recentre}
             </Button>
           )}
+          {speaks && (
+            <Button icon={aloud ? VolumeX : Volume2} aria-pressed={aloud} onClick={() => setGuided(!aloud)}>
+              {aloud ? w.mute : w.on}
+            </Button>
+          )}
           <Button variant="danger" onClick={stop}>
             {d.stop}
           </Button>
@@ -131,6 +142,7 @@ export function TripOnMap() {
     ),
   );
 
+  useEffect(followTrip, []);
   const camera = trip?.camera ?? false;
   const known = trip?.signal === 'ok';
   const foot = trip?.ask.profile === 'foot';

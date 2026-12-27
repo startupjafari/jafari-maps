@@ -79,6 +79,11 @@ impl Map {
         self
     }
 
+    /// Where the nodes are, metres.
+    pub fn corners(&self) -> Vec<(f64, f64)> {
+        self.nodes.iter().map(|n| (n.1, n.2)).collect()
+    }
+
     /// The gates stay, but anybody may pass them.
     pub fn open_gates(&mut self) -> &mut Self {
         for n in &mut self.nodes {

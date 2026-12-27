@@ -78,7 +78,7 @@ const COMING: ReadonlySet<Panel | AdminTab> = new Set();
 
 const PANELS = (['search', 'object', 'thing', 'here', 'route', 'layers', 'measure', 'places', 'about', 'stats', 'weather', 'analytics', 'command', 'flyer'] satisfies Panel[]).filter((p) => !COMING.has(p));
 const PROFILES: readonly Profile[] = ['car', 'truck', 'foot', 'bicycle'];
-const AVOID: readonly Avoid[] = ['motorway', 'unpaved', 'ferry'];
+const AVOID: readonly Avoid[] = ['motorway', 'unpaved', 'ferry', 'toll'];
 const ADMIN = (['updates', 'sources', 'hub', 'users', 'keys', 'audit'] satisfies AdminTab[]).filter((x) => !COMING.has(x));
 export const MAP_STYLES = ['midnight', 'light', 'satellite', 'tactical', 'terrain', 'mono'] as const satisfies readonly MapStyle[];
 export const MAX_POINTS = 25;

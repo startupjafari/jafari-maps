@@ -21,6 +21,10 @@ export interface Point {
   at: LngLat;
   /** Only its street or town was found. */
   rough?: boolean;
+  /** Of the table it came from. */
+  row?: number;
+  /** As it was named in the request: the map may write it in another language. */
+  said?: string;
 }
 export interface Points {
   list: Point[];
@@ -69,7 +73,7 @@ async function again(name: string, by: LngLat | undefined, d: Doing, dataset: st
 }
 
 /** `late`: names the search had no time for, which is not the same as not being on the map. */
-async function named(names: readonly string[], town: string | null, d: Doing, late: Set<string>): Promise<(Point | null)[]> {
+export async function named(names: readonly string[], town: string | null, d: Doing, late: Set<string>): Promise<(Point | null)[]> {
   const dataset = datasets.get().current?.id;
   if (!dataset) return names.map(() => null);
   let city = town && forms(town)[0]!;
@@ -132,7 +136,7 @@ async function ofTable(ask: DayAsk, d: Doing): Promise<Lack | { list: Point[]; l
     if (!rows.length) return 'none';
     own.set({ shown: rows });
   }
-  const list = rows.flatMap((i): Point[] => (spots[i] ? [{ name: nameOf(table, i), at: spots[i]!.at, rough: spots[i]!.sure === 'rough' }] : []));
+  const list = rows.flatMap((i): Point[] => (spots[i] ? [{ name: nameOf(table, i), at: spots[i]!.at, rough: spots[i]!.sure === 'rough', row: i }] : []));
   return { list, lost: rows.filter((i) => !spots[i]).map((i) => nameOf(table, i)) };
 }
 
@@ -143,6 +147,7 @@ export async function pointsOf(ask: DayAsk, d: Doing): Promise<Lack | Points> {
   if (!saved.get().items) await loadPlaces().catch(() => {});
   if (ask.from === 'names') {
     const found = await named(ask.names, ask.town, d, late);
+    found.forEach((p, i) => p && (p.said = ask.names[i]!));
     got = { list: found.filter((p) => p !== null), lost: ask.names.filter((_, i) => !found[i]) };
     const i = ask.start ? ask.names.findIndex((n) => same(n, ask.start!)) : -1;
     start = i < 0 ? null : (found[i] ?? null);

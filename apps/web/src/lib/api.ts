@@ -38,7 +38,7 @@ export interface Vehicle {
   axle_load?: number;
   hazmat?: boolean;
 }
-export type Avoid = 'motorway' | 'unpaved' | 'ferry';
+export type Avoid = 'motorway' | 'unpaved' | 'ferry' | 'toll';
 export interface Step {
   maneuver: 'depart' | 'arrive' | 'turn' | 'continue' | 'roundabout' | 'merge' | 'ramp' | 'uturn';
   modifier: string | null;
@@ -71,6 +71,8 @@ export interface Route {
   elevation?: ElevationProfile | null;
   /** The slope is part of `duration`. */
   relief?: boolean;
+  /** Toll booths on the way; a server before 1.1 does not tell. */
+  tolls?: LngLat[];
 }
 export interface RouteResponse {
   routes: Route[];
@@ -86,6 +88,8 @@ export interface RouteRequest {
   avoid: Avoid[];
   /** Only with the profile `truck`. */
   vehicle?: Vehicle;
+  /** Rings of places that the way must not enter. */
+  avoid_areas?: LngLat[][];
   /** Direction of movement: a new route does not begin with a turn back when there is a way on. */
   depart_bearing?: number;
 }

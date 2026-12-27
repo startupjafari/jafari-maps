@@ -38,7 +38,7 @@ export const reorder = <T>(list: readonly T[], from: number, to: number): T[] =>
   return next;
 };
 
-/** What the choice means for this way to travel: routes on foot and by bicycle have no motorways anyway. The choice itself waits for the car. */
-export const avoidable = (profile: Profile, avoid: readonly Avoid[]): Avoid[] => avoid.filter((a) => a !== 'motorway' || profile === 'car' || profile === 'truck');
+/** What the choice means for this way to travel: routes on foot and by bicycle have no motorways and tolls anyway. The choice itself waits for the car. */
+export const avoidable = (profile: Profile, avoid: readonly Avoid[]): Avoid[] => avoid.filter((a) => (a !== 'motorway' && a !== 'toll') || profile === 'car' || profile === 'truck');
 
 export const resetRoute = () => refine({ via: EMPTY.via, avoid: EMPTY.avoid, vehicle: EMPTY.vehicle, alt: 0 });
