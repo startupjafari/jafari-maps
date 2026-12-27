@@ -89,16 +89,33 @@ fn no_way_enters_a_shut_area() {
     let mut r = Random(11);
     let (mut round, mut same) = (0, 0);
     for seed in 500..560 {
-        let b = random_map(seed).build();
+        // Beyond private gates a longer way may last less.
+        let mut map = random_map(seed);
+        let b = map.open_gates().build();
+        let corners: Vec<[f64; 2]> = map.corners().iter().map(|c| b.position(c.0, c.1)).collect();
+        // At a junction several roads are equally near: another one of them
+        // may begin without a turn.
+        let junction = |p: [f64; 2]| {
+            corners
+                .iter()
+                .any(|c| (c[0] - p[0]).hypot(c[1] - p[1]) < 1e-5)
+        };
         for p in Profile::ALL {
-            let mut place = || (r.below(4000) as f64, r.below(4000) as f64);
-            let (from, to, (x, y)) = (place(), place(), place());
+            let mut place = || (r.below(1300) as f64, r.below(1300) as f64);
+            let (from, to) = (place(), place());
             let mut q = b.request(p, &[from, to]);
             let Ok(open) = b.router.route(&q) else {
                 continue;
             };
-            let [west, south] = b.position(x - 300.0, y - 300.0);
-            let [east, north] = b.position(x + 300.0, y + 300.0);
+            // A crossing in the middle of the way, or a place it does not pass.
+            let line = &open.routes[0].geometry;
+            let [x, y] = if line.len() > 2 && seed % 2 == 0 {
+                line[line.len() / 2]
+            } else {
+                let (x, y) = place();
+                b.position(x, y)
+            };
+            let [west, south, east, north] = [x - 4e-4, y - 4e-4, x + 4e-4, y + 4e-4];
             q.avoid_areas = vec![vec![
                 [west, south],
                 [east, south],
@@ -122,8 +139,21 @@ fn no_way_enters_a_shut_area() {
                 let ends = |r: &routing::RouteResponse| {
                     r.waypoints.iter().map(|w| w.position).collect::<Vec<_>>()
                 };
-                if ends(&open) == ends(&found) {
-                    assert!(b.duration > a.duration - 0.2, "{seed} {p:?}");
+                if ends(&open) == ends(&found) && !ends(&open).into_iter().any(junction) {
+                    // The others are not led by time alone.
+                    if p == Profile::Car {
+                        // Every road and turn is weighed to a tenth of a second.
+                        let exact = 0.15 * a.geometry.len() as f64;
+                        assert!(
+                            b.duration > a.duration - exact,
+                            "{seed} {} {} {exact} {:?} {:?} {:?}",
+                            a.duration,
+                            b.duration,
+                            open.waypoints,
+                            a.geometry,
+                            b.geometry
+                        );
+                    }
                     round += 1;
                 }
             } else if a.duration == b.duration {
