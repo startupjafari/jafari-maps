@@ -49,7 +49,8 @@ const plain = (s: string) => s.toLowerCase().replace(/ё/g, 'е').replace(/[^\p{
 /** The devices that the words name: whole words only, "Газель 7" is not "Газель 77". */
 export function namedIn<T extends { id: string; name: string }>(text: string, devices: readonly T[]): T[] {
   const words = ` ${plain(text)} `;
-  const hit = devices.filter((d) => [d.name, d.id].some((n) => plain(n) && words.includes(` ${plain(n)} `)));
+  // What is in brackets nobody says: "Газель 7 (Алматы)".
+  const hit = devices.filter((d) => [d.name, d.name.replace(/\([^)]*\)/g, ' '), d.id].some((n) => plain(n) && words.includes(` ${plain(n)} `)));
   // "Газель 7 Алматы" was named, not also "Газель".
   return hit.filter((d) => !hit.some((x) => x !== d && plain(titleOf(x)).includes(plain(titleOf(d))) && plain(titleOf(x)).length > plain(titleOf(d)).length));
 }

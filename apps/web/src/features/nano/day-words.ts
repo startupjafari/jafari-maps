@@ -142,6 +142,9 @@ export function readDayText(text: string, table: boolean): DayAsk | null {
     take(`${L}([\\p{L}-]+(?:\\s[\\p{L}-]+)?)(?:дан|ден|тан|тен|нан|нен)\\s+(?:баста|шы[ғқ])\\p{L}*`) ??
     (/(?:^|\s)(?:из|от|from)\s+(?!таблиц|файл|списк|the\s+table|my|мо|эт|них)/iu.test(rest) ? take(`${L}(?:из|от|from)\\s+${NAME}`) : null);
   if (from) start = clean(from[1]!) || start;
+  // "Выезд из Алматы в 9": the hour is no part of the name.
+  const hour = start && new RegExp(`^(.*\\S)\\s+(?:в|at)\\s+${HOUR}(${HALVES}?)$`, 'iu').exec(start);
+  if (hour) [start, leave] = [hour[1]!, leave ?? clock(hour[2], hour[3], hour[4]!.trim())];
   take(`${L}(?:${GO})${R}`);
   rest = rest.replace(new RegExp(CALLS.source, 'giu'), ' ');
 

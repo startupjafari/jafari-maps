@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { LngLat } from '@jafari/maps';
 import type { Fix } from '../command/tracks';
+import { readDayText } from './day-words';
 import { planFleet, run, type Fleet } from './day-fleet';
+import { namedIn } from './fleet-run';
 import { fromLine, sumOf, visitsOf } from './fleet-sum';
 import { readCars, readFleetText, readWindow } from './fleet-words';
 
@@ -23,6 +25,18 @@ describe('requests about own vehicles', () => {
     expect(readFleetText('задержка полчаса, пересчитай день', true)).toEqual({ kind: 'late', minutes: 30 });
     expect(readFleetText('we are an hour late', true)).toEqual({ kind: 'late', minutes: 60 });
     expect(readFleetText('опаздываем на 40 минут', false)).toBeNull();
+  });
+  it('the hour of leaving is no part of the name', () => {
+    expect(readDayText('Объедь Талгар, Каскелен и Конаев, выезд из Алматы в 9, вернуться', false)).toMatchObject({ start: 'Алматы', leave: 540, back: true });
+    expect(readDayText('Visit Talgar, Kaskelen and Konaev in one day, starting from Almaty at 8:30', false)).toMatchObject({ start: 'Almaty', leave: 510 });
+  });
+  it('a vehicle is named by its whole name', () => {
+    const all = [{ id: 'g7', name: 'Газель 7 (вымышленная)' }, { id: 'g77', name: 'Газель 77' }, { id: 'van', name: '' }];
+    const named = (s: string) => namedIn(s, all).map((d) => d.id);
+    expect(named('где была машина Газель-7 вчера')).toEqual(['g7']);
+    expect(named('где Газель 77')).toEqual(['g77']);
+    expect(named('where is van')).toEqual(['van']);
+    expect(named('где мои машины')).toEqual([]);
   });
   it('several cars', () => {
     expect(readCars('Объедь эти точки двумя машинами, вместимость 10')).toMatchObject({ vehicles: 2, capacity: 10, rest: 'Объедь эти точки' });
