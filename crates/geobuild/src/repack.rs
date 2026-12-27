@@ -4,7 +4,7 @@
 
 use crate::Progress;
 use anyhow::{Context, Result, ensure};
-use geocore::{Coord, Feature, Geometry};
+use geocore::{Coord, Feature, Geometry, TileId};
 use geoformat::features::{self, FeatureFile, decode_blob, encode_blob_in, write_boxes};
 use geoformat::raster::{self, HeightTile};
 use geoformat::{Container, ContainerWriter, FileKind};
@@ -31,17 +31,33 @@ fn sizes(old: &Path, new: &Path, moved: f64) -> Result<Repacked> {
 }
 
 /// Heights in the denser form. `metres`: how far inner heights may be rounded;
-/// 0 keeps each one as it is.
-pub fn heights(old: &Path, out: &Path, metres: f64, progress: Progress) -> Result<Repacked> {
+/// 0 keeps each one as it is. Tiles deeper than `max_zoom` are left out.
+pub fn heights(
+    old: &Path,
+    out: &Path,
+    metres: f64,
+    max_zoom: Option<u8>,
+    progress: Progress,
+) -> Result<Repacked> {
     let file = Container::open(old, FileKind::Raster).with_context(|| old.display().to_string())?;
     let blobs = file.blobs(raster::BLOBS)?;
     let mut target = ContainerWriter::create(out, FileKind::Raster)?;
     target.needs_version(3);
     for (tag, _) in file.sections().filter(|(t, _)| t[..3] != raster::BLOBS) {
-        target.section(tag, &file.section(tag)?)?;
+        let mut bytes = file.section(tag)?.to_vec();
+        if let (Some(most), b"META") = (max_zoom, &tag) {
+            let mut meta: serde_json::Value = serde_json::from_slice(&bytes)?;
+            let have = meta["max_zoom"].as_u64().context("META has no max_zoom")?;
+            meta["max_zoom"] = have.min(most.into()).into();
+            bytes = serde_json::to_vec(&meta)?;
+        }
+        target.section(tag, &bytes)?;
     }
     let mut keys = Vec::new();
     blobs.sizes(|k, _| keys.push(k))?;
+    if let Some(most) = max_zoom {
+        keys.retain(|k| TileId::from_key(*k).is_some_and(|t| t.z <= most));
+    }
     let mut moved = 0f64;
     let mut w = target.blobs(raster::BLOBS)?;
     for (i, part) in keys.chunks(BATCH).enumerate() {
@@ -245,6 +261,34 @@ mod tests {
     }
 
     #[test]
+    fn deeper_heights_can_be_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+        let mut f = ContainerWriter::create(&old, FileKind::Raster).unwrap();
+        f.section(*b"META", br#"{"max_zoom":2,"bbox":[0,0,1,1]}"#)
+            .unwrap();
+        let tile = HeightTile::new(vec![5.0; raster::SAMPLES * raster::SAMPLES]).unwrap();
+        let mut keys: Vec<u64> = (0..3u8)
+            .map(|z| TileId::new(z, 0, 0).unwrap().key())
+            .collect();
+        keys.sort_unstable();
+        let mut w = f.blobs(raster::BLOBS).unwrap();
+        for k in &keys {
+            w.push(*k, &tile.encode(30, 9).unwrap()).unwrap();
+        }
+        w.finish().unwrap();
+        f.finish().unwrap();
+        for (most, zoom, tiles) in [(1, 1, 2), (9, 2, 3)] {
+            heights(&old, &new, 0.0, Some(most), QUIET).unwrap();
+            let c = Container::open(&new, FileKind::Raster).unwrap();
+            let meta: serde_json::Value =
+                serde_json::from_slice(&c.section(*b"META").unwrap()).unwrap();
+            assert_eq!(meta["max_zoom"], zoom);
+            assert_eq!(c.blobs(raster::BLOBS).unwrap().len(), tiles);
+        }
+    }
+
+    #[test]
     fn heights_lose_only_what_was_said() {
         let dir = tempfile::tempdir().unwrap();
         let (old, new) = (dir.path().join("old"), dir.path().join("new"));
@@ -268,19 +312,19 @@ mod tests {
         }
         w.finish().unwrap();
         f.finish().unwrap();
-        let exact = heights(&old, &new, 0.0, QUIET).unwrap();
+        let exact = heights(&old, &new, 0.0, None, QUIET).unwrap();
         assert!(
             exact.moved == 0.0 && exact.bytes < exact.bytes_before,
             "{exact:?}"
         );
-        let rough = heights(&old, &new, 1.0, QUIET).unwrap();
+        let rough = heights(&old, &new, 1.0, None, QUIET).unwrap();
         assert!(rough.moved > 0.1 && rough.moved <= 1.001, "{rough:?}");
         assert!(rough.bytes < exact.bytes);
         // One step of 30 cm is enough for a third of the numbers.
-        let step = heights(&old, &new, 0.3, QUIET).unwrap();
+        let step = heights(&old, &new, 0.3, None, QUIET).unwrap();
         assert!(step.moved > 0.29 && step.moved < 0.301, "{step:?}");
         assert!(step.bytes < exact.bytes && step.bytes > rough.bytes);
-        let rough = heights(&old, &new, 1.0, QUIET).unwrap();
+        let rough = heights(&old, &new, 1.0, None, QUIET).unwrap();
         assert!(rough.bytes < step.bytes);
         let c = Container::open(&new, FileKind::Raster).unwrap();
         assert_eq!(&*c.section(*b"META").unwrap(), b"{}");

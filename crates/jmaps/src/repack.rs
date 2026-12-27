@@ -30,6 +30,9 @@ pub struct Repack {
     /// Round heights by up to so many metres.
     #[arg(long, default_value_t = 0.0, value_name = "METRES")]
     pub heights: f64,
+    /// Leave out heights deeper than this zoom
+    #[arg(long, value_name = "ZOOM", value_parser = clap::value_parser!(u8).range(5..=14))]
+    pub heights_to: Option<u8>,
     /// Megabytes of memory for objects that are in use.
     #[arg(long, default_value_t = 768, value_name = "MB")]
     pub memory: usize,
@@ -42,6 +45,8 @@ struct Wish {
     tiles_from: u8,
     coordinates: u16,
     heights: f64,
+    #[serde(default)]
+    heights_to: Option<u8>,
 }
 
 /// Files that are finished, so that a broken run goes on.
@@ -144,6 +149,7 @@ fn region(data: &Path, id: &str, o: &Repack, progress: geobuild::Progress) -> Re
         tiles_from: if lean { o.tiles_from } else { 0 },
         coordinates: if round { o.coordinates } else { 1 },
         heights: o.heights,
+        heights_to: o.heights_to,
     };
     // Addresses of tiles have the version in them and are kept for a year.
     if round {
@@ -151,6 +157,9 @@ fn region(data: &Path, id: &str, o: &Repack, progress: geobuild::Progress) -> Re
     }
     if o.heights > 0.0 && m.files.contains_key(manifest::TERRAIN) {
         m.version += &format!("-h{:.0}", o.heights * 100.0);
+    }
+    if let (Some(z), true) = (o.heights_to, m.files.contains_key(manifest::TERRAIN)) {
+        m.version += &format!("-z{z}");
     }
     let home = region_dir(&o.out, id)?;
     let target = home.join(plain(&m.version)?);
@@ -223,7 +232,7 @@ fn region(data: &Path, id: &str, o: &Repack, progress: geobuild::Progress) -> Re
                         en: "  tiles: {all}, {out} left out, {slow} kept for speed, {other} came out different and stay");
                 }
                 manifest::TERRAIN => {
-                    let r = repack::heights(&from, &to, o.heights, progress)?;
+                    let r = repack::heights(&from, &to, o.heights, o.heights_to, progress)?;
                     if r.moved > 0.0 {
                         let far = r.moved;
                         say!(
