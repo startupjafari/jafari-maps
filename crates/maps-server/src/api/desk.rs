@@ -256,7 +256,12 @@ pub async fn journal(
     let org = p.org()?.to_owned();
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let (counts, notes) = app
-        .db(move |s| Ok((s.desk_journal_counts(&org)?, s.desk_journal(&org, q.before, limit)?)))
+        .db(move |s| {
+            Ok((
+                s.desk_journal_counts(&org)?,
+                s.desk_journal(&org, q.before, limit)?,
+            ))
+        })
         .await?;
     let next = (notes.len() == limit as usize).then(|| notes.last().map(|n| n.seq));
     let notes = notes.iter().map(|n| {
