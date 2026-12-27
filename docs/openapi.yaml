@@ -715,6 +715,37 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/assistant/know:
+    post:
+      tags: [map]
+      operationId: assistantKnow
+      summary: Ответ из базы знаний сервера
+      description: Факты Wikidata и дословные предложения Википедии, без модели. null — базы нет или темы в ней нет.
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KnowQuestion' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KnowAnswer' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/assistant/answer:
     post:
       tags: [map]
@@ -5103,6 +5134,39 @@ components:
       properties:
         text: { type: string, minLength: 1, maxLength: 300 }
         lang: { type: string, enum: [ru, en, kk], description: 'Язык вопроса.' }
+        free: { type: boolean, default: false, description: 'Любой вопрос, а не только о природе.' }
+        from: { type: string, maxLength: 3000, description: 'Текст, по которому надо ответить.' }
+    KnowQuestion:
+      type: object
+      required: [text, lang]
+      properties:
+        text: { type: string, minLength: 1, maxLength: 300 }
+        lang: { type: string, enum: [ru, en, kk], description: 'Язык ответа.' }
+        before: { type: integer, description: 'subject.id прошлого ответа.' }
+    KnowAnswer:
+      type: object
+      required: [known]
+      properties:
+        known:
+          type: [object, 'null']
+          required: [is, subject, values, said, sure]
+          properties:
+            is: { type: string, description: 'Что найдено: capital, area, borders, greatest, million, where, about, found, near…' }
+            subject:
+              type: object
+              required: [id, name]
+              properties:
+                id: { type: integer }
+                name: { type: string }
+                about: { type: [string, 'null'] }
+                at: { type: [array, 'null'], items: { type: number }, description: 'Долгота и широта.' }
+                kind: { type: string }
+            by: { type: [string, 'null'], description: 'Свойство Wikidata, по которому сравнивали.' }
+            values: { type: array, items: { type: object } }
+            said: { type: array, items: { type: string }, description: 'Дословно из статьи.' }
+            source: { type: [object, 'null'], properties: { title: { type: string }, lang: { type: string } } }
+            near: { type: array, items: { type: string }, description: 'Близкие к вопросу предложения с названием статьи в скобках.' }
+            sure: { type: number, minimum: 0, maximum: 1 }
     AssistantWords:
       type: object
       required: [answer, ms]

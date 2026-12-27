@@ -22,12 +22,61 @@ import { did } from './undo';
 import './answer.css';
 
 /** The whole answer as it is pasted into a letter. */
-const asText = (a: Answer, model: string) => [a.title, a.text, ...(a.rows ?? []).map((r) => `${r.name}: ${r.value}`), a.model && model, a.note].filter(Boolean).join('\n');
+const asText = (a: Answer, model: string): string => [a.title, a.text, ...(a.rows ?? []).map((r) => `${r.name}: ${r.value}`), a.model && model, a.note, ...(a.more ?? []).map((m) => `\n${asText(m, model)}`)].filter(Boolean).join('\n');
 /** How near a place is looked at. */
 const zoomOf = (p: Place) => (p.class === 'peak' ? 11.5 : p.class === 'event' || p.class === 'volcano' ? 7 : p.facts ? 15 : 10);
 
 /** Height of the line to ask in on a phone with its gap, px. */
 const LINE = 128;
+
+function Rows({ rows, fly }: { rows: NonNullable<Answer['rows']>; fly(p: Place): void }) {
+  const d = answersDict[useLang()];
+  return (
+    <ol className="answer__rows">
+      {rows.map((r, i) => {
+        const cells = (
+          <>
+            <span className="answer__name">{r.name}</span>
+            <span className="answer__value jm-num">{r.value}</span>
+          </>
+        );
+        return (
+          <li key={`${i} ${r.name}`}>
+            {r.place ? (
+              <button type="button" onClick={() => fly(r.place!)} data-tip={d.fly(r.place.name)}>
+                <MapPin size={16} aria-hidden />
+                {cells}
+              </button>
+            ) : r.run || r.ask ? (
+              <button type="button" onClick={() => (r.run ? r.run() : void show(r.ask!))}>
+                {cells}
+                <ChevronRight size={16} aria-hidden />
+              </button>
+            ) : (
+              <div>{cells}</div>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** The answer to another question of the same phrase. */
+function More({ answer, fly }: { answer: Answer; fly(p: Place): void }) {
+  const lang = useLang();
+  const View = answer.view;
+  return (
+    <section className="answer__more">
+      <h3>{answer.title}</h3>
+      {answer.model && <p className="answer__model"><Sparkles size={16} aria-hidden />{answersDict[lang].model}</p>}
+      {answer.text && <p>{answer.text}</p>}
+      {!!answer.rows?.length && <Rows rows={answer.rows} fly={fly} />}
+      {View && <View />}
+      {answer.note && <p className="nano__source">{answer.note}</p>}
+    </section>
+  );
+}
 
 /** An answer in words over the map. */
 export default function AnswerCard({ answer }: { answer: Answer }) {
@@ -76,37 +125,10 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
         )}
         {Lead && <Lead />}
         {answer.text && <p>{answer.text}</p>}
-        {!!answer.rows?.length && (
-          <ol className="answer__rows">
-            {answer.rows.map((r, i) => {
-              const cells = (
-                <>
-                  <span className="answer__name">{r.name}</span>
-                  <span className="answer__value jm-num">{r.value}</span>
-                </>
-              );
-              return (
-                <li key={`${i} ${r.name}`}>
-                  {r.place ? (
-                    <button type="button" onClick={() => fly(r.place!)} data-tip={d.fly(r.place.name)}>
-                      <MapPin size={16} aria-hidden />
-                      {cells}
-                    </button>
-                  ) : r.run || r.ask ? (
-                    <button type="button" onClick={() => (r.run ? r.run() : void show(r.ask!))}>
-                      {cells}
-                      <ChevronRight size={16} aria-hidden />
-                    </button>
-                  ) : (
-                    <div>{cells}</div>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
-        )}
+        {!!answer.rows?.length && <Rows rows={answer.rows} fly={fly} />}
         {View && <View />}
         {answer.note && <p className="nano__source">{answer.note}</p>}
+        {answer.more?.map((m) => <More key={m.title} answer={m} fly={fly} />)}
         <Foot />
       </div>
       {filming ? <div className="nano__do answer__do"><FilmPanel /></div> : <div className="nano__do answer__do">

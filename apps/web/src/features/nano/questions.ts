@@ -99,7 +99,7 @@ const MEASURES: readonly [Measure, RegExp][] = [
   ['doctors', /врач|дәрігер|doctor/],
   ['fertility', /рождаем|детей|туу|туат|бала\S* көп|fertil|children|kids|babies/],
   ['life_expectancy', /продолжительност|живут|долго|өмір сүр|ұзақ|life expect|live (the )?long|дольше всего|longest li/],
-  ['density', /плотн|тығыз|dens|packed|crowded|тесн/],
+  ['density', /плотн|густонас|тығыз|dens|packed|crowded|тесн/],
   ['population', /населен|население|людей|жител|халқ|халық|адам|popul|people|inhabit/],
   ['area', /больш|крупн|маленьк|площад|территор|үлкен|кіші|аумақ|аумағ|жер көлем|big|large|small|area/],
 ];

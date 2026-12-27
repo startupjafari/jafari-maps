@@ -8,7 +8,9 @@ import { dayTime, num } from '../../i18n/plural';
 import { makeFormat } from '../../i18n/quantities';
 import { unitName } from '../../i18n/units';
 import { t } from '../../i18n';
-import { api, getElevations, getFeature, getRoute, isAbort, nearestSettlement, search } from '../../lib/api';
+import { knowDict } from '../../i18n/nano-know';
+import { countriesWith, offsetsAt } from '../../lib/zones';
+import { getElevations, getFeature, getRoute, isAbort, nearestSettlement, search } from '../../lib/api';
 import { getForecast, getMarks, nameOf } from '../../lib/catalog';
 import { datasets } from '../../lib/data';
 import { distance, haversine } from '../../lib/geo';
@@ -18,12 +20,12 @@ import { catalogStore } from '../layers/store';
 import { sky } from '../sky/store';
 import { fieldOf, modelsOf } from '../weather/store';
 import { CITIES, citiesOf, type City, GIANTS, GREATEST, isIn } from './cities';
-import { countries, eventName, eventsNear, type Fact, factsOf, factText, find, forecastAt, isLake, isSummit, magnitude, peopleIn, type Place, squareAround, twice, WORLD_STATISTICS } from './facts';
+import { countries, eventName, eventsNear, type Fact, factsOf, factText, find, forecastAt, isLake, isSummit, magnitude, peopleIn, peopleOf, type Place, squareAround, twice, WORLD_STATISTICS } from './facts';
 import { isChosen } from './doubt';
 import type { Told } from './known';
 import { ahead, DANGERS, type Event, FALLS, type Hour, hoursOf, judge, type Known, outing, outlook, pack } from './judge';
 import { forms, type Topic } from './plan';
-import { type CityBy, continentIn, type Explained, isQuestion, type Measure, type Question, readQuestionText } from './questions';
+import { type CityBy, continentIn, type Explained, type Measure, type Question, readQuestionText } from './questions';
 import { nano } from './store';
 import { SUMMITS, type Summit, summitOf } from './summits';
 import type { Answer, Doing, Reader } from './turns';
@@ -165,6 +167,14 @@ function boxOf(shape: Shape, more = 0): Bounds {
   let [w, s, e, n] = [180, 90, -180, -90];
   for (const [ring] of shape) for (const [x, y] of ring ?? []) [w, s, e, n] = [Math.min(w, x), Math.min(s, y), Math.max(e, x), Math.max(n, y)];
   return w > e ? [-180, -85, 180, 85] : [Math.max(-180, w - more), Math.max(-85, s - more), Math.min(180, e + more), Math.min(85, n + more)];
+}
+/** Minutes ahead of UTC at a place, by the country it lies in; on the coast the nearest shore counts. */
+export async function offsetAt(p: Place): Promise<number[]> {
+  const all = await shapes();
+  const own = (p.land && all[p.land.code]) || Object.values(all).find((s) => inside(p.at, s)) || Object.values(all).find((s) => near(p.at, s, 40));
+  if (!own) return [];
+  const inland = countriesWith((x) => inside(x, own));
+  return offsetsAt(inland.length ? inland : countriesWith((x) => near(x, own, 40)), p.at, new Date());
 }
 export interface Area {
   box: Bounds;
@@ -408,9 +418,17 @@ async function people(where: string, d: Doing): Promise<Said> {
     return { answer: { title: say.peopleOf(p.name, num(lang, now.value)), text: old ? say.growth(`${now.year - 10}`, num(lang, old)) : '', rows, note: say.bank(`${now.year}`) }, places: [p], topic: 'population' };
   }
   if (p.wide) throw new Wide(p, 'population');
-  const tag = await residents(p.name, p.at, d);
+  // The card of the map may be late or closed: there are others to ask.
+  const tag = await residents(p.name, p.at, d).catch((e) => (isAbort(e) ? Promise.reject(e) : null));
   if (tag) return { answer: { title: say.peopleOf(p.name, num(lang, tag.n)), text: say.tagged, note: '© OpenStreetMap' }, places: [p], topic: 'population' };
-  const around = await peopleIn(p.at, 20, signal);
+  // The town may be tagged on its border and not on its point, or only the encyclopedia counts its people.
+  const own = await peopleOf(p, lang, signal).catch(() => null);
+  if (own) return { answer: { title: say.peopleOf(p.name, num(lang, own)), text: say.tagged, note: '© OpenStreetMap' }, places: [p], topic: 'population' };
+  const { askKnow } = await import('./know');
+  const said = await askKnow(`население ${p.name}`, { lang, signal });
+  const n = said?.is === 'population' && haversine(said.subject.at ?? [0, 0], p.at) < 60_000 ? said.values[0]?.value : null;
+  if (typeof n === 'number') return { answer: { title: say.peopleOf(p.name, num(lang, n)), text: said!.said[0] ?? '', note: [said!.source && knowDict[lang].wiki(said!.source.title), knowDict[lang].facts].filter(Boolean).join('. ') }, places: [p], topic: 'population' };
+  const around = await peopleIn(p.at, 20, signal).catch((e) => (isAbort(e) ? Promise.reject(e) : null));
   if (around === null) throw new NoData();
   return { answer: { title: say.peopleOf(p.name, num(lang, around)), text: say.inSquare, note: 'Kontur Population, CC BY 4.0' }, places: [p], topic: 'population' };
 }
@@ -682,6 +700,8 @@ async function about(where: string, d: Doing): Promise<Said> {
   const say = answersDict[lang].place;
   const p = await placeOf(where, d);
   if (p.wide && !isLake(p)) throw new Wide(p, null);
+  const told = await (await import('./tell')).aboutPlace(p, d);
+  if (told) return { answer: told, places: [p] };
   const facts: Fact[] = await factsOf(p, lang, signal);
   const tag = p.land || p.wide || isSummit(p) || facts.some((f) => f.id === 'population') ? null : await residents(p.name, p.at, d).catch((e) => (isAbort(e) ? Promise.reject(e) : null));
   if (!facts.length && !tag) throw new NoData();
@@ -713,7 +733,10 @@ async function say(q: Question, d: Doing): Promise<Said> {
     case 'pack': return packing(q.where, d);
     case 'when': return going(q, d);
     case 'why': {
-      if (!q.id) return { answer: (await freely(d)) ?? words.cannot };
+      if (!q.id) {
+        const told = await (await import('./know')).answerLast(d);
+        return { answer: told.answer, places: told.places.slice(0, 1) };
+      }
       const [title, text] = q.id in words.explain ? words.explain[q.id as Explained] : mindDict[d.lang].explain[q.id as Told];
       return { answer: { title, text, note: words.short }, topic: SHOWN[q.id] ?? null };
     }
@@ -765,18 +788,3 @@ export const readQuestion: Reader = (text) => {
 };
 
 /** The language of the question, not of the page. */
-export const languageOf = (text: string): Language => (/[әғқңөұүһі]/i.test(text) ? 'kk' : /[а-яё]/i.test(text) ? 'ru' : 'en');
-/** A few sentences of Jafari Nano; `null`: it has nothing good to say, or is not there. */
-async function freely(d: Doing): Promise<Answer | null> {
-  const lang = languageOf(d.text);
-  if (lang === 'kk') return null;
-  const said = await api<{ answer: unknown }>('/assistant/answer', { method: 'POST', body: { text: d.text.slice(0, 300), lang }, signal: d.signal }).catch((e) => (isAbort(e) ? Promise.reject(e) : null));
-  return typeof said?.answer === 'string' && said.answer ? { title: d.text, text: said.answer, model: true } : null;
-}
-
-/** What neither the readers nor the plan of the model have understood; `false`: there is nothing to say either. */
-export async function answerFreely(d: Doing): Promise<boolean> {
-  if (!isQuestion(d.text)) return false;
-  d.answer((await freely(d)) ?? answersDict[d.lang].cannot);
-  return true;
-}

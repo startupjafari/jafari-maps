@@ -595,3 +595,7 @@ MIT, но прав на сами кадры они не дают.
 в час. Условия: «You are free to use the data in any way, shape, or form … Please refrain from forwarding it without adding value» — поэтому `redistribute = false`.
 `noaa-aurora` — OVATION (NOAA SWPC), 1°, раз в 10 минут; строка 89° ю. ш. и экватор у источника ошибочны и отмечены «нет данных». `noaa-magnetic-storms` — планетарный Kp (NOAA SWPC),
 раз в 15 минут: оценка по три часа и прогноз до 3 дней.
+
+**База знаний Jafari Nano.** Собрана 27.12.2026, хранится на сервере, в интернет за ответом никто не ходит. Факты — Wikidata, CC0 (69 528 тем и их связи, запросы через QLever). Тексты —
+Википедия, CC BY-SA 4.0, из готовых файлов ZIM проекта Kiwix: `ru_geography_nopic`, `ru_history_nopic`, `ru_top_mini`, `kk_top_mini` (октябрь 2026), `en_top_mini` (сентябрь 2026). Под каждой цитатой —
+название статьи и лицензия. 184 838 статей, 416 МБ. У `mini` есть только вступления: ответа из середины такой статьи в базе нет. Сборка: `tools/know/README.md`.

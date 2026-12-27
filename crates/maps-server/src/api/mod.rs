@@ -18,6 +18,7 @@ pub mod fields;
 pub mod geo;
 pub mod ground;
 pub mod hub;
+pub mod know;
 pub mod live;
 pub mod manage;
 pub mod personal;

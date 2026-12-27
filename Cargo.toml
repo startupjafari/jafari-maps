@@ -12,6 +12,7 @@ publish = false
 
 [workspace.dependencies]
 geocore = { path = "crates/geocore" }
+know = { path = "crates/know" }
 hexgrid = { path = "crates/hexgrid" }
 geoformat = { path = "crates/geoformat" }
 geosource = { path = "crates/geosource" }

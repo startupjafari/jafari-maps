@@ -108,6 +108,8 @@ struct App {
     satellites: api::live::Ready,
     updates: api::updates::Cache,
     nano: Option<nano::Nano>,
+    /// What an encyclopedia says; without the file nothing is known.
+    know: Option<know::Know>,
     rules: desk::Cache,
     voice: voice::Voice,
     connections: Arc<Semaphore>,
@@ -354,6 +356,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         satellites: Default::default(),
         updates: Default::default(),
         nano: nano::Nano::new(&config),
+        know: api::know::open(&config.data_dir),
         rules: desk::Cache::default(),
         voice: voice::Voice::new(&config),
         connections: Arc::new(Semaphore::new(l.max_connections)),

@@ -40,6 +40,9 @@ export function offsetOf(zone: string, now: Date): number | null {
   }
 }
 
+/** Countries that have a town of the table where `has` says so: whose land it is without asking the server. */
+export const countriesWith = (has: (at: LngLat) => boolean): string[] => [...all()].filter(([, zones]) => zones.some((z) => has(z.at))).map(([c]) => c);
+
 /** What the clock may show at a place of these countries, minutes ahead of UTC; empty: nobody knows. */
 export function offsetsAt(countries: readonly string[], at: LngLat, now: Date): number[] {
   const near = countries.flatMap((c) => (all().get(c) ?? []).map((z) => ({ c, z, m: haversine(z.at, at) }))).sort((a, b) => a.m - b.m);

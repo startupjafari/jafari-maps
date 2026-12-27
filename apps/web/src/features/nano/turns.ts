@@ -40,6 +40,8 @@ export interface Answer {
   text: string;
   /** A table, the best first; a press flies to the place, asks what is written in `ask`, or does `run`. */
   rows?: readonly { name: string; value: string; place?: Place; ask?: string; run?: () => void }[];
+  /** Answers to the other questions of the same phrase, under this one. */
+  more?: readonly Answer[];
   /** Whose data these are and how old, or a warning that a model has written it. */
   note?: string;
   /** Said to "why this answer?". */

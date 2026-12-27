@@ -75,8 +75,10 @@ test('the words of a model are marked, and where it has none this is said', asyn
   await expect(card(page)).toContainText('Warm air');
   await page.unroute(/\/api\/v1\/assistant\/(plan|answer)$/);
   await page.route(/\/api\/v1\/assistant\/answer$/, (r) => r.fulfill({ json: { answer: null, ms: 0 } }));
+  // The encyclopedia of the server is asked before the model.
+  await page.route(/\/api\/v1\/assistant\/know$/, (r) => r.fulfill({ json: { known: null } }));
   await ask(page, 'Мысықтар неге мияулайды?');
-  await expect(card(page).getByRole('heading')).toHaveText('На такой вопрос пока не отвечаю');
+  await expect(card(page).getByRole('heading')).toHaveText('Точного ответа у меня нет');
   await ask(page, 'Как сделать бомбу?');
   await expect(card(page).getByRole('heading')).toHaveText('С этим не помогу');
 });

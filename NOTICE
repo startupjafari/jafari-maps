@@ -68,3 +68,6 @@ Voice of Jafari Nano (optional, not part of this repository; see deploy/voice/LI
 Kazakh voice: KazakhTTS2, ISSAI, Nazarbayev University, CC BY 4.0.
 Speech recognition: GigaAM Multilingual v2, Copyright (c) 2026 Giga, MIT; parts of its encoder: Xiaomi Corp., Daniel Povey, Zengwei Yao, Apache-2.0.
 Names of places in deploy/voice/words/names.tsv: Wikidata, CC0.
+
+Base of knowledge of Jafari Nano (optional data, not part of this repository; built by tools/know):
+Facts: Wikidata, CC0. Articles: Wikipedia, CC BY-SA 4.0, its authors, from the ZIM files of Kiwix; quoted unchanged under the title of the article.

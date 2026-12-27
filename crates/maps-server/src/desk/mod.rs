@@ -52,7 +52,7 @@ impl Skill {
     pub fn of(path: &str) -> Option<Self> {
         let p = path.strip_prefix("/api/v1/")?;
         Some(match p {
-            "assistant/plan" | "assistant/answer" => Self::Model,
+            "assistant/plan" | "assistant/answer" | "assistant/know" => Self::Model,
             "voice/speak" | "voice/listen" => Self::Voice,
             "tracks/latest" | "tracks/{device}" => Self::Devices,
             "analytics/sites" => Self::Sites,

@@ -18,7 +18,7 @@ import { makeFormat } from '../../i18n/quantities';
 import type { Happening } from '../command/model';
 import { sky } from '../sky/store';
 import { chooseTime, isForecast, time } from '../weather/store';
-import { answerFreely, answerTo, countryOf, readQuestion } from './answers';
+import { answerTo, countryOf, readQuestion } from './answers';
 import { readDay } from './ask-day';
 import { readHistory } from './ask-history';
 import { readMine } from './ask-mine';
@@ -52,6 +52,8 @@ import { sampleOf } from './samples';
 import { type Ask, cleanText, portable } from './saved';
 import { isClosed, mayTell, tellUnread } from './self-desk';
 import { nano, type Problem, prior, START, type State, type Steps, type Stop } from './store';
+import { askKnow, carryTold, tell } from './know';
+import { readTell, tellInstead, tellPlan, unslipped } from './tell';
 import { turn } from './turn';
 import type { Chapter, Doing, Reader, Reel, Turn } from './turns';
 import { dropMapSteps, during, type Step } from './undo';
@@ -536,6 +538,7 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
   turner = null;
   const said = nano.get();
   prior.state = said;
+  if (!ready) text = unslipped(text);
   const over = during(text);
   // What came from a file of the user is not passed on.
   const before = last && { ...last, stops: said.stops.filter((s) => !s.place?.facts), answer: said.answer?.own ? null : said.answer };
@@ -737,6 +740,14 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
       nano.set({ ...said, steps, open: true, phase: 'done', there: true, paused: false, problem: null, ms: null, down: nano.get().down });
       document.documentElement.toggleAttribute('data-show', false);
     };
+    /** What the map did not find or understand is asked of the encyclopedia and of the model. */
+    const rescue = async () => {
+      const { problem, stops, answer } = nano.get();
+      if (signal.aborted || ready || !problem || stops.length || answer) return;
+      if (typeof problem === 'object' ? !('missing' in problem) : problem === 'noRoute') return;
+      nano.set({ problem: null, phase: 'looking' });
+      if (!(await tellInstead(text, doing)) && !signal.aborted) fail(problem);
+    };
     /** A failure that was said stays said. */
     const finish = () => {
       if (!signal.aborted && !nano.get().problem) nano.set({ phase: 'done', there: true });
@@ -750,6 +761,13 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
       turning = orbit(map, signal);
     }, from.zoom < 3 ? 350 : 700);
     hurry = () => clearTimeout(slow);
+    // A question of several parts, and what only the encyclopedia or a clock knows. What is about the user goes to its own readers.
+    const teller = ready || chosen || READERS.some((r) => OWN.has(r) && r(text, lang, before)) ? null : readTell(text, READERS);
+    if (teller) {
+      nano.set({ phase: 'looking' });
+      if (await teller(doing)) return finish();
+      if (signal.aborted) return;
+    }
     let other: ReturnType<Reader> = null;
     for (const r of ready || chosen ? [] : READERS) {
       other = r(text, lang, before);
@@ -788,6 +806,7 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
     if (act) {
       nano.set({ phase: 'looking' });
       await act(doing);
+      await rescue();
       return finish();
     }
     hurry();
@@ -802,10 +821,17 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
     const question = 'ask' in read && read.ask ? asQuestion(read.ask, read.plan?.places ?? [], meant) : null;
     if (question) {
       await answerTo(question, doing);
+      await rescue();
       return finish();
     }
+    if (!ready && (await tellPlan(read.plan, doing))) return finish();
     if (!read.plan) {
-      if (await answerFreely(doing)) return finish();
+      const k = await askKnow(meant, doing);
+      if (signal.aborted) return;
+      if (k && k.sure >= 0.95) {
+        await carryTold(tell(k, lang), doing);
+        return finish();
+      }
       fail('notUnderstood');
       // Only where the administrator keeps a journal, and the user is told of it.
       if (mayTell(!!ask.own, text) && (await tellUnread(text)) && !signal.aborted) nano.set({ problem: { say: `${nanoDict[lang].notUnderstood} ${selfDict[lang].logged}` } });
@@ -813,6 +839,7 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
     }
     asked = [text, read.plan, ask];
     await carry(read.plan, ready?.known, ready?.light);
+    await rescue();
   } catch (e) {
     if (signal.aborted) return;
     if (!(e instanceof Left)) console.error(e);

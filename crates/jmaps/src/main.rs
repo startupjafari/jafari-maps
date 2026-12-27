@@ -5,6 +5,7 @@ mod data;
 mod ground;
 mod help;
 mod jobs;
+mod know;
 mod light;
 mod osm;
 mod package;
@@ -108,6 +109,9 @@ enum Command {
     /// the map for small scales, all settlements, the places the world knows
     /// and routes along the main roads.
     Light(light::Light),
+    /// Put together the base of knowledge that answers of Jafari Nano quote:
+    /// facts of Wikidata and articles of Wikipedia from ZIM files.
+    Know(know::Know),
     /// Copy the photographs of an installed source as WebP: four times
     /// smaller. Needs ffmpeg with libwebp; the server does not.
     SmallerPictures(pictures::Smaller),
@@ -150,6 +154,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         }
         Command::SmallerPictures(o) => pictures::smaller(&o),
         Command::Light(o) => light::run(&cli.data, &o),
+        Command::Know(o) => know::run(&cli.data, &o),
         Command::Repack(o) => repack::run(&cli.data, &o),
         Command::Pictures(o) => pictures::make(&o),
         Command::Package(p) => package::run(&cli.data, p),

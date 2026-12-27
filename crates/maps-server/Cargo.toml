@@ -13,6 +13,7 @@ dataengine.workspace = true
 datahub.workspace = true
 geobuild.workspace = true
 geocore.workspace = true
+know.workspace = true
 geoformat.workspace = true
 geosearch.workspace = true
 geosource.workspace = true

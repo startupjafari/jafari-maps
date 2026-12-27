@@ -313,7 +313,7 @@ async function waterFacts(p: Place, lang: Language, signal: AbortSignal): Promis
 }
 const townsPeople = new Map<string, number | null>();
 /** Of the tag of the place on the map. Asked once: "and at night?" is about the same town. */
-async function peopleOf(p: Place, lang: Language, signal: AbortSignal): Promise<number | null> {
+export async function peopleOf(p: Place, lang: Language, signal: AbortSignal): Promise<number | null> {
   if (!TOWNS.has(p.class)) return null;
   const key = `${datasets.get().current?.id} ${p.class} ${p.name} ${p.at}`;
   const kept = townsPeople.get(key);

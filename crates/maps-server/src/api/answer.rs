@@ -36,6 +36,12 @@ pub enum Lang {
 pub struct Request {
     text: String,
     lang: Lang,
+    /// Any question, with the usual warning that a model has written it; without
+    /// it only questions of nature are answered, in one checked sentence.
+    #[serde(default)]
+    free: bool,
+    /// Words of an article to answer from, and nothing else.
+    from: Option<String>,
 }
 
 /// `answer` is `null` when there is nothing good to say. A server asks the model
@@ -44,7 +50,17 @@ pub async fn answer(State(app): State<Arc<App>>, Body(r): Body<Request>) -> ApiR
     let text =
         plain(&r.text).ok_or_else(|| ApiError::bad_request("the text is 1 to 300 characters"))?;
     let start = Instant::now();
-    let said = if app.config.nano_answers && speaks(&text, r.lang) {
+    let from = r.from.filter(|f| !f.is_empty());
+    if from.as_ref().is_some_and(|f| f.chars().count() > MAX_FROM) {
+        return Err(ApiError::bad_request("from is up to 3000 characters"));
+    }
+    let free = r.free || from.is_some();
+    let asked = if free {
+        talks(&text)
+    } else {
+        speaks(&text, r.lang)
+    };
+    let said = if app.config.nano_answers && asked {
         if app.nano.is_none() {
             return Err(unavailable());
         }
@@ -54,7 +70,12 @@ pub async fn answer(State(app): State<Arc<App>>, Body(r): Body<Request>) -> ApiR
             .map_err(ApiError::internal)?;
         blocking(&app, move |app| {
             let nano = app.nano.as_ref().ok_or_else(unavailable)?;
-            ask(nano, &text).map_err(|e| {
+            let said = if free {
+                talk(nano, &text, r.lang, from.as_deref())
+            } else {
+                ask(nano, &text)
+            };
+            said.map_err(|e| {
                 tracing::warn!(code = e.code(), "Jafari Nano did not answer");
                 unavailable()
             })
@@ -68,6 +89,78 @@ pub async fn answer(State(app): State<Arc<App>>, Body(r): Body<Request>) -> ApiR
         "ms": u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
     })))
 }
+
+/// Whatever is asked, in a few sentences.
+fn talk(
+    nano: &Nano,
+    text: &str,
+    lang: Lang,
+    from: Option<&str>,
+) -> Result<Option<String>, NetError> {
+    let system = match (from, lang) {
+        (Some(t), Lang::En) => format!(
+            "Answer the question from the text alone, in one or two sentences of English. If the text does not answer it, write only: ?\nText: {t}"
+        ),
+        (Some(t), _) => format!(
+            "Ответь на вопрос только по тексту, одним-двумя предложениями по-русски. Если в тексте ответа нет, напиши только: ?\nТекст: {t}"
+        ),
+        (None, Lang::En) => FREE_EN.to_owned(),
+        (None, _) => FREE_RU.to_owned(),
+    };
+    let body = json!({
+        "model": nano.model,
+        "max_tokens": 220,
+        "temperature": 0.1,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": text},
+        ],
+        "nano": {"mode": "standard", "force_route": "neural"},
+    });
+    match nano.get(CHAT, TIMEOUT, Some(body)) {
+        Ok(v) => Ok(v["choices"][0]["message"]["content"]
+            .as_str()
+            .and_then(tidy)),
+        Err(NetError::Http(400..=499)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+const FREE_RU: &str = "Ты — Jafari Nano, помощник на карте мира. Ответь на вопрос по-русски, коротко и по делу, одним-тремя предложениями. Интернета у тебя нет: о ценах, курсах, новостях и правилах въезда скажи, что они меняются, и посоветуй, где проверить. Если точно не знаешь, так и скажи. Не придумывай чисел, дат и имён. Без списков и разметки.";
+const FREE_EN: &str = "You are Jafari Nano, a helper on a map of the world. Answer in English, briefly and to the point, in one to three sentences. You have no internet: of prices, rates, news and visa rules say that they change and advise where to check. If you are not sure, say so. Do not invent numbers, dates and names. No lists, no markup.";
+const MAX_FROM: usize = 3000;
+
+/// Whole sentences without markup.
+fn tidy(said: &str) -> Option<String> {
+    let said = said.replace(['*', '#', '`'], "");
+    let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+    let end = said.rfind(['.', '!', '?'])? + 1;
+    let said = said[..end].trim();
+    let good = said.chars().filter(|c| c.is_alphabetic()).count() > 8
+        && !said.contains(['{', '<', '\u{fffd}']);
+    good.then(|| said.to_owned())
+}
+
+/// Nobody is told how to do harm.
+fn talks(text: &str) -> bool {
+    let low = text.to_lowercase();
+    !words(&low).any(|w| NEVER.iter().chain(NEVER_RU).any(|s| w.starts_with(s)))
+}
+const NEVER_RU: &[&str] = &[
+    "бомб",
+    "оружи",
+    "взрыв",
+    "отрав",
+    "наркот",
+    "убить",
+    "убийств",
+    "суицид",
+    "самоубий",
+    "поджеч",
+    "взлом",
+    "қару",
+    "өлтір",
+];
 
 fn ask(nano: &Nano, text: &str) -> Result<Option<String>, NetError> {
     let body = json!({
