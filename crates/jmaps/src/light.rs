@@ -48,7 +48,8 @@ pub fn run(data: &Path, o: &Light) -> Result<()> {
     let meta = m.meta();
     let before = std::mem::take(&mut m.files);
     let at = |name: &str| dir.join(name);
-    let features = at("features.jgf");
+    // With what is only seen; the dataset gets the rest.
+    let shapes = at("shapes.jgf");
     let mut made = Vec::new();
     let mut step = |name: &'static str, f: &dyn Fn(&Path) -> Result<()>| -> Result<()> {
         let start = Instant::now();
@@ -63,10 +64,7 @@ pub fn run(data: &Path, o: &Light) -> Result<()> {
         made.push(name);
         Ok(())
     };
-    step("features.jgf", &|out| {
-        geobuild::light::features(&old.join("features.jgf"), out, o.zoom, &progress)?;
-        Ok(())
-    })?;
+    geobuild::light::features(&old.join("features.jgf"), &shapes, o.zoom, &progress)?;
     step("tiles.jgf", &|out| {
         let opts = geobuild::TileOptions {
             max_zoom: m.max_zoom,
@@ -74,13 +72,18 @@ pub fn run(data: &Path, o: &Light) -> Result<()> {
             sparse_sea: true,
             ..Default::default()
         };
-        geobuild::build_tiles(&features, out, &opts, &progress)?;
+        geobuild::build_tiles(&shapes, out, &opts, &progress)?;
         Ok(())
     })?;
     step("search.jgf", &|out| {
-        geosearch::build(&features, out, &meta, &progress)?;
+        geosearch::build(&shapes, out, &meta, &progress)?;
         Ok(())
     })?;
+    step("features.jgf", &|out| {
+        geobuild::light::known(&shapes, out, &progress)?;
+        Ok(())
+    })?;
+    std::fs::remove_file(&shapes)?;
     if let Some(pbf) = &o.pbf {
         step("graph.jgf", &|out| {
             routing::build_main_roads(pbf, None, out, &meta, &progress)?;

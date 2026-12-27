@@ -152,9 +152,32 @@ fn lighter(mut f: Feature) -> Feature {
     f
 }
 
-/// Writes the light objects of `old`; tiles, search and routes are built of
-/// them as of any other.
+/// Writes the light objects of `old`; tiles and search are built of them as of
+/// any other.
 pub fn features(old: &Path, out: &Path, zoom: u8, progress: Progress) -> Result<u64> {
+    rewrite(old, out, progress, |f| keep(&f, zoom).then(|| lighter(f)))
+}
+
+/// Of the light objects those that can be opened or found. The others, fields
+/// and ponds without a name, are only seen, so the tiles are enough for them.
+pub fn known(old: &Path, out: &Path, progress: Progress) -> Result<u64> {
+    rewrite(old, out, progress, |f| has_card(&f).then_some(f))
+}
+
+fn has_card(f: &Feature) -> bool {
+    let named = |(k, _): (&str, &str)| k == "ref" || k == "name" || k.starts_with("name:");
+    matches!(
+        f.class.layer(),
+        Some(Layer::Place | Layer::Poi | Layer::Aeroway | Layer::Boundary)
+    ) || f.attrs.iter().any(named)
+}
+
+fn rewrite(
+    old: &Path,
+    out: &Path,
+    progress: Progress,
+    pick: impl Fn(Feature) -> Option<Feature> + Sync,
+) -> Result<u64> {
     let file = FeatureFile::open(old).with_context(|| old.display().to_string())?;
     let mut target = ContainerWriter::create(out, FileKind::Features)?;
     target.needs_version(3);
@@ -173,8 +196,7 @@ pub fn features(old: &Path, out: &Path, zoom: u8, progress: Progress) -> Result<
                 .map_or(0.0, |n| *n as f32 / numbers.len() as f32),
         );
         let read = |n: &usize| -> Result<Vec<Feature>> {
-            let list = file.block(*n)?.into_iter().filter(|f| keep(f, zoom));
-            Ok(list.map(lighter).collect())
+            Ok(file.block(*n)?.into_iter().filter_map(&pick).collect())
         };
         let lists: Vec<Vec<Feature>> = part.par_iter().map(read).collect::<Result<_>>()?;
         waiting.extend(lists.into_iter().flatten());
@@ -243,6 +265,13 @@ mod tests {
         assert!(!is(feature(Class::BUILDING, square(90_000), &[])));
         assert!(is(feature(Class::LAKE, square(90_000), &[])));
         assert!(!is(feature(Class::LAKE, square(300), &[])));
+        assert!(!has_card(&feature(Class::LAKE, square(90_000), &[])));
+        assert!(has_card(&feature(
+            Class::LAKE,
+            square(90_000),
+            &[("name", "A")]
+        )));
+        assert!(has_card(&feature(Class::VILLAGE, point(), &[])));
     }
 
     #[test]

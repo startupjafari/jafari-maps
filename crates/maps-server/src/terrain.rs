@@ -3,6 +3,8 @@
 //! choice of the numbers below in `docs/API.md`.
 
 use crate::data::TileSet;
+use rayon::prelude::*;
+
 use anyhow::{Context, ensure};
 use geocore::{Coord, TileId, geodesy};
 use geoformat::raster::{self, HeightTile, SAMPLES};
@@ -147,14 +149,63 @@ impl<'a> Sampler<'a> {
     }
 }
 
+/// Tiles that are decoded at once for a long line.
+const AT_ONCE: usize = 64;
+
 /// Where heights come from.
 pub trait Ground {
     fn height(&mut self, p: [f64; 2]) -> geoformat::Result<Option<f64>>;
+
+    /// Heights along a line.
+    fn heights(&mut self, line: &[[f64; 2]]) -> geoformat::Result<Vec<Option<f64>>> {
+        line.iter().map(|p| self.height(*p)).collect()
+    }
 }
 
 impl Ground for Sampler<'_> {
     fn height(&mut self, p: [f64; 2]) -> geoformat::Result<Option<f64>> {
         Sampler::height(self, p)
+    }
+
+    fn heights(&mut self, line: &[[f64; 2]]) -> geoformat::Result<Vec<Option<f64>>> {
+        let tile = |p: &[f64; 2]| {
+            let at = Coord::from_degrees(p[0], p[1]);
+            raster::locate(at, self.set.info.max_zoom).0
+        };
+        let mut out = Vec::with_capacity(line.len());
+        // Across a country a road passes hundreds of tiles, and to decode one
+        // takes milliseconds.
+        let mut rest = line;
+        while !rest.is_empty() {
+            let mut tiles: Vec<TileId> = Vec::new();
+            let mut n = 0;
+            for p in rest {
+                if self.set.covers(*p) && tiles.last() != Some(&tile(p)) {
+                    if tiles.len() == AT_ONCE {
+                        break;
+                    }
+                    tiles.push(tile(p));
+                }
+                n += 1;
+            }
+            let (part, after) = rest.split_at(n);
+            rest = after;
+            let mut distinct = tiles.clone();
+            distinct.sort_unstable_by_key(|t| t.key());
+            distinct.dedup();
+            // Kept here: the cache may be smaller than this.
+            let found: HashMap<u64, Option<Arc<HeightTile>>> = (distinct.into_par_iter())
+                .map(|t| Ok((t.key(), self.cache.tile(self.set, t)?)))
+                .collect::<geoformat::Result<_>>()?;
+            for p in part {
+                let at = Coord::from_degrees(p[0], p[1]);
+                let (t, u, v) = raster::locate(at, self.set.info.max_zoom);
+                let t = self.set.covers(*p).then(|| found.get(&t.key())).flatten();
+                let h = t.and_then(|t| t.as_ref()?.sample(u, v));
+                out.push(h.map(f64::from));
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -167,6 +218,18 @@ impl Ground for Vec<Sampler<'_>> {
             }
         }
         Ok(None)
+    }
+
+    fn heights(&mut self, line: &[[f64; 2]]) -> geoformat::Result<Vec<Option<f64>>> {
+        let mut out = vec![None; line.len()];
+        for s in self {
+            let open: Vec<usize> = (0..out.len()).filter(|i| out[*i].is_none()).collect();
+            let points: Vec<_> = open.iter().map(|i| line[*i]).collect();
+            for (i, h) in open.into_iter().zip(s.heights(&points)?) {
+                out[i] = h;
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -215,7 +278,7 @@ pub fn profile(
     }
     let n = ((total / STEP).ceil() as usize + 1).clamp(2, MAX_SAMPLES);
     let step = total / (n - 1) as f64;
-    let mut heights = Vec::with_capacity(n);
+    let mut points = Vec::with_capacity(n);
     let mut v = 0;
     for i in 0..n {
         let d = step * i as f64;
@@ -230,8 +293,9 @@ pub fn profile(
             0.0
         };
         let mix = |k: usize| line[v][k] + (line[next][k] - line[v][k]) * t;
-        heights.push(sampler.height([mix(0), mix(1)])?);
+        points.push([mix(0), mix(1)]);
     }
+    let mut heights = sampler.heights(&points)?;
     for &(a, b) in structures {
         let (a, b) = (a as usize, b as usize);
         let (Some(&from), Some(&to)) = (at.get(a), at.get(b)) else {

@@ -185,10 +185,10 @@ pub fn file_cost(
 pub fn lines(graph: &Path) -> anyhow::Result<Vec<Vec<geocore::Coord>>> {
     let file = geoformat::Container::open(graph, geoformat::FileKind::Graph)?;
     let view = crate::format::View::new(&file)?;
+    // Some rows are no segments: they fill up their page.
     let line = |i| {
         let mut out = Vec::new();
-        view.points(i, &mut out)?;
-        Ok(out)
+        view.points(i, &mut out).is_ok().then_some(out)
     };
-    (0..view.segs.len() as u32).map(line).collect()
+    Ok((0..view.segs.len() as u32).filter_map(line).collect())
 }

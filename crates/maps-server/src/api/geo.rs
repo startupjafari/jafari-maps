@@ -122,7 +122,7 @@ async fn world_tile(
     let source = match world.known_source(tile, kind) {
         Some(s) => s,
         // Not in this thread: it answers everybody.
-        None if World::is_slow(tile) => {
+        None if World::is_slow(tile) || kind == Kind::Map && world.makes(tile) => {
             let w = world.clone();
             let found = app.tile_pool.run(move || w.source(tile, kind)).await?;
             found.map_err(damaged)?

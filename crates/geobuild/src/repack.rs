@@ -63,11 +63,10 @@ pub fn heights(old: &Path, out: &Path, metres: f64, progress: Progress) -> Resul
 
 fn height_tile(blob: &[u8], metres: f64) -> Result<(Vec<u8>, f64)> {
     let step = HeightTile::step_cm(blob)?;
-    // An odd number of steps: rounding to it is then the same both ways.
-    let coarse = (2.0 * metres * 100.0 / f64::from(step))
-        .floor()
-        .clamp(1.0, 255.0) as u8;
-    let coarse = coarse - (1 - coarse % 2);
+    // An odd number of steps, so that rounding is the same both ways: of `2n + 1`
+    // heights those at the ends move by `n` steps.
+    let most = (metres * 100.0 / f64::from(step) + 1e-6).floor();
+    let coarse = 2 * most.clamp(0.0, 127.0) as u8 + 1;
     let tile = HeightTile::decode(blob)?;
     let new = tile.encode_dense(step, coarse)?;
     // Not denser: a plain, or one that was packed before.
@@ -258,7 +257,10 @@ mod tests {
                 if k == 1 && x + y < 90.0 {
                     return f32::NAN;
                 }
-                800.0 + (x / 9.0).sin() * 70.0 * k as f32 + (y / 5.0).cos() * 31.0 + noise(i as i32, 30) as f32 / 10.0
+                800.0
+                    + (x / 9.0).sin() * 70.0 * k as f32
+                    + (y / 5.0).cos() * 31.0
+                    + noise(i as i32, 30) as f32 / 10.0
             };
             let n = raster::SAMPLES * raster::SAMPLES;
             let tile = HeightTile::new((0..n).map(height).collect()).unwrap();
@@ -274,6 +276,12 @@ mod tests {
         let rough = heights(&old, &new, 1.0, QUIET).unwrap();
         assert!(rough.moved > 0.1 && rough.moved <= 1.001, "{rough:?}");
         assert!(rough.bytes < exact.bytes);
+        // One step of 30 cm is enough for a third of the numbers.
+        let step = heights(&old, &new, 0.3, QUIET).unwrap();
+        assert!(step.moved > 0.29 && step.moved < 0.301, "{step:?}");
+        assert!(step.bytes < exact.bytes && step.bytes > rough.bytes);
+        let rough = heights(&old, &new, 1.0, QUIET).unwrap();
+        assert!(rough.bytes < step.bytes);
         let c = Container::open(&new, FileKind::Raster).unwrap();
         assert_eq!(&*c.section(*b"META").unwrap(), b"{}");
         // What is damaged is refused or read as other heights.

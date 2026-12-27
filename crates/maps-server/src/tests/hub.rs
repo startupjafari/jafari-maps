@@ -213,6 +213,44 @@ async fn a_map_and_layers_are_found_and_installed_in_one_order() {
     assert_eq!(log.matches("data.job.create").count(), 6, "{log}");
 }
 
+/// `jmaps light` leaves the day of the map as it was, so the detailed one of
+/// the same day is the newer of the two.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_light_country_becomes_detailed_with_one_order() {
+    let (office, site) = (Office::new(), Site::new().await);
+    let mut list = Vec::new();
+    offer(
+        &office,
+        &site,
+        &pack(&office, "kazakhstan", "1", None),
+        &mut list,
+    );
+    issue(&office, &site, &list);
+    let s = server(|d, c| {
+        publish(&d.join("data"), "kazakhstan", "1-light");
+        trust(c, &office);
+        c.updates_url = Some(site.url("/hub"));
+    })
+    .await;
+    let mut c = s.org("owner").await;
+    let kz = item(&mut c, "map:kazakhstan").await;
+    assert_eq!(
+        (&kz["installed"], &kz["update"], &kz["state"]),
+        (&json!("1-light"), &json!("1"), &json!("update")),
+        "{kz}"
+    );
+    let r = c.post(INSTALL, json!({"ids": ["map:kazakhstan"]})).await;
+    assert_eq!(r.status, 202, "{r:?}");
+    let done = jobs(&mut c).await;
+    assert!(done.iter().all(|j| j.1 == "done"), "{done:?}");
+    let kz = item(&mut c, "map:kazakhstan").await;
+    assert_eq!(
+        (&kz["installed"], &kz["state"]),
+        (&json!("1"), &json!("installed")),
+        "{kz}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_order_that_cannot_be_done_starts_nothing() {
     let (office, site) = (Office::new(), Site::new().await);

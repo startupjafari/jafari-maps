@@ -241,6 +241,12 @@ impl World {
         Ok(source)
     }
 
+    /// Whether to look for this tile may be to make it out of its objects.
+    pub fn makes(&self, t: TileId) -> bool {
+        let mut maps = self.members.iter().filter_map(|d| d.tiles.as_ref());
+        maps.any(|m| m.may_make(t))
+    }
+
     pub fn is_slow(t: TileId) -> bool {
         t.z <= KEPT_ZOOM
     }

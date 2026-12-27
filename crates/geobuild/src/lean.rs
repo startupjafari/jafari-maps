@@ -218,9 +218,13 @@ pub struct Blocks {
     state: Mutex<BlocksState>,
 }
 
+/// `None` while it is being read; whoever needs it too waits for the lock.
+type Slot = Arc<Mutex<Option<Arc<Ready>>>>;
+
 #[derive(Default)]
 struct BlocksState {
-    map: HashMap<(u64, u32), (Arc<Ready>, u64)>,
+    /// The block, when it was used and what it takes.
+    map: HashMap<(u64, u32), (Slot, u64, usize)>,
     clock: u64,
     weight: usize,
 }
@@ -237,30 +241,38 @@ impl Blocks {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// `make` must not wait for other threads: they may wait for its block.
     fn get(&self, key: (u64, u32), make: impl FnOnce() -> Result<Ready>) -> Result<Arc<Ready>> {
-        {
+        let slot = {
             let mut s = self.lock();
             s.clock += 1;
             let now = s.clock;
-            if let Some((b, used)) = s.map.get_mut(&key) {
-                *used = now;
-                return Ok(b.clone());
-            }
+            let found = s.map.entry(key).or_default();
+            found.1 = now;
+            found.0.clone()
+        };
+        // The tiles of one screen are asked for together and share blocks.
+        let mut place = slot.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(b) = &*place {
+            return Ok(b.clone());
         }
-        // Without the lock: at worst two threads read the same block.
         let new = Arc::new(make()?);
-        let mut s = self.lock();
-        let now = s.clock;
-        if let Some((old, _)) = s.map.insert(key, (new.clone(), now)) {
-            s.weight -= old.weight;
+        *place = Some(new.clone());
+        drop(place);
+        let mut state = self.lock();
+        let s = &mut *state;
+        // It may have been pushed out in the meantime.
+        if let Some(found) = s.map.get_mut(&key).filter(|f| Arc::ptr_eq(&f.0, &slot)) {
+            let before = std::mem::replace(&mut found.2, new.weight);
+            s.weight = s.weight - before + new.weight;
         }
-        s.weight += new.weight;
         while s.weight > self.capacity && s.map.len() > 1 {
-            let Some(k) = s.map.iter().min_by_key(|(_, v)| v.1).map(|(k, _)| *k) else {
+            let full = s.map.iter().filter(|(_, v)| v.2 > 0);
+            let Some(k) = full.min_by_key(|(_, v)| v.1).map(|(k, _)| *k) else {
                 break;
             };
-            if let Some((old, _)) = s.map.remove(&k) {
-                s.weight -= old.weight;
+            if let Some(old) = s.map.remove(&k) {
+                s.weight -= old.2;
             }
         }
         Ok(new)
@@ -432,6 +444,11 @@ impl Lean {
     }
 
     /// Makes a tile that was left out. `None`: it was not, there is nothing.
+    /// How many blocks a tile that was left out is made of.
+    pub fn needs(&self, tiles: &Container, t: TileId) -> Result<Option<usize>> {
+        Ok(self.entry(tiles, t)?.map(|e| e.blocks.len()))
+    }
+
     pub fn tile(&self, tiles: &Container, cache: &Blocks, t: TileId) -> Result<Option<Vec<u8>>> {
         let Some(e) = self.entry(tiles, t)? else {
             return Ok(None);
