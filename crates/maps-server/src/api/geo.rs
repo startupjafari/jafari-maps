@@ -66,6 +66,7 @@ pub async fn tile(
         let tiles = d.tiles.as_ref()?;
         Some((tiles, m.min_zoom..=m.max_zoom, "application/x-jafari-tile"))
     })
+    .await
 }
 
 pub async fn terrain_tile(
@@ -81,6 +82,7 @@ pub async fn terrain_tile(
         let zooms = 0..=t.info.max_zoom;
         Some((&t.tiles, zooms, "application/x-jafari-terrain"))
     })
+    .await
 }
 
 fn unknown_version() -> ApiError {
@@ -120,7 +122,7 @@ async fn world_tile(
     let source = match world.known_source(tile, kind) {
         Some(s) => s,
         // Not in this thread: it answers everybody.
-        None if World::is_slow(tile) => {
+        None if World::is_slow(tile) || kind == Kind::Map && world.makes(tile) => {
             let w = world.clone();
             let found = app.tile_pool.run(move || w.source(tile, kind)).await?;
             found.map_err(damaged)?
@@ -139,8 +141,7 @@ async fn world_tile(
             if none_match(headers, &etag) {
                 (etag, None)
             } else {
-                let bytes = tiles.get(tile).map_err(|e| corrupted(&d, file, e))?;
-                (etag, bytes)
+                (etag, read(app, &d, tiles, tile, file).await?)
             }
         }
         Source::Made(m) => {
@@ -197,7 +198,26 @@ fn answer(
     r
 }
 
-fn serve_tile(
+/// Mapped tiles are a lookup in memory and no copy; one that has to be made
+/// of its objects must not hold the thread that answers everybody.
+async fn read(
+    app: &App,
+    d: &Arc<Dataset>,
+    tiles: &Arc<TileSet>,
+    tile: TileId,
+    file: &str,
+) -> ApiResult<Option<Bytes>> {
+    tiles.ahead(tile);
+    let found = if tiles.is_slow(tile) {
+        let t = tiles.clone();
+        app.tile_pool.run(move || t.get(tile)).await?
+    } else {
+        tiles.get(tile)
+    };
+    found.map_err(|e| corrupted(d, file, e))
+}
+
+async fn serve_tile(
     app: &App,
     (id, version, z, x, y): TilePath,
     headers: &HeaderMap,
@@ -215,8 +235,12 @@ fn serve_tile(
         .filter(|(_, zooms, _)| zooms.contains(&z))
         .ok_or_else(ApiError::not_found)?;
     let mut etag = tiles.etag(tile);
-    // The file is mapped: this is a lookup in memory and no copy.
-    let mut bytes = tiles.get(tile).map_err(|e| corrupted(&d, file, e))?;
+    let mut bytes = if none_match(headers, &etag) {
+        // Known to the browser: nothing has to be read or made.
+        return Ok(answer(app, headers, &etag, None, content_type));
+    } else {
+        read(app, &d, tiles, tile, file).await?
+    };
     if bytes.is_none() && file == "tiles.jgf" {
         // Damage above is told to who asks for that tile.
         if let Ok(Some(b)) = crate::world::tiles::missing(&d, tile) {

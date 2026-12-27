@@ -431,7 +431,7 @@ impl Work<'_> {
                         let damaged = |e| corrupted(ready[d].0, "layer index", e);
                         let c = part.index.columns().map_err(damaged)?;
                         if several {
-                            bits[d].resize(c.ids.len().div_ceil(64), 0);
+                            bits[d].resize(c.len().div_ceil(64), 0);
                         }
                         for n in 0..frame.boxes.len() {
                             part.each(&c, categories, frame.grown(n), |i, _, at| {

@@ -12,6 +12,7 @@
 mod edge;
 mod encode;
 mod sheets;
+mod smaller;
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +24,7 @@ use geocore::{Polygon, TileId};
 use rusqlite::{Connection, OptionalExtension, params};
 pub use sheets::Later;
 use sheets::{Light, Picture, Sheets};
+pub use smaller::{Smaller, smaller};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

@@ -22,7 +22,7 @@ const SMALL: cut::Sizes = cut::Sizes {
 /// Like [`crate::build`], but with tiny cells: small maps then have several
 /// levels of them.
 pub fn build_small(pbf: &Path, terrain: Option<&Path>, out: &Path) -> anyhow::Result<crate::Stats> {
-    crate::build::build_with(pbf, terrain, out, "{}", SMALL, &|_, _| {})
+    crate::build::build_with(pbf, terrain, out, "{}", SMALL, false, &|_, _| {})
 }
 
 pub struct Roads(Network);
@@ -32,7 +32,7 @@ impl Roads {
     /// [`build_small`].
     pub fn read(pbf: &Path, terrain: Option<&Path>, small: bool) -> anyhow::Result<Self> {
         let sizes = if small { SMALL } else { cut::SIZES };
-        Ok(Self(import::read(pbf, terrain, sizes, &|_, _| {})?))
+        Ok(Self(import::read(pbf, terrain, sizes, false, &|_, _| {})?))
     }
 }
 
@@ -179,4 +179,16 @@ pub fn file_cost(
         best = Some(best.map_or(p.cost, |b: u32| b.min(p.cost)));
     }
     Ok(best)
+}
+
+/// Lines of the segments as they are in the file, in its order.
+pub fn lines(graph: &Path) -> anyhow::Result<Vec<Vec<geocore::Coord>>> {
+    let file = geoformat::Container::open(graph, geoformat::FileKind::Graph)?;
+    let view = crate::format::View::new(&file)?;
+    // Some rows are no segments: they fill up their page.
+    let line = |i| {
+        let mut out = Vec::new();
+        view.points(i, &mut out).is_ok().then_some(out)
+    };
+    Ok((0..view.segs.len() as u32).filter_map(line).collect())
 }

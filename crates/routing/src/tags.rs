@@ -175,6 +175,19 @@ fn surface(v: &str) -> Option<(u8, f32, bool)> {
     })
 }
 
+/// Whether it is one of the roads that a light map has.
+pub fn between_towns(a: &WayAttr) -> bool {
+    matches!(
+        a.class,
+        class::MOTORWAY
+            | class::TRUNK
+            | class::PRIMARY
+            | class::SECONDARY
+            | class::TERTIARY
+            | class::FERRY
+    )
+}
+
 /// Attributes of a way, or `None` when nobody can travel along it.
 pub fn way(tags: Tags) -> Option<(WayAttr, truck::Rules)> {
     let ferry = tags.get("route") == Some("ferry");

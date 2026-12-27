@@ -422,10 +422,10 @@ async fn marks_search_and_shapes() {
     assert_eq!(get(&r, "parks")["shapes"], json!([]));
 }
 
-/// Blocks of the feature file hold thousands of objects: reading them for the
-/// shapes of a window took a quarter of a second when it was seen first.
+/// Blocks of the feature file hold thousands of objects, and a window seen from
+/// afar would need hundreds of them. From near a damaged one is an error.
 #[tokio::test(flavor = "multi_thread")]
-async fn shapes_do_not_need_the_feature_file() {
+async fn shapes_from_afar_do_not_need_the_feature_file() {
     use std::os::unix::fs::FileExt;
     let s = server(false).await;
     let mut c = s.client();
@@ -442,17 +442,13 @@ async fn shapes_do_not_need_the_feature_file() {
     file.write_all_at(&vec![0; sections], 64).unwrap();
     let blocks = geoformat::features::FeatureFile::open(&path).unwrap();
     assert!(blocks.block(0).is_err(), "the blocks are gone");
-    for zoom in [11.0, 13.0, 18.0] {
-        let r = c.get(&url("parks", near, zoom, "")).await;
-        assert_eq!(r.status, 200, "{zoom}: {r:?}");
-        let shapes = &r.json()["layers"]["parks"]["shapes"];
-        assert_eq!(shapes[0]["id"], "w6", "{zoom}");
-        assert_eq!(
-            shapes[0]["coordinates"][0][0].as_array().unwrap().len(),
-            5,
-            "{zoom}"
-        );
-    }
+    let r = c.get(&url("parks", near, 11.0, "")).await;
+    assert_eq!(r.status, 200, "{r:?}");
+    let shapes = &r.json()["layers"]["parks"]["shapes"];
+    assert_eq!(shapes[0]["id"], "w6");
+    assert_eq!(shapes[0]["coordinates"][0][0].as_array().unwrap().len(), 5);
+    let r = c.get(&url("parks", near, 13.0, "")).await;
+    assert_eq!(r.status, 500, "{r:?}");
 }
 
 /// Moving the map does not regroup what stays in sight.

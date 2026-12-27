@@ -108,8 +108,8 @@ fn sub(a: Coord, b: Coord) -> V {
 
 /// The square of the cosine of a latitude: how much shorter a degree of
 /// longitude is. Only basic operations, so that every machine gets the same.
-fn squeeze(lat: i32) -> f64 {
-    let x = f64::from(lat) / 1e7 / 180.0 * std::f64::consts::PI;
+fn squeeze(lat: i64) -> f64 {
+    let x = lat as f64 / 1e7 / 180.0 * std::f64::consts::PI;
     let s = x * x;
     let cos = 1.0 - s / 2.0 * (1.0 - s / 12.0 * (1.0 - s / 30.0 * (1.0 - s / 56.0)));
     cos * cos
@@ -130,7 +130,13 @@ struct Seen {
     at: HashMap<Coord, u32>,
 }
 
-fn walk<C: Coder>(c: &mut C, parts: &[Part], given: &[Coord]) -> Result<Vec<Coord>, Corrupt> {
+/// `unit`: how many 1e-7 degrees there are in a step of the coordinates.
+fn walk<C: Coder>(
+    c: &mut C,
+    parts: &[Part],
+    given: &[Coord],
+    unit: i64,
+) -> Result<Vec<Coord>, Corrupt> {
     let mut out: Vec<Coord> = Vec::new();
     let mut seen = Seen::default();
     let mut start = Coord::default();
@@ -199,8 +205,10 @@ fn walk<C: Coder>(c: &mut C, parts: &[Part], given: &[Coord]) -> Result<Vec<Coor
                             [signed(c, base, 0, d[0]), signed(c, base + SIGNED, 0, d[1])],
                         )?
                     }
-                    1 if p.kind == Kind::Building => beside(c, street, start, real, &mut parallel)?,
-                    _ => step(c, p, i, &out[from..], real)?,
+                    1 if p.kind == Kind::Building => {
+                        beside(c, street, start, real, &mut parallel, unit)?
+                    }
+                    _ => step(c, p, i, &out[from..], real, unit)?,
                 }
             };
             if i == 0 {
@@ -236,9 +244,10 @@ fn beside<C: Coder>(
     last: Coord,
     real: Coord,
     parallel: &mut usize,
+    unit: i64,
 ) -> Result<Coord, Corrupt> {
     let d = sub(real, last);
-    let k = squeeze(last.lat);
+    let k = squeeze(i64::from(last.lat) * unit);
     let cos = k.sqrt();
     // A side at a right angle to the other one.
     let turned = [
@@ -281,6 +290,7 @@ fn step<C: Coder>(
     i: usize,
     part: &[Coord],
     real: Coord,
+    unit: i64,
 ) -> Result<Coord, Corrupt> {
     let kind = p.kind as usize;
     let last = part[i - 1];
@@ -297,7 +307,7 @@ fn step<C: Coder>(
         return plus(last, [x, y]);
     }
     let side = sub(last, part[i - 2]);
-    let k = squeeze(last.lat);
+    let k = squeeze(i64::from(last.lat) * unit);
     if p.kind == Kind::Building && i + 1 == p.len && i >= 3 {
         // The corner between the last side and the first point: the foot of
         // the first point on the line across the last side.
@@ -369,15 +379,15 @@ fn step<C: Coder>(
 }
 
 #[cfg(feature = "native")]
-pub(crate) fn encode(parts: &[Part], points: &[Coord]) -> Vec<u8> {
+pub(crate) fn encode(parts: &[Part], points: &[Coord], unit: u16) -> Vec<u8> {
     let mut c = Encoder::new(&vec![FRESH; CONTEXTS]);
-    walk(&mut c, parts, points).expect("real points");
+    walk(&mut c, parts, points, unit.into()).expect("real points");
     c.finish()
 }
 
-pub(crate) fn decode(parts: &[Part], data: &[u8]) -> Result<Vec<Coord>, Corrupt> {
+pub(crate) fn decode(parts: &[Part], data: &[u8], unit: u16) -> Result<Vec<Coord>, Corrupt> {
     let mut c = Decoder::new(&vec![FRESH; CONTEXTS], data);
-    let out = walk(&mut c, parts, &[])?;
+    let out = walk(&mut c, parts, &[], unit.into())?;
     c.finish()?;
     Ok(out)
 }

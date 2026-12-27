@@ -25,6 +25,40 @@ pub struct Pictures {
     pub threads: u8,
 }
 
+#[derive(clap::Args)]
+pub struct Smaller {
+    /// Pictures of a source in the state directory: `engine/sources/<source>.db`.
+    /// It is only read; stop the server before you put the copy in its place.
+    pub from: PathBuf,
+    /// File to write. A stopped run goes on.
+    pub to: PathBuf,
+    /// Quality of WebP.
+    #[arg(long, default_value_t = 85, value_parser = clap::value_parser!(u8).range(1..=100))]
+    pub quality: u8,
+    #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u8).range(1..=64))]
+    pub threads: u8,
+}
+
+/// For photographs; see [`mosaic::smaller`].
+pub fn smaller(o: &Smaller) -> Result<()> {
+    let mut last = u64::MAX;
+    let mut told = |done: u64, all: u64| {
+        let percent = done * 100 / all.max(1);
+        if percent != last {
+            eprintln!("  {percent:3}%");
+            last = percent;
+        }
+    };
+    let r = mosaic::smaller(&o.from, &o.to, o.quality, o.threads.into(), &mut told)?;
+    let (tiles, new) = (r.tiles, r.converted);
+    let (a, b) = (r.bytes_before as f64 / 1e6, r.bytes as f64 / 1e6);
+    say!(
+        kk: "{tiles} сурет, оның {new} WebP болды: {a:.0} → {b:.0} МБ",
+        ru: "картинок {tiles}, из них стали WebP {new}: {a:.0} → {b:.0} МБ",
+        en: "{tiles} pictures, {new} became WebP: {a:.0} → {b:.0} MB");
+    Ok(())
+}
+
 pub fn make(o: &Pictures) -> Result<()> {
     let id = &o.source;
     let source = dataengine::builtin_source(id).with_context(|| {

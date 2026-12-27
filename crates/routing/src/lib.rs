@@ -37,7 +37,7 @@ mod vehicle;
 mod zone;
 
 pub use border::Road;
-pub use build::{ProfileStats, Stats, build};
+pub use build::{ProfileStats, Stats, build, build_main_roads};
 pub use cancel::Cancel;
 pub use gates::Gate;
 pub use heights::TerrainStats;

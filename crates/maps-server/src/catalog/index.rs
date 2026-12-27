@@ -4,16 +4,18 @@
 //! Objects are ordered by class and then along the Hilbert curve; every
 //! [`STEP`] of them share a box, which is what makes a window cheap. The file
 //! knows classes and kinds but no layers, so a change of the table of layers
-//! does not make it stale. The geometry of lines and areas is here too, each
-//! one apart: exact, and simplified for [`OVERVIEW_ZOOM`]. In the feature file
-//! it is inside blocks of thousands of objects with all their attributes, and
-//! the shapes of one window are in hundreds of such blocks.
+//! does not make it stale. The geometry of lines and areas is here simplified
+//! for [`OVERVIEW_ZOOM`]; the exact one stays in the feature file, and the
+//! index tells where: those of a town are in some dozens of blocks, which
+//! [`Shapes`] keeps.
 //!
 //! Everything about an object lies in the order of the objects, so one window
 //! is a few pieces of the file: when the system has dropped it from memory,
 //! little is read from the disk.
 
 use super::marks::{shows, simplify, stretch, tolerance};
+use super::packed::{Column, pack};
+use super::shapes::{Block, Shapes};
 use super::table::{drawn, indexed};
 use crate::features::position;
 use anyhow::{Context, ensure};
@@ -24,28 +26,29 @@ use geocore::{
 };
 use geoformat::features::FeatureFile;
 use geoformat::{Container, ContainerWriter, FileKind};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
-use std::io::{Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, LazyLock};
 
 /// 2: exact geometry is in the index. 3: boxes, shapes and names lie in the
-/// order of the objects.
-const SCHEMA: u32 = 3;
+/// order of the objects. 4: numbers are packed, exact geometry is not here.
+const SCHEMA: u32 = 4;
 const META: [u8; 4] = *b"LMET";
 const IDS: [u8; 4] = *b"LIDS";
-const AT: [u8; 4] = *b"LPOS";
+const AT: [[u8; 4]; 2] = [*b"LATX", *b"LATY"];
 const KIND: [u8; 4] = *b"LKND";
 const TWIN: [u8; 4] = *b"LTWN";
 const NAME: [u8; 4] = *b"LNAM";
 const EXTENT: [u8; 4] = *b"LEXT";
-const EXTENTS: [u8; 4] = *b"LEXB";
-const EXACT_AT: [u8; 4] = *b"LGEO";
-const EXACT: [u8; 3] = *b"LGE";
-/// Where a blob set keeps its bytes, one blob after another.
-const EXACT_DATA: [u8; 4] = *b"LGED";
+/// West and north of a box, its width and height.
+const EXTENTS: [[u8; 4]; 4] = [*b"LEXW", *b"LEXN", *b"LEXX", *b"LEXY"];
+/// Block of the feature file with the exact shape, and its number there.
+const EXACT: [[u8; 4]; 2] = [*b"LGEB", *b"LGEN"];
 const ROUGH_AT: [u8; 4] = *b"LOVO";
 const ROUGH: [u8; 4] = *b"LOVG";
 const TEXT_AT: [u8; 4] = *b"LTXO";
@@ -56,15 +59,16 @@ const OVERVIEW_ZOOM: u32 = 11;
 /// Objects under one box.
 const STEP: usize = 64;
 const NONE: u32 = u32::MAX;
+/// Shapes read from blocks between two questions whether they are enough.
+const BATCH: usize = 400;
+/// Blocks with shapes, of all maps together.
+static SHAPES: LazyLock<Shapes> = LazyLock::new(|| Shapes::new(128 << 20));
 /// Parts of the file closer than this are read from the disk as one.
 const GAP: usize = 32 << 10;
 /// Between the names of a record; removed from the names themselves.
 const FIELD: char = '\u{1f}';
 /// A place mapped as a node and again as an area, not farther than this.
 const SAME_PLACE_METRES: f64 = 150.0;
-/// Exact geometry is written to the disk in parts of this size.
-const PART: usize = 1 << 20;
-
 /// Ranges in order of their starts, those with less than `gap` between them
 /// made one.
 fn joined(parts: impl IntoIterator<Item = Range<usize>>, gap: usize) -> Vec<Range<usize>> {
@@ -146,24 +150,6 @@ fn write_rough(g: &Geometry, out: &mut Vec<u8>) {
             };
             let p: Vec<_> = p.iter().map(rings).filter(|p| !p.is_empty()).collect();
             write_shape(true, p.into_iter(), out);
-        }
-    }
-}
-
-/// Appends the geometry as it is.
-fn write_exact(g: &Geometry, out: &mut Vec<u8>) {
-    match g {
-        Geometry::Points(_) => {}
-        Geometry::Lines(l) => {
-            let l = l.iter().map(|l| Cow::Borrowed(&l[..]));
-            write_shape(false, std::iter::once(l.collect()), out);
-        }
-        Geometry::Polygons(p) => {
-            let p = p.iter().map(|p| {
-                let rings = std::iter::once(&p.outer).chain(&p.holes);
-                rings.map(|r| Cow::Borrowed(&r[..])).collect()
-            });
-            write_shape(true, p, out);
         }
     }
 }
@@ -290,12 +276,9 @@ fn build(path: &Path, file: &FeatureFile) -> anyhow::Result<()> {
     let mut sources: HashMap<String, BTreeSet<u16>> = HashMap::new();
     let (mut entries, mut extents) = (Vec::<Entry>::new(), Vec::<WorldBox>::new());
     let (mut rough, mut rough_at) = (Vec::new(), vec![0u32]);
-    // Too much to hold: it waits on the disk until the order is known.
-    let mut waiting = tempfile::tempfile_in(path.parent().context("no directory")?)?;
-    let (mut part, mut written) = (Vec::new(), 0);
-    let mut exact_at = vec![0u64];
+    let mut exact = Vec::<(u32, u32)>::new();
     for block in 0..file.block_count()? {
-        for f in file.block(block)? {
+        for (n, f) in (0..).zip(file.block(block)?) {
             if !indexed(f.class) {
                 continue;
             }
@@ -312,13 +295,7 @@ fn build(path: &Path, file: &FeatureFile) -> anyhow::Result<()> {
                 if shows(&bounds, OVERVIEW_ZOOM) {
                     write_rough(&f.geometry, &mut rough);
                 }
-                write_exact(&f.geometry, &mut part);
-                exact_at.push(written + part.len() as u64);
-                if part.len() >= PART {
-                    waiting.write_all(&part)?;
-                    written += part.len() as u64;
-                    part.clear();
-                }
+                exact.push((u32::try_from(block)?, n));
                 rough_at.push(u32::try_from(rough.len()).context("too much geometry")?);
                 u32::try_from(extents.len() - 1)?
             };
@@ -342,7 +319,6 @@ fn build(path: &Path, file: &FeatureFile) -> anyhow::Result<()> {
             });
         }
     }
-    waiting.write_all(&part)?;
     join_twins(&mut entries);
     drop_repeated(&mut entries);
     entries.sort_unstable_by_key(|e| (e.class, e.curve, e.id));
@@ -350,7 +326,7 @@ fn build(path: &Path, file: &FeatureFile) -> anyhow::Result<()> {
     let mut w = ContainerWriter::create(path, FileKind::Features)?;
     let shapes = renumber(entries.iter_mut().map(|e| &mut e.extent), extents.len());
     let extents: Vec<WorldBox> = shapes.iter().map(|i| extents[*i as usize]).collect();
-    exact_at = write_ordered(&mut w, &mut waiting, &exact_at, &shapes)?;
+    let exact: Vec<(u32, u32)> = shapes.iter().map(|i| exact[*i as usize]).collect();
     let (all, mut at) = (std::mem::take(&mut rough), vec![0u32]);
     for i in &shapes {
         let i = *i as usize;
@@ -391,20 +367,38 @@ fn build(path: &Path, file: &FeatureFile) -> anyhow::Result<()> {
         offsets.push(u32::try_from(text.len()).context("too many names")?);
     }
     w.section(META, &serde_json::to_vec(&meta)?)?;
-    fn column<T>(e: &[Entry], f: impl Fn(&Entry) -> T) -> Vec<T> {
-        e.iter().map(f).collect()
-    }
-    w.array(IDS, &column(&entries, |e| e.id.0))?;
-    w.array(AT, &column(&entries, |e| [e.at.x, e.at.y]))?;
-    w.array(KIND, &column(&entries, |e| e.kind))?;
-    w.array(TWIN, &column(&entries, |e| e.twin))?;
-    w.array(NAME, &column(&entries, |e| e.name))?;
-    w.array(EXTENT, &column(&entries, |e| e.extent))?;
-    w.array(EXTENTS, &extents)?;
-    w.array(EXACT_AT, &exact_at)?;
-    w.array(ROUGH_AT, &rough_at)?;
+    let mut column =
+        |tag, values: &mut dyn ExactSizeIterator<Item = u64>| w.raw(tag, &pack(values));
+    let e = &entries;
+    // The kind is in the upper bits of an id: next to the number it makes no
+    // difference to its neighbours.
+    column(IDS, &mut e.iter().map(|e| e.id.0.rotate_left(2)))?;
+    column(AT[0], &mut e.iter().map(|e| e.at.x.into()))?;
+    column(AT[1], &mut e.iter().map(|e| e.at.y.into()))?;
+    column(KIND, &mut e.iter().map(|e| e.kind.into()))?;
+    column(TWIN, &mut e.iter().map(|e| e.twin.into()))?;
+    column(NAME, &mut e.iter().map(|e| e.name.into()))?;
+    // 0: it has none.
+    column(
+        EXTENT,
+        &mut e.iter().map(|e| e.extent.wrapping_add(1).into()),
+    )?;
+    let boxes = &extents;
+    column(EXTENTS[0], &mut boxes.iter().map(|b| b[0].into()))?;
+    column(EXTENTS[1], &mut boxes.iter().map(|b| b[1].into()))?;
+    column(
+        EXTENTS[2],
+        &mut boxes.iter().map(|b| b[2].wrapping_sub(b[0]).into()),
+    )?;
+    column(
+        EXTENTS[3],
+        &mut boxes.iter().map(|b| b[3].wrapping_sub(b[1]).into()),
+    )?;
+    column(EXACT[0], &mut exact.iter().map(|e| e.0.into()))?;
+    column(EXACT[1], &mut exact.iter().map(|e| e.1.into()))?;
+    column(ROUGH_AT, &mut rough_at.iter().map(|v| (*v).into()))?;
+    column(TEXT_AT, &mut offsets.iter().map(|v| (*v).into()))?;
     w.raw(ROUGH, &rough)?;
-    w.array(TEXT_AT, &offsets)?;
     w.raw(TEXT, &text)?;
     w.finish()?;
     Ok(())
@@ -426,37 +420,6 @@ fn renumber<'a>(used: impl Iterator<Item = &'a mut u32>, count: usize) -> Vec<u3
         *n = *to;
     }
     old
-}
-
-/// Copies the waiting shapes in this order, part after part; returns the new
-/// offsets, which count from the first part.
-fn write_ordered(
-    w: &mut ContainerWriter,
-    from: &mut std::fs::File,
-    at: &[u64],
-    order: &[u32],
-) -> anyhow::Result<Vec<u64>> {
-    let mut out = w.blobs(EXACT)?;
-    let (mut part, mut parts, mut offsets, mut end) = (Vec::new(), 0, vec![0], 0);
-    for i in order {
-        let (start, stop) = (at[*i as usize], at[*i as usize + 1]);
-        let old = part.len();
-        part.resize(old + usize::try_from(stop - start)?, 0);
-        from.seek(SeekFrom::Start(start))?;
-        from.read_exact(&mut part[old..])?;
-        end += stop - start;
-        offsets.push(end);
-        if part.len() >= PART {
-            out.push(parts, &part)?;
-            parts += 1;
-            part.clear();
-        }
-    }
-    if !part.is_empty() {
-        out.push(parts, &part)?;
-    }
-    out.finish()?;
-    Ok(offsets)
 }
 
 /// A park with a name is an area and a point with one id. The point is what
@@ -501,6 +464,9 @@ fn drop_repeated(entries: &mut Vec<Entry>) {
 
 pub struct LayerIndex {
     file: Container,
+    features: Arc<FeatureFile>,
+    /// Tells its blocks in [`SHAPES`] from those of others.
+    number: u64,
     meta: Meta,
     /// Around every [`STEP`] objects of a class: first object, box.
     boxes: Vec<(Range<usize>, WorldBox)>,
@@ -510,26 +476,59 @@ pub struct LayerIndex {
 
 /// The columns, once per request.
 pub struct Columns<'a> {
-    pub ids: &'a [u64],
-    pub at: &'a [[u32; 2]],
-    pub kinds: &'a [u16],
-    pub twins: &'a [u16],
-    pub names: &'a [u32],
-    extent: &'a [u32],
-    extents: &'a [WorldBox],
-    exact_at: &'a [u64],
-    exact: &'a [u8],
-    rough_at: &'a [u32],
+    ids: Column<'a>,
+    at: [Column<'a>; 2],
+    kinds: Column<'a>,
+    twins: Column<'a>,
+    names: Column<'a>,
+    extent: Column<'a>,
+    extents: [Column<'a>; 4],
+    exact: [Column<'a>; 2],
+    rough_at: Column<'a>,
     rough: &'a [u8],
-    offsets: &'a [u32],
+    offsets: Column<'a>,
     text: &'a [u8],
 }
 
+/// A part of `data` between two offsets of a column; empty if it is damaged.
+fn between<'a>(data: &'a [u8], at: &Column, i: usize) -> &'a [u8] {
+    let r = at.get(i) as usize..at.get(i + 1) as usize;
+    data.get(r).unwrap_or(&[])
+}
+
 impl Columns<'_> {
+    pub fn len(&self) -> usize {
+        self.ids.len()
+    }
+
+    pub fn id(&self, i: usize) -> FeatureId {
+        FeatureId(self.ids.get(i).rotate_right(2))
+    }
+
+    #[inline]
+    pub fn at(&self, i: usize) -> WorldPoint {
+        let [x, y] = self.at.map(|c| c.get(i) as u32);
+        WorldPoint { x, y }
+    }
+
+    #[inline]
+    pub fn kind(&self, i: usize) -> u16 {
+        self.kinds.get(i) as u16
+    }
+
+    #[inline]
+    pub fn twin(&self, i: usize) -> u16 {
+        self.twins.get(i) as u16
+    }
+
+    /// Number of its name.
+    #[inline]
+    pub fn named(&self, i: usize) -> u32 {
+        self.names.get(i) as u32
+    }
+
     fn record(&self, name: u32) -> &str {
-        let i = name as usize;
-        let range = self.offsets[i] as usize..self.offsets[i + 1] as usize;
-        std::str::from_utf8(&self.text[range]).unwrap_or("")
+        std::str::from_utf8(between(self.text, &self.offsets, name as usize)).unwrap_or("")
     }
 
     /// The name in a language (0 `kk`, 1 `ru`, 2 `en`), else the local one,
@@ -555,38 +554,44 @@ impl Columns<'_> {
             .collect()
     }
 
-    /// The box of a line or an area.
-    pub fn extent(&self, i: usize) -> Option<&WorldBox> {
-        self.extents.get(self.extent[i] as usize)
+    /// Number of its shape.
+    #[inline]
+    fn shape(&self, i: usize) -> Option<usize> {
+        (self.extent.get(i) as usize).checked_sub(1)
     }
 
-    /// The geometry of a line or an area, stored for this zoom.
-    fn shape(&self, i: usize, zoom: u32) -> Result<Option<Geometry>, Corrupt> {
-        let e = self.extent[i] as usize;
-        if e >= self.extents.len() {
-            return Ok(None);
-        }
-        let part = if zoom <= OVERVIEW_ZOOM {
-            &self.rough[self.rough_at[e] as usize..self.rough_at[e + 1] as usize]
-        } else {
-            &self.exact[self.exact_at[e] as usize..self.exact_at[e + 1] as usize]
-        };
+    fn extent_of(&self, shape: usize) -> WorldBox {
+        let [w, n, x, y] = self.extents.map(|c| c.get(shape) as u32);
+        [w, n, w.wrapping_add(x), n.wrapping_add(y)]
+    }
+
+    /// The box of a line or an area.
+    pub fn extent(&self, i: usize) -> Option<WorldBox> {
+        self.shape(i).map(|e| self.extent_of(e))
+    }
+
+    fn rough(&self, shape: usize) -> Result<Option<Geometry>, Corrupt> {
+        let part = between(self.rough, &self.rough_at, shape);
         (!part.is_empty()).then(|| read_shape(part)).transpose()
     }
 }
 
 impl LayerIndex {
     /// `sound`: this very file was read and found whole before.
-    pub fn open_or_build(path: &Path, file: &FeatureFile, sound: bool) -> anyhow::Result<Self> {
+    pub fn open_or_build(
+        path: &Path,
+        file: &Arc<FeatureFile>,
+        sound: bool,
+    ) -> anyhow::Result<Self> {
         // A damaged index, or one of another version, is simply built again.
-        if let Ok(i) = Self::open(path, sound) {
+        if let Ok(i) = Self::open(path, file, sound) {
             return Ok(i);
         }
         let start = std::time::Instant::now();
         build(path, file)?;
-        let i = Self::open(path, false)?;
+        let i = Self::open(path, file, false)?;
         tracing::info!(
-            objects = i.file.array::<u64>(IDS)?.len(),
+            objects = i.columns()?.len(),
             bytes = std::fs::metadata(path)?.len(),
             seconds = start.elapsed().as_secs_f32(),
             "layer index built"
@@ -594,7 +599,8 @@ impl LayerIndex {
         Ok(i)
     }
 
-    fn open(path: &Path, sound: bool) -> anyhow::Result<Self> {
+    fn open(path: &Path, features: &Arc<FeatureFile>, sound: bool) -> anyhow::Result<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         let file = Container::open(path, FileKind::Features)?;
         if !sound {
             file.verify()?;
@@ -603,35 +609,34 @@ impl LayerIndex {
         ensure!(meta.schema == SCHEMA, "the index is of another version");
         let mut this = Self {
             file,
+            features: features.clone(),
+            number: NEXT.fetch_add(1, Relaxed),
             meta,
             boxes: Vec::new(),
             classes: Vec::new(),
         };
         let c = this.columns()?;
-        let n = c.ids.len();
+        let n = c.len();
         // Offsets of parts that cover the whole text.
-        let covers = |at: &[u32], text: &[u8]| {
-            at.is_sorted() && at.last().is_some_and(|e| *e as usize == text.len())
+        let covers = |at: &Column, text: &[u8]| {
+            at.iter().is_sorted() && at.iter().last() == Some(text.len() as u64)
         };
-        let exact = c.exact_at.is_sorted() && c.exact_at.last() == Some(&(c.exact.len() as u64));
-        let below = |v: &[u32], max: usize| v.iter().all(|i| (*i as usize) < max);
+        let below = |v: &Column, max: usize| v.iter().all(|i| i < max as u64);
+        let shapes = c.extents[0].len();
         ensure!(
             sound
-                || [c.at.len(), c.kinds.len(), c.twins.len()] == [n; 3]
-                    && [c.names.len(), c.extent.len()] == [n; 2]
-                    && c.extent
-                        .iter()
-                        .all(|e| *e == NONE || (*e as usize) < c.extents.len())
-                    && c.kinds
-                        .iter()
-                        .all(|k| usize::from(*k) < this.meta.kinds.len())
+                || [c.at[0], c.at[1], c.kinds, c.twins, c.names, c.extent]
+                    .iter()
+                    .all(|c| c.len() == n)
+                    && (c.extents.iter().chain(&c.exact)).all(|c| c.len() == shapes)
+                    && below(&c.extent, shapes + 1)
+                    && below(&c.kinds, this.meta.kinds.len())
                     && c.offsets.len() > 1
-                    && below(c.names, c.offsets.len() - 1)
-                    && covers(c.offsets, c.text)
-                    && c.rough_at.len() == c.extents.len() + 1
-                    && covers(c.rough_at, c.rough)
-                    && c.exact_at.len() == c.extents.len() + 1
-                    && exact,
+                    && below(&c.names, c.offsets.len() - 1)
+                    && covers(&c.offsets, c.text)
+                    && c.rough_at.len() == shapes + 1
+                    && covers(&c.rough_at, c.rough)
+                    && below(&c.exact[0], features.block_count()?),
             "the index does not fit its file"
         );
         let (mut boxes, mut classes) = (Vec::new(), Vec::new());
@@ -643,10 +648,10 @@ impl LayerIndex {
                 let range = from..(from + STEP).min(end);
                 let mut b = [u32::MAX, u32::MAX, 0, 0];
                 for i in range.clone() {
-                    let [x, y] = c.at[i];
+                    let WorldPoint { x, y } = c.at(i);
                     grow(&mut b, &[x, y, x, y]);
                     if let Some(e) = c.extent(i) {
-                        grow(&mut b, e);
+                        grow(&mut b, &e);
                     }
                 }
                 boxes.push((range, b));
@@ -660,11 +665,24 @@ impl LayerIndex {
         Ok(this)
     }
 
-    /// Asks for parts of a column that are about to be read, in any order.
-    fn ahead<T>(&self, all: &[T], mut parts: Vec<Range<usize>>) {
+    /// Asks for parts that are about to be read, in any order.
+    fn ahead(&self, all: &[u8], mut parts: Vec<Range<usize>>) {
         parts.sort_unstable_by_key(|r| r.start);
-        for r in joined(parts, GAP / size_of::<T>()) {
+        for r in joined(parts, GAP) {
             if let Some(part) = all.get(r) {
+                self.file.fetch(part);
+            }
+        }
+    }
+
+    /// The same with the rows of columns; `runs` are in order.
+    fn rows_ahead<'a>(
+        &self,
+        columns: impl IntoIterator<Item = &'a Column<'a>>,
+        runs: &[Range<usize>],
+    ) {
+        for c in columns {
+            for part in runs.iter().flat_map(|r| c.parts(r.clone())) {
                 self.file.fetch(part);
             }
         }
@@ -681,67 +699,58 @@ impl LayerIndex {
         let mut runs: Vec<_> = classes.flat_map(|k| self.runs(k, window)).collect();
         runs.sort_unstable_by_key(|r| r.start);
         let runs = joined(runs, GAP / size_of::<u64>());
-        self.ahead(c.kinds, runs.clone());
-        self.ahead(c.twins, runs.clone());
-        self.ahead(c.at, runs.clone());
-        self.ahead(c.names, runs.clone());
+        self.rows_ahead(c.at.iter().chain([&c.kinds, &c.twins, &c.names]), &runs);
         if extents {
-            self.ahead(c.extent, runs.clone());
-            let used = runs.into_iter().flatten().map(|i| c.extent[i]);
-            let used = used.filter(|e| *e != NONE).map(|e| e as usize);
-            self.ahead(c.extents, joined(used.map(|e| e..e + 1), 0));
+            self.rows_ahead([&c.extent], &runs);
+            let used = runs.into_iter().flatten().filter_map(|i| c.shape(i));
+            let used = joined(used.map(|e| e..e + 1), GAP / size_of::<u64>());
+            self.rows_ahead(&c.extents, &used);
         }
     }
 
     /// Asks for the ids and the names of these objects.
     pub fn names_ahead(&self, c: &Columns, objects: &[usize]) {
-        self.ahead(c.ids, objects.iter().map(|i| *i..i + 1).collect());
-        self.ahead(c.names, objects.iter().map(|i| *i..i + 1).collect());
-        let names = || objects.iter().map(|i| c.names[*i] as usize);
-        self.ahead(c.offsets, names().map(|n| n..n + 2).collect());
-        let text = names().map(|n| c.offsets[n] as usize..c.offsets[n + 1] as usize);
+        let mut rows: Vec<_> = objects.iter().map(|i| *i..i + 1).collect();
+        rows.sort_unstable_by_key(|r| r.start);
+        self.rows_ahead([&c.ids, &c.names], &joined(rows, GAP / size_of::<u64>()));
+        let text = objects.iter().map(|i| {
+            let n = c.named(*i) as usize;
+            c.offsets.get(n) as usize..c.offsets.get(n + 1) as usize
+        });
         self.ahead(c.text, text.collect());
     }
 
     /// Asks for every name.
     pub fn text_ahead(&self, c: &Columns) {
-        self.file.fetch(c.offsets);
+        for part in c.offsets.parts(0..c.offsets.len()) {
+            self.file.fetch(part);
+        }
         self.file.fetch(c.text);
     }
 
-    fn shapes_ahead(&self, c: &Columns, objects: &[usize], zoom: u32) {
-        let extents = || {
-            let all = objects.iter().map(|i| c.extent[*i] as usize);
-            all.filter(|e| *e < c.extents.len())
-        };
-        let offsets = extents().map(|e| e..e + 2).collect();
-        if zoom <= OVERVIEW_ZOOM {
-            self.ahead(c.rough_at, offsets);
-            let at = |e: usize| c.rough_at[e] as usize;
-            self.ahead(c.rough, extents().map(|e| at(e)..at(e + 1)).collect());
-        } else {
-            self.ahead(c.exact_at, offsets);
-            let at = |e: usize| c.exact_at[e] as usize;
-            self.ahead(c.exact, extents().map(|e| at(e)..at(e + 1)).collect());
-        }
-    }
-
     pub fn columns(&self) -> geoformat::Result<Columns<'_>> {
-        let f = &self.file;
+        let one = |tag| {
+            let c = Column::new(self.file.raw(tag)?);
+            c.ok_or(geoformat::Error::Invalid("a column of the index"))
+        };
         Ok(Columns {
-            ids: f.array(IDS)?,
-            at: f.array(AT)?,
-            kinds: f.array(KIND)?,
-            twins: f.array(TWIN)?,
-            names: f.array(NAME)?,
-            extent: f.array(EXTENT)?,
-            extents: f.array(EXTENTS)?,
-            exact_at: f.array(EXACT_AT)?,
-            exact: f.raw(EXACT_DATA)?,
-            rough_at: f.array(ROUGH_AT)?,
-            rough: f.raw(ROUGH)?,
-            offsets: f.array(TEXT_AT)?,
-            text: f.raw(TEXT)?,
+            ids: one(IDS)?,
+            at: [one(AT[0])?, one(AT[1])?],
+            kinds: one(KIND)?,
+            twins: one(TWIN)?,
+            names: one(NAME)?,
+            extent: one(EXTENT)?,
+            extents: [
+                one(EXTENTS[0])?,
+                one(EXTENTS[1])?,
+                one(EXTENTS[2])?,
+                one(EXTENTS[3])?,
+            ],
+            exact: [one(EXACT[0])?, one(EXACT[1])?],
+            rough_at: one(ROUGH_AT)?,
+            rough: self.file.raw(ROUGH)?,
+            offsets: one(TEXT_AT)?,
+            text: self.file.raw(TEXT)?,
         })
     }
 
@@ -787,12 +796,37 @@ impl LayerIndex {
         mut f: impl FnMut(usize, &Geometry) -> bool,
     ) -> geoformat::Result<()> {
         let c = self.columns()?;
-        self.shapes_ahead(&c, wanted, zoom);
-        for (n, i) in wanted.iter().enumerate() {
-            if let Some(g) = c.shape(*i, zoom)?
-                && !f(n, &g)
-            {
-                break;
+        if zoom <= OVERVIEW_ZOOM {
+            let used = || wanted.iter().filter_map(|i| c.shape(*i));
+            let at = |e: usize| c.rough_at.get(e) as usize;
+            self.ahead(c.rough, used().map(|e| at(e)..at(e + 1)).collect());
+            for (n, i) in wanted.iter().enumerate() {
+                if let Some(e) = c.shape(*i)
+                    && let Some(g) = c.rough(e)?
+                    && !f(n, &g)
+                {
+                    break;
+                }
+            }
+            return Ok(());
+        }
+        for (k, part) in wanted.chunks(BATCH).enumerate() {
+            let place = |i: &usize| {
+                let e = c.shape(*i)?;
+                Some((c.exact[0].get(e) as u32, c.exact[1].get(e) as usize))
+            };
+            let blocks: BTreeSet<u32> = part.iter().filter_map(place).map(|p| p.0).collect();
+            let read = |n: u32| Ok((n, SHAPES.block(self.number, &self.features, n)?));
+            let blocks: HashMap<u32, Arc<Block>> = (blocks.into_par_iter())
+                .map(read)
+                .collect::<geoformat::Result<_>>()?;
+            for (n, i) in part.iter().enumerate() {
+                let found = place(i).and_then(|(b, n)| blocks.get(&b)?.get(n)?.as_ref());
+                if let Some(g) = found
+                    && !f(k * BATCH + n, g)
+                {
+                    return Ok(());
+                }
             }
         }
         Ok(())
@@ -829,10 +863,23 @@ mod tests {
     }
 
     #[test]
-    fn exact_geometry_is_exact_and_damage_is_an_error() {
+    fn a_shape_comes_back_and_damage_is_an_error() {
         for g in shapes() {
             let mut b = Vec::new();
-            write_exact(&g, &mut b);
+            match &g {
+                Geometry::Lines(l) => {
+                    let l = l.iter().map(|l| Cow::Borrowed(&l[..])).collect();
+                    write_shape(false, std::iter::once(l), &mut b);
+                }
+                Geometry::Polygons(p) => {
+                    let rings = |p: &Polygon| {
+                        let all = std::iter::once(&p.outer).chain(&p.holes);
+                        all.map(|r| Cow::Owned(r.clone())).collect()
+                    };
+                    write_shape(true, p.iter().map(rings), &mut b);
+                }
+                Geometry::Points(_) => unreachable!(),
+            }
             assert_eq!(read_shape(&b).unwrap(), g);
             for i in 0..b.len() {
                 assert!(read_shape(&b[..i]).is_err(), "{i}");
@@ -863,7 +910,6 @@ mod tests {
     #[test]
     fn an_index_of_another_version_is_built_again() {
         let dir = tempfile::tempdir().unwrap();
-        // More than one part of exact geometry.
         let line = |i: i32| (0..200).map(move |n| Coord::new(n * 1_000_003 % 90_000_000, i + n));
         let features: Vec<Feature> = (0..2000)
             .map(|i| Feature {
@@ -880,7 +926,7 @@ mod tests {
         let boxes = fw.finish().unwrap();
         write_boxes(&mut w, &boxes).unwrap();
         w.finish().unwrap();
-        let file = FeatureFile::open(&path).unwrap();
+        let file = Arc::new(FeatureFile::open(&path).unwrap());
 
         // What the version before began with.
         let at = dir.path().join("old.idx");
@@ -888,17 +934,16 @@ mod tests {
         let old = br#"{"schema":1,"kinds":[""],"classes":[],"sources":[]}"#;
         w.section(META, old).unwrap();
         w.finish().unwrap();
-        assert!(LayerIndex::open(&at, false).is_err());
+        assert!(LayerIndex::open(&at, &file, false).is_err());
 
         let index = LayerIndex::open_or_build(&at, &file, false).unwrap();
         let c = index.columns().unwrap();
-        assert!(c.exact.len() > PART, "{}", c.exact.len());
-        let all: Vec<usize> = (0..c.ids.len()).collect();
+        let all: Vec<usize> = (0..c.len()).collect();
         assert_eq!(all.len(), features.len());
         let mut seen = 0;
         index
             .shapes(&all, OVERVIEW_ZOOM + 1, |n, g| {
-                let id = FeatureId(c.ids[n]).source_id() as usize;
+                let id = c.id(n).source_id() as usize;
                 assert_eq!(*g, features[id].geometry);
                 seen += 1;
                 true
@@ -906,7 +951,7 @@ mod tests {
             .unwrap();
         assert_eq!(seen, features.len());
         // Neighbours of one class lie together in the file.
-        assert!(c.extent.is_sorted() && c.extent[0] == 0);
+        assert!(c.extent.iter().is_sorted() && c.shape(0) == Some(0));
         let made = std::fs::metadata(&at).unwrap().modified().unwrap();
         LayerIndex::open_or_build(&at, &file, false).unwrap();
         let now = std::fs::metadata(&at).unwrap().modified().unwrap();

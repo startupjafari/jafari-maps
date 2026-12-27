@@ -8,6 +8,7 @@ mod entropy;
 pub mod features;
 mod points;
 pub mod raster;
+mod relief;
 pub mod tile;
 
 #[cfg(feature = "native")]

@@ -374,7 +374,7 @@ fn each(
                 part.each(&c, &layer.categories, *w, |i, category, at| {
                     // The boxes of the index are larger than the window.
                     let mine = [at.x, at.y, at.x, at.y];
-                    if intersects(&mine, w) || c.extent(i).is_some_and(|e| intersects(e, w)) {
+                    if intersects(&mine, w) || c.extent(i).is_some_and(|e| intersects(&e, w)) {
                         f(d, i, l, category, at);
                     }
                 });
@@ -407,7 +407,7 @@ fn measured(g: &Geometry) -> Option<Value> {
 }
 
 /// Of the box, in square units of the world; the more northern the larger.
-fn extent(e: Option<&WorldBox>) -> f64 {
+fn extent(e: Option<WorldBox>) -> f64 {
     e.map_or(0.0, |e| {
         f64::from(e[2].saturating_sub(e[0])) * f64::from(e[3].saturating_sub(e[1]))
     })
@@ -586,7 +586,7 @@ pub async fn around(
                 };
                 let c = &columns[set];
                 if r.exact {
-                    let own = c.name(c.names[object], number).unwrap_or("");
+                    let own = c.name(c.named(object), number).unwrap_or("");
                     if words(own) != asked {
                         return;
                     }
@@ -632,8 +632,7 @@ pub async fn around(
                 let (drawn, plain): (Vec<usize>, Vec<usize>) =
                     objects.into_iter().partition(|i| c.extent(*i).is_some());
                 for i in plain {
-                    let [x, y] = c.at[i];
-                    let at = WorldPoint { x, y }.to_coord();
+                    let at = c.at(i).to_coord();
                     shapes.push((box_of(&[at]), Geometry::Points(vec![at])));
                 }
                 let read = index.shapes(&drawn, SHAPE_ZOOM, |_, g| {
@@ -716,7 +715,7 @@ pub async fn around(
         for f in &found {
             let (d, index) = ready[f.set];
             let c = &columns[f.set];
-            let id = FeatureId(c.ids[f.object]);
+            let id = c.id(f.object);
             let card = geo::card(d, id, &lang)?;
             let mut told = Map::new();
             for (k, v) in card.iter().flat_map(|c| c.told(TOLD)) {
@@ -742,7 +741,7 @@ pub async fn around(
                 "dataset": d.manifest.id,
                 "layer": r.layers[f.layer].id,
                 "category": category.map(|c| c.id),
-                "name": c.name(c.names[f.object], number),
+                "name": c.name(c.named(f.object), number),
                 "address": card.and_then(|c| c.address),
                 "position": [f.at.lon_deg(), f.at.lat_deg()],
                 "bbox": bounds,

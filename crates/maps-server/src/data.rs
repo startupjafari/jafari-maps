@@ -7,11 +7,13 @@ use crate::catalog::index::LayerIndex;
 use crate::catalog::overview::Overview;
 use crate::checked::Checked;
 use crate::features::FeatureIndex;
+use crate::made::Made;
 use crate::store::AuditEvent;
 use crate::terrain::{TerrainInfo, TerrainSet};
 use crate::world::{self, World};
 use anyhow::{Context, bail, ensure};
 use bytes::Bytes;
+use geobuild::lean::Lean;
 use geobuild::territory::{self, Territory};
 use geobuild::world::Lands;
 use geocore::{BBox, Coord, TileId, WorldPoint};
@@ -122,6 +124,8 @@ pub struct TileSet {
     cell: TileCell,
     /// Identifies the file in `ETag`.
     tag: String,
+    /// How to make the tiles that are not in the file, and where they are kept.
+    lean: Option<(Lean, Arc<Made>)>,
 }
 
 self_cell::self_cell!(
@@ -149,7 +153,70 @@ impl TileSet {
         Ok(Self {
             cell,
             tag: blake3.chars().take(16).collect(),
+            lean: None,
         })
+    }
+
+    /// `features`: the file of the same dataset, from which a lean tile file
+    /// makes what it does not have.
+    pub fn with_features(mut self, features: &Path, made: &Arc<Made>) -> anyhow::Result<Self> {
+        let lean = Lean::open(self.cell.borrow_owner(), features)?;
+        self.lean = lean.map(|l| (l, made.clone()));
+        Ok(self)
+    }
+
+    pub fn may_make(&self, tile: TileId) -> bool {
+        self.lean.as_ref().is_some_and(|l| l.0.may_make(tile))
+    }
+
+    /// Of a tile of this file among those of all files.
+    pub fn key(&self, tile: TileId) -> (u64, u64) {
+        let file = u64::from_str_radix(&self.tag, 16).unwrap_or(0);
+        (file, tile.key())
+    }
+
+    fn stored(&self, tile: TileId) -> bool {
+        let found = self.cell.borrow_dependent().get(tile.key());
+        !matches!(found, Ok(None))
+    }
+
+    /// Whether [`TileSet::get`] may take longer than a look into memory.
+    pub fn is_slow(&self, tile: TileId) -> bool {
+        self.may_make(tile) && !self.stored(tile)
+    }
+
+    /// See [`Made::ahead`]; cheap.
+    pub fn ahead(self: &Arc<Self>, tile: TileId) {
+        if let Some((_, made)) = &self.lean {
+            made.ahead(self, tile);
+        }
+    }
+
+    pub fn make_ahead(&self, tile: TileId) {
+        if let Some((lean, made)) = &self.lean
+            && !self.stored(tile)
+            && !made.has(self.key(tile))
+        {
+            // Whoever asks for it will be told what is wrong.
+            let _ = self.make(lean, made, tile);
+        }
+    }
+
+    fn make(&self, lean: &Lean, kept: &Made, tile: TileId) -> geoformat::Result<Option<Bytes>> {
+        let key = self.key(tile);
+        if let Some(b) = kept.get(key) {
+            return Ok(Some(b));
+        }
+        let made = lean.tile(self.cell.borrow_owner(), &kept.blocks, tile);
+        let made = made.map_err(|e| {
+            tracing::warn!(error = format!("{e:#}"), "a tile cannot be made");
+            geoformat::Error::Invalid("a tile cannot be made of its objects")
+        })?;
+        let made = made.map(Bytes::from);
+        if let Some(b) = &made {
+            kept.put(key, b);
+        }
+        Ok(made)
     }
 
     pub fn etag(&self, tile: TileId) -> String {
@@ -169,14 +236,17 @@ impl TileSet {
         });
         match cell {
             Ok(c) => Ok(Some(Bytes::from_owner(TileBytes(c)))),
-            Err(Ok(Missing)) => Ok(None),
+            Err(Ok(Missing)) => match &self.lean {
+                Some((l, made)) if l.may_make(tile) => self.make(l, made, tile),
+                _ => Ok(None),
+            },
             Err(Err(e)) => Err(e),
         }
     }
 }
 
 pub struct FeatureSet {
-    pub file: FeatureFile,
+    pub file: Arc<FeatureFile>,
     /// Set by a background task; `None` inside when building failed.
     index: OnceLock<Option<FeatureIndex>>,
     /// The same for the layers of the map; only of the main file.
@@ -409,6 +479,7 @@ fn load(
     m: Manifest,
     signature: blake3::Hash,
     checked: Option<&Checked>,
+    made: &Arc<Made>,
 ) -> anyhow::Result<Loaded> {
     let mut broken = Vec::new();
     let mut open = |name: &str, f: &mut dyn FnMut(&Path, &str) -> anyhow::Result<()>| {
@@ -425,12 +496,15 @@ fn load(
     let (mut router, mut terrain) = (None, None);
     open("tiles.jgf", &mut |p, sum| {
         let file = Container::open(p, FileKind::Tiles)?;
-        tiles = Some(Arc::new(TileSet::new(file, geoformat::tile::BLOBS, sum)?));
+        let set = TileSet::new(file, geoformat::tile::BLOBS, sum)?;
+        tiles = Some(Arc::new(
+            set.with_features(&path.join("features.jgf"), made)?,
+        ));
         Ok(())
     });
     let feature_set = |p: &Path| {
         anyhow::Ok(FeatureSet {
-            file: FeatureFile::open(p)?,
+            file: Arc::new(FeatureFile::open(p)?),
             index: OnceLock::new(),
             layers: OnceLock::new(),
             overview: RwLock::default(),
@@ -542,6 +616,7 @@ struct Wanted {
 pub struct Catalog {
     dir: PathBuf,
     index_dir: PathBuf,
+    made: Arc<Made>,
     /// What is known of the borders of countries.
     border_dir: PathBuf,
     /// `None`: the sums are not looked at.
@@ -562,6 +637,7 @@ impl Catalog {
         Self {
             dir: data_dir.join("datasets"),
             index_dir: state_dir.join("index"),
+            made: Arc::new(Made::new(state_dir.join("tiles"))),
             border_dir: state_dir.join("borders"),
             checked: verify.then(|| Checked::open(state_dir.join("checked.json"))),
             sound: Checked::open(state_dir.join("indexes.json")),
@@ -984,6 +1060,7 @@ impl Catalog {
                     if std::panic::catch_unwind(work).is_err() {
                         tracing::error!(dataset = next.manifest.id, "indexing has failed");
                     }
+                    this.make_room();
                     this.save_sound();
                     if later {
                         continue;
@@ -1024,7 +1101,7 @@ impl Catalog {
                 Ok(m) => m,
                 Err(e) => return Ok(Some((signature, version, Err(e)))),
             };
-            let loaded = load(&path, m, signature, self.checked.as_ref());
+            let loaded = load(&path, m, signature, self.checked.as_ref(), &self.made);
             anyhow::Ok(Some((signature, version, loaded)))
         })();
         let (signature, version, loaded) = match attempt {
@@ -1170,6 +1247,31 @@ impl Catalog {
         Ok(made)
     }
 
+    /// Removes the layers of countries nobody has looked at since the start
+    /// when all of them take too much. Seen from afar they have an overview,
+    /// and from near they are made again in seconds.
+    fn make_room(&self) {
+        let mut idle = Vec::new();
+        let mut taken = 0;
+        for d in self.all() {
+            let Some(f) = &d.features else { continue };
+            let Some(name) = index_names(&d, "features.jgf").into_iter().nth(1) else {
+                continue;
+            };
+            let path = self.index_dir.join(name);
+            let Ok(m) = std::fs::metadata(&path) else {
+                continue;
+            };
+            taken += m.len();
+            if f.layers.get().is_none() && f.overview().is_some() {
+                idle.push((m.modified().ok(), path, m.len()));
+            }
+        }
+        for path in surplus(idle, taken, LAYERS_ROOM) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
     fn save_sound(&self) {
         let files = std::fs::read_dir(&self.index_dir).into_iter().flatten();
         self.sound.save(files.flatten().map(|e| e.path()));
@@ -1208,6 +1310,21 @@ impl Catalog {
     }
 }
 
+/// Bytes the layers of all countries together may take on the disk.
+const LAYERS_ROOM: u64 = 4 << 30;
+
+/// Which of the files that may go have to, the ones made first before others.
+fn surplus<T: Ord>(mut idle: Vec<(T, PathBuf, u64)>, taken: u64, room: u64) -> Vec<PathBuf> {
+    idle.sort();
+    let mut over = taken.saturating_sub(room);
+    let first = idle.into_iter().take_while(|f| {
+        let more = over > 0;
+        over = over.saturating_sub(f.2);
+        more
+    });
+    first.map(|f| f.1).collect()
+}
+
 /// Whether the computer is short of something now, which says nothing about the file.
 fn passing(e: &std::io::Error) -> bool {
     use std::io::ErrorKind::{Interrupted, OutOfMemory, WouldBlock};
@@ -1237,6 +1354,16 @@ mod tests {
         assert_eq!(is_there(e(2)), Some(false)); // ENOENT
         let file = std::fs::metadata(std::env::current_exe().unwrap());
         assert_eq!(is_there(file), Some(true));
+    }
+
+    #[test]
+    fn only_as_many_layers_go_as_must() {
+        let f = |t: u32, n: &str| (t, PathBuf::from(n), 10);
+        let idle = || vec![f(3, "c"), f(1, "a"), f(2, "b")];
+        assert!(surplus(idle(), 40, 40).is_empty());
+        assert_eq!(surplus(idle(), 41, 40), [PathBuf::from("a")]);
+        assert_eq!(surplus(idle(), 51, 40).len(), 2);
+        assert_eq!(surplus(idle(), 900, 40).len(), 3);
     }
 
     #[test]

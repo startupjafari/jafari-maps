@@ -324,6 +324,7 @@ pub fn read(
     path: &Path,
     terrain: Option<&Path>,
     sizes: cut::Sizes,
+    main: bool,
     progress: &(dyn Fn(&str, f32) + Sync),
 ) -> anyhow::Result<Network> {
     let pbf = PbfFile::open(path)?;
@@ -368,6 +369,9 @@ pub fn read(
             let Some((a, truck)) = tags::way(t) else {
                 continue;
             };
+            if main && !tags::between_towns(&a) {
+                continue;
+            }
             skipped += truck.skipped as usize;
             if [truck.hard, truck.through]
                 .concat()

@@ -2,7 +2,6 @@
 
 use super::Part;
 use super::index::world_box;
-use geocore::mercator::WorldPoint;
 use geocore::{BBox, Coord};
 use serde::Serialize;
 
@@ -43,8 +42,7 @@ pub fn near(
     };
     for (n, (p, c)) in parts.iter().zip(&columns).enumerate() {
         p.view.each(p.index, c, Some(window), |i, category| {
-            let [x, y] = c.at[i];
-            let at = WorldPoint { x, y };
+            let at = c.at(i);
             if p.own.as_ref().is_some_and(|own| !own(at)) {
                 return;
             }
@@ -65,8 +63,8 @@ pub fn near(
     let out = found.into_iter().map(|(d, n, i, category, position)| {
         let (c, all) = (&columns[n], &parts[n].view.categories);
         Neighbour {
-            id: Some(crate::features::format_id(geocore::FeatureId(c.ids[i]))),
-            name: c.name(c.names[i], lang).map(str::to_owned),
+            id: Some(crate::features::format_id(c.id(i))),
+            name: c.name(c.named(i), lang).map(str::to_owned),
             category: all.get(usize::from(category)).map(|c| c.id.to_owned()),
             position,
             distance_km: d,
