@@ -5,6 +5,7 @@
 pub mod area;
 pub mod brief;
 pub mod check;
+pub mod letter;
 pub mod store;
 
 use crate::App;

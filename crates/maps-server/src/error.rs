@@ -109,6 +109,7 @@ pub const CODES: &[(u16, &[&str])] = &[
             "no_population_data",
             "no_border",
             "too_many",
+            "mail_not_allowed",
         ],
     ),
     (413, &["too_large"]),

@@ -6,7 +6,7 @@ use crate::App;
 use crate::auth::{Ip, Principal};
 use crate::error::{ApiError, ApiResult, Body, Path};
 use crate::events::brief::{KEEP_DAYS, next};
-use crate::events::store::BriefPlan;
+use crate::events::store::{BriefPlan, russian};
 use crate::store::{StoreError, now};
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -44,6 +44,10 @@ pub struct NewPlan {
     places: bool,
     #[serde(default)]
     layers: Vec<String>,
+    #[serde(default)]
+    mail: bool,
+    #[serde(default = "russian")]
+    lang: String,
 }
 
 pub async fn plan_set(
@@ -62,6 +66,9 @@ pub async fn plan_set(
     if b.zone.is_empty() || b.zone.len() > 64 || !b.zone.bytes().all(named) {
         return Err(ApiError::bad_request("the zone is like Asia/Almaty"));
     }
+    if !["kk", "ru", "en"].contains(&&b.lang[..]) {
+        return Err(ApiError::bad_request("the language is kk, ru or en"));
+    }
     let mut layers = b.layers;
     layers.sort();
     layers.dedup();
@@ -74,11 +81,13 @@ pub async fn plan_set(
         zone: b.zone,
         places: b.places,
         layers,
+        mail: b.mail,
+        lang: b.lang,
     };
     // Neither the hour nor the zone: they tell of the life of a person.
     let e = p
         .event("brief.plan", ip)
-        .details(json!({ "places": plan.places, "layers": plan.layers.len() }));
+        .details(json!({ "places": plan.places, "layers": plan.layers.len(), "mail": plan.mail }));
     sources::blocking(&app, move |app| {
         let a = p.account()?;
         // One that may not be seen is as if it did not exist.

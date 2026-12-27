@@ -134,6 +134,11 @@ export const askedAloud = (text: string) => {
   asked = text;
 };
 let voiced = false;
+/** What is being carried out was asked to be told aloud, whatever the switch says. Only this request. */
+export function speakNow() {
+  voiced = true;
+  wake();
+}
 /** What was spoken and not found, so that it can be corrected by hand. */
 export const misheard = () => (voiced && nano.get().problem ? nano.get().text : '');
 

@@ -101,10 +101,13 @@ export interface Plan {
   zone: string;
   places: boolean;
   layers: string[];
+  /** Also as a letter, in this language. */
+  mail: boolean;
+  lang: Language;
 }
 const readPlan = (v: unknown): Plan | null => {
   const p = isObject(v) && isObject(v.plan) ? v.plan : null;
-  return p && { hour: number(p.hour), offset_minutes: number(p.offset_minutes), zone: text(p.zone), places: p.places === true, layers: Array.isArray(p.layers) ? p.layers.filter((l) => typeof l === 'string') : [] };
+  return p && { hour: number(p.hour), offset_minutes: number(p.offset_minutes), zone: text(p.zone), places: p.places === true, layers: Array.isArray(p.layers) ? p.layers.filter((l) => typeof l === 'string') : [], mail: p.mail === true, lang: p.lang === 'kk' || p.lang === 'en' ? p.lang : 'ru' };
 };
 export const getPlan = (signal?: AbortSignal) => api<unknown>('/briefs/plan', { signal }).then(readPlan);
 export const setPlan = (p: Plan) => api<unknown>('/briefs/plan', { method: 'PUT', body: p }).then(readPlan);

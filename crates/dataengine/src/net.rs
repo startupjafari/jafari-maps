@@ -1,6 +1,7 @@
 //! The only place where requests leave the program, see the contract, part 5.
 
 mod address;
+mod dial;
 mod listen;
 mod transport;
 mod trust;
@@ -23,6 +24,7 @@ use ureq::unversioned::transport::{
 use ureq::{Agent, Body};
 use zeroize::Zeroizing;
 
+pub use dial::Secure;
 pub(crate) use transport::{Cancelling, cancelled};
 pub use trust::Ca;
 

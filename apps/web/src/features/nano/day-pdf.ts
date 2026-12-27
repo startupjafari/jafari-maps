@@ -9,6 +9,7 @@ import { date, num } from '../../i18n/plural';
 import { makeFormat } from '../../i18n/quantities';
 import { datasets } from '../../lib/data';
 import { mapArea, mapState } from '../../map/controller';
+import { lookOf, signOf } from '../report/brand';
 import { type Font, Pdf, readFont } from '../report/pdf';
 import { clockAt, nights } from './day-plan';
 import { fileName, frameOf, type Round } from './day-run';
@@ -27,7 +28,7 @@ export interface Shown {
   marks: { x: number; y: number; text: string }[];
 }
 
-const [INK, SOFT, LINE, BRAND, NIGHT] = ['#0b1220', '#4b5667', '#dbe2ec', '#2563eb', '#0b1424'];
+const [INK, SOFT, LINE] = ['#0b1220', '#4b5667', '#dbe2ec'];
 const [LEFT, RIGHT] = [36, Pdf.WIDTH - 36];
 const WIDE = RIGHT - LEFT;
 const BOTTOM = Pdf.HEIGHT - 46;
@@ -35,6 +36,7 @@ const BOTTOM = Pdf.HEIGHT - 46;
 export function layRound(r: Round, told: Told, shown: Shown | null, credits: string, fonts: { text: Font; bold: Font }, made: Date): Pdf {
   const { lang } = told;
   const w = dayDict[lang];
+  const look = lookOf();
   const f = makeFormat(lang, t().units);
   const pdf = new Pdf(fonts, told.title);
   let y = 0;
@@ -50,9 +52,9 @@ export function layRound(r: Round, told: Told, shown: Shown | null, credits: str
     y = 40;
   };
   pdf.page();
-  pdf.rect(0, 0, Pdf.WIDTH, 58, NIGHT);
-  pdf.text('Jafari Maps', LEFT, 36, { size: 13, font: 'bold', color: '#f4f7fc' });
-  pdf.text(nanoDict[lang].pdf.made(date(lang, made.getTime(), true)), RIGHT, 36, { size: 9, color: '#9fb0c8', align: 'right' });
+  pdf.rect(0, 0, Pdf.WIDTH, 58, look.band);
+  signOf(pdf, look, LEFT, 36, 13);
+  pdf.text(nanoDict[lang].pdf.made(date(lang, made.getTime(), true)), RIGHT, 36, { size: 9, color: look.soft, align: 'right' });
   y = 70;
   para(told.title, 18, INK, 'bold');
   y += 4;
@@ -66,7 +68,7 @@ export function layRound(r: Round, told: Told, shown: Shown | null, credits: str
     for (const m of [...shown.marks].reverse()) {
       const [cx, cy] = [x + m.x * wide, y + m.y * h];
       pdf.rect(cx - 8.5, cy - 8.5, 17, 17, '#ffffff', 8.5);
-      pdf.rect(cx - 7, cy - 7, 14, 14, BRAND, 7);
+      pdf.rect(cx - 7, cy - 7, 14, 14, look.accent, 7);
       pdf.text(m.text, cx - pdf.width(m.text, 8, 'bold') / 2, cy + 3, { size: 8, font: 'bold', color: '#ffffff' });
     }
     y += h + 16;
@@ -95,7 +97,7 @@ export function layRound(r: Round, told: Told, shown: Shown | null, credits: str
       head();
     }
     y += 14;
-    pdf.text(cells.n, at.n, y, { size: 9.5, font: 'bold', color: BRAND });
+    pdf.text(cells.n, at.n, y, { size: 9.5, font: 'bold', color: look.accent });
     for (const k of ['arrive', 'leave', 'km', 'min', 'sky'] as const) if (cells[k]) pdf.text(cells[k], at[k], y, { size: 9.5, align: 'right' });
     lines.forEach((l, i) => pdf.text(l, at.name, y + i * 12, { size: 9.5, font: 'bold' }));
     y += (lines.length - 1) * 12 + 6;

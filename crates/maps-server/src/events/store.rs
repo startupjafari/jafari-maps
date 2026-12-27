@@ -137,6 +137,16 @@ pub struct BriefPlan {
     pub places: bool,
     /// Layers of the organization.
     pub layers: Vec<String>,
+    /// Also as a letter to the address the person has given.
+    #[serde(default)]
+    pub mail: bool,
+    /// Of the letter.
+    #[serde(default = "russian")]
+    pub lang: String,
+}
+
+pub fn russian() -> String {
+    "ru".into()
 }
 
 /// What was near the places on one day.

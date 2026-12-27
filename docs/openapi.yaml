@@ -3124,6 +3124,182 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/channels:
+    get:
+      tags: [events]
+      operationId: channels
+      summary: Куда сервер отправляет предупреждения
+      description: >-
+        Telegram, почта и webhook. Ключи и пароли не показываются никогда.
+      x-role: admin
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Channel' } }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [events]
+      operationId: createChannel
+      summary: Новый канал отправки
+      description: >-
+        Создаётся выключенным. Сначала проверьте его через /test, затем включите.
+      x-role: admin
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewChannel' }
+      responses:
+        '201':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Channel' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/channels/{id}:
+    patch:
+      tags: [events]
+      operationId: updateChannel
+      summary: Изменить или включить канал
+      description: >-
+        Ключ, которого нет в запросе, остаётся прежним, если сервер тот же. Выключение стирает неотправленное.
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EditChannel' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Channel' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [events]
+      operationId: deleteChannel
+      summary: Удалить канал
+      description: >-
+        Вместе с тем, что ещё не отправлено.
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204': { description: Готово }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/channels/{id}/test:
+    post:
+      tags: [events]
+      operationId: testChannel
+      summary: Отправить пробное сообщение
+      description: >-
+        Сразу, без очереди, в том числе выключенным каналом.
+      x-role: admin
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChannelTest' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/auth/mail:
+    get:
+      tags: [events]
+      operationId: mailAddress
+      summary: Адрес для личных писем
+      description: >-
+        ready — администратор разрешил личную почту.
+      x-role: viewer
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MailAddress' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [events]
+      operationId: setMailAddress
+      summary: Задать или забыть адрес для личных писем
+      description: >-
+        Только домены, которые разрешил администратор; null стирает адрес.
+      x-role: viewer
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewMailAddress' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MailAddress' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '409': { $ref: '#/components/responses/E409' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/alerts/{id}/ack:
     post:
       tags: [events]
@@ -3405,6 +3581,57 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/embed:
+    get:
+      tags: [system]
+      operationId: getEmbedSites
+      summary: Каким сайтам можно показывать карту во фрейме
+      x-role: admin
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Пустой список — никому
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmbedSites' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [system]
+      operationId: setEmbedSites
+      summary: Заменить список сайтов
+      description: >-
+        Действует только на страницу `/embed`: она получает `frame-ancestors` с этими адресами. Остальные страницы
+        во фрейме не открываются никогда. Посетитель чужого сайта для сервера гость, поэтому карта видна там
+        только при открытом доступе.
+      x-role: admin
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmbedSites' }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmbedSites' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/tracks/settings:
     get:
       tags: [tracks]
@@ -3611,7 +3838,7 @@ components:
     E403: { x-codes: [forbidden, csrf, origin_not_allowed, scope_missing, data_locked], description: 'Нет прав, чужой источник или нет нужного scope', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E404: { x-codes: [not_found, unknown_dataset, unknown_version, no_search_data, no_routing_data, no_terrain_data, outside_coverage, point_too_far, no_route, no_profile, no_border_route], description: Не найдено, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E405: { description: Такого метода у адреса нет, x-codes: [method_not_allowed], content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-    E409: { x-codes: [already_configured, login_taken, last_owner, quota_exceeded, managed_by_directory, use_password_change, totp_enabled, totp_disabled, dataset_active, dataset_rejected, in_use, job_state, file_exists, wrong_offset, no_signing_key, no_updates, key_exists, id_taken, older, wrong_base, builtin, busy, too_soon, no_request, air_gapped, needs_key, needs_contact, needs_agreement, unavailable, license_forbids, sources_off, disabled, cancelled, not_package, package_format, package_damaged, bad_signature, platform_too_old, wrong_kind, bad_dataset, no_population_data, no_border, too_many], description: Противоречит текущему состоянию, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    E409: { x-codes: [already_configured, login_taken, last_owner, quota_exceeded, managed_by_directory, use_password_change, totp_enabled, totp_disabled, dataset_active, dataset_rejected, in_use, job_state, file_exists, wrong_offset, no_signing_key, no_updates, key_exists, id_taken, older, wrong_base, builtin, busy, too_soon, no_request, air_gapped, needs_key, needs_contact, needs_agreement, unavailable, license_forbids, sources_off, disabled, cancelled, not_package, package_format, package_damaged, bad_signature, platform_too_old, wrong_kind, bad_dataset, no_population_data, no_border, too_many, mail_not_allowed], description: Противоречит текущему состоянию, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E413: { x-codes: [too_large], description: Слишком большое тело, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E415: { x-codes: [unsupported_media_type], description: Неподдерживаемый Content-Type, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     E429:
@@ -5528,6 +5755,141 @@ components:
         layers: { type: array, items: { $ref: '#/components/schemas/NearLayer' } }
         partial: { type: boolean, description: 'Данные карты ещё готовятся: число неполное.' }
         more_layers: { type: boolean, description: 'Своих слоёв больше 12: взяты изменённые последними.' }
+    ChannelTarget:
+      oneOf:
+        - type: object
+          required: [kind, chats, api, internal]
+          properties:
+            kind: { const: telegram }
+            chats: { type: array, items: { type: integer } }
+            api: { type: [string, 'null'], description: 'Свой сервер Bot API; null — api.telegram.org.' }
+            internal: { type: boolean, description: 'Адрес в сетях организации (--internal-net).' }
+        - type: object
+          required: [kind, host, port, security, login, from, to, people, internal]
+          properties:
+            kind: { const: email }
+            host: { type: string }
+            port: { type: integer }
+            security: { type: string, enum: [tls, starttls, none] }
+            login: { type: [string, 'null'] }
+            from: { type: string }
+            to: { type: array, items: { type: string } }
+            people: { type: array, items: { type: string }, description: Домены личной почты; пусто — личных писем нет. }
+            internal: { type: boolean }
+        - type: object
+          required: [kind, server, signed, internal]
+          properties:
+            kind: { const: webhook }
+            server: { type: string, description: Только схема и узел. }
+            signed: { type: boolean }
+            internal: { type: boolean }
+    NewChannelTarget:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [kind, chats]
+          properties:
+            kind: { const: telegram }
+            token: { type: string, writeOnly: true }
+            chats: { type: array, minItems: 1, maxItems: 20, items: { type: integer } }
+            api: { type: [string, 'null'] }
+            internal: { type: boolean, default: false }
+        - type: object
+          additionalProperties: false
+          required: [kind, host, port, security, from]
+          properties:
+            kind: { const: email }
+            host: { type: string }
+            port: { type: integer, minimum: 1, maximum: 65535, description: 'Наружу — 465, 587 или 2525.' }
+            security: { type: string, enum: [tls, starttls, none], description: 'none — только внутри и без пароля.' }
+            login: { type: [string, 'null'] }
+            password: { type: string, writeOnly: true }
+            from: { type: string }
+            to: { type: array, maxItems: 20, items: { type: string } }
+            people: { type: array, maxItems: 20, items: { type: string } }
+            internal: { type: boolean, default: false }
+        - type: object
+          additionalProperties: false
+          required: [kind]
+          properties:
+            kind: { const: webhook }
+            url: { type: string }
+            secret: { type: string, writeOnly: true, description: 'Подпись HMAC-SHA256 строки «время.тело» в x-jafari-signature, время — в x-jafari-time.' }
+            internal: { type: boolean, default: false }
+    Channel:
+      type: object
+      required: [id, name, enabled, lang, offset_minutes, alerts, severity, watches, drills, to, created, waiting, sent, failed]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        enabled: { type: boolean }
+        lang: { type: string, enum: [kk, ru, en], description: Язык текстов. }
+        offset_minutes: { type: integer, minimum: -720, maximum: 840, description: 'Часы в текстах, минут к востоку от UTC.' }
+        alerts: { type: boolean, description: Сообщать ли о предупреждениях по правилам. }
+        severity: { $ref: '#/components/schemas/EventLevel' }
+        watches: { type: array, items: { type: string }, description: Правила; пусто — все. }
+        drills: { type: boolean, description: Сообщать ли об учениях. }
+        to: { $ref: '#/components/schemas/ChannelTarget' }
+        created: { type: string, format: date-time }
+        waiting: { type: integer, description: Ждут отправки. }
+        sent: { type: [string, 'null'], format: date-time, description: Последнее отправленное. }
+        failed:
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [at, error]
+              properties:
+                at: { type: string, format: date-time }
+                error: { type: string, description: 'Код: timeout, connect, http_401, address_forbidden…' }
+    NewChannel:
+      type: object
+      additionalProperties: false
+      required: [name, to]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        lang: { type: string, enum: [kk, ru, en], description: Язык текстов. }
+        offset_minutes: { type: integer, minimum: -720, maximum: 840, description: 'Часы в текстах, минут к востоку от UTC.' }
+        alerts: { type: boolean, description: Сообщать ли о предупреждениях по правилам. }
+        severity: { $ref: '#/components/schemas/EventLevel' }
+        watches: { type: array, items: { type: string }, description: Правила; пусто — все. }
+        drills: { type: boolean, description: Сообщать ли об учениях. }
+        to: { $ref: '#/components/schemas/NewChannelTarget' }
+    EditChannel:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        enabled: { type: boolean }
+        lang: { type: string, enum: [kk, ru, en], description: Язык текстов. }
+        offset_minutes: { type: integer, minimum: -720, maximum: 840, description: 'Часы в текстах, минут к востоку от UTC.' }
+        alerts: { type: boolean, description: Сообщать ли о предупреждениях по правилам. }
+        severity: { $ref: '#/components/schemas/EventLevel' }
+        watches: { type: array, items: { type: string }, description: Правила; пусто — все. }
+        drills: { type: boolean, description: Сообщать ли об учениях. }
+        to: { $ref: '#/components/schemas/NewChannelTarget' }
+    ChannelTest:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            required: [to, error]
+            properties:
+              to: { type: string, description: Чат или адрес; у webhook пусто. }
+              error: { type: [string, 'null'], description: null — принято сервером. }
+    MailAddress:
+      type: object
+      required: [ready, address]
+      properties:
+        ready: { type: boolean }
+        address: { type: [string, 'null'] }
+    NewMailAddress:
+      type: object
+      additionalProperties: false
+      required: [address]
+      properties: { address: { type: [string, 'null'] } }
     WatchArea:
       oneOf:
         - type: object
@@ -5584,6 +5946,8 @@ components:
         zone: { type: string, maxLength: 64, description: Имя часового пояса для показа, example: Asia/Almaty }
         places: { type: boolean, description: Сохранённые места человека }
         layers: { type: array, maxItems: 50, items: { type: string }, description: 'Слои организации; без `places` нужен хотя бы один' }
+        mail: { type: boolean, default: false, description: 'И письмом на адрес из `/auth/mail`' }
+        lang: { type: string, enum: [kk, ru, en], default: ru, description: Язык письма }
     BriefPlanState:
       type: object
       required: [plan, next, keep_days]
@@ -5762,6 +6126,12 @@ components:
         points: { type: integer }
         segments: { type: array, items: { type: array, items: { $ref: '#/components/schemas/TrackFix' } } }
         next: { type: [string, 'null'], format: date-time }
+    EmbedSites:
+      type: object
+      additionalProperties: false
+      required: [sites]
+      properties:
+        sites: { type: array, maxItems: 50, items: { type: string, description: "`https://example.kz`, без пути" } }
     TrackSettings:
       type: object
       required: [enabled, days, most_days]

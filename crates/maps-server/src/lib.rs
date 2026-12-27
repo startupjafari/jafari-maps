@@ -23,6 +23,7 @@ mod ldap;
 mod metrics;
 mod nano;
 mod net;
+mod outbox;
 mod pool;
 mod routes;
 mod serve;
@@ -76,6 +77,8 @@ struct App {
     world_tiles: Arc<world::tiles::TileCache>,
     cache: AuthCache,
     origins: Origins,
+    /// Who may show the page for other sites.
+    frames: api::embed::Frames,
     limiter: RateLimiter,
     guesses: GuessThrottle,
     metrics: Arc<Metrics>,
@@ -115,6 +118,7 @@ struct App {
     versions: std::sync::Mutex<()>,
     events: events::State,
     tracks: tracks::Tracks,
+    outbox: outbox::Outbox,
 }
 
 impl App {
@@ -192,6 +196,7 @@ impl Handle {
     /// Stops accepting, lets running requests finish and closes everything.
     pub async fn shutdown(self) {
         let _ = self.stop.send(true);
+        self.app.outbox.stop();
         let _ = self.server.await;
         let _ = self.watcher.await;
         let _ = self.people.await;
@@ -305,6 +310,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         versions: Default::default(),
         events: Default::default(),
         tracks: tracks::Tracks::new(&config)?,
+        outbox: outbox::Outbox::new(&config),
         catalog,
         engine,
         shown: Default::default(),
@@ -314,6 +320,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         heights: terrain::HeightCache::new(l.height_cache_bytes),
         cache: AuthCache::default(),
         origins,
+        frames: Default::default(),
         limiter: RateLimiter::default(),
         guesses: GuessThrottle::new(l.login_failures),
         metrics: Arc::default(),
@@ -353,6 +360,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
         .await
         .with_context(|| format!("cannot listen on {}", app.config.listen))?;
     let addr = listener.local_addr()?;
+    app.load_frames();
     app.jobs.attach(&app);
     if app.config.manage_data {
         app.jobs.start()?;
@@ -378,6 +386,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
     let people = tokio::spawn(watch_people(app.clone(), stopped.clone()));
     tokio::spawn(sweep_tracks(app.clone(), stopped.clone()));
     tokio::spawn(write_briefs(app.clone(), stopped.clone()));
+    tokio::spawn(send_messages(app.clone(), stopped.clone()));
     let events = tokio::spawn(watch_events(app.clone(), stopped));
     tracing::info!(%addr, tls = app.config.tls.is_some(), "listening");
     if !app.config.https() && !addr.ip().is_loopback() {
@@ -474,6 +483,24 @@ async fn write_briefs(app: Arc<App>, mut stop: watch::Receiver<bool>) {
     }
 }
 
+/// Sends what waits for the outside; apart from the rules, which must not wait
+/// for the server of somebody else.
+async fn send_messages(app: Arc<App>, mut stop: watch::Receiver<bool>) {
+    loop {
+        tokio::select! {
+            () = tokio::time::sleep(app.config.reload_interval) => {}
+            () = app.outbox.wake.notified() => {}
+            () = serve::stopped(&mut stop) => return,
+        }
+        let a = app.clone();
+        match tokio::task::spawn_blocking(move || a.send_messages()).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => tracing::error!(error = %format!("{e:#}"), "cannot send messages"),
+            Err(e) => tracing::error!(error = %e, "sending messages failed"),
+        }
+    }
+}
+
 /// Compares events with the rules of organizations.
 async fn watch_events(app: Arc<App>, mut stop: watch::Receiver<bool>) {
     let mut seen = events::check::Seen::default();
@@ -519,6 +546,9 @@ async fn envelope(State(app): State<Arc<App>>, req: Request, next: Next) -> Resp
         .map_or("other".to_owned(), |m| m.as_str().to_owned());
     let id = crypto::hex(&crypto::random::<8>());
     let api = req.uri().path().starts_with("/api/");
+    let frame = (req.uri().path() == api::embed::PAGE)
+        .then(|| app.frames.policy())
+        .flatten();
     let limits = &app.config.limits;
     let long = [
         "/api/v1/sources/test",
@@ -541,6 +571,11 @@ async fn envelope(State(app): State<Arc<App>>, req: Request, next: Next) -> Resp
         .into_response(),
     };
     security_headers(&app.config, &mut r, api);
+    if let Some(csp) = frame {
+        // The policy names the sites; the older header knows only "nobody".
+        r.headers_mut().remove("x-frame-options");
+        r.headers_mut().insert("content-security-policy", csp);
+    }
     if let Ok(v) = HeaderValue::from_str(&id) {
         r.headers_mut().insert("x-request-id", v);
     }

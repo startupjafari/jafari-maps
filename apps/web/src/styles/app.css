@@ -2062,3 +2062,8 @@ button.row:hover,
   display: block;
   margin-top: 4px;
 }
+
+/* In a frame of another site: the map, its sources and a way to the whole of it. */
+.whole { position: absolute; z-index: 5; top: 12px; left: 12px; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px 0 10px; border: 1px solid var(--jf-border); border-radius: 14px; background: var(--jf-surface); color: var(--jf-text); font-weight: 600; text-decoration: none; }
+.whole:hover { background: var(--jf-surface-hover); }
+[data-embed] :is(.controls__modes, .stage > .quick, .stage > .sheet, .skip) { display: none; }
