@@ -223,9 +223,30 @@ const SHORT: &[&str] = &[
     "мың",
 ];
 
+/// Before the name of a section.
+pub const HEAD: char = '\u{1}';
+
+/// Sentences, each with the name of its section.
+pub fn told(text: &str) -> Vec<(&str, String)> {
+    let mut out = Vec::new();
+    let mut head = "";
+    let mut from = 0;
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        if let Some(h) = line.strip_prefix(HEAD) {
+            out.extend(sentences(&text[from..at]).into_iter().map(|s| (head, s)));
+            head = h.trim();
+            from = at + line.len();
+        }
+        at += line.len();
+    }
+    out.extend(sentences(&text[from..]).into_iter().map(|s| (head, s)));
+    out
+}
+
 pub fn sentences(text: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for line in text.lines() {
+    for line in text.lines().filter(|l| !l.starts_with(HEAD)) {
         let line = line.trim();
         let mut from = 0;
         let marks: Vec<(usize, char)> = line.char_indices().collect();

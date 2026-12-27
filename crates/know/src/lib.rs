@@ -5,6 +5,7 @@
 mod ask;
 mod build;
 mod rel;
+mod sense;
 pub mod text;
 mod zim;
 

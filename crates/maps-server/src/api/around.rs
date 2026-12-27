@@ -495,7 +495,9 @@ pub async fn around(
     drop(edge);
     let maps = maps_of(&app, id, &windows)?;
     // Half of the pharmacies would be a wrong nearest one.
-    let mut waiting = maps.wait(&app, WANTED) > 0 || app.catalog.all().is_empty();
+    // Until all countries are opened, one that is not there yet is not an empty one.
+    let mut waiting =
+        maps.wait(&app, WANTED) > 0 || app.catalog.all().is_empty() || !app.catalog.scanned();
     for d in maps.list.iter().take(WANTED) {
         waiting |= !indexed(&app, d).await;
     }

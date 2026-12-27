@@ -6,6 +6,7 @@ import { groundTrack } from './orbit';
 import { nameIn } from './questions';
 import { readQuick, sumIn } from './quick';
 import { partsOf, readTell, reworded, unslipped } from './tell';
+import { isDeep } from './know';
 
 const quick = (text: string, names: string[] = []) => readQuick(text, names, nameIn)?.is ?? null;
 
@@ -104,4 +105,18 @@ it('puts the station where SGP4 of the server puts it', () => {
 
 it('tells the hour by the country', () => {
   expect(offsetsAt(['JP'], [139.7, 35.7], new Date('2026-12-27'))).toEqual([540]);
+});
+
+it('asks the encyclopedia of life, people and history, and the map of places nearby', () => {
+  for (const t of ['Где живут тигры?', 'Какие реки протекают через Алматы?', 'Какие народы живут в Казахстане?', 'Какая национальная еда в Японии?', 'Что экспортирует Бразилия?', 'Какие страны входят в ЕАЭС?', 'Когда Казахстан стал независимым?'])
+    expect(isDeep(t), t).toBe(true);
+  for (const t of ['Где поесть национальную еду рядом?', 'Покажи Париж', 'Какие реки рядом с Алматы?', 'Где сейчас горит?', 'Какое население Казахстана?', 'Где живёт больше всего людей?']) expect(isDeep(t), t).toBe(false);
+  expect(reworded('Кто первый полетел в космос?')).toBe('Кто такой Юрий Гагарин?');
+  expect(reworded('Кто первым вышел в открытый космос?')).not.toContain('Гагарин');
+});
+
+it('does not take an answer glued of sentences about different things', () => {
+  const given = '[Интернет] Сеть ARPANET создана в 1969 году по заказу DARPA. [Фантастика] О всемирной сети писали Айзек Азимов и братья Стругацкие.';
+  expect(grounded('Интернет создан в 1969 году по заказу DARPA.', given, 'Кто придумал интернет?')).toBe(true);
+  expect(grounded('Интернет создан по заказу DARPA в 1969 году Айзеком Азимовым и братьями Стругацкими.', given, 'Кто придумал интернет?')).toBe(false);
 });

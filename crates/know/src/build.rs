@@ -37,6 +37,7 @@ struct Fact {
     v: Option<Value>,
 }
 
+/// `detail=full`: without the places of words nothing is ranked, and there is no error.
 const TABLES: &str = "
 PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; PRAGMA page_size = 8192;
 CREATE TABLE item(id INTEGER PRIMARY KEY, n INTEGER NOT NULL, lon REAL, lat REAL, kind TEXT NOT NULL);
@@ -45,7 +46,7 @@ CREATE TABLE art(id INTEGER, lang TEXT, title TEXT, size INTEGER, body BLOB, PRI
 CREATE TABLE fact(id INTEGER, p TEXT, k INTEGER, q INTEGER, v, PRIMARY KEY(id, p, k)) WITHOUT ROWID;
 CREATE TABLE name(key TEXT, id INTEGER, said TEXT, main INTEGER, PRIMARY KEY(key, id, said)) WITHOUT ROWID;
 CREATE TABLE df(stem TEXT PRIMARY KEY, n INTEGER) WITHOUT ROWID;
-CREATE VIRTUAL TABLE doc USING fts5(title, body, content='', columnsize=1, detail=none, tokenize=\"unicode61 remove_diacritics 0\");
+CREATE VIRTUAL TABLE doc USING fts5(title, body, content='', columnsize=1, detail=full, tokenize=\"unicode61 remove_diacritics 0\");
 CREATE TABLE of(row INTEGER PRIMARY KEY, id INTEGER, lang TEXT);
 ";
 
@@ -55,7 +56,7 @@ fn bare(title: &str) -> &str {
 }
 
 /// Longer articles are cut: the main thing is said before.
-const LONGEST: usize = 30_000;
+const LONGEST: usize = 200_000;
 /// How known an article is that nobody has counted.
 const COMMON: i64 = 12;
 

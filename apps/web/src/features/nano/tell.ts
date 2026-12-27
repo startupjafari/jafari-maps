@@ -7,7 +7,7 @@ import { getRoute, isAbort } from '../../lib/api';
 import { datasets } from '../../lib/data';
 import { answerTo, placeOf } from './answers';
 import { factsOf, factText, type Place } from './facts';
-import { answerLast, askKnow, asks, carryTold, isKnowledge, tell, type Told } from './know';
+import { answerLast, askKnow, asks, carryTold, isDeep, isKnowledge, tell, type Told } from './know';
 import { type Plan, readSimply, seen, topicOf } from './plan';
 import { continentIn, nameIn, readQuestionText } from './questions';
 import { readQuick, sayQuick } from './quick';
@@ -76,6 +76,7 @@ const SEE = /(?<!\p{L})(?:что (?:можно |стоит |интересног
 /** Slips of the hand in the words that matter most. */
 export const unslipped = (text: string) => text.replace(/земл[еи]тр[еия]с/giu, (w) => (w[0] === 'З' ? 'Землетряс' : 'землетряс')).replace(/(?<!\p{L})ск[оа]лк[оа](?!\p{L})/giu, 'сколько');
 export function reworded(text: string): string {
+  if (/(?<!\p{L})(?:перв\p{L}+|first|бірінші).{0,30}(?:космос|space|ғарыш)|(?:космос|space).{0,20}(?:перв\p{L}+|first)/iu.test(text) && /(?<!\p{L})(?:кто|who|кім)(?!\p{L})/iu.test(text) && !/женщин|woman|әйел|выш[её]л|walk|луну|moon|казах|қазақ/iu.test(text)) return /[а-яё]/i.test(text) ? 'Кто такой Юрий Гагарин?' : 'Who is Yuri Gagarin?';
   if (TRIP.test(text)) {
     // Of another season the weather of today says nothing.
     const month = MONTHS.findIndex((m) => m.test(text));
@@ -253,6 +254,11 @@ export function readTell(text: string, readers: readonly Reader[]): ((d: Doing) 
   if (continentIn(text) && names(text).every((n) => continentIn(n)) && PEOPLE.test(text))
     return async (d) => {
       await carryTold(await answerLast(d), d);
+      return true;
+    };
+  if (isDeep(text))
+    return async (d) => {
+      await carryTold(await answerLast({ ...d, text: /космос|space/iu.test(text) ? reworded(text) : text }), d);
       return true;
     };
   // The encyclopedia tells what a joke is, and not one.

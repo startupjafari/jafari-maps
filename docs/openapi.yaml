@@ -5151,7 +5151,7 @@ components:
           type: [object, 'null']
           required: [is, subject, values, said, sure]
           properties:
-            is: { type: string, description: 'Что найдено: capital, area, borders, greatest, million, where, about, found, near…' }
+            is: { type: string, description: 'Что найдено: capital, area, borders, greatest, million, members, where, about, found, near…' }
             subject:
               type: object
               required: [id, name]

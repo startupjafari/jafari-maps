@@ -76,7 +76,7 @@ export function MapControls() {
   const map = useMap();
   const phone = usePhone();
   return (
-    <div className="controls">
+    <div className="controls" data-tips="beside">
       {!phone && (
         <div className="controls__group">
           <IconButton label={t.map.zoomIn} icon={Plus} disabled={!map} onClick={() => map?.easeTo({ zoom: map.camera().zoom + 1 }, 200)} />

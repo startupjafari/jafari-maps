@@ -1,5 +1,6 @@
 use crate::rel::{self, CLASSES, EMPTY, LEAST, MOST, RELS, Rel, WHERE, has, is_empty, is_kind};
-use crate::text::{fold, sentences, stem, words};
+use crate::sense::{self, Want};
+use crate::text::{fold, sentences, stem, told, words};
 use anyhow::Result;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::Serialize;
@@ -90,6 +91,8 @@ impl Know {
     /// `lang`: in which it is to be answered. `before`: what was spoken of, for "and what is its area?".
     pub fn ask(&self, text: &str, lang: &str, before: Option<i64>) -> Result<Option<Answer>> {
         let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        // Here the Earth is spoken of itself, not "in the world".
+        let aged = fold(text).contains("сколько лет");
         let ask = Ask {
             db: &db,
             lang: LANGS.iter().find(|l| **l == lang).copied().unwrap_or("ru"),
@@ -97,7 +100,10 @@ impl Know {
                 .iter()
                 .enumerate()
                 .map(|(i, w)| Word {
-                    folded: fold(w.1),
+                    folded: match fold(w.1) {
+                        f if aged && f == "земле" => "земля".into(),
+                        f => f,
+                    },
                     stem: stem(w.1),
                     great: i > 0 && w.1.starts_with(char::is_uppercase),
                 })
@@ -136,7 +142,8 @@ impl Ask<'_> {
                 has(&folded, r.words) && !(person && matches!(r.id, "founded" | "born" | "died"))
             })
             .collect();
-        let place = has(&folded, WHERE);
+        // "Which countries are in it" is not "where is it".
+        let place = has(&folded, WHERE) && !has(&folded, MEMBERS);
         for f in &mut found {
             let is = |k: &str| f.kind.split(' ').any(|x| x == k);
             if rels.iter().any(|r| r.kinds.iter().any(|k| is(k))) {
@@ -177,6 +184,9 @@ impl Ask<'_> {
                 }
             }
         }
+        if let Some(a) = self.members(&folded, &found)? {
+            return Ok(Some(a));
+        }
         let mut main = found.into_iter().next();
         if main.is_none()
             && let Some(id) = before
@@ -214,8 +224,15 @@ impl Ask<'_> {
             if place && rels.is_empty() {
                 return self.place(f).map(Some);
             }
+            let want = sense::want(&folded);
             for r in &rels {
-                if let Some(a) = self.quoted(f, r)? {
+                if !r.kinds.is_empty() && !r.kinds.iter().any(is) {
+                    continue;
+                }
+                if let Some(a) = self.quoted(f, r)?
+                    && a.source.as_ref().is_some_and(|s| s.lang == self.lang)
+                    && a.said.iter().all(|s| sense::fits(want, s))
+                {
                     return Ok(Some(a));
                 }
             }
@@ -526,7 +543,8 @@ impl Ask<'_> {
 
     /// The sentences that have the most of the words of the question.
     fn quote(&self, main: Option<&Found>) -> Result<Option<Answer>> {
-        let mut asked: Vec<(String, f64)> = Vec::new();
+        let mut asked: Vec<Term> = Vec::new();
+        let want_many = self.words.iter().any(|w| w.folded == "сколько");
         for (i, w) in self.words.iter().enumerate() {
             if is_empty(&w.folded)
                 || w.folded.chars().count() < 3
@@ -535,11 +553,36 @@ impl Ask<'_> {
             {
                 continue;
             }
-            if !asked.iter().any(|a| a.0 == w.stem) {
-                asked.push((w.stem.clone(), self.weight(&w.stem)?));
+            if !asked.iter().any(|a| a.stem == w.stem) {
+                asked.push(Term {
+                    stem: w.stem.clone(),
+                    like: sense::like(&w.folded),
+                    weight: self.weight(&w.stem)?,
+                });
             }
         }
-        let total: f64 = asked.iter().map(|a| a.1).sum();
+        // "How old is the Earth": both words are of no weight elsewhere.
+        if self
+            .words
+            .windows(2)
+            .any(|w| w[0].folded == "сколько" && w[1].folded == "лет")
+        {
+            asked.push(Term {
+                stem: "возраст".into(),
+                like: vec!["миллиард", "млрд", "возраст"],
+                weight: 4.0,
+            });
+        }
+        // "How many are left" asks for all that there are, not for a word of the past.
+        for a in &mut asked {
+            if want_many && a.stem.starts_with("остал") {
+                a.stem = stem("общая");
+                a.like = vec!["насчитыва", "численност", "популяц", "особ"];
+            }
+        }
+        let total: f64 = asked.iter().map(|a| a.weight).sum();
+        let folded: Vec<String> = self.words.iter().map(|w| w.folded.clone()).collect();
+        let want = sense::want(&folded);
         if let Some(f) = main
             && asked.is_empty()
         {
@@ -567,7 +610,7 @@ impl Ask<'_> {
                     .collect()
             })
             .unwrap_or_default();
-        let mut best: Option<(f64, i64, Vec<String>, Source)> = None;
+        let mut best: Option<(f64, i64, Vec<String>, Source, f64)> = None;
         let mut try_one = |id: i64, own: f64| -> Result<()> {
             let strange = main.is_none();
             let Some((body, source)) = self.article(id)? else {
@@ -575,28 +618,52 @@ impl Ask<'_> {
             };
             let title: HashSet<String> = words(&source.title).iter().map(|w| stem(w.1)).collect();
             // What the article is about must have been asked for.
-            if strange && !asked.iter().any(|a| title.contains(&a.0)) {
+            if strange && !asked.iter().any(|a| title.contains(&a.stem)) {
                 return Ok(());
             }
             if own < 0.0 && !name.iter().all(|w| title.contains(*w)) {
                 return Ok(());
             }
-            let list = sentences(&body);
-            for (i, s) in list.iter().enumerate() {
+            let list = told(&body);
+            for (i, (head, s)) in list.iter().enumerate() {
                 let has: HashSet<String> = words(s).iter().map(|w| stem(w.1)).collect();
-                let got: f64 = asked
-                    .iter()
-                    .filter(|a| has.contains(&a.0) || title.contains(&a.0))
-                    .map(|a| a.1)
-                    .sum();
-                let score = got / total.max(0.1) + own - 0.01 * i as f64;
-                if got > 0.0 && best.as_ref().is_none_or(|b| score > b.0) {
-                    let more = list.get(i + 1).filter(|_| s.chars().count() < 160).cloned();
+                let head: HashSet<String> = words(head).iter().map(|w| stem(w.1)).collect();
+                // Its own words, and those of what it stands under.
+                let (mut got, mut exact) = (0.0, 0.0);
+                for a in &asked {
+                    let own = a.met(&has);
+                    let under = 0.7 * a.met(&head);
+                    let title = if title.contains(&a.stem) { 0.8 } else { 0.0 };
+                    got += a.weight * own.max(under).max(title);
+                    exact += a.weight * own;
+                }
+                if exact <= 0.0 {
+                    continue;
+                }
+                let fits = answers(want, s, &asked);
+                // What is said first is said best, but a long article answers further on.
+                let score = got / total.max(0.1) + own
+                    - 0.01 * i.min(12) as f64
+                    - if fits { 0.0 } else { 0.3 };
+                if best.as_ref().is_none_or(|b| score > b.0) {
+                    let more = list
+                        .get(i + 1)
+                        .filter(|_| s.chars().count() < 160)
+                        .map(|m| m.1.clone());
+                    // Word for word it is an answer only when it has all that was asked for.
+                    let sure = if !fits || exact < 0.95 * total {
+                        score.min(0.7)
+                    } else if asked.len() > 1 {
+                        score
+                    } else {
+                        score.min(0.76)
+                    };
                     best = Some((
                         score,
                         id,
                         [s.clone()].into_iter().chain(more).collect(),
                         source.clone(),
+                        sure,
                     ));
                 }
             }
@@ -606,18 +673,22 @@ impl Ask<'_> {
             try_one(f.id, 0.0)?;
         }
         // Everything else that is written of it.
-        let mut all: Vec<&str> = asked
+        let quote = |w: &str| format!("\"{}\"", w.replace('"', ""));
+        let mut all: Vec<String> = asked
             .iter()
-            .map(|a| a.0.as_str())
-            .filter(|w| !w.is_empty())
+            .filter(|a| !a.stem.is_empty())
+            .flat_map(|a| {
+                [quote(&a.stem)]
+                    .into_iter()
+                    .chain(a.like.iter().take(3).map(|l| format!("{}*", quote(l))))
+            })
             .collect();
         if all.is_empty() {
-            all.extend(&name);
+            all.extend(name.iter().map(|w| quote(w)));
         }
-        let quote = |w: &str| format!("\"{}\"", w.replace('"', ""));
         let any = all
             .iter()
-            .map(|w| quote(w))
+            .map(String::as_str)
             .collect::<Vec<_>>()
             .join(" OR ");
         let must = name
@@ -625,7 +696,7 @@ impl Ask<'_> {
             .map(|w| quote(w))
             .collect::<Vec<_>>()
             .join(" AND ");
-        if all.iter().all(|w| w.is_empty()) {
+        if all.is_empty() {
             return Ok(None);
         }
         let query = if must.is_empty() {
@@ -651,9 +722,18 @@ impl Ask<'_> {
                 .filter(|id| main.is_none_or(|f| f.id != *id)),
         );
         read.truncate(9);
-        if let Some((score, id, said, source)) = best
+        if let Some((score, id, said, source, sure)) = best
             && score >= if main.is_some() { 0.5 } else { 0.72 }
         {
+            let (near, close) = self.gather(&read, &asked, &name, want)?;
+            // Dates and numbers are said word for word: retold they get mixed up.
+            let exact = matches!(want, Want::When | Want::Many);
+            let (said, source, sure) = match close {
+                Some((said, source, true)) if sure < 0.95 => {
+                    (said, source, if exact { 0.8 } else { sure })
+                }
+                _ => (said, source, sure),
+            };
             return Ok(Some(Answer {
                 is: "found".into(),
                 subject: self.subject(id)?,
@@ -661,65 +741,122 @@ impl Ask<'_> {
                 values: vec![],
                 said,
                 source: Some(source),
-                near: self.gather(&read, &asked, &name)?,
-                sure: score.min(1.0),
+                near,
+                sure: sure.min(1.0),
             }));
         }
         let Some(f) = main else { return Ok(None) };
-        let near = self.gather(&read, &asked, &name)?;
-        let (said, source) = self.first(f.id, 3)?;
+        let (near, close) = self.gather(&read, &asked, &name, want)?;
+        let exact = matches!(want, Want::When | Want::Many) && close.as_ref().is_some_and(|c| c.2);
+        let (said, source) = match close {
+            Some((said, source, _)) => (said, Some(source)),
+            None => self.first(f.id, 3)?,
+        };
         if said.is_empty() {
             return Ok(None);
         }
         Ok(Some(Answer {
-            is: "near".into(),
+            is: if exact { "found" } else { "near" }.into(),
             subject: self.subject(f.id)?,
             by: None,
             values: vec![],
             said,
             source,
             near,
-            sure: if f.score > 5.0 { 0.3 } else { 0.1 },
+            sure: if exact {
+                0.8
+            } else if f.score > 5.0 {
+                0.3
+            } else {
+                0.1
+            },
         }))
     }
 
-    /// Sentences of several articles that together answer best, each article under its title.
-    fn gather(&self, ids: &[i64], asked: &[(String, f64)], name: &[&str]) -> Result<Vec<String>> {
+    /// Sentences of several articles that together answer best, each article under its title; and the nearest of one of them.
+    #[allow(clippy::type_complexity)]
+    fn gather(
+        &self,
+        ids: &[i64],
+        asked: &[Term],
+        name: &[&str],
+        want: Want,
+    ) -> Result<(Vec<String>, Option<(Vec<String>, Source, bool)>)> {
+        let all: f64 = asked.iter().map(|a| a.weight).sum();
         let mut by: Vec<(f64, usize, usize, String)> = Vec::new();
-        let mut titles = Vec::new();
+        let mut sources: Vec<Option<Source>> = Vec::new();
         for (n, id) in ids.iter().enumerate() {
             let Some((body, source)) = self.article(*id)? else {
-                titles.push(String::new());
+                sources.push(None);
                 continue;
             };
             let title: HashSet<String> = words(&source.title).iter().map(|w| stem(w.1)).collect();
-            let own = name.iter().all(|w| title.contains(*w));
+            let own = name.iter().all(|w| alike(&title, w) > 0.0);
             // Words of another language do not meet: its beginning is given to read.
             let other = n == 0 && source.lang != self.lang;
-            for (i, s) in sentences(&body).into_iter().enumerate() {
+            for (i, (head, s)) in told(&body).into_iter().enumerate() {
                 let has: HashSet<String> = words(&s).iter().map(|w| stem(w.1)).collect();
+                let head: HashSet<String> = words(head).iter().map(|w| stem(w.1)).collect();
                 let near = own || name.iter().all(|w| has.contains(*w));
-                let got: f64 = asked.iter().map(|a| a.1 * alike(&has, &a.0)).sum();
-                let half: f64 = asked
-                    .iter()
-                    .filter(|a| title.contains(&a.0) && !has.contains(&a.0))
-                    .map(|a| a.1)
-                    .sum();
+                let (mut got, mut under) = (0.0, 0.0);
+                for a in asked {
+                    got += a.weight * a.met(&has);
+                    under += a.weight
+                        * a.met(&head)
+                            .max(if a.met(&title) > 0.0 { 0.7 } else { 0.0 });
+                }
                 if s.contains("қараңыз") || s.starts_with("См. ") {
                     continue;
                 }
-                if got > 0.0 && (near || n == 0) || n == 0 && i == 0 || other && i < 9 {
+                if got + 0.5 * under > 0.0 && (near || n == 0) || n == 0 && i == 0 || other && i < 9
+                {
+                    let fits = if want == Want::Any || got + under <= 0.0 {
+                        0.0
+                    } else if answers(want, &s, asked) {
+                        2.0
+                    } else {
+                        -1.0
+                    };
                     by.push((
-                        got + 0.5 * half - 0.002 * i as f64 - 0.05 * n as f64,
+                        got + 0.5 * under
+ + fits
+ // What is counted of it is counted in its own article: elsewhere it is a part.
+ + if n == 0 && want == Want::Many && !name.is_empty() { 1.5 } else { 0.0 }
+                            + if i == 0 && want == Want::Who {
+                                2.0
+                            } else {
+                                0.0
+                            }
+                            - 0.002 * i.min(100) as f64
+                            - 0.05 * n as f64,
                         n,
                         i,
                         s,
                     ));
                 }
             }
-            titles.push(source.title);
+            sources.push(Some(source));
         }
         by.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let close = by.first().filter(|b| b.0 > 0.5).and_then(|top| {
+            let mut own: Vec<(usize, &String)> = by
+                .iter()
+                .take(12)
+                .filter(|b| b.1 == top.1 && b.0 > 0.6 * top.0)
+                .take(3)
+                .map(|b| (b.2, &b.3))
+                .collect();
+            // The best goes first, what is beside it follows.
+            own.sort_by_key(|x| (x.0 != top.2, x.0));
+            let said = own.into_iter().map(|x| x.1.clone()).collect();
+            Some((
+                said,
+                sources[top.1].clone()?,
+                (want != Want::Many || top.1 == 0 || name.is_empty())
+                    && answers(want, &top.3, asked)
+                    && top.0 > 3.0 + 0.35 * all,
+            ))
+        });
         let mut room = 2400;
         let mut take: Vec<(usize, usize, String)> = Vec::new();
         for (_, n, i, s) in by {
@@ -733,14 +870,52 @@ impl Ask<'_> {
         let mut said: Vec<String> = Vec::new();
         let mut last = usize::MAX;
         for (n, _, s) in take {
-            if n != last {
-                said.push(format!("[{}] {s}", titles[n]));
-                last = n;
-            } else {
-                said.push(s);
+            match &sources[n] {
+                Some(source) if n != last => said.push(format!("[{}] {s}", source.title)),
+                _ => said.push(s),
             }
+            last = n;
         }
-        Ok(said)
+        Ok((said, close))
+    }
+
+    /// "Which countries are in the ...".
+    fn members(&self, folded: &[String], found: &[Found]) -> Result<Option<Answer>> {
+        if !has(folded, MEMBERS) {
+            return Ok(None);
+        }
+        for f in found.iter().take(3) {
+            let ids: Vec<i64> = self
+                .db
+                .prepare_cached("SELECT f.id FROM fact f JOIN item i ON i.id = f.id WHERE f.p = 'P463' AND f.q = ?1 AND (' ' || i.kind || ' ') LIKE '% land %' ORDER BY i.n DESC LIMIT 200")?
+                .query_map([f.id], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            if ids.len() < 2 {
+                continue;
+            }
+            let values = ids
+                .iter()
+                .map(|id| {
+                    let s = self.subject(*id)?;
+                    Ok(Value {
+                        name: Some(s.name),
+                        at: s.at,
+                        value: None,
+                    })
+                })
+                .collect::<Result<Vec<Value>>>()?;
+            return Ok(Some(Answer {
+                is: "members".into(),
+                subject: self.subject(f.id)?,
+                by: None,
+                values,
+                said: vec![],
+                source: None,
+                near: vec![],
+                sure: 1.0,
+            }));
+        }
+        Ok(None)
     }
 
     /// "How many cities of over a million are in ...", with their list.
@@ -1099,6 +1274,55 @@ fn is_sight(kind: &str, about: &str) -> bool {
     .iter()
     .any(|k| is(k))
         || begins(GOOD) && !is("town")
+}
+const MEMBERS: &[&str] = &[
+    "входят",
+    "входит",
+    "участник",
+    "член",
+    "состоит",
+    "мүше",
+    "member",
+    "belong",
+];
+/// A word that was asked for.
+struct Term {
+    stem: String,
+    /// Beginnings of words that are said in an answer to it.
+    like: Vec<&'static str>,
+    weight: f64,
+}
+impl Term {
+    /// From 0 to 1.
+    fn met(&self, has: &HashSet<String>) -> f64 {
+        let own = alike(has, &self.stem);
+        // Those that come first in the list say it more exactly.
+        let like = self
+            .like
+            .iter()
+            .position(|l| has.iter().any(|w| w.starts_with(l)))
+            .map_or(0.0, |i| if i == 0 { 0.9 } else { 0.75 });
+        own.max(like)
+    }
+}
+/// Whether a sentence looks like an answer; a number is one only beside what is counted.
+fn answers(want: Want, s: &str, asked: &[Term]) -> bool {
+    if want != Want::Many {
+        return sense::fits(want, s);
+    }
+    let list = words(s);
+    let Some(counted) = asked.first() else {
+        return sense::fits(want, s);
+    };
+    list.iter().enumerate().any(|(i, w)| {
+        w.1.starts_with(|c: char| c.is_ascii_digit())
+            // "After 1945 the islands" counts no islands.
+            && list.get(i + 1).is_none_or(|x| x.1 != "г" && !x.1.starts_with("год"))
+            && list[i + 1..]
+                .iter()
+                .take(4)
+                .any(|x| x.1.chars().count() > 3 && counted.met(&HashSet::from([stem(x.1)])) >= 0.6)
+    })
 }
 /// 1: the word is there; less: only one of its family, "добывают" and "добыча".
 fn alike(has: &HashSet<String>, stem: &str) -> f64 {

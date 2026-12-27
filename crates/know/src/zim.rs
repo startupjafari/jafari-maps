@@ -309,7 +309,13 @@ fn words_of(page: &str) -> String {
                     if great || of_lists {
                         list = of_lists;
                     }
+                    let said = out[from..].trim().to_owned();
                     out.truncate(from);
+                    if !of_lists && !list && name != "h1" && !said.is_empty() {
+                        out.push(crate::text::HEAD);
+                        out += &said;
+                        out.push('\n');
+                    }
                 }
             }
             "p" | "div" | "li" | "br" | "dd" | "dt" | "section" | "details" | "summary" => {
@@ -362,6 +368,6 @@ mod tests {
             .map(|l| l.replace('\u{a0}', " ").trim().to_owned())
             .filter(|l| !l.is_empty())
             .collect();
-        assert_eq!(said, ["Площадь — 5 км².", "Давно."]);
+        assert_eq!(said, ["Площадь — 5 км².", "\u{1}История", "Давно."]);
     }
 }

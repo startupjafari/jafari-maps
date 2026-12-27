@@ -24,6 +24,7 @@ export type Quick =
   | { is: 'apart'; names: [string, string] }
   | { is: 'flight'; names: [string, string] }
   | { is: 'iss' | 'sats' | 'launch' | 'aurora' | 'world' | 'moon' | 'sun' | 'lands' | 'dollar' | 'tap' | 'foresee' | 'price' | 'ticket' | 'visa' }
+  | { is: 'earth' }
   | { is: 'planes' | 'dense' | 'water'; where: string }
   | { is: 'point'; at: LngLat };
 
@@ -54,6 +55,7 @@ const PRICE = re(`${L}(?:сколько стоит|сколько стоят|к�
 const TICKET = re(`${L}(?:(?:где|как) (?:\\p{L}+ )?купить билет\\p{L}*|билет\\p{L}* (?:на (?:самол[её]т|поезд)|купить)|купить билет\\p{L}*|билет\\p{L}* қайдан|buy (?:a |plane |train |air )*tickets?)`);
 const VISA = re(`${L}(?:виз[аыуе]|визасыз|безвиз\\p{L}*|visas?)${R}`);
 const PLANES = re(`${L}(?:(?:какие|сколько|что за|есть ли) .{0,20}самол[её]т\\p{L}*|қандай ұшақ\\p{L}*|қанша ұшақ|(?:which|what|how many) .{0,14}(?:planes|aircraft|airplanes)|кто летит|что летит)`);
+const EARTH = re(`${L}(?:сколько лет (?:наш\\p{L}+ )?(?:планете )?земле|возраст (?:планеты )?земли|жердің жасы|how old is (?:the |our )?(?:planet )?earth|age of the earth)${R}`);
 const POINT = /(?<![\d.])(-?\d{1,2}[.,]\d{1,8})\s*(?:°\s*)?[,; ]\s*(-?\d{1,3}[.,]\d{1,8})(?![\d.])/;
 
 const NUMBER: Record<string, string> = { плюс: '+', минус: '-', 'умножить на': '*', 'умноженное на': '*', умножить: '*', 'разделить на': '/', 'деленное на': '/', 'делить на': '/', разделить: '/', 'в квадрате': '^2', times: '*', 'multiplied by': '*', plus: '+', minus: '-', 'divided by': '/', көбейту: '*', қосу: '+' };
@@ -122,6 +124,7 @@ export function readQuick(text: string, names: readonly string[], nameIn: (text:
   if (PRICE.test(text)) return { is: 'price' };
   if (DENSE.test(text) && names.length === 1) return { is: 'dense', where: names[0]! };
   if (WATER.test(text) && one()) return { is: 'water', where: one()! };
+  if (EARTH.test(text)) return { is: 'earth' };
   if (PLANES.test(text) && names.length) return { is: 'planes', where: names[0]! };
   const p = POINT.exec(text);
   if (p && /\?|что|где|покажи|какой|what|where|show|не бар|қай/iu.test(text)) {
@@ -229,6 +232,7 @@ export async function sayQuick(q: Quick, d: Doing, find: (name: string) => Promi
       const place: Place = { name: { ru: 'Арктика', kk: 'Арктика', en: 'The Arctic' }[lang], at: [20, 68], class: 'region', bounds: [-15, 56, 50, 78], land: null };
       return { answer: { title: w.aurora(yes), text: w.auroraText, note: w.auroraNote }, places: [place] };
     }
+    case 'earth': return { answer: { title: w.earth(num(lang, 4.54, 2)), text: w.earthText, note: w.facts } };
     case 'planes': {
       const p = await find(q.where);
       const area = await areaOf(p, 300);
@@ -237,11 +241,13 @@ export async function sayQuick(q: Quick, d: Doing, find: (name: string) => Promi
       const middle: LngLat = [(west + east) / 2, (south + north) / 2];
       const look = () => getAircraft({ at: middle, radius }, signal).catch((e) => (isAbort(e) ? Promise.reject(e) : null));
       let sight = await look();
-      for (let i = 0; i < 3 && sight && !sight.aircraft.length && sight.unknown; i++) {
-        await new Promise((r) => setTimeout(r, Math.min(3, sight!.next) * 1000));
-        sight = await look();
+      // The server asks for one part of the sky after another: what is not asked yet is not empty.
+      for (const till = Date.now() + 20_000; sight?.unknown && Date.now() < till && !signal.aborted; ) {
+        await new Promise((r) => setTimeout(r, Math.min(3, Math.max(1, sight!.next)) * 1000));
+        sight = (await look()) ?? sight;
       }
       const all = (sight?.aircraft ?? []).filter((a) => !a.ground && area.has(a.position));
+      if (!all.length && (!sight || sight.unknown)) return { answer: { title: w.planesLater(p.name), text: w.planesLaterText, note: w.planesNote }, places: [p], topic: 'aircraft' };
       if (!all.length) return { answer: { title: w.noPlanes(p.name), text: w.planesText, note: w.planesNote }, places: [p], topic: 'aircraft' };
       const rows = all.slice(0, 8).map((a) => ({ name: [a.flight ?? a.registration ?? a.id.toUpperCase(), a.description ?? a.model].filter(Boolean).join(' · '), value: a.altitude === null ? '' : f.distance(a.altitude), place: { name: a.flight ?? a.id, at: a.position, class: 'event', bounds: null, land: null } as Place }));
       return { answer: { title: w.planes(num(lang, all.length), p.name), text: w.planesText, rows, note: w.planesNote }, places: [p], topic: 'aircraft' };

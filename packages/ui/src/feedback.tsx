@@ -237,6 +237,14 @@ export function TooltipLayer() {
         const above = r.top - t.height - 6;
         tip.style.left = `${x}px`;
         tip.style.top = `${above > 4 ? above : r.bottom + 6}px`;
+        // In a column of buttons a tip above would cover the next one: it stands beside.
+        const over = document.elementFromPoint(r.left + r.width / 2, r.top - 8)?.closest('[data-tip]');
+        const under = document.elementFromPoint(r.left + r.width / 2, r.bottom + 8)?.closest('[data-tip]');
+        if ((over && over !== el) || (above <= 4 && under && under !== el) || el.closest('[data-tips="beside"]')) {
+          const left = r.left - t.width - 8;
+          tip.style.left = `${left > 4 ? left : r.right + 8}px`;
+          tip.style.top = `${r.top + (r.height - t.height) / 2}px`;
+        }
       }, wait);
     };
     const over = (e: PointerEvent) => e.pointerType === 'mouse' && show(e.target, 450);

@@ -109,6 +109,7 @@ export function tell(k: Known, lang: Language): Told {
     return done(`${great(first?.name ?? name)}: ${w.rank[by] ?? ''} ${wordsOf({ value: first?.value }, by, lang)}`, k.values.map((v) => row(v, wordsOf({ value: v.value }, by, lang))));
   }
   if (k.is === 'sights') return done(w.sights(name), k.values.map((v) => row(v, typeof v.value === 'string' ? v.value : '')), [self], w.sightsText);
+  if (k.is === 'members') return done(w.members(num(lang, k.values.length), name), k.values.map((v) => row(v, '')));
   if (k.is === 'million') return done(w.million(num(lang, k.values.length), name), k.values.map((v) => row(v, wordsOf({ value: v.value }, k.by ?? '', lang))));
   if (k.is === 'where') {
     const inside = k.values.map((v) => v.name).filter((n) => n && great(n) !== name).join(', ');
@@ -139,19 +140,26 @@ export async function carryTold(told: Told, d: Doing): Promise<void> {
 /** The model read the article and did not find it there: that is no answer. */
 const UNSAID = /(?:нет (?:\p{L}+ )?(?:информации|данных|сведений|упоминани|ответа)|не (?:указан|упомина|содержит|говорится|сказано|привед|отвечает)|ақпарат жоқ|мәлімет жоқ|айтылмаған|көрсетілмеген|(?:no|not) (?:\p{L}+ )?(?:information|mention|specified|stated|provided)|does(?:n't| not) (?:\p{L}+ )?(?:say|mention|contain|provide|answer|include|specify))/iu;
 /** Names and numbers that the model says are in what it was given: it likes to add its own. */
-export function grounded(said: string, given: string): boolean {
+export function grounded(said: string, given: string, asked = ''): boolean {
   const low = given.toLowerCase().replace(/ё/g, 'е');
   const flat = low.replace(/[\s\u00a0\u202f]/g, '');
   const numbers = said.replace(/(\d)[\s\u00a0\u202f](?=\d{3}(?!\d))/g, '$1').match(/\d+(?:[.,]\d+)?/g) ?? [];
   // The first word of a sentence is great anyway.
   const names = [...said.matchAll(/(?<![.!?…]\s|^|["«(\p{L}-])\p{Lu}[\p{L}]{2,}/gu)].map((m) => m[0].toLowerCase().replace(/ё/g, 'е'));
   const stem = (w: string) => w.slice(0, Math.max(3, Math.min(w.length - 2, 6)));
-  return numbers.every((n) => flat.includes(n) || flat.includes(n.replace('.', ','))) && names.every((w) => low.includes(stem(w)));
+  // Put together from sentences that speak of different things it is not true, though every word is there.
+  const own = given.split(/\[[^\]]+\] /).flatMap((part) => part.split(/(?<=[.!?])\s+(?=\p{Lu}|\d|«)/u).map((x, i, all) => `${x} ${all[i + 1] ?? ''}`.toLowerCase().replace(/ё/g, 'е')));
+  const together = said.split(/(?<=[.!?])\s+(?=\p{Lu})/u).every((one) => {
+    const has = [...one.matchAll(/(?<![.!?…]\s|^|["«(\p{L}-])\p{Lu}[\p{L}]{2,}/gu)].map((m) => stem(m[0].toLowerCase().replace(/ё/g, 'е'))).filter((x) => !asked.toLowerCase().replace(/ё/g, 'е').includes(x));
+    const marks = [...has, ...(one.replace(/(\d)[\s\u00a0\u202f](?=\d{3}(?!\d))/g, '$1').match(/\d+(?:[.,]\d+)?/g) ?? [])];
+    return marks.length < 2 || own.some((x) => marks.every((m) => x.includes(m) || x.replace(/[\s\u00a0\u202f]/g, '').includes(m)));
+  });
+  return together && numbers.every((n) => flat.includes(n) || flat.includes(n.replace('.', ','))) && names.every((w) => low.includes(stem(w)));
 }
 export async function askModel(text: string, d: Pick<Doing, 'lang' | 'signal'>, from?: string): Promise<string | null> {
   const lang = /[әғқңөұүһі]/i.test(text) ? 'kk' : /[а-яё]/i.test(text) ? 'ru' : 'en';
   const r = await api<{ answer: unknown }>('/assistant/answer', { method: 'POST', body: { text: text.slice(0, 300), lang, free: true, ...(from && { from: from.slice(0, 2900) }) }, signal: d.signal }).catch((e) => (isAbort(e) ? Promise.reject(e) : null));
-  return typeof r?.answer === 'string' && r.answer && !/^\s*\?/.test(r.answer) && !UNSAID.test(r.answer.slice(0, 160)) && (!from || grounded(r.answer, `${from} ${text}`)) ? r.answer : null;
+  return typeof r?.answer === 'string' && r.answer && !/^\s*\?/.test(r.answer) && !UNSAID.test(r.answer.slice(0, 160)) && (!from || grounded(r.answer, `${from} ${text}`, text)) ? r.answer : null;
 }
 
 // ------------------------------------------------------------- which are such --
@@ -170,12 +178,14 @@ const MOST = /(?:сам(?:ый|ая|ое|ые|ую|ого|ой)|ең|most|\p{L}+
 /** These are of the moment, or orders to the map. */
 const NOW = w('погод\\p{L}*|прогноз|дожд\\p{L}*|снег\\p{L}*|ветер|ветр\\p{L}+|температур\\p{L}*|градус|холодн\\p{L}*|жарк\\p{L}*|т[её]пл\\p{L}*|пожар\\p{L}*|землетряс\\p{L}*|вулкан\\p{L}*|самол[её]т\\p{L}*|маршрут|отч[её]т|сравни|безопасн\\p{L}*|опасн\\p{L}*|ближайш\\p{L}*|рядом|богат\\p{L}*|бедн\\p{L}*|населен\\p{L}*|густо\\p{L}*|людей|мои|мой|моя|мою|моего|моём|файл|таблиц\\p{L}*|участ\\p{L}+|ауа райы|жер сілкін\\p{L}*|өрт\\p{L}*|есеп|маршрут|суық|ыстық|халқ\\p{L}*|халық\\p{L}*|weather|forecast|rain|snow|wind|temperature|cold\\p{L}*|hot\\p{L}*|warm\\p{L}*|fires?|quakes?|earthquakes?|volcano\\p{L}*|route|report|compare|safe|nearest|near me|richest|poorest|population|my');
 export const isKnowledge = (text: string) => /^Достопримечательности: /.test(text) || (ITS.test(text) || MOST.test(text)) && !NOW.test(text);
+/** Of life, people and history of a place: the map has the place and not the answer. */
+const DEEP = w('(?:где|в каких странах) (?:живут|живет|живёт|обита\\p{L}+|вод[яи]тся|растут|раст[её]т|добыва\\p{L}+|выращива\\p{L}+)(?! (?:сейчас )?(?:людей|сам|больше|меньше))|какие (?:животн|звер|птиц|растени|народ|национальност|этнос|языки)\\p{L}*|через (?:какие|какой)|протека\\p{L}+|едят|национальн\\p{L}+ (?:еда|кухн|блюд)\\p{L}*|традиционн\\p{L}+ (?:еда|кухн|блюд)\\p{L}*|экспортиру\\p{L}+|импортиру\\p{L}+|зарабатыва\\p{L}+|вход[яи]т в|состоит из|независим\\p{L}*|перенесли|жив[уе]т ли|(?:что|какие .{0,20}) (?:выращива|производ)\\p{L}+|кто (?:первы[йм]|открыл|изобр[её]л)|сколько .{0,30}(?:осталось|островов)|(?:where do|what) .{0,30}(?:live|eat|export)');
+export const isDeep = (text: string) => DEEP.test(text) && asks(text) && !/(?<!\p{L})(?:рядом|ближайш|поесть|near me|nearest)/iu.test(text);
 /** Said as a wish to know, with or without a question mark. */
 export const asks = (text: string) => /\?|^\s*(?:кто|что|чем|где|куда|откуда|когда|почему|зачем|как|какой|какая|какое|какие|каких|сколько|можно|нужн|есть ли|будет ли|стоит ли|правда|расскажи|объясни|подскажи|посоветуй|скажи|опиши|чей|кім|не|қай|қашан|неге|қалай|қандай|қанша|неше|айтшы|who|what|where|when|why|how|which|is|are|can|could|do|does|did|should|will|tell|explain|describe|suggest|recommend)(?!\p{L})/iu.test(text);
 
 /** Sentences of several articles come as "[Title] words": the words apart, and what they are from. */
 const titles = (near: readonly string[]) => [...new Set(near.flatMap((x) => /^\[([^\]]+)\] /.exec(x)?.[1] ?? []))];
-const plainNear = (near: readonly string[]) => near.map((x) => x.replace(/^\[[^\]]+\] /, '')).join(' ');
 const wikis = (near: readonly string[], w: { wiki(t: string): string }) => titles(near).slice(0, 4).map(w.wiki).join(' ');
 /** The last to be asked: the encyclopedia, then the model. Only without both there is no answer. */
 export async function answerLast(d: Doing, known: Known | null | undefined = undefined): Promise<Told> {
@@ -183,6 +193,7 @@ export async function answerLast(d: Doing, known: Known | null | undefined = und
   const words = knowDict[d.lang];
   if (k && k.sure >= 0.95) return tell(k, d.lang);
   // What the encyclopedia says itself is better than its retelling.
+  // So are its dates and numbers.
   if (k?.is === 'found' && k.sure >= 0.78) return tell(k, d.lang);
   if (k?.said.length) {
     // What was found by words may be about something else: the model answers from the article or says that it is not there.
@@ -190,12 +201,15 @@ export async function answerLast(d: Doing, known: Known | null | undefined = und
     const said = await askModel(d.text, d, from.join(' '));
     if (said) {
       const told = tell({ ...k, is: 'found' }, d.lang);
-      return { ...told, answer: { ...told.answer, title: great(k.subject.name), text: said, note: wikis(from, words) || told.answer.note, model: true } };
+      // Its words can be compared with the article.
+      const quote = k.is === 'found' && k.source ? { title: words.quote, text: told.answer.text, note: words.wiki(k.source.title) } : null;
+      return { ...told, answer: { ...told.answer, title: great(k.subject.name), text: said, note: wikis(from, words) || told.answer.note, model: true, ...(quote && { more: [quote] }) } };
     }
     // By heart the small model is wrong too often: what is known of the subject is better than its guess.
     if (k.sure >= 0.3) {
-      const told = tell({ ...k, is: 'near' }, d.lang);
-      return k.near?.length ? { ...told, near: true, answer: { ...told.answer, text: plainNear(k.near.slice(0, 5)), note: wikis(k.near.slice(0, 5), words) || told.answer.note } } : { ...told, near: true };
+      // A sentence that has the words and looks like an answer is one.
+      const found = k.is === 'found' && k.sure >= 0.75;
+      return { ...tell({ ...k, is: found ? 'found' : 'near' }, d.lang), near: !found };
     }
   }
   const said = await askModel(d.text, d);
