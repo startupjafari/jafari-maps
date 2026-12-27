@@ -683,6 +683,31 @@ pub const TEXTS: clitext::Table = &[
         "Бұрын қолданыста болған нұсқасы бар серверлерге арналған қол қойылған жаңартуды (.jmp) осында жазу",
         "Записать сюда подписанное дополнение (.jmp) для серверов, где стоит прежняя действующая версия",
     ),
+    (
+        "Hears speech for Jafari Nano, deploy/voice/listen.py or whisper-server: http://127.0.0.1:8691. On this machine or in --internal-net",
+        "Jafari Nano үшін сөзді таниды, deploy/voice/listen.py немесе whisper-server: http://127.0.0.1:8691. Осы компьютерде немесе --internal-net ішінде",
+        "Распознаёт речь для Jafari Nano, deploy/voice/listen.py или whisper-server: http://127.0.0.1:8691. На этой машине или в --internal-net",
+    ),
+    (
+        "Jafari Nano, which understands requests to the map in plain words: http://127.0.0.1:8690. On this machine or in --internal-net",
+        "Картаға қарапайым сөзбен айтылған өтініштерді түсінетін Jafari Nano: http://127.0.0.1:8690. Осы компьютерде немесе --internal-net ішінде",
+        "Jafari Nano, который понимает просьбы к карте обычными словами: http://127.0.0.1:8690. На этой машине или в --internal-net",
+    ),
+    (
+        "Let the model also answer general questions in its own words. A small one is often wrong; what it says is marked",
+        "Модель жалпы сұрақтарға да өз сөзімен жауап берсін. Шағын модель жиі қателеседі; оның айтқаны белгіленеді",
+        "Разрешить модели отвечать и на общие вопросы своими словами. Маленькая часто ошибается; её слова помечены",
+    ),
+    (
+        "Speaks for Jafari Nano, deploy/voice/speak.py: http://127.0.0.1:8692",
+        "Jafari Nano жауаптарын дауыстап айтады, deploy/voice/speak.py: http://127.0.0.1:8692",
+        "Озвучивает ответы Jafari Nano, deploy/voice/speak.py: http://127.0.0.1:8692",
+    ),
+    (
+        "The model Jafari Nano is asked for",
+        "Jafari Nano-дан сұралатын модель",
+        "Какую модель спрашивать у Jafari Nano",
+    ),
 ];
 
 #[cfg(test)]
