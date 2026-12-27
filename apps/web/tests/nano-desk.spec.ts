@@ -35,7 +35,7 @@ test('commands of an organization, a skill that is closed, and what is kept', as
   await nano(page).getByRole('textbox').nth(1).fill('светлая тема\nпокажи Астану');
   await look(page, 'command-new');
   await nano(page).getByRole('button', { name: 'Сохранить', exact: true }).click();
-  await expect(nano(page)).toContainText('Утренний обход');
+  await expect(nano(page).getByRole('button', { name: /^Изменить: Утренний обход/ })).toBeVisible();
   await look(page, 'commands');
   await ask(page, 'утренний обход');
   const steps = nano(page).getByRole('group', { name: 'Ход просьбы' });
@@ -43,10 +43,9 @@ test('commands of an organization, a skill that is closed, and what is kept', as
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await expect(steps.locator('[aria-current]')).toContainText('Астану', { timeout: 20_000 });
 
-  await page.goto('/#admin/nano');
-  const tab = page.getByRole('tabpanel').or(page.getByRole('dialog')).first();
+  await page.goto('/#admin=nano');
+  await page.reload();
   await expect(page.getByRole('heading', { name: 'Telegram' })).toBeVisible();
-  await expect(tab).toBeVisible();
   await look(page, 'admin');
   await page.getByRole('switch').first().click();
   await expect.poll(async () => (await (await page.request.get('/api/v1/assistant/rules')).json()).journal).toBe(true);

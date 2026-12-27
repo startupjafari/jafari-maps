@@ -185,7 +185,9 @@ async fn a_program_asks_in_words_with_a_key() {
     let t = now();
     add(&s, definition("shocks", "earthquake", 1), true).await;
     install(&s, "shocks", t, &[("a", 600, 76.0, 60.0)]).await;
-    let r = key.post(ASK, ask("землетрясения рядом с 43.0, 76.0")).await;
+    let r = key
+        .post(ASK, ask("землетрясения рядом с 43.01, 76.01"))
+        .await;
     let v = r.json();
     assert_eq!(r.status, 200, "{r:?}");
     assert_eq!(v["topic"], "quakes", "{v}");
@@ -208,7 +210,7 @@ async fn a_program_asks_in_words_with_a_key() {
         app.layers_changed();
     })
     .await;
-    let v = key.post(ASK, ask("погода в 43.0, 76.0")).await.json();
+    let v = key.post(ASK, ask("погода в 43.01, 76.01")).await.json();
     assert_eq!(v["topic"], "weather", "{v}");
     assert!(v["text"].as_str().unwrap().contains("°C"), "{v}");
     assert!(v["sources"].to_string().contains("ECMWF"), "{v}");
@@ -277,7 +279,7 @@ async fn the_bot_answers_only_where_it_was_let_in() {
     };
     let (addr, sent) = telegram(json!([
         m(1, 8, "/start"),
-        m(2, 7, "@nano_bot землетрясения рядом с 43.0, 76.0"),
+        m(2, 7, "@nano_bot землетрясения рядом с 43.01, 76.01"),
     ]));
     let to = json!({"kind": "telegram", "token": "1:TEST", "chats": [7],
         "internal": true, "api": format!("http://{addr}")});

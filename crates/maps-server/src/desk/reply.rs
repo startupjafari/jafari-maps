@@ -329,9 +329,21 @@ async fn route(app: &Arc<App>, found: &[Hit], l: Lang, out: &mut Reply) -> ApiRe
 async fn height(app: &Arc<App>, at: &Hit, l: Lang, out: &mut Reply) -> ApiResult<()> {
     let h = geo::height(app, at.position).await?;
     out.text = match (h, l) {
-        (Some(h), Lang::Ru) => format!("{}: {} м над уровнем моря.", at.name, num(h, 0, l)),
-        (Some(h), Lang::Kk) => format!("{}: теңіз деңгейінен {} м.", at.name, num(h, 0, l)),
-        (Some(h), Lang::En) => format!("{}: {} m above sea level.", at.name, num(h, 0, l)),
+        (Some(h), Lang::Ru) => format!(
+            "{}: {} м над уровнем моря по модели рельефа. Острые вершины она сглаживает, настоящая высота больше.",
+            at.name,
+            num(h, 0, l)
+        ),
+        (Some(h), Lang::Kk) => format!(
+            "{}: бедер моделі бойынша теңіз деңгейінен {} м. Модель үшкір шыңдарды тегістейді, нақты биіктік одан жоғары.",
+            at.name,
+            num(h, 0, l)
+        ),
+        (Some(h), Lang::En) => format!(
+            "{}: {} m above sea level by the relief model. It smooths sharp summits, which are higher.",
+            at.name,
+            num(h, 0, l)
+        ),
         (None, Lang::Ru) => format!("{}: высота неизвестна, рельефа здесь нет.", at.name),
         (None, Lang::Kk) => format!("{}: биіктігі белгісіз, мұнда бедер жоқ.", at.name),
         (None, Lang::En) => format!(

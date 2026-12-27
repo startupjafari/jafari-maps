@@ -101,10 +101,12 @@ impl Rules {
 /// Another process may have changed them.
 const FRESH: Duration = Duration::from_secs(10);
 
+type Known = HashMap<Option<String>, (Instant, Arc<Rules>)>;
+
 /// Rules of organizations; without one, those of the first: the common map
 /// is its own.
 #[derive(Default)]
-pub struct Cache(Mutex<HashMap<Option<String>, (Instant, Arc<Rules>)>>);
+pub struct Cache(Mutex<Known>);
 
 impl Cache {
     fn get(&self, org: Option<&str>) -> Option<Arc<Rules>> {
