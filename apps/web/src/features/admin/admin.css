@@ -549,3 +549,13 @@
     flex: 1 1 100%;
   }
 }
+
+/* The assistant: who may ask about what, and what is kept of it. */
+.nano-desk, .nano-desk section { display: grid; gap: 12px; }
+.nano-desk { gap: 32px; }
+.nano-desk h3, .nano-desk h4, .nano-desk p, .nano-desk ul { margin: 0; }
+.nano-desk h4 { margin-top: 8px; }
+.nano-desk p { max-width: 70ch; color: var(--jf-text-secondary); }
+.nano-desk ul { padding-left: 20px; }
+.nano-desk__rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; }
+.nano-desk__do { display: flex; flex-wrap: wrap; gap: 8px; }

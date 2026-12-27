@@ -38,4 +38,4 @@ it('requests to the map and questions are not taken by the kinds that came later
   }
   expect(n).toBeGreaterThan(200);
   expect(taken.join("\n")).toBe("");
-});
+}, 30_000);

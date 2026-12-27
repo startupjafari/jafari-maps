@@ -103,6 +103,8 @@ export function known(name: string, lang: Language): Place | null {
   const n = namedAs(name);
   if (!n?.at) return null;
   const called = n.names[lang][0]!;
+  // A place of the user is a point on the ground and not a city.
+  if (n.own) return { name: called, at: n.at, class: 'place', bounds: null, land: null };
   if (!n.bounds) return { name: called, at: n.at, class: 'city', bounds: null, land: null };
   const [w, s, e, north] = n.bounds;
   const kind = mindDict[lang].kinds[n.is as Part];
@@ -118,7 +120,9 @@ export async function find(name: string, lang: Language, topic: Topic | null, si
   }
   const dataset = datasets.get().current;
   if (!dataset) return null;
-  const ask = async (q: string) => (await search({ q, lang, limit: 6, dataset: dataset.id }, signal)).filter((h) => h.score >= LEAST);
+  // The search finishes a word that is being typed: "Дом" would be Доминика. A short name here is a whole one.
+  const begun = (q: string, h: Hit) => q.length < 5 && h.name.length > q.length + 2 && h.name.toLowerCase().startsWith(q.toLowerCase()) && /^\p{L}/u.test(h.name.slice(q.length));
+  const ask = async (q: string) => (await search({ q, lang, limit: 6, dataset: dataset.id }, signal)).filter((h) => h.score >= LEAST && !begun(q, h));
   const [as, ...others] = forms(name);
   let hits = await ask(as!);
   // "В Астане" is of the capital, although a small town far away is called just so.

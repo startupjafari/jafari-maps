@@ -23,6 +23,8 @@ export function explain(e: unknown): { title: string; text?: string } {
       return { title: t().world.noRoads, text: t().world.noRoadsText };
     case 'no_border_route':
       return { title: t().world.noWay, text: t().world.noWayText };
+    case 'skill_closed':
+      return { title: d.skillClosed, text: d.skillClosedText };
     case 'login_taken':
       return { title: d.loginTaken };
     case 'last_owner':

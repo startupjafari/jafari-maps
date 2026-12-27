@@ -1,5 +1,6 @@
 //! The store of a standalone server: one SQLite file in WAL mode.
 
+mod desk;
 mod duty;
 mod events;
 mod outbox;
@@ -241,6 +242,26 @@ CREATE TABLE drills (
     ended INTEGER,
     sealed BLOB NOT NULL) STRICT;
 CREATE INDEX drills_org ON drills(org, started);
+",
+    // 2026-12-27: commands of Jafari Nano, and ratings of its answers.
+    "
+CREATE TABLE nano_commands (
+    id TEXT PRIMARY KEY,
+    org TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    author TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created INTEGER NOT NULL,
+    sealed BLOB NOT NULL) STRICT;
+CREATE INDEX nano_commands_org ON nano_commands(org);
+CREATE INDEX nano_commands_author ON nano_commands(author);
+CREATE TABLE nano_journal (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    org TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    time INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    good INTEGER,
+    sealed BLOB) STRICT;
+CREATE INDEX nano_journal_org ON nano_journal(org, seq);
+CREATE INDEX nano_journal_time ON nano_journal(time);
 ",
 ];
 
@@ -808,7 +829,7 @@ fn address_context(org: &str, user: &str) -> String {
 /// Context by organization and id, how the sealed values are listed, and how
 /// one of them is replaced.
 type Sealed = (fn(&str, &str) -> String, &'static str, &'static str);
-const SEALED: [Sealed; 5] = [
+const SEALED: [Sealed; 7] = [
     (
         channel_context,
         "SELECT org, id, sealed FROM channels",
@@ -833,6 +854,16 @@ const SEALED: [Sealed; 5] = [
         drill_context,
         "SELECT org, id, sealed FROM drills",
         "UPDATE drills SET sealed = ?1 WHERE id = ?2",
+    ),
+    (
+        desk::command_context,
+        "SELECT org, id, sealed FROM nano_commands",
+        "UPDATE nano_commands SET sealed = ?1 WHERE id = ?2",
+    ),
+    (
+        |org, _| desk::journal_context(org),
+        "SELECT org, CAST(seq AS TEXT), sealed FROM nano_journal WHERE sealed IS NOT NULL",
+        "UPDATE nano_journal SET sealed = ?1 WHERE seq = CAST(?2 AS INTEGER)",
     ),
 ];
 

@@ -78,7 +78,10 @@ async fn backup_restore_and_key_rotation() {
         2,
         "sessions and data survive: {list}"
     );
-    assert_eq!(c.get(briefs::PLAN).await.json()["plan"], plan);
+    let mut kept = plan.clone();
+    kept["mail"] = json!(false);
+    kept["lang"] = json!("ru");
+    assert_eq!(c.get(briefs::PLAN).await.json()["plan"], kept);
     let days = c.get("/api/v1/briefs").await.json();
     let brief = format!("/api/v1/briefs/{}", days[0]["day"].as_str().unwrap());
     assert_eq!(c.get(&brief).await.json()["objects"], 1);

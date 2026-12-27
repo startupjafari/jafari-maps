@@ -7,7 +7,7 @@ use crate::crypto::token_hash;
 use crate::error::{ApiError, ApiResult};
 use crate::net::{Client, OriginCheck, client_ip, ip_bucket, normalize_origin};
 use crate::store::{Account, ActorKind, ApiKey, AuditEvent, Reader, Role, Scope, now};
-use axum::extract::{Request, State};
+use axum::extract::{MatchedPath, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
@@ -525,7 +525,14 @@ pub async fn guard(
     let Some(ip) = ip else {
         return ApiError::internal("the client address is unknown").into_response();
     };
-    match authorize(&app, &req, ip.0, access).await {
+    let allowed = async {
+        let p = authorize(&app, &req, ip.0, access).await?;
+        if let Some(path) = req.extensions.get::<MatchedPath>() {
+            app.check_skill(&p, path.as_str()).await?;
+        }
+        Ok::<_, ApiError>(p)
+    };
+    match allowed.await {
         Ok(p) => {
             req.extensions.insert(p);
             next.run(Request::from_parts(req, body)).await

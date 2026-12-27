@@ -57,7 +57,9 @@ export async function loadSession(): Promise<void> {
       throw e;
     });
     me.catch(() => {});
-    const s = await api<{ setup_required: boolean; public_access: boolean; version: string; mode?: string; ldap?: boolean }>('/auth/status');
+    const s = await api<{ setup_required: boolean; public_access: boolean; version: string; mode?: string; ldap?: boolean; offline?: true }>('/auth/status');
+    // A kept copy of the start of the program, public/sw.js: who is signed in is asked when the server is back.
+    if (s.offline) addEventListener('online', () => void loadSession(), { once: true });
     session.set({ setup: s.setup_required, publicAccess: s.public_access, serverVersion: s.version, mode: SERVER_MODES.find((m) => m === s.mode) ?? null, ldap: s.ldap ?? false });
     accept(await me);
   } catch {

@@ -19,7 +19,7 @@ const ru = {
   help: {
     title: 'Что я умею',
     text: 'Показываю места и события на планете и отвечаю на вопросы по данным карты. Чего в данных нет, того не выдумываю.',
-    rows: [['Показать', 'Землетрясения в Японии'], ['Сравнить', 'Топ-5 стран по ВВП на человека'], ['Посчитать', 'Сколько пожаров в Австралии?'], ['Погода', 'Будет ли завтра дождь в Алматы?'], ['Риски', 'Безопасно ли ехать в Японию?'], ['Совет', 'Что взять с собой в Осло?'], ['Объяснить', 'Почему извергаются вулканы?']] as readonly (readonly [string, string])[],
+    rows: [['Показать', 'Землетрясения в Японии'], ['Сравнить', 'Топ-5 стран по ВВП на человека'], ['Посчитать', 'Сколько пожаров в Австралии?'], ['Погода', 'Будет ли завтра дождь в Алматы?'], ['Риски', 'Безопасно ли ехать в Японию?'], ['Совет', 'Что взять с собой в Осло?'], ['Объяснить', 'Почему извергаются вулканы?'], ['Запомнить', 'Запомни это место как дом'], ['Включить слой', 'Включи аэропорты'], ['Отменить', 'Отмени последнее'], ['Объяснить', 'Почему такой ответ?'], ['Без связи', 'Карта без интернета']] as readonly (readonly [string, string])[],
   },
   danger: { title: 'С этим не помогу', text: 'Я отвечаю только на вопросы о карте и природе. Если кому-то грозит опасность, позвоните в экстренную службу.' },
   person: { title: 'Людей не ищу', text: 'Карта не следит за людьми и не раскрывает, кто где живёт. Могу показать место, если вы назовёте его.' },
@@ -159,7 +159,7 @@ const kk: AnswersDict = {
   help: {
     title: 'Не істей аламын',
     text: 'Планетадағы орындар мен оқиғаларды көрсетемін және карта деректері бойынша сұрақтарға жауап беремін. Деректе жоқ нәрсені ойдан шығармаймын.',
-    rows: [['Көрсету', 'Жапониядағы жер сілкіністері'], ['Салыстыру', 'Жан басына ЖІӨ бойынша топ-5 ел'], ['Санау', 'Австралияда қанша өрт бар?'], ['Ауа райы', 'Ертең Алматыда жаңбыр жауа ма?'], ['Қауіптер', 'Жапонияға бару қауіпті ме?'], ['Кеңес', 'Ослоға не алу керек?'], ['Түсіндіру', 'Жанартаулар неге атқылайды?']],
+    rows: [['Көрсету', 'Жапониядағы жер сілкіністері'], ['Салыстыру', 'Жан басына ЖІӨ бойынша топ-5 ел'], ['Санау', 'Австралияда қанша өрт бар?'], ['Ауа райы', 'Ертең Алматыда жаңбыр жауа ма?'], ['Қауіптер', 'Жапонияға бару қауіпті ме?'], ['Кеңес', 'Ослоға не алу керек?'], ['Түсіндіру', 'Жанартаулар неге атқылайды?'], ['Есте сақтау', 'Осы жерді үй деп есте сақта'], ['Қабат қосу', 'Әуежайларды қос'], ['Қайтару', 'Болдырма'], ['Түсіндіру', 'Неге бұлай?'], ['Байланыссыз', 'Офлайн карта']],
   },
   danger: { title: 'Бұған көмектесе алмаймын', text: 'Мен тек карта мен табиғат туралы сұрақтарға жауап беремін. Біреуге қауіп төнсе, шұғыл қызметке қоңырау шалыңыз.' },
   person: { title: 'Адамдарды іздемеймін', text: 'Карта адамдарды бақыламайды және кімнің қайда тұратынын айтпайды. Орынның атын айтсаңыз, соны көрсете аламын.' },
@@ -298,7 +298,7 @@ const en: AnswersDict = {
   help: {
     title: 'What I can do',
     text: 'I show places and events on the planet and answer questions from the data of the map. What the data do not have, I do not make up.',
-    rows: [['Show', 'Earthquakes in Japan'], ['Compare', 'Top 5 countries by GDP per person'], ['Count', 'How many fires are there in Australia?'], ['Weather', 'Will it rain in Almaty tomorrow?'], ['Risks', 'Is it safe to travel to Japan?'], ['Advice', 'What should I pack for Oslo?'], ['Explain', 'Why do volcanoes erupt?']],
+    rows: [['Show', 'Earthquakes in Japan'], ['Compare', 'Top 5 countries by GDP per person'], ['Count', 'How many fires are there in Australia?'], ['Weather', 'Will it rain in Almaty tomorrow?'], ['Risks', 'Is it safe to travel to Japan?'], ['Advice', 'What should I pack for Oslo?'], ['Explain', 'Why do volcanoes erupt?'], ['Remember', 'Remember this place as home'], ['Layers', 'Turn on airports'], ['Undo', 'Undo that'], ['Explain', 'Why this answer?'], ['Offline', 'Offline map']],
   },
   danger: { title: 'I cannot help with this', text: 'I only answer questions about the map and nature. If somebody is in danger, call the emergency services.' },
   person: { title: 'I do not look for people', text: 'The map does not follow people or tell who lives where. I can show a place if you name it.' },

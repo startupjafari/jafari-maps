@@ -256,11 +256,34 @@ impl App {
 
     fn brief(&self, org: &str, who: &Reader, plan: &BriefPlan, t: i64) -> anyhow::Result<Value> {
         let (objects, skipped) = self.brief_objects(org, who, plan)?;
+        let mut out = self.around(org, who, &objects, t)?;
+        out["objects"] = json!(objects.len());
+        out["skipped_layers"] = json!(skipped);
+        Ok(out)
+    }
+
+    /// Blocking. The weather of the day and the events near one place.
+    pub fn around_point(
+        &self,
+        org: &str,
+        who: &Reader,
+        name: &str,
+        at: [f64; 2],
+        t: i64,
+    ) -> anyhow::Result<Value> {
+        let object = Object {
+            name: name.to_owned(),
+            shape: Shape::Point(at),
+        };
+        self.around(org, who, &[object], t)
+    }
+
+    fn around(&self, org: &str, who: &Reader, objects: &[Object], t: i64) -> anyhow::Result<Value> {
         let mut events = Vec::new();
         let mut forecast = None;
         if let Some(engine) = &self.engine {
             let sources = self.layer_state()?.sources_for(org, who);
-            forecast = weather(engine, &sources, &objects, t)?;
+            forecast = weather(engine, &sources, objects, t)?;
             for (kind, km, days) in AROUND {
                 let ask = Ask {
                     kinds: vec![kind],
@@ -283,13 +306,12 @@ impl App {
                             "status": p.source.status, "fetched": v.map(|v| crate::api::time(v.fetched))})
                     })
                     .collect();
-                let (count, list) = hits(&objects, &parts.iter().collect::<Vec<_>>(), km);
+                let (count, list) = hits(objects, &parts.iter().collect::<Vec<_>>(), km);
                 events.push(json!({"kind": kind, "radius_km": km, "days": days,
                     "objects": count, "hits": list, "sources": by}));
             }
         }
-        Ok(json!({"objects": objects.len(), "skipped_layers": skipped,
-            "weather": forecast, "events": events}))
+        Ok(json!({"weather": forecast, "events": events}))
     }
 
     /// Blocking. Makes the briefs whose hour has come; returns how many. After

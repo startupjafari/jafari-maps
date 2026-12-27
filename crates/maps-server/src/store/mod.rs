@@ -438,6 +438,7 @@ pub const SESSION_MAX: i64 = 30 * 86_400;
 
 pub trait Store:
     crate::events::store::EventStore
+    + crate::desk::store::DeskStore
     + crate::outbox::store::OutboxStore
     + crate::outbox::duty::DutyStore
     + Send

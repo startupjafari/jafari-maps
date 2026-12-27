@@ -12,6 +12,8 @@ interface Me {
   accuracy: number;
 }
 const me = createStore<Me>({ position: null, accuracy: 0 });
+/** Only when it is known already: nobody is asked. */
+export const whereAmI = () => me.get().position;
 export const useMe = <R>(select: (s: Me) => R) => useStore(me, select);
 
 /** Only when it is known already: nobody is asked. */

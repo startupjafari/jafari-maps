@@ -4,6 +4,7 @@ import { ArrowUp, Download, FileText, Pause, Play, RotateCcw, SkipForward, Spark
 import { type CSSProperties, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLang } from '../../i18n';
 import { nanoDict } from '../../i18n/nano';
+import { selfDict } from '../../i18n/nano-self';
 import { keepDict } from '../../i18n/nano-story';
 import { num } from '../../i18n/plural';
 import { api } from '../../lib/api';
@@ -14,12 +15,15 @@ import { dropReport, useReport } from '../report/store';
 import AnswerCard from './AnswerCard';
 import { type Fact, factText } from './facts';
 import FilmPanel from './FilmPanel';
+import Foot from './Foot';
 import { isFilming, useFilm } from './film-store';
 import KeepButtons, { SavedList } from './KeepButtons';
 import Next from './Next';
 import { samplesOf } from './samples';
 import { again, closeNano, halt, isMoving, leaveShow, openLinked, pause, show, skip } from './show';
 import OwnFile, { OwnOnMap, OwnPlate } from './OwnFile';
+import { loadDesk, useDesk } from './self-desk';
+import Steps from './Steps';
 import { nano, type Stop, useNano } from './store';
 import VoiceButtons, { VoiceSwitch } from './VoiceButtons';
 import Waiting from './Waiting';
@@ -44,11 +48,13 @@ export default function NanoOnMap() {
 function Nano() {
   const phase = useNano((s) => s.phase);
   const answer = useNano((s) => s.answer);
+  const steps = useNano((s) => s.steps !== null);
   const d = nanoDict[useLang()];
   useEffect(followCatalog, []);
   useEffect(() => {
     // Wakes the model while the request is being written.
     api<{ ready: boolean }>('/assistant').then((a) => nano.set({ down: !a.ready }), () => nano.set({ down: true }));
+    void loadDesk();
     return () => {
       leaveShow();
       dropReport();
@@ -75,6 +81,7 @@ function Nano() {
       {busy && <Waiting />}
       <div className="nano__body">
         <div className="nano__panel">
+          {steps && <Steps />}
           {!busy && <WatchPlate />}
           {busy ? null : answer ? <AnswerCard answer={answer} /> : phase === 'show' || phase === 'done' ? <Words /> : null}
           {!busy && (phase === 'idle' || phase === 'done') && <OwnPlate />}
@@ -89,6 +96,7 @@ function Ask() {
   const lang = useLang();
   const d = nanoDict[lang];
   const { problem, down, phase, ms, draft } = useNano((s) => s);
+  const journal = useDesk((s) => s.journal);
   const [text, setText] = useState(() => draft || misheard());
   useEffect(() => void (draft && setText(draft)), [draft]);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -149,6 +157,7 @@ function Ask() {
         </button>
         <IconButton label={d.close} icon={X} onClick={closeNano} />
       </form>
+      {journal && phase === 'idle' && <p className="nano__note">{selfDict[lang].journalOn}</p>}
       {phase === 'idle' && (
         <>
           <SavedList />
@@ -212,6 +221,7 @@ function Words() {
           {there && stop.note && <p className="nano__source">{stop.note}</p>}
         </>
       )}
+      <Foot />
       {making.step && <p className="nano__making" role="status">{making.step === 'ready' ? d.pdf.ready : making.step === 'failed' ? d.pdf.failed : d.pdf[making.step]}</p>}
       </div>
       <div className="nano__do">

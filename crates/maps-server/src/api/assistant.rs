@@ -2,12 +2,13 @@
 
 use super::sources::blocking;
 use crate::App;
+use crate::auth::Principal;
 use crate::error::{ApiError, ApiResult, Body};
 use crate::nano::{Before, TIMEOUT, WAKE, plain};
 use crate::store::now;
-use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -25,7 +26,14 @@ pub(super) fn unavailable() -> ApiError {
 
 /// Whether there is somebody to ask. The model is woken by the way: until the
 /// request is written, it is there.
-pub async fn about(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
+pub async fn about(
+    State(app): State<Arc<App>>,
+    Extension(p): Extension<Principal>,
+) -> ApiResult<Json<Value>> {
+    // For whom it is closed, there is nobody to ask.
+    if app.check_skill(&p, "/api/v1/assistant/plan").await.is_err() {
+        return Ok(Json(json!({ "ready": false })));
+    }
     let ready = blocking(&app, |app| Ok(app.nano.as_ref().is_some_and(|n| n.ready()))).await?;
     if ready && app.nano.as_ref().is_some_and(|n| n.cold(now())) {
         let app = app.clone();

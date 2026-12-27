@@ -1,9 +1,10 @@
 import { Button, Dialog, State } from '@jafari/maps-ui';
-import { KeyRound, LibraryBig, LogIn, PackageCheck, Radio, ScrollText, Send, ShieldAlert, Users } from 'lucide-react';
+import { KeyRound, LibraryBig, LogIn, PackageCheck, Radio, ScrollText, Send, ShieldAlert, Sparkles, Users } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { useLang, useT } from '../../i18n';
 import { channelsDict } from '../../i18n/channels';
 import { hubDict } from '../../i18n/hub';
+import { deskDict } from '../../i18n/nano-desk';
 import { type AdminTab, go, nav } from '../../lib/nav';
 import { isAdmin, useSession } from '../../lib/session';
 import { openAuth } from '../auth/store';
@@ -12,6 +13,7 @@ import { AuditTab } from './AuditTab';
 import { DataTab } from './DataTab';
 import { ChannelsTab } from './ChannelsTab';
 import { KeysTab } from './KeysTab';
+import { NanoTab } from './NanoTab';
 import { SourcesTab } from './sources/SourcesTab';
 import { UsersTab } from './UsersTab';
 import './admin.css';
@@ -23,6 +25,7 @@ const TABS = [
   { id: 'users', icon: Users, body: UsersTab },
   { id: 'keys', icon: KeyRound, body: KeysTab },
   { id: 'channels', icon: Send, body: ChannelsTab },
+  { id: 'nano', icon: Sparkles, body: NanoTab },
   { id: 'audit', icon: ScrollText, body: AuditTab },
 ] as const satisfies readonly { id: AdminTab; icon: unknown; body: unknown }[];
 
@@ -31,7 +34,7 @@ export default function Admin({ tab }: { tab: AdminTab }) {
   const t = useT();
   const user = useSession((s) => s.user);
   const lang = useLang();
-  const names = { ...t.admin.tabs, hub: hubDict[lang].tab, channels: channelsDict[lang].tab };
+  const names = { ...t.admin.tabs, hub: hubDict[lang].tab, channels: channelsDict[lang].tab, nano: deskDict[lang].tab };
   const { id: open, body: Body } = TABS.find((x) => x.id === tab)!;
   const strip = useRef<HTMLElement>(null);
   useEffect(() => {

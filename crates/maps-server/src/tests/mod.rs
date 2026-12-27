@@ -12,6 +12,7 @@ mod client;
 mod content;
 mod contract;
 mod data_center;
+mod desk;
 mod directory;
 mod duty;
 mod embed;

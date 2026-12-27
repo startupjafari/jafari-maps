@@ -5,7 +5,7 @@ use crate::api::{
     account, analytics, answer, around, assistant, catalog, data_center, fields, geo, ground, hub,
     manage, personal, reach, sites, sources, statistics, system, updates, voice, world,
 };
-use crate::api::{arrivals, briefs, channels, duty, embed, events, live, tracks};
+use crate::api::{arrivals, briefs, channels, desk, duty, embed, events, live, tracks};
 use crate::auth::{Access, guard};
 use crate::store::{Role, Scope};
 use axum::Router;
@@ -46,6 +46,8 @@ const LISTEN: &str = "/api/v1/voice/listen";
 
 /// Up to 1000 points.
 const POINTS: &str = "/api/v1/tracks/points";
+
+const COMMAND: &str = "/api/v1/assistant/commands/{id}";
 
 pub fn routes() -> Vec<Route> {
     let mut all = main_routes();
@@ -175,7 +177,11 @@ fn main_routes() -> Vec<Route> {
         role: Role::Owner,
         change: true,
     };
-    let (viewer, admin) = (User(Role::Viewer), User(Role::Admin));
+    let (viewer, editor, admin) = (User(Role::Viewer), User(Role::Editor), User(Role::Admin));
+    let ask = Access::Org {
+        role: Role::Viewer,
+        scope: Scope::Search,
+    };
     vec![
         route(GET, "/healthz", Open, system::healthz),
         route(GET, "/readyz", Open, system::readyz),
@@ -227,6 +233,27 @@ fn main_routes() -> Vec<Route> {
         route(GET, "/api/v1/assistant", card, assistant::about),
         route(POST, "/api/v1/assistant/plan", search, assistant::plan),
         route(POST, "/api/v1/assistant/answer", search, answer::answer),
+        route(GET, "/api/v1/assistant/desk", card, desk::about),
+        route(POST, "/api/v1/assistant/ask", ask, desk::ask),
+        route(GET, "/api/v1/assistant/rules", admin, desk::rules),
+        route(PUT, "/api/v1/assistant/rules", admin, desk::rules_set),
+        route(GET, "/api/v1/assistant/commands", viewer, desk::commands),
+        route(
+            POST,
+            "/api/v1/assistant/commands",
+            editor,
+            desk::command_create,
+        ),
+        route(PUT, COMMAND, editor, desk::command_replace),
+        route(DELETE, COMMAND, editor, desk::command_delete),
+        route(POST, "/api/v1/assistant/journal", card, desk::journal_add),
+        route(GET, "/api/v1/assistant/journal", admin, desk::journal),
+        route(
+            DELETE,
+            "/api/v1/assistant/journal",
+            admin,
+            desk::journal_clear,
+        ),
         route(GET, "/api/v1/voice", card, voice::about),
         route(POST, LISTEN, search, voice::listen),
         route(POST, "/api/v1/voice/speak", search, voice::speak),

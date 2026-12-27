@@ -3,12 +3,13 @@ import { t } from '../../i18n';
 import { talkDict } from '../../i18n/nano-talk';
 import { className } from '../../i18n/classes';
 import { nanoDict } from '../../i18n/nano';
+import { selfDict } from '../../i18n/nano-self';
 import { mindDict } from '../../i18n/nano-mind';
-import { getRoute, isAbort, nearestSettlement, type Route } from '../../lib/api';
+import { ApiError, getRoute, isAbort, nearestSettlement, type Route } from '../../lib/api';
 import type { CatalogLayer } from '../../lib/catalog';
 import { datasets } from '../../lib/data';
 import { boundsOf, haversine, zoomFor } from '../../lib/geo';
-import { go, type LayerChoices, nav, refine, type Sky } from '../../lib/nav';
+import { go, type LayerChoices, type Nav, nav, refine, type Sky } from '../../lib/nav';
 import { settings } from '../../lib/settings';
 import { mapArea, mapState } from '../../map/controller';
 import { daylight } from '../atmosphere/store';
@@ -35,6 +36,7 @@ import { readLand } from './ask-land';
 import { readSheet } from './ask-sheet';
 import { readDeck } from './ask-deck';
 import { readSelf } from './ask-self';
+import './called';
 import { moveShots, WHOLE } from './camera';
 import { readDialogue, readTalk } from './dialogue';
 import { type Chosen, doubtIn, isChosen } from './doubt';
@@ -48,9 +50,11 @@ import { asQuestion } from './questions';
 import { makeRoom, panelRoom, roomFor } from './room';
 import { sampleOf } from './samples';
 import { type Ask, cleanText, portable } from './saved';
-import { nano, type Problem, START, type Stop } from './store';
+import { isClosed, mayTell, tellUnread } from './self-desk';
+import { nano, type Problem, prior, START, type State, type Steps, type Stop } from './store';
 import { turn } from './turn';
 import type { Chapter, Doing, Reader, Reel, Turn } from './turns';
+import { dropMapSteps, during, type Step } from './undo';
 import { hushShow, isSpeaking } from './voice-speak';
 
 /** Layers of a topic, the best first. Those a server does not have or that are empty are left out. */
@@ -93,9 +97,15 @@ let run: AbortController | null = null;
 let playing: Playback | null = null;
 /** Turns while it is looked for. */
 let turner: Playback | null = null;
+/** How often the camera was led to something: a wait on the planet is not one. */
+let led = 0;
 let skipping = false;
 /** What was on the map before the shows. */
 let before: { layers: LayerChoices; sky: Sky } | null = null;
+
+/** Inside of a request `before` is the last request. */
+const before0 = () => before;
+const setBefore = (b: NonNullable<typeof before>) => void (before = { layers: b.layers, sky: b.sky });
 
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const wait = (ms: number, signal: AbortSignal) =>
@@ -166,6 +176,7 @@ async function play(p: Playback, signal: AbortSignal): Promise<boolean> {
   if (playing !== p) playing?.stop();
   skipping = false;
   playing = p;
+  led++;
   nano.set({ paused: false });
   const how = await p.done;
   if (playing === p) playing = null;
@@ -442,7 +453,8 @@ export function reel(): Reel | null {
 const fail = (problem: Problem) => nano.set({ phase: 'idle', problem, stops: [] });
 
 /** The first that knows the request takes it. */
-const READERS: readonly Reader[] = [readFilm, readSelf, readDeck, readWatch, readFleet, readRisk, readDay, readRoad, readSheet, readBiz, readMine, readOwn, readSite, readLand, readSky, readNear, readStory, readHistory];
+/** In the order in which they are asked; exported for the test of their time. */
+export const READERS: readonly Reader[] = [readFilm, readSelf, readDeck, readWatch, readFleet, readRisk, readDay, readRoad, readSheet, readBiz, readMine, readOwn, readSite, readLand, readSky, readNear, readStory, readHistory];
 /** What these find out is about the user: it is not passed on. */
 const OWN: ReadonlySet<Reader> = new Set([readWatch, readMine, readOwn, readFleet, readSheet, readBiz, readSelf]);
 /** These come after a doubt is cleared, and read what is meant instead of what was said. */
@@ -461,7 +473,8 @@ type Asked = Plan & { known?: readonly (Place | undefined)[]; light?: Light };
 
 /** From the words to the end of the show. `ready`: a plan or places that need no thinking. */
 /** `ask`: how it is kept, when that is known. `chosen`: what a name in it means, when that was asked. */
-export async function show(text: string, ready?: Asked | { names: string; list: readonly Known[] }, ask?: Ask, chosen?: Chosen) {
+/** `steps`: this is one of several orders of a request. */
+export async function show(text: string, ready?: Asked | { names: string; list: readonly Known[] }, ask?: Ask, chosen?: Chosen, steps: Steps | null = null) {
   const { map } = mapState.get();
   if (!map) return;
   leaveShow();
@@ -470,16 +483,19 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
   // Words of an example mean the same wherever they come from.
   ready ??= sampleOf(text);
   ask ??= { text, ...(ready && 'do' in ready && !sampleOf(text) && { plan: portable(ready) }) };
+  const picture = pictureOf(map, previous);
   asked = [text, ready, ask, chosen];
   turner = null;
   const said = nano.get();
+  prior.state = said;
+  const over = during(text);
   // What came from a file of the user is not passed on.
   const before = last && { ...last, stops: said.stops.filter((s) => !s.place?.facts), answer: said.answer?.own ? null : said.answer };
   const mine = new AbortController();
   run = mine;
   const { signal } = mine;
   const lang = settings.get().language;
-  nano.set({ ...START, open: true, down: nano.get().down, text, ask, phase: 'thinking' });
+  nano.set({ ...START, open: true, down: nano.get().down, text, ask, steps, phase: 'thinking' });
   document.documentElement.toggleAttribute('data-show', true);
   /** The rest is offered when the first thing is done. */
   const two = ready ? null : twoOf(wanted(text));
@@ -498,6 +514,8 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
     // What was added to the last request is what it is about: without it there is nothing new to show.
     const lost = plan.places.filter((_, i) => !found[i]);
     if (lost.length && (!places.length || known.length)) return fail({ missing: lost.join(', ') });
+    // The server refuses it anyway; here it is only said in words.
+    if (plan.do === 'route' && isClosed('routes')) return fail(shut());
     if (!dress(topic) && topic) return fail('noLayer');
     last = { text, plan, places, stops: [], answer: null };
 
@@ -616,6 +634,14 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
           if (!signal.aborted) exchange(p, facts);
         }));
       },
+      steps(list) {
+        void show(list[0]!, undefined, undefined, undefined, { list, at: 0, bad: [] });
+      },
+      lasting(change) {
+        const now = nav.get();
+        refine(change(now));
+        if (before0()) setBefore(change(before0()!));
+      },
       async again() {
         if (previous) void show(...previous);
         else doing.say('nothing');
@@ -646,7 +672,7 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
       asked = previous;
       if (said.stops.length || said.answer) lift(map, 'words');
       back();
-      nano.set({ ...said, open: true, phase: 'done', there: true, paused: false, problem: null, ms: null, down: nano.get().down });
+      nano.set({ ...said, steps, open: true, phase: 'done', there: true, paused: false, problem: null, ms: null, down: nano.get().down });
       document.documentElement.toggleAttribute('data-show', false);
     };
     /** A failure that was said stays said. */
@@ -716,7 +742,13 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
       await answerTo(question, doing);
       return finish();
     }
-    if (!read.plan) return (await answerFreely(doing)) ? finish() : fail('notUnderstood');
+    if (!read.plan) {
+      if (await answerFreely(doing)) return finish();
+      fail('notUnderstood');
+      // Only where the administrator keeps a journal, and the user is told of it.
+      if (mayTell(!!ask.own, text) && (await tellUnread(text)) && !signal.aborted) nano.set({ problem: { say: `${nanoDict[lang].notUnderstood} ${selfDict[lang].logged}` } });
+      return;
+    }
     asked = [text, read.plan, ask];
     // The least of a pause: a planet that only twitches is worse than one that turns.
     if (!ready) await wait(still() ? 0 : 500, signal);
@@ -725,9 +757,10 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
     if (signal.aborted) return;
     if (!(e instanceof Left)) console.error(e);
     // The map was taken by hand: what was said stays, and so does the map.
-    nano.set({ phase: nano.get().stops.length ? 'done' : 'idle', there: true, ...(!(e instanceof Left) && !nano.get().stops.length && { problem: 'notUnderstood' as const }) });
+    nano.set({ phase: nano.get().stops.length ? 'done' : 'idle', there: true, ...(!(e instanceof Left) && !nano.get().stops.length && { problem: e instanceof ApiError && e.code === 'skill_closed' ? shut() : ('notUnderstood' as const) }) });
   } finally {
     hurry();
+    over(picture.step(text));
     if (run === mine) {
       // Nothing was found to show: the map is where it was before the words.
       if (left && nano.get().problem && !nano.get().stops.length) map.flyTo(left);
@@ -735,6 +768,55 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
       document.documentElement.toggleAttribute('data-show', false);
     }
   }
+}
+
+const shut = (): Problem => {
+  const say = selfDict[settings.get().language];
+  return { say: `${say.skillClosed}. ${say.skillClosedText}` };
+};
+/** To the next of several orders; what came of the last one is remembered. */
+export function stepOn() {
+  const { steps, problem } = nano.get();
+  if (!steps || steps.at + 1 >= steps.list.length) return;
+  const at = steps.at + 1;
+  void show(steps.list[at]!, undefined, undefined, undefined, { ...steps, at, held: false, bad: problem ? [...steps.bad, steps.at] : steps.bad });
+}
+
+const SAME = ['layers', 'sky', 'hexes', 'panel', 'object', 'thing', 'here', 'flyer', 'via', 'profile', 'area', 'style', 'events'] as const satisfies readonly (keyof Nav)[];
+/** What the map and the panel are before a request, and how to have them again. */
+function pictureOf(map: JafariMap, askedBefore: typeof asked) {
+  const n = nav.get();
+  const kept = Object.fromEntries(SAME.map((k) => [k, n[k]])) as Partial<Nav>;
+  const { style, theme, language } = settings.get();
+  const camera = map.camera();
+  const said: State = nano.get();
+  const [times, was] = [led, { before, last, played }];
+  return {
+    /** `null`: nothing of it has changed. */
+    step(what: string): Step | null {
+      const now = nav.get();
+      const s = settings.get();
+      const dressed = SAME.some((k) => k !== 'panel' && JSON.stringify(now[k]) !== JSON.stringify(n[k]));
+      const looks = s.style !== style || s.language !== language;
+      if (led === times && !dressed && !looks) return null;
+      return {
+        what,
+        ...(!looks && { map: true as const }),
+        undo() {
+          refine(kept);
+          settings.set({ style, theme, language });
+          ({ before, last, played } = was);
+          asked = askedBefore;
+          dayAgain();
+          map.setOverlay(ROUTE, null);
+          const told = said.stops.length > 0 || !!said.answer;
+          if (said.open) lift(map, told ? 'words' : null);
+          if (led !== times) map.flyTo(camera);
+          nano.set({ ...said, open: true, steps: null, phase: told ? 'done' : 'idle', there: true, paused: false, problem: null });
+        },
+      };
+    },
+  };
 }
 
 /** A request of a link is run at once only when it is plainly a show: nothing of the user, no model and no file to be made. */
@@ -781,10 +863,11 @@ export function leaveShow() {
 }
 export function halt() {
   if (isFilming()) return dropFilm();
-  const { stops } = nano.get();
+  const { stops, steps } = nano.get();
   leaveShow();
   hushShow();
-  nano.set({ phase: stops.length ? 'done' : 'idle', there: true });
+  // Whoever stops a flight does not want the next one to begin.
+  nano.set({ phase: stops.length ? 'done' : 'idle', there: true, steps: steps && { ...steps, held: true } });
 }
 /** Closes it, and the map has again what it had before. */
 export function closeNano() {
@@ -796,6 +879,7 @@ export function closeNano() {
     map.setOverlay(ROUTE, null);
   }
   if (before) refine(before);
+  dropMapSteps();
   dayAgain();
   before = null;
   last = null;

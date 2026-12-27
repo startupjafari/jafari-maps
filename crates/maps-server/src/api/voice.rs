@@ -2,13 +2,14 @@
 
 use super::sources::blocking;
 use crate::App;
+use crate::auth::Principal;
 use crate::error::{ApiError, ApiResult, Body, Query};
 use crate::voice::{LANGS, Line, MAX_SPOKEN, samples};
-use axum::Json;
 use axum::extract::State;
 use axum::extract::rejection::BytesRejection;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
 use bytes::Bytes;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -51,7 +52,13 @@ async fn turn(line: &Line) -> ApiResult<[OwnedSemaphorePermit; 2]> {
     Ok([place, turn])
 }
 
-pub async fn about(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
+pub async fn about(
+    State(app): State<Arc<App>>,
+    Extension(p): Extension<Principal>,
+) -> ApiResult<Json<Value>> {
+    if app.check_skill(&p, "/api/v1/voice/listen").await.is_err() {
+        return Ok(Json(json!({ "listen": [], "unsure": [], "speak": [] })));
+    }
     let ((listen, unsure), speak) = tokio::try_join!(
         blocking(&app, |app| Ok(app.voice.hears())),
         blocking(&app, |app| Ok(app.voice.speaks())),

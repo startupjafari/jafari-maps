@@ -47,6 +47,7 @@ pub const CODES: &[(u16, &[&str])] = &[
             "origin_not_allowed",
             "scope_missing",
             "data_locked",
+            "skill_closed",
         ],
     ),
     (
@@ -112,6 +113,7 @@ pub const CODES: &[(u16, &[&str])] = &[
             "no_population_data",
             "no_border",
             "too_many",
+            "name_taken",
             "mail_not_allowed",
         ],
     ),

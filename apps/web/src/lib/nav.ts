@@ -6,7 +6,7 @@ import { createStore, useStore } from './store';
 export const EMBED = location.pathname === '/embed';
 
 export type Panel = 'search' | 'object' | 'thing' | 'here' | 'route' | 'layers' | 'measure' | 'places' | 'about' | 'stats' | 'weather' | 'analytics' | 'command' | 'flyer';
-export type AdminTab = 'updates' | 'sources' | 'hub' | 'users' | 'keys' | 'channels' | 'audit';
+export type AdminTab = 'updates' | 'sources' | 'hub' | 'users' | 'keys' | 'channels' | 'nano' | 'audit';
 
 /** Something that moves: a satellite by its catalogue number, an aircraft by the address of its transponder, a ship by its MMSI. */
 export interface Flyer {
@@ -79,7 +79,7 @@ const COMING: ReadonlySet<Panel | AdminTab> = new Set();
 const PANELS = (['search', 'object', 'thing', 'here', 'route', 'layers', 'measure', 'places', 'about', 'stats', 'weather', 'analytics', 'command', 'flyer'] satisfies Panel[]).filter((p) => !COMING.has(p));
 const PROFILES: readonly Profile[] = ['car', 'truck', 'foot', 'bicycle'];
 const AVOID: readonly Avoid[] = ['motorway', 'unpaved', 'ferry', 'toll'];
-const ADMIN = (['updates', 'sources', 'hub', 'users', 'keys', 'channels', 'audit'] satisfies AdminTab[]).filter((x) => !COMING.has(x));
+const ADMIN = (['updates', 'sources', 'hub', 'users', 'keys', 'channels', 'nano', 'audit'] satisfies AdminTab[]).filter((x) => !COMING.has(x));
 export const MAP_STYLES = ['midnight', 'light', 'satellite', 'tactical', 'terrain', 'mono'] as const satisfies readonly MapStyle[];
 export const MAX_POINTS = 25;
 /** As many as the server answers for at once. */
