@@ -79,7 +79,8 @@ pub fn extend(
     match added {
         Addition::Models(id, path, source) => {
             ensure!(plain(&id), "the name {id:?}");
-            tiles3d::Set::open(path)?.check()?;
+            let set = tiles3d::Set::open(path).with_context(|| path.display().to_string())?;
+            set.check()?;
             b.source(source);
             b.file(&models_file(&id), "", |to| copy(path, to))?;
         }
@@ -94,7 +95,8 @@ pub fn extend(
                 let mut zooms = None;
                 b.file(&layer_file(&info.id, frame, "pmtiles"), "", |to| {
                     if is(path, "mbtiles") {
-                        mbtiles::to_pmtiles(path, to)?;
+                        mbtiles::to_pmtiles(path, to)
+                            .with_context(|| path.display().to_string())?;
                     } else {
                         copy(path, to)?;
                     }
@@ -131,7 +133,7 @@ pub fn extend(
 }
 
 fn map(info: Info, path: &Path, body: &'static geocore::Body) -> Result<Layer> {
-    let raster = Raster::open(path, body)?;
+    let raster = Raster::open(path, body).with_context(|| path.display().to_string())?;
     let (classes, range, paint) = match &info.legend {
         Some(Legend::Classes { .. }) => (true, (0.0, 1.0), Paint::Legend),
         Some(Legend::Ramp { stops, .. }) => {

@@ -109,6 +109,9 @@ struct Build {
     /// The deepest zoom of the heights; by default as deep as the sources go.
     #[arg(long, value_name = "ZOOM", value_parser = clap::value_parser!(u8).range(4..=13))]
     terrain_zoom: Option<u8>,
+    /// Do not make the new version the current one.
+    #[arg(long)]
+    no_activate: bool,
 }
 
 #[derive(clap::Args)]
@@ -127,14 +130,8 @@ struct Export {
     #[arg(long, default_value_t = 5760, value_parser = clap::value_parser!(u32).range(256..=131_072))]
     width: u32,
     /// West, south, east and north in degrees, for 3D Tiles and GeoTIFF.
-    #[arg(
-        long,
-        value_name = "W,S,E,N",
-        value_delimiter = ',',
-        num_args = 4,
-        allow_hyphen_values = true
-    )]
-    area: Option<Vec<f64>>,
+    #[arg(long, value_name = "W,S,E,N", value_parser = area, allow_hyphen_values = true)]
+    area: Option<Area>,
     /// How many times 3D Tiles are halved at most.
     #[arg(long, default_value_t = 6, value_parser = clap::value_parser!(u8).range(0..=16))]
     levels: u8,
@@ -183,6 +180,30 @@ struct List {
 
 fn tier(s: &str) -> Result<Tier, String> {
     s.parse().map_err(|_| "small, standard, full".to_owned())
+}
+
+/// West, south, east, north.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Area([f64; 4]);
+
+fn area(s: &str) -> Result<Area, String> {
+    let all: Vec<f64> = (s.split(','))
+        .map_while(|n| n.trim().parse().ok())
+        .collect();
+    match all[..] {
+        [w, s_, e, n]
+            if s.split(',').count() == 4
+                && (-180.0..=180.0).contains(&w)
+                && w < e
+                && e <= 180.0
+                && (-90.0..=90.0).contains(&s_)
+                && s_ < n
+                && n <= 90.0 =>
+        {
+            Ok(Area([w, s_, e, n]))
+        }
+        _ => Err("W,S,E,N: -180 ≤ W < E ≤ 180, -90 ≤ S < N ≤ 90".to_owned()),
+    }
 }
 
 fn frame(s: &str) -> Result<Frame, String> {
@@ -398,6 +419,7 @@ fn build(data: &Path, sources: &Path, o: &Build) -> Result<()> {
         work: o.work.as_deref(),
         version: &version,
         terrain_zoom: o.terrain_zoom,
+        activate: !o.no_activate,
     };
     let (dir, m) = recipe::build(&options, science, &told())?;
     for (name, f) in &m.files {
@@ -475,10 +497,7 @@ fn export(data: &Path, o: &Export) -> Result<()> {
         !to.exists(),
         tr!(kk: "{shown} файлы бар ғой", ru: "файл {shown} уже есть", en: "{shown} exists already")
     );
-    let area = match o.area.as_deref() {
-        Some(&[w, s, e, n]) => [w, s, e, n],
-        _ => [-180.0, -90.0, 180.0, 90.0],
-    };
+    let Area(area) = o.area.unwrap_or(Area([-180.0, -90.0, 180.0, 90.0]));
     match ending(to).as_str() {
         kind @ ("pmtiles" | "mbtiles") => {
             let l = described(&dir, what)?;
@@ -653,4 +672,27 @@ fn list(data: &Path, o: &List) -> Result<()> {
         println!("  {} — {}", l.source.attribution, l.source.license);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_area_is_four_numbers_on_the_body() {
+        assert_eq!(area("-25,5, -15,15"), Ok(Area([-25.0, 5.0, -15.0, 15.0])));
+        for bad in [
+            "",
+            "1,2,3",
+            "1,2,3,4,5",
+            "1,2,x,4",
+            "10,0,-10,5",
+            "0,5,5,-5",
+            "0,0,200,5",
+            "0,0,NaN,5",
+            "0,-91,5,5",
+        ] {
+            assert!(area(bad).is_err(), "{bad}");
+        }
+    }
 }

@@ -97,7 +97,7 @@ dorsum, catena, promontorium, planet_feature` (прочее; тип хранит
 ## 7. Загрузка, сборка, автономность
 
 `crates/planet` (новый): каталог продуктов, загрузка, проверка, чтение PDS3/PDS4 IMG, GeoTIFF/COG, пересчёт проекций и рамок, пирамиды, запись файлов раздела 2, манифест. `crates/tilepack` (новый): PMTiles v3, MBTiles,
-COG, экспорт 3D Tiles. Команды — `jmaps moon {plan,fetch,import,build,check,layers}`; `plan` честно называет размер до загрузки. Пакеты — прежние `.jmp` (подпись Ed25519, BLAKE3, разница версий), новые имена файлов туда входят.
+COG, экспорт 3D Tiles. Команды — `jmaps moon {plan,fetch,import,build,check,export,add,layers}`; `plan` честно называет размер до загрузки. Пакеты — прежние `.jmp` (подпись Ed25519, BLAKE3, разница версий), новые имена файлов туда входят.
 Без сети работает всё, кроме `fetch`.
 
 **Продукты по ступеням** (`jmaps moon fetch --tier`): `small` — до 600 МБ загрузки в сумме, вся Луна грубо; `standard` — мозаики 100 м, LOLA 118 м и полярные; `full` — местные снимки NAC и DTM. Всё выше `small` — **только после «да» владельца**.
