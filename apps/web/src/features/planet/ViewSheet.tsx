@@ -6,18 +6,30 @@ import { num } from '../../i18n/plural';
 import { go, useNav } from '../../lib/nav';
 import { useStore } from '../../lib/store';
 import { cameraStore, mapArea } from '../../map/controller';
+import { Choice } from '../Choice';
 import { Sheet } from '../Sheet';
-import { useBody, useWords, whole } from './body';
+import { say } from './api';
+import { baseOf, useBody, useWords, whole } from './body';
+import { groupIcon } from './groups';
+import { Details, Fold } from './LayerDetails';
+import { Moment } from './Moment';
 import { able, useBodyMap } from './sdk';
 import { FlyOver, LookAtEarth } from './Stand';
+import { putBase } from './store';
+import { useAmount } from './words';
 
-/** Globe or plane, the sides of the body the eye does not reach by itself, and flights. */
+/** The picture of the ground, the light on it, globe or plane, the sides of the body the eye does not reach by itself, and flights. */
 export default function ViewSheet({ onClose }: { onClose(): void }) {
   const c = useWords();
   const lang = useLang();
   const map = useBodyMap();
   const flies = able(map, 'flight') || able(map, 'setBodyInSky');
-  const { dataset, id } = useBody();
+  const { dataset, id, layers } = useBody();
+  const amount = useAmount();
+  const chosen = useNav((n) => n.bodyLayers);
+  const [more, setMore] = useState(false);
+  const bases = layers.filter((l) => l.base);
+  const base = baseOf(layers, chosen);
   const flat = useNav((n) => n.flat);
   const [times, setTimes] = useState(() => map?.relief().exaggeration ?? 1);
   const at = useStore(cameraStore, (x) => `${x.center[0].toFixed(2)} ${x.center[1].toFixed(2)}`).split(' ').map(Number) as [number, number];
@@ -26,6 +38,24 @@ export default function ViewSheet({ onClose }: { onClose(): void }) {
   const show = (lon: number, lat: number, zoom = far.zoom) => map?.flyTo({ ...far, center: [lon, lat], zoom });
   return (
     <Sheet id="view" title={c.view.title} onClose={onClose}>
+      {base && (
+        <section className="themes">
+          <h3>{c.layers.base}</h3>
+          {bases.length > 1 && (
+            <Choice
+              rows
+              label={c.layers.base}
+              value={base.id}
+              onChange={(x) => putBase(bases.find((l) => l.id === x)!, layers)}
+              items={bases.map((l) => ({ id: l.id, label: say(l.names, lang, l.id), hint: l.resolution_m ? c.layers.perPixel(amount(l.resolution_m, 'm')) : undefined, icon: groupIcon(l.group) }))}
+            />
+          )}
+          <Fold label={c.layers.about(say(base.names, lang, base.id))} open={more} onOpen={() => setMore(!more)}>
+            <Details layer={base} on />
+          </Fold>
+        </section>
+      )}
+      <Moment />
       <div className="section">
         <h3>{c.view.shape}</h3>
         <Segmented

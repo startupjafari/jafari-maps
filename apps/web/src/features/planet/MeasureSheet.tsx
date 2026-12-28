@@ -1,17 +1,20 @@
 import type { LngLat } from '@jafari/maps';
-import { Button, Note, Segmented, Skeleton } from '@jafari/maps-ui';
-import { ChartSpline, CircleDot, Crosshair, Pentagon, Ruler, Trash2, Undo2 } from 'lucide-react';
-import { useMemo } from 'react';
+import { Button, Note, Segmented, Skeleton, toast } from '@jafari/maps-ui';
+import { ChartSpline, CircleDot, Crosshair, Layers, Pentagon, Ruler, Trash2, Undo2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { useLang, useT } from '../../i18n';
 import { useLoad } from '../../lib/data';
+import { explain } from '../../lib/errors';
 import { useFormat } from '../../lib/format';
+import { go } from '../../lib/nav';
 import { freeCentre, useMapClick } from '../../map/controller';
+import { addLayer } from '../places/layers';
 import { Elevation } from '../route/Elevation';
 import { Failure } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { type Measured, measure, say } from './api';
 import { useBody, useWords } from './body';
-import { curved, distance } from './geo';
+import { circle, curved, distance } from './geo';
 import { Relief3d } from './Relief3d';
 import { addPoint, crosses, type Kind, LEAST, ruler, setKind, useRuler } from './ruler';
 import { useAmount } from './words';
@@ -23,13 +26,31 @@ const PAUSE = 250;
 export default function MeasureSheet({ onClose }: { onClose(): void }) {
   const t = useT();
   const c = useWords();
+  const f = useFormat();
+  const { radius } = useBody();
   const { kind, points } = useRuler();
+  const [busy, setBusy] = useState(false);
   useMapClick((e) => {
     addPoint(e.lngLat);
     return true;
   });
   const crossing = useMemo(() => kind === 'area' && crosses(points), [kind, points]);
   const ready = points.length >= LEAST[kind] && !crossing;
+  const save = async () => {
+    setBusy(true);
+    try {
+      // With the turns of the shortest arcs in it: another program would join the corners by straight lines.
+      const ring = kind === 'crater' ? circle(points[0]!, distance(points[0]!, points[1]!, radius), radius) : kind === 'area' ? curved([...points, points[0]!]) : null;
+      const geometry = ring ? { type: 'Polygon' as const, coordinates: [ring] } : { type: 'LineString' as const, coordinates: curved(points) };
+      await addLayer(t.measure.layerName(f.date(Date.now())), { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry }] });
+      ruler.set({ points: [] });
+      go({ panel: 'places' });
+    } catch (e) {
+      toast(explain(e).title, { tone: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <Sheet id="measure" title={t.measure.title} onClose={onClose} snap="half">
       <div className="section">
@@ -41,6 +62,9 @@ export default function MeasureSheet({ onClose }: { onClose(): void }) {
         <div className="tiles">
           <Button icon={Crosshair} onClick={() => addPoint(freeCentre())}>
             {t.measure.atCenter}
+          </Button>
+          <Button icon={Layers} loading={busy} disabled={!ready} onClick={save}>
+            {t.measure.saveLayer}
           </Button>
           <Button icon={Undo2} disabled={!points.length} onClick={() => ruler.set({ points: points.slice(0, -1) })}>
             {t.measure.undo}

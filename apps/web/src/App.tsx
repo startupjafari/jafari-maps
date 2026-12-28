@@ -297,7 +297,7 @@ function Stage() {
         {t.app.skip}
       </a>
       {EMBED ? <Whole /> : <Console earth={here === null} />}
-      <main className="stage" data-going={going || undefined} {...(here === null ? drag : {})}>
+      <main className="stage" data-going={going || undefined} {...drag}>
         <h1 className="jm-sr">{t.app.name}</h1>
         <div id="map" ref={container} className="map" />
         <MapNotices earth={here === null} failed={!worldNow() && error ? { error, retry: wanted.reload } : null} />
@@ -310,7 +310,7 @@ function Stage() {
           </Suspense>
         )}
         {!EMBED && <NextWorld />}
-        {here === null && dropping && (
+        {dropping && (
           <div className="drop">
             <FileUp size={28} aria-hidden />
             {t.layers.drop}

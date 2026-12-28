@@ -117,6 +117,8 @@ describe('another body', () => {
     expect(parse('#body=earth&p=about')).toMatchObject({ body: null, panel: 'about' });
     expect(parse('#body=..%2F&p=about').body).toBeNull();
     expect(parse('#p=missions').panel).toBeNull();
+    expect(parse('#body=moon&p=missions').panel).toBe('missions');
+    expect(parse('#body=moon&p=time').panel).toBe('view');
   });
   it('gives the Earth back as it was left', () => {
     const camera = { center: [76.9, 43.2] as [number, number], zoom: 12, bearing: 0, pitch: 0 };

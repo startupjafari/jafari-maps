@@ -11,11 +11,12 @@ import { useBody, useWords } from './body';
 import { craftAt, since, until } from './ephemeris';
 import { curved } from './geo';
 import { useMoment } from './moment';
+import { LANDINGS, orbitKey, TRACKS } from './store';
 
-/** Which one the list has open, and whose ways around the body are drawn. */
-export const chosen = createStore<{ id: string | null; orbits: readonly string[] }>({ id: null, orbits: [] });
+/** Which one the list has open. */
+export const chosen = createStore<{ id: string | null }>({ id: null });
 
-/** Asked for when the sheet opens: the names of the landings are on the map without it. */
+/** Asked for when it is needed: some names of landings are on the map without it. */
 export function useMissions(on = true): Loaded<Missions> {
   const { id, dataset, missions } = useBody();
   return useLoad(on && missions ? `${id} ${dataset.version}` : null, (s) => kept(id, dataset.version, s));
@@ -51,16 +52,21 @@ export function MissionsOnBody() {
   const lang = useLang();
   const c = useWords();
   const colors = useMapColors();
-  const open = useNav((n) => n.panel === 'missions');
-  const { data } = useMissions(open);
-  const { id, orbits } = useStore(chosen, (s) => s);
+  const landings = useNav((n) => LANDINGS in n.bodyLayers);
+  const tracks = useNav((n) => TRACKS in n.bodyLayers);
+  // Without its layer only the one that is open in the list stands on the map.
+  const listed = useNav((n) => n.panel === 'missions' || n.panel === 'layers');
+  const picked = useStore(chosen, (s) => s.id);
+  const id = listed ? picked : null;
+  const { data } = useMissions(landings || tracks || id !== null);
+  const layers = useNav((n) => n.bodyLayers);
   const { sky, radius } = useBody();
   const at = useMoment();
-  const flying = useMemo(() => (sky.data?.orbits ?? []).filter((o) => orbits.includes(o.id)).flatMap((o) => ({ o, way: orbitLine(o, at, radius) })), [sky.data, orbits, at, radius]);
+  const flying = useMemo(() => (sky.data?.orbits ?? []).filter((o) => orbitKey(o.id) in layers).flatMap((o) => ({ o, way: orbitLine(o, at, radius) })), [sky.data, layers, at, radius]);
   usePins(flying.flatMap(({ o, way }): PinSpec[] => (way ? [{ key: `o/${o.id}`, position: way.now, kind: 'track', label: `${say(o.names, lang, o.id)}: ${c.missions.above}` }] : [])));
   // A drawn point with a name, and the names of the map step around both. The keyboard has the list of the sheet.
   // The chosen one goes first: its name stays wherever it is crowded.
-  const sites = useMemo(() => (open && data ? [...data.landings].sort((a, b) => +(b.id === id) - +(a.id === id) || a.rank - b.rank) : []), [open, data, id]);
+  const sites = useMemo(() => (data ? data.landings.filter((l) => landings || l.id === id).sort((a, b) => +(b.id === id) - +(a.id === id) || a.rank - b.rank) : []), [landings, data, id]);
   const map = useMap();
   useOverlay(
     SITES,
@@ -82,15 +88,16 @@ export function MissionsOnBody() {
   }, [sites]);
   useHoverName(map, (p) => (map ? nameOf(siteAt(map, p, 3), lang) : null), () => sites.length > 0, sites);
   // The map has signs of its own for some of the landings.
-  const points = sites.length > 0;
+  const points = landings && sites.length > 0;
   useEffect(() => {
     if (!map || !points) return;
     map.setClassOpacity(['landing_site'], 0);
     return () => map.setClassOpacity(['landing_site'], 1);
   }, [map, points]);
+  const ways = useMemo(() => (data?.tracks ?? []).filter((x) => tracks || x.id === id), [data, tracks, id]);
   useOverlay(
     'body/tracks',
-    useMemo((): Overlay | null => (open && data?.tracks.length ? { type: 'line', coordinates: data.tracks.flatMap((x) => x.lines), color: colors.route, width: 3, order: 20, outline: { color: colors.casing, width: 1.5 } } : null), [open, data, colors]),
+    useMemo((): Overlay | null => (ways.length ? { type: 'line', coordinates: ways.flatMap((x) => x.lines), color: colors.route, width: 3, order: 20, outline: { color: colors.casing, width: 1.5 } } : null), [ways, colors]),
   );
   useOverlay(
     'body/orbits',

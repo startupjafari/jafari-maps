@@ -5,6 +5,14 @@ import type { BodyLayer } from './api';
 export const MOST_LAYERS = 5;
 
 const set = (layers: Record<string, number | null>) => refine({ bodyLayers: layers });
+/* What of the missions is on the map stands in the address beside the layers. */
+export const [LANDINGS, TRACKS] = ['landings', 'tracks'];
+export const orbitKey = (id: string) => `orbit-${id}`;
+export const turn = (ids: readonly string[], on: boolean) => {
+  const now = nav.get().bodyLayers;
+  if (ids.every((id) => id in now === on)) return;
+  set(on ? { ...now, ...Object.fromEntries(ids.map((id) => [id, now[id] ?? null])) } : Object.fromEntries(Object.entries(now).filter(([id]) => !ids.includes(id))));
+};
 /** One base for another; what lies over it stays. */
 export const putBase = (l: BodyLayer, all: readonly BodyLayer[]) => set({ [l.id]: null, ...Object.fromEntries(Object.entries(nav.get().bodyLayers).filter(([id]) => !all.some((x) => x.base && x.id === id))) });
 export const putOn = (l: BodyLayer) => set({ ...nav.get().bodyLayers, [l.id]: null });

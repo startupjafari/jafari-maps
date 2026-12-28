@@ -24,7 +24,7 @@ import { Quick } from './Quick';
 import { useStyleFlyout } from '../view/StyleFlyout';
 import { SearchField } from '../search/SearchField';
 
-const MODES: readonly { id: 'route' | 'layers' | 'places' | 'measure' | 'about'; icon: LucideIcon }[] = [
+export const MODES: readonly { id: 'route' | 'layers' | 'places' | 'measure' | 'about'; icon: LucideIcon }[] = [
   { id: 'route', icon: Route },
   { id: 'layers', icon: Layers },
   { id: 'places', icon: Bookmark },
@@ -58,26 +58,25 @@ export function Console({ earth }: { earth: boolean }) {
   );
 }
 
-function EarthModes() {
+/** A tool of the island: opens its sheet and closes it. */
+export function Mode({ id, icon: Icon, open }: { id: (typeof MODES)[number]['id']; icon: LucideIcon; open: boolean }) {
   const t = useT();
+  return (
+    <button type="button" id={`mode-${id}`} className="mode" aria-expanded={open} aria-controls={open ? 'sheet' : undefined} onClick={() => go({ panel: open ? null : (id satisfies Panel) })}>
+      <Icon size={20} aria-hidden />
+      <span>{t.modes[id]}</span>
+    </button>
+  );
+}
+
+function EarthModes() {
   const panel = useNav((n) => n.panel);
   const phone = usePhone();
   return (
     <>
       {!phone && <NanoButton tool />}
-      {MODES.map(({ id, icon: Icon }) => (
-        <button
-          key={id}
-          type="button"
-          id={`mode-${id}`}
-          className="mode"
-          aria-expanded={panel === id}
-          aria-controls={panel === id ? 'sheet' : undefined}
-          onClick={() => go({ panel: panel === id ? null : (id satisfies Panel) })}
-        >
-          <Icon size={20} aria-hidden />
-          <span>{t.modes[id]}</span>
-        </button>
+      {MODES.map(({ id, icon }) => (
+        <Mode key={id} id={id} icon={icon} open={panel === id} />
       ))}
     </>
   );

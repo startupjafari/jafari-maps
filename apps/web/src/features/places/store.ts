@@ -3,6 +3,7 @@ import { toast } from '@jafari/maps-ui';
 import { api } from '../../lib/api';
 import { explain } from '../../lib/errors';
 import { newId } from '../../lib/id';
+import { nav } from '../../lib/nav';
 import { session } from '../../lib/session';
 import { isLngLat, isObject, load, save } from '../../lib/storage';
 import { createStore, useStore } from '../../lib/store';
@@ -14,6 +15,8 @@ export interface Place {
   note: string;
   position: LngLat;
   color: ColorKey;
+  /** The body it is on; `null` is the Earth. */
+  body: string | null;
 }
 
 /** Fixed hex: these colours are also painted on the map and written to files. */
@@ -29,32 +32,49 @@ export type ColorKey = (typeof COLORS)[number]['key'];
 export const colorOf = (key: ColorKey) => COLORS.find((c) => c.key === key)!.value;
 const colorKey = (v: unknown): ColorKey => COLORS.find((c) => c.key === v)?.key ?? 'blue';
 
-const clean = (v: unknown): Place | null =>
-  isObject(v) && typeof v.id === 'string' && typeof v.name === 'string' && isLngLat(v.position)
-    ? { id: v.id, name: v.name, note: typeof v.note === 'string' ? v.note : '', position: v.position, color: colorKey(v.color) }
-    : null;
+/** The server keeps the name of a colour as it is given and leaves its meaning to us: `moon-blue` is blue and on the Moon.
+ *  So a place of another body is told from those of the Earth by every client that knows of bodies, and by the file of the browser. */
+const written = ({ body, color, ...rest }: Omit<Place, 'id'> & { id?: string }) => ({ ...rest, color: body ? `${body}-${color}` : color });
+const clean = (v: unknown): Place | null => {
+  if (!isObject(v) || typeof v.id !== 'string' || typeof v.name !== 'string' || !isLngLat(v.position)) return null;
+  const [, body = null, color] = /^(?:([a-z][a-z0-9-]*)-)?([a-z]+)$/.exec(String(v.color)) ?? [];
+  return { id: v.id, name: v.name, note: typeof v.note === 'string' ? v.note : '', position: v.position, color: colorKey(color), body };
+};
 const cleanAll = (v: unknown) => (Array.isArray(v) ? v.map(clean).filter((p) => p !== null) : []);
 
 interface State {
   /** Kept on the server; otherwise in this browser. */
   remote: boolean;
+  /** Of the body on the screen. */
   items: Place[] | null;
+  /** Of all bodies. */
+  all: Place[] | null;
   error: unknown;
   /** Places left in the browser after signing in. */
   leftover: Place[];
 }
 const readLocal = () => cleanAll(load('places', Array.isArray, []));
-export const places = createStore<State>({ remote: false, items: null, error: null, leftover: [] });
+export const places = createStore<State>({ remote: false, items: null, all: null, error: null, leftover: [] });
 export const usePlaces = <R>(select: (s: State) => R) => useStore(places, select);
+
+const here = (all: Place[] | null) => all?.filter((p) => p.body === nav.get().body) ?? null;
+const put = (all: Place[] | null) => ({ all, items: here(all) });
+let shown = nav.get().body;
+nav.subscribe(() => {
+  const { body } = nav.get();
+  if (body === shown) return;
+  shown = body;
+  places.set({ items: here(places.get().all) });
+});
 
 export async function loadPlaces() {
   const { user, status } = session.get();
   if (status === 'loading') return;
-  if (!user) return places.set({ remote: false, items: readLocal(), error: null, leftover: [] });
-  places.set({ remote: true, items: null, error: null, leftover: readLocal() });
+  if (!user) return places.set({ remote: false, ...put(readLocal()), error: null, leftover: [] });
+  places.set({ remote: true, ...put(null), error: null, leftover: readLocal() });
   try {
-    const items = cleanAll(await api<unknown>('/places'));
-    if (session.get().user?.id === user.id) places.set({ items });
+    const all = cleanAll(await api<unknown>('/places'));
+    if (session.get().user?.id === user.id) places.set(put(all));
   } catch (error) {
     if (session.get().user?.id === user.id) places.set({ error });
   }
@@ -67,33 +87,37 @@ session.subscribe(() => {
   void loadPlaces();
 });
 
-function commitLocal(items: Place[]) {
-  if (!save('places', items)) toast(t().places.saveFailed, { tone: 'error' });
-  places.set({ items });
+function commitLocal(all: Place[]) {
+  if (!save('places', all.map(written))) toast(t().places.saveFailed, { tone: 'error' });
+  places.set(put(all));
 }
 
-type Draft = Omit<Place, 'id'>;
+/** Without a body it is of the one on the screen. */
+type Draft = Omit<Place, 'id' | 'body'> & { body?: string | null };
 
-export async function addPlace(d: Draft): Promise<void> {
-  const { remote, items } = places.get();
-  if (!remote) return commitLocal([{ ...d, id: newId() }, ...(items ?? [])]);
-  const made = clean(await api<unknown>('/places', { method: 'POST', body: d }));
-  if (made) places.set({ items: [made, ...(places.get().items ?? [])] });
+export async function addPlace(draft: Draft): Promise<void> {
+  const { remote, all } = places.get();
+  const d = { ...draft, body: draft.body === undefined ? nav.get().body : draft.body };
+  if (!remote) return commitLocal([{ ...d, id: newId() }, ...(all ?? [])]);
+  const made = clean(await api<unknown>('/places', { method: 'POST', body: written(d) }));
+  if (made) places.set(put([made, ...(places.get().all ?? [])]));
 }
 
-export async function updatePlace(id: string, d: Draft): Promise<void> {
-  if (places.get().remote) await api(`/places/${id}`, { method: 'PATCH', body: d });
-  const items = (places.get().items ?? []).map((p) => (p.id === id ? { ...d, id } : p));
-  if (places.get().remote) places.set({ items });
-  else commitLocal(items);
+export async function updatePlace(id: string, draft: Draft): Promise<void> {
+  const body = draft.body === undefined ? (places.get().all?.find((p) => p.id === id)?.body ?? null) : draft.body;
+  const d = { ...draft, body };
+  if (places.get().remote) await api(`/places/${id}`, { method: 'PATCH', body: written(d) });
+  const all = (places.get().all ?? []).map((p) => (p.id === id ? { ...d, id } : p));
+  if (places.get().remote) places.set(put(all));
+  else commitLocal(all);
 }
 
 /** Without a word: for who tells of it in their own way. */
 export async function removePlaceQuietly(p: Pick<Place, 'id'>): Promise<void> {
   if (places.get().remote) await api(`/places/${p.id}`, { method: 'DELETE' });
-  const items = (places.get().items ?? []).filter((x) => x.id !== p.id);
-  if (places.get().remote) places.set({ items });
-  else commitLocal(items);
+  const all = (places.get().all ?? []).filter((x) => x.id !== p.id);
+  if (places.get().remote) places.set(put(all));
+  else commitLocal(all);
 }
 export async function removePlace(p: Place): Promise<void> {
   await removePlaceQuietly(p);
@@ -109,7 +133,7 @@ export async function moveToAccount() {
     const { id, ...draft } = p;
     await addPlace(draft);
     const left = places.get().leftover.filter((x) => x.id !== id);
-    save('places', left.length ? left : null);
+    save('places', left.length ? left.map(written) : null);
     places.set({ leftover: left });
   }
   toast(t().places.moved);

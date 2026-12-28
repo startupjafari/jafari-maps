@@ -9,10 +9,12 @@ import { useLoad } from '../../lib/data';
 import { go, useNav } from '../../lib/nav';
 import { copy, share } from '../../lib/share';
 import { cameraStore, type PinSpec, useMap, usePins } from '../../map/controller';
+import { SaveButton } from '../object/ObjectSheet';
 import { Failure } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { getValues, say } from './api';
 import { arrive, useBody, useWords } from './body';
+import { ReportButton } from './ReportButton';
 import { SkyHere } from './SkyHere';
 import { StandHere } from './Stand';
 import { useAmount, useReading } from './words';
@@ -51,6 +53,10 @@ function Here({ point, onClose }: { point: LngLat; onClose(): void }) {
         </>
       }
     >
+      <div className="pad actions">
+        <SaveButton position={point} name={place} />
+        <ReportButton at={point} name={place} />
+      </div>
       <StandHere at={point} />
       <dl className="facts">
         <div className="fact">

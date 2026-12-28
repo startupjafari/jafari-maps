@@ -3,7 +3,7 @@ import { t as dict } from '../../i18n';
 import { explain } from '../../lib/errors';
 import { boundsOf } from '../../lib/geo';
 import { eachPoint, FileError, LIMITS } from '../../lib/geofiles';
-import { go } from '../../lib/nav';
+import { go, nav } from '../../lib/nav';
 import { createStore } from '../../lib/store';
 import { framing, mapState } from '../../map/controller';
 import { importFile, type UserLayer } from './layers';
@@ -33,5 +33,8 @@ export async function openFiles(files: Iterable<File>) {
 }
 export const fitLayer = (l: UserLayer) => {
   const b = l.data && boundsOf(eachPoint(l.data));
-  if (b) mapState.get().map?.fitBounds(b, { padding: framing(48), maxZoom: 17 });
+  if (!b) return;
+  // The zoom of another body is counted otherwise.
+  if (nav.get().body) return void import('../planet/fit').then((m) => m.fitBox(b));
+  mapState.get().map?.fitBounds(b, { padding: framing(48), maxZoom: 17 });
 };

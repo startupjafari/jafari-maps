@@ -1,42 +1,44 @@
-import { Info, Layers, type LucideIcon, Rocket, Ruler, SunMoon, View } from 'lucide-react';
+import { IconButton } from '@jafari/maps-ui';
+import { ChartColumn, CloudSun, type LucideIcon, Palette } from 'lucide-react';
 import { createPortal } from 'react-dom';
-import { useT } from '../../i18n';
+import { useLang, useT } from '../../i18n';
+import { analyticsDict } from '../../i18n/analytics';
+import { weatherDict } from '../../i18n/weather';
 import { usePlace } from '../../lib/place';
 import { useFormat } from '../../lib/format';
 import { go, type Panel, useNav } from '../../lib/nav';
 import { useStore } from '../../lib/store';
 import { cameraStore, useMap } from '../../map/controller';
-import { toolSlot } from '../console/Console';
-import { useBody, useWords } from './body';
+import { Controls, Mode, MODES, toolSlot } from '../console/Console';
+import { useBody } from './body';
 import { distance, metresPerPixel } from './geo';
 
-const MODES = [
-  { id: 'view', icon: View },
-  { id: 'layers', icon: Layers },
-  { id: 'missions', icon: Rocket },
-  { id: 'time', icon: SunMoon },
-  { id: 'measure', icon: Ruler },
-  { id: 'about', icon: Info },
-] as const satisfies readonly { id: Panel; icon: LucideIcon }[];
-
-/** The tools of a body in the island where those of the Earth are. */
+/** The tools of the Earth in the same island and order. There are no roads and no addresses to build a route from. */
+const TOOLS = MODES.filter((m) => m.id !== 'route');
 export function BodyModes() {
-  const c = useWords();
   const slot = useStore(toolSlot, (s) => s.element);
   const panel = useNav((n) => n.panel);
-  const { missions } = useBody();
+  return slot && createPortal(TOOLS.map(({ id, icon }) => <Mode key={id} id={id} icon={icon} open={panel === id || (id === 'layers' && panel === 'missions')} />), slot);
+}
+
+/** The look, the weather and the numbers, where the Earth has them. */
+export function BodyControls() {
+  const t = useT();
+  const lang = useLang();
   return (
-    slot &&
-    createPortal(
-      MODES.filter((m) => m.id !== 'missions' || missions).map(({ id, icon: Icon }) => (
-        <button key={id} type="button" id={`mode-${id}`} className="mode" aria-expanded={panel === id} aria-controls={panel === id ? 'sheet' : undefined} onClick={() => go({ panel: panel === id ? null : id })}>
-          <Icon size={20} aria-hidden />
-          <span>{c.modes[id]}</span>
-        </button>
-      )),
-      slot,
-    )
+    <Controls>
+      <div className="controls__group controls__modes">
+        <Opens panel="view" icon={Palette} label={t.view.title} />
+        <Opens panel="weather" icon={CloudSun} label={weatherDict[lang].title} />
+        <Opens panel="analytics" icon={ChartColumn} label={analyticsDict[lang].title} />
+      </div>
+    </Controls>
   );
+}
+function Opens({ panel, icon, label }: { panel: Panel; icon: LucideIcon; label: string }) {
+  const map = useMap();
+  const open = useNav((n) => n.panel === panel);
+  return <IconButton id={`mode-${panel}`} label={label} icon={icon} disabled={!map} aria-pressed={open} aria-expanded={open} aria-controls={open ? 'sheet' : undefined} onClick={() => go({ panel: open ? null : panel })} />;
 }
 
 export function BodyPosition() {

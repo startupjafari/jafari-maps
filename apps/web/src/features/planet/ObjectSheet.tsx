@@ -9,6 +9,7 @@ import { type Loaded, useLoad } from '../../lib/data';
 import { back, go, useNav } from '../../lib/nav';
 import { copy, share } from '../../lib/share';
 import { useMap, usePins, visible } from '../../map/controller';
+import { SaveButton } from '../object/ObjectSheet';
 import { Failure, ListSkeleton } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { type BodyFact, type BodyObject, getObject, type Landing, type Missions, type Photo, say } from './api';
@@ -18,6 +19,7 @@ import { kindIcon } from './kinds';
 import { LandingFacts } from './Landing';
 import { chosen, useMissions } from './missions';
 import { landingOf } from './record';
+import { ReportButton } from './ReportButton';
 import { ruler } from './ruler';
 import { SkyHere } from './SkyHere';
 import { SourceFact, useLicence } from './Source';
@@ -71,7 +73,7 @@ function Card({ id, onClose }: { id: string; onClose(): void }) {
           <Failure error={error} retry={reload} waiting={waiting} />
         )
       ) : data ? (
-        <Facts data={data} name={name} record={record} />
+        <Facts data={data} name={name} kind={kind} record={record} />
       ) : (
         <ListSkeleton rows={6} />
       )}
@@ -87,7 +89,7 @@ function useRecord(data: BodyObject | undefined): { site: Landing | null; list: 
   return { site, list };
 }
 
-function Facts({ data, name, record: { site, list } }: { data: BodyObject; name: string; record: ReturnType<typeof useRecord> }) {
+function Facts({ data, name, kind, record: { site, list } }: { data: BodyObject; name: string; kind: string | null | undefined; record: ReturnType<typeof useRecord> }) {
   const t = useT();
   const c = useWords();
   const lang = useLang();
@@ -119,6 +121,10 @@ function Facts({ data, name, record: { site, list } }: { data: BodyObject; name:
   const others = [...new Set(Object.values(data.names))].filter((n) => n && n !== name);
   return (
     <>
+      <div className="pad actions">
+        <SaveButton position={position} name={name} />
+        <ReportButton at={position} name={name} kind={kind} facts={facts} />
+      </div>
       <div className="pad actions actions--few">
         <FlyThere at={position} zoom={Math.min(12, zoom)} />
         {data.class === 'crater' && across && (

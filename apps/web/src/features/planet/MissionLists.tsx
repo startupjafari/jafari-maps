@@ -1,79 +1,84 @@
-import { Note, State } from '@jafari/maps-ui';
-import { ChevronDown, Rocket } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { Note } from '@jafari/maps-ui';
+import { ChevronDown, Footprints, Orbit, Rocket } from 'lucide-react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useLang } from '../../i18n';
 import { date } from '../../i18n/plural';
 import { usePlace } from '../../lib/place';
 import { useFormat } from '../../lib/format';
+import { useNav } from '../../lib/nav';
 import { useStore } from '../../lib/store';
 import { Failure, ListSkeleton } from '../search/SearchSheet';
-import { Sheet } from '../Sheet';
 import { ToggleTile } from '../ToggleTile';
-import { type Landing, type Orbit, type RoverTrack, say, type Unplaced as UnplacedSite, type Untracked } from './api';
+import { type Landing, type Missions, type Orbit as Craft, type RoverTrack, say, type Unplaced as UnplacedSite, type Untracked } from './api';
 import { goTo, useBody, useWords, zoomOn } from './body';
 import { distance } from './geo';
 import { LandingFacts, Line } from './Landing';
+import { LayerRow } from './LayerRow';
 import { chosen, useMissions } from './missions';
 import { craftAt, since, until } from './ephemeris';
 import { useMoment } from './moment';
 import { SourceFact } from './Source';
 import { FlyThere } from './Stand';
+import { LANDINGS, orbitKey, TRACKS, turn } from './store';
 import { useAmount } from './words';
 
-/** Who has been there, how far the rovers went, and what flies around now if it is known. */
-export default function MissionsSheet({ onClose }: { onClose(): void }) {
+/** What of the missions the sheet of layers has open. */
+export type Part = 'landings' | 'tracks' | 'orbits' | null;
+export const partOf = (id: string | null, data: Missions | undefined): Part => (id !== null && (id.startsWith('rover/') || data?.tracks.some((x) => x.id === id)) ? 'tracks' : 'landings');
+
+/** Who has been there, how far the rovers went, and what flies around now if it is known: switches of the map, and the lists under them. */
+export function MissionLayers({ part, onPart }: { part: Part; onPart(p: Part): void }) {
   const c = useWords();
   const { data, error, reload, waiting } = useMissions();
   const { sky } = useBody();
-  const landings = [...(data?.landings ?? [])].sort((a, b) => (a.date ?? Infinity) - (b.date ?? Infinity));
+  const on = useNav((n) => n.bodyLayers);
+  const landings = useMemo(() => [...(data?.landings ?? [])].sort((a, b) => (a.date ?? Infinity) - (b.date ?? Infinity)), [data]);
   const orbits = sky.data?.orbits ?? [];
+  const press = (p: Part) => onPart(part === p ? null : p);
   return (
-    <Sheet id="missions" title={c.missions.title} heading={data && <p className="muted">{c.missions.count(landings.length)}</p>} onClose={onClose}>
-      {error ? (
-        <Failure error={error} retry={reload} waiting={waiting} />
-      ) : !data ? (
-        <ListSkeleton rows={8} />
-      ) : (
-        <>
-          <Orbits list={orbits} />
-          {data.tracks.length + data.untracked.length > 0 && (
-            <section className="themes">
-              <h3>{c.missions.tracks}</h3>
-              <ul>
-                {data.tracks.map((x) => (
-                  <Track key={x.id} track={x} mission={landings.find((l) => l.id === x.mission)} />
-                ))}
-                {data.untracked.map((x) => (
-                  <Untold key={x.id} rover={x} />
-                ))}
-              </ul>
-            </section>
-          )}
-          <section className="themes">
-            <h3>{c.missions.landings}</h3>
-            {landings.length ? (
-              <ul>
-                {landings.map((l) => (
-                  <Site key={l.id} site={l} />
-                ))}
-              </ul>
-            ) : (
-              <State icon={Rocket} title={c.missions.none} />
+    <section className="themes">
+      <h3>{c.missions.title}</h3>
+      {error && <Failure error={error} retry={reload} waiting={waiting} />}
+      {!data && !error && <ListSkeleton rows={3} />}
+      <ul>
+        {data && (
+          <LayerRow name={c.missions.landings} sub={landings.length ? c.missions.count(landings.length) : c.missions.none} icon={Rocket} on={LANDINGS in on} disabled={!landings.length} onTurn={(yes) => turn([LANDINGS], yes)} more={c.missions.list(c.missions.landings)} open={part === 'landings'} onOpen={() => press('landings')}>
+            <ul className="within">
+              {landings.map((l) => (
+                <Site key={l.id} site={l} />
+              ))}
+            </ul>
+            {data.unplaced.length > 0 && (
+              <>
+                <h4>{c.missions.unplaced}</h4>
+                <ul className="within">
+                  {data.unplaced.map((x) => (
+                    <Unplaced key={x.id} site={x} />
+                  ))}
+                </ul>
+              </>
             )}
-          </section>
-          {data.unplaced.length > 0 && (
-            <section className="themes">
-              <h3>{c.missions.unplaced}</h3>
-              <ul>
-                {data.unplaced.map((x) => (
-                  <Unplaced key={x.id} site={x} />
-                ))}
-              </ul>
-            </section>
-          )}
-        </>
-      )}
-    </Sheet>
+          </LayerRow>
+        )}
+        {data && data.tracks.length + data.untracked.length > 0 && (
+          <LayerRow name={c.missions.tracks} sub={c.missions.paths(data.tracks.length)} icon={Footprints} on={TRACKS in on} disabled={!data.tracks.length} onTurn={(yes) => turn([TRACKS], yes)} more={c.missions.list(c.missions.tracks)} open={part === 'tracks'} onOpen={() => press('tracks')}>
+            <ul className="within">
+              {data.tracks.map((x) => (
+                <Track key={x.id} track={x} mission={landings.find((l) => l.id === x.mission)} />
+              ))}
+              {data.untracked.map((x) => (
+                <Untold key={x.id} rover={x} />
+              ))}
+            </ul>
+          </LayerRow>
+        )}
+        {sky.data && (
+          <LayerRow name={c.missions.orbits} sub={orbits.length ? undefined : c.missions.noOrbits} icon={Orbit} on={orbits.some((o) => orbitKey(o.id) in on)} disabled={!orbits.length} onTurn={(yes) => turn(orbits.map((o) => orbitKey(o.id)), yes)} more={c.missions.list(c.missions.orbits)} open={part === 'orbits'} onOpen={() => press('orbits')}>
+            <Orbits list={orbits} />
+          </LayerRow>
+        )}
+      </ul>
+    </section>
   );
 }
 
@@ -175,23 +180,15 @@ function Unplaced({ site: x }: { site: UnplacedSite }) {
 }
 
 /** Orbits end with their tables: where a craft is now is said only while they last. */
-function Orbits({ list }: { list: readonly Orbit[] }) {
+function Orbits({ list }: { list: readonly Craft[] }) {
   const c = useWords();
   const lang = useLang();
   const amount = useAmount();
-  const on = useStore(chosen, (s) => s.orbits);
+  const on = useNav((n) => n.bodyLayers);
   const at = useMoment();
   const { radius } = useBody();
-  if (!list.length)
-    return (
-      <div className="section">
-        <h3>{c.missions.orbits}</h3>
-        <Note>{c.missions.noOrbits}</Note>
-      </div>
-    );
   return (
-    <div className="section">
-      <h3>{c.missions.orbits}</h3>
+    <>
       <div className="tiles">
         {list.map((o) => {
           const now = craftAt(o.way, at, radius);
@@ -200,8 +197,8 @@ function Orbits({ list }: { list: readonly Orbit[] }) {
               key={o.id}
               label={say(o.names, lang, o.id)}
               hint={now ? c.missions.height(amount(now.km, 'km', 0)) : c.missions.ended}
-              checked={on.includes(o.id)}
-              onChange={(yes) => chosen.set({ orbits: yes ? [...on, o.id] : on.filter((x) => x !== o.id) })}
+              checked={orbitKey(o.id) in on}
+              onChange={(yes) => turn([orbitKey(o.id)], yes)}
             />
           );
         })}
@@ -212,6 +209,6 @@ function Orbits({ list }: { list: readonly Orbit[] }) {
           {o.tracked !== null && at > o.tracked && ` ${c.missions.predicted(date(lang, o.tracked))}`} <SourceFact source={o.source} />
         </p>
       ))}
-    </div>
+    </>
   );
 }

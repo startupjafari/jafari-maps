@@ -14,7 +14,7 @@ export function Legends() {
   const lang = useLang();
   const c = useWords();
   // Its own legend is in the sheet, right beside.
-  const open = useNav((n) => n.panel === 'layers');
+  const open = useNav((n) => n.panel === 'layers' || n.panel === 'missions');
   const { data } = useSunShines();
   const even = useNav((n) => n.even);
   const shown = useShown().filter((s) => s.layer.legend && s.opacity > 0).reverse();
