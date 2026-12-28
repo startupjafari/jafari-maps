@@ -159,7 +159,7 @@ fn fill(rings: &[Ring], width: usize, height: usize, mut paint: impl FnMut(usize
             }
         }
         cuts.sort_unstable_by(f64::total_cmp);
-        for w in cuts.chunks_exact(2) {
+        for w in cuts.as_chunks::<2>().0 {
             let from = w[0].ceil().max(0.0) as usize;
             for col in (from..width).take_while(|c| *c as f64 <= w[1]) {
                 paint(row * width + col);

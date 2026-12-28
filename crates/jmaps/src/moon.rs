@@ -6,7 +6,7 @@ use clitext::{lang, say, tr};
 use geobuild::manifest;
 use geocore::body::{Body, MOON};
 use geoformat::{Container, FileKind};
-use planet::build::recipe::{self, Options};
+use planet::build::recipe::{self, Options, Shelf};
 use planet::build::{layers, verify_raster};
 use planet::catalog::{self, Layer, Tier};
 use planet::check::{self, State};
@@ -305,7 +305,7 @@ fn build(data: &Path, sources: &Path, o: &Build) -> Result<()> {
     );
     // A map is made only of files that are what the catalog says.
     check_sources(sources)?;
-    let science = recipe::Science::default();
+    let science = planet::science::collect(&Shelf::open(sources)?, BODY)?;
     let options = Options {
         body: BODY,
         names: NAMES,

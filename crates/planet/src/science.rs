@@ -103,13 +103,20 @@ pub fn layers(find: Find, body: &'static Body) -> Result<(Vec<Layer>, Vec<String
 
 /// All that this module adds to a dataset.
 pub fn collect(shelf: &Shelf, body: &'static Body) -> Result<Science> {
-    let find = |name: &str| shelf.one(name).map(Path::to_owned);
     let mut science = Science::default();
     if catalog::products().all(|p| p.body != body.id) {
         return Ok(science);
     }
+    let find = |name: &str| shelf.one(name).map(Path::to_owned);
     let (made, missing) = layers(&find, body)?;
     science.layers = made;
+    // A layer names one source; the others of its set are recorded as well.
+    for e in entries()? {
+        for s in chosen(&e, &find, body)?.unwrap_or_default() {
+            let day = s.product.published.unwrap_or("0").to_owned();
+            science.sources.push((s.product.source.to_owned(), day));
+        }
+    }
     if !missing.is_empty() {
         eprintln!("no files for the layers: {}", missing.join(", "));
     }
@@ -237,6 +244,12 @@ fn info(e: &Entry, set: &[&'static Product]) -> Result<Info> {
         }
         all.join("; ")
     };
+    let mut thanks: Vec<&str> = Vec::new();
+    for s in set.iter().filter_map(|p| p.source()) {
+        if !thanks.contains(&s.attribution) {
+            thanks.push(s.attribution);
+        }
+    }
     let day = |d: Option<&str>| d.unwrap_or_default().to_owned();
     let days = |of: fn(&Product) -> Option<&'static str>| set.iter().filter_map(move |p| of(p));
     Ok(Info {
@@ -267,7 +280,7 @@ fn info(e: &Entry, set: &[&'static Product]) -> Result<Info> {
             url: first.files[0].url.into(),
             citation: list(|p| p.citation),
             license: source.license.into(),
-            attribution: source.attribution.into(),
+            attribution: thanks.join("; "),
         },
         processing: e.processing.clone(),
         caveat: e.caveat.clone(),
@@ -333,7 +346,13 @@ fn open(id: &str, s: &Stock, body: &Body) -> Result<Vec<Raster>> {
                 .collect::<Result<_>>()?;
             one(grids::extreme(&all, day)?)
         }
-        "gravity-bouguer" | "gravity-freeair" => one(Raster::open(s.one(".lbl")?, body)?),
+        // The finer product has both.
+        "gravity-bouguer" => one(Raster::open(s.one("_boug_l660.lbl")?, body)?),
+        "gravity-freeair" => {
+            let mark = |n: &str| n.contains("_anom_") && n.ends_with(".lbl");
+            let path = s.named(mark).first().copied().context("no free-air map")?;
+            one(Raster::open(path, body)?)
+        }
         "sunlight" => one(Raster::open(light(s)?, body)?.rescale(100.0, 0.0)),
         "permanent-shadow" => {
             let ready = s.named(|n| n.starts_with("lpsr") && n.ends_with(".lbl"));

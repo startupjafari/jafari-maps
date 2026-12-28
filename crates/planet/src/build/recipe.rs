@@ -320,8 +320,9 @@ fn vectors(b: &mut Builder, shelf: &Shelf) -> Result<()> {
         features.extend(mission_features(&missions));
         text += &missions.to_string();
         let checked = missions["checked"].as_str().unwrap_or("0").to_owned();
-        // The other sources of the table stand in it, with their terms.
-        b.source(record("lroc", &checked)?);
+        for id in missions::REGISTRY {
+            b.source(record(id, &checked)?);
+        }
         b.file("missions.json", &text, |p| {
             write_text(p, &missions.to_string())
         })?;

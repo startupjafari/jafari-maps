@@ -39,8 +39,9 @@ fn every_layer_is_described_in_three_languages_with_its_source() {
         info.check().unwrap();
         for p in &set {
             assert_eq!(p.body, "moon", "{}", p.id);
-            // One origin stands for the layer, so its parts have to share it.
-            assert_eq!(p.source().unwrap().id, info.source.id, "{}", e.id);
+            // Everyone whose data are in the layer is named.
+            let of = p.source().unwrap().attribution;
+            assert!(info.source.attribution.contains(of), "{}", e.id);
         }
         if let Some(Legend::Ramp { stops, .. }) = &e.legend {
             let range = e.values.as_ref().expect("a ramp has numbers").range;

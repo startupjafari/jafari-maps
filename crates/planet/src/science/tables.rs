@@ -12,7 +12,9 @@ pub fn half_degrees(path: &Path) -> Result<Raster> {
     let d = std::fs::read(path)?;
     ensure!(d.len() == 720 * 360 * 2, "the size of the table");
     let v: Vec<f32> = d
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|b| f32::from(i16::from_be_bytes([b[0], b[1]])) / 10.0)
         .collect();
     let grid = Grid::Cylindrical {
@@ -78,7 +80,7 @@ pub fn lend(paths: &[&Path]) -> Result<Raster> {
     for path in paths {
         let d = std::fs::read(path)?;
         ensure!(d.len() % RECORD == 0, "the size of the table");
-        for rec in d.chunks_exact(RECORD) {
+        for rec in d.as_chunks::<RECORD>().0 {
             let [lat, lon, time, rate] = FIELDS.map(|at| {
                 let b = [rec[at], rec[at + 1], rec[at + 2], rec[at + 3]];
                 f64::from(f32::from_be_bytes(b))
