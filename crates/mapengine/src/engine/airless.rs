@@ -3,7 +3,7 @@
 
 use super::Engine;
 use crate::axes::Turn;
-use crate::camera::{Camera, View};
+use crate::camera::{Camera, View, Viewport};
 use crate::effects::Profile;
 use crate::effects::orb::{Distant, Orb};
 use crate::effects::sky::Sky;
@@ -25,7 +25,7 @@ pub(super) struct Airless {
     /// Tiles of the heights under both of them.
     under: [Vec<TileId>; 2],
     /// The view they were last compared with.
-    compared: Option<(Camera, Limits)>,
+    compared: Option<(Camera, Viewport, Limits)>,
     /// Camera and Sun of the last frame.
     last: Option<(Camera, Option<Sun>)>,
     /// The picture changes by itself or by a hand; a little longer than that.
@@ -126,7 +126,7 @@ impl Engine {
             range: ((hi - lo) / FLOOR).ceil().max(1.0) * FLOOR / radius,
             zoom: store.data.max_zoom,
         };
-        let now = Some((view.camera, limits));
+        let now = Some((view.camera, view.viewport, limits));
         let same = self.airless.compared == now;
         self.airless.compared = now;
         let kept =
