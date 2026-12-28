@@ -10,6 +10,7 @@ use crate::prepare::LabelSource;
 use crate::style::{self, Group, LabelStyle, Look, SCENE, Surface, Weight};
 use crate::text::{ATLAS, Atlas, EM, Fonts, Shaped, Sprite, Symbol, wrap};
 use bytemuck::{Pod, Zeroable};
+use geocore::body::legible;
 use geocore::{Class, Layer};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -937,6 +938,9 @@ impl Labels {
                 &label,
                 out,
             );
+            return;
+        }
+        if class.is_landform() && !legible(s.rank as f64, view.meters_per_pixel()) {
             return;
         }
         let (_, bonus, delay) = s.importance(class);
