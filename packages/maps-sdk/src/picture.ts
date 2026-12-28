@@ -89,7 +89,7 @@ export class PictureLoader {
   private readonly loader: TileLoader;
   private readonly timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(p: FlatPicture, headers: Record<string, string>, pool: Preparer, sink: PictureSink, request?: typeof fetch) {
+  constructor(p: Pick<FlatPicture, 'url'>, headers: Record<string, string>, pool: Preparer, sink: PictureSink, request?: typeof fetch) {
     const none = new Uint8Array();
     const decoder: Preparer = {
       prepare: (z, blob, x, y) => {
