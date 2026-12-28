@@ -215,7 +215,6 @@ impl Nano {
         before: Option<&Before>,
         timeout: Duration,
     ) -> Result<Option<Plan>, NetError> {
-        let end = Instant::now() + timeout;
         let messages = |text: &str| {
             let mut all = vec![json!({"role": "system", "content": PROMPT.trim_end()})];
             if let Some(b) = before {
@@ -226,6 +225,46 @@ impl Nano {
             all.push(json!({"role": "user", "content": text}));
             all
         };
+        let mut actions = vec!["fly", "show", "tour", "compare", "route", "report", "none"];
+        actions.extend(ASKS.map(|a| a.0));
+        self.chat(text, messages, &actions, &TOPICS, read, timeout)
+    }
+
+    /// The same for the map of another body: there are other things to ask of
+    /// it, and nothing of the Earth. Blocking.
+    pub fn plan_on_body(
+        &self,
+        text: &str,
+        timeout: Duration,
+    ) -> Result<Option<BodyPlan>, NetError> {
+        let messages = |text: &str| {
+            vec![
+                json!({"role": "system", "content": BODY_PROMPT.trim_end()}),
+                json!({"role": "user", "content": text}),
+            ]
+        };
+        let mut actions = BODY_ACTIONS.to_vec();
+        actions.push("none");
+        self.chat(
+            text,
+            messages,
+            &actions,
+            &BODY_TOPICS,
+            read_on_body,
+            timeout,
+        )
+    }
+
+    fn chat<T>(
+        &self,
+        text: &str,
+        messages: impl Fn(&str) -> Vec<Value>,
+        actions: &[&str],
+        topics: &[&str],
+        read: fn(&str) -> Option<T>,
+        timeout: Duration,
+    ) -> Result<Option<T>, NetError> {
+        let end = Instant::now() + timeout;
         // Its router takes a dash for a sum.
         let plain = text.replace(['-', '–', '—'], " ");
         let quick = json!({
@@ -243,17 +282,15 @@ impl Nano {
             Err(e) => return Err(e),
         }
         // What the router refuses goes round it as a call of a tool: slower.
-        let mut topics = TOPICS.to_vec();
+        let mut topics = topics.to_vec();
         topics.push("none");
-        let mut actions = vec!["fly", "show", "tour", "compare", "route", "report", "none"];
-        actions.extend(ASKS.map(|a| a.0));
         let call = json!({
             "model": self.model,
             "max_tokens": 160,
             "messages": messages(text),
             "tools": [{"type": "function", "function": {
                 "name": "show_on_map",
-                "description": "Shows on the world map what is asked for.",
+                "description": "Shows on the map what is asked for.",
                 "parameters": {
                     "type": "object",
                     "required": ["do", "places", "topic"],
@@ -282,13 +319,66 @@ impl Nano {
 /// Ends with examples: they teach a small model more than the words above them.
 const PROMPT: &str = include_str!("nano.txt");
 
-/// The first object in what the model said. Unknown words are left out.
-fn read(said: &str) -> Option<Plan> {
+const BODY_PROMPT: &str = include_str!("nano-body.txt");
+
+/// What the map of another body can be asked for.
+pub const BODY_ACTIONS: [&str; 10] = [
+    "show", "layer", "fact", "distance", "compare", "rank", "missions", "light", "flight", "earth",
+];
+/// Groups of its layers, as `layers.json` has them.
+pub const BODY_TOPICS: [&str; 9] = [
+    "imagery",
+    "relief",
+    "geology",
+    "minerals",
+    "ice",
+    "hydrogen",
+    "temperature",
+    "gravity",
+    "light",
+];
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct BodyPlan {
+    #[serde(rename = "do")]
+    pub action: &'static str,
+    pub places: Vec<String>,
+    pub topic: Option<&'static str>,
+}
+
+fn read_on_body(said: &str) -> Option<BodyPlan> {
+    let v = object(said)?;
+    let known = |all: &[&'static str], key: &str| {
+        let said = v[key].as_str()?;
+        all.iter().find(|x| **x == said).copied()
+    };
+    let places = names(&v);
+    let topic = known(&BODY_TOPICS, "topic");
+    let action = known(&BODY_ACTIONS, "do")?;
+    let enough = match action {
+        "distance" | "compare" => places.len() > 1,
+        "show" => !places.is_empty(),
+        "layer" => topic.is_some(),
+        "fact" => !places.is_empty() || topic.is_some(),
+        _ => true,
+    };
+    enough.then_some(BodyPlan {
+        action,
+        places,
+        topic,
+    })
+}
+
+/// The first object in what the model said.
+fn object(said: &str) -> Option<Value> {
     let at = said.find('{')?;
-    let v: Value = serde_json::Deserializer::from_str(&said[at..])
+    serde_json::Deserializer::from_str(&said[at..])
         .into_iter()
         .next()?
-        .ok()?;
+        .ok()
+}
+
+fn names(v: &Value) -> Vec<String> {
     let mut places: Vec<String> = Vec::new();
     for p in v["places"].as_array().into_iter().flatten() {
         let Some(p) = p.as_str().map(str::trim) else {
@@ -299,6 +389,13 @@ fn read(said: &str) -> Option<Plan> {
             places.push(p.to_owned());
         }
     }
+    places
+}
+
+/// Unknown words are left out.
+fn read(said: &str) -> Option<Plan> {
+    let v = object(said)?;
+    let places = names(&v);
     let named = v["do"].as_str();
     let ask = ASKS.into_iter().find(|a| Some(a.0) == named).map(|a| a.1);
     let topic = v["topic"].as_str();
@@ -401,6 +498,27 @@ mod tests {
             (10..40).map(|i| i.to_string()).collect::<Vec<_>>()
         );
         assert_eq!(read(&many).unwrap().places.len(), MAX_PLACES);
+    }
+
+    #[test]
+    fn another_body_has_its_own_plans() {
+        let read = read_on_body;
+        let p = read(r#"{"do":"fact","places":["Тихо"],"topic":"temperature"}"#).unwrap();
+        assert_eq!((p.action, p.topic), ("fact", Some("temperature")));
+        for said in [
+            r#"{"do":"none","places":[],"topic":null}"#,
+            r#"{"do":"route","places":["A1","B1"],"topic":null}"#,
+            r#"{"do":"distance","places":["Тихо"],"topic":null}"#,
+            r#"{"do":"layer","places":[],"topic":"rain"}"#,
+        ] {
+            assert_eq!(read(said), None, "{said}");
+        }
+        assert!(
+            BODY_ACTIONS
+                .iter()
+                .all(|a| BODY_PROMPT.contains(&format!("{a}: ")))
+        );
+        assert!(BODY_TOPICS.iter().all(|t| BODY_PROMPT.contains(t)));
     }
 
     #[test]

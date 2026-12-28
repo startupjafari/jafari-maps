@@ -8,10 +8,10 @@ use super::sources::kept;
 use crate::App;
 use crate::auth::{Ip, Principal};
 use crate::data::Dataset;
-use crate::error::{ApiError, ApiResult, Body, Path};
+use crate::error::{ApiError, ApiResult, Body, Path, Query};
 use crate::features;
 use crate::planet::measure::{self, Point};
-use crate::planet::{Grids, Planet, Whole, photo_file, picture};
+use crate::planet::{Grids, MEASURES, Planet, Ranked, Whole, photo_file, picture};
 use crate::web::{accepts, none_match};
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -374,6 +374,87 @@ pub async fn object(
             out.entry(key).or_insert(empty);
         }
         Ok(Json(out.into()))
+    };
+    app.search_pool.run(work).await?
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TopQuery {
+    by: String,
+    class: Option<String>,
+    #[serde(default)]
+    least: bool,
+    limit: Option<usize>,
+}
+
+const TOP: usize = 10;
+const MOST_TOP: usize = 50;
+
+/// All objects of `objects.json` with what they are compared by.
+fn ranks(d: &Dataset, p: &Planet) -> Vec<Ranked> {
+    let one = |(id, more): (&str, &serde_json::value::RawValue)| {
+        // One that is not on the map cannot be flown to.
+        let card = json!(geo::card(d, features::parse_id(id)?, "en").ok()??);
+        let more: Value = serde_json::from_str(more.get()).ok()?;
+        let across = card["attrs"]["diameter_m"].as_str();
+        let across = across.and_then(|v| v.parse::<f64>().ok());
+        let number = |key: &str| more["facts"][key]["value"].as_f64();
+        Some(Ranked {
+            id: id.to_owned(),
+            class: card["class"].as_str()?.to_owned(),
+            names: card["names"].clone(),
+            position: card["position"].clone(),
+            numbers: MEASURES.map(|key| match key {
+                "diameter_m" => across.filter(|v| *v > 0.0),
+                key => number(key),
+            }),
+        })
+    };
+    p.objects().filter_map(one).collect()
+}
+
+/// The largest, the deepest, the highest of what the cards know. `count`: of
+/// how many the number is known, `all`: how many there are of this class.
+pub async fn top(
+    State(app): Shared,
+    Path(body): Path<String>,
+    Query(q): Query<TopQuery>,
+) -> ApiResult<Json<Value>> {
+    let Some(by) = MEASURES.iter().position(|m| *m == q.by) else {
+        return Err(ApiError::bad_request("by is one of the measures"));
+    };
+    let limit = q.limit.unwrap_or(TOP);
+    if !(1..=MOST_TOP).contains(&limit) {
+        return Err(ApiError::bad_request("limit is 1 to 50"));
+    }
+    let d = installed(&app, &body)?;
+    of(&d)?;
+    if d.features.is_some() && !indexed(&app, &d).await {
+        return Err(preparing(&app, &d));
+    }
+    let work = move || {
+        let p = of(&d)?;
+        let all = p.ranks.get_or_init(|| ranks(&d, p));
+        let ours = |r: &&Ranked| q.class.as_ref().is_none_or(|c| *c == r.class);
+        let all: Vec<&Ranked> = all.iter().filter(ours).collect();
+        let known = all.iter().filter_map(|r| Some((r.numbers[by]?, *r)));
+        let mut list: Vec<(f64, &Ranked)> = known.collect();
+        list.sort_by(|a, b| match q.least {
+            true => a.0.total_cmp(&b.0),
+            false => b.0.total_cmp(&a.0),
+        });
+        let item = |(n, r): &(f64, &Ranked)| {
+            json!({
+                "id": r.id, "class": r.class, "names": r.names,
+                "position": r.position, "value": n,
+            })
+        };
+        Ok(Json(json!({
+            "all": all.len(),
+            "count": list.len(),
+            "items": list.iter().take(limit).map(item).collect::<Vec<_>>(),
+        })))
     };
     app.search_pool.run(work).await?
 }

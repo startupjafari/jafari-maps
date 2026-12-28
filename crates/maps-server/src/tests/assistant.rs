@@ -161,3 +161,15 @@ async fn without_nano_the_server_says_so() {
         assert_eq!(code(&r), refusal(503, "assistant_unavailable"));
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_that_is_not_installed_has_no_plans() {
+    let (url, heard) = nano(r#"{"do":"fly","places":["Рим"],"topic":null}"#, false).await;
+    let s = server(|_, c| c.nano_url = Some(url)).await;
+    let mut guest = s.client();
+    let ask = |body| json!({"text": "Рим", "body": body});
+    assert_eq!(guest.post(PLAN, ask("moon")).await.status, 404);
+    assert_eq!(heard.lock().unwrap().len(), 0);
+    let r = guest.post(PLAN, ask("earth")).await;
+    assert_eq!(r.json()["plan"]["do"], "fly");
+}

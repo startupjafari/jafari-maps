@@ -1,15 +1,17 @@
 import type { Language } from '@jafari/maps';
 import { Button, IconButton } from '@jafari/maps-ui';
-import { Activity, ArrowUp, CircleHelp, Columns2, Download, FileText, Flame, Landmark, type LucideIcon, Mountain, Pause, Play, RotateCcw, Satellite, SkipForward, Square, X } from 'lucide-react';
+import { Activity, ArrowUp, CircleDot, CircleHelp, Columns2, Download, FileText, Flame, Landmark, type LucideIcon, Mountain, Pause, Play, RotateCcw, Rocket, Satellite, SkipForward, Snowflake, Square, Sun, Thermometer, X } from 'lucide-react';
 import { type CSSProperties, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLang } from '../../i18n';
 import { nanoDict } from '../../i18n/nano';
+import { bodyDict } from '../../i18n/nano-body';
 import { selfDict } from '../../i18n/nano-self';
 import { keepDict } from '../../i18n/nano-story';
 import { num } from '../../i18n/plural';
 import { api } from '../../lib/api';
 import { nav, useNav } from '../../lib/nav';
-import { useMap } from '../../map/controller';
+import { useStore } from '../../lib/store';
+import { mapState, useMap } from '../../map/controller';
 import { followCatalog } from '../layers/store';
 import { dropReport, useReport } from '../report/store';
 import AnswerCard from './AnswerCard';
@@ -22,7 +24,7 @@ import Ideas from './Ideas';
 import KeepButtons, { SavedList } from './KeepButtons';
 import Next from './Next';
 import { samplesOf } from './samples';
-import { useSaved } from './saved';
+import { ofWorld, useSaved } from './saved';
 import { again, closeNano, greet, halt, isMoving, leaveShow, openLinked, pause, show, skip } from './show';
 import OwnFile, { OwnOnMap, OwnPlate } from './OwnFile';
 import { useOwn } from './own-store';
@@ -36,6 +38,9 @@ import { stopListening } from './voice-listen';
 import { WatchPlate } from './WatchOnMap';
 import { misheard, stopSpeaking } from './voice-speak';
 import './nano.css';
+
+/** Whose map it is over: `null` is the Earth. */
+const useWorld = () => useStore(mapState, (s) => s.world);
 
 /** Jafari Nano: a panel on the left with the answers and, at its lower edge, the line to ask in; on a phone the same card stands below. */
 export default function NanoOnMap() {
@@ -97,20 +102,22 @@ function Nano() {
     if (sheet && ['thinking', 'looking', 'show'].includes(nano.get().phase) && document.querySelector(".sheet[data-side='left']")) halt();
   }, [sheet]);
   const calmNow = !busy && (phase === 'idle' || phase === 'done');
-  const own = useOwn((s) => !!s.name);
+  // A file of the user and what is watched have places of the Earth.
+  const earth = useWorld() === null;
+  const own = useOwn((s) => !!s.name) && earth;
   return (
     <section className="nano" data-phase={phase} data-calm={calm || undefined} aria-label={d.title}>
       <Aura />
       <Flash />
-      <OwnOnMap />
+      {earth && <OwnOnMap />}
       {(busy || falling) && <Waiting key={text} found={!busy} />}
       <div className="nano__body">
         <div className="nano__panel">
           <Head />
           {steps && <Steps />}
-          {!busy && <WatchPlate />}
+          {!busy && earth && <WatchPlate />}
           {busy ? <Working /> : answer ? <AnswerCard answer={answer} /> : phase === 'show' || phase === 'done' ? <Words /> : !own && <Start />}
-          {calmNow && <OwnPlate />}
+          {calmNow && earth && <OwnPlate />}
           <Ask busy={busy} calm={calmNow} />
         </div>
       </div>
@@ -120,6 +127,7 @@ function Nano() {
 
 /** In the order of the examples. */
 const SAMPLE: readonly [LucideIcon, string][] = [[Activity, '#ff7a6b'], [Mountain, '#7fd4ff'], [Flame, '#ff9b54'], [Landmark, '#35c99a'], [Columns2, '#8f7bff'], [Satellite, '#6ca8ff']];
+const BODY_SAMPLE: typeof SAMPLE = [[Mountain, '#7fd4ff'], [Snowflake, '#6ca8ff'], [Thermometer, '#ff9b54'], [Rocket, '#ff7a6b'], [CircleDot, '#35c99a'], [Sun, '#f5b942']];
 
 /** Whose panel it is, what it can do, and the way out. */
 function Head() {
@@ -139,7 +147,9 @@ function Start() {
   const lang = useLang();
   const d = nanoDict[lang];
   const journal = useDesk((s) => s.journal);
-  const saved = useSaved().length > 0;
+  const world = useWorld();
+  const saved = ofWorld(useSaved(), world).length > 0;
+  const samples: { text: string; ready?: ReturnType<typeof samplesOf>[number]['ready'] }[] = world ? (bodyDict[lang].examples[world] ?? []).map((text) => ({ text })) : samplesOf(lang);
   const line = () => document.querySelector('.nano__line');
   return (
     <div className="nano__start">
@@ -147,8 +157,8 @@ function Start() {
       <SavedList />
       <h3>{d.examples}</h3>
       <ul className="nano__samples" aria-label={d.examples}>
-        {samplesOf(lang).map(({ text, ready }, i) => {
-          const [Icon, hue] = SAMPLE[i]!;
+        {samples.map(({ text, ready }, i) => {
+          const [Icon, hue] = (world ? BODY_SAMPLE : SAMPLE)[i]!;
           return (
             <li key={text}>
               <button
@@ -176,6 +186,7 @@ function Ask({ busy, calm }: { busy: boolean; calm: boolean }) {
   const lang = useLang();
   const d = nanoDict[lang];
   const { problem, down, phase, ms, draft } = useNano((s) => s);
+  const earth = useWorld() === null;
   const [text, setText] = useState(() => draft || misheard());
   useEffect(() => void (draft && setText(draft)), [draft]);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -233,7 +244,7 @@ function Ask({ busy, calm }: { busy: boolean; calm: boolean }) {
             send();
           }}
         />
-        <OwnFile />
+        {earth && <OwnFile />}
         <VoiceButtons
           send={(what) => {
             launch(what, form.current);
@@ -265,6 +276,7 @@ function Words() {
   const d = nanoDict[lang];
   const { stops, index, there, paused, phase, versus, text } = useNano((s) => s);
   const making = useReport((s) => s);
+  const earth = useWorld() === null;
   const filming = useFilm((s) => s.step !== null);
   const stop = stops[index];
   useBeacon(stop?.place && stop.place.class !== 'country' ? stop.place.at : null);
@@ -330,7 +342,7 @@ function Words() {
                 {d.pdf.save}
               </a>
             )}
-            {last && !making.url && (
+            {last && earth && !making.url && (
               <Button variant="primary" icon={FileText} onClick={() => void reportOn(last)}>
                 {d.report}
               </Button>

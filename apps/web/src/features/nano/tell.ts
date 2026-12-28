@@ -69,7 +69,7 @@ export function partsOf(text: string, it?: string): string[] | null {
   });
 }
 
-const MONTHS = ['янв|қаңтар|jan', 'фев|ақпан|feb', 'март|наурыз|march', 'апр|сәуір|apr', 'ма[йея](?!\\p{L})|мамыр|may(?!\\p{L})', 'июн|маусым|june', 'июл|шілде|july', 'авг|тамыз|aug', 'сент|қыркүйек|sept', 'окт|қазан(?!\\p{L})|oct', 'нояб|қараша|nov', 'дек|желтоқсан|dec'].map((m) => new RegExp(`(?<!\\p{L})(?:${m})`, 'iu'));
+export const MONTHS = ['янв|қаңтар|jan', 'фев|ақпан|feb', 'март|наурыз|march', 'апр|сәуір|apr', 'ма[йея](?!\\p{L})|мамыр|may(?!\\p{L})', 'июн|маусым|june', 'июл|шілде|july', 'авг|тамыз|aug', 'сент|қыркүйек|sept', 'окт|қазан(?!\\p{L})|oct', 'нояб|қараша|nov', 'дек|желтоқсан|dec'].map((m) => new RegExp(`(?<!\\p{L})(?:${m})`, 'iu'));
 const TRIP = /(?<!\p{L})(?:куда|где|қайда|where)(?!\p{L}).*(?:поехать|отдых|отдохнуть|слетать|полететь|отпуск|демал|holiday|vacation|to go|travel).*(?:тепл|жар|жылы|ыстық|warm|hot)|(?<!\p{L})(?:где|куда)(?!\p{L}).{0,30}тепл.*(?:отдых|поехать|отпуск)/iu;
 const SEE = /(?<!\p{L})(?:что (?:можно |стоит |интересного )?(?:по)?смотреть|что посетить|куда сходить|не көруге|нені көру|what (?:to|can i|should i) (?:see|visit)|things to (?:see|do))(?!\p{L})/iu;
 /** The same question in the words that the map answers with its own data. */

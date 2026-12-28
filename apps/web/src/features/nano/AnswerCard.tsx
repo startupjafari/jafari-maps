@@ -23,7 +23,7 @@ import './answer.css';
 /** The whole answer as it is pasted into a letter. */
 const asText = (a: Answer, model: string): string => [a.title, a.text, ...(a.rows ?? []).map((r) => `${r.name}: ${r.value}`), a.model && model, a.note, ...(a.more ?? []).map((m) => `\n${asText(m, model)}`)].filter(Boolean).join('\n');
 /** How near a place is looked at. */
-const zoomOf = (p: Place) => (p.class === 'peak' ? 11.5 : p.class === 'event' || p.class === 'volcano' ? 7 : p.facts ? 15 : 10);
+const zoomOf = (p: Place) => p.zoom ?? (p.class === 'peak' ? 11.5 : p.class === 'event' || p.class === 'volcano' ? 7 : p.facts ? 15 : 10);
 
 
 function Rows({ rows, fly }: { rows: NonNullable<Answer['rows']>; fly(p: Place): void }) {

@@ -109,6 +109,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `GET /api/v1/planets/{body}` | любой |
 | `GET /api/v1/planets/{body}/layers/…`, `/models/…`, `/photos/{name}`, `/missions`, `/ephemeris`, `POST …/values`, `…/measure` | `tiles` |
 | `GET /api/v1/planets/{body}/objects/{id}` | `search` |
+| `GET /api/v1/planets/{body}/top` | `search` |
 | `GET /api/v1/search`, `/reverse`, `/features/{dataset}/{id}` | `search` |
 | `GET /api/v1/catalog`, `/catalog/objects`, `/statistics/{source}`, `/statistics/{source}/borders` | `search` |
 | `POST /api/v1/analytics/hexes` | `search` |
@@ -253,6 +254,7 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
   половине ответов, а по-казахски писала бессмыслицу. Показывайте с пометкой «написала модель». Частые вопросы приложение объясняет готовыми текстами на трёх языках.
 - Тот же запрос с `free: true` — любой вопрос и любой из трёх языков, с `from` (до 3000 знаков) — ответ только из этого текста. Свои знания у малой модели плохие: приложение даёт ей
   статью, а без статьи спрашивает последней и всегда с пометкой «Написала модель, может ошибаться».
+- На карте другого тела запрос несёт `body` (например, `moon`): у модели тогда другие действия и темы (`BodyPlan` в openapi.yaml), `before` не учитывается. Тело не установлено — 404.
 - Адрес Nano задаёт `--nano-url`, модель — `--nano-model`. Адрес должен быть на этом компьютере или в `--internal-net`: слова людей из своей сети не уходят. В журнал они не пишутся.
 - Не задан или не отвечает — `503 assistant_unavailable`; приложение тогда понимает простые просьбы само.
 

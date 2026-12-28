@@ -23,7 +23,7 @@ import { useTrip } from './features/route/follow';
 import { OptionsProvider } from './features/search/options';
 import { focusSearch, SEARCH_ID } from './features/search/SearchField';
 import { SearchSheet } from './features/search/SearchSheet';
-import { ON_MAP, PANELS } from './features/slots';
+import { NanoOnMap, ON_MAP, PANELS } from './features/slots';
 import { RegionNotice } from './features/world/RegionNotice';
 import { t as dict, useHasDict, useT } from './i18n';
 import { bodiesDict } from './i18n/bodies';
@@ -309,6 +309,9 @@ function Stage() {
             <Planet key={here} body={here} still={still} />
           </Suspense>
         )}
+        <Suspense>
+          <NanoOnMap />
+        </Suspense>
         {!EMBED && <NextWorld />}
         {dropping && (
           <div className="drop">

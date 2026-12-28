@@ -15,7 +15,7 @@ use serde_json::Value;
 use serde_json::value::RawValue;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tilepack::TileType;
 use tilepack::{pmtiles, tiles3d};
 
@@ -146,6 +146,18 @@ impl Whole {
     }
 }
 
+/// An object among the others of the body.
+pub struct Ranked {
+    pub id: String,
+    pub class: String,
+    pub names: Value,
+    pub position: Value,
+    /// By the names of [`MEASURES`]; `None`: not known of this one.
+    pub numbers: [Option<f64>; 3],
+}
+/// Facts of a card that objects are compared by.
+pub const MEASURES: [&str; 3] = ["diameter_m", "depth_m", "height_m"];
+
 #[derive(Default)]
 pub struct Planet {
     pub tiles: Vec<(Frame, Arc<TileSet>)>,
@@ -154,6 +166,8 @@ pub struct Planet {
     /// `layers.json` without what has no files.
     pub described: Vec<Value>,
     objects: BTreeMap<String, Box<RawValue>>,
+    /// The numbers of all objects side by side, made when first asked for.
+    pub ranks: OnceLock<Vec<Ranked>>,
     /// 3D Tiles that somebody made or brought, by their ids.
     pub models: BTreeMap<String, tiles3d::Set>,
     pub missions: Option<Whole>,
@@ -268,6 +282,10 @@ impl Planet {
 
     pub fn layer(&self, id: &str) -> Option<&Layer> {
         self.layers.iter().find(|l| l.id == id)
+    }
+
+    pub fn objects(&self) -> impl Iterator<Item = (&str, &RawValue)> {
+        self.objects.iter().map(|(id, o)| (&id[..], &**o))
     }
 
     pub fn object(&self, id: &str) -> Option<&RawValue> {

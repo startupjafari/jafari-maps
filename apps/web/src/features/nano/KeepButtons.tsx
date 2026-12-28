@@ -4,7 +4,9 @@ import { useState } from 'react';
 import { useLang } from '../../i18n';
 import { keepDict } from '../../i18n/nano-story';
 import { FilmButton } from './FilmPanel';
-import { canShare, isKept, LONGEST, removeSaved, rename, type Saved, shareAsk, toggleKept, useSaved } from './saved';
+import { canShare, isKept, LONGEST, ofWorld, removeSaved, rename, type Saved, shareAsk, toggleKept, useSaved } from './saved';
+import { useStore } from '../../lib/store';
+import { mapState } from '../../map/controller';
 import { show } from './show';
 import { useNano } from './store';
 import './saved.css';
@@ -16,11 +18,12 @@ export default function KeepButtons() {
   const ask = useNano((s) => s.ask);
   const own = useNano((s) => !!s.answer?.own || s.stops.some((x) => x.place?.facts));
   const list = useSaved();
-  if (!ask) return <FilmButton />;
+  const world = useStore(mapState, (s) => s.world);
+  if (!ask) return world ? null : <FilmButton />;
   const on = isKept(list, ask);
   return (
     <>
-      <FilmButton />
+      {!world && <FilmButton />}
       <IconButton className="nano__star" label={on ? d.drop : d.keep} icon={Star} aria-pressed={on} onClick={() => toggleKept(ask)} />
       {canShare(ask) && !own && <IconButton label={d.share} icon={Link} onClick={() => void shareAsk(ask, lang)} />}
     </>
@@ -30,7 +33,8 @@ export default function KeepButtons() {
 /** Beside the examples: a press shows, and on request each can be renamed or deleted. */
 export function SavedList() {
   const d = keepDict[useLang()];
-  const list = useSaved();
+  const world = useStore(mapState, (s) => s.world);
+  const list = ofWorld(useSaved(), world);
   const [editing, setEditing] = useState(false);
   if (!list.length) return null;
   if (editing)
@@ -51,7 +55,7 @@ export function SavedList() {
     <ul className="nano__samples nano__saved" aria-label={d.saved}>
       {list.map((x, i) => (
         <li key={`${i} ${x.text}`}>
-          <button type="button" onClick={() => void show(x.text, x.plan, { text: x.text, ...(x.plan && { plan: x.plan }), ...(x.own && { own: true }) })}>
+          <button type="button" onClick={() => void show(x.text, x.plan, { text: x.text, ...(x.plan && { plan: x.plan }), ...(x.own && { own: true }), ...(x.body && { body: x.body }) })}>
             <Star size={16} aria-hidden />
             <span>{x.name}</span>
           </button>
