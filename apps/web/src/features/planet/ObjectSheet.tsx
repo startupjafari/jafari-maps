@@ -2,6 +2,7 @@ import { Button, IconButton, State } from '@jafari/maps-ui';
 import { CircleDot, Copy, ImageOff, MapPinOff, Share2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useLang, useT } from '../../i18n';
+import { className } from '../../i18n/classes';
 import { ApiError } from '../../lib/api';
 import { useLoad } from '../../lib/data';
 import { back, go, useNav } from '../../lib/nav';
@@ -44,8 +45,8 @@ function Card({ id, onClose }: { id: string; onClose(): void }) {
   const { id: body, dataset } = useBody();
   const { data, error, reload, waiting } = useLoad(`${body} ${dataset.version} ${id}`, (s) => getObject(body, id, s));
   const q = useNav((n) => n.q);
-  const name = data ? say(data.names, lang, id) : error ? c.kinds.planet_feature! : t.app.loading;
-  const kind = data && (c.kinds[data.class] ?? c.kinds.planet_feature);
+  const name = data ? say(data.names, lang, id) : error ? className('planet_feature', lang) : t.app.loading;
+  const kind = data && className(data.class, lang);
   return (
     <Sheet
       id={`object-${id}`}
@@ -89,7 +90,7 @@ function Facts({ data, name }: { data: BodyObject; name: string }) {
     if (!(x > 0 && y > 0 && x < box.clientWidth && y < box.clientHeight)) goTo(position, zoom, radius);
     // Once for a card: what follows is moved by hand.
   }, [map]);
-  const other = Object.entries(facts).filter(([k]) => !(ASKED as readonly string[]).includes(k));
+  const other = Object.entries(facts).filter(([k]) => !(ASKED as readonly string[]).includes(k) && k !== 'iau_type');
   const coords = `${position[1].toFixed(5)}, ${position[0].toFixed(5)}`;
   const others = [...new Set(Object.values(data.names))].filter((n) => n && n !== name);
   return (

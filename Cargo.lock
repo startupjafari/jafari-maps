@@ -3102,8 +3102,13 @@ dependencies = [
 name = "tilepack"
 version = "1.0.0"
 dependencies = [
- "anyhow",
+ "blake3",
+ "flate2",
  "geocore",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "zstd 0.13.6",
 ]
 
 [[package]]

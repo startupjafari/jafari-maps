@@ -1,10 +1,16 @@
 import type { LngLat } from '@jafari/maps';
 
-/** Places over the ground at even steps of time, as `ephemeris.json` has them. The first and the last row only serve to read between the others. */
-export interface Track {
+interface Steps {
   /** ms, of the first row. */
   start: number;
   step: number;
+}
+/** A spacecraft: km from the middle of the body, x to 0° and y to 90° east, z to the north pole. */
+export interface Orbit extends Steps {
+  xyz: readonly (readonly number[])[];
+}
+/** Places over the ground at even steps of time, as `ephemeris.json` has them. The first and the last row only serve to read between the others. */
+export interface Track extends Steps {
   lon: readonly number[];
   lat: readonly number[];
   /** Beside every place: how far or how high, km. */
@@ -18,16 +24,32 @@ const cubic = (y: readonly number[], f: number) => {
 };
 const turn = (v: number) => ((((v + 180) % 360) + 360) % 360) - 180;
 
-export const since = (t: Track) => t.start + t.step;
-export const until = (t: Track) => t.start + (t.lon.length - 2) * t.step;
+const rows = (t: Track | Orbit) => ('xyz' in t ? t.xyz[0]!.length : t.lon.length);
+export const since = (t: Track | Orbit) => t.start + t.step;
+export const until = (t: Track | Orbit) => t.start + (rows(t) - 2) * t.step;
 
-/** Where it stands at the moment; `null` where the table says nothing: it is never continued by guess. */
-export function placeAt(t: Track, at: number): { position: LngLat; km: number | null } | null {
+/** Reads a column at the moment; `null` where the table says nothing: it is never continued by guess. */
+function reader(t: Track | Orbit, at: number) {
   const x = (at - t.start) / t.step;
-  if (t.lon.length < 4 || !(x >= 1 && x <= t.lon.length - 2)) return null;
-  const i = Math.min(Math.floor(x), t.lon.length - 3);
-  const four = (y: readonly number[]) => y.slice(i - 1, i + 3);
-  const lon = four(t.lon);
-  for (let k = 1; k < 4; k++) lon[k] = lon[k - 1]! + turn(lon[k]! - lon[k - 1]!);
-  return { position: [turn(cubic(lon, x - i)), Math.max(-90, Math.min(90, cubic(four(t.lat), x - i)))], km: t.km && cubic(four(t.km), x - i) };
+  const n = rows(t);
+  if (n < 4 || !(x >= 1 && x <= n - 2)) return null;
+  const i = Math.min(Math.floor(x), n - 3);
+  return (y: readonly number[], round = false) => {
+    const four = y.slice(i - 1, i + 3);
+    if (round) for (let k = 1; k < 4; k++) four[k] = four[k - 1]! + turn(four[k]! - four[k - 1]!);
+    return cubic(four, x - i);
+  };
+}
+
+export function placeAt(t: Track, at: number): { position: LngLat; km: number | null } | null {
+  const read = reader(t, at);
+  return read && { position: [turn(read(t.lon, true)), Math.max(-90, Math.min(90, read(t.lat)))], km: t.km && read(t.km) };
+}
+
+/** What a spacecraft flies over and how high above the sphere, km. */
+export function craftAt(t: Orbit, at: number, radius: number): { position: LngLat; km: number } | null {
+  const read = reader(t, at);
+  if (!read) return null;
+  const [x, y, z] = t.xyz.map((c) => read(c)) as [number, number, number];
+  return { position: [(Math.atan2(y, x) * 180) / Math.PI, (Math.atan2(z, Math.hypot(x, y)) * 180) / Math.PI], km: Math.hypot(x, y, z) - radius / 1000 };
 }

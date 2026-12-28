@@ -131,7 +131,18 @@ COG, экспорт 3D Tiles. Команды — `jmaps moon {plan,fetch,import,
   `crater` принимает две точки, центр и край вала, → `{diameter_m, rim_m, floor_m, depth_m, uncertainty_m, method:{kk,ru,en}}`, неизвестное — `null`.
 - `objects/{id}`: `{id, class, names, position, facts:{<имя>:{value, unit, source, confidence}}, photos, missions:[{id, names}]}`. Имена фактов: `diameter_m, area_m2, height_m, depth_m, rim_m, floor_m, age, geology, composition,
   iau_type, iau_id, origin, approved, quad`. `value` — число, строка или `{kk,ru,en}`; `source` — как в `layers.json`. `id` — тот же, что у поиска и тайлов.
-- `missions`: `{landings:[{id, names, position, date, operator:{kk,ru,en}, kind:"soft|crash|impact|sample", description, accuracy_m, source}], tracks:[{id, names, line:[[lon,lat]…], length_m, from, to, landing, source}]}`.
-- `ephemeris`: форма ветки `moon/science` (`crates/planet/src/ephemeris.rs`) — `{from, to, start, step_s, count, columns:{sun_lon, sun_lat, sun_km, earth_lon, earth_lat, earth_km}, source, orbits:[…]}`, между строками — кубический многочлен
-  Лагранжа, крайние строки только для него. Аппарат в `orbits` — `{id, names, start, step_s, columns:{lon, lat, km}, source}`, `km` — высота над сферой.
+- `missions` и `ephemeris`: форма ветки `moon/science` (`crates/planet/src/{missions,ephemeris}*`): `sites`, `tracks[].lines`, `missing_tracks`, `labels`, `sources`; столбцы `sun_lon…earth_km`, аппараты `orbits[].{x_km,y_km,z_km}`.
+  Между строками — кубический многочлен Лагранжа, крайние строки только для него. После `tracked_until` веб говорит, что это прогноз.
 - `setSunVector(null)` и `setBodyInSky(null)` убирают Солнце и Землю; масштаб `camera().zoom` — масштаб рамки, в которой сейчас карта.
+
+**Уточнения сервера и пакетов (ветка `moon/offline`).** Формы ответов — как их записал веб (ветка `moon/web`); ниже то, чего там нет.
+
+- **Имена файлов набора плоские.** Манифест, пакет и сервер принимают только буквы, цифры и `. _ -`: косая черта — выход за каталог. Поэтому снимков в `photos/…` нет:
+  файл называется `photo-<имя>` (`photo-tycho-m119929852.webp`) и записан в манифест, в `objects.json` — `"file": "tycho-m119929852.webp"`, раздаёт `GET /api/v1/planets/{body}/photos/{имя}`. WebP, JPEG или PNG, до 16 МБ.
+- **Манифест:** `geobuild::manifest::Manifest.body: Option<String>`, у Луны `Some("moon")`. У набора другого тела не бывает `graph.jgf`, `territory.json`, `countries.json`, имён `world` и `world-base`.
+  Пакету с другим телом нужна программа 1.0.0: прежние приняли бы Луну за Землю.
+- **`objects.json`** — массив `[{ "id": "<id объекта в features.jgf>", … }]`, форма записи — ответ `objects/{id}`. Записи нет — сервер отвечает тем, что есть в `features.jgf`.
+- **META у полярных и `values` файлов** — та же `{max_zoom, bbox}`, `bbox` — в координатах рамки. На наибольшем масштабе отсутствие тайла значит «нет данных», высоту тогда даёт другая рамка.
+- **Слой**: рамка в `layers.json` без файла `<слой>-<рамка>.pmtiles` — ошибка набора. `values` требует `<слой>-<рамка>.values.jgf` хотя бы для одной рамки слоя.
+- **Точка → рамка** для чисел и высот: та, где у точки мельче шаг сетки; нет данных — следующая.
+

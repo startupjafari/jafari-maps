@@ -216,7 +216,7 @@ test('a card tells what is known, whose it is and what is not known', async ({ p
   await expect(card.getByRole('button', { name: 'Перелёт' })).toBeVisible();
   await whole(page, 'moon-card');
   await card.getByRole('button', { name: 'Surveyor 7' }).click();
-  await expect(card.getByText('Мягкая посадка')).toBeVisible();
+  await expect(card.getByText('Успешная посадка')).toBeVisible();
 });
 
 test('missions: landings, tracks, orbits with their term', async ({ page }) => {
@@ -227,7 +227,10 @@ test('missions: landings, tracks, orbits with their term', async ({ page }) => {
   await sheet(page).getByRole('button', { name: /Аппарат без даты/ }).click();
   await expect(sheet(page)).toContainText('нет данных');
   await sheet(page).getByRole('button', { name: /Луноход-2/ }).click();
-  await expect(sheet(page)).toContainText('Пройдено');
+  await expect(sheet(page)).toContainText('Открытых данных пути с правом использования не найдено');
+  await expect(sheet(page)).toContainText('положение предсказано, а не измерено');
+  await sheet(page).getByRole('button', { name: /Apollo 17.*Путь ровера/ }).click();
+  await expect(sheet(page)).toContainText('по ортомозаике');
   await whole(page, 'moon-missions');
 });
 

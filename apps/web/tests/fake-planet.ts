@@ -32,6 +32,12 @@ const CRATER = {
 /** One pixel: the picture itself is not judged. */
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 
+/** Round the poles in 118 minutes, 92 km high; a row every ten. */
+function circle(n: number) {
+  const a = Array.from({ length: n }, (_, i) => (i * 2 * Math.PI) / 11.8);
+  const km = RADIUS / 1000 + 92;
+  return { x_km: a.map((v) => km * Math.cos(v)), y_km: a.map(() => 0), z_km: a.map((v) => km * Math.sin(v)) };
+}
 /** Even steps for a month around now. */
 function ephemeris(now: number) {
   const step = 6 * 3600;
@@ -42,7 +48,7 @@ function ephemeris(now: number) {
     version: 1, body: 'moon', from: new Date((start + step) * 1000).toISOString(), to: new Date((start + 198 * step) * 1000).toISOString(), start, step_s: step, count: 200,
     columns: { sun_lon: at.map((d) => wrap(-60 - d * 12.19)), sun_lat: at.map(() => 1.2), sun_km: at.map(() => 149_000_000), earth_lon: at.map((d) => 5 * Math.sin(d / 4)), earth_lat: at.map((d) => 4 * Math.cos(d / 4)), earth_km: at.map(() => 384_400) },
     source: source('naif-de440'),
-    orbits: [{ id: 'lro', names: three('LRO'), start, step_s: 600, columns: { lon: Array.from({ length: 4000 }, (_, i) => wrap(-i * 0.09)), lat: Array.from({ length: 4000 }, (_, i) => 85 * Math.sin((i * Math.PI) / 5.9)), km: Array.from({ length: 4000 }, () => 92) }, source: source('horizons') }],
+    orbits: [{ id: 'lro', names: three('LRO'), start, step_s: 600, count: 4000, tracked_until: new Date(now - 3 * DAY).toISOString(), ...circle(4000), source: source('horizons') }],
   };
 }
 
@@ -80,12 +86,16 @@ export class FakePlanet {
     if (path === '/planets/moon/ephemeris') return json(ephemeris(Date.now()));
     if (path === '/planets/moon/missions')
       return json({
-        landings: [
-          { id: 'surveyor-7', names: three('Surveyor 7'), position: [-11.47, -40.98], date: '1968-01-10', operator: three('NASA'), kind: 'soft', source: source('nssdc') },
-          { id: 'apollo-17', names: three('Apollo 17'), position: [30.77, 20.19], date: '1972-12-11', operator: three('NASA'), kind: 'crewed', source: source('lroc'), accuracy_m: 5 },
-          { id: 'unknown', names: three('Аппарат без даты'), position: [60, 10], source: source('nssdc') },
+        version: 1, body: 'moon',
+        labels: { kind: { lander: three('Посадочный аппарат') }, outcome: { landed: three('Успешная посадка') }, track: { rover: three('Путь ровера') } },
+        sites: [
+          { id: 'surveyor-7', names: three('Surveyor 7'), position: [-11.47, -40.98], date: '1968-01-10', operator: 'NASA', kind: 'lander', outcome: 'landed', confidence: 'measured', uncertainty_m: 5, position_source: { id: 'lroc', method: 'NAC' }, facts: [{ id: 'nssdca', url: 'https://example.org/1' }] },
+          { id: 'apollo-17', names: three('Apollo 17'), position: [30.77, 20.19], date: '1972-12-11', operator: 'NASA', kind: 'lander', outcome: 'landed', confidence: 'measured', uncertainty_m: null, position_source: { id: 'lroc' }, facts: [], objects: [{ id: 'A17_ALSEP', names: three('Центральная станция ALSEP'), position: [30.76, 20.19] }] },
+          { id: 'unknown', names: three('Аппарат без даты'), position: [60, 10], position_source: { id: 'nssdca' } },
         ],
-        tracks: [{ id: 'lunokhod-2', names: three('Луноход-2'), line: [[30.45, 25.83], [30.6, 25.9], [30.9, 25.85]], length_m: 39_000, from: '1973-01-15', to: '1973-05-11', source: source('lroc') }],
+        tracks: [{ id: 'apollo-17', mission: 'apollo-17', kind: 'rover', eva: null, lines: [[[30.76, 20.19], [30.6, 20.1], [30.5, 20.12]], [[30.76, 20.19], [30.8, 20.3]]], drawn_length_m: 13_000, confidence: 'measured', uncertainty_m: null, source: 'lroc', method: three('Путь ровера за три выхода по ортомозаике.') }],
+        missing_tracks: [{ id: 'lunokhod-2', names: three('«Луноход-2»'), start: [30.41, 25.99], end: null, reason: three('Открытых данных пути с правом использования не найдено.') }],
+        sources: { lroc: source('lroc'), nssdca: source('nssdca') },
       });
     if (path.startsWith('/planets/moon/objects/')) return path.endsWith('/iau-6163') ? json(CRATER) : no(404, 'not_found');
     if (path.startsWith('/planets/moon/photos/')) return r.fulfill({ body: PNG, contentType: 'image/png' });

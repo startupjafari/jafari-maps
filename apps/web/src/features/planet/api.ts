@@ -1,7 +1,7 @@
 import type { Language, LngLat } from '@jafari/maps';
 import { api, ApiError, type ElevationProfile } from '../../lib/api';
 import { isLngLat, isObject } from '../../lib/storage';
-import type { Track } from './ephemeris';
+import type { Orbit as Way, Track } from './ephemeris';
 
 /* Answers of docs/MOON.md §4. They come from files built elsewhere: what has another shape than expected is left out, never guessed. */
 
@@ -75,7 +75,7 @@ export const getBody = (body: string, signal?: AbortSignal): Promise<BodyInfo> =
 
 export const tileUrl = (body: string, version: string, layer: string, frame: FrameName, z: number | string, x: number | string, y: number | string) =>
   `/api/v1${path(body)}/layers/${encodeURIComponent(layer)}/${frame}/${encodeURIComponent(version)}/${z}/${x}/${y}`;
-export const photoUrl = (body: string, file: string) => (file.startsWith('/api/') ? file : `/api/v1${path(body)}/photos/${file.replace(/^photos\//, '').split('/').map(encodeURIComponent).join('/')}`);
+export const photoUrl = (body: string, file: string) => `/api/v1${path(body)}/photos/${encodeURIComponent(file)}`;
 
 /** What the layers say at every point; `null`: nothing there. */
 export const getValues = (body: string, points: LngLat[], layers: string[], signal?: AbortSignal) =>
@@ -118,11 +118,12 @@ export interface BodyObject {
   missions: { id: string; names: Words }[];
 }
 const SURE: readonly Confidence[] = ['measured', 'derived', 'catalogue'];
+const sure = (v: unknown) => SURE.find((c) => c === v) ?? null;
 function fact(v: unknown): BodyFact | null {
   if (!isObject(v)) return null;
   const value = v.value;
   if (!(typeof value === 'number' ? Number.isFinite(value) : typeof value === 'string' ? value : isObject(value))) return null;
-  return { value: value as BodyFact['value'], unit: str(v.unit), source: source(v.source), confidence: SURE.find((c) => c === v.confidence) ?? null };
+  return { value: value as BodyFact['value'], unit: str(v.unit), source: source(v.source), confidence: sure(v.confidence) };
 }
 export const getObject = (body: string, id: string, signal?: AbortSignal): Promise<BodyObject> =>
   api<Record<string, unknown>>(`${path(body)}/objects/${encodeURIComponent(id)}`, { signal }).then((r) => {
@@ -139,9 +140,8 @@ export const getObject = (body: string, id: string, signal?: AbortSignal): Promi
       position: r.position,
       facts,
       photos: list(r.photos).flatMap((p) => {
-        const file = isObject(p) ? str(p.url ?? p.file) : null;
-        // Only pictures of this server: nothing else may be asked for.
-        if (!isObject(p) || !file || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(file)) return [];
+        const file = isObject(p) ? str(p.file) : null;
+        if (!isObject(p) || !file) return [];
         return [{ url: photoUrl(body, file), caption: words(p.caption), source: source(p.source), license: str(p.license), credit: str(p.credit ?? p.attribution) }];
       }),
       missions: list(r.missions).flatMap((m) => (typeof m === 'string' ? [{ id: m, names: {} }] : isObject(m) && str(m.id) ? [{ id: str(m.id)!, names: words(m.names ?? m.name) }] : [])),
@@ -154,46 +154,92 @@ export interface Landing {
   id: string;
   names: Words;
   position: LngLat;
-  /** ms. */
+  /** ms, of the landing or the impact. */
   date: number | null;
-  operator: Words;
-  /** Landed softly, crashed, on purpose or not, as the source has it. */
-  kind: string | null;
-  description: Words;
-  source: Source | null;
+  operator: string | null;
+  kind: Words;
+  outcome: Words;
+  note: Words;
   accuracy_m: number | null;
+  confidence: Confidence | null;
+  /** Whose the place is, and how it was found. */
+  source: Source | null;
+  method: string | null;
+  /** Whose the other facts are. */
+  facts: Source[];
+  /** What stands beside it. */
+  things: { id: string; names: Words; position: LngLat }[];
 }
 export interface RoverTrack {
   id: string;
-  names: Words;
-  line: LngLat[];
-  length_m: number | null;
-  from: number | null;
-  to: number | null;
+  mission: string;
+  kind: Words;
+  /** Number of the walk or the drive. */
+  eva: number | null;
+  lines: LngLat[][];
+  drawn_m: number | null;
+  accuracy_m: number | null;
+  confidence: Confidence | null;
   source: Source | null;
-  landing: string | null;
+  method: Words;
+  note: Words;
 }
-export const getMissions = (body: string, signal?: AbortSignal): Promise<{ landings: Landing[]; tracks: RoverTrack[] }> =>
-  api<Record<string, unknown>>(`${path(body)}/missions`, { signal }).then((r) => ({
-    landings: list(r.landings ?? r.sites).flatMap((x) =>
-      isObject(x) && str(x.id) && isLngLat(x.position)
-        ? [{ id: str(x.id)!, names: words(x.names ?? x.name), position: x.position, date: when(x.date), operator: words(x.operator ?? x.agency), kind: str(x.kind ?? x.outcome), description: words(x.description), source: source(x.source), accuracy_m: num(x.accuracy_m) }]
-        : [],
-    ),
-    tracks: list(r.tracks ?? r.routes).flatMap((x) => {
-      const line = isObject(x) ? list(x.line ?? x.points).filter(isLngLat) : [];
-      return isObject(x) && str(x.id) && line.length > 1
-        ? [{ id: str(x.id)!, names: words(x.names ?? x.name), line, length_m: num(x.length_m), from: when(x.from), to: when(x.to), source: source(x.source), landing: str(x.landing) }]
-        : [];
-    }),
-  }));
+/** A rover whose way nobody has published as data. */
+export interface Untracked {
+  id: string;
+  names: Words;
+  reason: Words;
+  start: LngLat | null;
+}
+export interface Missions {
+  landings: Landing[];
+  tracks: RoverTrack[];
+  untracked: Untracked[];
+}
+export const getMissions = (body: string, signal?: AbortSignal): Promise<Missions> =>
+  api<Record<string, unknown>>(`${path(body)}/missions`, { signal }).then((r) => {
+    const all = isObject(r.sources) ? r.sources : {};
+    /** The file names a source by its id and tells about it once. */
+    const from = (v: unknown): Source | null => {
+      const id = typeof v === 'string' ? v : isObject(v) ? str(v.id) : null;
+      if (!id) return null;
+      const known = all[id];
+      return { ...(isObject(known) ? known : {}), ...(isObject(v) && str(v.url) ? { url: str(v.url)! } : {}), id };
+    };
+    const label = (group: string, v: unknown): Words => {
+      const g = isObject(r.labels) ? r.labels[group] : null;
+      return isObject(g) && str(v) ? words(g[str(v)!] ?? v) : {};
+    };
+    const things = (v: unknown) => list(v).flatMap((o) => (isObject(o) && str(o.id) && isLngLat(o.position) ? [{ id: str(o.id)!, names: words(o.names), position: o.position }] : []));
+    return {
+      landings: list(r.sites).flatMap((x) => {
+        if (!isObject(x) || !str(x.id) || !isLngLat(x.position)) return [];
+        const place = isObject(x.position_source) ? x.position_source : {};
+        return [{
+          id: str(x.id)!, names: words(x.names), position: x.position, date: x.date ? when(x.date) : null, operator: str(x.operator), kind: label('kind', x.kind), outcome: label('outcome', x.outcome), note: words(x.note),
+          accuracy_m: num(x.uncertainty_m), confidence: sure(x.confidence), source: from(place), method: str(place.method), facts: list(x.facts).map(from).filter((f) => f !== null), things: things(x.objects),
+        }];
+      }),
+      tracks: list(r.tracks).flatMap((x) => {
+        const lines = isObject(x) ? list(x.lines).map((l) => list(l).filter(isLngLat)).filter((l) => l.length > 1) : [];
+        if (!isObject(x) || !str(x.id) || !lines.length) return [];
+        return [{
+          id: str(x.id)!, mission: str(x.mission) ?? str(x.id)!, kind: label('track', x.kind), eva: num(x.eva), lines, drawn_m: num(x.drawn_length_m), accuracy_m: num(x.uncertainty_m), confidence: sure(x.confidence), source: from(x.source),
+          method: words(x.method), note: words(x.note),
+        }];
+      }),
+      untracked: list(r.missing_tracks).flatMap((x) => (isObject(x) && str(x.id) ? [{ id: str(x.id)!, names: words(x.names), reason: words(x.reason), start: isLngLat(x.start) ? x.start : null }] : [])),
+    };
+  });
 
 /* ------------------------------------------------------------- ephemeris */
 
 export interface Orbit {
   id: string;
   names: Words;
-  track: Track;
+  way: Way;
+  /** ms; places after it were predicted. */
+  tracked: number | null;
   source: Source | null;
 }
 export interface Ephemeris {
@@ -203,25 +249,26 @@ export interface Ephemeris {
   source: Source | null;
 }
 /** Columns of numbers at even steps from `start`, Unix seconds. One bad number would move all that follow it in time: then there is no table. */
-function track(start: unknown, step: unknown, lon: unknown, lat: unknown, km: unknown): Track | null {
-  const columns = [lon, lat].map(list);
-  const good = (c: unknown[]): c is number[] => c.every((v) => num(v) !== null);
-  if (num(start) === null || !num(step) || num(step)! <= 0 || columns[0]!.length < 4 || columns[0]!.length !== columns[1]!.length || !columns.every(good)) return null;
-  const far = list(km);
-  return { start: num(start)! * 1000, step: num(step)! * 1000, lon: columns[0] as number[], lat: columns[1] as number[], km: far.length === columns[0]!.length && good(far) ? far : null };
+function columns(start: unknown, step: unknown, all: unknown[]): { start: number; step: number; columns: number[][] } | null {
+  const c = all.map(list);
+  const n = c[0]?.length ?? 0;
+  if (num(start) === null || !((num(step) ?? 0) > 0) || n < 4 || !c.every((y) => y.length === n && y.every((v) => num(v) !== null))) return null;
+  return { start: num(start)! * 1000, step: num(step)! * 1000, columns: c as number[][] };
 }
 export const getEphemeris = (body: string, signal?: AbortSignal): Promise<Ephemeris> =>
   api<Record<string, unknown>>(`${path(body)}/ephemeris`, { signal }).then((r) => {
     const c = isObject(r.columns) ? r.columns : {};
+    const track = (of: string): Track | null => {
+      const t = columns(r.start, r.step_s, [c[`${of}_lon`], c[`${of}_lat`], c[`${of}_km`]]);
+      return t && { start: t.start, step: t.step, lon: t.columns[0]!, lat: t.columns[1]!, km: t.columns[2]! };
+    };
     return {
-      sun: track(r.start, r.step_s, c.sun_lon, c.sun_lat, c.sun_km),
-      earth: track(r.start, r.step_s, c.earth_lon, c.earth_lat, c.earth_km),
+      sun: track('sun'),
+      earth: track('earth'),
       source: source(r.source),
       orbits: list(r.orbits).flatMap((o) => {
-        if (!isObject(o) || !str(o.id)) return [];
-        const k = isObject(o.columns) ? o.columns : o;
-        const t = track(o.start, o.step_s, k.lon, k.lat, k.km ?? k.alt_km);
-        return t ? [{ id: str(o.id)!, names: words(o.names ?? o.name), track: t, source: source(o.source) }] : [];
+        const t = isObject(o) && str(o.id) ? columns(o.start, o.step_s, [o.x_km, o.y_km, o.z_km]) : null;
+        return t && isObject(o) ? [{ id: str(o.id)!, names: words(o.names), way: { start: t.start, step: t.step, xyz: t.columns }, tracked: o.tracked_until ? when(o.tracked_until) : null, source: source(o.source) }] : [];
       }),
     };
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { between, circle, distance, parsePlace, phaseName, phaseOf, skyAt, solarTime, towards, zoomFor, metresPerPixel } from './geo';
-import { placeAt, since, until } from './ephemeris';
+import { craftAt, placeAt, since, until } from './ephemeris';
 
 const R = 1_737_400;
 const near = (p: readonly number[] | null, q: readonly number[], d = 4) => {
@@ -80,5 +80,13 @@ describe('the sky', () => {
     expect(placeAt(t, 1099)).toBeNull();
     expect(placeAt(t, 1301)).toBeNull();
     expect(placeAt({ ...t, lon: [], lat: [] }, 1100)).toBeNull();
+  });
+  it('finds a spacecraft over the ground from where it is in space', () => {
+    const km = 1837.4;
+    const t = { start: 0, step: 10, xyz: [[km, km, 0, 0, 0], [0, 0, km, km, 0], [0, 0, 0, 0, km]] };
+    const p = craftAt(t, 20, 1_737_400)!;
+    near(p.position, [90, 0]);
+    expect(p.km).toBeCloseTo(100);
+    expect(craftAt(t, 31, 1_737_400)).toBeNull();
   });
 });

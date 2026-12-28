@@ -5,17 +5,13 @@ import { type Loaded, useLoad } from '../../lib/data';
 import { useNav } from '../../lib/nav';
 import { createStore, useStore } from '../../lib/store';
 import { type PinSpec, useMapColors, useOverlay, usePins } from '../../map/controller';
-import { getMissions, type Landing, type Orbit, type RoverTrack, say } from './api';
+import { getMissions, type Missions, type Orbit, say } from './api';
 import { useBody, useWords } from './body';
-import { placeAt, since, until } from './ephemeris';
+import { craftAt, since, until } from './ephemeris';
 import { curved } from './geo';
 import { kindIcon } from './kinds';
 import { useMoment } from './moment';
 
-export interface Missions {
-  landings: Landing[];
-  tracks: RoverTrack[];
-}
 /** Which one the list has open, and whose ways around the body are drawn. */
 export const chosen = createStore<{ id: string | null; orbits: readonly string[] }>({ id: null, orbits: [] });
 
@@ -33,11 +29,11 @@ async function kept(id: string, version: string, signal: AbortSignal): Promise<M
 
 /** One revolution takes about this long, ms: half of it before the moment and half after. */
 const TURN = 2 * 3_600_000;
-export function orbitLine(o: Orbit, at: number): { line: LngLat[]; now: LngLat } | null {
-  const now = placeAt(o.track, at);
+export function orbitLine(o: Orbit, at: number, radius: number): { line: LngLat[]; now: LngLat } | null {
+  const now = craftAt(o.way, at, radius);
   if (!now) return null;
-  const [a, b] = [Math.max(since(o.track), at - TURN / 2), Math.min(until(o.track), at + TURN / 2)];
-  const line = Array.from({ length: 121 }, (_, i) => placeAt(o.track, a + ((b - a) * i) / 120)?.position).filter((p): p is LngLat => !!p);
+  const [a, b] = [Math.max(since(o.way), at - TURN / 2), Math.min(until(o.way), at + TURN / 2)];
+  const line = Array.from({ length: 121 }, (_, i) => craftAt(o.way, a + ((b - a) * i) / 120, radius)?.position).filter((p): p is LngLat => !!p);
   return { line, now: now.position };
 }
 
@@ -48,7 +44,7 @@ export function MissionsOnBody() {
   const open = useNav((n) => n.panel === 'missions');
   const { data } = useMissions(open);
   const { id, orbits } = useStore(chosen, (s) => s);
-  const { sky } = useBody();
+  const { sky, radius } = useBody();
   const at = useMoment();
   const pins = useMemo(
     (): PinSpec[] =>
@@ -64,11 +60,11 @@ export function MissionsOnBody() {
         : [],
     [open, data, id, lang],
   );
-  const flying = useMemo(() => (sky.data?.orbits ?? []).filter((o) => orbits.includes(o.id)).flatMap((o) => ({ o, way: orbitLine(o, at) })), [sky.data, orbits, at]);
+  const flying = useMemo(() => (sky.data?.orbits ?? []).filter((o) => orbits.includes(o.id)).flatMap((o) => ({ o, way: orbitLine(o, at, radius) })), [sky.data, orbits, at, radius]);
   usePins([...pins, ...flying.flatMap(({ o, way }): PinSpec[] => (way ? [{ key: `o/${o.id}`, position: way.now, kind: 'track', label: `${say(o.names, lang, o.id)}: ${c.missions.above}` }] : []))]);
   useOverlay(
     'body/tracks',
-    useMemo((): Overlay | null => (open && data?.tracks.length ? { type: 'line', coordinates: data.tracks.map((x) => x.line), color: colors.route, width: 3, order: 20, outline: { color: colors.casing, width: 1.5 } } : null), [open, data, colors]),
+    useMemo((): Overlay | null => (open && data?.tracks.length ? { type: 'line', coordinates: data.tracks.flatMap((x) => x.lines), color: colors.route, width: 3, order: 20, outline: { color: colors.casing, width: 1.5 } } : null), [open, data, colors]),
   );
   useOverlay(
     'body/orbits',

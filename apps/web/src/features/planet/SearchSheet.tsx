@@ -1,7 +1,8 @@
 import { Note, State } from '@jafari/maps-ui';
 import { Crosshair, SearchX } from 'lucide-react';
 import { useEffect } from 'react';
-import { useT } from '../../i18n';
+import { useLang, useT } from '../../i18n';
+import { className } from '../../i18n/classes';
 import { usePhone } from '../../lib/media';
 import { useStore } from '../../lib/store';
 import { Failure, ListSkeleton, RowBody } from '../search/SearchSheet';
@@ -68,7 +69,8 @@ export default function SearchSheet({ onClose }: { onClose(): void }) {
 
 function Body({ row: { hit, position } }: { row: Row }) {
   const c = useWords();
+  const lang = useLang();
   const place = usePlace();
   if (!hit) return <RowBody icon={Crosshair} title={place(position)} text={c.search.place} />;
-  return <RowBody icon={kindIcon(hit.class)} title={hit.name || (c.kinds[hit.class] ?? c.kinds.planet_feature!)} text={[c.kinds[hit.class], place(hit.position, 1)].filter(Boolean).join(', ')} />;
+  return <RowBody icon={kindIcon(hit.class)} title={hit.name || className(hit.class, lang)} text={`${className(hit.class, lang)}, ${place(hit.position, 1)}`} />;
 }

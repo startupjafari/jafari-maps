@@ -580,7 +580,14 @@ fn label(f: &TileFeature) -> LabelSource {
         class: f.class.0,
         names: names(f),
         reference: f.str(keys::REF).unwrap_or("").to_owned(),
-        rank: f.int(keys::RANK).unwrap_or(0),
+        // Landforms are as important as they are large.
+        rank: f
+            .int(if f.class.is_landform() {
+                keys::DIAMETER
+            } else {
+                keys::RANK
+            })
+            .unwrap_or(0),
         capital: f.int(keys::CAPITAL).unwrap_or(0).clamp(0, 9) as u8,
         elevation: f.int(keys::ELEVATION).and_then(|v| i32::try_from(v).ok()),
         ..LabelSource::default()

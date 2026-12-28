@@ -37,7 +37,32 @@ pub const MOON: Body = Body {
 /// Another planet is another line here; nothing else asks for names of bodies.
 pub const BODIES: &[Body] = &[EARTH, MOON];
 
+/// A name comes when its landform is this large on the screen, pixels.
+const LEGIBLE: f64 = 24.0;
+/// So near, metres per pixel, that every landform has its name, also one of
+/// unknown size.
+const NEAR: f64 = 60.0;
+
+/// Whether the map shows the name of a landform. `diameter` in metres, 0 when
+/// it is not known.
+pub fn legible(diameter: f64, metres_per_pixel: f64) -> bool {
+    diameter >= LEGIBLE * metres_per_pixel || metres_per_pixel <= NEAR
+}
+
 impl Body {
+    /// Length of its equator, metres.
+    pub fn circumference(&self) -> f64 {
+        self.radius * std::f64::consts::TAU
+    }
+
+    /// First zoom of the tiles that carry the name of a landform, for
+    /// [`legible`] on the equator. A world of zoom 0 is 512 pixels wide.
+    pub fn name_zoom(&self, diameter: f64) -> u8 {
+        let largest = (diameter / LEGIBLE).max(NEAR);
+        let zoom = (self.circumference() / 512.0 / largest).log2();
+        zoom.clamp(0.0, 24.0) as u8
+    }
+
     pub fn by_id(id: &str) -> Option<&'static Body> {
         BODIES.iter().find(|b| b.id == id)
     }
@@ -166,6 +191,17 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_of_landforms_come_with_their_size() {
+        // Tycho, 85 km; a crater of 5 km; one of unknown size.
+        assert_eq!([85e3, 5e3, 0.0].map(|d| MOON.name_zoom(d)), [2, 6, 8]);
+        for d in [900e3, 85e3, 5e3, 0.0] {
+            let z = f64::from(MOON.name_zoom(d)) + 1.0;
+            assert!(legible(d, MOON.circumference() / 512.0 / z.exp2()));
+        }
+        assert!(!legible(5e3, 600.0));
+    }
 
     fn near(a: (f64, f64), b: (f64, f64)) {
         assert!(

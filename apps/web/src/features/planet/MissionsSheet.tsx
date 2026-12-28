@@ -1,3 +1,4 @@
+import type { LngLat } from '@jafari/maps';
 import { Note, State } from '@jafari/maps-ui';
 import { ChevronDown, Rocket } from 'lucide-react';
 import { useEffect, useRef } from 'react';
@@ -8,11 +9,11 @@ import { useStore } from '../../lib/store';
 import { Failure, ListSkeleton } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { ToggleTile } from '../ToggleTile';
-import { type Landing, type Orbit, type RoverTrack, say } from './api';
+import { type Landing, type Orbit, type RoverTrack, say, type Untracked } from './api';
 import { goTo, useBody, useWords, zoomOn } from './body';
 import { distance } from './geo';
 import { chosen, useMissions } from './missions';
-import { placeAt, since, until } from './ephemeris';
+import { craftAt, since, until } from './ephemeris';
 import { useMoment } from './moment';
 import { SourceFact } from './Source';
 import { FlyThere } from './Stand';
@@ -34,12 +35,15 @@ export default function MissionsSheet({ onClose }: { onClose(): void }) {
       ) : (
         <>
           <Orbits list={orbits} />
-          {data.tracks.length > 0 && (
+          {data.tracks.length + data.untracked.length > 0 && (
             <section className="themes">
               <h3>{c.missions.tracks}</h3>
               <ul>
                 {data.tracks.map((x) => (
-                  <Track key={x.id} track={x} />
+                  <Track key={x.id} track={x} mission={landings.find((l) => l.id === x.mission)} />
+                ))}
+                {data.untracked.map((x) => (
+                  <Untold key={x.id} rover={x} />
                 ))}
               </ul>
             </section>
@@ -91,58 +95,100 @@ function Entry({ id, title, sub, onOpen, children }: { id: string; title: string
   );
 }
 
+/** The place, how it was found and how surely. */
+function Place({ at, accuracy, sure }: { at: LngLat; accuracy: number | null; sure: Landing['confidence'] }) {
+  const c = useWords();
+  const amount = useAmount();
+  const place = usePlace();
+  return (
+    <Line label={c.coords}>
+      <span className="jm-num">{place(at, 4)}</span>
+      <span className="cap muted small">
+        {sure && `${c.sure[sure]}. `}
+        {accuracy === null ? c.missions.noAccuracy : c.missions.accuracy(amount(accuracy, 'm'))}
+      </span>
+    </Line>
+  );
+}
+
 function Site({ site: l }: { site: Landing }) {
   const c = useWords();
   const lang = useLang();
-  const amount = useAmount();
-  const place = usePlace();
   const { radius } = useBody();
   const when = l.date === null ? c.missions.noDate : date(lang, l.date);
-  const kind = l.kind && (c.missions.ends[l.kind] ?? l.kind);
   return (
-    <Entry id={l.id} title={say(l.names, lang, l.id)} sub={[when, say(l.operator, lang)].filter(Boolean).join(', ')} onOpen={() => goTo(l.position, 7, radius)}>
-      {say(l.description, lang) && <p className="small">{say(l.description, lang)}</p>}
+    <Entry id={l.id} title={say(l.names, lang, l.id)} sub={[when, l.operator].filter(Boolean).join(', ')} onOpen={() => goTo(l.position, 7, radius)}>
+      {say(l.note, lang) && <p className="small">{say(l.note, lang)}</p>}
       <dl className="facts facts--flush">
         <Line label={c.missions.date}>{when}</Line>
-        <Line label={c.missions.operator}>{say(l.operator, lang) || c.noData}</Line>
-        <Line label={c.missions.end}>{kind || c.noData}</Line>
-        <Line label={c.coords}>
-          <span className="jm-num">{place(l.position, 4)}</span>
-          {l.accuracy_m !== null && <span className="cap muted small">{c.missions.accuracy(amount(l.accuracy_m, 'm'))}</span>}
-        </Line>
-        <Line label={c.source}>
+        <Line label={c.missions.operator}>{l.operator ?? c.noData}</Line>
+        <Line label={c.missions.what}>{say(l.kind, lang) || c.noData}</Line>
+        <Line label={c.missions.end}>{say(l.outcome, lang) || c.noData}</Line>
+        <Place at={l.position} accuracy={l.accuracy_m} sure={l.confidence} />
+        {l.things.length > 0 && <Line label={c.missions.beside}>{l.things.map((o) => say(o.names, lang, o.id)).join(', ')}</Line>}
+        <Line label={c.missions.placeSource}>
           <SourceFact source={l.source} full />
         </Line>
+        {l.facts.length > 0 && (
+          <Line label={c.missions.factSource}>
+            {l.facts.map((s, i) => (
+              <span key={i} className="cap">
+                <SourceFact source={s} />
+              </span>
+            ))}
+          </Line>
+        )}
       </dl>
       <FlyThere at={l.position} zoom={12} />
     </Entry>
   );
 }
 
-function Track({ track: x }: { track: RoverTrack }) {
+function Track({ track: x, mission }: { track: RoverTrack; mission: Landing | undefined }) {
   const c = useWords();
   const lang = useLang();
   const f = useFormat();
+  const amount = useAmount();
   const { radius } = useBody();
-  const drawn = x.line.reduce((s, p, i) => (i ? s + distance(x.line[i - 1]!, p, radius) : 0), 0);
-  const show = () => {
-    const middle = x.line[x.line.length >> 1]!;
-    goTo(middle, zoomOn(middle, 2 * Math.max(...x.line.map((p) => distance(middle, p, radius)), 50), radius), radius);
-  };
-  const span = [x.from, x.to].flatMap((v) => (v === null ? [] : [date(lang, v)])).join(' – ');
+  const all = x.lines.flat();
+  const middle = all[all.length >> 1]!;
+  const show = () => goTo(middle, zoomOn(middle, 2 * Math.max(...all.map((p) => distance(middle, p, radius)), 50), radius), radius);
+  const title = mission ? say(mission.names, lang, x.mission) : x.mission;
   return (
-    <Entry id={x.id} title={say(x.names, lang, x.id)} sub={x.length_m === null ? c.missions.drawn(f.distance(drawn)) : f.length(x.length_m)} onOpen={show}>
+    <Entry id={x.id} title={x.eva === null ? title : c.missions.eva(title, x.eva)} sub={[say(x.kind, lang), x.drawn_m !== null && f.distance(x.drawn_m)].filter(Boolean).join(', ')} onOpen={show}>
+      {say(x.method, lang) && <p className="small">{say(x.method, lang)}</p>}
+      {say(x.note, lang) && <Note tone="warning">{say(x.note, lang)}</Note>}
       <dl className="facts facts--flush">
-        <Line label={c.missions.way}>
-          {x.length_m === null ? c.noData : f.length(x.length_m)}
-          <span className="cap muted small">{c.missions.drawn(f.length(drawn))}</span>
+        <Line label={c.missions.drawn}>{x.drawn_m === null ? c.noData : f.length(x.drawn_m)}</Line>
+        <Line label={c.missions.exact}>
+          {x.accuracy_m === null ? c.missions.noAccuracy : amount(x.accuracy_m, 'm')}
+          {x.confidence && <span className="cap muted small">{c.sure[x.confidence]}</span>}
         </Line>
-        <Line label={c.missions.date}>{span || c.noData}</Line>
         <Line label={c.source}>
           <SourceFact source={x.source} full />
         </Line>
       </dl>
-      <FlyThere at={x.line[0]!} zoom={13} />
+      <FlyThere at={middle} zoom={13} />
+    </Entry>
+  );
+}
+
+/** A rover without a line on the map: it is said why. */
+function Untold({ rover: x }: { rover: Untracked }) {
+  const c = useWords();
+  const lang = useLang();
+  const place = usePlace();
+  const { radius } = useBody();
+  return (
+    <Entry id={`rover/${x.id}`} title={say(x.names, lang, x.id)} sub={c.missions.noWay} onOpen={() => x.start && goTo(x.start, 9, radius)}>
+      <Note>{say(x.reason, lang)}</Note>
+      {x.start && (
+        <dl className="facts facts--flush">
+          <Line label={c.missions.start}>
+            <span className="jm-num">{place(x.start, 4)}</span>
+          </Line>
+        </dl>
+      )}
     </Entry>
   );
 }
@@ -154,6 +200,7 @@ function Orbits({ list }: { list: readonly Orbit[] }) {
   const amount = useAmount();
   const on = useStore(chosen, (s) => s.orbits);
   const at = useMoment();
+  const { radius } = useBody();
   if (!list.length)
     return (
       <div className="section">
@@ -166,12 +213,12 @@ function Orbits({ list }: { list: readonly Orbit[] }) {
       <h3>{c.missions.orbits}</h3>
       <div className="tiles">
         {list.map((o) => {
-          const now = placeAt(o.track, at);
+          const now = craftAt(o.way, at, radius);
           return (
             <ToggleTile
               key={o.id}
               label={say(o.names, lang, o.id)}
-              hint={now ? (now.km === null ? undefined : c.missions.height(amount(now.km, 'km', 0))) : c.missions.ended}
+              hint={now ? c.missions.height(amount(now.km, 'km', 0)) : c.missions.ended}
               checked={on.includes(o.id)}
               onChange={(yes) => chosen.set({ orbits: yes ? [...on, o.id] : on.filter((x) => x !== o.id) })}
             />
@@ -180,7 +227,8 @@ function Orbits({ list }: { list: readonly Orbit[] }) {
       </div>
       {list.map((o) => (
         <p key={o.id} className="muted small">
-          {say(o.names, lang, o.id)}: {c.missions.valid(date(lang, since(o.track)), date(lang, until(o.track)))} <SourceFact source={o.source} />
+          {say(o.names, lang, o.id)}: {c.missions.valid(date(lang, since(o.way)), date(lang, until(o.way)))}
+          {o.tracked !== null && at > o.tracked && ` ${c.missions.predicted(date(lang, o.tracked))}`} <SourceFact source={o.source} />
         </p>
       ))}
     </div>
