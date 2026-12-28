@@ -3,6 +3,7 @@ interface Job {
   id: number;
   /** Zoom plus 32 × kind plus 128 × frame, as the engine names tiles; kind 3 is an image file. */
   zoom: number;
+  /** Below 0 for the picture of a whole world. */
   x: number;
   y: number;
   /** Zoom of the terrain tile behind contour lines. */
@@ -41,12 +42,12 @@ const scope = self as unknown as {
   postMessage(message: unknown, transfer?: Transferable[]): void;
 };
 
-/** Pixels of an image file; the engine takes squares only. */
-async function picture(blob: ArrayBuffer): Promise<Uint8Array> {
+/** Pixels of an image file; the engine takes squares only, and pictures of a whole world. */
+async function picture(blob: ArrayBuffer, world: boolean): Promise<Uint8Array> {
   const image = await createImageBitmap(new Blob([blob]), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
   try {
     const { width, height } = image;
-    if (width !== height || width > 1024) throw new Error(`a picture of ${width} × ${height}`);
+    if (world ? width !== 2 * height || width > 2048 : width !== height || width > 1024) throw new Error(`a picture of ${width} × ${height}`);
     const pen = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true })!;
     pen.drawImage(image, 0, 0);
     return new Uint8Array(pen.getImageData(0, 0, width, height).data.buffer);
@@ -58,7 +59,7 @@ async function picture(blob: ArrayBuffer): Promise<Uint8Array> {
 scope.onmessage = async ({ data: { id, zoom, x, y, source, radius, blob } }) => {
   if (((zoom >> 5) & 3) === 3) {
     try {
-      const prepared = await picture(blob);
+      const prepared = await picture(blob, x < 0);
       scope.postMessage({ id, prepared, blob }, [prepared.buffer as ArrayBuffer, blob]);
     } catch (e) {
       scope.postMessage({ id, error: String(e) });
