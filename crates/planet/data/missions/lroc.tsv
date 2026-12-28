@@ -1,0 +1,74 @@
+# Anthropogenic features on the Moon, LROC, PDS LROLRC_2001/EXTRAS/SHAPEFILE, edition of 2026-08-14.
+# Wagner et al. (2017), Icarus 283, 92-103, doi:10.1016/j.icarus.2016.05.011. Public domain.
+# id	mission	name	lon	lat	radius m	± m	coordinates by	references
+A11_LRRR	Apollo 11	Apollo 11 Retroreflector	23.47307	0.6734487	1735472.4	0	Laser Ranging	https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de430_moon_coord.pdf
+A14_LRRR	Apollo 14	Apollo 14 Retroreflector	-17.4786481	-3.6441667	1736335.7	0	Laser Ranging	https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de430_moon_coord.pdf
+A15_LRRR	Apollo 15	Apollo 15 Retroreflector	3.6285011	26.133405	1735477	0	Laser Ranging	https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de430_moon_coord.pdf
+Lunokhod1	Luna 17	Lunokhod 1 Rover	-35.0079815	38.3151705	1734928.6	0	Laser Ranging	https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de430_moon_coord.pdf
+Lunokhod2	Luna 21	Lunokhod 2 Rover	30.9221468	25.8323185	1734638.7	0	Laser Ranging	https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de430_moon_coord.pdf
+A11_LM	Apollo 11	Apollo 11 Lunar Module	23.47314	0.67416	1735473.7	0.3	Averaged Mapping Orbit NACs + Laser Ranging	https://doi.org/10.1016/j.icarus.2016.05.011
+A11_PSE	Apollo 11	Apollo 11 Seismometer	23.47315	0.67322	1735472.4	0.4	Averaged Mapping Orbit NACs + Laser Ranging	https://doi.org/10.1016/j.icarus.2016.05.011
+A12_LM	Apollo 12	Apollo 12 Lunar Module	-23.4219	-3.0128	1735977.8	2.2	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+A12_ALSEP	Apollo 12	Apollo 12 Central Station	-23.4248	-3.0098	1735977.7	2.2	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+A12_PSE	Apollo 12	Apollo 12 Seismometer	-23.4249	-3.0099	1735977.4	2.6	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+A14_LM	Apollo 14	Apollo 14 Lunar Module	-17.47194	-3.64589	1736338	0.4	Averaged Mapping Orbit NACs + Laser Ranging	https://doi.org/10.1016/j.icarus.2016.05.011
+A14_ALSEP	Apollo 14	Apollo 14 Central Station	-17.47768	-3.64419	1736336.2	0.4	Averaged Mapping Orbit NACs + Laser Ranging	https://doi.org/10.1016/j.icarus.2016.05.011
+A14_PSE	Apollo 14	Apollo 14 Seismometer	-17.47767	-3.64408	1736336.2	0.4	Averaged Mapping Orbit NACs + Laser Ranging	https://doi.org/10.1016/j.icarus.2016.05.011
+A15_LM	Apollo 15	Apollo 15 Lunar Module	3.6333	26.13239	1735468.7	1	Averaged Mapping Orbit NACs + Laser Ranging	https://doi.org/10.1016/j.icarus.2016.05.011
+A15_ALSEP	Apollo 15	Apollo 15 Central Station	3.62991	26.13406	1735476	0.5	Averaged Mapping Orbit NACs + Laser Ranging	https://doi.org/10.1016/j.icarus.2016.05.011
+A15_PSE	Apollo 15	Apollo 15 Seismometer	3.6298	26.13411	1735476	0.3	Averaged Mapping Orbit NACs + Laser Ranging	https://doi.org/10.1016/j.icarus.2016.05.011
+A15_LRV	Apollo 15	Apollo 15 Rover	3.63803	26.13174	1735472.3	0.5	Averaged Mapping Orbit NACs + Laser Ranging	https://doi.org/10.1016/j.icarus.2016.05.011
+A16_LM	Apollo 16	Apollo 16 Lunar Module	15.5011	-8.9734	1737408.4	3	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+A16_ALSEP	Apollo 16	Apollo 16 Central Station	15.4986	-8.9759	1737412	3	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+A16_PSE	Apollo 16	Apollo 16 Seismometer	15.4986	-8.9759	1737411.9	2.5	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+A16_LRV	Apollo 16	Apollo 16 Rover	15.5037	-8.9729	1737409.6	3.7	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+A17_LM	Apollo 17	Apollo 17 Lunar Module	30.7723	20.1911	1734773.7	3.5	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+A17_ALSEP	Apollo 17	Apollo 17 Central Station	30.7655	20.1923	1734777.6	3.5	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+A17_LRV	Apollo 17	Apollo 17 Rover	30.7769	20.1896	1734771.9	3.2	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+A17_SEP	Apollo 17	Apollo 17 SEP Experiment	30.7768	20.192	1734773.2	3.7	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+Surveyor1	Surveyor 1	Surveyor 1 Lander	-43.3398	-2.4745	1735514.3	5.4	Averaged NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+Surveyor3	Surveyor 3	Surveyor 3 Lander	-23.418	-3.0162	1735967.4	2.6	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+Surveyor5	Surveyor 5	Surveyor 5 Lander	23.1942	1.4551	1735352.1	9.4	Averaged NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+Surveyor6	Surveyor 6	Surveyor 6 Lander	-1.4275	0.4743	1736634.3	6.6	Averaged NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+Surveyor7	Surveyor 7	Surveyor 7 Lander	-11.5127	-40.9811	1737472.5	2.7	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+Luna16	Luna 16	Luna 16 Lander	56.3638	-0.5137	1734948.1	3.7	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+Luna17	Luna 17	Luna 17 Lander	-35.00163	38.23764	1734928.8	0.5	Averaged Mapping Orbit NACs + Laser Ranging	https://doi.org/10.1016/j.icarus.2016.05.011
+Luna20	Luna 20	Luna 20 Lander	56.6242	3.7863	1735620.2	4.3	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+Luna21	Luna 21	Luna 21 Lander	30.4076	25.9994	1734720.3	13.4	Averaged NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+Luna23	Luna 23	Luna 23 Lander	62.1511	12.6667	1733731.8	3	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+Luna24	Luna 24	Luna 24 Lander	62.2129	12.7142	1733730.1	3.7	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.icarus.2016.05.011
+ChangE3	Chang'e 3	Chang'e 3 Lander	-19.5117	44.1214	1734770.4	9.1	Averaged NACs	https://lroc.im-ldi.com/images/637
+Yutu1	Chang'e 3	Chang'e 3 Yutu Rover	-19.5122	44.1208	1734769.5	12.9	Averaged NACs	https://lroc.im-ldi.com/images/637
+Ranger6	Ranger 6	Ranger 6 Probe Impact	21.4806	9.3864	1735404.5	4.4	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.pss.2016.01.002
+Ranger7	Ranger 7	Ranger 7 Probe Impact	-20.677	-10.634	1735606.8	4.8	Averaged NACs	https://doi.org/10.1016/j.pss.2016.01.002
+Ranger8	Ranger 8	Ranger 8 Probe Impact	24.788	2.6377	1735241.5	4.6	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.pss.2016.01.002
+Ranger9	Ranger 9	Ranger 9 Probe Impact	-2.3884	-12.8281	1735869.1	5.8	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.pss.2016.01.002
+A13_SIVB	Apollo 13	Apollo 13 S-IVB Booster Impact	-27.8875	-2.555	1736234.4	9.8	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.pss.2016.01.002
+A14_SIVB	Apollo 14	Apollo 14 S-IVB Booster Impact	-26.0305	-8.181	1735618.8	4.5	Averaged NACs	https://doi.org/10.1016/j.pss.2016.01.002
+A15_SIVB	Apollo 15	Apollo 15 S-IVB Booster Impact	-11.8245	-1.2897	1736291	3.8	Averaged NACs	https://doi.org/10.1016/j.pss.2016.01.002
+A16_SIVB	Apollo 16	Apollo 16 S-IVB Booster Impact	-24.6231	1.9213	1736301.1	11.2	Averaged NACs	https://doi.org/10.1016/j.pss.2016.01.002
+A17_SIVB	Apollo 17	Apollo 17 S-IVB Booster Impact	-12.3307	-4.1681	1736193.9	5.6	Averaged Mapping Orbit NACs	https://doi.org/10.1016/j.pss.2016.01.002
+GRAIL_A	GRAIL	GRAIL-A Orbiter Impact	-26.594	75.6088	1738150.4	10.7	Averaged NACs	https://lroc.im-ldi.com/images/596
+GRAIL_B	GRAIL	GRAIL-B Orbiter Impact	-26.8341	75.6508	1738438.6	12.2	Averaged NACs	https://lroc.im-ldi.com/images/596
+LADEE	LADEE	LADEE Orbiter Impact	-93.2493	11.8493	1740202.6	6.7	Averaged NACs	https://lroc.im-ldi.com/images/822
+A12_LMAS	Apollo 12	Apollo 12 Lunar Module Impact	-21.1721	-3.9195	1736314.7	10	NAC DTM	https://doi.org/10.1016/j.icarus.2019.05.002
+S3_Retrorocket	Surveyor 3	Surveyor 3 Retrorocket	-23.4184	-3.0086	1735979.4	10	NAC DTM	https://www.lpi.usra.edu/meetings/lpsc2010/pdf/1116.pdf; https://www.hou.usra.edu/meetings/lpsc2016/pdf/1025.pdf
+S5_Retrorocket	Surveyor 5	Surveyor 5 Retrorocket	23.1982	1.4464	1735352	7.5	Averaged NACs	https://www.hou.usra.edu/meetings/lpsc2016/pdf/1025.pdf; https://www.planetary.org/articles/0915-finding-the-surveyor-retro-rockets-on-the-moon
+S6_Retrorocket	Surveyor 6	Surveyor 6 Retrorocket	-1.4187	0.4862	1736637.9	6.5	Averaged NACs	https://www.hou.usra.edu/meetings/lpsc2016/pdf/1025.pdf; https://www.planetary.org/articles/0915-finding-the-surveyor-retro-rockets-on-the-moon
+ChangE4	Chang'e 4	Chang'e 4 Lander	177.5886	-45.4562	1731471.8	10	NAC DTM	https://lroc.im-ldi.com/images/1087; https://lroc.im-ldi.com/images/1092
+ChangE5	Chang'e 5	Chang'e 5 Lander	-51.9161	43.0576	1734860.8	10	NAC DTM	https://lroc.im-ldi.com/images/1172
+Beresheet	Beresheet	Beresheet Lander Impact	19.3495	32.5953	1734783.8	10	NAC DTM	https://lroc.im-ldi.com/images/1101
+Longjiang2	Longjiang-2	Longjiang-2 Orbiter Impact	159.517	16.6956	1735916.2	7.1	Averaged NACs	https://destevez.net/2019/08/trying-to-find-the-dslwp-b-crash-site/; https://lroc.im-ldi.com/images/1132
+Vikram1	Chandrayaan-2	Chandrayaan-2 Vikram Lander	22.7834	-70.8811	1738234.4	9.1	Averaged NACs	https://lroc.im-ldi.com/images/1131
+ChangE5T1_Booster	Chang'e 5 T1	Chang'e 5-T1 Booster Impact	-125.5152	5.2269	1739233.4	10	NAC DTM	https://projectpluto.com/temp/dscovr.htm; https://lroc.im-ldi.com/images/1261
+HakutoR1	HAKUTO-R Mission 1	Hakuto-R 1 Lander Impact	44.0938	47.58	1734489.7	10	NAC DTM	https://lroc.im-ldi.com/images/1302
+Vikram2	Chandrayaan-3	Chandrayaan-3 Vikram Lander	32.3187	-69.374	1737932.3	10	NAC DTM	https://lroc.im-ldi.com/images/1314
+Luna25	Luna 25	Luna 25 Lander Impact	61.3588	-57.8651	1737057.6	18.5	Averaged NACs	https://lroc.im-ldi.com/images/1311
+SLIM	SLIM	SLIM Lander	25.251	-13.316	1736487.3	10	NAC DTM	https://lroc.im-ldi.com/images/1358
+IM1	IM-1	IM-1 Odysseus Lander	1.4367	-80.1276	1739980.4	10	NAC DTM	https://lroc.im-ldi.com/images/1360
+ChangE6	Chang'e 6	Chang'e 6 Lander	-153.9857	-41.6383	1732147.6	10	NAC DTM	https://lroc.im-ldi.com/images/1374
+LCROSS	LCROSS	LCROSS Impactor	-48.6937	-84.678	1733566.9	10	ShadowCam DTM	https://doi.org/10.1029/2024GL110355
+BlueGhost1	Blue Ghost Mission 1	Blue Ghost Lander	61.8102	18.5622	1733750	10	NAC DTM	https://lroc.im-ldi.com/images/1407
+IM2	IM-2	IM-2 Athena Lander	29.19567	-84.7906	1742721.4	5	NAC DTM	https://lroc.im-ldi.com/images/1409
+HakutoR2	HAKUTO-R Mission 2	Hakuto-R 2 Lander Impact	-4.588	60.4445	1734968.4	10	NAC DTM	https://lroc.im-ldi.com/images/1456
+F9_2026	Blue Ghost Mission 1 and HAKUTO-R Mission 2	Falcon 9 Booster Impact, 2026	-93.286	19.473	1737911	30	Averaged NACs	https://www.projectpluto.com/25010d.htm; https://www.dongascience.com/en/news/79308
