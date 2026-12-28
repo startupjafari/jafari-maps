@@ -19,8 +19,27 @@ const TAP_TIME = 500;
 const LONG_PRESS = 550;
 /** Speeds are measured over this time before the release, ms. */
 const MEMORY = 90;
+/**
+ * The map follows a pointer so many ms late, to a place between two of its events: these do not come in step with the frames,
+ * and without that one frame would have more of the way than the next.
+ */
+const LATE = 17;
 /** Smoothing time of wheel zoom, ms. */
 const WHEEL = 70;
+
+interface Spot {
+  time: number;
+  at: Point;
+}
+
+/** Where a pointer was at a time; before and after its events it stands. Events that are over are dropped. */
+export function along(path: Spot[], time: number): Point {
+  while (path.length > 1 && path[1]!.time <= time) path.shift();
+  const [a, b] = path as [Spot, Spot | undefined];
+  if (!b || time <= a.time) return a.at;
+  const k = (time - a.time) / (b.time - a.time);
+  return [a.at[0] + (b.at[0] - a.at[0]) * k, a.at[1] + (b.at[1] - a.at[1]) * k];
+}
 
 type Mode = 'none' | 'pan' | 'rotate' | 'pinch' | 'tilt';
 
@@ -40,6 +59,9 @@ export class Gestures {
   private lastTap: { time: number; at: Point } | null = null;
   private press: ReturnType<typeof setTimeout> | undefined;
   private trail: { time: number; pan: Point; zoom: number; turn: number }[] = [];
+  /** Of the one pointer that moves the map, and how far the map has followed it. */
+  private path: Spot[] = [];
+  private followed: Point | null = null;
   private twist = 0;
   private twisting = false;
   private zoomLeft = 0;
@@ -73,6 +95,7 @@ export class Gestures {
 
   /** Called before every frame. */
   step(now: number): void {
+    this.follow(now - LATE);
     if (this.zoomLeft === 0) return;
     const dt = Math.min(Math.max(now - this.zoomTime, 0), 50);
     this.zoomTime = now;
@@ -82,6 +105,22 @@ export class Gestures {
     this.host.engine().adjust(this.zoomAt[0], this.zoomAt[1], part, 0, 0);
     if (this.zoomLeft === 0) this.host.moveEnd();
     this.host.wake();
+  }
+
+  private follow(time: number): void {
+    const from = this.followed;
+    if (!from) return;
+    const to = along(this.path, time);
+    if (to[0] === from[0] && to[1] === from[1]) return;
+    this.followed = to;
+    this.host.engine().drag(from[0], from[1], to[0], to[1]);
+  }
+
+  /** The map comes to where the pointer is, and is not led by it any more. */
+  private catchUp(): void {
+    this.follow(Infinity);
+    this.followed = null;
+    this.path = [];
   }
 
   zoomBy(levels: number, at: Point): void {
@@ -101,6 +140,7 @@ export class Gestures {
     if (e.pointerType === 'mouse' && this.fingers.size > 0) return;
     if (e.button > 2) return;
     const p = this.at(e);
+    this.catchUp();
     this.host.engine().stop();
     this.zoomLeft = 0;
     // Who leads the camera learns that it is taken.
@@ -152,7 +192,14 @@ export class Gestures {
       finger.now = p;
       const d: Point = [p[0] - before[0], p[1] - before[1]];
       if (this.mode === 'pan') {
-        engine.drag(before[0], before[1], p[0], p[1]);
+        if (!this.followed) {
+          this.followed = before;
+          this.path = [{ time: Math.max(this.began, e.timeStamp - 16), at: before }];
+        }
+        const last = this.path.at(-1)!;
+        // Two events of one moment: the later one counts.
+        if (e.timeStamp > last.time) this.path.push({ time: e.timeStamp, at: p });
+        else last.at = p;
         this.remember(e.timeStamp, d, 0, 0);
       } else if (this.mode === 'rotate') {
         const [x, y] = this.host.pivot();
@@ -228,6 +275,7 @@ export class Gestures {
       return;
     }
     if (this.mode === 'pan' && !cancelled) this.glide(e.timeStamp, finger.now);
+    this.catchUp();
     this.host.moveEnd();
     this.host.wake();
   };
@@ -251,14 +299,19 @@ export class Gestures {
   }
 
   private glide(time: number, at: Point): void {
-    const recent = this.trail.filter((t) => time - t.time <= MEMORY);
+    const [first, ...recent] = this.trail.filter((t) => time - t.time <= MEMORY);
     this.trail = [];
-    if (recent.length < 2) return;
-    const dt = Math.max(time - recent[0]!.time, 16);
+    if (!first || !recent.length) return this.catchUp();
+    // The way of the first event was made before it.
+    const last = recent.at(-1)!.time;
+    const dt = Math.max(time - last > 30 ? time - first.time : last - first.time, 8);
     const sum = (f: (t: (typeof recent)[number]) => number) => recent.reduce((s, t) => s + f(t), 0) / dt;
     const limit = (v: number, m: number) => Math.min(Math.max(v, -m), m);
     const pan: Point = [limit(sum((t) => t.pan[0]), 5), limit(sum((t) => t.pan[1]), 5)];
-    this.host.engine().fling(pan[0], pan[1], limit(sum((t) => t.zoom), 0.006), limit(sum((t) => t.turn), 0.4), at[0], at[1], performance.now());
+    // The map is late behind the pointer: the glide goes on from where the pointer was at its last event.
+    const begin = this.followed ? Math.max(last + LATE, time - 16) : performance.now();
+    this.catchUp();
+    this.host.engine().fling(pan[0], pan[1], limit(sum((t) => t.zoom), 0.006), limit(sum((t) => t.turn), 0.4), at[0], at[1], begin);
     this.host.wake();
   }
 

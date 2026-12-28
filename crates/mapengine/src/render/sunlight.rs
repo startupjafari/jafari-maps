@@ -576,8 +576,10 @@ impl Renderer {
         let Some(mut job) = s.job.take() else { return };
         let all = steps(&job.nets);
         let mut filled = 0;
+        // Under a moving map in smaller parts: no frame may take much longer than the others.
+        let share = if w.moving { SHARE / 2 } else { SHARE };
         while let Some(step) = all.get(job.next) {
-            if spread && filled >= SHARE && !matches!(step, Step::High { .. }) {
+            if spread && filled >= share && !matches!(step, Step::High { .. }) {
                 s.job = Some(job);
                 return;
             }

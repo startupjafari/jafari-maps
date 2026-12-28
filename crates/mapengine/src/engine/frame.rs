@@ -15,6 +15,9 @@ use std::sync::Arc;
 /// Labels are placed again at most this often while the map moves, ms.
 const PLACE_EVERY: f64 = 180.0;
 
+/// A map that a pointer moves stands when it has not moved for so long, ms.
+const HANDLED: f64 = 90.0;
+
 /// Pictures may take this part of the budget, on top of it.
 pub(super) const PICTURE_SHARE: usize = 4;
 
@@ -148,11 +151,11 @@ impl Engine {
 
         let turning = self.overlays.animate(&view, ms, self.reduced_motion);
         let moved = self.placed_view != Some(self.camera);
-        let waiting =
-            (self.place_again || moved) && now - self.placed_at < PLACE_EVERY && self.moving();
+        // Names cost a part of a frame: under a pointer not more often than in a flight.
+        let moving = self.moving() || now - self.handled < HANDLED;
+        let waiting = (self.place_again || moved) && now - self.placed_at < PLACE_EVERY && moving;
         let placing = (self.place_again || moved)
-            && now - self.placed_at
-                >= PLACE_EVERY.min(if self.moving() { PLACE_EVERY } else { 60.0 });
+            && now - self.placed_at >= if moving { PLACE_EVERY } else { 60.0 };
         let marks = if placing {
             self.overlays.covered(&view)
         } else {
