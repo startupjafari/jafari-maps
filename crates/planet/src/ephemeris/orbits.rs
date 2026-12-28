@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::Path;
 
-/// A line of `orbits.json` next to the answers. `tracked_until` stands in the
+/// A line of `crafts.json` next to the answers. `tracked_until` stands in the
 /// head of an answer: later places are predictions.
 #[derive(Debug, Deserialize)]
 pub struct Craft {
@@ -30,9 +30,9 @@ pub fn query(horizons: &str, from: &str, to: &str) -> String {
     )
 }
 
-/// All spacecraft of a directory; none without `orbits.json`.
+/// All spacecraft of a directory; none without `crafts.json`.
 pub fn read(dir: &Path, kernels: &Kernels) -> Result<Vec<Value>> {
-    let list = dir.join("orbits.json");
+    let list = dir.join("crafts.json");
     if !list.exists() {
         return Ok(Vec::new());
     }
