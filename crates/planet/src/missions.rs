@@ -2,8 +2,9 @@
 //!
 //! Everything comes from the tables in `data/missions`, so the file needs no
 //! network and no sources on disk. A place is taken from the list of LROC where
-//! the spacecraft was found in images, else from the table of the NSSDCA; the
-//! file always says which.
+//! the spacecraft was found in images, else from a book of NASA; the file
+//! always says which. Where no source with clear terms has a place, the
+//! mission is only named in `missing_sites`.
 
 use anyhow::{Context, Result, ensure};
 use geocore::body::{Body, MOON};
@@ -15,6 +16,7 @@ const LROC: &str = include_str!("../data/missions/lroc.tsv");
 const NAVIGATION: &str = include_str!("../data/missions/lrv.tsv");
 const SITES: &str = include_str!("../data/missions/sites.json");
 const TRACKS: &str = include_str!("../data/missions/tracks.json");
+const UNLOCATED: &str = include_str!("../data/missions/unlocated.json");
 const SOURCES: &str = include_str!("../data/missions/sources.json");
 
 type Point = (f64, f64);
@@ -32,6 +34,13 @@ pub struct Found {
     pub references: &'static str,
 }
 
+/// A place that a book gives.
+#[derive(Debug, Deserialize)]
+struct Place {
+    source: String,
+    position: Point,
+}
+
 #[derive(Debug, Deserialize)]
 struct Site {
     id: String,
@@ -46,8 +55,8 @@ struct Site {
     #[serde(default)]
     crewed: bool,
     lroc: Option<String>,
-    /// Longitude and latitude in the table of the NSSDCA.
-    nssdca: Option<Point>,
+    /// For those that are not in the list of LROC.
+    place: Option<Place>,
     fact_sources: Vec<String>,
     note: Option<Texts>,
 }
@@ -212,11 +221,12 @@ fn site(s: &Site, found: &[Found], used: &[&str], sources: &Map<String, Value>) 
             v["objects"] = json!(things);
         }
     } else {
-        let p = s.nssdca.with_context(|| format!("{}: no place", s.id))?;
-        v["position"] = json!([p.0, p.1]);
+        let p = s.place.as_ref();
+        let p = p.with_context(|| format!("{}: no place", s.id))?;
+        v["position"] = json!([p.position.0, p.position.1]);
         v["uncertainty_m"] = Value::Null;
         v["confidence"] = json!("catalogue");
-        v["position_source"] = json!({ "id": "nssdca-impacts" });
+        v["position_source"] = source_of(&p.source, sources)?;
     }
     Ok(v)
 }
@@ -385,25 +395,13 @@ fn missing(found: &[Found]) -> Result<Vec<Value>> {
     .collect())
 }
 
-/// In the table of the NSSDCA without a place.
-const UNLOCATED: &[&str] = &[
-    "Luna 2 booster 3rd stage",
-    "Luna 10",
-    "Luna 11",
-    "Luna 12",
-    "Luna 14",
-    "Luna 19",
-    "Luna 22",
-    "Lunar Orbiter 4",
-    "Apollo 10 LM descent stage",
-    "Apollo 11 LM ascent stage",
-    "Apollo 15 subsatellite",
-    "Apollo 16 LM ascent stage",
-    "Apollo 16 MS boom",
-    "Explorer 35 / IMP-E",
-    "Explorer 49 / RAE-B",
-    "Hagoromo",
-    "Ouna",
+/// Records of the registry that `missions.json` rests on.
+pub const REGISTRY: [&str; 5] = [
+    "lroc",
+    "nasa-tn-d-7469",
+    "usgs-apollo17-haase",
+    "beyond-earth",
+    "apollo-by-the-numbers",
 ];
 
 pub fn build() -> Result<Value> {
@@ -424,7 +422,7 @@ pub fn build() -> Result<Value> {
         "sites": sites,
         "tracks": tracks(&found)?,
         "missing_tracks": missing(&found)?,
-        "unlocated": { "source": "nssdca-impacts", "names": UNLOCATED },
+        "missing_sites": serde_json::from_str::<Value>(UNLOCATED)?,
         "sources": sources,
     }))
 }
@@ -437,7 +435,7 @@ mod tests {
     fn every_site_has_a_place_a_source_and_words() {
         let v = build().unwrap();
         let sites = v["sites"].as_array().unwrap();
-        assert!(sites.len() >= 80, "{}", sites.len());
+        assert!(sites.len() >= 70, "{}", sites.len());
         let mut ids = std::collections::BTreeSet::new();
         for s in sites {
             let id = s["id"].as_str().unwrap();
@@ -463,6 +461,20 @@ mod tests {
             // Only what an image shows is measured.
             let measured = s["position_source"]["id"] == "lroc-anthropogenic";
             assert_eq!(s["confidence"] == "measured", measured, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_mission_without_a_place_says_why() {
+        let v = build().unwrap();
+        let missing = v["missing_sites"].as_array().unwrap();
+        assert!(!missing.is_empty());
+        for m in missing {
+            for lang in ["kk", "ru", "en"] {
+                assert!(!m["reason"][lang].as_str().unwrap().is_empty());
+            }
+            let sites = v["sites"].as_array().unwrap();
+            assert!(sites.iter().all(|s| s["id"] != m["id"]), "{}", m["id"]);
         }
     }
 
