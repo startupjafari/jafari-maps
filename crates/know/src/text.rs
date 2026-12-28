@@ -145,6 +145,17 @@ pub fn stem(word: &str) -> String {
     s
 }
 
+/// The stem of a word with a Kazakh ending: "телефонды" and "Американы" have
+/// no letter to know the language by.
+pub fn stem_kk(word: &str) -> String {
+    let w = fold(word);
+    let short = KK
+        .iter()
+        .filter_map(|e| w.strip_suffix(e))
+        .find(|r| r.chars().count() >= 4);
+    stem(short.unwrap_or(&w))
+}
+
 /// A name without its endings.
 pub fn key(name: &str) -> String {
     let list: Vec<String> = words(name).iter().map(|w| stem(w.1)).collect();
@@ -426,6 +437,18 @@ fn bracket(inner: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_borrowed_word_loses_its_kazakh_ending() {
+        for (w, name) in [
+            ("телефонды", "телефон"),
+            ("Американы", "Америка"),
+            ("Африкада", "Африка"),
+            ("Қазақстанда", "Қазақстан"),
+        ] {
+            assert_eq!(stem_kk(w), stem(name), "{w}");
+        }
+    }
 
     #[test]
     fn a_word_has_the_same_stem_in_its_cases() {

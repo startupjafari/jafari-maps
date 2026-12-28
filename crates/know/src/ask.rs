@@ -1,6 +1,6 @@
 use crate::rel::{self, CLASSES, EMPTY, LEAST, MOST, RELS, Rel, WHERE, has, is_empty, is_kind};
 use crate::sense::{self, Want};
-use crate::text::{fold, sentences, stem, told, words};
+use crate::text::{fold, sentences, stem, stem_kk, told, words};
 use anyhow::Result;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::Serialize;
@@ -56,6 +56,8 @@ pub struct Know {
 struct Word {
     folded: String,
     stem: String,
+    /// By a Kazakh ending, when that gives another one.
+    also: Option<String>,
     great: bool,
 }
 struct Found {
@@ -105,6 +107,9 @@ impl Know {
                         f => f,
                     },
                     stem: stem(w.1),
+                    also: (lang == "kk")
+                        .then(|| stem_kk(w.1))
+                        .filter(|s| *s != stem(w.1)),
                     great: i > 0 && w.1.starts_with(char::is_uppercase),
                 })
                 .collect(),
@@ -143,7 +148,7 @@ impl Ask<'_> {
             })
             .collect();
         // "Which countries are in it" is not "where is it".
-        let place = has(&folded, WHERE) && !has(&folded, MEMBERS);
+        let place = has(&folded, WHERE) && !has(&folded, MEMBERS) && !has(&folded, rel::LIVES);
         for f in &mut found {
             let is = |k: &str| f.kind.split(' ').any(|x| x == k);
             if rels.iter().any(|r| r.kinds.iter().any(|k| is(k))) {
@@ -166,6 +171,24 @@ impl Ask<'_> {
             });
             if own {
                 f.score -= 9.0;
+            }
+            // "Қазақ хандығы": the first word only says whose khanate it is.
+            if self.lang == "kk"
+                && let Some(next) = self.words.get(f.to).map(|w| w.folded.as_str())
+                && next.ends_with(['ы', 'і'])
+                && !is_empty(next)
+                && !is_kind(next)
+                && sense::like(next).is_empty()
+                && !(rels.iter()).any(|r| has(&folded_one(next), r.words))
+            {
+                f.score -= 20.0;
+            }
+            // "Киіктер саны": a word of what is asked is not what is asked about.
+            if self.lang == "kk"
+                && f.to == f.from + 1
+                && !sense::like(&self.words[f.from].folded).is_empty()
+            {
+                f.score -= 3.5;
             }
             if self.words[f.from..f.to].iter().all(|w| is_kind(&w.folded)) {
                 f.score -= 3.5;
@@ -252,10 +275,11 @@ impl Ask<'_> {
         for from in 0..n {
             for to in (from + 1..=n.min(from + 5)).rev() {
                 let part = &self.words[from..to];
-                if part
-                    .iter()
-                    .all(|w| is_empty(&w.folded) || w.folded.chars().count() < 2)
-                {
+                if part.iter().all(|w| {
+                    is_empty(&w.folded)
+                        || w.folded.chars().count() < 2
+                        || self.lang == "kk" && has(std::slice::from_ref(&w.folded), rel::LIVES)
+                }) {
                     continue;
                 }
                 if part.len() > 1
@@ -272,8 +296,13 @@ impl Ask<'_> {
                     .iter()
                     .find_map(|e| said.strip_suffix(e))
                     .map(|s| format!("{s}ай"));
+                let other = part.iter().any(|w| w.also.is_some()).then(|| {
+                    let k = join(|w| w.also.as_ref().unwrap_or(&w.stem));
+                    (k, said.clone())
+                });
                 for (key, said) in [(key, said)]
                     .into_iter()
+                    .chain(other)
                     .chain(whole.map(|w| (crate::text::key(&w), w)))
                 {
                     let got = q.query_map(params![key, said], |r| {
@@ -556,7 +585,9 @@ impl Ask<'_> {
             if !asked.iter().any(|a| a.stem == w.stem) {
                 asked.push(Term {
                     stem: w.stem.clone(),
-                    like: sense::like(&w.folded),
+                    like: (sense::like(&w.folded).into_iter().map(str::to_owned))
+                        .chain(w.also.clone().filter(|s| s.chars().count() > 3))
+                        .collect(),
                     weight: self.weight(&w.stem)?,
                 });
             }
@@ -569,7 +600,7 @@ impl Ask<'_> {
         {
             asked.push(Term {
                 stem: "возраст".into(),
-                like: vec!["миллиард", "млрд", "возраст"],
+                like: ["миллиард", "млрд", "возраст"].map(str::to_owned).into(),
                 weight: 4.0,
             });
         }
@@ -577,7 +608,9 @@ impl Ask<'_> {
         for a in &mut asked {
             if want_many && a.stem.starts_with("остал") {
                 a.stem = stem("общая");
-                a.like = vec!["насчитыва", "численност", "популяц", "особ"];
+                a.like = ["насчитыва", "численност", "популяц", "особ"]
+                    .map(str::to_owned)
+                    .into();
             }
         }
         let total: f64 = asked.iter().map(|a| a.weight).sum();
@@ -601,6 +634,38 @@ impl Ask<'_> {
                 near: vec![],
                 sure: 1.0,
             }));
+        }
+        // "(1 қыркүйек 1939 – 2 қыркүйек 1945)": when it began and ended is said first.
+        if let Some(f) = main
+            && want == Want::When
+            && has(
+                &folded,
+                &[
+                    "аяқтал",
+                    "бітті",
+                    "бастал",
+                    "начал",
+                    "закончи",
+                    "кончи",
+                    "заверши",
+                ],
+            )
+        {
+            let (said, source) = self.first(f.id, 1)?;
+            if said.first().is_some_and(|s| sense::spans(s))
+                && source.as_ref().is_some_and(|s| s.lang == self.lang)
+            {
+                return Ok(Some(Answer {
+                    is: "found".into(),
+                    subject: self.subject(f.id)?,
+                    by: None,
+                    values: vec![],
+                    said,
+                    source,
+                    near: vec![],
+                    sure: 0.8,
+                }));
+            }
         }
         let name: Vec<&str> = main
             .map(|f| {
@@ -1289,7 +1354,7 @@ const MEMBERS: &[&str] = &[
 struct Term {
     stem: String,
     /// Beginnings of words that are said in an answer to it.
-    like: Vec<&'static str>,
+    like: Vec<String>,
     weight: f64,
 }
 impl Term {
@@ -1300,7 +1365,7 @@ impl Term {
         let like = self
             .like
             .iter()
-            .position(|l| has.iter().any(|w| w.starts_with(l)))
+            .position(|l| has.iter().any(|w| w.starts_with(l.as_str())))
             .map_or(0.0, |i| if i == 0 { 0.9 } else { 0.75 });
         own.max(like)
     }

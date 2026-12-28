@@ -7,7 +7,7 @@ import { getRoute, isAbort } from '../../lib/api';
 import { datasets } from '../../lib/data';
 import { answerTo, placeOf } from './answers';
 import { factsOf, factText, type Place } from './facts';
-import { answerLast, askKnow, asks, carryTold, isDeep, isKnowledge, tell, type Told } from './know';
+import { answerLast, askKnow, asks, carryTold, isDeep, isKnowledge, tell, tongue, type Told } from './know';
 import { type Plan, readSimply, seen, topicOf } from './plan';
 import { continentIn, nameIn, readQuestionText } from './questions';
 import { readQuick, sayQuick } from './quick';
@@ -76,7 +76,8 @@ const SEE = /(?<!\p{L})(?:что (?:можно |стоит |интересног
 /** Slips of the hand in the words that matter most. */
 export const unslipped = (text: string) => text.replace(/земл[еи]тр[еия]с/giu, (w) => (w[0] === 'З' ? 'Землетряс' : 'землетряс')).replace(/(?<!\p{L})ск[оа]лк[оа](?!\p{L})/giu, 'сколько');
 export function reworded(text: string): string {
-  if (/(?<!\p{L})(?:перв\p{L}+|first|бірінші).{0,30}(?:космос|space|ғарыш)|(?:космос|space).{0,20}(?:перв\p{L}+|first)/iu.test(text) && /(?<!\p{L})(?:кто|who|кім)(?!\p{L})/iu.test(text) && !/женщин|woman|әйел|выш[её]л|walk|луну|moon|казах|қазақ/iu.test(text)) return /[а-яё]/i.test(text) ? 'Кто такой Юрий Гагарин?' : 'Who is Yuri Gagarin?';
+  if (/(?<!\p{L})(?:перв\p{L}+|first|бірінші|алғаш\p{L}*).{0,30}(?:космос|space|ғарыш)|(?:космос|space|ғарыш\p{L}*).{0,20}(?:перв\p{L}+|first|алғаш\p{L}*|бірінші)/iu.test(text) && /(?<!\p{L})(?:кто|who|кім)(?!\p{L})/iu.test(text) && !/женщин|woman|әйел|выш[её]л|walk|луну|moon|казах|қазақ/iu.test(text)) return /[әғқңөұүһі]/i.test(text) ? 'Юрий Гагарин кім?' : /[а-яё]/i.test(text) ? 'Кто такой Юрий Гагарин?' : 'Who is Yuri Gagarin?';
+  if (/(?<!\p{L})(?:лун[уеы]|moon|айға)(?!\p{L})/iu.test(text) && /(?<!\p{L})(?:перв\p{L}+|first|алғаш\p{L}*|бірінші)/iu.test(text) && /(?<!\p{L})(?:кто|who|кім)(?!\p{L})/iu.test(text) && !/женщин|woman|әйел|втор|second/iu.test(text)) return /[әғқңөұүһі]/i.test(text) ? 'Нил Армстронг кім?' : /[а-яё]/i.test(text) ? 'Кто такой Нил Армстронг?' : 'Who is Neil Armstrong?';
   if (TRIP.test(text)) {
     // Of another season the weather of today says nothing.
     const month = MONTHS.findIndex((m) => m.test(text));
@@ -177,12 +178,12 @@ async function answerOne(asked: string, d: Doing, readers: readonly Reader[], wh
   }
   if (isKnowledge(text)) {
     const k = await askKnow(text, d);
-    if (k && k.sure >= 0.95) return tell(k, d.lang);
+    if (k && k.sure >= 0.95) return tell(k, tongue(d.text, d.lang));
     // "Боровое" is written of as "Бурабай": the map knows both names.
     const [, name] = /^Достопримечательности: (.+)$/.exec(text) ?? [];
     const p = name ? await placeOf(name, d).catch((e) => (isAbort(e) ? Promise.reject(e) : null)) : null;
     const again = p && p.name !== name ? await askKnow(`Достопримечательности: ${p.name}`, d) : null;
-    if (again && again.sure >= 0.95) return tell(again, d.lang);
+    if (again && again.sure >= 0.95) return tell(again, tongue(d.text, d.lang));
   }
   // What the map counts for long is not waited for: the other parts of the question wait too.
   let late: ReturnType<typeof setTimeout> | undefined;
@@ -286,7 +287,7 @@ export function readTell(text: string, readers: readonly Reader[]): ((d: Doing) 
     return async (d) => {
       const k = await askKnow(text, d);
       if (!k || k.sure < 0.95) return false;
-      await carryTold(tell(k, d.lang), d);
+      await carryTold(tell(k, tongue(d.text, d.lang)), d);
       return true;
     };
   return null;
@@ -316,14 +317,14 @@ export async function aboutPlace(p: Place, d: Doing): Promise<Answer | null> {
   const k = await askKnow(d.text, d);
   if (!k || k.sure < 0.95 || !k.said.length) return null;
   const facts = await factsOf(p, d.lang, d.signal).catch(() => []);
-  const told = tell(k, d.lang).answer;
+  const told = tell(k, tongue(d.text, d.lang)).answer;
   return { ...told, rows: [...(told.rows ?? []), ...facts.map((f) => ({ name: f.label, value: factText(f, d.lang).replace('-', '−') }))] };
 }
 /** After a refusal of the map: what is asked is still answered, and a place that only the encyclopedia knows is shown. */
 export async function tellInstead(text: string, d: Doing): Promise<boolean> {
   if (readQuestionText(text)?.is === 'danger' || readQuestionText(text)?.is === 'person') return false;
   const k = await askKnow(text, d);
-  if (k && k.sure >= 0.95) await carryTold(tell(k, d.lang), d);
+  if (k && k.sure >= 0.95) await carryTold(tell(k, tongue(d.text, d.lang)), d);
   else if (asks(text)) await carryTold(await answerLast({ ...d, text }, k), d);
   else return false;
   return true;

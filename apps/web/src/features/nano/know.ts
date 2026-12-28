@@ -44,7 +44,7 @@ const PRONOUN = /(?<!\p{L})(?:он|она|оно|они|его|ее|её|их|н
 
 export async function askKnow(text: string, d: Pick<Doing, 'lang' | 'signal'>, about?: number | null): Promise<Known | null> {
   const last = about ?? (before && Date.now() - before.at < 10 * 60_000 && PRONOUN.test(text) ? before.id : null);
-  const r = await api<{ known: Known | null }>('/assistant/know', { method: 'POST', body: { text: text.slice(0, 300), lang: d.lang, ...(last !== null && { before: last }) }, signal: d.signal }).catch((e) => (isAbort(e) ? Promise.reject(e) : null));
+  const r = await api<{ known: Known | null }>('/assistant/know', { method: 'POST', body: { text: text.slice(0, 300), lang: tongue(text, d.lang), ...(last !== null && { before: last }) }, signal: d.signal }).catch((e) => (isAbort(e) ? Promise.reject(e) : null));
   return r?.known && typeof r.known.is === 'string' && r.known.subject ? r.known : null;
 }
 
@@ -81,6 +81,9 @@ function amount(v: number, by: string, lang: Language): string {
   return `${num(lang, v, v < 100 && !Number.isInteger(v) ? 1 : 0)}\u00A0${u.m}`;
 }
 const wordsOf = (v: KnownValue, by: string, lang: Language) => v.name ?? (typeof v.value === 'number' ? amount(v.value, by, lang) : typeof v.value === 'string' ? dateOf(v.value, lang) : '');
+
+/** A question in Kazakh is answered from Kazakh articles, whatever the language of the map: its words are not in the others. */
+export const tongue = (text: string, lang: Language): Language => (/[әғқңөұүһі]|(?<!\p{L})(?:неге|неше|неден|немен|туралы|деген не|болады ма|бар ма)(?!\p{L})/iu.test(text) ? 'kk' : lang);
 
 /** Fewer than a page: the whole sentences that fit. */
 const brief = (said: readonly string[], most = 620) => {
@@ -179,7 +182,8 @@ const MOST = /(?:сам(?:ый|ая|ое|ые|ую|ого|ой)|ең|most|\p{L}+
 const NOW = w('погод\\p{L}*|прогноз|дожд\\p{L}*|снег\\p{L}*|ветер|ветр\\p{L}+|температур\\p{L}*|градус|холодн\\p{L}*|жарк\\p{L}*|т[её]пл\\p{L}*|пожар\\p{L}*|землетряс\\p{L}*|вулкан\\p{L}*|самол[её]т\\p{L}*|маршрут|отч[её]т|сравни|безопасн\\p{L}*|опасн\\p{L}*|ближайш\\p{L}*|рядом|богат\\p{L}*|бедн\\p{L}*|населен\\p{L}*|густо\\p{L}*|людей|мои|мой|моя|мою|моего|моём|файл|таблиц\\p{L}*|участ\\p{L}+|ауа райы|жер сілкін\\p{L}*|өрт\\p{L}*|есеп|маршрут|суық|ыстық|халқ\\p{L}*|халық\\p{L}*|weather|forecast|rain|snow|wind|temperature|cold\\p{L}*|hot\\p{L}*|warm\\p{L}*|fires?|quakes?|earthquakes?|volcano\\p{L}*|route|report|compare|safe|nearest|near me|richest|poorest|population|my');
 export const isKnowledge = (text: string) => /^Достопримечательности: /.test(text) || (ITS.test(text) || MOST.test(text)) && !NOW.test(text);
 /** Of life, people and history of a place: the map has the place and not the answer. */
-const DEEP = w('(?:где|в каких странах) (?:живут|живет|живёт|обита\\p{L}+|вод[яи]тся|растут|раст[её]т|добыва\\p{L}+|выращива\\p{L}+)(?! (?:сейчас )?(?:людей|сам|больше|меньше))|какие (?:животн|звер|птиц|растени|народ|национальност|этнос|языки)\\p{L}*|через (?:какие|какой)|протека\\p{L}+|едят|национальн\\p{L}+ (?:еда|кухн|блюд)\\p{L}*|традиционн\\p{L}+ (?:еда|кухн|блюд)\\p{L}*|экспортиру\\p{L}+|импортиру\\p{L}+|зарабатыва\\p{L}+|вход[яи]т в|состоит из|независим\\p{L}*|перенесли|жив[уе]т ли|(?:что|какие .{0,20}) (?:выращива|производ)\\p{L}+|кто (?:первы[йм]|открыл|изобр[её]л)|сколько .{0,30}(?:осталось|островов)|(?:where do|what) .{0,30}(?:live|eat|export)');
+const DEEP = w('(?:где|в каких странах) (?:живут|живет|живёт|обита\\p{L}+|вод[яи]тся|растут|раст[её]т|добыва\\p{L}+|выращива\\p{L}+)(?! (?:сейчас )?(?:людей|сам|больше|меньше))|какие (?:животн|звер|птиц|растени|народ|национальност|этнос|языки)\\p{L}*|через (?:какие|какой)|протека\\p{L}+|едят|национальн\\p{L}+ (?:еда|кухн|блюд)\\p{L}*|традиционн\\p{L}+ (?:еда|кухн|блюд)\\p{L}*|экспортиру\\p{L}+|импортиру\\p{L}+|зарабатыва\\p{L}+|вход[яи]т в|состоит из|независим\\p{L}*|перенесли|жив[уе]т ли|(?:что|какие .{0,20}) (?:выращива|производ)\\p{L}+|кто (?:первы[йм]|открыл|изобр[её]л)|сколько .{0,30}(?:осталось|островов)|(?:where do|what) .{0,30}(?:live|eat|export)' +
+  '|(?:қайда|қай жерде|қай елде) .{0,20}(?:мекенде|тіршілік|өседі|өмір сүр|кездес)\\p{L}*|қандай (?:жануар|аң|құс|балық|өсімдік|халық|ұлт|дін|тіл)\\p{L}*|қандай өзен\\p{L}*(?= ағ)|не (?:жейді|ішеді|экспортта|импортта|өсір|өндір)\\p{L}*|ұлттық (?:тағам|ас)\\p{L}*|тәуелсізд\\p{L}+|кім (?:ашты|ашқан|ойлап|салдыр|салды|салған|жазған|негізін)\\p{L}*|(?:тартылып|батып) жатыр');
 export const isDeep = (text: string) => DEEP.test(text) && asks(text) && !/(?<!\p{L})(?:рядом|ближайш|поесть|near me|nearest)/iu.test(text);
 /** Said as a wish to know, with or without a question mark. */
 export const asks = (text: string) => /\?|^\s*(?:кто|что|чем|где|куда|откуда|когда|почему|зачем|как|какой|какая|какое|какие|каких|сколько|можно|нужн|есть ли|будет ли|стоит ли|правда|расскажи|объясни|подскажи|посоветуй|скажи|опиши|чей|кім|не|қай|қашан|неге|қалай|қандай|қанша|неше|айтшы|who|what|where|when|why|how|which|is|are|can|could|do|does|did|should|will|tell|explain|describe|suggest|recommend)(?!\p{L})/iu.test(text);
@@ -190,17 +194,19 @@ const wikis = (near: readonly string[], w: { wiki(t: string): string }) => title
 /** The last to be asked: the encyclopedia, then the model. Only without both there is no answer. */
 export async function answerLast(d: Doing, known: Known | null | undefined = undefined): Promise<Told> {
   const k = known === undefined ? await askKnow(d.text, d) : known;
-  const words = knowDict[d.lang];
-  if (k && k.sure >= 0.95) return tell(k, d.lang);
+  const lang = tongue(d.text, d.lang);
+  const words = knowDict[lang];
+  if (k && k.sure >= 0.95) return tell(k, lang);
   // What the encyclopedia says itself is better than its retelling.
   // So are its dates and numbers.
-  if (k?.is === 'found' && k.sure >= 0.78) return tell(k, d.lang);
+  if (k?.is === 'found' && k.sure >= 0.78) return tell(k, lang);
   if (k?.said.length) {
     // What was found by words may be about something else: the model answers from the article or says that it is not there.
     const from = k.near?.length ? k.near : k.said;
-    const said = await askModel(d.text, d, from.join(' '));
+    // In Kazakh the small model makes no sense: only articles speak.
+    const said = lang === 'kk' ? null : await askModel(d.text, d, from.join(' '));
     if (said) {
-      const told = tell({ ...k, is: 'found' }, d.lang);
+      const told = tell({ ...k, is: 'found' }, lang);
       // Its words can be compared with the article.
       const quote = k.is === 'found' && k.source ? { title: words.quote, text: told.answer.text, note: words.wiki(k.source.title) } : null;
       return { ...told, answer: { ...told.answer, title: great(k.subject.name), text: said, note: wikis(from, words) || told.answer.note, model: true, ...(quote && { more: [quote] }) } };
@@ -209,10 +215,10 @@ export async function answerLast(d: Doing, known: Known | null | undefined = und
     if (k.sure >= 0.3) {
       // A sentence that has the words and looks like an answer is one.
       const found = k.is === 'found' && k.sure >= 0.75;
-      return { ...tell({ ...k, is: found ? 'found' : 'near' }, d.lang), near: !found };
+      return { ...tell({ ...k, is: found ? 'found' : 'near' }, lang), near: !found };
     }
   }
-  const said = await askModel(d.text, d);
+  const said = lang === 'kk' ? null : await askModel(d.text, d);
   if (said) return { answer: { title: d.text, text: said, model: true }, places: [] };
-  return { answer: { title: words.noAnswer, text: `${words.noAnswerText} ${answersDict[d.lang].cannot.text}` }, places: [], near: true };
+  return { answer: { title: words.noAnswer, text: `${words.noAnswerText} ${answersDict[lang].cannot.text}` }, places: [], near: true };
 }

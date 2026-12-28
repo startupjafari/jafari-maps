@@ -45,7 +45,7 @@ fn main() -> anyhow::Result<()> {
                 r.sure,
                 r.subject.name,
                 v,
-                r.said.join(" ").chars().take(260).collect::<String>()
+                r.said.join(" ").chars().take(420).collect::<String>()
             );
         }
     }

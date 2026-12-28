@@ -52,7 +52,7 @@ import { sampleOf } from './samples';
 import { type Ask, cleanText, portable } from './saved';
 import { isClosed, mayTell, tellUnread } from './self-desk';
 import { nano, type Problem, prior, START, type State, type Steps, type Stop } from './store';
-import { askKnow, carryTold, tell } from './know';
+import { askKnow, carryTold, tell, tongue } from './know';
 import { readTell, tellInstead, tellPlan, unslipped } from './tell';
 import { turn } from './turn';
 import type { Chapter, Doing, Reader, Reel, Turn } from './turns';
@@ -829,7 +829,7 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
       const k = await askKnow(meant, doing);
       if (signal.aborted) return;
       if (k && k.sure >= 0.95) {
-        await carryTold(tell(k, lang), doing);
+        await carryTold(tell(k, tongue(doing.text, lang)), doing);
         return finish();
       }
       fail('notUnderstood');

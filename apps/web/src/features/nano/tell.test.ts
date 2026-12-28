@@ -6,7 +6,7 @@ import { groundTrack } from './orbit';
 import { nameIn } from './questions';
 import { readQuick, sumIn } from './quick';
 import { partsOf, readTell, reworded, unslipped } from './tell';
-import { isDeep } from './know';
+import { isDeep, tongue } from './know';
 
 const quick = (text: string, names: string[] = []) => readQuick(text, names, nameIn)?.is ?? null;
 
@@ -110,8 +110,16 @@ it('tells the hour by the country', () => {
 it('asks the encyclopedia of life, people and history, and the map of places nearby', () => {
   for (const t of ['Где живут тигры?', 'Какие реки протекают через Алматы?', 'Какие народы живут в Казахстане?', 'Какая национальная еда в Японии?', 'Что экспортирует Бразилия?', 'Какие страны входят в ЕАЭС?', 'Когда Казахстан стал независимым?'])
     expect(isDeep(t), t).toBe(true);
+  for (const t of ['Жолбарыстар қайда тіршілік етеді?', 'Жапондар не жейді?', 'Африкада қандай жануарлар бар?', 'Американы кім ашты?', 'Қазақстан қашан тәуелсіздік алды?', 'Арал теңізі неге тартылып жатыр?', 'Алматыда қандай өзендер ағады?']) expect(isDeep(t), t).toBe(true);
+  for (const t of ['Жақын маңда қандай дүкен бар?', 'Алматыда ауа райы қандай?', 'Дәріхана қайда?']) expect(isDeep(t), t).toBe(false);
   for (const t of ['Где поесть национальную еду рядом?', 'Покажи Париж', 'Какие реки рядом с Алматы?', 'Где сейчас горит?', 'Какое население Казахстана?', 'Где живёт больше всего людей?']) expect(isDeep(t), t).toBe(false);
   expect(reworded('Кто первый полетел в космос?')).toBe('Кто такой Юрий Гагарин?');
+  expect(reworded('Айға алғаш кім қонды?')).toBe('Нил Армстронг кім?');
+  expect(reworded('Кто первым ступил на Луну?')).toBe('Кто такой Нил Армстронг?');
+  expect(tongue('Жапондар не жейді?', 'ru')).toBe('kk');
+  expect(tongue('Титаник неге батты?', 'ru')).toBe('kk');
+  expect(tongue('Что едят в Мексике?', 'ru')).toBe('ru');
+  expect(reworded('Ең алғаш ғарышқа кім ұшты?')).toBe('Юрий Гагарин кім?');
   expect(reworded('Кто первым вышел в открытый космос?')).not.toContain('Гагарин');
 });
 
