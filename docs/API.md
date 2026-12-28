@@ -106,6 +106,9 @@ POST /api/v1/auth/totp/disable  { "password": "…", "code": "…" }   → 204
 | `GET /api/v1/datasets`, `/world`, `/world/at` | любой |
 | `GET /api/v1/tiles/{dataset}/{version}/{z}/{x}/{y}` | `tiles` |
 | `GET /api/v1/terrain/{dataset}/{version}/{z}/{x}/{y}`, `POST /api/v1/elevation` | `tiles` |
+| `GET /api/v1/planets/{body}` | любой |
+| `GET /api/v1/planets/{body}/layers/…`, `/models/…`, `/photos/{name}`, `/missions`, `/ephemeris`, `POST …/values`, `…/measure` | `tiles` |
+| `GET /api/v1/planets/{body}/objects/{id}` | `search` |
 | `GET /api/v1/search`, `/reverse`, `/features/{dataset}/{id}` | `search` |
 | `GET /api/v1/catalog`, `/catalog/objects`, `/statistics/{source}`, `/statistics/{source}/borders` | `search` |
 | `POST /api/v1/analytics/hexes` | `search` |

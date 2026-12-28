@@ -571,6 +571,45 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/planets/{body}/models/{id}/{version}/{file}:
+    get:
+      tags: [planets]
+      operationId: planetModel
+      summary: Файл набора 3D Tiles
+      description: >-
+        Просмотрщик открывает tileset.json, остальные файлы называет он сам. file может быть путём с «/».
+      x-scope: "tiles"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/BodyId'
+        - { name: id, in: path, required: true, description: 'id из models', schema: { type: string } }
+        - $ref: '#/components/parameters/Version'
+        - { name: file, in: path, required: true, schema: { type: string }, example: tileset.json }
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Файл
+          headers:
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+            model/gltf-binary:
+              schema: { type: string, format: binary }
+        '304':
+          description: Не изменился
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/planets/{body}/values:
     post:
       tags: [planets]
@@ -4879,7 +4918,7 @@ components:
       description: main — обычная карта до 85°; north и south — карта, повёрнутая так, что полюс лежит в точке 0, 0.
     Planet:
       type: object
-      required: [body, dataset, layers, missions, ephemeris]
+      required: [body, dataset, layers, models, missions, ephemeris]
       properties:
         body:
           type: object
@@ -4891,6 +4930,7 @@ components:
           example: { id: moon, radius: 1737400, crs: 'IAU_2015:30100' }
         dataset: { $ref: '#/components/schemas/Dataset' }
         layers: { type: array, description: 'layers.json набора, docs/MOON.md.', items: { type: object, required: [id, frames, source], additionalProperties: true } }
+        models: { type: array, description: Наборы 3D Tiles., items: { type: string } }
         missions: { type: boolean }
         ephemeris:
           type: [object, 'null']
