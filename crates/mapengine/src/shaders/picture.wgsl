@@ -17,7 +17,8 @@ fn reach(p: vec2f) -> Reach {
     // The last row of the grid ends at the pole instead of at 85 degrees.
     let y = g.globe.w + at.y / g.globe.z;
     let end = step(1.0 - 2e-6, y) - step(y, 2e-6);
-    at.y += end * g.globe.z;
+    // So far that the ring of its corners there is a point: one world further it still leaves a hole for a sample.
+    at.y += end * 4.0 * g.globe.z;
     return Reach(at, select(draw.poles[1], draw.poles[0], y < 0.5), abs(end));
 }
 

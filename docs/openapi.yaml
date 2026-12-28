@@ -1048,6 +1048,7 @@ paths:
         '400': { $ref: '#/components/responses/E400' }
         '401': { $ref: '#/components/responses/E401' }
         '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
         '413': { $ref: '#/components/responses/E413' }
         '415': { $ref: '#/components/responses/E415' }
         '429': { $ref: '#/components/responses/E429' }
