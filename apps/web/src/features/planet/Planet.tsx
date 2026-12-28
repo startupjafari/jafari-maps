@@ -22,7 +22,7 @@ import { Legends } from './Legends';
 import { RulerOnBody } from './RulerOnBody';
 import { SearchProvider } from './search';
 import { SunOnBody } from './SunOnBody';
-import { MissionsOnBody } from './missions';
+import { chosen, MissionsOnBody, siteAt } from './missions';
 import './planet.css';
 
 const SHEETS = {
@@ -131,6 +131,9 @@ function Workspace() {
       { ...dataset, body: { id, radius } } as typeof dataset,
       {
         click(e) {
+          const { map } = mapState.get();
+          const landing = map && siteAt(map, e.point, (e.originalEvent as PointerEvent).pointerType === 'mouse' ? 4 : 14);
+          if (landing) return chosen.set({ id: landing.id });
           const f = e.features.find((x) => OPENS.has(x.layer) || BODY_CLASS.test(x.class));
           const p = e.lngLat;
           if (f) go({ panel: 'object', object: f.id, q: '' });

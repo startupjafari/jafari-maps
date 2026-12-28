@@ -158,6 +158,8 @@ export interface Landing {
   date: number | null;
   operator: string | null;
   kind: Words;
+  /** Whose name stays on the map where two do not fit: 0 people were there, 1 came down whole, 2 the rest, 3 parts and craft that had ended their work. */
+  rank: number;
   outcome: Words;
   note: Words;
   accuracy_m: number | null;
@@ -196,6 +198,8 @@ export interface Missions {
   tracks: RoverTrack[];
   untracked: Untracked[];
 }
+const WHOLE = new Set(['landed', 'sample_return', 'tilted', 'damaged']);
+const rankOf = (x: Record<string, unknown>) => (x.crewed === true && x.kind === 'lander' ? 0 : WHOLE.has(String(x.outcome)) ? 1 : ['stage', 'orbiter'].includes(String(x.kind)) ? 3 : 2);
 export const getMissions = (body: string, signal?: AbortSignal): Promise<Missions> =>
   api<Record<string, unknown>>(`${path(body)}/missions`, { signal }).then((r) => {
     const all = isObject(r.sources) ? r.sources : {};
@@ -216,7 +220,7 @@ export const getMissions = (body: string, signal?: AbortSignal): Promise<Mission
         if (!isObject(x) || !str(x.id) || !isLngLat(x.position)) return [];
         const place = isObject(x.position_source) ? x.position_source : {};
         return [{
-          id: str(x.id)!, names: words(x.names), position: x.position, date: x.date ? when(x.date) : null, operator: str(x.operator), kind: label('kind', x.kind), outcome: label('outcome', x.outcome), note: words(x.note),
+          id: str(x.id)!, names: words(x.names), position: x.position, date: x.date ? when(x.date) : null, operator: str(x.operator), kind: label('kind', x.kind), rank: rankOf(x), outcome: label('outcome', x.outcome), note: words(x.note),
           accuracy_m: num(x.uncertainty_m), confidence: sure(x.confidence), source: from(place), method: str(place.method), facts: list(x.facts).map(from).filter((f) => f !== null), things: things(x.objects),
         }];
       }),

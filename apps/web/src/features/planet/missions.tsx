@@ -1,11 +1,12 @@
-import type { LngLat, Overlay } from '@jafari/maps';
+import type { JafariMap, Language, LngLat, Overlay } from '@jafari/maps';
 import { useEffect, useMemo } from 'react';
 import { useLang } from '../../i18n';
 import { type Loaded, useLoad } from '../../lib/data';
 import { useNav } from '../../lib/nav';
 import { createStore, useStore } from '../../lib/store';
 import { type PinSpec, useMap, useMapColors, useOverlay, usePins } from '../../map/controller';
-import { getMissions, type Missions, type Orbit, say } from './api';
+import { useHoverName } from '../layers/LayersOnMap';
+import { getMissions, type Landing, type Missions, type Orbit, say } from './api';
 import { useBody, useWords } from './body';
 import { craftAt, since, until } from './ephemeris';
 import { curved } from './geo';
@@ -37,6 +38,16 @@ export function orbitLine(o: Orbit, at: number, radius: number): { line: LngLat[
   return { line, now: now.position };
 }
 
+const SITES = 'body/landings';
+let onMap: readonly Landing[] = [];
+/** The landing whose point or name is there. */
+export function siteAt(map: JafariMap, p: [number, number], radius: number): Landing | null {
+  if (!onMap.length) return null;
+  const hit = map.queryOverlays(p, radius).find((h) => h.overlay === SITES && h.index !== null);
+  return (hit && onMap[hit.index!]) ?? null;
+}
+const nameOf = (l: Landing | null, lang: Language) => l && say(l.names, lang, l.id);
+
 export function MissionsOnBody() {
   const lang = useLang();
   const c = useWords();
@@ -49,22 +60,41 @@ export function MissionsOnBody() {
   const pins = useMemo(
     (): PinSpec[] =>
       open && data
-        ? data.landings.map((l) => ({
+        ? data.landings.filter((l) => l.id === id).map((l) => ({
             key: `l/${l.id}`,
             position: l.position,
-            kind: l.id === id ? 'pin' : 'dot',
+            kind: 'pin',
             label: say(l.names, lang, l.id),
-            icon: l.id === id ? kindIcon('landing_site') : undefined,
-            onClick: () => chosen.set({ id: l.id }),
+            icon: kindIcon('landing_site'),
           }))
         : [],
     [open, data, id, lang],
   );
   const flying = useMemo(() => (sky.data?.orbits ?? []).filter((o) => orbits.includes(o.id)).flatMap((o) => ({ o, way: orbitLine(o, at, radius) })), [sky.data, orbits, at, radius]);
   usePins([...pins, ...flying.flatMap(({ o, way }): PinSpec[] => (way ? [{ key: `o/${o.id}`, position: way.now, kind: 'track', label: `${say(o.names, lang, o.id)}: ${c.missions.above}` }] : []))]);
-  // Every landing is a point to press here: the signs that the map has for some of them would lie under the points.
+  // A drawn point with a name, and the names of the map step around both. The keyboard has the list of the sheet.
+  const sites = useMemo(() => (open && data ? [...data.landings].sort((a, b) => a.rank - b.rank) : []), [open, data]);
   const map = useMap();
-  const points = open && !!data;
+  useOverlay(
+    SITES,
+    useMemo(
+      (): Overlay | null =>
+        sites.length
+          ? {
+              type: 'points', order: 22, width: 12, color: colors.route, outline: { color: colors.casing, width: 2 },
+              coordinates: sites.map((l) => l.position), labels: sites.map((l) => (l.id === id ? '' : say(l.names, lang, l.id))),
+            }
+          : null,
+      [sites, id, lang, colors],
+    ),
+  );
+  useEffect(() => {
+    onMap = sites;
+    return () => void (onMap = []);
+  }, [sites]);
+  useHoverName(map, (p) => (map ? nameOf(siteAt(map, p, 3), lang) : null), () => sites.length > 0, sites);
+  // The map has signs of its own for some of the landings.
+  const points = sites.length > 0;
   useEffect(() => {
     if (!map || !points) return;
     map.setClassOpacity(['landing_site'], 0);
