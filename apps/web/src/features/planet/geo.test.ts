@@ -46,8 +46,8 @@ describe('the sphere', () => {
     for (const q of circle([0, 89.5], 50_000, R)) expect(distance([0, 89.5], q, R)).toBeCloseTo(50_000, 2);
   });
   it('fits a size into the window', () => {
-    const z = zoomFor(86_000, 300, -43, R);
-    expect(metresPerPixel(-43, z, R) * 300).toBeCloseTo(86_000, 3);
+    const z = zoomFor(86_000, 300, R);
+    expect(metresPerPixel(z, R) * 300).toBeCloseTo(86_000, 3);
   });
 });
 

@@ -48,10 +48,10 @@ export function between(a: LngLat, b: LngLat, n: number): LngLat[] {
 export const curved = (line: readonly LngLat[]): LngLat[] => line.flatMap((b, i) => (i ? between(line[i - 1]!, b, Math.max(1, Math.ceil(angle(line[i - 1]!, b) / (2 * rad)))).slice(1) : [b]));
 export const circle = (centre: LngLat, metres: number, radius: number): LngLat[] => Array.from({ length: 73 }, (_, i) => towards(centre, i * 5, metres, radius));
 
-/** CSS pixels of the map to metres of the ground. Past the 70th degree the map turns to the frame of the pole, where nothing is stretched (docs/MOON.md §1). */
-export const metresPerPixel = (lat: number, zoom: number, radius: number) => ((Math.abs(lat) > 72 ? 1 : Math.cos(lat * rad)) * 2 * Math.PI * radius) / (512 * 2 ** zoom);
+/** CSS pixels of the map to metres of the ground. The zoom of a body is the scale on the ground at any latitude (docs/MOON.md §5), unlike that of the Earth. */
+export const metresPerPixel = (zoom: number, radius: number) => (2 * Math.PI * radius) / (512 * 2 ** zoom);
 /** The zoom at which so many metres take so many pixels. */
-export const zoomFor = (metres: number, pixels: number, lat: number, radius: number) => Math.log2((metresPerPixel(lat, 0, radius) * pixels) / metres);
+export const zoomFor = (metres: number, pixels: number, radius: number) => Math.log2((metresPerPixel(0, radius) * pixels) / metres);
 
 /* ---------------------------------------------------------------- the sky */
 

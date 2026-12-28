@@ -33,6 +33,12 @@ export interface Camera {
 }
 
 /** An entry of `GET /api/v1/datasets`. */
+/**
+ * Files of a body other than the Earth lie in up to three frames, each a Mercator square of its own: `main` with north up, and two where a
+ * pole is in the middle. The map changes between them by itself; everything it takes and tells has true coordinates.
+ */
+export type FrameName = 'main' | 'north' | 'south';
+
 export interface DatasetInfo {
   id: string;
   version: string;
@@ -45,7 +51,11 @@ export interface DatasetInfo {
   /** Kinds of routes the dataset has. */
   profiles?: string[];
   /** Heights of the ground, if the dataset has them. */
-  terrain?: { max_zoom: number; bbox: Bounds } | null;
+  terrain?: { max_zoom: number; bbox: Bounds; frames?: readonly FrameName[] } | null;
+  /** What the dataset is of, if not of the Earth: a sphere of `radius` metres. */
+  body?: { id: string; radius: number } | null;
+  /** Of another body: the frames that have tiles. */
+  frames?: readonly FrameName[];
   /** The map of the world: the overview and all installed countries as one dataset. */
   composite?: boolean;
   /** What to show of a country on both sides of the 180th meridian, for `fitBounds`: east is more than 180. */
@@ -58,7 +68,7 @@ export interface Relief {
   shading: boolean;
   /** Lines of equal height, from zoom 9. */
   contours: boolean;
-  /** Mountains rise when the map is tilted, from zoom 7. Not on the globe. */
+  /** Mountains rise when the map is tilted, from zoom 7. On the globe only those of other bodies than the Earth. */
   surface: boolean;
   /**
    * How many times higher the raised mountains are, 1..3. Default 1. Buildings keep their height, `elevation` tells the true one: an
@@ -391,6 +401,18 @@ export interface Recording {
  * Pictures in tiles of the Mercator world (z/x/y as everywhere, 256 pixels), PNG, JPEG or WebP, from the server of the map. They lie
  * above land, water and shaded slopes, and below roads, borders, buildings, labels and every overlay.
  */
+/** Pictures of the ground of a body with frames. */
+export interface PlanetLayer {
+  /** Address of a tile, relative to `baseUrl` or absolute, on the same origin. 204 and 404: nothing here. */
+  url(frame: FrameName, z: number, x: number, y: number): string;
+  /** Zooms of the files; a frame that is not here has none. Polar files are whole down to zoom 4 and then go 30° from the pole. */
+  frames: Partial<Record<FrameName, { min_zoom: number; max_zoom: number }>>;
+  /** 0..1, default 1. */
+  opacity?: number;
+  /** Among pictures: larger is above. Default 0. */
+  order?: number;
+}
+
 export interface ImageOverlay {
   /** Address of a tile, relative to `baseUrl` or absolute. Another origin than that of `baseUrl` is refused. 204 and 404: nothing here. */
   url(z: number, x: number, y: number): string;
@@ -682,6 +704,11 @@ export interface JafariMap {
    * changes `opacity` and `order`; with other ones the old pictures stay until the new ones are here, at most two seconds.
    */
   setImageOverlay(id: string, o: ImageOverlay | null): void;
+  /**
+   * Pictures of the ground of another body than the Earth, `null` removes them. Its id is one with those of `setImageOverlay`;
+   * `setOverlayOpacity` works too.
+   */
+  setPlanetLayer(id: string, layer: PlanetLayer | null): void;
   /**
    * 0..1 for classes of the map (`CLASS_NAMES`: `river`, `forest`, `cafe`, …), multiplied by the opacity of their group. At 0 a class is
    * not drawn, has no labels and is not found by `queryFeatures`. Classes not named keep theirs. Throws a `TypeError` for an unknown

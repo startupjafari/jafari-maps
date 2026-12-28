@@ -32,7 +32,17 @@ export interface Engine {
   set_padding(top: number, right: number, bottom: number, left: number): void;
   project(lng: number, lat: number): Float64Array;
   unproject(x: number, y: number): Float64Array;
-  /** z, x, y, …; z + 32 is a terrain tile, z + 64 a tile of contour lines. */
+  /** Before anything else. */
+  set_body(radius: number): void;
+  /** 1 north, 2 south. */
+  add_frame(frame: number, maxZoom: number): void;
+  /** After `add_frame` and `set_terrain`. */
+  add_terrain_frame(frame: number, maxZoom: number): void;
+  /** 0 main, 1 north, 2 south. */
+  body_frame(): number;
+  /** First and last zoom of every frame, -1: no file. Removed like a picture. */
+  set_planet_layer(id: string, zooms: Int8Array, opacity: number, order: number, fresh: boolean): void;
+  /** z, x, y, …; z + 32 is a terrain tile, z + 64 a tile of contour lines; + 128 of the north, + 256 of the south frame. */
   wanted(): Uint32Array;
   tile_ready(z: number, x: number, y: number, prepared: Uint8Array, blob: Uint8Array): void;
   tile_empty(z: number, x: number, y: number): void;
@@ -240,6 +250,7 @@ export function standIn(camera: number[]): Engine {
     complete: () => false,
     frame: () => false,
     elevation: () => NaN,
+    body_frame: () => 0,
     spin: () => 0,
     ambient: () => false,
     changing: () => false,

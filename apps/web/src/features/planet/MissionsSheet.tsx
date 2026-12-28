@@ -152,7 +152,7 @@ function Track({ track: x, mission }: { track: RoverTrack; mission: Landing | un
   const { radius } = useBody();
   const all = x.lines.flat();
   const middle = all[all.length >> 1]!;
-  const show = () => goTo(middle, zoomOn(middle, 2 * Math.max(...all.map((p) => distance(middle, p, radius)), 50), radius), radius);
+  const show = () => goTo(middle, zoomOn(2 * Math.max(...all.map((p) => distance(middle, p, radius)), 50), radius), radius);
   const title = mission ? say(mission.names, lang, x.mission) : x.mission;
   return (
     <Entry id={x.id} title={x.eva === null ? title : c.missions.eva(title, x.eva)} sub={[say(x.kind, lang), x.drawn_m !== null && f.distance(x.drawn_m)].filter(Boolean).join(', ')} onOpen={show}>

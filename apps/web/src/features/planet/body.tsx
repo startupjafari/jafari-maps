@@ -85,13 +85,13 @@ function centreFor(p: LngLat, zoom: number, radius: number, bearing: number): Ln
   const px = Math.hypot(dx, dy);
   // From afar the globe is seen whole, and a shift of its middle would turn it instead of moving it.
   if (!px || zoom < 4) return p;
-  return towards(p, bearing + (Math.atan2(-dx, dy) * 180) / Math.PI, px * metresPerPixel(p[1], zoom, radius), radius);
+  return towards(p, bearing + (Math.atan2(-dx, dy) * 180) / Math.PI, px * metresPerPixel(zoom, radius), radius);
 }
 /** So close that something of this size takes a good part of the window. */
-export function zoomOn(p: LngLat, metres: number | null, radius: number): number {
+export function zoomOn(metres: number | null, radius: number): number {
   const box = document.getElementById('map')?.getBoundingClientRect();
   const side = Math.min(box?.width ?? 600, box?.height ?? 600);
-  return Math.max(1.5, Math.min(14, metres ? zoomFor(metres, side * 0.42, p[1], radius) : 9));
+  return Math.max(1.5, Math.min(14, metres ? zoomFor(metres, side * 0.42, radius) : 9));
 }
 /** The whole body, for the first look and for its far side. */
 export function whole(center: LngLat, side: number): Camera {

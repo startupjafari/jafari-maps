@@ -80,7 +80,7 @@ function Facts({ data, name }: { data: BodyObject; name: string }) {
   const { radius } = useBody();
   const { position, facts } = data;
   const across = typeof facts.diameter_m?.value === 'number' ? facts.diameter_m.value : null;
-  const zoom = zoomOn(position, across, radius);
+  const zoom = zoomOn(across, radius);
   usePins([{ key: 'object', position, label: name, kind: 'pin', icon: kindIcon(data.class) }]);
   // Opened by a link, or by a press on something that is already in sight: the map moves in the first case only.
   useEffect(() => {

@@ -129,7 +129,7 @@ export function BodyScale() {
     const [x, y] = [(box?.clientWidth ?? 0) / 2, (box?.clientHeight ?? 0) / 2];
     const [a, b] = map ? [map.unproject([x - 8, y]), map.unproject([x + 8, y])] : [];
     const metres = a && b && [...a, ...b].every(Number.isFinite) ? distance(a, b, radius) / 16 : 0;
-    const mpp = metres > 0 ? metres : metresPerPixel(c.center[1], c.zoom, radius);
+    const mpp = metres > 0 ? metres : metresPerPixel(c.zoom, radius);
     const pow = 10 ** Math.floor(Math.log10(mpp * MOST));
     const long = ([5, 2, 1].find((k) => k * pow <= mpp * MOST) ?? 1) * pow;
     return `${long} ${Math.round(long / mpp)}`;
