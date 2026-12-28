@@ -26,11 +26,15 @@ export function pushBody(e: Engine, d: DatasetInfo): void {
   for (const [n, f] of FRAMES.entries()) if (n && d.frames?.includes(f)) e.add_frame(n, d.max_zoom);
 }
 
+/** The deepest zoom with heights, in the order of the engine. */
+export const heightZooms = ({ terrain: t }: DatasetInfo): readonly number[] => FRAMES.map((f) => t?.max_zooms?.[f] ?? t?.max_zoom ?? 0);
+
 /** After `set_terrain`. A frame without tiles of the map has no heights either. */
 export function pushHeights(e: Engine, d: DatasetInfo): void {
   if (!radiusOf(d) || !d.terrain) return;
+  const deepest = heightZooms(d);
   for (const [n, f] of FRAMES.entries()) {
-    if (n && d.frames?.includes(f) && d.terrain.frames?.includes(f)) e.add_terrain_frame(n, d.terrain.max_zoom);
+    if (n && d.frames?.includes(f) && d.terrain.frames?.includes(f)) e.add_terrain_frame(n, deepest[n]!);
   }
 }
 

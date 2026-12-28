@@ -836,7 +836,9 @@ impl Labels {
                         let mut all = last.iter().filter(|s| usual.contains(s)).chain(usual);
                         let free = |s: &&Side| {
                             let r = l.text_rect(**s, size);
-                            !l.lines.is_empty()
+                            // On another point a name would be read as its one.
+                            l.owner.is_none()
+                                && !l.lines.is_empty()
                                 && grid.free(&shift(r, pad))
                                 && (vital || over.free(&shift(r, 0.0)))
                         };
@@ -1910,6 +1912,24 @@ mod tests {
         for r in [first, second, sea] {
             assert!(!crosses(&r, &mark), "{r:?}");
         }
+        // Between other points there is no place for a name, and it stays away.
+        let crowd = [-90.0, -45.0, 0.0, 45.0, 90.0].map(|x| Cover {
+            rect: [392.0 + x, 200.0, 408.0 + x, 400.0],
+            above: false,
+        });
+        let mut alone = Labels::default();
+        let besides = Besides {
+            named: vec![named(3, "Surveyor 3")],
+            far: None,
+        };
+        let crowded = Scene {
+            view: &v,
+            look: &Look::default(),
+            language: Language::En,
+            marks: &crowd,
+        };
+        alone.place_with(&crowded, &[], besides);
+        assert_eq!(alone.count(), 0);
         let hit = [(first[0] + first[2]) / 2.0, (first[1] + first[3]) / 2.0];
         assert_eq!(l.owners(hit, 0.0).collect::<Vec<_>>(), [("missions", 3)]);
         assert!(l.pick(&v, hit, 0.0).is_empty());

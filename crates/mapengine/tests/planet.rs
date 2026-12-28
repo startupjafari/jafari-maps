@@ -90,6 +90,11 @@ fn place(lng: f64, lat: f64, zoom: f64) -> Place {
 }
 
 fn bench(at: Place, painted: bool, relief: Option<Relief>) -> Bench {
+    bench_of([MAX_ZOOM; 2], at, painted, relief)
+}
+
+/// `deepest`: of the heights and the picture in the main frame and at the poles.
+fn bench_of([main, polar]: [u8; 2], at: Place, painted: bool, relief: Option<Relief>) -> Bench {
     let data = Coverage {
         min: World { x: 0.0, y: 0.0 },
         max: World { x: 1.0, y: 1.0 },
@@ -105,15 +110,15 @@ fn bench(at: Place, painted: bool, relief: Option<Relief>) -> Bench {
         e.add_frame(f, MAX_ZOOM);
     }
     if let Some(r) = relief {
-        e.set_terrain(data.min, data.max, MAX_ZOOM);
+        e.set_terrain(data.min, data.max, main);
         for f in [Frame::North, Frame::South] {
-            e.add_terrain_frame(f, MAX_ZOOM);
+            e.add_terrain_frame(f, polar);
         }
         e.set_relief(r);
     }
     if painted {
         let layer = PlanetLayer {
-            zooms: [Some([0, MAX_ZOOM]); 3],
+            zooms: [main, polar, polar].map(|z| Some([0, z])),
             opacity: 1.0,
             order: 0,
         };
@@ -508,4 +513,79 @@ fn names_in_the_circle_are_seen_and_picked() {
         let (x, y) = e.lnglat(hit.world);
         assert!((x - lng).abs() < 0.5 && (y - lat).abs() < 0.05, "{x} {y}");
     }
+}
+
+/// Answers up to `most` requests; the deepest heights and pictures that were
+/// asked for, by frame.
+fn answer(b: &mut Bench, mut most: usize, deepest: &mut [[u8; 2]; 3]) {
+    for f in b.engine.frames().collect::<Vec<_>>() {
+        b.engine.within(f, |e| {
+            for id in e.wanted().to_vec() {
+                e.tile_empty(id);
+            }
+            let (land, ground) = (e.terrain_wanted().to_vec(), e.picture_wanted("ground"));
+            let ground = ground.to_vec();
+            let d = &mut deepest[f as usize];
+            for (d, list) in d.iter_mut().zip([&land, &ground]) {
+                *d = list.iter().map(|t| t.z).fold(*d, u8::max);
+            }
+            for id in land.into_iter().take(most) {
+                e.terrain_blob(id, &heights(f, id, height)).unwrap();
+                most -= 1;
+            }
+            for id in ground.into_iter().take(most) {
+                assert!(e.picture_ready("ground", id, Some(painted(f, id, color))));
+                most -= 1;
+            }
+        });
+    }
+}
+
+#[test]
+fn deeper_files_of_the_poles_are_used() {
+    let relief = Relief {
+        shading: false,
+        contours: false,
+        surface: true,
+    };
+    let mut b = bench_of([5, 8], place(15.0, 72.0, 6.5), true, Some(relief));
+    b.engine.set_reduced_motion(false);
+    let mut deepest = [[0; 2]; 3];
+    let mut last: Option<Vec<u8>> = None;
+    let settled = |b: &mut Bench, deepest: &mut [[u8; 2]; 3]| {
+        for _ in 0..400 {
+            b.frame(100.0);
+            answer(b, 100, deepest);
+            if b.engine.idle() {
+                return;
+            }
+        }
+        panic!("the map never settles");
+    };
+    settled(&mut b, &mut deepest);
+    assert_eq!(deepest[0], [5, 5], "{deepest:?}");
+    // Over the change of the frame, with a slow server: no jump and no hole.
+    let mut changes = 0;
+    for i in 0..=300 {
+        let was = b.engine.body_frame();
+        b.engine
+            .jump_to(place(15.0, 72.0 + f64::from(i) * 0.02, 6.5));
+        b.frame(16.0);
+        answer(&mut b, 1, &mut deepest);
+        changes += usize::from(b.engine.body_frame() != was);
+        let px = b.picture();
+        if let Some(old) = &last {
+            let (mean, far) = apart(old, &px);
+            assert!(mean < 1.5 && far < 0.005, "step {i}: {mean} {far}");
+        }
+        last = Some(px);
+    }
+    assert_eq!((changes, b.engine.body_frame()), (1, Frame::North));
+    // Shackleton.
+    b.engine.jump_to(place(129.8, -89.6, 9.0));
+    settled(&mut b, &mut deepest);
+    assert_eq!(b.engine.body_frame(), Frame::South);
+    assert_eq!([deepest[0], deepest[2]], [[5, 5], [8, 8]]);
+    let h = b.engine.elevation_at(129.8, -89.6).unwrap();
+    assert!((h - height(129.8, -89.6)).abs() < 1.0, "{h}");
 }

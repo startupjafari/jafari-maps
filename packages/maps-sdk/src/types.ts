@@ -51,7 +51,13 @@ export interface DatasetInfo {
   /** Kinds of routes the dataset has. */
   profiles?: string[];
   /** Heights of the ground, if the dataset has them. */
-  terrain?: { max_zoom: number; bbox: Bounds; frames?: readonly FrameName[] } | null;
+  terrain?: {
+    max_zoom: number;
+    bbox: Bounds;
+    frames?: readonly FrameName[];
+    /** Of another body: the poles may have deeper files than `main`. A frame that is not here has `max_zoom`. */
+    max_zooms?: Partial<Record<FrameName, number>>;
+  } | null;
   /** What the dataset is of, if not of the Earth: a sphere of `radius` metres. */
   body?: { id: string; radius: number } | null;
   /** Of another body: the frames that have tiles. */
