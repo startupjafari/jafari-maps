@@ -48,9 +48,10 @@ pub const PICTURES: [(&str, &[u8]); 6] = [
 const SAMPLES: f64 = 10.0;
 /// Rings of the largest basins are not one rim.
 const LARGEST_M: f64 = 300_000.0;
-/// The maps of iron and titanium see about 45 km: nothing smaller than two of
-/// their cells has a number of its own.
-const COMPOSED_M: f64 = 90_000.0;
+/// The map of iron sees about 45 km: nothing smaller than twice that has a
+/// number of its own. That of titanium sees 150 km.
+const IRON_M: f64 = 90_000.0;
+const TITANIUM_M: f64 = 300_000.0;
 
 #[derive(Debug, Deserialize)]
 struct Photo {
@@ -258,17 +259,17 @@ pub fn build(list: &[Name], maps: &Maps, sites: &Value, body: &Body) -> Result<V
             }
         }
         if let (Some(map), Some(fe)) = (&maps.iron, &mut iron)
-            && across >= COMPOSED_M
+            && across >= IRON_M
         {
             fe.sample(n.lon, n.lat, &mut one)?;
             let mut text = Vec::new();
             if !one[0].is_nan() {
                 text.push(format!("FeO {:.1} %", one[0]));
             }
-            if let Some(ti) = &mut titanium {
+            if let Some(ti) = titanium.as_mut().filter(|_| across >= TITANIUM_M) {
                 ti.sample(n.lon, n.lat, &mut one)?;
                 if !one[0].is_nan() {
-                    text.push(format!("TiO₂ {:.1} %", one[0]));
+                    text.push(format!("Ti {:.1} %", one[0]));
                 }
             }
             if !text.is_empty() {
