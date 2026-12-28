@@ -233,6 +233,8 @@ async function citiesIn(where: string | null, d: Doing): Promise<{ list: readonl
   if (!where) return { list: CITIES, name: say.world };
   const part = continentIn(where);
   if (part) return { list: CITIES.filter((c) => isIn(c.land, part)), name: say.among[part] };
+  // Without the list of countries it is not known which cities are there: that is not the same as few of them.
+  if (!(await countries())) throw new NoData();
   const land = await countryOf(where, d.lang);
   return { list: land ? citiesOf(land.land!.code) : [], name: land?.name ?? where };
 }
