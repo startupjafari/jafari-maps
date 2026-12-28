@@ -11,6 +11,15 @@ pub enum Paint {
     Legend,
 }
 
+/// Kind of WebP.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Packing {
+    /// Every color as it is.
+    Exact,
+    /// Of this quality, up to 100.
+    Lossy(u8),
+}
+
 /// Steps of a ramp: finer than the 256 of a color.
 const STEPS: usize = 4096;
 
@@ -115,20 +124,18 @@ impl Palette {
         }
     }
 
-    /// Classes have hard edges, which only the exact kind of WebP keeps.
-    fn exact(&self) -> bool {
-        matches!(self, Self::Classes(_))
-    }
-
-    /// Quality of WebP. Every tile is rounded on its own: at 84 the same quiet
-    /// ground is up to nine levels apart on both sides of an edge, a line that
-    /// is seen where the last zoom is enlarged. Grey mosaics are far
-    /// larger and stay as they were.
-    pub fn quality(&self, bands: usize, last: bool) -> f32 {
+    /// How tiles are packed, those of the last zoom apart: lossy WebP rounds
+    /// every tile on its own, and at 84 the same quiet ground was up to nine
+    /// levels apart on both sides of an edge. That is a line where the last
+    /// zoom is enlarged. Grey mosaics are far larger, so they only get less of
+    /// it.
+    pub fn packing(&self, bands: usize, last: bool) -> Packing {
         match self {
-            Self::Classes(_) => 60.0,
-            Self::Photo { .. } if last && bands > 1 => 94.0,
-            _ => 84.0,
+            // Classes have hard edges, which only the exact kind keeps.
+            Self::Classes(_) => Packing::Exact,
+            Self::Photo { .. } if last && bands > 1 => Packing::Exact,
+            Self::Photo { .. } if last => Packing::Lossy(94),
+            _ => Packing::Lossy(84),
         }
     }
 
@@ -138,7 +145,7 @@ impl Palette {
         v: &[f32],
         bands: usize,
         side: usize,
-        quality: f32,
+        packing: Packing,
     ) -> Result<Option<Vec<u8>>> {
         let all: Vec<[u8; 4]> = v.chunks_exact(bands).map(|v| self.one(v)).collect();
         ensure!(all.len() == side * side, "the size of a picture");
@@ -150,8 +157,11 @@ impl Palette {
             .ok()
             .context("the WebP library has another version")?;
         config.method = 4;
-        config.lossless = self.exact().into();
-        config.quality = quality;
+        // For the exact kind it is the effort, not the quality.
+        (config.lossless, config.quality) = match packing {
+            Packing::Exact => (1, 60.0),
+            Packing::Lossy(quality) => (0, quality.into()),
+        };
         config.alpha_quality = 90;
         let side = side as u32;
         let packed = if whole {
@@ -205,17 +215,18 @@ mod tests {
         };
         let p = Palette::new(&photo, None).unwrap();
         let mut v: Vec<f32> = (0..256 * 256).map(|i| (i % 256) as f32).collect();
-        let whole = p.picture(&v, 1, 256, 84.0).unwrap().unwrap();
+        let whole = p.picture(&v, 1, 256, Packing::Lossy(84)).unwrap().unwrap();
         assert_eq!(tilepack::TileType::of(&whole), tilepack::TileType::Webp);
         let back = webp::Decoder::new(&whole).decode().unwrap();
         assert!(!back.is_alpha() && (back.width(), back.height()) == (256, 256));
         assert!(back[3 * 100].abs_diff(100) < 6);
         v[..256 * 128].fill(f32::NAN);
-        let half = p.picture(&v, 1, 256, 84.0).unwrap().unwrap();
+        let half = p.picture(&v, 1, 256, Packing::Lossy(84)).unwrap().unwrap();
         let back = webp::Decoder::new(&half).decode().unwrap();
         assert!(back.is_alpha() && back[3] == 0 && back[256 * 255 * 4 + 3] == 255);
         assert_eq!(
-            p.picture(&vec![f32::NAN; 65536], 1, 256, 84.0).unwrap(),
+            p.picture(&vec![f32::NAN; 65536], 1, 256, Packing::Lossy(84))
+                .unwrap(),
             None
         );
     }
@@ -228,19 +239,20 @@ mod tests {
             gamma: 1.0,
         };
         let p = Palette::new(&photo, None).unwrap();
-        assert_eq!((p.quality(1, true), p.quality(3, false)), (84.0, 84.0));
+        assert_eq!(p.packing(3, false), Packing::Lossy(84));
+        assert_eq!(p.packing(1, true), Packing::Lossy(94));
         // One soft slope with the grain of the real mosaic over two tiles.
         let ground = |x: usize, y: usize| {
             let grain = ((x * 7919 + y * 104_729) % 13) as f32 / 2.0 - 3.0;
             let v = 190.0 + 20.0 * ((x as f32 / 40.0).sin() + (y as f32 / 55.0).cos()) + grain;
             [v, v - 2.0, v - 3.0]
         };
-        let error = |quality: f32| {
+        let error = |packing: Packing| {
             let tile = |left: usize| {
                 let v: Vec<f32> = (0..65536)
                     .flat_map(|i| ground(left + i % 256, i / 256))
                     .collect();
-                let packed = p.picture(&v, 3, 256, quality).unwrap().unwrap();
+                let packed = p.picture(&v, 3, 256, packing).unwrap().unwrap();
                 webp::Decoder::new(&packed).decode().unwrap().to_vec()
             };
             let (a, b) = (tile(0), tile(256));
@@ -256,7 +268,8 @@ mod tests {
             }
             worst
         };
-        let (coarse, fine) = (error(84.0), error(p.quality(3, true)));
-        assert!(fine < 3.0 && fine <= coarse, "{coarse} {fine}");
+        // Only the rounding of the numbers to bytes is left.
+        let fine = error(p.packing(3, true));
+        assert!(fine <= 0.5, "{fine}");
     }
 }
