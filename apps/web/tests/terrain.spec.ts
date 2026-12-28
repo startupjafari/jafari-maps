@@ -38,7 +38,8 @@ test('a dataset without terrain says nothing about it', async ({ page }) => {
   await expect(page.locator('.credit')).not.toContainText('Copernicus');
   await page.locator('#mode-about').click();
   await expect(sheet(page)).toContainText('OpenStreetMap');
-  await expect(sheet(page)).not.toContainText('Copernicus');
+  // The map of the whole world has notes of its own: only those of the terrain are gone.
+  await expect(sheet(page)).not.toContainText(NOTICE);
   await page.goto(`/${ALMATY}&here=43.2389,76.9455`);
   await expect(sheet(page).locator('ul .row').first()).toBeVisible();
   await expect(sheet(page)).not.toContainText('Высота над уровнем моря');
@@ -88,7 +89,13 @@ test('the elevation profile answers the pointer and the keyboard and marks the m
   // The way starts below and ends above.
   expect(up - down).toBeGreaterThan(400);
   await expect(mark).toHaveCount(0);
-  const centre = await page.locator('.position').textContent();
+  // The map comes to the route first.
+  let centre = '';
+  await expect(async () => {
+    const before = centre;
+    centre = (await page.locator('.position').textContent())!;
+    expect(centre).toBe(before);
+  }).toPass({ intervals: [700] });
 
   await chart.scrollIntoViewIfNeeded();
   const box = (await chart.boundingBox())!;
