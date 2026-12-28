@@ -5,6 +5,8 @@
 //! heights are made of the finest maps, and each pole of its own.
 
 use super::{Builder, Layer, Told, stamp, write_text};
+use crate::catalog::{self, Tier};
+use crate::check;
 use crate::read::{Grid, Raster};
 use crate::warp::{Part, Sources};
 use crate::{ephemeris, missions, names};
@@ -19,6 +21,19 @@ use std::path::{Path, PathBuf};
 pub struct Shelf(Vec<PathBuf>);
 
 impl Shelf {
+    /// Without products of the catalog above a tier: they may be there only in
+    /// part, or belong to another dataset. What the catalog does not know
+    /// stays.
+    pub fn of(dir: &Path, up_to: Tier) -> Result<Self> {
+        let mut all = Self::open(dir)?;
+        let above: Vec<PathBuf> = catalog::products()
+            .filter(|p| p.tier > up_to)
+            .map(|p| check::dir(dir, p))
+            .collect();
+        all.0.retain(|f| !above.iter().any(|d| f.starts_with(d)));
+        Ok(all)
+    }
+
     pub fn open(dir: &Path) -> Result<Self> {
         let (mut all, mut left) = (Vec::new(), vec![(dir.to_owned(), 0)]);
         while let Some((dir, depth)) = left.pop() {
@@ -66,6 +81,7 @@ pub struct Options<'a> {
     /// Names of the body in kk, ru and en.
     pub names: [&'a str; 3],
     pub sources: &'a Path,
+    pub tier: Tier,
     /// `<data>/datasets`.
     pub datasets: &'a Path,
     /// For unfinished files; beside the dataset if there is none.
@@ -218,7 +234,7 @@ pub struct Science {
 /// Builds everything that the sources allow and makes it a dataset. A run that
 /// was stopped is gone on with by the same call.
 pub fn build(o: &Options, science: Science, told: Told) -> Result<(PathBuf, Manifest)> {
-    let shelf = Shelf::open(o.sources)?;
+    let shelf = Shelf::of(o.sources, o.tier)?;
     let region = o.datasets.join(o.body.id);
     let dir = region.join(o.version);
     let work = match o.work {
@@ -285,9 +301,22 @@ pub fn build(o: &Options, science: Science, told: Told) -> Result<(PathBuf, Mani
             b.source(record("jpl-horizons", &day(&dir.join("orbits.json"))?)?);
         }
     }
+    // `objects.json` names these pictures.
+    if science.texts.iter().any(|(name, _)| name == "objects.json") {
+        for (name, bytes) in crate::science::objects::PICTURES {
+            let stamp = blake3::hash(bytes).to_string();
+            b.file(&format!("photo-{name}"), &stamp, |p| {
+                Ok(std::fs::write(p, bytes)?)
+            })?;
+        }
+    }
     let manifest = b.finish()?;
     manifest::set_current(&region, o.version)?;
-    // Only a list of what is done is left there.
+    // The next version takes from this one what has not changed.
+    std::fs::copy(
+        work.join("done"),
+        region.join(format!(".built-{}", o.version)),
+    )?;
     std::fs::remove_dir_all(&work)?;
     Ok((dir, manifest))
 }
@@ -320,13 +349,14 @@ fn vectors(b: &mut Builder, shelf: &Shelf) -> Result<()> {
         features.extend(mission_features(&missions));
         text += &missions.to_string();
         let checked = missions["checked"].as_str().unwrap_or("0").to_owned();
-        // The other sources of the table stand in it, with their terms.
-        b.source(record("lroc", &checked)?);
+        for id in missions::REGISTRY {
+            b.source(record(id, &checked)?);
+        }
         b.file("missions.json", &text, |p| {
             write_text(p, &missions.to_string())
         })?;
     }
-    text += "\nfeatures 1";
+    text += "\nfeatures 2";
     let meta = b.manifest.meta();
     b.file("features.jgf", &text, |p| names::write(&features, p, &meta))?;
     for frame in Frame::ALL {
@@ -342,4 +372,22 @@ fn vectors(b: &mut Builder, shelf: &Shelf) -> Result<()> {
     })?;
     b.manifest.max_zoom = names::MAX_ZOOM;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tier_does_not_see_the_products_above_it() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["lola-ldem-16/A", "lola-ldem-118m/B", "wikidata/C"] {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        let here = |t| Shelf::of(dir.path(), t).unwrap().0.len();
+        assert_eq!(here(Tier::Small), 2);
+        assert_eq!(here(Tier::Standard), 3);
+    }
 }

@@ -6,7 +6,7 @@ use clitext::{lang, say, tr};
 use geobuild::manifest;
 use geocore::body::{Body, MOON};
 use geoformat::{Container, FileKind};
-use planet::build::recipe::{self, Options};
+use planet::build::recipe::{self, Options, Shelf};
 use planet::build::{layers, verify_raster};
 use planet::catalog::{self, Layer, Tier};
 use planet::check::{self, State};
@@ -86,6 +86,10 @@ struct Check {
 
 #[derive(clap::Args)]
 struct Build {
+    /// How much: small is the whole Moon roughly, up to 600 MB; standard adds
+    /// mosaics of about 100 m, full adds local pictures and heights.
+    #[arg(long, default_value = "small", value_parser = tier)]
+    tier: Tier,
     /// Version of the dataset; by default the date of today.
     #[arg(long)]
     version: Option<String>,
@@ -235,10 +239,10 @@ fn import(sources: &Path, o: &Import) -> Result<()> {
 }
 
 /// Products that are here, whole or not.
-fn check_sources(sources: &Path) -> Result<()> {
+fn check_sources(sources: &Path, up_to: Tier) -> Result<()> {
     let mut bad = Vec::new();
     let (mut whole, mut part) = (0, 0);
-    for p in catalog::products().filter(|p| p.body == BODY.id) {
+    for p in catalog::select(BODY.id, up_to, &[]) {
         if !check::dir(sources, p).is_dir() {
             continue;
         }
@@ -282,7 +286,7 @@ fn check(data: &Path, sources: &Path, o: &Check) -> Result<()> {
             en: "there is nothing to check: no sources and no map")
     );
     if sources.is_dir() {
-        check_sources(sources)?;
+        check_sources(sources, Tier::Full)?;
     }
     if built {
         check_dataset(&dataset(data, o.version.as_deref())?)?;
@@ -304,12 +308,13 @@ fn build(data: &Path, sources: &Path, o: &Build) -> Result<()> {
             en: "there is no {from}: first `jmaps moon fetch` or `jmaps moon import`")
     );
     // A map is made only of files that are what the catalog says.
-    check_sources(sources)?;
-    let science = recipe::Science::default();
+    check_sources(sources, o.tier)?;
+    let science = planet::science::collect(&Shelf::of(sources, o.tier)?, BODY)?;
     let options = Options {
         body: BODY,
         names: NAMES,
         sources,
+        tier: o.tier,
         datasets: &data.join("datasets"),
         work: o.work.as_deref(),
         version: &version,

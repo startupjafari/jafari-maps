@@ -1412,4 +1412,23 @@ mod tests {
         assert_eq!(all.len(), 300_000);
         assert!(began.elapsed() >= Duration::from_millis(200));
     }
+
+    #[test]
+    fn files_go_where_the_caller_says() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = serve(Mode::default());
+        let p = plan(&s);
+        assert_eq!(client().size_of(&p.files[0].url).unwrap(), p.bytes());
+        let dir = tmp.path().join("here");
+        download_into(&client(), &p, &dir, 1, None, &|_, _| {}).unwrap();
+        let file = dir.join(&p.files[0].name);
+        assert!(is_whole(&file, &p.files[0]).unwrap());
+        assert_eq!(sha256_of(&file).unwrap().len(), 64);
+        let mut bad = body();
+        bad[5] ^= 1;
+        std::fs::write(&file, bad).unwrap();
+        assert!(!is_whole(&file, &p.files[0]).unwrap());
+        std::fs::write(&file, "short").unwrap();
+        assert!(!is_whole(&file, &p.files[0]).unwrap());
+    }
 }

@@ -273,6 +273,9 @@ mod tests {
         for l in Layer::ALL {
             assert!(small.iter().any(|p| p.layer == l), "{l}");
         }
+        // What we have loaded ourselves is pinned.
+        let mut files = small.iter().flat_map(|p| p.files);
+        assert!(files.all(|f| f.sum != Sum::Unpublished));
     }
 
     #[test]
