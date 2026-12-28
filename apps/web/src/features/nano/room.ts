@@ -13,10 +13,10 @@ export function panelRoom(): number {
   const css = getComputedStyle(document.documentElement);
   return isPhone() ? 0 : parseFloat(css.getPropertyValue('--sheet-w')) + 2 * parseFloat(css.getPropertyValue('--gap'));
 }
-/** The room of the words of a show, or only of the line to ask in. */
+/** The room of the words of a show, or before the first request. */
 export function roomFor(what: 'words' | 'line') {
-  const left = what === 'words' ? panelRoom() : 0;
-  return { left, bottom: left ? 0 : Math.round(mapArea().height * (isPhone() ? 0.34 : 0.26)) };
+  const phone = isPhone();
+  return { left: panelRoom(), bottom: phone ? Math.round(mapArea().height * (what === 'words' ? 0.34 : 0.3)) : 0 };
 }
 
 /** `ms`: the map slides aside instead of jumping. */

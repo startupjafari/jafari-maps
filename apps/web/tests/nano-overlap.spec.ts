@@ -21,7 +21,7 @@ const overlaps = (page: Page) =>
     return seen.flatMap((a, i) => seen.slice(i + 1).filter((b) => !a.e.contains(b.e) && !b.e.contains(a.e) && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1).map((b) => `${a.s} × ${b.s}`));
   }, PLATES);
 
-for (const [width, height] of [[1024, 700], [1280, 720], [1920, 1080], [412, 860]] as const)
+for (const [width, height] of [[740, 700], [1024, 700], [1280, 720], [1920, 1080], [412, 860]] as const)
   test(`nothing lies on anything: ${width}×${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ reducedMotion: 'reduce' });

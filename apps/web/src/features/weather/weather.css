@@ -61,11 +61,8 @@
   .overs {
     right: calc(var(--gap) + 54px);
     width: min(max(var(--field-w, var(--search-w)) - 54px, 320px), calc(100% - 2 * var(--gap) - 54px));
-    /* Over the time and the line of Nano. */
+    /* Over the time. */
     max-height: calc(100% - var(--dock) - 126px);
-  }
-  :root:has(.nano) .overs {
-    max-height: calc(100% - var(--dock) - 200px);
   }
 }
 /* The results of a search need the column for a moment; everything else opens on the left. */

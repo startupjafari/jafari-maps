@@ -7,7 +7,7 @@ import { toggleWeather } from '../weather/quantities';
 import { useForecasts } from '../weather/store';
 import { nanoDict } from '../../i18n/nano';
 import { openNano } from '../nano/start';
-import { useNano } from '../nano/store';
+import { nano, useNano } from '../nano/store';
 import { weatherDict } from '../../i18n/weather';
 import { analyticsDict } from '../../i18n/analytics';
 import { num } from '../../i18n/plural';
@@ -46,6 +46,7 @@ export function Console() {
           <span className="jm-sr">{t.app.name}</span>
         </span>
         <nav className="modes" aria-label={t.modes.label}>
+        {!phone && <NanoButton tool />}
         {MODES.map(({ id, icon: Icon }) => (
           <button
             key={id}
@@ -89,7 +90,7 @@ export function MapControls() {
         <LocateButton />
       </div>
       <div className="controls__group controls__modes">
-        <NanoButton />
+        {phone && <NanoButton />}
         {styles.button}
         <WeatherButton />
         <AnalyticsButton />
@@ -100,12 +101,26 @@ export function MapControls() {
   );
 }
 
-/** Jafari Nano: the map shows what is asked for in words. */
-function NanoButton() {
-  const label = nanoDict[useLang()].open;
+/** Jafari Nano: the map shows what is asked for in words. It has its panel on the left, so its button is the first of the tools there;
+ *  on a phone, where the tools have no room for one more, it stands with the buttons of the map. */
+function NanoButton({ tool }: { tool?: boolean }) {
+  const d = nanoDict[useLang()];
   const map = useMap();
-  const on = useNano((s) => s.open);
-  return <IconButton id="mode-nano" label={label} icon={Sparkles} disabled={!map} aria-pressed={on} onClick={() => (on ? void import('../nano/show').then((m) => m.closeNano()) : openNano())} />;
+  // A sheet of another tool lies over the panel.
+  const covered = useNav((n) => n.panel !== null && n.panel !== 'search');
+  const on = useNano((s) => s.open) && !covered;
+  const press = () => {
+    if (on) return void import('../nano/show').then((m) => m.closeNano());
+    if (covered) go({ panel: null });
+    if (!nano.get().open) openNano();
+  };
+  if (!tool) return <IconButton id="mode-nano" label={d.open} icon={Sparkles} disabled={!map} aria-pressed={on} onClick={press} />;
+  return (
+    <button type="button" id="mode-nano" className="mode mode--nano" aria-label={d.open} aria-expanded={on} disabled={!map} onClick={press}>
+      <Sparkles size={20} aria-hidden />
+      <span>{d.short}</span>
+    </button>
+  );
 }
 
 /** Puts the weather on the map with everything to choose over it, and takes it away again. */

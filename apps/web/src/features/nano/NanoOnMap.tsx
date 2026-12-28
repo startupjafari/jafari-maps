@@ -1,6 +1,6 @@
 import type { Language } from '@jafari/maps';
 import { Button, IconButton } from '@jafari/maps-ui';
-import { Activity, ArrowUp, Columns2, Download, FileText, Flame, Landmark, type LucideIcon, Mountain, Pause, Play, RotateCcw, Satellite, SkipForward, X } from 'lucide-react';
+import { Activity, ArrowUp, CircleHelp, Columns2, Download, FileText, Flame, Landmark, type LucideIcon, Mountain, Pause, Play, RotateCcw, Satellite, SkipForward, X } from 'lucide-react';
 import { type CSSProperties, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLang } from '../../i18n';
 import { nanoDict } from '../../i18n/nano';
@@ -22,8 +22,10 @@ import Ideas from './Ideas';
 import KeepButtons, { SavedList } from './KeepButtons';
 import Next from './Next';
 import { samplesOf } from './samples';
+import { useSaved } from './saved';
 import { again, closeNano, greet, halt, isMoving, leaveShow, openLinked, pause, show, skip } from './show';
 import OwnFile, { OwnOnMap, OwnPlate } from './OwnFile';
+import { useOwn } from './own-store';
 import { loadDesk, useDesk } from './self-desk';
 import Steps from './Steps';
 import { nano, type Stop, useNano } from './store';
@@ -34,7 +36,7 @@ import { WatchPlate } from './WatchOnMap';
 import { misheard, stopSpeaking } from './voice-speak';
 import './nano.css';
 
-/** Jafari Nano over the map: a line to ask in, and the words of the show. */
+/** Jafari Nano: a panel on the left with the answers and, at its lower edge, the line to ask in; on a phone the same card stands below. */
 export default function NanoOnMap() {
   const open = useNano((s) => s.open);
   const map = useMap();
@@ -79,6 +81,8 @@ function Nano() {
   }, []);
   const filming = useFilm((s) => s.step === 'preparing');
   const busy = phase === 'thinking' || phase === 'looking' || filming;
+  const calmNow = !busy && (phase === 'idle' || phase === 'done');
+  const own = useOwn((s) => !!s.name);
   return (
     <section className="nano" data-phase={phase} data-calm={calm || undefined} aria-label={d.title}>
       <Aura />
@@ -87,12 +91,13 @@ function Nano() {
       {busy && <Waiting />}
       <div className="nano__body">
         <div className="nano__panel">
+          {!busy && <Head calm={calmNow} />}
           {steps && <Steps />}
           {!busy && <WatchPlate />}
-          {busy ? null : answer ? <AnswerCard answer={answer} /> : phase === 'show' || phase === 'done' ? <Words /> : null}
-          {!busy && (phase === 'idle' || phase === 'done') && <OwnPlate />}
+          {busy ? null : answer ? <AnswerCard answer={answer} /> : phase === 'show' || phase === 'done' ? <Words /> : !own && <Start />}
+          {calmNow && <OwnPlate />}
+          {calmNow && <Ask />}
         </div>
-        {!busy && (phase === 'idle' || phase === 'done') && <Ask />}
       </div>
     </section>
   );
@@ -101,11 +106,65 @@ function Nano() {
 /** In the order of the examples. */
 const SAMPLE: readonly [LucideIcon, string][] = [[Activity, '#ff7a6b'], [Mountain, '#7fd4ff'], [Flame, '#ff9b54'], [Landmark, '#35c99a'], [Columns2, '#8f7bff'], [Satellite, '#6ca8ff']];
 
+/** Whose panel it is, what it can do, and the way out. While something is shown, the buttons below end it. */
+function Head({ calm }: { calm: boolean }) {
+  const d = nanoDict[useLang()];
+  return (
+    <header className="nano__head">
+      <Orb />
+      <strong>{d.title}</strong>
+      {calm && (
+        <>
+          <IconButton label={d.skills} icon={CircleHelp} onClick={() => void show(d.skills)} />
+          <IconButton label={d.close} icon={X} onClick={closeNano} />
+        </>
+      )}
+    </header>
+  );
+}
+
+/** Before the first request: what was kept, and examples to press. */
+function Start() {
+  const lang = useLang();
+  const d = nanoDict[lang];
+  const journal = useDesk((s) => s.journal);
+  const saved = useSaved().length > 0;
+  const line = () => document.querySelector('.nano__line');
+  return (
+    <div className="nano__start">
+      {saved && <h3>{keepDict[lang].saved}</h3>}
+      <SavedList />
+      <h3>{d.examples}</h3>
+      <ul className="nano__samples" aria-label={d.examples}>
+        {samplesOf(lang).map(({ text, ready }, i) => {
+          const [Icon, hue] = SAMPLE[i]!;
+          return (
+            <li key={text}>
+              <button
+                type="button"
+                style={{ '--hue': hue, '--i': i } as CSSProperties}
+                onClick={() => {
+                  launch(text, line());
+                  void show(text, ready);
+                }}
+              >
+                <Icon size={20} aria-hidden />
+                {text}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {journal && <p className="nano__note">{selfDict[lang].journalOn}</p>}
+    </div>
+  );
+}
+
+/** The line at the lower edge of the panel, always in the same place. */
 function Ask() {
   const lang = useLang();
   const d = nanoDict[lang];
   const { problem, down, phase, ms, draft } = useNano((s) => s);
-  const journal = useDesk((s) => s.journal);
   const [text, setText] = useState(() => draft || misheard());
   useEffect(() => void (draft && setText(draft)), [draft]);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -138,7 +197,6 @@ function Ask() {
           send();
         }}
       >
-        <Orb />
         <textarea
           ref={field}
           id="nano-input"
@@ -170,34 +228,7 @@ function Ask() {
         <button type="submit" className="nano__send" aria-label={d.send} data-tip={d.send} disabled={!text.trim()}>
           <ArrowUp size={20} aria-hidden />
         </button>
-        <IconButton label={d.close} icon={X} onClick={closeNano} />
       </form>
-      {journal && phase === 'idle' && <p className="nano__note">{selfDict[lang].journalOn}</p>}
-      {phase === 'idle' && (
-        <>
-          <SavedList />
-          <ul className="nano__samples" aria-label={d.examples}>
-            {samplesOf(lang).map(({ text, ready }, i) => {
-              const [Icon, hue] = SAMPLE[i]!;
-              return (
-                <li key={text}>
-                  <button
-                    type="button"
-                    style={{ '--hue': hue, '--i': i } as CSSProperties}
-                    onClick={() => {
-                      launch(text, form.current);
-                      void show(text, ready);
-                    }}
-                  >
-                    <Icon size={18} aria-hidden />
-                    {text}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </>
-      )}
       {down ? <p className="nano__note">{d.rules}</p> : ms !== null && phase === 'done' && <p className="nano__note">{d.understood(num(lang, ms / 1000, 1, 1))}</p>}
     </div>
   );

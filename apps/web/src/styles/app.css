@@ -430,6 +430,9 @@ div.pin--pin > span {
   background: var(--jf-accent-soft);
   color: var(--jf-brand-soft-text);
 }
+.mode--nano > svg {
+  color: var(--jf-brand-text);
+}
 .mode:focus-visible {
   outline-offset: -3px;
 }

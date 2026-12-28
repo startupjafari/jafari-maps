@@ -95,7 +95,7 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
     const area = document.getElementById('map');
     if (!map || !el || !area || answer.own || !isPhone()) return;
     // While it is shown the line to ask in is away; after it comes back under the card and lifts it.
-    const free = area.getBoundingClientRect().bottom - el.getBoundingClientRect().top + (showing ? LINE : 0);
+    const free = area.getBoundingClientRect().bottom - (el.closest('.nano__panel') ?? el).getBoundingClientRect().top + (showing ? LINE : 0);
     makeRoom(map, { bottom: Math.round(Math.min(area.clientHeight * 0.8, Math.max(0, free))) });
   }, [map, answer, showing]);
   const fly = (p: Place) => {
