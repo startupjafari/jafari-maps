@@ -45,5 +45,5 @@ fn fs_orb(in: OrbOut) -> @location(0) vec4f {
     let over = select(1.0, clamp((near - 1.0) / max(fwidth(near), 1e-7) + 0.5, 0.0, 1.0), b > 0.0);
     let n = vec3f(in.at, sqrt(max(1.0 - r * r, 0.0)));
     let light = max(dot(n, orb.light.xyz), 0.0);
-    return vec4f(orb.color.rgb * pow(light, 1.0 / 2.2), disc * over * g.globe.x);
+    return vec4f(orb.color.rgb * pow(light, 1.0 / 2.2), disc * over * g.globe.x * orb.color.a);
 }

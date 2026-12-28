@@ -86,3 +86,7 @@ required-features = ["native"]
 [[test]]
 name = "shadow"
 required-features = ["native"]
+
+[[test]]
+name = "world"
+required-features = ["native"]
