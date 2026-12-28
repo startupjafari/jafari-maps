@@ -24,6 +24,11 @@ import type {
   Overlay, OverlayHit, Padding, Palette, Passage, PickedFeature, PlanetLayer, Playback, Profile, Projection, Quality, Recording, Relief, SatelliteOrbit, ShipFix, Shot, SunVector, Theme, TravelOptions, Waypoint, WindField, WorldId,
 } from './types.js';
 
+/** A map that waits behind another one that moves draws once in so many ms. */
+const CALM = 120;
+/** Half of the side of the picture of a globe, in its radii; the engine knows the same number. */
+const MARGIN = 1.02;
+
 const LABEL: Record<Language, string> = { kk: 'Карта', ru: 'Карта', en: 'Map' };
 const GROUPS: readonly LayerGroup[] = ['poi', 'buildings', 'labels', 'transit', 'landcover'];
 
@@ -109,6 +114,10 @@ class WebMap implements JafariMap {
   private show: Led | null = null;
   /** On the way to another map: nobody hears of this one. */
   private away = false;
+  /** On the way here from another map: it draws seldom, and what it has to do first is told by its first frame. */
+  private calm = false;
+  /** Waits for the next whole picture of the globe. */
+  private sitter: ((picture: OffscreenCanvas | null) => void) | null = null;
   private readonly off = new AbortController();
   private observer: ResizeObserver | null = null;
   private size = { width: 1, height: 1, ratio: 1 };
@@ -422,6 +431,7 @@ class WebMap implements JafariMap {
         const background = !this.engine.changing() && !this.gestures?.active;
         // The background asks for every frame of the screen and gets as many as the profile allows.
         if (background && now - (this.frames.at(-1) ?? 0) < pace(this.look.quality) - 4) return this.wake();
+        if (this.calm && now - (this.frames.at(-1) ?? 0) < CALM) return this.wake();
         const start = performance.now();
         const drawn = this.engine.frame(now);
         // The canvas is not ready or the GPU is behind: the same frame later.
@@ -435,6 +445,8 @@ class WebMap implements JafariMap {
         this.push(this.frames, now, 240);
         if (this.sharpness.frame(now, cost, this.moving && !background, this.behind)) this.refit(now);
         this.behind = false;
+        // The canvas can be read only until the browser has shown it.
+        if (this.sitter && this.engine.complete()) this.sit();
         // One frame may be all a change needs: its end is announced as well. Frames of the background end nothing.
         if (!resting) this.wasIdle = false;
       }
@@ -446,6 +458,35 @@ class WebMap implements JafariMap {
     }
     this.report();
     if (this.engine.needs_frame() || this.gestures?.active) this.wake();
+  }
+
+  /** The globe as it is on the screen, for the ball of the map that is left: pixels of a square around it. */
+  private async portray(): Promise<{ side: number; rgba: Uint8Array } | null> {
+    const picture = await new Promise<OffscreenCanvas | null>((r) => {
+      this.sitter = r;
+      // The same size again: a frame is drawn, although nothing has changed.
+      this.engine.resize(this.size.width, this.size.height, this.size.ratio);
+      this.wake();
+    });
+    if (!picture || this.dead) return null;
+    const file = await (await picture.convertToBlob({ type: 'image/png' })).arrayBuffer();
+    if (this.dead) return null;
+    return { side: picture.width, rgba: (await this.pool.prepare(PICTURE, file, 0, 0)).prepared };
+  }
+
+  private sit(): void {
+    const done = this.sitter!;
+    this.sitter = null;
+    const [x, y, radius] = this.engine.globe() as unknown as [number, number, number];
+    if (!(radius > 0)) return done(null);
+    const k = this.canvas.width / this.size.width;
+    const half = radius * MARGIN;
+    const side = Math.min(1024, Math.max(64, Math.ceil((2 * half * k) / 4) * 4));
+    const out = new OffscreenCanvas(side, side);
+    const pen = out.getContext('2d');
+    if (!pen) return done(null);
+    pen.drawImage(this.canvas, (x - half) * k, (y - half) * k, 2 * half * k, 2 * half * k, 0, 0, side, side);
+    done(out);
   }
 
   /** The new size clears the canvas: its first frame comes at once. */
@@ -937,6 +978,8 @@ class WebMap implements JafariMap {
     let ready = false;
     let trouble: unknown = new Error('The other world did not load');
     let descends = false;
+    let flown = false;
+    let portrait: 'none' | 'coming' | 'there' | null = null;
     const still = this.reduced || this.look.projection !== 'globe';
     const way = new Crossing({
       engine: () => this.engine,
@@ -946,9 +989,29 @@ class WebMap implements JafariMap {
       still,
     }, {
       engine: () => (ready && !next.dead && !next.recovering ? next.engine : null),
+      begun: () => ready && next.drawn > 0,
       loaded: () => next.announced,
-      veil: (v) => void (next.box.style.opacity = String(v)),
+      portrait: () => {
+        if (portrait || !ready || !next.announced) return portrait ?? 'coming';
+        portrait = 'coming';
+        next.portray().then((p) => {
+          const there = !!p && !this.dead && !this.recovering && this.show === way && this.engine.set_arrival(p.side, p.rgba);
+          portrait = there ? 'there' : 'none';
+        }, () => (portrait = 'none'));
+        return portrait;
+      },
+      calm: (on) => {
+        next.calm = on;
+      },
+      veil: (v) => {
+        next.box.style.opacity = String(v);
+        // Nearly all of the first map is hidden: the way to the ground goes on without a stop.
+        if (v < 0.6 || !descends || flown) return;
+        flown = true;
+        next.flyTo(c);
+      },
     });
+    if (!still) void this.company.leave();
     this.show = way;
     const off = new AbortController();
     document.addEventListener('keydown', (e) => {
@@ -989,7 +1052,8 @@ class WebMap implements JafariMap {
         next.box.style.opacity = '';
         if (focused) next.box.focus({ preventScroll: true });
         this.destroy();
-        if (descends) next.flyTo(c);
+        next.calm = false;
+        if (descends && !flown) next.flyTo(c);
         return next;
       }
       next.destroy();

@@ -228,6 +228,19 @@ impl Engine {
         }
     }
 
+    /// The same for what is only put on the screen: on the globe of the Earth a
+    /// place goes up to the poles, beyond the tiles.
+    pub fn at_most(&self, lng: f64, lat: f64) -> World {
+        let globe = self.space().projection == crate::camera::Projection::Globe;
+        if globe && lat.abs() > geocore::mercator::MAX_LAT {
+            return match &self.planet {
+                None => World::from_sphere(lng, lat),
+                Some(_) => self.at(lng, lat),
+            };
+        }
+        self.at(lng, lat)
+    }
+
     /// True coordinates of a place of the map.
     pub fn lnglat(&self, w: World) -> (f64, f64) {
         match &self.planet {
@@ -394,13 +407,29 @@ impl Engine {
 
     /// [`Engine::target`] in true coordinates.
     pub fn target_place(&self) -> Place {
-        self.voyage
-            .map_or_else(|| self.place_of(self.target()), |v| v.target())
+        self.voyage.map_or_else(
+            || self.place_of(self.target()),
+            |v| self.leveled(v.target()),
+        )
     }
 
-    /// A flight over the sphere, `None` on the Earth.
+    /// A flight over the sphere. On the Earth `None` but near a pole of the
+    /// globe, where the plane is too far stretched to go along it; the zooms of
+    /// its places are then those of the equator, see [`Engine::leveled`].
     pub(super) fn voyage(&self, from: Camera, to: Camera) -> Option<(Place, Place)> {
-        self.planet.as_ref()?;
+        const POLAR: f64 = 70.0;
+        if self.planet.is_none() {
+            let space = self.space();
+            let polar = |c: &Camera| space.round(c) && self.place_of(*c).lat.abs() > POLAR;
+            let level = |c: Camera| {
+                let mut p = self.place_of(c);
+                p.zoom -= space.sag(c.center.y);
+                p
+            };
+            let globe = space.projection == crate::camera::Projection::Globe;
+            let near = globe && (polar(&from) || polar(&to));
+            return near.then(|| (level(from), level(to)));
+        }
         let fixed = |c: Camera| {
             let mut p = self.place_of(c);
             p.zoom = p.zoom.clamp(MIN_ZOOM, MAX_ZOOM);
@@ -434,6 +463,17 @@ impl Engine {
             });
         }
         true
+    }
+
+    /// A place of a [`Voyage`](crate::anim::Voyage) with the zoom of a camera.
+    pub(super) fn leveled(&self, mut p: Place) -> Place {
+        p.zoom += self.space().sag(World::from_sphere(0.0, p.lat).y);
+        p
+    }
+
+    /// [`Engine::go`] for such a place.
+    pub(super) fn arrive(&mut self, p: Place) {
+        self.go(self.leveled(p));
     }
 
     /// Puts the camera of another body anywhere, also where the current frame

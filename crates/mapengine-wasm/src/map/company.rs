@@ -36,6 +36,23 @@ impl Map {
         self.engine.set_neighbour_picture(side, rgba)
     }
 
+    /// The same picture of the world of this map: it lies over the globe that
+    /// leaves, so that it becomes the ball of the other map.
+    pub fn set_own_picture(&mut self, side: u32, rgba: &[u8]) -> bool {
+        self.engine.set_own_picture(side, rgba)
+    }
+
+    /// The globe of the other map as it is on the screen there, `side` × `side`
+    /// pixels, RGBA, with a margin of 1 / 50 of its radius.
+    pub fn set_arrival(&mut self, side: u32, rgba: &[u8]) -> bool {
+        self.engine.set_arrival(side, rgba)
+    }
+
+    /// How much of that is seen on the ball, 0..1.
+    pub fn show_arrival(&mut self, part: f64) {
+        self.engine.show_arrival(part);
+    }
+
     /// The body that can be pressed: x, y, radius, 1 if it is to scale, 0 the
     /// Earth or 1 the Moon. Empty: none.
     pub fn neighbour(&self) -> Vec<f64> {

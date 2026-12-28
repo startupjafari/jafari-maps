@@ -34,6 +34,22 @@ const CURL_LAT: (f64, f64) = (60.0, 70.0);
 const CURL_ZOOM: (f64, f64) = (6.5, 8.0);
 /// Nearer to a pole a place has no longitude that means anything.
 const LAST_LAT: f64 = 89.999_9;
+/// The same as a distance from the equator in the unit square world. Its tiles
+/// end at 0.5, a sphere goes on.
+const LAST_Y: f64 = 2.22;
+/// Cosine of the latitude where the tiles end, 1 / cosh(π). The zoom of a
+/// camera on the Earth nearer to a pole is counted as if it stood there.
+const LAST_COS: f64 = 0.086_266_738_334_054_43;
+/// A plane does not come nearer to the ends of the tiles than this.
+const EDGE: f64 = 0.47;
+/// The disc of a globe up to this part of its radius is held where it is; from
+/// there to its rim and beyond a pointer turns it evenly, without a leap.
+#[cfg(feature = "render")]
+const GRIP: f64 = 0.94;
+/// The bearing is kept below the first latitude of the centre and turns freely
+/// above the second one, where north is on every side.
+#[cfg(feature = "render")]
+const NORTH_UP: (f64, f64) = (62.0, 80.0);
 
 /// Position in the unit square world, y down.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -142,6 +158,33 @@ impl Space {
         (flat_a * flat_b).max(round_a).max(round_b)
     }
 
+    /// Zooms from the same size of the globe with its equator in the middle to
+    /// that of a camera, 0 or less: on the Earth the zoom tells the scale of the
+    /// plane, which grows towards the poles.
+    pub(crate) fn sag(&self, y: f64) -> f64 {
+        if self.frame.is_some() || self.projection == Projection::Mercator {
+            return 0.0;
+        }
+        (1.0 / (PI * (1.0 - 2.0 * y)).cosh()).max(LAST_COS).log2()
+    }
+
+    /// Over a pole of the Earth there is nothing to come near to: the globe
+    /// stays one.
+    #[cfg(feature = "render")]
+    pub(crate) fn held(&self, mut c: Camera) -> Camera {
+        let beyond = (c.center.y - 0.5).abs() > EDGE;
+        if self.frame.is_none() && self.projection == Projection::Globe && beyond {
+            c.zoom = c.zoom.min(GLOBE_ZOOM.0);
+        }
+        c
+    }
+
+    /// A camera that sees a true sphere.
+    #[cfg(feature = "render")]
+    pub(crate) fn round(&self, c: &Camera) -> bool {
+        self.share(c) >= 1.0
+    }
+
     /// 0 = plane, 1 = sphere.
     fn share(&self, c: &Camera) -> f64 {
         match (self.projection, self.frame) {
@@ -212,8 +255,11 @@ impl Place {
         } else {
             self.lat
         };
+        let beyond = !round && lat.abs() > mercator::MAX_LAT;
         Camera {
-            center: if round {
+            center: if beyond {
+                World::from_sphere(self.lng, lat)
+            } else if round {
                 World::in_frame(frame, self.lng, lat)
             } else {
                 World::from_lnglat(self.lng, lat)
@@ -367,13 +413,17 @@ impl Camera {
         let space = space.into();
         let d = Self::default();
         let fix = |v: f64, d: f64| if v.is_finite() { v } else { d };
-        self.zoom = fix(self.zoom, d.zoom).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.center.y = fix(self.center.y, 0.5).clamp(0.5 - LAST_Y, 0.5 + LAST_Y);
+        // The smallest globe is as small over a pole as over the equator.
+        let least = MIN_ZOOM + space.sag(self.center.y);
+        self.zoom = fix(self.zoom, d.zoom).clamp(least, MAX_ZOOM);
         self.bearing = turn(0.0, fix(self.bearing, 0.0));
         self.pitch = fix(self.pitch, 0.0).clamp(0.0, space.max_pitch(self.zoom));
         self.center.x = fix(self.center.x, 0.5).rem_euclid(1.0);
-        self.center.y = fix(self.center.y, 0.5).clamp(0.0, 1.0);
         if space.frame.is_some() {
-            self.center.y = self.center.y.clamp(0.01, 0.99);
+            if space.share(&self) < 1.0 {
+                self.center.y = self.center.y.clamp(0.01, 0.99);
+            }
             if space.share(&self) <= 0.0 {
                 return self.filling(vp);
             }
@@ -386,9 +436,14 @@ impl Camera {
             return self;
         }
         if space.projection == Projection::Globe && self.zoom < GLOBE_ZOOM.1 {
-            self.center.y = self.center.y.clamp(0.03, 0.97);
+            // A true sphere has no edge; what is still half a plane has one.
+            if self.zoom > GLOBE_ZOOM.0 {
+                self.center.y = self.center.y.clamp(0.5 - EDGE, 0.5 + EDGE);
+            }
             return self;
         }
+        self.center.y = self.center.y.clamp(0.0, 1.0);
+        self.zoom = self.zoom.max(MIN_ZOOM);
         self.filling(vp)
     }
 
@@ -479,6 +534,8 @@ impl View {
         let globe = space.share(&camera);
         // The zoom of a sphere is that of its equator in any frame.
         let tile_zoom = match space.frame {
+            // Beyond the ends of the tiles the plane shrinks to nothing, the globe does not change.
+            None if globe > 0.0 && cos_lat < LAST_COS => camera.zoom + (cos_lat / LAST_COS).log2(),
             None => camera.zoom,
             Some(_) => camera.zoom + globe * cos_lat.log2(),
         };
@@ -695,7 +752,7 @@ impl View {
     fn on_sphere(&self, n: [f64; 3]) -> [f64; 2] {
         let sin = self.cos_lat * -n[1] + self.sin_lat * n[2];
         let lon = n[0].atan2(self.cos_lat * n[2] - self.sin_lat * -n[1]);
-        let my = 0.5 - sin.clamp(-0.999_999, 0.999_999).atanh() / TAU;
+        let my = 0.5 - sin.clamp(-1.0 + 1e-12, 1.0 - 1e-12).atanh() / TAU;
         [
             lon / TAU * self.world_size,
             (my - self.camera.center.y) * self.world_size,
@@ -1033,6 +1090,119 @@ impl View {
         camera.sanitized(&self.viewport, space)
     }
 
+    /// Direction from the centre of the globe to what a pointer holds, local
+    /// axes, and how far from the middle of the disc that is: 1 on its rim.
+    #[cfg(feature = "render")]
+    fn grip(&self, s: [f64; 2]) -> ([f64; 3], f64) {
+        let (d, e) = (self.ray(s), self.eye());
+        let long = |v: [f64; 3]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let k = long(d);
+        let d = d.map(|v| v / k);
+        let o = [e[0], e[1], e[2] + self.radius];
+        let along: f64 = (0..3).map(|i| o[i] * d[i]).sum();
+        let q = [0, 1, 2].map(|i| o[i] - d[i] * along);
+        let near = long(q);
+        let off = near / self.radius;
+        if off < 1e-12 {
+            return (d.map(|v| -v), 0.0);
+        }
+        let turned = if off <= GRIP {
+            off.asin()
+        } else {
+            GRIP.asin() + (off - GRIP) / (1.0 - GRIP * GRIP).sqrt()
+        };
+        let (sin, cos) = turned.min(PI).sin_cos();
+        ([0, 1, 2].map(|i| q[i] / near * sin - d[i] * cos), off)
+    }
+
+    /// What a pointer holds, axes of the frame, and [`View::grip`].
+    #[cfg(feature = "render")]
+    pub(crate) fn held(&self, s: [f64; 2]) -> ([f64; 3], f64) {
+        let (q, off) = self.grip(s);
+        let axes = self.axes();
+        (
+            [0, 1, 2].map(|i| (0..3).map(|k| axes[k][i] * q[k]).sum()),
+            off,
+        )
+    }
+
+    /// The globe rolled under the camera so that the ground at `ground`, see
+    /// [`View::held`], comes to a point of the screen, or `part` of that way. It
+    /// goes over a pole like over any other place; the size of the globe stays.
+    #[cfg(feature = "render")]
+    pub(crate) fn rolled(&self, ground: [f64; 3], s: [f64; 2], part: f64) -> Camera {
+        type V = [f64; 3];
+        let dot = |a: V, b: V| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let cross = |a: V, b: V| {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
+        };
+        // `v` turned around the unit vector `n`.
+        let spun = |v: V, n: V, by: f64| {
+            let ((s, c), x, d) = (by.sin_cos(), cross(n, v), dot(n, v));
+            [0, 1, 2].map(|i| v[i] * c + x[i] * s + n[i] * d * (1.0 - c))
+        };
+        let scaled = |v: V| {
+            let k = dot(v, v).sqrt();
+            v.map(|x| x / k)
+        };
+        let (sb, cb) = self.camera.bearing.to_radians().sin_cos();
+        let [east, south, mut out] = self.axes();
+        let mut ahead = [0, 1, 2].map(|i| east[i] * sb - south[i] * cb);
+        let mut hold = self.held(s).0;
+        let n = cross(hold, ground);
+        let sin = dot(n, n).sqrt();
+        if sin > 1e-15 {
+            let by = sin.atan2(dot(hold, ground)) * part;
+            let n = n.map(|v| v / sin);
+            [out, ahead, hold] = [out, ahead, hold].map(|v| spun(v, n, by));
+        }
+        // Latitude and bearing of what the camera sees now.
+        let north = |out: V| {
+            let flat = out[0].hypot(out[1]);
+            let (s, c) = out[1].atan2(out[0]).sin_cos();
+            ([-s, c, 0.0], [-out[2] * c, -out[2] * s, flat])
+        };
+        let heading = |out: V, ahead: V| {
+            let (e, n) = north(out);
+            dot(ahead, e).atan2(dot(ahead, n)).to_degrees()
+        };
+        let lat = |out: V| out[2].atan2(out[0].hypot(out[1])).to_degrees();
+        let keep = 1.0 - smoothstep(NORTH_UP.0, NORTH_UP.1, lat(out).abs());
+        let mut bearing = heading(out, ahead);
+        if keep > 0.0 {
+            let wish = bearing + turn(bearing, self.camera.bearing) * keep;
+            // The globe may still turn around the place that is held. Where that
+            // does not change the bearing, it is left alone.
+            for _ in 0..12 {
+                let left = turn(bearing, wish).to_radians();
+                if left.abs() < 1e-9 {
+                    break;
+                }
+                let up = dot(hold, out);
+                let side = dot(hold, north(out).1) * lat(out).to_radians().tan();
+                let k = side - up;
+                let by = (left * k / (k * k + 0.02)).clamp(-0.3, 0.3);
+                [out, ahead] = [out, ahead].map(|v| scaled(spun(v, hold, by)));
+                bearing = heading(out, ahead);
+            }
+            if turn(bearing, wish).abs() < 1e-6 {
+                bearing = wish;
+            }
+        }
+        let center = World::from_sphere(out[1].atan2(out[0]).to_degrees(), lat(out));
+        let sag = |y| self.space.sag(y);
+        self.space.held(Camera {
+            center,
+            zoom: self.camera.zoom + sag(center.y) - sag(self.camera.center.y),
+            bearing: turn(0.0, bearing),
+            pitch: self.camera.pitch,
+        })
+    }
+
     /// Meters per CSS pixel at the centre.
     pub fn meters_per_pixel(&self) -> f64 {
         self.space.circumference * self.cos_lat / self.world_size
@@ -1054,7 +1224,11 @@ impl View {
         let (rw, rh) = (bx * c + by * s, bx * s + by * c);
         let scale = (w / rw.max(1e-12)).min(h / rh.max(1e-12));
         // From the zoom of the tiles to that of the camera.
-        let level = self.camera.zoom - self.tile_zoom;
+        let level = if self.exact() {
+            self.camera.zoom - self.tile_zoom
+        } else {
+            0.0
+        };
         let zoom = ((scale / TILE_SIZE).log2() + level).clamp(MIN_ZOOM, max_zoom.min(MAX_ZOOM));
         let ws = TILE_SIZE * (zoom - level).exp2();
         // The extra padding moves the rectangle on the screen.
@@ -1074,6 +1248,78 @@ impl View {
             zoom,
             bearing: self.camera.bearing,
             pitch: self.camera.pitch,
+        }
+    }
+}
+
+#[cfg(all(test, feature = "render"))]
+mod rolling {
+    use super::*;
+
+    fn view(lng: f64, lat: f64, zoom: f64, space: Space) -> View {
+        let place = Place {
+            lng,
+            lat,
+            zoom,
+            bearing: 0.0,
+            pitch: 0.0,
+        };
+        let viewport = Viewport {
+            width: 1000.0,
+            height: 700.0,
+            ratio: 1.0,
+            padding: Padding::default(),
+        };
+        let c = place.camera(Frame::Main, space.frame.is_some());
+        View::new(c.sanitized(&viewport, space), viewport, space)
+    }
+
+    fn spaces() -> [Space; 2] {
+        [
+            Projection::Globe.into(),
+            Space::sphere(Projection::Globe, 1_737_400.0, Frame::Main),
+        ]
+    }
+
+    #[test]
+    fn a_globe_rolls_over_both_poles_and_all_around() {
+        for space in spaces() {
+            for step in [12.0, -12.0] {
+                let mut v = view(67.0, 48.0, 1.5, space);
+                let radius = v.radius;
+                let (mut highest, mut lowest) = (0f64, 0f64);
+                let mut last = v.upright();
+                for _ in 0..400 {
+                    let from = [430.0, 350.0];
+                    let to = [430.0, 350.0 + step];
+                    let ground = v.held(from).0;
+                    let c = v.rolled(ground, to, 1.0).sanitized(&v.viewport, space);
+                    v = View::new(c, v.viewport, space);
+                    let now = v.held(to).0;
+                    assert!((0..3).all(|i| (now[i] - ground[i]).abs() < 1e-5));
+                    assert!((v.radius / radius - 1.0).abs() < 1e-6);
+                    let up = v.upright();
+                    let moved: f64 = (0..3).map(|i| (up[i] - last[i]).powi(2)).sum();
+                    assert!((0.005..0.3).contains(&moved.sqrt()), "{moved}");
+                    last = up;
+                    let lat = c.center.to_lnglat().1;
+                    (highest, lowest) = (highest.max(lat), lowest.min(lat));
+                }
+                assert!(highest > 80.0 && lowest < -80.0, "{lowest} {highest}");
+            }
+        }
+    }
+
+    #[test]
+    fn north_stays_up_far_from_the_poles() {
+        for space in spaces() {
+            let mut v = view(67.0, 20.0, 1.5, space);
+            for to in [[540.0, 350.0], [520.0, 300.0], [480.0, 390.0]] {
+                let ground = v.held([500.0, 350.0]).0;
+                let c = v.rolled(ground, to, 1.0).sanitized(&v.viewport, space);
+                assert!(c.bearing.abs() < 1e-3, "{}", c.bearing);
+                v = View::new(c, v.viewport, space);
+            }
         }
     }
 }

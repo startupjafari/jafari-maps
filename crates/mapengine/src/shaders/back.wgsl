@@ -46,7 +46,13 @@ fn fs_back(in: BackOut) -> @location(0) vec4f {
     let grid = abs(fract(vec2f(lon, lat) / cell - 0.5) - 0.5) * cell;
     // Width on the sphere: meridians converge towards the poles.
     let px = max(edge / r, 1e-6) / max(abs(dot(n, normalize(-ray))), 0.15);
-    let line = max(1.0 - grid.y / px, (1.0 - grid.x * cos(lat) / px) * step(abs(lat), 1.44));
+    // Four of them meet in the pole, the others grow faint before they would run together.
+    let quarter = abs(fract(lon / (PI / 2.0) - 0.5) - 0.5) * PI / 2.0;
+    let high = smoothstep(1.4, 1.47, abs(lat));
+    // asin loses its digits there.
+    let across = select(cos(lat), length(vec2f(n.x, g.misc.y * n.z - g.misc.x * -n.y)), abs(lat) > 1.4);
+    let apart = mix(1.0, smoothstep(5.0, 16.0, cell * across / px), high);
+    let line = max(1.0 - grid.y / px, max((1.0 - grid.x * across / px) * apart, 1.0 - quarter * across / px));
     var ball = mix(g.land.rgb, g.graticule.rgb, clamp(line, 0.0, 1.0) * 0.9 * own);
     ball = mix(ball, g.cap.rgb, step(1.4844, lat) * own);
     let rim = 1.0 - clamp(-limb / (r * 0.12), 0.0, 1.0);
