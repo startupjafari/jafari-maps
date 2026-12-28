@@ -18,6 +18,7 @@ import { isPhone } from '../lib/media';
 import { nav, refine } from '../lib/nav';
 import { resolved, settings, useTheme } from '../lib/settings';
 import { createStore, useStore } from '../lib/store';
+import { earthAt } from './earth';
 import { AutoQuality, remembered, watchQuality } from './quality';
 
 interface MapState {
@@ -70,7 +71,8 @@ export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Ha
   const start = nav.get().camera;
   // Searches ask for the centre before the engine is there, or when it never will be.
   const [west, south, east, north] = home;
-  cameraStore.set(start ? { ...cameraStore.get(), ...start } : { center: [(west + east) / 2, (south + north) / 2], zoom: Math.log2(360 / (east - west)), bearing: 0, pitch: 0 });
+  const earth = !start && east - west >= 359 ? earthAt(Math.min(container.clientWidth, container.clientHeight)) : null;
+  cameraStore.set(start ? { ...cameraStore.get(), ...start } : earth ?? { center: [(west + east) / 2, (south + north) / 2], zoom: Math.log2(360 / (east - west)), bearing: 0, pitch: 0 });
   (async () => {
     const { createMap } = await import('@jafari/maps');
     if (gone) return;
@@ -83,15 +85,16 @@ export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Ha
       style: resolved.get().style,
       profile: auto.learnt.profile,
       language: s.language,
-      ...(start ?? {}),
+      ...(start ?? earth ?? {}),
     });
     if (gone) return m.destroy();
     map = m;
-    if (!start) m.fitBounds(home, { padding: framing(32) });
+    if (!start && !earth) m.fitBounds(home, { padding: framing(32) });
     m.setBuildings3d(true);
     m.setDisputedBorders('dashed');
     // Always the Earth itself: closer to the ground the engine makes it flat.
     m.setProjection('globe');
+    if (earth) m.jumpTo(earth);
     if (dataset.terrain) m.setRelief({ shading: true, contours: true, surface: true, slopes: true });
     cameraStore.set(m.camera());
     off.push(
