@@ -121,6 +121,59 @@ fn a_bowl_is_measured_from_rim_to_floor() {
 }
 
 #[test]
+fn a_mean_is_of_the_inside_of_a_circle() {
+    let centre = (170.0, -70.0);
+    let mut inside = |lon: f64, lat: f64| {
+        let r = MOON.distance((lon, lat), centre);
+        assert!(r < 50_000.0);
+        // Grows with the square of the distance: its mean is a half.
+        Ok((r / 50_000.0).powi(2) as f32)
+    };
+    let m = objects::mean(&mut inside, centre, 50_000.0, &MOON).unwrap();
+    assert!((m.unwrap() - 0.5).abs() < 0.01, "{m:?}");
+    let nothing = objects::mean(&mut |_, _| Ok(f32::NAN), centre, 50_000.0, &MOON).unwrap();
+    assert_eq!(nothing, None);
+}
+
+#[test]
+fn iron_is_told_only_where_the_instrument_sees_the_object() {
+    let dir = tempfile::tempdir().unwrap();
+    let data: Vec<u8> = (0..360 * 720).flat_map(|_| 36i16.to_be_bytes()).collect();
+    let name = catalog::product("lp-iron-half").unwrap().files[0].name;
+    let path = dir.path().join(name);
+    std::fs::write(&path, data).unwrap();
+    let maps = maps(&|n| (n == name).then(|| path.clone()), &MOON).unwrap();
+    let sites = crate::missions::build().unwrap();
+    let of = |code: &str, diameter_km: f64| {
+        let n = crate::names::Name {
+            id: 1,
+            name: "X".into(),
+            code: code.into(),
+            diameter_km,
+            ..Default::default()
+        };
+        objects::build(&[n], &maps, &sites, &MOON).unwrap()
+    };
+    let tycho = of("AA", 85.3);
+    let facts = &tycho[0]["facts"];
+    let iron = &facts["iron_feo"];
+    assert_eq!(iron["value"], 3.6);
+    assert_eq!(iron["unit"], "wt%");
+    assert_eq!(iron["over"], "disc");
+    assert_eq!(iron["confidence"], "derived");
+    assert!(iron["resolution_m"].as_f64().unwrap() > 15_000.0);
+    assert!(facts.get("titanium_ti").is_none());
+    for f in [iron, &facts["area_m2"]] {
+        assert!(!f["source"]["attribution"].as_str().unwrap().is_empty());
+        assert!(f["source"]["url"].as_str().unwrap().starts_with("https://"));
+    }
+    assert!(of("AA", 40.0)[0]["facts"].get("iron_feo").is_none());
+    assert_eq!(of("ME", 500.0)[0]["facts"]["iron_feo"]["over"], "centre");
+    // A valley is long and narrow: no number of its own.
+    assert!(of("VA", 500.0).is_empty());
+}
+
+#[test]
 fn every_picture_has_its_file_and_words() {
     let maps = objects::Maps::default();
     let names = |name: &str, code: &str| crate::names::Name {
@@ -210,9 +263,24 @@ fn real_files() {
     let science = collect(&shelf, &MOON).unwrap();
     let list: Vec<serde_json::Value> = serde_json::from_str(&science.texts[0].1).unwrap();
     println!("objects {} bytes {}", list.len(), science.texts[0].1.len());
-    for key in ["area_m2", "height_m", "depth_m", "geology", "composition"] {
+    for key in [
+        "area_m2",
+        "height_m",
+        "depth_m",
+        "geology",
+        "iron_feo",
+        "titanium_ti",
+    ] {
         let n = list.iter().filter(|o| o["facts"][key].is_object()).count();
         println!("  {key} {n}");
+    }
+    for o in &list {
+        for (key, f) in o["facts"].as_object().unwrap() {
+            for part in ["attribution", "url", "license"] {
+                let has = f["source"][part].as_str().is_some_and(|s| !s.is_empty());
+                assert!(has, "{} {key}: no {part}", o["id"]);
+            }
+        }
     }
     let gazetteer = shelf.all(|n| n.starts_with("MOON_NOMENCLATURE") && n.ends_with(".ZIP"));
     for n in names::read(gazetteer[0]).unwrap() {
@@ -242,7 +310,7 @@ fn real_files() {
                 f["depth_m"]["value"],
                 f["height_m"]["value"],
                 f["geology"]["value"]["en"],
-                f["composition"]["value"],
+                f["iron_feo"]["value"],
                 o["missions"].as_array().unwrap().len()
             );
         }
