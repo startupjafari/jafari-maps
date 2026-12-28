@@ -1,3 +1,4 @@
+mod body_light;
 mod flyers;
 mod planet;
 mod scene;

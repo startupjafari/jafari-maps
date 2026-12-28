@@ -27,6 +27,8 @@ pub type Find<'a> = &'a dyn Fn(&str) -> Option<PathBuf>;
 
 #[derive(Debug, Deserialize)]
 struct Numbers {
+    /// `terrain`: those of the heights of the dataset.
+    from: Option<String>,
     unit: String,
     decimals: u8,
     /// Smallest and largest number to be expected.
@@ -214,6 +216,8 @@ fn layer(e: Entry, set: &[Stock], body: &'static Body) -> Result<Layer> {
     let stamp = format!("{}{}", stamp(&files)?, serde_json::to_string(&e.legend)?);
     let products: Vec<_> = set.iter().map(|s| s.product).collect();
     let info = info(&e, &products)?;
+    let from_terrain = (e.values.as_ref())
+        .is_some_and(|v| v.from.as_deref() == Some(crate::build::layers::TERRAIN));
     let (values, range) = match e.values {
         Some(v) => (Some((v.unit, v.decimals)), v.range),
         None => (None, (0.0, 1.0)),
@@ -225,6 +229,7 @@ fn layer(e: Entry, set: &[Stock], body: &'static Body) -> Result<Layer> {
         frames,
         max_zoom: None,
         values,
+        from_terrain,
         range,
         stamp,
     })

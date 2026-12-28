@@ -1,6 +1,6 @@
 //! Which tiles a view needs.
 
-use crate::camera::{FAR, View, World};
+use crate::camera::{FAR, MAX_PITCH, View, World};
 use geocore::TileId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -140,12 +140,25 @@ impl Reach {
         // Between the rays the horizon goes a little farther.
         let room = (out.ahead[1] - out.ahead[0]) * 0.02;
         out.ahead[1] = (out.ahead[1] + room).min(view.radius * 0.999);
+        if view.camera.pitch > MAX_PITCH {
+            out.ahead[1] = out.ahead[1].max(Self::summits(view));
+        }
         for [x, f] in seen {
             let k = x / out.depth(f);
             out.sides = [out.sides[0].min(k), out.sides[1].max(k)];
         }
         out.sides = out.sides.map(|k| k * 1.05);
         out
+    }
+
+    /// How far ahead the highest mountains can look over the horizon.
+    fn summits(view: &View) -> f64 {
+        let [lo, top] = view.peaks();
+        let (eye, r) = (view.eye(), view.radius);
+        let up = view.foot(eye).1.max(lo + 1.0);
+        let down = |h: f64| ((r + lo) / (r + h.max(lo))).acos();
+        let way = down(up) + down(top);
+        way.min(1.5).sin() * r - eye[0].hypot(eye[1])
     }
 
     pub fn new(view: &View) -> Self {
@@ -309,7 +322,7 @@ fn on_sphere(view: &View, o: [f64; 2], side: f64) -> bool {
     let mid = at(2, 2);
     let rim = (0..=4).flat_map(|i| [(i, 0), (i, 4), (0, i), (4, i)]);
     let wide = rim.map(|(i, j)| far(at(i, j), mid)).fold(0.0, f64::max) * 1.05;
-    let [low, high] = view.relief();
+    let [low, high] = view.peaks();
     let room = wide + low.abs().max(high.abs()) + 8.0;
     if view.globe >= 1.0 {
         // Beyond the horizon: farther from the eye than the ray that touches

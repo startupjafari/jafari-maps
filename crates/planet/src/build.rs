@@ -5,6 +5,7 @@
 //! appears whole. The manifest is the last one.
 
 mod bring;
+pub mod extend;
 pub mod layers;
 mod paint;
 mod pyramid;
@@ -63,6 +64,8 @@ pub struct Layer {
     /// Unit and digits after the point of its numbers, to answer at a place.
     /// Not for photographs.
     pub values: Option<(String, u8)>,
+    /// These numbers are the heights of the dataset: no file has them again.
+    pub from_terrain: bool,
     /// Smallest and largest number to be expected; others are kept as well,
     /// a little less exactly.
     pub range: (f64, f64),
@@ -165,6 +168,10 @@ impl<'a> Builder<'a> {
         let ready = (self.done.is(name, &plan) && path.exists()) || self.take(name, &plan)?;
         if !ready {
             (self.told)(name, 0.0);
+            // It may be the very file of the version before: see `take`.
+            if path.exists() {
+                std::fs::remove_file(&path)?;
+            }
             make(&path).with_context(|| format!("making {name}"))?;
             self.done.add(name, &plan)?;
         }
@@ -189,7 +196,7 @@ impl<'a> Builder<'a> {
                 std::fs::remove_file(old)?;
             }
         }
-        // Finished files are never written to, only replaced.
+        // `file` removes such a file before it writes a new one.
         if std::fs::hard_link(&from, &to).is_err() {
             std::fs::copy(&from, &part).with_context(|| from.display().to_string())?;
             std::fs::rename(&part, &to)?;
@@ -292,6 +299,7 @@ impl<'a> Builder<'a> {
             frames,
             max_zoom,
             values,
+            from_terrain,
             range,
             stamp,
         } = layer;
@@ -322,6 +330,16 @@ impl<'a> Builder<'a> {
             let Some((unit, decimals)) = &values else {
                 continue;
             };
+            if from_terrain {
+                info.values = Some(layers::Values {
+                    from: Some(layers::TERRAIN.into()),
+                    scale: 1.0,
+                    offset: 0.0,
+                    unit: unit.clone(),
+                    decimals: *decimals,
+                });
+                continue;
+            }
             let (scale, offset) = if names { (1.0, 0.0) } else { stored(range) };
             let name = layer_file(&info.id, frame, "values.jgf");
             let content = Content::Heights {
@@ -332,6 +350,7 @@ impl<'a> Builder<'a> {
             let zoom = zoom.min(MAX_ZOOM);
             self.raster(&name, &scaled, frame, zoom, content, &stamp, &more)?;
             info.values = Some(layers::Values {
+                from: None,
                 scale,
                 offset,
                 unit: unit.clone(),
@@ -444,6 +463,48 @@ const _: () = assert!(SAMPLES == Layout::Corners.side());
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_version_takes_what_has_not_changed_and_leaves_the_old_one_whole() {
+        let root = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let source = geosource::registry::source("lola").unwrap();
+        let source = SourceRecord::new(source, "1", None);
+        let build = |version: &str, stamps: [&str; 2]| {
+            let manifest = serde_json::from_value(serde_json::json!({
+                "schema": manifest::SCHEMA, "id": "moon", "version": version, "body": "moon",
+                "names": {}, "bbox": [-180, -90, 180, 90], "min_zoom": 0, "max_zoom": 0,
+                "created": "",
+                "sources": [source],
+            }))
+            .unwrap();
+            let (dir, work) = (root.path().join(version), work.path().join(version));
+            let mut b = Builder::new(&dir, &work, manifest, &|_, _| {}).unwrap();
+            let made = ["a.json", "b.json"].map(|name| {
+                let stamp = stamps[usize::from(name == "b.json")];
+                b.file(name, stamp, |p| write_text(p, stamp)).unwrap()
+            });
+            b.finish().unwrap();
+            let list = root.path().join(format!(".built-{version}"));
+            std::fs::copy(work.join("done"), list).unwrap();
+            std::fs::remove_dir_all(work).unwrap();
+            std::fs::write(root.path().join("current"), version).unwrap();
+            made
+        };
+        let text = |file: &str| std::fs::read_to_string(root.path().join(file)).unwrap();
+        assert_eq!(build("1", ["x", "y"]), [true, true]);
+        assert_eq!(build("2", ["x", "z"]), [false, true]);
+        assert_eq!(
+            (text("2/a.json"), text("2/b.json")),
+            ("x".into(), "z".into())
+        );
+        // The same version again, with another content of a taken file.
+        assert_eq!(build("2", ["w", "z"]), [true, false]);
+        assert_eq!(
+            (text("1/a.json"), text("2/a.json")),
+            ("x".into(), "w".into())
+        );
+    }
 
     #[test]
     fn numbers_fit_the_format() {

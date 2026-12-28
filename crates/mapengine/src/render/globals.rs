@@ -72,6 +72,13 @@ impl Renderer {
         // From the upper left of the screen: lit from below, relief looks
         // turned inside out.
         let (up, side) = (0.62, -0.5);
+        let exact = v.exact();
+        // Colours of an application are for the Earth.
+        let land = if exact {
+            c4(SCENE.dust[t], 1.0)
+        } else {
+            look.scene(Surface::Land, SCENE.land)
+        };
         let light = [cb * side + sb * up, sb * side - cb * up, 0.95];
         let long = light.iter().map(|v| v * v).sum::<f64>().sqrt();
         Globals {
@@ -87,8 +94,14 @@ impl Renderer {
                 light[2] / long,
                 r.map_or(0.0, |r| f64::from(r.slopes)),
             ]),
-            shade: c4(SCENE.shade[t], SCENE.shade_alpha[t]),
-            gleam: c4(SCENE.gleam[t], SCENE.gleam_alpha[t]),
+            shade: c4(
+                if exact { SCENE.dust_shade } else { SCENE.shade }[t],
+                SCENE.shade_alpha[t],
+            ),
+            gleam: c4(
+                if exact { SCENE.dust_gleam } else { SCENE.gleam }[t],
+                SCENE.gleam_alpha[t],
+            ),
             flat_map: [0.0; 4],
             slices: [[0.0; 4]; SLICES],
             splits: [0.0; 4],
@@ -113,9 +126,18 @@ impl Renderer {
                 v.origin[1],
             ]),
             angles: q([sp, cp, sb, cb]),
-            land: look.scene(Surface::Land, SCENE.land),
-            sky: look.scene(Surface::Sky, SCENE.sky),
-            space: look.scene(Surface::Space, SCENE.space),
+            land,
+            // Without air the sky is black at any time.
+            sky: if exact {
+                c4(0, 1.0)
+            } else {
+                look.scene(Surface::Sky, SCENE.sky)
+            },
+            space: if exact {
+                c4(0, 1.0)
+            } else {
+                look.scene(Surface::Space, SCENE.space)
+            },
             glow: c4(
                 SCENE.glow[t],
                 if look.theme == Theme::Dark { 1.0 } else { 0.7 },
@@ -135,7 +157,6 @@ impl Renderer {
             cap: {
                 let sea =
                     style::row_of(Class::OCEAN).map_or([0.0; 4], |i| f.rows[usize::from(i)].ink);
-                let land = look.scene(Surface::Land, SCENE.land);
                 [0, 1, 2, 3].map(|i| land[i] + (sea[i] - land[i]) * sea[3])
             },
         }

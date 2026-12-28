@@ -2,6 +2,7 @@
 //! is down. Nothing here moves by itself.
 
 use super::{Context, Effect, Profile, Pulse, Stage};
+use crate::axes::Turn;
 use crate::render::{Depth, Frame, Gpu, Paint, Stream};
 use crate::sun;
 use std::cell::OnceCell;
@@ -132,6 +133,8 @@ pub struct Sky {
     look: SkyLook,
     /// Seconds since 1970: how the stars stand.
     time: f64,
+    /// The same on another body; without it no star is drawn there.
+    turn: Option<Turn>,
     /// The brightest first.
     list: Vec<Star>,
     profile: Profile,
@@ -148,7 +151,7 @@ pub struct Sky {
     dots: OnceCell<wgpu::RenderPipeline>,
 }
 
-const OWN: usize = 32;
+const OWN: usize = 80;
 
 /// Leaves the opacity of the picture alone.
 fn blend(src: wgpu::BlendFactor, dst: wgpu::BlendFactor) -> wgpu::BlendState {
@@ -219,6 +222,7 @@ impl Sky {
         Self {
             look: SkyLook::default(),
             time: 0.0,
+            turn: None,
             list: Vec::new(),
             profile: Profile::default(),
             points: None,
@@ -241,6 +245,11 @@ impl Sky {
     /// Seconds since 1970.
     pub fn turn_to(&mut self, time: f64) {
         self.time = time;
+    }
+
+    /// How another body stands under the stars.
+    pub fn set_turn(&mut self, turn: Option<Turn>) {
+        self.turn = turn;
     }
 
     pub fn set_stars(&mut self, mut list: Vec<Star>) {
@@ -294,18 +303,33 @@ impl Effect for Sky {
         let (lng, _) = f.view.camera.center.to_lnglat();
         let (sin, cos) = (sun::sidereal(self.time) + lng).to_radians().sin_cos();
         let on = |v: bool| f32::from(u8::from(v));
+        let body = f.view.space.frame.zip(self.turn);
+        let axes = body.map(|(frame, t)| t.onto(frame, f.view.axes()));
+        let [x, y, z] = axes.unwrap_or_default().map(|a| a.map(|v| v as f32));
         let own: [f32; OWN / 4] = [
             cos as f32,
             sin as f32,
             0.0,
             0.0,
-            on(deep && self.look.haze),
+            on(deep && self.look.haze && !f.view.exact()),
             on(self.look.stars),
             if f.profile == Profile::Ultra {
                 24.0
             } else {
                 14.0
             },
+            0.0,
+            x[0],
+            x[1],
+            x[2],
+            on(body.is_some()),
+            y[0],
+            y[1],
+            y[2],
+            0.0,
+            z[0],
+            z[1],
+            z[2],
             0.0,
         ];
         gpu.queue
@@ -341,7 +365,7 @@ impl Effect for Sky {
                 )
             });
         }
-        if deep && self.points.is_some() {
+        if self.starry(f) {
             self.dots.get_or_init(|| {
                 gpu.pipeline(&Paint {
                     shader: &self.shader,
@@ -368,7 +392,9 @@ impl Effect for Sky {
                 pass.set_pipeline(p);
                 pass.set_bind_group(2, &self.group, &[]);
                 pass.draw(0..3, 0..1);
-                if let (Some(p), Some((points, n))) = (self.dots.get(), &self.points) {
+                if let (Some(p), Some((points, n)), true) =
+                    (self.dots.get(), &self.points, self.starry(f))
+                {
                     pass.set_pipeline(p);
                     pass.set_vertex_buffer(0, points.buffer.slice(..));
                     pass.draw(0..6, 0..*n);
@@ -392,8 +418,14 @@ impl Effect for Sky {
 }
 
 impl Sky {
+    /// The night and the air over the map: a body without air has a light of
+    /// its own, see `sunlight.wgsl`.
     fn veiled(&self, f: &Frame) -> bool {
-        f.sun.is_some() || self.look.haze && self.deep(f)
+        !f.view.exact() && (f.sun.is_some() || self.look.haze && self.deep(f))
+    }
+
+    fn starry(&self, f: &Frame) -> bool {
+        self.deep(f) && self.points.is_some() && (self.turn.is_some() || !f.view.exact())
     }
 }
 

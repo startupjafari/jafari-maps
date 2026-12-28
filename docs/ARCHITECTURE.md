@@ -37,6 +37,8 @@ PBF ──► geobuild ──► features.jgf ──► geobuild (тайлы) �
 | `crates/geosearch` | индекс, поиск, геокодирование |
 | `crates/mapengine` | движок отображения (wgpu), без привязки к платформе |
 | `crates/mapengine-wasm`, `packages/maps-sdk` | браузерная сборка и TypeScript SDK `@jafari/maps` |
+| `crates/planet` | карты других тел: каталог источников, пересчёт проекций, слои, миссии, см. [MOON.md](MOON.md) |
+| `crates/tilepack` | PMTiles, MBTiles, COG и 3D Tiles для обмена с другими программами |
 | `crates/maps-server` | HTTP API, доступ, аудит, раздача Web |
 | `crates/jmaps` | командная строка: загрузка, сборка, проверка, сервер |
 | `apps/web` | Jafari Maps Web |

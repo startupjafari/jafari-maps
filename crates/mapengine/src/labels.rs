@@ -278,6 +278,8 @@ const MARGIN: f32 = 80.0;
 const MAX_PUSH: f32 = 24.0;
 /// People. Beside the place of a smaller country is another one.
 const LARGE_COUNTRY: i64 = 3_000_000;
+/// Diameter, metres.
+const LARGE_CRATER: i64 = 100_000;
 /// The farthest step of the name of a country.
 const MAX_NUDGE: f32 = 20.0;
 /// A step of a street name along its street, away from a mark.
@@ -335,6 +337,17 @@ impl Label {
             self.class,
             Class::COUNTRY | Class::REGION | Class::CITY | Class::TOWN
         )
+    }
+
+    /// A small landform: where there is no room beside a mark, it is the name
+    /// to go. One finds the way on the Moon by the seas and the large craters.
+    fn yields(&self) -> bool {
+        let large = match self.class {
+            Class::MARE | Class::OCEANUS => true,
+            Class::CRATER => self.order.1 >= LARGE_CRATER,
+            _ => false,
+        };
+        self.class.is_landform() && !large
     }
 
     fn size(&self, zoom: f32) -> f32 {
@@ -827,6 +840,7 @@ impl Labels {
                     } else {
                         None
                     };
+                    let (yields, crowd) = (l.yields(), &marks);
                     let fit = aside.or_else(|| {
                         // Only the usual places of a name are left.
                         let usual = match l.kind {
@@ -841,6 +855,7 @@ impl Labels {
                                 && !l.lines.is_empty()
                                 && grid.free(&shift(r, pad))
                                 && (vital || over.free(&shift(r, 0.0)))
+                                && (!yields || crowd.free(&shift(r, 0.0)))
                         };
                         all.find(free).copied()
                     });
@@ -1933,6 +1948,32 @@ mod tests {
         let hit = [(first[0] + first[2]) / 2.0, (first[1] + first[3]) / 2.0];
         assert_eq!(l.owners(hit, 0.0).collect::<Vec<_>>(), [("missions", 3)]);
         assert!(l.pick(&v, hit, 0.0).is_empty());
+    }
+
+    #[test]
+    fn small_landforms_leave_a_crowd_of_points() {
+        let v = view(6.0, 0.0);
+        let crowd = [-90.0, -45.0, 0.0, 45.0, 90.0].map(|x| Cover {
+            rect: [392.0 + x, 200.0, 408.0 + x, 400.0],
+            above: false,
+        });
+        let stays = |class, rank, marks: &[Cover]| {
+            let s = source(1, class, "Dorsa Cato", vec![[2048, 2048]]);
+            let s = Arc::new(LabelSource {
+                rank,
+                ..LabelSource::clone(&s)
+            });
+            under(&v, &s, marks).is_some()
+        };
+        for (class, rank, kept) in [
+            (Class::DORSUM, 140_000, false),
+            (Class::CRATER, 60_000, false),
+            (Class::CRATER, 160_000, true),
+            (Class::MARE, 500_000, true),
+        ] {
+            assert!(stays(class, rank, &[]), "{class:?} {rank}");
+            assert_eq!(stays(class, rank, &crowd), kept, "{class:?} {rank}");
+        }
     }
 
     #[test]

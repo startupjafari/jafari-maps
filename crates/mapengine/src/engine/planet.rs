@@ -404,7 +404,7 @@ impl Engine {
         let fixed = |c: Camera| {
             let mut p = self.place_of(c);
             p.zoom = p.zoom.clamp(MIN_ZOOM, MAX_ZOOM);
-            p.pitch = p.pitch.clamp(0.0, crate::camera::MAX_PITCH);
+            p.pitch = p.pitch.clamp(0.0, self.space().max_pitch(p.zoom));
             p
         };
         Some((fixed(from), fixed(to)))
@@ -834,6 +834,8 @@ impl Planet {
             marks: whole.marks,
             relief,
             sun: whole.sun.map(|_| Sun { lng, lat }),
+            sunlight: None,
+            moving: whole.moving,
             time: whole.time,
             profile: whole.profile,
             caps: true,

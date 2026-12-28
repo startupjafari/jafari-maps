@@ -10,6 +10,7 @@ import { baseOf, opacityOf, useBody, useWords } from './body';
 import { groupIcon } from './groups';
 import { Legend } from './Legend';
 import { SourceFact } from './Source';
+import { useSunShines } from './SunOnBody';
 import { lift, MOST_LAYERS, putAway, putBase, putOn, setOpacity } from './store';
 import { useAmount, useDay } from './words';
 
@@ -24,6 +25,7 @@ export default function LayersSheet({ onClose }: { onClose(): void }) {
   const base = baseOf(layers, chosen);
   const over = layers.filter((l) => !l.base);
   const on = over.filter((l) => l.id in chosen).length;
+  const { data } = useSunShines();
   const known: readonly string[] = GROUPS;
   const groups = [...GROUPS, ...new Set(over.map((l) => l.group).filter((g) => !known.includes(g)))].map((g) => [g, over.filter((l) => l.group === g)] as const).filter(([, list]) => list.length);
   return (
@@ -40,6 +42,7 @@ export default function LayersSheet({ onClose }: { onClose(): void }) {
       }
     >
       {!layers.length && <State icon={SearchX} title={c.layers.none} text={c.layers.noneText} />}
+      {data && <p className="pad muted small">{c.time.even}</p>}
       {bases.length > 0 && (
         <section className="themes">
           <h3>{c.layers.base}</h3>

@@ -127,6 +127,12 @@ Jafari Maps — ./deploy.sh <команда>
   test                    проверки проекта, как в CI
   data [list|fetch|import|build|verify]
                           данные карты региона DEPLOY_REGION; build — скачанное → карта
+  moon [действие]         карта Луны, ставится рядом с земной и по желанию:
+                            без действия — что установлено; get — скачать и собрать
+                            (--tier small|standard|full), той же командой обновить;
+                            install пакет.jmp — поставить готовую без интернета;
+                            plan — сколько качать; fetch, import, build, check, layers,
+                            export, add — как у jmaps moon (moon help)
   sources [действие]      источники открытых данных в Hub: list, check, add…
   hub <команда>...        Data Hub: sync, import, pack, pack-map, publish, run; hub --help
                           каталог — .deploy/hub, подпись — ключом DEPLOY_SIGN_KEY
@@ -175,6 +181,9 @@ cmd_doctor() {
   done
   if [[ -f $DATA/datasets/$DEPLOY_REGION/current ]]; then ok "карта $DEPLOY_REGION"
   else no "карта $DEPLOY_REGION" "./deploy.sh data fetch (скажет, откуда взять файл), затем data build"; fi
+  # По желанию: без неё Земля работает как обычно.
+  if [[ -f $DATA/datasets/moon/current ]]; then ok "карта Луны $(<"$DATA/datasets/moon/current")"
+  else say "  —    карты Луны нет (не обязательна): ./deploy.sh moon get"; fi
   return $bad
 }
 
@@ -272,6 +281,47 @@ cmd_data() {
   case $what in list | fetch | import | build | verify) ;; *) usage_error "data: list, fetch, import, build или verify" ;; esac
   if [[ $DEPLOY_SKIP_BUILD != 1 || ! -x $JMAPS ]]; then build_jmaps; fi
   if [[ $what = list ]]; then "$JMAPS" --data "$DATA" list; else "$JMAPS" --data "$DATA" "$what" "$DEPLOY_REGION" "$@"; fi
+}
+cmd_moon() {
+  local what=${1:-status} tier=small confirm=() named=() home=$DATA/datasets/moon
+  if [[ $# -gt 0 ]]; then shift; fi
+  if [[ $DEPLOY_SKIP_BUILD != 1 || ! -x $JMAPS ]]; then build_jmaps; fi
+  case $what in
+    status | check | layers | export | add)
+      # Проверять можно и одни источники, остальному нужен собранный набор.
+      [[ -f $home/current || ($what = check && -d $DATA/sources/moon) ]] || die "карта Луны не установлена. Поставить:
+  ./deploy.sh moon get                  скачать открытые данные и собрать (moon plan — сколько качать)
+  ./deploy.sh moon install пакет.jmp    готовый пакет, без интернета" ;;
+  esac
+  case $what in
+    status) say "карта Луны $(<"$home/current")"; "$JMAPS" --data "$DATA" moon layers ;;
+    get)
+      while [[ $# -gt 0 ]]; do
+        [[ -n ${2:-} ]] || usage_error "moon get [--tier small|standard|full] [--confirm-mb МБ] [--version имя]"
+        case $1 in
+          --tier) tier=$2 ;;
+          --confirm-mb) confirm=(--confirm-mb "$2") ;;
+          --version) named=(--version "$2") ;;
+          *) usage_error "moon get: неизвестный ключ $1" ;;
+        esac
+        shift 2
+      done
+      # Согласие на большее даёт человек: без ключа программа назовёт размер и откажет.
+      if [[ $tier = small && ${#confirm[@]} = 0 ]]; then confirm=(--confirm-mb 600); fi
+      "$JMAPS" --data "$DATA" moon fetch --tier "$tier" "${confirm[@]}"
+      "$JMAPS" --data "$DATA" moon build --tier "$tier" "${named[@]}"
+      "$JMAPS" --data "$DATA" moon check
+      say "Готово. Работающий сервер подхватит новую карту сам." ;;
+    install)
+      [[ $# = 1 ]] || usage_error "moon install пакет.jmp"
+      [[ -f $1 ]] || die "нет файла $1"
+      # До установки: чужой пакет не должен смениться как действующий.
+      [[ $("$JMAPS" package inspect --json "$1" | jq -r .dataset) = moon ]] || die "$1 — не карта Луны; другие пакеты ставит ./deploy.sh package install"
+      JMAPS_STATE=$DATA/server "$JMAPS" --data "$DATA" package install "$1" --activate
+      say "Карта Луны $(<"$home/current"). Работающий сервер подхватит её сам." ;;
+    plan | fetch | import | build | check | layers | export | add | help) "$JMAPS" --data "$DATA" moon "$what" "$@" ;;
+    *) usage_error "moon: status, get, install, plan, fetch, import, build, check, layers, export или add" ;;
+  esac
 }
 cmd_package() {
   if [[ $DEPLOY_SKIP_BUILD != 1 || ! -x $JMAPS ]]; then build_jmaps; fi
@@ -559,7 +609,7 @@ load_settings
 command=${1:-help}; shift || true
 case $command in
   help | -h | --help) cmd_help ;;
-  doctor | up | down | status | logs | build | test | data | package | hub | sources | bundle | server | reset | switch | config) "cmd_$command" "$@" ;;
+  doctor | up | down | status | logs | build | test | data | moon | package | hub | sources | bundle | server | reset | switch | config) "cmd_$command" "$@" ;;
   restart) c=$(component "$@"); cmd_down "$c"; cmd_up "$c" ;;
   seed | unseed) usage_error "$command: демо-данных у Maps нет — карта строится из настоящих данных OSM." ;;
   *) cmd_help >&2; exit 2 ;;

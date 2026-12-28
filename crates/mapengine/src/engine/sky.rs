@@ -11,6 +11,7 @@ impl Engine {
             Some(look) => self.effect(Sky::new).set(look),
             None => self.drop_effect::<Sky>(),
         }
+        self.turn_sky();
     }
 
     /// For a sky that is there.
@@ -24,7 +25,10 @@ impl Engine {
     /// 1970. Without `lit` the light is even.
     pub fn set_moment(&mut self, time: f64, lit: bool) {
         let time = if time.is_finite() { time } else { 0.0 };
-        self.set_sun(lit.then(|| sun::position(time)));
+        // The formulas are those of the Earth.
+        if self.planet.is_none() {
+            self.set_sun(lit.then(|| sun::position(time)));
+        }
         if self.has_effect::<Sky>() {
             self.effect(Sky::new).turn_to(time);
         }

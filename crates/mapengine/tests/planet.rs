@@ -354,6 +354,7 @@ fn raised_ground_is_where_the_places_are() {
         (89.9, 8.0, 55.0),
         (-89.97, 8.5, 60.0),
         (72.0, 8.5, 45.0),
+        (20.0, 10.5, 82.0),
     ] {
         let at = Place {
             pitch,
@@ -408,7 +409,7 @@ fn every_seen_place_has_a_tile() {
         .enumerate()
     {
         for zoom in [0.5, 2.0, 4.3, 6.0, 8.5, 11.0, 15.0] {
-            for pitch in [0.0, 30.0, 60.0] {
+            for pitch in [0.0, 30.0, 60.0, 80.0, 88.0] {
                 let at = Place {
                     bearing: 50.0 * i as f64,
                     pitch,
@@ -429,6 +430,11 @@ fn every_seen_place_has_a_tile() {
                     let Some(p) = v.unproject_local(s) else {
                         continue;
                     };
+                    // Over the horizon is the sky.
+                    let back = v.project_local(p);
+                    if pitch > 60.0 && back.is_none_or(|b| (b[0] - s[0]).hypot(b[1] - s[1]) > 1.0) {
+                        continue;
+                    }
                     let w = v.world(p);
                     if !(0.0..1.0).contains(&w.y) {
                         continue;

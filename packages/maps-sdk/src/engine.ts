@@ -111,6 +111,17 @@ export interface Engine {
   set_stars(bytes: Uint8Array): void;
   /** Seconds since 1970; without `lit` the light is even. */
   set_sun(time: number, lit: boolean): void;
+  /** Of another body: NaN for the place is an even light, NaN for the time (seconds since 1970) a sky without stars. */
+  set_sun_vector(body: string, lng: number, lat: number, time: number): void;
+  set_relief_shadows(on: boolean): void;
+  /** Diameter in degrees, lit share 0..1, metres or NaN. */
+  set_body_in_sky(id: string, lng: number, lat: number, size: number, phase: number, distance: number): void;
+  remove_body_in_sky(id: string): void;
+  /** Longitude, latitude and metres over the ground for every point; `k` is the part of the way, 0..1. */
+  fly_over(path: Float64Array, k: number): void;
+  flight_time(path: Float64Array): number;
+  /** The camera where it begins; empty on the Earth. */
+  flight_start(path: Float64Array): Float64Array;
   /** Seen with a Sun. */
   set_shadows(on: boolean): void;
   /** Ten numbers and four bytes for each, see `flyers.rs`. */

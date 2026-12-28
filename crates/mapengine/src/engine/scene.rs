@@ -24,6 +24,7 @@ impl Engine {
         self.voyage = None;
         self.inertia = None;
         self.set_spin(0.0);
+        self.airless.level = None;
         self.follow = true;
         let k = if k.is_finite() { k } else { 1.0 };
         match self.voyage(from, to) {

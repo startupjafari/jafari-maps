@@ -2,8 +2,10 @@
 //! [`Engine::needs_frame`] says so, fetches [`Engine::wanted`] tiles and hands
 //! them over; nothing here blocks or does I/O.
 
+mod airless;
 mod buildings;
 mod effects;
+mod flight;
 mod flyers;
 mod frame;
 mod planet;
@@ -15,6 +17,7 @@ mod thematic;
 mod tiles;
 
 pub use buildings::HeightColors;
+pub use flight::Waypoint;
 pub use planet::{POLAR_OVERVIEW, PlanetLayer};
 
 use crate::anim::{Animation, Inertia, Voyage};
@@ -103,6 +106,7 @@ pub struct Engine {
     /// Counts changes of tiles and overlays.
     edition: u64,
 
+    airless: airless::Airless,
     paints: buildings::Paints,
     effects: Effects,
     sun: Option<Sun>,
@@ -172,6 +176,7 @@ impl Engine {
             slopes: 0.0,
             stretch: 1.0,
             edition: 0,
+            airless: airless::Airless::default(),
             paints: buildings::Paints::default(),
             effects: Effects::default(),
             sun: None,
@@ -236,6 +241,7 @@ impl Engine {
 
     pub fn jump(&mut self, c: Camera) {
         self.stop();
+        self.airless.level = None;
         self.follow = true;
         if self.planet.is_some() {
             return self.go(self.place_of(c));
@@ -245,6 +251,7 @@ impl Engine {
 
     pub fn ease(&mut self, c: Camera, now: f64, ms: f64) {
         self.stop();
+        self.airless.level = None;
         self.follow = true;
         if let Some((from, to)) = self.voyage(self.camera, c) {
             if self.reduced_motion || ms <= 0.0 {
@@ -264,6 +271,7 @@ impl Engine {
 
     pub fn fly(&mut self, c: Camera, now: f64) {
         self.stop();
+        self.airless.level = None;
         self.follow = true;
         if let Some((from, to)) = self.voyage(self.camera, c) {
             if self.reduced_motion {
@@ -292,6 +300,7 @@ impl Engine {
     /// Moves so that the ground at `from` comes to `to` (CSS pixels).
     pub fn drag(&mut self, from: [f64; 2], to: [f64; 2]) {
         self.leave_guide();
+        self.airless.level = None;
         self.set_spin(0.0);
         let view = self.view();
         if view.ground().is_some() {
@@ -304,6 +313,7 @@ impl Engine {
     /// Changes zoom, bearing and pitch while the ground at `at` stays put.
     pub fn adjust(&mut self, at: [f64; 2], zoom: f64, bearing: f64, pitch: f64) {
         self.leave_guide();
+        self.airless.level = None;
         self.set_spin(0.0);
         let old = self.view();
         let mut c = self.camera;
@@ -348,6 +358,7 @@ impl Engine {
     /// Lets the map glide on; speeds are per millisecond.
     pub fn fling(&mut self, pan: [f64; 2], zoom: f64, bearing: f64, anchor: [f64; 2], now: f64) {
         self.stop();
+        self.airless.level = None;
         if !self.reduced_motion {
             self.inertia = Some(Inertia {
                 pan,
