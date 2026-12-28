@@ -72,6 +72,54 @@ impl GpuTerrain {
 pub struct GpuPicture {
     group: wgpu::BindGroup,
     pub bytes: usize,
+    /// Pixels along a side.
+    pub side: usize,
+    /// One more texel on every side, for those of the neighbours.
+    rim: Option<wgpu::Texture>,
+    /// Upper, lower, left and right pixels: what the neighbours need.
+    edges: Option<[Vec<[u8; 4]>; 4]>,
+}
+
+/// What a picture has to do with its neighbours.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Beside {
+    /// It lends them its edges.
+    pub lends: bool,
+    /// It has a rim made of theirs, see [`Renderer::write_picture_rim`].
+    pub rim: bool,
+}
+
+impl GpuPicture {
+    pub fn has_rim(&self) -> bool {
+        self.rim.is_some()
+    }
+
+    /// Where the picture begins in the texture, and its share of that.
+    pub fn inner(&self) -> (f64, f64) {
+        match self.rim {
+            Some(_) => {
+                let all = self.side as f64 + 2.0;
+                (1.0 / all, self.side as f64 / all)
+            }
+            None => (0.0, 1.0),
+        }
+    }
+
+    /// The colour at a place of the picture (0..=1) that lies at its edge.
+    pub fn at_edge(&self, [u, v]: [f64; 2]) -> Option<[u8; 4]> {
+        let away = [v, 1.0 - v, u, 1.0 - u];
+        let nearest = (0..4).min_by(|a, b| away[*a].total_cmp(&away[*b]))?;
+        let edge = &self.edges.as_ref()?[nearest];
+        let along = if nearest < 2 { u } else { v };
+        let last = edge.len() - 1;
+        let at = (along * edge.len() as f64 - 0.5).clamp(0.0, last as f64);
+        let (i, part) = (at as usize, at.fract());
+        let (a, b) = (edge[i], edge[(i + 1).min(last)]);
+        Some(std::array::from_fn(|k| {
+            let (a, b) = (f64::from(a[k]), f64::from(b[k]));
+            (a + (b - a) * part).round() as u8
+        }))
+    }
 }
 
 /// A part of such a tile at its place on the map.
@@ -458,7 +506,7 @@ impl Renderer {
     }
 
     /// A square of `rgba`, straight alpha; `None` when the size is wrong.
-    pub fn upload_picture(&self, mut rgba: Vec<u8>) -> Option<GpuPicture> {
+    pub fn upload_picture(&self, mut rgba: Vec<u8>, beside: Beside) -> Option<GpuPicture> {
         let side = (rgba.len() / 4).isqrt();
         if !(1..=1024).contains(&side) || side * side * 4 != rgba.len() {
             return None;
@@ -471,15 +519,43 @@ impl Renderer {
                 *v = ((u16::from(*v) * a + 127) / 255) as u8;
             }
         }
-        let t = self
-            .gpu
-            .texture([side as u32; 2], wgpu::TextureFormat::Rgba8Unorm);
-        self.gpu.write(&t, [0; 2], [side; 2], &rgba);
+        let room = usize::from(beside.rim);
+        let all = [(side + 2 * room) as u32; 2];
+        let t = self.gpu.texture(all, wgpu::TextureFormat::Rgba8Unorm);
+        self.gpu.write(&t, [room; 2], [side; 2], &rgba);
+        let edges = beside.lends.then(|| {
+            let (px, last) = (rgba.as_chunks::<4>().0, side - 1);
+            let line = |at: &dyn Fn(usize) -> usize| (0..side).map(|i| px[at(i)]).collect();
+            [
+                line(&|i| i),
+                line(&|i| last * side + i),
+                line(&|i| i * side),
+                line(&|i| i * side + last),
+            ]
+        });
         let view = t.create_view(&Default::default());
         Some(GpuPicture {
             group: view_group(&self.gpu.device, &self.picture_layout, &[&view]),
-            bytes: rgba.len(),
+            bytes: (all[0] * all[1] * 4) as usize,
+            side,
+            rim: beside.rim.then_some(t),
+            edges,
         })
+    }
+
+    /// The texels around a picture; `color` tells them by column and row, both
+    /// from -1 to the side of the picture.
+    pub fn write_picture_rim(&self, p: &GpuPicture, color: impl Fn([i32; 2]) -> [u8; 4]) {
+        let Some(t) = &p.rim else { return };
+        let (n, all) = (p.side as i32, p.side + 2);
+        for (at, y) in [(0, -1), (all - 1, n)] {
+            let row: Vec<_> = (-1..=n).map(|x| color([x, y])).collect();
+            self.gpu.write(t, [0, at], [all, 1], row.as_flattened());
+        }
+        for (at, x) in [(0, -1), (all - 1, n)] {
+            let column: Vec<_> = (0..n).map(|y| color([x, y])).collect();
+            (self.gpu).write(t, [at, 1], [1, p.side], column.as_flattened());
+        }
     }
 
     pub fn update_overlay(&mut self, b: &Built) {

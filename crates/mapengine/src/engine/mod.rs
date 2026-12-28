@@ -32,7 +32,7 @@ use crate::overlay::{Built, Marks, Overlay, Overlays, Styles, Touched};
 use crate::pick::{self, Picked};
 use crate::picture::{Picture, Pictures};
 use crate::relief::{Relief, Store};
-use crate::render::Renderer;
+use crate::render::{Beside, Renderer};
 use crate::rings::Rings;
 use crate::style::{Group, Look, Palette, Theme};
 use crate::sun::Sun;
@@ -557,11 +557,21 @@ impl Engine {
     /// the picture has a wrong size.
     pub fn picture_ready(&mut self, id: &str, tile: TileId, rgba: Option<Vec<u8>>) -> bool {
         let given = rgba.is_some();
-        let gpu = rgba.and_then(|p| self.renderer.upload_picture(p));
+        // The Earth stays as it is.
+        let frame = self.space().frame;
+        let beside = frame.map_or(Beside::default(), |_| Beside {
+            lends: true,
+            rim: self.pictures.stretched(id, tile),
+        });
+        let gpu = rgba.and_then(|p| self.renderer.upload_picture(p, beside));
         let good = gpu.is_some() == given;
         // One that is loaded ahead changes nothing on the screen.
         let unseen = self.pictures.wanted(id).is_empty() && !self.dirty;
         self.pictures.arrived(id, tile, gpu, self.frame);
+        if let (Some(frame), true) = (frame, good && given) {
+            let round = frame == geocore::Frame::Main;
+            self.pictures.join(id, tile, round, &self.renderer);
+        }
         if !unseen {
             self.edition += 1;
             self.dirty = true;
