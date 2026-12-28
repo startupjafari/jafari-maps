@@ -7,6 +7,7 @@ mod help;
 mod jobs;
 mod know;
 mod light;
+mod moon;
 mod osm;
 mod package;
 mod pictures;
@@ -77,6 +78,8 @@ enum Command {
     /// Keep the map of a region up to date with OpenStreetMap.
     #[command(subcommand)]
     Osm(osm::Osm),
+    /// The map of the Moon: download open data, build, check.
+    Moon(moon::Moon),
     /// Show what changed on the map between two built versions.
     Diff {
         region: String,
@@ -142,6 +145,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Terrain(o) => world::heights(&cli.data, &o),
         Command::World(w) => batch::run(&cli.data, w, || may_connect(cli.mode)),
         Command::Osm(o) => osm::run(&cli.data, &o, || may_connect(cli.mode)),
+        Command::Moon(o) => moon::run(&cli.data, &o, || may_connect(cli.mode)),
         Command::Diff {
             region,
             old,

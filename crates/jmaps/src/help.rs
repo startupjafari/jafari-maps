@@ -859,6 +859,86 @@ pub const TEXTS: clitext::Table = &[
         "Jafari Nano-дан сұралатын модель",
         "Какую модель спрашивать у Jafari Nano",
     ),
+    (
+        "Directory with the files of the archives; `<data>/sources/moon` by default",
+        "Мұрағат файлдары тұрған каталог; әдепкіде `<data>/sources/moon`",
+        "Каталог с файлами архивов; по умолчанию `<data>/sources/moon`",
+    ),
+    (
+        "What would be downloaded and how large it is; nothing is downloaded",
+        "Не жүктелетіні және оның көлемі; ештеңе жүктелмейді",
+        "Что будет загружено и сколько это; ничего не загружается",
+    ),
+    (
+        "Download maps and tables of the Moon from the archives of NASA, USGS and the IAU. After a break the same command goes on",
+        "Ай карталары мен кестелерін NASA, USGS және IAU мұрағаттарынан жүктеу. Үзілген соң сол пәрмен жалғастырады",
+        "Загрузить карты и таблицы Луны из архивов NASA, USGS и МАС. После обрыва та же команда продолжит",
+    ),
+    (
+        "Take files of a product that were brought here by hand, after a check of their sums",
+        "Қолмен әкелінген өнім файлдарын бақылау сомасын тексеріп қабылдау",
+        "Принять файлы продукта, принесённые вручную, с проверкой контрольных сумм",
+    ),
+    (
+        "Build heights, layers, names and search out of the sources and make the dataset the current one. After a break the same command goes on",
+        "Дереккөздерден биіктіктерді, қабаттарды, атауларды және іздеуді жинап, жинақты ағымдағы ету. Үзілген соң сол пәрмен жалғастырады",
+        "Собрать из источников высоты, слои, названия и поиск и сделать набор текущим. После обрыва та же команда продолжит",
+    ),
+    (
+        "Check the sources and the built dataset, whichever is here: sums, heights, layers, search",
+        "Бар дереккөздер мен жиналған жинақты тексеру: сомалар, биіктіктер, қабаттар, іздеу",
+        "Проверить источники и собранный набор, что из этого есть: суммы, высоты, слои, поиск",
+    ),
+    (
+        "List the layers of the current dataset: source, resolution, license",
+        "Ағымдағы жинақтың қабаттары: дереккөзі, дәлдігі, лицензиясы",
+        "Слои текущего набора: источник, разрешение, лицензия",
+    ),
+    (
+        "How much: small is the whole Moon roughly, up to 600 MB; standard adds mosaics of about 100 m, full adds local pictures and heights",
+        "Көлемі: small — бүкіл Ай шамамен, 600 МБ-қа дейін; standard шамамен 100 м мозаикаларды, full жергілікті суреттер мен биіктіктерді қосады",
+        "Сколько: small — вся Луна грубо, до 600 МБ; standard добавляет мозаики около 100 м, full — местные снимки и высоты",
+    ),
+    (
+        "Only for these layers",
+        "Тек осы қабаттар үшін",
+        "Только для этих слоёв",
+    ),
+    (
+        "Product, as `jmaps moon plan` names it",
+        "`jmaps moon plan` көрсететін өнім атауы",
+        "Продукт, как его называет `jmaps moon plan`",
+    ),
+    (
+        "This version of the dataset instead of the current one",
+        "Жинақтың ағымдағысының орнына осы нұсқасы",
+        "Эта версия набора вместо текущей",
+    ),
+    (
+        "Version of the dataset; by default the date of today",
+        "Жинақ нұсқасы; әдепкіде бүгінгі күн",
+        "Версия набора; по умолчанию сегодняшняя дата",
+    ),
+    (
+        "Directory for unfinished files, best on a fast disk",
+        "Аяқталмаған файлдар каталогы, жылдам дискіде болғаны жақсы",
+        "Каталог для незаконченных файлов, лучше на быстром диске",
+    ),
+    (
+        "The deepest zoom of the heights; by default as deep as the sources go",
+        "Биіктіктердің ең ірі масштабы; әдепкіде дереккөздер жеткен жерге дейін",
+        "Самый крупный масштаб высот; по умолчанию — насколько хватает источников",
+    ),
+    (
+        "`layers.json` as it is, for programs",
+        "`layers.json` өзгеріссіз, бағдарламалар үшін",
+        "`layers.json` как есть, для программ",
+    ),
+    (
+        "The map of the Moon: download open data, build, check",
+        "Ай картасы: ашық деректерді жүктеу, жинау, тексеру",
+        "Карта Луны: загрузка открытых данных, сборка, проверка",
+    ),
 ];
 
 #[cfg(test)]
