@@ -95,3 +95,9 @@
 .overs--body .legend--columns {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+/* Beside a button, about what it will do. */
+.stand__note {
+  flex-basis: 100%;
+  grid-column: 1 / -1;
+  margin: 0;
+}

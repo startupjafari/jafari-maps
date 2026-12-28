@@ -16,7 +16,7 @@ export function Legends() {
   // Its own legend is in the sheet, right beside.
   const open = useNav((n) => n.panel === 'layers');
   const { data } = useSunShines();
-  const chosen = useNav((n) => n.time);
+  const even = useNav((n) => n.even);
   const shown = useShown().filter((s) => s.layer.legend && s.opacity > 0).reverse();
   if (open || !shown.length) return null;
   return (
@@ -37,7 +37,7 @@ export function Legends() {
           </section>
         );
       })}
-      {data && chosen !== 'off' && <p className="over over__hint small muted">{c.time.even}</p>}
+      {data && !even && <p className="over over__hint small muted">{c.time.even}</p>}
     </div>
   );
 }

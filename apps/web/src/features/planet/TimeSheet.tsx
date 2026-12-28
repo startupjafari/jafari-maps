@@ -29,6 +29,7 @@ export default function TimeSheet({ onClose }: { onClose(): void }) {
   const { ephemeris } = useBody();
   const now = useMoment();
   const chosen = useNav((n) => n.time);
+  const even = useNav((n) => n.even);
   const { shines, data } = useSunShines();
   const [playing, setPlaying] = useState(false);
   // The slider keeps its span while it is dragged.
@@ -76,15 +77,15 @@ export default function TimeSheet({ onClose }: { onClose(): void }) {
           <IconButton label={c.time.dayOn} icon={ChevronRight} onClick={() => move(DAY)} />
         </div>
         <Range label={c.time.slide} value={Math.round((now - middle) / HOUR)} min={-REACH / HOUR} max={REACH / HOUR} step={1} text={date(lang, now, true)} onChange={(v) => (setPlaying(false), set(middle + v * HOUR))} />
-        <Button icon={TimerReset} disabled={typeof chosen !== 'number'} onClick={() => (setPlaying(false), go({ time: null }), setMiddle(Date.now()))}>
+        <Button icon={TimerReset} disabled={chosen === null} onClick={() => (setPlaying(false), go({ time: null }), setMiddle(Date.now()))}>
           {c.time.now}
         </Button>
         <p className="muted small">{c.time.zone}</p>
       </div>
       {lit && (
         <div className="section">
-          <Switch label={c.time.light} hint={c.time.lightHint} checked={chosen !== 'off'} onChange={(on) => (setPlaying(false), refine({ time: on ? null : 'off' }))} />
-          {data && !shines && chosen !== 'off' && <Note>{c.time.data}</Note>}
+          <Switch label={c.time.light} hint={c.time.lightHint} checked={!even} onChange={(on) => refine({ even: !on })} />
+          {data && !shines && !even && <Note>{c.time.data}</Note>}
         </div>
       )}
       <SkyHere at={at} bare />

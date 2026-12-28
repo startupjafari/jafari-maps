@@ -19,22 +19,20 @@ async function ready(page: Page) {
   await expect(page.locator('#map canvas')).toBeVisible();
   await expect(page.locator('.body-veil')).toHaveCount(0);
 }
-/** Calls of docs/MOON.md §5 that the engine does not have yet, written down instead of drawn. */
+/** Writes down the calls of docs/MOON.md §5 that the page makes, and lets them through. */
 async function withCalls(page: Page) {
   await page.addInitScript(() => {
     const w = window as unknown as { calls: [string, unknown][] };
     w.calls = [];
-    // Every map is an object with `project`: the calls are put on what all of them inherit from.
-    const put = { setSunVector: 0, setReliefShadows: 0, setBodyInSky: 0, flight: 0 };
-    for (const name of Object.keys(put))
-      Object.defineProperty(Object.prototype, name, {
-        configurable: true,
-        enumerable: false,
-        get(this: unknown) {
-          const map = this as { project?: unknown; easeTo?: unknown };
-          return typeof map?.project === 'function' && typeof map.easeTo === 'function' ? (...a: unknown[]) => void w.calls.push([name, JSON.parse(JSON.stringify(a))]) : undefined;
-        },
-      });
+    // `able` of features/planet/sdk.ts takes each of them bound to its map.
+    const names = new Set(['setSunVector', 'setReliefShadows', 'setBodyInSky', 'flight']);
+    const bind = Function.prototype.bind;
+    Function.prototype.bind = function (this: (...a: unknown[]) => unknown, to: unknown, ...more: unknown[]) {
+      const real = Reflect.apply(bind, this, [to, ...more]) as (...a: unknown[]) => unknown;
+      const { name } = this;
+      if (!names.has(name) || typeof (to as { easeTo?: unknown } | null)?.easeTo !== 'function') return real;
+      return (...a: unknown[]) => (w.calls.push([name, JSON.parse(JSON.stringify(a))]), real(...a));
+    };
   });
 }
 const calls = (page: Page, name: string) => page.evaluate((n) => (window as unknown as { calls: [string, unknown[]][] }).calls.filter(([k]) => k === n).map(([, a]) => a), name);
@@ -264,6 +262,24 @@ test('time: the date, the phase, playing and even light', async ({ page }) => {
   await sheet(page).getByRole('button', { name: 'Остановить' }).click();
   await sheet(page).getByRole('switch', { name: /Свет Солнца/ }).click();
   await expect.poll(async () => (await lit()).at(-1)![0]).toBeNull();
+  // The date chosen before is still there.
+  await expect(page).toHaveURL(/&t=.*&light=off/);
+  await sheet(page).getByRole('switch', { name: /Свет Солнца/ }).click();
+  await expect(page).toHaveURL(/&t=(?!.*light)/);
+});
+
+test('the Earth is looked at from where it is in the frame', async ({ page }) => {
+  await withCalls(page);
+  // Under the Earth it is overhead; on the far side it is below the ground.
+  await open(page, 'body=moon&p=here&here=0,30');
+  const button = sheet(page).getByRole('button', { name: 'Посмотреть на Землю' });
+  await expect(sheet(page)).toContainText('в кадр не попадает');
+  await look(page, 'moon-earth-high');
+  await button.click();
+  await expect.poll(() => Number(new URL(page.url().replace('#', '?')).searchParams.get('at')?.split(',')[1])).toBeGreaterThan(70);
+  await page.goto('/#body=moon&p=here&here=0,170');
+  await expect(button).toBeDisabled();
+  await expect(sheet(page)).toContainText('Земля здесь под горизонтом');
 });
 
 test('measuring: a line, an area, a profile with its relief, a crater', async ({ page }) => {
@@ -319,9 +335,22 @@ test('a card tells what is known, whose it is and what is not known', async ({ p
   await expect(card.getByText('Успешная посадка')).toBeVisible();
 });
 
+test('a landing found on the map is told of by its mission', async ({ page }) => {
+  await open(page, 'body=moon&p=object&po=o5');
+  const card = sheet(page);
+  await expect(card.locator('.sheet__head, header').first()).toContainText('Орбитальный аппарат. Намеренное падение');
+  await expect(card).toContainText('ESA');
+  await expect(card.locator('.fact', { hasText: 'Высота рельефа' })).toContainText(/\d\sм/);
+  await expect(card).not.toContainText('Титан');
+  await expect(card).not.toContainText('Место посадки');
+  await whole(page, 'moon-landing');
+  await card.getByRole('button', { name: 'Показать среди миссий' }).click();
+  await expect(sheet(page).getByRole('button', { name: /SMART-1/ })).toHaveAttribute('aria-expanded', 'true');
+});
+
 test('missions: landings, tracks, orbits with their term', async ({ page }) => {
   await open(page, 'body=moon&p=missions');
-  await expect(sheet(page)).toContainText('3 посадки');
+  await expect(sheet(page)).toContainText('4 места');
   await expect(sheet(page)).toContainText('таблицы действуют');
   await sheet(page).getByRole('switch', { name: /LRO/ }).click();
   await sheet(page).getByRole('button', { name: /Аппарат без даты/ }).click();
@@ -397,7 +426,7 @@ test('the Earth keeps its tools in place', async ({ page }) => {
     for (const [w, h] of [WIDE, [1480, 900], [1440, 900], [1260, 800], [1024, 768], [820, 1180], [780, 1024], [720, 1024], PHONE] as const) {
       await page.setViewportSize({ width: w, height: h });
       await still(page);
-      expect(await overlaps(page), `${lang} ${w}`).toEqual([]);
+      await expect.poll(() => overlaps(page), `${lang} ${w}`).toEqual([]);
       if (process.env.SHOTS && lang === 'ru') await page.screenshot({ path: `${process.env.SHOTS}/earth-${w}.png` });
     }
   }

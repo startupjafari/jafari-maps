@@ -7,7 +7,7 @@ import { hang, light } from './world';
 
 /** Lights the ground from where the Sun is, unless its colours stand for numbers: at night they would say something else. */
 export const useSunShines = () => {
-  const off = useNav((n) => n.time === 'off');
+  const off = useNav((n) => n.even);
   const data = useShown().some((s) => isData(s.layer) && s.opacity > 0);
   return { shines: !off && !data, data };
 };

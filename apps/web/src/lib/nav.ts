@@ -44,8 +44,10 @@ export interface Nav {
   /** Another body than the Earth, features/planet. What is of the Earth alone waits in memory and is not in the address. */
   body: string | null;
   bodyLayers: BodyLayers;
-  /** The moment the Sun stands for, ms; `off`: even light; `null`: now. */
-  time: number | 'off' | null;
+  /** The moment the Sun stands for, ms; `null`: now. */
+  time: number | null;
+  /** Even light instead of that of the Sun. */
+  even: boolean;
   /** The body as a plane instead of a globe. */
   flat: boolean;
   dataset: string | null;
@@ -103,6 +105,7 @@ export const EMPTY: Nav = {
   body: null,
   bodyLayers: {},
   time: null,
+  even: false,
   flat: false,
   dataset: null,
   camera: null,
@@ -190,7 +193,9 @@ function parseBody(p: URLSearchParams, nav: Nav, body: string): Nav {
   nav.bodyLayers = layers;
   const t = p.get('t');
   const at = Date.parse(t ?? '');
-  nav.time = t === 'off' ? t : Number.isFinite(at) ? at : null;
+  nav.time = Number.isFinite(at) ? at : null;
+  // `t=off` is what it was called at first.
+  nav.even = p.get('light') === 'off' || t === 'off';
   nav.flat = p.get('flat') === '1';
   const id = p.get('po');
   if (id && BODY_OBJECT.test(id)) nav.object = id;
@@ -202,7 +207,8 @@ function parseBody(p: URLSearchParams, nav: Nav, body: string): Nav {
 function serializeBody(n: Nav, add: (k: string, v: string | number) => void) {
   const layers = Object.entries(n.bodyLayers).map(([id, v]) => (v === null ? id : `${id}:${v}`));
   if (layers.length) add('pl', layers.join(','));
-  if (n.time !== null) add('t', n.time === 'off' ? n.time : new Date(n.time).toISOString().replace(/:00\.000Z$/, 'Z'));
+  if (n.time !== null) add('t', new Date(n.time).toISOString().replace(/:00\.000Z$/, 'Z'));
+  if (n.even) add('light', 'off');
   if (n.flat) add('flat', 1);
   if (n.admin) add('admin', n.admin);
   if (n.admin === 'sources' && n.source) add('src', n.source);
@@ -368,7 +374,7 @@ export function toBody(body: string | null, patch: Partial<Nav> = {}) {
   leave(now);
   const kept = leftAt(body);
   // What of the Earth is not in the address of another body waits in memory there.
-  const earth = body ? { ...now, bodyLayers: kept.bodyLayers, time: kept.time, flat: kept.flat } : kept;
+  const earth = body ? { ...now, bodyLayers: kept.bodyLayers, time: kept.time, even: kept.even, flat: kept.flat } : kept;
   const { camera, panel, object, here, q } = kept;
   go({ ...earth, camera, panel, object, here, q, body, admin: null, ...patch });
 }
@@ -404,7 +410,7 @@ function onPop() {
   const kept = history.state?.jm !== undefined;
   if (kept && !next.body && !prev.body) Object.assign(next, { layers: prev.layers, style: prev.style, hexes: prev.hexes, sky: prev.sky, events: prev.events || next.panel === 'command' });
   const same = next.body === prev.body;
-  if (kept && same && next.body) Object.assign(next, { bodyLayers: prev.bodyLayers, time: prev.time, flat: prev.flat });
+  if (kept && same && next.body) Object.assign(next, { bodyLayers: prev.bodyLayers, time: prev.time, even: prev.even, flat: prev.flat });
   if (!same) leave(prev);
   // The address omits what the open panel does not need; keep it in memory. What the Earth had waits for the way back.
   const was = next.body || same ? prev : leftAt(null);

@@ -68,13 +68,13 @@ export async function bodyWorld(id: string, dataset: DatasetInfo): Promise<World
     // Light words with a dark edge: they are read on every picture and every colour of a layer.
     style: () => 'satellite',
     set(map) {
-      const { flat, bodyLayers, time } = nav.get();
+      const { flat, bodyLayers, even } = nav.get();
       map.setProjection(flat ? 'mercator' : 'globe');
       if (dataset.terrain) map.setRelief({ shading: true, surface: true, contours: false, slopes: false });
       const shown = shownLayers(info.layers, bodyLayers);
       shown.forEach((s, i) => putPicture(map, id, dataset.version, s, i));
       const sky = skyOf(tables, momentNow());
-      light(map, time === 'off' || shown.some((s) => isData(s.layer) && s.opacity > 0) ? null : sky);
+      light(map, even || shown.some((s) => isData(s.layer) && s.opacity > 0) ? null : sky);
       hang(map, sky);
       if (able(map, 'setSunVector')) map.setAtmosphere({ stars: true });
     },

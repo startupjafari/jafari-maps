@@ -21,7 +21,7 @@ export function NextWorld() {
   const c = bodiesDict[useLang()];
   const { map, world, going, loaded } = useStore(mapState, (s) => s);
   const other = useStore(datasets, (s) => (world === null ? DRAWN.find((b) => s.bodies.some((d) => bodyOf(d) === b)) : s.current ? 'earth' : undefined)) ?? null;
-  const time = useNav((n) => (typeof n.time === 'number' && n.body ? n.time : null));
+  const time = useNav((n) => (n.body ? n.time : null));
   const box = useRef<HTMLDivElement>(null);
   // Only what changes the words is of React; the place follows every frame of the map.
   const [look, setLook] = useState<'none' | 'drawn' | 'real'>('none');
