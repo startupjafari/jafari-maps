@@ -179,7 +179,7 @@ pub fn build(kernels: &Kernels, orbits: &[Value]) -> Result<Value> {
         "time": "Unix seconds, UTC; after the last announced leap second TAI-UTC stays 37 s",
         "system": "IAU_2015:30100, mean Earth/polar axis (MOON_ME_DE440_ME421); apparent places from the centre of the Moon with light time and aberration",
         "source": {
-            "id": "naif-de440",
+            "id": "naif",
             "product": "de440s.bsp, moon_pa_de440_200625.bpc, moon_de440_250416.tf",
             "url": "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/",
             "citation": "Park, R. S., Folkner, W. M., Williams, J. G., Boggs, D. H. (2021). The JPL Planetary and Lunar Ephemerides DE440 and DE441. The Astronomical Journal 161:105",
