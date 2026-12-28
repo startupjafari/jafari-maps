@@ -6,6 +6,7 @@ import { say } from './api';
 import { useShown, useWords } from './body';
 import { Legend } from './Legend';
 import { putAway } from './store';
+import { useSunShines } from './SunOnBody';
 import '../weather/weather.css';
 
 /** Plates on the right: what the colours on the map mean, whatever sheet is open. */
@@ -14,6 +15,8 @@ export function Legends() {
   const c = useWords();
   // Its own legend is in the sheet, right beside.
   const open = useNav((n) => n.panel === 'layers');
+  const { data } = useSunShines();
+  const chosen = useNav((n) => n.time);
   const shown = useShown().filter((s) => s.layer.legend && s.opacity > 0).reverse();
   if (open || !shown.length) return null;
   return (
@@ -34,6 +37,7 @@ export function Legends() {
           </section>
         );
       })}
+      {data && chosen !== 'off' && <p className="over over__hint small muted">{c.time.even}</p>}
     </div>
   );
 }
