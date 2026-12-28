@@ -681,6 +681,7 @@ pub fn build(data: &Path, o: &Build) -> Result<()> {
         schema: manifest::SCHEMA,
         id: region.to_owned(),
         version: version.clone(),
+        body: None,
         names: ["kk", "ru", "en"]
             .into_iter()
             .zip(known.names)

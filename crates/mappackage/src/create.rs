@@ -97,7 +97,7 @@ pub fn create_with(
     let mut total = 0;
     if let Some(dir) = &o.base {
         let bm = open(dir)?;
-        if bm.id != m.id || bm.version == m.version {
+        if bm.id != m.id || bm.version == m.version || bm.body() != m.body() {
             return Err(dataset("the base must be another version of this dataset"));
         }
         let mut b = Base {
@@ -188,7 +188,7 @@ pub fn create_with(
         total,
     };
     let format = if list.iter().any(|i| i.compare) {
-        d.platform = format::PLATFORM_UPDATE.into();
+        d.platform = format::newer(&d.platform, format::PLATFORM_UPDATE).into();
         format::UPDATE
     } else {
         format::MAP

@@ -13,6 +13,7 @@ use crate::layers::{Changes, LayerRecord, LayersDescription};
 use crate::patch::MAX_OUT;
 use crate::{At, Error, PublicKey, Result, SigningKey, TrustStore};
 use geobuild::manifest::{FileRecord, Manifest, SourceRecord};
+use geocore::body::EARTH;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -34,6 +35,9 @@ const MAX_TABLE: u32 = 128 << 20;
 const PLATFORM: &str = "0.2.0";
 /// Of packages of format [`UPDATE`].
 pub const PLATFORM_UPDATE: &str = "0.3.0";
+/// Of maps of other bodies. Older programs do not look at the body: they would
+/// take the Moon for the Earth and write a manifest without the word.
+const PLATFORM_BODY: &str = "1.0.0";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -190,9 +194,10 @@ pub fn check_about(
 
 impl Description {
     pub fn new(manifest: Manifest, base: Option<Base>) -> Self {
+        let earth = manifest.body() == Some(&EARTH);
         Self {
+            platform: if earth { PLATFORM } else { PLATFORM_BODY }.into(),
             manifest,
-            platform: PLATFORM.into(),
             base,
             kind: PackageKind::Map,
             region: None,
@@ -296,6 +301,14 @@ impl Content {
 pub fn supported(platform: &str) -> bool {
     parse_version(platform)
         .is_some_and(|p| parse_version(env!("CARGO_PKG_VERSION")).is_some_and(|own| p <= own))
+}
+
+pub fn newer<'a>(a: &'a str, b: &'a str) -> &'a str {
+    if parse_version(a) < parse_version(b) {
+        b
+    } else {
+        a
+    }
 }
 
 fn parse_version(v: &str) -> Option<[u32; 3]> {
@@ -544,6 +557,7 @@ impl Package {
             kind: PackageKind::Map,
             dataset: String::new(),
             version: String::new(),
+            body: None,
             names: BTreeMap::new(),
             created: String::new(),
             bytes: self.bytes,
@@ -573,6 +587,7 @@ impl Package {
                 let m = &d.manifest;
                 i.dataset.clone_from(&m.id);
                 i.version.clone_from(&m.version);
+                i.body.clone_from(&m.body);
                 i.names.clone_from(&m.names);
                 i.created.clone_from(&m.created);
                 i.sources.clone_from(&m.sources);
@@ -618,6 +633,9 @@ pub struct PackageInfo {
     /// Id of the dataset, or the name of a package of layers.
     pub dataset: String,
     pub version: String,
+    /// Which body it is a map of, if not the Earth.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
     pub names: BTreeMap<String, String>,
     /// When the dataset was built, RFC 3339.
     pub created: String,

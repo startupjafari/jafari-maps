@@ -368,6 +368,12 @@ pub fn install_with(
         already,
     };
 
+    if let Some((_, now)) = current(&region)
+        && now.body() != m.body()
+    {
+        let e = format!("{} is a map of another body here", m.id);
+        return Err(Error::Dataset(e));
+    }
     // Before anything is written, and before a version that is already here
     // may be reported as installed and switched on.
     if !o.allow_older
