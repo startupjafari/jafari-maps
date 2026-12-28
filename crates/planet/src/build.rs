@@ -377,7 +377,12 @@ impl<'a> Builder<'a> {
         // The numbers do not change with the colors.
         let mut spool = None;
         let work = self.spool(&name, &format!("{stamp}\n{content:?}"));
-        let stamp = format!("{stamp}\n{:?}\n{content:?}", info.legend);
+        let bands = sources.bands();
+        let mut stamp = format!("{stamp}\n{:?}\n{content:?}", info.legend);
+        let usual = palette.quality(bands, false);
+        if palette.quality(bands, true) != usual {
+            stamp += &format!("\n{}", palette.quality(bands, true));
+        }
         let told = self.told;
         let metadata = serde_json::json!({
             "name": info.names.en, "description": info.description.en,
@@ -392,7 +397,6 @@ impl<'a> Builder<'a> {
             let options = pmtiles::Options::pictures(TileType::Webp, metadata);
             let mut out = pmtiles::Writer::create(path, options)?;
             let keys = s.keys();
-            let bands = sources.bands();
             for (i, batch) in keys.chunks(256).enumerate() {
                 told(&name, 0.8 + 0.2 * (i * 256) as f32 / keys.len() as f32);
                 let ready: Vec<Option<Vec<u8>>> = batch
@@ -400,7 +404,8 @@ impl<'a> Builder<'a> {
                     .map(|k| {
                         let blob = s.get(*k)?.context("a tile of the work file")?;
                         let v = content.unpack(&blob, SIDE * SIDE * bands)?;
-                        palette.picture(&v, bands, SIDE)
+                        let last = TileId::from_key(*k).is_some_and(|t| t.z == zoom);
+                        palette.picture(&v, bands, SIDE, palette.quality(bands, last))
                     })
                     .collect::<Result<_>>()?;
                 for (k, picture) in batch.iter().zip(ready) {

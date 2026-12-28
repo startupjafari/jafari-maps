@@ -93,11 +93,23 @@ pub struct Options<'a> {
     pub activate: bool,
 }
 
+/// How much coarser a map of a pole may be and still be taken there instead of
+/// a map of the whole body: that one is stretched along the parallels, and all
+/// of its long rows would have to be read for a few samples.
+pub(crate) const POLAR: f64 = 1.2;
+
+/// Labels of the archive of LOLA and the mosaic of the USGS, by their names in
+/// capitals.
+fn is_heights(n: &str) -> bool {
+    n.starts_with("LDEM_") && n.ends_with(".LBL")
+        || n.contains("LOLA_GLOBAL_LDEM_") && n.ends_with(".TIF")
+}
+
 /// Heights of LOLA in a directory: the finest map of the whole body and those
-/// of the poles that are finer than what lies under them.
+/// of the poles that are not much coarser than it.
 pub fn heights(shelf: &Shelf, body: &Body) -> Result<(Vec<Part>, Vec<PathBuf>)> {
     let mut all = Vec::new();
-    for path in shelf.all(|n| n.starts_with("LDEM_") && n.ends_with(".LBL")) {
+    for path in shelf.all(is_heights) {
         // Integers and their twins in float have the same numbers.
         let raster = Raster::open(path, body)?.heights(body);
         all.push((raster.grid.spacing(body.radius), raster, path.to_owned()));
@@ -106,13 +118,15 @@ pub fn heights(shelf: &Shelf, body: &Body) -> Result<(Vec<Part>, Vec<PathBuf>)> 
     all.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
     let whole = |r: &Raster| matches!(r.grid, Grid::Cylindrical { .. });
     let base = all.iter().rposition(|(_, r, _)| whole(r));
-    let base = base.context("no heights of the whole body: LDEM_*.LBL with its IMG")?;
+    let base = base.context(
+        "no heights of the whole body: LDEM_*.LBL with its IMG, or the GeoTIFF of the USGS",
+    )?;
     let finest = all[base].0;
     let (mut parts, mut used) = (Vec::new(), Vec::new());
     for (n, (spacing, raster, path)) in all.into_iter().enumerate() {
         let part = if n == base {
             Part::everywhere(raster)
-        } else if !whole(&raster) && spacing < finest * 0.9 {
+        } else if !whole(&raster) && spacing < finest * POLAR {
             let edge = raster.grid.reach(raster.width, raster.height);
             Part::polar(raster, edge.context("a map of a pole")?)
         } else {
@@ -264,7 +278,16 @@ pub fn build(o: &Options, science: Science, told: Told) -> Result<(PathBuf, Mani
 
     let (parts, files) = heights(&shelf, o.body)?;
     let made = parts.iter().filter_map(|p| p.raster.made()).max();
-    b.source(record("lola", made.unwrap_or("0"))?);
+    if let Some(made) = made {
+        b.source(record("lola", made)?);
+    }
+    // A GeoTIFF does not say when it was made: the catalog does.
+    let named = |f: &catalog::File| files.iter().any(|p| p.ends_with(f.name));
+    for p in catalog::products().filter(|p| p.body == o.body.id && p.source != "lola") {
+        if p.files.iter().any(named) {
+            b.source(record(p.source, p.version)?);
+        }
+    }
     let sources = Sources::new(parts, o.body, false)?;
     b.terrain(&sources, o.terrain_zoom, &stamp(&files)?)?;
     drop(sources);

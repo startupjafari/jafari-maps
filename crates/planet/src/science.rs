@@ -159,7 +159,11 @@ fn maps(find: Find, body: &Body) -> Result<objects::Maps> {
     ] {
         heights.extend(known(product, "lola-height")?);
     }
-    let step = |k: &objects::Known| k.raster.grid.spacing(body.radius);
+    // The same map as under the ground of the dataset, see `recipe::heights`.
+    let step = |k: &objects::Known| {
+        let step = k.raster.grid.spacing(body.radius);
+        pole(&k.raster).map_or(step, |_| step / crate::build::recipe::POLAR)
+    };
     heights.sort_by(|a, b| step(a).total_cmp(&step(b)));
     Ok(objects::Maps {
         heights,
@@ -188,7 +192,8 @@ fn layer(e: Entry, set: &[Stock], body: &'static Body) -> Result<Layer> {
     for s in set {
         rasters.extend(open(&e.id, s, body).with_context(|| s.product.id)?);
     }
-    let eight_bits = rasters.iter().all(Raster::is_picture);
+    // Maps of other kinds under one layer are brought to its bytes in `open`.
+    let eight_bits = rasters.iter().any(Raster::is_picture);
     let paint = match e.legend {
         Some(_) => Paint::Legend,
         None => Paint::Photo {
@@ -202,7 +207,8 @@ fn layer(e: Entry, set: &[Stock], body: &'static Body) -> Result<Layer> {
         .filter(|f| *f == Frame::Main || rasters.iter().any(|r| reaches(r, *f)))
         .collect();
     let mut parts: Vec<Part> = Vec::new();
-    for r in rasters {
+    let kept = KEPT / rasters.len().max(1);
+    for r in rasters.into_iter().map(|r| r.keep(kept)) {
         // A map of a pole over another one comes in smoothly.
         let over = parts.iter().any(|p| lies_under(&p.raster, &r));
         let edge = r.grid.reach(r.width, r.height).filter(|_| over);
@@ -313,7 +319,10 @@ fn open(id: &str, s: &Stock, body: &Body) -> Result<Vec<Raster>> {
     let one = |r: Raster| Ok(vec![r]);
     let whole = |w, h| Grid::whole(w, h, -180.0);
     match id {
-        "lola-height" => one(Raster::open(s.one(".lbl")?, body)?.heights(body)),
+        "lola-height" => {
+            let path = s.one(".lbl").or_else(|_| s.one(".tif"))?;
+            one(Raster::open(path, body)?.heights(body))
+        }
         "lroc-color" => one(grids::unplaced(s.one(".tif")?, body, whole)?),
         "plagioclase" | "pyroxene" | "olivine" => {
             let path = s.one(&format!("{id}.tiff"))?;
@@ -369,12 +378,34 @@ fn open(id: &str, s: &Stock, body: &Body) -> Result<Vec<Raster>> {
                 })?),
             }
         }
-        "lroc-wac" | "titanium-oxide" | "ice-favorability" => {
+        "lroc-wac" => {
+            let all = s.files.iter().map(|p| {
+                let r = Raster::open(p, body)?;
+                let measured = !r.is_picture();
+                Ok(if measured {
+                    r.rescale(WAC_BYTES.0, WAC_BYTES.1)
+                } else {
+                    r
+                })
+            });
+            all.collect()
+        }
+        "titanium-oxide" | "ice-favorability" => {
             s.files.iter().map(|p| Raster::open(p, body)).collect()
         }
         _ => bail!("nobody knows how to read it"),
     }
 }
+
+/// Unpacked blocks that the maps of a layer keep together, bytes. A pole on a
+/// map of 400 m needs all rows from 60° on.
+const KEPT: usize = 512 << 20;
+
+/// The mosaic of the USGS is the same photographs in bytes; those of the poles
+/// have the share of the light that the ground sends back. A line through 1209
+/// places between 60.5° and 70° of both hemispheres, whose means differ from it
+/// by 3 of the 255 levels.
+const WAC_BYTES: (f64, f64) = (1485.5, -2.7);
 
 /// Numbers of the units of the geologic map.
 fn geology(path: &Path, body: &Body) -> Result<Raster> {
