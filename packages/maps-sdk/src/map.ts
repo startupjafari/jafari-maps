@@ -1,4 +1,5 @@
 import { Ambience, LEVEL, moment, pace } from './atmosphere.js';
+import { BodySky, Flyover, type Led, flatPath } from './bodysky.js';
 import { type Buildings, checkSelected, flattenColors, pushBuildings } from './buildings.js';
 import { type Backend, type Engine, choose, createEngine, standIn } from './engine.js';
 import { type FlatFlyers, flatAircraft, flatSatellites, flatShips, KINDS, kindOf, pushFlyers } from './flyers.js';
@@ -12,12 +13,12 @@ import { type Wind, checkWind, pushWind } from './wind.js';
 import { type FlatPicture, PictureLoader, checkPicture, sameTiles } from './picture.js';
 import { type FlatPalette, flattenPalettes } from './palette.js';
 import { type FlatLayer, checkLayer, frameQuery, heightZooms, pushBody, pushHeights, radiusOf, sameFiles } from './planet.js';
-import { type PlayOptions, Player, checkShots } from './play.js';
+import { type PlayOptions, Player, type Stage, checkShots } from './play.js';
 import { QUALITY_OF, Sharpness } from './quality.js';
 import { type StyleSheet, sheetOf } from './styles.js';
 import type {
-  AircraftFix, Atmosphere, Bounds, BuildingColors, Camera, FlyerPlace, FlyerRef, ImageOverlay, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, MapStyle, Marker, MarkerOptions,
-  Overlay, OverlayHit, Padding, Palette, PickedFeature, PlanetLayer, Playback, Profile, Projection, Quality, Recording, Relief, SatelliteOrbit, ShipFix, Shot, Theme, WindField,
+  AircraftFix, Atmosphere, BodyInSky, Bounds, BuildingColors, Camera, FlyerPlace, FlyerRef, ImageOverlay, JafariMap, Language, LayerGroup, LngLat, MapEvents, MapOptions, MapStats, MapStyle, Marker, MarkerOptions,
+  Overlay, OverlayHit, Padding, Palette, PickedFeature, PlanetLayer, Playback, Profile, Projection, Quality, Recording, Relief, SatelliteOrbit, ShipFix, Shot, SunVector, Theme, Waypoint, WindField,
 } from './types.js';
 
 const LABEL: Record<Language, string> = { kk: 'Карта', ru: 'Карта', en: 'Map' };
@@ -108,7 +109,8 @@ class WebMap implements JafariMap {
   private readonly pictures = new Map<string, PictureLoader>();
   private readonly ambience: Ambience;
   private gestures: Gestures | null = null;
-  private show: Player | null = null;
+  private readonly bodySky: BodySky;
+  private show: Led | null = null;
   private readonly off = new AbortController();
   private observer: ResizeObserver | null = null;
   private size = { width: 1, height: 1, ratio: 1 };
@@ -200,6 +202,7 @@ class WebMap implements JafariMap {
       this.box.append(this.creditLine);
     }
     o.container.append(this.box);
+    this.bodySky = new BodySky(o.dataset.body?.id ?? '');
     this.ambience = new Ambience(this.box, { engine: () => (this.dead || this.recovering ? null : (this.engine ?? null)), wake: () => this.engine && this.wake() });
   }
 
@@ -333,6 +336,7 @@ class WebMap implements JafariMap {
     pushFlyers(engine, l.flyers);
     for (const [id, v] of l.overlayOpacity) this.pushOpacity(engine, id, v);
     this.ambience.push(engine);
+    if (radiusOf(this.o.dataset)) this.bodySky.push(engine);
     if (l.compare !== null) engine.set_compare(l.compare);
     // After the camera, whose movements end them.
     engine.set_spin(l.spin);
@@ -855,7 +859,34 @@ class WebMap implements JafariMap {
   play(shots: readonly Shot[], o: PlayOptions = {}): Playback {
     const list = checkShots(shots, o, moment);
     this.show?.stop();
-    const show = new Player(list, o, {
+    return this.lead((stage) => new Player(list, o, stage));
+  }
+
+  setSunVector(v: SunVector | null): void {
+    this.bodySky.setSun(v);
+    if (radiusOf(this.o.dataset)) this.set((e) => this.bodySky.pushSun(e));
+  }
+
+  setReliefShadows(on: boolean): void {
+    this.bodySky.setShadows(on);
+    if (radiusOf(this.o.dataset)) this.set((e) => e.set_relief_shadows(on));
+  }
+
+  setBodyInSky(b: BodyInSky | null): void {
+    const old = this.bodySky.ids();
+    this.bodySky.setBody(b);
+    if (radiusOf(this.o.dataset)) this.set((e) => this.bodySky.pushBodies(e, old));
+  }
+
+  flight(path: readonly Waypoint[]): Playback {
+    const flat = flatPath(path);
+    if (!radiusOf(this.o.dataset)) throw new TypeError('A flight is over another body than the Earth');
+    this.show?.stop();
+    return this.lead((stage) => new Flyover(flat, stage));
+  }
+
+  private lead(make: (stage: Stage) => Led): Playback {
+    const show = make({
       engine: () => this.engine,
       camera: () => this.camera(),
       reduced: () => this.reduced,
