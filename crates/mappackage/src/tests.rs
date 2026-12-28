@@ -88,6 +88,7 @@ fn empty(version: &str) -> Manifest {
         schema: manifest::SCHEMA,
         id: "kazakhstan".into(),
         version: version.into(),
+        body: None,
         names: BTreeMap::new(),
         bbox: [46.4, 40.5, 87.3, 55.5],
         min_zoom: 0,
@@ -161,6 +162,70 @@ fn another_dataset_under_the_same_name_is_refused() {
     let e = w.install(&w.pack("1", None)).unwrap_err();
     assert!(matches!(e, Error::Exists(_)), "{e}");
     assert_eq!(fs::read(w.set("b", "1").join("tiles.jgf")).unwrap(), b"one");
+}
+
+/// Files of another body: pictures in PMTiles, JSON, photos.
+#[test]
+fn a_map_of_the_moon() {
+    let w = World::new();
+    let moon = |version: &str, files: &[(&str, &[u8])]| {
+        let dir = w.dataset(version, files);
+        let mut m = manifest::read(&dir).unwrap();
+        m.body = Some("moon".into());
+        manifest::write(&dir, &m).unwrap();
+        dir
+    };
+    let pictures = noise(1, 1 << 20);
+    let mut more = pictures.clone();
+    more.extend(noise(2, 50_000));
+    let first: &[(&str, &[u8])] = &[
+        ("lro-wac-main.pmtiles", &pictures),
+        ("lro-wac-main.values.jgf", b"numbers"),
+        ("layers.json", b"[]"),
+        ("photo-tycho.webp", b"picture"),
+    ];
+    let one = moon("1", first);
+    let p = w.pack("1", None);
+    let i = inspect(&p, &w.trust).unwrap();
+    assert_eq!(
+        (i.body.as_deref(), &i.platform[..]),
+        (Some("moon"), "1.0.0")
+    );
+    let done = w.install(&p).unwrap();
+    let have = manifest::verify(&done.path).unwrap();
+    assert_eq!(have, manifest::read(&one).unwrap());
+    assert_eq!(have.body.as_deref(), Some("moon"));
+
+    let mut second = first.to_vec();
+    second[0].1 = &more;
+    let two = moon("2", &second);
+    let p = w.pack("2", Some("1"));
+    let i = inspect(&p, &w.trust).unwrap();
+    assert_eq!(&i.platform[..], "1.0.0");
+    assert!(i.bytes < 300_000, "{}", i.bytes);
+    let done = w.install(&p).unwrap();
+    let want = manifest::read(&two).unwrap();
+    assert_eq!(manifest::verify(&done.path).unwrap(), want);
+
+    // A map of the Earth does not take its place, nor an update between them.
+    manifest::set_current(&w.b().join("datasets/kazakhstan"), "2").unwrap();
+    w.dataset("3", first);
+    let e = w.install(&w.pack("3", None)).unwrap_err();
+    assert_eq!(e.code(), "bad_dataset", "{e}");
+    assert!(!w.set("b", "3").exists());
+    let o = PackOptions {
+        base: Some(two),
+        ..PackOptions::default()
+    };
+    let out = w.dir.path().join("mixed.jmp");
+    assert!(create(&w.set("a", "3"), &out, &w.key, &o, &()).is_err());
+
+    // Signed, but of a body nobody here knows.
+    let x = Package::open(&p).unwrap();
+    let mut d = x.map().unwrap().clone();
+    d.manifest.body = Some("cheese".into());
+    let e = w.install(&w.forge(&d, &x.table, &[])).unwrap_err();
+    assert_eq!(e.code(), "package_damaged", "{e}");
 }
 
 #[test]

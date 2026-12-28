@@ -282,6 +282,7 @@ pub fn base(data: &Path, o: &Base) -> Result<()> {
         schema: manifest::SCHEMA,
         id: BASE.into(),
         version: version.into(),
+        body: None,
         names: [("kk", "Әлем"), ("ru", "Мир"), ("en", "World")]
             .map(|(l, n)| (l.into(), n.into()))
             .into(),

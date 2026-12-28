@@ -28,6 +28,7 @@ fn main() -> anyhow::Result<()> {
         schema: manifest::SCHEMA,
         id: region.clone(),
         version: version.clone(),
+        body: None,
         names: ["kk", "ru", "en"]
             .into_iter()
             .zip(known.names)

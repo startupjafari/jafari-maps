@@ -1,8 +1,10 @@
 //! `manifest.json`: what a dataset directory contains and where it is from.
 //! The layout is a contract, see `docs/ARCHITECTURE.md`.
 
+use crate::territory;
 use crate::topology::Extent;
 use anyhow::{Context, Result, bail, ensure};
+use geocore::body::{Body, EARTH};
 use geoformat::features::FeatureFile;
 use geosource::pbf::Header;
 use geosource::registry::{self, Source};
@@ -19,6 +21,10 @@ pub struct Manifest {
     pub schema: u32,
     pub id: String,
     pub version: String,
+    /// Which body it is a map of, an id of [`geocore::body::BODIES`]. Absent:
+    /// the Earth, as in every manifest before other bodies were known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
     /// By language: `kk`, `ru`, `en`.
     pub names: BTreeMap<String, String>,
     /// West, south, east, north in degrees.
@@ -79,6 +85,14 @@ impl Manifest {
         .to_string()
     }
 
+    /// `None`: a body this program does not know; [`Manifest::check`] refuses it.
+    pub fn body(&self) -> Option<&'static Body> {
+        match &self.body {
+            None => Some(&EARTH),
+            Some(id) => Body::by_id(id),
+        }
+    }
+
     /// The source of the heights; of the best ones if there are several.
     pub fn heights(&self) -> Option<&SourceRecord> {
         self.all_heights().next()
@@ -92,6 +106,24 @@ impl Manifest {
     /// What [`read`] and [`write`] require; packages check it before unpacking.
     pub fn check(&self) -> Result<()> {
         ensure!(self.schema == SCHEMA, "manifest schema {}", self.schema);
+        let body = self.body();
+        let body = body.with_context(|| format!("unknown body {:?}", self.body))?;
+        let earth = body.id == EARTH.id;
+        // Countries, roads and the map of the whole world are of the Earth.
+        if !earth {
+            ensure!(
+                ![territory::BASE, territory::WORLD].contains(&self.id.as_str()),
+                "{:?} is a name of the Earth",
+                self.id
+            );
+            for name in OF_EARTH {
+                ensure!(
+                    !self.files.contains_key(name),
+                    "{name} in a dataset of {}",
+                    body.id
+                );
+            }
+        }
         ensure!(!self.sources.is_empty(), "a dataset without sources");
         for s in &self.sources {
             let known = registry::source(&s.id)
@@ -118,8 +150,9 @@ impl Manifest {
                 "file name {name:?}"
             );
         }
+        // The heights of other bodies are a layer that names its source.
         ensure!(
-            !self.files.contains_key(TERRAIN) || self.heights().is_some(),
+            !earth || !self.files.contains_key(TERRAIN) || self.heights().is_some(),
             "{TERRAIN} without a source of heights"
         );
         let b = self.bbox;
@@ -128,6 +161,9 @@ impl Manifest {
         Ok(())
     }
 }
+
+/// Files that make no sense on another body.
+const OF_EARTH: [&str; 3] = [territory::FILE, crate::world::Lands::FILE, "graph.jgf"];
 
 /// Heights in a dataset; [`Manifest::check`] ties the file to its source.
 pub const TERRAIN: &str = "terrain.jgf";
@@ -323,6 +359,7 @@ mod tests {
             schema: SCHEMA,
             id: "kazakhstan".into(),
             version: "261221".into(),
+            body: None,
             names: [("kk".into(), "Қазақстан".into())].into(),
             bbox: [46.4, 40.5, 87.3, 55.5],
             min_zoom: 0,
@@ -376,6 +413,37 @@ mod tests {
             },
         );
         assert!(write(&d, &bad).is_err());
+    }
+
+    #[test]
+    fn a_body_is_known_or_refused() {
+        let m = sample();
+        assert_eq!(m.body(), Some(&EARTH));
+        // Nothing changes in manifests of the Earth.
+        assert!(!serde_json::to_string(&m).unwrap().contains("body"));
+
+        let mut moon = sample();
+        moon.body = Some("moon".into());
+        moon.check().unwrap();
+        assert_eq!(moon.body(), Some(&geocore::body::MOON));
+        let text = serde_json::to_string(&moon).unwrap();
+        assert_eq!(serde_json::from_str::<Manifest>(&text).unwrap(), moon);
+        let file = || FileRecord {
+            bytes: 0,
+            blake3: String::new(),
+        };
+        moon.files.insert(TERRAIN.into(), file());
+        moon.check().unwrap();
+        moon.files.insert("graph.jgf".into(), file());
+        assert!(moon.check().is_err());
+        moon.files.remove("graph.jgf");
+        moon.id = "world-base".into();
+        assert!(moon.check().is_err());
+        moon.id = "moon".into();
+        for bad in ["", "Moon", "cheese"] {
+            moon.body = Some(bad.into());
+            assert!(moon.check().is_err(), "{bad:?}");
+        }
     }
 
     #[test]
