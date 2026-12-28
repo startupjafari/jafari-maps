@@ -16,3 +16,6 @@ geosource.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tilepack.workspace = true
+
+[lints]
+workspace = true

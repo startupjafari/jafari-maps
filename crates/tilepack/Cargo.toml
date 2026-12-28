@@ -12,3 +12,6 @@ publish.workspace = true
 anyhow.workspace = true
 geocore.workspace = true
 
+
+[lints]
+workspace = true
