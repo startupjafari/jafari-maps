@@ -251,6 +251,7 @@ Small — аномалия в свободном воздухе. Аномали�
 | `nasa-tn-d-7469` (без продукта в каталоге) | LicenseRef-NASA-PublicDomain | NASA/MSFC, E. C. Smith, W. C. Mastin (1973) | <https://ntrs.nasa.gov/citations/19740003321> |
 | `usgs-apollo17-haase` (без продукта в каталоге) | LicenseRef-USGS-CiteAuthors | I. Haase et al. (2018), TU Berlin, DLR, LROC Team, USGS Astrogeology | <https://astrogeology.usgs.gov/search/map/moon_apollo_17_lroc_nac_landing_site_orthomosaic_50cm> |
 | `deep-space-chronicle` (без продукта в каталоге) | LicenseRef-NASA-PublicDomain | NASA History Division, A. A. Siddiqi (2002) | <https://ntrs.nasa.gov/citations/20020052429> |
+| `nasa-science` (без продукта в каталоге) | LicenseRef-NASA-PublicDomain | NASA Science | <https://www.nasa.gov/nasa-brand-center/images-and-media/> |
 | `apollo-by-the-numbers` (без продукта в каталоге) | LicenseRef-NASA-PublicDomain | NASA History Division, R. W. Orloff (2000) | <https://ntrs.nasa.gov/citations/20010008244> |
 
 - Работы NASA в США не охраняются авторским правом; NASA просит указывать источник и не намекать на своё

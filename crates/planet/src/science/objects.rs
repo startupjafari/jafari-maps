@@ -9,6 +9,7 @@ use crate::names::Name;
 use crate::read::{Raster, Reader};
 use anyhow::{Context, Result, ensure};
 use geocore::Body;
+use geosource::registry;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -48,10 +49,10 @@ pub const PICTURES: [(&str, &[u8]); 6] = [
 const SAMPLES: f64 = 10.0;
 /// Rings of the largest basins are not one rim.
 const LARGEST_M: f64 = 300_000.0;
-/// The map of iron sees about 45 km: nothing smaller than twice that has a
-/// number of its own. That of titanium sees 150 km.
-const IRON_M: f64 = 90_000.0;
-const TITANIUM_M: f64 = 300_000.0;
+/// What the instrument sees at once, metres. A smaller object has no number of
+/// its own in the maps: its cell tells of the ground around it.
+const IRON_M: f64 = 45_000.0;
+const TITANIUM_M: f64 = 150_000.0;
 
 #[derive(Debug, Deserialize)]
 struct Photo {
@@ -66,6 +67,8 @@ struct Photo {
 pub struct Known {
     pub raster: Raster,
     source: Value,
+    /// Metres between the samples.
+    step: f64,
 }
 
 impl Known {
@@ -76,7 +79,11 @@ impl Known {
             "id": s.id, "product": p.files[0].name, "url": p.files[0].url,
             "license": s.license, "attribution": s.attribution,
         });
-        Ok(Self { raster, source })
+        Ok(Self {
+            raster,
+            source,
+            step: p.resolution_m.context("a product without a step")?,
+        })
     }
 }
 
@@ -142,6 +149,67 @@ pub fn bowl(
     Ok((b.rim > b.floor).then_some(b))
 }
 
+/// Names of plains by the IAU: wide, and of one kind of ground.
+fn plain(code: &str) -> bool {
+    matches!(code, "ME" | "OC" | "LC" | "SI" | "PA" | "PL")
+}
+
+/// The mean of a map inside of a circle, every sample for an equal area.
+/// `None`: more than half of it is unknown.
+pub fn mean(
+    value: &mut dyn FnMut(f64, f64) -> Result<f32>,
+    centre: (f64, f64),
+    radius_m: f64,
+    body: &Body,
+) -> Result<Option<f64>> {
+    let (mut sum, mut known, mut all) = (0.0, 0, 0);
+    for ring in 0..12 {
+        let n = 3 * (2 * ring + 1);
+        for a in 0..n {
+            let out = (f64::from(ring) + 0.5) / 12.0;
+            let turn = 360.0 * f64::from(a) / f64::from(n);
+            let p = missions::ahead(body, centre, turn, radius_m * out);
+            let v = value(p.0, p.1)?;
+            all += 1;
+            if !v.is_nan() {
+                sum += f64::from(v);
+                known += 1;
+            }
+        }
+    }
+    Ok((known * 2 >= all).then(|| sum / f64::from(known)))
+}
+
+/// Weight share of an element. The outline is known only of a crater; a plain
+/// gets the number at its middle, and says so.
+fn share(map: &Known, sees: f64, n: &Name, crater: bool, body: &Body) -> Result<Option<Value>> {
+    let across = n.diameter_km * 1000.0;
+    if across < sees || !(crater || plain(&n.code)) {
+        return Ok(None);
+    }
+    let mut reader = map.raster.reader();
+    let mut one = [0.0f32];
+    let mut at = |lon: f64, lat: f64| {
+        reader.sample(lon, lat, &mut one)?;
+        Ok(one[0])
+    };
+    let (value, over, confidence) = if crater {
+        let mean = mean(&mut at, (n.lon, n.lat), across / 2.0, body)?;
+        (mean, "disc", "derived")
+    } else {
+        let v = Some(at(n.lon, n.lat)?).filter(|v| !v.is_nan());
+        (v.map(f64::from), "centre", "measured")
+    };
+    Ok(value.map(|v| {
+        let v = (v * 10.0).round() / 10.0;
+        let mut v = fact(v, Some("wt%"), &map.source, confidence);
+        v["over"] = json!(over);
+        v["resolution_m"] = json!(map.step);
+        v["footprint_m"] = json!(sees);
+        v
+    }))
+}
+
 /// The finest height of a place, with the number of its map.
 fn height(
     maps: &mut [Reader<'_>],
@@ -195,10 +263,12 @@ pub fn build(list: &[Name], maps: &Maps, sites: &Value, body: &Body) -> Result<V
     let bands = maps.heights.iter().map(|m| m.raster.bands);
     ensure!(bands.max().unwrap_or(1) == 1, "heights have one band");
     let mut rocks = maps.geology.as_ref().map(|m| m.raster.reader());
-    let mut iron = maps.iron.as_ref().map(|m| m.raster.reader());
-    let mut titanium = maps.titanium.as_ref().map(|m| m.raster.reader());
     let photos: Vec<Photo> = serde_json::from_str(PHOTOS).context("data/photos.json")?;
-    let gazetteer = json!({ "id": "iau-nomenclature" });
+    let gazetteer = registry::source("iau-nomenclature").context("no license record of the IAU")?;
+    let gazetteer = json!({
+        "id": gazetteer.id, "product": "MOON_nomenclature_center_pts.zip", "url": gazetteer.url,
+        "license": gazetteer.license, "attribution": gazetteer.attribution,
+    });
     let sites = sites["sites"].as_array().context("no sites")?;
     let mut one = [0.0f32];
 
@@ -258,23 +328,13 @@ pub fn build(list: &[Name], maps: &Maps, sites: &Value, body: &Body) -> Result<V
                 }
             }
         }
-        if let (Some(map), Some(fe)) = (&maps.iron, &mut iron)
-            && across >= IRON_M
-        {
-            fe.sample(n.lon, n.lat, &mut one)?;
-            let mut text = Vec::new();
-            if !one[0].is_nan() {
-                text.push(format!("FeO {:.1} %", one[0]));
-            }
-            if let Some(ti) = titanium.as_mut().filter(|_| across >= TITANIUM_M) {
-                ti.sample(n.lon, n.lat, &mut one)?;
-                if !one[0].is_nan() {
-                    text.push(format!("Ti {:.1} %", one[0]));
-                }
-            }
-            if !text.is_empty() {
-                let v = fact(text.join(", "), None, &map.source, "measured");
-                facts.insert("composition".into(), v);
+        for (key, map, sees) in [
+            ("iron_feo", &maps.iron, IRON_M),
+            ("titanium_ti", &maps.titanium, TITANIUM_M),
+        ] {
+            let Some(map) = map else { continue };
+            if let Some(v) = share(map, sees, n, crater, body)? {
+                facts.insert(key.into(), v);
             }
         }
         // Only a crater is round: elsewhere half of the length says nothing.

@@ -396,11 +396,12 @@ fn missing(found: &[Found]) -> Result<Vec<Value>> {
 }
 
 /// Records of the registry that `missions.json` rests on.
-pub const REGISTRY: [&str; 5] = [
+pub const REGISTRY: [&str; 6] = [
     "lroc",
     "nasa-tn-d-7469",
     "usgs-apollo17-haase",
     "deep-space-chronicle",
+    "nasa-science",
     "apollo-by-the-numbers",
 ];
 
