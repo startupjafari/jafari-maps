@@ -398,6 +398,37 @@ export interface Playback {
   pause(on: boolean): void;
 }
 
+/** Where the Sun stands over another body, from an ephemeris. */
+export interface SunVector {
+  /** The place that has it overhead. */
+  subsolar: LngLat;
+  /** The place that has the Earth overhead. Not used by the light: see `setBodyInSky`. */
+  earth?: LngLat;
+  /** Turns the stars of `setAtmosphere({ stars: true })`; without it, and over a body whose axis the map does not know, there are none. */
+  time?: Date;
+}
+
+/** Another body on the sky of this one, for the centre of this one. */
+export interface BodyInSky {
+  id: string;
+  /** The place that has it overhead. */
+  subpoint: LngLat;
+  /** Its diameter, degrees. */
+  angularSize: number;
+  /** Lit share of its disc, 0..1. The lit side is towards the Sun of `setSunVector`. */
+  phase: number;
+  /** Metres between the centres. With it the body stands a little lower or higher from place to place, as it does. */
+  distance?: number;
+  /** Not used yet: the disc has one colour and no details. */
+  picture?: string;
+}
+
+export interface Waypoint {
+  position: LngLat;
+  /** Metres over the ground under the camera. */
+  altitude: number;
+}
+
 /** A map that goes by the clock of whoever films it. */
 export interface Recording {
   /**
@@ -722,6 +753,20 @@ export interface JafariMap {
    * `setOverlayOpacity` works too.
    */
   setPlanetLayer(id: string, layer: PlanetLayer | null): void;
+  /**
+   * The Sun over another body than the Earth: a day and a night with a sharp edge, slopes lit as they are. `null`: an even light. On the
+   * Earth nothing happens, its Sun is in `setAtmosphere`.
+   */
+  setSunVector(v: SunVector | null): void;
+  /** Mountains and rims of craters of another body throw shadows, with `setSunVector`. The `performance` profile has none. */
+  setReliefShadows(on: boolean): void;
+  /** Shows one other body on the sky of this one, for example the Earth over the Moon; `null` takes it away. */
+  setBodyInSky(b: BodyInSky | null): void;
+  /**
+   * Flies over the ground of another body, looking ahead: first to the beginning, then along the points. With `prefers-reduced-motion`
+   * the camera is at the end at once. 2..10000 points; a wrong value, or a map of the Earth, is a `TypeError`.
+   */
+  flight(path: readonly Waypoint[]): Playback;
   /**
    * 0..1 for classes of the map (`CLASS_NAMES`: `river`, `forest`, `cafe`, …), multiplied by the opacity of their group. At 0 a class is
    * not drawn, has no labels and is not found by `queryFeatures`. Classes not named keep theirs. Throws a `TypeError` for an unknown

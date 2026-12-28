@@ -45,6 +45,14 @@ pub fn position(unix: f64) -> Sun {
     }
 }
 
+impl From<World> for Sun {
+    /// The Sun that stands over a place.
+    fn from(w: World) -> Self {
+        let (lng, lat) = w.to_lnglat();
+        Self { lng, lat }
+    }
+}
+
 impl Sun {
     /// Axes of the Earth: x to 0° N 0° E, y to 0° N 90° E, z to the North Pole.
     pub fn globe(self) -> [f64; 3] {

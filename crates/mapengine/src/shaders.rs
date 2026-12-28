@@ -18,6 +18,8 @@ const MAP: &str = concat!(
     "\n",
     include_str!("shaders/relief.wgsl"),
     "\n",
+    include_str!("shaders/draped.wgsl"),
+    "\n",
     include_str!("shaders/picture.wgsl"),
     "\n",
     include_str!("shaders/quad.wgsl"),
@@ -30,6 +32,13 @@ pub const SHADOW: &str = concat!(
     include_str!("shaders/relief.wgsl"),
     "\n",
     include_str!("shaders/shadow.wgsl"),
+);
+
+/// Light of the Sun on a body without air.
+pub const SUNLIGHT: &str = concat!(
+    include_str!("shaders/relief.wgsl"),
+    "\n",
+    include_str!("shaders/sunlight.wgsl"),
 );
 
 /// The shader of the map itself.
@@ -60,7 +69,7 @@ mod tests {
 
     #[test]
     fn the_shader_is_valid() {
-        for source in [source(), with_common(SHADOW)] {
+        for source in [source(), with_common(SHADOW), with_common(SUNLIGHT)] {
             if let Err(e) = wgpu::naga::front::wgsl::parse_str(&source) {
                 panic!("{}", e.emit_to_string(&source));
             }

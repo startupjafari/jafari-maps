@@ -17,6 +17,10 @@ const SURFACE_ZOOM: (f64, f64) = (7.0, 8.5);
 /// ... and between these tilts: from above there is nothing to see of it.
 const SURFACE_PITCH: (f64, f64) = (2.0, 20.0);
 
+/// Zooms of the Earth from which mountains of other bodies rise: they are
+/// higher, and they stand against a black sky.
+const BODY_ZOOM: (f64, f64) = (4.4, 6.0);
+
 /// Colours of slopes appear between these zooms.
 const SLOPE_ZOOM: (f64, f64) = (7.5, 8.5);
 
@@ -24,7 +28,7 @@ const SLOPE_ZOOM: (f64, f64) = (7.5, 8.5);
 const FOLLOW: f64 = 120.0;
 
 /// Smallest distance of the eye from the ground, in camera distances.
-const CLEARANCE: f64 = 0.07;
+pub(super) const CLEARANCE: f64 = 0.07;
 
 impl Engine {
     /// 0 = the map is flat, 1 = mountains have their full height, whatever that
@@ -33,8 +37,13 @@ impl Engine {
         if self.surface <= 0.0 || self.hills.is_empty() {
             return 0.0;
         }
+        let (from, to) = match self.planet {
+            None => SURFACE_ZOOM,
+            Some(_) => BODY_ZOOM,
+        };
         smoothstep(0.0, 1.0, f64::from(self.surface))
-            * smoothstep(SURFACE_ZOOM.0, SURFACE_ZOOM.1, self.ground_zoom(c))
+            * self.space().settled(c)
+            * smoothstep(from, to, self.ground_zoom(c))
             * smoothstep(SURFACE_PITCH.0, SURFACE_PITCH.1, c.pitch)
     }
 
@@ -74,6 +83,9 @@ impl Engine {
 
     /// Moves the eye away from the centre until it is above the ground.
     pub(super) fn clear(&mut self) {
+        if self.standing() {
+            return self.keep_above();
+        }
         for _ in 0..6 {
             let view = self.view();
             if view.ground().is_none() {
@@ -98,11 +110,7 @@ impl Engine {
     /// Lets the plane of the camera go to the height of the ground there.
     /// True while it is on its way.
     fn follow_ground(&mut self, ms: f64) -> bool {
-        let Some(goal) = self
-            .terrain
-            .as_ref()
-            .and_then(|t| t.height(self.camera.center))
-        else {
+        let Some(goal) = self.goal_level() else {
             return false;
         };
         if self.lift(&self.camera) <= 0.0 {
@@ -110,7 +118,7 @@ impl Engine {
             self.follow = true;
             return false;
         }
-        if !self.follow || self.base == goal {
+        if !self.follow || self.level_with(goal) {
             return false;
         }
         self.dirty = true;
@@ -123,13 +131,19 @@ impl Engine {
         true
     }
 
+    /// The goal of a camera over another body is counted from where it is: that
+    /// is never quite the same twice.
+    fn level_with(&self, goal: f64) -> bool {
+        let near = if self.planet.is_some() { 1e-3 } else { 0.0 };
+        (goal - self.base).abs() <= near
+    }
+
     /// Whether the plane of the camera is at the ground of the centre. Before,
     /// hills seem to be above the eye that are not, and it would move away for
     /// good.
     fn stands(&self) -> bool {
-        let ground = self.terrain.as_ref();
-        match ground.and_then(|t| t.height(self.camera.center)) {
-            Some(h) => h == self.base,
+        match self.goal_level() {
+            Some(h) => self.level_with(h),
             None => self.terrain_wanted.is_empty(),
         }
     }
@@ -178,7 +192,7 @@ impl Engine {
 
     /// Tiles of heights are needed.
     fn relief_on(&self) -> bool {
-        self.relief.any() || self.steep
+        self.relief.any() || self.steep || self.sunlit()
     }
 
     /// Metres above the sea from the loaded tiles.
@@ -256,6 +270,8 @@ impl Engine {
         self.terrain_wanted.clear();
         self.contours_wanted.clear();
         let shown = self.relief_shown();
+        let raised = self.surface > 0.0 || self.relief.surface;
+        let high = raised || self.casts();
         let Some(store) = &mut self.terrain else {
             return Vec::new();
         };
@@ -269,7 +285,6 @@ impl Engine {
             }
             return Vec::new();
         }
-        let raised = self.surface > 0.0 || self.relief.surface;
         if !raised {
             self.warm = false;
             self.renderer.drop_raised();
@@ -280,7 +295,7 @@ impl Engine {
         hills.sort_unstable_by_key(|t| (std::cmp::Reverse(t.z), t.x, t.y));
         hills.dedup();
         for id in &hills {
-            if store.attach(&self.renderer, *id, raised, self.frame) {
+            if store.attach(&self.renderer, *id, high, self.frame) {
                 self.edition += 1;
             }
         }
@@ -373,6 +388,10 @@ impl Engine {
     }
 
     pub(super) fn shade_strength(&self, view: &View) -> f32 {
+        // The Sun does it better.
+        if self.sunlit() {
+            return 0.0;
+        }
         // A raised surface without any light would not look raised.
         let lift = view
             .ground()

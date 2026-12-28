@@ -375,7 +375,7 @@ impl Maker<'_> {
 }
 
 /// Textures from binding 0 on: (filterable, for fragments; otherwise for
-/// vertices; an array).
+/// vertices as well; an array).
 pub fn texture_layout(device: &wgpu::Device, entries: &[(bool, bool)]) -> wgpu::BindGroupLayout {
     let entries: Vec<_> = entries
         .iter()
@@ -385,7 +385,8 @@ pub fn texture_layout(device: &wgpu::Device, entries: &[(bool, bool)]) -> wgpu::
             visibility: if filterable {
                 wgpu::ShaderStages::FRAGMENT
             } else {
-                wgpu::ShaderStages::VERTEX
+                // The net of shadows reads them for every texel.
+                wgpu::ShaderStages::VERTEX_FRAGMENT
             },
             ty: wgpu::BindingType::Texture {
                 sample_type: wgpu::TextureSampleType::Float { filterable },

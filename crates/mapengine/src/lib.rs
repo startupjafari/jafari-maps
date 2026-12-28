@@ -4,6 +4,8 @@
 //! and the clock. See `docs/MAP_ENGINE.md`.
 
 pub mod anim;
+#[cfg(feature = "render")]
+pub mod axes;
 pub mod camera;
 pub mod cells;
 pub mod cluster;
@@ -26,6 +28,8 @@ pub mod relief;
 pub mod render;
 pub mod rings;
 pub mod sdf;
+#[cfg(feature = "render")]
+pub mod shade;
 #[cfg(feature = "render")]
 pub mod shaders;
 pub mod style;

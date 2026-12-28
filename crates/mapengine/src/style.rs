@@ -210,6 +210,10 @@ fn mix_hex(a: u32, b: u32, t: f32) -> u32 {
 
 pub struct Scene {
     pub land: Ink,
+    /// The ground of other bodies, and slopes there: dust without a colour.
+    pub dust: Ink,
+    pub dust_shade: Ink,
+    pub dust_gleam: Ink,
     pub sky: Ink,
     pub space: Ink,
     pub glow: Ink,
@@ -227,6 +231,9 @@ pub struct Scene {
 
 pub const SCENE: Scene = Scene {
     land: [0x0f1622, 0xf3f5f9],
+    dust: [0x7a7876, 0xc6c4c1],
+    dust_shade: [0x050505, 0x3c3b3a],
+    dust_gleam: [0xd8d7d5, 0xffffff],
     sky: [0x1a2740, 0xdfe9f7],
     space: [0x080b12, 0xdde6f3],
     glow: [0x6ca8ff, 0x6f9fe6],

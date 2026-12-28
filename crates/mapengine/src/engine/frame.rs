@@ -120,10 +120,13 @@ impl Engine {
         rising |= self.step_relief(step, f64::from(ms));
 
         let view = self.view();
-        let contours = self.update_relief(&view);
+        self.note_motion(now);
+        let contours = self.update_relief(&self.seen_from(&view));
         // The ground may have just appeared.
         let view = self.view();
-        let (mut want, pieces) = self.pieces(&view);
+        self.update_shades(&view);
+        let around = self.seen_from(&view);
+        let (mut want, pieces) = self.pieces(&around);
         let mut casters = self.casters(&view, &want);
         want.extend(&casters);
         casters.retain(|p| self.is_ready(p));
@@ -137,7 +140,7 @@ impl Engine {
         self.paint(&pieces);
         let shown_pictures =
             self.pictures
-                .update(&view, light, self.frame, self.budget / PICTURE_SHARE);
+                .update(&around, light, self.frame, self.budget / PICTURE_SHARE);
         let caps = self.tend_other_frame(&view);
 
         let turning = self.overlays.animate(&view, ms, self.reduced_motion);
@@ -234,7 +237,7 @@ impl Engine {
             .filter(|_| shown)
             .map(|store| ReliefFrame {
                 plots: store
-                    .places(&view, view.ground().is_some())
+                    .places(&around, view.ground().is_some())
                     .into_iter()
                     .map(|p| store.plot(p))
                     .collect(),
@@ -260,7 +263,8 @@ impl Engine {
             })
             .collect();
         let relief_lines = relief.as_ref().map_or(&[][..], |r| &r.contours[..]);
-        let seen = Seen::new(&view, &rows, growth, &drawn, relief_lines);
+        let seen = Seen::new(&around, &rows, growth, &drawn, relief_lines);
+        let lamp = self.sunlit_body();
         let mut frame = Frame {
             caps: false,
             other: None,
@@ -296,6 +300,8 @@ impl Engine {
             compare: self.compare,
             marks: &self.marks,
             sun: light,
+            moving: self.airless.moving,
+            sunlight: lamp.map(|l| self.airless.sunlight(l, self.terrain.as_ref(), &view)),
             time: self.ambient_ms / 1000.0,
             profile: self.profile,
         };
@@ -304,6 +310,7 @@ impl Engine {
             .zip(self.planet.as_ref())
             .and_then(|(c, p)| Some(Box::new(p.draw_caps(c, &frame)?)));
         self.renderer.draw(&frame, &mut self.effects, target, size);
+        self.dirty |= self.renderer.behind();
         // The first time that the whole map is there and stands.
         if !self.warm && self.relief.surface && self.terrain.is_some() && self.idle() {
             self.warm = true;

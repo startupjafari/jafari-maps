@@ -14,6 +14,10 @@ pub const TILE_SIZE: f64 = 512.0;
 pub const MIN_ZOOM: f64 = 0.0;
 pub const MAX_ZOOM: f64 = 22.0;
 pub const MAX_PITCH: f64 = 70.0;
+/// The same where the camera stands on another body, and the zooms between which
+/// it comes to that.
+const STANDING_PITCH: f64 = 88.0;
+const STAND: (f64, f64) = (6.0, 10.0);
 const FOV: f64 = 0.62;
 /// Ground farther than this many camera distances dissolves in haze.
 pub const FAR: f64 = 5.0;
@@ -107,6 +111,35 @@ impl Space {
         (EQUATOR / self.circumference).log2()
     }
 
+    /// How far a camera may be tilted. On another body it may stand on the ground
+    /// and see the horizon; far from it there is nothing to stand on.
+    pub fn max_pitch(&self, zoom: f64) -> f64 {
+        match self.frame {
+            None => MAX_PITCH,
+            Some(_) => {
+                MAX_PITCH + (STANDING_PITCH - MAX_PITCH) * smoothstep(STAND.0, STAND.1, zoom)
+            }
+        }
+    }
+
+    /// 1 where the ground is a plane or a sphere, 0 where it changes from one to
+    /// the other and a little before: raised ground knows only these two.
+    #[cfg(feature = "render")]
+    pub(crate) fn settled(&self, c: &Camera) -> f64 {
+        const ROOM: (f64, f64) = (0.5, 3.0);
+        if (self.projection, self.frame) != (Projection::Mercator, Some(Frame::Main)) {
+            return 1.0;
+        }
+        let lat = c.center.to_lnglat().1.abs();
+        // How far before the change, and how far beyond it.
+        let part = |v: f64, (a, b): (f64, f64), room: f64| {
+            (1.0 - smoothstep(a - room, a, v), smoothstep(b, b + room, v))
+        };
+        let (flat_a, round_a) = part(c.zoom, CURL_ZOOM, ROOM.0);
+        let (flat_b, round_b) = part(lat, CURL_LAT, ROOM.1);
+        (flat_a * flat_b).max(round_a).max(round_b)
+    }
+
     /// 0 = plane, 1 = sphere.
     fn share(&self, c: &Camera) -> f64 {
         match (self.projection, self.frame) {
@@ -154,6 +187,13 @@ pub struct Place {
     /// Degrees clockwise from true north.
     pub bearing: f64,
     pub pitch: f64,
+}
+
+/// Direction from the centre of a sphere to a place of its map.
+#[cfg(feature = "render")]
+pub(crate) fn unit_of(w: World) -> [f64; 3] {
+    let (lng, lat) = w.to_lnglat();
+    unit(lng, lat)
 }
 
 fn unit(lng: f64, lat: f64) -> [f64; 3] {
@@ -327,7 +367,7 @@ impl Camera {
         let fix = |v: f64, d: f64| if v.is_finite() { v } else { d };
         self.zoom = fix(self.zoom, d.zoom).clamp(MIN_ZOOM, MAX_ZOOM);
         self.bearing = turn(0.0, fix(self.bearing, 0.0));
-        self.pitch = fix(self.pitch, 0.0).clamp(0.0, MAX_PITCH);
+        self.pitch = fix(self.pitch, 0.0).clamp(0.0, space.max_pitch(self.zoom));
         self.center.x = fix(self.center.x, 0.5).rem_euclid(1.0);
         self.center.y = fix(self.center.y, 0.5).clamp(0.0, 1.0);
         if space.frame.is_some() {
@@ -477,6 +517,17 @@ impl View {
         self
     }
 
+    /// The same with so much more around the screen, in parts of it.
+    #[cfg(feature = "render")]
+    pub(crate) fn wider(&self, room: f64) -> Self {
+        let mut out = self.clone();
+        let (w, h) = (self.viewport.width, self.viewport.height);
+        out.viewport.width *= 1.0 + 2.0 * room;
+        out.viewport.height *= 1.0 + 2.0 * room;
+        out.origin = [self.origin[0] + w * room, self.origin[1] + h * room];
+        out
+    }
+
     /// Not the Earth: a sphere in one of its frames.
     pub fn exact(&self) -> bool {
         self.space.frame.is_some()
@@ -504,6 +555,15 @@ impl View {
     /// Lowest and highest place of the surface, pixels from the plane of the
     /// centre, never up to the eye itself.
     pub fn relief(&self) -> [f64; 2] {
+        if self.ground.is_none() {
+            return [0.0; 2];
+        }
+        self.peaks()
+            .map(|h| h.min(self.distance * self.cos_p * 0.9))
+    }
+
+    /// The same with mountains higher than the eye.
+    pub(crate) fn peaks(&self) -> [f64; 2] {
         let Some(g) = &self.ground else {
             return [0.0; 2];
         };
@@ -513,14 +573,18 @@ impl View {
                 a[1].max(f64::from(t.range[1])),
             ]
         });
-        r.map(|h| ((h - g.base) * self.rise).min(self.distance * self.cos_p * 0.9))
+        r.map(|h| (h - g.base) * self.rise)
     }
 
     /// Where the ray through a screen point first meets the raised surface:
     /// local position and view depth.
     pub fn cast(&self, s: [f64; 2]) -> Option<([f64; 2], f64)> {
         let (d, e) = (self.ray(s), self.eye());
-        let [lo, hi] = self.relief();
+        let [lo, hi] = if self.globe > 0.0 {
+            self.peaks()
+        } else {
+            self.relief()
+        };
         let far = self.distance * FAR * 1.1;
         let along = |t: f64| [0, 1, 2].map(|i| e[i] + d[i] * t);
         let at = |t: f64| self.foot(along(t)).0;
@@ -598,7 +662,7 @@ impl View {
     /// The same where the ground is bent, from a place in local space.
     fn hidden_on_globe(&self, from: [f64; 3], e: [f64; 3]) -> bool {
         let d = [0, 1, 2].map(|i| e[i] - from[i]);
-        let hi = self.relief()[1];
+        let hi = self.peaks()[1];
         let whole = d.iter().map(|v| v * v).sum::<f64>().sqrt().max(1.0);
         let mut way = 6.0f64;
         while way < whole {
@@ -669,6 +733,45 @@ impl View {
         let q = [0, 1, 2].map(|i| o[i] + d[i] * t);
         let k = (r + h) / dot(q, q).sqrt();
         [q[0] * k, q[1] * k]
+    }
+
+    /// Direction from the centre of the globe to the centre of the map, axes of
+    /// the frame.
+    #[cfg(feature = "render")]
+    pub(crate) fn upright(&self) -> [f64; 3] {
+        unit_of(self.camera.center)
+    }
+
+    /// The same for the east and the south of the centre and for what is over it.
+    #[cfg(feature = "render")]
+    pub(crate) fn axes(&self) -> [[f64; 3]; 3] {
+        let (s, c) = self.camera.center.to_lnglat().0.to_radians().sin_cos();
+        [
+            [-s, c, 0.0],
+            [self.sin_lat * c, self.sin_lat * s, -self.cos_lat],
+            self.upright(),
+        ]
+    }
+
+    /// Direction from the centre of the globe to the ground under a point of the
+    /// screen, axes of the frame; to the horizon beside the globe. `None`: beside
+    /// a plane.
+    #[cfg(feature = "render")]
+    pub(crate) fn under(&self, s: [f64; 2]) -> Option<[f64; 3]> {
+        if self.globe < 0.5 {
+            let w = self.world(self.unproject_plane(s, 0.0)?);
+            return (0.0..=1.0).contains(&w.y).then(|| unit_of(w));
+        }
+        let (d, e) = (self.ray(s), self.eye());
+        let o = [e[0], e[1], e[2] + self.radius];
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let t = self
+            .meet(d, 0.0)
+            .unwrap_or_else(|| (-dot(o, d) / dot(d, d)).max(0.0));
+        let q = [0, 1, 2].map(|i| o[i] + d[i] * t);
+        let long = dot(q, q).sqrt();
+        let axes = self.axes();
+        Some([0, 1, 2].map(|i| (0..3).map(|k| axes[k][i] * q[k]).sum::<f64>() / long))
     }
 
     /// Offset from the centre in local ground pixels, the shorter way around.

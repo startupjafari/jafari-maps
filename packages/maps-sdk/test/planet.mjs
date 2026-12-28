@@ -149,6 +149,31 @@ try {
     });
     assert.ok(seen.includes('north'), seen.join());
   });
+  await check('the Sun, shadows, the Earth and stars', async () => {
+    await page.evaluate(() => {
+      window.map.setAtmosphere({ stars: true });
+      window.map.setSunVector({ subsolar: [80, 1], time: new Date('2019-12-31T12:00:00Z') });
+      window.map.setReliefShadows(true);
+      window.map.setBodyInSky({ id: 'earth', subpoint: [1.4, 6.06], angularSize: 1.81, phase: 0.5, distance: 403_013_900 });
+    });
+    await go({ center: [-11.2, -20], zoom: 2, pitch: 0, bearing: 0 }, 'terminator');
+    await go({ center: [20, -84], zoom: 11, pitch: 85, bearing: -18 }, 'earth');
+    const c = await page.evaluate(() => window.map.camera());
+    assert.ok(c.pitch > 84, JSON.stringify(c));
+    await page.evaluate(() => (window.map.setSunVector(null), window.map.setBodyInSky(null), window.map.setReliefShadows(false)));
+  });
+  await check('a flight over the ground moves and can be stopped', async () => {
+    const how = await page.evaluate(async () => {
+      const from = window.map.camera().center;
+      const path = Array.from({ length: 11 }, (_, i) => ({ position: [from[0], from[1] + i * 0.2], altitude: 12_000 }));
+      const show = window.map.flight(path);
+      await new Promise((r) => setTimeout(r, 4000));
+      const moving = window.map.isMoving();
+      show.stop();
+      return [moving, await show.done];
+    });
+    assert.deepEqual(how, [true, 'stopped']);
+  });
   const real = errors.filter((e) => !/404/.test(e));
   assert.deepEqual(real, []);
   const told = await page.evaluate(() => window.events.filter((e) => e[0] === 'error').map((e) => e[1]));

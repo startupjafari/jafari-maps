@@ -1,12 +1,14 @@
 //! Drawing with wgpu. Everything here is a function of the current state:
 //! no decisions about what to show are made in this module.
 
+mod draped;
 mod flat;
 mod globals;
 mod pipe;
 mod quads;
 mod raised;
 mod solid;
+mod sunlight;
 
 use crate::camera::View;
 use crate::cells::{Sight, Span};
@@ -20,6 +22,7 @@ use crate::shaders;
 use crate::style::{Look, ROWS, Row};
 use crate::sun::Sun;
 use crate::text::ATLAS;
+pub(crate) use draped::ROOM;
 use flat::{Cut, Grids, Layers, Onto, Slopes};
 use globals::{DrawData, Globals};
 pub use pipe::{DEPTH, Depth, Gpu, Paint, Stream, texture_layout, view_group};
@@ -28,6 +31,7 @@ use raised::{Raised, SLICES, Shading, Slice};
 pub use solid::{Lit, Solid};
 pub(crate) use solid::{Mesh, Meshes, no_terrain, terrain_layout};
 use std::cell::OnceCell;
+pub use sunlight::{High, Shadows, Sunlight};
 use wgpu::util::DeviceExt;
 
 /// Buffers of one tile.
@@ -115,6 +119,9 @@ pub struct Renderer {
     /// One texture for the fragment shader.
     picture_layout: wgpu::BindGroupLayout,
     raised: Option<Raised>,
+    sunlit: Option<sunlight::Sunlit>,
+    draped: Option<draped::Draped>,
+    targets_made: u64,
     globals: wgpu::Buffer,
     rows: wgpu::Buffer,
     draws: Stream,
@@ -148,6 +155,11 @@ pub struct Frame<'a> {
     pub marks: &'a Marks,
     pub relief: Option<ReliefFrame<'a>>,
     pub sun: Option<Sun>,
+    /// The camera or the Sun moves: pictures of the ground may be rough. Means
+    /// nothing on the Earth.
+    pub moving: bool,
+    /// Its light on a body without air.
+    pub sunlight: Option<Sunlight<'a>>,
     /// Seconds the background has moved.
     pub time: f64,
     pub profile: Profile,
@@ -337,6 +349,9 @@ impl Renderer {
             shading: OnceCell::new(),
             slopes: None,
             raised: None,
+            sunlit: None,
+            draped: None,
+            targets_made: 0,
             globals,
             rows,
             draws,
@@ -503,12 +518,20 @@ impl Renderer {
             .get()
             .map_or(0, |s| s.vertices.size() + s.indices.size());
         t + slices
+            + self.draped.as_ref().map_or(0, draped::Draped::bytes)
+            + self.sunlit.as_ref().map_or(0, sunlight::Sunlit::bytes)
             + grid as usize
             + (ATLAS[0] * ATLAS[1]) as usize
             + streams
                 .iter()
                 .map(|s| s.buffer.size() as usize)
                 .sum::<usize>()
+    }
+
+    /// Work is left for the next frame.
+    pub fn behind(&self) -> bool {
+        self.sunlit.as_ref().is_some_and(sunlight::Sunlit::busy)
+            || self.draped.as_ref().is_some_and(draped::Draped::behind)
     }
 
     fn target(&mut self, size: [u32; 2]) {
@@ -565,9 +588,7 @@ impl Renderer {
         let slices = raised.then(|| Slice::all(f.view));
         if let Some(all) = &slices {
             for (i, s) in all.iter().enumerate() {
-                let [l, r] = s.across;
-                let [n, a] = s.ahead;
-                globals.slices[i] = [l, 1.0 / (r - l), a, 1.0 / (a - n)].map(|v| v as f32);
+                globals.slices[i] = s.uniform();
                 globals.splits[i] = s.until as f32;
             }
         }
@@ -595,8 +616,16 @@ impl Renderer {
 
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         effects.prepare(&self.gpu, &mut encoder, f);
+        self.prepare_sunlight(&mut encoder, f);
         let effects = &*effects;
-        if let Some(all) = &slices {
+        // With a divider there are two grounds, as on the Earth.
+        let draped = raised && split.is_none() && f.view.exact();
+        if draped {
+            self.drape_ground(&mut encoder, f, effects, &globals);
+        } else {
+            self.draped = None;
+        }
+        if let Some(all) = slices.as_ref().filter(|_| !draped) {
             let halves: &[Side] = match split {
                 Some(_) => &[Side::Left, Side::Right],
                 None => &[Side::Both],
@@ -668,10 +697,14 @@ impl Renderer {
             }
             match (&self.raised, &f.relief) {
                 (Some(r), Some(relief)) if raised => {
-                    onto.cut.each(&mut pass, |pass, half| {
-                        let i = usize::from(half == Side::Right);
-                        self.draw_ground(pass, f, r, relief, i);
-                    });
+                    if draped {
+                        self.draw_draped(&mut pass, f, relief);
+                    } else {
+                        onto.cut.each(&mut pass, |pass, half| {
+                            let i = usize::from(half == Side::Right);
+                            self.draw_ground(pass, f, r, relief, i);
+                        });
+                    }
                     if f.growth > 0.0 {
                         let own = lit.and_then(|l| Some(&l.raised.as_ref()?.0));
                         solid(&mut pass, own, &r.mesh, true);
