@@ -1,0 +1,345 @@
+//! A whole dataset of a body out of a directory with its sources.
+//!
+//! Files are found by the names that their publishers gave them, whatever
+//! directory they are in. What is there decides what the dataset has: the
+//! heights are made of the finest maps, and each pole of its own.
+
+use super::{Builder, Layer, Told, stamp, write_text};
+use crate::read::{Grid, Raster};
+use crate::warp::{Part, Sources};
+use crate::{ephemeris, missions, names};
+use anyhow::{Context, Result, ensure};
+use geobuild::manifest::{self, Manifest, SourceRecord};
+use geocore::{Attrs, Body, Class, Coord, Feature, FeatureId, Frame, Geometry, SourceKind};
+use geosource::registry;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+/// The files below a directory.
+pub struct Shelf(Vec<PathBuf>);
+
+impl Shelf {
+    pub fn open(dir: &Path) -> Result<Self> {
+        let (mut all, mut left) = (Vec::new(), vec![(dir.to_owned(), 0)]);
+        while let Some((dir, depth)) = left.pop() {
+            for e in std::fs::read_dir(&dir).with_context(|| dir.display().to_string())? {
+                let e = e?;
+                // Through links: large sources may be on another disk.
+                let Ok(kind) = std::fs::metadata(e.path()) else {
+                    continue;
+                };
+                if kind.is_file() {
+                    all.push(e.path());
+                } else if kind.is_dir() && depth < 6 {
+                    left.push((e.path(), depth + 1));
+                }
+            }
+        }
+        all.sort();
+        Ok(Self(all))
+    }
+
+    /// Files whose names, in capitals, are as wanted.
+    pub fn all(&self, wanted: impl Fn(&str) -> bool) -> Vec<&Path> {
+        let fits = |p: &&PathBuf| {
+            let name = p.file_name().and_then(|n| n.to_str());
+            name.is_some_and(|n| wanted(&n.to_ascii_uppercase()))
+        };
+        self.0.iter().filter(fits).map(PathBuf::as_path).collect()
+    }
+
+    /// The files of one directory.
+    fn beside(&self, dir: Option<&Path>) -> impl Iterator<Item = PathBuf> {
+        let same = move |p: &&PathBuf| dir.is_some() && p.parent() == dir;
+        self.0.iter().filter(same).cloned()
+    }
+
+    pub fn one(&self, name: &str) -> Option<&Path> {
+        self.all(|n| n == name.to_ascii_uppercase())
+            .first()
+            .copied()
+    }
+}
+
+pub struct Options<'a> {
+    pub body: &'static Body,
+    /// Names of the body in kk, ru and en.
+    pub names: [&'a str; 3],
+    pub sources: &'a Path,
+    /// `<data>/datasets`.
+    pub datasets: &'a Path,
+    /// For unfinished files; beside the dataset if there is none.
+    pub work: Option<&'a Path>,
+    pub version: &'a str,
+    /// Instead of the zoom of the finest source.
+    pub terrain_zoom: Option<u8>,
+}
+
+/// Heights of LOLA in a directory: the finest map of the whole body and those
+/// of the poles that are finer than what lies under them.
+pub fn heights(shelf: &Shelf, body: &Body) -> Result<(Vec<Part>, Vec<PathBuf>)> {
+    let mut all = Vec::new();
+    for path in shelf.all(|n| n.starts_with("LDEM_") && n.ends_with(".LBL")) {
+        // Integers and their twins in float have the same numbers.
+        let raster = Raster::open(path, body)?.heights(body);
+        all.push((raster.grid.spacing(body.radius), raster, path.to_owned()));
+    }
+    // Coarse ones first: they lie under the others.
+    all.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
+    let whole = |r: &Raster| matches!(r.grid, Grid::Cylindrical { .. });
+    let base = all.iter().rposition(|(_, r, _)| whole(r));
+    let base = base.context("no heights of the whole body: LDEM_*.LBL with its IMG")?;
+    let finest = all[base].0;
+    let (mut parts, mut used) = (Vec::new(), Vec::new());
+    for (n, (spacing, raster, path)) in all.into_iter().enumerate() {
+        let part = if n == base {
+            Part::everywhere(raster)
+        } else if !whole(&raster) && spacing < finest * 0.9 {
+            let edge = raster.grid.reach(raster.width, raster.height);
+            Part::polar(raster, edge.context("a map of a pole")?)
+        } else {
+            continue;
+        };
+        used.push(path.clone());
+        used.push(PathBuf::from(part.raster.name()));
+        // The map of everything has to be the first one.
+        if n == base {
+            parts.insert(0, part);
+        } else {
+            parts.push(part);
+        }
+    }
+    used.sort();
+    used.dedup();
+    Ok((parts, used))
+}
+
+/// When a file came here: answers of services have no version of their own.
+fn day(path: &Path) -> Result<String> {
+    let time = std::fs::metadata(path)?.modified()?;
+    let secs = time.duration_since(std::time::UNIX_EPOCH)?.as_secs();
+    Ok(manifest::rfc3339(secs)[..10].to_owned())
+}
+
+fn record(id: &str, version: &str) -> Result<SourceRecord> {
+    let known = registry::source(id)
+        .with_context(|| format!("source {id:?} has no license record: nothing is made of it"))?;
+    Ok(SourceRecord::new(known, version, None))
+}
+
+/// Number of a site or a track of `missions.json`: always the same for the
+/// same id, and far from the numbers of the gazetteer.
+fn number(id: &str) -> FeatureId {
+    let hash = blake3::hash(id.as_bytes());
+    let bits = hash.as_bytes()[..5]
+        .iter()
+        .fold(0, |n, b| n << 8 | u64::from(*b));
+    FeatureId::new(SourceKind::Other, 1 << 41 | bits)
+}
+
+/// Landing sites and tracks for the vector tiles and the search.
+fn mission_features(missions: &Value) -> Vec<Feature> {
+    let place = |p: &Value| Some(Coord::from_degrees(p[0].as_f64()?, p[1].as_f64()?));
+    let text = |v: &Value| v.as_str().map(str::to_owned);
+    let mut out = Vec::new();
+    let sites = missions["sites"].as_array();
+    for s in sites.into_iter().flatten() {
+        let (Some(id), Some(at)) = (text(&s["id"]), place(&s["position"])) else {
+            continue;
+        };
+        let mut attrs = Attrs::default();
+        for (key, v) in [
+            ("name", &s["names"]["en"]),
+            ("name:kk", &s["names"]["kk"]),
+            ("name:ru", &s["names"]["ru"]),
+            ("mission", &s["id"]),
+            ("start_date", &s["date"]),
+        ] {
+            if let Some(v) = text(v) {
+                attrs.set(key, v);
+            }
+        }
+        if let Some(k) = text(&s["kind"]) {
+            attrs.set("kind", format!("landing={k}"));
+        }
+        out.push(Feature {
+            id: number(&id),
+            class: Class::LANDING_SITE,
+            geometry: Geometry::Points(vec![at]),
+            attrs,
+        });
+    }
+    let tracks = missions["tracks"].as_array();
+    for t in tracks.into_iter().flatten() {
+        let lines: Vec<Vec<Coord>> = (t["lines"].as_array().into_iter().flatten())
+            .map(|l| {
+                l.as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(place)
+                    .collect()
+            })
+            .filter(|l: &Vec<Coord>| l.len() > 1)
+            .collect();
+        let Some(id) = text(&t["id"]).filter(|_| !lines.is_empty()) else {
+            continue;
+        };
+        let mut attrs = Attrs::default();
+        for key in ["mission", "kind"] {
+            if let Some(v) = text(&t[key]) {
+                let v = if key == "kind" {
+                    format!("track={v}")
+                } else {
+                    v
+                };
+                attrs.set(key, v);
+            }
+        }
+        out.push(Feature {
+            id: number(&format!("track {id}")),
+            class: Class::ROVER_TRACK,
+            geometry: Geometry::Lines(lines),
+            attrs,
+        });
+    }
+    out
+}
+
+/// What [`crate::science`] adds to a dataset.
+#[derive(Default)]
+pub struct Science {
+    pub layers: Vec<Layer>,
+    /// Other files: their names and texts, such as `objects.json`.
+    pub texts: Vec<(String, String)>,
+    /// Records of the registry that those files need: id and version.
+    pub sources: Vec<(String, String)>,
+}
+
+/// Builds everything that the sources allow and makes it a dataset. A run that
+/// was stopped is gone on with by the same call.
+pub fn build(o: &Options, science: Science, told: Told) -> Result<(PathBuf, Manifest)> {
+    let shelf = Shelf::open(o.sources)?;
+    let region = o.datasets.join(o.body.id);
+    let dir = region.join(o.version);
+    let work = match o.work {
+        Some(w) => w.join(format!("{}-{}", o.body.id, o.version)),
+        None => region.join(format!(".work-{}", o.version)),
+    };
+    let names_of = ["kk", "ru", "en"].map(str::to_owned);
+    let manifest = Manifest {
+        schema: manifest::SCHEMA,
+        id: o.body.id.into(),
+        version: o.version.into(),
+        body: Some(o.body.id.into()),
+        names: names_of
+            .into_iter()
+            .zip(o.names.map(str::to_owned))
+            .collect(),
+        bbox: [-180.0, -90.0, 180.0, 90.0],
+        min_zoom: 0,
+        max_zoom: 0,
+        created: manifest::now(),
+        sources: Vec::new(),
+        files: Default::default(),
+    };
+    let mut b = Builder::new(&dir, &work, manifest, told)?;
+
+    let (parts, files) = heights(&shelf, o.body)?;
+    let made = parts.iter().filter_map(|p| p.raster.made()).max();
+    b.source(record("lola", made.unwrap_or("0"))?);
+    let sources = Sources::new(parts, o.body, false)?;
+    b.terrain(&sources, o.terrain_zoom, &stamp(&files)?)?;
+    drop(sources);
+
+    for l in science.layers {
+        b.source(record(&l.info.source.id, &l.info.published)?);
+        b.layer(l)?;
+    }
+    for (id, version) in &science.sources {
+        b.source(record(id, version)?);
+    }
+    for (name, text) in &science.texts {
+        b.file(name, text, |p| write_text(p, text))?;
+    }
+
+    vectors(&mut b, &shelf)?;
+    if let (Some(planets), Some(turn)) = (
+        shelf.one("de440s.bsp"),
+        shelf.one("moon_pa_de440_200625.bpc"),
+    ) {
+        b.source(record("naif", "DE440")?);
+        let mut files = vec![planets.to_owned(), turn.to_owned()];
+        // The list of spacecraft and the answers of Horizons beside it.
+        let orbits = shelf.one("orbits.json").and_then(Path::parent);
+        files.extend(shelf.beside(orbits));
+        b.file("ephemeris.json", &stamp(&files)?, |out| {
+            let kernels =
+                ephemeris::Kernels::read(&std::fs::read(planets)?, &std::fs::read(turn)?)?;
+            let orbits = match orbits {
+                Some(dir) => ephemeris::orbits::read(dir, &kernels)?,
+                None => Vec::new(),
+            };
+            write_text(out, &ephemeris::build(&kernels, &orbits)?.to_string())
+        })?;
+        if let Some(dir) = orbits {
+            b.source(record("jpl-horizons", &day(&dir.join("orbits.json"))?)?);
+        }
+    }
+    let manifest = b.finish()?;
+    manifest::set_current(&region, o.version)?;
+    // Only a list of what is done is left there.
+    std::fs::remove_dir_all(&work)?;
+    Ok((dir, manifest))
+}
+
+/// Names, landing sites and tracks: tiles, cards and search.
+fn vectors(b: &mut Builder, shelf: &Shelf) -> Result<()> {
+    let gazetteer = shelf.all(|n| n.starts_with("MOON_NOMENCLATURE") && n.ends_with(".ZIP"));
+    let gazetteer = gazetteer
+        .first()
+        .context("no names: MOON_nomenclature_center_pts.zip")?;
+    let translated = shelf.one("moon-names-wikidata.json");
+    let mut files = vec![gazetteer.to_path_buf()];
+    files.extend(translated.map(Path::to_owned));
+
+    let body = b.body();
+    let list = names::read(gazetteer)?;
+    let other = translated.map(names::translations).transpose()?;
+    let known = registry::source("iau-nomenclature").context("no license record of the IAU")?;
+    // The gazetteer has no version: the newest approval tells its state.
+    let newest = list.iter().filter_map(|n| n.approved.as_deref()).max();
+    b.source(record(known.id, newest.unwrap_or("0"))?);
+    if let Some(p) = translated {
+        b.source(record("wikidata", &day(p)?)?);
+    }
+    let mut features = names::features(&list, &other.unwrap_or_default(), body, known.namespace);
+    ensure!(!features.is_empty(), "no names");
+    let mut text = stamp(&files)?;
+    if body.id == geocore::body::MOON.id {
+        let missions = missions::build()?;
+        features.extend(mission_features(&missions));
+        text += &missions.to_string();
+        let checked = missions["checked"].as_str().unwrap_or("0").to_owned();
+        // The other sources of the table stand in it, with their terms.
+        b.source(record("lroc", &checked)?);
+        b.file("missions.json", &text, |p| {
+            write_text(p, &missions.to_string())
+        })?;
+    }
+    text += "\nfeatures 1";
+    let meta = b.manifest.meta();
+    b.file("features.jgf", &text, |p| names::write(&features, p, &meta))?;
+    for frame in Frame::ALL {
+        let name = super::file_name("tiles", frame, "jgf");
+        let work = b.work.clone();
+        b.file(&name, &text, |p| {
+            names::tiles(&features, frame, p, &work, &meta)
+        })?;
+    }
+    let from = b.dir().join("features.jgf");
+    b.file("search.jgf", &text, |p| {
+        geosearch::build(&from, p, &meta, &|_, _| {}).map(drop)
+    })?;
+    b.manifest.max_zoom = names::MAX_ZOOM;
+    Ok(())
+}

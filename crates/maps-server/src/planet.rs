@@ -17,12 +17,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use tilepack::TileType;
-use tilepack::pmtiles;
+use tilepack::{pmtiles, tiles3d};
 
 pub mod measure;
 
 /// Photographs in the manifest: `photo-<name>`.
 const PHOTO: &str = "photo-";
+/// Sets of 3D Tiles in the manifest: `models-<id>.zip`.
+const MODELS: (&str, &str) = ("models-", ".zip");
 /// The largest JSON file, bytes.
 const MAX_JSON: u64 = 64 << 20;
 const MAX_LAYERS: usize = 256;
@@ -137,6 +139,8 @@ pub struct Planet {
     /// `layers.json` without what has no files.
     pub described: Vec<Value>,
     objects: BTreeMap<String, Box<RawValue>>,
+    /// 3D Tiles that somebody made or brought, by their ids.
+    pub models: BTreeMap<String, tiles3d::Set>,
     pub missions: Option<Whole>,
     pub ephemeris: Option<Whole>,
     /// From and to, as the file writes them.
@@ -214,6 +218,18 @@ impl Planet {
             }
             Ok(())
         });
+        let of = |name: &str| {
+            let id = name.strip_prefix(MODELS.0)?.strip_suffix(MODELS.1)?;
+            Some(id.to_owned())
+        };
+        let models: Vec<String> = m.files().filter_map(|f| of(f.0)).collect();
+        for id in models {
+            open(&format!("{}{id}{}", MODELS.0, MODELS.1), &mut |path, _| {
+                let set = tiles3d::Set::open(path)?;
+                p.models.insert(id.clone(), set);
+                Ok(())
+            });
+        }
         open("missions.json", &mut |path, sum| {
             let json = json_file(path)?;
             let _: BTreeMap<String, &RawValue> = serde_json::from_slice(&json)?;

@@ -1,6 +1,8 @@
 //! Known sources with their licenses. A source that is not listed here cannot
 //! be downloaded or built from: unclear rights are a reason to refuse.
 
+#[path = "moon.rs"]
+pub mod moon;
 #[path = "regions.rs"]
 mod regions;
 
@@ -185,6 +187,24 @@ pub const SOURCES: &[Source] = &[
     GEONAMES,
     WIKIDATA,
     crate::cldr::SOURCE,
+    moon::LOLA,
+    moon::LROC,
+    moon::MOON_KIT,
+    moon::DIVINER,
+    moon::LEND,
+    moon::GRAIL,
+    moon::LUNAR_PROSPECTOR,
+    moon::LRO_MOSAICS,
+    moon::SLDEM,
+    moon::MOON_GEOLOGY,
+    moon::IAU_NAMES,
+    moon::ICE_FAVORABILITY,
+    moon::ICE_SHADOWS,
+    moon::DIVINER_MINERALS,
+    moon::NAIF,
+    moon::HORIZONS,
+    moon::LRV_REPORT,
+    moon::APOLLO_17,
 ];
 
 /// What a license lets us do with a single record or file.

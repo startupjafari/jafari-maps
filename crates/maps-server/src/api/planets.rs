@@ -38,6 +38,16 @@ fn installed(app: &App, body: &str) -> ApiResult<Arc<Dataset>> {
     app.catalog.planet(body).ok_or_else(unknown_dataset)
 }
 
+/// The current version or the one before.
+fn version_of(app: &App, body: &str, version: &str) -> ApiResult<Arc<Dataset>> {
+    let d = installed(app, body)?;
+    app.catalog
+        .version(&d.manifest.id, version)
+        .and_then(Result::ok)
+        .filter(|v| v.manifest.body() == d.manifest.body())
+        .ok_or_else(unknown_version)
+}
+
 fn of(d: &Dataset) -> ApiResult<&Planet> {
     d.planet.as_ref().ok_or_else(ApiError::not_found)
 }
@@ -51,6 +61,7 @@ pub async fn planet(State(app): Shared, Path(body): Path<String>) -> ApiResult<J
         "body": { "id": b.id, "radius": b.radius, "crs": b.crs },
         "dataset": d.info(),
         "layers": p.described,
+        "models": p.models.keys().collect::<Vec<_>>(),
         "missions": p.missions.is_some(),
         "ephemeris": term.map(|(from, to)| json!({ "from": from, "to": to })),
     })))
@@ -64,13 +75,7 @@ pub async fn layer_tile(
     headers: HeaderMap,
 ) -> ApiResult<Response> {
     let frame = Frame::by_id(&frame).ok_or_else(geo::bad_frame)?;
-    let d = installed(&app, &body)?;
-    let d = app
-        .catalog
-        .version(&d.manifest.id, &version)
-        .and_then(Result::ok)
-        .filter(|v| v.manifest.body() == d.manifest.body())
-        .ok_or_else(unknown_version)?;
+    let d = version_of(&app, &body, &version)?;
     let tile = TileId::new(z, x, y).ok_or_else(geo::no_such_tile)?;
     let layer = of(&d)?.layer(&id).ok_or_else(ApiError::not_found)?;
     let pictures = layer.pictures(frame).filter(|p| p.has_zoom(z));
@@ -89,6 +94,35 @@ pub async fn layer_tile(
     let found = found.map_err(|e| corrupted(&d, "pictures of a layer", e))?;
     let (bytes, kind) = found.map_or((None, ""), |(b, k)| (Some(b), k));
     Ok(geo::answer(&app, &headers, &etag, bytes, kind))
+}
+
+/// A file of a set of 3D Tiles; its `tileset.json` names the others.
+pub async fn model(
+    State(app): Shared,
+    Path((body, id, version, file)): Path<(String, String, String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let d = version_of(&app, &body, &version)?;
+    let set = of(&d)?.models.get(&id).ok_or_else(ApiError::not_found)?;
+    let sum = set.etag(&file).ok_or_else(ApiError::not_found)?;
+    let etag = format!("\"{sum:x}\"");
+    if none_match(&headers, &etag) {
+        return Ok(geo::answer(&app, &headers, &etag, None, ""));
+    }
+    let shared = d.clone();
+    let work = move || {
+        shared
+            .planet
+            .as_ref()?
+            .models
+            .get(&id)
+            .map(|s| s.get(&file))
+    };
+    let found = app.tile_pool.run(work).await?;
+    let found = found.ok_or_else(ApiError::not_found)?;
+    let found = found.map_err(|e| corrupted(&d, "3D Tiles", e))?;
+    let (bytes, kind) = found.ok_or_else(ApiError::not_found)?;
+    Ok(geo::answer(&app, &headers, &etag, Some(bytes.into()), kind))
 }
 
 #[derive(Deserialize)]

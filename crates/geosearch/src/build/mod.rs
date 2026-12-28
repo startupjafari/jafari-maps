@@ -673,6 +673,8 @@ fn place_rank(p: &Signs) -> f64 {
         Class::HAMLET => 0.22,
         Class::PEAK => 0.12 + unit(p.ele / 7000.0) * 0.2,
         Class::MOUNTAIN_PASS => 0.15,
+        // From 1 km to 3000 km.
+        c if c.is_landform() => 0.16 + 0.13 * (p.size / 1000.0).max(1.0).log10(),
         _ => 0.16,
     };
     // Each tenfold growth of the population adds the same amount.

@@ -8,8 +8,9 @@ use geocore::mercator::WorldPoint;
 use geocore::{Class, Coord, Feature, FeatureId, Frame, Geometry, SourceKind, TileId};
 use geoformat::raster::{BLOBS, CELLS, HeightTile, SAMPLES};
 use geoformat::{ContainerWriter, FileKind};
-use tilepack::TileType;
+use tilepack::grid::Grids;
 use tilepack::pmtiles::{Options, Writer};
+use tilepack::{TileType, tiles3d};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot really";
 /// Middle, radius and depth of the crater; its rim is 800 m above the plain.
@@ -201,6 +202,13 @@ fn build_moon(data: &Path, id: &str, version: &str) -> std::path::PathBuf {
     std::fs::write(dir.join("missions.json"), r#"{"landings":[],"tracks":[]}"#).unwrap();
     let sky = json!({"from": "2026-01-01T00:00:00Z", "to": "2027-01-01T00:00:00Z", "sun": []});
     std::fs::write(dir.join("ephemeris.json"), sky.to_string()).unwrap();
+    let relief = Grids::open(
+        &MOON,
+        &[(Frame::Main, &dir.join("terrain.jgf"))],
+        (1.0, 0.0),
+    );
+    let part = [20.0, 70.0, 40.0, 80.0];
+    tiles3d::export(&dir.join("models-pole.zip"), &relief.unwrap(), part, 2).unwrap();
     features(&dir.join("features.jgf"));
     let search = dir.join("search.jgf");
     geosearch::build(&dir.join("features.jgf"), &search, "{}", &|_, _| ()).unwrap();
@@ -561,6 +569,25 @@ async fn cards_photographs_and_files() {
     let r = c.get("/api/v1/planets/moon/photos/page.png").await;
     assert_eq!(r.code(), "data_corrupted");
 
+    let url = "/api/v1/planets/moon/models/pole/1";
+    let set = c.get(&format!("{url}/tileset.json")).await;
+    assert_eq!(set.json()["root"]["content"]["uri"], "0.glb");
+    let glb = c.get(&format!("{url}/0.glb")).await;
+    assert_eq!(
+        (glb.status, glb.header("content-type")),
+        (200, "model/gltf-binary")
+    );
+    tilepack::tiles3d::check_glb(&glb.body).unwrap();
+    for path in [
+        "pole/1/a/b.glb",
+        "pole/1/..%2F..%2Fmanifest.json",
+        "pole/2/0.glb",
+        "none/1/0.glb",
+    ] {
+        let r = c.get(&format!("/api/v1/planets/moon/models/{path}")).await;
+        assert_eq!(r.status, 404, "{path}");
+    }
+
     let r = c.get("/api/v1/planets/moon/missions").await;
     assert_eq!(r.json(), json!({"landings": [], "tracks": []}));
     let mut packed = s.client().header("accept-encoding", "gzip");
@@ -616,7 +643,8 @@ async fn a_damaged_version_never_replaces_a_sound_one() {
         p["dataset"]["version"].as_str().unwrap().to_owned()
     };
     type Harm = fn(&Path);
-    let harms: [Harm; 6] = [
+    let harms: [Harm; 7] = [
+        |d| std::fs::write(d.join("models-pole.zip"), "PK").unwrap(),
         |d| std::fs::write(d.join("heat-main.pmtiles"), b"PMTiles\x03 and no more").unwrap(),
         |d| std::fs::remove_file(d.join("heat-north.pmtiles")).unwrap(),
         |d| std::fs::remove_file(d.join("heat-main.values.jgf")).unwrap(),

@@ -42,7 +42,7 @@ fn openapi_matches_router() {
     let yaml = include_str!("../../../../docs/openapi.yaml");
     let mut documented = operations(yaml);
     for r in routes() {
-        let key = (r.method.to_string(), r.path.to_owned());
+        let key = (r.method.to_string(), r.path.replace("{*", "{"));
         let text = documented
             .remove(&key)
             .unwrap_or_else(|| panic!("{key:?} is not in docs/openapi.yaml"));

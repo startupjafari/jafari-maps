@@ -163,7 +163,10 @@ fn operation(method: &str, uri: &str) -> Option<(String, &'static Value)> {
     let parts: Vec<_> = path.split('/').collect();
     let fits = |t: &str| {
         let t: Vec<_> = t.split('/').collect();
-        t.len() == parts.len() && t.iter().zip(&parts).all(|(t, p)| t == p || t.contains('{'))
+        // Whatever is left of the path is one parameter there.
+        let rest = t.last() == Some(&"{file}") && t.len() < parts.len();
+        (rest || t.len() == parts.len())
+            && t.iter().zip(&parts).all(|(t, p)| t == p || t.contains('{'))
     };
     let all = SPEC["paths"].as_object().unwrap();
     // As in the router, an exact word is better than a parameter.

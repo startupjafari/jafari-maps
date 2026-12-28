@@ -233,6 +233,12 @@ fn main_routes() -> Vec<Route> {
             planets::layer_tile,
         ),
         route(
+            GET,
+            "/api/v1/planets/{body}/models/{id}/{version}/{*file}",
+            tiles,
+            planets::model,
+        ),
+        route(
             POST,
             "/api/v1/planets/{body}/values",
             heights,
