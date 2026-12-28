@@ -584,6 +584,18 @@ impl Labels {
         self.labels.clear();
     }
 
+    /// The same places in another frame of the body, see [`crate::overlay::Overlays::turn`].
+    /// Names along lines are laid anew.
+    pub fn turn(&mut self, f: &dyn Fn(World) -> World) {
+        self.labels.retain_mut(|l| match &mut l.anchor {
+            Anchor::Point(w) => {
+                *w = f(*w);
+                true
+            }
+            Anchor::Line { .. } => false,
+        });
+    }
+
     pub fn count(&self) -> usize {
         self.labels.iter().filter(|l| l.shown).count()
     }

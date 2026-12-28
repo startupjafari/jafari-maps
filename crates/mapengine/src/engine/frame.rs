@@ -16,7 +16,7 @@ use std::sync::Arc;
 const PLACE_EVERY: f64 = 180.0;
 
 /// Pictures may take this part of the budget, on top of it.
-const PICTURE_SHARE: usize = 4;
+pub(super) const PICTURE_SHARE: usize = 4;
 
 impl Engine {
     /// Identity of everything that lies on the ground, see
@@ -48,7 +48,7 @@ impl Engine {
 
     /// A motion that comes to an end.
     fn gliding(&self) -> bool {
-        self.animation.is_some() || self.inertia.is_some() || self.led()
+        self.animation.is_some() || self.voyage.is_some() || self.inertia.is_some() || self.led()
     }
 
     /// False when the picture on the screen is up to date.
@@ -68,6 +68,14 @@ impl Engine {
             self.clear();
             if a.finished(now) {
                 self.animation = None;
+            }
+            self.dirty = true;
+        }
+        if let Some(v) = self.voyage {
+            self.go(v.at(now));
+            self.clear();
+            if v.finished(now) {
+                self.voyage = None;
             }
             self.dirty = true;
         }
@@ -100,6 +108,8 @@ impl Engine {
         let ms = (now - self.last).clamp(0.0, 100.0) as f32;
         self.last = now;
         self.advance(now, f64::from(ms));
+        self.settle_frame();
+        let light = self.light();
         self.frame += 1;
         self.dirty = false;
 
@@ -127,7 +137,8 @@ impl Engine {
         self.paint(&pieces);
         let shown_pictures =
             self.pictures
-                .update(&view, self.sun, self.frame, self.budget / PICTURE_SHARE);
+                .update(&view, light, self.frame, self.budget / PICTURE_SHARE);
+        let caps = self.tend_other_frame(&view);
 
         let turning = self.overlays.animate(&view, ms, self.reduced_motion);
         let moved = self.placed_view != Some(self.camera);
@@ -167,7 +178,7 @@ impl Engine {
         let context = Context {
             view: &view,
             look: &self.look,
-            sun: self.sun,
+            sun: light,
             growth: self.growth() as f32,
             profile: self.profile,
             reduced_motion: self.reduced_motion,
@@ -243,7 +254,9 @@ impl Engine {
             .collect();
         let relief_lines = relief.as_ref().map_or(&[][..], |r| &r.contours[..]);
         let seen = Seen::new(&view, &rows, growth, &drawn, relief_lines);
-        let frame = Frame {
+        let mut frame = Frame {
+            caps: false,
+            other: None,
             relief,
             view: &view,
             look: &self.look,
@@ -275,10 +288,14 @@ impl Engine {
             sheets: self.pictures.sheets(&shown_pictures),
             compare: self.compare,
             marks: &self.marks,
-            sun: self.sun,
+            sun: light,
             time: self.ambient_ms / 1000.0,
             profile: self.profile,
         };
+        frame.other = caps
+            .as_ref()
+            .zip(self.planet.as_ref())
+            .and_then(|(c, p)| Some(Box::new(p.draw_caps(c, &frame)?)));
         self.renderer.draw(&frame, &mut self.effects, target, size);
         // The first time that the whole map is there and stands.
         if !self.warm && self.relief.surface && self.terrain.is_some() && self.idle() {
@@ -300,5 +317,6 @@ impl Engine {
             && self.terrain_wanted.is_empty()
             && self.contours_wanted.is_empty()
             && self.pictures.complete()
+            && self.caps_complete()
     }
 }

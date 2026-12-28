@@ -6,7 +6,7 @@ use crate::camera::{Camera, View, World, smoothstep};
 use crate::cover::Piece;
 use crate::prepare::Prepared;
 use crate::relief::{self, Relief, Store};
-use crate::terrain::{Terrain, prepare_terrain};
+use crate::terrain::Terrain;
 use geocore::TileId;
 use std::sync::Arc;
 
@@ -34,8 +34,13 @@ impl Engine {
             return 0.0;
         }
         smoothstep(0.0, 1.0, f64::from(self.surface))
-            * smoothstep(SURFACE_ZOOM.0, SURFACE_ZOOM.1, c.zoom)
+            * smoothstep(SURFACE_ZOOM.0, SURFACE_ZOOM.1, self.ground_zoom(c))
             * smoothstep(SURFACE_PITCH.0, SURFACE_PITCH.1, c.pitch)
+    }
+
+    /// The zoom at which the Earth would be seen as near as this body is.
+    fn ground_zoom(&self, c: &Camera) -> f64 {
+        c.zoom + self.space().nearer()
     }
 
     /// Describes the same picture by the ground in the middle of the screen:
@@ -55,7 +60,7 @@ impl Engine {
             zoom: self.camera.zoom + closer,
             ..self.camera
         };
-        let c = wish.sanitized(&self.viewport, self.projection);
+        let c = wish.sanitized(&self.viewport, self.space());
         if (c.zoom - wish.zoom).abs() > 1e-9
             || (c.pitch - wish.pitch).abs() > 1e-9
             || (c.center.y - wish.center.y).abs() > 1e-12
@@ -218,7 +223,7 @@ impl Engine {
 
     /// A blob as the server sent it; prepared on this thread.
     pub fn terrain_blob(&mut self, id: TileId, blob: &[u8]) -> geoformat::Result<()> {
-        match prepare_terrain(id, blob) {
+        match self.heights(id, blob) {
             Ok(t) => {
                 self.terrain_ready(id, Some(t));
                 Ok(())
@@ -317,26 +322,19 @@ impl Engine {
 
     /// Slopes look flat on small maps, where each cell is an average.
     pub(super) fn exaggeration(&self) -> f32 {
-        let small = ((12.0 - self.camera.zoom).clamp(0.0, 9.0) * 0.28).exp2();
+        let small = ((12.0 - self.ground_zoom(&self.camera)).clamp(0.0, 9.0) * 0.28).exp2();
         // Light falls on the shape that is seen.
         (small * (1.0 + (self.stretch - 1.0) * self.lift(&self.camera))) as f32
     }
 
     /// Averages of large cells say nothing about a slope.
     pub(super) fn slope_strength(&self) -> f32 {
-        self.slopes * smoothstep(SLOPE_ZOOM.0, SLOPE_ZOOM.1, self.camera.zoom) as f32
+        self.slopes * smoothstep(SLOPE_ZOOM.0, SLOPE_ZOOM.1, self.ground_zoom(&self.camera)) as f32
     }
 
     /// Terrain textures on the GPU.
     pub fn terrain_bytes(&self) -> usize {
-        self.terrain
-            .iter()
-            .flat_map(|t| t.tiles.values())
-            .map(|s| match s {
-                relief::Slot::Ready(h) => h.gpu.as_ref().map_or(0, |g| g.bytes),
-                relief::Slot::Empty => 0,
-            })
-            .sum()
+        self.terrain.as_ref().map_or(0, Store::gpu_bytes)
     }
 
     /// Moves the switches of the relief; true while they are on their way.
@@ -381,6 +379,6 @@ impl Engine {
             .map_or(0.0, |g| (g.lift / self.stretch) as f32);
         let on = self.shade.max(0.6 * lift);
         // Streets need calm ground, and the data has no more to say there.
-        on * (1.0 - 0.5 * smoothstep(13.5, 17.0, self.camera.zoom) as f32)
+        on * (1.0 - 0.5 * smoothstep(13.5, 17.0, self.ground_zoom(&self.camera)) as f32)
     }
 }

@@ -463,6 +463,30 @@ impl Overlays {
         }
     }
 
+    /// The same places in another frame of the body. `f` tells where one place
+    /// is there.
+    pub fn turn(&mut self, f: &dyn Fn(World) -> World) {
+        for e in &mut self.entries {
+            for part in &mut e.overlay.parts {
+                for i in 0..part.len() {
+                    part[i] = f(part[i]);
+                    // Where the world ends the line goes on beside it.
+                    if i > 0 && e.overlay.kind != OverlayKind::Points {
+                        part[i].x -= (part[i].x - part[i - 1].x).round();
+                    }
+                }
+            }
+            if e.overlay.kind == OverlayKind::Fill {
+                e.mesh = mesh(&e.overlay);
+            }
+            if let Some((c, nodes)) = &mut e.clusters {
+                *nodes = cluster::build(&e.overlay.parts.concat(), &e.styles.counts, c);
+            }
+            e.stage.renew();
+        }
+        self.changed = true;
+    }
+
     /// Looks of single parts; comes before [`Overlays::cluster`].
     pub fn style(&mut self, id: &str, styles: Styles) {
         if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) {
@@ -530,7 +554,7 @@ impl Overlays {
         let reach = view.viewport.width.max(view.viewport.height);
         let fits = old.is_some_and(|o| {
             let d = view.local(o.anchor);
-            let dz = view.camera.zoom - o.zoom;
+            let dz = view.tile_zoom - o.zoom;
             (-0.7..1.0).contains(&dz)
                 && d[0].hypot(d[1]) < reach * 2.0
                 && o.curved == (view.globe > 0.0)
@@ -541,7 +565,7 @@ impl Overlays {
         self.changed = false;
         let mut b = Built {
             anchor: view.camera.center,
-            zoom: view.camera.zoom,
+            zoom: view.tile_zoom,
             curved: view.globe > 0.0,
             ..Built::default()
         };

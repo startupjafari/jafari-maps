@@ -96,6 +96,12 @@ struct Targets {
     depth: wgpu::TextureView,
 }
 
+struct Other {
+    globals: wgpu::Buffer,
+    draws: Stream,
+    group: wgpu::BindGroup,
+}
+
 pub struct Renderer {
     gpu: Gpu,
     shader: wgpu::ShaderModule,
@@ -112,6 +118,8 @@ pub struct Renderer {
     globals: wgpu::Buffer,
     rows: wgpu::Buffer,
     draws: Stream,
+    /// Uniforms of [`Frame::other`].
+    other: Option<Other>,
     atlas: wgpu::Texture,
     quads: Stream,
     strokes: Stream,
@@ -143,6 +151,11 @@ pub struct Frame<'a> {
     /// Seconds the background has moved.
     pub time: f64,
     pub profile: Profile,
+    /// Only the circles that the tiles of the other frame leave out, see
+    /// `beyond` in `common.wgsl`.
+    pub caps: bool,
+    /// The same ground in another frame of the body: what this one cannot show.
+    pub other: Option<Box<Frame<'a>>>,
 }
 
 /// Cells of the pieces of a frame that can be on the screen.
@@ -327,6 +340,7 @@ impl Renderer {
             globals,
             rows,
             draws,
+            other: None,
             atlas,
             quads: stream(vertex, 1 << 16),
             strokes: stream(vertex, 1 << 12),
@@ -564,18 +578,17 @@ impl Renderer {
             .queue
             .write_buffer(&self.rows, 0, bytemuck::cast_slice(f.rows));
 
-        let slots = Self::slots(f);
-        let stride = self.gpu.stride as usize;
-        let mut raw = vec![0u8; slots.len() * stride];
-        for (chunk, s) in raw.chunks_exact_mut(stride).zip(&slots) {
-            chunk[..size_of::<DrawData>()].copy_from_slice(bytemuck::bytes_of(s));
-        }
+        let raw = self.packed(&Self::slots(f));
         if self.draws.write(&self.gpu.device, &self.gpu.queue, &raw) {
             self.gpu.group = self.group_for(&self.globals);
             if let Some(mut r) = self.raised.take() {
                 r.groups = r.globals.iter().map(|g| self.group_for(g)).collect();
                 self.raised = Some(r);
             }
+        }
+
+        if let Some(o) = &f.other {
+            self.write_other(o);
         }
 
         let quads = self.write_quads(f);
@@ -642,6 +655,17 @@ impl Renderer {
                 );
             };
             add(Stage::Sky, &mut pass);
+            if let (Some(o), Some(own)) = (&f.other, &self.other) {
+                let slopes = Slopes {
+                    shade: o.relief.as_ref().map(|_| &self.shading().pipeline),
+                    classes: self.slopes.as_ref(),
+                };
+                let onto = Onto {
+                    group: &own.group,
+                    ..onto
+                };
+                self.flat_layers(&mut pass, o, &self.layers, slopes, &onto);
+            }
             match (&self.raised, &f.relief) {
                 (Some(r), Some(relief)) if raised => {
                     onto.cut.each(&mut pass, |pass, half| {
@@ -677,6 +701,43 @@ impl Renderer {
         self.gpu.queue.submit([encoder.finish()]);
     }
 
+    /// Uniforms of the draws, one after another as the GPU wants them.
+    fn packed(&self, slots: &[DrawData]) -> Vec<u8> {
+        let stride = self.gpu.stride as usize;
+        let mut raw = vec![0u8; slots.len() * stride];
+        for (chunk, s) in raw.chunks_exact_mut(stride).zip(slots) {
+            chunk[..size_of::<DrawData>()].copy_from_slice(bytemuck::bytes_of(s));
+        }
+        raw
+    }
+
+    fn write_other(&mut self, f: &Frame) {
+        let raw = self.packed(&Self::slots(f));
+        let globals = self.globals(f, 0.0);
+        let mut own = self.other.take().unwrap_or_else(|| {
+            let device = &self.gpu.device;
+            let globals = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("other frame"),
+                size: size_of::<Globals>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let size = u64::from(self.gpu.stride) * 32;
+            let draws = Stream::new(device, wgpu::BufferUsages::UNIFORM, size);
+            Other {
+                group: self.group_with(&globals, &draws),
+                globals,
+                draws,
+            }
+        });
+        let queue = &self.gpu.queue;
+        queue.write_buffer(&own.globals, 0, bytemuck::bytes_of(&globals));
+        if own.draws.write(&self.gpu.device, queue, &raw) {
+            own.group = self.group_with(&own.globals, &own.draws);
+        }
+        self.other = Some(own);
+    }
+
     /// Pipelines for buildings with colours of their own.
     fn make_painted(&mut self) {
         let (gpu, shader) = (&self.gpu, &self.shader);
@@ -690,12 +751,16 @@ impl Renderer {
     }
 
     fn group_for(&self, globals: &wgpu::Buffer) -> wgpu::BindGroup {
+        self.group_with(globals, &self.draws)
+    }
+
+    fn group_with(&self, globals: &wgpu::Buffer, draws: &Stream) -> wgpu::BindGroup {
         Self::group(
             &self.gpu.device,
             &self.gpu.layout,
             globals,
             &self.rows,
-            &self.draws.buffer,
+            &draws.buffer,
             &self.atlas,
         )
     }
