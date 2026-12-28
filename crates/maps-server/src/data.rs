@@ -10,7 +10,7 @@ use crate::features::FeatureIndex;
 use crate::made::Made;
 use crate::planet::Planet;
 use crate::store::AuditEvent;
-use crate::terrain::{TerrainInfo, TerrainSet};
+use crate::terrain::{MaxZooms, TerrainInfo, TerrainSet};
 use crate::world::{self, World};
 use anyhow::{Context, bail, ensure};
 use bytes::Bytes;
@@ -371,6 +371,15 @@ impl Dataset {
                     .planet
                     .as_ref()
                     .map_or(&[], |p| frames(true, p.terrain.iter().map(|t| t.0))),
+                max_zooms: self.planet.as_ref().map(|p| {
+                    let of = |f| p.terrain.iter().find(|s| s.0 == f);
+                    let zoom = |f| of(f).map(|s| s.1.info.max_zoom);
+                    MaxZooms {
+                        main: t.info.max_zoom,
+                        north: zoom(Frame::North),
+                        south: zoom(Frame::South),
+                    }
+                }),
                 ..t.info
             }),
             profiles: self
