@@ -941,6 +941,7 @@ mod tests {
             deflate: true,
             predictor: true,
             nodata: None,
+            most: MAX_HEIGHT,
             blocks: vec![(0, bomb.len())],
             origin: (0.0, 0.0),
             step: (0.1, 0.1),

@@ -19,12 +19,15 @@ struct Meta {
     max_zoom: u8,
 }
 
+/// By the number of the set and the tile.
+type Kept = HashMap<(usize, u64), Option<Arc<HeightTile>>>;
+
 pub struct Grids {
     body: &'static Body,
     sets: Vec<(Frame, Container, u8)>,
     scale: f64,
     offset: f64,
-    kept: Mutex<HashMap<(usize, u64), Option<Arc<HeightTile>>>>,
+    kept: Mutex<Kept>,
 }
 
 impl Grids {
