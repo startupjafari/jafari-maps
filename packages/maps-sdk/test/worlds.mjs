@@ -47,6 +47,9 @@ async function open(query = '', { size = [1000, 650], reduced = false, touch = f
   page.errors = [];
   page.on('pageerror', (e) => page.errors.push(String(e)));
   page.on('console', (m) => m.type() === 'error' && page.errors.push(m.text()));
+  page.waiting = new Set();
+  page.on('request', (r) => page.waiting.add(r));
+  for (const e of ['requestfinished', 'requestfailed']) page.on(e, (r) => page.waiting.delete(r));
   page.outside = [];
   page.on('request', (r) => new URL(r.url()).hostname === '127.0.0.1' || r.url().startsWith('blob:') || page.outside.push(r.url()));
   let gate = Promise.resolve();
@@ -72,12 +75,17 @@ async function open(query = '', { size = [1000, 650], reduced = false, touch = f
   return page;
 }
 const seen = (page) => page.waitForFunction(() => window.map.neighbour(), null, { timeout: 60_000 });
-const rest = (page) => page.waitForFunction(() => {
-  const d = window.map.stats().drawn;
-  const same = d === window.drawn;
-  window.drawn = d;
-  return same;
-}, null, { timeout: 60_000, polling: 700 });
+/** Nothing is on its way and nothing is drawn any more. */
+async function rest(page) {
+  const until = Date.now() + 60_000;
+  for (let still = 0, last = -1; still < 3; ) {
+    if (Date.now() > until) throw new Error('the map never rests');
+    await page.waitForTimeout(350);
+    const drawn = await page.evaluate(() => window.map.stats().drawn);
+    still = drawn === last && page.waiting.size === 0 ? still + 1 : 0;
+    last = drawn;
+  }
+}
 const arrived = (page) => page.waitForFunction(() => window.arrived, null, { timeout: 90_000 }).then(() => page.evaluate(() => window.arrived));
 const shot = (page, name) => shots && page.screenshot({ path: join(shots, `${backend}-${name}.png`) });
 const spot = (page) => page.evaluate(() => window.map.neighbour());
