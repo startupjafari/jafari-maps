@@ -58,14 +58,23 @@ export function useLoad<T>(key: string | null, load: (signal: AbortSignal) => Pr
 export const CAPABILITIES = ['tiles', 'search', 'routing', 'terrain'] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 
+/** The body a dataset is of. The server names it, the SDK also knows its radius; without either it is the Earth. */
+export function bodyOf(d: DatasetInfo): string {
+  const { body } = d as { body?: string | { id: string } | null };
+  return (typeof body === 'string' ? body : body?.id) || 'earth';
+}
+
 interface DatasetsState {
+  /** Of the Earth. */
   list: DatasetInfo[] | null;
+  /** Of other bodies, features/planet. */
+  bodies: DatasetInfo[];
   current: DatasetInfo | null;
   /** What to show first when the address does not say. */
   home: Bounds | null;
   error: ApiError | null;
 }
-export const datasets = createStore<DatasetsState>({ list: null, current: null, home: null, error: null });
+export const datasets = createStore<DatasetsState>({ list: null, bodies: [], current: null, home: null, error: null });
 export const useDataset = () => useStore(datasets, (s) => s.current);
 export const can = (d: DatasetInfo | null, c: Capability) => !!d?.capabilities?.includes(c);
 
@@ -105,7 +114,9 @@ export async function loadDatasets(wanted: string | null) {
   const first = early;
   early = null;
   try {
-    const list = await (first?.list.catch(() => getDatasets()) ?? getDatasets());
+    const all = await (first?.list.catch(() => getDatasets()) ?? getDatasets());
+    const list = all.filter((d) => bodyOf(d) === 'earth');
+    datasets.set({ bodies: all.filter((d) => bodyOf(d) !== 'earth') });
     const usable = list.filter((d) => can(d, 'tiles'));
     const named = usable.find((d) => d.id === wanted);
     const whole = usable.find(isWorld);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY, type Nav, nav, parse, serialize } from './nav';
+import { EMPTY, go, type Nav, nav, parse, serialize, toBody } from './nav';
 
 const round = (n: Partial<Nav>) => parse(serialize({ ...EMPTY, ...n }));
 
@@ -98,5 +98,32 @@ describe('links', () => {
   it('clamp what the engine cannot take', () => {
     expect(parse('#at=43,76,99,-90,200').camera).toEqual({ center: [76, 43], zoom: 22, bearing: 270, pitch: 70 });
     expect(parse(`#via=${Array(100).fill('43,76').join(';')}`).via).toHaveLength(25);
+  });
+});
+
+describe('another body', () => {
+  it('has an address of its own, without what is of the Earth', () => {
+    const n: Partial<Nav> = { body: 'moon', camera: { center: [30.77, 20.19], zoom: 5.5, bearing: 10, pitch: 40 }, bodyLayers: { 'lro-wac': null, ice: 40 }, time: Date.parse('2026-12-28T12:00:00Z'), panel: 'object', object: 'n12', layers: { water: false }, via: [[1, 2], [3, 4]] };
+    const url = serialize({ ...EMPTY, ...n });
+    expect(url).toBe('#body=moon&at=20.19,30.77,5.5,10,40&pl=lro-wac,ice:40&t=2026-12-28T12:00Z&p=object&po=n12');
+    expect(parse(url)).toMatchObject({ body: 'moon', bodyLayers: n.bodyLayers, time: n.time, object: 'n12', panel: 'object', layers: {} });
+    expect(parse('#body=moon&t=off&flat=1')).toMatchObject({ time: 'off', flat: true });
+  });
+  it('opens nothing it does not have, and drops what is wrong', () => {
+    expect(parse('#body=moon&p=route&pl=../x,ice:400&t=soon&po=<b>')).toMatchObject({ body: 'moon', panel: null, bodyLayers: { ice: null }, time: null, object: null });
+    expect(parse('#body=earth&p=about')).toMatchObject({ body: null, panel: 'about' });
+    expect(parse('#body=..%2F&p=about').body).toBeNull();
+    expect(parse('#p=missions').panel).toBeNull();
+  });
+  it('gives the Earth back as it was left', () => {
+    const camera = { center: [76.9, 43.2] as [number, number], zoom: 12, bearing: 0, pitch: 0 };
+    go({ ...EMPTY, camera, panel: 'layers', layers: { banks: true }, via: [[1, 2], null] });
+    toBody('moon');
+    expect(location.hash).toBe('#body=moon');
+    go({ camera: { center: [0, 0], zoom: 2, bearing: 0, pitch: 0 }, panel: 'about' });
+    toBody(null);
+    expect(nav.get()).toMatchObject({ body: null, camera, panel: 'layers', layers: { banks: true }, via: [[1, 2], null] });
+    expect(location.hash).toBe('#at=43.2,76.9,12&l=banks&p=layers');
+    go(EMPTY);
   });
 });

@@ -6,6 +6,7 @@ import type {
   LngLat,
   MapError,
   MapPointerEvent,
+  MapStyle,
   Overlay,
   Padding,
 } from '@jafari/maps';
@@ -60,8 +61,16 @@ interface Handlers {
   contextmenu(e: MapPointerEvent): void;
 }
 
+/** A map of another body: what is said here takes the place of all that is of the Earth. */
+export interface OtherBody {
+  /** Where it opens when the address does not say. */
+  camera: Camera;
+  style: MapStyle;
+  set(map: JafariMap): void;
+}
+
 /** Loads the engine and creates the map. Returns the teardown. */
-export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Handlers, home: Bounds = frameOf(dataset)): () => void {
+export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Handlers, home: Bounds = frameOf(dataset), other?: OtherBody): () => void {
   let gone = false;
   let map: JafariMap | null = null;
   const off: (() => void)[] = [];
@@ -71,7 +80,7 @@ export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Ha
   const start = nav.get().camera;
   // Searches ask for the centre before the engine is there, or when it never will be.
   const [west, south, east, north] = home;
-  const earth = !start && east - west >= 359 ? earthAt(Math.min(container.clientWidth, container.clientHeight)) : null;
+  const earth = other ? (start ? null : other.camera) : !start && east - west >= 359 ? earthAt(Math.min(container.clientWidth, container.clientHeight)) : null;
   cameraStore.set(start ? { ...cameraStore.get(), ...start } : earth ?? { center: [(west + east) / 2, (south + north) / 2], zoom: Math.log2(360 / (east - west)), bearing: 0, pitch: 0 });
   (async () => {
     const { createMap } = await import('@jafari/maps');
@@ -82,7 +91,7 @@ export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Ha
       dataset,
       // Ours stays in view above the sheet on a phone.
       attribution: false,
-      style: resolved.get().style,
+      style: other?.style ?? resolved.get().style,
       profile: auto.learnt.profile,
       language: s.language,
       ...(start ?? earth ?? {}),
@@ -90,12 +99,15 @@ export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Ha
     if (gone) return m.destroy();
     map = m;
     if (!start && !earth) m.fitBounds(home, { padding: framing(32) });
-    m.setBuildings3d(true);
-    m.setDisputedBorders('dashed');
-    // Always the Earth itself: closer to the ground the engine makes it flat.
-    m.setProjection('globe');
+    if (other) other.set(m);
+    else {
+      m.setBuildings3d(true);
+      m.setDisputedBorders('dashed');
+      // Always the Earth itself: closer to the ground the engine makes it flat.
+      m.setProjection('globe');
+    }
     if (earth) m.jumpTo(earth);
-    if (dataset.terrain) m.setRelief({ shading: true, contours: true, surface: true, slopes: true });
+    if (dataset.terrain && !other) m.setRelief({ shading: true, contours: true, surface: true, slopes: true });
     cameraStore.set(m.camera());
     off.push(
       watchQuality(m, auto),
@@ -118,7 +130,7 @@ export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Ha
         if (error.code === 'unsupported') mapState.set({ error });
       }),
       settings.subscribe(() => m.setLanguage(settings.get().language)),
-      resolved.subscribe(() => m.setStyle(resolved.get().style)),
+      other ? () => {} : resolved.subscribe(() => m.setStyle(resolved.get().style)),
     );
     mapState.set({ map: m, error: null });
     // `load` waits for everything that moves, also for the layers over the map, and those may come one after another.

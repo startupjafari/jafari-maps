@@ -5,7 +5,7 @@ import { createStore, useStore } from './store';
 /** The map in a frame of another site: only looked at, everything else is a link away. */
 export const EMBED = location.pathname === '/embed';
 
-export type Panel = 'search' | 'object' | 'thing' | 'here' | 'route' | 'layers' | 'measure' | 'places' | 'about' | 'stats' | 'weather' | 'analytics' | 'command' | 'flyer';
+export type Panel = 'search' | 'object' | 'thing' | 'here' | 'route' | 'layers' | 'measure' | 'places' | 'about' | 'stats' | 'weather' | 'analytics' | 'command' | 'flyer' | 'view' | 'missions' | 'time';
 export type AdminTab = 'updates' | 'sources' | 'hub' | 'users' | 'keys' | 'channels' | 'nano' | 'audit';
 
 /** Something that moves: a satellite by its catalogue number, an aircraft by the address of its transponder, a ship by its MMSI. */
@@ -37,7 +37,17 @@ export interface Hexes {
   layers: LayerChoices;
 }
 
+/** Layers of another body in the order they were put on: opacity in percent, `null` is that of the catalogue. */
+export type BodyLayers = Readonly<Record<string, number | null>>;
+
 export interface Nav {
+  /** Another body than the Earth, features/planet. What is of the Earth alone waits in memory and is not in the address. */
+  body: string | null;
+  bodyLayers: BodyLayers;
+  /** The moment the Sun stands for, ms; `off`: even light; `null`: now. */
+  time: number | 'off' | null;
+  /** The body as a plane instead of a globe. */
+  flat: boolean;
   dataset: string | null;
   camera: Camera | null;
   panel: Panel | null;
@@ -90,6 +100,10 @@ export type Size = keyof typeof VEHICLE_MAX;
 export const SIZES = Object.keys(VEHICLE_MAX) as Size[];
 
 export const EMPTY: Nav = {
+  body: null,
+  bodyLayers: {},
+  time: null,
+  flat: false,
   dataset: null,
   camera: null,
   panel: null,
@@ -158,6 +172,46 @@ function parseHexes(an: string | null, al: string | null): Hexes | null {
 }
 
 
+/** What can be open on another body. */
+const BODY_PANELS = ['search', 'object', 'here', 'view', 'layers', 'missions', 'time', 'measure', 'about'] as const satisfies readonly Panel[];
+const BODY_ID = /^[a-z][a-z0-9-]{1,30}$/;
+const BODY_OBJECT = /^[\w.:~-]{1,80}$/;
+
+/** `#body=moon&at=…&pl=lola,ice:40&po=n12&t=2026-12-28T12:00Z`. */
+function parseBody(p: URLSearchParams, nav: Nav, body: string): Nav {
+  nav.body = body;
+  const layers: Record<string, number | null> = {};
+  for (const item of (p.get('pl') ?? '').slice(0, 2000).split(',')) {
+    const [id = '', opacity] = item.split(':');
+    if (!LAYER_ID.test(id) || Object.keys(layers).length === 16) continue;
+    const v = Math.round(Number(opacity));
+    layers[id] = opacity && v >= 0 && v <= 100 ? v : null;
+  }
+  nav.bodyLayers = layers;
+  const t = p.get('t');
+  const at = Date.parse(t ?? '');
+  nav.time = t === 'off' ? t : Number.isFinite(at) ? at : null;
+  nav.flat = p.get('flat') === '1';
+  const id = p.get('po');
+  if (id && BODY_OBJECT.test(id)) nav.object = id;
+  const panel = BODY_PANELS.find((x) => x === p.get('p')) ?? null;
+  nav.panel = panel === 'object' || panel === 'here' ? (nav[panel] ? panel : null) : (panel ?? (nav.object ? 'object' : nav.here ? 'here' : nav.q ? 'search' : null));
+  return nav;
+}
+
+function serializeBody(n: Nav, add: (k: string, v: string | number) => void) {
+  const layers = Object.entries(n.bodyLayers).map(([id, v]) => (v === null ? id : `${id}:${v}`));
+  if (layers.length) add('pl', layers.join(','));
+  if (n.time !== null) add('t', n.time === 'off' ? n.time : new Date(n.time).toISOString().replace(/:00\.000Z$/, 'Z'));
+  if (n.flat) add('flat', 1);
+  if (n.admin) add('admin', n.admin);
+  if (n.admin === 'sources' && n.source) add('src', n.source);
+  if (n.panel) add('p', n.panel);
+  if (n.q && (n.panel === 'search' || n.panel === 'object')) add('q', n.q);
+  if (n.object && n.panel === 'object') add('po', n.object);
+  if (n.here && n.panel === 'here') add('here', text(n.here, 6));
+}
+
 /** The state lives in the fragment, not in the query: a fragment is never sent
  *  to the server, so coordinates cannot end up in anybody's access log. */
 export function parse(hash: string): Nav {
@@ -174,6 +228,14 @@ export function parse(hash: string): Nav {
         pitch: Math.min(70, Math.max(0, pitch)),
       };
   }
+  nav.here = point(p.get('here') ?? undefined);
+  nav.q = (p.get('q') ?? '').slice(0, 200);
+  // `data` is what the updates were called before 0.3.
+  nav.admin = p.get('admin') === 'data' ? 'updates' : (ADMIN.find((x) => x === p.get('admin')) ?? null);
+  const source = p.get('src');
+  if (nav.admin === 'sources' && source && /^[a-z0-9-]{1,64}$/.test(source)) nav.source = source;
+  const body = p.get('body');
+  if (body && body !== 'earth' && BODY_ID.test(body)) return parseBody(p, nav, body);
   const id = p.get('o');
   if (id && /^[nwro]\d{1,20}$/.test(id)) nav.object = id;
   const [from = '', ...rest] = (p.get('so') ?? '').split('/');
@@ -182,9 +244,7 @@ export function parse(hash: string): Nav {
   nav.layers = parseLayers(p.get('l') ?? '');
   const area = p.get('area');
   if (area && /^(\d{9}|[A-Z]{3})$/.test(area)) nav.area = area;
-  nav.here = point(p.get('here') ?? undefined);
   nav.dataset = p.get('d')?.slice(0, 64) || null;
-  nav.q = (p.get('q') ?? '').slice(0, 200);
   nav.ask = p.get('ask')?.slice(0, 1200) || null;
   nav.profile = PROFILES.find((x) => x === p.get('by')) ?? 'car';
   nav.avoid = AVOID.filter((x) => p.get('no')?.split(',').includes(x));
@@ -199,10 +259,6 @@ export function parse(hash: string): Nav {
   nav.alt = Math.min(9, Math.max(0, Math.trunc(Number(p.get('alt'))) || 0));
   const via = (p.get('via') ?? '').split(';').slice(0, MAX_POINTS).map(point);
   if (via.length >= 2) nav.via = via;
-  // `data` is what the updates were called before 0.3.
-  nav.admin = p.get('admin') === 'data' ? 'updates' : (ADMIN.find((x) => x === p.get('admin')) ?? null);
-  const source = p.get('src');
-  if (nav.admin === 'sources' && source && /^[a-z0-9-]{1,64}$/.test(source)) nav.source = source;
   nav.style = MAP_STYLES.find((x) => x === p.get('st')) ?? null;
   nav.hexes = parseHexes(p.get('an'), p.get('al'));
   const fly = (p.get('fly') ?? '').split(',');
@@ -223,10 +279,15 @@ export function parse(hash: string): Nav {
 export function serialize(n: Nav): string {
   const out: string[] = [];
   const add = (k: string, v: string | number) => out.push(`${k}=${encodeURIComponent(v).replace(/%2C/g, ',').replace(/%3B/g, ';').replace(/%3A/g, ':').replace(/%2F/g, '/')}`);
+  if (n.body) add('body', n.body);
   if (n.camera) {
     const { center, zoom, bearing, pitch } = n.camera;
     const tilt = Math.round(bearing) % 360 || Math.round(pitch) ? `,${Math.round(bearing) % 360},${Math.round(pitch)}` : '';
     add('at', `${text(center)},${+zoom.toFixed(2)}${tilt}`);
+  }
+  if (n.body) {
+    serializeBody(n, add);
+    return `#${out.join('&')}`;
   }
   if (n.dataset) add('d', n.dataset);
   if (Object.keys(n.layers).length) add('l', layersText(n.layers));
@@ -278,6 +339,32 @@ export function refine(patch: Partial<Nav>) {
   history.replaceState({ jm: depth }, '', url(nav.get()));
 }
 
+/** How the Earth was left; the address remembers it when the page is loaded anew. */
+const EARTH = 'jm.earth';
+let left: Nav | null = null;
+
+/** To another body; `null`: back to the Earth, as it was left. */
+export function toBody(body: string | null) {
+  const now = nav.get();
+  if (body === now.body) return;
+  if (!now.body) {
+    left = now;
+    try {
+      sessionStorage.setItem(EARTH, serialize(now));
+    } catch {
+      // Then the Earth begins anew after a reload.
+    }
+  }
+  if (body) return go({ body, camera: null, panel: null, object: null, here: null, q: '', bodyLayers: {}, time: null, flat: false, admin: null });
+  let kept: Nav | null = left;
+  try {
+    kept ??= parse(sessionStorage.getItem(EARTH) ?? '');
+  } catch {
+    kept ??= EMPTY;
+  }
+  go({ ...kept, body: null, admin: null });
+}
+
 /** The situation centre with its sheet, where everything about it is. */
 export const openCentre = () => go({ panel: 'command', events: true });
 /** On and off, without leaving what is open. */
@@ -307,10 +394,14 @@ function onPop() {
   // "Back" returns to the previous task on the same map: layers and looks switched since then stay.
   // An address typed or pasted by hand has no state and is taken as it is.
   const kept = history.state?.jm !== undefined;
-  if (kept) Object.assign(next, { layers: prev.layers, style: prev.style, hexes: prev.hexes, sky: prev.sky, events: prev.events || next.panel === 'command' });
-  // The address omits what the open panel does not need; keep it in memory.
-  if (next.panel !== 'route') Object.assign(next, { via: prev.via, profile: prev.profile, avoid: prev.avoid, vehicle: prev.vehicle, alt: prev.alt });
-  if (next.panel !== 'search' && next.panel !== 'object') next.q = prev.q;
+  if (kept && !next.body && !prev.body) Object.assign(next, { layers: prev.layers, style: prev.style, hexes: prev.hexes, sky: prev.sky, events: prev.events || next.panel === 'command' });
+  const same = next.body === prev.body;
+  if (kept && same && next.body) Object.assign(next, { bodyLayers: prev.bodyLayers, time: prev.time, flat: prev.flat });
+  if (next.body && !prev.body) left = prev;
+  // The address omits what the open panel does not need; keep it in memory. What the Earth had waits for the way back.
+  const was = next.body || same ? prev : (left ?? prev);
+  if (next.panel !== 'route') Object.assign(next, { via: was.via, profile: was.profile, avoid: was.avoid, vehicle: was.vehicle, alt: was.alt });
+  if (same && next.panel !== 'search' && next.panel !== 'object') next.q = prev.q;
   next.dataset ??= prev.dataset;
   nav.set(next);
   if (kept) history.replaceState({ jm: depth }, '', url(nav.get()));

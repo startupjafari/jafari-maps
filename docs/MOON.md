@@ -123,4 +123,15 @@ COG, экспорт 3D Tiles. Команды — `jmaps moon {plan,fetch,import,
 
 ## 9. Изменения контракта
 
-Пока нет.
+**Уточнения веба (ветка `moon/web`).** Раздел 4 не называл форму ответов; веб ждёт такую. Лишние поля не мешают, чужая форма пропускается, а не угадывается.
+
+- `GET /api/v1/datasets`: `body` — строка, как в манифесте (`"moon"`); объект `{id, radius}` раздела 5 веб собирает сам из `/planets/{body}`. Радиус в метрах.
+- Снимки объектов раздавал никакой запрос: нужен `GET /api/v1/planets/{body}/photos/{файл}`. В карточке — `photos: [{file, caption:{kk,ru,en}, credit, license, source}]`, `file` — имя внутри `photos/`.
+- `measure`: `line` → `{length_m}`; `area` → `{area_m2, perimeter_m}`; `profile` → `{length_m, profile:{distance:[м], height:[м|null], ascent, descent, min, max}}` (как `elevation` у маршрута);
+  `crater` принимает две точки, центр и край вала, → `{diameter_m, rim_m, floor_m, depth_m, uncertainty_m, method:{kk,ru,en}}`, неизвестное — `null`.
+- `objects/{id}`: `{id, class, names, position, facts:{<имя>:{value, unit, source, confidence}}, photos, missions:[{id, names}]}`. Имена фактов: `diameter_m, area_m2, height_m, depth_m, rim_m, floor_m, age, geology, composition,
+  iau_type, iau_id, origin, approved, quad`. `value` — число, строка или `{kk,ru,en}`; `source` — как в `layers.json`. `id` — тот же, что у поиска и тайлов.
+- `missions`: `{landings:[{id, names, position, date, operator:{kk,ru,en}, kind:"soft|crash|impact|sample", description, accuracy_m, source}], tracks:[{id, names, line:[[lon,lat]…], length_m, from, to, landing, source}]}`.
+- `ephemeris`: `{from, to, step_s, sun:[[lon,lat]…], earth:[[lon,lat,км]…], source, spacecraft:[{id, names, from, to, step_s, points:[[lon,lat,высота км]…], source}]}`; `sun` и `earth` — подсолнечная и подземная точки в
+  Mean Earth/polar axis, ряды с ровным шагом от `from`. Для ровной дуги аппарату нужен шаг не больше 120 с.
+- `setSunVector(null)` и `setBodyInSky(null)` убирают Солнце и Землю; масштаб `camera().zoom` — масштаб рамки, в которой сейчас карта.

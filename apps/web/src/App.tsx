@@ -37,6 +37,7 @@ import { frameOf, isWorld, world } from './lib/world';
 import { framing, mapState, mount, type PinSpec, usePins } from './map/controller';
 import { useMe } from './map/me';
 
+const Planet = lazy(() => import('./features/planet/Planet'));
 const Admin = lazy(() => import('./features/admin/Admin'));
 const loadThing = () => import('./features/object/ThingSheet');
 const ThingSheet = lazy(loadThing);
@@ -103,7 +104,10 @@ function Boot() {
     void loadSession();
     return listen((n, prev) => {
       const { map } = mapState.get();
+      // The map of the other body is about to come.
+      if (n.body !== prev.body) return;
       if (n.camera && map && JSON.stringify(n.camera) !== JSON.stringify(prev.camera)) map.easeTo(n.camera, 300);
+      if (n.body) return;
       const { list, current } = datasets.get();
       const d = n.dataset && n.dataset !== current?.id ? list?.find((x) => x.id === n.dataset) : null;
       const country = isWorld(current) && world.get().info?.members.find((m) => m.id === d?.id);
@@ -148,6 +152,7 @@ function Gate() {
   const t = useT();
   const { status, publicAccess, user, setup } = useSession((s) => s);
   const { list, current, error } = useStore(datasets, (s) => s);
+  const body = useNav((n) => n.body);
   const offline = status === 'offline' || error?.code === 'offline';
   useEffect(() => {
     if (!offline) return;
@@ -186,6 +191,14 @@ function Gate() {
       </Center>
     );
   }
+  if (body)
+    return list ? (
+      <Suspense fallback={<Splash />}>
+        <Planet key={body} body={body} />
+      </Suspense>
+    ) : (
+      <Splash />
+    );
   if (list && !current)
     return (
       <Center>
