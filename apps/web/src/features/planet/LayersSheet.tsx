@@ -169,7 +169,7 @@ function Details({ layer: l, on }: { layer: BodyLayer; on: boolean }) {
       <dl className="facts facts--flush">
         <Line label={c.layers.resolution}>{l.resolution_m ? c.layers.perPixel(amount(l.resolution_m, 'm')) : c.noData}</Line>
         <Line label={c.layers.coverage}>{cover || c.noData}</Line>
-        <Line label={c.layers.acquired}>{l.acquired?.length ? l.acquired.filter(Boolean).map(day).join(' – ') : c.noData}</Line>
+        <Line label={c.layers.acquired}>{l.acquired?.filter(Boolean).map(day).join(' – ') || c.noData}</Line>
         <Line label={c.layers.published}>{l.published ? day(l.published) : c.noData}</Line>
         {say(l.processing, lang) && <Line label={c.layers.processing}>{say(l.processing, lang)}</Line>}
         <Line label={c.source}>

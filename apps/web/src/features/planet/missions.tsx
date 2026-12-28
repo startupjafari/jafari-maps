@@ -10,7 +10,6 @@ import { getMissions, type Landing, type Missions, type Orbit, say } from './api
 import { useBody, useWords } from './body';
 import { craftAt, since, until } from './ephemeris';
 import { curved } from './geo';
-import { kindIcon } from './kinds';
 import { useMoment } from './moment';
 
 /** Which one the list has open, and whose ways around the body are drawn. */
@@ -57,23 +56,11 @@ export function MissionsOnBody() {
   const { id, orbits } = useStore(chosen, (s) => s);
   const { sky, radius } = useBody();
   const at = useMoment();
-  const pins = useMemo(
-    (): PinSpec[] =>
-      open && data
-        ? data.landings.filter((l) => l.id === id).map((l) => ({
-            key: `l/${l.id}`,
-            position: l.position,
-            kind: 'pin',
-            label: say(l.names, lang, l.id),
-            icon: kindIcon('landing_site'),
-          }))
-        : [],
-    [open, data, id, lang],
-  );
   const flying = useMemo(() => (sky.data?.orbits ?? []).filter((o) => orbits.includes(o.id)).flatMap((o) => ({ o, way: orbitLine(o, at, radius) })), [sky.data, orbits, at, radius]);
-  usePins([...pins, ...flying.flatMap(({ o, way }): PinSpec[] => (way ? [{ key: `o/${o.id}`, position: way.now, kind: 'track', label: `${say(o.names, lang, o.id)}: ${c.missions.above}` }] : []))]);
+  usePins(flying.flatMap(({ o, way }): PinSpec[] => (way ? [{ key: `o/${o.id}`, position: way.now, kind: 'track', label: `${say(o.names, lang, o.id)}: ${c.missions.above}` }] : [])));
   // A drawn point with a name, and the names of the map step around both. The keyboard has the list of the sheet.
-  const sites = useMemo(() => (open && data ? [...data.landings].sort((a, b) => a.rank - b.rank) : []), [open, data]);
+  // The chosen one goes first: its name stays wherever it is crowded.
+  const sites = useMemo(() => (open && data ? [...data.landings].sort((a, b) => +(b.id === id) - +(a.id === id) || a.rank - b.rank) : []), [open, data, id]);
   const map = useMap();
   useOverlay(
     SITES,
@@ -81,8 +68,9 @@ export function MissionsOnBody() {
       (): Overlay | null =>
         sites.length
           ? {
-              type: 'points', order: 22, width: 12, color: colors.route, outline: { color: colors.casing, width: 2 },
-              coordinates: sites.map((l) => l.position), labels: sites.map((l) => (l.id === id ? '' : say(l.names, lang, l.id))),
+              type: 'points', order: 22, color: colors.route, outline: { color: colors.casing, width: 2 },
+              coordinates: sites.map((l) => l.position), labels: sites.map((l) => say(l.names, lang, l.id)),
+              widths: sites.map((l) => (l.id === id ? 26 : 12)), icons: sites.map((l) => (l.id === id ? 'landing_site' : '')),
             }
           : null,
       [sites, id, lang, colors],

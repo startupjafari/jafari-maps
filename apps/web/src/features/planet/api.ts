@@ -193,10 +193,18 @@ export interface Untracked {
   reason: Words;
   start: LngLat | null;
 }
+/** A landing that no open source gives a trustworthy place of. */
+export interface Unplaced {
+  id: string;
+  names: Words;
+  date: number | null;
+  reason: Words;
+}
 export interface Missions {
   landings: Landing[];
   tracks: RoverTrack[];
   untracked: Untracked[];
+  unplaced: Unplaced[];
 }
 const WHOLE = new Set(['landed', 'sample_return', 'tilted', 'damaged']);
 const rankOf = (x: Record<string, unknown>) => (x.crewed === true && x.kind === 'lander' ? 0 : WHOLE.has(String(x.outcome)) ? 1 : ['stage', 'orbiter'].includes(String(x.kind)) ? 3 : 2);
@@ -233,6 +241,7 @@ export const getMissions = (body: string, signal?: AbortSignal): Promise<Mission
         }];
       }),
       untracked: list(r.missing_tracks).flatMap((x) => (isObject(x) && str(x.id) ? [{ id: str(x.id)!, names: words(x.names), reason: words(x.reason), start: isLngLat(x.start) ? x.start : null }] : [])),
+      unplaced: list(r.missing_sites).flatMap((x) => (isObject(x) && str(x.id) ? [{ id: str(x.id)!, names: words(x.names), date: x.date ? when(x.date) : null, reason: words(x.reason) }] : [])),
     };
   });
 

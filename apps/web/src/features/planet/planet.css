@@ -101,3 +101,8 @@
     display: none;
   }
 }
+
+/* Names of kinds of ground are long: a third column would run into the next one. */
+.overs--body .legend--columns {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}

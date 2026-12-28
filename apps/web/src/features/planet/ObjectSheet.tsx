@@ -17,7 +17,7 @@ import { kindIcon } from './kinds';
 import { chosen } from './missions';
 import { ruler } from './ruler';
 import { SkyHere } from './SkyHere';
-import { SourceFact } from './Source';
+import { SourceFact, useLicence } from './Source';
 import { FlyThere, LookAtEarth } from './Stand';
 import { useFactText, usePlace } from './words';
 
@@ -121,7 +121,7 @@ function Facts({ data, name }: { data: BodyObject; name: string }) {
           </dd>
         </div>
         {ASKED.filter((k) => facts[k] || applies(k, data.class)).map((k) => (
-          <Fact key={k} name={k} fact={facts[k]} />
+          <Fact key={k} name={k === 'diameter_m' && data.class !== 'crater' ? 'size_m' : k} fact={facts[k]} />
         ))}
         {other.map(([k, v]) => (
           <Fact key={k} name={k} fact={v} />
@@ -179,6 +179,7 @@ function Fact({ name, fact }: { name: string; fact: BodyFact | undefined }) {
 
 function Picture({ photo: p }: { photo: Photo }) {
   const c = useWords();
+  const licence = useLicence();
   const lang = useLang();
   const [broken, setBroken] = useState(false);
   const caption = say(p.caption, lang);
@@ -191,8 +192,8 @@ function Picture({ photo: p }: { photo: Photo }) {
           {caption}
           <span className="cap muted">
             {p.credit && `${p.credit}. `}
-            {p.license && `${p.license.replace(/^LicenseRef-/, '')}. `}
-            {p.source && <SourceFact source={p.source} />}
+            {p.license && `${licence(p.license)}. `}
+            {p.source && <SourceFact source={{ ...p.source, attribution: p.source.product ?? p.source.attribution }} />}
           </span>
         </span>
       </figcaption>

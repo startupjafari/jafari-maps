@@ -94,6 +94,7 @@ export class FakePlanet {
           { id: 'unknown', names: three('Аппарат без даты'), position: [60, 10], position_source: { id: 'nssdca' } },
         ],
         tracks: [{ id: 'apollo-17', mission: 'apollo-17', kind: 'rover', eva: null, lines: [[[30.76, 20.19], [30.6, 20.1], [30.5, 20.12]], [[30.76, 20.19], [30.8, 20.3]]], drawn_length_m: 13_000, confidence: 'measured', uncertainty_m: null, source: 'lroc', method: three('Путь ровера за три выхода по ортомозаике.') }],
+        missing_sites: [{ id: 'luna-5', names: three('«Луна-5»'), date: '1965-05-12', reason: three('Источники расходятся примерно на 1000 км, надёжного места нет.') }],
         missing_tracks: [{ id: 'lunokhod-2', names: three('«Луноход-2»'), start: [30.41, 25.99], end: null, reason: three('Открытых данных пути с правом использования не найдено.') }],
         sources: { lroc: source('lroc'), nssdca: source('nssdca') },
       });

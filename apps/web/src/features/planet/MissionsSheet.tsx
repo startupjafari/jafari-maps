@@ -9,7 +9,7 @@ import { useStore } from '../../lib/store';
 import { Failure, ListSkeleton } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { ToggleTile } from '../ToggleTile';
-import { type Landing, type Orbit, type RoverTrack, say, type Untracked } from './api';
+import { type Landing, type Orbit, type RoverTrack, say, type Unplaced as UnplacedSite, type Untracked } from './api';
 import { goTo, useBody, useWords, zoomOn } from './body';
 import { distance } from './geo';
 import { chosen, useMissions } from './missions';
@@ -60,6 +60,16 @@ export default function MissionsSheet({ onClose }: { onClose(): void }) {
               <State icon={Rocket} title={c.missions.none} />
             )}
           </section>
+          {data.unplaced.length > 0 && (
+            <section className="themes">
+              <h3>{c.missions.unplaced}</h3>
+              <ul>
+                {data.unplaced.map((x) => (
+                  <Unplaced key={x.id} site={x} />
+                ))}
+              </ul>
+            </section>
+          )}
         </>
       )}
     </Sheet>
@@ -189,6 +199,16 @@ function Untold({ rover: x }: { rover: Untracked }) {
           </Line>
         </dl>
       )}
+    </Entry>
+  );
+}
+
+function Unplaced({ site: x }: { site: UnplacedSite }) {
+  const c = useWords();
+  const lang = useLang();
+  return (
+    <Entry id={`site/${x.id}`} title={say(x.names, lang, x.id)} sub={x.date === null ? c.missions.noDate : date(lang, x.date)} onOpen={() => {}}>
+      <Note>{say(x.reason, lang)}</Note>
     </Entry>
   );
 }

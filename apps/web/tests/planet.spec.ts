@@ -241,9 +241,29 @@ test('missions: landings, tracks, orbits with their term', async ({ page }) => {
   await sheet(page).getByRole('button', { name: /Луноход-2/ }).click();
   await expect(sheet(page)).toContainText('Открытых данных пути с правом использования не найдено');
   await expect(sheet(page)).toContainText('положение предсказано, а не измерено');
+  await sheet(page).getByRole('button', { name: /Луна-5/ }).click();
+  await expect(sheet(page)).toContainText('надёжного места нет');
   await sheet(page).getByRole('button', { name: /Apollo 17.*Путь ровера/ }).click();
   await expect(sheet(page)).toContainText('по ортомозаике');
   await whole(page, 'moon-missions');
+});
+
+test('a landing opens from its point on the map and from the keyboard', async ({ page }) => {
+  // Its point is in the middle of the map.
+  await open(page, 'body=moon&at=20.19,30.77,4&p=missions');
+  const entry = (name: RegExp) => sheet(page).getByRole('button', { name });
+  const site = entry(/^Apollo 17(?!.*Путь ровера)/);
+  await expect(site).toHaveAttribute('aria-expanded', 'false');
+  await expect(async () => {
+    await page.mouse.click(WIDE[0] / 2, WIDE[1] / 2);
+    await expect(site).toHaveAttribute('aria-expanded', 'true', { timeout: 500 });
+  }).toPass();
+  await expect(sheet(page).getByRole('heading', { name: 'Миссии' })).toBeVisible();
+  const other = entry(/Surveyor 7/);
+  await other.focus();
+  await page.keyboard.press('Enter');
+  await expect(other).toHaveAttribute('aria-expanded', 'true');
+  await expect(site).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('sides and poles, the plane, flights when the engine can', async ({ page }) => {

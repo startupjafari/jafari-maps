@@ -31,6 +31,9 @@ const UNITS: Record<string, readonly [string, string, string]> = {
   beds: ['төсек', 'коек', 'beds'],
   schools: ['мектеп', 'школ', 'schools'],
   ha: ['га', 'га', 'ha'],
+  mGal: ['мГал', 'мГал', 'mGal'],
+  'wt% FeO': ['масс. % FeO', 'мас. % FeO', 'wt% FeO'],
+  'wt% Ti': ['масс. % Ti', 'мас. % Ti', 'wt% Ti'],
   t: ['т', 'т', 't'],
   'µg/m³': ['мкг/м³', 'мкг/м³', 'µg/m³'],
 };
