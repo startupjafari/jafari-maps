@@ -12,8 +12,8 @@ export function panelRoom(): number {
   const css = getComputedStyle(document.documentElement);
   return isPhone() ? 0 : parseFloat(css.getPropertyValue('--sheet-w')) + 2 * parseFloat(css.getPropertyValue('--gap'));
 }
-/** Of the height of a phone, and what lies below the card while something is shown: as in nano.css. */
-const [CARD, BELOW, LINE] = [0.46, 124, 290];
+/** Of the height of a phone, and what lies below the card: as in nano.css. */
+const [CARD, BELOW, LINE] = [0.46, 12, 290];
 /** The room of the words of a show, or before the first request. */
 export function roomFor(what: 'words' | 'line') {
   return { left: panelRoom(), bottom: !isPhone() ? 0 : what === 'words' ? Math.round(innerHeight * CARD + BELOW) : LINE };

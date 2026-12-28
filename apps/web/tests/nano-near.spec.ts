@@ -76,7 +76,7 @@ test('an area is asked for when none is drawn', async ({ page }) => {
   await expect(card(page).locator('h2')).toHaveText('Сначала нарисуйте область');
 });
 
-test('on a phone the map reaches the edge and a long request is seen in three lines', async ({ page }) => {
+test('on a phone the tools stay below the map and a long request is seen in three lines', async ({ page }) => {
   await page.setViewportSize({ width: 412, height: 860 });
   await open(page);
   const field = page.locator('#nano-input');
@@ -86,6 +86,7 @@ test('on a phone the map reaches the edge and a long request is seen in three li
   expect(three).toBeGreaterThan(one + 40);
   expect(await field.evaluate((e) => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(24);
   await ask(page, 'ближайшая аптека');
+  // The tools below stay, and the map ends where they begin.
   const map = (await page.locator('#map').boundingBox())!;
-  if (await page.evaluate(() => document.documentElement.hasAttribute('data-show'))) expect(Math.round(map.y + map.height)).toBe(860);
+  expect(Math.round(map.y + map.height)).toBeLessThan(860);
 });

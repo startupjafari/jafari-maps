@@ -32,6 +32,12 @@ for (const [width, height] of [[1280, 800], [412, 860]] as const)
       const seen: string[] = ((window as unknown as { seen: string[] }).seen = []);
       const look = () => {
         const p = document.querySelector<HTMLElement>('.nano__panel');
+        // The bars above and beside it stand still too.
+        for (const q of innerWidth < 720 ? ['.console'] : ['.console', '.search', '.controls', '.credit']) {
+          const e = document.querySelector(q)!;
+          const c = getComputedStyle(e);
+          if (c.visibility !== 'visible' || c.opacity !== '1' || c.translate !== 'none') seen.push(`${q} moves`);
+        }
         const r = p?.getBoundingClientRect();
         seen.push(r && r.height > 0 ? `${Math.round(r.left)} ${Math.round(r.bottom)} ${getComputedStyle(p!).opacity}` : 'none');
         requestAnimationFrame(look);
@@ -44,3 +50,17 @@ for (const [width, height] of [[1280, 800], [412, 860]] as const)
     await expect(page.locator('#nano-input')).toBeFocused();
     expect(await page.evaluate(() => [...new Set((window as unknown as { seen: string[] }).seen)])).toEqual([`${Math.round(box.x)} ${Math.round(box.y + box.height)} 1`]);
   });
+
+test('a tool that is opened during a show takes its place', async ({ page }) => {
+  await page.goto('/#at=48,67,4');
+  await page.locator('#mode-nano').click();
+  await page.locator('#nano-input').fill('лети в Астану');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.nano')).toHaveAttribute('data-phase', 'show', { timeout: 40_000 });
+  await page.locator('#mode-layers').click();
+  await expect(page.locator('.sheet')).toBeVisible();
+  await expect(page.locator('.nano')).toHaveAttribute('data-phase', 'done');
+  await expect(page.locator('.nano__panel')).toBeHidden();
+  await page.locator('#mode-nano').click();
+  await expect(page.locator('.nano__panel')).toContainText('Астана');
+});

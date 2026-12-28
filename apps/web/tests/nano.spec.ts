@@ -30,8 +30,9 @@ test('a request in words becomes a flight, and Escape stops it', async ({ page }
   await ask(page, 'полетели в столицу');
   await expect(nano(page)).toHaveAttribute('data-phase', 'show', { timeout: 20_000 });
   await expect(nano(page).getByRole('heading', { name: 'Астана' })).toBeVisible();
-  // Nothing but the planet and the words.
-  await expect(page.locator('.console')).toBeHidden();
+  // The bars stay where they are.
+  await expect(page.locator('.console')).toBeVisible();
+  await expect(page.locator('.controls')).toBeVisible();
   expect(asked).toEqual(['полетели в столицу']);
   await page.keyboard.press('Escape');
   await expect(nano(page)).toHaveAttribute('data-phase', 'done');

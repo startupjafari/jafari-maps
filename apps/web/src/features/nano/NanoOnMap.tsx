@@ -28,6 +28,7 @@ import OwnFile, { OwnOnMap, OwnPlate } from './OwnFile';
 import { useOwn } from './own-store';
 import { loadDesk, useDesk } from './self-desk';
 import Steps from './Steps';
+import { FALL, LEAST } from './swarm';
 import { nano, type Stop, useNano } from './store';
 import VoiceButtons, { VoiceSwitch } from './VoiceButtons';
 import Waiting, { Working } from './Waiting';
@@ -51,6 +52,7 @@ export default function NanoOnMap() {
 
 function Nano() {
   const phase = useNano((s) => s.phase);
+  const text = useNano((s) => s.text);
   const answer = useNano((s) => s.answer);
   const steps = useNano((s) => s.steps !== null);
   const calm = useNano((s) => s.calm);
@@ -81,6 +83,19 @@ function Nano() {
   }, []);
   const filming = useFilm((s) => s.step === 'preparing');
   const busy = phase === 'thinking' || phase === 'looking' || filming;
+  // When it is found the lights fall together while the camera is already on its way.
+  const [falling, setFalling] = useState(false);
+  useEffect(() => {
+    if (!busy) return;
+    setFalling(true);
+    const begun = performance.now();
+    return () => void setTimeout(() => ['thinking', 'looking'].includes(nano.get().phase) || setFalling(false), FALL + Math.max(0, LEAST - performance.now() + begun) + 120);
+  }, [busy]);
+  // A sheet of another tool takes the place of the panel: what is shown there ends.
+  const sheet = useNav((n) => n.panel);
+  useEffect(() => {
+    if (sheet && ['thinking', 'looking', 'show'].includes(nano.get().phase) && document.querySelector(".sheet[data-side='left']")) halt();
+  }, [sheet]);
   const calmNow = !busy && (phase === 'idle' || phase === 'done');
   const own = useOwn((s) => !!s.name);
   return (
@@ -88,7 +103,7 @@ function Nano() {
       <Aura />
       <Flash />
       <OwnOnMap />
-      {busy && <Waiting />}
+      {(busy || falling) && <Waiting key={text} found={!busy} />}
       <div className="nano__body">
         <div className="nano__panel">
           <Head />
