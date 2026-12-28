@@ -9,7 +9,7 @@ const sheet = (p: Page) => p.locator('#sheet');
 const metres = (s: string | null) => Number(s!.replace(/[^\d−-]/g, '').replace('−', '-'));
 
 test.beforeEach(async ({ request }) => {
-  const [d] = await (await request.get('/api/v1/datasets')).json();
+  const d = ((await (await request.get('/api/v1/datasets')).json()) as { id: string; terrain?: unknown }[]).find((x) => x.terrain && x.id !== 'moon');
   test.skip(!d?.terrain, 'the dataset has no terrain');
 });
 async function ready(page: Page, hash: string) {
