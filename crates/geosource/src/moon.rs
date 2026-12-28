@@ -202,3 +202,24 @@ pub const APOLLO_17: Source = source(
     "https://astrogeology.usgs.gov/search/map/moon_apollo_17_lroc_nac_landing_site_orthomosaic_50cm",
     "",
 );
+
+/// Facts only: places and days of landings up to 2000. Its second edition
+/// (SP-2018-4041) says nothing about its terms and is not taken.
+pub const DEEP_SPACE_CHRONICLE: Source = source(
+    "deep-space-chronicle",
+    "Deep Space Chronicle, NASA SP-2002-4524",
+    NASA,
+    "NASA History Division, A. A. Siddiqi (2002)",
+    "https://ntrs.nasa.gov/citations/20020052429",
+    NO_ENDORSEMENT,
+);
+
+/// Facts only: places and times of the Apollo landings and impacts.
+pub const APOLLO_NUMBERS: Source = source(
+    "apollo-by-the-numbers",
+    "Apollo by the Numbers, NASA SP-2000-4029",
+    NASA,
+    "NASA History Division, R. W. Orloff (2000)",
+    "https://ntrs.nasa.gov/citations/20010008244",
+    NO_ENDORSEMENT,
+);

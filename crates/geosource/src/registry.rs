@@ -205,6 +205,8 @@ pub const SOURCES: &[Source] = &[
     moon::HORIZONS,
     moon::LRV_REPORT,
     moon::APOLLO_17,
+    moon::DEEP_SPACE_CHRONICLE,
+    moon::APOLLO_NUMBERS,
 ];
 
 /// What a license lets us do with a single record or file.
