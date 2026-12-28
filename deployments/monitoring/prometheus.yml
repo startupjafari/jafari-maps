@@ -1,0 +1,13 @@
+# An example: add the job to your own Prometheus.
+# The token is JMAPS_METRICS_TOKEN of the server; without it /metrics answers
+# only to the computer the server runs on.
+rule_files:
+  - rules.yml
+scrape_configs:
+  - job_name: jafari-maps
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/jafari-maps.token
+    static_configs:
+      - targets: ["127.0.0.1:9200"]

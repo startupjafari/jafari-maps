@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8" />
+<title>@jafari/maps</title>
+<style>html,body{margin:0;height:100%;background:#080b12}#map{position:fixed;inset:0}</style>
+<div id="map"></div>
+<script type="module">
+  import { createMap } from '../dist/index.js';
+  /** The files of a body that `map_serve` has: `?moon=<deepest zoom of the heights>&polar=<that of the polar files>`. */
+  const whole = [-180, -90, 180, 90];
+  const frames = ['main', 'north', 'south'];
+  const q = new URLSearchParams(location.search);
+  const n = (k, d) => (q.has(k) ? Number(q.get(k)) : d);
+  window.events = [];
+  try {
+    const map = await createMap({
+      container: document.getElementById('map'),
+      baseUrl: '',
+      dataset: {
+        id: 'kazakhstan', version: 'dev', bbox: [46.4, 40.5, 87.4, 55.5], min_zoom: 0, max_zoom: 14,
+        attribution: [{ text: '© OpenStreetMap contributors', url: 'https://www.openstreetmap.org/copyright' }],
+        ...(q.has('relief') && { terrain: { max_zoom: 11, bbox: [76, 43, 78, 44] } }),
+        ...(q.has('moon') && {
+          id: 'moon', bbox: whole, max_zoom: n('deep', 12), body: { id: 'moon', radius: 1737400 }, frames,
+          attribution: [{ text: 'NASA/GSFC/MIT LOLA', url: 'https://doi.org/10.1029/2010GL043751' }],
+          terrain: { max_zoom: n('moon'), bbox: whole, frames, max_zooms: { north: n('polar', n('moon')), south: n('polar', n('moon')) } },
+        }),
+      },
+      center: [n('lng', 76.945), n('lat', 43.238)], zoom: n('zoom', 14), pitch: n('pitch', 0), bearing: n('bearing', 0),
+      theme: q.get('theme') ?? 'dark', language: q.get('lang') ?? 'ru', backend: q.get('backend') ?? 'auto',
+    });
+    if (q.get('relief')) map.setRelief(Object.fromEntries(q.get('relief').split(',').map((k) => [k, true])));
+    if (q.has('globe')) map.setProjection('globe');
+    for (const e of ['load', 'idle', 'moveend', 'click', 'dblclick', 'contextmenu', 'hover', 'error']) map.on(e, (v) => window.events.push([e, v && 'originalEvent' in v ? { ...v, originalEvent: 0 } : v]));
+    window.map = map;
+  } catch (e) {
+    window.failure = String(e);
+  }
+</script>
+</html>

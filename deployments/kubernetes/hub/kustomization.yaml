@@ -1,0 +1,21 @@
+# Data Hub in a cluster that has the internet; servers are elsewhere.
+#   kubectl create namespace jafari-maps-hub
+#   kubectl -n jafari-maps-hub create secret generic jafari-maps-hub --from-file=package.key
+#   kubectl apply -k deployments/kubernetes/hub
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: jafari-maps-hub
+resources:
+  - namespace.yaml
+  - hub.yaml
+  - network.yaml
+images:
+  - name: jafari-maps
+    newTag: 1.0.0
+configMapGenerator:
+  - name: jafari-maps-hub
+    literals:
+      - JMAPS_GATEWAY=
+      # For sources that ask who is calling.
+      - JMAPS_CONTACT=
+      - JMAPS_INTERNAL_NET=

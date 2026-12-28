@@ -1,0 +1,10 @@
+# Signing in through a directory (LDAP, Active Directory), docs/SECURITY.md.
+# MAPS_LDAP is a directory with ldap.toml, the CA and the password file, all
+# readable by uid 10001. With compose.airgap.yml the server has no route to
+# the directory: add compose.airgap-ldap.yml as well.
+services:
+  server:
+    environment:
+      JMAPS_LDAP_CONFIG: /etc/jafari-maps/ldap/ldap.toml
+    volumes:
+      - ${MAPS_LDAP:?set MAPS_LDAP to the directory with ldap.toml}:/etc/jafari-maps/ldap:ro

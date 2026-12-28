@@ -1,0 +1,74 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "tectonic-plate-boundaries"
+readiness = "ready"
+group = "nature"
+theme = "geology"
+color = "#862e9c"
+icon = "activity"
+shape = "line"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Тектоникалық тақталардың шекаралары (PB2002)"
+ru = "Границы тектонических плит (PB2002)"
+en = "Tectonic plate boundaries (PB2002)"
+
+[about]
+kk = "Питер Бёрдтің 2002 жылғы моделі. Қазақстан Еуразия тақтасының ішінде жатыр, ең жақын шекара оңтүстікте."
+ru = "Модель Питера Бёрда 2002 года. Казахстан лежит внутри Евразийской плиты, ближайшая граница — южнее."
+en = "Model of Peter Bird, 2002. Kazakhstan lies inside the Eurasian plate; the nearest boundary is to the south."
+
+[license]
+id = "ODC-By-1.0"
+attribution = "Peter Bird (2003), Hugo Ahlenius, Nordpil"
+url = "https://github.com/fraxen/tectonicplates#license"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "geojson"
+urls = ["https://raw.githubusercontent.com/fraxen/tectonicplates/master/GeoJSON/PB2002_steps.json"]
+
+[schedule]
+every = "90d"
+fresh_for = "3650d"
+at_least = "1h"
+
+[mapping]
+name = { en = "properties.PLATEBOUND" }
+category = "properties.STEPCLASS"
+category_values = { SUB = "convergent", OCB = "convergent", CCB = "convergent", OSR = "divergent", CRB = "divergent", OTF = "transform", CTF = "transform" }
+
+[[mapping.props]]
+id = "velocity"
+path = "properties.VELOCITYLE"
+unit = "mm/y"
+names = { kk = "Салыстырмалы жылдамдық", ru = "Относительная скорость", en = "Relative velocity" }
+
+[[mapping.props]]
+id = "azimuth"
+path = "properties.VELOCITYAZ"
+unit = "°"
+names = { kk = "Қозғалыс азимуты", ru = "Азимут движения", en = "Azimuth of motion" }
+
+[[mapping.props]]
+id = "plates"
+path = "properties.PLATEBOUND"
+names = { kk = "Тақталар", ru = "Плиты", en = "Plates" }
+
+[[categories]]
+id = "convergent"
+names = { kk = "Тақталар жақындасады", ru = "Плиты сходятся", en = "Plates converge" }
+color = "#c92a2a"
+
+[[categories]]
+id = "divergent"
+names = { kk = "Тақталар ажырасады", ru = "Плиты расходятся", en = "Plates diverge" }
+color = "#1c7ed6"
+
+[[categories]]
+id = "transform"
+names = { kk = "Тақталар бойлай жылжиды", ru = "Плиты скользят вдоль", en = "Plates slide past" }
+color = "#e8590c"

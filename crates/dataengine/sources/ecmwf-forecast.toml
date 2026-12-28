@@ -1,0 +1,262 @@
+# Checked 2026-12-25: docs/SOURCES.md
+id = "ecmwf-forecast"
+readiness = "ready"
+group = "live"
+theme = "weather"
+color = "#1864ab"
+icon = "cloud-sun"
+shape = "raster"
+kind = "forecast"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Ауа райы болжамы (ECMWF)"
+ru = "Прогноз погоды (ECMWF)"
+en = "Weather forecast (ECMWF)"
+
+[about]
+kk = "ECMWF IFS жаһандық моделінің болжамы, бақылау емес. Есептеу торы 0,25° (шамамен 28 км): тауда, су жағасында және қалада нақты ауа райы өзгеше болуы мүмкін. Жауын-шашын — көрсетілген аралықтағы қосынды, екпін — аралықтағы ең үлкен жел. Ылғалдылықты біз температура мен шық нүктесінен есептейміз. Ресми ескертулерді «Қазгидромет» сияқты ұлттық қызметтер береді."
+ru = "Прогноз глобальной модели ECMWF IFS, не наблюдение. Сетка 0,25° (около 28 км): в горах, у воды и в городе погода может отличаться. Осадки — сумма за указанный промежуток, порывы — наибольший ветер в нём. Влажность рассчитана нами из температуры и точки росы. Официальные предупреждения дают национальные службы, в Казахстане — «Казгидромет»."
+en = "Forecast of the global model ECMWF IFS, not an observation. The grid is 0.25° (about 28 km): in mountains, near water and in cities the weather may differ. Precipitation is a sum over the interval shown, gusts are the strongest wind in it. Humidity is calculated by us from the temperature and the dew point. Official warnings come from national services, in Kazakhstan from Kazhydromet."
+
+[license]
+id = "CC-BY-4.0"
+attribution = "© {year} European Centre for Medium-Range Weather Forecasts (ECMWF)"
+url = "https://www.ecmwf.int/en/forecasts/datasets/open-data"
+store = true
+redistribute = true
+commercial = true
+notice = "Contains data of ECMWF Open Data, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), modified: converted to other units, rounded, summed by intervals, relative humidity calculated from temperature and dew point, and drawn between the points of the grid. ECMWF is not liable for any error or omission in the data or for any loss from its use, and does not endorse this map."
+
+# One run a day: 70 MB for the whole world and 4 days, 260 MB for 15 days;
+# with the tiers of clouds 90 and 340 MB. With the box of one country in the
+# north only the beginning of every field is read.
+[request]
+format = "grib2"
+urls = ["https://data.ecmwf.int/forecasts/{date}/{hour}z/ifs/0p25/oper/{date}{hour}0000-{step}h-oper-fc.grib2"]
+
+[schedule]
+every = "6h"
+fresh_for = "36h"
+at_least = "1h"
+
+[grid]
+index = "https://data.ecmwf.int/forecasts/{date}/{hour}z/ifs/0p25/oper/{date}{hour}0000-{step}h-oper-fc.index"
+runs = [0]
+ready_after = "7h"
+hours = 96
+steps = [
+  6, 12, 18, 24, 30, 36, 42, 48, 54, 60, 66, 72, 78, 84, 90,
+  96, 102, 108, 114, 120, 126, 132, 138, 144, 150, 156, 162, 168, 174, 180,
+  186, 192, 198, 204, 210, 216, 222, 228, 234, 240, 246, 252, 258, 264, 270,
+  276, 282, 288, 294, 300, 306, 312, 318, 324, 330, 336, 342, 348, 354, 360,
+]
+min_zoom = 0
+max_zoom = 7
+
+[[grid.fields]]
+id = "temperature"
+unit = "°C"
+params = ["2t"]
+codes = [[0, 0, 0]]
+offset = -273.15
+precision = 0.1
+names = { kk = "Температура, 2 м", ru = "Температура, 2 м", en = "Temperature, 2 m" }
+
+# Metres in the source.
+[[grid.fields]]
+id = "precipitation"
+unit = "mm"
+params = ["tp"]
+codes = [[0, 1, 193]]
+scale = 1000.0
+precision = 0.1
+sum = true
+names = { kk = "Жауын-шашын", ru = "Осадки", en = "Precipitation" }
+
+[[grid.fields]]
+id = "wind"
+unit = "m/s"
+params = ["10u", "10v"]
+codes = [[0, 2, 2], [0, 2, 3]]
+precision = 0.1
+names = { kk = "Жел, 10 м", ru = "Ветер, 10 м", en = "Wind, 10 m" }
+
+# Pascals in the source.
+[[grid.fields]]
+id = "pressure"
+unit = "hPa"
+params = ["msl"]
+codes = [[0, 3, 0]]
+scale = 0.01
+precision = 0.1
+names = { kk = "Теңіз деңгейіндегі қысым", ru = "Давление на уровне моря", en = "Pressure at sea level" }
+
+[[grid.fields]]
+id = "clouds"
+unit = "%"
+params = ["tcc"]
+codes = [[0, 6, 192]]
+scale = 100.0
+precision = 1.0
+names = { kk = "Бұлттылық", ru = "Облачность", en = "Cloud cover" }
+
+# Metres of water in the source.
+[[grid.fields]]
+id = "snow"
+unit = "mm"
+params = ["sd"]
+codes = [[0, 1, 254]]
+scale = 1000.0
+precision = 1.0
+names = { kk = "Қардағы су қоры", ru = "Запас воды в снеге", en = "Water in snow" }
+
+[[grid.fields]]
+id = "dew-point"
+unit = "°C"
+params = ["2d"]
+codes = [[0, 0, 6]]
+offset = -273.15
+precision = 0.1
+names = { kk = "Шық нүктесі, 2 м", ru = "Точка росы, 2 м", en = "Dew point, 2 m" }
+
+[[grid.fields]]
+id = "humidity"
+unit = "%"
+derived = { of = ["temperature", "dew-point"], rule = "relative_humidity" }
+precision = 1.0
+names = { kk = "Салыстырмалы ылғалдылық (есептелген)", ru = "Относительная влажность (расчёт)", en = "Relative humidity (calculated)" }
+
+# The most of an hour or of three: which, the file says.
+[[grid.fields]]
+id = "gusts"
+unit = "m/s"
+params = ["10fg"]
+or = ["10fg3"]
+codes = [[0, 2, 22]]
+peak = true
+precision = 0.1
+names = { kk = "Жел екпіні, 10 м", ru = "Порывы ветра, 10 м", en = "Wind gusts, 10 m" }
+
+[[grid.fields]]
+id = "clouds-low"
+unit = "%"
+params = ["lcc"]
+codes = [[0, 6, 193]]
+scale = 100.0
+precision = 1.0
+extra = true
+names = { kk = "Төменгі бұлттар", ru = "Облака нижнего яруса", en = "Low clouds" }
+
+[[grid.fields]]
+id = "clouds-mid"
+unit = "%"
+params = ["mcc"]
+codes = [[0, 6, 194]]
+scale = 100.0
+precision = 1.0
+extra = true
+names = { kk = "Ортаңғы бұлттар", ru = "Облака среднего яруса", en = "Medium clouds" }
+
+[[grid.fields]]
+id = "clouds-high"
+unit = "%"
+params = ["hcc"]
+codes = [[0, 6, 195]]
+scale = 100.0
+precision = 1.0
+extra = true
+names = { kk = "Жоғарғы бұлттар", ru = "Облака верхнего яруса", en = "High clouds" }
+
+[[grid.layers]]
+id = "temperature"
+field = "temperature"
+color = "#e8590c"
+icon = "thermometer"
+open = true
+names = { kk = "Болжам: температура", ru = "Прогноз: температура", en = "Forecast: temperature" }
+bands = [
+  [-100.0, "#4a1486"], [-40.0, "#6a51a3"], [-30.0, "#3f4fb0"], [-20.0, "#2b7bba"], [-15.0, "#4f9fd0"], [-10.0, "#85c0de"],
+  [-5.0, "#b9dcea"], [0.0, "#d9ecc4"], [5.0, "#a9d58e"], [10.0, "#f6e58a"], [15.0, "#fbc65a"], [20.0, "#f79a3e"],
+  [25.0, "#ee6a2c"], [30.0, "#d3361f"], [35.0, "#a50f15"], [40.0, "#67000d"],
+]
+
+[[grid.layers]]
+id = "rain"
+field = "precipitation"
+color = "#1971c2"
+icon = "cloud-rain"
+names = { kk = "Болжам: жауын-шашын", ru = "Прогноз: осадки", en = "Forecast: precipitation" }
+bands = [[0.2, "#c6dbef"], [1.0, "#8fc1e3"], [2.0, "#4a98cc"], [5.0, "#1f6fb4"], [10.0, "#0b4a94"], [20.0, "#6a3fa0"], [50.0, "#b5179e"]]
+
+[[grid.layers]]
+id = "wind"
+field = "wind"
+color = "#0b7285"
+icon = "wind"
+names = { kk = "Болжам: жел", ru = "Прогноз: ветер", en = "Forecast: wind" }
+bands = [[0.0, "#e6f4f1"], [2.0, "#c0e3da"], [5.0, "#8fcdb8"], [8.0, "#f4e07a"], [11.0, "#f3b14f"], [15.0, "#e8762f"], [20.0, "#c92a2a"], [25.0, "#7b1fa2"]]
+
+[[grid.layers]]
+id = "gusts"
+field = "gusts"
+color = "#c2255c"
+icon = "wind"
+names = { kk = "Болжам: жел екпіні", ru = "Прогноз: порывы ветра", en = "Forecast: wind gusts" }
+bands = [[0.0, "#e6f4f1"], [5.0, "#c0e3da"], [10.0, "#f4e07a"], [15.0, "#f3b14f"], [20.0, "#e8762f"], [25.0, "#c92a2a"], [30.0, "#7b1fa2"], [40.0, "#4a1486"]]
+
+[[grid.layers]]
+id = "humidity"
+field = "humidity"
+color = "#1098ad"
+icon = "droplet"
+names = { kk = "Болжам: ылғалдылық (есептелген)", ru = "Прогноз: влажность (расчёт)", en = "Forecast: humidity (calculated)" }
+bands = [[0.0, "#a6611a"], [20.0, "#d2a765"], [30.0, "#ead9b0"], [40.0, "#e9eedd"], [50.0, "#c3e3dc"], [60.0, "#8fcfc4"], [70.0, "#56ab9f"], [80.0, "#23857a"], [90.0, "#01564c"]]
+
+[[grid.layers]]
+id = "pressure"
+field = "pressure"
+color = "#5f3dc4"
+icon = "gauge"
+names = { kk = "Болжам: теңіз деңгейіндегі қысым", ru = "Прогноз: давление на уровне моря", en = "Forecast: pressure at sea level" }
+bands = [[900.0, "#2d004b"], [980.0, "#5e3c99"], [990.0, "#8073ac"], [1000.0, "#b2abd2"], [1005.0, "#d8daeb"], [1010.0, "#f3f0f7"], [1015.0, "#fee0b6"], [1020.0, "#fdb863"], [1030.0, "#e08214"], [1040.0, "#b35806"], [1050.0, "#7f3b08"]]
+
+[[grid.layers]]
+id = "clouds"
+field = "clouds"
+color = "#868e96"
+icon = "cloud"
+names = { kk = "Болжам: бұлттылық", ru = "Прогноз: облачность", en = "Forecast: cloud cover" }
+bands = [[10.0, "#e9ecef"], [30.0, "#ced4da"], [50.0, "#adb5bd"], [70.0, "#868e96"], [90.0, "#5c636a"]]
+
+[[grid.layers]]
+id = "clouds-low"
+field = "clouds-low"
+color = "#868e96"
+icon = "cloud"
+names = { kk = "Болжам: төменгі бұлттар", ru = "Прогноз: облака нижнего яруса", en = "Forecast: low clouds" }
+bands = [[10.0, "#e9ecef"], [30.0, "#ced4da"], [50.0, "#adb5bd"], [70.0, "#868e96"], [90.0, "#5c636a"]]
+
+[[grid.layers]]
+id = "clouds-mid"
+field = "clouds-mid"
+color = "#868e96"
+icon = "cloud"
+names = { kk = "Болжам: ортаңғы бұлттар", ru = "Прогноз: облака среднего яруса", en = "Forecast: medium clouds" }
+bands = [[10.0, "#e9ecef"], [30.0, "#ced4da"], [50.0, "#adb5bd"], [70.0, "#868e96"], [90.0, "#5c636a"]]
+
+[[grid.layers]]
+id = "clouds-high"
+field = "clouds-high"
+color = "#868e96"
+icon = "cloud"
+names = { kk = "Болжам: жоғарғы бұлттар", ru = "Прогноз: облака верхнего яруса", en = "Forecast: high clouds" }
+bands = [[10.0, "#e9ecef"], [30.0, "#ced4da"], [50.0, "#adb5bd"], [70.0, "#868e96"], [90.0, "#5c636a"]]
+
+[[grid.layers]]
+id = "snow"
+field = "snow"
+color = "#4dabf7"
+icon = "snowflake"
+names = { kk = "Болжам: қардағы су қоры", ru = "Прогноз: запас воды в снеге", en = "Forecast: water in snow" }
+bands = [[1.0, "#e7f5ff"], [10.0, "#c5dff5"], [25.0, "#9cc5ea"], [50.0, "#6fa6dc"], [100.0, "#4a80c4"], [200.0, "#3b55a0"], [500.0, "#3d2c7a"]]

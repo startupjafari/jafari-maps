@@ -1,0 +1,4 @@
+[env]
+# The tests draw on the CPU by the driver of Mesa. It crashes on code of shaders that its cache on the disk has from
+# a run with other settings.
+MESA_SHADER_CACHE_DISABLE = "true"

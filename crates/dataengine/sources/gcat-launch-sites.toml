@@ -1,0 +1,81 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "gcat-launch-sites"
+readiness = "ready"
+group = "other"
+theme = "space"
+color = "#5f3dc4"
+icon = "satellite"
+shape = "point"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Старт алаңдары: ғарыш және зымырандар (GCAT)"
+ru = "Стартовые площадки: космос и ракеты (GCAT)"
+en = "Launch pads: space and missiles (GCAT)"
+
+[about]
+kk = "Джонатан Макдауэллдің каталогы: Байқоңырдың және басқа полигондардың старт алаңдары, соның ішінде бұрынғылары және зымыран шахталары. Координаталардың дәлдігі қасиеттерде көрсетілген."
+ru = "Каталог Джонатана Макдауэлла: стартовые площадки Байконура и других полигонов и ракетные шахты, в том числе бывшие. Точность координат указана в свойствах."
+en = "Catalogue of Jonathan McDowell: launch pads of Baikonur and other ranges and missile silos, former ones too. The accuracy of a position is among the properties."
+
+[license]
+id = "CC-BY-4.0"
+attribution = "Jonathan C. McDowell, General Catalog of Artificial Space Objects"
+url = "https://planet4589.org/space/gcat/index.html"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "csv"
+urls = ["https://planet4589.org/space/gcat/tsv/tables/lp.tsv"]
+
+[schedule]
+every = "30d"
+fresh_for = "400d"
+at_least = "1h"
+
+[mapping]
+# The table begins with `#`; ids are of the position and the name.
+name = { en = "ShortName" }
+lon = "Longitude"
+lat = "Latitude"
+# A star: still there.
+missing = ["-", "*"]
+
+[[mapping.props]]
+id = "site"
+path = "#Site"
+names = { kk = "Полигон", ru = "Полигон", en = "Range" }
+
+[[mapping.props]]
+id = "code"
+path = "Code"
+names = { kk = "Алаң", ru = "Площадка", en = "Pad" }
+
+[[mapping.props]]
+id = "title"
+path = "Name"
+names = { kk = "Толық атауы", ru = "Полное название", en = "Full name" }
+
+[[mapping.props]]
+id = "place"
+path = "Location"
+names = { kk = "Орны", ru = "Место", en = "Location" }
+
+[[mapping.props]]
+id = "since"
+path = "TStart"
+names = { kk = "Басталуы", ru = "Начало", en = "From" }
+
+[[mapping.props]]
+id = "till"
+path = "TStop"
+names = { kk = "Аяқталуы", ru = "Окончание", en = "To" }
+
+[[mapping.props]]
+id = "error"
+path = "Error"
+unit = "°"
+names = { kk = "Координата қателігі", ru = "Погрешность координат", en = "Error of the position" }

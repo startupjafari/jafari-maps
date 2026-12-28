@@ -1,0 +1,20 @@
+[package]
+name = "know"
+description = "What an encyclopedia says of places, people and things: facts and quoted sentences for the answers of Jafari Nano"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rusqlite.workspace = true
+ruzstd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zstd.workspace = true
+
+[lints]
+workspace = true

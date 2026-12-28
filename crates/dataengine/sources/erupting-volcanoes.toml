@@ -1,0 +1,159 @@
+# Checked 2026-12-26: docs/SOURCES.md
+id = "erupting-volcanoes"
+readiness = "ready"
+group = "live"
+theme = "volcanoes"
+color = "#e8590c"
+icon = "volcano"
+shape = "point"
+kind = "observation"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Қазір атқылап жатқан жанартаулар"
+ru = "Извержения вулканов сейчас"
+en = "Volcanoes erupting now"
+
+[about]
+kk = "Соңғы тәулікте күл шығарған немесе ұшқыштарға ескерту берілген жанартаулар және ауадағы күл бұлты. Күлсіз атқылаулар (мысалы, тек лава) тек АҚШ-та ғана көрінеді, сондықтан тізім толық емес. Ресми ескерту емес."
+ru = "Вулканы, которые за последние сутки выбрасывали пепел или о которых предупреждали лётчиков, и облако пепла в воздухе. Извержения без пепла (например, только лава) видны лишь в США, поэтому список неполный. Не официальное предупреждение."
+en = "Volcanoes that gave off ash in the last day or that pilots were warned about, and the ash cloud in the air. Eruptions without ash (lava only, for example) are seen only in the U.S., so the list is not complete. Not an official warning."
+
+[nothing]
+kk = "Қазір атқылау туралы хабар жоқ"
+ru = "Сейчас сообщений об извержениях нет"
+en = "No eruptions are reported now"
+
+[license]
+id = "LicenseRef-NWS-public-domain"
+attribution = "Volcanic Ash Advisory Centers and NOAA/NWS, U.S. Geological Survey"
+url = "https://www.weather.gov/disclaimer"
+store = true
+redistribute = true
+commercial = true
+notice = "Bulletins received from NOAA/NWS and the U.S. Geological Survey, converted for the map. Not an official product of the U.S. government; no endorsement is implied. Not for air navigation."
+
+# The color codes of aviation: 2 is orange, 3 is red. Where a bulletin has no
+# code: ash is 2, from 25 000 feet on 3, as the Alaska Volcano Observatory did.
+[event]
+kind = "volcano"
+severity = { path = "hazard", steps = [[1.0, "info"], [2.0, "warning"], [3.0, "critical"]] }
+
+[request]
+format = "volcanic_ash"
+urls = [
+  # Buenos Aires, Anchorage, Darwin, Tokyo, Wellington, Montreal, London,
+  # Toulouse, Washington. Tokyo has one place: only its last bulletin is there,
+  # the others are known from the SIGMETs.
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvag01.sabm..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvag02.sabm..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvak21.pawu.vaa.ak1.txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvak22.pawu.vaa.ak2.txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvak23.pawu.vaa.ak3.txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvak21.pawu..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvau01.adrm..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvau02.adrm..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvau03.adrm..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvau04.adrm..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvau05.adrm..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvau06.adrm..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvau07.adrm..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvau08.adrm..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvau09.adrm..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvau10.adrm..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvfe01.rjtd..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvps01.nzkl..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvps02.nzkl..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvcn01.cwao..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvxx01.egrr..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvxx01.lfpw..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvxx02.lfpw..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvxx03.lfpw..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvxx04.lfpw..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvxx05.lfpw..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvxx20.knes..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvxx21.knes..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvxx22.knes..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvxx23.knes..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvxx24.knes..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvxx25.knes..txt",
+  "https://tgftp.nws.noaa.gov/data/raw/fv/fvxx26.knes..txt",
+  "https://aviationweather.gov/api/data/isigmet?format=json",
+  "https://volcanoes.usgs.gov/vsc/api/volcanoApi/geojson",
+]
+max_bytes = 20000000
+
+[schedule]
+every = "1h"
+fresh_for = "6h"
+at_least = "30m"
+
+[mapping]
+id = "id"
+name = { en = "name" }
+category = "kind"
+observed = ["observed"]
+observed_format = "unix"
+until = "until"
+
+[[mapping.props]]
+id = "ash_top"
+path = "ash_top"
+unit = "m"
+names = { kk = "Күл биіктігі", ru = "Высота пепла", en = "Height of the ash" }
+
+[[mapping.props]]
+id = "hazard"
+path = "hazard"
+names = { kk = "Қауіп деңгейі, 3-тен", ru = "Уровень опасности из 3", en = "Level of danger, of 3" }
+
+[[mapping.props]]
+id = "area"
+path = "area"
+names = { kk = "Аймақ", ru = "Район", en = "Area" }
+
+[[mapping.props]]
+id = "details"
+path = "details"
+names = { kk = "Хабарлама", ru = "Сообщение", en = "Message" }
+
+[[mapping.props]]
+id = "center"
+path = "center"
+names = { kk = "Кім хабарлады", ru = "Кто сообщил", en = "Reported by" }
+
+[[categories]]
+id = "ash_high"
+names = { kk = "Биік күл бағанасы (7,6 км-ден жоғары)", ru = "Высокий выброс пепла (выше 7,6 км)", en = "High ash (above 7.6 km)" }
+color = "#c92a2a"
+size = 40
+
+[[categories]]
+id = "ash"
+names = { kk = "Күл шығаруда", ru = "Выбрасывает пепел", en = "Gives off ash" }
+color = "#e8590c"
+size = 32
+
+[[categories]]
+id = "no_ash"
+names = { kk = "Хабарланды, күл көрінбейді", ru = "Сообщено, пепла не видно", en = "Reported, no ash seen" }
+color = "#f59f00"
+size = 28
+
+[[categories]]
+id = "alert"
+names = { kk = "Атқылау немесе оның қаупі (АҚШ)", ru = "Извержение или его угроза (США)", en = "Eruption or its threat (U.S.)" }
+color = "#f59f00"
+size = 28
+
+[[categories]]
+id = "ended"
+names = { kk = "Ескерту алынды, соңғы апта", ru = "Предупреждение снято, за неделю", en = "Warning is over, last week" }
+color = "#868e96"
+size = 24
+
+[[categories]]
+id = "cloud"
+names = { kk = "Күл бұлты", ru = "Облако пепла", en = "Ash cloud" }
+color = "#862e2e"
+part = true

@@ -1,0 +1,6 @@
+#Site	Code	UCode	Type	StateCode	TStart	TStop	ShortName	Name	Location	Longitude	Latitude	Error	Parent	ShortEName	EName	UName
+# Updated 2026 Dec 22 0009:32
+A51	RW14/32	-	LP	-	1955	*	Area 51 RW14/32	Runway 14/32, Groom Lake Air Force Base, Area 51, Nevada	Groom Lake, Nevada	   -115.8020 	   37.2375 	0.0001 	NRO	-	-	-
+A51	X1	-	LP	-	1967 Sep 28	1967 Sep 28	Drone 501 Drop	Accidental Drop Location, D-51B 501, Nevada	Groom Lake, Nevada	   -115.8000 	   38.1000 	0.2000 	NRO	-	-	-
+GIK-5	LC1	-	LP	-	1957	*	GIK-5 LC1	Ploshchadka 1 PU 17P32-5, GIK-5, Baykonur, Kazakstan	-	     63.3423 	   45.9203 	0.0001 	RVSN	-	-	-
+GIK-5	LC31	-	LP	-	1957	*	GIK-5 LC31	Ploshchadka 31 PU 17P32-6, GIK-5, Baykonur, Kazakstan	-	     63.5641 	   45.9960 	0.0001 	RVSN	-	-	-

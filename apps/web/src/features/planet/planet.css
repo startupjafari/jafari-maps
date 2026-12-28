@@ -1,0 +1,127 @@
+/* Maps of other bodies: only what the sheets and the islands of the Earth do not have. */
+.install {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding-left: 20px;
+  list-style: decimal;
+}
+/* One or two buttons: as wide as their words. */
+.actions--few {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.actions--few:empty {
+  display: none;
+}
+.examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* From one number to another without steps */
+.ramp {
+  display: grid;
+  gap: 4px;
+}
+.ramp > i {
+  height: 12px;
+  border: 1px solid var(--jf-control-border);
+  border-radius: 3px;
+}
+.ramp > span {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--jm-text-caption);
+  line-height: 16px;
+}
+.ramp b {
+  font-weight: 400;
+}
+.sources .fact {
+  grid-template-columns: minmax(0, 1fr);
+}
+.sources .fact dt {
+  padding-bottom: 0;
+}
+.entry__mark {
+  transition: rotate var(--jf-duration-fast);
+}
+[aria-expanded='true'] > .entry__mark {
+  rotate: 180deg;
+}
+/* A phone has no room for the plates beside a sheet; they come back when it closes. */
+@media (max-width: 719px) {
+  .stage:has(> .sheet) > .overs--body {
+    display: none;
+  }
+}
+
+/* Names of kinds of ground are long: a third column would run into the next one. */
+.overs--body .legend--columns {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+/* A list under a row of the layers: from one edge of the sheet to the other. */
+.within {
+  margin-inline: calc(-1 * var(--jm-gutter));
+}
+.within .theme__more-body {
+  background: var(--jf-surface);
+}
+/* How often the values are met: one bar for a step of the scale. */
+.spread {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  align-items: end;
+  gap: 2px;
+  height: 96px;
+  border-bottom: 1px solid var(--jf-control-border);
+}
+.spread > li {
+  min-height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--jf-brand);
+}
+.spread__ends {
+  display: flex;
+  justify-content: space-between;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-caption);
+}
+.shares {
+  display: grid;
+  gap: 10px;
+}
+.shares > li {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: baseline;
+  font-size: var(--jm-text-small);
+}
+.shares i {
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--jf-border-strong);
+  border-radius: 50%;
+}
+/* What only some need: closed, it is one line. */
+.about-it > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 40px;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-small);
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+.about-it > summary::-webkit-details-marker {
+  display: none;
+}
+.about-it[open] > summary > svg {
+  rotate: 180deg;
+}

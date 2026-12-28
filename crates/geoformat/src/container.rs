@@ -5,7 +5,10 @@ use geocore::varint::Cursor;
 use std::borrow::Cow;
 
 pub const MAGIC: [u8; 8] = *b"JGEOFMT\0";
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 3;
+/// Written unless a file has something that older programs cannot read.
+#[cfg(feature = "native")]
+const PLAIN_VERSION: u16 = 1;
 pub const HEADER_LEN: usize = 64;
 /// Sections start on this boundary, so arrays can be used in place.
 pub const ALIGN: usize = 64;
@@ -153,6 +156,32 @@ impl Container {
         }
         this.sections = sections;
         Ok(this)
+    }
+
+    /// From now on a page that is not in memory is read alone, without its
+    /// neighbours: by default the system reads up to megabytes around it.
+    /// For files read here and there; what is used in a row is asked for
+    /// with [`Container::fetch`].
+    pub fn read_sparsely(&self) {
+        #[cfg(all(feature = "native", unix))]
+        if let Data::Mapped(m) = &self.data {
+            // Advice only: without it the answers are the same.
+            let _ = m.advise(memmap2::Advice::Random);
+        }
+    }
+
+    /// Asks the system to begin reading a part of a section into memory.
+    pub fn fetch<T>(&self, part: &[T]) {
+        #[cfg(all(feature = "native", unix))]
+        if let Data::Mapped(m) = &self.data {
+            let start = (part.as_ptr() as usize).checked_sub(m.as_ptr() as usize);
+            let len = size_of_val(part);
+            if let Some(at) = start.filter(|a| len > 0 && a + len <= m.len()) {
+                let _ = m.advise_range(memmap2::Advice::WillNeed, at, len);
+            }
+        }
+        #[cfg(not(all(feature = "native", unix)))]
+        let _ = part;
     }
 
     fn bytes(&self) -> &[u8] {
@@ -342,6 +371,14 @@ impl<'a> BlobReader<'a> {
         }
     }
 
+    /// Keys and stored sizes of all blobs in key order, without reading them.
+    pub fn sizes(&self, mut f: impl FnMut(u64, usize)) -> Result<()> {
+        for p in &self.root {
+            self.page(p)?.iter().for_each(|e| f(e.key, e.len));
+        }
+        Ok(())
+    }
+
     /// Visits all blobs in key order.
     pub fn for_each(&self, mut f: impl FnMut(u64, &'a [u8]) -> Result<()>) -> Result<()> {
         for p in &self.root {
@@ -370,6 +407,7 @@ mod writer {
         out: BufWriter<tempfile::NamedTempFile>,
         target: PathBuf,
         kind: FileKind,
+        version: u16,
         pos: usize,
         sections: Vec<Section>,
     }
@@ -387,6 +425,7 @@ mod writer {
                 out,
                 target: target.to_owned(),
                 kind,
+                version: PLAIN_VERSION,
                 pos: HEADER_LEN,
                 sections: Vec::new(),
             })
@@ -445,6 +484,13 @@ mod writer {
             })
         }
 
+        /// The file needs a program that knows this version of the format:
+        /// others say so instead of finding it damaged.
+        pub fn needs_version(&mut self, version: u16) {
+            debug_assert!(version <= VERSION);
+            self.version = self.version.max(version);
+        }
+
         /// Writes the directory and publishes the file.
         pub fn finish(mut self) -> Result<()> {
             let mut dir = Vec::new();
@@ -459,7 +505,7 @@ mod writer {
             self.out.write_all(&dir)?;
             let mut h = Vec::with_capacity(HEADER_LEN);
             h.extend_from_slice(&MAGIC);
-            h.extend_from_slice(&u32::from(VERSION).to_le_bytes());
+            h.extend_from_slice(&u32::from(self.version).to_le_bytes());
             h.extend_from_slice(&self.kind.tag());
             h.extend_from_slice(&(self.pos as u64).to_le_bytes());
             h.extend_from_slice(&(dir.len() as u32).to_le_bytes());
@@ -586,6 +632,27 @@ mod tests {
         w.array(*b"NUMS", &[1u32, 2, 3]).unwrap();
         w.finish().unwrap();
         path
+    }
+
+    #[test]
+    fn advice_changes_no_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = sample(dir.path());
+        let bytes = std::fs::read(&path).unwrap();
+        for c in [
+            Container::open(&path, FileKind::Tiles).unwrap(),
+            Container::from_bytes(&bytes, FileKind::Tiles).unwrap(),
+        ] {
+            c.read_sparsely();
+            let all = c.array::<u32>(*b"NUMS").unwrap();
+            c.fetch(all);
+            c.fetch(&all[1..2]);
+            c.fetch(&all[3..]);
+            // Not of this file at all.
+            c.fetch(&[1u64, 2]);
+            assert_eq!(all, [1, 2, 3]);
+            c.verify().unwrap();
+        }
     }
 
     #[test]

@@ -1,0 +1,18 @@
+[Unit]
+Description=Copy of the state of Jafari Maps
+
+[Service]
+Type=oneshot
+User=jafari-maps
+Group=jafari-maps
+UMask=0077
+ExecStart=/opt/jafari-maps/current/install.sh backup --keep 14
+ReadWritePaths=/var/lib/jafari-maps /var/backups/jafari-maps
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+SystemCallFilter=@system-service

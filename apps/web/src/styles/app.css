@@ -1,0 +1,2164 @@
+/* Composition. Phone rules sit in one block at the end. */
+:root {
+  /* Islands: distance from the edges, height, and where the sheets under them begin. */
+  --gap: 12px;
+  --island-h: 60px;
+  --dock: calc(var(--island-h) + var(--gap) + 8px);
+  --sheet-w: 388px;
+  --search-w: 442px;
+  --jm-toast-bottom: 48px;
+}
+html,
+body,
+#root {
+  height: 100%;
+  overflow: clip;
+  overscroll-behavior: none;
+}
+.app {
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--jm-vh, 100dvh);
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+}
+.app > .stage {
+  grid-area: 1 / 1 / -1 / -1;
+}
+.muted {
+  color: var(--jf-text-secondary);
+  font-weight: 400;
+}
+.small {
+  font-size: var(--jm-text-caption);
+}
+.pad {
+  padding: 8px var(--jm-gutter);
+}
+.stack {
+  display: grid;
+  gap: 12px;
+}
+.stack--tight {
+  gap: 6px;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.actions > .jm-btn {
+  flex: 1 1 auto;
+}
+.jm-btn.flush {
+  justify-content: flex-start;
+  padding-inline: 12px;
+}
+kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--jf-border-strong);
+  border-radius: var(--jf-radius-sm);
+  color: var(--jf-text-secondary);
+  font: 500 var(--jm-text-caption) / 1 var(--jf-font-sans);
+}
+code {
+  font: 400 0.8125rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--jf-text-secondary);
+}
+.skip {
+  position: absolute;
+  z-index: 30;
+  top: 8px;
+  left: 8px;
+  padding: 12px 16px;
+  border-radius: var(--jf-radius-md);
+  background: var(--jf-brand);
+  color: var(--jf-brand-fg);
+  translate: 0 -80px;
+}
+.skip:focus {
+  translate: 0;
+}
+
+/* Stage: the map and what is drawn on it */
+.stage {
+  position: relative;
+  min-height: 0;
+  /* Not hidden: focus or scrollIntoView could scroll the stage to a pin outside. */
+  overflow: clip;
+  background: var(--jf-bg-subtle);
+}
+.map {
+  overflow: clip;
+  position: absolute;
+  inset: 0;
+}
+.map[data-hover] > * {
+  /* The engine points at places only; buildings open too. */
+  cursor: pointer !important;
+}
+.map > [tabindex]:focus-visible {
+  outline-offset: -3px;
+}
+.credit {
+  position: absolute;
+  z-index: 2;
+  right: var(--gap);
+  bottom: calc(var(--gap) + env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: calc(100% - 2 * var(--gap));
+  padding: 4px 10px;
+  border-radius: var(--jf-radius-md);
+  background: color-mix(in srgb, var(--jf-surface) 88%, transparent);
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-caption);
+  line-height: 18px;
+}
+.credit a {
+  color: var(--jf-text);
+  text-decoration: none;
+}
+.credit a:hover {
+  text-decoration: underline;
+}
+.credit__text > span > a {
+  white-space: nowrap;
+}
+.stage__state {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  padding: var(--jm-gutter);
+  background: var(--jf-bg-subtle);
+}
+.notice {
+  position: absolute;
+  z-index: 3;
+  top: var(--dock);
+  left: 12px;
+  max-width: min(420px, calc(100% - 24px));
+  border-radius: var(--jf-radius-md);
+  background: var(--jf-surface);
+}
+/* Countries of the world map: a line each, details on demand. */
+.countries {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.countries li {
+  border-bottom: 1px solid var(--jf-border);
+}
+.countries summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  padding: 10px 0;
+  cursor: pointer;
+}
+.countries details[open] {
+  padding-bottom: 10px;
+}
+.countries__missing summary {
+  padding: 10px 0;
+  cursor: pointer;
+}
+.drop {
+  position: absolute;
+  inset: 12px;
+  z-index: 20;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  border: 2px dashed var(--jf-brand);
+  border-radius: var(--jf-radius-xl);
+  background: color-mix(in srgb, var(--jf-bg) 82%, transparent);
+  font-weight: 600;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* Pins */
+.pin {
+  --pin: var(--jf-brand);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: #080b12;
+  cursor: default;
+}
+button.pin {
+  cursor: pointer;
+}
+.pin > span {
+  display: grid;
+  place-items: center;
+}
+/* A drop whose tip is the place: a circle with one sharp corner, turned down. */
+.pin--pin {
+  --pin: #2563eb;
+  align-items: end;
+  height: 52px;
+  color: #fff;
+  isolation: isolate;
+}
+.pin--pin::before {
+  content: '';
+  position: absolute;
+  z-index: -2;
+  bottom: -4px;
+  left: 50%;
+  width: 16px;
+  height: 8px;
+  translate: -50%;
+  border-radius: 50%;
+  background: rgb(8 11 18 / 45%);
+  filter: blur(2px);
+}
+.pin--pin > span {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  margin-bottom: 6px;
+  font: 700 0.9375rem/1 var(--jf-font-sans);
+  transition: translate var(--jf-duration-fast);
+}
+.pin--pin > span::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  rotate: 45deg;
+  border: 2.5px solid #fff;
+  border-radius: 50% 50% 4px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--pin), #fff 22%), var(--pin) 65%);
+  box-shadow: 2px 2px 8px rgb(8 11 18 / 35%);
+}
+.pin--pin > span:empty::after {
+  content: '';
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+}
+button.pin--pin:hover > span {
+  translate: 0 -3px;
+}
+div.pin--pin > span {
+  transform-origin: 50% 100%;
+  animation: pin-in 260ms cubic-bezier(0.2, 1.3, 0.4, 1);
+}
+@keyframes pin-in {
+  from {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.6);
+  }
+}
+.pin--dot > span {
+  width: 18px;
+  height: 18px;
+  border: 3px solid var(--jf-bg);
+  border-radius: 50%;
+  background: var(--pin);
+  transition: scale var(--jf-duration-fast);
+}
+.pin--dot[data-active] > span,
+.pin--dot:hover > span {
+  scale: 1.45;
+}
+.pin--dot[data-active] {
+  z-index: 1;
+}
+.pin--place > span {
+  width: 16px;
+  height: 16px;
+  rotate: 45deg;
+  border: 2px solid var(--jf-bg);
+  border-radius: 4px;
+  background: var(--pin);
+}
+.pin--vertex > span {
+  width: 16px;
+  height: 16px;
+  border: 3px solid var(--jm-measure);
+  border-radius: 50%;
+  background: var(--jf-bg);
+}
+/* Follows the pointer over the elevation profile, so it must not catch it. */
+.pin--track {
+  pointer-events: none;
+}
+.pin--track > span {
+  width: 18px;
+  height: 18px;
+  border: 4px solid var(--jf-bg);
+  border-radius: 50%;
+  background: var(--jf-text);
+  box-shadow: 0 0 0 2px var(--jf-text);
+}
+.pin--me > span {
+  width: 20px;
+  height: 20px;
+  border: 4px solid #fff;
+  border-radius: 50%;
+  background: #2563eb;
+  box-shadow: 0 0 0 1px #0b1220;
+}
+
+/* Islands */
+.tools,
+.search,
+.controls__group {
+  border: 1px solid var(--jf-border-strong);
+  border-radius: var(--jf-radius-xl);
+  background: var(--jf-surface);
+  box-shadow: var(--jf-shadow-md);
+  pointer-events: auto;
+}
+.console {
+  z-index: 10;
+  grid-area: 1 / 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--gap);
+  padding: var(--gap) var(--gap) 0;
+  /* The map between the islands stays in reach. */
+  pointer-events: none;
+}
+.console__mark {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  margin-right: 4px;
+  border-right: 1px solid var(--jf-border);
+  color: var(--jf-brand-text);
+}
+.tools {
+  display: flex;
+  flex: none;
+  height: var(--island-h);
+  padding: 6px;
+}
+.modes {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+}
+/* Language and account */
+.quick {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+}
+.tools > .quick {
+  margin-left: 4px;
+  padding-left: 4px;
+  border-left: 1px solid var(--jf-border);
+}
+.quick .jm-select {
+  height: 100%;
+  padding: 0 10px;
+  border-color: transparent;
+  border-radius: var(--jf-radius-lg);
+  background: none;
+  font-size: inherit;
+  font-weight: 550;
+}
+.quick .jm-select:hover,
+.quick .jm-select[aria-expanded='true'] {
+  background: var(--jf-surface-hover);
+}
+.quick .mode {
+  min-width: 44px;
+  justify-content: center;
+}
+.quick .mode > span {
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.account {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--jf-border-strong);
+  border-radius: var(--jf-radius-xl);
+  background: var(--jf-surface);
+  color: var(--jf-text);
+  box-shadow: var(--jf-shadow-lg);
+}
+.account:popover-open {
+  display: grid;
+  gap: 8px;
+}
+.account > p {
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+.mode {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border-radius: var(--jf-radius-lg);
+  color: var(--jf-text-secondary);
+  font-weight: 550;
+  white-space: nowrap;
+  transition:
+    background-color var(--jf-duration-fast),
+    color var(--jf-duration-fast);
+}
+.mode:hover {
+  background: var(--jf-surface-hover);
+  color: var(--jf-text);
+}
+.mode[aria-expanded='true'] {
+  background: var(--jf-accent-soft);
+  color: var(--jf-brand-soft-text);
+}
+.mode--nano > svg {
+  color: var(--jf-brand-text);
+}
+.mode:focus-visible {
+  outline-offset: -3px;
+}
+.controls {
+  position: absolute;
+  z-index: 4;
+  /* Below, over the credit: the plates come from above. */
+  right: var(--gap);
+  bottom: 52px;
+  display: grid;
+  gap: 8px;
+}
+.controls__group {
+  display: grid;
+  justify-items: center;
+  overflow: clip;
+}
+.controls .jm-iconbtn {
+  color: var(--jf-text);
+}
+.controls .jm-iconbtn[aria-pressed='true'] {
+  color: var(--jf-brand-text);
+}
+.controls .jm-iconbtn:focus-visible {
+  outline-offset: -3px;
+}
+.zoom {
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-caption);
+  line-height: 18px;
+}
+.position {
+  white-space: nowrap;
+}
+.compass > svg {
+  rotate: var(--turn);
+}
+.scale {
+  display: grid;
+  gap: 3px;
+  justify-items: center;
+  flex: none;
+  font-size: var(--jm-text-caption);
+  line-height: 12px;
+}
+.scale > i {
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px;
+}
+.search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 1 var(--search-w);
+  min-width: 0;
+  height: var(--island-h);
+  padding: 0 4px 0 16px;
+  color: var(--jf-text-secondary);
+}
+.search > svg,
+.search > .jm-spinner {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.search > input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: none;
+  color: var(--jf-text);
+  font-size: 1rem;
+  text-overflow: ellipsis;
+  outline: none;
+}
+.search > input::placeholder {
+  color: var(--jf-text-secondary);
+  opacity: 1;
+}
+.search:focus-within {
+  border-color: var(--jf-brand);
+  box-shadow:
+    inset 0 0 0 1px var(--jf-brand),
+    var(--jf-shadow-md);
+}
+.search:has(.jm-iconbtn:focus-visible) {
+  border-color: var(--jf-border-strong);
+  box-shadow: var(--jf-shadow-md);
+}
+.search > kbd {
+  margin-right: 12px;
+}
+
+/* A part of a sheet for those who need it: closed, it is one line. */
+.more {
+  border-top: 1px solid var(--jf-border);
+}
+.more > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px var(--jm-gutter);
+  cursor: pointer;
+  list-style: none;
+}
+.more > summary::-webkit-details-marker {
+  display: none;
+}
+.more > summary:hover {
+  background: var(--jf-surface-hover);
+}
+.more > summary:focus-visible {
+  outline-offset: -3px;
+}
+.more > summary > .row__text {
+  flex: 1;
+}
+.more > summary > svg {
+  flex: none;
+  color: var(--jf-text-secondary);
+}
+.more[open] > summary > svg {
+  rotate: 180deg;
+}
+
+/* Sheet: an island under the tools or the search field, grows downwards */
+.sheet {
+  position: absolute;
+  z-index: 5;
+  top: var(--dock);
+  left: var(--gap);
+  display: flex;
+  flex-direction: column;
+  width: var(--sheet-w);
+  max-width: 100%;
+  /* The credit below stays in sight. */
+  max-height: calc(100% - var(--dock) - var(--gap) - 36px - env(safe-area-inset-bottom));
+  overflow: clip;
+  border: 1px solid var(--jf-border-strong);
+  border-radius: var(--jf-radius-xl);
+  background: var(--jf-surface);
+  box-shadow: var(--jf-shadow-md);
+  animation: sheet-in var(--jf-duration-base) var(--jf-ease-standard);
+}
+/* On the left every sheet uses the whole height, however little it tells: its edges stay where they are from one to the next. */
+.sheet[data-side='left'] {
+  bottom: calc(var(--gap) + env(safe-area-inset-bottom));
+  max-height: none;
+}
+/* Exactly as wide as the field above it, except where the field gets too narrow to read a list. */
+.sheet[data-side='right'] {
+  right: var(--gap);
+  left: auto;
+  width: max(var(--field-w, var(--search-w)), 320px);
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    translate: 0 var(--sheet-from, -12px);
+  }
+}
+.sheet__head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  min-height: 60px;
+  padding: 10px 6px 8px var(--jm-gutter);
+}
+.sheet__head > .sheet__back {
+  margin-left: -10px;
+}
+.sheet__title {
+  flex: 1;
+  min-width: 0;
+}
+.sheet__title h2 {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--jm-text-title);
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.sheet__title h2:focus {
+  outline: none;
+}
+.sheet__body {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 8px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--jf-control-border) transparent;
+}
+.sheet__body--up {
+  display: flex;
+  flex-direction: column-reverse;
+}
+/* Words instead of the contents stand in the middle of what is free, however deep they are. */
+.sheet__body:not(.sheet__body--up, :has(.snapshot, .guide)):has(.jm-state),
+.sheet__body:not(.sheet__body--up, :has(.snapshot, .guide)) :is(div, section):not([hidden]):has(.jm-state) {
+  display: flex;
+  flex-direction: column;
+}
+.sheet__body:not(.sheet__body--up, :has(.snapshot, .guide)) :is(div, section):has(.jm-state) > *,
+.sheet__body:not(.sheet__body--up, :has(.snapshot, .guide)):has(.jm-state) > * {
+  flex: none;
+}
+.sheet__body:not(.sheet__body--up, :has(.snapshot, .guide)) :is(.jm-state, :is(div, section):has(.jm-state)) {
+  flex: 1 0 auto;
+}
+.sheet__foot {
+  flex: none;
+  padding: 12px var(--jm-gutter);
+  border-top: 1px solid var(--jf-border);
+}
+.sheet[data-snap='peek'] > .sheet__foot {
+  display: none;
+}
+.section {
+  display: grid;
+  gap: 10px;
+  padding: 14px var(--jm-gutter);
+}
+.sheet[data-side='left'] .section + .section {
+  border-top: 1px solid var(--jf-border);
+}
+.section > .jm-btn:not(.jm-btn--block) {
+  justify-self: start;
+}
+/* Two equal columns of actions or choices */
+.tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.tiles > .jm-btn {
+  min-width: 0;
+  padding: 6px 10px;
+  font-size: var(--jm-text-small);
+  line-height: 1.25;
+  white-space: normal;
+}
+.tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--jf-border-strong);
+  border-radius: var(--jf-radius-md);
+  font-size: var(--jm-text-small);
+  font-weight: 550;
+  line-height: 1.25;
+  text-align: center;
+}
+.tiles > .tile:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+.hint {
+  text-align: center;
+  text-wrap: balance;
+}
+/* The second line of a tile */
+.tile small {
+  display: block;
+  font-size: var(--jm-text-caption);
+  font-weight: 400;
+}
+.tile > svg {
+  flex: none;
+}
+.tile:hover:not(:disabled) {
+  background: var(--jf-surface-hover);
+}
+.tile[aria-checked='true'] {
+  border-color: var(--jf-brand);
+  background: var(--jf-accent-soft);
+  color: var(--jf-brand-soft-text);
+}
+.tile:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+/* One of a list, features/Choice.tsx */
+.choice {
+  justify-content: flex-start;
+  text-align: left;
+}
+.choice-rows + .section {
+  border-top: 1px solid var(--jf-border);
+}
+.choice-row__sub {
+  white-space: normal;
+}
+.choice-row[aria-checked='true'] {
+  background: var(--jf-accent-soft);
+}
+.choice-row[aria-checked='true'] .choice-row__sub {
+  color: var(--jf-text);
+}
+.choice-row__mark {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--jf-control-border);
+  border-radius: 50%;
+}
+.choice-row[aria-checked='true'] > .choice-row__mark {
+  border-width: 5px;
+  border-color: var(--jf-brand);
+}
+.days__steps {
+  display: flex;
+  margin-right: -8px;
+}
+/* Saved places and layers share the panel equally; each list scrolls by itself */
+.halves {
+  display: grid;
+  grid-template-rows: repeat(2, minmax(250px, 1fr));
+  height: 100%;
+}
+.half {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.half + .half {
+  border-top: 1px solid var(--jf-border);
+}
+.half > h3 {
+  flex: none;
+  padding: 14px var(--jm-gutter) 4px;
+  font-size: var(--jm-text-small);
+  font-weight: 600;
+}
+.half > .list,
+.half > .jm-state {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+}
+.half .jm-state__text {
+  text-wrap: pretty;
+}
+.half > .jm-state {
+  padding-block: 8px;
+}
+.half__foot {
+  display: grid;
+  flex: none;
+  gap: 8px;
+  padding: 8px var(--jm-gutter) 14px;
+}
+.section h3,
+.section__head h3 {
+  font-size: var(--jm-text-small);
+  font-weight: 600;
+  color: var(--jf-text);
+}
+.section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.section--head {
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 0 8px;
+  padding-block: 0;
+}
+.section--head > .jm-btn {
+  margin-right: -16px;
+}
+.section--head > p {
+  grid-column: 1 / -1;
+  margin-top: -8px;
+  font-size: var(--jm-text-caption);
+}
+
+/* Rows */
+.list--up {
+  display: flex;
+  flex-direction: column-reverse;
+}
+.list--bleed {
+  margin-inline: calc(-1 * var(--jm-gutter));
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 52px;
+  padding: 7px var(--jm-gutter);
+  text-align: left;
+  cursor: pointer;
+}
+.row > svg {
+  flex: none;
+  color: var(--jf-text-secondary);
+}
+button.row:hover,
+.row[data-active] {
+  background: var(--jf-surface-hover);
+}
+.row:focus-visible {
+  outline-offset: -2px;
+}
+.row[aria-current='step'] {
+  background: var(--jf-accent-soft);
+}
+.row__text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+.row__title {
+  overflow: hidden;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row__title--wrap {
+  font-weight: 450;
+  white-space: normal;
+}
+.row__sub {
+  overflow: hidden;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row__side {
+  flex: none;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-small);
+}
+.item {
+  display: flex;
+  align-items: center;
+  padding-right: 6px;
+}
+.item > .row {
+  flex: 1;
+  min-width: 0;
+}
+.bullet {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin: 0 4px;
+  rotate: 45deg;
+  border-radius: 3px;
+}
+.cats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 8px;
+  margin-inline: -10px;
+}
+.cat {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 4px 10px;
+  border-radius: var(--jf-radius-md);
+}
+.cat:hover {
+  background: var(--jf-surface-hover);
+}
+.cat > svg {
+  flex: none;
+  color: var(--jf-brand-text);
+}
+
+.secret {
+  padding: 12px;
+  border: 1px solid var(--jf-border-strong);
+  border-radius: var(--jf-radius-md);
+  background: var(--jf-bg-subtle);
+  color: var(--jf-text);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.copyline {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.copyline > .secret {
+  flex: 1;
+}
+.codes {
+  display: grid;
+  /* A code is copied by hand: it must not break in the middle. */
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 6px 16px;
+}
+.codes code {
+  color: var(--jf-text);
+}
+.qr {
+  justify-self: center;
+  width: min(232px, 100%);
+  border-radius: var(--jf-radius-md);
+}
+
+.vehicle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 8px;
+}
+/* On the line of the inputs, under a label it does not have. */
+.vehicle__hazmat {
+  display: grid;
+  align-content: start;
+  padding-top: 25px;
+}
+
+/* Facts */
+.facts {
+  padding: 4px var(--jm-gutter);
+}
+.facts--flush {
+  padding: 0;
+}
+.fact {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0 12px;
+  min-height: 44px;
+  border-top: 1px solid var(--jf-border);
+}
+.fact:first-child {
+  border-top: 0;
+}
+.fact dt {
+  /* A long label may be taller than its value. */
+  padding: 11px 0;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-small);
+}
+.fact dd {
+  padding: 11px 0;
+  overflow-wrap: anywhere;
+}
+/* Text only, no buttons: closer rows keep the whole sheet in sight. */
+.facts--flush .fact {
+  grid-template-columns: 96px minmax(0, 1fr);
+}
+.facts--flush .fact :is(dt, dd) {
+  padding: 8px 0;
+}
+.fact dd.fact__copy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0;
+}
+.fact__copy > span {
+  padding: 11px 0;
+}
+.fact .jm-iconbtn {
+  margin-right: -13px;
+}
+.fact .link {
+  display: block;
+  margin: -4px 0;
+  padding: 4px 0;
+}
+.fact .link + .link {
+  margin-top: 6px;
+}
+.cap {
+  display: block;
+}
+.disclosure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+}
+.fact .disclosure {
+  margin: -11px 0;
+  padding: 11px 0;
+}
+.fact .week {
+  margin-top: 8px;
+}
+.disclosure > svg {
+  flex: none;
+  color: var(--jf-text-secondary);
+  transition: rotate var(--jf-duration-fast);
+}
+.disclosure[aria-expanded='true'] > svg {
+  rotate: 180deg;
+}
+.disclosure b {
+  font-weight: 600;
+}
+.disclosure b[data-open='true'] {
+  color: var(--jf-success-text);
+}
+.disclosure b[data-open='false'] {
+  color: var(--jf-warning-text);
+}
+.week {
+  width: 100%;
+  border-spacing: 0;
+  font-size: var(--jm-text-small);
+}
+.week th {
+  padding: 4px 8px 4px 0;
+  color: var(--jf-text-secondary);
+  font-weight: 400;
+  text-align: left;
+}
+.week td {
+  text-align: right;
+}
+.week [data-today] > * {
+  color: var(--jf-text);
+  font-weight: 650;
+}
+
+/* Route */
+.vias {
+  display: grid;
+  gap: 8px;
+}
+.via {
+  position: relative;
+  display: flex;
+  align-items: center;
+  transition: translate var(--jf-duration-fast);
+}
+.via[data-lifted] {
+  z-index: 2;
+  transition: none;
+}
+.via__grip {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  height: 44px;
+  min-width: 44px;
+  margin-left: -4px;
+  padding: 0 4px;
+  border-radius: var(--jf-radius-md);
+  color: var(--jf-text-tertiary);
+  cursor: grab;
+  touch-action: none;
+}
+.via[data-lifted] .via__grip {
+  cursor: grabbing;
+}
+.via__letter {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  isolation: isolate;
+  color: var(--jf-brand-fg);
+  font-size: var(--jm-text-caption);
+  font-weight: 700;
+}
+.via__letter::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 2px;
+  rotate: 45deg;
+  border-radius: 6px 6px 1px 6px;
+  background: var(--jf-brand);
+}
+.via__field {
+  flex: 1;
+  min-width: 0;
+}
+.via .jm-input {
+  text-overflow: ellipsis;
+}
+.via__list {
+  position: absolute;
+  z-index: 6;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  max-height: 300px;
+  overflow: auto;
+  border: 1px solid var(--jf-border-strong);
+  border-radius: var(--jf-radius-lg);
+  background: var(--jf-surface-elevated);
+  box-shadow: var(--jf-shadow-lg);
+}
+/* The list hangs below its field: leave it room when the sheet is short. */
+.sheet__body:has(.via__list) {
+  min-height: 420px;
+}
+.routes[aria-busy='true'] {
+  opacity: 0.6;
+}
+.option {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: baseline;
+  gap: 0 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px var(--jm-gutter);
+  text-align: left;
+}
+.option:hover {
+  background: var(--jf-surface-hover);
+}
+.option:focus-visible {
+  outline-offset: -2px;
+}
+.option strong {
+  font-size: 1.125rem;
+  font-weight: 650;
+}
+.option .muted {
+  text-align: right;
+}
+.option[aria-checked='true'] {
+  background: var(--jf-accent-soft);
+}
+.option[aria-checked='true'] .muted {
+  color: var(--jf-text);
+}
+.option[aria-checked='true'] strong {
+  color: var(--jf-brand-soft-text);
+}
+.leg {
+  display: grid;
+  gap: 2px;
+  padding: 12px 0 6px;
+  font-weight: 600;
+}
+
+/* Elevation profile */
+.climb {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 359px) {
+  .climb {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+.climb dt {
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-caption);
+}
+.climb dd {
+  font-weight: 650;
+  white-space: nowrap;
+}
+.section > :has(> .profile) {
+  /* The drawing follows the width of the sheet and must not hold it. */
+  min-width: 0;
+  overflow: hidden;
+}
+.profile {
+  border-radius: var(--jf-radius-sm);
+  cursor: crosshair;
+  /* Sideways the finger reads the chart, up and down it scrolls the sheet. */
+  touch-action: pan-y;
+  user-select: none;
+}
+.profile:focus-visible {
+  outline-offset: -2px;
+}
+.profile > svg {
+  display: block;
+}
+.profile__now {
+  min-height: 20px;
+  margin-bottom: 4px;
+  overflow: hidden;
+  font-size: var(--jm-text-small);
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profile text {
+  fill: var(--jf-text-secondary);
+  font-size: var(--jm-text-caption);
+  font-variant-numeric: tabular-nums;
+}
+.profile__grid {
+  stroke: var(--jf-border);
+}
+.profile__axis {
+  stroke: var(--jf-border-strong);
+}
+.profile__line {
+  fill: none;
+  stroke: var(--jm-route);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.profile__area {
+  fill: var(--jm-route);
+  opacity: 0.1;
+}
+.profile__dot {
+  fill: var(--jm-route);
+}
+.profile__dot--now {
+  stroke: var(--jf-surface);
+  stroke-width: 2;
+}
+.profile__cross {
+  stroke: var(--jf-text-secondary);
+}
+
+/* Measure */
+.figure {
+  display: grid;
+  gap: 2px;
+}
+.figure strong {
+  font-size: 1.75rem;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+.segments li {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 0;
+  border-top: 1px solid var(--jf-border);
+}
+.segments li:first-child {
+  border-top: 0;
+}
+
+/* Layers */
+.layer {
+  padding: 4px 6px 4px var(--jm-gutter);
+  border-top: 1px solid var(--jf-border);
+}
+.layer:first-child {
+  border-top: 0;
+}
+.layer__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.layer__tools {
+  display: flex;
+  margin-left: 22px;
+}
+.preview {
+  width: 100%;
+  border-radius: var(--jf-radius-md);
+  background: var(--jf-bg-subtle);
+}
+.range {
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  accent-color: var(--jf-brand);
+  cursor: pointer;
+}
+.range__label {
+  display: flex;
+  justify-content: space-between;
+}
+.keys {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.keys > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.keys dt {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+.keys dd {
+  font-size: var(--jm-text-small);
+  line-height: 1.25;
+}
+
+/* Full-page states */
+.splash,
+.center {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  overflow: auto;
+}
+.splash {
+  position: fixed;
+  inset: 0;
+  color: var(--jf-brand-text);
+}
+.center {
+  grid-row: 1 / -1;
+  padding: 24px 16px;
+}
+.center__card {
+  display: grid;
+  gap: 12px;
+  width: min(400px, 100%);
+}
+.center__mark {
+  color: var(--jf-brand-text);
+}
+.center__card h1 {
+  font-size: 1.5rem;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+.center__card .jm-state {
+  padding: 0;
+}
+
+/* When the islands come close, the least needed goes first */
+@media (max-width: 1479px) {
+  .quick .jm-select > span,
+  .quick .mode > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@media (max-width: 1359px) {
+  .credit__free {
+    display: none;
+  }
+}
+/* Beside the tools the credit takes a second line; narrower, the tools end above it. */
+@media (min-width: 1140px) {
+  .stage:has(.sheet[data-side='left'], .nano__panel > *) > .credit {
+    max-width: calc(100% - var(--sheet-w) - 3 * var(--gap));
+  }
+}
+.credit > :not(.credit__text) {
+  flex: none;
+}
+@media (max-width: 1259px) {
+  .modes > .mode {
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    min-width: 62px;
+    padding: 0 6px;
+    font-size: var(--jm-text-caption);
+  }
+}
+@media (max-width: 1139px) {
+  :root {
+    --sheet-w: 340px;
+    --search-w: 394px;
+  }
+  /* The credit reaches under the tools. */
+  .sheet[data-side='left'] {
+    bottom: calc(var(--gap) + 36px + env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 859px) {
+  /* The room goes to the credit. */
+  .position {
+    display: none;
+  }
+}
+@media (max-width: 859px) {
+  :root {
+    --sheet-w: 320px;
+    --search-w: 300px;
+  }
+  .console__mark {
+    width: 40px;
+    margin-right: 0;
+  }
+  .modes > .mode {
+    min-width: 44px;
+    padding: 0 4px;
+  }
+  .search > kbd {
+    display: none;
+  }
+}
+@media (max-width: 779px) {
+  /* Six tools and the search field need the place more; a phone has no mark either. */
+  .console__mark {
+    display: none;
+  }
+  .modes > .mode {
+    padding: 0 2px;
+  }
+}
+
+/* The sheet on the right lies over the column of the zoom buttons. They do not move aside:
+   they wait hidden and come back in place. */
+@media (min-width: 720px) {
+  .stage:has(> .sheet[data-side='right']) > .controls {
+    visibility: hidden;
+  }
+}
+@media (max-width: 719px) {
+  :root {
+    --sheet-w: 100%;
+    --jm-toast-bottom: 124px;
+  }
+  .app {
+    grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  }
+  .app > .stage {
+    grid-area: 1 / 1;
+  }
+  .console {
+    grid-area: 2 / 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 56px 55px;
+    align-items: stretch;
+    gap: 0;
+    padding: 0 0 env(safe-area-inset-bottom);
+    border-top: 1px solid var(--jf-border);
+    background: var(--jf-surface);
+    pointer-events: auto;
+  }
+  .search {
+    grid-row: 1;
+    height: auto;
+    margin: 5px 12px;
+    padding-left: 12px;
+    border-color: var(--jf-control-border);
+    border-radius: var(--jf-radius-lg);
+    background: var(--jf-bg-subtle);
+    box-shadow: none;
+  }
+  .tools {
+    display: grid;
+    height: auto;
+    padding: 0 4px;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .modes {
+    display: grid;
+    grid-auto-flow: column;
+    /* By the length of the word: six equal parts would cut the longest ones. */
+    grid-auto-columns: minmax(44px, auto);
+  }
+  .tools > .console__mark {
+    display: none;
+  }
+  /* Its own island over the map; a full sheet covers it. */
+  .quick {
+    position: absolute;
+    z-index: 3;
+    top: calc(48px + env(safe-area-inset-top));
+    right: 12px;
+    height: 46px;
+    border: 1px solid var(--jf-border-strong);
+    border-radius: var(--jf-radius-xl);
+    background: var(--jf-surface);
+    box-shadow: var(--jf-shadow-md);
+  }
+  .modes > .mode {
+    min-width: 0;
+    padding: 0 2px;
+  }
+  .modes > .mode > span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* The keyboard is open: the tools would only take room from the results. */
+  .console:has(#search-input:focus) {
+    grid-template-rows: 56px;
+    height: auto;
+    padding-bottom: 4px;
+  }
+  .console:has(#search-input:focus) .tools {
+    display: none;
+  }
+  .halves {
+    grid-template-rows: auto auto;
+    height: auto;
+  }
+  .sheet,
+  .sheet[data-side] {
+    --sheet-from: 16px;
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    max-height: calc(100% - 12px);
+    border-color: var(--jf-border);
+    border-width: 1px 0 0;
+    border-radius: var(--jf-radius-xl) var(--jf-radius-xl) 0 0;
+    transition: max-height var(--jf-duration-base) var(--jf-ease-standard);
+  }
+  .sheet[data-dragging] {
+    transition: none;
+  }
+  .sheet__head {
+    padding-top: 18px;
+    touch-action: none;
+    user-select: none;
+  }
+  .sheet__grip {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    width: 96px;
+    height: 24px;
+    translate: -50% 0;
+  }
+  .sheet__grip::before {
+    content: '';
+    display: block;
+    width: 36px;
+    height: 4px;
+    margin: 8px auto 12px;
+    border-radius: 2px;
+    background: var(--jf-control-border);
+  }
+  /* A full sheet stops 56 px below the top, so the credit is never covered. Words of the map do not shine through it. */
+  .credit {
+    top: 0;
+    bottom: auto;
+    right: auto;
+    left: 0;
+    max-width: 100%;
+    padding: calc(4px + env(safe-area-inset-top)) 10px 4px;
+    border-radius: 0 0 var(--jf-radius-md) 0;
+    background: var(--jf-surface);
+    line-height: 16px;
+  }
+  /* Over the sheet, opposite to the buttons. */
+  .stage > .scale {
+    position: absolute;
+    z-index: 2;
+    bottom: calc(min(var(--jm-sheet-h, 0px), 60%) + var(--time-h, 0px) + 12px);
+    left: 12px;
+    padding: 2px 6px 5px;
+    border-radius: var(--jf-radius-sm);
+    background: color-mix(in srgb, var(--jf-surface) 88%, transparent);
+    font-size: var(--jm-text-caption);
+    line-height: 16px;
+    pointer-events: none;
+  }
+  .position {
+    display: none;
+  }
+  /* What it says stays above an open sheet. */
+  .veil,
+  .stage__state {
+    bottom: min(var(--jm-sheet-h, 0px), 60%);
+  }
+  .controls {
+    top: auto;
+    right: 12px;
+    bottom: calc(min(var(--jm-sheet-h, 0px), 60%) + var(--time-h, 0px) + 12px);
+    translate: none;
+  }
+  /* Over a sheet there is room for the compass and the position; the modes come back when it closes. */
+  .stage:has(> .sheet) > .controls > .controls__modes {
+    display: none;
+  }
+  .notice {
+    top: calc(102px + env(safe-area-inset-top));
+  }
+  .fact {
+    grid-template-columns: 104px minmax(0, 1fr);
+  }
+}
+/* All four groups need 460 px of height, with the switch of the narrow window among them 504: the wheel and two fingers zoom as well. */
+@media (max-height: 540px) and (min-width: 720px), (max-height: 640px) and (min-width: 720px) and (max-width: 1139px) {
+  .controls > .controls__group:has(> .zoom) {
+    display: none;
+  }
+}
+/* A phone on its side: every pixel of height counts. */
+@media (max-height: 480px) and (min-width: 720px) {
+  :root {
+    --gap: 8px;
+    --island-h: 52px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet,
+  .via,
+  .pin > span,
+  div.pin--pin > span {
+    transition: none;
+    animation: none;
+  }
+}
+
+/* A trip under way */
+/* What to do next in the middle, the buttons under the thumb. */
+.guide {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 100%;
+  padding: 4px var(--jm-gutter) 8px;
+}
+.guide__next {
+  display: grid;
+  gap: 14px;
+  margin-block: auto;
+}
+.ahead {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 14px;
+  align-items: center;
+}
+.ahead > svg {
+  grid-row: span 2;
+  color: var(--jf-brand-text);
+}
+.ahead > strong {
+  font-size: 1.75rem;
+  font-weight: 650;
+  line-height: 1.15;
+}
+.ahead > p {
+  grid-column: 2;
+  overflow-wrap: anywhere;
+}
+/* Off the route the old advice is not for here. */
+.ahead[data-stale] > svg,
+.ahead[data-stale] > strong {
+  color: var(--jf-text-secondary);
+}
+.trip {
+  position: absolute;
+  z-index: 3;
+  bottom: var(--gap);
+  left: var(--gap);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--jf-border);
+  border-radius: var(--jf-radius-md);
+  background: var(--jf-surface);
+  color: var(--jf-brand-text);
+  font-weight: 600;
+}
+@media (max-width: 719px) {
+  .trip {
+    top: calc(102px + env(safe-area-inset-top));
+    bottom: auto;
+  }
+}
+
+/* Thematic layers */
+.themes > h3 {
+  padding: 14px var(--jm-gutter) 4px;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-small);
+  font-weight: 600;
+}
+.themes + .themes {
+  margin-top: 6px;
+  border-top: 1px solid var(--jf-border);
+}
+.themes__fold {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 18px 6px var(--jm-gutter);
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-small);
+  font-weight: 600;
+}
+.themes__fold:hover {
+  background: var(--jf-surface-hover);
+}
+.themes__fold:focus-visible {
+  outline-offset: -2px;
+}
+.themes__fold[aria-expanded='true'] > svg {
+  rotate: 180deg;
+}
+.closed {
+  display: grid;
+  gap: 14px;
+  padding: 4px var(--jm-gutter) 14px;
+}
+.closed > li {
+  display: flex;
+  gap: 12px;
+}
+.closed > li > svg {
+  flex: none;
+  color: var(--jf-text-secondary);
+}
+.theme__head {
+  display: flex;
+  align-items: center;
+  padding-right: 6px;
+}
+.theme__switch {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 52px;
+  padding: 6px 8px 6px var(--jm-gutter);
+}
+.theme__head:has(> button.theme__switch:enabled):hover {
+  background: var(--jf-surface-hover);
+}
+.theme__switch:focus-visible {
+  outline-offset: -2px;
+}
+.theme__icon {
+  display: grid;
+  flex: none;
+}
+/* The colour of the marks on the map, brought closer to the text so that it reads on the surface. */
+.theme__icon > svg {
+  color: color-mix(in oklab, currentColor 78%, var(--jf-text));
+}
+.theme__text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+.theme__name {
+  font-weight: 550;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.theme__sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-small);
+}
+.theme__sub:empty {
+  display: none;
+}
+.theme__switch:disabled .jm-switch__track {
+  opacity: 0.5;
+}
+.theme__switch[aria-checked='true'] .jm-switch__track {
+  border-color: var(--jf-brand);
+  background: var(--jf-brand);
+}
+.theme__switch[aria-checked='true'] .jm-switch__track::before {
+  translate: 16px 0;
+  background: var(--jf-brand-fg);
+}
+.theme__more > svg {
+  transition: rotate var(--jf-duration-fast);
+}
+.theme__more[aria-expanded='true'] > svg {
+  rotate: 180deg;
+}
+.theme__far {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-small);
+}
+.theme > .theme__far {
+  padding: 0 6px 4px calc(var(--jm-gutter) + 32px);
+}
+.theme__far > .jm-btn {
+  flex: none;
+  padding-inline: 10px;
+}
+.theme__more-body {
+  display: grid;
+  gap: 14px;
+  padding: 10px var(--jm-gutter) 16px;
+  border-block: 1px solid var(--jf-border);
+  background: var(--jf-bg-subtle);
+}
+.theme__more-body h4 {
+  font-size: var(--jm-text-small);
+  font-weight: 600;
+}
+.theme__more-body .jm-input,
+.theme__more-body .tile {
+  background: var(--jf-surface);
+}
+.theme__more-body .tile[aria-checked='true'] {
+  background: var(--jf-accent-soft);
+}
+.tile__dot,
+.legend i {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--jf-border-strong);
+  border-radius: 50%;
+}
+.legend {
+  display: grid;
+  gap: 6px;
+  font-size: var(--jm-text-small);
+}
+.legend--columns {
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+}
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.kinds > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-top: 1px solid var(--jf-border);
+  font-size: var(--jm-text-small);
+}
+.kinds > div:first-child {
+  border-top: 0;
+}
+.kinds dd {
+  color: var(--jf-text-secondary);
+}
+.wrap {
+  overflow-wrap: anywhere;
+}
+.snapshot > img {
+  display: block;
+  width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+  border-radius: var(--jf-radius-md);
+  background: var(--jf-bg-subtle);
+}
+.snapshot > figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+@media (forced-colors: active) {
+  .theme__switch[aria-checked='true'] .jm-switch__track {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme__more > svg {
+    transition: none;
+  }
+}
+
+/* Official statistics */
+.stat-key {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(var(--gap) + env(safe-area-inset-bottom));
+  left: var(--gap);
+  display: grid;
+  gap: 4px;
+  max-width: 260px;
+  padding: 10px 12px;
+  border: 1px solid var(--jf-border);
+  border-radius: var(--jf-radius-lg);
+  background: var(--jf-surface);
+  text-align: left;
+  cursor: pointer;
+}
+.stat-key:hover {
+  background: var(--jf-surface-hover);
+}
+.stat-key__title {
+  font-weight: 550;
+}
+.stat-legend {
+  display: grid;
+  gap: 4px;
+  font-size: var(--jm-text-small);
+}
+.stat-legend > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.stat-legend i {
+  flex: none;
+  width: 22px;
+  height: 14px;
+  border: 1px solid var(--jf-control-border);
+  border-radius: 3px;
+}
+.stat-legend i[data-empty] {
+  border-style: dashed;
+}
+.stat-row__place {
+  min-width: 24px;
+  color: var(--jf-text-secondary);
+  font-size: var(--jm-text-small);
+  text-align: right;
+}
+.stat-row__bar {
+  height: 4px;
+  margin-top: 2px;
+}
+.stat-row__bar > i {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  border-radius: 0 2px 2px 0;
+  background: var(--jf-brand);
+}
+.fact[data-chosen] dt {
+  color: var(--jf-text);
+  font-weight: 550;
+}
+.stat-years {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--jm-text-small);
+}
+.stat-years :is(th, td) {
+  padding: 6px 0;
+  border-top: 1px solid var(--jf-border);
+  font-weight: 450;
+  text-align: left;
+}
+.stat-years :is(td, th:last-child) {
+  text-align: right;
+}
+.stat-years tbody th {
+  padding: 0;
+}
+.stat-years tbody th button {
+  min-width: 88px;
+  min-height: 44px;
+  text-align: left;
+}
+.stat-years [aria-current] :is(th, td) {
+  font-weight: 650;
+}
+@media (max-width: 719px) {
+  .stat-key[data-sheet] {
+    display: none;
+  }
+}
+
+/* What a ring on the map is made of; a tooltip, see `.jm-tip`. */
+.ring-card {
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 10px 12px;
+}
+.ring-card ul {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 4px 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.ring-card li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+.ring-card li > .jm-num {
+  text-align: right;
+}
+.ring-card li > i {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--jf-radius-full);
+}
+.ring-card__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ring-card > .muted {
+  display: block;
+  margin-top: 4px;
+}
+
+/* In a frame of another site: the map, its sources and a way to the whole of it. */
+.whole { position: absolute; z-index: 5; top: 12px; left: 12px; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px 0 10px; border: 1px solid var(--jf-border); border-radius: 14px; background: var(--jf-surface); color: var(--jf-text); font-weight: 600; text-decoration: none; }
+.whole:hover { background: var(--jf-surface-hover); }
+[data-embed] :is(.controls__modes, .stage > .quick, .stage > .sheet, .skip) { display: none; }
+
+/* The other world in the sky, features/console/NextWorld. The map draws the ball and takes the presses on it: only the keyboard and
+   a screen reader use the button in its place. */
+.next {
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  left: 0;
+  translate: var(--x, 0) var(--y, 0);
+  pointer-events: none;
+}
+.next[hidden] {
+  display: none;
+}
+.next__ball {
+  position: absolute;
+  width: calc(max(var(--r, 0px), 18px) * 2 + 8px);
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+}
+.next[data-over] .next__ball {
+  box-shadow: 0 0 0 2px var(--jf-brand-text);
+}
+.next__name {
+  position: absolute;
+  top: calc(max(var(--r, 0px), 18px) + 8px);
+  translate: -50% 0;
+  color: #fff;
+  font-size: var(--jm-text-caption);
+  font-weight: 600;
+  text-shadow: 0 0 3px #000, 0 0 3px #000;
+}
+.next__hint,
+.next__tip {
+  position: absolute;
+  top: calc(max(var(--r, 0px), 18px) + 32px);
+  left: -24px;
+  width: 232px;
+  padding: 10px 12px;
+  border: 1px solid var(--jf-border-strong);
+  border-radius: var(--jf-radius-lg);
+  background: var(--jf-surface);
+  box-shadow: var(--jf-shadow-md);
+  color: var(--jf-text);
+  font-size: var(--jm-text-caption);
+  line-height: 1.4;
+}
+.next[data-left] :is(.next__hint, .next__tip) {
+  right: -24px;
+  left: auto;
+}
+.next[data-up] :is(.next__hint, .next__tip) {
+  top: auto;
+  bottom: calc(max(var(--r, 0px), 18px) + 12px);
+}
+.next__hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding-right: 4px;
+}
+.next__hint > button {
+  flex: none;
+  pointer-events: auto;
+}
+.next__tip b,
+.next__hint b {
+  display: block;
+  font-weight: 600;
+}
+.next:not([data-over], :has(:focus-visible)) .next__tip {
+  visibility: hidden;
+}
+/* On the way the map is alone: what is of a world comes back with it. */
+.stage[data-going] > :is(.controls, .credit, .scale) {
+  visibility: hidden;
+}
+.body-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--jf-bg-subtle);
+  color: var(--jf-text-secondary);
+}

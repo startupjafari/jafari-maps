@@ -1,0 +1,28 @@
+.chart { --s0: var(--jf-brand); --s1: #f47230; --s2: #00b894; display: grid; gap: 10px; margin: 0; padding: 14px; border: 1px solid var(--jf-border); border-radius: 14px; }
+[data-theme='dark'] .chart { --s1: #e76624; --s2: #00a888; }
+.chart figcaption { font-weight: 600; }
+.chart__bars { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.chart__bars li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
+.chart__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chart__value { font-weight: 600; }
+.chart__rail { position: relative; grid-column: 1 / -1; height: 10px; }
+.chart__rail i { position: absolute; top: 0; bottom: 0; border-radius: 0 4px 4px 0; background: var(--s0); }
+.chart__rail i[data-low] { border-radius: 4px 0 0 4px; }
+.chart__now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; min-height: 24px; }
+.chart__now b { color: var(--jf-text-secondary); font-weight: 500; }
+.chart__now span { display: inline-flex; align-items: center; gap: 6px; }
+.chart__now i { width: 14px; height: 3px; border-radius: 2px; background: var(--s0); }
+.chart__now i[data-s='1'] { background: var(--s1); }
+.chart__now i[data-s='2'] { background: var(--s2); }
+.chart svg { display: block; max-width: 100%; border-radius: 6px; touch-action: pan-y; }
+.chart svg:focus-visible { outline: 2px solid var(--jf-brand); outline-offset: 2px; }
+.chart svg text { fill: var(--jf-text-secondary); font-size: 12px; }
+.chart__grid { stroke: var(--jf-border); }
+.chart__grid[data-zero] { stroke: var(--jf-border-strong); }
+.chart__cross { stroke: var(--jf-text-tertiary); }
+.chart path { fill: none; stroke: var(--s0); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart circle { fill: var(--s0); stroke: var(--jf-surface); stroke-width: 2; }
+.chart path[data-s='1'] { stroke: var(--s1); }
+.chart path[data-s='2'] { stroke: var(--s2); }
+.chart circle[data-s='1'] { fill: var(--s1); }
+.chart circle[data-s='2'] { fill: var(--s2); }

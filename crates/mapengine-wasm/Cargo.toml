@@ -1,0 +1,34 @@
+[package]
+name = "mapengine-wasm"
+description = "Jafari Map Engine for the browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+# Exactly one of these per build; `packages/maps-sdk/scripts/build.mjs` makes
+# all three files, and a browser downloads only the ones it needs.
+[features]
+# Tile preparation for a web worker, without graphics.
+worker = []
+# The map on WebGPU: the browser compiles the shaders, so the file is small.
+webgpu = ["map", "wgpu/webgpu"]
+# The map on WebGL 2: carries its own shader translator.
+webgl = ["map", "wgpu/webgl"]
+map = ["mapengine/render", "dep:wgpu", "dep:web-sys", "dep:js-sys", "dep:wasm-bindgen-futures"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+geocore.workspace = true
+mapengine = { path = "../mapengine", default-features = false }
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = { version = "0.4", optional = true }
+js-sys = { version = "0.3", optional = true }
+web-sys = { version = "0.3", features = ["HtmlCanvasElement"], optional = true }
+wgpu = { version = "31.0.1", default-features = false, optional = true }
+
+[lints]
+workspace = true

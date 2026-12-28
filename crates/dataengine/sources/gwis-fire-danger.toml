@@ -1,0 +1,71 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "gwis-fire-danger"
+readiness = "ready"
+group = "live"
+theme = "fires"
+color = "#d97010"
+icon = "flame"
+shape = "raster"
+kind = "forecast"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Өрт қаупі, FWI болжамы (Copernicus GWIS)"
+ru = "Пожарная опасность, прогноз FWI (Copernicus GWIS)"
+en = "Fire danger, FWI forecast (Copernicus GWIS)"
+
+[about]
+kk = "Бүгінге арналған өрт-ауа райы индексі, ECMWF болжамы бойынша. Ауа райының тұтануға қаншалық қолайлы екенін көрсетеді, өртті емес. Ресми ескерту емес."
+ru = "Индекс пожарной погоды на сегодня по прогнозу ECMWF. Показывает, насколько погода благоприятна для огня, а не сами пожары. Не официальное предупреждение."
+en = "Fire Weather Index for today from the forecast of ECMWF. It shows how much the weather favours fire, not the fires. Not an official warning."
+
+[license]
+id = "CC-BY-4.0"
+attribution = "European Union, Copernicus Emergency Management Service, GWIS"
+url = "https://gwis.jrc.ec.europa.eu/about-gwis/data-license"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "wms"
+urls = ["https://maps.effis.emergency.copernicus.eu/gwis?TIME={since}"]
+# Of today.
+window = "1m"
+max_bytes = 2000000
+
+[schedule]
+every = "24h"
+fresh_for = "36h"
+at_least = "6h"
+
+[raster]
+layer = "ecmwf.fwi"
+min_zoom = 0
+max_zoom = 4
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 6 }
+
+[[legend]]
+color = "#9cffc0"
+names = { kk = "Төмен (11,2 дейін)", ru = "Низкая (до 11,2)", en = "Low (up to 11.2)" }
+
+[[legend]]
+color = "#cde24e"
+names = { kk = "Орташа (11,2–21,3)", ru = "Средняя (11,2–21,3)", en = "Moderate (11.2–21.3)" }
+
+[[legend]]
+color = "#e6ac00"
+names = { kk = "Жоғары (21,3–38)", ru = "Высокая (21,3–38)", en = "High (21.3–38)" }
+
+[[legend]]
+color = "#d97010"
+names = { kk = "Өте жоғары (38–50)", ru = "Очень высокая (38–50)", en = "Very high (38–50)" }
+
+[[legend]]
+color = "#ad060e"
+names = { kk = "Төтенше (50–70)", ru = "Чрезвычайная (50–70)", en = "Extreme (50–70)" }
+
+[[legend]]
+color = "#3a0015"
+names = { kk = "Ерекше төтенше (70 жоғары)", ru = "Исключительная (выше 70)", en = "Very extreme (above 70)" }

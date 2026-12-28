@@ -1,0 +1,44 @@
+# Checked 2026-12-25: docs/SOURCES.md
+# No request: the tiles are made of the sheets of the mosaic with `jmaps pictures`.
+id = "esa-worldcover-s2"
+readiness = "ready"
+group = "nature"
+theme = "satellite"
+color = "#2f9e44"
+icon = "satellite"
+shape = "raster"
+kind = "reference"
+optional = true
+bbox = [46.0, 40.0, 88.0, 56.0]
+
+[names]
+kk = "Қазақстан бұлтсыз: Sentinel-2, 2021"
+ru = "Казахстан без облаков: Sentinel-2, 2021 год"
+en = "Kazakhstan without clouds: Sentinel-2, 2021"
+
+[about]
+kk = "ESA WorldCover жобасының Sentinel-2 суреттерінен жиналған 2021 жылғы медианалық көрінісі: әр нүкте — бір жылдағы орташа жағдай, белгілі бір күн емес. Дәлдігі орнатылған файлға байланысты: 80, 40 немесе 10 м. Каспий мен Арал жағалауында және тауларда дерек жоқ жерлер бар, олар мөлдір. Файлдан ғана келеді."
+ru = "Медиана снимков Sentinel-2 за 2021 год проекта ESA WorldCover: каждая точка — обычный вид места за год, а не определённый день. Подробность зависит от установленного файла: 80, 40 или 10 м. У берегов Каспия и Арала и в горах есть места без данных, они прозрачны. Приходит только файлом."
+en = "The median of the Sentinel-2 images of 2021 by the ESA WorldCover project: every point is what a place usually looked like in that year, not on a certain day. The detail depends on the installed file: 80, 40 or 10 m. On the shores of the Caspian and Aral seas and in the mountains some places have no data; they are transparent. Comes only as a file."
+
+[license]
+id = "CC-BY-4.0"
+attribution = "© ESA WorldCover project / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium"
+url = "https://esa-worldcover.org/en/data-access"
+store = true
+redistribute = true
+commercial = true
+notice = "Sentinel-2 RGBNIR composite 2021 v200 of the ESA WorldCover project, CC BY 4.0. Changed by us: brought to the Mercator projection, averaged for smaller scales and turned from reflectance into colors with one curve."
+
+[schedule]
+every = "365d"
+fresh_for = "3650d"
+at_least = "1d"
+
+[raster]
+layer = "ESA_WorldCover_10m_2021_v200_S2RGBNIR"
+day = "2021-01-01"
+dated = "year"
+min_zoom = 0
+# 10 m; the catalogue tells how deep the installed file goes.
+max_zoom = 14

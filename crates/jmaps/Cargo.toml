@@ -1,0 +1,39 @@
+[package]
+name = "jmaps"
+description = "Command line of Jafari Maps: data builds, checks and the server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+know.workspace = true
+clitext.workspace = true
+csv.workspace = true
+geocore.workspace = true
+geoformat.workspace = true
+geosource.workspace = true
+geobuild.workspace = true
+geofusion.workspace = true
+geosearch.workspace = true
+routing.workspace = true
+maps-server.workspace = true
+mappackage.workspace = true
+planet.workspace = true
+dataengine.workspace = true
+anyhow.workspace = true
+blake3.workspace = true
+clap = { version = "4", features = ["derive", "env"] }
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tilepack.workspace = true
+tokio.workspace = true
+tracing-subscriber.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

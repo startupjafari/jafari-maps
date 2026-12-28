@@ -1,0 +1,50 @@
+# Checked 2026-12-25: docs/SOURCES.md
+id = "gibs-black-marble"
+readiness = "ready"
+group = "nature"
+theme = "satellite"
+color = "#f59f00"
+icon = "moon"
+shape = "raster"
+kind = "reference"
+optional = true
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Қара мәрмәр: түнгі Жер (NASA)"
+ru = "Чёрный мрамор: ночная Земля (NASA)"
+en = "Black Marble: the Earth at night (NASA)"
+
+[about]
+kk = "Suomi NPP серігіндегі VIIRS аспабының суреттерінен жиналған қалалардың түнгі жарығы, 2016 жыл (2012 жылғысы да бар). Бір жылдың жинағы, қазіргі жарық емес. 8-масштабқа дейін (шамамен 500 м): Қазақстан әрқашан, қалған әлем интернет болғанда."
+ru = "Ночные огни городов, собранные за год из снимков прибора VIIRS спутника Suomi NPP: 2016 год, есть и 2012-й. Это сводная картина за год, а не свет сегодня ночью. До масштаба 8 (около 500 м): Казахстан всегда, остальной мир при наличии интернета."
+en = "Lights of cities at night composed of a year of images of VIIRS on Suomi NPP: 2016, also 2012. A composite of a year, not the lights of last night. To zoom 8 (about 500 m): Kazakhstan always, the rest of the world with internet."
+
+[license]
+id = "LicenseRef-NASA-open-data"
+attribution = "NASA Earth Observatory, Black Marble"
+url = "https://www.earthdata.nasa.gov/learn/use-data/data-use-policy"
+store = true
+redistribute = true
+commercial = true
+notice = "We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Science Data and Information System (ESDIS). Black Marble imagery by Joshua Stevens, NASA Earth Observatory, with Suomi NPP VIIRS data from Miguel Román, NASA GSFC. NASA does not endorse this map."
+
+[request]
+format = "wms"
+urls = ["https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/{day}/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png"]
+max_bytes = 3000000
+
+[schedule]
+every = "365d"
+fresh_for = "3650d"
+at_least = "6h"
+
+[raster]
+layer = "VIIRS_Black_Marble"
+day = "2016-01-01"
+dated = "year"
+since = "2012-01-01"
+min_zoom = 0
+max_zoom = 5
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 8 }

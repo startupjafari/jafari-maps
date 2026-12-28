@@ -1,0 +1,79 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "gibs-precipitation"
+readiness = "ready"
+group = "live"
+theme = "weather"
+color = "#2b8a3e"
+icon = "cloud-rain"
+shape = "raster"
+kind = "observation"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Жауын-шашын, спутник (IMERG)"
+ru = "Осадки по спутникам (IMERG)"
+en = "Precipitation from satellites (IMERG)"
+
+[about]
+kk = "Кешегінің алдындағы күннің қарқындылығы, GPM спутниктер тобының бағасы, шамамен 10 км. Болжам емес. Жасыл мен қызыл — жаңбыр, көк пен күлгін — қар."
+ru = "Интенсивность за позавчерашний день по оценке группы спутников GPM, около 10 км. Не прогноз. Зелёный и красный — дождь, голубой и фиолетовый — снег."
+en = "Rate of the day before yesterday as estimated by the GPM satellites, about 10 km. Not a forecast. Green and red are rain, blue and violet are snow."
+
+[license]
+id = "LicenseRef-NASA-open-data"
+attribution = "NASA GIBS/EOSDIS"
+url = "https://www.earthdata.nasa.gov/learn/use-data/data-use-policy"
+store = true
+redistribute = true
+commercial = true
+notice = "We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Observing System Data and Information System (EOSDIS)."
+
+[request]
+format = "wms"
+urls = ["https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/IMERG_Precipitation_Rate/default/{day}/GoogleMapsCompatible_Level6/{z}/{y}/{x}.png"]
+window = "2d"
+max_bytes = 2000000
+
+[schedule]
+every = "24h"
+fresh_for = "96h"
+at_least = "6h"
+
+[raster]
+layer = "IMERG_Precipitation_Rate"
+min_zoom = 0
+max_zoom = 4
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 6 }
+
+[[legend]]
+color = "#00764e"
+names = { kk = "Жаңбыр, 0,1 мм/сағ", ru = "Дождь, 0,1 мм/ч", en = "Rain, 0.1 mm/h" }
+
+[[legend]]
+color = "#99d900"
+names = { kk = "Жаңбыр, 0,8 мм/сағ", ru = "Дождь, 0,8 мм/ч", en = "Rain, 0.8 mm/h" }
+
+[[legend]]
+color = "#ffa00c"
+names = { kk = "Жаңбыр, 2,3 мм/сағ", ru = "Дождь, 2,3 мм/ч", en = "Rain, 2.3 mm/h" }
+
+[[legend]]
+color = "#ff1a1a"
+names = { kk = "Жаңбыр, 6,5 мм/сағ", ru = "Дождь, 6,5 мм/ч", en = "Rain, 6.5 mm/h" }
+
+[[legend]]
+color = "#710000"
+names = { kk = "Жаңбыр, 30 мм/сағ", ru = "Дождь, 30 мм/ч", en = "Rain, 30 mm/h" }
+
+[[legend]]
+color = "#b1faee"
+names = { kk = "Қар, 0,1 мм/сағ", ru = "Снег, 0,1 мм/ч", en = "Snow, 0.1 mm/h" }
+
+[[legend]]
+color = "#5383cb"
+names = { kk = "Қар, 0,8 мм/сағ", ru = "Снег, 0,8 мм/ч", en = "Snow, 0.8 mm/h" }
+
+[[legend]]
+color = "#6a1fe8"
+names = { kk = "Қар, 6,5 мм/сағ", ru = "Снег, 6,5 мм/ч", en = "Snow, 6.5 mm/h" }

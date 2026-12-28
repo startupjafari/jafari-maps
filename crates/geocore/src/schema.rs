@@ -57,8 +57,8 @@ pub struct ClassInfo {
 }
 
 macro_rules! classes {
-    ($($konst:ident = $num:literal, $name:literal, $layer:ident, $zoom:literal;)*) => {
-        impl Class { $(pub const $konst: Class = Class($num);)* }
+    ($($(#[$doc:meta])* $konst:ident = $num:literal, $name:literal, $layer:ident, $zoom:literal;)*) => {
+        impl Class { $($(#[$doc])* pub const $konst: Class = Class($num);)* }
         /// Every class, ordered by number.
         pub const CLASSES: &[ClassInfo] = &[$(ClassInfo {
             class: Class($num), name: $name, layer: Layer::$layer, min_zoom: $zoom,
@@ -207,9 +207,35 @@ classes! {
     POI_OTHER = 1199, "poi_other", Poi, 17;
 
     HOUSE_NUMBER = 1200, "house_number", Address, 17;
+
+    // Names of other bodies, by the types of the IAU gazetteer. When a name
+    // appears depends on its diameter; the zoom is that of the largest.
+    CRATER = 1300, "crater", Place, 0;
+    MARE = 1301, "mare", Place, 0;
+    MONS = 1302, "mons", Place, 0;
+    VALLIS = 1303, "vallis", Place, 0;
+    RIMA = 1304, "rima", Place, 0;
+    RUPES = 1305, "rupes", Place, 0;
+    LACUS = 1306, "lacus", Place, 0;
+    SINUS = 1307, "sinus", Place, 0;
+    PALUS = 1308, "palus", Place, 0;
+    OCEANUS = 1309, "oceanus", Place, 0;
+    PLANITIA = 1310, "planitia", Place, 0;
+    DORSUM = 1311, "dorsum", Place, 0;
+    CATENA = 1312, "catena", Place, 0;
+    PROMONTORIUM = 1313, "promontorium", Place, 0;
+    /// Any other type; its code is in the attribute `kind`.
+    PLANET_FEATURE = 1320, "planet_feature", Place, 0;
+    LANDING_SITE = 1330, "landing_site", Poi, 1;
+    ROVER_TRACK = 1331, "rover_track", Road, 9;
 }
 
 impl Class {
+    /// A named landform of another body: its label depends on the diameter.
+    pub fn is_landform(self) -> bool {
+        (Self::CRATER..=Self::PLANET_FEATURE).contains(&self)
+    }
+
     pub fn info(self) -> Option<&'static ClassInfo> {
         let i = CLASSES.binary_search_by_key(&self, |c| c.class).ok()?;
         Some(&CLASSES[i])
@@ -236,5 +262,9 @@ mod tests {
             assert_eq!(c.class.info(), Some(c));
         }
         assert_eq!(Class(9999).info(), None);
+        for c in CLASSES {
+            let landform = (1300..1330).contains(&c.class.0);
+            assert_eq!(c.class.is_landform(), landform, "{}", c.name);
+        }
     }
 }

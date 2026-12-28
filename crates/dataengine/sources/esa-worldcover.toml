@@ -1,0 +1,89 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "esa-worldcover"
+readiness = "ready"
+group = "nature"
+theme = "landcover"
+color = "#ffbb22"
+icon = "map"
+shape = "raster"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Жер жамылғысы, 2021 (ESA WorldCover)"
+ru = "Земной покров, 2021 (ESA WorldCover)"
+en = "Land cover, 2021 (ESA WorldCover)"
+
+[about]
+kk = "Sentinel-1 және Sentinel-2 суреттерінен алынған 11 класс, бастапқы дәлдігі 10 м; мұнда шолу масштабында."
+ru = "11 классов по снимкам Sentinel-1 и Sentinel-2, исходная точность 10 м; здесь — в обзорном масштабе."
+en = "11 classes from images of Sentinel-1 and Sentinel-2, 10 m originally; here at the scale of an overview."
+
+[license]
+id = "CC-BY-4.0"
+attribution = "© ESA WorldCover project / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium"
+url = "https://esa-worldcover.org/en/data-access"
+store = true
+redistribute = true
+commercial = true
+
+[request]
+format = "wms"
+urls = ["https://mapproxy.terrascope.be/mapproxy/service"]
+max_bytes = 2000000
+
+[schedule]
+every = "90d"
+fresh_for = "3650d"
+at_least = "1h"
+
+[raster]
+layer = "esa-worldcover-map-10m-2021-v2_map"
+min_zoom = 0
+max_zoom = 4
+# Kazakhstan closer.
+detail = { bbox = [46.0, 40.0, 88.0, 56.0], max_zoom = 7 }
+
+[[legend]]
+color = "#006400"
+names = { kk = "Ағаштар", ru = "Деревья", en = "Trees" }
+
+[[legend]]
+color = "#ffbb22"
+names = { kk = "Бұталар", ru = "Кустарники", en = "Shrubs" }
+
+[[legend]]
+color = "#ffff4c"
+names = { kk = "Шалғын мен дала", ru = "Луга и степь", en = "Grassland" }
+
+[[legend]]
+color = "#f096ff"
+names = { kk = "Егістік", ru = "Пашня", en = "Cropland" }
+
+[[legend]]
+color = "#fa0000"
+names = { kk = "Құрылыс", ru = "Застройка", en = "Built-up" }
+
+[[legend]]
+color = "#b4b4b4"
+names = { kk = "Ашық жер", ru = "Открытый грунт", en = "Bare ground" }
+
+[[legend]]
+color = "#f0f0f0"
+names = { kk = "Қар мен мұз", ru = "Снег и лёд", en = "Snow and ice" }
+
+[[legend]]
+color = "#0064c8"
+names = { kk = "Су", ru = "Вода", en = "Water" }
+
+[[legend]]
+color = "#0096a0"
+names = { kk = "Батпақ", ru = "Болото", en = "Wetland" }
+
+[[legend]]
+color = "#00cf75"
+names = { kk = "Мангр", ru = "Мангры", en = "Mangroves" }
+
+[[legend]]
+color = "#fae6a0"
+names = { kk = "Мүк пен қына", ru = "Мхи и лишайники", en = "Moss and lichen" }

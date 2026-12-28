@@ -1,0 +1,45 @@
+# The server inside an organization: Map Data Center, updates from your own
+# repository, sources from your own networks or through your gateway.
+#   kubectl apply -k deployments/kubernetes/on-premise
+# Set the addresses here and the same ones in network.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: jafari-maps
+resources:
+  - ../manage-data
+  - network.yaml
+configMapGenerator:
+  - name: jafari-maps
+    behavior: merge
+    literals:
+      - JMAPS_MODE=on-premise
+      # Networks with sources and updates of the organization: 10.20.0.0/16
+      - JMAPS_INTERNAL_NET=
+      # The repository of a Data Hub: https://hub.example.kz:9240
+      - JMAPS_UPDATES_URL=
+      # The proxy to the internet, if there is one: http://10.20.0.5:3128
+      - JMAPS_GATEWAY=
+      # For sources that ask who is calling.
+      - JMAPS_CONTACT=
+# A certificate authority of your own for those networks: put ca.crt beside
+# this file and take the comments off, here and in `patches`.
+#  - name: jafari-maps-ca
+#    files: [ca.crt]
+patches:
+#  - target: { kind: StatefulSet, name: jafari-maps }
+#    patch: |
+#      - op: add
+#        path: /spec/template/spec/containers/0/env/-
+#        value: { name: JMAPS_INTERNAL_CA, value: /run/ca/ca.crt }
+#      - op: add
+#        path: /spec/template/spec/containers/0/volumeMounts/-
+#        value: { name: ca, mountPath: /run/ca, readOnly: true }
+#      - op: add
+#        path: /spec/template/spec/volumes/-
+#        value: { name: ca, configMap: { name: jafari-maps-ca } }
+  # From a registry of your own, see `images` in ../server.
+  - target: { kind: StatefulSet, name: jafari-maps }
+    patch: |
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent

@@ -1,0 +1,6 @@
+# After compose.airgap.yml and compose.ldap.yml: the only way to the directory
+# is the host, which must relay it from MAPS_GATEWAY.
+services:
+  server:
+    extra_hosts:
+      - "${MAPS_LDAP_HOST:?set MAPS_LDAP_HOST to the name from the url in ldap.toml}:${MAPS_GATEWAY:-172.31.92.1}"

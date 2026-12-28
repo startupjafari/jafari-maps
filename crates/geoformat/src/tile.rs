@@ -1,6 +1,6 @@
 //! Vector tiles: what the server sends and the map engine draws.
 
-use crate::{Result, codec};
+use crate::{Result, codec, compact};
 use geocore::varint::{self, Corrupt, Cursor};
 use geocore::{Class, FeatureId, Layer};
 
@@ -11,6 +11,9 @@ pub const EXTENT: i32 = 4096;
 pub const BUFFER: i32 = 128;
 /// Blob set prefix in a [`crate::FileKind::Tiles`] file; keys are `TileId::key`.
 pub const BLOBS: [u8; 3] = *b"TIL";
+/// First byte of blobs since version 2, before the version itself. A blob of
+/// version 1 starts with its raw size, which is never zero.
+const COMPACT: u8 = 0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -67,6 +70,17 @@ pub mod keys {
     pub const HOUSE: &str = "hn";
     /// Elevation in metres (Int).
     pub const ELEVATION: &str = "ele";
+    /// ISO 3166-1 alpha-2 of the countries on both sides of a border, only in
+    /// the overview of the world (Str).
+    pub const LEFT: &str = "l";
+    pub const RIGHT: &str = "r";
+    /// Size of a landform of another body, metres (Int).
+    pub const DIAMETER: &str = "diameter_m";
+    /// A landform that only borrows the name of a larger neighbour, such as the
+    /// satellite crater "Newton G" (Int 1).
+    pub const MINOR: &str = "minor";
+    /// On a border: the source calls this stretch disputed or not final (Int 1).
+    pub const DISPUTED: &str = "dsp";
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -118,6 +132,39 @@ pub fn signed_area(ring: &[[i32; 2]]) -> i64 {
 impl Tile {
     pub fn is_empty(&self) -> bool {
         self.layers.iter().all(|l| l.features.is_empty())
+    }
+
+    /// Nothing but the ocean, over the whole tile and its buffer.
+    pub fn open_sea() -> Self {
+        let (lo, hi) = (-BUFFER, EXTENT + BUFFER);
+        Self {
+            layers: vec![TileLayer {
+                layer: Layer::Water,
+                features: vec![TileFeature {
+                    id: FeatureId(0),
+                    class: Class::OCEAN,
+                    geom: TileGeom::Polygon,
+                    parts: vec![vec![[lo, lo], [hi, lo], [hi, hi], [lo, hi]]],
+                    attrs: Vec::new(),
+                }],
+            }],
+        }
+    }
+
+    /// Whether this is [`Tile::open_sea`]. Files made for the world map leave
+    /// out tiles below such a one: a tile that is missing there is open sea if
+    /// its nearest tile above is, and empty land if not.
+    pub fn is_open_sea(&self) -> bool {
+        let [layer] = &self.layers[..] else {
+            return false;
+        };
+        let full = |f: &TileFeature| {
+            let window = i64::from(EXTENT + 2 * BUFFER).pow(2) * 2;
+            let sum: i64 = f.parts.iter().map(|r| signed_area(r)).sum();
+            f.class == Class::OCEAN && f.attrs.is_empty() && sum == window
+        };
+        // Adjoining pieces of the sea are one feature with several parts.
+        matches!(&layer.features[..], [f] if f.geom == TileGeom::Polygon && full(f))
     }
 
     pub fn layer(&self, layer: Layer) -> Option<&TileLayer> {
@@ -269,11 +316,30 @@ impl Tile {
     /// The form stored in tile files and sent over HTTP.
     #[cfg(feature = "native")]
     pub fn to_blob(&self) -> Result<Vec<u8>> {
+        match compact::encode(self) {
+            Some(body) => {
+                let mut out = Vec::with_capacity(body.len() + 2);
+                out.extend([COMPACT, 2]);
+                out.extend(body);
+                Ok(out)
+            }
+            None => self.to_blob_v1(),
+        }
+    }
+
+    /// Version 1, which older programs read as well.
+    #[cfg(feature = "native")]
+    pub fn to_blob_v1(&self) -> Result<Vec<u8>> {
         codec::compress(&self.encode(), 19)
     }
 
+    /// Reads both versions.
     pub fn from_blob(blob: &[u8]) -> Result<Self> {
-        Self::decode(&codec::decompress(blob)?)
+        match blob {
+            [COMPACT, 2, body @ ..] => compact::decode(body),
+            [COMPACT, v, ..] => Err(crate::Error::Version((*v).into())),
+            _ => Self::decode(&codec::decompress(blob)?),
+        }
     }
 }
 

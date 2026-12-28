@@ -1,0 +1,111 @@
+# Not tried with a key for the world: docs/SOURCES.md. The box of Kazakhstan costs 2 transactions of 5000 for a satellite and a day.
+# Two days: a "day" of the service is that of UTC, right after midnight one day would be empty. Some 4 MB a satellite and a day in winter.
+# Kazakhstan is in `firms-viirs-area`, five days every 15 minutes. Without a key the world is in `firms-viirs-world`.
+id = "firms-viirs-world-area"
+readiness = "needs_key"
+optional = true
+group = "live"
+theme = "fires"
+color = "#f76707"
+icon = "flame"
+shape = "point"
+kind = "observation"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[about]
+kk = "VIIRS жерсерік аспаптары байқаған жылу ауытқулары. Бұл расталған өрт емес: газ алаулары, зауыттар және күн шағылысы да болуы мүмкін. Нүкте — шамамен 375 м пиксельдің ортасы."
+ru = "Тепловые аномалии, замеченные спутниковым прибором VIIRS. Это не подтверждённый пожар: так выглядят и газовые факелы, заводы, блики солнца. Точка — центр пикселя примерно 375 м."
+en = "Thermal anomalies seen by the VIIRS satellite instrument. Not a confirmed fire: gas flares, factories and sun glint look the same. A point is the centre of a pixel of about 375 m."
+
+[license]
+id = "LicenseRef-NASA-open-data"
+attribution = "NASA FIRMS, part of LANCE/ESDIS"
+url = "https://www.earthdata.nasa.gov/learn/use-data/data-use-policy"
+store = true
+redistribute = true
+commercial = true
+notice = "We acknowledge the use of data and/or imagery from NASA's Fire Information for Resource Management System (FIRMS) (https://earthdata.nasa.gov/firms), part of NASA's Earth Observing System Data and Information System (EOSDIS). The data are provided \"as is\"; NASA does not endorse this product."
+
+[names]
+kk = "Жылу ауытқулары, бүкіл әлем, 2 күн (NASA FIRMS API)"
+ru = "Тепловые аномалии мира за 2 дня (NASA FIRMS API)"
+en = "Thermal anomalies of the world, 2 days (NASA FIRMS API)"
+
+[reason]
+kk = "FIRMS сайтында тегін берілетін MAP_KEY кілті қажет. Кілтсіз бүкіл әлемді «Жылу ауытқулары, бүкіл әлем (NASA FIRMS)» көзі үш сағат сайын береді."
+ru = "Нужен бесплатный ключ MAP_KEY с сайта FIRMS. Без ключа весь мир раз в три часа даёт источник «Тепловые аномалии, весь мир (NASA FIRMS)»."
+en = "Needs a free MAP_KEY from the FIRMS site. Without a key the source “Thermal anomalies, the world (NASA FIRMS)” gives it every three hours."
+
+[same_event]
+group = "fires"
+rank = 3
+# The same pixel of the same pass.
+within_seconds = 60
+within_km = 0.05
+
+# Our rule by the radiated power, not a warning of NASA.
+[event]
+kind = "fire"
+severity = { path = "frp", steps = [[0.0, "info"], [50.0, "warning"], [300.0, "critical"]] }
+
+[request]
+format = "csv"
+urls = [
+  "https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/VIIRS_NOAA20_NRT/{west},{south},{east},{north}/2",
+  "https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/VIIRS_NOAA21_NRT/{west},{south},{east},{north}/2",
+]
+# In summer the files are many times larger than in winter.
+max_bytes = 60000000
+
+[schedule]
+every = "1h"
+fresh_for = "12h"
+at_least = "15m"
+
+[mapping]
+lon = "longitude"
+lat = "latitude"
+category = "confidence"
+category_values = { low = "low", nominal = "nominal", high = "high", l = "low", n = "nominal", h = "high" }
+observed = ["acq_date", "acq_time"]
+observed_format = "%Y-%m-%d %H%M"
+
+[[mapping.props]]
+id = "frp"
+path = "frp"
+unit = "MW"
+names = { kk = "Жылу сәулелену қуаты (FRP)", ru = "Мощность теплового излучения (FRP)", en = "Fire radiative power (FRP)" }
+
+[[mapping.props]]
+id = "brightness"
+path = "bright_ti4"
+unit = "K"
+names = { kk = "Жарықтық температурасы, I4 арнасы", ru = "Яркостная температура, канал I4", en = "Brightness temperature, channel I4" }
+
+[[mapping.props]]
+id = "satellite"
+path = "satellite"
+names = { kk = "Жерсерік", ru = "Спутник", en = "Satellite" }
+
+[[mapping.props]]
+id = "daynight"
+path = "daynight"
+names = { kk = "Күн (D) / түн (N)", ru = "День (D) / ночь (N)", en = "Day (D) / night (N)" }
+
+[[categories]]
+id = "low"
+names = { kk = "Сенімділігі төмен", ru = "Низкая уверенность", en = "Low confidence" }
+color = "#ffc078"
+size = 8
+
+[[categories]]
+id = "nominal"
+names = { kk = "Сенімділігі орташа", ru = "Обычная уверенность", en = "Nominal confidence" }
+color = "#f76707"
+size = 10
+
+[[categories]]
+id = "high"
+names = { kk = "Сенімділігі жоғары", ru = "Высокая уверенность", en = "High confidence" }
+color = "#c92a2a"
+size = 13

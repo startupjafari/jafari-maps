@@ -1,0 +1,22 @@
+# The same server with Map Data Center: maps are installed from the browser.
+#   kubectl apply -k deployments/kubernetes/manage-data
+# datasets, packages and staging must stay in one volume: finished files are
+# moved, not copied.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: jafari-maps
+resources:
+  - ../server
+configMapGenerator:
+  - name: jafari-maps
+    behavior: merge
+    literals:
+      - JMAPS_MANAGE_DATA=true
+patches:
+  - target: { kind: StatefulSet, name: jafari-maps }
+    patch: |
+      - op: test
+        path: /spec/template/spec/containers/0/volumeMounts/0/name
+        value: data
+      - op: remove
+        path: /spec/template/spec/containers/0/volumeMounts/0/readOnly

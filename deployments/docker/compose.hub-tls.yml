@@ -1,0 +1,16 @@
+# HTTPS for the repository of a Data Hub:
+#   HUB_TLS=/etc/jafari-maps/tls HUB_BIND=10.20.0.7 HUB_DIR=… HUB_KEY=… \
+#     docker compose -f compose.hub.yml -f compose.hub-tls.yml up -d
+# HUB_TLS is a directory with tls.crt and tls.key, readable by uid 10001. It is
+# mounted whole, so that renewed files are seen without a restart.
+services:
+  repository:
+    environment:
+      JMAPS_HUB_INSECURE: "false"
+      JMAPS_HUB_TLS_CERT: /run/tls/tls.crt
+      JMAPS_HUB_TLS_KEY: /run/tls/tls.key
+    volumes:
+      - ${HUB_TLS:?set HUB_TLS to a directory with tls.crt and tls.key}:/run/tls:ro
+    healthcheck:
+      # The image has nothing that speaks TLS: only whether the port is open.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9240"]

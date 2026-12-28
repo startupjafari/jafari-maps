@@ -1,0 +1,108 @@
+# Checked 2026-12-23: docs/SOURCES.md. Written after api.openaq.org/openapi.json
+# (LatestResponse); not tried with a key.
+id = "openaq-air"
+readiness = "needs_key"
+group = "live"
+theme = "air"
+color = "#0ca678"
+icon = "wind"
+shape = "point"
+kind = "observation"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Ауа: PM2.5 (OpenAQ)"
+ru = "Воздух: PM2.5 (OpenAQ)"
+en = "Air: PM2.5 (OpenAQ)"
+
+[about]
+kk = "OpenAQ жинаған мемлекеттік және басқа станциялардың соңғы өлшемдері. Дәлдігі станция иесіне байланысты. ДДҰ шектері 24 сағаттық орташаға арналған, мұнда тек түс шкаласы."
+ru = "Последние измерения государственных и других станций, собранные OpenAQ. Точность зависит от владельца станции. Пороги ВОЗ относятся к среднему за 24 часа, здесь они — только шкала цвета."
+en = "Latest measurements of public and other stations collected by OpenAQ. Accuracy depends on the owner of the station. The WHO levels are for 24-hour means and serve here only as a colour scale."
+
+[reason]
+kk = "OpenAQ сайтында тегін тіркеліп, жеке API кілтін алу керек."
+ru = "Нужна бесплатная регистрация на OpenAQ и личный ключ API."
+en = "Needs a free registration at OpenAQ and a personal API key."
+
+# Every provider has terms of its own, so nothing is handed on.
+[license]
+id = "LicenseRef-OpenAQ-terms"
+attribution = "OpenAQ and the original data providers, https://openaq.org"
+url = "https://docs.openaq.org/about/terms"
+store = true
+redistribute = false
+commercial = false
+
+# Our rule: the first WHO target and two breakpoints of the U.S. EPA, which
+# are for 24-hour means. Below 75 a reading is no event.
+[event]
+kind = "air"
+severity = { path = "pm25", steps = [[75.0, "info"], [125.5, "warning"], [225.5, "critical"]] }
+
+# The service has no box for the latest values: all stations of the last day
+# are read and kept. 60 requests a minute are allowed.
+[request]
+format = "json"
+urls = ["https://api.openaq.org/v3/parameters/2/latest?limit=1000&datetime_min={since}"]
+window = "1d"
+key_header = "X-API-Key"
+paging = { param = "page", first = 1, step = 1, max_pages = 50 }
+max_bytes = 50000000
+
+[schedule]
+every = "1h"
+fresh_for = "3h"
+at_least = "30m"
+
+[mapping]
+records = "results"
+id = "sensorsId"
+latest_by = "sensorsId"
+lon = "coordinates.longitude"
+lat = "coordinates.latitude"
+observed = ["datetime.utc"]
+observed_format = "rfc3339"
+classes = { path = "value", steps = [[0.0, "pm0"], [15.0, "pm15"], [25.0, "pm25"], [37.5, "pm37"], [50.0, "pm50"], [75.0, "pm75"]] }
+
+[[mapping.props]]
+id = "pm25"
+path = "value"
+unit = "µg/m³"
+names = { kk = "PM2.5", ru = "PM2.5", en = "PM2.5" }
+
+[[mapping.props]]
+id = "station"
+path = "locationsId"
+names = { kk = "OpenAQ станциясының нөмірі", ru = "Номер станции OpenAQ", en = "OpenAQ station number" }
+
+# Steps: 24-hour guideline and interim targets 4–1 of the WHO, 2021.
+[[categories]]
+id = "pm0"
+names = { kk = "15 мкг/м³ дейін", ru = "До 15 мкг/м³", en = "Up to 15 µg/m³" }
+color = "#2f9e44"
+
+[[categories]]
+id = "pm15"
+names = { kk = "15–25 мкг/м³", ru = "15–25 мкг/м³", en = "15–25 µg/m³" }
+color = "#94d82d"
+
+[[categories]]
+id = "pm25"
+names = { kk = "25–37,5 мкг/м³", ru = "25–37,5 мкг/м³", en = "25–37.5 µg/m³" }
+color = "#fcc419"
+
+[[categories]]
+id = "pm37"
+names = { kk = "37,5–50 мкг/м³", ru = "37,5–50 мкг/м³", en = "37.5–50 µg/m³" }
+color = "#fd7e14"
+
+[[categories]]
+id = "pm50"
+names = { kk = "50–75 мкг/м³", ru = "50–75 мкг/м³", en = "50–75 µg/m³" }
+color = "#e03131"
+
+[[categories]]
+id = "pm75"
+names = { kk = "75 мкг/м³ және жоғары", ru = "75 мкг/м³ и более", en = "75 µg/m³ and above" }
+color = "#862e9c"

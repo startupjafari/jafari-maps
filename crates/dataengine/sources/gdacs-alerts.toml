@@ -1,0 +1,39 @@
+# Checked 2026-12-23: docs/SOURCES.md
+id = "gdacs-alerts"
+readiness = "needs_agreement"
+group = "live"
+theme = "alerts"
+color = "#c2255c"
+icon = "triangle-alert"
+shape = "point"
+kind = "observation"
+bbox = [46.0, 40.0, 88.0, 56.0]
+
+[names]
+kk = "Апаттар туралы хабарламалар (GDACS)"
+ru = "Оповещения о бедствиях (GDACS)"
+en = "Disaster alerts (GDACS)"
+
+[about]
+kk = "БҰҰ мен Еуропалық комиссияның ірі апаттар туралы автоматты хабарламалары. Ресми ескерту емес."
+ru = "Автоматические оповещения ООН и Еврокомиссии о крупных бедствиях. Не официальные предупреждения."
+en = "Automatic alerts of the UN and the European Commission about major disasters. Not official warnings."
+
+[reason]
+kk = "API ашық және жұмыс істейді, бірақ пайдалану шарттарында сақтауға не таратуға рұқсат жоқ — тек жауапкершіліктен бас тарту бар. GDACS-тан растау керек."
+ru = "API открыт и отвечает, но в условиях использования нет разрешения хранить или распространять данные — только отказ от ответственности. Нужно подтверждение GDACS."
+en = "The API is open and answers, but the terms of use give no permission to store or redistribute, only a disclaimer. A confirmation from GDACS is needed."
+
+[license]
+id = "LicenseRef-not-specified"
+attribution = "GDACS"
+url = "https://www.gdacs.org/About/termofuse.aspx"
+store = false
+redistribute = false
+commercial = false
+
+# Not used: there is nothing to download.
+[schedule]
+every = "30d"
+fresh_for = "30d"
+at_least = "1d"

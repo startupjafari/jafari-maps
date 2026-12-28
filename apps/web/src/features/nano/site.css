@@ -1,0 +1,23 @@
+/* Places of a town by their marks: a part of the answer card. */
+.site { display: grid; gap: 14px; }
+.site__legend { display: grid; gap: 4px; margin: 0; font-size: 13px; }
+.site__legend figcaption { font-weight: 600; }
+.site__legend div { display: flex; height: 10px; overflow: hidden; border-radius: 5px; }
+.site__legend div span { flex: 1; }
+.site__legend p { display: flex; justify-content: space-between; margin: 0; color: var(--jf-text-secondary); }
+.site__list { display: grid; margin: 0; padding: 0; list-style: none; }
+.site__list li + li { border-top: 1px solid var(--jf-border); }
+.site__list button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 8px 6px; border: 0; border-radius: 10px; background: none; color: var(--jf-text); font: inherit; text-align: start; cursor: pointer; }
+.site__list button:hover { background: var(--jf-surface-hover); }
+.site__list button:focus-visible { outline: 2px solid var(--jf-brand); outline-offset: -2px; }
+.site__n { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: #2563eb; color: #fff; font-size: 13px; font-weight: 700; }
+.site__name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.site__name small { display: block; color: var(--jf-text-secondary); font-size: 13px; font-weight: 400; }
+.site__mark { font-size: 18px; font-weight: 700; }
+.site__two { width: 100%; border-collapse: collapse; font-size: 14px; }
+.site__two caption { padding-bottom: 4px; font-weight: 600; text-align: start; }
+.site__two :is(th, td) { padding: 6px 4px; border-top: 1px solid var(--jf-border); text-align: end; overflow-wrap: anywhere; }
+.site__two thead :is(th, td) { border-top: 0; }
+.site__two th[scope='row'] { color: var(--jf-text-secondary); font-weight: 400; text-align: start; }
+.site__two td { font-weight: 600; }
+.site__how { margin: 0; color: var(--jf-text-secondary); font-size: 13px; line-height: 1.45; }

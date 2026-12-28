@@ -1,0 +1,395 @@
+# Checked 2026-12-25: docs/SOURCES.md
+# 2 MB a time. The borders are those of the overview of the world the map is drawn from.
+id = "world-statistics"
+readiness = "ready"
+group = "other"
+theme = "statistics"
+color = "#1971c2"
+icon = "chart-column"
+shape = "area"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Әлем елдерінің көрсеткіштері (Дүниежүзілік банк)"
+ru = "Показатели стран мира (Всемирный банк)"
+en = "Indicators of countries (World Bank)"
+
+[about]
+kk = "1990 жылдан бергі 20 көрсеткіш, 217 ел мен аумақ. Мәні жоқ жер «дерек жоқ» деп көрсетіледі. Шекаралар — осы картаның әлем шолуындағыдай; олар ешкімнің ұстанымын білдірмейді."
+ru = "20 показателей с 1990 года, 217 стран и территорий. Где значения нет, так и показано: «нет данных». Границы — те же, что на обзоре мира этой карты; ничьей позиции они не выражают."
+en = "20 indicators since 1990 for 217 countries and territories. Where there is no value, it says so. The borders are those of the overview of the world of this map and express nobody's position."
+
+[license]
+id = "CC-BY-4.0"
+attribution = "World Bank, World Development Indicators"
+url = "https://datacatalog.worldbank.org/public-licenses#cc-by"
+store = true
+redistribute = true
+commercial = true
+
+# The Bank adds to the tables a few times a year.
+[schedule]
+every = "7d"
+fresh_for = "180d"
+at_least = "1d"
+
+[request]
+format = "csv"
+max_bytes = 5000000
+urls = [
+  "https://api.worldbank.org/v2/en/indicator/SP.POP.TOTL?downloadformat=csv", # population
+  "https://api.worldbank.org/v2/en/indicator/EN.POP.DNST?downloadformat=csv", # density
+  "https://api.worldbank.org/v2/en/indicator/SP.POP.GROW?downloadformat=csv", # population_growth
+  "https://api.worldbank.org/v2/en/indicator/SP.URB.TOTL.IN.ZS?downloadformat=csv", # urban
+  "https://api.worldbank.org/v2/en/indicator/SP.DYN.CBRT.IN?downloadformat=csv", # birth_rate
+  "https://api.worldbank.org/v2/en/indicator/SP.DYN.CDRT.IN?downloadformat=csv", # death_rate
+  "https://api.worldbank.org/v2/en/indicator/SP.DYN.TFRT.IN?downloadformat=csv", # fertility
+  "https://api.worldbank.org/v2/en/indicator/SP.DYN.LE00.IN?downloadformat=csv", # life_expectancy
+  "https://api.worldbank.org/v2/en/indicator/SP.DYN.IMRT.IN?downloadformat=csv", # infant_mortality
+  "https://api.worldbank.org/v2/en/indicator/NY.GDP.MKTP.CD?downloadformat=csv", # gdp
+  "https://api.worldbank.org/v2/en/indicator/NY.GDP.PCAP.CD?downloadformat=csv", # gdp_per_person
+  "https://api.worldbank.org/v2/en/indicator/NY.GDP.PCAP.PP.CD?downloadformat=csv", # gdp_ppp
+  "https://api.worldbank.org/v2/en/indicator/NY.GDP.MKTP.KD.ZG?downloadformat=csv", # gdp_growth
+  "https://api.worldbank.org/v2/en/indicator/SL.UEM.TOTL.ZS?downloadformat=csv", # unemployment
+  "https://api.worldbank.org/v2/en/indicator/FP.CPI.TOTL.ZG?downloadformat=csv", # inflation
+  "https://api.worldbank.org/v2/en/indicator/SH.XPD.CHEX.GD.ZS?downloadformat=csv", # health_spend
+  "https://api.worldbank.org/v2/en/indicator/SH.MED.PHYS.ZS?downloadformat=csv", # doctors
+  "https://api.worldbank.org/v2/en/indicator/SH.MED.BEDS.ZS?downloadformat=csv", # beds
+  "https://api.worldbank.org/v2/en/indicator/IT.NET.USER.ZS?downloadformat=csv", # internet
+  "https://api.worldbank.org/v2/en/indicator/EN.GHG.CO2.PC.CE.AR5?downloadformat=csv", # co2
+]
+
+[statistics]
+territories = "countries"
+
+[[categories]]
+id = "world"
+names = { kk = "Әлем", ru = "Мир", en = "World" }
+
+[[categories]]
+id = "country"
+names = { kk = "Ел немесе аумақ", ru = "Страна или территория", en = "Country or territory" }
+
+[[mapping.props]]
+id = "population"
+path = ""
+unit = "people"
+names = { kk = "Халық саны", ru = "Численность населения", en = "Population" }
+
+[[mapping.props]]
+id = "density"
+path = ""
+unit = "per_km2"
+names = { kk = "Халық тығыздығы", ru = "Плотность населения", en = "Population density" }
+
+[[mapping.props]]
+id = "population_growth"
+path = ""
+unit = "%"
+names = { kk = "Халықтың жылдық өсімі", ru = "Прирост населения за год", en = "Population growth" }
+
+[[mapping.props]]
+id = "urban"
+path = ""
+unit = "%"
+names = { kk = "Қала халқының үлесі", ru = "Доля городского населения", en = "Urban population" }
+
+[[mapping.props]]
+id = "birth_rate"
+path = ""
+unit = "per_1000"
+names = { kk = "Туудың жалпы коэффициенті", ru = "Общий коэффициент рождаемости", en = "Crude birth rate" }
+
+[[mapping.props]]
+id = "death_rate"
+path = ""
+unit = "per_1000"
+names = { kk = "Өлім-жітімнің жалпы коэффициенті", ru = "Общий коэффициент смертности", en = "Crude death rate" }
+
+[[mapping.props]]
+id = "fertility"
+path = ""
+unit = "births_per_woman"
+names = { kk = "Туудың жиынтық коэффициенті", ru = "Суммарный коэффициент рождаемости", en = "Total fertility rate" }
+
+[[mapping.props]]
+id = "life_expectancy"
+path = ""
+unit = "years"
+names = { kk = "Күтілетін өмір сүру ұзақтығы", ru = "Ожидаемая продолжительность жизни", en = "Life expectancy" }
+
+[[mapping.props]]
+id = "infant_mortality"
+path = ""
+unit = "per_1000_births"
+names = { kk = "Нәресте өлімі", ru = "Младенческая смертность", en = "Infant mortality" }
+
+[[mapping.props]]
+id = "gdp"
+path = ""
+unit = "bn_USD"
+scale = 1e-9
+names = { kk = "Жалпы ішкі өнім", ru = "Валовой внутренний продукт", en = "Gross domestic product" }
+
+[[mapping.props]]
+id = "gdp_per_person"
+path = ""
+unit = "USD"
+names = { kk = "Жан басына шаққандағы ЖІӨ", ru = "ВВП на душу населения", en = "GDP per person" }
+
+[[mapping.props]]
+id = "gdp_ppp"
+path = ""
+unit = "intl_USD"
+names = { kk = "Жан басына шаққандағы ЖІӨ, сатып алу қабілеті бойынша", ru = "ВВП на душу по покупательной способности", en = "GDP per person, purchasing power" }
+
+[[mapping.props]]
+id = "gdp_growth"
+path = ""
+unit = "%"
+names = { kk = "ЖІӨ өсімі", ru = "Рост ВВП", en = "GDP growth" }
+
+[[mapping.props]]
+id = "unemployment"
+path = ""
+unit = "%"
+names = { kk = "Жұмыссыздық деңгейі", ru = "Уровень безработицы", en = "Unemployment" }
+
+[[mapping.props]]
+id = "inflation"
+path = ""
+unit = "%"
+names = { kk = "Инфляция", ru = "Инфляция", en = "Inflation" }
+
+[[mapping.props]]
+id = "health_spend"
+path = ""
+unit = "%"
+names = { kk = "Денсаулық сақтауға ағымдағы шығын, ЖІӨ үлесі", ru = "Текущие расходы на здравоохранение, доля ВВП", en = "Current health expenditure, share of GDP" }
+
+[[mapping.props]]
+id = "doctors"
+path = ""
+unit = "per_1000"
+names = { kk = "Дәрігерлер, 1000 адамға", ru = "Врачи на 1000 человек", en = "Doctors per 1,000 people" }
+
+[[mapping.props]]
+id = "beds"
+path = ""
+unit = "per_1000"
+names = { kk = "Аурухана төсектері, 1000 адамға", ru = "Больничные койки на 1000 человек", en = "Hospital beds per 1,000 people" }
+
+[[mapping.props]]
+id = "internet"
+path = ""
+unit = "%"
+names = { kk = "Интернет қолданушылар", ru = "Пользователи интернета", en = "Internet users" }
+
+[[mapping.props]]
+id = "co2"
+path = ""
+unit = "t"
+names = { kk = "Жан басына шаққандағы CO₂ шығарындысы", ru = "Выбросы CO₂ на душу населения", en = "CO₂ emissions per person" }
+
+[[statistics.tables]]
+id = "population"
+page = "https://data.worldbank.org/indicator/SP.POP.TOTL"
+sheet = "SP.POP.TOTL"
+layout = "years"
+from = 1990
+period = "year"
+decimals = 0
+total = true
+about = { kk = "Жыл ортасына баға. БҰҰ-ның «World Population Prospects» есебі және ұлттық санақтар.", ru = "Оценка на середину года. ООН, World Population Prospects, и национальные переписи.", en = "Midyear estimate. UN World Population Prospects and national censuses." }
+
+[[statistics.tables]]
+id = "density"
+page = "https://data.worldbank.org/indicator/EN.POP.DNST"
+sheet = "EN.POP.DNST"
+layout = "years"
+from = 1990
+period = "year"
+decimals = 1
+about = { kk = "Жыл ортасындағы халық саны ÷ құрлық ауданы, ішкі суларсыз. ФАО мен БҰҰ деректері.", ru = "Население на середину года ÷ площадь суши без внутренних вод. Данные ФАО и ООН.", en = "Midyear population ÷ land area without inland waters. Data of FAO and the UN." }
+
+[[statistics.tables]]
+id = "population_growth"
+page = "https://data.worldbank.org/indicator/SP.POP.GROW"
+sheet = "SP.POP.GROW"
+layout = "years"
+from = 1990
+period = "year"
+decimals = 2
+about = { kk = "Көші-қонды қоса алғанда. Теріс мән — халық азайды.", ru = "С учётом миграции. Отрицательное значение — население уменьшилось.", en = "With migration. A negative value means that the population became smaller." }
+
+[[statistics.tables]]
+id = "urban"
+page = "https://data.worldbank.org/indicator/SP.URB.TOTL.IN.ZS"
+sheet = "SP.URB.TOTL.IN.ZS"
+layout = "years"
+from = 1990
+period = "year"
+decimals = 1
+about = { kk = "Нені қала деп санау әр елде әртүрлі. БҰҰ, World Urbanization Prospects.", ru = "Что считать городом, каждая страна решает сама. ООН, World Urbanization Prospects.", en = "Every country has its own definition of a city. UN World Urbanization Prospects." }
+
+[[statistics.tables]]
+id = "birth_rate"
+page = "https://data.worldbank.org/indicator/SP.DYN.CBRT.IN"
+sheet = "SP.DYN.CBRT.IN"
+layout = "years"
+from = 1990
+period = "year"
+decimals = 1
+about = { kk = "1000 адамға шаққандағы туғандар.", ru = "Родившиеся на 1000 человек.", en = "Births per 1,000 people." }
+
+[[statistics.tables]]
+id = "death_rate"
+page = "https://data.worldbank.org/indicator/SP.DYN.CDRT.IN"
+sheet = "SP.DYN.CDRT.IN"
+layout = "years"
+from = 1990
+period = "year"
+decimals = 1
+about = { kk = "1000 адамға шаққандағы қайтыс болғандар. Қарт халықта ол жоғары, бұл денсаулықтың нашарлығын білдірмейді.", ru = "Умершие на 1000 человек. У стареющего населения он выше, и это не значит, что здоровье хуже.", en = "Deaths per 1,000 people. It is higher in an older population, which does not mean worse health." }
+
+[[statistics.tables]]
+id = "fertility"
+page = "https://data.worldbank.org/indicator/SP.DYN.TFRT.IN"
+sheet = "SP.DYN.TFRT.IN"
+layout = "years"
+from = 1990
+period = "year"
+decimals = 2
+about = { kk = "Осы жылғы деңгей сақталса, бір әйел өмірінде туатын бала саны.", ru = "Сколько детей родила бы женщина за жизнь при уровне этого года.", en = "Children a woman would have in her life at the rates of this year." }
+
+[[statistics.tables]]
+id = "life_expectancy"
+page = "https://data.worldbank.org/indicator/SP.DYN.LE00.IN"
+sheet = "SP.DYN.LE00.IN"
+layout = "years"
+from = 1990
+period = "year"
+decimals = 1
+about = { kk = "Туған кездегі, екі жыныс бірге.", ru = "При рождении, оба пола.", en = "At birth, both sexes." }
+
+[[statistics.tables]]
+id = "infant_mortality"
+page = "https://data.worldbank.org/indicator/SP.DYN.IMRT.IN"
+sheet = "SP.DYN.IMRT.IN"
+layout = "years"
+from = 1990
+period = "year"
+decimals = 1
+about = { kk = "Бір жасқа дейін қайтыс болғандар, 1000 тірі туғанға. БҰҰ-ның ведомствоаралық тобының бағасы.", ru = "Умершие до года на 1000 родившихся живыми. Оценка межведомственной группы ООН.", en = "Deaths before the age of one per 1,000 live births. Estimate of the UN inter-agency group." }
+
+[[statistics.tables]]
+id = "gdp"
+page = "https://data.worldbank.org/indicator/NY.GDP.MKTP.CD"
+sheet = "NY.GDP.MKTP.CD"
+layout = "years"
+from = 1990
+period = "year"
+decimals = 2
+total = true
+about = { kk = "Сол жылдың бағасымен және ресми бағамымен АҚШ долларына аударылған.", ru = "В ценах своего года, переведён в доллары США по официальному курсу.", en = "In prices of its year, at the official rate to the US dollar." }
+
+[[statistics.tables]]
+id = "gdp_per_person"
+page = "https://data.worldbank.org/indicator/NY.GDP.PCAP.CD"
+sheet = "NY.GDP.PCAP.CD"
+layout = "years"
+from = 1990
+period = "year"
+decimals = 0
+about = { kk = "Сол жылдың бағасымен және ресми бағамымен. Адамдардың табысы емес.", ru = "В ценах своего года, по официальному курсу. Это не доход людей.", en = "In prices of its year, at the official rate. It is not the income of people." }
+
+[[statistics.tables]]
+id = "gdp_ppp"
+page = "https://data.worldbank.org/indicator/NY.GDP.PCAP.PP.CD"
+sheet = "NY.GDP.PCAP.PP.CD"
+layout = "years"
+from = 1990
+period = "year"
+decimals = 0
+about = { kk = "Елдердің баға деңгейі ескерілген: елдерді салыстыруға осы қолайлы.", ru = "Учтён уровень цен в стране: для сравнения стран подходит лучше.", en = "With the prices of the country in mind: better to compare countries." }
+
+[[statistics.tables]]
+id = "gdp_growth"
+page = "https://data.worldbank.org/indicator/NY.GDP.MKTP.KD.ZG"
+sheet = "NY.GDP.MKTP.KD.ZG"
+layout = "years"
+from = 1990
+period = "year"
+decimals = 1
+about = { kk = "Алдыңғы жылға, тұрақты бағамен.", ru = "К предыдущему году, в постоянных ценах.", en = "To the year before, in constant prices." }
+
+[[statistics.tables]]
+id = "unemployment"
+page = "https://data.worldbank.org/indicator/SL.UEM.TOTL.ZS"
+sheet = "SL.UEM.TOTL.ZS"
+layout = "years"
+from = 1990
+period = "year"
+decimals = 1
+about = { kk = "ХЕҰ-ның модельдік бағасы, елдердің өз санынан өзгеше болуы мүмкін.", ru = "Модельная оценка МОТ; может отличаться от чисел самой страны.", en = "Modelled estimate of ILO; it may differ from the numbers of the country." }
+
+[[statistics.tables]]
+id = "inflation"
+page = "https://data.worldbank.org/indicator/FP.CPI.TOTL.ZG"
+sheet = "FP.CPI.TOTL.ZG"
+layout = "years"
+from = 1990
+period = "year"
+decimals = 1
+about = { kk = "Тұтыну бағалары, жылдық орташаның өзгерісі. ХВҚ деректері.", ru = "Потребительские цены, изменение среднего за год. Данные МВФ.", en = "Consumer prices, change of the yearly mean. Data of IMF." }
+
+[[statistics.tables]]
+id = "health_spend"
+page = "https://data.worldbank.org/indicator/SH.XPD.CHEX.GD.ZS"
+sheet = "SH.XPD.CHEX.GD.ZS"
+layout = "years"
+from = 1990
+period = "year"
+decimals = 1
+about = { kk = "Мемлекеттік және жеке шығындар. ДДҰ деректері.", ru = "Государственные и частные расходы. Данные ВОЗ.", en = "Public and private. Data of WHO." }
+
+[[statistics.tables]]
+id = "doctors"
+page = "https://data.worldbank.org/indicator/SH.MED.PHYS.ZS"
+sheet = "SH.MED.PHYS.ZS"
+layout = "years"
+from = 1990
+period = "year"
+decimals = 2
+about = { kk = "ДДҰ деректері. Көп елде бұл сан бірнеше жылда бір рет беріледі.", ru = "Данные ВОЗ. Многие страны сообщают число раз в несколько лет.", en = "Data of WHO. Many countries report it once in several years." }
+
+[[statistics.tables]]
+id = "beds"
+page = "https://data.worldbank.org/indicator/SH.MED.BEDS.ZS"
+sheet = "SH.MED.BEDS.ZS"
+layout = "years"
+from = 1990
+period = "year"
+decimals = 2
+about = { kk = "ДДҰ деректері. Көп елде бұл сан бірнеше жылда бір рет беріледі.", ru = "Данные ВОЗ. Многие страны сообщают число раз в несколько лет.", en = "Data of WHO. Many countries report it once in several years." }
+
+[[statistics.tables]]
+id = "internet"
+page = "https://data.worldbank.org/indicator/IT.NET.USER.ZS"
+sheet = "IT.NET.USER.ZS"
+layout = "years"
+from = 1990
+period = "year"
+decimals = 1
+about = { kk = "Соңғы үш айда интернетке кіргендер. ХЭБ деректері.", ru = "Доля людей, выходивших в интернет за последние три месяца. Данные МСЭ.", en = "People who were online in the last three months. Data of ITU." }
+
+[[statistics.tables]]
+id = "co2"
+page = "https://data.worldbank.org/indicator/EN.GHG.CO2.PC.CE.AR5"
+sheet = "EN.GHG.CO2.PC.CE.AR5"
+layout = "years"
+from = 1990
+period = "year"
+decimals = 2
+about = { kk = "Орман мен жер пайдалану есепке алынбаған. EDGAR бағасы, БҰО.", ru = "Без учёта лесов и землепользования. Оценка EDGAR, JRC.", en = "Without forests and land use. Estimate of EDGAR, JRC." }

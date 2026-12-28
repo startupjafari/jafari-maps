@@ -1,0 +1,70 @@
+# Checked 2026-12-24: docs/SOURCES.md
+id = "unesco-biosphere-reserves"
+readiness = "ready"
+group = "nature"
+theme = "protected"
+color = "#2f9e44"
+icon = "trees"
+shape = "point"
+kind = "reference"
+bbox = [-180.0, -90.0, 180.0, 90.0]
+
+[names]
+kk = "Биосфералық резерваттар (ЮНЕСКО)"
+ru = "Биосферные резерваты (ЮНЕСКО)"
+en = "Biosphere reserves (UNESCO)"
+
+[about]
+kk = "«Адам және биосфера» бағдарламасының дүниежүзілік желісі. Нүкте — резерваттың шамамен ортасы, шекарасы емес."
+ru = "Всемирная сеть программы «Человек и биосфера». Точка — примерный центр резервата, а не граница."
+en = "World network of the Man and the Biosphere programme. A point is about the middle of a reserve, not its boundary."
+
+[license]
+id = "CC-BY-SA-4.0"
+attribution = "UNESCO"
+url = "https://data.unesco.org/explore/dataset/mab001/information/"
+store = true
+redistribute = true
+commercial = true
+notice = "UNESCO DataHub, World Network of Biosphere Reserves"
+
+[request]
+format = "json"
+urls = ["https://data.unesco.org/api/explore/v2.1/catalog/datasets/mab001/exports/json?select=mab_id,title_en,date,area_total,population_total,url,country_title_en,withdrawal,coordinates"]
+
+[schedule]
+every = "30d"
+fresh_for = "400d"
+at_least = "1h"
+
+[mapping]
+id = "mab_id"
+name = { en = "title_en" }
+lon = "coordinates.lon"
+lat = "coordinates.lat"
+
+[[mapping.props]]
+id = "since"
+path = "date"
+names = { kk = "Тағайындалған күні", ru = "Дата назначения", en = "Designated" }
+
+[[mapping.props]]
+id = "area"
+path = "area_total"
+unit = "ha"
+names = { kk = "Ауданы", ru = "Площадь", en = "Area" }
+
+[[mapping.props]]
+id = "population"
+path = "population_total"
+names = { kk = "Халқы", ru = "Население", en = "Population" }
+
+[[mapping.props]]
+id = "url"
+path = "url"
+names = { kk = "Дереккөздегі бет", ru = "Страница источника", en = "Page of the source" }
+
+[[mapping.props]]
+id = "country"
+path = "country_title_en"
+names = { kk = "Ел", ru = "Страна", en = "Country" }

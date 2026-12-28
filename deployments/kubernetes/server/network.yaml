@@ -1,0 +1,51 @@
+# Nothing in this namespace may open a connection anywhere, DNS included.
+# Works only with a network plugin that enforces policies (Calico, Cilium):
+# others accept the object and ignore it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nothing-goes-out
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+---
+# The one exception, only when JMAPS_LDAP_CONFIG is set: put the address of
+# your directory here. If its name must be looked up, prefer `hostAliases` in
+# the pod to opening DNS.
+#
+# apiVersion: networking.k8s.io/v1
+# kind: NetworkPolicy
+# metadata:
+#   name: server-asks-the-directory
+# spec:
+#   podSelector:
+#     matchLabels:
+#       app.kubernetes.io/name: jafari-maps
+#       app.kubernetes.io/component: server
+#   policyTypes: [Egress]
+#   egress:
+#     - to:
+#         - ipBlock: { cidr: 10.0.0.10/32 }
+#       ports:
+#         - port: 636
+# ---
+# The same for sources inside the organization (JMAPS_INTERNAL_NET) and for a
+# repository of updates: their addresses and ports, nothing wider.
+# Narrow `from` to your Ingress controller and Prometheus.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: people-come-in
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: jafari-maps
+      app.kubernetes.io/component: server
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {}
+      ports:
+        - port: http

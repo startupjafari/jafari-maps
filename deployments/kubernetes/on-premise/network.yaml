@@ -1,0 +1,32 @@
+# Policies add up: everything is closed by `nothing-goes-out`, and this opens
+# private addresses only. The internet stays closed: the way there is the
+# gateway. Narrow the addresses to your repository, sources and gateway.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: server-asks-inside
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: jafari-maps
+      app.kubernetes.io/component: server
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock: { cidr: 10.0.0.0/8 }
+        - ipBlock: { cidr: 172.16.0.0/12 }
+        - ipBlock: { cidr: 192.168.0.0/16 }
+      ports:
+        - port: 443
+        - port: 3128
+        - port: 9240
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }

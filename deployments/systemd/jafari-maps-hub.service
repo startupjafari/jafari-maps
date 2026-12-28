@@ -1,0 +1,47 @@
+# Data Hub: gets open data, makes signed packages, publishes them into a
+# directory. The only unit here that needs the internet. Installed by
+# `install.sh install --hub`.
+[Unit]
+Description=Jafari Data Hub: data and packages on a schedule
+Documentation=file:/opt/jafari-maps/current/docs/INSTALL.md
+Wants=network-online.target
+After=network-online.target
+# Without the key there is nothing to sign with.
+ConditionPathExists=/etc/jafari-maps/package.key
+
+[Service]
+User=jafari-maps
+Group=jafari-maps
+EnvironmentFile=/etc/jafari-maps/hub.env
+ExecStart=/opt/jafari-maps/current/bin/jmaps-hub run $HUB_ARGS
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=60
+UMask=0077
+
+ReadWritePaths=/var/lib/jafari-maps
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectProc=invisible
+ProtectClock=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

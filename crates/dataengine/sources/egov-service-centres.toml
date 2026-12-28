@@ -1,0 +1,67 @@
+# Checked 2026-12-23: docs/SOURCES.md. Fields from data.egov.kz/meta/ps_centers/data;
+# not tried with a key.
+id = "egov-service-centres"
+readiness = "needs_key"
+group = "services"
+theme = "government"
+color = "#1971c2"
+icon = "landmark"
+shape = "point"
+kind = "reference"
+bbox = [46.0, 40.0, 88.0, 56.0]
+
+[names]
+kk = "Халыққа қызмет көрсету орталықтары (data.egov.kz)"
+ru = "Центры обслуживания населения (data.egov.kz)"
+en = "Public service centres (data.egov.kz)"
+
+[about]
+kk = "Ашық деректер порталындағы ХҚКО тізбесі, иесі — Жасанды интеллект және цифрлық даму министрлігінің Мемлекеттік көрсетілетін қызметтер комитеті."
+ru = "Перечень ЦОНов с портала открытых данных, владелец — Комитет государственных услуг Министерства искусственного интеллекта и цифрового развития."
+en = "List of public service centres from the open data portal, kept by the Committee of Public Services of the Ministry of Artificial Intelligence and Digital Development."
+
+[reason]
+kk = "data.egov.kz порталында тіркеліп, «Бағдарламашы кабинетінен» API кілтін алу керек."
+ru = "Нужны регистрация на data.egov.kz и ключ API из «Кабинета разработчика»."
+en = "Needs a registration at data.egov.kz and an API key from its developer's cabinet."
+
+[license]
+id = "LicenseRef-KZ-open-data"
+attribution = "data.egov.kz, ҚР Жасанды интеллект және цифрлық даму министрлігі"
+url = "https://adilet.zan.kz/rus/docs/V2500035957"
+store = true
+redistribute = true
+# The rules say "free use"; they do not name commercial use.
+commercial = false
+
+[request]
+format = "json"
+# source={"size":5000}
+urls = ["https://data.egov.kz/api/v4/ps_centers/data?apiKey={key}&source=%7B%22size%22%3A5000%7D"]
+max_bytes = 20000000
+
+[schedule]
+every = "7d"
+fresh_for = "60d"
+at_least = "1d"
+
+[mapping]
+id = "id"
+lat_lon = "geoposition"
+name = { kk = "NameKaz", ru = "NameRus" }
+only = { IsMarkedToDelete = ["false", "False", "0"] }
+
+[[mapping.props]]
+id = "address_kk"
+path = "AddressKaz"
+names = { kk = "Мекенжайы (қаз.)", ru = "Адрес (каз.)", en = "Address (Kazakh)" }
+
+[[mapping.props]]
+id = "address_ru"
+path = "AddressRus"
+names = { kk = "Мекенжайы (орыс.)", ru = "Адрес (рус.)", en = "Address (Russian)" }
+
+[[mapping.props]]
+id = "phone"
+path = "PhoneNumber"
+names = { kk = "Телефон", ru = "Телефон", en = "Phone" }

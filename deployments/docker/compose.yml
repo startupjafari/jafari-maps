@@ -1,0 +1,60 @@
+# One server with read-only map data:
+#   MAPS_DATA=/srv/maps docker compose -f deployments/docker/compose.yml up -d
+# MAPS_DATA is a directory with `datasets/`, readable by uid 10001.
+#
+# More files are added with more `-f`, see docs/INSTALL.md:
+#   compose.airgap.yml  a network without a way out
+#   compose.manage.yml  Map Data Center: maps are installed from the browser
+#   compose.ldap.yml    signing in through LDAP or Active Directory
+#   compose.ca.yml      a certificate authority of your own, for sources and updates
+# Data Hub, on another machine: compose.hub.yml, by itself.
+# A copy of the state: docker compose -f … --profile backup run --rm backup
+name: jafari-maps
+services:
+  server:
+    image: jafari-maps:${MAPS_VERSION:-1.0.0}
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      JMAPS_MODE: ${MAPS_MODE:-on-premise}
+      # Behind a proxy with TLS set both, see docs/SECURITY.md.
+      JMAPS_PUBLIC_URL: ${MAPS_PUBLIC_URL:-http://127.0.0.1:${MAPS_PORT:-9200}}
+      JMAPS_TRUSTED_PROXIES: ${MAPS_TRUSTED_PROXIES:-}
+      JMAPS_METRICS_TOKEN: ${MAPS_METRICS_TOKEN:-}
+      # Sources and updates, docs/INSTALL.md. Empty means not used.
+      JMAPS_INTERNAL_NET: ${MAPS_INTERNAL_NET:-}
+      JMAPS_GATEWAY: ${MAPS_PROXY:-}
+      JMAPS_CONTACT: ${MAPS_CONTACT:-}
+      JMAPS_UPDATES_URL: ${MAPS_UPDATES_URL:-}
+    ports: ["${MAPS_BIND:-127.0.0.1}:${MAPS_PORT:-9200}:9200"]
+    volumes:
+      - ${MAPS_DATA:?set MAPS_DATA to the directory with datasets/}:/var/lib/jafari-maps/data:ro
+      - state:/var/lib/jafari-maps/state
+
+  # The key (master.key) is not in the copy: keep it separately.
+  backup:
+    image: jafari-maps:${MAPS_VERSION:-1.0.0}
+    profiles: [backup]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      KEEP: ${MAPS_BACKUPS_KEEP:-14}
+    volumes:
+      - state:/var/lib/jafari-maps/state
+      - ${MAPS_BACKUPS:-backups}:/backups
+    entrypoint: [bash, -euc]
+    command:
+      - |
+        jmaps state backup "/backups/$$(date -u +%Y%m%dT%H%M%SZ)"
+        # Names are dates, so they sort by age.
+        ls -d /backups/2*Z | head -n "-$$KEEP" | xargs -r rm -rf --
+volumes:
+  state:
+  backups:

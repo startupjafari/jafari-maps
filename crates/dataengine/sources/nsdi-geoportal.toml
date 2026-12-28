@@ -1,0 +1,39 @@
+# Checked 2026-12-23: docs/SOURCES.md
+id = "nsdi-geoportal"
+readiness = "needs_agreement"
+group = "other"
+theme = "geoportal"
+color = "#2b8a3e"
+icon = "map"
+shape = "area"
+kind = "reference"
+bbox = [46.0, 40.0, 88.0, 56.0]
+
+[names]
+kk = "ҰКДИ геопорталы (map.gov.kz)"
+ru = "Геопортал НИПД (map.gov.kz)"
+en = "NSDI geoportal (map.gov.kz)"
+
+[about]
+kk = "Мемлекеттік геокеңістіктік деректер: елді мекендер, жолдар, гидрография, ауыл шаруашылығы жерлері облыстар бойынша."
+ru = "Государственные пространственные данные: населённые пункты, дороги, гидрография, сельхозземли по областям."
+en = "State spatial data: settlements, roads, hydrography, farmland by region."
+
+[reason]
+kk = "Портал GeoNode негізінде жұмыс істейді, каталогы ашық, бірақ қаралған барлық жинақта лицензия «not_specified». Сақтау мен таратуға иесінің жазбаша рұқсаты керек."
+ru = "Портал работает на GeoNode, каталог открыт, но у всех просмотренных наборов лицензия «not_specified». Нужно письменное разрешение владельца на хранение и распространение."
+en = "The portal runs on GeoNode and its catalogue is open, but the license of every dataset looked at is “not_specified”. A written permission to store and redistribute is needed."
+
+[license]
+id = "LicenseRef-not-specified"
+attribution = "НИПД Республики Казахстан"
+url = "https://map.gov.kz/"
+store = false
+redistribute = false
+commercial = false
+
+# Not used: there is nothing to download.
+[schedule]
+every = "30d"
+fresh_for = "30d"
+at_least = "1d"

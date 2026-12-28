@@ -1,0 +1,68 @@
+/* A file of the user: the plate over the line, the card of a row, and the place to drop a file. */
+.nano__clip { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 14px; color: var(--jf-text-secondary); }
+.nano__clip:hover { background: var(--jf-surface-hover); color: var(--jf-text); }
+.nano:has(.own) .nano__samples { display: none; }
+
+.own { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.own__body { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; min-height: 0; padding: 18px 20px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.own__foot { display: flex; flex: none; flex-wrap: wrap; gap: 8px; margin: 0 20px; padding: 14px 0; border-top: 1px solid var(--jf-border); }
+.own__foot .jm-btn { flex: 1 1 auto; }
+.own p { margin: 0; color: var(--jf-text-secondary); font-size: 13px; overflow-wrap: anywhere; }
+.own header { display: flex; align-items: center; gap: 10px; }
+.own header > svg { flex: none; color: var(--jf-brand-text); }
+.own header > div { display: grid; flex: 1; min-width: 0; }
+.own header strong { font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.own header span { color: var(--jf-text-secondary); font-size: 13px; }
+.own .own__fault { padding: 8px 12px; border-radius: 10px; background: var(--jf-warning-soft); color: var(--jf-text); font-size: 14px; }
+.own__finding { display: flex; align-items: center; gap: 14px; }
+.own__finding > div { display: grid; flex: 1; gap: 6px; min-width: 0; }
+.own__finding progress { width: 100%; height: 6px; accent-color: var(--jf-brand); }
+.own__ask { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--jf-border-strong); border-radius: 14px; background: color-mix(in srgb, var(--jf-brand) 8%, transparent); }
+.own__ask strong { font-size: 16px; }
+.own__photo { width: 100%; max-height: 34vh; border-radius: 12px; background: var(--jf-surface-hover); object-fit: contain; }
+.own__legend { display: flex; align-items: center; gap: 10px; }
+.own__legend span { flex: 1; height: 8px; border-radius: 4px; }
+.own__groups { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0; font-size: 13px; list-style: none; }
+.own__groups li { display: flex; align-items: center; gap: 6px; }
+.own__groups span { width: 12px; height: 12px; border-radius: 50%; }
+.own__chips, .own__do { display: flex; flex-wrap: wrap; gap: 8px; }
+.own__do > .jm-field { flex: 1 1 180px; min-width: 0; }
+.own__more { display: grid; gap: 10px; }
+.own__doubts h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.own__chips button { min-height: 44px; padding: 0 14px; border: 1px solid var(--jf-border-strong); border-radius: 999px; background: var(--jf-surface); color: var(--jf-text); font-weight: 550; }
+.own__chips button:hover { background: var(--jf-surface-hover); }
+.own__doubts ul { display: grid; margin: 0; padding: 0; list-style: none; }
+.own__doubts li > * { display: block; width: 100%; padding: 10px 8px; text-align: left; overflow-wrap: anywhere; }
+.own__doubts li > button { min-height: 44px; border-radius: 10px; color: var(--jf-text); }
+.own__doubts li > button:hover { background: var(--jf-surface-hover); }
+.own__doubts li > button span { color: var(--jf-text-secondary); }
+.own dl { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 18px; margin: 0; }
+.own dt { color: var(--jf-text-secondary); font-size: 13px; }
+.own dd { margin: 0; font-weight: 550; overflow-wrap: anywhere; }
+.own--card header strong { white-space: normal; }
+
+.own-drop { position: absolute; z-index: 2; inset: 0; display: grid; place-items: center; padding: 20px; background: rgb(3 6 14 / 0.72); pointer-events: none; }
+.own-drop p { display: grid; justify-items: center; gap: 8px; padding: 36px 44px; border: 2px dashed #6ca8ff; border-radius: 24px; background: rgb(12 20 36 / 0.92); color: #b9c6da; text-align: center; }
+.own-drop strong { color: #fff; font-size: 20px; }
+
+/* Beside an answer about own places its rows need the room: of the plate stay its name and the way back to all points. */
+.mine-more { margin: 0; color: var(--jf-text-secondary); font-size: 13px; line-height: 1.45; }
+.nano:has(.mine-more) .own:not(.own--card) .own__body { flex: none; }
+.nano:has(.mine-more) .own:not(.own--card) .own__body > :not(header), .nano:has(.mine-more) .own__foot > .own__csv { display: none; }
+.nano__panel:has(.mine-more) > .own { flex: none; max-height: none; }
+.nano:has(.mine-more) .own__foot { padding: 10px 0; border-top: 0; margin-top: -10px; }
+.nano:has(.mine-more) .answer__do .jm-btn { flex: 1 1 0; padding: 0 8px; white-space: nowrap; }
+
+@media (max-width: 719px) {
+  .own { max-height: 38vh; }
+  .own__body { gap: 10px; padding: 12px 14px; }
+  .own__foot { margin: 0 14px; padding: 10px 0; }
+  /* Beside an answer the points need the room more. */
+  .nano[data-phase='done'] .own__legend { display: none; }
+  .own__chips { flex-wrap: nowrap; margin: 0 -14px; padding: 0 14px; overflow-x: auto; scrollbar-width: none; }
+  .own__chips button { flex: none; white-space: nowrap; }
+  /* Buttons with words do not fit beside the title. */
+  .nano[data-phase='done']:has(.mine-more) .nano__panel .answer__do { position: static; margin: 0 14px; padding: 8px 0; border-top: 1px solid var(--jf-border); }
+  .nano[data-phase='done']:has(.mine-more) .answer__scroll .nano__title { padding-right: 0; }
+  .nano[data-phase='done']:has(.mine-more) .answer__scroll { max-height: min(30vh, 260px); }
+}

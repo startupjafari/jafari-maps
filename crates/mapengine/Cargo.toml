@@ -1,0 +1,92 @@
+[package]
+name = "mapengine"
+description = "Jafari Map Engine: GPU vector map renderer without platform dependencies"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["native"]
+# Desktop graphics APIs, the fast zstd decoder and shader compilation.
+native = ["render", "geoformat/native", "wgpu/vulkan", "wgpu/metal", "wgpu/dx12"]
+# The renderer itself. Without it only tile preparation is built (web worker).
+render = ["dep:wgpu", "dep:hexgrid", "dep:sgp4", "wgpu/std", "wgpu/wgsl"]
+
+[dependencies]
+geocore.workspace = true
+hexgrid = { workspace = true, optional = true }
+geoformat = { path = "../geoformat", default-features = false }
+bytemuck.workspace = true
+# Orbits of satellites (MIT).
+sgp4 = { version = "2.4", default-features = false, features = ["std"], optional = true }
+thiserror.workspace = true
+ttf-parser = { version = "0.25.1", default-features = false, features = ["std"] }
+wgpu = { version = "31.0.1", default-features = false, optional = true }
+
+[dev-dependencies]
+geosource.workspace = true
+png = "0.18"
+pollster = "1"
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[[example]]
+name = "map_snapshot"
+required-features = ["native"]
+
+[[example]]
+name = "body_snapshot"
+required-features = ["native"]
+
+[[example]]
+name = "map_effects"
+required-features = ["native"]
+
+[[example]]
+name = "map_inspect"
+required-features = ["native"]
+
+[[example]]
+name = "map_bench"
+required-features = ["native"]
+
+[[test]]
+name = "render"
+required-features = ["native"]
+
+[[test]]
+name = "effects"
+required-features = ["native"]
+
+[[test]]
+name = "sky"
+required-features = ["native"]
+
+[[test]]
+name = "thematic"
+required-features = ["native"]
+
+[[test]]
+name = "open_data"
+required-features = ["native"]
+
+[[test]]
+name = "real_tiles"
+required-features = ["native"]
+
+[[example]]
+name = "map_serve"
+required-features = ["native"]
+
+[[test]]
+name = "shadow"
+required-features = ["native"]
+
+[[test]]
+name = "world"
+required-features = ["native"]
