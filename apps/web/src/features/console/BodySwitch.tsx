@@ -22,7 +22,7 @@ export function BodySwitch({ tool }: { tool?: boolean }) {
     const press = () => toBody(b === 'earth' ? null : b);
     if (!tool) return <IconButton key={b} id={`body-${b}`} label={c.go[b] ?? name} icon={Icon} onClick={press} />;
     return (
-      <button key={b} type="button" id={`body-${b}`} className="mode mode--body" aria-label={c.go[b] ?? name} data-tip={c.go[b] ?? name} onClick={press}>
+      <button key={b} type="button" id={`body-${b}`} className="mode mode--body" data-tip={c.go[b] ?? name} onClick={press}>
         <Icon size={20} aria-hidden />
         <span>{name}</span>
       </button>

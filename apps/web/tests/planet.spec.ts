@@ -1,0 +1,289 @@
+/* The Moon beside the Earth: the way there and back, the layers with their numbers, the measuring, the cards. All answers are made in
+ * fake-planet.ts; the same screens over the real dataset are checked where it is installed. */
+import { expect, type Page, test } from '@playwright/test';
+import { FakePlanet, type Json } from './fake-planet';
+import { look } from './look';
+
+const WIDE = [1920, 1080] as const;
+const PHONE = [390, 844] as const;
+const sheet = (p: Page) => p.locator('#sheet');
+
+async function open(page: Page, hash = 'body=moon', fake = new FakePlanet(), size: readonly [number, number] = WIDE) {
+  await page.setViewportSize({ width: size[0], height: size[1] });
+  await fake.install(page);
+  await page.goto(`/#${hash}`);
+  if (fake.installed && hash.startsWith('body')) await ready(page);
+  return fake;
+}
+async function ready(page: Page) {
+  await expect(page.locator('#map canvas')).toBeVisible();
+  await expect(page.locator('.body-veil')).toHaveCount(0);
+}
+/** Calls of docs/MOON.md §5 that the engine does not have yet, written down instead of drawn. */
+async function withCalls(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { calls: [string, unknown][] };
+    w.calls = [];
+    // Every map is an object with `project`: the calls are put on what all of them inherit from.
+    const put = { setPlanetLayer: 0, setSunVector: 0, setReliefShadows: 0, setBodyInSky: 0, flight: 0 };
+    for (const name of Object.keys(put))
+      Object.defineProperty(Object.prototype, name, {
+        configurable: true,
+        enumerable: false,
+        get(this: unknown) {
+          const map = this as { project?: unknown; easeTo?: unknown };
+          return typeof map?.project === 'function' && typeof map.easeTo === 'function' ? (...a: unknown[]) => void w.calls.push([name, JSON.parse(JSON.stringify(a))]) : undefined;
+        },
+      });
+  });
+}
+const calls = (page: Page, name: string) => page.evaluate((n) => (window as unknown as { calls: [string, unknown[]][] }).calls.filter(([k]) => k === n).map(([, a]) => a), name);
+
+/** Islands, sheets and plates that lie on one another. */
+const overlaps = (page: Page) =>
+  page.evaluate(() => {
+    const parts = ['.tools', '.search', '#sheet', '.overs', '.controls__group', '.credit', '.stage > .scale', '.stage > .quick']
+      .flatMap((s) => [...document.querySelectorAll<HTMLElement>(s)].map((e) => [s, e] as const))
+      .filter(([, e]) => e.checkVisibility({ visibilityProperty: true }) && e.getBoundingClientRect().width > 0);
+    const bad: string[] = [];
+    for (const [i, [a, x]] of parts.entries())
+      for (const [b, y] of parts.slice(i + 1)) {
+        if (x.contains(y) || y.contains(x)) continue;
+        const [p, q] = [x.getBoundingClientRect(), y.getBoundingClientRect()];
+        if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) bad.push(`${a} × ${b}`);
+      }
+    for (const [s, e] of parts) {
+      const r = e.getBoundingClientRect();
+      if (r.left < -1 || r.right > innerWidth + 1 || r.top < -1 || r.bottom > innerHeight + 1) bad.push(`${s} outside`);
+    }
+    // Words of a button that do not fit into it.
+    for (const e of document.querySelectorAll<HTMLElement>('.modes > .mode > span')) if (e.checkVisibility() && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).clipPath === 'none') bad.push(`cut: ${e.textContent}`);
+    return bad;
+  });
+async function whole(page: Page, name: string) {
+  await look(page, name);
+  expect(await overlaps(page), name).toEqual([]);
+}
+
+test('to the Moon and back to the same place', async ({ page }) => {
+  await open(page, 'at=43.238,76.945,9');
+  await expect(page.locator('#map canvas')).toBeVisible();
+  await page.locator('#body-moon').click();
+  await expect(page).toHaveURL(/#body=moon/);
+  await ready(page);
+  await expect(page.locator('#mode-route, #mode-weather, #mode-analytics, #mode-nano, #mode-places')).toHaveCount(0);
+  await page.locator('#body-earth').click();
+  await expect(page).not.toHaveURL(/body=/);
+  await expect(page).toHaveURL(/at=43\.2\d*,76\.9/);
+  await expect(page.locator('#mode-route')).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/body=moon/);
+});
+
+test('without the dataset it says how to put it in', async ({ page }) => {
+  const fake = new FakePlanet();
+  fake.installed = false;
+  for (const size of [WIDE, PHONE]) {
+    await open(page, 'body=moon', fake, size);
+    await expect(page.getByText('Карта не установлена: Луна', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Открыть обновления' })).toBeVisible();
+    await look(page, 'moon-missing');
+  }
+  fake.role = null;
+  await page.reload();
+  await expect(page.getByText('Устанавливать пакеты может администратор сервера.')).toBeVisible();
+  await page.getByRole('button', { name: 'К карте Земли' }).click();
+  await expect(page).not.toHaveURL(/body=/);
+});
+
+test('a server that fails is told about and asked again', async ({ page }) => {
+  const fake = new FakePlanet();
+  fake.broken = { '/planets/moon': 500 };
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await fake.install(page);
+  await page.goto('/#body=moon');
+  const again = page.getByRole('button', { name: 'Повторить' });
+  await expect(again).toBeVisible();
+  fake.broken = {};
+  await again.click();
+  await ready(page);
+});
+
+test('names and coordinates are found', async ({ page }) => {
+  await open(page);
+  const field = page.locator('#search-input');
+  await field.fill('тихо');
+  await sheet(page).getByText('Тихо', { exact: true }).click();
+  await expect(sheet(page).getByRole('heading', { name: 'Тихо' })).toBeVisible();
+  await expect(page).toHaveURL(/iau-6163/);
+  for (const [q, answer] of [['20.19 N 30.77 E', /20,19\d*°\s*с\. ш\..*30,77\d*°\s*в\. д\./], ['43°18′ ю. ш. 11°12′ з. д.', /43,3\d*°\s*ю\. ш\..*11,2\d*°\s*з\. д\./], ['-43.3 -11.2', /43,3\d*°\s*ю\. ш\..*11,2\d*°\s*з\. д\./]] as const) {
+    await field.fill(q);
+    await expect(sheet(page).getByText(answer).first()).toBeVisible();
+  }
+  await field.fill('нетакого');
+  await expect(sheet(page).getByText('Проверьте написание', { exact: false })).toBeVisible();
+});
+
+test('layers: one base, several over it, each with its source and caveat', async ({ page }) => {
+  await withCalls(page);
+  await open(page, 'body=moon&p=layers');
+  await expect(sheet(page).getByRole('radio', { name: /WAC/ })).toBeChecked();
+  await sheet(page).getByRole('radio', { name: /Kaguya/ }).click();
+  await sheet(page).getByRole('switch', { name: /Наибольшая температура/ }).click();
+  await sheet(page).getByRole('switch', { name: /Гравитационная/ }).click();
+  await expect(page).toHaveURL(/pl=[^&]*kaguya/);
+  await expect(page).toHaveURL(/pl=[^&]*diviner-max/);
+  await sheet(page).getByRole('button', { name: 'Подробнее: Наибольшая температура' }).click();
+  await expect(sheet(page).getByText('а не температура сейчас', { exact: false })).toBeVisible();
+  await expect(sheet(page).getByText('DIVINER-MAX test product', { exact: false })).toBeVisible();
+  const put = (await calls(page, 'setPlanetLayer')) as [string, Json | null][];
+  expect(put.map(([id]) => id)).toEqual(expect.arrayContaining(['body/wac', 'body/kaguya', 'body/diviner-max', 'body/grail']));
+  expect(put.at(-1)![1]).toMatchObject({ frames: { main: { min_zoom: 0 } } });
+  await whole(page, 'moon-layers');
+  // The value under the mouse.
+  await page.mouse.move(1200, 600);
+  await page.mouse.move(1204, 604);
+  await expect(page.locator('.jm-tip', { hasText: '387' })).toBeVisible();
+});
+
+test('a place: coordinates, height, the layers and the sky', async ({ page }) => {
+  const fake = await open(page);
+  await page.locator('#map canvas').click({ position: { x: 960, y: 540 } });
+  await expect(sheet(page)).toContainText('Высота');
+  await expect(sheet(page)).toContainText('Местное солнечное время');
+  await expect(sheet(page)).toContainText('Земля на небе');
+  expect(fake.asked('/elevation').length).toBeGreaterThan(0);
+  await whole(page, 'moon-here');
+});
+
+test('beyond the tables no position is made up', async ({ page }) => {
+  await open(page, 'body=moon&p=time&t=2060-01-01T00:00Z');
+  await expect(sheet(page).getByText('Положения Солнца и Земли на этот день нет', { exact: false })).toBeVisible();
+  await expect(sheet(page).getByText('Местное солнечное время')).toHaveCount(0);
+});
+
+test('time: the date, the phase, playing and even light', async ({ page }) => {
+  await withCalls(page);
+  await open(page, 'body=moon&p=time');
+  await expect(sheet(page)).toContainText('Фаза для Земли');
+  await whole(page, 'moon-time');
+  const lit = async () => (await calls(page, 'setSunVector')) as [Json | null][];
+  expect((await lit()).at(-1)![0]).toMatchObject({ subsolar: expect.any(Array), earth: expect.any(Array) });
+  const before = (await lit()).length;
+  await sheet(page).getByRole('button', { name: 'Проиграть' }).click();
+  await expect.poll(async () => (await lit()).length).toBeGreaterThan(before + 2);
+  await sheet(page).getByRole('button', { name: 'Остановить' }).click();
+  await sheet(page).getByRole('switch', { name: /Свет Солнца/ }).click();
+  await expect.poll(async () => (await lit()).at(-1)![0]).toBeNull();
+});
+
+test('measuring: a line, an area, a profile with its relief, a crater', async ({ page }) => {
+  const fake = await open(page, 'body=moon&p=measure');
+  const map = page.locator('#map canvas');
+  const press = (x: number, y: number) => map.click({ position: { x, y } });
+  await press(900, 450);
+  await press(1100, 500);
+  await expect(sheet(page)).toContainText('303');
+  await whole(page, 'moon-line');
+  await sheet(page).getByText('Площадь', { exact: true }).click();
+  await press(1000, 700);
+  await expect(sheet(page)).toContainText('Периметр');
+  await sheet(page).getByText('Профиль', { exact: true }).click();
+  await expect(sheet(page).getByRole('heading', { name: 'Рельеф вдоль линии' })).toBeVisible();
+  await expect(page.locator('.strip canvas')).toBeVisible();
+  await whole(page, 'moon-profile');
+  await page.locator('.strip').scrollIntoViewIfNeeded();
+  await page.locator('.strip').press('ArrowRight');
+  await expect(page.locator('.strip')).toHaveAttribute('aria-valuenow', '-18');
+  await look(page, 'moon-relief');
+  await sheet(page).getByText('Кратер', { exact: true }).click();
+  await expect(sheet(page)).toContainText('глубина от вала до дна');
+  await expect(sheet(page)).toContainText('медиана высот по кругу');
+  await whole(page, 'moon-crater');
+  expect(fake.asked('"kind":"crater"').length).toBeGreaterThan(0);
+});
+
+test('a card tells what is known, whose it is and what is not known', async ({ page }) => {
+  await open(page, 'body=moon&p=object&po=iau-6163');
+  const card = sheet(page);
+  await expect(card).toContainText('85');
+  await expect(card).toContainText('По каталогу');
+  await expect(card).toContainText('Рассчитано');
+  await expect(card.locator('.fact', { hasText: 'Геология' })).toContainText('нет данных');
+  await expect(card.getByRole('img', { name: 'Центральная горка кратера Тихо' })).toBeVisible();
+  // The engine has no flight over the ground yet: no dead button for it.
+  await expect(card.getByRole('button', { name: 'Полёт над поверхностью' })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'Перелёт' })).toBeVisible();
+  await whole(page, 'moon-card');
+  await card.getByRole('button', { name: 'Surveyor 7' }).click();
+  await expect(card.getByText('Мягкая посадка')).toBeVisible();
+});
+
+test('missions: landings, tracks, orbits with their term', async ({ page }) => {
+  await open(page, 'body=moon&p=missions');
+  await expect(sheet(page)).toContainText('3 посадки');
+  await expect(sheet(page)).toContainText('таблицы действуют');
+  await sheet(page).getByRole('switch', { name: /LRO/ }).click();
+  await sheet(page).getByRole('button', { name: /Аппарат без даты/ }).click();
+  await expect(sheet(page)).toContainText('нет данных');
+  await sheet(page).getByRole('button', { name: /Луноход-2/ }).click();
+  await expect(sheet(page)).toContainText('Пройдено');
+  await whole(page, 'moon-missions');
+});
+
+test('sides and poles, the plane, flights when the engine can', async ({ page }) => {
+  await withCalls(page);
+  await open(page, 'body=moon&p=view');
+  await sheet(page).getByRole('button', { name: 'Южный полюс' }).click();
+  await expect(page).toHaveURL(/at=[^&]*-(8\d|90)/);
+  await sheet(page).getByRole('button', { name: 'Обратная сторона' }).click();
+  await expect(page).toHaveURL(/at=[^&]*180/);
+  await sheet(page).getByRole('button', { name: 'Полёт над поверхностью' }).click();
+  const [[path]] = (await calls(page, 'flight')) as [[{ position: number[]; altitude: number }[]]];
+  expect(path.length).toBeGreaterThan(10);
+  expect(path.every((p) => p.position.every(Number.isFinite) && p.altitude > 0)).toBe(true);
+  await sheet(page).getByText('Плоская карта', { exact: true }).click();
+  await expect(page).toHaveURL(/flat=1/);
+  await whole(page, 'moon-view');
+});
+
+for (const lang of ['ru', 'kk', 'en'] as const)
+  test(`nothing lies on anything: ${lang}`, async ({ page }) => {
+    test.setTimeout(420_000);
+    await page.addInitScript((l) => localStorage.setItem('jm.settings', JSON.stringify({ language: l })), lang);
+    await open(page, 'body=moon&pl=wac,diviner-max:80,geology:60');
+    for (const [w, h] of [WIDE, [1280, 800], [780, 1024], PHONE] as const) {
+      await page.setViewportSize({ width: w, height: h });
+      for (const panel of ['', 'view', 'layers', 'missions', 'time', 'measure', 'about', 'object&po=iau-6163']) {
+        await page.goto(`/#body=moon&pl=wac,diviner-max:80,geology:60${panel && `&p=${panel}`}`);
+        await expect(sheet(page)).toHaveCount(panel ? 1 : 0);
+        if (lang === 'ru' && (w === 1920 || w === 390)) await whole(page, `moon-all-${panel.split('&')[0] || 'map'}`);
+        else {
+          await page.waitForTimeout(350);
+          expect(await overlaps(page), `${w} ${panel}`).toEqual([]);
+        }
+      }
+    }
+  });
+
+test('the Earth keeps its tools in place beside the switch', async ({ page }) => {
+  for (const lang of ['ru', 'kk', 'en'] as const) {
+    await page.addInitScript((l) => localStorage.setItem('jm.settings', JSON.stringify({ language: l })), lang);
+    await open(page, '', new FakePlanet(), WIDE);
+    await page.reload();
+    await expect(page.locator('#body-moon')).toBeVisible();
+    for (const [w, h] of [WIDE, [1480, 900], [1440, 900], [1260, 800], [1024, 768], [820, 1180], [780, 1024], [720, 1024], PHONE] as const) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.waitForTimeout(150);
+      await expect(page.locator('#body-moon')).toBeVisible();
+      expect(await overlaps(page), `${lang} ${w}`).toEqual([]);
+      if (process.env.SHOTS && lang === 'ru') await page.screenshot({ path: `${process.env.SHOTS}/earth-${w}.png` });
+    }
+  }
+});
+
+test('a light theme', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await open(page, 'body=moon&pl=wac,diviner-max:80&p=layers');
+  await whole(page, 'moon-light');
+});

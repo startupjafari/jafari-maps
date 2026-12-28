@@ -153,6 +153,9 @@ function Gate() {
   const { status, publicAccess, user, setup } = useSession((s) => s);
   const { list, current, error } = useStore(datasets, (s) => s);
   const body = useNav((n) => n.body);
+  // The map of one body is taken down before the parts of another begin: they would hold on to an engine that is gone.
+  const [shown, setShown] = useState(body);
+  useEffect(() => setShown(body), [body]);
   const offline = status === 'offline' || error?.code === 'offline';
   useEffect(() => {
     if (!offline) return;
@@ -191,6 +194,7 @@ function Gate() {
       </Center>
     );
   }
+  if (shown !== body) return <Splash />;
   if (body)
     return list ? (
       <Suspense fallback={<Splash />}>
