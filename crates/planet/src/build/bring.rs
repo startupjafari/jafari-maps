@@ -53,21 +53,31 @@ pub fn bring(root: &Path, product: &Product, files: &[PathBuf]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog;
+    use crate::catalog::{self, File, Sum};
 
     #[test]
     fn only_files_of_the_catalog_come_in() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("sources");
-        let p = catalog::product("lola-ldem-16").unwrap();
-        let label = p.files.iter().find(|f| f.name == "LDEM_16.LBL").unwrap();
+        // One file comes, the other one never does.
+        let file = |name, bytes| File {
+            name,
+            url: "https://example.org/",
+            bytes,
+            sum: Sum::Unpublished,
+        };
+        let p = &Product {
+            files: Box::leak(Box::new([file("A.LBL", 100), file("A.IMG", 7)])),
+            ..*catalog::product("lola-ldem-16").unwrap()
+        };
+        let label = &p.files[0];
         let (good, bad) = (dir.path().join(label.name), dir.path().join("other"));
-        std::fs::write(&good, vec![b' '; label.bytes as usize]).unwrap();
+        std::fs::write(&good, [b' '; 100]).unwrap();
         std::fs::write(&bad, "x").unwrap();
         assert!(bring(&root, p, &[bad]).is_err());
-        // A file of another length replaces nothing.
         bring(&root, p, std::slice::from_ref(&good)).unwrap();
         assert!(!check::is_whole(&root, p).unwrap());
+        // A file of another length replaces nothing.
         std::fs::write(&good, "short").unwrap();
         assert!(bring(&root, p, &[good]).is_err());
         let here = check::path(&root, p, label).metadata().unwrap().len();

@@ -1,4 +1,4 @@
-//! Writes `orbits.json` and `ephemeris.json` out of the kernels, to look at it without a whole
+//! Writes `ephemeris.json` out of the kernels, to look at it without a whole
 //! build: `cargo run -p planet --example moon_files -- <sources> <out>`.
 
 use anyhow::{Context, Result};
@@ -20,8 +20,6 @@ fn main() -> Result<()> {
     for t in &tracks {
         println!("{} ±{} km", t["id"], t["error_km"]);
     }
-    // The recipe of a dataset takes the orbits from this file.
-    std::fs::write(out.join("orbits.json"), serde_json::to_vec(&tracks)?)?;
     std::fs::write(out.join("ephemeris.json"), serde_json::to_vec(&value)?)?;
     Ok(())
 }

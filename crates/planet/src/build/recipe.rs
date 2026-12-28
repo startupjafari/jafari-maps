@@ -270,7 +270,7 @@ pub fn build(o: &Options, science: Science, told: Told) -> Result<(PathBuf, Mani
         b.source(record("naif", "DE440")?);
         let mut files = vec![planets.to_owned(), turn.to_owned()];
         // The list of spacecraft and the answers of Horizons beside it.
-        let orbits = shelf.one("crafts.json").and_then(Path::parent);
+        let orbits = shelf.one("orbits.json").and_then(Path::parent);
         files.extend(shelf.beside(orbits));
         b.file("ephemeris.json", &stamp(&files)?, |out| {
             let kernels =
@@ -282,7 +282,16 @@ pub fn build(o: &Options, science: Science, told: Told) -> Result<(PathBuf, Mani
             write_text(out, &ephemeris::build(&kernels, &orbits)?.to_string())
         })?;
         if let Some(dir) = orbits {
-            b.source(record("jpl-horizons", &day(&dir.join("crafts.json"))?)?);
+            b.source(record("jpl-horizons", &day(&dir.join("orbits.json"))?)?);
+        }
+    }
+    // `objects.json` names these pictures.
+    if science.texts.iter().any(|(name, _)| name == "objects.json") {
+        for (name, bytes) in crate::science::objects::PICTURES {
+            let stamp = blake3::hash(bytes).to_string();
+            b.file(&format!("photo-{name}"), &stamp, |p| {
+                Ok(std::fs::write(p, bytes)?)
+            })?;
         }
     }
     let manifest = b.finish()?;
