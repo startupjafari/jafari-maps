@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.hoisted(() => Object.assign(globalThis, { matchMedia: () => ({ matches: false, addEventListener() {} }) }));
+
 import { lunarSea, missionIn, momentIn, readOnBody, readTrip, variants } from './body-read';
 
 const NOW = new Date(2026, 11, 28, 15, 30).getTime();
