@@ -386,9 +386,9 @@ impl<'a> Builder<'a> {
         let work = self.spool(&name, &format!("{stamp}\n{content:?}"));
         let bands = sources.bands();
         let mut stamp = format!("{stamp}\n{:?}\n{content:?}", info.legend);
-        let usual = palette.quality(bands, false);
-        if palette.quality(bands, true) != usual {
-            stamp += &format!("\n{}", palette.quality(bands, true));
+        let last = palette.packing(bands, true);
+        if last != palette.packing(bands, false) {
+            stamp += &format!("\n{last:?}");
         }
         let told = self.told;
         let metadata = serde_json::json!({
@@ -412,7 +412,7 @@ impl<'a> Builder<'a> {
                         let blob = s.get(*k)?.context("a tile of the work file")?;
                         let v = content.unpack(&blob, SIDE * SIDE * bands)?;
                         let last = TileId::from_key(*k).is_some_and(|t| t.z == zoom);
-                        palette.picture(&v, bands, SIDE, palette.quality(bands, last))
+                        palette.picture(&v, bands, SIDE, palette.packing(bands, last))
                     })
                     .collect::<Result<_>>()?;
                 for (k, picture) in batch.iter().zip(ready) {
