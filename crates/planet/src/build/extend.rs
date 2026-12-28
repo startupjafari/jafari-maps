@@ -121,7 +121,8 @@ pub fn extend(
         Addition::Map(info, path) => {
             list.retain(|l| l.id != info.id);
             b.source(origin(&info)?);
-            b.layer(map(*info, path, b.body())?)?;
+            let some = b.layer(map(*info, path, b.body())?)?;
+            ensure!(some, "{}: no value at all", path.display());
         }
     }
     // The new one last, where the list of the site shows it.
@@ -182,6 +183,7 @@ fn map(info: Info, path: &Path, body: &'static geocore::Body) -> Result<Layer> {
         values,
         from_terrain: false,
         range,
+        records: Vec::new(),
     })
 }
 
