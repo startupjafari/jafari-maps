@@ -4,6 +4,7 @@
 
 mod airless;
 mod buildings;
+mod company;
 mod effects;
 mod flight;
 mod flyers;
@@ -17,6 +18,7 @@ mod thematic;
 mod tiles;
 
 pub use buildings::HeightColors;
+pub use company::{Globe, Spot};
 pub use flight::Waypoint;
 pub use planet::{POLAR_OVERVIEW, PlanetLayer};
 
@@ -107,6 +109,7 @@ pub struct Engine {
     edition: u64,
 
     airless: airless::Airless,
+    company: Option<company::Company>,
     paints: buildings::Paints,
     effects: Effects,
     sun: Option<Sun>,
@@ -177,6 +180,7 @@ impl Engine {
             stretch: 1.0,
             edition: 0,
             airless: airless::Airless::default(),
+            company: None,
             paints: buildings::Paints::default(),
             effects: Effects::default(),
             sun: None,
@@ -204,7 +208,11 @@ impl Engine {
     }
 
     fn view_of(&self, c: Camera) -> View {
-        let view = View::new(c, self.viewport, self.space());
+        let (c, viewport) = match &self.company {
+            Some(company) => company.moved(c, self.viewport),
+            None => (c, self.viewport),
+        };
+        let view = View::new(c, viewport, self.space());
         let lift = self.lift(&c);
         // Only an exact sphere is raised as it is: no other globe is near enough.
         let bent = view.globe > 0.0 && !(view.exact() && view.globe >= 1.0);

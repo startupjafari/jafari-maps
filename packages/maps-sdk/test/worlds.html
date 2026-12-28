@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8" />
+<title>@jafari/maps: two worlds</title>
+<style>html,body{margin:0;height:100%;background:#080b12}#box{position:fixed;inset:0}</style>
+<div id="box"></div>
+<script type="module">
+  import { createMap } from '../dist/index.js';
+  const q = new URLSearchParams(location.search);
+  const TIME = Date.UTC(2026, 11, 28, 9);
+  const whole = [-180, -90, 180, 90];
+  const frames = ['main', 'north', 'south'];
+  const n = (k, d) => (q.has(k) ? Number(q.get(k)) : d);
+  const worlds = {
+    earth: {
+      dataset: { id: 'kazakhstan', version: 'dev', bbox: [46.4, 40.5, 87.4, 55.5], min_zoom: 0, max_zoom: 14 },
+      camera: { center: [67, 30], zoom: 1.8, bearing: 0, pitch: 0 },
+    },
+    moon: {
+      dataset: {
+        id: 'moon', version: 'dev', bbox: whole, min_zoom: 0, max_zoom: 12, body: { id: 'moon', radius: 1737400 }, frames,
+        terrain: { max_zoom: n('depth', 7), bbox: whole, frames, max_zooms: { north: n('polar', n('depth', 7)), south: n('polar', n('depth', 7)) } },
+      },
+      camera: { center: [10, 15], zoom: 2, bearing: 0, pitch: 0 },
+    },
+  };
+  /** What a page does with a new map. */
+  const dress = (id) => (map) => {
+    map.setProjection('globe');
+    if (id === 'moon') {
+      map.setRelief({ shading: true });
+      map.setSunVector({ subsolar: [-30, 1], time: new Date(TIME) });
+    } else if (q.has('pictures')) {
+      map.setImageOverlay('marble', { url: (z, x, y) => `/pictures/${z}/${x}/${y}`, bounds: [-180, -85.05, 180, 85.05], minZoom: 0, maxZoom: 3 });
+    }
+    window.events = [];
+    for (const e of ['load', 'idle', 'move', 'click', 'bodyhover', 'neighbour', 'error']) map.on(e, (v) => window.events.push([e, v?.originalEvent ? { ...v, originalEvent: 0 } : v]));
+  };
+  window.go = (id, more = {}) => {
+    const { dataset, camera } = worlds[id];
+    const old = window.map;
+    const way = old.travelTo({ dataset, camera: { ...camera, ...more }, prepare: dress(id) });
+    window.way = way;
+    window.arrived = undefined;
+    way.done.then((map) => {
+      window.old = old;
+      window.arrived = map ? id : 'back';
+      if (map) window.map = map;
+    }, (e) => (window.arrived = String(e)));
+  };
+  const id = q.get('world') ?? 'earth';
+  try {
+    const { dataset, camera } = worlds[id];
+    const map = await createMap({ container: document.getElementById('box'), baseUrl: '', dataset, ...camera, backend: q.get('backend') ?? 'auto' });
+    dress(id)(map);
+    map.setNeighbour({ id: id === 'earth' ? 'moon' : 'earth', time: TIME });
+    window.map = map;
+  } catch (e) {
+    window.failure = String(e);
+  }
+</script>
+</html>

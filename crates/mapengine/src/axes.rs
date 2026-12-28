@@ -65,6 +65,24 @@ impl Turn {
         })
     }
 
+    /// The Earth, by the angle of its rotation alone.
+    pub(crate) fn earth(unix: f64) -> Self {
+        let (s, c) = crate::sun::sidereal(unix).to_radians().sin_cos();
+        Self {
+            axes: [[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]],
+        }
+    }
+
+    /// The North Pole among the stars.
+    pub(crate) fn pole(&self) -> V3 {
+        self.axes[2]
+    }
+
+    /// A direction among the stars in the axes of the body.
+    pub(crate) fn body(&self, v: V3) -> V3 {
+        self.axes.map(|a| (0..3).map(|i| a[i] * v[i]).sum())
+    }
+
     /// Rows of the matrix that turns a direction among the stars into other
     /// axes, which are given in those of a frame of the body.
     pub(crate) fn onto(&self, frame: Frame, axes: [V3; 3]) -> [V3; 3] {

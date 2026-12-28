@@ -5,7 +5,7 @@ use super::{Map, place};
 use wasm_bindgen::prelude::*;
 
 /// lng, lat, zoom, bearing, pitch.
-fn place_of(c: &[f64]) -> mapengine::camera::Place {
+pub(super) fn place_of(c: &[f64]) -> mapengine::camera::Place {
     let at = |i: usize| c.get(i).copied().unwrap_or(f64::NAN);
     place(at(0), at(1), at(2), at(3), at(4))
 }

@@ -38,6 +38,8 @@ pub mod sun;
 pub mod terrain;
 pub mod text;
 pub mod triangulate;
+#[cfg(feature = "render")]
+pub mod worlds;
 
 #[cfg(feature = "render")]
 pub use wgpu;
