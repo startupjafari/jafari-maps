@@ -125,6 +125,7 @@ impl Engine {
         // The ground may have just appeared.
         let view = self.view();
         self.update_shades(&view);
+        self.update_company(&view);
         let around = self.seen_from(&view);
         let (mut want, pieces) = self.pieces(&around);
         let mut casters = self.casters(&view, &want);
@@ -214,6 +215,16 @@ impl Engine {
             // Sprites found before a restart are stale: lay out again.
             if !std::mem::take(&mut self.labels.atlas.restarted) {
                 break;
+            }
+        }
+        if let Some(left) = self.names_left() {
+            let m = &mut self.marks;
+            let signs = [&mut m.points, &mut m.signs, &mut m.groups];
+            let names = [&mut quads.plates, &mut quads.halos, &mut quads.glyphs];
+            for q in signs.into_iter().chain(names).flatten() {
+                for c in [&mut q.color, &mut q.edge] {
+                    c[3] = (f64::from(c[3]) * left) as u8;
+                }
             }
         }
         self.renderer.update_atlas(&mut self.labels.atlas);

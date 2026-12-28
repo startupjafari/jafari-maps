@@ -995,6 +995,12 @@ class WebMap implements JafariMap {
       next.destroy();
       this.away = false;
       if (this.dead) return null;
+      // Nobody has seen the camera move, so nobody hears that it is back; a frame that is still to come would tell it.
+      this.last = this.camera();
+      if (this.moving) {
+        this.moving = false;
+        this.rest(true);
+      }
       this.aside(false);
       if (focused) this.box.focus({ preventScroll: true });
       this.emit('neighbour', this.neighbour());

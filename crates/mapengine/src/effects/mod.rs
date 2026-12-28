@@ -13,6 +13,7 @@ pub mod shadow;
 pub mod sky;
 pub mod solids;
 pub mod wind;
+pub mod world;
 
 mod parts;
 pub use parts::{Hit, Layered};

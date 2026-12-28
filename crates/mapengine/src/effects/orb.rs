@@ -3,6 +3,7 @@
 
 use super::{Context, Effect, Pulse, Stage};
 use crate::axes::in_frame;
+use crate::camera::View;
 use crate::render::{Depth, Frame, Gpu, Paint};
 use crate::sun::Sun;
 use geocore::Frame as Axes;
@@ -104,6 +105,8 @@ pub struct Orb {
     list: Vec<(String, Distant, wgpu::Buffer, wgpu::BindGroup)>,
     /// Of this body, metres.
     radius: f64,
+    /// Less while the same body stands beside the globe as a ball.
+    pub(crate) opacity: f64,
     shader: wgpu::ShaderModule,
     layout: wgpu::BindGroupLayout,
     pipeline: OnceCell<wgpu::RenderPipeline>,
@@ -129,10 +132,53 @@ impl Orb {
         Self {
             list: Vec::new(),
             radius,
+            opacity: 1.0,
             shader: gpu.shader(include_str!("../shaders/orb.wgsl")),
             layout,
             pipeline: OnceCell::new(),
         }
+    }
+
+    pub(crate) fn holds(&self, id: &str) -> bool {
+        self.list.iter().any(|o| o.0 == id)
+    }
+
+    /// Names, centres and radii of those on the screen that the globe does not
+    /// hide, CSS pixels.
+    pub(crate) fn spots(&self, view: &View) -> Vec<(&str, [f64; 3])> {
+        if view.globe <= 0.0 || self.opacity < 0.5 {
+            return Vec::new();
+        }
+        let one = |b: &Distant| {
+            let frame = view.space.frame.unwrap_or(Axes::Main);
+            let over = Sun {
+                lng: b.lng,
+                lat: b.lat,
+            };
+            let v = in_frame(frame, over.globe());
+            let r = view.radius;
+            let eye = view.eye();
+            let eye = [eye[0] / r, eye[1] / r, eye[2] / r + 1.0];
+            let (to, sin) = b.seen(view.axes().map(|a| dot(a, v)), eye, self.radius);
+            let [x, y, w] = view.turned(to);
+            let deep = w - view.distance;
+            // Beyond the horizon, or beside what the eye sees.
+            let along = -dot(eye, to);
+            let past = dot(eye, eye) - along * along;
+            if deep < 0.05 || along > 0.0 && past < 1.0 {
+                return None;
+            }
+            let k = view.distance / deep;
+            Some([
+                view.origin[0] + x * k,
+                view.origin[1] - y * k,
+                (sin * k).max(LEAST),
+            ])
+        };
+        self.list
+            .iter()
+            .filter_map(|o| Some((o.0.as_str(), one(&o.1)?)))
+            .collect()
     }
 
     /// `None` takes it away. True while anything is left.
@@ -179,7 +225,8 @@ impl Effect for Orb {
             return;
         }
         for (_, b, own, _) in &self.list {
-            let n = b.numbers(f, self.radius);
+            let mut n = b.numbers(f, self.radius);
+            n[4][3] = self.opacity as f32;
             gpu.queue.write_buffer(own, 0, bytemuck::bytes_of(&n));
         }
         self.pipeline.get_or_init(|| {
