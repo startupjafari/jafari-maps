@@ -1,10 +1,10 @@
 import type { LngLat, Overlay } from '@jafari/maps';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useLang } from '../../i18n';
 import { type Loaded, useLoad } from '../../lib/data';
 import { useNav } from '../../lib/nav';
 import { createStore, useStore } from '../../lib/store';
-import { type PinSpec, useMapColors, useOverlay, usePins } from '../../map/controller';
+import { type PinSpec, useMap, useMapColors, useOverlay, usePins } from '../../map/controller';
 import { getMissions, type Missions, type Orbit, say } from './api';
 import { useBody, useWords } from './body';
 import { craftAt, since, until } from './ephemeris';
@@ -62,6 +62,14 @@ export function MissionsOnBody() {
   );
   const flying = useMemo(() => (sky.data?.orbits ?? []).filter((o) => orbits.includes(o.id)).flatMap((o) => ({ o, way: orbitLine(o, at, radius) })), [sky.data, orbits, at, radius]);
   usePins([...pins, ...flying.flatMap(({ o, way }): PinSpec[] => (way ? [{ key: `o/${o.id}`, position: way.now, kind: 'track', label: `${say(o.names, lang, o.id)}: ${c.missions.above}` }] : []))]);
+  // Every landing is a point to press here: the signs that the map has for some of them would lie under the points.
+  const map = useMap();
+  const points = open && !!data;
+  useEffect(() => {
+    if (!map || !points) return;
+    map.setClassOpacity(['landing_site'], 0);
+    return () => map.setClassOpacity(['landing_site'], 1);
+  }, [map, points]);
   useOverlay(
     'body/tracks',
     useMemo((): Overlay | null => (open && data?.tracks.length ? { type: 'line', coordinates: data.tracks.flatMap((x) => x.lines), color: colors.route, width: 3, order: 20, outline: { color: colors.casing, width: 1.5 } } : null), [open, data, colors]),

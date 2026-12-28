@@ -25,7 +25,7 @@ async function withCalls(page: Page) {
     const w = window as unknown as { calls: [string, unknown][] };
     w.calls = [];
     // Every map is an object with `project`: the calls are put on what all of them inherit from.
-    const put = { setPlanetLayer: 0, setSunVector: 0, setReliefShadows: 0, setBodyInSky: 0, flight: 0 };
+    const put = { setSunVector: 0, setReliefShadows: 0, setBodyInSky: 0, flight: 0 };
     for (const name of Object.keys(put))
       Object.defineProperty(Object.prototype, name, {
         configurable: true,
@@ -137,7 +137,8 @@ test('names and coordinates are found', async ({ page }) => {
 });
 
 test('layers: one base, several over it, each with its source and caveat', async ({ page }) => {
-  await withCalls(page);
+  const tiles: string[] = [];
+  page.on('request', (r) => void (r.url().includes('/layers/') && tiles.push(r.url())));
   await open(page, 'body=moon&p=layers');
   await expect(sheet(page).getByRole('radio', { name: /WAC/ })).toBeChecked();
   await sheet(page).getByRole('radio', { name: /Kaguya/ }).click();
@@ -148,9 +149,8 @@ test('layers: one base, several over it, each with its source and caveat', async
   await sheet(page).getByRole('button', { name: 'Подробнее: Наибольшая температура' }).click();
   await expect(sheet(page).getByText('а не температура сейчас', { exact: false })).toBeVisible();
   await expect(sheet(page).getByText('DIVINER-MAX test product', { exact: false })).toBeVisible();
-  const put = (await calls(page, 'setPlanetLayer')) as [string, Json | null][];
-  expect(put.map(([id]) => id)).toEqual(expect.arrayContaining(['body/wac', 'body/kaguya', 'body/diviner-max', 'body/grail']));
-  expect(put.at(-1)![1]).toMatchObject({ frames: { main: { min_zoom: 0 } } });
+  // The engine asks for the pictures of every layer that is on.
+  for (const id of ['wac', 'kaguya', 'diviner-max', 'grail']) await expect.poll(() => tiles.some((u) => u.includes(`/api/v1/planets/moon/layers/${id}/main/`)), id).toBe(true);
   await whole(page, 'moon-layers');
   // The value under the mouse.
   await page.mouse.move(1200, 600);
