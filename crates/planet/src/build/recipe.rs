@@ -5,6 +5,8 @@
 //! heights are made of the finest maps, and each pole of its own.
 
 use super::{Builder, Layer, Told, stamp, write_text};
+use crate::catalog::{self, Tier};
+use crate::check;
 use crate::read::{Grid, Raster};
 use crate::warp::{Part, Sources};
 use crate::{ephemeris, missions, names};
@@ -19,6 +21,19 @@ use std::path::{Path, PathBuf};
 pub struct Shelf(Vec<PathBuf>);
 
 impl Shelf {
+    /// Without products of the catalog above a tier: they may be there only in
+    /// part, or belong to another dataset. What the catalog does not know
+    /// stays.
+    pub fn of(dir: &Path, up_to: Tier) -> Result<Self> {
+        let mut all = Self::open(dir)?;
+        let above: Vec<PathBuf> = catalog::products()
+            .filter(|p| p.tier > up_to)
+            .map(|p| check::dir(dir, p))
+            .collect();
+        all.0.retain(|f| !above.iter().any(|d| f.starts_with(d)));
+        Ok(all)
+    }
+
     pub fn open(dir: &Path) -> Result<Self> {
         let (mut all, mut left) = (Vec::new(), vec![(dir.to_owned(), 0)]);
         while let Some((dir, depth)) = left.pop() {
@@ -66,6 +81,7 @@ pub struct Options<'a> {
     /// Names of the body in kk, ru and en.
     pub names: [&'a str; 3],
     pub sources: &'a Path,
+    pub tier: Tier,
     /// `<data>/datasets`.
     pub datasets: &'a Path,
     /// For unfinished files; beside the dataset if there is none.
@@ -218,7 +234,7 @@ pub struct Science {
 /// Builds everything that the sources allow and makes it a dataset. A run that
 /// was stopped is gone on with by the same call.
 pub fn build(o: &Options, science: Science, told: Told) -> Result<(PathBuf, Manifest)> {
-    let shelf = Shelf::open(o.sources)?;
+    let shelf = Shelf::of(o.sources, o.tier)?;
     let region = o.datasets.join(o.body.id);
     let dir = region.join(o.version);
     let work = match o.work {
@@ -352,4 +368,22 @@ fn vectors(b: &mut Builder, shelf: &Shelf) -> Result<()> {
     })?;
     b.manifest.max_zoom = names::MAX_ZOOM;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tier_does_not_see_the_products_above_it() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["lola-ldem-16/A", "lola-ldem-118m/B", "wikidata/C"] {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        let here = |t| Shelf::of(dir.path(), t).unwrap().0.len();
+        assert_eq!(here(Tier::Small), 2);
+        assert_eq!(here(Tier::Standard), 3);
+    }
 }

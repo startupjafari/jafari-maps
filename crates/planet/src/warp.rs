@@ -151,6 +151,7 @@ impl Sources {
             readers: self.parts.iter().map(|p| p.raster.reader()).collect(),
             one: vec![0.0; self.bands],
             mean: vec![(0.0, 0.0); self.bands],
+            left: vec![1.0; self.bands],
         }
     }
 }
@@ -162,6 +163,8 @@ pub struct Warper<'a> {
     readers: Vec<Reader<'a>>,
     one: Vec<f32>,
     mean: Vec<(f64, f64)>,
+    /// The part of a sample that no source has given yet.
+    left: Vec<f64>,
 }
 
 impl Warper<'_> {
@@ -173,23 +176,32 @@ impl Warper<'_> {
             let (lon, lat) = unproject((x / n).rem_euclid(1.0), y / n);
             self.frame.inverse(lon, lat)
         };
-        out.fill(f32::NAN);
+        self.left.fill(1.0);
+        out.fill(0.0);
         let (lon, lat) = place(x, y);
         // Of the map, not of the ground: Mercator grows with the latitude.
         let apart = std::f64::consts::TAU * self.sources.radius / n
             * unproject(0.5, y / n).1.to_radians().cos();
         let sources = self.sources;
-        for (part, reader) in sources.parts.iter().zip(&mut self.readers) {
+        // From the upper one down: what is covered is not read below, and a map
+        // of the whole body is slow to read around a pole.
+        for (part, reader) in sources.parts.iter().zip(&mut self.readers).rev() {
             let weight = part.weight(lat);
             if weight == 0.0 {
                 continue;
             }
             if self.sources.names {
+                if weight < 0.5 {
+                    continue;
+                }
                 reader.nearest(lon, lat, &mut self.one)?;
-                for (out, v) in out.iter_mut().zip(&self.one) {
-                    if !v.is_nan() && weight >= 0.5 {
-                        *out = *v;
+                for ((out, v), left) in out.iter_mut().zip(&self.one).zip(&mut self.left) {
+                    if !v.is_nan() && *left > 0.0 {
+                        (*out, *left) = (*v, 0.0);
                     }
+                }
+                if self.left.iter().all(|l| *l == 0.0) {
+                    break;
                 }
                 continue;
             }
@@ -219,17 +231,23 @@ impl Warper<'_> {
                     };
                 }
             }
-            for (out, v) in out.iter_mut().zip(&self.one) {
-                if v.is_nan() {
-                    continue;
+            for ((out, v), left) in out.iter_mut().zip(&self.one).zip(&mut self.left) {
+                if !v.is_nan() {
+                    *out += (f64::from(*v) * weight * *left) as f32;
+                    *left *= 1.0 - weight;
                 }
-                // Under a gap of the lower source there is nothing to mix.
-                *out = if out.is_nan() {
-                    *v
-                } else {
-                    (f64::from(*out) * (1.0 - weight) + f64::from(*v) * weight) as f32
-                };
             }
+            if self.left.iter().all(|l| *l == 0.0) {
+                break;
+            }
+        }
+        for (out, left) in out.iter_mut().zip(&self.left) {
+            // Over a gap of the lower source there was nothing to mix.
+            *out = match *left {
+                0.0 => *out,
+                1.0 => f32::NAN,
+                left => (f64::from(*out) / (1.0 - left)) as f32,
+            };
         }
         if sources.shift != (0.0, 1.0) {
             for v in out {
