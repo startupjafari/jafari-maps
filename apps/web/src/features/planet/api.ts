@@ -240,7 +240,8 @@ export const getMissions = (body: string, signal?: AbortSignal): Promise<Mission
         const lines = isObject(x) ? list(x.lines).map((l) => list(l).filter(isLngLat)).filter((l) => l.length > 1) : [];
         if (!isObject(x) || !str(x.id) || !lines.length) return [];
         return [{
-          id: str(x.id)!, mission: str(x.mission) ?? str(x.id)!, kind: label('track', x.kind), eva: num(x.eva), lines, drawn_m: num(x.drawn_length_m), accuracy_m: num(x.uncertainty_m), confidence: sure(x.confidence), source: from(x.source),
+          // Apollo 17 is a landing and the way from it by the same id: a press on one must not open the other.
+          id: `track/${str(x.id)}`, mission: str(x.mission) ?? str(x.id)!, kind: label('track', x.kind), eva: num(x.eva), lines, drawn_m: num(x.drawn_length_m), accuracy_m: num(x.uncertainty_m), confidence: sure(x.confidence), source: from(x.source),
           method: words(x.method), note: words(x.note),
         }];
       }),

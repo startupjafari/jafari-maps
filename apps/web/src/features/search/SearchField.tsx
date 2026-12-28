@@ -1,6 +1,6 @@
 import { IconButton } from '@jafari/maps-ui';
 import { Search, X } from 'lucide-react';
-import { type KeyboardEvent, useEffect, useLayoutEffect, useRef } from 'react';
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useT } from '../../i18n';
 import { isPhone } from '../../lib/media';
 import { go, nav, useNav } from '../../lib/nav';
@@ -41,9 +41,17 @@ export function SearchField() {
     else if (!body && text.trim().length >= 2) {
       searchUi.set({ typing: false, area: null });
       go({ panel: 'search', q: text.trim(), object: null });
-    } else return;
+    } else return setWaits(Boolean(body && loading && text.trim().length >= 2));
     ref.current?.blur();
   };
+  // Enter came before the answer: it is done when the answer is here, if the words are still the same.
+  const [waits, setWaits] = useState(false);
+  useEffect(() => setWaits(false), [text, open]);
+  useEffect(() => {
+    if (!waits || loading) return;
+    setWaits(false);
+    submit();
+  });
 
   const onKeyDown = (e: KeyboardEvent) => {
     // The first option is the nearest to the field: above it on a phone, below it elsewhere.

@@ -80,7 +80,7 @@ export class FakePlanet {
     if (path === '/auth/me') return this.role ? json({ user: { id: 'u1', login: 'owner', name: 'Владелец', role: this.role, totp: false, origin: 'local' }, organization: { id: 'o1', name: 'Jafari' } }) : no(401, 'unauthorized');
     if (path === '/datasets')
       return json([
-        { id: 'kazakhstan', version: '1', names: three('Казахстан'), bbox: [46, 40, 88, 56], min_zoom: 0, max_zoom: 14, capabilities: ['tiles'], attribution: [{ text: '© OpenStreetMap contributors', url: 'https://example.org' }], terrain: null },
+        { id: 'kazakhstan', version: '1', names: three('Казахстан'), bbox: [46, 40, 88, 56], min_zoom: 0, max_zoom: 14, capabilities: ['tiles', 'search'], attribution: [{ text: '© OpenStreetMap contributors', url: 'https://example.org' }], terrain: null },
         ...(this.installed ? [{ id: 'moon', version: '1.0.0', body: 'moon', names: three('Луна', 'Ай', 'Moon'), bbox: [-180, -85, 180, 85], min_zoom: 0, max_zoom: 10, capabilities: ['tiles', 'search'], attribution: [{ text: 'NASA/GSFC/Arizona State University', url: 'https://example.org' }], terrain: { max_zoom: 8, bbox: [-180, -85, 180, 85] } }] : []),
       ]);
     if (path === '/planets/moon') return this.installed ? json({ body: { id: 'moon', radius: RADIUS, crs: 'IAU_2015:30100' }, dataset: 'moon', layers: this.layers, missions: true, ephemeris: (({ from, to }) => ({ from, to }))(ephemeris(Date.now())) }) : no(404, 'not_found');

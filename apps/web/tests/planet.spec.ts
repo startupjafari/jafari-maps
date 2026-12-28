@@ -216,7 +216,7 @@ test('looks and layers: one picture below, several layers over it, each with its
   const tiles: string[] = [];
   page.on('request', (r) => void (r.url().includes('/layers/') && tiles.push(r.url())));
   await open(page, 'body=moon&p=layers');
-  await page.getByRole('button', { name: 'Вид', exact: true }).click();
+  await page.locator('#mode-view').click();
   const looks = page.locator('#styles');
   await expect(looks.getByRole('radio', { name: /WAC/ })).toBeChecked();
   await look(page, 'moon-looks');
@@ -228,6 +228,7 @@ test('looks and layers: one picture below, several layers over it, each with its
   await expect(page).toHaveURL(/pl=[^&]*diviner-max/);
   await sheet(page).getByRole('button', { name: 'Подробнее: Наибольшая температура' }).click();
   await expect(sheet(page).getByText('а не температура сейчас', { exact: false })).toBeVisible();
+  await sheet(page).getByRole('group').getByText('Подробнее', { exact: true }).click();
   await expect(sheet(page).getByText('DIVINER-MAX test product', { exact: false })).toBeVisible();
   // The engine asks for the pictures of every layer that is on.
   for (const id of ['wac', 'kaguya', 'diviner-max', 'grail']) await expect.poll(() => tiles.some((u) => u.includes(`/api/v1/planets/moon/layers/${id}/main/`)), id).toBe(true);
@@ -266,6 +267,8 @@ test('measuring: a line with its heights, an area, a crater', async ({ page }) =
   const fake = await open(page, 'body=moon&p=measure');
   const map = page.locator('#map canvas');
   const press = (x: number, y: number) => map.click({ position: { x, y } });
+  // Before its sheet is there a press asks about a place.
+  await expect(sheet(page)).toBeVisible();
   await press(900, 450);
   await press(1100, 500);
   await expect(sheet(page)).toContainText('303');
@@ -344,7 +347,7 @@ test('missions: landings, tracks, orbits with their term', async ({ page }) => {
 
 test('a landing opens from its point on the map and from the keyboard', async ({ page }) => {
   // Its point is in the middle of the map.
-  await open(page, 'body=moon&at=20.19,30.77,4&p=missions');
+  await open(page, 'body=moon&at=20.19,30.77,4&pl=wac,landings&p=missions');
   const entry = (name: RegExp) => sheet(page).getByRole('button', { name });
   const site = entry(/^Apollo 17(?!.*Путь ровера)/);
   await expect(site).toHaveAttribute('aria-expanded', 'false');
