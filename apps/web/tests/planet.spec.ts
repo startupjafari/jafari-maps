@@ -126,7 +126,9 @@ test('names and coordinates are found', async ({ page }) => {
   await sheet(page).getByText('Тихо', { exact: true }).click();
   await expect(sheet(page).getByRole('heading', { name: 'Тихо' })).toBeVisible();
   await expect(page).toHaveURL(/iau-6163/);
-  for (const [q, answer] of [['20.19 N 30.77 E', /20,19\d*°\s*с\. ш\..*30,77\d*°\s*в\. д\./], ['43°18′ ю. ш. 11°12′ з. д.', /43,3\d*°\s*ю\. ш\..*11,2\d*°\s*з\. д\./], ['-43.3 -11.2', /43,3\d*°\s*ю\. ш\..*11,2\d*°\s*з\. д\./]] as const) {
+  // The map has come so close that the crater fills a part of the window, whatever the zoom was.
+  await expect(page).toHaveURL(/at=-43\.\d+,-1\d\.\d+,[67]/);
+  for (const [q, answer] of [['20.19 N 30.77 E', /20,19\d*°\s*с\.\sш\..*30,77\d*°\s*в\.\sд\./], ['43°18′ ю. ш. 11°12′ з. д.', /43,3\d*°\s*ю\.\sш\..*11,2\d*°\s*з\.\sд\./], ['-43.3 -11.2', /43,3\d*°\s*ю\.\sш\..*11,2\d*°\s*з\.\sд\./]] as const) {
     await field.fill(q);
     await expect(sheet(page).getByText(answer).first()).toBeVisible();
   }
@@ -178,7 +180,7 @@ test('time: the date, the phase, playing and even light', async ({ page }) => {
   await expect(sheet(page)).toContainText('Фаза для Земли');
   await whole(page, 'moon-time');
   const lit = async () => (await calls(page, 'setSunVector')) as [Json | null][];
-  expect((await lit()).at(-1)![0]).toMatchObject({ subsolar: expect.any(Array), earth: expect.any(Array) });
+  expect((await lit()).at(-1)![0]).toMatchObject({ subsolar: expect.any(Array), earth: expect.any(Array), time: expect.any(String) });
   const before = (await lit()).length;
   await sheet(page).getByRole('button', { name: 'Проиграть' }).click();
   await expect.poll(async () => (await lit()).length).toBeGreaterThan(before + 2);
