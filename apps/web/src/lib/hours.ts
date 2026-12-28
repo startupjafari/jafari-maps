@@ -59,14 +59,12 @@ export function parseHours(raw: string): Week | null {
   return any ? week : null;
 }
 
-/** Offsets of whole-country datasets that keep a single time. Elsewhere the zone
- *  of an object is unknown and "open now" is not claimed. Kazakhstan: UTC+5
- *  everywhere since 1 March 2024. */
-export const DATASET_UTC_OFFSET: Record<string, number> = { kazakhstan: 300 };
+/** The day of the week there, Monday is 0. */
+export const today = (offsetMinutes: number, now: Date) => (new Date(now.getTime() + offsetMinutes * 60_000).getUTCDay() + 6) % 7;
 
 export function openNow(week: Week, offsetMinutes: number, now: Date): { day: number; open: boolean; until: number | null } {
   const local = new Date(now.getTime() + offsetMinutes * 60_000);
-  const day = (local.getUTCDay() + 6) % 7;
+  const day = today(offsetMinutes, now);
   const t = local.getUTCHours() * 60 + local.getUTCMinutes();
   for (const [shift, spans] of [
     [0, week[day]!],

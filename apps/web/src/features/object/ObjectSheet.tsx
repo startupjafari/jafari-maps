@@ -10,11 +10,12 @@ import { can, datasetDate, useDataset, useLoad } from '../../lib/data';
 import { explain } from '../../lib/errors';
 import { useFormat } from '../../lib/format';
 import { formatCoords } from '../../lib/geo';
-import { clock, DATASET_UTC_OFFSET, openNow, parseHours } from '../../lib/hours';
+import { clock, parseHours, today } from '../../lib/hours';
 import { back, useNav } from '../../lib/nav';
 import { copy, share } from '../../lib/share';
 import { sourceName, sourceUrl } from '../../lib/sources';
-import { isWorld, ownerOf } from '../../lib/world';
+import { isWorld, ownerOf, useWorld } from '../../lib/world';
+import { offsetsAt, openAt } from '../../lib/zones';
 import { nanoDict } from '../../i18n/nano';
 import { reportOf } from '../nano/start';
 import { classIcon } from '../../lib/icons';
@@ -219,7 +220,7 @@ function Facts({ data }: { data: FeatureCard }) {
             </Fact>
           )
         )}
-        {a.opening_hours && <Hours raw={a.opening_hours} from={from('opening_hours')} of={data.dataset} />}
+        {a.opening_hours && <Hours raw={a.opening_hours} from={from('opening_hours')} of={data.dataset} at={data.position} />}
         {phones.length > 0 && (
           <Fact label={o.phone} from={from('phone', 'contact:phone', 'contact:mobile')}>
             {phones.map((p) => (
@@ -323,13 +324,16 @@ function Source({ attrs: a }: { attrs: Record<string, string> }) {
   );
 }
 
-function Hours({ raw, from, of }: { raw: string; from?: string; of?: string }) {
+/** A map that is open by itself is not among those of the world. */
+const LANDS_ALONE: Record<string, string[]> = { kazakhstan: ['KZ'] };
+
+function Hours({ raw, from, of, at }: { raw: string; from?: string; of?: string; at: LngLat }) {
   const t = useT();
   const o = t.object;
   const dataset = useDataset();
   const [open, setOpen] = useState(false);
   const week = useMemo(() => parseHours(raw), [raw]);
-  const offset = dataset ? DATASET_UTC_OFFSET[of ?? dataset.id] : undefined;
+  const lands = useWorld()?.members.find((m) => m.id === (of ?? dataset?.id))?.countries ?? LANDS_ALONE[dataset?.id ?? ''];
   // The schedule is not in a form we can read exactly: show it as it is written.
   if (!week)
     return (
@@ -337,7 +341,10 @@ function Hours({ raw, from, of }: { raw: string; from?: string; of?: string }) {
         {raw}
       </Fact>
     );
-  const now = offset === undefined ? null : openNow(week, offset, new Date());
+  const time = new Date();
+  const offsets = lands ? offsetsAt(lands, at, time) : [];
+  const now = openAt(week, offsets, time);
+  const day = offsets.length === 1 ? today(offsets[0]!, time) : null;
   const spans = (day: (typeof week)[number]) =>
     !day.length ? o.dayOff : day.some(([a, b]) => b - a >= 1440) ? o.allDay : day.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(', ');
   const always = week.every((d) => d.some(([a, b]) => b - a >= 1440));
@@ -354,8 +361,8 @@ function Hours({ raw, from, of }: { raw: string; from?: string; of?: string }) {
         <button type="button" className="disclosure" aria-expanded={open} onClick={() => setOpen(!open)}>
           {now ? (
             <span>
-              <b data-open={now.open}>{now.open ? o.openNow : o.closedNow}</b>
-              {now.until !== null && `, ${now.open ? o.until(clock(now.until)) : o.opens(clock(now.until))}`}
+              <b data-open={now.is === 'open'}>{now.is === 'open' ? o.openNow : o.closedNow}</b>
+              {now.until !== null && `, ${now.is === 'open' ? o.until(clock(now.until)) : o.opens(clock(now.until))}`}
             </span>
           ) : (
             <span>{raw}</span>
@@ -366,10 +373,10 @@ function Hours({ raw, from, of }: { raw: string; from?: string; of?: string }) {
           <table className="week jm-num">
             <tbody>
               {week.map((d, i) => (
-                <tr key={i} data-today={i === now?.day || undefined}>
+                <tr key={i} data-today={i === day || undefined}>
                   <th scope="row">
                     {o.days[i]}
-                    {i === now?.day && <span className="jm-sr"> ({o.today})</span>}
+                    {i === day && <span className="jm-sr"> ({o.today})</span>}
                   </th>
                   <td>{spans(d)}</td>
                 </tr>
