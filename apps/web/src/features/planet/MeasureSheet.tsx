@@ -101,7 +101,7 @@ function Profile({ of, points }: { of: Measured['profile']; points: LngLat[] }) 
   if (!of.profile.height.some((h) => h !== null)) return <Note>{c.measure.noHeights}</Note>;
   return (
     <div className="line-profile body-profile">
-      <Elevation profile={of.profile} geometry={geometry} more={[[c.measure.length, f.length(of.length_m)]]} notes={<p className="muted small">{c.bodies[id]?.heights ?? c.heights}</p>} />
+      <Elevation sea={false} profile={of.profile} geometry={geometry} more={[[c.measure.length, f.length(of.length_m)]]} notes={<p className="muted small">{c.bodies[id]?.heights ?? c.heights}</p>} />
     </div>
   );
 }

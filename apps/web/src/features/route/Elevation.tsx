@@ -18,12 +18,14 @@ interface Props {
   /** What else is known about the line, shown beside the climb. */
   more?: readonly (readonly [label: string, value: string])[];
   notes?: ReactNode;
+  /** Heights are counted from the sea; other bodies have none. */
+  sea?: boolean;
 }
 
 /** Heights along a route or a measured line. The pointer, a finger or the arrow keys pick a sample, shown in
  *  words above the plot and as a point on the map, which itself stays where it is. A mouse over the line on
  *  the map picks the sample as well. */
-export function Elevation({ profile, geometry, more = [], notes }: Props) {
+export function Elevation({ profile, geometry, more = [], notes, sea = true }: Props) {
   const t = useT();
   const f = useFormat();
   const id = useId();
@@ -104,7 +106,7 @@ export function Elevation({ profile, geometry, more = [], notes }: Props) {
         ))}
       </dl>
       <p id={`${id}-text`} className="jm-sr">
-        {t.route.summary({ length: f.distance(total), ascent: metres(profile.ascent), descent: metres(profile.descent), min: metres(profile.min), max: metres(profile.max) })}
+        {t.route.summary({ length: f.distance(total), ascent: metres(profile.ascent), descent: metres(profile.descent), min: metres(profile.min), max: metres(profile.max) }, sea)}
         {more.map(([label, v]) => ` ${label}: ${v}.`)}
       </p>
       <div>
