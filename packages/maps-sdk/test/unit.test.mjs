@@ -389,7 +389,7 @@ test('buildings: heights and ids are checked before anything changes', () => {
 });
 
 test('another body: frames of tiles and pictures', async () => {
-  const { checkLayer, frameQuery, pushBody, pushHeights, sameFiles } = await import('../dist/planet.js');
+  const { checkLayer, frameQuery, pushBody, heightZooms, pushHeights, sameFiles } = await import('../dist/planet.js');
   assert.deepEqual([3, 32 + 3, 128 + 3, 256 + 64 + 3].map(frameQuery), ['', '', '?frame=north', '?frame=south']);
 
   const calls = [];
@@ -401,6 +401,11 @@ test('another body: frames of tiles and pictures', async () => {
   pushBody(engine, body);
   pushHeights(engine, body);
   assert.deepEqual(calls, [['set_body', 1737400], ['add_frame', 1, 12], ['add_frame', 2, 12], ['add_terrain_frame', 2, 7]]);
+  calls.length = 0;
+  const deep = { ...body, terrain: { ...body.terrain, max_zoom: 5, frames: ['main', 'north', 'south'], max_zooms: { main: 5, south: 8 } } };
+  pushHeights(engine, deep);
+  assert.deepEqual(calls, [['add_terrain_frame', 1, 5], ['add_terrain_frame', 2, 8]]);
+  assert.deepEqual([heightZooms(deep), heightZooms(body), heightZooms({ ...moon, terrain: null })], [[5, 5, 8], [7, 7, 7], [0, 0, 0]]);
   assert.throws(() => pushBody(engine, { ...body, body: { id: 'moon', radius: NaN } }), TypeError);
 
   const layer = { url: (f, z, x, y) => `/l/${f}/${z}/${x}/${y}`, frames: { main: { min_zoom: 0, max_zoom: 6 }, south: { min_zoom: 1, max_zoom: 5 } } };

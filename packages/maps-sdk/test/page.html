@@ -6,7 +6,7 @@
 <div id="map"></div>
 <script type="module">
   import { createMap } from '../dist/index.js';
-  /** The files of a body that `map_serve` has: `?moon=<deepest zoom of the heights>`. */
+  /** The files of a body that `map_serve` has: `?moon=<deepest zoom of the heights>&polar=<that of the polar files>`. */
   const whole = [-180, -90, 180, 90];
   const frames = ['main', 'north', 'south'];
   const q = new URLSearchParams(location.search);
@@ -21,7 +21,7 @@
         ...(q.has('relief') && { terrain: { max_zoom: 11, bbox: [76, 43, 78, 44] } }),
         ...(q.has('moon') && {
           id: 'moon', bbox: whole, max_zoom: n('deep', 12), body: { id: 'moon', radius: 1737400 }, frames,
-          terrain: { max_zoom: n('moon'), bbox: whole, frames },
+          terrain: { max_zoom: n('moon'), bbox: whole, frames, max_zooms: { north: n('polar', n('moon')), south: n('polar', n('moon')) } },
         }),
         attribution: [{ text: '© OpenStreetMap contributors', url: 'https://www.openstreetmap.org/copyright' }],
       },

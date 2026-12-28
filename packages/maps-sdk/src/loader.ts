@@ -184,8 +184,8 @@ export class WorkerPool implements Preparer {
   private readonly jobs = new Map<number, { ok(r: { prepared: Uint8Array; blob: ArrayBuffer }): void; fail(e: Error): void }>();
   private next = 0;
 
-  /** `terrainZoom` is the deepest zoom with heights, `radius` that of another body than the Earth. */
-  constructor(private readonly terrainZoom = 0, private readonly radius = 0, count = Math.min(Math.max((navigator.hardwareConcurrency || 2) - 1, 1), 3)) {
+  /** `terrainZooms` are the deepest ones with heights in the frames, `radius` that of another body than the Earth. */
+  constructor(private readonly terrainZooms: readonly number[] = [], private readonly radius = 0, count = Math.min(Math.max((navigator.hardwareConcurrency || 2) - 1, 1), 3)) {
     for (let i = 0; i < count; i++) {
       const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
       const entry = { worker, busy: 0 };
@@ -213,7 +213,7 @@ export class WorkerPool implements Preparer {
     const id = this.next++;
     return new Promise((ok, fail) => {
       this.jobs.set(id, { ok, fail });
-      entry.worker.postMessage({ id, zoom, x, y, source: Math.min(zoom & 31, this.terrainZoom), radius: this.radius, blob }, [blob]);
+      entry.worker.postMessage({ id, zoom, x, y, source: Math.min(zoom & 31, this.terrainZooms[zoom >> 7] ?? 0), radius: this.radius, blob }, [blob]);
     });
   }
 

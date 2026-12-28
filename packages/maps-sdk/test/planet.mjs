@@ -26,6 +26,11 @@ const args = backend === 'webgpu'
 const browser = await chromium.launch({ executablePath, args });
 const errors = [];
 const asked = new Set();
+/** Deepest zoom of the heights: of the main file and of the polar ones. */
+const depth = Number(process.env.JMAPS_DEPTH ?? 7);
+const polar = Number(process.env.JMAPS_POLAR ?? depth);
+/** The deepest heights that were asked for, by frame. */
+const deepest = {};
 let failed = false;
 
 async function check(name, f) {
@@ -45,7 +50,11 @@ try {
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('request', (r) => {
     const m = /\/api\/v1\/(tiles|terrain)\/.*?(?:\?frame=(\w+))?$/.exec(r.url());
-    if (m) asked.add(`${m[1]} ${m[2] ?? 'main'}`);
+    if (!m) return;
+    const frame = m[2] ?? 'main';
+    asked.add(`${m[1]} ${frame}`);
+    const z = /\/terrain\/[^/]+\/[^/]+\/(\d+)\//.exec(r.url());
+    if (z) deepest[frame] = Math.max(deepest[frame] ?? 0, Number(z[1]));
   });
   const settle = () => page.waitForFunction(() => window.events.some((e) => e[0] === 'idle'), null, { timeout: 120_000 });
   const go = async (camera, name) => {
@@ -53,7 +62,7 @@ try {
     await settle();
     if (shots) await page.screenshot({ path: join(shots, `${backend}-${name}.png`) });
   };
-  await page.goto(`http://127.0.0.1:${port}/test/page.html?backend=${backend}&globe=1&relief=shading,surface&moon=${process.env.JMAPS_DEPTH ?? 7}&zoom=1&lng=20&lat=10`);
+  await page.goto(`http://127.0.0.1:${port}/test/page.html?backend=${backend}&globe=1&relief=shading,surface&moon=${depth}&polar=${polar}&zoom=1&lng=20&lat=10`);
   await page.waitForFunction(() => window.map || window.failure, null, { timeout: 60_000 });
   assert.equal(await page.evaluate(() => window.failure), undefined);
   await settle();
@@ -82,6 +91,15 @@ try {
       assert.ok(Number.isFinite(h) && Math.abs(h) < 12_000, `${center}: ${h}`);
       console.log(`     ${center}: ${Math.round(h)} m`);
     }
+  });
+  await check('every frame has heights of its own depth, contour lines too', async () => {
+    await page.evaluate(() => window.map.setRelief({ contours: true }));
+    // The rim of Shackleton, and a crater far from the poles.
+    for (const [frame, center, want] of [['south', [129.8, -89.6], polar], ['main', [-11.2, -43.3], depth]]) {
+      await go({ center, zoom: 10, pitch: 50, bearing: 0 }, `deep-${frame}`);
+      assert.equal(deepest[frame], want, `${frame}: ${JSON.stringify(deepest)}`);
+    }
+    await page.evaluate(() => window.map.setRelief({ contours: false }));
   });
   await check('dragging goes over the pole', async () => {
     await go({ center: [0, 84], zoom: 3, pitch: 0, bearing: 0 }, 'before');

@@ -11,7 +11,7 @@ import { type FlatMoment, checkMoment, pushMoment } from './moments.js';
 import { type Wind, checkWind, pushWind } from './wind.js';
 import { type FlatPicture, PictureLoader, checkPicture, sameTiles } from './picture.js';
 import { type FlatPalette, flattenPalettes } from './palette.js';
-import { type FlatLayer, checkLayer, frameQuery, pushBody, pushHeights, radiusOf, sameFiles } from './planet.js';
+import { type FlatLayer, checkLayer, frameQuery, heightZooms, pushBody, pushHeights, radiusOf, sameFiles } from './planet.js';
 import { type PlayOptions, Player, checkShots } from './play.js';
 import { QUALITY_OF, Sharpness } from './quality.js';
 import { type StyleSheet, sheetOf } from './styles.js';
@@ -208,7 +208,7 @@ class WebMap implements JafariMap {
   async start(): Promise<void> {
     this.measure();
     // They load while the engine does.
-    const deepest = this.o.dataset.terrain?.max_zoom ?? 0;
+    const deepest = heightZooms(this.o.dataset);
     this.pool = new WorkerPool(deepest, radiusOf(this.o.dataset));
     let failure: unknown;
     for (const backend of await choose(this.o.backend)) {
@@ -239,7 +239,7 @@ class WebMap implements JafariMap {
         const frame = frameQuery(zoom);
         if (!((zoom >> 5) & 3)) return `${api}/tiles/${data}/${z}/${x}/${y}${frame}`;
         // Contour lines are made from the terrain tile that contains them; the second request is for the HTTP cache.
-        const up = Math.max(z - deepest, 0);
+        const up = Math.max(z - deepest[zoom >> 7]!, 0);
         return `${api}/terrain/${data}/${z - up}/${x >> up}/${y >> up}${frame}`;
       },
       apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
@@ -311,7 +311,7 @@ class WebMap implements JafariMap {
     engine.set_globe(l.projection === 'globe');
     const t = this.o.dataset.terrain;
     if (t) {
-      engine.set_terrain(Float64Array.from(t.bbox), t.max_zoom);
+      engine.set_terrain(Float64Array.from(t.bbox), heightZooms(this.o.dataset)[0]!);
       pushHeights(engine, this.o.dataset);
       this.pushRelief(engine);
     }
