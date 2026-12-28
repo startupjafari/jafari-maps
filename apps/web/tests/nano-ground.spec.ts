@@ -89,6 +89,8 @@ test('two points give a way that can be priced anew, and an old server is told s
 test('a building stands where it was drawn and is there next time', async ({ page }) => {
   await open(page, '#at=43.24,76.95,17');
   await ask(page, 'построй здание 9 этажей');
+  // As above: until the first frames are drawn a press is too long for a click.
+  await page.waitForTimeout(4000);
   await press(page, [[700, 250], [900, 250], [900, 420]]);
   await expect(heading(page)).toContainText('27', { timeout: 20_000 });
   await ask(page, 'покажи мой 3D проект здания');

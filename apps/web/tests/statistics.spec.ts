@@ -142,6 +142,8 @@ test.describe('a real server', () => {
     const catalog = await (await request.get('/api/v1/catalog')).json();
     const layer = catalog.layers?.find((l: { statistics?: boolean }) => l.statistics);
     test.skip(!layer || layer.status === 'empty', 'no statistics on this server');
+    // After a start the borders are prepared for some minutes, and the server says so.
+    await expect.poll(async () => (await request.get(`/api/v1/statistics/${layer.source.id}`)).status(), { timeout: 60_000 }).toBe(200);
     const v = await (await request.get(`/api/v1/statistics/${layer.source.id}`)).json();
     const b = await (await request.get(`/api/v1/statistics/${layer.source.id}/borders`)).json();
     expect(v.units.filter((u: { level: string }) => u.level === 'region')).toHaveLength(17);
