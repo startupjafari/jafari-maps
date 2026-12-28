@@ -3,6 +3,7 @@ import { IconButton, Skeleton } from '@jafari/maps-ui';
 import { Copy, Share2 } from 'lucide-react';
 import { useEffect, useMemo } from 'react';
 import { useLang, useT } from '../../i18n';
+import { usePlace } from '../../lib/place';
 import { getElevations } from '../../lib/api';
 import { useLoad } from '../../lib/data';
 import { go, useNav } from '../../lib/nav';
@@ -14,7 +15,7 @@ import { getValues, say } from './api';
 import { arrive, useBody, useWords } from './body';
 import { SkyHere } from './SkyHere';
 import { StandHere } from './Stand';
-import { useAmount, usePlace, useReading } from './words';
+import { useAmount, useReading } from './words';
 
 /** What all the layers say about one place, and what stands over it. */
 export default function HereSheet({ onClose }: { onClose(): void }) {

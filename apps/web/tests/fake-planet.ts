@@ -120,6 +120,8 @@ export class FakePlanet {
     }
     if (path === '/search') {
       const q = (url.searchParams.get('q') ?? '').toLowerCase();
+      if (url.searchParams.get('dataset') !== 'moon')
+        return json({ hits: 'тихое'.startsWith(q) ? [{ id: 'n77', class: 'village', name: 'Тихое', address: null, position: [70.1, 52.3], bbox: null, distance: null, score: 0.9 }] : [] });
       return json({ hits: ['tycho', 'тихо'].some((n) => n.startsWith(q)) ? [{ id: 'iau-6163', class: 'crater', name: 'Тихо', address: null, position: CRATER.position, bbox: [-13.3, -44.7, -9.4, -41.9], distance: null, score: 1 }] : [] });
     }
     if (/^\/(tiles|terrain|satellite)\//.test(path) || path.includes('/layers/')) return r.fulfill({ status: 204 });

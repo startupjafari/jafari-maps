@@ -75,19 +75,96 @@ async function whole(page: Page, name: string) {
   expect(await overlaps(page), name).toEqual([]);
 }
 
-test('to the Moon and back to the same place', async ({ page }) => {
-  await open(page, 'at=43.238,76.945,9');
-  await expect(page.locator('#map canvas')).toBeVisible();
-  await page.locator('#body-moon').click();
-  await expect(page).toHaveURL(/#body=moon/);
-  await ready(page);
-  await expect(page.locator('#mode-route, #mode-weather, #mode-analytics, #mode-nano, #mode-places')).toHaveCount(0);
-  await page.locator('#body-earth').click();
-  await expect(page).not.toHaveURL(/body=/);
+/** The middle of the other world in the sky, where the map has drawn it. */
+async function ball(page: Page): Promise<[number, number]> {
+  await expect(page.locator('.next')).toBeVisible();
+  const r = (await page.locator('#next-world').boundingBox())!;
+  return [r.x + r.width / 2, r.y + r.height / 2];
+}
+/** On the map of the other world, with the flight over. */
+async function landed(page: Page, moon: boolean) {
+  await expect(page.locator('#mode-missions')).toHaveCount(moon ? 1 : 0);
+  await expect(page.locator('#mode-route')).toHaveCount(moon ? 0 : 1);
+  await expect(page.locator('.stage')).not.toHaveAttribute('data-going');
+  expect(page.url().includes('body=moon')).toBe(moon);
+}
+
+for (const size of [WIDE, PHONE])
+  test(`a press on the Moon flies there, a press on the Earth flies back: ${size[0]}`, async ({ page }) => {
+    await open(page, '', new FakePlanet(), size);
+    await expect(page.getByRole('button', { name: /^(Земля|Луна)$/ })).toHaveCount(0);
+    const at = await ball(page);
+    await expect(page.locator('.next__name')).toHaveText('Луна');
+    await expect(page.locator('.next__hint')).toContainText('Размер и расстояние условные, фаза настоящая.');
+    await whole(page, `sky-of-the-earth-${size[0]}`);
+    const map = await page.locator('#map').elementHandle();
+    await page.mouse.click(...at);
+    await landed(page, true);
+    // The page is the same: the map, the islands and the account have not been made anew.
+    expect(await map!.evaluate((e) => e.isConnected)).toBe(true);
+    await expect(page.locator('.next__name')).toHaveText('Земля');
+    // Who has flown once is told no more.
+    await expect(page.locator('.next__hint')).toHaveCount(0);
+    await whole(page, `sky-of-the-moon-${size[0]}`);
+    await page.mouse.click(...(await ball(page)));
+    await landed(page, false);
+  });
+
+test('each world is found where it was left, "back" flies too, a sheet waits', async ({ page }) => {
+  await open(page, 'at=43.238,76.945,2.6&p=layers');
+  await ball(page);
+  await page.locator('#next-world').focus();
+  await page.keyboard.press('Enter');
+  await landed(page, true);
+  await expect(sheet(page)).toHaveCount(0);
+  await page.locator('#mode-time').click();
+  await page.locator('#next-world').focus();
+  await page.keyboard.press('Enter');
+  await landed(page, false);
   await expect(page).toHaveURL(/at=43\.2\d*,76\.9/);
-  await expect(page.locator('#mode-route')).toBeVisible();
+  await expect(page.locator('#mode-layers')).toHaveAttribute('aria-expanded', 'true');
   await page.goBack();
-  await expect(page).toHaveURL(/body=moon/);
+  await landed(page, true);
+  await expect(page.locator('#mode-time')).toHaveAttribute('aria-expanded', 'true');
+  await page.goForward();
+  await landed(page, false);
+});
+
+test('one search for both worlds', async ({ page }) => {
+  await open(page, 'at=43.238,76.945,14');
+  await expect(page.locator('#map canvas').first()).toBeVisible();
+  const field = page.locator('#search-input');
+  // Close to the ground there is no ball: the search takes there.
+  await expect(page.locator('.next')).toBeHidden();
+  await field.fill('тихо');
+  const rows = sheet(page).getByRole('option');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).not.toContainText('Луна');
+  await expect(rows.nth(1)).toContainText('Луна, Кратер');
+  await look(page, 'search-both');
+  await rows.nth(1).click();
+  await landed(page, true);
+  await expect(sheet(page).getByRole('heading', { name: 'Тихо' })).toBeVisible();
+  await expect(page).toHaveURL(/at=-43\.\d+,-1\d\.\d+,[67]/);
+  await field.fill('земля');
+  await expect(rows.first()).toContainText('Перелететь к Земле');
+  await page.keyboard.press('Enter');
+  await landed(page, false);
+  await field.fill('луна');
+  await rows.first().click();
+  await landed(page, true);
+});
+
+test('without the dataset there is no ball and the Earth is as it was', async ({ page }) => {
+  const fake = new FakePlanet();
+  fake.installed = false;
+  await open(page, '', fake);
+  await expect(page.locator('#mode-route')).toBeVisible();
+  await expect(page.locator('.veil')).toHaveCount(0);
+  await expect(page.locator('.next')).toHaveCount(0);
+  await page.locator('#search-input').fill('луна');
+  await expect(sheet(page).getByText('Перелететь к Луне')).toHaveCount(0);
+  expect(fake.asked('/planets/')).toEqual([]);
 });
 
 test('without the dataset it says how to put it in', async ({ page }) => {
@@ -312,16 +389,14 @@ for (const lang of ['ru', 'kk', 'en'] as const)
     }
   });
 
-test('the Earth keeps its tools in place beside the switch', async ({ page }) => {
+test('the Earth keeps its tools in place', async ({ page }) => {
   for (const lang of ['ru', 'kk', 'en'] as const) {
     await page.addInitScript((l) => localStorage.setItem('jm.settings', JSON.stringify({ language: l })), lang);
     await open(page, '', new FakePlanet(), WIDE);
     await page.reload();
-    await expect(page.locator('#body-moon')).toBeVisible();
     for (const [w, h] of [WIDE, [1480, 900], [1440, 900], [1260, 800], [1024, 768], [820, 1180], [780, 1024], [720, 1024], PHONE] as const) {
       await page.setViewportSize({ width: w, height: h });
       await still(page);
-      await expect(page.locator('#body-moon')).toBeVisible();
       expect(await overlaps(page), `${lang} ${w}`).toEqual([]);
       if (process.env.SHOTS && lang === 'ru') await page.screenshot({ path: `${process.env.SHOTS}/earth-${w}.png` });
     }

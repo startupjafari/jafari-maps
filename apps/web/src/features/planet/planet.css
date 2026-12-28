@@ -1,15 +1,4 @@
 /* Maps of other bodies: only what the sheets and the islands of the Earth do not have. */
-.body-veil {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  background: var(--jf-bg-subtle);
-  color: var(--jf-text-secondary);
-}
 .install {
   display: grid;
   gap: 8px;

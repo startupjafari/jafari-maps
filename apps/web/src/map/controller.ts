@@ -9,6 +9,7 @@ import type {
   MapStyle,
   Overlay,
   Padding,
+  Passage,
 } from '@jafari/maps';
 import type { LucideIcon } from 'lucide-react';
 import { createElement, useEffect, useMemo, useRef } from 'react';
@@ -16,7 +17,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { centreFor, inBounds, seen } from '../lib/geo';
 import { frameOf } from '../lib/world';
 import { isPhone } from '../lib/media';
-import { nav, refine } from '../lib/nav';
+import { nav, refine, toBody } from '../lib/nav';
 import { resolved, settings, useTheme } from '../lib/settings';
 import { createStore, useStore } from '../lib/store';
 import { earthAt } from './earth';
@@ -24,11 +25,15 @@ import { AutoQuality, remembered, watchQuality } from './quality';
 
 interface MapState {
   map: JafariMap | null;
+  /** The body this map is of; `null` is the Earth. It follows the address: while they differ, the map is on its way. */
+  world: string | null;
+  /** On the way to another world: its map takes the place of this one at the end. */
+  going: boolean;
   /** The first complete picture is on the screen. */
   loaded: boolean;
   error: MapError | null;
 }
-export const mapState = createStore<MapState>({ map: null, loaded: false, error: null });
+export const mapState = createStore<MapState>({ map: null, world: null, going: false, loaded: false, error: null });
 export const useMap = () => useStore(mapState, (s) => s.map);
 
 /** Follows every frame of a gesture; only the instruments subscribe to it. */
@@ -54,84 +59,145 @@ export function useMapClick(handler: ClickHandler | null) {
 let covered: Required<Padding> = { top: 0, right: 0, bottom: 0, left: 0 };
 export function setCovered(p: Padding) {
   covered = { top: 0, right: 0, bottom: 0, left: 0, ...p };
+  tellCovered?.();
+}
+let tellCovered: (() => void) | null = null;
+/** What the islands and the sheet cover now, and `f` runs when that changes. */
+export function onCovered(f: (() => void) | null): Required<Padding> {
+  tellCovered = f;
+  return { ...covered, top: covered.top + dock() };
 }
 
 interface Handlers {
   click(e: MapPointerEvent): void;
   contextmenu(e: MapPointerEvent): void;
 }
-
-/** A map of another body: what is said here takes the place of all that is of the Earth. */
-export interface OtherBody {
-  /** Where it opens when the address does not say. */
-  camera: Camera;
-  style: MapStyle;
-  set(map: JafariMap): void;
+/** What the parts of the world on the screen do with a press nobody else has taken. */
+let handlers: Handlers | null = null;
+export function useMapHandlers(own: Handlers) {
+  const latest = useRef(own);
+  latest.current = own;
+  useEffect(() => {
+    const mine: Handlers = { click: (e) => latest.current.click(e), contextmenu: (e) => latest.current.contextmenu(e) };
+    handlers = mine;
+    return () => {
+      if (handlers === mine) handlers = null;
+    };
+  }, []);
 }
 
-/** Loads the engine and creates the map. Returns the teardown. */
-export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Handlers, home: Bounds = frameOf(dataset), other?: OtherBody): () => void {
-  let gone = false;
-  let map: JafariMap | null = null;
-  const off: (() => void)[] = [];
-  const s = settings.get();
-  const auto = new AutoQuality(remembered());
-  settings.set({ profile: auto.learnt.profile });
-  const start = nav.get().camera;
-  // Searches ask for the centre before the engine is there, or when it never will be.
-  const [west, south, east, north] = home;
-  const earth = other ? (start ? null : other.camera) : !start && east - west >= 359 ? earthAt(Math.min(container.clientWidth, container.clientHeight)) : null;
-  cameraStore.set(start ? { ...cameraStore.get(), ...start } : earth ?? { center: [(west + east) / 2, (south + north) / 2], zoom: Math.log2(360 / (east - west)), bearing: 0, pitch: 0 });
-  (async () => {
-    const { createMap } = await import('@jafari/maps');
-    if (gone) return;
-    const m = await createMap({
-      container,
-      baseUrl: '',
-      dataset,
-      // Ours stays in view above the sheet on a phone.
-      attribution: false,
-      style: other?.style ?? resolved.get().style,
-      profile: auto.learnt.profile,
-      language: s.language,
-      ...(start ?? earth ?? {}),
-    });
-    if (gone) return m.destroy();
-    map = m;
-    if (!start && !earth) m.fitBounds(home, { padding: framing(32) });
-    if (other) other.set(m);
-    else {
+/** A map to be made: the Earth or another body. */
+export interface World {
+  /** `null` is the Earth. */
+  id: string | null;
+  dataset: DatasetInfo;
+  /** What of it is shown first when the address does not say; an area is fitted into the window. */
+  first(side: number): Camera | Bounds;
+  style(): MapStyle;
+  /** Everything the first picture needs. */
+  set(map: JafariMap): void;
+  /** Runs while the map lives. */
+  follow?(map: JafariMap): () => void;
+}
+
+export function earthWorld(dataset: DatasetInfo, home: Bounds = frameOf(dataset)): World {
+  return {
+    id: null,
+    dataset,
+    first: (side) => (home[2] - home[0] >= 359 ? earthAt(side) : home),
+    style: () => resolved.get().style,
+    set(m) {
       m.setBuildings3d(true);
       m.setDisputedBorders('dashed');
       // Always the Earth itself: closer to the ground the engine makes it flat.
       m.setProjection('globe');
-    }
-    if (earth) m.jumpTo(earth);
-    if (dataset.terrain && !other) m.setRelief({ shading: true, contours: true, surface: true, slopes: true });
+      if (dataset.terrain) m.setRelief({ shading: true, contours: true, surface: true, slopes: true });
+    },
+    follow: (m) => resolved.subscribe(() => m.setStyle(resolved.get().style)),
+  };
+}
+
+let auto: AutoQuality | null = null;
+let alive: { map: JafariMap; off: (() => void)[] } | null = null;
+/** The world of the map, also while its engine is on the way. */
+let at: World | null = null;
+export const worldNow = () => at;
+let passage: Passage | null = null;
+/** Every start and stop: what was begun before it is out of date. */
+let round = 0;
+
+/** The page and the map show the same world, so what the map tells belongs to the address. */
+const settled = () => !passage && nav.get().body === mapState.get().world;
+
+function attach(m: JafariMap, world: World, container: HTMLElement) {
+  const off = [
+    watchQuality(m, auto!),
+    m.on('move', (c) => cameraStore.set(c)),
+    m.on('moveend', (c) => {
+      cameraStore.set(c);
+      if (settled()) refine({ camera: c });
+    }),
+    m.on('load', () => mapState.set({ loaded: true })),
+    m.on('idle', () => mapState.set({ loaded: true })),
+    m.on('click', (e) => {
+      if (passage) return;
+      if (e.body) return pressed?.();
+      if (!clickHandlers.some((h) => h(e))) handlers?.click(e);
+    }),
+    m.on('contextmenu', (e) => {
+      if (!passage && !e.body) handlers?.contextmenu(e);
+    }),
+    m.on('hover', (f) => container.toggleAttribute('data-hover', !!f)),
+    m.on('error', (error) => {
+      // Tiles are fetched again and a lost graphics device is replaced by the engine
+      // itself; `unsupported` means that it has given up.
+      if (error.code === 'gpu') mapState.set({ loaded: false });
+      if (error.code === 'unsupported') mapState.set({ error });
+    }),
+    settings.subscribe(() => m.setLanguage(settings.get().language)),
+    world.follow?.(m) ?? (() => {}),
+  ];
+  alive = { map: m, off };
+}
+/** What a press on the other world in the sky does. */
+let pressed: (() => void) | null = null;
+export const onWorldPressed = (f: (() => void) | null) => void (pressed = f);
+
+/** Loads the engine and creates the first map. A map that is there already goes. */
+export function start(container: HTMLElement, world: World) {
+  stop();
+  const mine = round;
+  const gone = () => mine !== round;
+  const s = settings.get();
+  auto = new AutoQuality(remembered());
+  settings.set({ profile: auto.learnt.profile });
+  const asked = nav.get().camera;
+  const first = world.first(Math.min(container.clientWidth, container.clientHeight));
+  const [camera, area] = asked ? [asked, null] : Array.isArray(first) ? [null, first] : [first, null];
+  // Searches ask for the centre before the engine is there, or when it never will be.
+  cameraStore.set(camera ? { ...cameraStore.get(), ...camera } : { center: [(area![0] + area![2]) / 2, (area![1] + area![3]) / 2], zoom: Math.log2(360 / (area![2] - area![0])), bearing: 0, pitch: 0 });
+  at = world;
+  mapState.set({ world: world.id });
+  (async () => {
+    const { createMap } = await import('@jafari/maps');
+    if (gone()) return;
+    const m = await createMap({
+      container,
+      baseUrl: '',
+      dataset: world.dataset,
+      // Ours stays in view above the sheet on a phone.
+      attribution: false,
+      style: world.style(),
+      profile: auto!.learnt.profile,
+      language: s.language,
+      ...camera,
+    });
+    if (gone()) return m.destroy();
+    if (area) m.fitBounds(area, { padding: framing(32) });
+    world.set(m);
+    if (!asked && camera) m.jumpTo(camera);
     cameraStore.set(m.camera());
-    off.push(
-      watchQuality(m, auto),
-      m.on('move', (c) => cameraStore.set(c)),
-      m.on('moveend', (c) => {
-        cameraStore.set(c);
-        refine({ camera: c });
-      }),
-      m.on('load', () => mapState.set({ loaded: true })),
-      m.on('idle', () => mapState.set({ loaded: true })),
-      m.on('click', (e) => {
-        if (!clickHandlers.some((h) => h(e))) handlers.click(e);
-      }),
-      m.on('contextmenu', (e) => handlers.contextmenu(e)),
-      m.on('hover', (f) => container.toggleAttribute('data-hover', !!f)),
-      m.on('error', (error) => {
-        // Tiles are fetched again and a lost graphics device is replaced by the engine
-        // itself; `unsupported` means that it has given up.
-        if (error.code === 'gpu') mapState.set({ loaded: false });
-        if (error.code === 'unsupported') mapState.set({ error });
-      }),
-      settings.subscribe(() => m.setLanguage(settings.get().language)),
-      other ? () => {} : resolved.subscribe(() => m.setStyle(resolved.get().style)),
-    );
+    attach(m, world, container);
     mapState.set({ map: m, error: null });
     // `load` waits for everything that moves, also for the layers over the map, and those may come one after another.
     // The map itself is there when its tiles are and no more of them come.
@@ -145,20 +211,61 @@ export function mount(container: HTMLElement, dataset: DatasetInfo, handlers: Ha
       if (same >= 2 || (since && performance.now() - since > 3000)) mapState.set({ loaded: true });
       if (mapState.get().loaded) clearInterval(drawn);
     }, 250);
-    off.push(() => clearInterval(drawn));
+    alive!.off.push(() => clearInterval(drawn));
   })().catch((e: unknown) => {
-    if (gone) return;
+    if (gone()) return;
     const code = (e as Partial<MapError> | null)?.code;
     console.error('The map did not start:', e);
     mapState.set({ error: { code: code ?? 'unsupported', message: e instanceof Error ? e.message : String(e) } });
   });
-  return () => {
-    gone = true;
-    off.forEach((f) => f());
-    mapState.set({ map: null, loaded: false, error: null });
-    map?.destroy();
-  };
 }
+
+export function stop() {
+  round += 1;
+  passage = null;
+  at = null;
+  alive?.off.forEach((f) => f());
+  const map = alive?.map;
+  alive = null;
+  mapState.set({ map: null, going: false, loaded: false, error: null });
+  map?.destroy();
+}
+
+/**
+ * From the world on the screen to another one without a break. Resolves to `false` when it was called back on the way, and rejects when the
+ * other map could not be made: then the old one stays.
+ */
+export async function travel(container: HTMLElement, world: World): Promise<boolean> {
+  const from = alive!;
+  const mine = round;
+  const first = world.first(Math.min(container.clientWidth, container.clientHeight));
+  // An area is looked at from the height that shows it whole.
+  const camera = nav.get().camera ?? (Array.isArray(first) ? { center: [(first[0] + first[2]) / 2, (first[1] + first[3]) / 2] as LngLat, zoom: Math.max(1, Math.log2(360 / (first[2] - first[0]))), bearing: 0, pitch: 0 } : first);
+  passage = from.map.travelTo({ dataset: world.dataset, camera, options: { style: world.style(), attribution: false }, prepare: (m) => world.set(m) });
+  mapState.set({ going: true });
+  try {
+    const m = await passage.done;
+    if (mine !== round) return m?.destroy(), false;
+    passage = null;
+    if (!m) return false;
+    at = world;
+    from.off.forEach((f) => f());
+    attach(m, world, container);
+    cameraStore.set(m.camera());
+    mapState.set({ map: m, world: world.id, loaded: true, error: null, going: false });
+    refine({ camera: m.camera() });
+    return true;
+  } finally {
+    if (mine === round) {
+      passage = null;
+      // Called back, or the other map was not made: the address says so before anybody asks to go there again.
+      if (at !== world && nav.get().body === world.id) toBody(at!.id);
+      mapState.set({ going: false });
+    }
+  }
+}
+/** The same way back, from where it is now. */
+export const turnBack = () => passage?.back();
 
 /** What lies over the upper edge: the islands, or on a phone the credit, two lines of it. */
 const dock = () => (isPhone() ? 40 : 76);

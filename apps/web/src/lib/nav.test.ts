@@ -124,6 +124,11 @@ describe('another body', () => {
     toBody(null);
     expect(nav.get()).toMatchObject({ body: null, camera, panel: 'layers', layers: { banks: true }, via: [[1, 2], null] });
     expect(location.hash).toBe('#at=43.2,76.9,12&l=banks&p=layers');
+    // The other body is found as it was left too, or where a found thing is.
+    toBody('moon');
+    expect(nav.get()).toMatchObject({ body: 'moon', camera: { zoom: 2 }, panel: 'about' });
+    toBody(null, { panel: 'object', object: 'n5', q: 'x' });
+    expect(nav.get()).toMatchObject({ body: null, panel: 'object', object: 'n5', layers: { banks: true } });
     go(EMPTY);
   });
 });

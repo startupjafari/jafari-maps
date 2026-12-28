@@ -2070,3 +2070,95 @@ button.row:hover,
 .whole { position: absolute; z-index: 5; top: 12px; left: 12px; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px 0 10px; border: 1px solid var(--jf-border); border-radius: 14px; background: var(--jf-surface); color: var(--jf-text); font-weight: 600; text-decoration: none; }
 .whole:hover { background: var(--jf-surface-hover); }
 [data-embed] :is(.controls__modes, .stage > .quick, .stage > .sheet, .skip) { display: none; }
+
+/* The other world in the sky, features/console/NextWorld. The map draws the ball and takes the presses on it: only the keyboard and
+   a screen reader use the button in its place. */
+.next {
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  left: 0;
+  translate: var(--x, 0) var(--y, 0);
+  pointer-events: none;
+}
+.next[hidden] {
+  display: none;
+}
+.next__ball {
+  position: absolute;
+  width: calc(max(var(--r, 0px), 18px) * 2 + 8px);
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+}
+.next[data-over] .next__ball {
+  box-shadow: 0 0 0 2px var(--jf-brand-text);
+}
+.next__name {
+  position: absolute;
+  top: calc(max(var(--r, 0px), 18px) + 8px);
+  translate: -50% 0;
+  color: #fff;
+  font-size: var(--jm-text-caption);
+  font-weight: 600;
+  text-shadow: 0 0 3px #000, 0 0 3px #000;
+}
+.next__hint,
+.next__tip {
+  position: absolute;
+  top: calc(max(var(--r, 0px), 18px) + 32px);
+  left: -24px;
+  width: 232px;
+  padding: 10px 12px;
+  border: 1px solid var(--jf-border-strong);
+  border-radius: var(--jf-radius-lg);
+  background: var(--jf-surface);
+  box-shadow: var(--jf-shadow-md);
+  color: var(--jf-text);
+  font-size: var(--jm-text-caption);
+  line-height: 1.4;
+}
+.next[data-left] :is(.next__hint, .next__tip) {
+  right: -24px;
+  left: auto;
+}
+.next[data-up] :is(.next__hint, .next__tip) {
+  top: auto;
+  bottom: calc(max(var(--r, 0px), 18px) + 12px);
+}
+.next__hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding-right: 4px;
+}
+.next__hint > button {
+  flex: none;
+  pointer-events: auto;
+}
+.next__tip b,
+.next__hint b {
+  display: block;
+  font-weight: 600;
+}
+.next:not([data-over], :has(:focus-visible)) .next__tip {
+  visibility: hidden;
+}
+/* On the way the map is alone: what is of a world comes back with it. */
+.stage[data-going] > :is(.controls, .credit, .scale) {
+  visibility: hidden;
+}
+.body-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--jf-bg-subtle);
+  color: var(--jf-text-secondary);
+}

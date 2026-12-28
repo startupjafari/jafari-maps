@@ -3,12 +3,12 @@ import { Button, Note, Skeleton } from '@jafari/maps-ui';
 import { SunMoon } from 'lucide-react';
 import { useLang } from '../../i18n';
 import { date, num } from '../../i18n/plural';
+import { usePlace } from '../../lib/place';
 import { go } from '../../lib/nav';
 import { Failure } from '../search/SearchSheet';
 import { useBody, useWords } from './body';
 import { phaseName, phaseOf, skyAt, solarTime } from './geo';
 import { useSky } from './moment';
-import { usePlace } from './words';
 
 /** The Sun is half a degree wide: from here down not a point of it is above a level horizon. */
 const EDGE = -0.27;

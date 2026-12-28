@@ -4,6 +4,7 @@ import { ChevronDown, Rocket } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { useLang } from '../../i18n';
 import { date } from '../../i18n/plural';
+import { usePlace } from '../../lib/place';
 import { useFormat } from '../../lib/format';
 import { useStore } from '../../lib/store';
 import { Failure, ListSkeleton } from '../search/SearchSheet';
@@ -17,7 +18,7 @@ import { craftAt, since, until } from './ephemeris';
 import { useMoment } from './moment';
 import { SourceFact } from './Source';
 import { FlyThere } from './Stand';
-import { useAmount, usePlace } from './words';
+import { useAmount } from './words';
 
 /** Who has been there, how far the rovers went, and what flies around now if it is known. */
 export default function MissionsSheet({ onClose }: { onClose(): void }) {

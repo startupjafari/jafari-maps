@@ -5,9 +5,11 @@ import { planetDict } from '../../i18n/planet';
 import { type Loaded, useLoad } from '../../lib/data';
 import { useNav } from '../../lib/nav';
 import { covering, mapState } from '../../map/controller';
-import { type BodyInfo, type BodyLayer, type Ephemeris, getEphemeris } from './api';
+import type { BodyInfo, BodyLayer, Ephemeris } from './api';
+import { wasSought } from '../object/seen';
 import { placeAt } from './ephemeris';
 import { metresPerPixel, towards, zoomFor } from './geo';
+import { bodySky } from './world';
 
 export interface Body extends BodyInfo {
   id: string;
@@ -20,7 +22,7 @@ export const useBody = () => useContext(Context)!;
 export const useWords = () => planetDict[useLang()];
 
 export function BodyProvider({ id, info, dataset, children }: { id: string; info: BodyInfo; dataset: DatasetInfo; children: ReactNode }) {
-  const sky = useLoad(info.ephemeris ? `${id} ${dataset.version}` : null, (s) => getEphemeris(id, s));
+  const sky = useLoad(info.ephemeris ? `${id} ${dataset.version}` : null, () => bodySky(id, dataset.version));
   const { data, error, loading } = sky;
   const value = useMemo((): Body => ({ ...info, id, radius: info.body.radius, dataset, sky }), [id, info, dataset, data, error, loading]);
   return <Context value={value}>{children}</Context>;
@@ -70,13 +72,9 @@ export function goTo(p: LngLat, zoom: number, radius: number, more: Partial<Came
   if (!map) return;
   map.flyTo({ ...more, center: centreFor(p, zoom, radius, more.bearing ?? map.camera().bearing), zoom });
 }
-/** What was chosen in the search. The sheet that opens for it moves the map: only then it is known how large the thing is and what the sheet covers. */
-let sought: LngLat | null = null;
-export const seek = (p: LngLat) => void (sought = p);
-/** Goes there after the sheet has taken its place; `false`: nobody has asked for it. */
+/** Goes to what was chosen in the search after its sheet has taken its place; `false`: nobody has asked for it. */
 export function arrive(p: LngLat, zoom: number, radius: number): boolean {
-  const asked = sought !== null && Math.abs(sought[0] - p[0]) < 1e-3 && Math.abs(sought[1] - p[1]) < 1e-3;
-  sought = null;
+  const asked = wasSought(p);
   if (asked) requestAnimationFrame(() => goTo(p, zoom, radius));
   return asked;
 }

@@ -1,19 +1,10 @@
-import type { LngLat } from '@jafari/maps';
 import { useLang, useT } from '../../i18n';
 import { num } from '../../i18n/plural';
-import { planetDict } from '../../i18n/planet';
 import { unitName } from '../../i18n/units';
 import { makeFormat } from '../../i18n/quantities';
 import { type BodyFact, type BodyLayer, say, type Words } from './api';
 
 const minus = (s: string) => s.replace(/^-/, '\u2212');
-
-/** "20,19° с. ш., 30,77° в. д.": on a body letters tell more than signs. */
-export function usePlace() {
-  const lang = useLang();
-  const { sides } = planetDict[lang];
-  return ([lon, lat]: LngLat, digits = 3) => `${num(lang, Math.abs(lat), digits, Math.min(digits, 2))}°\u00A0${lat < 0 ? sides.s : sides.n}, ${num(lang, Math.abs(lon), digits, Math.min(digits, 2))}°\u00A0${lon < 0 ? sides.w : sides.e}`;
-}
 
 const METRES = new Set(['m', 'м']);
 /** A number of a source with its unit. Metres become kilometres where they are many. */

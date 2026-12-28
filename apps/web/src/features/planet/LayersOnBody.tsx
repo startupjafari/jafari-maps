@@ -2,10 +2,11 @@ import type { LngLat } from '@jafari/maps';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLang } from '../../i18n';
 import { useHoverName } from '../layers/LayersOnMap';
-import { type FrameName, getValues, say, tileUrl } from './api';
+import { getValues, say } from './api';
 import { type Shown, useBody, useShown } from './body';
-import { able, useBodyMap } from './sdk';
+import { useBodyMap } from './sdk';
 import { useReading } from './words';
+import { putPicture, takePicture } from './world';
 
 /** The base and what lies over it. */
 export function LayersOnBody() {
@@ -23,11 +24,10 @@ export function LayersOnBody() {
 function Picture({ shown: { layer, opacity }, order }: { shown: Shown; order: number }) {
   const map = useBodyMap();
   const { id: body, dataset } = useBody();
-  const id = `body/${layer.id}`;
   useEffect(() => {
-    able(map, 'setPlanetLayer')?.(id, { url: (frame: FrameName, z, x, y) => tileUrl(body, dataset.version, layer.id, frame, z, x, y), frames: layer.frames, opacity, order });
-  }, [map, id, body, dataset.version, layer, opacity, order]);
-  useEffect(() => () => able(map, 'setPlanetLayer')?.(id, null), [map, id]);
+    if (map) putPicture(map, body, dataset.version, { layer, opacity }, order);
+  }, [map, body, dataset.version, layer, opacity, order]);
+  useEffect(() => () => void (map && takePicture(map, layer.id)), [map, layer.id]);
   return null;
 }
 

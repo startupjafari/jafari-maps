@@ -3,6 +3,7 @@ import { CircleDot, Copy, ImageOff, MapPinOff, Share2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useLang, useT } from '../../i18n';
 import { className } from '../../i18n/classes';
+import { usePlace } from '../../lib/place';
 import { ApiError } from '../../lib/api';
 import { useLoad } from '../../lib/data';
 import { back, go, useNav } from '../../lib/nav';
@@ -19,7 +20,7 @@ import { ruler } from './ruler';
 import { SkyHere } from './SkyHere';
 import { SourceFact, useLicence } from './Source';
 import { FlyThere, LookAtEarth } from './Stand';
-import { useAmount, useFactText, usePlace } from './words';
+import { useAmount, useFactText } from './words';
 
 /** Always told, and in this order: a gap in the data is an answer as well. */
 const ASKED = ['diameter_m', 'area_m2', 'height_m', 'depth_m', 'rim_m', 'floor_m', 'geology', 'age', 'iron_feo', 'titanium_ti', 'origin', 'approved'] as const;

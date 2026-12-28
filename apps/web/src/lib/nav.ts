@@ -340,30 +340,37 @@ export function refine(patch: Partial<Nav>) {
   history.replaceState({ jm: depth }, '', url(nav.get()));
 }
 
-/** How the Earth was left; the address remembers it when the page is loaded anew. */
-const EARTH = 'jm.earth';
-let left: Nav | null = null;
-
-/** To another body; `null`: back to the Earth, as it was left. */
-export function toBody(body: string | null) {
-  const now = nav.get();
-  if (body === now.body) return;
-  if (!now.body) {
-    left = now;
-    try {
-      sessionStorage.setItem(EARTH, serialize(now));
-    } catch {
-      // Then the Earth begins anew after a reload.
-    }
-  }
-  if (body) return go({ body, camera: null, panel: null, object: null, here: null, q: '', bodyLayers: {}, time: null, flat: false, admin: null });
-  let kept: Nav | null = left;
+/** How each world was left, by its body ('' is the Earth); the tab remembers it when the page is loaded anew. */
+const LEFT = 'jm.left.';
+const left = new Map<string, Nav>();
+function leave(n: Nav) {
+  left.set(n.body ?? '', n);
   try {
-    kept ??= parse(sessionStorage.getItem(EARTH) ?? '');
+    sessionStorage.setItem(LEFT + (n.body ?? ''), serialize(n));
   } catch {
-    kept ??= EMPTY;
+    // Then that world begins anew after a reload.
   }
-  go({ ...kept, body: null, admin: null });
+}
+function leftAt(body: string | null): Nav {
+  const kept = left.get(body ?? '');
+  if (kept) return kept;
+  try {
+    return { ...parse(sessionStorage.getItem(LEFT + (body ?? '')) ?? ''), body };
+  } catch {
+    return { ...EMPTY, body };
+  }
+}
+
+/** To another world, `null` is the Earth: as it was left, unless `patch` says where to. */
+export function toBody(body: string | null, patch: Partial<Nav> = {}) {
+  const now = nav.get();
+  if (body === now.body) return go(patch);
+  leave(now);
+  const kept = leftAt(body);
+  // What of the Earth is not in the address of another body waits in memory there.
+  const earth = body ? { ...now, bodyLayers: kept.bodyLayers, time: kept.time, flat: kept.flat } : kept;
+  const { camera, panel, object, here, q } = kept;
+  go({ ...earth, camera, panel, object, here, q, body, admin: null, ...patch });
 }
 
 /** The situation centre with its sheet, where everything about it is. */
@@ -398,9 +405,9 @@ function onPop() {
   if (kept && !next.body && !prev.body) Object.assign(next, { layers: prev.layers, style: prev.style, hexes: prev.hexes, sky: prev.sky, events: prev.events || next.panel === 'command' });
   const same = next.body === prev.body;
   if (kept && same && next.body) Object.assign(next, { bodyLayers: prev.bodyLayers, time: prev.time, flat: prev.flat });
-  if (next.body && !prev.body) left = prev;
+  if (!same) leave(prev);
   // The address omits what the open panel does not need; keep it in memory. What the Earth had waits for the way back.
-  const was = next.body || same ? prev : (left ?? prev);
+  const was = next.body || same ? prev : leftAt(null);
   if (next.panel !== 'route') Object.assign(next, { via: was.via, profile: was.profile, avoid: was.avoid, vehicle: was.vehicle, alt: was.alt });
   if (same && next.panel !== 'search' && next.panel !== 'object') next.q = prev.q;
   next.dataset ??= prev.dataset;

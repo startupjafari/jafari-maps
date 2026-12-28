@@ -16,7 +16,6 @@ const ru = {
   height: 'Высота',
   heights: 'Высоты отсчитаны от среднего радиуса тела.',
   sources: (n: number) => `Источники: ${n}`,
-  sides: { n: 'с.\u00A0ш.', s: 'ю.\u00A0ш.', e: 'в.\u00A0д.', w: 'з.\u00A0д.' },
   bodies: {
     moon: {
       name: 'Луна',
@@ -37,9 +36,6 @@ const ru = {
   },
   modes: { view: 'Вид', layers: 'Слои', missions: 'Миссии', time: 'Время', measure: 'Измерить', about: 'О карте' },
   search: {
-    label: 'Поиск по названиям и координатам',
-    placeholder: 'Название или координаты',
-    place: 'Место по координатам',
     noneText: 'Проверьте написание или введите координаты: 20,19 с. ш. 30,77 в. д.',
     off: 'В этом наборе нет поиска',
     offText: 'Названий в нём нет, но место по координатам откроется.',
@@ -226,7 +222,6 @@ const kk: PlanetWords = {
   height: 'Биіктік',
   heights: 'Биіктіктер дененің орташа радиусынан есептелген.',
   sources: (n) => `Дереккөздер: ${n}`,
-  sides: { n: 'с.\u00A0е.', s: 'о.\u00A0е.', e: 'ш.\u00A0б.', w: 'б.\u00A0б.' },
   bodies: {
     moon: {
       name: 'Ай',
@@ -247,9 +242,6 @@ const kk: PlanetWords = {
   },
   modes: { view: 'Көрініс', layers: 'Қабаттар', missions: 'Миссиялар', time: 'Уақыт', measure: 'Өлшеу', about: 'Карта туралы' },
   search: {
-    label: 'Атау мен координат бойынша іздеу',
-    placeholder: 'Атауы немесе координаттары',
-    place: 'Координат бойынша орын',
     noneText: 'Жазылуын тексеріңіз немесе координат енгізіңіз: 20,19 с. е. 30,77 ш. б.',
     off: 'Бұл жинақта іздеу жоқ',
     offText: 'Онда атаулар жоқ, бірақ координат бойынша орын ашылады.',
@@ -435,7 +427,6 @@ const en: PlanetWords = {
   height: 'Height',
   heights: 'Heights are counted from the mean radius of the body.',
   sources: (n) => `Sources: ${n}`,
-  sides: { n: 'N', s: 'S', e: 'E', w: 'W' },
   bodies: {
     moon: {
       name: 'Moon',
@@ -456,9 +447,6 @@ const en: PlanetWords = {
   },
   modes: { view: 'View', layers: 'Layers', missions: 'Missions', time: 'Time', measure: 'Measure', about: 'About' },
   search: {
-    label: 'Search by names and coordinates',
-    placeholder: 'Name or coordinates',
-    place: 'Place by coordinates',
     noneText: 'Check the spelling or type coordinates: 20.19 N 30.77 E',
     off: 'This dataset has no search',
     offText: 'It has no names, but a place opens by its coordinates.',
