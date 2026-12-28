@@ -1,6 +1,5 @@
 import type { JafariMap } from '@jafari/maps';
-import { IconButton } from '@jafari/maps-ui';
-import { MapPin, X } from 'lucide-react';
+import { MapPin } from 'lucide-react';
 import { type CSSProperties, useEffect, useRef } from 'react';
 import { useLang } from '../../i18n';
 import { nanoDict } from '../../i18n/nano';
@@ -8,7 +7,6 @@ import { filmDict } from '../../i18n/nano-film';
 import { mapArea, useMap } from '../../map/controller';
 import { useFilm } from './film-store';
 import { taken } from './room';
-import { halt } from './show';
 import { useNano } from './store';
 import './waiting.css';
 
@@ -21,15 +19,9 @@ export function discOf(map: Pick<JafariMap, 'camera' | 'project' | 'unproject'>,
   return Number.isFinite(r) && r > 20 && 2 * r < 0.96 * Math.max(width, height) && r < 0.62 * height ? { x, y, r } : null;
 }
 
-/** While it is thought and looked for: lights go round the planet itself, the words stand below it. */
+/** While it is thought and looked for: lights go round the planet itself. */
 export default function Waiting() {
-  const d = nanoDict[useLang()];
   const map = useMap();
-  const text = useNano((s) => s.text);
-  const got = useNano((s) => s.got);
-  const looking = useNano((s) => s.phase === 'looking');
-  const filming = useFilm((s) => s.step === 'preparing');
-  const f = filmDict[useLang()];
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -56,8 +48,8 @@ export default function Waiting() {
     return () => cancelAnimationFrame(frame);
   }, [map]);
   return (
-    <div ref={ref} className="nano__wait">
-      <div className="wait__world" aria-hidden>
+    <div ref={ref} className="nano__wait" aria-hidden>
+      <div className="wait__world">
         <span className="wait__rim" />
         <span className="wait__scan" />
         {(['one', 'two'] as const).map((n) => (
@@ -71,20 +63,37 @@ export default function Waiting() {
           </span>
         ))}
       </div>
-      <div className="wait__words">
-        <p className="nano__said">{text}</p>
-        <p role="status">{filming ? f.preparing : looking ? d.looking : d.thinking}</p>
-        {got.length > 0 && (
-          <ul className="wait__got">
-            {got.map((name, i) => (
-              <li key={name} style={{ '--i': i } as CSSProperties}>
-                <MapPin size={15} aria-hidden />
-                {name}
-              </li>
-            ))}
-          </ul>
-        )}
-        <IconButton label={d.stop} icon={X} onClick={halt} />
+    </div>
+  );
+}
+
+/** The same in words, in the panel: on the planet they would lie on the names of the countries. */
+export function Working() {
+  const lang = useLang();
+  const d = nanoDict[lang];
+  const { text, got, phase } = useNano((s) => s);
+  const filming = useFilm((s) => s.step === 'preparing');
+  return (
+    <div className="nano__work">
+      <p className="nano__said">{text}</p>
+      <p className="work__state" role="status">
+        <span className="jm-spinner" aria-hidden />
+        {filming ? filmDict[lang].preparing : phase === 'looking' ? d.looking : d.thinking}
+      </p>
+      {got.length > 0 && (
+        <ul className="wait__got">
+          {got.map((name, i) => (
+            <li key={name} style={{ '--i': i } as CSSProperties}>
+              <MapPin size={15} aria-hidden />
+              {name}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="work__lines" aria-hidden>
+        <i />
+        <i />
+        <i />
       </div>
     </div>
   );

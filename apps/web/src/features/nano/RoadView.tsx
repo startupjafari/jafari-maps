@@ -3,11 +3,10 @@ import { Button, TextField } from '@jafari/maps-ui';
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import { roadDict } from '../../i18n/nano-road';
 import { num } from '../../i18n/plural';
-import { isPhone } from '../../lib/media';
 import { type PinSpec, useMap, useMapColors, useOverlay, usePins } from '../../map/controller';
 import { squareAround } from './facts';
 import { burnt, setFuel, useFuel } from './road-store';
-import { makeRoom } from './room';
+import { standClear } from './room';
 import './road.css';
 
 export interface RoadPin {
@@ -44,11 +43,7 @@ export default function RoadView({ line, zones, pins, dots, fuel }: { line?: rea
 export function useRoom() {
   const map = useMap();
   useEffect(() => {
-    const card = document.querySelector('.nano__answer');
-    const area = document.getElementById('map');
-    if (!map || !card || !area || !isPhone()) return;
-    const free = area.getBoundingClientRect().bottom - card.getBoundingClientRect().top;
-    makeRoom(map, { bottom: Math.round(Math.min(area.clientHeight * 0.6, Math.max(0, free))) });
+    if (map) standClear(map);
   }, [map]);
 }
 

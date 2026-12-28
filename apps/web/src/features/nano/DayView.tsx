@@ -1,11 +1,10 @@
 import type { LngLat, Overlay } from '@jafari/maps';
 import { useEffect, useMemo } from 'react';
 import type { DayDict } from '../../i18n/nano-day';
-import { isPhone } from '../../lib/media';
 import { type PinSpec, useMap, useMapColors, useOverlay, usePins } from '../../map/controller';
 import type { Round } from './day-run';
 import { squareAround } from './facts';
-import { makeRoom } from './room';
+import { standClear } from './room';
 
 const LATER = '#7a8699';
 
@@ -26,11 +25,7 @@ export default function DayView({ round, words }: { round: Round; words: DayDict
   usePins(pins);
   // On a phone the way is above the card, also when the card is about a file.
   useEffect(() => {
-    const card = document.querySelector('.nano__answer');
-    const area = document.getElementById('map');
-    if (!map || !card || !area || !isPhone()) return;
-    const free = area.getBoundingClientRect().bottom - card.getBoundingClientRect().top;
-    makeRoom(map, { bottom: Math.round(Math.min(area.clientHeight * 0.6, Math.max(0, free))) });
+    if (map) standClear(map);
   }, [map]);
   return null;
 }

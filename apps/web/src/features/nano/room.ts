@@ -1,6 +1,5 @@
 import type { JafariMap } from '@jafari/maps';
 import { isPhone } from '../../lib/media';
-import { mapArea } from '../../map/controller';
 
 /** The part of the map under the words, px: what is shown stands in the middle of the rest. */
 export let taken = { left: 0, bottom: 0 };
@@ -13,10 +12,20 @@ export function panelRoom(): number {
   const css = getComputedStyle(document.documentElement);
   return isPhone() ? 0 : parseFloat(css.getPropertyValue('--sheet-w')) + 2 * parseFloat(css.getPropertyValue('--gap'));
 }
+/** Of the height of a phone, and what lies below the card while something is shown: as in nano.css. */
+const [CARD, BELOW, LINE] = [0.46, 124, 290];
 /** The room of the words of a show, or before the first request. */
 export function roomFor(what: 'words' | 'line') {
-  const phone = isPhone();
-  return { left: panelRoom(), bottom: phone ? Math.round(mapArea().height * (what === 'words' ? 0.34 : 0.3)) : 0 };
+  return { left: panelRoom(), bottom: !isPhone() ? 0 : what === 'words' ? Math.round(innerHeight * CARD + BELOW) : LINE };
+}
+
+/** On a phone what is shown stands above the card, however tall this one is. */
+export function standClear(map: JafariMap) {
+  const panel = document.querySelector('.nano__panel');
+  const area = document.getElementById('map');
+  if (!panel || !area || !isPhone()) return;
+  const free = area.getBoundingClientRect().bottom - panel.getBoundingClientRect().top;
+  makeRoom(map, { bottom: Math.round(Math.min(area.clientHeight * 0.8, Math.max(0, free))) });
 }
 
 /** `ms`: the map slides aside instead of jumping. */

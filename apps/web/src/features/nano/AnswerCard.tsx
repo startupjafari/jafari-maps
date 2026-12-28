@@ -1,14 +1,13 @@
 import { Button, IconButton } from '@jafari/maps-ui';
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { ChevronRight, Copy, FileText, MapPin, RotateCcw, Sparkles, X } from 'lucide-react';
 import { useLang } from '../../i18n';
 import { answersDict } from '../../i18n/nano-answers';
-import { isPhone } from '../../lib/media';
 import { copy } from '../../lib/share';
 import { useMap } from '../../map/controller';
 import { useReport } from '../report/store';
 import type { Place } from './facts';
-import { makeRoom } from './room';
+import { standClear } from './room';
 import FilmPanel from './FilmPanel';
 import Foot from './Foot';
 import { Rise } from './Aura';
@@ -26,8 +25,6 @@ const asText = (a: Answer, model: string): string => [a.title, a.text, ...(a.row
 /** How near a place is looked at. */
 const zoomOf = (p: Place) => (p.class === 'peak' ? 11.5 : p.class === 'event' || p.class === 'volcano' ? 7 : p.facts ? 15 : 10);
 
-/** Height of the line to ask in on a phone with its gap, px. */
-const LINE = 128;
 
 function Rows({ rows, fly }: { rows: NonNullable<Answer['rows']>; fly(p: Place): void }) {
   const d = answersDict[useLang()];
@@ -88,15 +85,9 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
   const place = useNano((s) => s.stops.find((x) => x.place && x.place.class !== 'event')?.place);
   const making = useReport((s) => s.step);
   const filming = useFilm((s) => s.step !== null);
-  const card = useRef<HTMLElement>(null);
   // On a phone what is shown stands above the card, however tall it is. The points of a file are framed by themselves.
   useEffect(() => {
-    const el = card.current;
-    const area = document.getElementById('map');
-    if (!map || !el || !area || answer.own || !isPhone()) return;
-    // While it is shown the line to ask in is away; after it comes back under the card and lifts it.
-    const free = area.getBoundingClientRect().bottom - (el.closest('.nano__panel') ?? el).getBoundingClientRect().top + (showing ? LINE : 0);
-    makeRoom(map, { bottom: Math.round(Math.min(area.clientHeight * 0.8, Math.max(0, free))) });
+    if (map && !answer.own) standClear(map);
   }, [map, answer, showing]);
   const fly = (p: Place) => {
     if (!map) return;
@@ -110,7 +101,7 @@ export default function AnswerCard({ answer }: { answer: Answer }) {
   const View = answer.view;
   const Lead = answer.lead;
   return (
-    <article ref={card} className="nano__answer" data-model={answer.model || undefined}>
+    <article className="nano__answer" data-model={answer.model || undefined}>
       <span key={answer.title} className="nano__shine" aria-hidden />
       <div className="nano__scroll answer__scroll" tabIndex={0} role="group" aria-label={answer.title}>
         <div className="nano__title">

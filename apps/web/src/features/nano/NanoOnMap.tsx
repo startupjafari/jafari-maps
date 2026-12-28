@@ -1,6 +1,6 @@
 import type { Language } from '@jafari/maps';
 import { Button, IconButton } from '@jafari/maps-ui';
-import { Activity, ArrowUp, CircleHelp, Columns2, Download, FileText, Flame, Landmark, type LucideIcon, Mountain, Pause, Play, RotateCcw, Satellite, SkipForward, X } from 'lucide-react';
+import { Activity, ArrowUp, CircleHelp, Columns2, Download, FileText, Flame, Landmark, type LucideIcon, Mountain, Pause, Play, RotateCcw, Satellite, SkipForward, Square, X } from 'lucide-react';
 import { type CSSProperties, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLang } from '../../i18n';
 import { nanoDict } from '../../i18n/nano';
@@ -30,7 +30,7 @@ import { loadDesk, useDesk } from './self-desk';
 import Steps from './Steps';
 import { nano, type Stop, useNano } from './store';
 import VoiceButtons, { VoiceSwitch } from './VoiceButtons';
-import Waiting from './Waiting';
+import Waiting, { Working } from './Waiting';
 import { stopListening } from './voice-listen';
 import { WatchPlate } from './WatchOnMap';
 import { misheard, stopSpeaking } from './voice-speak';
@@ -91,12 +91,12 @@ function Nano() {
       {busy && <Waiting />}
       <div className="nano__body">
         <div className="nano__panel">
-          {!busy && <Head calm={calmNow} />}
+          <Head />
           {steps && <Steps />}
           {!busy && <WatchPlate />}
-          {busy ? null : answer ? <AnswerCard answer={answer} /> : phase === 'show' || phase === 'done' ? <Words /> : !own && <Start />}
+          {busy ? <Working /> : answer ? <AnswerCard answer={answer} /> : phase === 'show' || phase === 'done' ? <Words /> : !own && <Start />}
           {calmNow && <OwnPlate />}
-          {calmNow && <Ask />}
+          <Ask busy={busy} calm={calmNow} />
         </div>
       </div>
     </section>
@@ -106,19 +106,15 @@ function Nano() {
 /** In the order of the examples. */
 const SAMPLE: readonly [LucideIcon, string][] = [[Activity, '#ff7a6b'], [Mountain, '#7fd4ff'], [Flame, '#ff9b54'], [Landmark, '#35c99a'], [Columns2, '#8f7bff'], [Satellite, '#6ca8ff']];
 
-/** Whose panel it is, what it can do, and the way out. While something is shown, the buttons below end it. */
-function Head({ calm }: { calm: boolean }) {
+/** Whose panel it is, what it can do, and the way out. */
+function Head() {
   const d = nanoDict[useLang()];
   return (
     <header className="nano__head">
       <Orb />
       <strong>{d.title}</strong>
-      {calm && (
-        <>
-          <IconButton label={d.skills} icon={CircleHelp} onClick={() => void show(d.skills)} />
-          <IconButton label={d.close} icon={X} onClick={closeNano} />
-        </>
-      )}
+      <IconButton label={d.skills} icon={CircleHelp} onClick={() => void show(d.skills)} />
+      <IconButton label={d.close} icon={X} onClick={closeNano} />
     </header>
   );
 }
@@ -160,8 +156,8 @@ function Start() {
   );
 }
 
-/** The line at the lower edge of the panel, always in the same place. */
-function Ask() {
+/** The line at the lower edge of the panel, always in the same place: also while it is looked for and shown. */
+function Ask({ busy, calm }: { busy: boolean; calm: boolean }) {
   const lang = useLang();
   const d = nanoDict[lang];
   const { problem, down, phase, ms, draft } = useNano((s) => s);
@@ -169,7 +165,16 @@ function Ask() {
   useEffect(() => void (draft && setText(draft)), [draft]);
   const field = useRef<HTMLTextAreaElement>(null);
   const form = useRef<HTMLFormElement>(null);
-  useEffect(() => field.current?.focus({ preventScroll: true }), []);
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!calm) return;
+    // What was heard wrong is given back to be corrected.
+    const heard = misheard();
+    if (heard) setText((t) => t || heard);
+    // At once when the panel opens; later only if the user is not busy with something else.
+    if (!opened.current || document.activeElement === document.body) field.current?.focus({ preventScroll: true });
+    opened.current = true;
+  }, [calm]);
   // Three lines are seen while they are written; browsers that do not grow a field by themselves are told how high it is.
   useLayoutEffect(() => {
     const el = field.current;
@@ -225,9 +230,15 @@ function Ask() {
           }}
         />
         <VoiceSwitch />
-        <button type="submit" className="nano__send" aria-label={d.send} data-tip={d.send} disabled={!text.trim()}>
-          <ArrowUp size={20} aria-hidden />
-        </button>
+        {busy && !text.trim() ? (
+          <button type="button" className="nano__send" aria-label={d.stop} data-tip={d.stop} onClick={halt}>
+            <Square size={16} fill="currentcolor" aria-hidden />
+          </button>
+        ) : (
+          <button type="submit" className="nano__send" aria-label={d.send} data-tip={d.send} disabled={!text.trim()}>
+            <ArrowUp size={20} aria-hidden />
+          </button>
+        )}
       </form>
       {down ? <p className="nano__note">{d.rules}</p> : ms !== null && phase === 'done' && <p className="nano__note">{d.understood(num(lang, ms / 1000, 1, 1))}</p>}
     </div>
@@ -317,7 +328,6 @@ function Words() {
         ) : (
           <>
             {!busy && <IconButton label={paused ? d.resume : d.pause} icon={paused ? Play : Pause} onClick={() => pause(!paused)} />}
-            <VoiceSwitch />
             {!busy && index < stops.length - 1 && <IconButton label={d.next} icon={SkipForward} onClick={skip} />}
             <IconButton label={d.stop} icon={X} onClick={() => (busy ? closeNano() : halt())} />
           </>

@@ -27,7 +27,7 @@
 .nano-wave { position: fixed; z-index: 59; width: 60px; height: 60px; margin: -30px; border: 2px solid rgb(143 190 255 / 0.9); border-radius: 50%; box-shadow: 0 0 24px rgb(108 168 255 / 0.6); pointer-events: none; }
 
 /* What was understood, before it is found. */
-.wait__got { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
+.wait__got { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .wait__got li { display: flex; align-items: center; gap: 6px; padding: 7px 14px; border: 1px solid rgb(143 190 255 / 0.45); border-radius: 999px; background: rgb(17 34 74 / 0.78); color: #f4f7ff; font-size: 15px; font-weight: 600; animation: got-in 460ms calc(var(--i) * 90ms) cubic-bezier(0.34, 1.56, 0.64, 1) both; }
 .wait__got svg { color: #8fbeff; }
 @keyframes got-in { from { opacity: 0; transform: translateY(14px) scale(0.8); } }
