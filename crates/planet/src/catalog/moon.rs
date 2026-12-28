@@ -263,7 +263,7 @@ pub const PRODUCTS: &[Product] = &[
         published: Some("2001-12"),
         coverage: "global",
         citation: "Lawrence, D. J., et al. (2002), Iron abundances on the lunar surface as measured by the Lunar Prospector gamma-ray and neutron spectrometers, J. Geophys. Res. 107(E12), 5130, doi:10.1029/2001JE001530",
-        note: "FeO, weight %. 360 rows of 720 numbers, i16 big-endian, from 90 S up and from 180 W east; the instrument sees about 45 km",
+        note: "FeO, weight % * 10. 360 rows of 720 numbers, i16 big-endian, from 90 S up and from 180 W east; the instrument sees about 45 km",
     },
     Product {
         id: "lp-titanium-2",
@@ -307,7 +307,7 @@ pub const PRODUCTS: &[Product] = &[
         published: Some("2001-12"),
         coverage: "global",
         citation: "Feldman, W. C., et al. (2001), Evidence for water ice near the lunar poles, J. Geophys. Res. 106(E10), 23231-23251, doi:10.1029/2000JE001444",
-        note: "H, ppm by weight * 10. 360 rows of 720 numbers, i16 big-endian, from 90 S up and from 180 W east. Derived from neutrons: an indirect sign of hydrogen, not of water; the instrument sees about 45 km",
+        note: "H, ppm by weight * 10; numbers below zero are noise. 360 rows of 720 numbers, i16 big-endian, from 90 S up and from 180 W east. Derived from neutrons: an indirect sign of hydrogen, not of water; the instrument sees about 45 km",
     },
     Product {
         id: "lola-sunlight-85n-60m",
