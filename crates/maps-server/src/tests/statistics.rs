@@ -280,3 +280,123 @@ async fn countries_of_the_world() {
     let l = l.clone().find(|l| l["id"] == "lands").unwrap();
     assert_eq!(l["territories"], "countries");
 }
+
+struct NoKeys;
+
+impl dataengine::Secrets for NoKeys {
+    fn seal(&self, _: &[u8]) -> anyhow::Result<Vec<u8>> {
+        anyhow::bail!("no keys here")
+    }
+    fn open(&self, _: &[u8]) -> anyhow::Result<zeroize::Zeroizing<Vec<u8>>> {
+        anyhow::bail!("no keys here")
+    }
+}
+
+/// Regions of all countries come as a file, and one country is asked for.
+#[tokio::test(flavor = "multi_thread")]
+async fn regions_of_one_country() {
+    let square = |x: f64| json!([[[[x, 50.0], [x + 1.0, 50.0], [x + 1.0, 51.0], [x, 50.0]]]]);
+    let border = |x: f64| json!({ "type": "MultiPolygon", "coordinates": square(x) });
+    let point = json!({ "type": "Point", "coordinates": [10.0, 50.0] });
+    let one = |geometry: &Value, props: Value| json!({ "type": "Feature", "geometry": geometry, "properties": props });
+    let mut all = Vec::new();
+    for (land, x) in [("DE", 10.0), ("FR", 2.0)] {
+        let whole = |id: &str, more: Value| {
+            let mut p = json!({ "id": id, "iso": land, "country": "country" });
+            p.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            one(&point, p)
+        };
+        all.push(whole(
+            land,
+            json!({ "area": 20.0, "lon": x, "lat": 50.0, "name_en": land }),
+        ));
+        all.push(whole(
+            &format!("{land}-2026"),
+            json!({ "year": 2026, "population": 300 }),
+        ));
+        for (n, name) in ["A", "B"].iter().enumerate() {
+            let iso = format!("{land}-{name}");
+            all.push(one(
+                &border(x + n as f64),
+                json!({ "id": iso, "iso": iso, "country": land, "area": 10.0,
+                "lon": x, "lat": 50.5, "name_en": name, "object": format!("r{n}1") }),
+            ));
+            all.push(one(
+                &point,
+                json!({ "id": format!("{iso}-2026"), "iso": iso, "country": land, "year": 2026,
+                "population": 100 * (n + 1) }),
+            ));
+        }
+    }
+    let json = json!({ "type": "FeatureCollection", "features": all });
+    let s = server(|d, c| {
+        c.sources = true;
+        c.mode = crate::Mode::AirGapped;
+        let file = d.join("regions.geojson");
+        std::fs::write(&file, json.to_string()).unwrap();
+        let engine = dataengine::Engine::open(dataengine::Options {
+            dir: c.engine_dir(),
+            mode: dataengine::Mode::AirGapped,
+            net: dataengine::net::Policy {
+                air_gapped: true,
+                ..Default::default()
+            },
+            secrets: std::sync::Arc::new(NoKeys),
+            geocoder: None,
+            keep: 3,
+        })
+        .unwrap();
+        let format = dataengine::definition::Format::Geojson;
+        let run = engine
+            .import_file("region-statistics", format, &file)
+            .unwrap();
+        assert_eq!((run.error, run.added), (None, 12));
+    })
+    .await;
+    let mut c = s.org("owner").await;
+    let r = c
+        .get("/api/v1/statistics/region-statistics?country=DE")
+        .await;
+    assert_eq!(r.status, 200, "{r:?}");
+    let v = r.json();
+    let units = v["units"].as_array().unwrap();
+    let codes: Vec<_> = units.iter().map(|u| u["code"].as_str().unwrap()).collect();
+    assert_eq!(codes, ["DE", "DE-A", "DE-B"]);
+    assert_eq!(
+        (&units[0]["level"], &units[1]["level"]),
+        (&json!("country"), &json!("region"))
+    );
+    assert_eq!(units[2]["values"]["population"], json!([200.0]));
+    assert_eq!(
+        (&units[2]["parent"], &units[2]["area"]),
+        (&json!("DE"), &json!(10.0))
+    );
+    assert_eq!(v["indicators"].as_array().unwrap().len(), 1);
+    let b = c
+        .get("/api/v1/statistics/region-statistics/borders?country=FR")
+        .await
+        .json();
+    let ids: Vec<_> = b["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["FR-A", "FR-B"]);
+
+    // Without a country: which ones there are.
+    let v = c.get("/api/v1/statistics/region-statistics").await.json();
+    assert_eq!(v["units"].as_array().unwrap().len(), 2);
+    for (q, status) in [
+        ("country=XX", 404),
+        ("country=de", 400),
+        ("country=DEU", 400),
+    ] {
+        let r = c
+            .get(&format!("/api/v1/statistics/region-statistics?{q}"))
+            .await;
+        assert_eq!(r.status, status, "{q}");
+    }
+}

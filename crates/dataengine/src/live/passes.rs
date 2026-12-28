@@ -91,8 +91,8 @@ pub struct Passes {
     pub outdated: Vec<u32>,
 }
 
-/// Elements, hundredths of a degree, satellite.
-type Key = (i64, [i32; 2], Option<u32>);
+/// Elements, hundredths of a degree, satellite, owner.
+type Key = (i64, [i32; 2], Option<u32>, Option<String>);
 #[derive(Default)]
 pub struct Told(Mutex<HashMap<Key, Arc<Passes>>>);
 
@@ -345,7 +345,19 @@ fn change(mut yes: f64, mut no: f64, f: impl Fn(f64) -> bool) -> f64 {
     yes
 }
 
-fn compute(all: &[&Satellite], place: [f64; 2], from: f64, ahead: f64, fetched: i64) -> Passes {
+/// Whether it is of the country; a station is that of its crews.
+fn of(s: &Satellite, owner: &str) -> bool {
+    s.owner == owner && s.kind != Kind::Station
+}
+
+fn compute(
+    all: &[&Satellite],
+    place: [f64; 2],
+    from: f64,
+    ahead: f64,
+    fetched: i64,
+    national: Option<&str>,
+) -> Passes {
     let observer = Observer::new(place);
     let mut out = Passes {
         fetched,
@@ -362,7 +374,11 @@ fn compute(all: &[&Satellite], place: [f64; 2], from: f64, ahead: f64, fetched: 
         out.satellites.push(Who {
             id: s.id,
             name: s.name.clone(),
-            kind: s.kind,
+            kind: if national.is_some_and(|c| of(s, c)) {
+                Kind::National
+            } else {
+                s.kind
+            },
         });
         let Some(constants) = constants(s).filter(|_| to - from > STEP) else {
             out.outdated.push(s.id);
@@ -384,42 +400,61 @@ fn compute(all: &[&Satellite], place: [f64; 2], from: f64, ahead: f64, fetched: 
     out
 }
 
-/// Stations and satellites of Kazakhstan. Parts of a station have its orbit: the first of them stands for all.
-fn notable(all: &[Satellite]) -> Vec<&Satellite> {
+/// Stations and satellites of a country. Parts of a station have its orbit:
+/// the first of them stands for all. Of a country with thousands, those that
+/// give internet are left out and the newest are told of.
+fn notable<'a>(all: &'a [Satellite], owner: Option<&str>) -> Vec<&'a Satellite> {
     let mut out: Vec<&Satellite> = Vec::new();
-    for s in all {
+    for s in all.iter().filter(|s| s.kind == Kind::Station) {
         let same = |o: &&Satellite| {
             (o.epoch, o.motion, o.node, o.anomaly) == (s.epoch, s.motion, s.node, s.anomaly)
         };
-        if matches!(s.kind, Kind::Station | Kind::Kazakhstan) && !out.iter().any(same) {
+        if !out.iter().any(same) {
             out.push(s);
         }
+    }
+    if let Some(owner) = owner {
+        let mut own: Vec<_> = all.iter().filter(|s| of(s, owner)).collect();
+        if own.len() > MOST {
+            own.retain(|s| s.kind != Kind::Internet);
+        }
+        // Numbers of the catalogue grow with time.
+        own.sort_by_key(|s| std::cmp::Reverse(s.id));
+        out.extend(own);
     }
     out.truncate(MOST);
     out
 }
 
 impl Core {
-    /// Over a longitude and latitude, of one satellite or of the notable ones.
-    pub fn passes(&self, id: &str, place: [f64; 2], one: Option<u32>) -> Result<Arc<Passes>> {
+    /// Over a longitude and latitude, of one satellite or of the stations and
+    /// those of an owner, by its code in the catalogue.
+    pub fn passes(
+        &self,
+        id: &str,
+        place: [f64; 2],
+        one: Option<u32>,
+        owner: Option<&str>,
+    ) -> Result<Arc<Passes>> {
         let list = self.satellites(id)?;
         let now = self.now();
         // A kilometre changes nothing that is told.
         let place = place.map(|v| (v * 100.0).round() as i32);
-        let key = (list.fetched, place, one);
+        let owner = owner.filter(|_| one.is_none());
+        let key = (list.fetched, place, one, owner.map(str::to_owned));
         let good = |p: &Passes| (0..KEPT_FOR).contains(&(now - p.from as i64));
         if let Some(p) = lock(&self.sky.passes.0).get(&key).filter(|p| good(p)) {
             return Ok(p.clone());
         }
         let (all, ahead) = match one {
-            None => (notable(&list.all), AHEAD),
+            None => (notable(&list.all, owner), AHEAD),
             Some(n) => {
                 let s = list.all.iter().find(|s| s.id == n);
                 (vec![s.ok_or(Error::NotFound)?], AHEAD_OF_ONE)
             }
         };
         let place = place.map(|v| f64::from(v) / 100.0);
-        let p = Arc::new(compute(&all, place, now as f64, ahead, list.fetched));
+        let p = Arc::new(compute(&all, place, now as f64, ahead, list.fetched, owner));
         let mut kept = lock(&self.sky.passes.0);
         if kept.len() >= KEPT {
             kept.retain(|k, p| k.0 == list.fetched && good(p));

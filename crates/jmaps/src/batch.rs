@@ -52,6 +52,9 @@ pub enum World {
     /// Public webcams that OpenStreetMap knows, out of the extracts of the
     /// countries, as a layer of the map. Nothing is downloaded.
     Webcams(crate::webcams::Webcams),
+    /// Regions of all countries with their borders, people and open numbers, as
+    /// a layer of the map. Nothing is downloaded.
+    Regions(crate::regions::Regions),
     /// Detailed relief for the overview of the world, or for a part of it
     /// (Copernicus DEM). Heights are downloaded piece by piece and deleted when
     /// they are used. After a break the same command goes on.
@@ -447,6 +450,7 @@ pub fn run(data: &Path, command: World, connect: impl Fn() -> Result<()>) -> Res
             crate::ground::pictures(data, &o)
         }
         World::Webcams(o) => crate::webcams::run(&o),
+        World::Regions(o) => crate::regions::run(data, &o),
         World::Split(o) => crate::split::run(data, &o),
         World::Plan(o) => plan(data, &o),
         World::Status => status(data),

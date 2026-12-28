@@ -1,7 +1,7 @@
 //! A run: requests, reading, the check, a new version. And who starts runs.
 
 use crate::definition::check::{MAX_BYTES, seconds};
-use crate::definition::{self, Definition, Request};
+use crate::definition::{self, Definition, Request, Territories};
 use crate::engine::{Core, Entry, json};
 use crate::formats::{self, FormatError, Limits, wms};
 use crate::model::{Object, Run, RunState, Shape, TestReport};
@@ -159,15 +159,15 @@ struct Got {
 }
 
 /// Everything the requests of one run have in common.
-struct Job<'a> {
-    core: &'a Core,
-    d: &'a Definition,
-    r: &'a Request,
-    key: Option<Zeroizing<String>>,
-    now: i64,
+pub(crate) struct Job<'a> {
+    pub core: &'a Core,
+    pub d: &'a Definition,
+    pub r: &'a Request,
+    pub key: Option<Zeroizing<String>>,
+    pub now: i64,
     /// The pictures of this day.
-    day: Option<i64>,
-    cancel: Arc<AtomicBool>,
+    pub day: Option<i64>,
+    pub cancel: Arc<AtomicBool>,
 }
 
 pub(crate) fn percent(s: &str) -> Zeroizing<String> {
@@ -183,8 +183,12 @@ pub(crate) fn percent(s: &str) -> Zeroizing<String> {
 }
 
 impl Job<'_> {
+    pub fn window_of(r: &Request) -> i64 {
+        r.window.as_deref().and_then(seconds).unwrap_or(0) as i64
+    }
+
     fn window(&self) -> i64 {
-        self.r.window.as_deref().and_then(seconds).unwrap_or(0) as i64
+        Self::window_of(self.r)
     }
 
     /// Of pictures: the one that is asked for, or the only one there is.
@@ -193,7 +197,7 @@ impl Job<'_> {
         self.day.or_else(|| raster?.fixed_day())
     }
 
-    fn url(&self, template: &str) -> String {
+    pub fn url(&self, template: &str) -> String {
         let [w, s, e, n] = self.d.bbox;
         let since = jiff::Timestamp::from_second(self.now - self.window())
             .map(|t| t.to_string())
@@ -218,7 +222,7 @@ impl Job<'_> {
         u
     }
 
-    fn get(&self, url: String, old: Option<&(Option<String>, Option<String>)>) -> Get {
+    pub fn get(&self, url: String, old: Option<&(Option<String>, Option<String>)>) -> Get {
         let headers = self.r.headers.iter();
         Get {
             url,
@@ -1137,7 +1141,8 @@ impl Core {
             return self.file_of_cells(&e, c, file, &mut || true);
         }
         // One file is one table of many: a version of it would lose the others.
-        if e.definition.statistics.is_some() {
+        let tables = |s: &crate::definition::Statistics| s.territories != Territories::Regions;
+        if e.definition.statistics.as_ref().is_some_and(tables) {
             return Err(Error::Invalid(
                 "statistics take no files, only packages".into(),
             ));

@@ -4,6 +4,7 @@ mod bulletins;
 mod cells;
 mod files;
 mod live;
+mod near;
 mod pictures;
 mod runs;
 mod versions;

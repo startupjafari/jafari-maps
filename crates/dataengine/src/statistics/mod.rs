@@ -413,7 +413,7 @@ fn object(region: usize, year: u16, prop: &str, v: f64) -> Object {
 /// The prop with the code of the territory of an object.
 pub fn key(d: &Definition) -> &'static str {
     match d.statistics.as_ref().map(|s| s.territories) {
-        Some(Territories::Countries) => "iso",
+        Some(Territories::Countries | Territories::Regions) => "iso",
         _ => "kato",
     }
 }

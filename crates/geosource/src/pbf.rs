@@ -10,7 +10,7 @@ use std::io::Read;
 use std::ops::Range;
 use std::path::Path;
 
-mod write;
+pub mod write;
 pub use write::{BlockWriter, Frame, frame, header};
 pub(crate) use write::{MAX_OBJECTS, MAX_WEIGHT};
 

@@ -20,6 +20,7 @@ fn satellite(name: &str) -> Satellite {
         anomaly: of(195.0, 270.0),
         drag: of(0.00012, 0.00001),
         designator: String::new(),
+        owner: String::new(),
     }
 }
 
@@ -101,7 +102,7 @@ const KNOWN: &[(&str, [f64; 2], &[Known])] = &[
 fn passes_are_those_other_programs_find() {
     let mut lit = 0;
     for (name, place, known) in KNOWN {
-        let p = compute(&[&satellite(name)], *place, FROM, AHEAD, 0);
+        let p = compute(&[&satellite(name)], *place, FROM, AHEAD, 0, None);
         assert_eq!(p.passes.len(), known.len(), "{name} {place:?}");
         for (p, (start, highest, end, light)) in p.passes.iter().zip(*known) {
             let near = |l: Look, time: f64, azimuth: f64, within: f64| {
@@ -138,7 +139,7 @@ fn what_hangs_over_a_place_is_always_there() {
     };
     let mut seen = 0;
     for lon in [-150.0, -90.0, -30.0, 30.0, 90.0, 150.0] {
-        let p = compute(&[&still], [lon, 40.0], FROM, AHEAD, 0);
+        let p = compute(&[&still], [lon, 40.0], FROM, AHEAD, 0, None);
         assert!(p.passes.is_empty(), "{p:?}");
         for (_, l) in &p.always {
             seen += 1;
@@ -151,10 +152,10 @@ fn what_hangs_over_a_place_is_always_there() {
 #[test]
 fn a_pass_under_way_has_its_beginning() {
     let s = satellite("station");
-    let all = compute(&[&s], [71.43, 51.13], FROM, AHEAD, 0);
+    let all = compute(&[&s], [71.43, 51.13], FROM, AHEAD, 0, None);
     let first = &all.passes[0];
     let middle = first.highest.time.floor();
-    let p = compute(&[&s], [71.43, 51.13], middle, AHEAD, 0);
+    let p = compute(&[&s], [71.43, 51.13], middle, AHEAD, 0, None);
     let (a, b) = (p.passes[0].start.unwrap(), first.start.unwrap());
     assert!((a.time - b.time).abs() < 0.2, "{a:?} {b:?}");
     assert!((p.passes[0].highest.elevation - first.highest.elevation).abs() < 0.01);
@@ -167,15 +168,22 @@ fn short_passes_are_found_and_old_elements_tell_nothing() {
     let mut shortest = f64::MAX;
     for n in 0..60 {
         let place = [71.43, 60.0 + f64::from(n) * 0.05];
-        for p in compute(&[&s], place, FROM, AHEAD, 0).passes {
+        for p in compute(&[&s], place, FROM, AHEAD, 0, None).passes {
             shortest = shortest.min(p.end.unwrap().time - p.start.unwrap().time);
         }
     }
     assert!(shortest < STEP, "{shortest}");
-    let p = compute(&[&s], [71.43, 51.13], FROM + 8.0 * DAY, AHEAD, 0);
+    let p = compute(&[&s], [71.43, 51.13], FROM + 8.0 * DAY, AHEAD, 0, None);
     assert_eq!((p.passes.len(), p.outdated.as_slice()), (0, &[1][..]));
     // As far as they are good for.
-    let p = compute(&[&s], [71.43, 51.13], FROM + 5.0 * DAY, AHEAD_OF_ONE, 0);
+    let p = compute(
+        &[&s],
+        [71.43, 51.13],
+        FROM + 5.0 * DAY,
+        AHEAD_OF_ONE,
+        0,
+        None,
+    );
     assert_eq!(p.to, s.epoch + LOW_FOR);
 }
 
@@ -192,8 +200,29 @@ fn a_station_is_told_of_once() {
         part(2, Kind::Station, 75.0),
         part(3, Kind::Station, 80.0),
         part(4, Kind::Weather, 81.0),
-        part(5, Kind::Kazakhstan, 82.0),
+        Satellite {
+            owner: "KAZ".into(),
+            ..part(5, Kind::Other, 82.0)
+        },
+        Satellite {
+            owner: "TURK".into(),
+            ..part(6, Kind::Weather, 83.0)
+        },
     ];
-    let ids: Vec<u32> = notable(&all).iter().map(|s| s.id).collect();
-    assert_eq!(ids, [1, 3, 5]);
+    let ids = |owner| {
+        let all = notable(&all, owner);
+        all.iter().map(|s| s.id).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(None), [1, 3]);
+    assert_eq!(ids(Some("KAZ")), [1, 3, 5]);
+    assert_eq!(ids(Some("TURK")), [1, 3, 6]);
+    let told = compute(
+        &notable(&all, Some("KAZ")),
+        [71.4, 51.1],
+        FROM,
+        AHEAD,
+        0,
+        Some("KAZ"),
+    );
+    assert_eq!(told.satellites[2].kind, Kind::National);
 }

@@ -27,6 +27,7 @@ mod nano;
 mod net;
 mod outbox;
 mod pool;
+pub mod regions;
 mod routes;
 mod serve;
 mod shown;
@@ -93,6 +94,8 @@ struct App {
     source_pool: Pool,
     /// Draws pictures of models.
     picture_pool: Pool,
+    /// Pictures the outside is asked for: whoever waits there keeps nobody else.
+    near_pool: Pool,
     /// Puts tiles of the world together.
     tile_pool: Pool,
     hash_permits: Arc<Semaphore>,
@@ -343,6 +346,7 @@ pub async fn start(config: Config) -> anyhow::Result<Handle> {
             l.search_queue,
             l.search_timeout,
         )?,
+        near_pool: Pool::new("near", 6, 256, l.route_timeout)?,
         picture_pool: Pool::new("pictures", (cores / 2).clamp(1, 4), 512, l.route_timeout)?,
         world_tiles: Arc::new(world::tiles::TileCache::new(config.state_dir.join("world"))),
         tile_pool: Pool::new("tiles", (cores / 2).clamp(1, 4), 512, l.route_timeout)?,

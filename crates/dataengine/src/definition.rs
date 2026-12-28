@@ -369,6 +369,10 @@ pub enum Territories {
     /// Tables of the World Bank, `csv` in a ZIP; `sheet` is the code of the
     /// indicator.
     Countries,
+    /// Regions of all countries: no tables, a file that `jmaps world regions`
+    /// makes. An object without a year is a region with its border, one with a
+    /// year has the values of it; the category is the country.
+    Regions,
 }
 
 impl Territories {

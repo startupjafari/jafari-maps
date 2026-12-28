@@ -6,9 +6,10 @@ const ru = {
   group: 'Движется сейчас',
   satellites: 'Спутники',
   aircraft: 'Самолёты',
+  country: 'Чьи спутники выделить',
   off: { satellites: 'Убрать спутники', aircraft: 'Убрать самолёты' },
-  kinds: { station: 'Станции', kazakhstan: 'Казахстан', navigation: 'Навигация', weather: 'Погода', internet: 'Интернет', other: 'Другие' },
-  one: { station: 'Космическая станция', kazakhstan: 'Спутник Казахстана', navigation: 'Навигационный спутник', weather: 'Метеоспутник', internet: 'Спутник связи и интернета', other: 'Спутник', aircraft: 'Самолёт', military: 'Военный самолёт' },
+  kinds: { station: 'Станции', national: 'Страны', navigation: 'Навигация', weather: 'Погода', internet: 'Интернет', other: 'Другие' },
+  one: { station: 'Космическая станция', national: 'Спутник страны', navigation: 'Навигационный спутник', weather: 'Метеоспутник', internet: 'Спутник связи и интернета', other: 'Спутник', aircraft: 'Самолёт', military: 'Военный самолёт' },
   onMap: (n: number) => plural('ru', n, { one: 'спутник', few: 'спутника', other: 'спутников' }),
   heard: (n: number) => plural('ru', n, { one: 'самолёт', few: 'самолёта', other: 'самолётов' }),
   press: 'Нажмите на спутник, чтобы узнать о нём.',
@@ -72,9 +73,10 @@ const kk: FlyersDict = {
   group: 'Қазір қозғалыста',
   satellites: 'Жерсеріктер',
   aircraft: 'Ұшақтар',
+  country: 'Қай елдің жерсеріктерін ерекшелеу керек',
   off: { satellites: 'Жерсеріктерді алып тастау', aircraft: 'Ұшақтарды алып тастау' },
-  kinds: { station: 'Станциялар', kazakhstan: 'Қазақстан', navigation: 'Навигация', weather: 'Ауа райы', internet: 'Интернет', other: 'Басқалары' },
-  one: { station: 'Ғарыш станциясы', kazakhstan: 'Қазақстан жерсерігі', navigation: 'Навигациялық жерсерік', weather: 'Метеожерсерік', internet: 'Байланыс және интернет жерсерігі', other: 'Жерсерік', aircraft: 'Ұшақ', military: 'Әскери ұшақ' },
+  kinds: { station: 'Станциялар', national: 'Елдікі', navigation: 'Навигация', weather: 'Ауа райы', internet: 'Интернет', other: 'Басқалары' },
+  one: { station: 'Ғарыш станциясы', national: 'Елдің жерсерігі', navigation: 'Навигациялық жерсерік', weather: 'Метеожерсерік', internet: 'Байланыс және интернет жерсерігі', other: 'Жерсерік', aircraft: 'Ұшақ', military: 'Әскери ұшақ' },
   onMap: (n) => plural('kk', n, { other: 'жерсерік' }),
   heard: (n) => plural('kk', n, { other: 'ұшақ' }),
   press: 'Жерсерік туралы білу үшін оны басыңыз.',
@@ -137,9 +139,10 @@ const en: FlyersDict = {
   group: 'Moving now',
   satellites: 'Satellites',
   aircraft: 'Aircraft',
+  country: 'Whose satellites to highlight',
   off: { satellites: 'Remove satellites', aircraft: 'Remove aircraft' },
-  kinds: { station: 'Stations', kazakhstan: 'Kazakhstan', navigation: 'Navigation', weather: 'Weather', internet: 'Internet', other: 'Others' },
-  one: { station: 'Space station', kazakhstan: 'Satellite of Kazakhstan', navigation: 'Navigation satellite', weather: 'Weather satellite', internet: 'Communications satellite', other: 'Satellite', aircraft: 'Aircraft', military: 'Military aircraft' },
+  kinds: { station: 'Stations', national: 'Of a country', navigation: 'Navigation', weather: 'Weather', internet: 'Internet', other: 'Others' },
+  one: { station: 'Space station', national: 'Satellite of a country', navigation: 'Navigation satellite', weather: 'Weather satellite', internet: 'Communications satellite', other: 'Satellite', aircraft: 'Aircraft', military: 'Military aircraft' },
   onMap: (n) => plural('en', n, { one: 'satellite', other: 'satellites' }),
   heard: (n) => plural('en', n, { one: 'aircraft', other: 'aircraft' }),
   press: 'Press a satellite to learn about it.',
@@ -224,6 +227,10 @@ const OWNERS: Record<string, Three> = {
   GRSA: ['Грекия және Сауд Арабиясы', 'Греция и Саудовская Аравия', 'Greece and Saudi Arabia'],
   TMMC: ['Түрікменстан және Монако', 'Туркменистан и Монако', 'Turkmenistan and Monaco'],
 };
+/** The code of a country in SATCAT; `null`: it has no satellites there. */
+export const ownerCode = (country: string): string | null => [...COUNTRIES].find(([, c]) => c === country)?.[0] ?? null;
+export const ownerCountry = (code: string): string | null => COUNTRIES.get(code) ?? null;
+
 /** Whose it is, by its code in SATCAT; nothing for a code that says nothing. */
 export function ownerName(code: string | null, l: Language): string | null {
   if (!code || code === 'TBD' || code === 'UNK') return null;

@@ -24,10 +24,9 @@ const AIRCRAFT: &str = "adsb-lol-aircraft";
 const SHIPS: [&str; 2] = ["aishub-ships", "digitraffic-ships"];
 const STORMS: &str = "noaa-magnetic-storms";
 /// In the order of the numbers in the answer.
-const KINDS: [Kind; 6] = [
+const KINDS: [Kind; 5] = [
     Kind::Other,
     Kind::Station,
-    Kind::Kazakhstan,
     Kind::Navigation,
     Kind::Weather,
     Kind::Internet,
@@ -79,12 +78,23 @@ pub async fn satellites(
             return Ok(a.clone());
         }
         let kind = |k: Kind| KINDS.iter().position(|x| *x == k).unwrap_or(0);
+        // Codes of the catalogue, once each.
+        let mut owners: Vec<&str> = list.all.iter().map(|s| s.owner.as_str()).collect();
+        owners.sort_unstable();
+        owners.dedup();
+        let owner: Vec<_> = list
+            .all
+            .iter()
+            .map(|s| owners.binary_search(&s.owner.as_str()).unwrap_or(0))
+            .collect();
         let a = Answer::new(
             &json!({
                 "fetched": time(list.fetched),
                 "fresh_for": s.fresh_for,
                 "source": source(&s),
                 "kinds": KINDS,
+                "owners": owners,
+                "owner": owner,
                 "names": list.all.iter().map(|s| &s.name).collect::<Vec<_>>(),
                 "kind": list.all.iter().map(|s| kind(s.kind)).collect::<Vec<_>>(),
                 "orbits": list.all.iter().map(|s| (
@@ -124,6 +134,8 @@ pub struct Over {
     lat: f64,
     /// Number in the catalogue.
     satellite: Option<u32>,
+    /// Code of an owner in it: its satellites are told of beside the stations.
+    owner: Option<String>,
 }
 
 fn look(l: &Look) -> Value {
@@ -146,9 +158,15 @@ pub async fn passes(
     }
     let answer = work(&app, move |app| {
         let s = app.shown_source(SATELLITES, &p)?;
-        let told = app
-            .engine()?
-            .passes(SATELLITES, [q.lon, q.lat], q.satellite)?;
+        if q.owner
+            .as_ref()
+            .is_some_and(|o| o.is_empty() || o.len() > 8)
+        {
+            return Err(ApiError::bad_request("owner is a code of the catalogue"));
+        }
+        let told =
+            app.engine()?
+                .passes(SATELLITES, [q.lon, q.lat], q.satellite, q.owner.as_deref())?;
         let who = |id: u32| told.satellites.iter().find(|w| w.id == id);
         let with = |id: u32, more: Value| {
             let mut v = json!(who(id));

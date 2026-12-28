@@ -92,10 +92,10 @@ impl Answer {
 
 /// What the values are of, as it is told to the client.
 struct Place {
-    code: &'static str,
+    code: String,
     level: &'static str,
-    parent: Option<&'static str>,
-    names: &'static Names,
+    parent: Option<String>,
+    names: Names,
     at: [f64; 2],
     /// The border on the map as an object of it.
     object: Option<String>,
@@ -105,10 +105,10 @@ struct Place {
 fn places(of: Territories) -> &'static [Place] {
     static REGIONS: LazyLock<Vec<Place>> = LazyLock::new(|| {
         let one = |r: &'static dataengine::statistics::regions::Region| Place {
-            code: r.code,
+            code: r.code.into(),
             level: r.level.id(),
-            parent: r.parent().map(|p| p.code),
-            names: &r.names,
+            parent: r.parent().map(|p| p.code.into()),
+            names: r.names.clone(),
             at: r.at,
             object: Some(format!("r{}", r.osm)),
         };
@@ -118,10 +118,10 @@ fn places(of: Territories) -> &'static [Place] {
         let one = |c: &'static countries::Country| {
             let world = c.code == countries::WORLD;
             Place {
-                code: c.code,
+                code: c.code.into(),
                 level: if world { "world" } else { "country" },
-                parent: (!world).then_some(countries::WORLD),
-                names: &c.names,
+                parent: (!world).then(|| countries::WORLD.into()),
+                names: c.names.clone(),
                 at: c.at[0],
                 object: None,
             }
@@ -131,6 +131,8 @@ fn places(of: Territories) -> &'static [Place] {
     match of {
         Territories::Kato => &REGIONS,
         Territories::Countries => &COUNTRIES,
+        // These come with the data: [`parts`].
+        Territories::Regions => &[],
     }
 }
 
@@ -261,7 +263,7 @@ fn outlines(d: &Dataset) -> Value {
         let shape: Vec<_> = at.flat_map(|a| lands.outline(a)).collect();
         // A state too small for the overview lies in the outline of another.
         let own = taken.insert(std::ptr::from_ref(*shape.first()?));
-        own.then(|| feature(p.code, p.level, shape.into_iter()))
+        own.then(|| feature(&p.code, p.level, shape.into_iter()))
     });
     json!({ "type": "FeatureCollection", "features": features.collect::<Vec<_>>() })
 }
@@ -432,9 +434,8 @@ fn derive(n: &Derived, of: &Values, people: &Values, areas: &[Option<f64>]) -> V
     of.iter().filter_map(one).collect()
 }
 
-fn indicator(d: &Definition, id: &str, v: &Values) -> Option<Value> {
+fn indicator(d: &Definition, id: &str, v: &Values, all: &[Place]) -> Option<Value> {
     let s = d.statistics.as_ref()?;
-    let all = places(s.territories);
     let years: BTreeSet<i64> = v.keys().map(|k| k.1).collect();
     let levels: BTreeSet<&str> = v.keys().map(|k| all[k.0].level).collect();
     let mut out = if let Some(n) = s.derived.iter().find(|n| n.id == id) {
@@ -459,13 +460,18 @@ fn indicator(d: &Definition, id: &str, v: &Values) -> Option<Value> {
     Some(out)
 }
 
-fn collect(d: &Definition, objects: &[Object], areas: &[Option<f64>]) -> Vec<(String, Values)> {
+fn collect(
+    d: &Definition,
+    objects: &[Object],
+    places: &[Place],
+    areas: &[Option<f64>],
+) -> Vec<(String, Values)> {
     let Some(s) = &d.statistics else {
         return Vec::new();
     };
     let key = dataengine::statistics::key(d);
-    let places = places(s.territories).iter().enumerate();
-    let places: BTreeMap<&str, usize> = places.map(|(i, r)| (r.code, i)).collect();
+    let places = places.iter().enumerate();
+    let places: BTreeMap<&str, usize> = places.map(|(i, r)| (&*r.code, i)).collect();
     let mut all: BTreeMap<&str, Values> = BTreeMap::new();
     for o in objects {
         let code = o.props.get(key).and_then(Value::as_str);
@@ -499,14 +505,15 @@ fn collect(d: &Definition, objects: &[Object], areas: &[Option<f64>]) -> Vec<(St
 fn answer(
     s: &SourceState,
     objects: &[Object],
-    land: &Land,
+    places: &[Place],
+    areas: &[Option<f64>],
     d: Option<&Dataset>,
 ) -> ApiResult<Value> {
     let def = &s.definition;
-    let all = collect(def, objects, &land.areas);
+    let all = collect(def, objects, places, areas);
     let indicators: Vec<Value> = all
         .iter()
-        .filter_map(|(id, v)| indicator(def, id, v))
+        .filter_map(|(id, v)| indicator(def, id, v, places))
         .collect();
     let years: Vec<Vec<i64>> = all
         .iter()
@@ -515,7 +522,7 @@ fn answer(
             y.into_iter().collect()
         })
         .collect();
-    let units: Vec<Value> = places(territories(def))
+    let units: Vec<Value> = places
         .iter()
         .enumerate()
         .map(|(i, r)| {
@@ -533,7 +540,7 @@ fn answer(
                 "names": r.names,
                 "at": r.at,
                 "object": r.object,
-                "area": land.areas.get(i).copied().flatten().map(|a| (a * 10.0).round() / 10.0),
+                "area": areas.get(i).copied().flatten().map(|a| (a * 10.0).round() / 10.0),
                 "values": values,
             })
         })
@@ -564,6 +571,115 @@ fn answer(
 #[derive(Deserialize)]
 pub struct Params {
     dataset: Option<String>,
+    /// Of the regions of the world: two letters. Without it the countries
+    /// themselves are told of.
+    country: Option<String>,
+}
+
+/// The regions of one country, or the countries that have some, with what is
+/// known of them.
+struct Parts {
+    places: Vec<Place>,
+    /// Square kilometres of land.
+    areas: Vec<Option<f64>>,
+    objects: Vec<Object>,
+}
+
+fn parts(app: &App, toll: &Toll, source: &str, country: Option<&str>) -> ApiResult<Parts> {
+    if country.is_some_and(|c| c.len() != 2 || !c.bytes().all(|b| b.is_ascii_uppercase())) {
+        return Err(ApiError::bad_request("country is two capital letters"));
+    }
+    const OF_ALL: &str = "country";
+    let query = dataengine::Query {
+        categories: std::iter::once(OF_ALL)
+            .chain(country)
+            .map(Into::into)
+            .collect(),
+        limit: usize::MAX,
+        ..Default::default()
+    };
+    let (mut objects, _) = app.engine()?.query(source, &query).map_err(|e| match e {
+        dataengine::Error::NotFound => ApiError::not_found(),
+        e => ApiError::internal(e),
+    })?;
+    toll.pay_objects(app, objects.len() as u64);
+    let text = |o: &Object, k: &str| o.props.get(k).and_then(Value::as_str).map(str::to_owned);
+    let number = |o: &Object, k: &str| o.props.get(k).and_then(Value::as_f64);
+    if let Some(c) = country {
+        let other = |o: &Object| {
+            o.category.as_deref() == Some(OF_ALL) && text(o, "iso").as_deref() != Some(c)
+        };
+        objects.retain(|o| !other(o));
+    }
+    let (mut places, mut areas) = (Vec::new(), Vec::new());
+    for o in objects.iter().filter(|o| !o.props.contains_key("year")) {
+        let Some(code) = text(o, "iso") else { continue };
+        let whole = o.category.as_deref() == Some(OF_ALL);
+        places.push(Place {
+            code,
+            level: if whole { "country" } else { "region" },
+            parent: country.filter(|_| !whole).map(Into::into),
+            names: o.names.clone(),
+            at: [
+                number(o, "lon").unwrap_or(0.0),
+                number(o, "lat").unwrap_or(0.0),
+            ],
+            object: text(o, "object"),
+        });
+        areas.push(number(o, "area"));
+    }
+    if country.is_some() && places.len() < 2 {
+        return Err(ApiError::not_found());
+    }
+    Ok(Parts {
+        places,
+        areas,
+        objects,
+    })
+}
+
+fn outlines_of(p: &Parts) -> Value {
+    use dataengine::Shape;
+    let features = p.objects.iter().filter_map(|o| {
+        let rings = match &o.geometry {
+            Shape::MultiPolygon(m) => json!(m),
+            Shape::Polygon(p) => json!([p]),
+            _ => return None,
+        };
+        Some(json!({
+            "type": "Feature",
+            "id": o.props.get("iso")?,
+            "properties": { "level": "region" },
+            "geometry": { "type": "MultiPolygon", "coordinates": rings },
+        }))
+    });
+    json!({ "type": "FeatureCollection", "features": features.collect::<Vec<_>>() })
+}
+
+/// The answer for the regions of the world; `borders` or values.
+fn of_regions(
+    app: &App,
+    toll: &Toll,
+    s: &SourceState,
+    country: Option<&str>,
+    borders: bool,
+) -> ApiResult<Arc<Answer>> {
+    let of = (&s.definition, &s.current, country, borders);
+    let text = serde_json::to_vec(&of).map_err(ApiError::internal)?;
+    let key = blake3::hash(&text).to_hex().to_string();
+    if let Some(a) = lock(&app.statistics.values).get(&key) {
+        return Ok(a);
+    }
+    toll.open(app)?;
+    let p = parts(app, toll, &s.definition.id, country)?;
+    let v = if borders {
+        outlines_of(&p)
+    } else {
+        answer(s, &p.objects, &p.places, &p.areas, None)?
+    };
+    let a = Answer::new(&v, None)?;
+    lock(&app.statistics.values).put(key, a.clone());
+    Ok(a)
 }
 
 /// The source, if it has statistics and may be seen, and the dataset.
@@ -582,6 +698,7 @@ fn asked(
         Territories::Kato => dataset(app, id, "KZ")?,
         // Of a single country there is no map of all.
         Territories::Countries => maps(app, id, None)?.world.map(|w| w.base.clone()),
+        Territories::Regions => None,
     };
     Ok((s, d))
 }
@@ -595,9 +712,15 @@ pub async fn values(
     headers: HeaderMap,
 ) -> ApiResult<Response> {
     let toll = app.toll(&p, ip.0);
+    let country = q.country.clone();
     let (shared, id) = (app.clone(), source.clone());
     let look = move || asked(&shared, &p, &id, &q);
     let (s, d) = app.source_pool.run(look).await??;
+    if territories(&s.definition) == Territories::Regions {
+        let shared = app.clone();
+        let work = move || of_regions(&shared, &toll, &s, country.as_deref(), false);
+        return Ok(app.source_pool.run(work).await??.send(&headers));
+    }
     let land = land(&app, d.as_ref(), territories(&s.definition), &toll).await?;
     let shared = app.clone();
     app.source_pool
@@ -623,7 +746,16 @@ pub async fn values(
                 e => ApiError::internal(e),
             })?;
             toll.pay_objects(&app, objects.len() as u64);
-            let a = Answer::new(&answer(&s, &objects, &land, d.as_deref())?, None)?;
+            let a = Answer::new(
+                &answer(
+                    &s,
+                    &objects,
+                    places(territories(&s.definition)),
+                    &land.areas,
+                    d.as_deref(),
+                )?,
+                None,
+            )?;
             lock(&app.statistics.values).put(key, a.clone());
             Ok(a.send(&headers))
         })
@@ -639,9 +771,15 @@ pub async fn borders(
     headers: HeaderMap,
 ) -> ApiResult<Response> {
     let toll = app.toll(&p, ip.0);
+    let country = q.country.clone();
     let shared = app.clone();
     let look = move || asked(&shared, &p, &source, &q);
     let (s, d) = app.source_pool.run(look).await??;
+    if territories(&s.definition) == Territories::Regions {
+        let shared = app.clone();
+        let work = move || of_regions(&shared, &toll, &s, country.as_deref(), true);
+        return Ok(app.source_pool.run(work).await??.send(&headers));
+    }
     let land = land(&app, d.as_ref(), territories(&s.definition), &toll).await?;
     Ok(land.borders.send(&headers))
 }

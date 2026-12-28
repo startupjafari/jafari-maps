@@ -8,7 +8,7 @@ const pass = (o: object) => ({ id: 25544, name: 'ISS (ZARYA)', kind: 'station', 
 
 describe('passes', () => {
   it('leaves out what is broken and promises no sight without light', () => {
-    const p = readPasses({ to: '2026-12-28T00:00:00Z', passes: [pass({}), pass({ highest: null }), pass({ eye: true }), 7], always: [{ id: 1, name: 'KAZSAT-3', kind: 'kazakhstan', azimuth: 190, elevation: 31 }, {}], outdated: null });
+    const p = readPasses({ to: '2026-12-28T00:00:00Z', passes: [pass({}), pass({ highest: null }), pass({ eye: true }), 7], always: [{ id: 1, name: 'KAZSAT-3', kind: 'national', azimuth: 190, elevation: 31 }, {}], outdated: null });
     expect(p.passes.map((x) => x.eye)).toEqual([false, false]);
     expect(p.always.map((x) => x.elevation)).toEqual([31]);
     expect(readPasses(null)).toMatchObject({ passes: [], always: [], outdated: [], source: null });

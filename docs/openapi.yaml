@@ -1253,6 +1253,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/StatisticsSource'
         - $ref: '#/components/parameters/DatasetQuery'
+        - { name: country, in: query, description: 'Только для territories = regions: две заглавные буквы ISO 3166-1 — области этой страны. Без него — сами страны, у которых они есть.', schema: { type: string, pattern: '^[A-Z]{2}$' } }
         - $ref: '#/components/parameters/IfNoneMatch'
       responses:
         '200':
@@ -1283,6 +1284,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/StatisticsSource'
         - $ref: '#/components/parameters/DatasetQuery'
+        - { name: country, in: query, description: 'Только для territories = regions: две заглавные буквы ISO 3166-1 — области этой страны. Без него — сами страны, у которых они есть.', schema: { type: string, pattern: '^[A-Z]{2}$' } }
         - $ref: '#/components/parameters/IfNoneMatch'
       responses:
         '200':
@@ -3030,7 +3032,7 @@ paths:
       summary: Когда спутники пролетят над местом
       description: >-
         Расчёт по SGP4 из тех же элементов орбит, без преломления света и без учёта рельефа и домов. Без `satellite` — космические
-        станции (одна запись на станцию) и спутники Казахстана на 48 часов вперёд, с ним — этот спутник на 5 суток. Элементы
+        станции (одна запись на станцию) и спутники владельца `owner` на 48 часов вперёд, с ним — этот спутник на 5 суток. Элементы
         низких орбит годятся 7 суток, остальных — 30: дальше ничего не рассчитывается. Место округляется до сотых долей градуса,
         ответ хранится 10 минут.
       x-scope: "search"
@@ -3042,6 +3044,7 @@ paths:
         - { name: lon, in: query, required: true, schema: { type: number, minimum: -180, maximum: 180 } }
         - { name: lat, in: query, required: true, schema: { type: number, minimum: -90, maximum: 90 } }
         - { name: satellite, in: query, description: Номер в каталоге NORAD., schema: { type: integer, minimum: 0 } }
+        - { name: owner, in: query, description: 'Код владельца SATCAT, например KAZ или PRC; без него — только станции.', schema: { type: string, maxLength: 8 } }
       responses:
         '200':
           description: Готово
@@ -4889,13 +4892,13 @@ components:
             type: object
             required: [code, level, parent, names, at, object, area, values]
             properties:
-              code: { type: string, description: 'Код КАТО; у стран мира — ISO 3166-1 alpha-3, WLD — весь мир.' }
+              code: { type: string, description: 'Код КАТО; у стран мира — ISO 3166-1 alpha-3, WLD — весь мир; у областей любой страны — ISO 3166-2, у самой страны — alpha-2.' }
               level: { type: string, enum: [world, country, region, city, district] }
               parent: { type: [string, 'null'] }
               names: { $ref: '#/components/schemas/Texts' }
               at: { type: array, items: { type: number }, description: 'Точка внутри: долгота, широта.' }
               object: { type: [string, 'null'], description: 'Граница как объект карты; у стран мира — null.' }
-              area: { type: [number, 'null'], description: 'км²; у области — сумма её районов.' }
+              area: { type: [number, 'null'], description: 'км²; у области Казахстана — сумма её районов, у областей любой страны — суша без моря.' }
               values:
                 type: object
                 description: 'По показателю — значения в порядке его years.'
@@ -4960,7 +4963,7 @@ components:
         version: { type: [string, 'null'], description: Меняется вместе с объектами слоя. }
         same_event: { type: [string, 'null'], description: 'Только у источников: в слоях с одним и тем же словом бывают записи об одних и тех же событиях.' }
         statistics: { type: boolean, description: 'Значения по территориям: слой берут из /statistics/{source}, а не отметками.' }
-        territories: { type: [string, 'null'], enum: [kato, countries, null], description: 'Чьи это значения: частей Казахстана или стран мира.' }
+        territories: { type: [string, 'null'], enum: [kato, countries, regions, null], description: 'Чьи это значения: частей Казахстана, стран мира или областей любой страны.' }
         readiness: { type: string, enum: [needs_agreement, unavailable], description: Источник получить нельзя; причина — в reason. }
         reason: { $ref: '#/components/schemas/Texts' }
         raster:
@@ -5024,14 +5027,16 @@ components:
         notice: { type: string }
     Satellites:
       type: object
-      required: [fetched, fresh_for, source, kinds, names, kind, orbits]
+      required: [fetched, fresh_for, source, kinds, names, kind, owners, owner, orbits]
       properties:
         fetched: { type: string, format: date-time, description: Когда сервер получил элементы орбит. }
         fresh_for: { type: integer }
         source: { $ref: '#/components/schemas/LiveSource' }
-        kinds: { type: array, items: { type: string, enum: [other, station, kazakhstan, navigation, weather, internet] } }
+        kinds: { type: array, items: { type: string, enum: [other, station, navigation, weather, internet] } }
         names: { type: array, items: { type: string } }
-        kind: { type: array, items: { type: integer }, description: 'Номера в `kinds`; определены по названиям и владельцу.' }
+        kind: { type: array, items: { type: integer }, description: 'Номера в `kinds`; определены по названиям.' }
+        owners: { type: array, items: { type: string }, description: 'Коды владельцев SATCAT: страны и организации; пустой — не указан.' }
+        owner: { type: array, items: { type: integer }, description: 'Номера в `owners`, порядок — как в `names`.' }
         orbits:
           type: array
           description: 'Номер NORAD, эпоха (секунды с 1970), оборотов в сутки, эксцентриситет, наклонение, восходящий узел, перигей, средняя аномалия (градусы), B*. Порядок — как в `names`.'

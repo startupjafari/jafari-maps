@@ -5,12 +5,14 @@ import { timeOf } from './freshness';
 import { isObject } from './storage';
 
 /** What flies: `/api/v1/live`, docs/API.md. */
-export const SAT_KINDS = ['station', 'kazakhstan', 'navigation', 'weather', 'internet', 'other'] as const;
+export const SAT_KINDS = ['station', 'national', 'navigation', 'weather', 'internet', 'other'] as const;
 export type SatKind = (typeof SAT_KINDS)[number];
 export interface Satellite {
   id: number;
   name: string;
   kind: SatKind;
+  /** Code of the owner in the catalogue; empty: it does not tell. */
+  owner: string;
   orbit: Omit<SatelliteOrbit, 'color' | 'large'>;
 }
 export interface Satellites {
@@ -67,15 +69,18 @@ export const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 export function readSatellites(v: unknown): Satellites {
   const o = isObject(v) ? v : {};
-  const [kinds, names, kind] = [list(o.kinds), list(o.names), list(o.kind)];
+  const [kinds, names, kind, owners, owner] = [list(o.kinds), list(o.names), list(o.kind), list(o.owners), list(o.owner)];
   const all = list(o.orbits).flatMap((row, i): Satellite[] => {
     const n = list(row).map(Number);
     if (n.length < 9 || !n.every(Number.isFinite)) return [];
     const [key, epoch, motion, eccentricity, inclination, node, perigee, anomaly, drag] = n as [number, number, number, number, number, number, number, number, number];
-    return [{ id: key, name: text(names[i]) ?? String(key), kind: SAT_KINDS.find((k) => k === kinds[Number(kind[i])]) ?? 'other', orbit: { key, epoch, motion, eccentricity, inclination, node, perigee, anomaly, drag } }];
+    return [{ id: key, name: text(names[i]) ?? String(key), kind: SAT_KINDS.find((k) => k === kinds[Number(kind[i])]) ?? 'other', owner: text(owners[Number(owner[i])]) ?? '', orbit: { key, epoch, motion, eccentricity, inclination, node, perigee, anomaly, drag } }];
   });
   return { fetched: timeOf(o.fetched), source: readSource(o.source), all, byId: new Map(all.map((s) => [s.id, s])) };
 }
+
+/** Those of the country are of one kind, whatever they do; a station stays a station. */
+export const kindFor = (s: Pick<Satellite, 'kind' | 'owner'>, country: string): SatKind => (s.kind !== 'station' && s.owner === country ? 'national' : s.kind);
 
 export function readFacts(v: unknown): SatelliteFacts {
   const o = isObject(v) ? v : {};

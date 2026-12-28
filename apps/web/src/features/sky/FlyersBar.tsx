@@ -1,17 +1,18 @@
-import { Button, IconButton } from '@jafari/maps-ui';
+import { Button, IconButton, Select } from '@jafari/maps-ui';
+import { useMemo } from 'react';
 import { Plane, Satellite, Ship, X } from 'lucide-react';
 import { useLang, useT } from '../../i18n';
-import { type FlyersDict, flyersDict } from '../../i18n/flyers';
+import { type FlyersDict, flyersDict, ownerCountry, ownerName } from '../../i18n/flyers';
 import { num } from '../../i18n/plural';
 import { KEY_PAGE, shipsDict } from '../../i18n/ships';
 import type { ApiError } from '../../lib/api';
 import type { Missing } from '../../lib/ships';
-import { SAT_KINDS } from '../../lib/flyers';
+import { kindFor, SAT_KINDS } from '../../lib/flyers';
 import { relative } from '../../lib/freshness';
 import { toggleSky, useNav } from '../../lib/nav';
 import { useMap } from '../../map/controller';
 import { useNow } from '../layers/Fresh';
-import { SAT_COLORS, toggleKind, useSky } from './store';
+import { SAT_COLORS, sky, toggleKind, useSky } from './store';
 import './sky.css';
 
 export const why = (e: ApiError, c: FlyersDict) => (c.why as Record<string, string>)[e.code] ?? c.why.other;
@@ -33,23 +34,36 @@ function OfSatellites() {
   const lang = useLang();
   const c = flyersDict[lang];
   useNow();
-  const { satellites: s, noSatellites: error, hidden } = useSky((x) => x);
+  const { satellites: s, noSatellites: error, hidden, country } = useSky((x) => x);
+  const counts = useMemo(() => {
+    const n = new Map(SAT_KINDS.map((k) => [k, 0]));
+    for (const x of s?.all ?? []) n.set(kindFor(x, country), n.get(kindFor(x, country))! + 1);
+    return n;
+  }, [s, country]);
+  const countries = useMemo(
+    () =>
+      [...new Set(s?.all.map((x) => x.owner).filter((o) => ownerCountry(o)))]
+        .map((value) => ({ value, label: ownerName(value, lang)! }))
+        .sort((a, b) => a.label.localeCompare(b.label, lang)),
+    [s, lang],
+  );
   return (
     <section className="over" aria-label={c.satellites}>
-      <Head icon={Satellite} title={s ? c.onMap(s.all.filter((x) => !hidden.includes(x.kind)).length) : c.satellites} off={c.off.satellites} onOff={() => toggleSky('satellites')} />
+      <Head icon={Satellite} title={s ? c.onMap(SAT_KINDS.reduce((n, k) => n + (hidden.includes(k) ? 0 : counts.get(k)!), 0)) : c.satellites} off={c.off.satellites} onOff={() => toggleSky('satellites')} />
       {s && (
         <div className="quantities sky-kinds" role="group" aria-label={c.satellites}>
           {SAT_KINDS.map((k) => (
             <button key={k} type="button" aria-pressed={!hidden.includes(k)} onClick={() => toggleKind(k)}>
               <span>
                 <i style={{ background: SAT_COLORS[k] }} aria-hidden />
-                {c.kinds[k]}
+                {k === 'national' ? ownerName(country, lang) : c.kinds[k]}
               </span>
-              <strong className="jm-num">{num(lang, s.all.reduce((n, x) => n + Number(x.kind === k), 0))}</strong>
+              <strong className="jm-num">{num(lang, counts.get(k)!)}</strong>
             </button>
           ))}
         </div>
       )}
+      {countries.length > 0 && <Select label={c.country} value={country} options={countries} onChange={(v) => sky.set({ country: v })} />}
       <p className="muted small sky-said" role="status">
         {s ? `${s.fetched !== null ? c.computed(relative(s.fetched, t, lang)) : ''} ${c.press}`.trim() : error ? why(error, c) : c.loading}
       </p>

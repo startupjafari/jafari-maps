@@ -987,8 +987,12 @@ pub fn source_layer(s: &SourceState, theme: Option<&Theme>) -> Value {
         "legend": legend,
     });
     if let Some(r) = d.raster.as_ref().filter(|_| v["raster"].is_object())
-        && let Some(detail) = dataengine::formats::wms::detail(r, d.bbox)
+        && let Some(mut detail) = dataengine::formats::wms::detail(r, d.bbox)
     {
+        // The others come when the map asks for them.
+        if s.anywhere {
+            detail.bbox = d.bbox;
+        }
         v["raster"]["detail"] = json!(detail);
     }
     // Of a file: what it has. The map must not ask for more.

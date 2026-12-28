@@ -500,23 +500,28 @@ impl Cells {
 impl Statistics {
     fn check(&self, d: &Definition, all: bool) -> Check {
         let bad = |what: &str| Err(format!("statistics: {what}"));
+        let made = self.territories == Territories::Regions;
         let countries = self.territories == Territories::Countries;
         let (format, key) = match self.territories {
             Territories::Kato => (Format::Xlsx, "kato"),
             Territories::Countries => (Format::Csv, "iso"),
+            Territories::Regions => (Format::Geojson, "iso"),
         };
         let r = d.request.as_ref().filter(|r| r.format == format);
         let steady = |r: &&Request| r.paging.is_none() && !r.urls.iter().any(|u| u.contains('{'));
-        let Some(r) = r.filter(steady) else {
-            return bad("only for fixed addresses of the format xlsx, of countries csv");
+        let addresses = match r.filter(steady) {
+            Some(r) if !made => r.urls.len(),
+            None if made && d.request.is_none() => self.tables.len(),
+            None if made => return bad("regions of the world come as a file"),
+            _ => return bad("only for fixed addresses of the format xlsx, of countries csv"),
         };
-        if r.urls.len() != self.tables.len() || self.derived.len() > 32 {
+        if addresses != self.tables.len() || self.derived.len() > 32 {
             return bad("a table for each address");
         }
         if d.shape != Shape::Area || d.kind != Kind::Reference {
             return bad("the shape is area and the kind is reference");
         }
-        if countries && !self.derived.is_empty() {
+        if (countries || made) && !self.derived.is_empty() {
             return bad("nothing is counted for countries");
         }
         let mut ids = BTreeSet::from([key, "year"]);
@@ -534,7 +539,7 @@ impl Statistics {
             }
             let fits = match t.layout {
                 Layout::Years => true,
-                _ if countries => false,
+                _ if countries || made => false,
                 Layout::Across => t.row.is_some(),
                 Layout::List => t.under.is_some(),
             };

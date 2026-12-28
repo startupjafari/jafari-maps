@@ -182,6 +182,9 @@ pub struct SourceState {
     pub tiles: Option<u64>,
     #[serde(skip)]
     pub days: Vec<Day>,
+    /// The deeper pictures come for any place, when somebody looks there.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub anywhere: bool,
 }
 
 impl SourceState {

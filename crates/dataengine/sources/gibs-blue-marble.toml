@@ -16,9 +16,9 @@ ru = "Голубой мрамор: Земля без облаков (NASA)"
 en = "Blue Marble: the Earth without clouds (NASA)"
 
 [about]
-kk = "2004 жылғы тамыздағы MODIS суреттерінен жиналған, жер бедері мен теңіз түбі көлеңкеленген жаһандық көрініс. Бұл бүгінгі сурет емес. Бүкіл әлем 5-масштабқа дейін, Қазақстан 8-масштабқа дейін (шамамен 500 м)."
-ru = "Вид всей Земли без облаков, собранный из снимков MODIS за август 2004 года, с отмывкой рельефа и морского дна. Это не сегодняшний снимок. Весь мир до масштаба 5, Казахстан до масштаба 8 (около 500 м)."
-en = "The whole Earth without clouds, composed of MODIS images of August 2004, with shaded relief and sea floor. Not a picture of today. The world to zoom 5, Kazakhstan to zoom 8 (about 500 m)."
+kk = "2004 жылғы тамыздағы MODIS суреттерінен жиналған, жер бедері мен теңіз түбі көлеңкеленген жаһандық көрініс. Бұл бүгінгі сурет емес. 8-масштабқа дейін (шамамен 500 м): Қазақстан әрқашан, қалған әлем интернет болғанда, онсыз 5-масштабқа дейін."
+ru = "Вид всей Земли без облаков, собранный из снимков MODIS за август 2004 года, с отмывкой рельефа и морского дна. Это не сегодняшний снимок. До масштаба 8 (около 500 м): Казахстан всегда, остальной мир при наличии интернета, без него — до масштаба 5."
+en = "The whole Earth without clouds, composed of MODIS images of August 2004, with shaded relief and sea floor. Not a picture of today. To zoom 8 (about 500 m): Kazakhstan always, the rest of the world with internet, without it to zoom 5."
 
 [license]
 id = "LicenseRef-NASA-open-data"

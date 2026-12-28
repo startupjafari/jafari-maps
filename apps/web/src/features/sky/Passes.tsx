@@ -3,6 +3,7 @@ import { Button } from '@jafari/maps-ui';
 import { Eye, LocateFixed, Satellite as Icon } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useState } from 'react';
 import { useLang } from '../../i18n';
+import { ownerCode } from '../../i18n/flyers';
 import { type PassesDict, passesDict } from '../../i18n/passes';
 import { date, dayTime, num } from '../../i18n/plural';
 import { nearestSettlement } from '../../lib/api';
@@ -12,6 +13,7 @@ import { useFormat } from '../../lib/format';
 import { formatCoords } from '../../lib/geo';
 import { go } from '../../lib/nav';
 import { getPasses, height, otherClock, type Pass, type Passes, side, sorted, told, type Who } from '../../lib/passes';
+import { countryAt } from '../../lib/world';
 import { useMap } from '../../map/controller';
 import { locate, useMe } from '../../map/me';
 import { SourceLine, useNow } from '../layers/Fresh';
@@ -93,7 +95,10 @@ export function PassesHere({ point, name }: { point: LngLat; name: string }) {
   const now = useNow();
   const [all, setAll] = useState(false);
   const at: LngLat = [Number(point[0].toFixed(2)), Number(point[1].toFixed(2))];
-  const { data } = useLoad(`passes ${at}`, (s) => getPasses(at, null, s));
+  const { data } = useLoad(`passes ${at}`, async (s) => {
+    const country = await countryAt(at, s).catch(() => null);
+    return getPasses(at, null, s, country && ownerCode(country));
+  });
   if (!data) return null;
   const { seen, rest } = sorted(data.passes, now);
   const list = [...seen, ...rest];

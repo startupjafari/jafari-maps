@@ -41,7 +41,7 @@ it('gives the speed along the orbit', () => {
 
 it('a press on a kind leaves only it, then adds and takes away', () => {
   const one = kindsAfter([], 'station');
-  expect(one).toEqual(['kazakhstan', 'navigation', 'weather', 'internet', 'other']);
-  expect(kindsAfter(one, 'weather')).toEqual(['kazakhstan', 'navigation', 'internet', 'other']);
+  expect(one).toEqual(['national', 'navigation', 'weather', 'internet', 'other']);
+  expect(kindsAfter(one, 'weather')).toEqual(['national', 'navigation', 'internet', 'other']);
   expect(kindsAfter(one, 'station')).toEqual([]);
 });

@@ -297,6 +297,9 @@ curl -s "$MAPS/api/v1/assistant/ask" -H "Authorization: Bearer $KEY" -H 'content
 - **Границы** — GeoJSON, `id` — код КАТО; упрощены до 200 м так, что соседи не расходятся. В наборе без границ список пуст, а значения есть.
 - **Страны мира.** У слоя с `territories: "countries"` территории — страны: `level` — `country`, `code` — ISO 3166-1 alpha-3, над ними одна запись `WLD` с `level: "world"`.
   Контуры — те, что у обзорной карты мира (Natural Earth, упрощены до 1 км), поэтому они есть только при `dataset=world`; площади и объекта карты у страны нет — `null`.
+- **Области любой страны.** У слоя с `territories: "regions"` в запросе нужен `country=DE` (ISO 3166-1, две буквы): `units` — сама страна и её области, `code` — ISO 3166-2,
+  `area` — суша внутри границы без моря. Без `country` — список стран, у которых области есть. Границы — в самом слое, набор карты не нужен, `map` — `null`. У каждой страны
+  свои показатели: население и плотность есть везде, остальные — где открыты.
 - Ответ имеет `ETag` и `private, no-cache`, сжимается gzip; права слоя проверяются при каждом запросе. Набор ещё читается — `503 preparing`.
 
 ### Высоты
@@ -520,9 +523,9 @@ curl -s "$MAPS/api/v1/assistant/ask" -H "Authorization: Bearer $KEY" -H 'content
 | `GET …/{id}/fields/{version}/{field}?time=&bbox=&size=` | числа поля прогноза в окне, двоично; `204` — такого срока или места нет; `scope` ключа — `tiles` |
 | `GET …/{id}/dates?lon=&lat=` | даты снимков; с точкой — только те, где в ней есть снимок; `scope` ключа — `tiles` |
 | `GET …/{id}/forecast?lon=&lat=` | прогноз модели в точке: `issued` — начало выпуска, `fields` — поля и единицы, `times` — значения по срокам; `scope` ключа — `search` |
-| `GET /api/v1/live/satellites` | действующие спутники: `names`, `kind` (номера в `kinds`), `orbits` — строки чисел для SGP4; `ETag`; `scope` ключа — `tiles` |
+| `GET /api/v1/live/satellites` | действующие спутники: `names`, `kind` (номера в `kinds`), `owner` (номера в `owners`, коды SATCAT), `orbits` — строки чисел для SGP4; `ETag`; `scope` ключа — `tiles` |
 | `GET /api/v1/live/satellites/{id}` | карточка по номеру NORAD: владелец, запуск, орбита; `scope` ключа — `search` |
-| `GET /api/v1/live/passes?lon=&lat=&satellite=` | пролёты выше 10°: станции и спутники Казахстана на 48 ч или один спутник на 5 суток. `lit` — освещён в тёмном небе, `eye` — видно глазом (только станции), `always` — не заходят, `outdated` — орбиты устарели; `scope` ключа — `search` |
+| `GET /api/v1/live/passes?lon=&lat=&satellite=&owner=` | пролёты выше 10°: станции и спутники владельца `owner` (код SATCAT) на 48 ч или один спутник на 5 суток. `lit` — освещён в тёмном небе, `eye` — видно глазом (только станции), `always` — не заходят, `outdated` — орбиты устарели; `scope` ключа — `search` |
 | `GET /api/v1/live/aircraft?lon=&lat=&radius=` | самолёты вокруг места, до 4000 км; без параметров — самые частые модели по всему миру. `next` — через сколько секунд спросить снова, `unknown` — участков ещё не запрошено, `spent` — норма источника исчерпана; `scope` ключа — `search` |
 | `GET /api/v1/live/ships?lon=&lat=&radius=` | корабли, до 4000 км; без параметров — весь мир. `ships` (до 5000), `total`, `next`, `waiting`, `sources[].missing` — почему источник молчит; спрашивать некого — `409`; `scope` ключа — `search` |
 | `GET /api/v1/live/storms` | магнитное поле: `now` и `ahead` по три часа, `field` — `calm`/`restless`/`storm`, `storm` — уровень G, `predicted` — прогноз, а не оценка |

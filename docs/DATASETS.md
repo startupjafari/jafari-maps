@@ -370,6 +370,12 @@ PBF 230 МБ. Машина общая, 4 ядра; параллельно раб
 jmaps world webcams <D>/pbf webcams.geojson --state-dir <состояние сервера>
 ```
 
+Показатели областей всех стран — из уже поставленных карт, слоя населения по ячейкам и открытых таблиц; откуда таблицы — `tools/regions/README.md`. Сервер на это время остановить:
+
+```
+jmaps world regions regions.geojson --tables <каталог таблиц> --state-dir <состояние сервера> --install
+```
+
 ```
 jmaps fetch planet                                   # один раз: обзор мира Natural Earth, 14 МБ
 jmaps base                                           # мировая основа

@@ -16,9 +16,9 @@ ru = "Чёрный мрамор: ночная Земля (NASA)"
 en = "Black Marble: the Earth at night (NASA)"
 
 [about]
-kk = "Suomi NPP серігіндегі VIIRS аспабының суреттерінен жиналған қалалардың түнгі жарығы, 2016 жыл (2012 жылғысы да бар). Бір жылдың жинағы, қазіргі жарық емес. Қазақстан 8-масштабқа дейін (шамамен 500 м)."
-ru = "Ночные огни городов, собранные за год из снимков прибора VIIRS спутника Suomi NPP: 2016 год, есть и 2012-й. Это сводная картина за год, а не свет сегодня ночью. Казахстан до масштаба 8 (около 500 м)."
-en = "Lights of cities at night composed of a year of images of VIIRS on Suomi NPP: 2016, also 2012. A composite of a year, not the lights of last night. Kazakhstan to zoom 8 (about 500 m)."
+kk = "Suomi NPP серігіндегі VIIRS аспабының суреттерінен жиналған қалалардың түнгі жарығы, 2016 жыл (2012 жылғысы да бар). Бір жылдың жинағы, қазіргі жарық емес. 8-масштабқа дейін (шамамен 500 м): Қазақстан әрқашан, қалған әлем интернет болғанда."
+ru = "Ночные огни городов, собранные за год из снимков прибора VIIRS спутника Suomi NPP: 2016 год, есть и 2012-й. Это сводная картина за год, а не свет сегодня ночью. До масштаба 8 (около 500 м): Казахстан всегда, остальной мир при наличии интернета."
+en = "Lights of cities at night composed of a year of images of VIIRS on Suomi NPP: 2016, also 2012. A composite of a year, not the lights of last night. To zoom 8 (about 500 m): Kazakhstan always, the rest of the world with internet."
 
 [license]
 id = "LicenseRef-NASA-open-data"

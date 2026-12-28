@@ -47,6 +47,8 @@ export interface Statistics {
   whole: Territory | null;
   /** Countries of the world, not parts of one. */
   world: boolean;
+  /** Regions of this country, ISO 3166-1, out of those of all countries. */
+  land: string | null;
   fetched: number | null;
   /** Whose borders and areas these are. */
   borders: string;
@@ -93,7 +95,8 @@ export function readStatistics(v: unknown): Statistics {
   // The dataset has other sources too; its administrative borders are those of OpenStreetMap.
   const said = list(map.sources).map((s) => text(s.attribution)).filter(Boolean);
   const drawn = said.filter((s) => (world ? /natural earth/i : /openstreetmap/i).test(s));
-  return { indicators, units, whole: world ?? units.find((u) => u.level === 'country') ?? null, world: !!world, fetched: timeOf(isObject(o.source) ? o.source.fetched : null), borders: (drawn.length ? drawn : said).join(', ') };
+  const whole = world ?? units.find((u) => u.level === 'country') ?? null;
+  return { indicators, units, whole, world: !!world, land: whole && /^[A-Z]{2}$/.test(whole.code) ? whole.code : null, fetched: timeOf(isObject(o.source) ? o.source.fetched : null), borders: (drawn.length ? drawn : said).join(', ') };
 }
 
 type Box = [number, number, number, number];
@@ -122,9 +125,9 @@ export function readBorders(v: unknown): Borders {
   return out;
 }
 
-const path = (source: string, dataset: string, rest = '') => `/statistics/${encodeURIComponent(source)}${rest}?${new URLSearchParams({ dataset })}`;
-export const getStatistics = (source: string, dataset: string, signal?: AbortSignal) => api<unknown>(path(source, dataset), { signal }).then(readStatistics);
-export const getBorders = (source: string, dataset: string, signal?: AbortSignal) => api<unknown>(path(source, dataset, '/borders'), { signal }).then(readBorders);
+const path = (source: string, dataset: string, rest = '', country?: string | null) => `/statistics/${encodeURIComponent(source)}${rest}?${new URLSearchParams({ dataset, ...(country && { country }) })}`;
+export const getStatistics = (source: string, dataset: string, signal?: AbortSignal, country?: string | null) => api<unknown>(path(source, dataset, '', country), { signal }).then(readStatistics);
+export const getBorders = (source: string, dataset: string, signal?: AbortSignal, country?: string | null) => api<unknown>(path(source, dataset, '/borders', country), { signal }).then(readBorders);
 
 export const valueOf = (u: Territory, i: Indicator, year: number): number | null => u.values[i.id]?.[i.years.indexOf(year)] ?? null;
 /** The newest value of a territory: tables end in different years. */
@@ -157,6 +160,13 @@ export function picked(s: Statistics, choice: LayerChoice | undefined): Picked |
   const years = indicator.years;
   const level: Level = s.world ? 'country' : parts.includes('district') && indicator.levels.includes('district') ? 'district' : 'region';
   return { indicator, year: asked && years.includes(Number(asked)) ? Number(asked) : indicator.latest, level };
+}
+/** The country whose regions are chosen: `density.in_de`. */
+export const landOf = (choice: LayerChoice | undefined): string | null =>
+  (Array.isArray(choice) ? (choice as readonly string[]) : []).map((p) => /^in_([a-z]{2})$/.exec(p)?.[1]).find(Boolean)?.toUpperCase() ?? null;
+export function inLand(choice: LayerChoice | undefined, land: string | null): string[] {
+  const rest = (Array.isArray(choice) ? (choice as readonly string[]) : []).filter((p) => !/^in_[a-z]{2}$/.test(p));
+  return land ? [...rest, `in_${land.toLowerCase()}`] : rest;
 }
 /** The year to begin with is not written: the address then follows the data. */
 export const choiceOf = (p: Picked): string[] => [p.indicator.id, ...(p.year === p.indicator.latest ? [] : [`y${p.year}`]), ...(p.level === 'district' ? ['district'] : [])];

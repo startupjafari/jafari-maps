@@ -69,10 +69,10 @@ export function readPasses(v: unknown): Passes {
 const AGAIN = 5 * 60_000;
 let off = 0;
 /** `null`: this server tells nothing about satellites. */
-export async function getPasses(at: LngLat, satellite: number | null, signal?: AbortSignal): Promise<Passes | null> {
+export async function getPasses(at: LngLat, satellite: number | null, signal?: AbortSignal, owner: string | null = null): Promise<Passes | null> {
   if (Date.now() - off < AGAIN) return null;
   try {
-    const q = new URLSearchParams({ lon: String(at[0]), lat: String(at[1]), ...(satellite === null ? {} : { satellite: String(satellite) }) });
+    const q = new URLSearchParams({ lon: String(at[0]), lat: String(at[1]), ...(satellite === null ? (owner ? { owner } : {}) : { satellite: String(satellite) }) });
     return readPasses(await api<unknown>(`/live/passes?${q}`, { signal }));
   } catch (e) {
     if (!(e instanceof ApiError) || (e.status !== 409 && e.status !== 404)) throw e;

@@ -1145,7 +1145,8 @@ pub async fn image(
         if s.definition.grid.is_none() {
             let p = engine.picture(&id, version, (z, x, y))?;
             let day = p.as_ref().and_then(|p| p.at);
-            return Ok((p.map(|p| (p.bytes, p.media)), day, open));
+            let far = p.is_none() && s.anywhere;
+            return Ok((p.map(|p| (p.bytes, p.media)), day, open, far.then_some(id)));
         }
         let at = q.time.as_deref().and_then(parse_time);
         let (Some(layer), Some(at)) = (&q.layer, at) else {
@@ -1154,11 +1155,18 @@ pub async fn image(
             ));
         };
         let image = engine.field_image(&id, version, layer, at, (z, x, y))?;
-        Ok((image, None, open))
+        Ok((image, None, open, None))
     };
     // Many at a time while the map moves: those nobody waits for any more are
     // dropped in the queue.
-    let (image, day, open) = app.picture_pool.run(work).await??;
+    let (mut image, mut day, open, far) = app.picture_pool.run(work).await??;
+    if let Some(id) = far {
+        let shared = app.clone();
+        let work = move || Ok::<_, ApiError>(shared.engine()?.near(&id, version, (z, x, y))?);
+        let p = app.near_pool.run(work).await??;
+        day = p.as_ref().and_then(|p| p.at);
+        image = p.map(|p| (p.bytes, p.media));
+    }
     let mut r = match image {
         Some((bytes, kind)) => ([(header::CONTENT_TYPE, kind)], bytes).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),

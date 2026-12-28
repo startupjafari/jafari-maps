@@ -1,5 +1,5 @@
 # Checked 2026-12-24: docs/SOURCES.md
-# One satellite of three and one day: the files of all are 35 MB every time.
+# One satellite of three and two days, 8 MB: the week is 28 MB and in summer more than the engine takes.
 # Kazakhstan is in `firms-viirs`, with all three and two days.
 id = "firms-viirs-world"
 readiness = "ready"
@@ -44,7 +44,7 @@ severity = { path = "frp", steps = [[0.0, "info"], [50.0, "warning"], [300.0, "c
 
 [request]
 format = "csv"
-urls = ["https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-20-viirs-c2/csv/J1_VIIRS_C2_Global_24h.csv"]
+urls = ["https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-20-viirs-c2/csv/J1_VIIRS_C2_Global_48h.csv"]
 # In summer the files are many times larger than in winter.
 max_bytes = 60000000
 

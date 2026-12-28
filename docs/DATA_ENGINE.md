@@ -211,7 +211,7 @@ severity = { path = "frp", steps = [[0.0, "info"], [50.0, "warning"], [300.0, "c
 
 `format = "cameras"` (`formats/cameras.rs`) читает списки камер пяти служб; чей это ответ, видно по его виду. Адреса читаются вместе, как бюллетени, но сбой одного адреса убирает только его
 камеры. Свойство `snapshot` — адрес последнего кадра: его показывает `GET …/objects/{id}/snapshot` у источников с `theme = "cameras"`. `osm-webcams` запроса не имеет: его данные — файл
-GeoJSON от `jmaps world webcams`, который ставит `--state-dir` или Центр данных.
+GeoJSON от `jmaps world webcams`, который ставит `--state-dir` или Центр данных. Так же ставится `region-statistics` — `jmaps world regions … --install`.
 
 ### Бюллетени: ураганы и вулканы
 

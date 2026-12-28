@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { choiceOf, colors, compared, frameOfShape, picked, rank, readBorders, readStatistics } from './statistics';
+import { choiceOf, colors, compared, frameOfShape, inLand, landOf, picked, rank, readBorders, readStatistics } from './statistics';
 
 const indicator = (id: string, years: number[], o = {}) => ({ id, names: { ru: id }, unit: 'people', decimals: 0, period: 'year', years, levels: ['country', 'region', 'city', 'district'], ...o });
 const unit = (code: string, level: string, density: (number | null)[], o = {}) => ({ code, level, parent: null, names: { ru: code }, at: [70, 50], area: 10, values: { density }, ...o });
@@ -14,7 +14,7 @@ describe('statistics', () => {
     expect(s.units).toHaveLength(5);
     expect(s.indicators.map((i) => [i.id, i.derived])).toEqual([['milk', false], ['density', true], ['beds', false]]);
     expect(s.borders).toBe('© OSM');
-    expect(readStatistics(null)).toEqual({ indicators: [], units: [], whole: null, world: false, fetched: null, borders: '' });
+    expect(readStatistics(null)).toEqual({ indicators: [], units: [], whole: null, world: false, land: null, fetched: null, borders: '' });
     expect(readStatistics({ units: 7, indicators: [{ id: 'a', years: 'x' }] }).indicators).toEqual([]);
   });
   it('understands the address and writes it back', () => {
@@ -98,4 +98,14 @@ describe('statistics of the world', () => {
     expect(frameOfShape([])).toBeNull();
     expect(frameOfShape(undefined)).toBeNull();
   });
+});
+
+it('knows whose regions are chosen', () => {
+  expect(landOf(['density', 'in_de'])).toBe('DE');
+  expect(landOf(['density'])).toBeNull();
+  expect(landOf(true)).toBeNull();
+  expect(inLand(['density', 'in_de', 'y2020'], 'FR')).toEqual(['density', 'y2020', 'in_fr']);
+  expect(inLand(['in_de'], null)).toEqual([]);
+  const regions = readStatistics({ units: [{ code: 'DE', level: 'country', at: [10, 51] }, { code: 'DE-BY', level: 'region', parent: 'DE', at: [11, 49] }] });
+  expect([regions.land, regions.world, regions.whole?.code]).toEqual(['DE', false, 'DE']);
 });

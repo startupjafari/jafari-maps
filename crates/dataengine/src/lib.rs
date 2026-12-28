@@ -14,6 +14,7 @@ mod layers;
 pub mod live;
 pub mod model;
 pub mod mosaic;
+mod near;
 pub mod net;
 mod pictures;
 mod quality;
@@ -332,6 +333,12 @@ impl Engine {
         self.core.picture(id, version, tile)
     }
 
+    /// A deeper tile of a place without them on the disk: asked for at once
+    /// and kept. It waits for the network, so not for a thread many need.
+    pub fn near(&self, id: &str, version: u64, tile: (u8, u32, u32)) -> Result<Option<Picture>> {
+        self.core.near(id, version, tile)
+    }
+
     /// Days of the pictures of a source, the newest first; with a longitude
     /// and latitude, those with a picture of the place.
     pub fn days(&self, id: &str, lon_lat: Option<[f64; 2]>) -> Result<Vec<Day>> {
@@ -422,14 +429,15 @@ impl Engine {
     }
 
     /// When satellites pass over a longitude and latitude: the one of this
-    /// number, or stations and satellites of Kazakhstan.
+    /// number, or the stations and satellites of an owner.
     pub fn passes(
         &self,
         id: &str,
         place: [f64; 2],
         satellite: Option<u32>,
+        owner: Option<&str>,
     ) -> Result<Arc<live::Passes>> {
-        self.core.passes(id, place, satellite)
+        self.core.passes(id, place, satellite, owner)
     }
 
     /// Aircraft within so many metres of a longitude and latitude; without them,

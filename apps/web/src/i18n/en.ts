@@ -41,7 +41,7 @@ const en: Dict = {
     camera: { alt: (s) => `Camera picture: ${s}`, taken: (s) => `Received ${s}`, refresh: 'Refresh the picture', none: 'The camera is unavailable now', noneText: 'Its owner has not returned a picture. Try again later.', page: 'Page of the owner' },
   },
   stats: {
-    scope: 'Whose indicators', kazakhstan: 'Kazakhstan', countries: 'Countries of the world',
+    scope: 'Whose indicators', kazakhstan: 'Kazakhstan', countries: 'Countries of the world', regions: 'Regions of a country', land: 'Country', landTitle: 'Statistics of regions', landTable: 'Source of the indicator', landArea: 'Land inside the border of OpenStreetMap: without the sea, the coast is known to 1 km', landCode: 'ISO 3166-2 code',
     world: {
       country: 'Whole world', countryOf: (s: string) => `whole world ${s}`, share: (s: string) => `${s} of the world`, more: (s: string) => `${s} above the world`, less: (s: string) => `${s} below the world`, same: 'same as the world', noCountry: 'no value for the world',
       code: 'ISO 3166 code', table: 'Table of the World Bank', borders: 'Only the map of the world has outlines of countries: no colours are shown here, the values are in the list.', outlines: (s: string) => `The outlines are those of the overview of the world of this map (${s}), simplified to 1 km. Parts without a row in the tables of the Bank are not coloured.`,

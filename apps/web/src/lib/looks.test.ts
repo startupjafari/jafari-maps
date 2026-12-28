@@ -1,18 +1,18 @@
 import { expect, it } from 'vitest';
-import { looksHome, type Region, type WorldInfo } from './world';
+import { looksAt, type Region, type WorldInfo } from './world';
 
 
 const info = { members: [{ id: 'kazakhstan', countries: ['KZ'] }, { id: 'france', countries: ['FR'] }] } as unknown as WorldInfo;
 const at = (dataset: string | null, country: Region['country'] = { ru: 'Страна' }): Region => ({ dataset, names: null, country, routing: true });
 
-it('knows when the map looks at the country with statistics of its own', () => {
-  expect(looksHome(6, at('kazakhstan', null), info)).toBe(true);
-  expect(looksHome(6, at('france'), info)).toBe(false);
+it('knows which country the map looks at', () => {
+  expect(looksAt(6, at('kazakhstan', null), info)).toBe('KZ');
+  expect(looksAt(6, at('france'), info)).toBe('FR');
   // Not installed, but known by the overview.
-  expect(looksHome(6, at(null), info)).toBe(false);
+  expect(looksAt(6, at(null), info)).toBe('');
   // The whole world is in view, whatever is in the middle.
-  expect(looksHome(2, at('kazakhstan'), info)).toBe(false);
+  expect(looksAt(2, at('kazakhstan'), info)).toBe('');
   // The sea and an answer that has not come change nothing.
-  expect(looksHome(6, at(null, null), info)).toBeNull();
-  expect(looksHome(6, null, info)).toBeNull();
+  expect(looksAt(6, at(null, null), info)).toBeNull();
+  expect(looksAt(6, null, info)).toBeNull();
 });

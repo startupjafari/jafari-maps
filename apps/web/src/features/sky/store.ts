@@ -9,6 +9,8 @@ interface Sky {
   noSatellites: ApiError | null;
   /** Kinds taken off the map. */
   hidden: readonly SatKind[];
+  /** Whose satellites stand out, by the code of the catalogue. */
+  country: string;
   sight: Sight | null;
   noAircraft: ApiError | null;
   /** So much is in view that what moves is that of the whole world. */
@@ -20,7 +22,7 @@ interface Sky {
   /** The same for ships, by the MMSI. */
   knownShips: ReadonlyMap<string, Ship>;
 }
-export const sky = createStore<Sky>({ satellites: null, noSatellites: null, hidden: [], sight: null, noAircraft: null, far: false, known: new Map(), sea: null, noShips: null, knownShips: new Map() });
+export const sky = createStore<Sky>({ satellites: null, noSatellites: null, hidden: [], country: 'KAZ', sight: null, noAircraft: null, far: false, known: new Map(), sea: null, noShips: null, knownShips: new Map() });
 export const useSky = <R,>(select: (s: Sky) => R) => useStore(sky, select);
 
 /** From all of them a press leaves only that kind; further ones are added and taken away. Without any it is all of them again. */
@@ -38,6 +40,6 @@ export const chosen: { now: { id: number; at: LngLat; name: string } | null } = 
 export const pressed = { id: '' };
 
 /** On the plate and on the map alike; bright enough for a dark map, and the engine edges them for a light one. */
-export const SAT_COLORS: Record<SatKind, string> = { station: '#ffffff', kazakhstan: '#22d3ee', navigation: '#4ade80', weather: '#fb923c', internet: '#7c9cff', other: '#c4b5fd' };
+export const SAT_COLORS: Record<SatKind, string> = { station: '#ffffff', national: '#22d3ee', navigation: '#4ade80', weather: '#fb923c', internet: '#7c9cff', other: '#c4b5fd' };
 export const AIRCRAFT_COLORS = { air: '#fcc419', ground: '#a8b3c2', alarm: '#ff5d5d' };
 export const SHIP_COLORS = { moves: '#2ee6b6', stands: '#8fb8c4' };

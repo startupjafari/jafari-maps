@@ -12,10 +12,10 @@ use geocore::{Coord, FeatureId, Geometry, Polygon, SourceKind};
 use geoformat::features::FeatureFile;
 use std::collections::{HashMap, HashSet};
 
-/// Of the simplified line, 1e-7 of a degree: 200 m from north to south.
-const TOLERANCE: f64 = 18_000.0;
-/// Islands and holes below it are not drawn, square metres.
-const SMALL: f64 = 1e6;
+/// Of the simplified line, in metres.
+const TOLERANCE: f64 = 200.0;
+/// 1e-7 of a degree in a metre from north to south.
+const UNITS: f64 = 90.0;
 
 pub struct Border {
     /// The relation.
@@ -45,7 +45,7 @@ pub fn read(
             all.push(Border { id, area, shape });
         }
     }
-    thin(&mut all);
+    thin(&mut all, TOLERANCE);
     Ok(all)
 }
 
@@ -68,7 +68,9 @@ fn rings(all: &mut [Border]) -> impl Iterator<Item = &mut Vec<Coord>> {
     polygons.flat_map(|p| std::iter::once(&mut p.outer).chain(&mut p.holes))
 }
 
-fn thin(all: &mut [Border]) {
+/// Islands and holes smaller than five times `metres` across are not drawn.
+pub fn thin(all: &mut [Border], metres: f64) {
+    let small = (5.0 * metres).powi(2);
     rings(all).for_each(clean);
     // Points where lines meet: they have more than two neighbours.
     let mut near: HashMap<Key, [Option<Key>; 2]> = HashMap::new();
@@ -93,17 +95,17 @@ fn thin(all: &mut [Border]) {
     }
     drop(near);
     for ring in rings(all) {
-        *ring = thin_ring(ring, &ends);
+        *ring = thin_ring(ring, &ends, metres);
     }
     for b in all {
         b.shape.retain_mut(|p| {
-            p.holes.retain(|h| h.len() > 2 && ring_area(h) > SMALL);
-            p.outer.len() > 2 && ring_area(&p.outer) > SMALL
+            p.holes.retain(|h| h.len() > 2 && ring_area(h) > small);
+            p.outer.len() > 2 && ring_area(&p.outer) > small
         });
     }
 }
 
-fn thin_ring(ring: &[Coord], ends: &HashSet<Key>) -> Vec<Coord> {
+fn thin_ring(ring: &[Coord], ends: &HashSet<Key>, metres: f64) -> Vec<Coord> {
     if ring.len() < 4 {
         return ring.to_vec();
     }
@@ -139,7 +141,7 @@ fn thin_ring(ring: &[Coord], ends: &HashSet<Key>) -> Vec<Coord> {
         if turned {
             arc.reverse();
         }
-        let mut line = arc_thin(&arc);
+        let mut line = arc_thin(&arc, metres);
         if turned {
             line.reverse();
         }
@@ -150,10 +152,10 @@ fn thin_ring(ring: &[Coord], ends: &HashSet<Key>) -> Vec<Coord> {
 }
 
 /// Both ends stay.
-fn arc_thin(arc: &[Coord]) -> Vec<Coord> {
+fn arc_thin(arc: &[Coord], metres: f64) -> Vec<Coord> {
     let (first, last) = (arc[0], arc[arc.len() - 1]);
     let stretch = 1.0 / first.lat_deg().to_radians().cos().max(0.1);
-    let mut line = simplify(arc, TOLERANCE, stretch);
+    let mut line = simplify(arc, metres * UNITS, stretch);
     if line.last() != Some(&last) || line.len() < 2 {
         line.push(last);
     }
@@ -217,7 +219,7 @@ mod tests {
             unit(2, &[&bc, &cn, &nm, &mb]),
             unit(3, &whole),
         ];
-        thin(&mut all);
+        thin(&mut all, TOLERANCE);
         let points =
             |i: usize| -> HashSet<Key> { all[i].shape[0].outer.iter().map(|c| key(*c)).collect() };
         let (left, right, both) = (points(0), points(1), points(2));
@@ -276,7 +278,7 @@ mod tests {
                 shape: vec![polygon(turned)],
             },
         ];
-        thin(&mut all);
+        thin(&mut all, TOLERANCE);
         assert!(all[0].shape.is_empty());
         let set = |b: &Border| {
             b.shape[0]

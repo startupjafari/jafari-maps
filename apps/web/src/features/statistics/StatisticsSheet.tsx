@@ -5,15 +5,16 @@ import { useLang, useT } from '../../i18n';
 import { type CatalogLayer, nameOf } from '../../lib/catalog';
 import { useFormat } from '../../lib/format';
 import { go, nav, useNav } from '../../lib/nav';
-import { compared, frameOfShape, type Indicator, type Level, newest, onLevel, type Territory, valueOf } from '../../lib/statistics';
+import { compared, frameOfShape, type Indicator, landOf, type Level, newest, onLevel, type Territory, valueOf } from '../../lib/statistics';
 import { framing, mapState } from '../../map/controller';
 import { SourceLine } from '../layers/Fresh';
-import { choose, followCatalog, isOn, useCatalog } from '../layers/store';
-import { frameOf, homeOfStats, world } from '../../lib/world';
+import { followCatalog, isOn, useCatalog } from '../layers/store';
+import { countryName } from '../../i18n/countries';
+import { frameOf, HOME, world } from '../../lib/world';
 import { Failure } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { Legend } from './Legend';
-import { statLayers, swap, useLooksHome } from './scope';
+import { layerFor, statLayers, swap, useLooksAt } from './scope';
 import { pick, retryStats, statsStore, useStats, useValue, useView, type View } from './store';
 
 export default function StatisticsSheet({ onClose }: { onClose(): void }) {
@@ -24,12 +25,12 @@ export default function StatisticsSheet({ onClose }: { onClose(): void }) {
   const choices = useNav((n) => n.layers);
   const area = useNav((n) => n.area);
   const all = statLayers(catalog?.layers ?? []);
-  const home = useLooksHome();
+  const land = useLooksAt() ?? HOME;
   // At first the one of the place on the map.
-  const layer = all.find((l) => isOn(l, choices)) ?? all.find((l) => l.countries === (home === false)) ?? all[0];
+  const layer = all.find((l) => isOn(l, choices)) ?? layerFor(all, land, statsStore.get().lands) ?? all[0];
   // A link to the sheet is a wish to see the map of it.
   useEffect(() => {
-    if (layer && !isOn(layer, nav.get().layers)) choose(layer, true);
+    if (layer && !isOn(layer, nav.get().layers)) swap(undefined, layer, land);
   }, [layer?.id]);
   const { data, error, waiting } = useStats();
   const view = useView(layer);
@@ -37,7 +38,7 @@ export default function StatisticsSheet({ onClose }: { onClose(): void }) {
 
   if (layer && view && unit) return <Card key={unit.code} layer={layer} view={view} unit={unit} onClose={onClose} />;
   return (
-    <Sheet id="stats" title={t.stats.title} heading={view && <p className="muted">{nameOf(view.indicator.names, lang, view.indicator.id)}</p>} onClose={onClose} mapFirst={view}>
+    <Sheet id="stats" title={layer?.regions ? t.stats.landTitle : t.stats.title} heading={view && <p className="muted">{nameOf(view.indicator.names, lang, view.indicator.id)}</p>} onClose={onClose} mapFirst={view}>
       {layer && all.length > 1 && <Scope all={all} layer={layer} />}
       {layer && view ? (
         <Overview layer={layer} view={view} />
@@ -56,25 +57,48 @@ export default function StatisticsSheet({ onClose }: { onClose(): void }) {
   );
 }
 
-/** Of the country with statistics of its own, or of all countries. */
+/** Countries of the world, or the regions of one of them. */
 function Scope({ all, layer }: { all: CatalogLayer[]; layer: CatalogLayer }) {
   const s = useT().stats;
+  const lang = useLang();
+  const { lands } = useStats();
+  const choice = useNav((n) => n.layers[layer.id]);
+  const looks = useLooksAt();
+  const regions = all.some((l) => l.regions);
+  const own = all.some((l) => !l.countries && !l.regions);
+  const land = layer.countries ? null : layer.regions ? landOf(choice) : HOME;
+  const codes = [...new Set([...(regions ? (lands ?? []).map((u) => u.code) : []), ...(own ? [HOME] : [])])];
+  const countries = codes.map((c) => ({ value: c, label: countryName(c, lang) })).sort((a, b) => a.label.localeCompare(b.label, lang));
+  const to = (next: string) => {
+    const other = layerFor(all, next, lands);
+    if (!other) return;
+    swap(layer, other, next);
+    if (next && next !== looks) showCountry(next);
+  };
   return (
-    <div className="pad">
-      <Segmented<string>
-        label={s.scope}
-        value={layer.id}
-        options={[...all].sort((a, b) => Number(a.countries) - Number(b.countries)).map((l) => ({ value: l.id, label: l.countries ? s.countries : s.kazakhstan }))}
-        onChange={(id) => {
-          const next = all.find((l) => l.id === id);
-          if (!next || next === layer) return;
-          swap(layer, next);
-          const home = homeOfStats(world.get().info);
-          if (!next.countries && home) mapState.get().map?.fitBounds(frameOf(home), { padding: framing(32) });
-        }}
-      />
+    <div className="pad stack">
+      {all.some((l) => l.countries) && (
+        <Segmented<string>
+          label={s.scope}
+          value={layer.countries ? 'countries' : 'regions'}
+          options={[
+            { value: 'countries', label: s.countries },
+            { value: 'regions', label: regions ? s.regions : s.kazakhstan },
+          ]}
+          onChange={(v) => to(v === 'countries' ? '' : codes.includes(looks ?? '') ? looks! : HOME)}
+        />
+      )}
+      {regions && land && <Select label={s.land} value={land} options={countries} onChange={to} />}
     </div>
   );
+}
+
+/** Large countries come in several maps. */
+function showCountry(land: string) {
+  const own = world.get().info?.members.filter((m) => m.countries?.includes(land)).map(frameOf) ?? [];
+  if (!own.length) return;
+  const box = own.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
+  mapState.get().map?.fitBounds(box, { padding: framing(32) });
 }
 
 function Overview({ layer, view }: { layer: CatalogLayer; view: View }) {
@@ -193,7 +217,7 @@ function borderOf(u: Territory): [number, number, number, number] | null {
 }
 
 function About({ indicator: i, view }: { indicator: Indicator; view: View }) {
-  const { borders, world: ofWorld } = view.data;
+  const { borders, world: ofWorld, land } = view.data;
   const t = useT();
   const s = t.stats;
   const lang = useLang();
@@ -207,7 +231,7 @@ function About({ indicator: i, view }: { indicator: Indicator; view: View }) {
       )}
       {about && <p className="muted small">{about}</p>}
       {i.total && <p className="muted small">{s.total}</p>}
-      {i.unit === 'per_km2' && !ofWorld && borders && (
+      {i.unit === 'per_km2' && !ofWorld && !land && borders && (
         <p className="muted small">
           {s.areaSource(borders)}. {s.coast}
         </p>
@@ -227,7 +251,7 @@ function Source({ layer, view }: { layer: CatalogLayer; view: View }) {
       {page && (
         <p className="small">
           <a className="link" href={page} target="_blank" rel="noopener noreferrer">
-            {view.data.world ? t.stats.world.table : t.stats.table}: {nameOf(view.indicator.names, lang, view.indicator.id)}
+            {view.data.world ? t.stats.world.table : view.data.land ? t.stats.landTable : t.stats.table}: {nameOf(view.indicator.names, lang, view.indicator.id)}
           </a>
         </p>
       )}
@@ -297,12 +321,12 @@ function Card({ layer, view, unit, onClose }: { layer: CatalogLayer; view: View;
             <dt>{s.area}</dt>
             <dd>
               <span className="jm-num">{f.area(unit.area * 1e6)}</span>
-              <span className="cap muted small">{s.areaSource(data.borders)}</span>
+              <span className="cap muted small">{data.land ? s.landArea : s.areaSource(data.borders)}</span>
             </dd>
           </div>
         )}
         <div className="fact">
-          <dt>{data.world ? s.world.code : s.code}</dt>
+          <dt>{data.land ? s.landCode : data.world ? s.world.code : s.code}</dt>
           <dd className="jm-num">{unit.code}</dd>
         </div>
       </dl>

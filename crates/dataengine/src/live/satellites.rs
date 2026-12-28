@@ -23,8 +23,8 @@ const LEAST: usize = 100;
 pub enum Kind {
     /// A station with people.
     Station,
-    /// Of Kazakhstan, whatever it does.
-    Kazakhstan,
+    /// Of the country somebody asks about, whatever it does.
+    National,
     Navigation,
     Weather,
     Internet,
@@ -37,6 +37,8 @@ pub struct Satellite {
     pub id: u32,
     pub name: String,
     pub kind: Kind,
+    /// Code of the catalogue, empty if it does not tell.
+    pub owner: String,
     /// Seconds since 1970 of the elements.
     pub epoch: f64,
     /// Revolutions a day.
@@ -279,7 +281,8 @@ fn orbits_of(bytes: &[u8], catalogue: &HashMap<u32, Record>) -> Vec<Satellite> {
         let motion = number("MEAN_MOTION").filter(|m| (0.01..20.0).contains(m))?;
         Some(Satellite {
             id,
-            kind: kind(name, owner),
+            kind: kind(name),
+            owner: owner.unwrap_or_default().into(),
             name: name.chars().take(60).collect(),
             epoch: (epoch.as_microsecond() as f64) / 1e6,
             motion,
@@ -299,13 +302,10 @@ fn orbits_of(bytes: &[u8], catalogue: &HashMap<u32, Record>) -> Vec<Satellite> {
 }
 
 /// By the names, which is all there is: whoever has another name is `Other`.
-fn kind(name: &str, owner: Option<&str>) -> Kind {
+fn kind(name: &str) -> Kind {
     let begins = |all: &[&str]| all.iter().any(|p| name.starts_with(p));
     if begins(&["ISS (", "CSS ("]) {
         return Kind::Station;
-    }
-    if owner == Some("KAZ") {
-        return Kind::Kazakhstan;
     }
     // GLONASS has the names of all Russian satellites and its own numbers in
     // brackets: COSMOS 2527 (757).
@@ -354,18 +354,18 @@ mod tests {
 
     #[test]
     fn kinds() {
-        for (name, owner, want) in [
-            ("ISS (ZARYA)", None, Kind::Station),
-            ("CSS (TIANHE)", Some("PRC"), Kind::Station),
-            ("KAZSAT-3", Some("KAZ"), Kind::Kazakhstan),
-            ("COSMOS 2527 (757)", None, Kind::Navigation),
-            ("COSMOS 2551", None, Kind::Other),
-            ("GSAT0211 (GALILEO 14)", None, Kind::Navigation),
-            ("GSAT-30", None, Kind::Other),
-            ("STARLINK-1008", None, Kind::Internet),
-            ("METEOR-M2 3", None, Kind::Weather),
+        for (name, want) in [
+            ("ISS (ZARYA)", Kind::Station),
+            ("CSS (TIANHE)", Kind::Station),
+            ("KAZSAT-3", Kind::Other),
+            ("COSMOS 2527 (757)", Kind::Navigation),
+            ("COSMOS 2551", Kind::Other),
+            ("GSAT0211 (GALILEO 14)", Kind::Navigation),
+            ("GSAT-30", Kind::Other),
+            ("STARLINK-1008", Kind::Internet),
+            ("METEOR-M2 3", Kind::Weather),
         ] {
-            assert_eq!(kind(name, owner), want, "{name}");
+            assert_eq!(kind(name), want, "{name}");
         }
     }
 }

@@ -518,6 +518,56 @@ pub const TEXTS: clitext::Table = &[
         "Прокси, чьему X-Forwarded-For можно верить: 10.0.0.0/8",
     ),
     (
+        "Regions of all countries with their borders, people and open numbers, as a layer of the map. Nothing is downloaded",
+        "Барлық елдердің облыстары: шекаралары, халқы және ашық көрсеткіштер — карта қабаты. Ештеңе жүктелмейді",
+        "Области всех стран: границы, население и открытые показатели — слой карты. Ничего не загружается",
+    ),
+    (
+        "File to write, GeoJSON",
+        "Жазылатын файл, GeoJSON",
+        "Файл для записи, GeoJSON",
+    ),
+    (
+        "Directory with the tables: `gdp.csv`, `life.csv`, `une.csv` and `care.csv` of the OECD, `dose.csv`",
+        "Кестелер каталогы: ЭЫДҰ-ның `gdp.csv`, `life.csv`, `une.csv`, `care.csv` және `dose.csv`",
+        "Каталог с таблицами: `gdp.csv`, `life.csv`, `une.csv`, `care.csv` ОЭСР и `dose.csv`",
+    ),
+    (
+        "The files of a server that is stopped now: the indexes of its maps and its layer of the population by cells",
+        "Қазір тоқтатылған сервердің файлдары: карталарының индекстері және ұяшықтар бойынша халық қабаты",
+        "Файлы сервера, который сейчас остановлен: индексы его карт и слой населения по ячейкам",
+    ),
+    (
+        "Borders of regions that lie in several maps, made by the example `whole_borders` of `geobuild`",
+        "Бірнеше картада жатқан облыстардың шекаралары: `geobuild` ішіндегі `whole_borders` мысалы жасайды",
+        "Границы областей, которые лежат в нескольких картах: их делает пример `whole_borders` из `geobuild`",
+    ),
+    (
+        "The file is there already: only put it into the server",
+        "Файл дайын: оны тек серверге орнату",
+        "Файл уже есть: только установить его в сервер",
+    ),
+    (
+        "Only these countries, two letters each",
+        "Тек осы елдер, әрқайсысы екі әріп",
+        "Только эти страны, по две буквы",
+    ),
+    (
+        "Articles: `ru=FILE.zim`, the fullest first",
+        "Мақалалар: `ru=FILE.zim`, алдымен ең толығы",
+        "Статьи: `ru=FILE.zim`, самые полные первыми",
+    ),
+    (
+        "Put together the base of knowledge that answers of Jafari Nano quote: facts of Wikidata and articles of Wikipedia from ZIM files",
+        "Jafari Nano жауаптары сүйенетін білім қорын жинау: Wikidata деректері және ZIM файлдарындағы Wikipedia мақалалары",
+        "Собрать базу знаний, на которую опираются ответы Jafari Nano: факты Wikidata и статьи Википедии из файлов ZIM",
+    ),
+    (
+        "Subjects with their facts, a line of JSON each (`tools/know`)",
+        "Тақырыптар мен олардың деректері, әрқайсысы JSON бір жолы (`tools/know`)",
+        "Темы с их фактами, по строке JSON на каждую (`tools/know`)",
+    ),
+    (
         "Public webcams that OpenStreetMap knows, out of the extracts of the countries, as a layer of the map. Nothing is downloaded",
         "OpenStreetMap білетін көпшілікке ашық веб-камералар: ел үзінділерінен карта қабаты. Ештеңе жүктелмейді",
         "Публичные веб-камеры, известные OpenStreetMap, из выгрузок стран — слой карты. Ничего не загружается",

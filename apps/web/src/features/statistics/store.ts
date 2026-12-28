@@ -6,7 +6,7 @@ import type { ApiError } from '../../lib/api';
 import type { CatalogLayer } from '../../lib/catalog';
 import { refine, nav, useNav } from '../../lib/nav';
 import { useTheme } from '../../lib/settings';
-import { type Borders, choiceOf, colors, type Indicator, type Picked, picked, rank, type Statistics } from '../../lib/statistics';
+import { type Borders, choiceOf, colors, type Indicator, inLand, landOf, type Picked, picked, rank, type Statistics, type Territory } from '../../lib/statistics';
 import { createStore, useStore } from '../../lib/store';
 import { opacityOf, useOpacities } from '../layers/store';
 
@@ -14,6 +14,8 @@ interface State {
   /** The layer the data is of. */
   layer: string | null;
   data: Statistics | null;
+  /** Countries whose regions have values, by the code. */
+  lands: Territory[] | null;
   borders: Borders | null;
   error: ApiError | null;
   bordersError: ApiError | null;
@@ -21,11 +23,11 @@ interface State {
   waiting: boolean;
   bordersWaiting: boolean;
 }
-const NOTHING: State = { layer: null, data: null, borders: null, error: null, bordersError: null, waiting: false, bordersWaiting: false };
+const NOTHING: State = { layer: null, data: null, lands: null, borders: null, error: null, bordersError: null, waiting: false, bordersWaiting: false };
 /** Filled by the layer on the map, read by the sheet. */
 export const statsStore = createStore<State>(NOTHING);
 export const useStats = () => useStore(statsStore, (s) => s);
-export const forget = () => statsStore.set(NOTHING);
+export const forget = () => statsStore.set({ ...NOTHING, lands: statsStore.get().lands });
 
 let again = () => {};
 export const setRetry = (f: () => void) => void (again = f);
@@ -48,7 +50,8 @@ export function useView(layer: CatalogLayer | undefined) {
 export type View = NonNullable<ReturnType<typeof useView>>;
 
 export function pick(layer: CatalogLayer, p: Picked) {
-  refine({ layers: { ...nav.get().layers, [layer.id]: choiceOf(p) } });
+  const { layers } = nav.get();
+  refine({ layers: { ...layers, [layer.id]: inLand(choiceOf(p), landOf(layers[layer.id])) } });
 }
 
 export function useValue() {

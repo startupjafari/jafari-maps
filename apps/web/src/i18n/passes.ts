@@ -28,7 +28,7 @@ const ru = {
   nobody: (until: string) => `До ${until} никто не пролетит.`,
   old: 'Данные об орбитах на сервере устарели, пролёты не рассчитать.',
   names: { iss: 'МКС', css: 'Станция «Тяньгун»' },
-  kinds: { station: 'космическая станция', kazakhstan: 'спутник Казахстана' } as Partial<Record<SatKind, string>>,
+  kinds: { station: 'космическая станция', national: 'спутник страны' } as Partial<Record<SatKind, string>>,
 };
 export type PassesDict = typeof ru;
 
@@ -56,7 +56,7 @@ const kk: PassesDict = {
   nobody: (until) => `${until} дейін ешкім ұшып өтпейді.`,
   old: 'Сервердегі орбита деректері ескірген, ұшып өту уақытын есептеу мүмкін емес.',
   names: { iss: 'ХҒС', css: '«Тяньгун» станциясы' },
-  kinds: { station: 'ғарыш станциясы', kazakhstan: 'Қазақстан жерсерігі' },
+  kinds: { station: 'ғарыш станциясы', national: 'елдің жерсерігі' },
 };
 
 const en: PassesDict = {
@@ -83,7 +83,7 @@ const en: PassesDict = {
   nobody: (until) => `Nothing flies over until ${until}.`,
   old: 'The orbits on the server are out of date, passes cannot be computed.',
   names: { iss: 'International Space Station', css: 'Tiangong station' },
-  kinds: { station: 'space station', kazakhstan: 'satellite of Kazakhstan' },
+  kinds: { station: 'space station', national: 'satellite of the country' },
 };
 
 const FROM: Record<'ru' | 'kk' | 'en', Eight> = {

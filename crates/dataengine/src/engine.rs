@@ -68,6 +68,7 @@ pub struct Core {
     pub wake: Condvar,
     pub frames: crate::camera::Frames,
     pub sky: crate::live::Sky,
+    pub near: crate::near::Near,
     _lock: File,
 }
 
@@ -168,6 +169,7 @@ impl Core {
             wake: Condvar::new(),
             frames: Default::default(),
             sky: Default::default(),
+            near: Default::default(),
             _lock,
         };
         me.recover()?;
@@ -348,7 +350,9 @@ impl Core {
         let next_run = runs.then(|| self.next_run(&e));
         let (every, has_key) = (e.every(), e.row.key.is_some());
         let builtin = e.builtin;
+        let anywhere = self.reaches(&e);
         let mut s = SourceState {
+            anywhere,
             times,
             fields,
             model: depth(&e.definition, e.row.wish),
@@ -575,6 +579,7 @@ impl Core {
         let _w = items.writing();
         self.db.write(|c| central::delete(c, id))?;
         items.delete().map_err(anyhow::Error::new)?;
+        self.drop_near(id);
         lock(&self.counts).remove(id);
         lock(&self.overviews).remove(id);
         Ok(())

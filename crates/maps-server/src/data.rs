@@ -854,6 +854,32 @@ impl Catalog {
         events
     }
 
+    /// The current version of every dataset, for a program that only reads
+    /// them: no map of the world is put together and nothing is indexed.
+    pub fn open_all(&self) -> anyhow::Result<()> {
+        for entry in std::fs::read_dir(&self.dir)? {
+            let entry = entry?;
+            if let Ok(id) = entry.file_name().into_string()
+                && plain(&id, 100)
+                && entry.path().is_dir()
+            {
+                self.refresh_one(&id, &entry.path(), &mut Vec::new());
+            }
+        }
+        Ok(())
+    }
+
+    /// What finds objects by their ids, for a program that only reads. An index
+    /// a server has made is not read as a whole: they are gigabytes.
+    pub fn open_index(&self, d: &Dataset) -> anyhow::Result<Option<FeatureIndex>> {
+        let names = index_names(d, "features.jgf");
+        let (Some(name), Some(f)) = (names.first(), &d.features) else {
+            return Ok(None);
+        };
+        let path = self.index_dir.join(name);
+        FeatureIndex::open_or_build(&path, &f.file, path.exists()).map(Some)
+    }
+
     /// Whether opening the current version needs no reading of its files.
     fn quick(&self, dir: &Path) -> bool {
         let Some(checked) = &self.checked else {

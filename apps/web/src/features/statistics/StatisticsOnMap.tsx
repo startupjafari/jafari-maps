@@ -4,10 +4,11 @@ import { useLang, useT } from '../../i18n';
 import { type CatalogLayer, nameOf } from '../../lib/catalog';
 import { useDataset, useLoad } from '../../lib/data';
 import { go, useNav } from '../../lib/nav';
-import { getBorders, getStatistics, valueOf } from '../../lib/statistics';
+import { getBorders, getStatistics, landOf, valueOf } from '../../lib/statistics';
 import { useMap, useMapClick, useMapColors, useOverlay } from '../../map/controller';
 import { useHoverName } from '../layers/LayersOnMap';
-import { useScope } from './scope';
+import { useCatalog } from '../layers/store';
+import { statLayers, useScope } from './scope';
 import { forget, setRetry, statsStore, useStats, useValue, useView } from './store';
 import { Legend } from './Legend';
 
@@ -23,9 +24,17 @@ export function StatisticsOnMap({ layer, opacity }: { layer: CatalogLayer; opaci
   const v = useValue();
   const dataset = useDataset();
   const source = layer.source?.id ?? layer.id;
-  const at = dataset ? `${source} ${dataset.id} ${dataset.version}` : null;
-  const values = useLoad(at && `${at} ${layer.version}`, (s) => getStatistics(source, dataset!.id, s), { keep: true });
-  const shapes = useLoad(at, (s) => getBorders(source, dataset!.id, s), { keep: true });
+  const choice = useNav((n) => n.layers[layer.id]);
+  const land = layer.regions ? landOf(choice) : null;
+  // Of the regions of the world nothing is asked for before there is a country.
+  const at = dataset && (!layer.regions || land) ? `${source} ${dataset.id} ${dataset.version} ${land ?? ''}` : null;
+  const values = useLoad(at && `${at} ${layer.version}`, (s) => getStatistics(source, dataset!.id, s, land), { keep: true });
+  const shapes = useLoad(at && `${at} ${layer.regions ? layer.version : ''}`, (s) => getBorders(source, dataset!.id, s, land), { keep: true });
+  const parts = useCatalog((s) => statLayers(s.catalog?.layers ?? []).find((l) => l.regions));
+  const list = useLoad(dataset && parts ? `${parts.id} ${parts.version}` : null, (s) => getStatistics(parts!.source?.id ?? parts!.id, dataset!.id, s), { keep: true });
+  useEffect(() => {
+    if (list.data) statsStore.set({ lands: list.data.units.filter((u) => u.level === 'country') });
+  }, [list.data]);
   useEffect(() => {
     statsStore.set({ layer: layer.id, data: values.data ?? null, borders: shapes.data ?? null, error: values.error, bordersError: shapes.error, waiting: values.waiting, bordersWaiting: shapes.waiting });
   }, [layer.id, values.data, shapes.data, values.error, shapes.error, values.waiting, shapes.waiting]);

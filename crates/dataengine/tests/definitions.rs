@@ -74,6 +74,10 @@ fn only_what_can_run_has_a_request() {
                 assert!(d.license.store, "{name}: may not be stored");
                 let Some(r) = d.request.as_ref() else {
                     // Made of the map files of the installation itself.
+                    if name == "region-statistics" {
+                        assert!(d.optional && d.statistics.is_some());
+                        continue;
+                    }
                     if name == "osm-webcams" {
                         assert!(d.optional && d.shape == Shape::Point);
                         continue;

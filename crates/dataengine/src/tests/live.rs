@@ -54,7 +54,7 @@ fn satellites_are_asked_for_seldom_and_kept() {
     let s = e.satellites(SATELLITES).unwrap();
     assert_eq!((s.all.len(), b.requests()), (150, 2));
     assert_eq!((s.all[0].id, s.all[0].kind), (100_000, Kind::Station));
-    assert_eq!(s.all[1].kind, Kind::Kazakhstan);
+    assert_eq!(s.all[1].owner, "KAZ");
     assert!(
         (s.all[0].epoch - 1_799_987_338.967).abs() < 0.01,
         "{}",

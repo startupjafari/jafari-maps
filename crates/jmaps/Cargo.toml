@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 know.workspace = true
 clitext.workspace = true
+csv.workspace = true
 geocore.workspace = true
 geoformat.workspace = true
 geosource.workspace = true

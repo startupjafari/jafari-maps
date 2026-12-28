@@ -1,7 +1,7 @@
 import type { FlyerRef } from '@jafari/maps';
 import { useEffect, useMemo } from 'react';
 import { ApiError, isAbort } from '../../lib/api';
-import { EMERGENCY, fixOf, getAircraft, getSatellites, title } from '../../lib/flyers';
+import { EMERGENCY, fixOf, getAircraft, getSatellites, kindFor, title } from '../../lib/flyers';
 import { distance } from '../../lib/geo';
 import { type Flyer, go, nav, useNav } from '../../lib/nav';
 import { getShips, moves, shipFix, shipName } from '../../lib/ships';
@@ -143,7 +143,7 @@ export default function FlyersOnMap() {
   useSatellites(withSatellites);
   useAround(withAircraft, askAircraft, () => sky.set({ sight: null, noAircraft: null }));
   useAround(withShips, askShips, () => sky.set({ sea: null, noShips: null }));
-  const { satellites, hidden, sight, known, sea, knownShips } = useSky((s) => s);
+  const { satellites, hidden, country, sight, known, sea, knownShips } = useSky((s) => s);
   const chosen = flyer?.kind === 'satellite' ? Number(flyer.id) : null;
 
   const orbits = useMemo(
@@ -151,10 +151,12 @@ export default function FlyersOnMap() {
       withSatellites && satellites
         ? satellites.all
             // The open one stays, whatever is taken off.
-            .filter((s) => s.id === chosen || !hidden.includes(s.kind))
-            .map((s) => ({ ...s.orbit, color: SAT_COLORS[s.kind], large: s.kind === 'station' || s.kind === 'kazakhstan' }))
+            .map((s) => ({ s, kind: kindFor(s, country) }))
+            .filter(({ s, kind }) => s.id === chosen || !hidden.includes(kind))
+            // Thousands of large ones would hide the map.
+            .map(({ s, kind }) => ({ ...s.orbit, color: SAT_COLORS[kind], large: kind === 'station' || (kind === 'national' && s.kind !== 'internet') }))
         : null,
-    [withSatellites, satellites, hidden, chosen !== null && hidden.length ? chosen : null],
+    [withSatellites, satellites, hidden, country, chosen !== null && hidden.length ? chosen : null],
   );
   useEffect(() => map?.setSatellites(orbits), [map, orbits]);
   useEffect(() => () => map?.setSatellites(null), [map]);

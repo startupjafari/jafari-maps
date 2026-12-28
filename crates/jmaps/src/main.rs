@@ -10,6 +10,7 @@ mod light;
 mod osm;
 mod package;
 mod pictures;
+mod regions;
 mod repack;
 mod server;
 mod split;
