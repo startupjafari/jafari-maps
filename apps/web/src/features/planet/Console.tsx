@@ -4,12 +4,13 @@ import { createPortal } from 'react-dom';
 import { useLang, useT } from '../../i18n';
 import { analyticsDict } from '../../i18n/analytics';
 import { weatherDict } from '../../i18n/weather';
+import { usePhone } from '../../lib/media';
 import { usePlace } from '../../lib/place';
 import { useFormat } from '../../lib/format';
 import { go, type Panel, useNav } from '../../lib/nav';
 import { useStore } from '../../lib/store';
 import { cameraStore, useMap } from '../../map/controller';
-import { Controls, Mode, MODES, toolSlot } from '../console/Console';
+import { Controls, Mode, MODES, NanoButton, toolSlot } from '../console/Console';
 import { useBody } from './body';
 import { distance, metresPerPixel } from './geo';
 
@@ -24,10 +25,12 @@ export function BodyModes() {
 /** The look, the weather and the numbers, where the Earth has them. */
 export function BodyControls() {
   const t = useT();
+  const phone = usePhone();
   const lang = useLang();
   return (
     <Controls>
       <div className="controls__group controls__modes">
+        {phone && <NanoButton />}
         <Opens panel="view" icon={Palette} label={t.view.title} />
         <Opens panel="weather" icon={CloudSun} label={weatherDict[lang].title} />
         <Opens panel="analytics" icon={ChartColumn} label={analyticsDict[lang].title} />

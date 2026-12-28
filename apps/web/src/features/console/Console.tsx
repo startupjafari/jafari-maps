@@ -123,7 +123,7 @@ export function MapControls() {
 
 /** Jafari Nano: the map shows what is asked for in words. It has its panel on the left, so its button is the first of the tools there;
  *  on a phone, where the tools have no room for one more, it stands with the buttons of the map. */
-function NanoButton({ tool }: { tool?: boolean }) {
+export function NanoButton({ tool }: { tool?: boolean }) {
   const d = nanoDict[useLang()];
   const map = useMap();
   // A sheet of another tool lies over the panel.
