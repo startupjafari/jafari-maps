@@ -129,6 +129,8 @@ pub struct Engine {
     dirty: bool,
     fading: bool,
     last: f64,
+    /// When a pointer has moved the map the last time.
+    handled: f64,
 }
 
 impl Engine {
@@ -194,6 +196,7 @@ impl Engine {
             dirty: true,
             fading: false,
             last: 0.0,
+            handled: f64::MIN,
         }
     }
 
@@ -307,13 +310,13 @@ impl Engine {
 
     /// Moves so that the ground at `from` comes to `to` (CSS pixels).
     pub fn drag(&mut self, from: [f64; 2], to: [f64; 2]) {
+        self.handled = self.last;
         self.leave_guide();
         self.airless.level = None;
         self.set_spin(0.0);
         let view = self.view();
         if Self::ball(&view) {
-            let ground = view.held(from).0;
-            return self.roll(&view, ground, to, 1.0);
+            return self.roll(view.hauled(from, to));
         }
         if view.ground().is_some() {
             return self.hold(&view, from, self.camera, to);
@@ -340,9 +343,8 @@ impl Engine {
         view.globe >= 1.0 && (view.ground().is_none() || view.radius < view.distance * 8.0)
     }
 
-    /// See [`View::rolled`].
-    fn roll(&mut self, view: &View, ground: [f64; 3], to: [f64; 2], part: f64) {
-        let c = view.rolled(ground, to, part);
+    /// A camera of [`View::hauled`] or [`View::rolled`].
+    fn roll(&mut self, c: Camera) {
         if self.planet.is_some() {
             self.go(self.place_of(c));
         } else {
@@ -358,17 +360,14 @@ impl Engine {
     /// evenly, also when it was let go at its rim or beside it.
     pub(super) fn glide(&mut self, at: [f64; 2], pan: [f64; 2]) {
         let view = self.view();
-        let long = pan[0].hypot(pan[1]);
-        if !Self::ball(&view) || long < 1e-9 {
+        if !Self::ball(&view) {
             return self.drag(at, [at[0] + pan[0], at[1] + pan[1]]);
         }
         const ROOM: f64 = 0.85;
         let o = view.origin;
         let k = (ROOM / view.held(at).1.max(1e-9)).min(1.0);
         let at = [0, 1].map(|i| o[i] + (at[i] - o[i]) * k);
-        let ground = view.held(at).0;
-        let to = [0, 1].map(|i| at[i] + pan[i] / long);
-        self.roll(&view, ground, to, long);
+        self.roll(view.hauled(at, [at[0] + pan[0], at[1] + pan[1]]));
     }
 
     /// Moves the map by so many CSS pixels from where it is going now.
@@ -378,7 +377,7 @@ impl Engine {
         let o = view.origin;
         let s = [o[0] + by[0], o[1] + by[1]];
         let to = if view.globe >= 1.0 {
-            view.rolled(view.held(s).0, o, 1.0)
+            view.hauled(s, o)
         } else {
             let to = view.unproject_any(s);
             Camera { center: to, ..c }
@@ -388,6 +387,7 @@ impl Engine {
 
     /// Changes zoom, bearing and pitch while the ground at `at` stays put.
     pub fn adjust(&mut self, at: [f64; 2], zoom: f64, bearing: f64, pitch: f64) {
+        self.handled = self.last;
         self.leave_guide();
         self.airless.level = None;
         self.set_spin(0.0);
@@ -403,7 +403,7 @@ impl Engine {
             // Beside the globe there is nothing to hold: it changes around its middle.
             let off = before.max(view.held(at).1);
             let part = 1.0 - crate::camera::smoothstep(0.75, 1.05, off);
-            return self.roll(&view, ground, at, part);
+            return self.roll(view.rolled(ground, at, part));
         }
         if old.ground().is_some() {
             return self.hold(&old, at, c, at);

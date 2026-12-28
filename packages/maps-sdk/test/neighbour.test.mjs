@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkNeighbour, hit, spotOf } from '../dist/neighbour.js';
+import { along } from '../dist/gestures.js';
 import { Crossing } from '../dist/passage.js';
 
 test('the neighbour is another world at a known time', () => {
@@ -97,6 +98,13 @@ test('the ball looks like the other globe before that comes out; the way waits f
   assert.equal(late.parts.length, 0);
   await late.run(600);
   assert.ok(late.parts.length > 0);
+});
+
+test('the map follows a pointer evenly between its events', () => {
+  const path = [0, 8, 24].map((time) => ({ time, at: [time, 2 * time] }));
+  assert.deepEqual(along([...path], -5), [0, 0]);
+  assert.deepEqual([4, 16, 20].map((t) => along([...path], t)), [[4, 8], [16, 32], [20, 40]]);
+  assert.deepEqual(along([...path], 90), [24, 48]);
 });
 
 test('without motion only the maps change', async () => {

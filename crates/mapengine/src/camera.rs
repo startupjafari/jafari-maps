@@ -6,6 +6,8 @@
 //! unit = one CSS pixel at the current zoom.
 
 use crate::terrain::Terrain;
+#[cfg(feature = "render")]
+use crate::worlds::{between, cross, dot, spun};
 use geocore::{Frame, TileId, mercator};
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
@@ -49,7 +51,12 @@ const GRIP: f64 = 0.94;
 /// The bearing is kept below the first latitude of the centre and turns freely
 /// above the second one, where north is on every side.
 #[cfg(feature = "render")]
-const NORTH_UP: (f64, f64) = (62.0, 80.0);
+const NORTH_UP: (f64, f64) = (55.0, 80.0);
+/// A globe seen as a whole turns evenly under a pointer; the ground stays under
+/// it when the radius is much larger than the picture: in halves of the diagonal
+/// of the screen.
+#[cfg(feature = "render")]
+const HELD: (f64, f64) = (1.5, 4.0);
 
 /// Position in the unit square world, y down.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1131,27 +1138,94 @@ impl View {
     /// goes over a pole like over any other place; the size of the globe stays.
     #[cfg(feature = "render")]
     pub(crate) fn rolled(&self, ground: [f64; 3], s: [f64; 2], part: f64) -> Camera {
-        type V = [f64; 3];
-        let dot = |a: V, b: V| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        let cross = |a: V, b: V| {
-            [
-                a[1] * b[2] - a[2] * b[1],
-                a[2] * b[0] - a[0] * b[2],
-                a[0] * b[1] - a[1] * b[0],
-            ]
+        self.looking(self.gripped(ground, s, part))
+    }
+
+    /// The globe turned by a pointer that goes from one point to another. Seen
+    /// as a whole it turns by the same angle for every pixel, wherever the
+    /// pointer is and whatever the latitude; from near the ground stays under
+    /// the pointer.
+    #[cfg(feature = "render")]
+    pub(crate) fn hauled(&self, from: [f64; 2], to: [f64; 2]) -> Camera {
+        let half = self.viewport.width.hypot(self.viewport.height) / 2.0;
+        let held = smoothstep(HELD.0, HELD.1, self.radius / half);
+        let even = self.swept([to[0] - from[0], to[1] - from[1]]);
+        self.looking(if held <= 0.0 {
+            even
+        } else {
+            let exact = self.gripped(self.held(from).0, to, 1.0);
+            if held >= 1.0 {
+                exact
+            } else {
+                between(even, exact, held)
+            }
+        })
+    }
+
+    /// The pole of the body, axes of the frame.
+    #[cfg(feature = "render")]
+    fn pole(&self) -> [f64; 3] {
+        match self.space.frame {
+            None | Some(Frame::Main) => [0.0, 0.0, 1.0],
+            Some(f) => {
+                let (lng, lat) = f.forward(0.0, 90.0);
+                unit(lng, lat)
+            }
+        }
+    }
+
+    /// Right and up on the screen and towards the camera, axes of the frame.
+    #[cfg(feature = "render")]
+    fn stance(&self) -> [[f64; 3]; 3] {
+        let (s, c) = self.camera.bearing.to_radians().sin_cos();
+        let [east, south, out] = self.axes();
+        let right = [0, 1, 2].map(|i| east[i] * c + south[i] * s);
+        let ahead = [0, 1, 2].map(|i| east[i] * s - south[i] * c);
+        [right, ahead, out]
+    }
+
+    /// Turned by so many pixels of the middle of the globe.
+    #[cfg(feature = "render")]
+    fn swept(&self, by: [f64; 2]) -> [[f64; 3]; 3] {
+        let [right, ahead, out] = self.stance();
+        // A tilted map shows the way ahead shorter.
+        let up = by[1] / self.camera.pitch.to_radians().cos().max(0.3);
+        let long = by[0].hypot(up);
+        if long < 1e-12 {
+            return [right, ahead, out];
+        }
+        // The camera goes against the ground, around this.
+        let go = [0, 1, 2].map(|i| (ahead[i] * up - right[i] * by[0]) / long);
+        let mut n = cross(out, go);
+        // Far from the poles what goes to the side goes around the axis of the
+        // body, and north stays where it is. The angle is the same.
+        let pole = self.pole();
+        let sin = dot(pole, out);
+        let north = [0, 1, 2].map(|i| pole[i] - out[i] * sin);
+        let cos = dot(north, north).sqrt();
+        if cos > 1e-9 {
+            let north = north.map(|v| v / cos);
+            let lat = sin.atan2(cos);
+            let lean = lat * (1.0 - smoothstep(NORTH_UP.0, NORTH_UP.1, lat.to_degrees().abs()));
+            let side = dot(n, north);
+            let (s, c) = lean.sin_cos();
+            n = [0, 1, 2].map(|i| n[i] + side * (north[i] * (c - 1.0) + out[i] * s));
+        }
+        [right, ahead, out].map(|v| spun(v, n, long / self.radius))
+    }
+
+    /// See [`View::rolled`].
+    #[cfg(feature = "render")]
+    fn gripped(&self, ground: [f64; 3], s: [f64; 2], part: f64) -> [[f64; 3]; 3] {
+        let [_, mut ahead, mut out] = self.stance();
+        let pole = self.pole();
+        // Latitude and bearing of what the camera sees, whatever the frame.
+        let north = |out: [f64; 3]| [0, 1, 2].map(|i| pole[i] - out[i] * dot(pole, out));
+        let heading = |out: [f64; 3], ahead: [f64; 3]| {
+            let n = north(out);
+            dot(ahead, cross(n, out)).atan2(dot(ahead, n)).to_degrees()
         };
-        // `v` turned around the unit vector `n`.
-        let spun = |v: V, n: V, by: f64| {
-            let ((s, c), x, d) = (by.sin_cos(), cross(n, v), dot(n, v));
-            [0, 1, 2].map(|i| v[i] * c + x[i] * s + n[i] * d * (1.0 - c))
-        };
-        let scaled = |v: V| {
-            let k = dot(v, v).sqrt();
-            v.map(|x| x / k)
-        };
-        let (sb, cb) = self.camera.bearing.to_radians().sin_cos();
-        let [east, south, mut out] = self.axes();
-        let mut ahead = [0, 1, 2].map(|i| east[i] * sb - south[i] * cb);
+        let before = heading(out, ahead);
         let mut hold = self.held(s).0;
         let n = cross(hold, ground);
         let sin = dot(n, n).sqrt();
@@ -1160,21 +1234,11 @@ impl View {
             let n = n.map(|v| v / sin);
             [out, ahead, hold] = [out, ahead, hold].map(|v| spun(v, n, by));
         }
-        // Latitude and bearing of what the camera sees now.
-        let north = |out: V| {
-            let flat = out[0].hypot(out[1]);
-            let (s, c) = out[1].atan2(out[0]).sin_cos();
-            ([-s, c, 0.0], [-out[2] * c, -out[2] * s, flat])
-        };
-        let heading = |out: V, ahead: V| {
-            let (e, n) = north(out);
-            dot(ahead, e).atan2(dot(ahead, n)).to_degrees()
-        };
-        let lat = |out: V| out[2].atan2(out[0].hypot(out[1])).to_degrees();
-        let keep = 1.0 - smoothstep(NORTH_UP.0, NORTH_UP.1, lat(out).abs());
-        let mut bearing = heading(out, ahead);
+        let lat = dot(pole, out).clamp(-1.0, 1.0).asin().to_degrees();
+        let keep = 1.0 - smoothstep(NORTH_UP.0, NORTH_UP.1, lat.abs());
         if keep > 0.0 {
-            let wish = bearing + turn(bearing, self.camera.bearing) * keep;
+            let mut bearing = heading(out, ahead);
+            let wish = bearing + turn(bearing, before) * keep;
             // The globe may still turn around the place that is held. Where that
             // does not change the bearing, it is left alone.
             for _ in 0..12 {
@@ -1182,23 +1246,37 @@ impl View {
                 if left.abs() < 1e-9 {
                     break;
                 }
+                let n = north(out);
                 let up = dot(hold, out);
-                let side = dot(hold, north(out).1) * lat(out).to_radians().tan();
+                let side = dot(hold, n) * dot(pole, out) / dot(n, n).max(1e-9);
                 let k = side - up;
                 let by = (left * k / (k * k + 0.02)).clamp(-0.3, 0.3);
-                [out, ahead] = [out, ahead].map(|v| scaled(spun(v, hold, by)));
+                [out, ahead] = [out, ahead].map(|v| crate::worlds::unit(spun(v, hold, by)));
                 bearing = heading(out, ahead);
             }
-            if turn(bearing, wish).abs() < 1e-6 {
-                bearing = wish;
-            }
         }
-        let center = World::from_sphere(out[1].atan2(out[0]).to_degrees(), lat(out));
+        [cross(ahead, out), ahead, out]
+    }
+
+    /// The camera that stands so, see [`View::stance`], as far away as this one.
+    #[cfg(feature = "render")]
+    fn looking(&self, [_, ahead, out]: [[f64; 3]; 3]) -> Camera {
+        let flat = out[0].hypot(out[1]);
+        let lng = out[1].atan2(out[0]);
+        let (s, c) = lng.sin_cos();
+        let east = ahead[1] * c - ahead[0] * s;
+        let north = ahead[2] * flat - out[2] * (ahead[0] * c + ahead[1] * s);
+        let mut bearing = turn(0.0, east.atan2(north).to_degrees());
+        // Rounding must not add up to a turn.
+        if turn(bearing, self.camera.bearing).abs() < 1e-6 {
+            bearing = self.camera.bearing;
+        }
+        let center = World::from_sphere(lng.to_degrees(), out[2].atan2(flat).to_degrees());
         let sag = |y| self.space.sag(y);
         self.space.held(Camera {
             center,
             zoom: self.camera.zoom + sag(center.y) - sag(self.camera.center.y),
-            bearing: turn(0.0, bearing),
+            bearing,
             pitch: self.camera.pitch,
         })
     }
@@ -1274,6 +1352,10 @@ mod rolling {
         View::new(c.sanitized(&viewport, space), viewport, space)
     }
 
+    fn hauled(v: &View, from: [f64; 2], to: [f64; 2]) -> Camera {
+        v.hauled(from, to)
+    }
+
     fn spaces() -> [Space; 2] {
         [
             Projection::Globe.into(),
@@ -1306,6 +1388,55 @@ mod rolling {
                     (highest, lowest) = (highest.max(lat), lowest.min(lat));
                 }
                 assert!(highest > 80.0 && lowest < -80.0, "{lowest} {highest}");
+            }
+        }
+    }
+
+    /// Degrees that the globe turns under 10 pixels of a drag, and by how much
+    /// its size changes.
+    fn turned(v: &View, from: [f64; 2], d: [f64; 2]) -> (f64, f64, View) {
+        let c = hauled(v, from, [from[0] + d[0], from[1] + d[1]]);
+        let n = View::new(c.sanitized(&v.viewport, v.space), v.viewport, v.space);
+        let frame = |v: &View| {
+            let (s, c) = v.camera.bearing.to_radians().sin_cos();
+            let [e, south, out] = v.axes();
+            let ahead = [0, 1, 2].map(|i| e[i] * s - south[i] * c);
+            let right = [0, 1, 2].map(|i| e[i] * c + south[i] * s);
+            [right, ahead, out]
+        };
+        let (a, b) = (frame(v), frame(&n));
+        let far: f64 = (0..3)
+            .flat_map(|i| (0..3).map(move |j| (i, j)))
+            .map(|(i, j)| (a[i][j] - b[i][j]).powi(2))
+            .sum();
+        let angle = 2.0 * (far.sqrt() / 8f64.sqrt()).min(1.0).asin();
+        (angle.to_degrees(), n.radius / v.radius - 1.0, n)
+    }
+
+    #[test]
+    fn a_whole_globe_turns_evenly_wherever_the_pointer_is() {
+        let wide = Viewport {
+            width: 1920.0,
+            height: 985.0,
+            ratio: 1.0,
+            padding: Padding::default(),
+        };
+        for space in spaces() {
+            for zoom in [2.0, 3.5, 4.4] {
+                for lat in [0.0, 45.0, 62.0, 70.0, 80.0, 89.0] {
+                    let mut c = view(67.0, lat, 1.0, space).camera;
+                    c.zoom = zoom + space.sag(c.center.y);
+                    let v = View::new(c, wide, space);
+                    let even = (10.0 / v.radius).to_degrees();
+                    for off in [0.0, 0.5, 0.9, 1.1] {
+                        let x = 960.0 + (off * v.radius).min(900.0);
+                        for d in [[10.0, 0.0], [0.0, 10.0], [-6.0, 8.0]] {
+                            let (angle, size, _) = turned(&v, [x, 492.5], d);
+                            assert!((angle / even - 1.0).abs() < 0.03, "{zoom} {lat} {off}");
+                            assert!(size.abs() < 1e-6);
+                        }
+                    }
+                }
             }
         }
     }

@@ -174,11 +174,13 @@ pub fn between(a: M3, b: M3, k: f64) -> M3 {
         axis = [0, 1, 2].map(|j| r[i][j] + f64::from(u8::from(i == j)));
     }
     let n = unit(axis);
-    let (s, c) = (angle * k).sin_cos();
-    a.map(|v| {
-        let (x, d) = (cross(n, v), dot(n, v));
-        [0, 1, 2].map(|i| v[i] * c + x[i] * s + n[i] * d * (1.0 - c))
-    })
+    a.map(|v| spun(v, n, angle * k))
+}
+
+/// `v` turned around the unit vector `n`.
+pub(crate) fn spun(v: V3, n: V3, by: f64) -> V3 {
+    let ((s, c), x, d) = (by.sin_cos(), cross(n, v), dot(n, v));
+    [0, 1, 2].map(|i| v[i] * c + x[i] * s + n[i] * d * (1.0 - c))
 }
 
 #[cfg(test)]

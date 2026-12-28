@@ -24,6 +24,8 @@ import type {
   Overlay, OverlayHit, Padding, Palette, Passage, PickedFeature, PlanetLayer, Playback, Profile, Projection, Quality, Recording, Relief, SatelliteOrbit, ShipFix, Shot, SunVector, Theme, TravelOptions, Waypoint, WindField, WorldId,
 } from './types.js';
 
+/** A moving map gives so much of every frame to new tiles, ms, and at least one tile. */
+const UPLOAD = 3;
 /** A map that waits behind another one that moves draws once in so many ms. */
 const CALM = 120;
 /** Half of the side of the picture of a globe, in its radii; the engine knows the same number. */
@@ -125,6 +127,8 @@ class WebMap implements JafariMap {
   private film: { width: number; height: number; ratio: number; now: number } | null = null;
 
   private raf = 0;
+  /** Tiles that the engine does not have yet. */
+  private readonly arrived: [number, number, number, Uint8Array, Uint8Array][] = [];
   private dead = false;
   private broken = false;
   private recovering = false;
@@ -262,12 +266,10 @@ class WebMap implements JafariMap {
       this.pool,
       {
         ready: (z, x, y, prepared, blob) => {
-          try {
-            this.engine.tile_ready(z, x, y, prepared, blob);
-          } catch (e) {
-            // The worker has checked the data, so this is the engine itself.
-            return this.lost(String(e));
-          }
+          this.arrived.push([z, x, y, prepared, blob]);
+          // Under a moving map every frame takes a few of them.
+          if (this.moving && !this.film) return this.wake();
+          this.receive(Infinity);
           this.wake();
         },
         empty: (z, x, y) => (this.engine.tile_empty(z, x, y), this.wake()),
@@ -361,10 +363,25 @@ class WebMap implements JafariMap {
     return engine;
   }
 
+  /** Gives the engine what has come, for so many ms. */
+  private receive(ms: number): void {
+    const until = performance.now() + ms;
+    try {
+      while (this.arrived.length) {
+        this.engine.tile_ready(...this.arrived.shift()!);
+        if (performance.now() >= until) return;
+      }
+    } catch (e) {
+      // The worker has checked the data, so this is the engine itself.
+      this.lost(String(e));
+    }
+  }
+
   private lost(message: string): void {
     // Without an engine the map is still starting and `start` reports failures.
     if (this.dead || this.recovering || this.broken || !this.engine) return;
     this.recovering = true;
+    this.arrived.length = 0;
     const old = this.engine;
     const c = this.last;
     this.engine = standIn([...c.center, c.zoom, c.bearing, c.pitch]);
@@ -425,6 +442,8 @@ class WebMap implements JafariMap {
     now = Math.max(now, performance.now() - 32);
     try {
       this.gestures?.step(now);
+      this.receive(this.moving ? UPLOAD : Infinity);
+      if (this.recovering) return;
       this.show?.step(now);
       if (this.engine.needs_frame()) {
         const resting = this.engine.idle();
@@ -443,7 +462,10 @@ class WebMap implements JafariMap {
         const cost = performance.now() - start;
         this.push(this.costs, cost, 60);
         this.push(this.frames, now, 240);
-        if (this.sharpness.frame(now, cost, this.moving && !background, this.behind)) this.refit(now);
+        if (this.sharpness.frame(now, cost, this.moving && !background, this.behind)) {
+          // Fewer pixels help at once; more of them wait until the map stands: the change itself takes a frame.
+          if (this.sharpness.ratio < this.size.ratio) this.refit(now);
+        }
         this.behind = false;
         // The canvas can be read only until the browser has shown it.
         if (this.sitter && this.engine.complete()) this.sit();
@@ -457,7 +479,7 @@ class WebMap implements JafariMap {
       return this.lost(String(e));
     }
     this.report();
-    if (this.engine.needs_frame() || this.gestures?.active) this.wake();
+    if (this.engine.needs_frame() || this.gestures?.active || this.arrived.length) this.wake();
   }
 
   /** The globe as it is on the screen, for the ball of the map that is left: pixels of a square around it. */
@@ -502,14 +524,16 @@ class WebMap implements JafariMap {
   private rest(on: boolean): void {
     clearTimeout(this.resting);
     if (!on) {
-      if (this.sharpness.rest(false)) this.refit(performance.now());
+      this.sharpness.rest(false);
+      if (this.sharpness.ratio !== this.size.ratio) this.refit(performance.now());
       return;
     }
     if (this.film) return;
     this.resting = setTimeout(() => {
       // What moves over a standing map is drawn all the time.
       if (this.dead || this.recovering || this.broken || this.moving || this.engine.ambient()) return;
-      if (this.sharpness.rest(true)) this.refit(performance.now());
+      this.sharpness.rest(true);
+      if (this.sharpness.ratio !== this.size.ratio) this.refit(performance.now());
     }, 200);
   }
 
@@ -1388,6 +1412,7 @@ class WebMap implements JafariMap {
     this.raf = 0;
     clearTimeout(this.resting);
     this.film = film;
+    this.receive(Infinity);
     // Elements of the page have their places in another picture, and a gesture would move the camera of the film.
     this.markerLayer.style.visibility = 'hidden';
     this.box.style.pointerEvents = 'none';
