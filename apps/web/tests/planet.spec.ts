@@ -89,7 +89,8 @@ async function landed(page: Page, moon: boolean) {
 
 for (const size of [WIDE, PHONE])
   test(`a press on the Moon flies there, a press on the Earth flies back: ${size[0]}`, async ({ page }) => {
-    await open(page, '', new FakePlanet(), size);
+    // Of a country the globe fills the window: the ball is beside a globe that is seen whole.
+    await open(page, `at=48,67,${size === PHONE ? 0.6 : 2}`, new FakePlanet(), size);
     await expect(page.getByRole('button', { name: /^(Земля|Луна)$/ })).toHaveCount(0);
     const at = await ball(page);
     await expect(page.locator('.next__name')).toHaveText('Луна');
@@ -109,7 +110,7 @@ for (const size of [WIDE, PHONE])
   });
 
 test('each world is found where it was left, "back" flies too, a sheet waits', async ({ page }) => {
-  await open(page, 'at=43.238,76.945,2.6&p=layers');
+  await open(page, 'at=43.238,76.945,2&p=layers');
   await ball(page);
   await page.locator('#next-world').focus();
   await page.keyboard.press('Enter');
