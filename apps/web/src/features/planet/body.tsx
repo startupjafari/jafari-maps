@@ -70,6 +70,16 @@ export function goTo(p: LngLat, zoom: number, radius: number, more: Partial<Came
   if (!map) return;
   map.flyTo({ ...more, center: centreFor(p, zoom, radius, more.bearing ?? map.camera().bearing), zoom });
 }
+/** What was chosen in the search. The sheet that opens for it moves the map: only then it is known how large the thing is and what the sheet covers. */
+let sought: LngLat | null = null;
+export const seek = (p: LngLat) => void (sought = p);
+/** Goes there after the sheet has taken its place; `false`: nobody has asked for it. */
+export function arrive(p: LngLat, zoom: number, radius: number): boolean {
+  const asked = sought !== null && Math.abs(sought[0] - p[0]) < 1e-3 && Math.abs(sought[1] - p[1]) < 1e-3;
+  sought = null;
+  if (asked) requestAnimationFrame(() => goTo(p, zoom, radius));
+  return asked;
+}
 function centreFor(p: LngLat, zoom: number, radius: number, bearing: number): LngLat {
   const [dx, dy] = covering();
   const px = Math.hypot(dx, dy);

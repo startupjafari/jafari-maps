@@ -167,7 +167,7 @@ function Workspace() {
         <div id="map" ref={container} className="map" />
         {error ? (
           <div className="stage__state">
-            <State icon={MonitorX} tone="error" title={t.errors.gpu} text={t.errors.engineText} />
+            <State icon={MonitorX} tone="error" title={t.errors.gpu} text={c.engine} />
           </div>
         ) : (
           <>

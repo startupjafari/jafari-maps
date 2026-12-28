@@ -1,17 +1,17 @@
 import type { LngLat } from '@jafari/maps';
 import { IconButton, Skeleton } from '@jafari/maps-ui';
 import { Copy, Share2 } from 'lucide-react';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useLang, useT } from '../../i18n';
 import { getElevations } from '../../lib/api';
 import { useLoad } from '../../lib/data';
 import { go, useNav } from '../../lib/nav';
 import { copy, share } from '../../lib/share';
-import { type PinSpec, usePins } from '../../map/controller';
+import { cameraStore, type PinSpec, useMap, usePins } from '../../map/controller';
 import { Failure } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { getValues, say } from './api';
-import { useBody, useWords } from './body';
+import { arrive, useBody, useWords } from './body';
 import { SkyHere } from './SkyHere';
 import { StandHere } from './Stand';
 import { useAmount, usePlace, useReading } from './words';
@@ -28,13 +28,15 @@ function Here({ point, onClose }: { point: LngLat; onClose(): void }) {
   const lang = useLang();
   const amount = useAmount();
   const reading = useReading();
-  const { id: body, dataset, layers } = useBody();
+  const { id: body, dataset, layers, radius } = useBody();
+  const map = useMap();
   const place = usePlace()(point, 4);
   const plain = `${point[1].toFixed(5)}, ${point[0].toFixed(5)}`;
   const asked = useMemo(() => layers.filter((l) => l.values).slice(0, 16), [layers]);
   const height = useLoad(dataset.terrain ? `${dataset.version} ${point}` : null, (s) => getElevations([point], dataset.id, s));
   const values = useLoad(asked.length ? `${dataset.version} ${point} ${asked.map((l) => l.id)}` : null, (s) => getValues(body, [point], asked.map((l) => l.id), s));
   usePins(useMemo((): PinSpec[] => [{ key: 'here', position: point, label: place, kind: 'pin', onDragEnd: (p) => go({ panel: 'here', here: p }) }], [point, place]));
+  useEffect(() => void (map && arrive(point, Math.max(6, cameraStore.get().zoom), radius)), [map, point, radius]);
   return (
     <Sheet
       id={`here-${plain}`}

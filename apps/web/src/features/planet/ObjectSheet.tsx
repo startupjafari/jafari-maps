@@ -11,7 +11,7 @@ import { useMap, usePins } from '../../map/controller';
 import { Failure, ListSkeleton } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { type BodyFact, type BodyObject, getObject, type Photo, say } from './api';
-import { goTo, useBody, useWords, zoomOn } from './body';
+import { arrive, goTo, useBody, useWords, zoomOn } from './body';
 import { towards } from './geo';
 import { kindIcon } from './kinds';
 import { chosen } from './missions';
@@ -84,7 +84,7 @@ function Facts({ data, name }: { data: BodyObject; name: string }) {
   usePins([{ key: 'object', position, label: name, kind: 'pin', icon: kindIcon(data.class) }]);
   // Opened by a link, or by a press on something that is already in sight: the map moves in the first case only.
   useEffect(() => {
-    if (!map) return;
+    if (!map || arrive(position, zoom, radius)) return;
     const [x, y] = map.project(position);
     const box = document.getElementById('map')!;
     if (!(x > 0 && y > 0 && x < box.clientWidth && y < box.clientHeight)) goTo(position, zoom, radius);

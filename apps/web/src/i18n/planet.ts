@@ -7,6 +7,7 @@ const ru = {
   preparing: 'Загружаем карту',
   drawing: 'Готовим карту',
   toEarth: 'К карте Земли',
+  engine: 'Движок карты не запустился. Обновите страницу. Поиск, карточки и измерения работают.',
   noData: 'нет данных',
   source: 'Источник',
   licence: 'Лицензия',
@@ -14,7 +15,7 @@ const ru = {
   height: 'Высота',
   heights: 'Высоты отсчитаны от среднего радиуса тела.',
   sources: (n: number) => `Источники: ${n}`,
-  sides: { n: 'с. ш.', s: 'ю. ш.', e: 'в. д.', w: 'з. д.' },
+  sides: { n: 'с.\u00A0ш.', s: 'ю.\u00A0ш.', e: 'в.\u00A0д.', w: 'з.\u00A0д.' },
   bodies: {
     moon: {
       name: 'Луна',
@@ -210,6 +211,7 @@ const kk: PlanetWords = {
   preparing: 'Карта жүктелуде',
   drawing: 'Карта дайындалуда',
   toEarth: 'Жер картасына',
+  engine: 'Карта қозғалтқышы іске қосылмады. Бетті жаңартыңыз. Іздеу, карточкалар мен өлшеулер жұмыс істейді.',
   noData: 'дерек жоқ',
   source: 'Дереккөз',
   licence: 'Лицензия',
@@ -217,7 +219,7 @@ const kk: PlanetWords = {
   height: 'Биіктік',
   heights: 'Биіктіктер дененің орташа радиусынан есептелген.',
   sources: (n) => `Дереккөздер: ${n}`,
-  sides: { n: 'с. е.', s: 'о. е.', e: 'ш. б.', w: 'б. б.' },
+  sides: { n: 'с.\u00A0е.', s: 'о.\u00A0е.', e: 'ш.\u00A0б.', w: 'б.\u00A0б.' },
   bodies: {
     moon: {
       name: 'Ай',
@@ -412,6 +414,7 @@ const en: PlanetWords = {
   preparing: 'Loading the map',
   drawing: 'Preparing the map',
   toEarth: 'To the map of the Earth',
+  engine: 'The map engine did not start. Reload the page. Search, cards and measuring work.',
   noData: 'no data',
   source: 'Source',
   licence: 'Licence',
