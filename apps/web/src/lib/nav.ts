@@ -225,7 +225,8 @@ export function parse(hash: string): Nav {
         center: [lon, lat],
         zoom: Math.min(22, Math.max(0, zoom)),
         bearing: ((bearing % 360) + 360) % 360,
-        pitch: Math.min(70, Math.max(0, pitch)),
+        // Without air one can look along the ground; the engine keeps its own limit for every zoom.
+        pitch: Math.min(p.get('body') ? 88 : 70, Math.max(0, pitch)),
       };
   }
   nav.here = point(p.get('here') ?? undefined);
