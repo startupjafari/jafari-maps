@@ -65,6 +65,8 @@ export interface Engine {
   set_overlay(id: string, kind: number, coords: Float64Array, parts: Uint32Array, polygons: Uint32Array, color: Float32Array, width: number, outlineColor: Float32Array, outline: number, order: number): void;
   remove_overlay(id: string): void;
   cluster_overlay(id: string, radius: number, maxZoom: number, minPoints: number, textColor: Float32Array): void;
+  /** A name for every point, `''` for none; empty `ink`: the colour of the map's own names. */
+  name_overlay(id: string, names: string[], ink: Float32Array): void;
   /** `ends`: where the parts of every point end in `partColors` and `partCounts`. After `style_overlay`. */
   ring_overlay(id: string, ends: Uint32Array, partColors: Uint8Array, partCounts: Uint32Array, colors: Uint8Array, background: Float32Array, track: Float32Array): void;
   /** Lists are empty or have an entry for every part; `icons` counts from 1 in `names`. Before `cluster_overlay`. */

@@ -5,7 +5,7 @@ use super::tiles::Slot;
 use crate::camera::{View, smoothstep};
 use crate::cover::Piece;
 use crate::effects::Context;
-use crate::labels::Scene;
+use crate::labels::{Besides, Scene};
 use crate::prepare::LabelSource;
 use crate::render::{Frame, Plot, ReliefFrame, Seen};
 use crate::style::{self, Row};
@@ -168,7 +168,14 @@ impl Engine {
                     _ => None,
                 })
                 .collect();
-            self.labels.place(&scene, &sources);
+            let turn = self.planet.as_ref().zip(caps.as_ref());
+            let turn = turn.map(|(p, c)| p.caps_turn(c));
+            let besides = Besides {
+                named: self.overlays.named(&view),
+                far: (self.planet.as_ref().zip(caps.as_ref()).zip(turn.as_ref()))
+                    .and_then(|((p, c), turn)| p.far_names(c, turn)),
+            };
+            self.labels.place_with(&scene, &sources, besides);
             self.placed_at = now;
             self.placed_view = Some(self.camera);
             self.place_again = false;

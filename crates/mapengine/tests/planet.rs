@@ -2,8 +2,9 @@
 //! window. The colours and heights are functions of the true place, so every
 //! frame has to show the same.
 
-use geocore::{Frame, TileId};
+use geocore::{Class, FeatureId, Frame, TileId};
 use geoformat::raster::{CELLS, HeightTile, SAMPLES};
+use geoformat::tile::{Tile, TileFeature, TileGeom, TileLayer, Value, keys};
 use mapengine::camera::{Place, Projection, View, World};
 use mapengine::cover::Coverage;
 use mapengine::engine::PlanetLayer;
@@ -436,5 +437,75 @@ fn every_seen_place_has_a_tile() {
                 }
             }
         }
+    }
+}
+
+/// A tile with a crater on every place of the list that it holds.
+fn named(f: Frame, id: TileId, craters: &[(u64, &str, f64, f64)]) -> Option<Vec<u8>> {
+    let n = f64::from(1u32 << id.z);
+    let features: Vec<TileFeature> = craters
+        .iter()
+        .filter_map(|&(key, name, lng, lat)| {
+            let w = World::in_frame(f, lng, lat);
+            let p = [w.x * n - f64::from(id.x), w.y * n - f64::from(id.y)];
+            if !p.iter().all(|v| (0.0..1.0).contains(v)) {
+                return None;
+            }
+            Some(TileFeature {
+                id: FeatureId(key),
+                class: Class::CRATER,
+                geom: TileGeom::Point,
+                parts: vec![vec![p.map(|v| (v * 4096.0) as i32)]],
+                attrs: vec![
+                    ("name".into(), Value::Str(name.into())),
+                    (keys::DIAMETER.into(), Value::Int(200_000)),
+                ],
+            })
+        })
+        .collect();
+    let layers = vec![TileLayer {
+        layer: Class::CRATER.layer()?,
+        features,
+    }];
+    (!layers[0].features.is_empty()).then(|| Tile { layers }.to_blob().unwrap())
+}
+
+#[test]
+fn names_in_the_circle_are_seen_and_picked() {
+    let craters = [
+        (1, "Inside", 20.0, 87.5),
+        (2, "Outside", 20.0, 78.0),
+        (3, "Behind", 20.0, -88.0),
+    ];
+    let mut b = bench(place(20.0, 66.0, 2.5), false, None);
+    for _ in 0..200 {
+        b.frame(100.0);
+        for f in b.engine.frames().collect::<Vec<_>>() {
+            b.engine.within(f, |e| {
+                for id in e.wanted().to_vec() {
+                    match named(f, id, &craters) {
+                        Some(t) => e.tile_blob(id, t).unwrap(),
+                        None => e.tile_empty(id),
+                    }
+                }
+            });
+        }
+        if b.engine.idle() {
+            break;
+        }
+    }
+    b.frame(100.0);
+    let e = &mut b.engine;
+    assert_eq!(e.body_frame(), Frame::Main);
+    let mut seen = e.visible_labels();
+    seen.sort();
+    assert_eq!(seen, ["Inside", "Outside"]);
+    for (key, name, lng, lat) in &craters[..2] {
+        let at = e.view().project(e.at(*lng, *lat)).unwrap();
+        let hits = e.query(at, 4.0);
+        let hit = hits.iter().find(|h| h.id == FeatureId(*key)).expect(name);
+        assert_eq!(hit.name, *name);
+        let (x, y) = e.lnglat(hit.world);
+        assert!((x - lng).abs() < 0.5 && (y - lat).abs() < 0.05, "{x} {y}");
     }
 }

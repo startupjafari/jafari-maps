@@ -229,6 +229,13 @@ export interface PointsOverlay extends OverlayBase {
    * background of the rings.
    */
   textColors?: readonly string[];
+  /**
+   * Names beside the points, `''` for none. The map places them: its own names step aside, and where two of these do not fit, the
+   * one earlier in the list stays. A click on a name hits its point in `queryOverlays`. Points in a group have no name.
+   */
+  labels?: readonly string[];
+  /** Default: the colour of the names of the map. */
+  labelColor?: string;
   /** Crowded points become one disc with their number, which falls apart as the map comes closer. */
   cluster?: boolean | ClusterOptions;
   /**

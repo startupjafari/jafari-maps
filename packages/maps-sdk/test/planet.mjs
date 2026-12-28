@@ -100,6 +100,25 @@ try {
     assert.ok(angle(under, now[0]) < 1.5, `${under} ${now[0]}`);
     assert.ok(Math.abs(now[1].center[0]) > 90, `the other side: ${JSON.stringify(now[1])}`);
   });
+  await check('names of points are on the map and lead to their points', async () => {
+    // One place on the main frame, one in the circle of the pole that it does not have.
+    for (const at of [[3.6, 26.1], [-90, 87]]) {
+      await go({ center: [at[0], Math.min(at[1], 66)], zoom: 2.5, pitch: 0, bearing: 0 }, 'bare');
+      await page.evaluate((at) => {
+        window.events = [];
+        window.map.setOverlay('sites', { type: 'points', coordinates: [at], labels: ['Hadley Apennine'], color: '#ffb000', outline: { color: '#fff', width: 2 } });
+      }, at);
+      await settle();
+      if (shots) await page.screenshot({ path: join(shots, `${backend}-named${at[1]}.png`) });
+      const hits = await page.evaluate((at) => {
+        const p = window.map.project(at);
+        // Beside the point: only its name is there.
+        return [30, -30].flatMap((d) => window.map.queryOverlays([p[0] + d, p[1]], 0)).map((h) => [h.overlay, h.index]);
+      }, at);
+      assert.deepEqual(hits, [['sites', 0]]);
+      await page.evaluate(() => window.map.setOverlay('sites', null));
+    }
+  });
   await check('pictures of the ground come from the frame of the map', async () => {
     const seen = await page.evaluate(async () => {
       const seen = new Set();

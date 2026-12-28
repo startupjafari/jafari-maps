@@ -715,6 +715,25 @@ impl Map {
         self.engine.set_overlay(id, None);
     }
 
+    /// Names beside the points of an overlay already set, one for every point.
+    /// `ink` is empty for the colour of the names of the map.
+    pub fn name_overlay(
+        &mut self,
+        id: &str,
+        names: Vec<String>,
+        ink: &[f32],
+    ) -> Result<(), JsError> {
+        let ink = match ink {
+            [] => None,
+            c => Some(
+                c.try_into()
+                    .map_err(|_| error("a colour needs four numbers"))?,
+            ),
+        };
+        self.engine.name_overlay(id, names, ink);
+        Ok(())
+    }
+
     /// Groups crowded points of an overlay that is already set.
     pub fn cluster_overlay(
         &mut self,

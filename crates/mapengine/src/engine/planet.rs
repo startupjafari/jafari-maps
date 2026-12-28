@@ -4,9 +4,11 @@
 //! others wait here. See "Другие тела" in `docs/MAP_ENGINE.md`.
 
 use super::Engine;
+use super::Picked;
 use super::tiles::Slot;
 use crate::camera::{Camera, EQUATOR, MAX_ZOOM, MIN_ZOOM, Padding, Place, Space, View, World};
 use crate::cover::{Coverage, Piece, near_axis};
+use crate::labels::Far;
 use crate::picture::{Picture, Pictures, Shown, Side};
 use crate::prepare::Prepared;
 use crate::relief::Store;
@@ -708,6 +710,33 @@ impl Engine {
         caps.then_some(made)
     }
 
+    /// [`Engine::query`] inside the circles; `None` elsewhere.
+    pub(super) fn query_caps(
+        &mut self,
+        view: &View,
+        at: [f64; 2],
+        radius: f64,
+    ) -> Option<Vec<Picked>> {
+        let (from, place) = {
+            let p = self.planet.as_ref().filter(|p| p.caps)?;
+            (p.tended?.0, view.world(view.unproject_local(at)?))
+        };
+        if (0.0..=1.0).contains(&place.y) {
+            return None;
+        }
+        let to = self.body_frame();
+        let found = self.within(from, |e| {
+            let view = e.view();
+            e.query_ground(&view, at, radius)
+        });
+        let mut found = found.unwrap_or_default();
+        for p in &mut found {
+            let (lng, lat) = p.world.from_frame(from);
+            p.world = World::in_frame(to, lng, lat);
+        }
+        Some(found)
+    }
+
     /// Nobody looks at this frame now.
     fn park(&mut self) {
         self.wanted.clear();
@@ -725,6 +754,38 @@ impl Engine {
 }
 
 impl Planet {
+    /// Where a place of the other frame is in the one on the screen; `None`
+    /// outside of the circles that only the other one has.
+    pub(super) fn caps_turn(&self, c: &Caps) -> impl Fn(World) -> Option<World> + use<> {
+        let (from, to) = (c.frame, self.frame);
+        move |w| {
+            let (lng, lat) = w.from_frame(from);
+            let w = World::in_frame(to, lng, lat);
+            (!(0.0..=1.0).contains(&w.y)).then_some(w)
+        }
+    }
+
+    /// Names in the circles.
+    pub(super) fn far_names<'a>(
+        &'a self,
+        c: &'a Caps,
+        turn: &'a dyn Fn(World) -> Option<World>,
+    ) -> Option<Far<'a>> {
+        let shelf = self.shelves[c.frame as usize].as_ref()?;
+        let near = c.pieces.iter().filter(|p| near_axis(p.place.id));
+        let tiles = near
+            .filter_map(|p| match shelf.tiles.get(&p.place.id) {
+                Some(Slot::Ready(t)) => Some((*p, &t.labels[..])),
+                _ => None,
+            })
+            .collect();
+        Some(Far {
+            view: &c.view,
+            tiles,
+            turn,
+        })
+    }
+
     /// The drawing of the circles, a small one inside of that of the map.
     pub(super) fn draw_caps<'a>(&'a self, c: &'a Caps, whole: &Drawing<'a>) -> Option<Drawing<'a>> {
         let shelf = self.shelves[c.frame as usize].as_ref()?;
