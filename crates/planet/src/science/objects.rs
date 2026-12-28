@@ -272,8 +272,12 @@ pub fn build(list: &[Name], maps: &Maps, sites: &Value, body: &Body) -> Result<V
     let sites = sites["sites"].as_array().context("no sites")?;
     let mut one = [0.0f32];
 
-    let mut all = Vec::new();
-    for n in list {
+    // From north to south: neighbours read the same rows of the maps, which
+    // are larger than the memory. The list keeps its order.
+    let mut order: Vec<usize> = (0..list.len()).collect();
+    order.sort_by(|a, b| list[*b].lat.total_cmp(&list[*a].lat));
+    let mut all: Vec<(usize, Value)> = Vec::new();
+    for (place, n) in order.into_iter().map(|i| (i, &list[i])) {
         let across = n.diameter_km * 1000.0;
         let crater = matches!(n.code.as_str(), "AA" | "SF") && across > 0.0;
         let mut facts = Map::new();
@@ -361,9 +365,11 @@ pub fn build(list: &[Name], maps: &Maps, sites: &Value, body: &Body) -> Result<V
         if facts.is_empty() && here.is_empty() && pictures.is_empty() {
             continue;
         }
-        all.push(json!({
+        let one = json!({
             "id": format!("o{}", n.id), "facts": facts, "photos": pictures, "missions": here,
-        }));
+        });
+        all.push((place, one));
     }
-    Ok(all)
+    all.sort_by_key(|o| o.0);
+    Ok(all.into_iter().map(|o| o.1).collect())
 }

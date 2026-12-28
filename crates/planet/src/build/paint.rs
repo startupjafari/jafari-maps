@@ -122,8 +122,8 @@ impl Palette {
 
     /// Quality of WebP. Every tile is rounded on its own: at 84 the same quiet
     /// ground is up to nine levels apart on both sides of an edge, a line that
-    /// is seen where the last zoom is enlarged. In grey mosaics the ground is
-    /// never so quiet, and they are fifty times larger.
+    /// is seen where the last zoom is enlarged. Grey mosaics are far
+    /// larger and stay as they were.
     pub fn quality(&self, bands: usize, last: bool) -> f32 {
         match self {
             Self::Classes(_) => 60.0,
