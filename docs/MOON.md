@@ -97,7 +97,7 @@ dorsum, catena, promontorium, planet_feature` (прочее; тип хранит
 ## 7. Загрузка, сборка, автономность
 
 `crates/planet` (новый): каталог продуктов, загрузка, проверка, чтение PDS3/PDS4 IMG, GeoTIFF/COG, пересчёт проекций и рамок, пирамиды, запись файлов раздела 2, манифест. `crates/tilepack` (новый): PMTiles v3, MBTiles,
-COG, экспорт 3D Tiles. Команды — `jmaps moon {plan,fetch,import,build,check,layers}`; `plan` честно называет размер до загрузки. Пакеты — прежние `.jmp` (подпись Ed25519, BLAKE3, разница версий), новые имена файлов туда входят.
+COG, экспорт 3D Tiles. Команды — `jmaps moon {plan,fetch,import,build,check,export,add,layers}`; `plan` честно называет размер до загрузки. Пакеты — прежние `.jmp` (подпись Ed25519, BLAKE3, разница версий), новые имена файлов туда входят.
 Без сети работает всё, кроме `fetch`.
 
 **Продукты по ступеням** (`jmaps moon fetch --tier`): `small` — до 600 МБ загрузки в сумме, вся Луна грубо; `standard` — мозаики 100 м, LOLA 118 м и полярные; `full` — местные снимки NAC и DTM. Всё выше `small` — **только после «да» владельца**.
@@ -141,6 +141,10 @@ COG, экспорт 3D Tiles. Команды — `jmaps moon {plan,fetch,import,
   `scale` = 1, `offset` = 0, число — код класса, брать ближайший отсчёт, не интерполировать.
 - `META` файлов рельефа и чисел: `body`, `frame`, `max_zoom`, `bbox`. `bbox` — квадрат карты в градусах **рамки**, `[-180,-85.05,180,85.05]`; у полярных файлов глубже z4 есть только тайлы, где истинная |широта| ≥ 60°.
 - Слой описывает `planet::build::Layer` (`info` = строка `layers.json`, источники `warp::Sources`, краски `Paint`, `range`, `values`); пишет `Builder::layer`. Слои даёт `planet::science`, файлы пишет `planet::build`.
+- Числа слоя, которые уже есть в рельефе, второй раз не хранятся: `"values": {"from":"terrain","unit":"m","decimals":0,"scale":1,"offset":0}`, файлов `<слой>-<рамка>.values.jgf` нет,
+  значение даёт `terrain[-рамка].jgf`. Так описан `lola-height`; в наборах до 20261228c включительно у него ещё свои файлы и нет `from`.
+- `jmaps moon export` отдаёт тайлы слоя (PMTiles, MBTiles), числа (GeoTIFF/COG) и рельеф (3D Tiles); `jmaps moon add` принимает те же форматы и делает новую версию набора, прежняя не меняется.
+  Слой описывают файлом с одной записью `layers.json`; источник должен быть в реестре. Повторная сборка `moon build` добавленного не знает.
 - Сборка целиком — `planet::build::recipe::build(&Options, Science, told)`. Наука отдаёт `planet::science::collect(&Shelf, &Body) -> Result<Science>`: `layers` (слои), `texts` (файлы вроде `objects.json`), `sources` (id и версия записей реестра для них).
   `missions.json` и `ephemeris.json` рецепт пишет сам из `missions::build` и `ephemeris::build`.
 - Имена kk/ru — только из Wikidata (CC0) по номеру справочника МАС (P2824); нет подписи — остаётся латинское имя МАС. Вектор — до z12.

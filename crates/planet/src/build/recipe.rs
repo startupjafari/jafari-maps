@@ -89,6 +89,8 @@ pub struct Options<'a> {
     pub version: &'a str,
     /// Instead of the zoom of the finest source.
     pub terrain_zoom: Option<u8>,
+    /// Make it the current version.
+    pub activate: bool,
 }
 
 /// Heights of LOLA in a directory: the finest map of the whole body and those
@@ -311,7 +313,9 @@ pub fn build(o: &Options, science: Science, told: Told) -> Result<(PathBuf, Mani
         }
     }
     let manifest = b.finish()?;
-    manifest::set_current(&region, o.version)?;
+    if o.activate {
+        manifest::set_current(&region, o.version)?;
+    }
     // The next version takes from this one what has not changed.
     std::fs::copy(
         work.join("done"),

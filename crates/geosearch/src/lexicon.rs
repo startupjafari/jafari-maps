@@ -88,6 +88,7 @@ categories! {
     100, "Дәретхана", "Туалет", "Toilets", "туалеты|wc|toilet|restroom|әжетхана", [TOILETS], [], [];
     101, "Ауыз су", "Питьевая вода", "Drinking water", "вода|су|water", [DRINKING_WATER], [], [];
     102, "Кемпинг", "Кемпинг", "Camping", "база отдыха|демалыс базасы|camp|campsite", [CAMP], [], [];
+    103, "Қону орны", "Место посадки", "Landing site", "қону орындары|места посадок|landing sites", [LANDING_SITE], [], [];
 }
 
 /// Former names of renamed towns that people still use and that the source

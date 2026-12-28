@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const FILE: &str = "layers.json";
+/// Where the numbers of a layer may come from, see [`Values::from`].
+pub const TERRAIN: &str = "terrain";
 
 /// The same in the three languages.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +74,10 @@ pub enum Legend {
 /// The number at a place is the one of the file times `scale` plus `offset`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Values {
+    /// `terrain`: they are the heights of the dataset, and the layer has no
+    /// files of its own for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     pub scale: f64,
     pub offset: f64,
     pub unit: String,
@@ -178,6 +184,11 @@ impl Info {
             }
             None => {}
         }
+        let from = self.values.as_ref().and_then(|v| v.from.as_deref());
+        ensure!(
+            matches!(from, None | Some(TERRAIN)),
+            "{id}: numbers from {from:?}"
+        );
         for (f, z) in &self.frames {
             ensure!(
                 geocore::Frame::by_id(f).is_some() && z.min_zoom <= z.max_zoom,

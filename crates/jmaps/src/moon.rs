@@ -3,16 +3,19 @@
 use crate::data::{self, plain};
 use anyhow::{Context, Result, ensure};
 use clitext::{lang, say, tr};
-use geobuild::manifest;
+use geobuild::manifest::{self, SourceRecord};
+use geocore::Frame;
 use geocore::body::{Body, MOON};
 use geoformat::{Container, FileKind};
+use planet::build::extend::{Addition, extend};
 use planet::build::recipe::{self, Options, Shelf};
-use planet::build::{layers, verify_raster};
+use planet::build::{file_name, layer_file, layers, verify_raster};
 use planet::catalog::{self, Layer, Tier};
 use planet::check::{self, State};
 use planet::fetch as load;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use tilepack::grid::Grids;
 
 /// The body of these commands. The rest of this file asks for it only here.
 const BODY: &Body = &MOON;
@@ -44,6 +47,13 @@ enum Command {
     /// Check the sources and the built dataset, whichever is here: sums,
     /// heights, layers, search.
     Check(Check),
+    /// Write tiles, numbers or relief of the dataset for other programs. The
+    /// ending of the file says what: .pmtiles, .mbtiles, .tif, .zip (3D Tiles).
+    Export(Export),
+    /// Add a file of another program to the dataset: tiles (.pmtiles,
+    /// .mbtiles), a GeoTIFF or 3D Tiles (.zip). It becomes a new version; the
+    /// one before stays as it is.
+    Add(Add),
     /// List the layers of the current dataset: source, resolution, license.
     Layers(List),
 }
@@ -99,6 +109,66 @@ struct Build {
     /// The deepest zoom of the heights; by default as deep as the sources go.
     #[arg(long, value_name = "ZOOM", value_parser = clap::value_parser!(u8).range(4..=13))]
     terrain_zoom: Option<u8>,
+    /// Do not make the new version the current one.
+    #[arg(long)]
+    no_activate: bool,
+}
+
+#[derive(clap::Args)]
+struct Export {
+    /// Layer, as `jmaps moon layers` names it, or `terrain`.
+    what: String,
+    /// File to write.
+    to: PathBuf,
+    /// This version of the dataset instead of the current one.
+    #[arg(long)]
+    version: Option<String>,
+    /// Part of the body for tiles: main, north or south.
+    #[arg(long, default_value = "main", value_parser = frame)]
+    frame: Frame,
+    /// Columns of the GeoTIFF.
+    #[arg(long, default_value_t = 5760, value_parser = clap::value_parser!(u32).range(256..=131_072))]
+    width: u32,
+    /// West, south, east and north in degrees, for 3D Tiles and GeoTIFF.
+    #[arg(long, value_name = "W,S,E,N", value_parser = area, allow_hyphen_values = true)]
+    area: Option<Area>,
+    /// How many times 3D Tiles are halved at most.
+    #[arg(long, default_value_t = 6, value_parser = clap::value_parser!(u8).range(0..=16))]
+    levels: u8,
+}
+
+#[derive(clap::Args)]
+struct Add {
+    /// One file; of tiles up to three, for main, north and south.
+    #[arg(required = true, num_args = 1..=3)]
+    files: Vec<PathBuf>,
+    /// What the layer is: a file with one entry of `layers.json`. Needed for
+    /// tiles and GeoTIFF.
+    #[arg(long, value_name = "FILE", required_unless_present = "models")]
+    about: Option<PathBuf>,
+    /// Name of a set of 3D Tiles.
+    #[arg(
+        long,
+        value_name = "NAME",
+        requires = "source",
+        conflicts_with = "about"
+    )]
+    models: Option<String>,
+    /// Source of the set, as the registry of licenses names it.
+    #[arg(long)]
+    source: Option<String>,
+    /// Version of the new dataset.
+    #[arg(long)]
+    version: String,
+    /// Parts of the body in the order of the files: main, north, south.
+    #[arg(long, value_delimiter = ',', default_value = "main", value_parser = frame)]
+    frames: Vec<Frame>,
+    /// Directory for unfinished files, best on a fast disk.
+    #[arg(long, value_name = "DIR")]
+    work: Option<PathBuf>,
+    /// Do not make the new version the current one.
+    #[arg(long)]
+    no_activate: bool,
 }
 
 #[derive(clap::Args)]
@@ -110,6 +180,34 @@ struct List {
 
 fn tier(s: &str) -> Result<Tier, String> {
     s.parse().map_err(|_| "small, standard, full".to_owned())
+}
+
+/// West, south, east, north.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Area([f64; 4]);
+
+fn area(s: &str) -> Result<Area, String> {
+    let all: Vec<f64> = (s.split(','))
+        .map_while(|n| n.trim().parse().ok())
+        .collect();
+    match all[..] {
+        [w, s_, e, n]
+            if s.split(',').count() == 4
+                && (-180.0..=180.0).contains(&w)
+                && w < e
+                && e <= 180.0
+                && (-90.0..=90.0).contains(&s_)
+                && s_ < n
+                && n <= 90.0 =>
+        {
+            Ok(Area([w, s_, e, n]))
+        }
+        _ => Err("W,S,E,N: -180 ≤ W < E ≤ 180, -90 ≤ S < N ≤ 90".to_owned()),
+    }
+}
+
+fn frame(s: &str) -> Result<Frame, String> {
+    Frame::by_id(s).ok_or_else(|| "main, north, south".to_owned())
 }
 
 fn layer(s: &str) -> Result<Layer, String> {
@@ -133,6 +231,8 @@ pub fn run(data: &Path, o: &Moon, may_connect: impl Fn() -> Result<()>) -> Resul
         Command::Import(i) => import(&sources, i),
         Command::Build(b) => build(data, &sources, b),
         Command::Check(c) => check(data, &sources, c),
+        Command::Export(e) => export(data, e),
+        Command::Add(a) => add(data, a),
         Command::Layers(l) => list(data, l),
     }
 }
@@ -319,6 +419,7 @@ fn build(data: &Path, sources: &Path, o: &Build) -> Result<()> {
         work: o.work.as_deref(),
         version: &version,
         terrain_zoom: o.terrain_zoom,
+        activate: !o.no_activate,
     };
     let (dir, m) = recipe::build(&options, science, &told())?;
     for (name, f) in &m.files {
@@ -347,6 +448,165 @@ fn dataset(data: &Path, version: Option<&str>) -> Result<PathBuf> {
     Ok(root.join(version))
 }
 
+fn ending(path: &Path) -> String {
+    let e = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    e.to_ascii_lowercase()
+}
+
+/// Heights, or the numbers of a layer.
+fn numbers(dir: &Path, what: &str) -> Result<Grids> {
+    let mut scale = (1.0, 0.0);
+    let mut stem = None;
+    if what != layers::TERRAIN {
+        let v = described(dir, what)?.values.with_context(|| {
+            tr!(
+                kk: "{what} қабатында сандар жоқ, тек сурет бар",
+                ru: "у слоя {what} нет чисел, только картинка",
+                en: "the layer {what} has no numbers, only pictures")
+        })?;
+        scale = (v.scale, v.offset);
+        stem = v.from.is_none().then_some(what);
+    }
+    let file = |f| match stem {
+        Some(id) => layer_file(id, f, "values.jgf"),
+        None => file_name("terrain", f, "jgf"),
+    };
+    let all = Frame::ALL.map(|f| (f, dir.join(file(f))));
+    let there: Vec<(Frame, &Path)> = (all.iter())
+        .filter(|(_, p)| p.exists())
+        .map(|(f, p)| (*f, p.as_path()))
+        .collect();
+    Ok(Grids::open(BODY, &there, scale)?)
+}
+
+fn described(dir: &Path, id: &str) -> Result<layers::Info> {
+    let all = layers::read(&dir.join(layers::FILE))?;
+    all.into_iter().find(|l| l.id == id).with_context(|| {
+        tr!(
+            kk: "{id:?} қабаты жоқ; `jmaps moon layers` қараңыз",
+            ru: "нет слоя {id:?}; список — `jmaps moon layers`",
+            en: "there is no layer {id:?}; see `jmaps moon layers`")
+    })
+}
+
+fn export(data: &Path, o: &Export) -> Result<()> {
+    let dir = dataset(data, o.version.as_deref())?;
+    let (what, to) = (&o.what, &o.to);
+    let shown = to.display();
+    ensure!(
+        !to.exists(),
+        tr!(kk: "{shown} файлы бар ғой", ru: "файл {shown} уже есть", en: "{shown} exists already")
+    );
+    let Area(area) = o.area.unwrap_or(Area([-180.0, -90.0, 180.0, 90.0]));
+    match ending(to).as_str() {
+        kind @ ("pmtiles" | "mbtiles") => {
+            let l = described(&dir, what)?;
+            let frame = o.frame.id();
+            ensure!(
+                l.frames.contains_key(frame),
+                tr!(
+                    kk: "{what} қабатында {frame} бөлігі жоқ",
+                    ru: "у слоя {what} нет части {frame}",
+                    en: "the layer {what} has no part {frame}")
+            );
+            let from = dir.join(layer_file(what, o.frame, "pmtiles"));
+            if kind == "pmtiles" {
+                std::fs::copy(from, to)?;
+            } else {
+                tilepack::mbtiles::from_pmtiles(&from, to)?;
+            }
+        }
+        "tif" | "tiff" => {
+            tilepack::cog::write_grid(to, &numbers(&dir, what)?, area, o.width as usize)?;
+        }
+        "zip" | "3tz" => {
+            ensure!(
+                what == layers::TERRAIN,
+                tr!(
+                    kk: "3D Tiles тек `terrain` үшін жазылады",
+                    ru: "3D Tiles записывается только для `terrain`",
+                    en: "3D Tiles are made only of `terrain`")
+            );
+            tilepack::tiles3d::export(to, &numbers(&dir, what)?, area, o.levels)?;
+        }
+        _ => anyhow::bail!(unknown(to)),
+    }
+    let size = mb(to.metadata()?.len());
+    say!(kk: "{shown} жазылды, {size}", ru: "записан {shown}, {size}", en: "{shown} is written, {size}");
+    Ok(())
+}
+
+fn unknown(path: &Path) -> String {
+    let path = path.display();
+    tr!(
+        kk: "{path}: .pmtiles, .mbtiles, .tif немесе .zip күтілген",
+        ru: "{path}: ожидался .pmtiles, .mbtiles, .tif или .zip",
+        en: "{path}: expected .pmtiles, .mbtiles, .tif or .zip")
+}
+
+fn add(data: &Path, o: &Add) -> Result<()> {
+    let region = data.join("datasets").join(BODY.id);
+    let from = dataset(data, None)?;
+    let from = from.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let version = plain(&o.version)?;
+    let first = &o.files[0];
+    let about = || -> Result<Box<layers::Info>> {
+        let path = o.about.as_deref().unwrap_or(Path::new(""));
+        let text = std::fs::read(path).with_context(|| path.display().to_string())?;
+        serde_json::from_slice(&text).with_context(|| path.display().to_string())
+    };
+    let one = || {
+        ensure!(
+            o.files.len() == 1,
+            tr!(kk: "бір файл керек", ru: "нужен один файл", en: "one file is needed")
+        );
+        Ok(())
+    };
+    let added = match (&o.models, ending(first).as_str()) {
+        (Some(id), "zip" | "3tz") => {
+            one()?;
+            let source = o.source.as_deref().unwrap_or("");
+            let known = geosource::registry::source(source).with_context(|| {
+                tr!(
+                    kk: "{source:?} дереккөзінің лицензиясы тізілімде жоқ",
+                    ru: "источника {source:?} нет в реестре лицензий",
+                    en: "source {source:?} is not in the registry of licenses")
+            })?;
+            Addition::Models(id.clone(), first, SourceRecord::new(known, version, None))
+        }
+        (None, "tif" | "tiff") => {
+            one()?;
+            Addition::Map(about()?, first)
+        }
+        (None, "pmtiles" | "mbtiles") => {
+            ensure!(
+                o.files.len() == o.frames.len(),
+                tr!(
+                    kk: "әр файлға бір бөлік керек: `--frames main,north,south`",
+                    ru: "у каждого файла должна быть своя часть: `--frames main,north,south`",
+                    en: "each file needs its part: `--frames main,north,south`")
+            );
+            let files = o
+                .frames
+                .iter()
+                .copied()
+                .zip(o.files.iter().map(PathBuf::as_path));
+            Addition::Tiles(about()?, files.collect())
+        }
+        _ => anyhow::bail!(unknown(first)),
+    };
+    let (dir, m) = extend(&region, from, version, o.work.as_deref(), added, &told())?;
+    if !o.no_activate {
+        manifest::set_current(&region, version)?;
+    }
+    let (n, dir) = (m.files.len(), dir.display());
+    say!(
+        kk: "{version} нұсқасы дайын: {n} файл, {dir}",
+        ru: "версия {version} готова: файлов {n}, {dir}",
+        en: "version {version} is ready: {n} files, {dir}");
+    Ok(())
+}
+
 /// That the files of a dataset are the built ones, and that they open.
 fn check_dataset(dir: &Path) -> Result<()> {
     let m = manifest::verify(dir)?;
@@ -365,6 +625,8 @@ fn check_dataset(dir: &Path) -> Result<()> {
                 geosearch::SearchIndex::open(&path)?.verify()?;
             } else if name.ends_with(".pmtiles") {
                 planet::build::verify_pictures(&path)?;
+            } else if name.starts_with("models-") {
+                tilepack::tiles3d::Set::open(&path)?.check()?;
             } else if name == layers::FILE {
                 layers::read(&path)?;
             }
@@ -410,4 +672,27 @@ fn list(data: &Path, o: &List) -> Result<()> {
         println!("  {} — {}", l.source.attribution, l.source.license);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_area_is_four_numbers_on_the_body() {
+        assert_eq!(area("-25,5, -15,15"), Ok(Area([-25.0, 5.0, -15.0, 15.0])));
+        for bad in [
+            "",
+            "1,2,3",
+            "1,2,3,4,5",
+            "1,2,x,4",
+            "10,0,-10,5",
+            "0,5,5,-5",
+            "0,0,200,5",
+            "0,0,NaN,5",
+            "0,-91,5,5",
+        ] {
+            assert!(area(bad).is_err(), "{bad}");
+        }
+    }
 }

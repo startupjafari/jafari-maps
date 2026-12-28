@@ -5,6 +5,7 @@
 //! appears whole. The manifest is the last one.
 
 mod bring;
+pub mod extend;
 pub mod layers;
 mod paint;
 mod pyramid;
@@ -63,6 +64,8 @@ pub struct Layer {
     /// Unit and digits after the point of its numbers, to answer at a place.
     /// Not for photographs.
     pub values: Option<(String, u8)>,
+    /// These numbers are the heights of the dataset: no file has them again.
+    pub from_terrain: bool,
     /// Smallest and largest number to be expected; others are kept as well,
     /// a little less exactly.
     pub range: (f64, f64),
@@ -296,6 +299,7 @@ impl<'a> Builder<'a> {
             frames,
             max_zoom,
             values,
+            from_terrain,
             range,
             stamp,
         } = layer;
@@ -326,6 +330,16 @@ impl<'a> Builder<'a> {
             let Some((unit, decimals)) = &values else {
                 continue;
             };
+            if from_terrain {
+                info.values = Some(layers::Values {
+                    from: Some(layers::TERRAIN.into()),
+                    scale: 1.0,
+                    offset: 0.0,
+                    unit: unit.clone(),
+                    decimals: *decimals,
+                });
+                continue;
+            }
             let (scale, offset) = if names { (1.0, 0.0) } else { stored(range) };
             let name = layer_file(&info.id, frame, "values.jgf");
             let content = Content::Heights {
@@ -336,6 +350,7 @@ impl<'a> Builder<'a> {
             let zoom = zoom.min(MAX_ZOOM);
             self.raster(&name, &scaled, frame, zoom, content, &stamp, &more)?;
             info.values = Some(layers::Values {
+                from: None,
                 scale,
                 offset,
                 unit: unit.clone(),
@@ -453,12 +468,14 @@ mod tests {
     fn a_version_takes_what_has_not_changed_and_leaves_the_old_one_whole() {
         let root = tempfile::tempdir().unwrap();
         let work = tempfile::tempdir().unwrap();
+        let source = geosource::registry::source("lola").unwrap();
+        let source = SourceRecord::new(source, "1", None);
         let build = |version: &str, stamps: [&str; 2]| {
             let manifest = serde_json::from_value(serde_json::json!({
                 "schema": manifest::SCHEMA, "id": "moon", "version": version, "body": "moon",
                 "names": {}, "bbox": [-180, -90, 180, 90], "min_zoom": 0, "max_zoom": 0,
                 "created": "",
-                "sources": [{ "id": "lola", "version": "1", "license": "x", "attribution": "x", "url": "x" }],
+                "sources": [source],
             }))
             .unwrap();
             let (dir, work) = (root.path().join(version), work.path().join(version));
