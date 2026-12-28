@@ -120,8 +120,26 @@ impl Palette {
         matches!(self, Self::Classes(_))
     }
 
+    /// Quality of WebP. Every tile is rounded on its own: at 84 the same quiet
+    /// ground is up to nine levels apart on both sides of an edge, a line that
+    /// is seen where the last zoom is enlarged. Grey mosaics are far
+    /// larger and stay as they were.
+    pub fn quality(&self, bands: usize, last: bool) -> f32 {
+        match self {
+            Self::Classes(_) => 60.0,
+            Self::Photo { .. } if last && bands > 1 => 94.0,
+            _ => 84.0,
+        }
+    }
+
     /// A picture of `side`² samples; `None`: there is nothing to see.
-    pub fn picture(&self, v: &[f32], bands: usize, side: usize) -> Result<Option<Vec<u8>>> {
+    pub fn picture(
+        &self,
+        v: &[f32],
+        bands: usize,
+        side: usize,
+        quality: f32,
+    ) -> Result<Option<Vec<u8>>> {
         let all: Vec<[u8; 4]> = v.chunks_exact(bands).map(|v| self.one(v)).collect();
         ensure!(all.len() == side * side, "the size of a picture");
         if all.iter().all(|c| c[3] == 0) {
@@ -133,7 +151,7 @@ impl Palette {
             .context("the WebP library has another version")?;
         config.method = 4;
         config.lossless = self.exact().into();
-        config.quality = if self.exact() { 60.0 } else { 84.0 };
+        config.quality = quality;
         config.alpha_quality = 90;
         let side = side as u32;
         let packed = if whole {
@@ -187,15 +205,58 @@ mod tests {
         };
         let p = Palette::new(&photo, None).unwrap();
         let mut v: Vec<f32> = (0..256 * 256).map(|i| (i % 256) as f32).collect();
-        let whole = p.picture(&v, 1, 256).unwrap().unwrap();
+        let whole = p.picture(&v, 1, 256, 84.0).unwrap().unwrap();
         assert_eq!(tilepack::TileType::of(&whole), tilepack::TileType::Webp);
         let back = webp::Decoder::new(&whole).decode().unwrap();
         assert!(!back.is_alpha() && (back.width(), back.height()) == (256, 256));
         assert!(back[3 * 100].abs_diff(100) < 6);
         v[..256 * 128].fill(f32::NAN);
-        let half = p.picture(&v, 1, 256).unwrap().unwrap();
+        let half = p.picture(&v, 1, 256, 84.0).unwrap().unwrap();
         let back = webp::Decoder::new(&half).decode().unwrap();
         assert!(back.is_alpha() && back[3] == 0 && back[256 * 255 * 4 + 3] == 255);
-        assert_eq!(p.picture(&vec![f32::NAN; 65536], 1, 256).unwrap(), None);
+        assert_eq!(
+            p.picture(&vec![f32::NAN; 65536], 1, 256, 84.0).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn quiet_ground_has_no_line_between_tiles_of_the_last_zoom() {
+        let photo = Paint::Photo {
+            black: 0.0,
+            white: 255.0,
+            gamma: 1.0,
+        };
+        let p = Palette::new(&photo, None).unwrap();
+        assert_eq!((p.quality(1, true), p.quality(3, false)), (84.0, 84.0));
+        // One soft slope with the grain of the real mosaic over two tiles.
+        let ground = |x: usize, y: usize| {
+            let grain = ((x * 7919 + y * 104_729) % 13) as f32 / 2.0 - 3.0;
+            let v = 190.0 + 20.0 * ((x as f32 / 40.0).sin() + (y as f32 / 55.0).cos()) + grain;
+            [v, v - 2.0, v - 3.0]
+        };
+        let error = |quality: f32| {
+            let tile = |left: usize| {
+                let v: Vec<f32> = (0..65536)
+                    .flat_map(|i| ground(left + i % 256, i / 256))
+                    .collect();
+                let packed = p.picture(&v, 3, 256, quality).unwrap().unwrap();
+                webp::Decoder::new(&packed).decode().unwrap().to_vec()
+            };
+            let (a, b) = (tile(0), tile(256));
+            let mut worst = 0f32;
+            for rows in 0..16 {
+                let step = |row: usize| {
+                    let (l, r) = ((row * 256 + 255) * 3, row * 256 * 3);
+                    let of = ground(256, row)[0] - ground(255, row)[0];
+                    f32::from(b[r]) - f32::from(a[l]) - of
+                };
+                let sum: f32 = (rows * 16..rows * 16 + 16).map(step).sum();
+                worst = worst.max(sum.abs() / 16.0);
+            }
+            worst
+        };
+        let (coarse, fine) = (error(84.0), error(p.quality(3, true)));
+        assert!(fine < 3.0 && fine <= coarse, "{coarse} {fine}");
     }
 }

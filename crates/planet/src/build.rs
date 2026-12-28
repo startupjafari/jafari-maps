@@ -14,6 +14,7 @@ mod spool;
 
 pub use paint::Paint;
 
+use crate::read::patiently;
 use crate::warp::{Layout, SIDE, Sources};
 use anyhow::{Context, Result, ensure};
 pub use bring::bring;
@@ -26,6 +27,7 @@ use paint::Palette;
 use pyramid::{Content, grow};
 use rayon::prelude::*;
 use spool::{Done, Spool};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use tilepack::TileType;
 use tilepack::pmtiles;
@@ -115,7 +117,8 @@ fn stored((low, high): (f64, f64)) -> (f64, f64) {
 }
 
 impl<'a> Builder<'a> {
-    /// `dir` is the directory of the version; `work` may be on a faster disk.
+    /// `dir` is the directory of the version; `work` is best on a fast disk:
+    /// files are made there and come to `dir` ready.
     pub fn new(dir: &Path, work: &Path, manifest: Manifest, told: Told<'a>) -> Result<Self> {
         let body = manifest.body().context("an unknown body")?;
         std::fs::create_dir_all(dir)?;
@@ -172,7 +175,11 @@ impl<'a> Builder<'a> {
             if path.exists() {
                 std::fs::remove_file(&path)?;
             }
-            make(&path).with_context(|| format!("making {name}"))?;
+            // Archives are put in order at the end: on a slow disk that would
+            // take longer than the work itself.
+            let fresh = self.work.join(name);
+            make(&fresh).with_context(|| format!("making {name}"))?;
+            bring_over(&fresh, &path).with_context(|| path.display().to_string())?;
             self.done.add(name, &plan)?;
         }
         (self.told)(name, 1.0);
@@ -377,7 +384,12 @@ impl<'a> Builder<'a> {
         // The numbers do not change with the colors.
         let mut spool = None;
         let work = self.spool(&name, &format!("{stamp}\n{content:?}"));
-        let stamp = format!("{stamp}\n{:?}\n{content:?}", info.legend);
+        let bands = sources.bands();
+        let mut stamp = format!("{stamp}\n{:?}\n{content:?}", info.legend);
+        let usual = palette.quality(bands, false);
+        if palette.quality(bands, true) != usual {
+            stamp += &format!("\n{}", palette.quality(bands, true));
+        }
         let told = self.told;
         let metadata = serde_json::json!({
             "name": info.names.en, "description": info.description.en,
@@ -392,7 +404,6 @@ impl<'a> Builder<'a> {
             let options = pmtiles::Options::pictures(TileType::Webp, metadata);
             let mut out = pmtiles::Writer::create(path, options)?;
             let keys = s.keys();
-            let bands = sources.bands();
             for (i, batch) in keys.chunks(256).enumerate() {
                 told(&name, 0.8 + 0.2 * (i * 256) as f32 / keys.len() as f32);
                 let ready: Vec<Option<Vec<u8>>> = batch
@@ -400,7 +411,8 @@ impl<'a> Builder<'a> {
                     .map(|k| {
                         let blob = s.get(*k)?.context("a tile of the work file")?;
                         let v = content.unpack(&blob, SIDE * SIDE * bands)?;
-                        palette.picture(&v, bands, SIDE)
+                        let last = TileId::from_key(*k).is_some_and(|t| t.z == zoom);
+                        palette.picture(&v, bands, SIDE, palette.quality(bands, last))
                     })
                     .collect::<Result<_>>()?;
                 for (k, picture) in batch.iter().zip(ready) {
@@ -436,6 +448,34 @@ impl<'a> Builder<'a> {
 fn whole_map() -> [f64; 4] {
     let edge = geocore::mercator::MAX_LAT;
     [-180.0, -edge, 180.0, edge]
+}
+
+/// Moves a finished file, also to another disk; nobody sees a half of it.
+fn bring_over(from: &Path, to: &Path) -> Result<()> {
+    use std::io::{Read, Write};
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    let mut part = to.as_os_str().to_owned();
+    part.push(".part");
+    let (mut r, mut w) = (File::open(from)?, File::create(&part)?);
+    let mut d = vec![0; 1 << 20];
+    loop {
+        let n = r.read(&mut d)?;
+        let mut left = &d[..n];
+        while !left.is_empty() {
+            let n = patiently(|| w.write(left))?;
+            ensure!(n > 0, "the disk takes no more");
+            left = &left[n..];
+        }
+        if n == 0 {
+            break;
+        }
+    }
+    w.sync_all()?;
+    drop(w);
+    std::fs::rename(&part, to)?;
+    Ok(std::fs::remove_file(from)?)
 }
 
 /// Under a temporary name first, so that nobody sees a half.

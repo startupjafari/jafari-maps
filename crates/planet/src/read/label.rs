@@ -64,7 +64,12 @@ impl Map {
                 if let Some([w, s, e, n]) = self.bounds {
                     let turn = if e > w { e - w } else { e - w + 360.0 };
                     let step = (turn / width as f64, (n - s) / height as f64);
-                    if (step.0 * per - 1.0).abs() < 0.01 && (step.1 * per - 1.0).abs() < 0.01 {
+                    // Rounded to degrees they may be off by more than a sample.
+                    let off = |step: f64, n: usize| (step * per - 1.0).abs() * n as f64;
+                    let fine = off(step.0, width).max(off(step.1, height));
+                    let near =
+                        (step.0 * per - 1.0).abs() < 0.01 && (step.1 * per - 1.0).abs() < 0.01;
+                    if near && (fine < 0.5 || self.origin.is_none()) {
                         return Ok(Grid::Cylindrical {
                             lon: w + step.0 / 2.0,
                             lat: n - step.1 / 2.0,

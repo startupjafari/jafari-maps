@@ -501,7 +501,27 @@ fn line_bytes(p: &Plain, (width, _, bands): (usize, usize, usize), kind: Kind) -
         .checked_add(p.suffix)
 }
 
+/// Again while the system says that it has no memory: under WSL a disk of
+/// Windows answers so for a moment when the memory is in small pieces, and
+/// hours of work are not to end with it.
+pub(crate) fn patiently<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let mut wait = std::time::Duration::from_millis(20);
+    loop {
+        match f() {
+            Err(e) if e.kind() == std::io::ErrorKind::OutOfMemory && wait.as_secs() < 30 => {
+                std::thread::sleep(wait);
+                wait *= 2;
+            }
+            done => return done,
+        }
+    }
+}
+
 pub(crate) fn read_at(file: &File, buf: &mut [u8], at: u64) -> std::io::Result<()> {
+    patiently(|| read_once(file, buf, at))
+}
+
+fn read_once(file: &File, buf: &mut [u8], at: u64) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         std::os::unix::fs::FileExt::read_exact_at(file, buf, at)
