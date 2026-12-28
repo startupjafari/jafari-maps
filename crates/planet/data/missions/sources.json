@@ -10,5 +10,7 @@
 "upi-im1":{"product":"Article of 2024-02-24","url":"https://www.upi.com/Top_News/US/2024/02/24/NASA-Intuitive-Odysseus-Moon/5511708730501/","citation":"UPI (2024), on the landing of Odysseus; facts only","license":"facts","attribution":"UPI"},
 "lroc-image":{"product":"Featured images, texts","url":"https://lroc.im-ldi.com/images/{id}","citation":"LROC featured images; facts only, the pictures are not used","license":"facts","attribution":"LROC"},
 "apollo-by-the-numbers":{"product":"NASA SP-2000-4029","url":"https://ntrs.nasa.gov/citations/20010008244","citation":"Orloff, R. W. (2000). Apollo by the Numbers: A Statistical Reference. NASA SP-2000-4029","license":"PublicDomain","attribution":"NASA"},
-"deep-space-chronicle":{"product":"NASA SP-2002-4524","url":"https://ntrs.nasa.gov/citations/20020052429","citation":"Siddiqi, A. A. (2002). Deep Space Chronicle: A Chronology of Deep Space and Planetary Probes 1958-2000. NASA SP-2002-4524","license":"PublicDomain","attribution":"NASA"}
+"deep-space-chronicle":{"product":"NASA SP-2002-4524","url":"https://ntrs.nasa.gov/citations/20020052429","citation":"Siddiqi, A. A. (2002). Deep Space Chronicle: A Chronology of Deep Space and Planetary Probes 1958-2000. NASA SP-2002-4524","license":"PublicDomain","attribution":"NASA"},
+"nasa-science-smart-1":{"product":"Mission page SMART-1","url":"https://science.nasa.gov/mission/smart-1/","citation":"NASA Science, SMART-1, read 2026-12-28","license":"PublicDomain","attribution":"NASA Science"},
+"nasa-science-kaguya":{"product":"Mission page Kaguya (SELENE)","url":"https://science.nasa.gov/mission/kaguya/","citation":"NASA Science, Kaguya (SELENE), read 2026-12-28","license":"PublicDomain","attribution":"NASA Science"}
 }

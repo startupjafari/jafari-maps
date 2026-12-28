@@ -214,6 +214,18 @@ pub const DEEP_SPACE_CHRONICLE: Source = source(
     NO_ENDORSEMENT,
 );
 
+/// Facts only: places of impacts after 2000. The terms of NASA allow factual
+/// use of what is on its site; pictures of others there are marked and are not
+/// taken.
+pub const NASA_SCIENCE: Source = source(
+    "nasa-science",
+    "NASA Science, pages of the missions",
+    NASA,
+    "NASA Science",
+    NASA_TERMS,
+    NO_ENDORSEMENT,
+);
+
 /// Facts only: places and times of the Apollo landings and impacts.
 pub const APOLLO_NUMBERS: Source = source(
     "apollo-by-the-numbers",

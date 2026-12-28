@@ -206,6 +206,7 @@ pub const SOURCES: &[Source] = &[
     moon::LRV_REPORT,
     moon::APOLLO_17,
     moon::DEEP_SPACE_CHRONICLE,
+    moon::NASA_SCIENCE,
     moon::APOLLO_NUMBERS,
 ];
 
