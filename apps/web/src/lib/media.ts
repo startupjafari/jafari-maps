@@ -1,15 +1,19 @@
 import { useSyncExternalStore } from 'react';
 
 const phone = matchMedia('(max-width: 719px)');
-export const isPhone = () => phone.matches;
-export const usePhone = () =>
+/** The tools and the search field share the width here: one more tool would leave the field too short for a name. */
+const narrow = matchMedia('(max-width: 1139px)');
+const useMedia = (m: MediaQueryList) =>
   useSyncExternalStore(
     (f) => {
-      phone.addEventListener('change', f);
-      return () => phone.removeEventListener('change', f);
+      m.addEventListener('change', f);
+      return () => m.removeEventListener('change', f);
     },
-    () => phone.matches,
+    () => m.matches,
   );
+export const isPhone = () => phone.matches;
+export const usePhone = () => useMedia(phone);
+export const useNarrow = () => useMedia(narrow);
 
 /** On a closed network the browser may say that there is no connection at all, while the server is right here: it is asked. */
 let reached = true;

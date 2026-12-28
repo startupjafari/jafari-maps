@@ -17,7 +17,7 @@ export function Legends() {
   const shown = useShown().filter((s) => s.layer.legend && s.opacity > 0).reverse();
   if (open || !shown.length) return null;
   return (
-    <div className="overs">
+    <div className="overs overs--body">
       {shown.map(({ layer: l }) => {
         const name = say(l.names, lang, l.id);
         return (

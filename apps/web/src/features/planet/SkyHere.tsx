@@ -56,7 +56,7 @@ export function SkyHere({ at, bare }: { at: LngLat; bare?: boolean }) {
                 <dt>{c.sky.sun}</dt>
                 <dd>
                   {s.elevation > EDGE ? c.sky.day : c.sky.night}
-                  <span className="cap muted small jm-num">{s.elevation > 0 ? c.sky.above(deg(s.elevation), deg(s.azimuth)) : c.sky.below(deg(-s.elevation))}</span>
+                  <span className="cap muted small jm-num">{s.elevation > 0 ? c.sky.above(deg(s.elevation), deg(Math.round(s.azimuth * 10) / 10 % 360)) : c.sky.below(deg(-s.elevation))}</span>
                 </dd>
               </div>
               <div className="fact">
@@ -72,7 +72,7 @@ export function SkyHere({ at, bare }: { at: LngLat; bare?: boolean }) {
             <div className="fact">
               <dt>{c.sky.earth}</dt>
               <dd>
-                {e.elevation > 0 ? c.sky.above(deg(e.elevation), deg(e.azimuth)) : c.sky.hidden}
+                {e.elevation > 0 ? c.sky.above(deg(e.elevation), deg(Math.round(e.azimuth * 10) / 10 % 360)) : c.sky.hidden}
                 {phase && e.elevation > 0 && <span className="cap muted small jm-num">{c.sky.earthLit(num(lang, (1 - phase.lit) * 100))}</span>}
               </dd>
             </div>

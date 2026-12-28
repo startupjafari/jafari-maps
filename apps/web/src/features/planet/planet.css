@@ -95,3 +95,9 @@
 [aria-expanded='true'] > .entry__mark {
   rotate: 180deg;
 }
+/* A phone has no room for the plates beside a sheet; they come back when it closes. */
+@media (max-width: 719px) {
+  .stage:has(> .sheet) > .overs--body {
+    display: none;
+  }
+}

@@ -158,7 +158,7 @@ test('a place: coordinates, height, the layers and the sky', async ({ page }) =>
 
 test('beyond the tables no position is made up', async ({ page }) => {
   await open(page, 'body=moon&p=time&t=2060-01-01T00:00Z');
-  await expect(sheet(page).getByText('Положения Солнца и Земли на этот день нет', { exact: false })).toBeVisible();
+  await expect(sheet(page).getByText('положения Солнца и Земли на этот момент нет', { exact: false })).toBeVisible();
   await expect(sheet(page).getByText('Местное солнечное время')).toHaveCount(0);
 });
 

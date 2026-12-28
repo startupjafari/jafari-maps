@@ -4,7 +4,7 @@ import type { CSSProperties } from 'react';
 import { useLang, useT } from '../../i18n';
 import { num } from '../../i18n/plural';
 import { useFormat } from '../../lib/format';
-import { usePhone } from '../../lib/media';
+import { useNarrow, usePhone } from '../../lib/media';
 import { go, type Panel, useNav } from '../../lib/nav';
 import { useStore } from '../../lib/store';
 import { cameraStore, useMap } from '../../map/controller';
@@ -30,6 +30,7 @@ export function BodyConsole() {
   const c = useWords();
   const panel = useNav((n) => n.panel);
   const phone = usePhone();
+  const narrow = useNarrow();
   const { missions } = useBody();
   return (
     <footer className="console">
@@ -39,7 +40,7 @@ export function BodyConsole() {
           <span className="jm-sr">{t.app.name}</span>
         </span>
         <nav className="modes" aria-label={t.modes.label}>
-          {!phone && <BodySwitch tool />}
+          {!narrow && <BodySwitch tool />}
           {MODES.filter((m) => m.id !== 'missions' || missions).map(({ id, icon: Icon }) => (
             <button key={id} type="button" id={`mode-${id}`} className="mode" aria-expanded={panel === id} aria-controls={panel === id ? 'sheet' : undefined} onClick={() => go({ panel: panel === id ? null : id })}>
               <Icon size={20} aria-hidden />
@@ -58,6 +59,7 @@ export function BodyControls() {
   const t = useT();
   const map = useMap();
   const phone = usePhone();
+  const narrow = useNarrow();
   return (
     <div className="controls" data-tips="beside">
       {!phone && (
@@ -68,7 +70,7 @@ export function BodyControls() {
         </div>
       )}
       <Compass bare={phone} />
-      {phone && (
+      {narrow && (
         <div className="controls__group controls__modes">
           <BodySwitch />
         </div>

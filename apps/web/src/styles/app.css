@@ -1644,8 +1644,8 @@ button.row:hover,
     grid-template-columns: 104px minmax(0, 1fr);
   }
 }
-/* All four groups need 460 px of height: the wheel and two fingers zoom as well. */
-@media (max-height: 540px) and (min-width: 720px) {
+/* All four groups need 460 px of height, with the switch of the narrow window among them 504: the wheel and two fingers zoom as well. */
+@media (max-height: 540px) and (min-width: 720px), (max-height: 640px) and (min-width: 720px) and (max-width: 1139px) {
   .controls > .controls__group:has(> .zoom) {
     display: none;
   }

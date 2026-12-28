@@ -87,7 +87,7 @@ const ru = {
     phases: { new: 'Новолуние', waxingCrescent: 'Растущий серп', firstQuarter: 'Первая четверть', waxingGibbous: 'Растущая Луна', full: 'Полнолуние', waningGibbous: 'Убывающая Луна', lastQuarter: 'Последняя четверть', waningCrescent: 'Убывающий серп' } satisfies Record<PhaseName, string>,
     overhead: 'Солнце в зените',
     change: 'Другое время',
-    beyond: (a: string, b: string) => `Положения Солнца и Земли на этот день нет: таблицы охватывают ${a} – ${b}.`,
+    beyond: (a: string, b: string) => `Таблицы охватывают ${a} – ${b}: положения Солнца и Земли на этот момент нет.`,
     none: 'В этом наборе нет таблиц положения Солнца и Земли.',
   },
   time: {
@@ -106,7 +106,7 @@ const ru = {
     lightHint: 'День, ночь и тени от рельефа. Выключено — вся поверхность освещена ровно.',
     data: 'Пока на карте цвета, которые означают числа, ночь не рисуется: она изменила бы эти цвета.',
     centre: 'Небо рассчитано для центра карты.',
-    span: (a: string, b: string) => `Таблицы положения: ${a} – ${b}.`,
+    span: (a: string, b: string) => `Таблицы положения: ${a} – ${b}`,
   },
   measure: {
     kinds: { line: 'Расстояние', area: 'Площадь', profile: 'Профиль', crater: 'Кратер' },
@@ -152,7 +152,7 @@ const ru = {
     drawn: (v: string) => `Линия на карте: ${v}`,
     height: (v: string) => `Высота ${v}`,
     ended: 'На этот момент таблиц нет',
-    valid: (a: string, b: string) => `таблицы действуют ${a} – ${b}.`,
+    valid: (a: string, b: string) => `таблицы действуют ${a} – ${b}`,
     above: 'сейчас над этим местом',
   },
   object: {
@@ -286,7 +286,7 @@ const kk: PlanetWords = {
     phases: { new: 'Жаңа ай', waxingCrescent: 'Өсіп келе жатқан орақ', firstQuarter: 'Бірінші ширек', waxingGibbous: 'Толысып келе жатқан Ай', full: 'Толған ай', waningGibbous: 'Кеміп бара жатқан Ай', lastQuarter: 'Соңғы ширек', waningCrescent: 'Кеміп бара жатқан орақ' },
     overhead: 'Күн төбеде тұрған жер',
     change: 'Басқа уақыт',
-    beyond: (a, b) => `Бұл күнге Күн мен Жердің орны жоқ: кестелер ${a} – ${b} аралығын қамтиды.`,
+    beyond: (a, b) => `Кестелер ${a} – ${b} аралығын қамтиды: бұл сәтке Күн мен Жердің орны жоқ.`,
     none: 'Бұл жинақта Күн мен Жердің орналасу кестелері жоқ.',
   },
   time: {
@@ -305,7 +305,7 @@ const kk: PlanetWords = {
     lightHint: 'Күндіз, түн және бедердің көлеңкелері. Өшірулі болса, бүкіл бет біркелкі жарық.',
     data: 'Картада санды білдіретін түстер тұрғанда түн салынбайды: ол бұл түстерді өзгертер еді.',
     centre: 'Аспан картаның ортасы үшін есептелген.',
-    span: (a, b) => `Орналасу кестелері: ${a} – ${b}.`,
+    span: (a, b) => `Орналасу кестелері: ${a} – ${b}`,
   },
   measure: {
     kinds: { line: 'Қашықтық', area: 'Аудан', profile: 'Қима', crater: 'Кратер' },
@@ -351,7 +351,7 @@ const kk: PlanetWords = {
     drawn: (v) => `Картадағы сызық: ${v}`,
     height: (v) => `Биіктігі ${v}`,
     ended: 'Бұл сәтке кесте жоқ',
-    valid: (a, b) => `кестелер ${a} – ${b} аралығында жарамды.`,
+    valid: (a, b) => `кестелер ${a} – ${b} аралығында жарамды`,
     above: 'қазір осы орынның үстінде',
   },
   object: {
@@ -484,7 +484,7 @@ const en: PlanetWords = {
     phases: { new: 'New Moon', waxingCrescent: 'Waxing crescent', firstQuarter: 'First quarter', waxingGibbous: 'Waxing gibbous', full: 'Full Moon', waningGibbous: 'Waning gibbous', lastQuarter: 'Last quarter', waningCrescent: 'Waning crescent' },
     overhead: 'Sun overhead at',
     change: 'Another time',
-    beyond: (a, b) => `There is no position of the Sun and the Earth for this day: the tables cover ${a} – ${b}.`,
+    beyond: (a, b) => `The tables cover ${a} – ${b}: there is no position of the Sun and the Earth for this moment.`,
     none: 'This dataset has no tables of the Sun and the Earth.',
   },
   time: {
@@ -503,7 +503,7 @@ const en: PlanetWords = {
     lightHint: 'Day, night and shadows of the relief. Off: the whole surface is lit evenly.',
     data: 'While colours on the map stand for numbers the night is not drawn: it would change them.',
     centre: 'The sky is counted for the middle of the map.',
-    span: (a, b) => `Tables of positions: ${a} – ${b}.`,
+    span: (a, b) => `Tables of positions: ${a} – ${b}`,
   },
   measure: {
     kinds: { line: 'Distance', area: 'Area', profile: 'Profile', crater: 'Crater' },
@@ -549,7 +549,7 @@ const en: PlanetWords = {
     drawn: (v) => `Line on the map: ${v}`,
     height: (v) => `Height ${v}`,
     ended: 'No tables for this moment',
-    valid: (a, b) => `the tables are valid ${a} – ${b}.`,
+    valid: (a, b) => `the tables are valid ${a} – ${b}`,
     above: 'over this place now',
   },
   object: {

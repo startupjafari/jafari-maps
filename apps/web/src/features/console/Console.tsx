@@ -15,7 +15,7 @@ import { useDataset } from '../../lib/data';
 import { useFormat } from '../../lib/format';
 import { formatCoords, inBounds, scaleBar } from '../../lib/geo';
 import { go, type Panel, toggleCentre, useNav } from '../../lib/nav';
-import { usePhone } from '../../lib/media';
+import { useNarrow, usePhone } from '../../lib/media';
 import { useStore } from '../../lib/store';
 import { cameraStore, fly, useMap } from '../../map/controller';
 import { locate, useMe } from '../../map/me';
@@ -39,6 +39,7 @@ export function Console() {
   const t = useT();
   const panel = useNav((n) => n.panel);
   const phone = usePhone();
+  const narrow = useNarrow();
   return (
     <footer className="console">
       <div className="tools">
@@ -47,7 +48,7 @@ export function Console() {
           <span className="jm-sr">{t.app.name}</span>
         </span>
         <nav className="modes" aria-label={t.modes.label}>
-        {!phone && <BodySwitch tool />}
+        {!narrow && <BodySwitch tool />}
         {!phone && <NanoButton tool />}
         {MODES.map(({ id, icon: Icon }) => (
           <button
@@ -78,6 +79,7 @@ export function MapControls() {
   const styles = useStyleFlyout();
   const map = useMap();
   const phone = usePhone();
+  const narrow = useNarrow();
   return (
     <div className="controls" data-tips="beside">
       {!phone && (
@@ -97,7 +99,7 @@ export function MapControls() {
         <WeatherButton />
         <AnalyticsButton />
         <CentreButton />
-        {phone && <BodySwitch />}
+        {narrow && <BodySwitch />}
       </div>
       {styles.column}
     </div>
