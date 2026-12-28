@@ -148,7 +148,7 @@ impl<R: Read> Read for Paced<'_, R> {
 
 impl Default for Client {
     fn default() -> Self {
-        Self::new(true, 6, Duration::from_secs(2))
+        Self::new(concat!("jafari-maps/", env!("CARGO_PKG_VERSION")), true)
     }
 }
 
@@ -156,7 +156,7 @@ impl Client {
     // The provider is the one the server uses. It lacks only post-quantum key
     // exchange, and everything we download is public anyway.
     #[allow(deprecated)]
-    fn new(https_only: bool, attempts: u32, pause: Duration) -> Self {
+    fn new(name: &str, https_only: bool) -> Self {
         let tls = ureq::tls::TlsConfig::builder()
             .root_certs(ureq::tls::RootCerts::PlatformVerifier)
             .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
@@ -165,7 +165,7 @@ impl Client {
             .https_only(https_only)
             .http_status_as_error(false)
             .tls_config(tls)
-            .user_agent(concat!("jafari-maps/", env!("CARGO_PKG_VERSION")))
+            .user_agent(name)
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_recv_response(Some(Duration::from_secs(60)))
             // A stalled connection ends here; the next one resumes.
@@ -174,10 +174,21 @@ impl Client {
             .into();
         Self {
             agent,
-            attempts,
-            pause,
+            attempts: 6,
+            pause: Duration::from_secs(2),
             pace: None,
         }
+    }
+
+    /// A client that names itself so to the servers: a general name tells them
+    /// nothing about who runs it.
+    pub fn called(name: &str) -> Self {
+        Self::new(name, true)
+    }
+
+    /// Bytes of a remote file now.
+    pub fn size_of(&self, url: &str) -> Result<u64> {
+        self.head(url)?.size()
     }
 
     /// Loads at most so many bytes per second, everything together.
@@ -191,7 +202,11 @@ impl Client {
 
     #[cfg(test)]
     pub(crate) fn for_tests() -> Self {
-        Self::new(false, 3, Duration::from_millis(1))
+        Self {
+            attempts: 3,
+            pause: Duration::from_millis(1),
+            ..Self::new("test", false)
+        }
     }
 
     /// A part of a remote file that still has the tag `etag`.
@@ -559,6 +574,21 @@ pub fn download(
     confirmed: Option<u64>,
     progress: Progress,
 ) -> Result<PathBuf> {
+    let dir = plan.dir(data);
+    download_into(client, plan, &dir, PARALLEL, confirmed, progress)?;
+    Ok(dir)
+}
+
+/// [`download`] into a directory of the caller's choice, with `at_once` files
+/// at a time: some archives ask for few connections.
+pub fn download_into(
+    client: &Client,
+    plan: &Plan,
+    dir: &Path,
+    at_once: usize,
+    confirmed: Option<u64>,
+    progress: Progress,
+) -> Result<()> {
     if registry::source(plan.source.id) != Some(plan.source) {
         return Err(FetchError::UnknownSource(plan.source.id.into()));
     }
@@ -566,15 +596,14 @@ pub fn download(
     if total > FREE_LIMIT && confirmed.is_none_or(|c| c < total) {
         return Err(FetchError::NeedsConfirmation { bytes: total });
     }
-    let dir = plan.dir(data);
-    std::fs::create_dir_all(&dir)?;
+    std::fs::create_dir_all(dir)?;
     let have = |f: &Remote| {
         let size = |p: PathBuf| p.metadata().map_or(0, |m| m.len());
         let part = size(dir.join(format!("{}.part", f.name)));
         part.max(size(dir.join(&f.name))).min(f.bytes)
     };
     let need: u64 = plan.files.iter().map(|f| f.bytes - have(f)).sum();
-    check_space(&dir, need)?;
+    check_space(dir, need)?;
     // A broken connection may take bytes back, hence one counter per file.
     let done: Vec<AtomicU64> = plan.files.iter().map(|_| AtomicU64::new(0)).collect();
     let report = |i: usize, n: u64| {
@@ -582,13 +611,12 @@ pub fn download(
         progress(done.iter().map(|d| d.load(Ordering::Relaxed)).sum(), total);
     };
     let files: Vec<(usize, &Remote)> = plan.files.iter().enumerate().collect();
-    in_parallel(PARALLEL, &files, |&(i, f)| {
-        fetch_file(client, f, &dir, &|n| report(i, n))?;
+    in_parallel(at_once.max(1), &files, |&(i, f)| {
+        fetch_file(client, f, dir, &|n| report(i, n))?;
         report(i, f.bytes);
         Ok(())
     })?;
-    write_record(plan, &dir)?;
-    Ok(dir)
+    write_record(plan, dir)
 }
 
 /// Fails when `need` more bytes would fill the disk.
@@ -828,6 +856,17 @@ pub fn plan_geonames(client: &Client, region: &Region) -> Result<Plan> {
 /// MD5 of a file as the OSM mirrors write it.
 pub fn md5_of(path: &Path) -> Result<String> {
     hash::<Md5>(&mut patient::open(path)?)
+}
+
+/// SHA-256 of a file in small letters.
+pub fn sha256_of(path: &Path) -> Result<String> {
+    hash::<Sha256>(&mut patient::open(path)?)
+}
+
+/// Whether a file has the size and the sum that a plan says.
+pub fn is_whole(path: &Path, f: &Remote) -> Result<bool> {
+    let mut file = File::open(path)?;
+    Ok(file.metadata()?.len() == f.bytes && matches(&mut file, &f.checksum)?)
 }
 
 fn hash<D: Digest>(file: &mut impl Read) -> Result<String> {
