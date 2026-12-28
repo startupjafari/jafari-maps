@@ -101,7 +101,7 @@ pub fn navigated(traverse: &str, zero: Point, body: &Body) -> Result<Vec<Point>>
 }
 
 /// The end of a great circle of `length` metres.
-fn ahead(body: &Body, from: Point, bearing: f64, length: f64) -> Point {
+pub(crate) fn ahead(body: &Body, from: Point, bearing: f64, length: f64) -> Point {
     let (sd, cd) = (length / body.radius).sin_cos();
     let (sb, cb) = bearing.to_radians().sin_cos();
     let (sp, cp) = from.1.to_radians().sin_cos();
@@ -400,7 +400,7 @@ pub const REGISTRY: [&str; 5] = [
     "lroc",
     "nasa-tn-d-7469",
     "usgs-apollo17-haase",
-    "beyond-earth",
+    "deep-space-chronicle",
     "apollo-by-the-numbers",
 ];
 

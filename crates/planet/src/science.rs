@@ -9,10 +9,12 @@ pub mod objects;
 mod tables;
 
 use crate::build::layers::{Group, Info, Legend, Origin, Text};
+use crate::build::recipe::{Science, Shelf};
 use crate::build::{Layer, Paint, stamp};
 use crate::catalog::{self, Product};
 use crate::read::{Grid, Raster};
 use crate::warp::{Part, Sources};
+use crate::{missions, names};
 use anyhow::{Context, Result, bail, ensure};
 use geocore::{Body, Frame};
 use serde::Deserialize;
@@ -97,6 +99,65 @@ pub fn layers(find: Find, body: &'static Body) -> Result<(Vec<Layer>, Vec<String
         }
     }
     Ok((made, missing))
+}
+
+/// All that this module adds to a dataset.
+pub fn collect(shelf: &Shelf, body: &'static Body) -> Result<Science> {
+    let find = |name: &str| shelf.one(name).map(Path::to_owned);
+    let mut science = Science::default();
+    if catalog::products().all(|p| p.body != body.id) {
+        return Ok(science);
+    }
+    let (made, missing) = layers(&find, body)?;
+    science.layers = made;
+    if !missing.is_empty() {
+        eprintln!("no files for the layers: {}", missing.join(", "));
+    }
+    let gazetteer = shelf.all(|n| n.starts_with("MOON_NOMENCLATURE") && n.ends_with(".ZIP"));
+    let Some(gazetteer) = gazetteer.first() else {
+        return Ok(science);
+    };
+    let sites = missions::build()?;
+    let maps = maps(&find, body)?;
+    let list = objects::build(&names::read(gazetteer)?, &maps, &sites, body)?;
+    science
+        .texts
+        .push(("objects.json".into(), serde_json::to_string(&list)?));
+    let checked = sites["checked"].as_str().context("no day of the sites")?;
+    let of_sites = missions::REGISTRY.map(|id| (id.to_owned(), checked.to_owned()));
+    science.sources.extend(of_sites);
+    Ok(science)
+}
+
+/// Maps for the cards of the objects.
+fn maps(find: Find, body: &Body) -> Result<objects::Maps> {
+    let known = |product: &str, layer: &str| -> Result<Option<objects::Known>> {
+        let Some(s) = Stock::of(product, find)? else {
+            return Ok(None);
+        };
+        let mut all = open(layer, &s, body).with_context(|| product.to_owned())?;
+        ensure!(all.len() == 1, "{product}: not one map");
+        objects::Known::new(all.remove(0), &s).map(Some)
+    };
+    let mut heights: Vec<objects::Known> = Vec::new();
+    for product in [
+        "lola-ldem-16",
+        "lola-ldem-118m",
+        "lola-ldem-75n-240m",
+        "lola-ldem-75s-240m",
+        "lola-ldem-60n-120m",
+        "lola-ldem-60s-120m",
+    ] {
+        heights.extend(known(product, "lola-height")?);
+    }
+    let step = |k: &objects::Known| k.raster.grid.spacing(body.radius);
+    heights.sort_by(|a, b| step(a).total_cmp(&step(b)));
+    Ok(objects::Maps {
+        heights,
+        geology: known("usgs-geology-raster", "geology")?,
+        iron: known("lp-iron-half", "iron")?,
+        titanium: known("lp-titanium-2", "titanium")?,
+    })
 }
 
 /// The best set that is whole.
@@ -262,7 +323,11 @@ fn open(id: &str, s: &Stock, body: &Body) -> Result<Vec<Raster>> {
             .collect(),
         "temperature-day" | "temperature-night" => {
             let day = id == "temperature-day";
-            let mark = if day { "d_004_img.lbl" } else { "n_004_img.lbl" };
+            let mark = if day {
+                "d_004_img.lbl"
+            } else {
+                "n_004_img.lbl"
+            };
             let all: Vec<Raster> = (s.named(|n| n.ends_with(mark)).into_iter())
                 .map(|p| Raster::open(p, body))
                 .collect::<Result<_>>()?;
@@ -289,7 +354,9 @@ fn open(id: &str, s: &Stock, body: &Body) -> Result<Vec<Raster>> {
 
 /// Numbers of the units of the geologic map.
 fn geology(path: &Path, body: &Body) -> Result<Raster> {
-    grids::zipped(path, "Moon_64ppd.tif", body, |w, h| Grid::whole(w, h, -180.0))
+    grids::zipped(path, "Moon_64ppd.tif", body, |w, h| {
+        Grid::whole(w, h, -180.0)
+    })
 }
 
 fn light(s: &Stock) -> Result<&Path> {
