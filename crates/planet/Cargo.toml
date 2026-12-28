@@ -13,9 +13,16 @@ anyhow.workspace = true
 geocore.workspace = true
 geoformat.workspace = true
 geosource.workspace = true
+quick-xml.workspace = true
+flate2.workspace = true
+# LZW of TIFF (MIT or Apache-2.0).
+weezl = "0.2"
 serde.workspace = true
 serde_json.workspace = true
 tilepack.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true
