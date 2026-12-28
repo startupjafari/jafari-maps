@@ -4,6 +4,7 @@
 //! that was stopped goes on with, and then into the finished file, which
 //! appears whole. The manifest is the last one.
 
+mod bring;
 pub mod layers;
 mod paint;
 mod pyramid;
@@ -14,6 +15,7 @@ pub use paint::Paint;
 
 use crate::warp::{Layout, SIDE, Sources};
 use anyhow::{Context, Result, ensure};
+pub use bring::bring;
 use geobuild::manifest::{self, Manifest, SourceRecord};
 use geocore::mercator::TileId;
 use geocore::{Body, Frame};
@@ -356,11 +358,9 @@ impl<'a> Builder<'a> {
 
     /// Writes `layers.json` and the manifest; the dataset is complete then.
     pub fn finish(mut self) -> Result<Manifest> {
-        if !self.layers.is_empty() {
-            let text = serde_json::to_string_pretty(&self.layers)? + "\n";
-            let stamp = text.clone();
-            self.file(layers::FILE, &stamp, |p| write_text(p, &text))?;
-        }
+        let text = serde_json::to_string_pretty(&self.layers)? + "\n";
+        let stamp = text.clone();
+        self.file(layers::FILE, &stamp, |p| write_text(p, &text))?;
         let deepest = (self.layers.iter())
             .flat_map(|l| l.frames.values().map(|z| z.max_zoom))
             .max();

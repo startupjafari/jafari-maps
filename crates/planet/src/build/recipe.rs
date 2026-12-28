@@ -48,6 +48,12 @@ impl Shelf {
         self.0.iter().filter(fits).map(PathBuf::as_path).collect()
     }
 
+    /// The files of one directory.
+    fn beside(&self, dir: Option<&Path>) -> impl Iterator<Item = PathBuf> {
+        let same = move |p: &&PathBuf| dir.is_some() && p.parent() == dir;
+        self.0.iter().filter(same).cloned()
+    }
+
     pub fn one(&self, name: &str) -> Option<&Path> {
         self.all(|n| n == name.to_ascii_uppercase())
             .first()
@@ -263,20 +269,20 @@ pub fn build(o: &Options, science: Science, told: Told) -> Result<(PathBuf, Mani
     ) {
         b.source(record("naif", "DE440")?);
         let mut files = vec![planets.to_owned(), turn.to_owned()];
-        // Orbits as `ephemeris::orbits` prepared them, if somebody did.
-        let orbits = shelf.one("orbits.json");
-        files.extend(orbits.map(Path::to_owned));
+        // The list of spacecraft and the answers of Horizons beside it.
+        let orbits = shelf.one("orbits.json").and_then(Path::parent);
+        files.extend(shelf.beside(orbits));
         b.file("ephemeris.json", &stamp(&files)?, |out| {
             let kernels =
                 ephemeris::Kernels::read(&std::fs::read(planets)?, &std::fs::read(turn)?)?;
-            let orbits: Vec<Value> = match orbits {
-                Some(p) => serde_json::from_slice(&std::fs::read(p)?)?,
+            let orbits = match orbits {
+                Some(dir) => ephemeris::orbits::read(dir, &kernels)?,
                 None => Vec::new(),
             };
             write_text(out, &ephemeris::build(&kernels, &orbits)?.to_string())
         })?;
-        if let Some(p) = orbits {
-            b.source(record("jpl-horizons", &day(p)?)?);
+        if let Some(dir) = orbits {
+            b.source(record("jpl-horizons", &day(&dir.join("orbits.json"))?)?);
         }
     }
     let manifest = b.finish()?;
@@ -314,12 +320,8 @@ fn vectors(b: &mut Builder, shelf: &Shelf) -> Result<()> {
         features.extend(mission_features(&missions));
         text += &missions.to_string();
         let checked = missions["checked"].as_str().unwrap_or("0").to_owned();
-        for id in ["lroc", "nssdca"] {
-            // The table of sites names its own sources, line by line.
-            if registry::source(id).is_some() {
-                b.source(record(id, &checked)?);
-            }
-        }
+        // The other sources of the table stand in it, with their terms.
+        b.source(record("lroc", &checked)?);
         b.file("missions.json", &text, |p| {
             write_text(p, &missions.to_string())
         })?;

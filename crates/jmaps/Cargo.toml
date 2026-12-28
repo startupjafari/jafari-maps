@@ -21,6 +21,7 @@ geosearch.workspace = true
 routing.workspace = true
 maps-server.workspace = true
 mappackage.workspace = true
+planet.workspace = true
 dataengine.workspace = true
 anyhow.workspace = true
 blake3.workspace = true

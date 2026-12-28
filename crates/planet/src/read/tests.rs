@@ -2,6 +2,9 @@ use super::*;
 use geocore::body::MOON;
 use std::io::Write;
 
+/// Type, count and bytes of a tag.
+type Entry = (u16, usize, Vec<u8>);
+
 /// A smooth field without a seam or a pole.
 pub fn field(lon: f64, lat: f64) -> f64 {
     let ((sl, cl), (sp, cp)) = (lon.to_radians().sin_cos(), lat.to_radians().sin_cos());
@@ -274,7 +277,7 @@ impl Made {
         for l in raw.chunks_exact_mut(line * 4) {
             if self.predictor == 3 {
                 let from = l.to_vec();
-                for (i, v) in from.chunks_exact(4).enumerate() {
+                for (i, v) in from.as_chunks::<4>().0.iter().enumerate() {
                     for b in 0..4 {
                         l[b * line + i] = v[3 - b];
                     }
@@ -334,7 +337,7 @@ impl Made {
                 v.iter().flat_map(|v| v.to_le_bytes()).collect(),
             )
         };
-        let mut tags: Vec<(u16, (u16, usize, Vec<u8>))> = vec![
+        let mut tags: Vec<(u16, Entry)> = vec![
             (256, wide(&[w as u64])),
             (257, wide(&[h as u64])),
             (258, short(&[32])),

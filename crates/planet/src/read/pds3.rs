@@ -83,7 +83,7 @@ impl Label {
 
     fn count(&self, object: &str, key: &str) -> Option<usize> {
         let v = self.number(object, key)?.0;
-        (v >= 0.0 && v < 1e15 && v.fract() == 0.0).then_some(v as usize)
+        ((0.0..1e15).contains(&v) && v.fract() == 0.0).then_some(v as usize)
     }
 }
 

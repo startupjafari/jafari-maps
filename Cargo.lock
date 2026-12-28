@@ -1544,6 +1544,7 @@ dependencies = [
  "know",
  "mappackage",
  "maps-server",
+ "planet",
  "routing",
  "rustix",
  "serde",

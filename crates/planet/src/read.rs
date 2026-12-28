@@ -251,7 +251,10 @@ impl Raster {
     /// from the first on. `NaN`: not known.
     pub fn from_memory(grid: Grid, width: usize, height: usize, data: &[f32]) -> Result<Self> {
         ensure!(
-            width > 0 && height > 0 && !data.is_empty() && data.len() % (width * height) == 0,
+            width > 0
+                && height > 0
+                && !data.is_empty()
+                && data.len().is_multiple_of(width * height),
             "the size of a grid"
         );
         let bytes = data.iter().flat_map(|v| v.to_le_bytes()).collect();

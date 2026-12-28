@@ -143,6 +143,7 @@ COG, экспорт 3D Tiles. Команды — `jmaps moon {plan,fetch,import,
 - **Слой**: рамка в `layers.json` без файла `<слой>-<рамка>.pmtiles` — ошибка набора. `values` требует `<слой>-<рамка>.values.jgf` хотя бы для одной рамки слоя.
 - **Точка → рамка** для чисел и высот: та, где у точки мельче шаг сетки; нет данных — следующая.
 
+
 28.12.2026, по итогам подбора данных (агент 2, подробности — [MOON_SOURCES.md](MOON_SOURCES.md)):
 
 - Ступень `small` не содержит плагиоклаза, оливина и пироксенов: их наименьшие карты — 0,6 ГБ, это `standard`.
@@ -162,7 +163,7 @@ COG, экспорт 3D Tiles. Команды — `jmaps moon {plan,fetch,import,
 - **`missions.json`**: `sites` (место, дата, `outcome`, `position_source`, `confidence`), `tracks` с `lines` (у путей Apollo 11, 12, 14 и 17 несколько отдельных линий),
   `missing_tracks` и `missing_sites` — о чём нет открытых данных, с причиной. Поле `source` — ключ из `sources`.
 - **`ephemeris.json`**: у орбит `x_km`, `y_km`, `z_km` от центра Луны в осях IAU_2015:30100 и `error_km`; за `tracked_until` — прогноз, вне `from`–`to` места нет.
-  Готовые орбиты рецепт берёт из `orbits.json`; его пишет `cargo run -p planet --example moon_files -- <sources> <out>` из ответов Horizons, список аппаратов — `horizons/crafts.json`.
+  Список аппаратов — `horizons/orbits.json` рядом с ответами Horizons.
 - **`objects.json`**: `height_m` — высота центра объекта над сферой 1737,4 км. `rim_m`, `floor_m`, `depth_m` — расчёт по рельефу: вал — медиана 72 наибольших высот между 0,8 и 1,2 радиуса, дно — нижняя десятая часть
   высот внутри 0,6 радиуса; только кратеры от 10 шагов рельефа до 300 км. `geology` и `age` — единица карты USGS 1:5M в точке центра. `composition` — железо у объектов от 90 км, титан от 300 км: прибор видит 45 и 150 км.
 - **Снимки** — `science::objects::PICTURES`: байты файлов, в наборе `photo-<имя>`.
