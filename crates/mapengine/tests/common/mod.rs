@@ -7,6 +7,18 @@ use mapengine::cover::Coverage;
 use mapengine::engine::Engine;
 use mapengine::render::Renderer;
 use mapengine::wgpu;
+use std::sync::OnceLock;
+
+/// One for all the tests of a program: they run side by side, and the loader of
+/// Vulkan crashes when one connection to a driver goes while another is in use.
+static GRAPHICS: OnceLock<(wgpu::Instance, wgpu::Adapter)> = OnceLock::new();
+
+fn graphics() -> (wgpu::Instance, wgpu::Adapter) {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
+        .expect("a graphics adapter");
+    (instance, adapter)
+}
 
 pub struct Bench {
     pub engine: Engine,
@@ -35,11 +47,9 @@ impl Bench {
     /// With other bounds of the data.
     pub fn over(css: [u32; 2], ratio: f64, data: Coverage) -> Self {
         let size = css.map(|v| (f64::from(v) * ratio).round() as u32);
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
-            .expect("a graphics adapter");
+        let (_, adapter) = GRAPHICS.get_or_init(graphics);
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            required_limits: Renderer::limits(&adapter),
+            required_limits: Renderer::limits(adapter),
             ..Default::default()
         }))
         .expect("a device");
