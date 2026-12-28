@@ -1,5 +1,6 @@
 //! Requests to the map in plain words, read by Jafari Nano.
 
+use super::geo::unknown_dataset;
 use super::sources::blocking;
 use crate::App;
 use crate::auth::Principal;
@@ -57,6 +58,8 @@ pub async fn about(
 pub struct Request {
     text: String,
     before: Option<Last>,
+    /// Whose map is on the screen; without it, that of the Earth.
+    body: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -74,7 +77,13 @@ pub async fn plan(State(app): State<Arc<App>>, Body(r): Body<Request>) -> ApiRes
         .transpose()
         .map_err(|_| ApiError::bad_request("before is an earlier text with its plan"))?;
     let nano = app.nano.as_ref().ok_or_else(unavailable)?;
-    if let Some(plan) = nano.known(&text, before.as_ref()) {
+    let on_body = r.body.filter(|b| b != geocore::body::EARTH.id);
+    if let Some(body) = &on_body {
+        app.catalog.planet(body).ok_or_else(unknown_dataset)?;
+    }
+    if on_body.is_none()
+        && let Some(plan) = nano.known(&text, before.as_ref())
+    {
         return Ok(Json(json!({ "plan": plan, "ms": 0 })));
     }
     // Somebody else is asking, or the model is being woken: not for long.
@@ -85,7 +94,13 @@ pub async fn plan(State(app): State<Arc<App>>, Body(r): Body<Request>) -> ApiRes
     let start = Instant::now();
     let plan = blocking(&app, move |app| {
         let nano = app.nano.as_ref().ok_or_else(unavailable)?;
-        nano.learn(&text, before.as_ref(), TIMEOUT).map_err(|e| {
+        let plan = if on_body.is_some() {
+            nano.plan_on_body(&text, TIMEOUT).map(|p| json!(p))
+        } else {
+            nano.learn(&text, before.as_ref(), TIMEOUT)
+                .map(|p| json!(p))
+        };
+        plan.map_err(|e| {
             tracing::warn!(code = e.code(), "Jafari Nano did not answer");
             unavailable()
         })

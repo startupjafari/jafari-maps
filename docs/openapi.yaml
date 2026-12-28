@@ -711,6 +711,38 @@ paths:
         '500': { $ref: '#/components/responses/E500' }
         '503': { $ref: '#/components/responses/E503' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/planets/{body}/top:
+    get:
+      tags: [planets]
+      operationId: planetTop
+      summary: Самые большие, глубокие, высокие объекты
+      description: >-
+        Объекты по числу из их карточек, от наибольшего. all — сколько объектов этого класса, count — у скольких из них число известно.
+      x-scope: "search"
+      security:
+        - session: []
+        - apiKey: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/BodyId'
+        - { name: by, in: query, required: true, schema: { type: string, enum: [diameter_m, depth_m, height_m] } }
+        - { name: class, in: query, description: 'Класс объекта, например crater.', schema: { type: string } }
+        - { name: least, in: query, description: От наименьшего., schema: { type: boolean, default: false } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
+      responses:
+        '200':
+          description: Готово
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanetTop' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/planets/{body}/photos/{name}:
     get:
       tags: [planets]
@@ -4985,6 +5017,23 @@ components:
         uncertainty_m: { type: [number, 'null'], description: Неровность вала и дна и шаг сетки высот. }
         resolution_m: { type: [number, 'null'], description: Наибольшее расстояние между отсчётами высот. }
         method: { $ref: '#/components/schemas/Texts' }
+    PlanetTop:
+      type: object
+      required: [all, count, items]
+      properties:
+        all: { type: integer }
+        count: { type: integer }
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, class, names, position, value]
+            properties:
+              id: { type: string }
+              class: { type: string }
+              names: { $ref: '#/components/schemas/Texts' }
+              position: { $ref: '#/components/schemas/LngLat' }
+              value: { type: number }
     PlanetObject:
       type: object
       required: [id, names, facts, photos, missions]
@@ -5618,6 +5667,7 @@ components:
       required: [text]
       properties:
         text: { type: string, minLength: 1, maxLength: 300 }
+        body: { type: string, description: 'Чья карта на экране, например moon; без поля — Земля. С ним before не учитывается, а план — BodyPlan.' }
         before:
           type: object
           required: [text, plan]
@@ -5632,8 +5682,16 @@ components:
       properties:
         plan:
           description: 'null — просьба непонятна.'
-          anyOf: [{ $ref: '#/components/schemas/AssistantPlan' }, { type: 'null' }]
+          anyOf: [{ $ref: '#/components/schemas/AssistantPlan' }, { $ref: '#/components/schemas/BodyPlan' }, { type: 'null' }]
         ms: { type: integer, description: 'Сколько думала модель.' }
+    BodyPlan:
+      type: object
+      description: Что просят на карте другого тела.
+      required: [do, places, topic]
+      properties:
+        do: { type: string, enum: [show, layer, fact, distance, compare, rank, missions, light, flight, earth] }
+        places: { type: array, maxItems: 6, items: { type: string } }
+        topic: { type: [string, 'null'], enum: [imagery, relief, geology, minerals, ice, hydrogen, temperature, gravity, light, null] }
     AssistantPlan:
       type: object
       required: [do, places, topic]

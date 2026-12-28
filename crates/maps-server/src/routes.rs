@@ -256,6 +256,7 @@ fn main_routes() -> Vec<Route> {
             card,
             planets::object,
         ),
+        route(GET, "/api/v1/planets/{body}/top", card, planets::top),
         route(
             GET,
             "/api/v1/planets/{body}/photos/{name}",

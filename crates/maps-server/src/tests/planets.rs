@@ -561,6 +561,19 @@ async fn cards_photographs_and_files() {
         let r = c.get(&format!("/api/v1/planets/moon/objects/{id}")).await;
         assert_eq!((r.status, r.code().as_str()), (404, "not_found"), "{id}");
     }
+    let top = "/api/v1/planets/moon/top";
+    let r = c
+        .get(&format!("{top}?by=depth_m&class=crater"))
+        .await
+        .json();
+    assert_eq!((&r["count"], &r["all"]), (&json!(1), &json!(1)));
+    assert_eq!(
+        (&r["items"][0]["id"], &r["items"][0]["value"]),
+        (&json!("o1"), &json!(3000.0))
+    );
+    for q in ["", "?by=age", "?by=depth_m&limit=0"] {
+        assert_eq!(c.get(&format!("{top}{q}")).await.status, 400, "{q}");
+    }
     // The common card measures on this sphere: a circle of one degree.
     let r = c.get("/api/v1/features/moon/o2").await.json();
     let cap = std::f64::consts::PI * (MOON.radius * 1f64.to_radians()).powi(2);
