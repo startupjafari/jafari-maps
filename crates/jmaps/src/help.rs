@@ -939,6 +939,77 @@ pub const TEXTS: clitext::Table = &[
         "Ай картасы: ашық деректерді жүктеу, жинау, тексеру",
         "Карта Луны: загрузка открытых данных, сборка, проверка",
     ),
+    (
+        "Write tiles, numbers or relief of the dataset for other programs. The ending of the file says what: .pmtiles, .mbtiles, .tif, .zip (3D Tiles)",
+        "Жинақтың тайлдарын, сандарын немесе бедерін басқа бағдарламаларға жазу. Түрін файл жалғауы айтады: .pmtiles, .mbtiles, .tif, .zip (3D Tiles)",
+        "Записать тайлы, числа или рельеф набора для других программ. Вид задаёт окончание файла: .pmtiles, .mbtiles, .tif, .zip (3D Tiles)",
+    ),
+    (
+        "Add a file of another program to the dataset: tiles (.pmtiles, .mbtiles), a GeoTIFF or 3D Tiles (.zip). It becomes a new version; the one before stays as it is",
+        "Жинаққа басқа бағдарламаның файлын қосу: тайлдар (.pmtiles, .mbtiles), GeoTIFF немесе 3D Tiles (.zip). Жаңа нұсқа шығады, бұрынғысы өзгермейді",
+        "Добавить в набор файл другой программы: тайлы (.pmtiles, .mbtiles), GeoTIFF или 3D Tiles (.zip). Получится новая версия, прежняя не меняется",
+    ),
+    (
+        "Layer, as `jmaps moon layers` names it, or `terrain`",
+        "`jmaps moon layers` көрсететін қабат немесе `terrain`",
+        "Слой, как его называет `jmaps moon layers`, или `terrain`",
+    ),
+    (
+        "Part of the body for tiles: main, north or south",
+        "Тайлдар үшін дененің бөлігі: main, north немесе south",
+        "Часть тела для тайлов: main, north или south",
+    ),
+    (
+        "Columns of the GeoTIFF",
+        "GeoTIFF файлындағы бағандар саны",
+        "Число столбцов GeoTIFF",
+    ),
+    (
+        "West, south, east and north in degrees, for 3D Tiles and GeoTIFF",
+        "Батысы, оңтүстігі, шығысы, солтүстігі градуспен, 3D Tiles және GeoTIFF үшін",
+        "Запад, юг, восток и север в градусах, для 3D Tiles и GeoTIFF",
+    ),
+    (
+        "How many times 3D Tiles are halved at most",
+        "3D Tiles ең көбі неше рет екіге бөлінеді",
+        "Сколько раз 3D Tiles делятся пополам, не больше",
+    ),
+    (
+        "One file; of tiles up to three, for main, north and south",
+        "Бір файл; тайлдар үшеуге дейін: main, north және south",
+        "Один файл; тайлов до трёх — для main, north и south",
+    ),
+    (
+        "What the layer is: a file with one entry of `layers.json`. Needed for tiles and GeoTIFF",
+        "Қабаттың сипаттамасы: `layers.json` бір жазбасы бар файл. Тайлдар мен GeoTIFF үшін керек",
+        "Что это за слой: файл с одной записью `layers.json`. Нужен для тайлов и GeoTIFF",
+    ),
+    (
+        "Name of a set of 3D Tiles",
+        "3D Tiles жинағының атауы",
+        "Имя набора 3D Tiles",
+    ),
+    (
+        "Source of the set, as the registry of licenses names it",
+        "Жинақтың дереккөзі, лицензиялар тізіліміндегі атауымен",
+        "Источник набора, как он назван в реестре лицензий",
+    ),
+    (
+        "Version of the new dataset",
+        "Жаңа жинақтың нұсқасы",
+        "Версия нового набора",
+    ),
+    (
+        "Parts of the body in the order of the files: main, north, south",
+        "Дененің бөліктері файлдар ретімен: main, north, south",
+        "Части тела в порядке файлов: main, north, south",
+    ),
+    (
+        "Do not make the new version the current one",
+        "Жаңа нұсқаны ағымдағы етпеу",
+        "Не делать новую версию текущей",
+    ),
+    ("File to write", "Жазылатын файл", "Файл, который записать"),
 ];
 
 #[cfg(test)]
