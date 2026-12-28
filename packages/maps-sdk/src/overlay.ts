@@ -17,6 +17,7 @@ export interface FlatOverlay {
   /** Looks of single parts; lists are empty or complete. */
   style: { counts: Uint32Array; colors: Uint8Array; widths: Float32Array; icons: Uint8Array; names: string[]; ink: Float32Array; inks: Uint8Array } | null;
   cluster: { radius: number; maxZoom: number; minPoints: number; textColor: Float32Array } | null;
+  labels: { names: string[]; ink: Float32Array } | null;
   rings: { ends: Uint32Array; partColors: Uint8Array; partCounts: Uint32Array; colors: Uint8Array; background: Float32Array; track: Float32Array } | null;
 }
 
@@ -54,6 +55,7 @@ export function flatten(o: Overlay): FlatOverlay {
     order: Math.round(o.order ?? 0),
     style: styling(o, o.type === 'points' ? o.coordinates.length : o.type === 'line' ? parts.length : polygons.length),
     cluster: o.type === 'points' && o.cluster ? grouping(o.cluster === true ? {} : o.cluster, o.textColor) : null,
+    labels: o.type === 'points' && o.labels ? naming(o.labels, o) : null,
     rings: o.type === 'points' && o.rings ? composing(o.rings, o) : null,
   };
 }
@@ -100,6 +102,11 @@ function styling(o: Overlay, n: number): FlatOverlay['style'] {
     ink: parseColor(p?.textColor ?? '#ffffff', o.opacity),
     inks: paint('textColors', p?.textColors),
   };
+}
+
+function naming(labels: readonly string[], o: Extract<Overlay, { type: 'points' }>): NonNullable<FlatOverlay['labels']> {
+  if (labels.length !== o.coordinates.length) throw new TypeError(`labels has ${labels.length} entries for ${o.coordinates.length}`);
+  return { names: Array.from(labels, String), ink: o.labelColor ? parseColor(o.labelColor, o.opacity) : new Float32Array(0) };
 }
 
 const bytes = (color: string, opacity?: number) => Uint8Array.from(parseColor(color, opacity), (v) => Math.round(v * 255));

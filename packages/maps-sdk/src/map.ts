@@ -938,6 +938,7 @@ class WebMap implements JafariMap {
     e.set_overlay(id, o.kind, o.coords, o.parts, o.polygons, o.color, o.width, o.outlineColor, o.outline, o.order);
     const s = o.style;
     if (s) e.style_overlay(id, s.counts, s.colors, s.widths, s.icons, s.names, s.ink, s.inks);
+    if (o.labels) e.name_overlay(id, o.labels.names, o.labels.ink);
     if (o.cluster) e.cluster_overlay(id, o.cluster.radius, o.cluster.maxZoom, o.cluster.minPoints, o.cluster.textColor);
     const r = o.rings;
     if (r) e.ring_overlay(id, r.ends, r.partColors, r.partCounts, r.colors, r.background, r.track);

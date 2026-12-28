@@ -134,6 +134,15 @@ test('kinds of tiles with the same place are different tiles', async () => {
   s.loader.close();
 });
 
+test('labels of points: one for each, with a colour of their own or without', () => {
+  const base = { type: 'points', coordinates: [[1, 2], [3, 4]], color: '#fff' };
+  assert.equal(flatten(base).labels, null);
+  const plain = flatten({ ...base, labels: ['Луна-9', ''] }).labels;
+  assert.deepEqual([plain.names, plain.ink.length], [['Луна-9', ''], 0]);
+  assert.deepEqual([...flatten({ ...base, labels: ['a', 'b'], labelColor: '#ff0000' }).labels.ink], [1, 0, 0, 1]);
+  assert.throws(() => flatten({ ...base, labels: ['a'] }), TypeError);
+});
+
 test('rings: parts are flattened and checked', () => {
   const rings = { parts: [[{ color: 1, count: 6 }, { color: 0, count: 4 }], [], [{ color: 0, count: 2 }]], colors: ['#fff', '#ff000080'], background: '#0f1622d0', track: '#ffffff40' };
   const base = { type: 'points', coordinates: [[1, 2], [3, 4], [5, 6]], counts: [10, 1, 2], color: '#fff' };
