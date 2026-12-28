@@ -190,6 +190,10 @@ maps package install /tmp/kz.jmp --activate   # файл должен быть �
 **Сборка на месте** (Online, On-Premise): `maps fetch kazakhstan` принесёт обзор мира и скажет, какой файл скачать; затем
 `maps import kazakhstan --source osm --version <ГГММДД> <файл>` и `maps build kazakhstan`; см. [DATASETS.md](DATASETS.md).
 
+**Луна** (по желанию) — такой же набор рядом с земными, Земле она не нужна. Без интернета — пакетом: `maps package install /tmp/moon.jmp --activate`.
+На месте: `maps moon plan` скажет, сколько качать, затем `maps moon fetch --confirm-mb 600`, `maps moon build` и `maps moon check`. Из исходников всё делает
+`./deploy.sh moon get`, обновляет та же команда; готовый пакет ставит `./deploy.sh moon install moon.jmp`. Состав и ступени — [MOON_SOURCES.md](MOON_SOURCES.md).
+
 ## 4. Data Hub на отдельной машине
 
 Data Hub получает открытые данные, собирает подписанные пакеты и раздаёт их репозиторием. Ему нужны интернет и ключ подписи, поэтому

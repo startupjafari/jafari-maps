@@ -17,6 +17,7 @@
   источник, лицензия и время наблюдения.
 - Data Engine: свои источники в девяти форматах, расписание, версии, откат. Data Hub готовит подписанные пакеты для закрытых сетей.
 - GeoFusion: OpenStreetMap дополняется Overture Maps, GeoNames — отдельным слоем; у каждого объекта известен источник.
+- Луна: рельеф, 13 слоёв, имена, миссии и измерения; ставится по желанию — `./deploy.sh moon get` ([docs/MOON.md](docs/MOON.md)).
 - Центр данных: версии карт, подписанные пакеты `.jmp`, дополнения, откат.
 - Полностью автономная работа: режим `air-gapped`, установка без интернета.
 - Измерения, избранное, свои слои с импортом и экспортом.
@@ -61,6 +62,7 @@ MAPS_DATA=$PWD/.deploy/data docker compose -f deployments/docker/compose.yml up 
 | `crates/dataengine`, `datahub` | внешние источники, программа `jmaps-hub` |
 | `crates/geosearch`, `routing` | поиск и маршруты |
 | `crates/mapengine`, `mapengine-wasm` | графический движок |
+| `crates/planet`, `tilepack` | карты других тел: источники, сборка, обмен файлами |
 | `crates/maps-server`, `jmaps` | HTTP API и командная строка |
 | `packages/maps-sdk`, `packages/ui`, `apps/web` | SDK, дизайн-система, приложение |
 
