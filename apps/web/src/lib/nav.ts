@@ -194,6 +194,7 @@ function parseBody(p: URLSearchParams, nav: Nav, body: string): Nav {
     layers[id] = opacity && v >= 0 && v <= 100 ? v : null;
   }
   nav.bodyLayers = layers;
+  nav.ask = p.get('ask')?.slice(0, 1200) || null;
   const t = p.get('t');
   const at = Date.parse(t ?? '');
   nav.time = Number.isFinite(at) ? at : null;
@@ -351,6 +352,9 @@ export function refine(patch: Partial<Nav>) {
 
 /** How each world was left, by its body ('' is the Earth); the tab remembers it when the page is loaded anew. */
 const LEFT = 'jm.left.';
+/** What a show has put over the map does not stay in the world that is left. */
+let leaving: () => Partial<Nav> = () => ({});
+export const setLeaving = (f: typeof leaving) => void (leaving = f);
 const left = new Map<string, Nav>();
 function leave(n: Nav) {
   left.set(n.body ?? '', n);
@@ -372,8 +376,8 @@ function leftAt(body: string | null): Nav {
 
 /** To another world, `null` is the Earth: as it was left, unless `patch` says where to. */
 export function toBody(body: string | null, patch: Partial<Nav> = {}) {
-  const now = nav.get();
-  if (body === now.body) return go(patch);
+  if (body === nav.get().body) return go(patch);
+  const now = { ...nav.get(), ...leaving() };
   leave(now);
   const kept = leftAt(body);
   // What of the Earth is not in the address of another body waits in memory there.
@@ -414,7 +418,7 @@ function onPop() {
   if (kept && !next.body && !prev.body) Object.assign(next, { layers: prev.layers, style: prev.style, hexes: prev.hexes, sky: prev.sky, events: prev.events || next.panel === 'command' });
   const same = next.body === prev.body;
   if (kept && same && next.body) Object.assign(next, { bodyLayers: prev.bodyLayers, time: prev.time, even: prev.even, flat: prev.flat });
-  if (!same) leave(prev);
+  if (!same) leave({ ...prev, ...leaving() });
   // The address omits what the open panel does not need; keep it in memory. What the Earth had waits for the way back.
   const was = next.body || same ? prev : leftAt(null);
   if (next.panel !== 'route') Object.assign(next, { via: was.via, profile: was.profile, avoid: was.avoid, vehicle: was.vehicle, alt: was.alt });

@@ -22,6 +22,8 @@ export const PANELS: { readonly [P in Panel]?: { load(): Promise<{ default: Shee
 /** A part that did not load leaves the map without it. */
 const quiet = (load: () => Promise<{ default: ComponentType }>) => lazy(() => load().catch(() => ({ default: () => null })));
 
+/** Jafari Nano is over the map of every world and stays on the way between them. */
+export const NanoOnMap = quiet(() => import('./nano/NanoOnMap'));
 /** What draws on the map or over it whatever panel is open. Each part decides itself whether it has something to show. */
 export const ON_MAP: readonly { id: string; View: ComponentType }[] = [
   { id: 'style', View: quiet(() => import('./view/StyleOnMap')) },
@@ -31,7 +33,6 @@ export const ON_MAP: readonly { id: string; View: ComponentType }[] = [
   { id: 'analytics', View: quiet(() => import('./analytics/AnalyticsOnMap')) },
   { id: 'command', View: quiet(() => import('./command/CommandCenter')) },
   { id: 'hub-area', View: quiet(() => import('./hub/AreaOnMap')) },
-  { id: 'nano', View: quiet(() => import('./nano/NanoOnMap')) },
   { id: 'watch', View: quiet(() => import('./nano/WatchOnMap')) },
   { id: 'showcase', View: quiet(() => import('./nano/Showcase')) },
   { id: 'buildings', View: quiet(() => import('./buildings/BuildingsOnMap')) },

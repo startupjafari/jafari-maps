@@ -16,6 +16,8 @@ export interface Ask {
   plan?: Plan & { light?: Light };
   /** About a file or places of the user: never in a link. */
   own?: boolean;
+  /** On whose map it was said; without it, that of the Earth. */
+  body?: string;
 }
 export interface Saved extends Ask {
   name: string;
@@ -40,8 +42,10 @@ const isList = (v: unknown): v is unknown[] => Array.isArray(v);
 
 export const saved = createStore<{ list: readonly Saved[] }>({ list: load('nano-saved', isList, []).filter(isSaved).slice(0, MOST) });
 export const useSaved = () => useStore(saved, (s) => s.list);
+/** Those of the world on the screen. */
+export const ofWorld = (list: readonly Saved[], world: string | null) => list.filter((x) => (x.body ?? null) === world);
 
-const same = (a: Ask, b: Ask) => a.text === b.text && JSON.stringify(a.plan) === JSON.stringify(b.plan);
+const same = (a: Ask, b: Ask) => a.text === b.text && a.body === b.body && JSON.stringify(a.plan) === JSON.stringify(b.plan);
 export const isKept = (list: readonly Saved[], ask: Ask) => list.some((x) => same(x, ask));
 const put = (list: readonly Saved[]) => {
   if (!save('nano-saved', list)) return false;
@@ -67,8 +71,8 @@ export const removeSaved = (x: Saved) => put(saved.get().list.filter((y) => y !=
 export const canShare = (ask: Ask) => !ask.own && !ask.plan;
 /** The map as it was before Nano is not a part of the request: only the camera, for the time until it is shown. */
 export function linkOf(ask: Ask): string {
-  const { camera, dataset } = nav.get();
-  const hash = serialize({ ...EMPTY, camera, dataset });
+  const { camera, dataset, body } = nav.get();
+  const hash = serialize({ ...EMPTY, body, camera, dataset });
   return `${location.origin}${location.pathname}${hash || '#'}${hash ? '&' : ''}ask=${encodeURIComponent(ask.text)}`;
 }
 export const shareAsk = (ask: Ask, lang: Language) => share(ask.text, linkOf(ask), keepDict[lang].copied);

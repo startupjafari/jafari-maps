@@ -2,14 +2,15 @@ import type { Bounds, Camera, JafariMap, Language, LngLat, Playback, Shot } from
 import { t } from '../../i18n';
 import { talkDict } from '../../i18n/nano-talk';
 import { className } from '../../i18n/classes';
+import { bodiesDict } from '../../i18n/bodies';
 import { nanoDict } from '../../i18n/nano';
 import { selfDict } from '../../i18n/nano-self';
 import { mindDict } from '../../i18n/nano-mind';
-import { ApiError, getRoute, isAbort, nearestSettlement, type Route } from '../../lib/api';
+import { ApiError, getRoute, isAbort, nearestSettlement, type Route, search } from '../../lib/api';
 import type { CatalogLayer } from '../../lib/catalog';
-import { datasets } from '../../lib/data';
+import { bodyOf, can, datasets } from '../../lib/data';
 import { boundsOf, haversine, zoomFor } from '../../lib/geo';
-import { go, type LayerChoices, type Nav, nav, refine, type Sky } from '../../lib/nav';
+import { go, type LayerChoices, type Nav, nav, refine, setLeaving, type Sky, toBody } from '../../lib/nav';
 import { settings } from '../../lib/settings';
 import { mapArea, mapState } from '../../map/controller';
 import { daylight } from '../atmosphere/store';
@@ -37,6 +38,8 @@ import { readSheet } from './ask-sheet';
 import { readDeck } from './ask-deck';
 import { readSelf } from './ask-self';
 import './called';
+import type { BodyStage } from './body-run';
+import { readTrip, type Trip, variants } from './body-read';
 import { moveShots, WHOLE } from './camera';
 import { readDialogue, readTalk } from './dialogue';
 import { type Chosen, doubtIn, isChosen } from './doubt';
@@ -45,13 +48,14 @@ import { eventName, type Fact, factsOf, find, happenings, magnitude, nearestHour
 import { hourOf, type Light } from './light';
 import { twoOf, wanted } from './meant';
 import { readOwn } from './own';
+import { fold } from './names';
 import { type Known, meet, type Plan, readSimply, type Topic, understand } from './plan';
 import { asQuestion } from './questions';
 import { makeRoom, panelRoom, roomFor } from './room';
 import { sampleOf } from './samples';
 import { type Ask, cleanText, portable } from './saved';
 import { isClosed, mayTell, tellUnread } from './self-desk';
-import { nano, type Problem, prior, START, type State, type Steps, type Stop } from './store';
+import { nano, onBody, type Problem, prior, START, type State, type Steps, type Stop } from './store';
 import { askKnow, carryTold, tell, tongue } from './know';
 import { readTell, tellInstead, tellPlan, unslipped } from './tell';
 import { turn } from './turn';
@@ -104,6 +108,17 @@ let led = 0;
 let skipping = false;
 /** What was on the map before the shows. */
 let before: { layers: LayerChoices; sky: Sky } | null = null;
+
+/** The same of another body: its layers, the time, the light and the shape. */
+type Look = Pick<Nav, 'bodyLayers' | 'time' | 'even' | 'flat'>;
+let bodyBefore: Look | null = null;
+const lookNow = (): Look => {
+  const { bodyLayers, time, even, flat } = nav.get();
+  return { bodyLayers, time, even, flat };
+};
+/** The world that is left is left as it was before the shows. */
+const asBefore = (): Partial<Nav> => (mapState.get().world ? (bodyBefore ?? {}) : (before ?? {}));
+setLeaving(asBefore);
 
 /** Inside of a request `before` is the last request. */
 const before0 = () => before;
@@ -252,7 +267,7 @@ async function lightAt(map: JafariMap, light: Light, place: Place | null, lang: 
   }
 }
 
-interface Scene {
+export interface Scene {
   stop: Stop;
   shots(from: { center: LngLat; zoom: number }): Shot[];
   /** Asked again when a show that was left goes on. */
@@ -371,7 +386,7 @@ export function lift(map: JafariMap, beside: 'words' | 'line' | null) {
   const middle = map.unproject([width / 2, height / 2]);
   makeRoom(map, on ? roomFor(beside) : {}, on && !still() ? 900 : 0);
   // The colours of steepness are for planning a way; here they would hide the mountains.
-  if (datasets.get().current?.terrain) map.setRelief({ slopes: !on });
+  if (!mapState.get().world && datasets.get().current?.terrain) map.setRelief({ slopes: !on });
   // Without the words the map stays where it is.
   if (!on && middle.every(Number.isFinite)) map.jumpTo({ center: middle });
 }
@@ -497,6 +512,8 @@ export function greet() {
   const { map } = mapState.get();
   if (!map || still() || nano.get().phase !== 'idle' || map.camera().zoom >= 3) return;
   lift(map, 'line');
+  // A small body is whole on the screen already, and its light is that of a real moment: it stands.
+  if (mapState.get().world) return;
   const c = map.camera();
   const { width, height } = mapArea();
   const mine = (greeting = map.play([{ zoom: Math.min(SPACE, Math.log2(Math.min(width, height * 0.8) / 198)), pitch: 0, bearing: 0, center: near([c.center[0] + 18, Math.max(-25, Math.min(25, c.center[1]))], c.center[0]), ms: 1900 }]));
@@ -521,24 +538,82 @@ const greeted = () => {
   greeting = null;
 };
 
+// -------------------------------------------------------- to another world --
+
+/** Where a request leads and what is asked for there: it goes on when the map has come. */
+let trip: Pick<Trip, 'to' | 'then'> | null = null;
+let world = mapState.get().world;
+const hasMoon = () => datasets.get().bodies.some((d) => bodyOf(d) === 'moon');
+function depart(to: string | null, then: string) {
+  const lang = settings.get().language;
+  leaveShow();
+  trip = { to, then };
+  nano.set({ ...START, open: true, calm: nano.get().calm, down: nano.get().down, text: then, phase: 'looking', got: [bodiesDict[lang].names[to ?? 'earth'] ?? ''] });
+  toBody(to, { panel: null });
+}
+/** What was shown and said belongs to the world that is gone. */
+function watchWorlds() {
+  const now = mapState.get();
+  // The camera belongs to the passage.
+  if (now.going && run) leaveShow();
+  if (now.world !== world) {
+    world = now.world;
+    const then = trip?.to === world ? trip.then : '';
+    trip = null;
+    before = bodyBefore = last = played = null;
+    asked = null;
+    onBody.spot = null;
+    const { open, calm, down, draft } = nano.get();
+    leaveShow();
+    dropMapSteps();
+    nano.set({ ...START, open, calm, down, draft });
+    // After the parts of the new map have come.
+    if (open && now.map) setTimeout(() => (then ? void show(then) : lift(now.map!, 'line')), 60);
+  } else if (trip && !now.going && nav.get().body !== trip.to) {
+    // Called back on the way, or that map could not be made.
+    trip = null;
+    nano.set({ phase: 'idle', problem: { say: bodiesDict[settings.get().language].failed } });
+  }
+}
+mapState.subscribe(watchWorlds);
+nav.subscribe(watchWorlds);
+
+/** "Покажи кратер Тихо" on the Earth: is it there and not here? The Earth has craters of its own. */
+async function isThere(name: string, lang: Language, signal: AbortSignal): Promise<boolean> {
+  const moon = datasets.get().bodies.find((d) => bodyOf(d) === 'moon');
+  const here = datasets.get().current;
+  if (!moon || !can(moon, 'search')) return false;
+  const forms = variants(name);
+  const said = (h: { name: string }) => forms.some((f) => fold(f) === fold(h.name));
+  const ask = (dataset: string) => Promise.all(forms.slice(0, 4).map((q) => search({ q, lang, dataset, limit: 3 }, signal).catch((e) => (isAbort(e) ? Promise.reject(e) : [])))).then((all) => all.flat());
+  const [up, down] = await Promise.all([ask(moon.id), here && can(here, 'search') ? ask(here.id) : []]);
+  return up.some((h) => said(h) || h.score >= 0.9) && !down.some((h) => /crater|volcano|peak/.test(h.class) && said(h));
+}
+
 /** From the words to the end of the show. `ready`: a plan or places that need no thinking. */
 /** `ask`: how it is kept, when that is known. `chosen`: what a name in it means, when that was asked. */
 /** `steps`: this is one of several orders of a request. */
 export async function show(text: string, ready?: Asked | { names: string; list: readonly Known[] }, ask?: Ask, chosen?: Chosen, steps: Steps | null = null) {
-  const { map } = mapState.get();
+  const { map, world: here, going } = mapState.get();
   if (!map) return;
+  // On the way nothing can be shown: it is asked again there.
+  if (going || trip) {
+    if (trip) trip.then = text;
+    return;
+  }
   leaveShow();
   dropFilm();
   const previous = asked;
   // Words of an example mean the same wherever they come from.
-  ready ??= sampleOf(text);
-  ask ??= { text, ...(ready && 'do' in ready && !sampleOf(text) && { plan: portable(ready) }) };
+  if (here) ready = chosen = undefined;
+  else ready ??= sampleOf(text);
+  ask ??= { text, ...(here && { body: here }), ...(ready && 'do' in ready && !sampleOf(text) && { plan: portable(ready) }) };
   const picture = pictureOf(map, previous);
   asked = [text, ready, ask, chosen];
   turner = null;
   const said = nano.get();
   prior.state = said;
-  if (!ready) text = unslipped(text);
+  if (!ready && !here) text = unslipped(text);
   const over = during(text);
   // What came from a file of the user is not passed on.
   const before = last && { ...last, stops: said.stops.filter((s) => !s.place?.facts), answer: said.answer?.own ? null : said.answer };
@@ -549,7 +624,7 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
   nano.set({ ...START, open: true, calm: nano.get().calm, down: nano.get().down, text, ask, steps, phase: 'thinking' });
   document.documentElement.toggleAttribute('data-show', true);
   /** The rest is offered when the first thing is done. */
-  const two = ready ? null : twoOf(wanted(text));
+  const two = ready || here ? null : twoOf(wanted(text));
   const meant = ready ? text : (two?.first ?? wanted(text));
   const picked = (name: string) => (chosen?.place && isChosen(name, chosen) ? chosen.place : undefined);
   let turning: Promise<void> = Promise.resolve();
@@ -752,6 +827,49 @@ export async function show(text: string, ready?: Asked | { names: string; list: 
     const finish = () => {
       if (!signal.aborted && !nano.get().problem) nano.set({ phase: 'done', there: true });
     };
+    const way = ready || chosen ? null : readTrip(text, here, hasMoon());
+    if (way && (!way.if || (await isThere(way.if, lang, signal)))) return void (signal.aborted || depart(way.to, way.then));
+    if (signal.aborted) return;
+    if (here) {
+      nano.set({ phase: 'looking' });
+      lift(map, 'words');
+      const look = lookNow();
+      const stage: BodyStage = {
+        show: (scenes, versus = false) => perform(map, scenes, signal, versus),
+        async fly(what) {
+          if (!what) return;
+          nano.set({ phase: 'show' });
+          await play(Array.isArray(what) ? map.play(what) : what, signal);
+        },
+        dress(ids) {
+          map.setOverlay(ROUTE, null);
+          go({ panel: null, object: null, here: null, bodyLayers: { ...bodyBefore!.bodyLayers, ...Object.fromEntries(ids.map((id) => [id, bodyBefore!.bodyLayers[id] ?? null])) } });
+        },
+        lasting() {
+          const now = lookNow();
+          const { bodyLayers, ...rest } = bodyBefore!;
+          // Only what these words have changed: a layer of the show before them still goes with Nano.
+          const layers = { ...bodyLayers };
+          for (const id of new Set([...Object.keys(look.bodyLayers), ...Object.keys(now.bodyLayers)])) {
+            if (!(id in now.bodyLayers)) delete layers[id];
+            else if (!(id in look.bodyLayers) || look.bodyLayers[id] !== now.bodyLayers[id]) layers[id] = now.bodyLayers[id]!;
+          }
+          bodyBefore = {
+            bodyLayers: layers,
+            time: now.time === look.time ? rest.time : now.time,
+            even: now.even === look.even ? rest.even : now.even,
+            flat: now.flat === look.flat ? rest.flat : now.flat,
+          };
+        },
+        line: (points) => map.setOverlay(ROUTE, points && wayOf(points)),
+        travel: depart,
+      };
+      // Time and light are changed without a layer: they come back as well.
+      bodyBefore ??= lookNow();
+      const { answerOnBody } = await import('./body-run');
+      await answerOnBody(text, doing, stage);
+      return finish();
+    }
     /** Most answers are there at once. For the others the planet comes to the middle and turns. */
     const from = map.camera();
     const slow = setTimeout(() => {
@@ -869,7 +987,7 @@ export function stepOn() {
   void show(steps.list[at]!, undefined, undefined, undefined, { ...steps, at, held: false, bad: problem ? [...steps.bad, steps.at] : steps.bad });
 }
 
-const SAME = ['layers', 'sky', 'hexes', 'panel', 'object', 'thing', 'here', 'flyer', 'via', 'profile', 'area', 'style', 'events'] as const satisfies readonly (keyof Nav)[];
+const SAME = ['bodyLayers', 'time', 'even', 'flat', 'layers', 'sky', 'hexes', 'panel', 'object', 'thing', 'here', 'flyer', 'via', 'profile', 'area', 'style', 'events'] as const satisfies readonly (keyof Nav)[];
 /** What the map and the panel are before a request, and how to have them again. */
 function pictureOf(map: JafariMap, askedBefore: typeof asked) {
   const n = nav.get();
@@ -877,7 +995,7 @@ function pictureOf(map: JafariMap, askedBefore: typeof asked) {
   const { style, theme, language } = settings.get();
   const camera = map.camera();
   const said: State = nano.get();
-  const [times, was] = [led, { before, last, played }];
+  const [times, was] = [led, { before, bodyBefore, last, played }];
   return {
     /** `null`: nothing of it has changed. */
     step(what: string): Step | null {
@@ -892,7 +1010,7 @@ function pictureOf(map: JafariMap, askedBefore: typeof asked) {
         undo() {
           refine(kept);
           settings.set({ style, theme, language });
-          ({ before, last, played } = was);
+          ({ before, bodyBefore, last, played } = was);
           asked = askedBefore;
           dayAgain();
           map.setOverlay(ROUTE, null);
@@ -917,7 +1035,7 @@ const isPlain = (text: string, lang: Language) => {
 export function openLinked(link: string) {
   const text = cleanText(link);
   if (!text) return;
-  if (isPlain(text, settings.get().language)) return void show(text);
+  if (!mapState.get().world && isPlain(text, settings.get().language)) return void show(text);
   leaveShow();
   nano.set({ ...START, open: true, draft: text });
 }
@@ -966,10 +1084,13 @@ export function closeNano() {
     lift(map, null);
     map.setOverlay(ROUTE, null);
   }
-  if (before) refine(before);
+  // On the way each world gets its own when it is left.
+  if (!mapState.get().going) refine(asBefore());
   dropMapSteps();
   dayAgain();
-  before = null;
+  before = bodyBefore = null;
+  trip = null;
+  onBody.spot = null;
   last = null;
   played = null;
   asked = null;

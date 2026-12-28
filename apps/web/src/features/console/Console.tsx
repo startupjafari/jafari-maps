@@ -49,6 +49,7 @@ export function Console({ earth }: { earth: boolean }) {
           <span className="jm-sr">{t.app.name}</span>
         </span>
         <nav ref={setSlot} className="modes" aria-label={t.modes.label}>
+          {!phone && <NanoButton tool />}
           {earth && <EarthModes />}
         </nav>
         {!phone && <Quick />}
@@ -71,10 +72,8 @@ export function Mode({ id, icon: Icon, open }: { id: (typeof MODES)[number]['id'
 
 function EarthModes() {
   const panel = useNav((n) => n.panel);
-  const phone = usePhone();
   return (
     <>
-      {!phone && <NanoButton tool />}
       {MODES.map(({ id, icon }) => (
         <Mode key={id} id={id} icon={icon} open={panel === id} />
       ))}

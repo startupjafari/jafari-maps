@@ -48,6 +48,8 @@ export interface Place {
   sub?: string;
   /** A sea, a range or a continent: the numbers of its middle say nothing of the whole. */
   wide?: boolean;
+  /** How near it is looked at, when its size says so and not its class. */
+  zoom?: number;
 }
 export const isSummit = (p: { class: string }) => p.class === 'peak' || p.class === 'volcano';
 /** What people mean by a name rather than a shop that is called so. */

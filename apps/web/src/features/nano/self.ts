@@ -294,6 +294,8 @@ function put({ layer, kind, name }: Found, on: boolean, d: Doing): string {
 const FACT_SOURCE: Record<string, 'weather' | 'people'> = { temperature: 'weather', wind: 'weather', people: 'people' };
 /** What lies on the map now, and what the numbers of the show are of. */
 function howOfShow(lang: Language): How {
+  const own = prior.state.stops.find((s) => s.how)?.how;
+  if (own) return own;
   const layers = catalogStore.get().catalog?.layers ?? [];
   const sources: { name: string; at?: string | number }[] = [];
   const add = (l: CatalogLayer | undefined) => l?.source && !sources.some((s) => s.name === l.source!.attribution) && sources.push({ name: l.source.attribution, at: timeOf(l) });
