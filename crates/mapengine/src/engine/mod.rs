@@ -472,6 +472,15 @@ impl Engine {
         self.dirty = true;
     }
 
+    /// Names beside the points of an overlay that is already there. The names of
+    /// the map make room for them.
+    pub fn name_overlay(&mut self, id: &str, names: Vec<String>, ink: Option<[f32; 4]>) {
+        self.overlays.name(id, names, ink);
+        self.names_give_way();
+        self.place_again = true;
+        self.dirty = true;
+    }
+
     /// Groups crowded points of an overlay that is already there; comes last.
     pub fn cluster_overlay(&mut self, id: &str, c: Clustering) {
         self.overlays.cluster(id, c);
@@ -543,8 +552,21 @@ impl Engine {
 
     /// Points and groups of overlays near a place on the screen.
     pub fn overlays_at(&self, at: [f64; 2], radius: f64) -> Vec<Touched> {
-        let at = at.map(|v| v as f32);
-        self.overlays.touched(&self.view(), at, radius as f32)
+        let (at, radius) = (at.map(|v| v as f32), radius as f32);
+        let mut out = self.overlays.touched(&self.view(), at, radius);
+        let known = |t: &Touched, id: &str, i| t.overlay == id && t.index == Some(i);
+        let names = self.labels.owners(at, radius);
+        let names: Vec<Touched> = names
+            .filter(|(id, i)| !out.iter().any(|t| known(t, id, *i)))
+            .filter_map(|(id, i)| self.overlays.touched_name(id, i))
+            .collect();
+        // A name is a part of its point: before lines and areas.
+        let low = out
+            .iter()
+            .position(|t| t.kind != crate::overlay::OverlayKind::Points)
+            .unwrap_or(out.len());
+        out.splice(low..low, names);
+        out
     }
 
     // ----------------------------------------------------------- queries --
@@ -563,10 +585,22 @@ impl Engine {
                 world: h.world,
             })
             .collect();
+        out.extend(self.query_ground(&view, at, radius));
+        let mut seen = std::collections::HashSet::new();
+        out.retain(|p| self.look.class_alpha(p.class) > 0.0 && seen.insert((p.id, p.class)));
+        out
+    }
+
+    /// What the tiles have at a point of the screen.
+    fn query_ground(&mut self, view: &View, at: [f64; 2], radius: f64) -> Vec<Picked> {
+        let mut out = Vec::new();
+        if let Some(found) = self.query_caps(view, at, radius) {
+            return found;
+        }
         if let Some(ground) = view.unproject_local(at) {
-            let (_, pieces) = self.pieces(&view);
+            let (_, pieces) = self.pieces(view);
             let found = pieces.into_iter().rev().find(|p| {
-                let (o, side) = crate::cover::local_rect(&view, p.place);
+                let (o, side) = crate::cover::local_rect(view, p.place);
                 let u = [0, 1].map(|i| ((ground[i] - o[i]) / side * 4096.0) as f32);
                 u[0] >= p.clip[0] && u[1] >= p.clip[1] && u[0] < p.clip[2] && u[1] < p.clip[3]
             });
@@ -574,7 +608,7 @@ impl Engine {
                 && let Some(tile) = self.decode(p.place.id)
             {
                 out.extend(pick::pick(
-                    &view,
+                    view,
                     &p,
                     &tile,
                     &self.rows(),
@@ -585,8 +619,6 @@ impl Engine {
                 ));
             }
         }
-        let mut seen = std::collections::HashSet::new();
-        out.retain(|p| self.look.class_alpha(p.class) > 0.0 && seen.insert((p.id, p.class)));
         out
     }
 

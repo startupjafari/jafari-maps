@@ -538,6 +538,10 @@ fn point_attrs(f: &Feature) -> Vec<(String, Value)> {
             if let Some(d) = size {
                 out.push((keys::DIAMETER.into(), Value::Int(d.round() as i64)));
             }
+            // "Satellite Feature" in the gazetteer of the IAU.
+            if f.attrs.get("kind") == Some("iau=SF") {
+                out.push((keys::MINOR.into(), Value::Int(1)));
+            }
             return out;
         }
         Some(Layer::Place) => place_rank(f),
@@ -1249,6 +1253,27 @@ mod tests {
         assert_eq!(join(parts, true).len(), 4);
         let ring = vec![vec![[0, 0], [5, 0], [5, 5]], vec![[5, 5], [0, 5], [0, 0]]];
         assert_eq!(join(ring, false).len(), 1);
+    }
+
+    #[test]
+    fn a_satellite_crater_is_marked() {
+        use geocore::{Attrs, Feature, FeatureId, Geometry, SourceKind};
+        let marked = |kind: &str| {
+            let mut attrs = Attrs::default();
+            attrs.set("name", "Newton G");
+            attrs.set(keys::DIAMETER, "67000.4");
+            attrs.set("kind", kind);
+            let f = Feature {
+                id: FeatureId::new(SourceKind::Node, 1),
+                class: Class::CRATER,
+                attrs,
+                geometry: Geometry::Points(vec![Coord::from_degrees(-18.0, -78.0)]),
+            };
+            let out = point_attrs(&f);
+            assert!(out.contains(&(keys::DIAMETER.into(), Value::Int(67_000))));
+            out.contains(&(keys::MINOR.into(), Value::Int(1)))
+        };
+        assert!(marked("iau=SF") && !marked("iau=AA"));
     }
 
     #[test]

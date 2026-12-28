@@ -10,7 +10,7 @@ use crate::prepare::LabelSource;
 use crate::style::{self, Group, LabelStyle, Look, SCENE, Surface, Weight};
 use crate::text::{ATLAS, Atlas, EM, Fonts, Shaped, Sprite, Symbol, wrap};
 use bytemuck::{Pod, Zeroable};
-use geocore::body::legible;
+use geocore::body::{legible, legible_minor};
 use geocore::{Class, Layer};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -129,6 +129,61 @@ fn crosses(a: &Rect, b: &Rect) -> bool {
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 }
 
+/// The name of a point of an overlay.
+#[derive(Clone, Debug)]
+pub struct Named {
+    pub overlay: String,
+    pub index: u32,
+    pub text: String,
+    pub world: World,
+    /// Of the point with its outline, pixels.
+    pub radius: f32,
+    pub opacity: f32,
+    /// `None`: as the names of the map.
+    pub ink: Option<[f32; 4]>,
+}
+
+/// What stands on the map besides the names of its tiles.
+#[derive(Default)]
+pub struct Besides<'a> {
+    /// They come first, in this order, and the names of the map step aside.
+    pub named: Vec<Named>,
+    pub far: Option<Far<'a>>,
+}
+
+/// Names from the tiles of another frame of the body.
+pub struct Far<'a> {
+    /// Of that frame.
+    pub view: &'a View,
+    pub tiles: Vec<(Piece, &'a [Arc<LabelSource>])>,
+    /// Where a place is in the frame of the map; `None` when the tiles of the
+    /// map have it themselves.
+    pub turn: &'a dyn Fn(World) -> Option<World>,
+}
+
+/// Of names of overlays.
+static NAMED: LabelStyle = LabelStyle {
+    class: Class(0),
+    min_zoom: 0.0,
+    max_zoom: 99.0,
+    size: &[(0.0, 12.0)],
+    weight: Weight::Medium,
+    ink: [0xf1f5fb, 0x1b2638],
+    order: 0,
+    upper: false,
+    tracking: 0.0,
+    icon: None,
+    group: Group::Labels,
+};
+
+/// Of a label that belongs to an overlay.
+struct Owner {
+    overlay: String,
+    index: u32,
+    opacity: f32,
+    ink: Option<[f32; 4]>,
+}
+
 enum Anchor {
     Point(World),
     /// Along a line: tile corner, world units per tile unit, distance from
@@ -164,11 +219,12 @@ struct Label {
     text: u64,
     opacity: f32,
     shown: bool,
+    owner: Option<Owner>,
     /// Rectangles on the screen in the last frame, for picking.
     rects: Vec<Rect>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     Text,
     /// Text beside a dot (settlements at low zoom).
@@ -177,6 +233,8 @@ enum Kind {
     /// Icon without a plate.
     Bare(Icon),
     Shield,
+    /// Beside a point of an overlay of this radius, which is drawn elsewhere.
+    Beside(f32),
 }
 
 pub struct Hit {
@@ -264,6 +322,7 @@ impl Label {
             Kind::Icon(_) => PLATE / 2.0 + 4.0,
             Kind::Bare(_) => 9.0,
             Kind::Dot => 7.0 + self.push,
+            Kind::Beside(r) => r + 4.0 + self.push,
             Kind::Text => self.push,
             Kind::Shield => 0.0,
         }
@@ -628,6 +687,15 @@ impl Labels {
 
     /// Chooses labels for the current view. Tiles come with their labels.
     pub fn place(&mut self, scene: &Scene, tiles: &[(Piece, &[Arc<LabelSource>])]) {
+        self.place_with(scene, tiles, Besides::default());
+    }
+
+    pub fn place_with(
+        &mut self,
+        scene: &Scene,
+        tiles: &[(Piece, &[Arc<LabelSource>])],
+        besides: Besides,
+    ) {
         let view = scene.view;
         let zoom = view.camera.zoom as f32;
         let mut old: HashMap<u64, (f32, Side, f32)> = HashMap::new();
@@ -643,6 +711,12 @@ impl Labels {
             for s in *sources {
                 self.candidates(scene, piece, s, &mut list);
             }
+        }
+        if let Some(far) = &besides.far {
+            self.far_candidates(scene, far, &mut list);
+        }
+        for (i, n) in besides.named.into_iter().enumerate() {
+            list.push(self.named(n, i));
         }
         list.sort_by(|a, b| {
             let seen = |l: &Label| !old.contains_key(&l.key);
@@ -724,15 +798,20 @@ impl Labels {
                     let sides: &[Side] = match l.kind {
                         Kind::Icon(_) => &[Side::Right, Side::Left, Side::Below],
                         Kind::Bare(_) => &[Side::Below, Side::Right, Side::Left],
-                        Kind::Dot => &[Side::Right, Side::Left, Side::Above, Side::Below],
-                        Kind::Text if l.class.layer() == Some(Layer::Place) => {
+                        Kind::Dot | Kind::Beside(_) => {
+                            &[Side::Right, Side::Left, Side::Above, Side::Below]
+                        }
+                        Kind::Text
+                            if l.class.layer() == Some(Layer::Place) || l.class.is_landform() =>
+                        {
                             &[Side::Center, Side::Above, Side::Below]
                         }
                         _ => &[Side::Center],
                     };
                     // The side of the last time comes first: labels do not jump.
                     let last = old.get(&l.key).map(|o| o.1).filter(|s| sides.contains(s));
-                    let steps = matches!(l.kind, Kind::Dot | Kind::Text) && sides.len() > 1;
+                    let steps = matches!(l.kind, Kind::Dot | Kind::Text | Kind::Beside(_))
+                        && sides.len() > 1;
                     let aside = if steps && !l.lines.is_empty() {
                         // Marks near the name, relative to the dot.
                         let near = shift([-300.0, -80.0, 300.0, 80.0], 0.0);
@@ -789,6 +868,11 @@ impl Labels {
                         Some(s) => {
                             l.side = s;
                             grid.take(shift(l.text_rect(s, size), pad));
+                            if l.owner.is_some() {
+                                // The names of the map step out of it as out
+                                // of a mark, with room for their widest edge.
+                                marks.take(shift(l.text_rect(s, size), pad + 6.5));
+                            }
                         }
                         None if matches!(l.kind, Kind::Icon(_))
                             && (l.lines.is_empty() || zoom > l.style.min_zoom + 0.7) =>
@@ -880,6 +964,65 @@ impl Labels {
         self.labels = chosen;
     }
 
+    fn named(&mut self, n: Named, order: usize) -> Label {
+        let fonts = &mut self.fonts;
+        let style = &NAMED;
+        let mut width = |t: &str| fonts.shape(t, style.weight, style.tracking).width;
+        let parts = wrap(&n.text, &mut width, 11.0);
+        let index = n.index.to_le_bytes();
+        Label {
+            key: hash(&[n.overlay.as_bytes(), &index, n.text.as_bytes()]),
+            style,
+            grow: 1.0,
+            class: style.class,
+            id: 0,
+            // Two of one name in one layer are two things.
+            text: hash(&[n.overlay.as_bytes(), &index]),
+            lines: parts
+                .iter()
+                .map(|t| fonts.shape(t, style.weight, style.tracking))
+                .collect(),
+            name: n.text,
+            anchor: Anchor::Point(n.world),
+            side: Side::Right,
+            push: 0.0,
+            icon_only: false,
+            kind: Kind::Beside(n.radius),
+            order: (0, -(order as i64)),
+            opacity: 0.0,
+            shown: true,
+            owner: Some(Owner {
+                overlay: n.overlay,
+                index: n.index,
+                opacity: n.opacity,
+                ink: n.ink,
+            }),
+            rects: Vec::new(),
+        }
+    }
+
+    fn far_candidates(&mut self, scene: &Scene, far: &Far, out: &mut Vec<Label>) {
+        let there = Scene {
+            view: far.view,
+            look: scene.look,
+            language: scene.language,
+            marks: scene.marks,
+        };
+        let mut list = Vec::new();
+        for (piece, sources) in &far.tiles {
+            for s in sources.iter().filter(|s| !s.line) {
+                self.candidates(&there, piece, s, &mut list);
+            }
+        }
+        out.extend(list.into_iter().filter_map(|mut l| {
+            let Anchor::Point(w) = l.anchor else {
+                return None;
+            };
+            l.anchor = Anchor::Point((far.turn)(w)?);
+            Some(l)
+        }));
+    }
+
     fn candidates(
         &mut self,
         scene: &Scene,
@@ -935,6 +1078,7 @@ impl Labels {
             order,
             opacity: 0.0,
             shown: true,
+            owner: None,
             rects: Vec::new(),
         };
 
@@ -952,7 +1096,8 @@ impl Labels {
             );
             return;
         }
-        if class.is_landform() && !legible(s.rank as f64, view.meters_per_pixel()) {
+        let large = if s.minor { legible_minor } else { legible };
+        if class.is_landform() && !large(s.rank as f64, view.meters_per_pixel()) {
             return;
         }
         let (_, bonus, delay) = s.importance(class);
@@ -1031,7 +1176,8 @@ impl Labels {
             lines,
             Anchor::Point(world(p)),
             kind,
-            (style.order - bonus, rank),
+            // Borrowed names take what room the others leave.
+            (style.order - bonus + u16::from(s.minor), rank),
         ));
     }
 
@@ -1199,8 +1345,16 @@ impl Labels {
                 continue;
             }
             let size = l.size(zoom);
-            let ink = scene.look.label(l.style);
-            let group = scene.look.alpha(l.style.group) * scene.look.class_alpha(l.class);
+            let (ink, group) = match &l.owner {
+                Some(o) => (
+                    o.ink.unwrap_or_else(|| scene.look.label(l.style)),
+                    o.opacity,
+                ),
+                None => (
+                    scene.look.label(l.style),
+                    scene.look.alpha(l.style.group) * scene.look.class_alpha(l.class),
+                ),
+            };
             let mut glyph = |s: Symbol,
                              pen: [f32; 2],
                              turn: [f32; 2],
@@ -1341,7 +1495,7 @@ impl Labels {
                                 at[1] + half[1],
                             ]);
                         }
-                        Kind::Text => {}
+                        Kind::Text | Kind::Beside(_) => {}
                     }
                     if let Some(r) = l.icon_rect() {
                         l.rects
@@ -1426,6 +1580,19 @@ impl Labels {
         }
     }
 
+    /// Overlay and point of the names of overlays under a screen point.
+    pub fn owners(&self, at: [f32; 2], radius: f32) -> impl Iterator<Item = (&str, u32)> {
+        let hit = move |r: &Rect| {
+            let r = [r[0] - radius, r[1] - radius, r[2] + radius, r[3] + radius];
+            crosses(&r, &[at[0], at[1], at[0], at[1]])
+        };
+        let shown = self.labels.iter().filter(|l| l.shown);
+        shown
+            .filter(move |l| l.rects.iter().any(hit))
+            .filter_map(|l| l.owner.as_ref())
+            .map(|o| (o.overlay.as_str(), o.index))
+    }
+
     /// Labels under a screen point, the most important first.
     pub fn pick(&self, view: &View, at: [f32; 2], radius: f32) -> Vec<Hit> {
         let mut hits: Vec<&Label> = self
@@ -1433,6 +1600,7 @@ impl Labels {
             .iter()
             .filter(|l| {
                 l.shown
+                    && l.owner.is_none()
                     && l.kind != Kind::Shield
                     && l.class != style::CONTOUR_CLASS
                     && l.rects.iter().any(|r| {
@@ -1670,6 +1838,81 @@ mod tests {
         l.fade(0.0, true);
         l.emit(&scene, true);
         l.visible().next().map(|l| l.2.to_vec())
+    }
+
+    #[test]
+    fn borrowed_names_come_near_and_last() {
+        let crater = |id, name: &str, rank, minor| {
+            Arc::new(LabelSource {
+                rank,
+                minor,
+                ..LabelSource::clone(&source(id, Class::CRATER, name, vec![[2048, 2048]]))
+            })
+        };
+        let both = [
+            crater(1, "Newton G", 67_000, true),
+            crater(2, "Casatus", 60_000, false),
+        ];
+        let shown = |zoom, list: &[Arc<LabelSource>]| {
+            let mut l = Labels::default();
+            place(&mut l, &view(zoom, 0.0), list, Language::En);
+            l.visible().map(|l| l.0.to_owned()).collect::<Vec<_>>()
+        };
+        // 1.2 km a pixel: 56 pixels wide. 300 m: 220 pixels.
+        assert!(shown(6.0, &both[..1]).is_empty());
+        assert_eq!(shown(6.0, &both), ["Casatus"]);
+        assert_eq!(shown(8.0, &both[..1]), ["Newton G"]);
+        assert_eq!(shown(8.0, &both), ["Casatus"]);
+    }
+
+    #[test]
+    fn names_of_points_come_first() {
+        let v = view(3.0, 0.0);
+        let sea = [source(1, Class::MARE, "Mare Imbrium", vec![[2048, 2048]])];
+        let sea = [Arc::new(LabelSource {
+            rank: 1_100_000,
+            ..LabelSource::clone(&sea[0])
+        })];
+        let named = |index, text: &str| Named {
+            overlay: "missions".into(),
+            index,
+            text: text.into(),
+            world: World { x: 0.5, y: 0.5 },
+            radius: 8.0,
+            opacity: 1.0,
+            ink: None,
+        };
+        let mark = [392.0, 292.0, 408.0, 308.0];
+        let scene = Scene {
+            view: &v,
+            look: &Look::default(),
+            language: Language::En,
+            marks: &[over(mark)],
+        };
+        let mut l = Labels::default();
+        let besides = Besides {
+            named: vec![named(3, "Luna 17"), named(4, "Apollo 15")],
+            far: None,
+        };
+        l.place_with(&scene, &[(piece(), &sea)], besides);
+        l.fade(0.0, true);
+        l.emit(&scene, true);
+        let at = |name: &str| {
+            let mut all = l.visible();
+            all.find(|l| l.0 == name).map(|l| l.2[0]).expect(name)
+        };
+        let (first, second, sea) = (at("Luna 17"), at("Apollo 15"), at("Mare Imbrium"));
+        // The first of the list has the usual side; nothing lies on another.
+        assert!(first[0] > 408.0 && first[0] < 420.0, "{first:?}");
+        for (a, b) in [(first, second), (first, sea), (second, sea)] {
+            assert!(!crosses(&a, &b), "{a:?} {b:?}");
+        }
+        for r in [first, second, sea] {
+            assert!(!crosses(&r, &mark), "{r:?}");
+        }
+        let hit = [(first[0] + first[2]) / 2.0, (first[1] + first[3]) / 2.0];
+        assert_eq!(l.owners(hit, 0.0).collect::<Vec<_>>(), [("missions", 3)]);
+        assert!(l.pick(&v, hit, 0.0).is_empty());
     }
 
     #[test]
