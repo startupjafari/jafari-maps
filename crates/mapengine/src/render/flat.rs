@@ -268,7 +268,7 @@ impl Renderer {
 
         let tilted = |pass: &mut wgpu::RenderPass, r: &ReliefFrame, pipeline| {
             let first = overlay + 1 + r.contours.len();
-            let grid = self.set_grid(pass, f);
+            self.set_grids(pass);
             pass.set_pipeline(pipeline);
             for (i, plot) in r.plots.iter().enumerate() {
                 if let Some(t) = plot.tile
@@ -276,7 +276,7 @@ impl Renderer {
                 {
                     pass.set_bind_group(0, group, &slot(first + i));
                     pass.set_bind_group(1, &t.group, &[]);
-                    pass.draw_indexed(grid.clone(), 0, 0..1);
+                    pass.draw_indexed(self.grid(f, plot.place), 0, 0..1);
                 }
             }
         };
@@ -344,25 +344,34 @@ impl Renderer {
             return;
         }
         let first = Self::first_sheet(f);
-        let grid = self.set_grid(pass, f);
+        self.set_grids(pass);
         pass.set_pipeline(pipeline);
         onto.cut.each(pass, |pass, half| {
             for (i, s) in f.sheets.iter().enumerate() {
                 if s.night == night && s.side.on(half) && (onto.shown)(s.place) {
                     pass.set_bind_group(0, onto.group, &self.gpu.slot(first + i));
                     pass.set_bind_group(1, &s.gpu.group, &[]);
-                    pass.draw_indexed(grid.clone(), 0, 0..1);
+                    pass.draw_indexed(self.grid(f, s.place), 0, 0..1);
                 }
             }
         });
     }
 
-    /// Cells of a tile that lies on the ground: more where that is bent.
-    pub(super) fn set_grid(&self, pass: &mut wgpu::RenderPass, f: &Frame) -> std::ops::Range<u32> {
+    pub(super) fn set_grids(&self, pass: &mut wgpu::RenderPass) {
         let g = self.grids();
         pass.set_vertex_buffer(0, g.vertices.slice(..));
         pass.set_index_buffer(g.indices.slice(..), wgpu::IndexFormat::Uint32);
-        g.ranges[usize::from(f.view.globe > 0.0)].clone()
+    }
+
+    /// Cells of a tile that lies on the ground: more where that is bent.
+    pub(super) fn grid(&self, f: &Frame, p: Placement) -> std::ops::Range<u32> {
+        // Large tiles of a small body would show their corners on its rim.
+        const ROUND: u8 = 4;
+        let n = match f.view.globe > 0.0 {
+            true if f.view.exact() && p.id.z < ROUND => 2,
+            on => usize::from(on),
+        };
+        self.grids().ranges[n].clone()
     }
 
     /// Slot of the first sheet: after everything of [`Self::slots`] before.

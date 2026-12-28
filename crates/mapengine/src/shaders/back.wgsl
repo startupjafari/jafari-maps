@@ -41,8 +41,10 @@ fn fs_back(in: BackOut) -> @location(0) vec4f {
     // Width on the sphere: meridians converge towards the poles.
     let px = max(edge / r, 1e-6) / max(abs(dot(n, normalize(-ray))), 0.15);
     let line = max(1.0 - grid.y / px, (1.0 - grid.x * cos(lat) / px) * step(abs(lat), 1.44));
-    var ball = mix(g.land.rgb, g.graticule.rgb, clamp(line, 0.0, 1.0) * 0.9);
-    ball = mix(ball, g.cap.rgb, step(1.4844, lat));
+    // Other bodies have no net: it would turn with the frame.
+    let own = 1.0 - step(0.5, g.more.w);
+    var ball = mix(g.land.rgb, g.graticule.rgb, clamp(line, 0.0, 1.0) * 0.9 * own);
+    ball = mix(ball, g.cap.rgb, step(1.4844, lat) * own);
     let rim = 1.0 - clamp(-limb / (r * 0.12), 0.0, 1.0);
     ball = mix(ball, g.glow.rgb, rim * rim * 0.22 * g.glow.a);
     let globe = mix(ball, outer, clamp(limb / edge + 0.5, 0.0, 1.0));

@@ -29,6 +29,7 @@ struct PictureOut {
     @location(2) inside: vec4f,
     @location(3) pole: vec4f,
     @location(4) cap: f32,
+    @location(5) at: vec2f,
 }
 
 @vertex
@@ -38,14 +39,14 @@ fn vs_picture(@location(0) pos: vec4i) -> PictureOut {
     let on = reach(p);
     let at = place(on.at, 0.0);
     return PictureOut(at.clip, draw.relief.xy + p * draw.relief.z, vec2f(at.clip.w, at.facing),
-        vec4f(p - draw.bounds.xy, draw.bounds.zw - p) * draw.relief.w, on.pole, on.cap);
+        vec4f(p - draw.bounds.xy, draw.bounds.zw - p) * draw.relief.w, on.pole, on.cap, on.at);
 }
 
 @fragment
 fn fs_picture(in: PictureOut) -> @location(0) vec4f {
     // Colours are stored multiplied by their opacity.
     let c = mix(textureSampleLevel(picture, smooth_sampler, in.uv, 0.0), in.pole, in.cap);
-    if in.depth.y < 0.0 || c.a <= 0.0 {
+    if in.depth.y < 0.0 || c.a <= 0.0 || (g.more.w > 1.5 && !beyond(in.at)) {
         discard;
     }
     // The data ends here, the ground does not: no hard step between them.

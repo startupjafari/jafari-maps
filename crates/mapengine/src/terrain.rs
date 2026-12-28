@@ -1,6 +1,7 @@
 //! Heights of the ground: what a worker makes of a terrain tile, and lookups
 //! in loaded tiles. Contour lines are in [`crate::contour`].
 
+use crate::camera::EQUATOR;
 use geocore::TileId;
 use geocore::varint::{Corrupt, Cursor};
 use geoformat::raster::{CELLS, HeightTile, SAMPLES};
@@ -12,7 +13,6 @@ pub const RIM: usize = 2;
 pub const SLOPE_SIDE: usize = CELLS + 2 * RIM;
 /// Slopes fade out over this many cells before the end of the data.
 const SHORE: u8 = 10;
-const EQUATOR: f64 = 40_075_016.686;
 
 /// Rise per metre towards the east and the south, half-precision floats.
 pub type Slope = [u16; 2];
@@ -108,16 +108,36 @@ fn shore(heights: &[f32]) -> Vec<u8> {
 
 /// Metres per world side at a Mercator ordinate (0 north … 1 south).
 pub fn metres(y: f64) -> f64 {
-    EQUATOR / (PI * (1.0 - 2.0 * y)).cosh()
+    metres_on(EQUATOR, y)
+}
+
+/// The same on a body with another equator.
+fn metres_on(circumference: f64, y: f64) -> f64 {
+    circumference / (PI * (1.0 - 2.0 * y)).cosh()
 }
 
 /// Decodes the blob sent by the server. A tile without any height is an error.
 pub fn prepare_terrain(id: TileId, blob: &[u8]) -> geoformat::Result<Terrain> {
-    build(id, HeightTile::decode(blob)?).ok_or(geoformat::Error::Invalid("no heights in a tile"))
+    prepare_terrain_on(EQUATOR, id, blob)
+}
+
+/// The same for a body with an equator of `circumference` metres.
+pub fn prepare_terrain_on(
+    circumference: f64,
+    id: TileId,
+    blob: &[u8],
+) -> geoformat::Result<Terrain> {
+    build_on(circumference, id, HeightTile::decode(blob)?)
+        .ok_or(geoformat::Error::Invalid("no heights in a tile"))
 }
 
 /// `None` when the tile holds no height at all.
 pub fn build(id: TileId, tile: HeightTile) -> Option<Terrain> {
+    build_on(EQUATOR, id, tile)
+}
+
+/// The same for a body with an equator of `circumference` metres.
+pub fn build_on(circumference: f64, id: TileId, tile: HeightTile) -> Option<Terrain> {
     let mut heights = tile.heights().to_vec();
     let gaps = heights.iter().any(|h| h.is_nan());
     let mut unknown = Vec::new();
@@ -137,7 +157,7 @@ pub fn build(id: TileId, tile: HeightTile) -> Option<Terrain> {
     for row in 0..CELLS {
         let y = (f64::from(id.y) + (row as f64 + 0.5) / CELLS as f64) / n;
         // Two sums of two differences.
-        let k = (0.5 / (metres(y) / n / CELLS as f64)) as f32;
+        let k = (0.5 / (metres_on(circumference, y) / n / CELLS as f64)) as f32;
         for col in 0..CELLS {
             let i = row * SAMPLES + col;
             let [a, b, c, d] = [i, i + 1, i + SAMPLES, i + SAMPLES + 1].map(|i| heights[i]);

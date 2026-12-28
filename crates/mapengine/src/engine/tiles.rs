@@ -36,6 +36,15 @@ pub(super) struct Loaded {
     pub(super) used: u64,
 }
 
+impl Slot {
+    pub(super) fn gpu_bytes(&self) -> usize {
+        match self {
+            Self::Ready(t) => t.gpu.bytes,
+            _ => 0,
+        }
+    }
+}
+
 impl Loaded {
     fn bytes(&self) -> usize {
         self.gpu.bytes + self.blob.len()
@@ -78,11 +87,18 @@ impl Engine {
     /// The camera will come to these places: their tiles are loaded once
     /// nothing on the screen is waited for. Another call forgets the last one.
     pub fn expect(&mut self, cameras: &[Camera]) {
+        if self.expect_round(cameras) {
+            return;
+        }
+        self.expect_here(cameras);
+    }
+
+    pub(super) fn expect_here(&mut self, cameras: &[Camera]) {
         let mut soon: Vec<TileId> = Vec::new();
         let mut heights: Vec<TileId> = Vec::new();
         for c in cameras {
-            let c = c.sanitized(&self.viewport, self.projection);
-            let view = View::new(c, self.viewport, self.projection);
+            let c = c.sanitized(&self.viewport, self.space());
+            let view = View::new(c, self.viewport, self.space());
             soon.extend(
                 cover(&view, &self.data)
                     .iter()
@@ -253,15 +269,10 @@ impl Engine {
             .tiles
             .values()
             .chain(self.contours.values())
-            .map(|s| {
-                if let Slot::Ready(t) = s {
-                    t.gpu.bytes
-                } else {
-                    0
-                }
-            })
+            .map(Slot::gpu_bytes)
             .sum();
         tiles
+            + self.parked_bytes()
             + self.terrain_bytes()
             + self.pictures.bytes()
             + self.effects.bytes()

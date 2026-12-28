@@ -3,6 +3,7 @@
 use crate::camera::{View, World};
 use crate::contour;
 use crate::cover::{Coverage, Piece, Placement, cover, resolve};
+use crate::engine::POLAR_OVERVIEW;
 use crate::render::{GpuTerrain, Plot, Renderer};
 use crate::terrain::Terrain;
 use geocore::TileId;
@@ -51,6 +52,9 @@ const DEEPER: u8 = 2;
 
 pub struct Store {
     pub data: Coverage,
+    /// When it is there, only this part of the data is deeper than the overview
+    /// of a polar frame.
+    pub detail: Option<Coverage>,
     pub tiles: HashMap<TileId, Slot>,
 }
 
@@ -72,6 +76,7 @@ impl Store {
         };
         Self {
             data,
+            detail: None,
             tiles: HashMap::new(),
         }
     }
@@ -81,6 +86,24 @@ impl Store {
             Some(Slot::Ready(h)) => Some(h),
             _ => None,
         }
+    }
+
+    /// The deepest tile for `id` that a file can have.
+    fn file(&self, id: TileId) -> TileId {
+        let last = match self.detail {
+            Some(d) if id.z > POLAR_OVERVIEW && !d.overlaps(id) => POLAR_OVERVIEW,
+            _ => self.data.max_zoom,
+        };
+        up(id, id.z.saturating_sub(last))
+    }
+
+    /// Textures on the GPU.
+    pub fn gpu_bytes(&self) -> usize {
+        let one = |s: &Slot| match s {
+            Slot::Ready(h) => h.gpu.as_ref().map_or(0, |g| g.bytes),
+            Slot::Empty => 0,
+        };
+        self.tiles.values().map(one).sum()
     }
 
     /// Placements of the surface, nearest first. Those without data are kept
@@ -108,7 +131,7 @@ impl Store {
 
     /// The tile to load for `id`; `None` when nothing better exists.
     fn missing(&self, id: TileId) -> Option<TileId> {
-        let mut t = up(id, id.z.saturating_sub(self.data.max_zoom));
+        let mut t = self.file(id);
         loop {
             match self.tiles.get(&t) {
                 None => return Some(t),
