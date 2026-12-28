@@ -177,7 +177,7 @@ pub async fn values(
                 if cancel.is_cancelled() {
                     return Err(ApiError::not_found());
                 }
-                let v = layer.value(d.manifest.body(), &shared.heights, *at);
+                let v = layer.value(&d, &shared.heights, *at);
                 list.push(v.map_err(|e| corrupted(&d, "values of a layer", e))?);
             }
             out.insert(id, list);

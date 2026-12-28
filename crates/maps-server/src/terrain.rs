@@ -15,6 +15,16 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
+/// The deepest zoom of every frame there are heights in.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq)]
+pub struct MaxZooms {
+    pub main: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub north: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub south: Option<u8>,
+}
+
 /// What `/datasets` says about the terrain of a dataset.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
 pub struct TerrainInfo {
@@ -24,6 +34,9 @@ pub struct TerrainInfo {
     /// Of another body: the frames there are heights in.
     #[serde(skip_deserializing, skip_serializing_if = "<[_]>::is_empty")]
     pub frames: &'static [&'static str],
+    /// Of another body: polar frames are often finer than the main one.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub max_zooms: Option<MaxZooms>,
 }
 
 pub struct TerrainSet {
