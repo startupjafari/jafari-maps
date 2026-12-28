@@ -1,6 +1,7 @@
 import type { LngLat } from '@jafari/maps';
 import { Button, Note, Skeleton } from '@jafari/maps-ui';
 import { SunMoon } from 'lucide-react';
+import { useMemo } from 'react';
 import { useLang } from '../../i18n';
 import { date, num } from '../../i18n/plural';
 import { usePlace } from '../../lib/place';
@@ -9,9 +10,7 @@ import { Failure } from '../search/SearchSheet';
 import { useBody, useWords } from './body';
 import { phaseName, phaseOf, skyAt, solarTime } from './geo';
 import { useSky } from './moment';
-
-/** The Sun is half a degree wide: from here down not a point of it is above a level horizon. */
-const EDGE = -0.27;
+import { AHEAD, EDGE, sunTimes } from './suntimes';
 
 export const clock = (hours: number) => {
   const m = Math.floor(hours * 60) % 1440;
@@ -29,16 +28,21 @@ export function NoSky() {
 }
 
 /** Day or night, the hour, and the Earth in the sky of a place. */
-export function SkyHere({ at, bare }: { at: LngLat; bare?: boolean }) {
+export function SkyHere({ at }: { at: LngLat }) {
   const c = useWords();
   const lang = useLang();
   const place = usePlace();
-  const { radius } = useBody();
+  const { radius, sky } = useBody();
   const { at: moment, sun, earth } = useSky();
   const deg = (v: number) => `${num(lang, v, 1).replace('-', '\u2212')}°`;
   const s = sun && skyAt(at, sun);
   const e = earth && skyAt(at, earth.position, earth.km ? (earth.km * 1000) / radius : Infinity);
   const phase = sun && earth && phaseOf(sun, earth.position);
+  const track = sky.data?.sun;
+  const [lon, lat] = at;
+  const next = useMemo(() => (track ? sunTimes(track, [lon, lat], moment) : null), [track, lon, lat, moment]);
+  // To the hour: the relief moves it by more than that.
+  const when = (ms: number | null) => (ms !== null ? c.sky.about(date(lang, Math.round(ms / 3_600_000) * 3_600_000, true)) : next?.ended ? c.sky.until(date(lang, next.ended)) : c.sky.neverSo(AHEAD));
   return (
     <div className="section">
       <h3>{c.sky.title}</h3>
@@ -68,6 +72,13 @@ export function SkyHere({ at, bare }: { at: LngLat; bare?: boolean }) {
               </div>
             </>
           )}
+          {next &&
+            [{ k: 'rise' as const, ms: next.rise }, { k: 'set' as const, ms: next.set }].sort((a, b) => (a.ms ?? Infinity) - (b.ms ?? Infinity)).map(({ k, ms }) => (
+              <div key={k} className="fact">
+                <dt>{c.sky[k]}</dt>
+                <dd className="jm-num">{when(ms)}</dd>
+              </div>
+            ))}
           {e && earth && (
             <div className="fact">
               <dt>{c.sky.earth}</dt>
@@ -86,7 +97,7 @@ export function SkyHere({ at, bare }: { at: LngLat; bare?: boolean }) {
               </dd>
             </div>
           )}
-          {!bare && sun && (
+          {sun && (
             <div className="fact">
               <dt>{c.sky.overhead}</dt>
               <dd className="jm-num">{place(sun, 1)}</dd>
@@ -95,11 +106,9 @@ export function SkyHere({ at, bare }: { at: LngLat; bare?: boolean }) {
         </dl>
       )}
       {(s || e) && <p className="muted small">{c.sky.smooth}</p>}
-      {!bare && (
-        <Button icon={SunMoon} onClick={() => go({ panel: 'time' })}>
-          {c.sky.change}
-        </Button>
-      )}
+      <Button icon={SunMoon} onClick={() => go({ panel: 'view' })}>
+        {c.sky.change}
+      </Button>
     </div>
   );
 }

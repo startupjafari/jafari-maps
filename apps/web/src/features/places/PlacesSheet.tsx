@@ -5,12 +5,14 @@ import { useT } from '../../i18n';
 import { explain } from '../../lib/errors';
 import { formatCoords } from '../../lib/geo';
 import { type ExportFormat, writeGeoFile } from '../../lib/geofiles';
-import { go } from '../../lib/nav';
+import { go, useNav } from '../../lib/nav';
+import { usePlace } from '../../lib/place';
 import { canEditLayers, useSession } from '../../lib/session';
 import { download } from '../../lib/share';
 import { useStore } from '../../lib/store';
 import { reveal } from '../../map/controller';
 import { openAuth } from '../auth/store';
+import { seek } from '../object/seen';
 import { Failure } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { AccessDialog } from './AccessDialog';
@@ -47,6 +49,8 @@ function Places() {
   const { items, error, remote, leftover } = usePlaces((s) => s);
   const [editing, setEditing] = useState<Place | null>(null);
   const [moving, setMoving] = useState(false);
+  const elsewhere = useNav((n) => n.body !== null);
+  const onBody = usePlace();
   if (error) return <Failure error={error} retry={() => void loadPlaces()} />;
   if (!items) return <Loading />;
   return (
@@ -76,14 +80,16 @@ function Places() {
                 type="button"
                 className="row"
                 onClick={() => {
+                  // The card of another body goes there by itself: its zooms are not those of the Earth.
+                  if (elsewhere) seek(p.position);
                   go({ panel: 'here', here: p.position });
-                  reveal(p.position, { force: true });
+                  if (!elsewhere) reveal(p.position, { force: true });
                 }}
               >
                 <span className="bullet" style={{ background: colorOf(p.color) }} aria-hidden />
                 <span className="row__text">
                   <span className="row__title">{p.name}</span>
-                  <span className="row__sub">{p.note || formatCoords(p.position)}</span>
+                  <span className="row__sub">{p.note || (elsewhere ? onBody(p.position, 4) : formatCoords(p.position))}</span>
                 </span>
               </button>
               <IconButton label={`${t.app.edit}: ${p.name}`} icon={Pencil} size={18} onClick={() => setEditing(p)} />
@@ -184,7 +190,7 @@ function LayerList() {
   const t = useT();
   const state = useLayers((s) => s);
   const { items, error, remote } = state;
-  const may = useSession((s) => !s.user || canEditLayers(s.user));
+  const may = useSession((s) => !s.user || canEditLayers(s.user)) || !remote;
   const file = useRef<HTMLInputElement>(null);
   const [dialog, setDialog] = useState<{ kind: 'style' | 'export' | 'access' | 'delete'; layer: UserLayer } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);

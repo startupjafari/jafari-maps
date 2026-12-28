@@ -1,70 +1,76 @@
-import { Button, IconButton, Note, Range, State } from '@jafari/maps-ui';
-import { ArrowDown, ArrowUp, ChevronDown, SearchX } from 'lucide-react';
-import { useId, useState } from 'react';
-import { useLang } from '../../i18n';
-import { useNav } from '../../lib/nav';
-import { Choice } from '../Choice';
+import { Button, IconButton, Note, State } from '@jafari/maps-ui';
+import { EyeOff, FolderOpen, SearchX } from 'lucide-react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useLang, useT } from '../../i18n';
+import { go, useNav } from '../../lib/nav';
+import { useStore } from '../../lib/store';
 import { Sheet } from '../Sheet';
 import { type BodyLayer, GROUPS, say } from './api';
-import { baseOf, opacityOf, useBody, useWords } from './body';
+import { useBody, useWords } from './body';
 import { groupIcon } from './groups';
-import { Legend } from './Legend';
-import { SourceFact } from './Source';
+import { Details } from './LayerDetails';
+import { LayerRow } from './LayerRow';
+import { MissionLayers, type Part, partOf } from './MissionLists';
+import { chosen as picked, useMissions } from './missions';
+import { LANDINGS, MOST_LAYERS, putAway, putOn, TRACKS, turn } from './store';
 import { useSunShines } from './SunOnBody';
-import { lift, MOST_LAYERS, putAway, putBase, putOn, setOpacity } from './store';
-import { useAmount, useDay } from './words';
+import { useAmount } from './words';
 
+/** All that lies over the picture of the ground: what has been measured, and what of the missions is known. */
 export default function LayersSheet({ onClose }: { onClose(): void }) {
+  const t = useT();
   const c = useWords();
   const lang = useLang();
-  const amount = useAmount();
-  const { layers } = useBody();
+  const { layers, missions } = useBody();
   const chosen = useNav((n) => n.bodyLayers);
+  const [text, setText] = useState('');
   const [open, setOpen] = useState<string | null>(null);
-  const bases = layers.filter((l) => l.base);
-  const base = baseOf(layers, chosen);
+  const q = useDeferredValue(text).trim().toLocaleLowerCase(lang);
   const over = layers.filter((l) => !l.base);
   const on = over.filter((l) => l.id in chosen).length;
+  const others = Object.keys(chosen).filter((id) => !layers.some((l) => l.id === id));
   const { data } = useSunShines();
-  const known: readonly string[] = GROUPS;
-  const groups = [...GROUPS, ...new Set(over.map((l) => l.group).filter((g) => !known.includes(g)))].map((g) => [g, over.filter((l) => l.group === g)] as const).filter(([, list]) => list.length);
+  const groups = useMemo(() => {
+    const known: readonly string[] = GROUPS;
+    // By its own name and that of its group, in any of the three languages.
+    const words = (l: BodyLayer) => [...Object.values(l.names), c.groups[l.group] ?? ''].join(' ').toLocaleLowerCase(lang);
+    const found = layers.filter((l) => !l.base && (!q || words(l).includes(q)));
+    return [...GROUPS, ...new Set(found.map((l) => l.group).filter((g) => !known.includes(g)))].map((g) => [g, found.filter((l) => l.group === g)] as const).filter(([, list]) => list.length);
+  }, [layers, q, c, lang]);
+  const withMissions = missions && (!q || [c.missions.title, c.missions.landings, c.missions.tracks, c.missions.orbits].join(' ').toLocaleLowerCase(lang).includes(q));
+
+  // An address with the missions, a press on a landing, a button of a card: the list opens on what was asked for, and the map shows it.
+  const asked = useNav((n) => n.panel === 'missions');
+  const id = useStore(picked, (s) => s.id);
+  const list = useMissions(asked && missions).data;
+  const [part, setPart] = useState<Part>(null);
+  useEffect(() => {
+    if (asked) turn([LANDINGS, TRACKS], true);
+  }, [asked]);
+  useEffect(() => {
+    // A row that closes does not close the list it is in.
+    if (asked && list) setPart((now) => (id === null ? (now ?? 'landings') : partOf(id, list)));
+  }, [asked, id, list]);
+  useEffect(() => () => void picked.set({ id: null }), []);
   return (
     <Sheet
       id="layers"
-      title={c.modes.layers}
+      title={t.catalog.title}
+      heading={on + others.length > 0 && <p className="muted">{t.catalog.on(on + others.length)}</p>}
       onClose={onClose}
+      actions={<IconButton label={t.catalog.off} icon={EyeOff} disabled={!on && !others.length} onClick={() => turn([...over.map((l) => l.id), ...others], false)} />}
       footer={
-        on > 0 && (
-          <Button block onClick={() => over.forEach((l) => putAway(l.id))}>
-            {c.layers.allOff(on)}
-          </Button>
-        )
+        <Button icon={FolderOpen} block onClick={() => go({ panel: 'places' })}>
+          {t.catalog.own}
+        </Button>
       }
     >
-      {!layers.length && <State icon={SearchX} title={c.layers.none} text={c.layers.noneText} />}
-      {data && <p className="pad muted small">{c.time.even}</p>}
-      {bases.length > 0 && (
-        <section className="themes">
-          <h3>{c.layers.base}</h3>
-          <Choice
-            rows
-            label={c.layers.base}
-            value={base?.id ?? null}
-            onChange={(id) => putBase(bases.find((l) => l.id === id)!, layers)}
-            items={bases.map((l) => ({ id: l.id, label: say(l.names, lang, l.id), hint: l.resolution_m ? c.layers.perPixel(amount(l.resolution_m, 'm')) : undefined, icon: groupIcon(l.group) }))}
-          />
-          {base && (
-            <Fold label={c.layers.about(say(base.names, lang, base.id))} open={open === base.id} onOpen={() => setOpen(open === base.id ? null : base.id)}>
-              <Details layer={base} on />
-            </Fold>
-          )}
-        </section>
-      )}
-      {on >= MOST_LAYERS && (
-        <div className="pad">
-          <Note>{c.layers.most(MOST_LAYERS)}</Note>
-        </div>
-      )}
+      <div className="pad stack">
+        <input className="jm-input" type="search" enterKeyHint="search" autoComplete="off" aria-label={t.catalog.find} placeholder={t.catalog.find} value={text} maxLength={60} onChange={(e) => setText(e.target.value)} />
+        {data && <p className="muted small">{c.time.even}</p>}
+        {on >= MOST_LAYERS && <Note>{c.layers.most(MOST_LAYERS)}</Note>}
+      </div>
+      {withMissions && <MissionLayers part={part} onPart={setPart} />}
       {groups.map(([g, list]) => (
         <section key={g} className="themes">
           <h3>{c.groups[g] ?? g}</h3>
@@ -75,24 +81,8 @@ export default function LayersSheet({ onClose }: { onClose(): void }) {
           </ul>
         </section>
       ))}
+      {!groups.length && !withMissions && <State icon={SearchX} title={q ? t.catalog.none : c.layers.none} text={q ? c.layers.tryOther : c.layers.noneText} />}
     </Sheet>
-  );
-}
-
-function Fold({ label, open, onOpen, children }: { label: string; open: boolean; onOpen(): void; children: React.ReactNode }) {
-  const id = useId();
-  return (
-    <>
-      <button type="button" className="themes__fold" aria-expanded={open} aria-controls={open ? id : undefined} onClick={onOpen}>
-        <span>{label}</span>
-        <ChevronDown size={18} aria-hidden />
-      </button>
-      {open && (
-        <div id={id} className="theme__more-body">
-          {children}
-        </div>
-      )}
-    </>
   );
 }
 
@@ -100,97 +90,25 @@ function Row({ layer: l, on, full, open, onOpen }: { layer: BodyLayer; on: boole
   const c = useWords();
   const lang = useLang();
   const amount = useAmount();
-  const id = useId();
-  const Icon = groupIcon(l.group);
   const name = say(l.names, lang, l.id);
   return (
-    <li className="theme" data-on={on || undefined}>
-      <div className="theme__head">
-        <button type="button" role="switch" className="theme__switch" aria-checked={on} aria-labelledby={id} aria-describedby={`${id}-n`} disabled={!on && full} onClick={() => (on ? putAway(l.id) : putOn(l))}>
-          <span className="theme__icon">
-            <Icon size={20} aria-hidden />
-          </span>
-          <span className="theme__text">
-            <span id={id} className="theme__name">
-              {name}
-            </span>
-            <span id={`${id}-n`} className="theme__sub">
-              {!!l.resolution_m && <span className="jm-num">{c.layers.perPixel(amount(l.resolution_m, 'm'))}</span>}
-              {l.caveat && <span>{c.layers.readNote}</span>}
-            </span>
-          </span>
-          <span className="jm-switch__track" aria-hidden />
-        </button>
-        <IconButton label={c.layers.about(name)} icon={ChevronDown} size={18} className="theme__more" aria-expanded={open} aria-controls={open ? `${id}-more` : undefined} onClick={onOpen} />
-      </div>
-      {open && (
-        <div id={`${id}-more`} className="theme__more-body">
-          <Details layer={l} on={on} />
-        </div>
-      )}
-    </li>
-  );
-}
-
-/** What it is, how to read it and whose it is. */
-function Details({ layer: l, on }: { layer: BodyLayer; on: boolean }) {
-  const c = useWords();
-  const lang = useLang();
-  const amount = useAmount();
-  const day = useDay();
-  const chosen = useNav((n) => n.bodyLayers);
-  const opacity = opacityOf(l, chosen);
-  const { layers } = useBody();
-  const order = Object.keys(chosen).filter((id) => layers.some((x) => x.id === id && !x.base));
-  const at = order.indexOf(l.id);
-  const cover = typeof l.coverage === 'string' ? (c.coverage[l.coverage] ?? latitudes(l.coverage, c.coverage.beyond!)) : say(l.coverage, lang);
-  return (
-    <>
-      {l.caveat && <Note tone="warning">{say(l.caveat, lang)}</Note>}
-      {say(l.description, lang) && <p className="small">{say(l.description, lang)}</p>}
-      {l.legend && (
-        <div className="stack stack--tight">
-          <h4>{c.layers.legend}</h4>
-          <Legend layer={l} />
-        </div>
-      )}
-      {on && !l.base && (
+    <LayerRow
+      name={name}
+      sub={
         <>
-          <Range label={c.layers.opacity} value={opacity} min={0.1} max={1} step={0.05} text={`${Math.round(opacity * 100)}\u00A0%`} onChange={(v) => setOpacity(l.id, v)} />
-          {order.length > 1 && (
-            <div className="tiles">
-              <Button icon={ArrowUp} disabled={at === order.length - 1} onClick={() => lift(order, l.id, 1)}>
-                {c.layers.higher}
-              </Button>
-              <Button icon={ArrowDown} disabled={at === 0} onClick={() => lift(order, l.id, -1)}>
-                {c.layers.lower}
-              </Button>
-            </div>
-          )}
+          {!!l.resolution_m && <span className="jm-num">{c.layers.perPixel(amount(l.resolution_m, 'm'))}</span>}
+          {l.caveat && <span>{c.layers.readNote}</span>}
         </>
-      )}
-      <dl className="facts facts--flush">
-        <Line label={c.layers.resolution}>{l.resolution_m ? c.layers.perPixel(amount(l.resolution_m, 'm')) : c.noData}</Line>
-        <Line label={c.layers.coverage}>{cover || c.noData}</Line>
-        <Line label={c.layers.acquired}>{l.acquired?.filter(Boolean).map(day).join(' – ') || c.noData}</Line>
-        <Line label={c.layers.published}>{l.published ? day(l.published) : c.noData}</Line>
-        {say(l.processing, lang) && <Line label={c.layers.processing}>{say(l.processing, lang)}</Line>}
-        <Line label={c.source}>
-          <SourceFact source={l.source} full />
-        </Line>
-      </dl>
-    </>
+      }
+      icon={groupIcon(l.group)}
+      on={on}
+      disabled={!on && full}
+      onTurn={(yes) => (yes ? putOn(l) : putAway(l.id))}
+      more={c.layers.about(name)}
+      open={open}
+      onOpen={onOpen}
+    >
+      <Details layer={l} on={on} />
+    </LayerRow>
   );
 }
-/** "|lat|>=65" in words. */
-const latitudes = (s: string, beyond: string) => {
-  const m = /^\|lat\|\s*>=?\s*(\d+(?:\.\d+)?)$/.exec(s);
-  return m ? beyond.replace('%', m[1]!) : s;
-};
-
-const Line = ({ label, children }: { label: string; children: React.ReactNode }) => (
-  <div className="fact">
-    <dt>{label}</dt>
-    <dd>{children}</dd>
-  </div>
-);

@@ -14,6 +14,7 @@ import { Countries } from '../world/Countries';
 import { DatasetFacts, TerrainCredit } from '../DatasetFacts';
 import { LayerSources } from '../layers/LayerCredits';
 import { Sheet } from '../Sheet';
+import { Keys } from './Keys';
 import { creditAsked } from './store';
 
 export default function AboutSheet({ onClose }: { onClose(): void }) {
@@ -77,25 +78,7 @@ export default function AboutSheet({ onClose }: { onClose(): void }) {
       ) : (
         <div className="section">
           <h3>{t.menu.keyboard}</h3>
-          <dl className="keys">
-            {(
-              [
-                [['/'], t.menu.keys.search],
-                [['Esc'], t.menu.keys.close],
-                [['+', '−'], t.menu.keys.zoom],
-                [['←', '→'], t.menu.keys.move],
-              ] as const
-            ).map(([keys, does]) => (
-              <div key={does}>
-                <dt>
-                  {keys.map((k) => (
-                    <kbd key={k}>{k}</kbd>
-                  ))}
-                </dt>
-                <dd>{does}</dd>
-              </div>
-            ))}
-          </dl>
+          <Keys />
           <p className="muted small">
             {t.here.title}: {t.here.hint.toLowerCase()}
           </p>

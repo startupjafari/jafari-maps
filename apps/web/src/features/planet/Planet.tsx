@@ -7,10 +7,10 @@ import { useStore } from '../../lib/store';
 import { mapState, useMapHandlers } from '../../map/controller';
 import { Boundary } from '../Boundary';
 import { closePanel } from '../close';
-import { Controls } from '../console/Console';
+import { PlacesOnMap } from '../places/PlacesOnMap';
 import { SearchSheet } from '../search/SearchSheet';
 import { BodyProvider, useBody, useWords } from './body';
-import { BodyModes, BodyPosition, BodyScale } from './Console';
+import { BodyControls, BodyModes, BodyPosition, BodyScale } from './Console';
 import { Credits } from './Credits';
 import { LayersOnBody } from './LayersOnBody';
 import { Legends } from './Legends';
@@ -26,8 +26,9 @@ const SHEETS = {
   here: lazy(() => import('./HereSheet')),
   view: lazy(() => import('./ViewSheet')),
   layers: lazy(() => import('./LayersSheet')),
-  missions: lazy(() => import('./MissionsSheet')),
-  time: lazy(() => import('./TimeSheet')),
+  places: lazy(() => import('../places/PlacesSheet')),
+  weather: lazy(() => import('./WeatherSheet')),
+  analytics: lazy(() => import('./AnalyticsSheet')),
   measure: lazy(() => import('./MeasureSheet')),
   about: lazy(() => import('./AboutSheet')),
 };
@@ -50,12 +51,13 @@ export default function Planet({ body, still }: { body: string; still: boolean }
 function OnBody({ still }: { still: boolean }) {
   const t = useT();
   const phone = usePhone();
-  const panel = useNav((n) => n.panel);
+  // The missions are a part of the layers: one sheet for both.
+  const panel = useNav((n) => (n.panel === 'missions' ? 'layers' : n.panel));
   useMapHandlers({
     click(e) {
       const { map } = mapState.get();
       const landing = map && siteAt(map, e.point, (e.originalEvent as PointerEvent).pointerType === 'mouse' ? 4 : 14);
-      if (landing) return chosen.set({ id: landing.id });
+      if (landing) return chosen.set({ id: landing.id }), go({ panel: 'missions' });
       const f = e.features.find((x) => OPENS.has(x.layer) || BODY_CLASS.test(x.class));
       const p = e.lngLat;
       if (f) go({ panel: 'object', object: f.id, q: '' });
@@ -85,10 +87,11 @@ function OnBody({ still }: { still: boolean }) {
         </span>
       </div>
       {phone && <BodyScale />}
-      <Controls />
+      <BodyControls />
       <LayersOnBody />
       <SunOnBody />
       <MissionsOnBody />
+      <PlacesOnMap quiet={panel === 'measure'} />
       <RulerOnBody />
       <Legends />
       <Boundary key={panel} sheet>

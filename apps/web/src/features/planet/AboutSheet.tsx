@@ -1,6 +1,10 @@
+import { Switch } from '@jafari/maps-ui';
 import { useLang, useT } from '../../i18n';
 import { usePhone } from '../../lib/media';
 import { useSession } from '../../lib/session';
+import { settings, useSettings } from '../../lib/settings';
+import { Keys } from '../about/Keys';
+import { StarCredit } from '../atmosphere/StarCredit';
 import { datasetName } from '../DatasetFacts';
 import { Sheet } from '../Sheet';
 import { say } from './api';
@@ -15,10 +19,11 @@ export default function AboutSheet({ onClose }: { onClose(): void }) {
   const lang = useLang();
   const amount = useAmount();
   const phone = usePhone();
+  const recent = useSettings((s) => s.recent);
   const version = useSession((s) => s.serverVersion);
   const { id, dataset, body, radius, layers } = useBody();
   return (
-    <Sheet id="about" title={c.modes.about} heading={version && <p className="muted">Jafari Maps. {t.menu.version(version)}</p>} onClose={onClose}>
+    <Sheet id="about" title={t.menu.title} heading={version && <p className="muted">Jafari Maps. {t.menu.version(version)}</p>} onClose={onClose}>
       <div className="section">
         <h3>{t.data.title}</h3>
         <dl className="facts facts--flush">
@@ -63,9 +68,14 @@ export default function AboutSheet({ onClose }: { onClose(): void }) {
           ))}
         </dl>
       </div>
+      <StarCredit />
       <div className="section">
         <h3>{phone ? t.here.title : t.menu.keyboard}</h3>
+        {!phone && <Keys />}
         <p className="muted small">{phone ? c.about.touch : c.about.keys}</p>
+      </div>
+      <div className="section">
+        <Switch label={t.menu.recent} hint={t.menu.recentHint} checked={recent} onChange={(on) => settings.set({ recent: on })} />
       </div>
     </Sheet>
   );

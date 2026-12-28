@@ -4,13 +4,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useLang } from '../../i18n';
 import { date } from '../../i18n/plural';
 import { go, refine, useNav } from '../../lib/nav';
-import { useStore } from '../../lib/store';
-import { cameraStore } from '../../map/controller';
-import { Sheet } from '../Sheet';
 import { useBody, useWords } from './body';
 import { momentNow, useMoment } from './moment';
 import { able, useBodyMap } from './sdk';
-import { SkyHere } from './SkyHere';
 import { useSunShines } from './SunOnBody';
 
 const [HOUR, DAY] = [3_600_000, 86_400_000];
@@ -22,7 +18,7 @@ const PACE = 90;
 const local = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString();
 
 /** Which moment the Sun and the Earth stand for. */
-export default function TimeSheet({ onClose }: { onClose(): void }) {
+export function Moment() {
   const c = useWords();
   const lang = useLang();
   const map = useBodyMap();
@@ -37,7 +33,6 @@ export default function TimeSheet({ onClose }: { onClose(): void }) {
   useEffect(() => {
     if (Math.abs(now - middle) > REACH) setMiddle(now);
   }, [now, middle]);
-  const at = useStore(cameraStore, (x) => `${x.center[0].toFixed(1)} ${x.center[1].toFixed(1)}`).split(' ').map(Number) as [number, number];
   const set = (ms: number) => Number.isFinite(ms) && refine({ time: Math.round(ms / 60_000) * 60_000 });
   const move = (ms: number) => (setPlaying(false), set(momentNow() + ms));
 
@@ -62,39 +57,29 @@ export default function TimeSheet({ onClose }: { onClose(): void }) {
   const [day, hour] = [local(now).slice(0, 10), local(now).slice(11, 16)];
   const lit = !!able(map, 'setSunVector');
   return (
-    <Sheet id="time" title={c.time.title} onClose={onClose}>
-      <div className="section">
-        <h3>{c.time.moment}</h3>
-        <div className="when">
-          <TextField type="date" label={c.time.date} value={day} onChange={(e) => e.target.value && (setPlaying(false), set(new Date(`${e.target.value}T${hour}`).getTime()))} />
-          <TextField type="time" label={c.time.hour} value={hour} onChange={(e) => e.target.value && (setPlaying(false), set(new Date(`${day}T${e.target.value}`).getTime()))} />
-        </div>
-        <div className="when__steps">
-          <IconButton label={c.time.dayBack} icon={ChevronLeft} onClick={() => move(-DAY)} />
-          <Button icon={playing ? Pause : Play} disabled={!ephemeris} onClick={() => setPlaying(!playing)}>
-            {playing ? c.time.pause : c.time.play}
-          </Button>
-          <IconButton label={c.time.dayOn} icon={ChevronRight} onClick={() => move(DAY)} />
-        </div>
-        <Range label={c.time.slide} value={Math.round((now - middle) / HOUR)} min={-REACH / HOUR} max={REACH / HOUR} step={1} text={date(lang, now, true)} onChange={(v) => (setPlaying(false), set(middle + v * HOUR))} />
-        <Button icon={TimerReset} disabled={chosen === null} onClick={() => (setPlaying(false), go({ time: null }), setMiddle(Date.now()))}>
-          {c.time.now}
+    <div className="section">
+      <h3>{c.time.title}</h3>
+      <div className="when">
+        <TextField type="date" label={c.time.date} value={day} onChange={(e) => e.target.value && (setPlaying(false), set(new Date(`${e.target.value}T${hour}`).getTime()))} />
+        <TextField type="time" label={c.time.hour} value={hour} onChange={(e) => e.target.value && (setPlaying(false), set(new Date(`${day}T${e.target.value}`).getTime()))} />
+      </div>
+      <div className="when__steps">
+        <IconButton label={c.time.dayBack} icon={ChevronLeft} onClick={() => move(-DAY)} />
+        <Button icon={playing ? Pause : Play} disabled={!ephemeris} onClick={() => setPlaying(!playing)}>
+          {playing ? c.time.pause : c.time.play}
         </Button>
-        <p className="muted small">{c.time.zone}</p>
+        <IconButton label={c.time.dayOn} icon={ChevronRight} onClick={() => move(DAY)} />
       </div>
-      {lit && (
-        <div className="section">
-          <Switch label={c.time.light} hint={c.time.lightHint} checked={!even} onChange={(on) => refine({ even: !on })} />
-          {data && !shines && !even && <Note>{c.time.data}</Note>}
-        </div>
-      )}
-      <SkyHere at={at} bare />
-      <div className="section">
-        <p className="muted small">
-          {c.time.centre}
-          {ephemeris && ` ${c.time.span(date(lang, ephemeris.from), date(lang, ephemeris.to))}`}
-        </p>
-      </div>
-    </Sheet>
+      <Range label={c.time.slide} value={Math.round((now - middle) / HOUR)} min={-REACH / HOUR} max={REACH / HOUR} step={1} text={date(lang, now, true)} onChange={(v) => (setPlaying(false), set(middle + v * HOUR))} />
+      <Button icon={TimerReset} disabled={chosen === null} onClick={() => (setPlaying(false), go({ time: null }), setMiddle(Date.now()))}>
+        {c.time.now}
+      </Button>
+      <p className="muted small">
+        {c.time.zone}
+        {ephemeris && ` ${c.time.span(date(lang, ephemeris.from), date(lang, ephemeris.to))}.`}
+      </p>
+      {lit && <Switch label={c.time.light} hint={c.time.lightHint} checked={!even} onChange={(on) => refine({ even: !on })} />}
+      {lit && data && !shines && !even && <Note>{c.time.data}</Note>}
+    </div>
   );
 }

@@ -8,7 +8,8 @@ import { bodyOf, datasets } from '../../lib/data';
 import { toBody, useNav } from '../../lib/nav';
 import { load, save } from '../../lib/storage';
 import { useStore } from '../../lib/store';
-import { mapState, onWorldPressed, onCovered } from '../../map/controller';
+import { mapState, onWorldPressed } from '../../map/controller';
+import { ballPadding } from './ball';
 
 /** Bodies the engine draws in the sky of the Earth. */
 const DRAWN = ['moon'] as const;
@@ -30,10 +31,11 @@ export function NextWorld() {
 
   useEffect(() => {
     if (!map || !other) return;
-    const put = () => map.setNeighbour({ id: other, padding: onCovered(put), ...(time === null ? {} : { time }) });
+    const put = () => map.setNeighbour({ id: other, padding: ballPadding(), ...(time === null ? {} : { time }) });
     put();
+    addEventListener('resize', put);
     return () => {
-      onCovered(null);
+      removeEventListener('resize', put);
       map.setNeighbour(null);
     };
   }, [map, other, time]);

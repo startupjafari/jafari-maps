@@ -81,7 +81,7 @@ async function ball(page: Page): Promise<[number, number]> {
 }
 /** On the map of the other world, with the flight over. */
 async function landed(page: Page, moon: boolean) {
-  await expect(page.locator('#mode-missions')).toHaveCount(moon ? 1 : 0);
+  await expect(page.locator('#mode-command')).toHaveCount(moon ? 0 : 1);
   await expect(page.locator('#mode-route')).toHaveCount(moon ? 0 : 1);
   await expect(page.locator('.stage')).not.toHaveAttribute('data-going');
   expect(page.url().includes('body=moon')).toBe(moon);
@@ -116,7 +116,7 @@ test('each world is found where it was left, "back" flies too, a sheet waits', a
   await page.keyboard.press('Enter');
   await landed(page, true);
   await expect(sheet(page)).toHaveCount(0);
-  await page.locator('#mode-time').click();
+  await page.locator('#mode-weather').click();
   await page.locator('#next-world').focus();
   await page.keyboard.press('Enter');
   await landed(page, false);
@@ -124,7 +124,7 @@ test('each world is found where it was left, "back" flies too, a sheet waits', a
   await expect(page.locator('#mode-layers')).toHaveAttribute('aria-expanded', 'true');
   await page.goBack();
   await landed(page, true);
-  await expect(page.locator('#mode-time')).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#mode-weather')).toHaveAttribute('aria-expanded', 'true');
   await page.goForward();
   await landed(page, false);
 });
@@ -245,7 +245,7 @@ test('a place: coordinates, height, the layers and the sky', async ({ page }) =>
 });
 
 test('beyond the tables no position is made up', async ({ page }) => {
-  await open(page, 'body=moon&p=time&t=2060-01-01T00:00Z');
+  await open(page, 'body=moon&p=weather&t=2060-01-01T00:00Z');
   await expect(sheet(page).getByText('положения Солнца и Земли на этот момент нет', { exact: false })).toBeVisible();
   await expect(sheet(page).getByText('Местное солнечное время')).toHaveCount(0);
 });
@@ -253,7 +253,6 @@ test('beyond the tables no position is made up', async ({ page }) => {
 test('time: the date, the phase, playing and even light', async ({ page }) => {
   await withCalls(page);
   await open(page, 'body=moon&p=time');
-  await expect(sheet(page)).toContainText('Фаза для Земли');
   await whole(page, 'moon-time');
   const lit = async () => (await calls(page, 'setSunVector')) as [Json | null][];
   expect((await lit()).at(-1)![0]).toMatchObject({ subsolar: expect.any(Array), earth: expect.any(Array), time: expect.any(String) });
@@ -352,15 +351,19 @@ test('a landing found on the map is told of by its mission', async ({ page }) =>
 test('missions: landings, tracks, orbits with their term', async ({ page }) => {
   await open(page, 'body=moon&p=missions');
   await expect(sheet(page)).toContainText('4 места');
+  await sheet(page).getByRole('button', { name: 'Список: Аппараты на орбите' }).click();
   await expect(sheet(page)).toContainText('таблицы действуют');
   await sheet(page).getByRole('switch', { name: /LRO/ }).click();
+  await expect(page).toHaveURL(/pl=[^&]*orbit-/);
+  await expect(sheet(page)).toContainText('положение предсказано, а не измерено');
+  await sheet(page).getByRole('button', { name: 'Список: Посадки и падения' }).click();
   await sheet(page).getByRole('button', { name: /Аппарат без даты/ }).click();
   await expect(sheet(page)).toContainText('нет данных');
-  await sheet(page).getByRole('button', { name: /Луноход-2/ }).click();
-  await expect(sheet(page)).toContainText('Открытых данных пути с правом использования не найдено');
-  await expect(sheet(page)).toContainText('положение предсказано, а не измерено');
   await sheet(page).getByRole('button', { name: /Луна-5/ }).click();
   await expect(sheet(page)).toContainText('надёжного места нет');
+  await sheet(page).getByRole('button', { name: 'Список: Пройденные пути' }).click();
+  await sheet(page).getByRole('button', { name: /Луноход-2/ }).click();
+  await expect(sheet(page)).toContainText('Открытых данных пути с правом использования не найдено');
   await sheet(page).getByRole('button', { name: /Apollo 17.*Путь ровера/ }).click();
   await expect(sheet(page)).toContainText('по ортомозаике');
   await whole(page, 'moon-missions');
@@ -407,7 +410,7 @@ for (const lang of ['ru', 'kk', 'en'] as const)
     await open(page, 'body=moon&pl=wac,diviner-max:80,geology:60');
     for (const [w, h] of [WIDE, [1280, 800], [780, 1024], PHONE] as const) {
       await page.setViewportSize({ width: w, height: h });
-      for (const panel of ['', 'view', 'layers', 'missions', 'time', 'measure', 'about', 'object&po=iau-6163']) {
+      for (const panel of ['', 'view', 'layers', 'missions', 'places', 'weather', 'analytics', 'measure', 'about', 'object&po=iau-6163']) {
         await page.goto(`/#body=moon&pl=wac,diviner-max:80,geology:60${panel && `&p=${panel}`}`);
         await expect(sheet(page)).toHaveCount(panel ? 1 : 0);
         if (lang === 'ru' && (w === 1920 || w === 390)) await whole(page, `moon-all-${panel.split('&')[0] || 'map'}`);

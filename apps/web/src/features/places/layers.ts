@@ -1,5 +1,6 @@
 import type { FillOverlay, LineOverlay, LngLat, PointsOverlay } from '@jafari/maps';
 import { newId } from '../../lib/id';
+import { nav } from '../../lib/nav';
 import { api } from '../../lib/api';
 import { dbAll, dbDelete, dbPut } from '../../lib/db';
 import { type FeatureCollection, FileError, LIMITS, parseGeoFile } from '../../lib/geofiles';
@@ -31,9 +32,13 @@ export interface UserLayer {
   created: number;
   /** Absent for a layer of this browser: it is seen here and nowhere else. */
   access?: LayerAccess;
+  /** The body it is on; absent for the Earth. */
+  body?: string;
 }
 
 interface State {
+  /** Those of the Earth, for who has signed in. The server has no word for a body, and its users would find craters in their streets:
+   *  layers of another body stay in this browser. */
   remote: boolean;
   items: UserLayer[] | null;
   /** The user's choice; without one, browser layers are shown and shared ones are not. */
@@ -90,10 +95,12 @@ const fromInfo = (i: RemoteInfo): UserLayer => ({ id: i.id, name: i.name, count:
 export async function loadLayers() {
   const { user, status } = session.get();
   if (status === 'loading') return;
-  const same = () => session.get().user?.id === user?.id;
-  layers.set({ remote: !!user, items: null, error: null });
+  const { body } = nav.get();
+  const same = () => session.get().user?.id === user?.id && nav.get().body === body;
+  const remote = !!user && !body;
+  layers.set({ remote, items: null, error: null });
   try {
-    const items = user ? (await api<RemoteInfo[]>('/layers')).map(fromInfo) : await dbAll<UserLayer>();
+    const items = remote ? (await api<RemoteInfo[]>('/layers')).map(fromInfo) : (await dbAll<UserLayer>()).filter((l) => (l.body ?? null) === body);
     if (!same()) return;
     layers.set({ items: items.sort((a, b) => b.created - a.created) });
     const s = layers.get();
@@ -107,6 +114,13 @@ session.subscribe(() => {
   const { user, status } = session.get();
   if (status === 'loading' || owner === (user?.id ?? null)) return;
   owner = user?.id ?? null;
+  void loadLayers();
+});
+let world = nav.get().body;
+nav.subscribe(() => {
+  const { body } = nav.get();
+  if (body === world) return;
+  world = body;
   void loadLayers();
 });
 
@@ -137,7 +151,8 @@ export async function addLayer(name: string, data: FeatureCollection, style?: La
     const made = await api<RemoteInfo>('/layers', { method: 'POST', body: { ...styled(data, draft.style), name: draft.name, ...(access && { access }) } });
     layer = { ...draft, id: made.id, created: Date.parse(made.created), access: made.access };
   } else {
-    layer = { ...draft, id: newId(), created: Date.now() };
+    const { body } = nav.get();
+    layer = { ...draft, id: newId(), created: Date.now(), ...(body && { body }) };
     await dbPut(layer);
   }
   layers.set({ items: [layer, ...(layers.get().items ?? [])] });

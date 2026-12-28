@@ -5,7 +5,7 @@ import { createStore, useStore } from './store';
 /** The map in a frame of another site: only looked at, everything else is a link away. */
 export const EMBED = location.pathname === '/embed';
 
-export type Panel = 'search' | 'object' | 'thing' | 'here' | 'route' | 'layers' | 'measure' | 'places' | 'about' | 'stats' | 'weather' | 'analytics' | 'command' | 'flyer' | 'view' | 'missions' | 'time';
+export type Panel = 'search' | 'object' | 'thing' | 'here' | 'route' | 'layers' | 'measure' | 'places' | 'about' | 'stats' | 'weather' | 'analytics' | 'command' | 'flyer' | 'view' | 'missions';
 export type AdminTab = 'updates' | 'sources' | 'hub' | 'users' | 'keys' | 'channels' | 'nano' | 'audit';
 
 /** Something that moves: a satellite by its catalogue number, an aircraft by the address of its transponder, a ship by its MMSI. */
@@ -37,7 +37,7 @@ export interface Hexes {
   layers: LayerChoices;
 }
 
-/** Layers of another body in the order they were put on: opacity in percent, `null` is that of the catalogue. */
+/** Layers of another body in the order they were put on: opacity in percent, `null` is that of the catalogue. Landings, tracks and orbits are among them, features/planet/missions. */
 export type BodyLayers = Readonly<Record<string, number | null>>;
 
 export interface Nav {
@@ -176,7 +176,7 @@ function parseHexes(an: string | null, al: string | null): Hexes | null {
 
 
 /** What can be open on another body. */
-const BODY_PANELS = ['search', 'object', 'here', 'view', 'layers', 'missions', 'time', 'measure', 'about'] as const satisfies readonly Panel[];
+const BODY_PANELS = ['search', 'object', 'here', 'view', 'layers', 'missions', 'places', 'weather', 'analytics', 'measure', 'about'] as const satisfies readonly Panel[];
 const BODY_ID = /^[a-z][a-z0-9-]{1,30}$/;
 const BODY_OBJECT = /^[\w.:~-]{1,80}$/;
 
@@ -199,7 +199,8 @@ function parseBody(p: URLSearchParams, nav: Nav, body: string): Nav {
   nav.flat = p.get('flat') === '1';
   const id = p.get('po');
   if (id && BODY_OBJECT.test(id)) nav.object = id;
-  const panel = BODY_PANELS.find((x) => x === p.get('p')) ?? null;
+  // The time of the Sun was a sheet of its own at first.
+  const panel = p.get('p') === 'time' ? 'view' : (BODY_PANELS.find((x) => x === p.get('p')) ?? null);
   nav.panel = panel === 'object' || panel === 'here' ? (nav[panel] ? panel : null) : (panel ?? (nav.object ? 'object' : nav.here ? 'here' : nav.q ? 'search' : null));
   return nav;
 }
@@ -215,7 +216,7 @@ function serializeBody(n: Nav, add: (k: string, v: string | number) => void) {
   if (n.panel) add('p', n.panel);
   if (n.q && (n.panel === 'search' || n.panel === 'object')) add('q', n.q);
   if (n.object && n.panel === 'object') add('po', n.object);
-  if (n.here && n.panel === 'here') add('here', text(n.here, 6));
+  if (n.here && (n.panel === 'here' || n.panel === 'weather')) add('here', text(n.here, 6));
 }
 
 /** The state lives in the fragment, not in the query: a fragment is never sent

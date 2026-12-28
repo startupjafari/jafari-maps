@@ -581,8 +581,8 @@ div.pin--pin > span {
   box-shadow: var(--jf-shadow-md);
   animation: sheet-in var(--jf-duration-base) var(--jf-ease-standard);
 }
-/* The tools use the whole height: nothing in them waits below the edge. */
-.sheet[data-side='left']:where(:not([data-card])) {
+/* On the left every sheet uses the whole height, however little it tells: its edges stay where they are from one to the next. */
+.sheet[data-side='left'] {
   bottom: calc(var(--gap) + env(safe-area-inset-bottom));
   max-height: none;
 }
@@ -667,7 +667,7 @@ div.pin--pin > span {
   gap: 10px;
   padding: 14px var(--jm-gutter);
 }
-.sheet[data-side='left']:where(:not([data-card])) .section + .section {
+.sheet[data-side='left'] .section + .section {
   border-top: 1px solid var(--jf-border);
 }
 .section > .jm-btn:not(.jm-btn--block) {
@@ -1427,7 +1427,7 @@ button.row:hover,
     --search-w: 394px;
   }
   /* The credit reaches under the tools. */
-  .sheet[data-side='left']:where(:not([data-card])) {
+  .sheet[data-side='left'] {
     bottom: calc(var(--gap) + 36px + env(safe-area-inset-bottom));
   }
 }

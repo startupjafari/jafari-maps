@@ -59,13 +59,6 @@ export function useMapClick(handler: ClickHandler | null) {
 let covered: Required<Padding> = { top: 0, right: 0, bottom: 0, left: 0 };
 export function setCovered(p: Padding) {
   covered = { top: 0, right: 0, bottom: 0, left: 0, ...p };
-  tellCovered?.();
-}
-let tellCovered: (() => void) | null = null;
-/** What the islands and the sheet cover now, and `f` runs when that changes. */
-export function onCovered(f: (() => void) | null): Required<Padding> {
-  tellCovered = f;
-  return { ...covered, top: covered.top + dock() };
 }
 
 interface Handlers {
@@ -320,6 +313,12 @@ export function freeCentre(): LngLat {
   const [dx, dy] = shift();
   const p = map?.unproject([a.width / 2 + dx, a.height / 2 + dy]);
   return p?.every(Number.isFinite) ? p : cameraStore.get().center;
+}
+
+/** What no sheet and no island covers: left, top, right, bottom on the map, px. */
+export function freeArea(): [number, number, number, number] {
+  const a = mapArea();
+  return [covered.left, covered.top + dock(), a.width - covered.right, a.height - covered.bottom];
 }
 
 export const mapArea = () => document.getElementById('map')?.getBoundingClientRect() ?? new DOMRect(0, 0, innerWidth, innerHeight);
