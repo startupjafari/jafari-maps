@@ -129,7 +129,7 @@ COG, экспорт 3D Tiles. Команды — `jmaps moon {plan,fetch,import,
 - Снимки объектов раздавал никакой запрос: нужен `GET /api/v1/planets/{body}/photos/{файл}`. В карточке — `photos: [{file, caption:{kk,ru,en}, credit, license, source}]`, `file` — имя внутри `photos/`.
 - `measure`: `line` → `{length_m}`; `area` → `{area_m2, perimeter_m}`; `profile` → `{length_m, profile:{distance:[м], height:[м|null], ascent, descent, min, max}}` (как `elevation` у маршрута);
   `crater` принимает две точки, центр и край вала, → `{diameter_m, rim_m, floor_m, depth_m, uncertainty_m, method:{kk,ru,en}}`, неизвестное — `null`.
-- `objects/{id}`: `{id, class, names, position, facts:{<имя>:{value, unit, source, confidence}}, photos, missions:[{id, names}]}`. Имена фактов: `diameter_m, area_m2, height_m, depth_m, rim_m, floor_m, age, geology, composition,
+- `objects/{id}`: `{id, class, names, position, facts:{<имя>:{value, unit, source, confidence}}, photos, missions:[{id, names}]}`. Имена фактов: `diameter_m, area_m2, height_m, depth_m, rim_m, floor_m, age, geology, iron_feo, titanium_ti (`wt%`, с `over`: `disc` — среднее по кругу, `centre` — в центре, и `footprint_m`, сколько видит прибор),
   iau_type, iau_id, origin, approved, quad`. `value` — число, строка или `{kk,ru,en}`; `source` — как в `layers.json`. `id` — тот же, что у поиска и тайлов.
 - `missions` и `ephemeris`: форма ветки `moon/science` (`crates/planet/src/{missions,ephemeris}*`): `sites`, `tracks[].lines`, `missing_tracks`, `labels`, `sources`; столбцы `sun_lon…earth_km`, аппараты `orbits[].{x_km,y_km,z_km}`.
   Между строками — кубический многочлен Лагранжа, крайние строки только для него. После `tracked_until` веб говорит, что это прогноз.

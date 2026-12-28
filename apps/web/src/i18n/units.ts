@@ -32,6 +32,7 @@ const UNITS: Record<string, readonly [string, string, string]> = {
   schools: ['мектеп', 'школ', 'schools'],
   ha: ['га', 'га', 'ha'],
   mGal: ['мГал', 'мГал', 'mGal'],
+  'wt%': ['масс. %', 'мас. %', 'wt%'],
   'wt% FeO': ['масс. % FeO', 'мас. % FeO', 'wt% FeO'],
   'wt% Ti': ['масс. % Ti', 'мас. % Ti', 'wt% Ti'],
   t: ['т', 'т', 't'],

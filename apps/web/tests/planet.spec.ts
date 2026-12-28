@@ -221,6 +221,8 @@ test('a card tells what is known, whose it is and what is not known', async ({ p
   await expect(card).toContainText('85');
   await expect(card).toContainText('По каталогу');
   await expect(card).toContainText('Рассчитано');
+  await expect(card.locator('.fact', { hasText: 'Железо (FeO)' })).toContainText(/3,6\sмас\. %.*Среднее по кругу кратера.*45\sкм/);
+  await expect(card.locator('.fact', { hasText: 'Титан (Ti)' })).toContainText('нет данных');
   await expect(card.locator('.fact', { hasText: 'Геология' })).toContainText('нет данных');
   await expect(card.getByRole('img', { name: 'Центральная горка кратера Тихо' })).toBeVisible();
   // The engine has no flight over the ground yet: no dead button for it.

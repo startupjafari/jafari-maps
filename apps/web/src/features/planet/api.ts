@@ -100,6 +100,10 @@ export interface BodyFact {
   unit?: string | null;
   source: Source | null;
   confidence: Confidence | null;
+  /** What the number is of: the mean over the disc of a crater, or the value in the middle. */
+  over: 'disc' | 'centre' | null;
+  /** How wide a piece of ground the instrument sees at once, metres. */
+  footprint_m: number | null;
 }
 export interface Photo {
   url: string;
@@ -123,7 +127,7 @@ function fact(v: unknown): BodyFact | null {
   if (!isObject(v)) return null;
   const value = v.value;
   if (!(typeof value === 'number' ? Number.isFinite(value) : typeof value === 'string' ? value : isObject(value))) return null;
-  return { value: value as BodyFact['value'], unit: str(v.unit), source: source(v.source), confidence: sure(v.confidence) };
+  return { value: value as BodyFact['value'], unit: str(v.unit), source: source(v.source), confidence: sure(v.confidence), over: v.over === 'disc' || v.over === 'centre' ? v.over : null, footprint_m: num(v.footprint_m) };
 }
 export const getObject = (body: string, id: string, signal?: AbortSignal): Promise<BodyObject> =>
   api<Record<string, unknown>>(`${path(body)}/objects/${encodeURIComponent(id)}`, { signal }).then((r) => {

@@ -167,6 +167,8 @@ const ru = {
     above: 'сейчас над этим местом',
   },
   object: {
+    over: { disc: 'Среднее по кругу кратера', centre: 'В центре' },
+    footprint: (v: string) => `Прибор видит сразу ${v}`,
     gone: 'Такого объекта нет',
     goneText: 'Возможно, ссылка сделана для другой версии карты.',
     measure: 'Измерить кратер',
@@ -177,7 +179,7 @@ const ru = {
     broken: 'Снимок не загрузился',
   },
   facts: {
-    diameter_m: 'Диаметр', size_m: 'Размер', area_m2: 'Площадь', height_m: 'Высота', depth_m: 'Глубина', rim_m: 'Вал', floor_m: 'Дно', geology: 'Геология', age: 'Возраст', composition: 'Состав', origin: 'Происхождение названия',
+    diameter_m: 'Диаметр', size_m: 'Размер', area_m2: 'Площадь', height_m: 'Высота', depth_m: 'Глубина', rim_m: 'Вал', floor_m: 'Дно', geology: 'Геология', age: 'Возраст', iron_feo: 'Железо (FeO)', titanium_ti: 'Титан (Ti)', composition: 'Состав', origin: 'Происхождение названия',
     approved: 'Название утверждено', quad: 'Лист карты', iau_id: 'Номер в МАС', length_m: 'Длина',
   } as Record<string, string>,
   sure: { measured: 'Измерено', derived: 'Рассчитано', catalogue: 'По каталогу' },
@@ -373,6 +375,8 @@ const kk: PlanetWords = {
     above: 'қазір осы орынның үстінде',
   },
   object: {
+    over: { disc: 'Кратер дөңгелегі бойынша орташа', centre: 'Ортасында' },
+    footprint: (v) => `Аспап бірден ${v} көреді`,
     gone: 'Мұндай нысан жоқ',
     goneText: 'Сілтеме картаның басқа нұсқасына жасалған болуы мүмкін.',
     measure: 'Кратерді өлшеу',
@@ -383,7 +387,7 @@ const kk: PlanetWords = {
     broken: 'Сурет жүктелмеді',
   },
   facts: {
-    diameter_m: 'Диаметрі', size_m: 'Өлшемі', area_m2: 'Ауданы', height_m: 'Биіктігі', depth_m: 'Тереңдігі', rim_m: 'Жалы', floor_m: 'Түбі', geology: 'Геологиясы', age: 'Жасы', composition: 'Құрамы', origin: 'Атауының шығу тегі',
+    diameter_m: 'Диаметрі', size_m: 'Өлшемі', area_m2: 'Ауданы', height_m: 'Биіктігі', depth_m: 'Тереңдігі', rim_m: 'Жалы', floor_m: 'Түбі', geology: 'Геологиясы', age: 'Жасы', iron_feo: 'Темір (FeO)', titanium_ti: 'Титан (Ti)', composition: 'Құрамы', origin: 'Атауының шығу тегі',
     approved: 'Атауы бекітілген', quad: 'Карта парағы', iau_id: 'ХАО нөмірі', length_m: 'Ұзындығы',
   },
   sure: { measured: 'Өлшенген', derived: 'Есептелген', catalogue: 'Каталог бойынша' },
@@ -578,6 +582,8 @@ const en: PlanetWords = {
     above: 'over this place now',
   },
   object: {
+    over: { disc: 'Mean over the disc of the crater', centre: 'In the middle' },
+    footprint: (v) => `The instrument sees ${v} at once`,
     gone: 'There is no such object',
     goneText: 'The link may be for another version of the map.',
     measure: 'Measure the crater',
@@ -588,7 +594,7 @@ const en: PlanetWords = {
     broken: 'The picture did not load',
   },
   facts: {
-    diameter_m: 'Diameter', size_m: 'Size', area_m2: 'Area', height_m: 'Height', depth_m: 'Depth', rim_m: 'Rim', floor_m: 'Floor', geology: 'Geology', age: 'Age', composition: 'Composition', origin: 'Origin of the name', approved: 'Name approved',
+    diameter_m: 'Diameter', size_m: 'Size', area_m2: 'Area', height_m: 'Height', depth_m: 'Depth', rim_m: 'Rim', floor_m: 'Floor', geology: 'Geology', age: 'Age', iron_feo: 'Iron (FeO)', titanium_ti: 'Titanium (Ti)', composition: 'Composition', origin: 'Origin of the name', approved: 'Name approved',
     quad: 'Map sheet', iau_id: 'IAU number', length_m: 'Length',
   },
   sure: { measured: 'Measured', derived: 'Derived', catalogue: 'By the catalogue' },

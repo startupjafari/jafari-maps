@@ -19,10 +19,10 @@ import { ruler } from './ruler';
 import { SkyHere } from './SkyHere';
 import { SourceFact, useLicence } from './Source';
 import { FlyThere, LookAtEarth } from './Stand';
-import { useFactText, usePlace } from './words';
+import { useAmount, useFactText, usePlace } from './words';
 
 /** Always told, and in this order: a gap in the data is an answer as well. */
-const ASKED = ['diameter_m', 'area_m2', 'height_m', 'depth_m', 'rim_m', 'floor_m', 'geology', 'age', 'composition', 'origin', 'approved'] as const;
+const ASKED = ['diameter_m', 'area_m2', 'height_m', 'depth_m', 'rim_m', 'floor_m', 'geology', 'age', 'iron_feo', 'titanium_ti', 'origin', 'approved'] as const;
 /** Asked of these only: the depth of a mountain is not missing, there is none. */
 const HOLES = new Set(['crater', 'catena', 'vallis', 'rima']);
 const RISES = new Set(['mons', 'dorsum', 'rupes', 'promontorium']);
@@ -157,6 +157,7 @@ function Facts({ data, name }: { data: BodyObject; name: string }) {
 function Fact({ name, fact }: { name: string; fact: BodyFact | undefined }) {
   const c = useWords();
   const text = useFactText();
+  const amount = useAmount();
   return (
     <div className="fact">
       <dt>{c.facts[name] ?? name}</dt>
@@ -165,6 +166,8 @@ function Fact({ name, fact }: { name: string; fact: BodyFact | undefined }) {
           <>
             {text(fact)}
             <span className="cap muted small">
+              {fact.over && `${c.object.over[fact.over]}. `}
+              {!!fact.footprint_m && `${c.object.footprint(amount(fact.footprint_m, 'm', 0))}. `}
               {fact.confidence && `${c.sure[fact.confidence]}. `}
               {fact.source && <SourceFact source={fact.source} />}
             </span>

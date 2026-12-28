@@ -26,6 +26,7 @@ const VALUES: Record<string, number | null> = { 'color-relief': -1240, 'diviner-
 const fact = (value: unknown, unit: string | null, confidence: string, from = 'iau') => ({ value, unit, confidence, source: source(from) });
 const CRATER = {
   id: 'iau-6163', class: 'crater', name: 'Tycho', names: { en: 'Tycho', ru: 'Тихо', kk: 'Тихо' }, position: [-11.36, -43.31], diameter_m: fact(85_290, 'm', 'catalogue'), depth_m: fact(4700, 'm', 'derived', 'lola'),
+  iron_feo: { ...fact(3.6, 'wt%', 'derived', 'lunar-prospector'), over: 'disc', resolution_m: 15_161, footprint_m: 45_000 },
   origin: fact(three('Тихо Браге, датский астроном'), null, 'catalogue'), approved: fact('1935', null, 'catalogue'), missions: [{ id: 'surveyor-7', names: three('Surveyor 7') }],
   photos: [{ file: 'tycho.png', caption: three('Центральная горка кратера Тихо'), credit: 'NASA/GSFC/Arizona State University', license: 'LicenseRef-NASA-Open', source: source('lroc') }],
 };
