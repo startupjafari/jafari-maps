@@ -702,6 +702,12 @@ const LINES: &[LineStyle] = &[
         [0x2f3d55, 0xc0c9d8],
         [3.0, 3.0],
     ),
+    line(
+        Class::ROVER_TRACK,
+        40,
+        &[(9.0, 1.2), (14.0, 2.2), (18.0, 3.5)],
+        [0xffb454, 0xb35c00],
+    ),
 ];
 
 /// Dash and gap of disputed borders in widths of the line.
@@ -722,15 +728,20 @@ const BASE_ROWS: usize = {
 };
 /// Tunnels use a second, paler copy of the table.
 pub const TUNNEL: u16 = BASE_ROWS as u16;
-pub const ROWS: usize = BASE_ROWS * 2 + 2;
+pub const ROWS: usize = BASE_ROWS * 2 + 3;
 /// Rows of contour lines, after all classes of the schema.
 pub const CONTOUR: u16 = TUNNEL * 2;
 pub const CONTOUR_MAJOR: u16 = CONTOUR + 1;
+/// The only line whose number is above those of the names.
+const ROVER: u16 = CONTOUR_MAJOR + 1;
 /// Labels of contour lines need a class; no object of the map has this one.
 pub const CONTOUR_CLASS: Class = Class(u16::MAX);
 
 /// Row of the style table for a class that is drawn as an area or a line.
 pub fn row_of(class: Class) -> Option<u16> {
+    if class == Class::ROVER_TRACK {
+        return Some(ROVER);
+    }
     let i = CLASSES.binary_search_by_key(&class, |c| c.class).ok()?;
     (i < BASE_ROWS).then_some(i as u16)
 }
@@ -869,6 +880,9 @@ pub fn rows(look: &Look, zoom: f32) -> Vec<Row> {
             }
         }
         rows[usize::from(i)] = row;
+        if i >= TUNNEL {
+            continue;
+        }
         if l.casing_zoom != NONE {
             let mut under = row;
             under.ink = mix(row.ink, land, 0.62);
@@ -1367,7 +1381,47 @@ pub const LABELS: &[LabelStyle] = &[
         [0x7385a3, 0x7f8da5],
         400,
     ),
+    // Other bodies. Zooms are only limits: see `Labels::candidates`.
+    landform(Class::OCEANUS, S_SEA, INK_WATER, true),
+    landform(Class::MARE, S_SEA, INK_WATER, true),
+    landform(Class::SINUS, S_FORM, INK_WATER, false),
+    landform(Class::LACUS, S_FORM, INK_WATER, false),
+    landform(Class::PALUS, S_FORM, INK_WATER, false),
+    landform(Class::PLANITIA, S_FORM, INK_AREA, true),
+    landform(Class::CRATER, S_FORM, INK_TOWN, false),
+    landform(Class::MONS, S_FORM, STAY, false),
+    landform(Class::PROMONTORIUM, S_FORM, STAY, false),
+    landform(Class::VALLIS, S_FORM, INK_AREA, false),
+    landform(Class::RIMA, S_FORM, INK_AREA, false),
+    landform(Class::RUPES, S_FORM, INK_AREA, false),
+    landform(Class::DORSUM, S_FORM, INK_AREA, false),
+    landform(Class::CATENA, S_FORM, INK_AREA, false),
+    landform(Class::PLANET_FEATURE, S_FORM, INK_AREA, false),
+    poi(Class::LANDING_SITE, 1.5, CULTURE, Icon::Flag, 8),
+    place(
+        Class::ROVER_TRACK,
+        12.0,
+        30.0,
+        S_ROAD,
+        Weight::Medium,
+        FOOD,
+        66,
+    ),
 ];
+
+const S_SEA: Stops = &[(0.0, 10.0), (3.0, 13.0), (6.0, 17.0)];
+const S_FORM: Stops = &[(0.0, 10.0), (4.0, 11.5), (10.0, 14.0)];
+
+/// All landforms share one order: among them only the size counts.
+const fn landform(class: Class, size: Stops, ink: Ink, upper: bool) -> LabelStyle {
+    let mut s = place(class, 0.0, 30.0, size, Weight::Medium, ink, 20);
+    if upper {
+        s.upper = true;
+        s.tracking = 0.09;
+        s.weight = Weight::SemiBold;
+    }
+    s
+}
 
 const CONTOUR_LABEL: LabelStyle = LabelStyle {
     class: CONTOUR_CLASS,
