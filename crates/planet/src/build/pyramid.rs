@@ -2,7 +2,7 @@
 //! others from the next one, except where that has no tiles.
 
 use super::spool::Spool;
-use crate::warp::{Layout, SIDE, Sources, is_built, position, tiles};
+use crate::warp::{Layout, OVERVIEW, SIDE, Sources, is_built, position, tiles};
 use anyhow::{Context, Result, ensure};
 use geocore::Frame;
 use geocore::mercator::TileId;
@@ -105,6 +105,10 @@ pub fn grow(
     // Rows of tiles read the same rows of the source.
     let order = |t: &TileId| (t.y, t.x);
     let mut done = 0;
+    let open = |t: &TileId| !spool.has(t.key());
+    if frame != Frame::Main && (0..=OVERVIEW).any(|z| tiles(frame, z).iter().any(open)) {
+        sources.prepare()?;
+    }
     for z in (0..=max_zoom).rev() {
         let mut todo = tiles(frame, z);
         done += todo.len();

@@ -16,6 +16,7 @@ pub use grid::Grid;
 
 use anyhow::{Context, Result, bail, ensure};
 use geocore::Body;
+use rayon::prelude::*;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
@@ -481,6 +482,65 @@ impl Raster {
             }
         }
         Ok(out)
+    }
+
+    /// A small copy in memory for the overview of a frame, whose samples are
+    /// means of ground all over the body: out of the file each of them would
+    /// need other rows. `None`: the file fits into the cache, or its samples
+    /// are not much finer than `degrees`.
+    pub(crate) fn overview(&self, degrees: f64) -> Result<Option<Self>> {
+        let Grid::Cylindrical { lon, lat, step } = self.grid else {
+            return Ok(None);
+        };
+        let stored = self.width * self.height * self.bands * self.meaning.kind.bytes();
+        let many = (degrees / step.0.abs().max(step.1.abs())).floor() as usize;
+        if stored <= self.kept || many < 2 || matches!(self.store, Store::Memory) {
+            return Ok(None);
+        }
+        let (w, h) = (self.width.div_ceil(many), self.height.div_ceil(many));
+        let bands = self.bands;
+        let mut out = vec![f32::NAN; w * h * bands];
+        let rows = out.par_chunks_mut(w * bands).enumerate();
+        rows.map_init(
+            || self.reader(),
+            |reader, (y, row)| {
+                let mut sums = vec![(0.0f64, 0u32); w * bands];
+                let lines = y * self.height / h..(y + 1) * self.height / h;
+                let all = lines.len();
+                for line in lines {
+                    for x in 0..w {
+                        for col in x * self.width / w..(x + 1) * self.width / w {
+                            for band in 0..bands {
+                                let v = reader.get(col, line, band)?;
+                                if !v.is_nan() {
+                                    let s = &mut sums[x * bands + band];
+                                    *s = (s.0 + f64::from(v), s.1 + 1);
+                                }
+                            }
+                        }
+                    }
+                }
+                for (i, (out, (sum, n))) in row.iter_mut().zip(&sums).enumerate() {
+                    let x = i / bands;
+                    let cols = (x + 1) * self.width / w - x * self.width / w;
+                    if *n as usize * 2 >= cols * all {
+                        *out = (sum / f64::from(*n)) as f32;
+                    }
+                }
+                Ok(())
+            },
+        )
+        .collect::<Result<()>>()?;
+        let wide = |step: f64, n: usize, of: usize| step * n as f64 / of as f64;
+        let steps = (wide(step.0, self.width, w), wide(step.1, self.height, h));
+        let grid = Grid::Cylindrical {
+            lon: lon + (steps.0 - step.0) / 2.0,
+            lat: lat + (steps.1 - step.1) / 2.0,
+            step: steps,
+        };
+        // What was read for it is not needed again.
+        self.lock().blocks.clear();
+        Self::from_memory(grid, w, h, &out).map(Some)
     }
 
     /// For one thread.

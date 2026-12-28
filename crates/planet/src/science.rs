@@ -399,7 +399,7 @@ fn open(id: &str, s: &Stock, body: &Body) -> Result<Vec<Raster>> {
 
 /// Unpacked blocks that the maps of a layer keep together, bytes. A pole on a
 /// map of 400 m needs all rows from 60° on.
-const KEPT: usize = 512 << 20;
+const KEPT: usize = 768 << 20;
 
 /// The mosaic of the USGS is the same photographs in bytes; those of the poles
 /// have the share of the light that the ground sends back. A line through 1209

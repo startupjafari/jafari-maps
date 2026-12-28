@@ -188,3 +188,59 @@ fn tiles_out_of_reach_are_empty() {
         }
     }
 }
+
+#[test]
+fn a_small_copy_gives_the_same_overview() {
+    // Heights of 16 bits in a file that does not fit into the cache.
+    let dir = tempfile::tempdir().unwrap();
+    let (w, h) = (23_040usize, 11_520usize);
+    let ground = |lon: f64, lat: f64| {
+        let (lon, lat) = (lon.to_radians(), lat.to_radians());
+        3000.0 * lat.sin() + 2000.0 * lat.cos() * (3.0 * lon).cos()
+    };
+    let mut data = Vec::with_capacity(w * h * 2);
+    for r in 0..h {
+        let lat = 90.0 - (r as f64 + 0.5) * 180.0 / h as f64;
+        for c in 0..w {
+            let lon = (c as f64 + 0.5) * 360.0 / w as f64;
+            data.extend((ground(lon, lat).round() as i16).to_le_bytes());
+        }
+    }
+    std::fs::write(dir.path().join("A.IMG"), data).unwrap();
+    let label = format!(
+        "PDS_VERSION_ID = PDS3\r\n^IMAGE = \"A.IMG\"\r\nOBJECT = IMAGE\r\nLINES = {h}\r\n\
+         LINE_SAMPLES = {w}\r\nSAMPLE_TYPE = LSB_INTEGER\r\nSAMPLE_BITS = 16\r\nEND_OBJECT = IMAGE\r\n\
+         OBJECT = IMAGE_MAP_PROJECTION\r\nMAP_PROJECTION_TYPE = \"SIMPLE CYLINDRICAL\"\r\n\
+         A_AXIS_RADIUS = 1737.4 <km>\r\nCENTER_LATITUDE = 0\r\nCENTER_LONGITUDE = 180\r\n\
+         MAP_RESOLUTION = 64 <pix/deg>\r\nMAXIMUM_LATITUDE = 90\r\nMINIMUM_LATITUDE = -90\r\n\
+         WESTERNMOST_LONGITUDE = 0\r\nEASTERNMOST_LONGITUDE = 360\r\n\
+         END_OBJECT = IMAGE_MAP_PROJECTION\r\nEND\r\n"
+    );
+    let path = dir.path().join("A.LBL");
+    std::fs::write(&path, label).unwrap();
+    let open = |kept: usize| {
+        let r = Raster::open(&path, &MOON).unwrap().keep(kept);
+        Sources::new(vec![Part::everywhere(r)], &MOON, false).unwrap()
+    };
+    let (large, small) = (open(1 << 30), open(64 << 20));
+    large.prepare().unwrap();
+    small.prepare().unwrap();
+    assert!(large.warper(Frame::North).small[0].is_none());
+    let (mut a, mut b) = (large.warper(Frame::North), small.warper(Frame::North));
+    assert!(b.small[0].is_some());
+    for (x, y) in [
+        (0.0, 700.3),
+        (1024.0, 1024.0),
+        (1500.7, 300.2),
+        (4095.5, 2048.5),
+    ] {
+        let (mut p, mut q) = ([0.0], [0.0]);
+        a.sample(OVERVIEW, x, y, &mut p).unwrap();
+        b.sample(OVERVIEW, x, y, &mut q).unwrap();
+        assert!((p[0] - q[0]).abs() < 6.0, "{x} {y}: {p:?} {q:?}");
+        // Deeper zooms take the file itself.
+        a.sample(OVERVIEW + 1, x, y, &mut p).unwrap();
+        b.sample(OVERVIEW + 1, x, y, &mut q).unwrap();
+        assert_eq!(p, q);
+    }
+}
