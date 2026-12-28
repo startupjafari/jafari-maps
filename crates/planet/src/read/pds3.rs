@@ -250,6 +250,9 @@ pub(super) fn open(path: &Path, raw: &[u8], body: &Body, grid: Option<Grid>) -> 
     meaning.scale = n("SCALING_FACTOR").unwrap_or(1.0);
     meaning.offset = n("OFFSET").unwrap_or(0.0);
     meaning.unit = l.text(I, "UNIT");
+    meaning.made = l
+        .text("", "PRODUCT_CREATION_TIME")
+        .and_then(|t| Some(t.split('T').next()?.to_owned()));
     let fillers = [
         "MISSING_CONSTANT",
         "MISSING",

@@ -2326,6 +2326,7 @@ dependencies = [
  "geobuild",
  "geocore",
  "geoformat",
+ "geosearch",
  "geosource",
  "quick-xml",
  "rayon",

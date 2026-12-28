@@ -7,6 +7,7 @@
 pub mod layers;
 mod paint;
 mod pyramid;
+pub mod recipe;
 mod spool;
 
 pub use paint::Paint;

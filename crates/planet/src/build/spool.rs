@@ -92,6 +92,7 @@ impl Spool {
         self.index.contains_key(&key)
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.index.len()
     }
