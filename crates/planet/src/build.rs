@@ -392,6 +392,11 @@ pub fn verify_raster(path: &Path) -> Result<u64> {
     Ok(file.blobs(BLOBS)?.len())
 }
 
+/// Reads every picture of a finished file.
+pub fn verify_pictures(path: &Path) -> Result<()> {
+    Ok(tilepack::pmtiles::Reader::open(path)?.check()?)
+}
+
 const _: () = assert!(SAMPLES == Layout::Corners.side());
 
 #[cfg(test)]
