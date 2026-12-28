@@ -1,16 +1,19 @@
 import { IconButton } from '@jafari/maps-ui';
-import { ChartColumn, CloudSun, type LucideIcon, Palette } from 'lucide-react';
+import { ChartColumn, CloudSun, type LucideIcon } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useLang, useT } from '../../i18n';
 import { analyticsDict } from '../../i18n/analytics';
 import { weatherDict } from '../../i18n/weather';
+import { usePhone } from '../../lib/media';
 import { usePlace } from '../../lib/place';
 import { useFormat } from '../../lib/format';
 import { go, type Panel, useNav } from '../../lib/nav';
 import { useStore } from '../../lib/store';
 import { cameraStore, useMap } from '../../map/controller';
-import { Controls, Mode, MODES, toolSlot } from '../console/Console';
+import { useStyleFlyout } from '../view/StyleFlyout';
+import { Controls, Mode, MODES, NanoButton, toolSlot } from '../console/Console';
 import { useBody } from './body';
+import { BodyLooks } from './BodyLooks';
 import { distance, metresPerPixel } from './geo';
 
 /** The tools of the Earth in the same island and order. There are no roads and no addresses to build a route from. */
@@ -23,15 +26,18 @@ export function BodyModes() {
 
 /** The look, the weather and the numbers, where the Earth has them. */
 export function BodyControls() {
-  const t = useT();
+  const styles = useStyleFlyout(<BodyLooks />);
+  const phone = usePhone();
   const lang = useLang();
   return (
     <Controls>
       <div className="controls__group controls__modes">
-        <Opens panel="view" icon={Palette} label={t.view.title} />
+        {phone && <NanoButton />}
+        {styles.button}
         <Opens panel="weather" icon={CloudSun} label={weatherDict[lang].title} />
         <Opens panel="analytics" icon={ChartColumn} label={analyticsDict[lang].title} />
       </div>
+      {styles.column}
     </Controls>
   );
 }

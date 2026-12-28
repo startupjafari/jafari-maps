@@ -54,10 +54,8 @@ export function MissionsOnBody() {
   const colors = useMapColors();
   const landings = useNav((n) => LANDINGS in n.bodyLayers);
   const tracks = useNav((n) => TRACKS in n.bodyLayers);
-  // Without its layer only the one that is open in the list stands on the map.
-  const listed = useNav((n) => n.panel === 'missions' || n.panel === 'layers');
-  const picked = useStore(chosen, (s) => s.id);
-  const id = listed ? picked : null;
+  // Without its layer only the chosen one stands on the map; the list forgets it when it closes.
+  const id = useStore(chosen, (s) => s.id);
   const { data } = useMissions(landings || tracks || id !== null);
   const layers = useNav((n) => n.bodyLayers);
   const { sky, radius } = useBody();

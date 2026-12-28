@@ -1,14 +1,14 @@
 import { IconButton } from '@jafari/maps-ui';
 import { Palette } from 'lucide-react';
-import { type FocusEvent, type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from 'react';
+import { type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { useT } from '../../i18n';
 import { StylePicker } from './StylePicker';
 
 /** Long enough to cross the gap between the button and the column. */
 const LEAVE = 250;
 
-/** The looks of the map in a column beside its button. A mouse only has to come near; a finger and the keyboard press. */
-export function useStyleFlyout() {
+/** The looks of the map in a column beside its button, those of the Earth or the given ones. A mouse only has to come near; a finger and the keyboard press. */
+export function useStyleFlyout(looks: ReactNode = <StylePicker />) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLSpanElement>(null);
@@ -75,7 +75,7 @@ export function useStyleFlyout() {
     ),
     column: open && (
       <div ref={column} id="styles" className="flyout" {...both}>
-        <StylePicker />
+        {looks}
       </div>
     ),
   };

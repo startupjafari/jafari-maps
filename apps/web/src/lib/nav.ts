@@ -5,7 +5,7 @@ import { createStore, useStore } from './store';
 /** The map in a frame of another site: only looked at, everything else is a link away. */
 export const EMBED = location.pathname === '/embed';
 
-export type Panel = 'search' | 'object' | 'thing' | 'here' | 'route' | 'layers' | 'measure' | 'places' | 'about' | 'stats' | 'weather' | 'analytics' | 'command' | 'flyer' | 'view' | 'missions';
+export type Panel = 'search' | 'object' | 'thing' | 'here' | 'route' | 'layers' | 'measure' | 'places' | 'about' | 'stats' | 'weather' | 'analytics' | 'command' | 'flyer' | 'missions';
 export type AdminTab = 'updates' | 'sources' | 'hub' | 'users' | 'keys' | 'channels' | 'nano' | 'audit';
 
 /** Something that moves: a satellite by its catalogue number, an aircraft by the address of its transponder, a ship by its MMSI. */
@@ -179,7 +179,7 @@ function parseHexes(an: string | null, al: string | null): Hexes | null {
 
 
 /** What can be open on another body. */
-const BODY_PANELS = ['search', 'object', 'here', 'view', 'layers', 'missions', 'places', 'weather', 'analytics', 'measure', 'about'] as const satisfies readonly Panel[];
+const BODY_PANELS = ['search', 'object', 'here', 'layers', 'missions', 'places', 'weather', 'analytics', 'measure', 'about'] as const satisfies readonly Panel[];
 const BODY_ID = /^[a-z][a-z0-9-]{1,30}$/;
 const BODY_OBJECT = /^[\w.:~-]{1,80}$/;
 
@@ -202,8 +202,7 @@ function parseBody(p: URLSearchParams, nav: Nav, body: string): Nav {
   nav.flat = p.get('flat') === '1';
   const id = p.get('po');
   if (id && BODY_OBJECT.test(id)) nav.object = id;
-  // The time of the Sun was a sheet of its own at first.
-  const panel = p.get('p') === 'time' ? 'view' : (BODY_PANELS.find((x) => x === p.get('p')) ?? null);
+  const panel = BODY_PANELS.find((x) => x === p.get('p')) ?? null;
   nav.panel = panel === 'object' || panel === 'here' ? (nav[panel] ? panel : null) : (panel ?? (nav.object ? 'object' : nav.here ? 'here' : nav.q ? 'search' : null));
   return nav;
 }

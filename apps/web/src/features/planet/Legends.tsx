@@ -4,9 +4,9 @@ import { useLang } from '../../i18n';
 import { go, useNav } from '../../lib/nav';
 import { say } from './api';
 import { useShown, useWords } from './body';
+import { isMisread } from './LayerDetails';
 import { Legend } from './Legend';
 import { putAway } from './store';
-import { useSunShines } from './SunOnBody';
 import '../weather/weather.css';
 
 /** Plates on the right: what the colours on the map mean, whatever sheet is open. */
@@ -15,8 +15,6 @@ export function Legends() {
   const c = useWords();
   // Its own legend is in the sheet, right beside.
   const open = useNav((n) => n.panel === 'layers' || n.panel === 'missions');
-  const { data } = useSunShines();
-  const even = useNav((n) => n.even);
   const shown = useShown().filter((s) => s.layer.legend && s.opacity > 0).reverse();
   if (open || !shown.length) return null;
   return (
@@ -33,11 +31,10 @@ export function Legends() {
               {!l.base && <IconButton label={c.layers.off(name)} icon={X} size={18} onClick={() => putAway(l.id)} />}
             </div>
             <Legend layer={l} short />
-            {l.caveat && <p className="over__hint small muted">{say(l.caveat, lang)}</p>}
+            {isMisread(l) && <p className="over__hint small muted">{say(l.caveat, lang)}</p>}
           </section>
         );
       })}
-      {data && !even && <p className="over over__hint small muted">{c.time.even}</p>}
     </div>
   );
 }

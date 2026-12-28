@@ -14,6 +14,7 @@ import { Sheet } from '../Sheet';
 import { type BodyLayer, getValues, say } from './api';
 import { useBody, useWords } from './body';
 import { groupIcon } from './groups';
+import { isMisread } from './LayerDetails';
 import { SourceFact } from './Source';
 import { cap, MOST, numbersOf, onScreen, sharesOf } from './spread';
 import { MOST_LAYERS, putAway, putOn } from './store';
@@ -34,28 +35,27 @@ export default function AnalyticsSheet({ onClose }: { onClose(): void }) {
   return (
     <Sheet id="analytics" title={analyticsDict[lang].title} onClose={onClose}>
       <div className="section">
-        <h3>{c.analytics.where}</h3>
-        <Segmented
-          label={c.analytics.where}
-          value={whole ? 'whole' : 'seen'}
-          onChange={(v) => setWhole(v === 'whole')}
-          options={[
-            { value: 'seen', label: c.analytics.seen, icon: Maximize },
-            { value: 'whole', label: c.analytics.whole, icon: Globe },
-          ]}
-        />
-      </div>
-      {layer ? (
-        <Answer key={layer.id} layer={layer} whole={whole} />
-      ) : (
-        <div className="section">
-          <p className="muted">{c.analytics.choose}</p>
-        </div>
-      )}
-      <div className="section">
         <h3>{c.analytics.what}</h3>
+        {!layer && <p className="muted small">{c.analytics.choose}</p>}
         <Choice label={c.analytics.what} value={layer?.id ?? null} onChange={(x) => asked.set({ layer: x })} items={items.map((l) => ({ id: l.id, label: say(l.names, lang, l.id), icon: groupIcon(l.group) }))} />
       </div>
+      {layer && (
+        <>
+          <Answer key={layer.id} layer={layer} whole={whole} />
+          <div className="section">
+            <h3>{c.analytics.where}</h3>
+            <Segmented
+              label={c.analytics.where}
+              value={whole ? 'whole' : 'seen'}
+              onChange={(v) => setWhole(v === 'whole')}
+              options={[
+                { value: 'seen', label: c.analytics.seen, icon: Maximize },
+                { value: 'whole', label: c.analytics.whole, icon: Globe },
+              ]}
+            />
+          </div>
+        </>
+      )}
     </Sheet>
   );
 }
@@ -74,7 +74,7 @@ function Answer({ layer: l, whole }: { layer: BodyLayer; whole: boolean }) {
       const { map } = mapState.get();
       const points = whole || !map ? cap([0, 0], Math.PI, MOST) : onScreen(map, freeCentre(), freeArea());
       const values = points.length ? (await getValues(body, points, [l.id], signal))[l.id] : [];
-      return { all: points.length, values: (values ?? []).filter((v) => v !== null) };
+      return { values: (values ?? []).filter((v) => v !== null) };
     },
     // While the map moves nothing is asked.
     { delay: 500, keep: true },
@@ -96,7 +96,7 @@ function Answer({ layer: l, whole }: { layer: BodyLayer; whole: boolean }) {
           {n && (
             <>
               <dl className="kinds">
-                {([['mean', n.mean], ['least', n.least], ['most', n.most], ['middle', n.middle]] as const).map(([k, v]) => (
+                {([['mean', n.mean], ['least', n.least], ['most', n.most]] as const).map(([k, v]) => (
                   <div key={k}>
                     <dt>{c.analytics[k]}</dt>
                     <dd className="jm-num">{reading(l, v)}</dd>
@@ -134,11 +134,11 @@ function Answer({ layer: l, whole }: { layer: BodyLayer; whole: boolean }) {
             </>
           )}
           <p className="muted small">
-            {c.analytics.points(num(lang, data.values.length), num(lang, data.all))} {say(l.caveat, lang)} <SourceFact source={l.source} />
+            {c.analytics.points(num(lang, data.values.length))} {isMisread(l) && say(l.caveat, lang)} {c.source}: <SourceFact source={l.source} />
           </p>
         </>
       )}
-      <Switch label={c.weather.show} checked={l.id in on} disabled={full && !(l.id in on)} onChange={(yes) => (yes ? putOn(l) : putAway(l.id))} />
+      <Switch label={c.weather.onMap(say(l.names, lang, l.id))} checked={l.id in on} disabled={full && !(l.id in on)} onChange={(yes) => (yes ? putOn(l) : putAway(l.id))} />
     </section>
   );
 }

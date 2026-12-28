@@ -120,7 +120,9 @@ describe('another body', () => {
     expect(parse('#body=..%2F&p=about').body).toBeNull();
     expect(parse('#p=missions').panel).toBeNull();
     expect(parse('#body=moon&p=missions').panel).toBe('missions');
-    expect(parse('#body=moon&p=time').panel).toBe('view');
+    // Sheets that were there once: the map opens as the rest of the address says.
+    expect(parse('#body=moon&p=time&t=2026-12-28T12:00Z&light=off')).toMatchObject({ panel: null, even: true, time: Date.parse('2026-12-28T12:00:00Z') });
+    expect(parse('#body=moon&p=view').panel).toBeNull();
   });
   it('gives the Earth back as it was left', () => {
     const camera = { center: [76.9, 43.2] as [number, number], zoom: 12, bearing: 0, pitch: 0 };

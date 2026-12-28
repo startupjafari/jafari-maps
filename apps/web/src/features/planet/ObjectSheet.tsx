@@ -1,5 +1,5 @@
 import { Button, IconButton, Skeleton, State } from '@jafari/maps-ui';
-import { CircleDot, Copy, ImageOff, MapPinOff, Rocket, Share2 } from 'lucide-react';
+import { Copy, ImageOff, MapPinOff, Share2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useLang, useT } from '../../i18n';
 import { className } from '../../i18n/classes';
@@ -14,20 +14,19 @@ import { Failure, ListSkeleton } from '../search/SearchSheet';
 import { Sheet } from '../Sheet';
 import { type BodyFact, type BodyObject, getObject, type Landing, type Missions, type Photo, say } from './api';
 import { arrive, goTo, useBody, useWords, zoomOn } from './body';
-import { towards } from './geo';
 import { kindIcon } from './kinds';
-import { LandingFacts } from './Landing';
+import { LandingFacts, LandingOrigin } from './Landing';
 import { chosen, useMissions } from './missions';
+import { More } from './More';
 import { landingOf } from './record';
 import { ReportButton } from './ReportButton';
-import { ruler } from './ruler';
-import { SkyHere } from './SkyHere';
 import { SourceFact, useLicence } from './Source';
-import { FlyThere, LookAtEarth } from './Stand';
 import { useAmount, useFactText } from './words';
 
-/** Always told, and in this order: a gap in the data is an answer as well. */
-const ASKED = ['diameter_m', 'area_m2', 'height_m', 'depth_m', 'rim_m', 'floor_m', 'geology', 'age', 'iron_feo', 'titanium_ti', 'origin', 'approved'] as const;
+/** What a card tells first, in this order. */
+const ASKED = ['diameter_m', 'area_m2', 'height_m', 'depth_m', 'geology', 'age', 'iron_feo', 'titanium_ti', 'origin'] as const;
+/** For those who look deeper: a gap in the data is told there as well. */
+const EXACT = ['rim_m', 'floor_m', 'approved'] as const;
 /** Asked of these only: the depth of a mountain is not missing, there is none. */
 const HOLES = new Set(['crater', 'catena', 'vallis', 'rima']);
 const RISES = new Set(['mons', 'dorsum', 'rupes', 'promontorium']);
@@ -116,7 +115,8 @@ function Facts({ data, name, kind, record: { site, list } }: { data: BodyObject;
     return () => cancelAnimationFrame(frame);
     // Once for a card: what follows is moved by hand.
   }, [map]);
-  const other = Object.entries(facts).filter(([k]) => !(ASKED as readonly string[]).includes(k) && k !== 'iau_type');
+  const other = Object.entries(facts).filter(([k]) => ![...ASKED, ...EXACT].some((x) => x === k) && k !== 'iau_type');
+  const titled = (k: string) => (k === 'diameter_m' && data.class !== 'crater' ? 'size_m' : k);
   const coords = `${position[1].toFixed(5)}, ${position[0].toFixed(5)}`;
   const others = [...new Set(Object.values(data.names))].filter((n) => n && n !== name);
   return (
@@ -124,15 +124,6 @@ function Facts({ data, name, kind, record: { site, list } }: { data: BodyObject;
       <div className="pad actions">
         <SaveButton position={position} name={name} />
         <ReportButton at={position} name={name} kind={kind} facts={facts} />
-      </div>
-      <div className="pad actions actions--few">
-        <FlyThere at={position} zoom={Math.min(12, zoom)} />
-        {data.class === 'crater' && across && (
-          <Button icon={CircleDot} onClick={() => (ruler.set({ kind: 'crater', points: [position, towards(position, 90, across / 2, radius)] }), go({ panel: 'measure' }))}>
-            {c.object.measure}
-          </Button>
-        )}
-        <LookAtEarth at={position} />
       </div>
       {data.photos.length > 0 && (
         <div className="section">
@@ -144,17 +135,7 @@ function Facts({ data, name, kind, record: { site, list } }: { data: BodyObject;
       )}
       {site && say(site.note, lang) && <p className="pad small">{say(site.note, lang)}</p>}
       <dl className="facts">
-        {site ? (
-          <LandingFacts site={site} />
-        ) : (
-          <div className="fact">
-            <dt>{c.coords}</dt>
-            <dd className="fact__copy">
-              <span className="jm-num">{place(position, 3)}</span>
-              <IconButton label={t.object.copyCoords} icon={Copy} size={18} onClick={() => void copy(coords)} />
-            </dd>
-          </div>
-        )}
+        {site && <LandingFacts site={site} />}
         {landing && (
           <div className="fact">
             <dt>{c.object.ground}</dt>
@@ -164,11 +145,8 @@ function Facts({ data, name, kind, record: { site, list } }: { data: BodyObject;
             </dd>
           </div>
         )}
-        {ASKED.filter((k) => facts[k] || (!landing && applies(k, data.class))).map((k) => (
-          <Fact key={k} name={k === 'diameter_m' && data.class !== 'crater' ? 'size_m' : k} fact={facts[k]} />
-        ))}
-        {other.map(([k, v]) => (
-          <Fact key={k} name={k} fact={v} />
+        {ASKED.filter((k) => facts[k]).map((k) => (
+          <Known key={k} name={titled(k)} fact={facts[k]!} />
         ))}
         {others.length > 0 && (
           <div className="fact">
@@ -176,22 +154,19 @@ function Facts({ data, name, kind, record: { site, list } }: { data: BodyObject;
             <dd>{others.join(', ')}</dd>
           </div>
         )}
+        {!site && (
+          <div className="fact">
+            <dt>{c.coords}</dt>
+            <dd className="fact__copy">
+              <span className="jm-num">{place(position, 3)}</span>
+              <IconButton label={t.object.copyCoords} icon={Copy} size={18} onClick={() => void copy(coords)} />
+            </dd>
+          </div>
+        )}
       </dl>
-      <div className="section">
-        {!landing && <h3>{c.object.missions}</h3>}
-        {landing ? (
-          list.error ? (
-            <Failure error={list.error} retry={list.reload} waiting={list.waiting} />
-          ) : list.loading ? (
-            <ListSkeleton rows={3} />
-          ) : site ? (
-            <Button icon={Rocket} onClick={() => (chosen.set({ id: site.id }), go({ panel: 'missions' }))}>
-              {c.object.inList}
-            </Button>
-          ) : (
-            <p className="muted">{c.object.noRecord}</p>
-          )
-        ) : data.missions.length ? (
+      {data.missions.length > 0 && !landing && (
+        <div className="section">
+          <h3>{c.object.missions}</h3>
           <div className="actions actions--few">
             {data.missions.map((m) => (
               <Button key={m.id} onClick={() => (chosen.set({ id: m.id }), go({ panel: 'missions' }))}>
@@ -199,17 +174,50 @@ function Facts({ data, name, kind, record: { site, list } }: { data: BodyObject;
               </Button>
             ))}
           </div>
-        ) : (
-          <p className="muted">{c.object.noMissions}</p>
-        )}
-        {!data.photos.length && <p className="muted">{c.object.noPhotos}</p>}
-      </div>
-      <SkyHere at={position} />
+        </div>
+      )}
+      {landing && list.error && <Failure error={list.error} retry={list.reload} waiting={list.waiting} />}
+      {(site || !landing) && (
+        <div className="section">
+          <More>
+            {site ? (
+              <LandingOrigin site={site} />
+            ) : (
+              <dl className="facts facts--flush">
+                {[...ASKED, ...EXACT].filter((k) => facts[k] || applies(k, data.class)).map((k) => (
+                  <Fact key={k} name={titled(k)} fact={facts[k]} />
+                ))}
+                {other.map(([k, v]) => (
+                  <Fact key={k} name={k} fact={v} />
+                ))}
+              </dl>
+            )}
+          </More>
+        </div>
+      )}
     </>
   );
 }
 
-/** The value, how sure it is and whose. */
+/** The value and whose it is; of a mean it is said that it is one. */
+function Known({ name, fact }: { name: string; fact: BodyFact }) {
+  const c = useWords();
+  const text = useFactText();
+  return (
+    <div className="fact">
+      <dt>{c.facts[name] ?? name}</dt>
+      <dd>
+        {text(fact)}
+        <span className="cap muted small">
+          {fact.over && `${c.object.over[fact.over]}. `}
+          {fact.source && <SourceFact source={fact.source} />}
+        </span>
+      </dd>
+    </div>
+  );
+}
+
+/** The same with how sure it is, or that nobody knows. */
 function Fact({ name, fact }: { name: string; fact: BodyFact | undefined }) {
   const c = useWords();
   const text = useFactText();

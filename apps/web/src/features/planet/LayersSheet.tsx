@@ -13,8 +13,6 @@ import { LayerRow } from './LayerRow';
 import { MissionLayers, type Part, partOf } from './MissionLists';
 import { chosen as picked, useMissions } from './missions';
 import { LANDINGS, MOST_LAYERS, putAway, putOn, TRACKS, turn } from './store';
-import { useSunShines } from './SunOnBody';
-import { useAmount } from './words';
 
 /** All that lies over the picture of the ground: what has been measured, and what of the missions is known. */
 export default function LayersSheet({ onClose }: { onClose(): void }) {
@@ -29,7 +27,6 @@ export default function LayersSheet({ onClose }: { onClose(): void }) {
   const over = layers.filter((l) => !l.base);
   const on = over.filter((l) => l.id in chosen).length;
   const others = Object.keys(chosen).filter((id) => !layers.some((l) => l.id === id));
-  const { data } = useSunShines();
   const groups = useMemo(() => {
     const known: readonly string[] = GROUPS;
     // By its own name and that of its group, in any of the three languages.
@@ -67,8 +64,7 @@ export default function LayersSheet({ onClose }: { onClose(): void }) {
     >
       <div className="pad stack">
         <input className="jm-input" type="search" enterKeyHint="search" autoComplete="off" aria-label={t.catalog.find} placeholder={t.catalog.find} value={text} maxLength={60} onChange={(e) => setText(e.target.value)} />
-        {data && <p className="muted small">{c.time.even}</p>}
-        {on >= MOST_LAYERS && <Note>{c.layers.most(MOST_LAYERS)}</Note>}
+        {on >= MOST_LAYERS && <Note>{c.layers.most}</Note>}
       </div>
       {withMissions && <MissionLayers part={part} onPart={setPart} />}
       {groups.map(([g, list]) => (
@@ -89,17 +85,10 @@ export default function LayersSheet({ onClose }: { onClose(): void }) {
 function Row({ layer: l, on, full, open, onOpen }: { layer: BodyLayer; on: boolean; full: boolean; open: boolean; onOpen(): void }) {
   const c = useWords();
   const lang = useLang();
-  const amount = useAmount();
   const name = say(l.names, lang, l.id);
   return (
     <LayerRow
       name={name}
-      sub={
-        <>
-          {!!l.resolution_m && <span className="jm-num">{c.layers.perPixel(amount(l.resolution_m, 'm'))}</span>}
-          {l.caveat && <span>{c.layers.readNote}</span>}
-        </>
-      }
       icon={groupIcon(l.group)}
       on={on}
       disabled={!on && full}

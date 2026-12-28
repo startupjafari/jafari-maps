@@ -17,8 +17,8 @@ export const Line = ({ label, children }: { label: string; children: React.React
   </div>
 );
 
-/** The place, how it was found and how surely. */
-function Place({ at, accuracy, sure }: { at: LngLat; accuracy: number | null; sure: Landing['confidence'] }) {
+/** The place and how exact it is. */
+function Place({ at, accuracy }: { at: LngLat; accuracy: number | null }) {
   const t = useT();
   const c = useWords();
   const amount = useAmount();
@@ -30,7 +30,6 @@ function Place({ at, accuracy, sure }: { at: LngLat; accuracy: number | null; su
         <span>
           <span className="jm-num">{place(at, 4)}</span>
           <span className="cap muted small">
-            {sure && `${c.sure[sure]}, `}
             {accuracy === null ? c.missions.noAccuracy : c.missions.accuracy(amount(accuracy, 'm'))}
           </span>
         </span>
@@ -50,8 +49,18 @@ export function LandingFacts({ site: l }: { site: Landing }) {
       <Line label={c.missions.operator}>{l.operator ?? c.noData}</Line>
       <Line label={c.missions.what}>{say(l.kind, lang) || c.noData}</Line>
       <Line label={c.missions.end}>{say(l.outcome, lang) || c.noData}</Line>
-      <Place at={l.position} accuracy={l.accuracy_m} sure={l.confidence} />
+      <Place at={l.position} accuracy={l.accuracy_m} />
       {l.things.length > 0 && <Line label={c.missions.beside}>{l.things.map((o) => say(o.names, lang, o.id)).join(', ')}</Line>}
+    </>
+  );
+}
+
+/** Whose the place and the other facts are. */
+export function LandingOrigin({ site: l }: { site: Landing }) {
+  const c = useWords();
+  return (
+    <dl className="facts facts--flush">
+      {l.confidence && <Line label={c.missions.found}>{c.sure[l.confidence]}</Line>}
       <Line label={c.missions.placeSource}>
         <SourceFact source={l.source} full />
       </Line>
@@ -64,6 +73,6 @@ export function LandingFacts({ site: l }: { site: Landing }) {
           ))}
         </Line>
       )}
-    </>
+    </dl>
   );
 }
