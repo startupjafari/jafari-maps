@@ -26,6 +26,8 @@ export interface Engine {
   /** False when something else has taken the camera since `travel`. */
   guided(): boolean;
   drag(x0: number, y0: number, x1: number, y1: number): void;
+  /** Moves the map by CSS pixels from where it is going. */
+  pan(x: number, y: number, now: number, ms: number): void;
   adjust(x: number, y: number, zoom: number, bearing: number, pitch: number): void;
   fling(vx: number, vy: number, zoom: number, bearing: number, x: number, y: number, now: number): void;
   fit(w: number, s: number, e: number, n: number, top: number, right: number, bottom: number, left: number, maxZoom: number): Float64Array;
@@ -125,6 +127,12 @@ export interface Engine {
   neighbour(): Float64Array;
   /** x, y, radius, nearness, longitude, latitude, bearing, 1 without a Sun; empty beside a plane. */
   globe(): Float64Array;
+  /** The same of the world of this map, for the way to the other one. */
+  set_own_picture(side: number, rgba: Uint8Array): boolean;
+  /** The globe of the other map as it is drawn there, a square with a margin of 1 / 50 of its radius. */
+  set_arrival(side: number, rgba: Uint8Array): boolean;
+  /** How much of that is seen on the ball, 0..1. */
+  show_arrival(part: number): void;
   passage_depth(from: Float64Array): number;
   /** Puts everything at a part of the way, 0..1, to where the other globe will be. */
   passage(from: Float64Array, to: Float64Array, s: number): void;
@@ -270,6 +278,8 @@ export function standIn(camera: number[]): Engine {
     globe: () => new Float64Array(),
     passage_depth: () => 0,
     set_neighbour_picture: () => true,
+    set_own_picture: () => true,
+    set_arrival: () => true,
     needs_frame: () => false,
     moving: () => false,
     // Nobody can take the camera now; a show goes on with the next engine.

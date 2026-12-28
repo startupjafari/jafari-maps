@@ -72,7 +72,7 @@ impl Engine {
             self.dirty = true;
         }
         if let Some(v) = self.voyage {
-            self.go(v.at(now));
+            self.arrive(v.at(now));
             self.clear();
             if v.finished(now) {
                 self.voyage = None;
@@ -82,7 +82,9 @@ impl Engine {
         if let Some(mut i) = self.inertia {
             if let Some((pan, zoom, bearing)) = i.step(now) {
                 if pan != [0.0; 2] {
-                    self.drag(i.anchor, [i.anchor[0] + pan[0], i.anchor[1] + pan[1]]);
+                    self.leave_guide();
+                    self.airless.level = None;
+                    self.glide(i.anchor, pan);
                 }
                 if zoom != 0.0 || bearing != 0.0 {
                     self.adjust(i.anchor, zoom, bearing, 0.0);

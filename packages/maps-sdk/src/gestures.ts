@@ -273,14 +273,11 @@ export class Gestures {
   private readonly key = (e: KeyboardEvent): void => {
     if (e.target !== this.el || e.altKey || e.metaKey || e.ctrlKey) return;
     const engine = this.host.engine();
-    const [x, y] = this.host.pivot();
     const [lng, lat, zoom, bearing, pitch] = engine.target() as unknown as [number, number, number, number, number];
     const now = performance.now();
     const go = (dz: number, db: number, dp: number) => engine.ease(lng, lat, zoom + dz, bearing + db, pitch + dp, now, 260);
-    const pan = (dx: number, dy: number) => {
-      const c = engine.unproject(x + dx, y + dy);
-      engine.ease(c[0]!, c[1]!, zoom, bearing, pitch, now, 260);
-    };
+    // The engine knows the way over a pole.
+    const pan = (dx: number, dy: number) => engine.pan(dx, dy, now, 260);
     const step = 120;
     switch (e.key) {
       case 'ArrowLeft': e.shiftKey ? go(0, -15, 0) : pan(-step, 0); break;

@@ -263,7 +263,7 @@ impl Engine {
         self.follow = true;
         if let Some((from, to)) = self.voyage(self.camera, c) {
             if self.reduced_motion || ms <= 0.0 {
-                return self.go(to);
+                return self.arrive(to);
             }
             self.voyage = Some(Voyage::ease(from, to, now, ms));
             self.dirty = true;
@@ -283,7 +283,7 @@ impl Engine {
         self.follow = true;
         if let Some((from, to)) = self.voyage(self.camera, c) {
             if self.reduced_motion {
-                return self.go(to);
+                return self.arrive(to);
             }
             self.voyage = Some(Voyage::fly(from, to, now, self.viewport.width));
             self.dirty = true;
@@ -300,7 +300,7 @@ impl Engine {
     /// Where a running animation goes, or the current camera.
     pub fn target(&self) -> Camera {
         if let Some(v) = self.voyage {
-            return self.camera_at(v.target());
+            return self.camera_at(self.leveled(v.target()));
         }
         self.animation.map_or(self.camera, |a| a.target())
     }
@@ -311,11 +311,79 @@ impl Engine {
         self.airless.level = None;
         self.set_spin(0.0);
         let view = self.view();
+        if Self::ball(&view) {
+            let ground = view.held(from).0;
+            return self.roll(&view, ground, to, 1.0);
+        }
         if view.ground().is_some() {
             return self.hold(&view, from, self.camera, to);
         }
         let anchor = view.unproject_any(from);
-        self.set(view.center_for_anchor(anchor, to, self.space()));
+        let space = self.space();
+        let mut c = view.center_for_anchor(anchor, to, space);
+        // Half a globe keeps its size by half.
+        let sag = space.sag(view.camera.center.y);
+        for _ in 0..3 {
+            let grown = view.globe * (space.sag(c.center.y) - sag);
+            if grown == 0.0 {
+                break;
+            }
+            c.zoom = view.camera.zoom + grown;
+            c = View::new(c, self.viewport, space).center_for_anchor(anchor, to, space);
+        }
+        self.set(c);
+    }
+
+    /// A globe that a pointer can roll. Near the ground of a body with mountains
+    /// their heights matter more than its roundness.
+    fn ball(view: &View) -> bool {
+        view.globe >= 1.0 && (view.ground().is_none() || view.radius < view.distance * 8.0)
+    }
+
+    /// See [`View::rolled`].
+    fn roll(&mut self, view: &View, ground: [f64; 3], to: [f64; 2], part: f64) {
+        let c = view.rolled(ground, to, part);
+        if self.planet.is_some() {
+            self.go(self.place_of(c));
+        } else {
+            self.set(c);
+        }
+        if self.view().ground().is_some() {
+            self.land();
+            self.clear();
+        }
+    }
+
+    /// The next part of a glide after a gesture, CSS pixels. A globe rolls on
+    /// evenly, also when it was let go at its rim or beside it.
+    pub(super) fn glide(&mut self, at: [f64; 2], pan: [f64; 2]) {
+        let view = self.view();
+        let long = pan[0].hypot(pan[1]);
+        if !Self::ball(&view) || long < 1e-9 {
+            return self.drag(at, [at[0] + pan[0], at[1] + pan[1]]);
+        }
+        const ROOM: f64 = 0.85;
+        let o = view.origin;
+        let k = (ROOM / view.held(at).1.max(1e-9)).min(1.0);
+        let at = [0, 1].map(|i| o[i] + (at[i] - o[i]) * k);
+        let ground = view.held(at).0;
+        let to = [0, 1].map(|i| at[i] + pan[i] / long);
+        self.roll(&view, ground, to, long);
+    }
+
+    /// Moves the map by so many CSS pixels from where it is going now.
+    pub fn pan(&mut self, by: [f64; 2], now: f64, ms: f64) {
+        let c = self.target().sanitized(&self.viewport, self.space());
+        let view = View::new(c, self.viewport, self.space());
+        let o = view.origin;
+        let s = [o[0] + by[0], o[1] + by[1]];
+        let to = if view.globe >= 1.0 {
+            view.rolled(view.held(s).0, o, 1.0)
+        } else {
+            let to = view.unproject_any(s);
+            Camera { center: to, ..c }
+        };
+        self.ease(to, now, ms);
     }
 
     /// Changes zoom, bearing and pitch while the ground at `at` stays put.
@@ -328,12 +396,19 @@ impl Engine {
         c.zoom += zoom;
         c.bearing += bearing;
         c.pitch += pitch;
-        let c = c.sanitized(&self.viewport, self.space());
+        let c = self.space().held(c).sanitized(&self.viewport, self.space());
+        let view = View::new(c, self.viewport, self.space());
+        if Self::ball(&old) && view.globe >= 1.0 {
+            let (ground, before) = old.held(at);
+            // Beside the globe there is nothing to hold: it changes around its middle.
+            let off = before.max(view.held(at).1);
+            let part = 1.0 - crate::camera::smoothstep(0.75, 1.05, off);
+            return self.roll(&view, ground, at, part);
+        }
         if old.ground().is_some() {
             return self.hold(&old, at, c, at);
         }
         let anchor = old.unproject_any(at);
-        let view = View::new(c, self.viewport, self.space());
         self.set(view.center_for_anchor(anchor, at, self.space()));
     }
 

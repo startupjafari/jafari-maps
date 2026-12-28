@@ -391,8 +391,9 @@ fn detail(
     side: f64,
     (net, cos): &([[f64; 3]; NET * NET], [f64; NET]),
 ) -> f64 {
-    // The centre itself is the best place there is.
-    if (0..2).all(|k| o[k] <= 0.0 && o[k] + side >= 0.0) {
+    // The centre itself is the best place there is; not so near a pole of the
+    // Earth, see `polar_share`.
+    if view.exact() && (0..2).all(|k| o[k] <= 0.0 && o[k] + side >= 0.0) {
         return 0.0;
     }
     let finer = |q: [f64; 3], cos: f64| {
@@ -408,6 +409,15 @@ fn detail(
         .filter(|k| (k / NET).is_multiple_of(2))
         .map(|k| finer(net[k], cos[k / NET]))
         .fold(finer(view.bend(near, 0.0).0, own), f64::max)
+}
+
+/// Near a pole of the Earth the ground around is much larger on the screen than
+/// the zoom in the middle tells: 0 = that does not matter yet, 1 = it does.
+fn polar_share(view: &View) -> f64 {
+    if view.exact() || view.globe < 1.0 {
+        return 0.0;
+    }
+    crate::camera::smoothstep(0.31, 0.17, view.cos_lat)
 }
 
 /// Tiles to draw, nearest to the centre first. Tiles far from the eye come
@@ -440,6 +450,7 @@ pub fn cover(view: &View, data: &Coverage) -> Vec<Placement> {
         let (o, side) = local_rect(view, p);
         let curved = view.globe > 0.0;
         let net = (curved && view.exact()).then(|| view.bend_net(o, side));
+        let polar = if curved { polar_share(view) } else { 0.0 };
         if curved {
             let seen = match &net {
                 Some((net, _)) => p.id.z < 3 || on_sphere(view, net),
@@ -459,6 +470,10 @@ pub fn cover(view: &View, data: &Coverage) -> Vec<Placement> {
             .max(1.0);
         let finer = match &net {
             Some(net) => detail(view, o, side, net),
+            None if polar > 0.0 => {
+                let usual = -depth.log2() * 1.15;
+                usual + (detail(view, o, side, &view.bend_net(o, side)) - usual) * polar
+            }
             None => -depth.log2() * 1.15,
         };
         let want = (view.tile_zoom + finer + 1e-9).floor();

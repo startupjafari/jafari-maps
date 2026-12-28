@@ -20,18 +20,19 @@ test('a finger needs less aim than there is to see, but the globe lies before th
 });
 
 /** Two maps that only remember. */
-function stage({ still = false, loaded = true } = {}) {
-  const s = { parts: [], veils: [], left: 0, loaded, now: 0, globe: [10, 20, 30, 0.2, 1, 2, 3, 0] };
+function stage({ still = false, loaded = true, portrait = 'none', begun = true } = {}) {
+  const s = { parts: [], dressed: [], veils: [], left: 0, loaded, now: 0, globe: [10, 20, 30, 0.2, 1, 2, 3, 0] };
   const from = [1, 2, 3, 4, 5];
   const engine = {
     passage_depth: () => 0,
     passage: (a, to, k) => (assert.deepEqual([...a], from), s.parts.push(k), (s.to = [...to])),
     rest() {},
     leave_passage: () => s.left++,
+    show_arrival: (k) => s.dressed.push(k),
   };
   s.way = new Crossing(
     { engine: () => engine, wake() {}, from, guess: s.globe.map((v) => v + 1), still },
-    { engine: () => ({ globe: () => Float64Array.from(s.globe), tile_count: () => 0 }), loaded: () => s.loaded, veil: (v) => s.veils.push(v) },
+    { engine: () => ({ globe: () => Float64Array.from(s.globe), tile_count: () => 0 }), begun: () => begun, loaded: () => s.loaded, portrait: () => portrait, calm() {}, veil: (v) => s.veils.push(v) },
   );
   void s.way.end.then((e) => (s.end = e));
   s.run = async (ms) => {
@@ -43,7 +44,7 @@ function stage({ still = false, loaded = true } = {}) {
 
 test('the way goes on, waits, and then the other map comes out', async () => {
   const s = stage({ loaded: false });
-  await s.run(2600);
+  await s.run(3000);
   assert.ok(s.parts.every((k, i) => i === 0 || k >= s.parts[i - 1]) && s.parts.at(-1) === 1);
   assert.deepEqual(s.to, s.globe, 'it has learnt where the other globe is');
   const n = s.parts.length;
@@ -83,6 +84,19 @@ test('a long frame moves nothing far, and a world that never comes is a failure'
   s.now = 3000;
   await s.run(36_000);
   assert.deepEqual([s.end, s.left], ['failed', 1]);
+});
+
+test('the ball looks like the other globe before that comes out; the way waits for an engine that starts', async () => {
+  const s = stage({ portrait: 'there' });
+  await s.run(2800);
+  assert.ok(s.dressed.at(-1) === 1 && s.veils.length === 0);
+  await s.run(700);
+  assert.deepEqual([s.veils.at(-1), s.end], [1, 'there']);
+  const late = stage({ begun: false });
+  await late.run(1000);
+  assert.equal(late.parts.length, 0);
+  await late.run(600);
+  assert.ok(late.parts.length > 0);
 });
 
 test('without motion only the maps change', async () => {

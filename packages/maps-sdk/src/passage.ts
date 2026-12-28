@@ -1,12 +1,19 @@
 import type { Led } from './bodysky.js';
 import type { Engine } from './engine.js';
-import { type Pose, soft } from './play.js';
+import type { Pose } from './play.js';
 
-/** A longer step of the clock is the start of the second engine, not of the way: the movement waits for it, ms. */
+/** A longer step of the clock is a pause of the machine, not of the way: the movement waits for it, ms. */
 const STEP = 50;
 /** The way between two whole globes, and what every zoom to the ground adds, ms. */
-const WAY = 2400;
-const ZOOM = 220;
+const WAY = 2800;
+const ZOOM = 240;
+/** The movement waits so long for the second engine: to start one stops the page for a moment, ms. */
+const PATIENCE = 1200;
+/** The ball takes the look of the globe of its own map, ms, from this part of the way. */
+const DRESS = 700;
+const DRESS_FROM = 0.5;
+/** ... and the map waits for that picture no longer than this, ms. */
+const SITTING = 1500;
 /** The second map comes out over the ball that looks like it, or over the first map when nothing moves, ms. */
 const VEIL = 350;
 const DISSOLVE = 200;
@@ -14,11 +21,30 @@ const DISSOLVE = 200;
 const ENOUGH = 10_000;
 const TOO_LATE = 30_000;
 
+/** Part of the way after a part of the time: neither the speed nor its change ever jumps, and in between the speed is even. */
+export function glide(t: number): number {
+  const ramp = 0.4;
+  const off = (u: number) => ramp * (u ** 3 - u ** 4 / 2);
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  const way = t < ramp ? off(t / ramp) : t > 1 - ramp ? 1 - ramp - off((1 - t) / ramp) : t - ramp / 2;
+  return way / (1 - ramp);
+}
+
+/** Of a change that nothing carries: soft at both ends. */
+const eased = (t: number): number => t * t * (3 - 2 * t);
+
 /** The map that comes, while nobody sees it. */
 export interface Arrival {
   /** `null` while it starts. */
   engine(): Engine | null;
+  /** It has drawn something: what takes the machine long is over. */
+  begun(): boolean;
   loaded(): boolean;
+  /** Its globe as a picture for the ball: asked for once, when it has loaded. */
+  portrait(): 'none' | 'coming' | 'there';
+  /** While the other map moves this one draws seldom. */
+  calm(on: boolean): void;
   veil(opacity: number): void;
 }
 
@@ -49,6 +75,11 @@ export class Crossing implements Led {
   /** Parts of the way and of the change of maps, 0..1. */
   private gone = 0;
   private shown = 0;
+  /** How much the ball looks like the globe of the other map, 0..1, and how long it has waited for that. */
+  private dressed = 0;
+  private sat = 0;
+  /** Since the way was asked for, by the clock of the wall. */
+  private began: number | null = null;
   private readonly aim: number[];
   private readonly ms: number;
 
@@ -86,15 +117,19 @@ export class Crossing implements Led {
     if (this.over) return;
     const ms = this.last === null ? 0 : Math.min(Math.max(now - this.last, 0), STEP);
     this.last = now;
+    this.began ??= now;
     this.waited += ms;
     const veil = this.a.still ? DISSOLVE : VEIL;
+    this.b.calm(!this.homeward && !this.a.still && this.gone > 0 && this.gone < 1);
     if (this.homeward) {
+      if (this.dressed > 0) this.dress(this.dressed - ms / DRESS);
       if (this.shown > 0) this.show(this.shown - ms / veil);
       else if (!this.a.still && this.gone > 0) this.move(this.gone - ms / this.ms, ms);
       else return this.leave(this.failed ? 'failed' : 'back');
     } else if (this.gone < 1) {
-      this.move(this.gone + ms / this.ms, ms);
-    } else if (this.shown > 0 || (this.ready() && this.settled(ms))) {
+      if (this.gone > 0 || this.b.begun() || now - this.began > PATIENCE) this.move(this.gone + ms / this.ms, ms);
+      if (this.gone > DRESS_FROM && this.ready() && this.b.portrait() === 'there') this.dress(this.dressed + ms / DRESS);
+    } else if (this.shown > 0 || (this.ready() && this.settled(ms) && this.alike(ms))) {
       this.show(this.shown + ms / veil);
       if (this.shown >= 1) return this.leave('there');
     } else if (this.waited > TOO_LATE) {
@@ -105,6 +140,21 @@ export class Crossing implements Led {
 
   private ready(): boolean {
     return this.b.loaded() || (this.waited > ENOUGH && (this.b.engine()?.tile_count() ?? 0) > 0);
+  }
+
+  /** The ball looks like the globe that takes its place, or there is no picture of that. */
+  private alike(ms: number): boolean {
+    if (this.a.still || this.dressed >= 1) return true;
+    const p = this.b.portrait();
+    if (p === 'none') return true;
+    if (p === 'there') this.dress(this.dressed + ms / DRESS);
+    else if ((this.sat += ms) > SITTING) return true;
+    return false;
+  }
+
+  private dress(k: number): void {
+    this.dressed = Math.min(Math.max(k, 0), 1);
+    this.a.engine().show_arrival(eased(this.dressed));
   }
 
   /** The other map may have said late where its globe is. */
@@ -118,7 +168,7 @@ export class Crossing implements Led {
 
   private show(k: number): void {
     this.shown = Math.min(Math.max(k, 0), 1);
-    this.b.veil(this.shown);
+    this.b.veil(eased(this.shown));
   }
 
   private move(k: number, ms: number): void {
@@ -132,7 +182,7 @@ export class Crossing implements Led {
       }
     }
     const e = this.a.engine();
-    e.passage(Float64Array.from(this.a.from), Float64Array.from(this.aim), soft(this.gone));
+    e.passage(Float64Array.from(this.a.from), Float64Array.from(this.aim), glide(this.gone));
     // It is drawn when it has moved; to wait there takes no frames.
     if (this.gone >= 1) e.rest();
   }

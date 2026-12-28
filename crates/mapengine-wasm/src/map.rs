@@ -305,6 +305,11 @@ impl Map {
         self.engine.drag([x0, y0], [x1, y1]);
     }
 
+    /// Moves the map by CSS pixels from where it is going, for example by a key.
+    pub fn pan(&mut self, x: f64, y: f64, now: f64, ms: f64) {
+        self.engine.pan([x, y], now, ms);
+    }
+
     /// Adds to zoom, bearing and pitch around a screen point.
     pub fn adjust(&mut self, x: f64, y: f64, zoom: f64, bearing: f64, pitch: f64) {
         self.engine.adjust([x, y], zoom, bearing, pitch);
@@ -352,7 +357,7 @@ impl Map {
     pub fn project(&self, lng: f64, lat: f64) -> Vec<f64> {
         self.engine
             .view()
-            .project_any(self.engine.at(lng, lat))
+            .project_any(self.engine.at_most(lng, lat))
             .to_vec()
     }
 

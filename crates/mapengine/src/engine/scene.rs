@@ -28,7 +28,7 @@ impl Engine {
         self.follow = true;
         let k = if k.is_finite() { k } else { 1.0 };
         match self.voyage(from, to) {
-            Some((a, b)) => self.go(Voyage::fly(a, b, 0.0, self.viewport.width).part(k)),
+            Some((a, b)) => self.arrive(Voyage::fly(a, b, 0.0, self.viewport.width).part(k)),
             None => self.set(self.flight(from, to).part(k)),
         }
         self.clear();

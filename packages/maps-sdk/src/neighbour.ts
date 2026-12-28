@@ -63,6 +63,8 @@ export class Company {
   private loading: WorldId | null = null;
   /** Who has the picture already: it is large. */
   private given: { engine: Engine; id: WorldId } | null = null;
+  /** Who has the picture of the world of its own map. */
+  private lent: Engine | null = null;
   private spot: NeighbourSpot | null = null;
   private closed = false;
 
@@ -98,9 +100,7 @@ export class Company {
     if (this.loading === id) return;
     this.loading = id;
     try {
-      const res = await fetch(FILES[id]());
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const rgba = await this.host.decode(await res.arrayBuffer());
+      const rgba = await this.fetch(id);
       if (this.closed) return;
       this.picture = { id, rgba };
       const e = this.host.engine();
@@ -113,6 +113,26 @@ export class Company {
     } finally {
       if (this.loading === id) this.loading = null;
     }
+  }
+
+  /** The way to the other world begins: this one will become a ball. */
+  async leave(): Promise<void> {
+    const e = this.host.engine();
+    if (!this.own || !e || this.lent === e) return;
+    try {
+      const rgba = await this.fetch(this.own);
+      if (this.closed || this.host.engine() !== e || !e.set_own_picture(SIDE, rgba)) return;
+      this.lent = e;
+      this.host.wake();
+    } catch {
+      // The globe stays as it is; the other map shows the ball.
+    }
+  }
+
+  private async fetch(id: WorldId): Promise<Uint8Array> {
+    const res = await fetch(FILES[id]());
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return this.host.decode(await res.arrayBuffer());
   }
 
   at(): NeighbourSpot | null {
