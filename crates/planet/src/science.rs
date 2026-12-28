@@ -1,1 +1,311 @@
-//! Layers of measurements and their legends.
+//! What each layer means and how its numbers get their colors.
+//!
+//! Words, legends and ranges are in `data/layers.json`; dates, steps and
+//! citations come from the catalog, so that they are those of the files that
+//! were really used. A layer without its files is left out.
+
+mod grids;
+pub mod objects;
+mod tables;
+
+use crate::build::layers::{Group, Info, Legend, Origin, Text};
+use crate::build::{Layer, Paint, stamp};
+use crate::catalog::{self, Product};
+use crate::read::{Grid, Raster};
+use crate::warp::{Part, Sources};
+use anyhow::{Context, Result, bail, ensure};
+use geocore::{Body, Frame};
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
+
+const LAYERS: &str = include_str!("../data/layers.json");
+
+/// Where a file of the catalog is, by its name.
+pub type Find<'a> = &'a dyn Fn(&str) -> Option<PathBuf>;
+
+#[derive(Debug, Deserialize)]
+struct Numbers {
+    unit: String,
+    decimals: u8,
+    /// Smallest and largest number to be expected.
+    range: (f64, f64),
+}
+
+/// A line of `data/layers.json`.
+#[derive(Debug, Deserialize)]
+struct Entry {
+    id: String,
+    group: Group,
+    names: Text,
+    description: Text,
+    default_opacity: f64,
+    base: bool,
+    legend: Option<Legend>,
+    values: Option<Numbers>,
+    processing: Text,
+    caveat: Option<Text>,
+    /// Products to make it of, the best set first; coarse maps come before
+    /// the finer ones that lie over them.
+    sets: Vec<Vec<String>>,
+}
+
+fn entries() -> Result<Vec<Entry>> {
+    serde_json::from_str(LAYERS).context("data/layers.json")
+}
+
+/// A product with its files on this machine, in the order of the catalog.
+struct Stock {
+    product: &'static Product,
+    files: Vec<PathBuf>,
+}
+
+impl Stock {
+    /// `None`: a file is missing.
+    fn of(id: &str, find: Find) -> Result<Option<Self>> {
+        let product = catalog::product(id).with_context(|| format!("no product {id:?}"))?;
+        let files: Option<Vec<PathBuf>> = product.files.iter().map(|f| find(f.name)).collect();
+        Ok(files.map(|files| Self { product, files }))
+    }
+
+    /// Files whose names, in small letters, are as wanted.
+    fn named(&self, wanted: impl Fn(&str) -> bool) -> Vec<&Path> {
+        let fits = |p: &&PathBuf| {
+            let name = p.file_name().and_then(|n| n.to_str());
+            name.is_some_and(|n| wanted(&n.to_ascii_lowercase()))
+        };
+        let all = self.files.iter().filter(fits);
+        all.map(PathBuf::as_path).collect()
+    }
+
+    fn one(&self, ending: &str) -> Result<&Path> {
+        let first = self.named(|n| n.ends_with(ending)).first().copied();
+        first.with_context(|| format!("{}: no {ending}", self.product.id))
+    }
+}
+
+/// Layers of a body that can be made of the files at hand, and the names of
+/// those that cannot.
+pub fn layers(find: Find, body: &'static Body) -> Result<(Vec<Layer>, Vec<String>)> {
+    let (mut made, mut missing) = (Vec::new(), Vec::new());
+    for e in entries()? {
+        match chosen(&e, find, body)? {
+            Some(set) => {
+                let id = e.id.clone();
+                made.push(layer(e, &set, body).with_context(|| format!("layer {id}"))?);
+            }
+            None => missing.push(e.id),
+        }
+    }
+    Ok((made, missing))
+}
+
+/// The best set that is whole.
+fn chosen(e: &Entry, find: Find, body: &Body) -> Result<Option<Vec<Stock>>> {
+    for set in &e.sets {
+        let stock: Option<Vec<Stock>> = (set.iter())
+            .map(|id| Stock::of(id, find))
+            .collect::<Result<_>>()?;
+        if let Some(stock) = stock.filter(|s| s.iter().all(|s| s.product.body == body.id)) {
+            return Ok(Some(stock));
+        }
+    }
+    Ok(None)
+}
+
+fn layer(e: Entry, set: &[Stock], body: &'static Body) -> Result<Layer> {
+    let classes = matches!(e.legend, Some(Legend::Classes { .. }));
+    let mut rasters = Vec::new();
+    for s in set {
+        rasters.extend(open(&e.id, s, body).with_context(|| s.product.id)?);
+    }
+    let eight_bits = rasters.iter().all(Raster::is_picture);
+    let paint = match e.legend {
+        Some(_) => Paint::Legend,
+        None => Paint::Photo {
+            black: 0.0,
+            white: if eight_bits { 255.0 } else { 65535.0 },
+            gamma: 1.0,
+        },
+    };
+    let frames = Frame::ALL
+        .into_iter()
+        .filter(|f| *f == Frame::Main || rasters.iter().any(|r| reaches(r, *f)))
+        .collect();
+    let mut parts: Vec<Part> = Vec::new();
+    for r in rasters {
+        // A map of a pole over another one comes in smoothly.
+        let over = parts.iter().any(|p| lies_under(&p.raster, &r));
+        let edge = r.grid.reach(r.width, r.height).filter(|_| over);
+        parts.push(match edge {
+            Some(edge) => Part::polar(r, edge),
+            None => Part::everywhere(r),
+        });
+    }
+    let files: Vec<PathBuf> = set.iter().flat_map(|s| s.files.clone()).collect();
+    // Other colors make other pictures of the same files.
+    let stamp = format!("{}{}", stamp(&files)?, serde_json::to_string(&e.legend)?);
+    let products: Vec<_> = set.iter().map(|s| s.product).collect();
+    let info = info(&e, &products)?;
+    let (values, range) = match e.values {
+        Some(v) => (Some((v.unit, v.decimals)), v.range),
+        None => (None, (0.0, 1.0)),
+    };
+    Ok(Layer {
+        info,
+        sources: Sources::new(parts, body, classes)?,
+        paint,
+        frames,
+        max_zoom: None,
+        values,
+        range,
+        stamp,
+    })
+}
+
+/// The line of `layers.json`, with what the catalog knows of the products. A
+/// day that no source gives stays empty.
+fn info(e: &Entry, set: &[&'static Product]) -> Result<Info> {
+    let first = set.first().context("a layer of nothing")?;
+    let source = first.source().context("a product without a source")?;
+    let list = |of: fn(&Product) -> &'static str| {
+        let mut all: Vec<&str> = Vec::new();
+        for p in set {
+            if !all.contains(&of(p)) {
+                all.push(of(p));
+            }
+        }
+        all.join("; ")
+    };
+    let day = |d: Option<&str>| d.unwrap_or_default().to_owned();
+    let days = |of: fn(&Product) -> Option<&'static str>| set.iter().filter_map(move |p| of(p));
+    Ok(Info {
+        id: e.id.clone(),
+        group: e.group,
+        names: e.names.clone(),
+        description: e.description.clone(),
+        frames: Default::default(),
+        // Finer maps of the poles add nothing to a map of everything.
+        coverage: if first.coverage == "global" {
+            "global".into()
+        } else {
+            list(|p| p.coverage)
+        },
+        default_opacity: e.default_opacity,
+        base: e.base,
+        legend: e.legend.clone(),
+        values: None,
+        resolution_m: first.resolution_m.context("a product without a step")?,
+        acquired: [
+            day(days(|p| p.acquired[0]).min()),
+            day(days(|p| p.acquired[1]).max()),
+        ],
+        published: day(days(|p| p.published).max()),
+        source: Origin {
+            id: source.id.into(),
+            product: list(|p| p.files[0].name),
+            url: first.files[0].url.into(),
+            citation: list(|p| p.citation),
+            license: source.license.into(),
+            attribution: source.attribution.into(),
+        },
+        processing: e.processing.clone(),
+        caveat: e.caveat.clone(),
+    })
+}
+
+/// Whether it is a map of the south pole; `None`: of no pole.
+fn pole(r: &Raster) -> Option<bool> {
+    match r.grid {
+        Grid::Cylindrical { .. } => None,
+        Grid::Stereographic { south, .. } => Some(south),
+    }
+}
+
+fn reaches(r: &Raster, f: Frame) -> bool {
+    pole(r).is_none_or(|south| f == if south { Frame::South } else { Frame::North })
+}
+
+fn lies_under(below: &Raster, above: &Raster) -> bool {
+    pole(above).is_some_and(|p| pole(below).is_none_or(|q| p == q))
+}
+
+/// Maps in a product for a layer.
+fn open(id: &str, s: &Stock, body: &Body) -> Result<Vec<Raster>> {
+    let one = |r: Raster| Ok(vec![r]);
+    let whole = |w, h| Grid::whole(w, h, -180.0);
+    match id {
+        "lola-height" => one(Raster::open(s.one(".lbl")?, body)?.heights(body)),
+        "lroc-color" => one(grids::unplaced(s.one(".tif")?, body, whole)?),
+        "plagioclase" | "pyroxene" | "olivine" => {
+            let path = s.one(&format!("{id}.tiff"))?;
+            // The file has no place in it: it begins at 70° N, 180° W.
+            let grid = |w: usize, h: usize| {
+                let step = (360.0 / w as f64, -140.0 / h as f64);
+                Grid::Cylindrical {
+                    lon: -180.0 + step.0 / 2.0,
+                    lat: 70.0 + step.1 / 2.0,
+                    step,
+                }
+            };
+            one(grids::unplaced(path, body, grid)?)
+        }
+        "geology" => one(geology(s.one(".zip")?, body)?),
+        "iron" | "hydrogen" => one(tables::half_degrees(s.one(".dat")?)?),
+        "titanium" => one(tables::cells(s.one(".txt")?, ',', 0, 4)?),
+        // Limits follow the number of the cell; W_TH comes after ten others.
+        "thorium" => one(tables::cells(s.one(".tab")?, ' ', 1, 14)?),
+        "neutrons" => one(tables::lend(&s.named(|n| n.ends_with(".dat")))?),
+        "ice-signs" => one(grids::outlines(s.one(".zip")?, 140.0, 330_000.0, body)?),
+        "ice-depth" => ["north.tab", "south.tab"]
+            .into_iter()
+            .map(|f| tables::triangles(s.one(f)?, f == "south.tab", body))
+            .collect(),
+        "temperature-day" | "temperature-night" => {
+            let day = id == "temperature-day";
+            let mark = if day { "d_004_img.lbl" } else { "n_004_img.lbl" };
+            let all: Vec<Raster> = (s.named(|n| n.ends_with(mark)).into_iter())
+                .map(|p| Raster::open(p, body))
+                .collect::<Result<_>>()?;
+            one(grids::extreme(&all, day)?)
+        }
+        "gravity-bouguer" | "gravity-freeair" => one(Raster::open(s.one(".lbl")?, body)?),
+        "sunlight" => one(Raster::open(light(s)?, body)?.rescale(100.0, 0.0)),
+        "permanent-shadow" => {
+            let ready = s.named(|n| n.starts_with("lpsr") && n.ends_with(".lbl"));
+            match ready.first() {
+                Some(path) => one(Raster::open(path, body)?),
+                // The label of the share of sunlight: 0 is permanent shadow.
+                None => one(grids::map(&Raster::open(light(s)?, body)?, |v| {
+                    f32::from(v == 0.0)
+                })?),
+            }
+        }
+        "lroc-wac" | "titanium-oxide" | "ice-favorability" => {
+            s.files.iter().map(|p| Raster::open(p, body)).collect()
+        }
+        _ => bail!("nobody knows how to read it"),
+    }
+}
+
+/// Numbers of the units of the geologic map.
+fn geology(path: &Path, body: &Body) -> Result<Raster> {
+    grids::zipped(path, "Moon_64ppd.tif", body, |w, h| Grid::whole(w, h, -180.0))
+}
+
+fn light(s: &Stock) -> Result<&Path> {
+    let all = s.named(|n| n.starts_with("avgvisib") && n.ends_with(".lbl"));
+    all.first().copied().context("no map of sunlight")
+}
+
+/// Names of the classes of a layer by their numbers.
+fn class_names(layer: &str) -> Result<Vec<(u16, Text)>> {
+    let e = entries()?.into_iter().find(|e| e.id == layer);
+    let Some(Legend::Classes { items }) = e.and_then(|e| e.legend) else {
+        bail!("{layer:?} has no classes");
+    };
+    ensure!(!items.is_empty(), "{layer:?} has no classes");
+    Ok(items.into_iter().map(|i| (i.code, i.names)).collect())
+}
+
+#[cfg(test)]
+mod tests;
